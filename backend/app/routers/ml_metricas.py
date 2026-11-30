@@ -685,11 +685,22 @@ def _margin_gate(f: board.BoardFilter, can_see_margin: bool) -> board.BoardFilte
 
 def _costos_si(db: Session, rows: Sequence[board.Row], can_see_margin: bool, group_view: bool = False) -> dict:
     """The current costo SI of every product of `rows`, in ONE read (`lote.actuales`) whatever the page size; none
-    without the profit view, for group rows, or for "sin producto" (a negative id)."""
+    without the profit view, for group rows, or for "sin producto" (a negative id).
+
+    The column is informative, so it never takes the board down: when the read fails, every row has none (the UI
+    shows 'sin costo') and the failure is logged by its type only (no ids, no SQL). The savepoint keeps a database
+    error from aborting the request's transaction for the reads after it."""
     if not can_see_margin or group_view:
         return {}
     ids = sorted({row.product_item_id for row in rows if row.product_item_id > 0})
-    return lote.actuales(db, ids) if ids else {}
+    if not ids:
+        return {}
+    try:
+        with db.begin_nested():
+            return lote.actuales(db, ids)
+    except SQLAlchemyError as exc:
+        logger.warning("Métricas ML: costo SI unit. not read (%s); the rows show none", type(exc).__name__)
+        return {}
 
 
 def _row_out(

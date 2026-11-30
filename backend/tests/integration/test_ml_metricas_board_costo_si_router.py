@@ -162,3 +162,48 @@ class TestPermissions:
 
         for suffix, params in (("", {}), ("/products/11/publications", {})):
             assert "costo_si" not in _all_keys(_get(client, admin_auth_headers, suffix, **params))
+
+
+class TestReaderFailure:
+    """Owner, #2413: an informative column must never take down Métricas. If the costo SI read fails, the request
+    is still 200, every row has `costo_si` null (the UI shows 'sin costo') and the other figures are the usual ones;
+    the failure is logged without ids or SQL."""
+
+    @staticmethod
+    def broken(monkeypatch):
+        from sqlalchemy.exc import OperationalError
+
+        def down(*args, **kwargs):
+            raise OperationalError("SELECT costo_si FROM item 11", {"item_id": 11}, Exception("costo si reader down"))
+
+        monkeypatch.setattr(lote, "actuales", down)
+
+    def _rows(self, client, headers):
+        path = json.dumps(["EPSON", "CAT", "1"])
+        return {
+            "board": _get(client, headers)["rows"],
+            "publications": _get(client, headers, "/products/11/publications")["rows"],
+            "leaves": _get(client, headers, "/group-nodes", path=path, group_by="group", dimension="marca")["rows"],
+        }
+
+    def test_the_board_answers_with_no_cost_and_the_usual_figures(
+        self, client, admin_auth_headers, costed, monkeypatch, caplog
+    ):
+        working = self._rows(client, admin_auth_headers)
+        self.broken(monkeypatch)
+
+        with caplog.at_level("WARNING", logger="app.routers.ml_metricas"):
+            failing = self._rows(client, admin_auth_headers)
+
+        strip = {"costo_si"}
+        for name, rows in failing.items():
+            assert rows, name
+            assert all(row["costo_si"] is None for row in rows), name
+            assert [{k: v for k, v in r.items() if k not in strip} for r in rows] == [
+                {k: v for k, v in r.items() if k not in strip} for r in working[name]
+            ], name
+        logged = [r for r in caplog.records if r.name == "app.routers.ml_metricas"]
+        assert len(logged) == 3
+        text = " ".join(r.getMessage() + str(r.exc_info or "") for r in logged)
+        assert "costo SI" in text
+        assert "11" not in text and "SELECT" not in text
