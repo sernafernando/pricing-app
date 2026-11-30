@@ -327,3 +327,25 @@ def test_one_failing_order_never_stops_the_batch(tn_orders_pg, monkeypatch: pyte
     assert _links(tn_orders_pg) == {1: (1, "doc", Decimal("1.00")), 2: (None, "error", None)}
     # Retried once a day like the other unlinked orders, not on every run.
     assert _match(tn_orders_pg, now=NOW + timedelta(hours=1))["revisadas"] == 0
+
+
+def test_numbers_typed_as_json_numbers_are_read_as_text() -> None:
+    assert doc_key(12345678) == ("dni", "12345678")
+    assert phone_key(1144445555) == "1144445555"
+    assert doc_key(True) is None and phone_key({"n": 1}) is None
+
+
+@pytestmark_pg
+def test_a_matched_order_with_numeric_tn_fields_keeps_its_link_and_data(tn_orders_pg) -> None:
+    with tn_orders_pg.begin() as conn:
+        cliente(conn, 1, cust_taxnumber="12345678")
+    _ingest(tn_orders_pg, _order(1, customer={"id": 1, "identification": 12345678, "phone": 1144445555}))
+
+    counters = _match(tn_orders_pg)
+
+    assert counters["error"] == 0
+    assert _links(tn_orders_pg)[1] == (1, "doc", Decimal("1.00"))
+    with tn_orders_pg.connect() as conn:
+        assert conn.execute(text("SELECT valor FROM cliente_datos_tn WHERE campo = 'telefono'")).scalar_one() == (
+            "1144445555"
+        )

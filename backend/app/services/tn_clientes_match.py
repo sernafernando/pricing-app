@@ -54,8 +54,18 @@ SOURCES = (*CONFIDENCE, "none", "ambiguo", "error")
 _DIGITS = re.compile(r"\D")
 
 
+def _text(value: Any) -> str:
+    """A TN field as text: TN may send a phone or a document as a JSON number. Booleans, objects and lists are not
+    values here."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+    return ""
+
+
 def _digits(value: Any) -> str:
-    return _DIGITS.sub("", value) if isinstance(value, str) else ""
+    return _DIGITS.sub("", _text(value))
 
 
 def doc_key(value: Any) -> tuple[str, str] | None:
@@ -75,7 +85,7 @@ def _cuit_middle(cuit: str) -> str:
 
 
 def email_key(value: Any) -> str | None:
-    email = value.strip().lower() if isinstance(value, str) else ""
+    email = _text(value).strip().lower()
     return email if "@" in email else None
 
 
@@ -233,8 +243,8 @@ def _datos_vacios(customer: Any, keys: dict[str, Any]) -> list[tuple[str, str]]:
     if not email_key(customer.cust_email) and email_key(keys["email_value"]):
         datos.append(("email", email_key(keys["email_value"])))
     if not phone_key(customer.cust_phone1) and not phone_key(customer.cust_cellphone) and keys["phone_value"]:
-        datos.append(("telefono", keys["phone_value"].strip()))
-    if not (customer.cust_address or "").strip() and keys["address_value"]:
+        datos.append(("telefono", _text(keys["phone_value"]).strip()))
+    if not _text(customer.cust_address).strip() and keys["address_value"]:
         datos.append(("direccion", keys["address_value"]))
     return datos
 
