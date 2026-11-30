@@ -52,7 +52,7 @@ from app.services.ml_catalog_competition_service import (
     c2_desde_base,
     es_base,
     min_rival_price_ars,
-    obtener_ultimo_snapshot_ok,
+    obtener_snapshot_c2,
     snapshot_is_fresh,
 )
 from app.services.ml_hay_mejores_audit_service import record_flag_transition
@@ -386,9 +386,10 @@ def evaluar_mejores_candidatas(
     # BASE data (no competitor ranking): min_rival is ML's price_to_win, reached at or under it.
     base = False
     if criterios.c2_activo:
-        # The newest good snapshot, full list or BASE data (see obtener_ultimo_snapshot_ok).
-        snapshot = obtener_ultimo_snapshot_ok(db, mla)
-        if not snapshot_is_fresh(snapshot):
+        # The newest good snapshot, full list or BASE data; none when the listing left the
+        # catalog (see obtener_snapshot_c2).
+        snapshot, left_catalog = obtener_snapshot_c2(db, mla)
+        if not left_catalog and not snapshot_is_fresh(snapshot):
             # One enqueue per evaluate when the snapshot is missing/stale (not per rival).
             _enqueue_catalog_competition_refresh(db, mla)
             snapshot = None

@@ -51,12 +51,13 @@ export function c2DesdeSnapshot(snapshot, ourMla, sellersExcluidos = [], compare
     const excluded = new Set((sellersExcluidos || []).map(String));
     const winner = snapshot.winner;
     const sellerId = winner?.seller_id != null && winner.seller_id !== '' ? String(winner.seller_id) : '';
-    // An unknown winner seller cannot be checked against the exclusions: fail closed.
+    // No winner, or an unknown winner seller, cannot be checked against the exclusions: fail closed.
     const winnerExcluded =
-      winner != null &&
-      ((excluded.size > 0 && !sellerId) ||
-        excluded.has(sellerId) ||
-        (winner.item_id != null && excluded.has(String(winner.item_id))));
+      winner == null
+        ? excluded.size > 0
+        : (excluded.size > 0 && !sellerId) ||
+          excluded.has(sellerId) ||
+          (winner.item_id != null && excluded.has(String(winner.item_id)));
     const price = snapshot.price_to_win_ars;
     const minRivalPrice = winnerExcluded || price == null || !Number.isFinite(Number(price)) ? null : Number(price);
     const yaGanamos = PTW_ALREADY_WINS.includes(snapshot.ptw_status);

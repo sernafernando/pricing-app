@@ -496,7 +496,7 @@ class TestC2CatalogWinInListar(TestRankingConSellInOut):
                 c2_solo_markup_positivo=True,
             ),
         )
-        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot_ok", lambda _db, _mla: object())
+        monkeypatch.setattr(hay_mejores, "obtener_snapshot_c2", lambda _db, _mla: (object(), False))
         monkeypatch.setattr(hay_mejores, "min_rival_price_ars", lambda *_a, **_k: 950.0)
 
         assert listar_mejores_candidatas(
@@ -518,7 +518,7 @@ class TestC2CatalogWinInListar(TestRankingConSellInOut):
                 c2_solo_markup_positivo=True,
             ),
         )
-        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot_ok", lambda _db, _mla: object())
+        monkeypatch.setattr(hay_mejores, "obtener_snapshot_c2", lambda _db, _mla: (object(), False))
         monkeypatch.setattr(hay_mejores, "min_rival_price_ars", lambda *_a, **_k: 1200.0)
 
         assert (
@@ -538,7 +538,7 @@ class TestC2CatalogWinInListar(TestRankingConSellInOut):
             "get_criterios",
             lambda _db, mla: replace(default_criterios(mla), c2_activo=True),
         )
-        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot_ok", lambda _db, _mla: None)
+        monkeypatch.setattr(hay_mejores, "obtener_snapshot_c2", lambda _db, _mla: (None, False))
         monkeypatch.setattr(hay_mejores, "min_rival_price_ars", lambda *_a, **_k: None)
 
         assert (
@@ -563,7 +563,7 @@ class TestC2CatalogWinInListar(TestRankingConSellInOut):
                 c2_solo_markup_positivo=True,
             ),
         )
-        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot_ok", lambda _db, _mla: object())
+        monkeypatch.setattr(hay_mejores, "obtener_snapshot_c2", lambda _db, _mla: (object(), False))
         monkeypatch.setattr(hay_mejores, "min_rival_price_ars", lambda *_a, **_k: 950.0)
 
         assert (
@@ -602,7 +602,7 @@ class TestC2OnBaseCatalogData(TestRankingConSellInOut):
                 sellers_excluidos=list(sellers_excluidos),
             ),
         )
-        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot_ok", lambda _db, _mla: snapshot)
+        monkeypatch.setattr(hay_mejores, "obtener_snapshot_c2", lambda _db, _mla: (snapshot, False))
         monkeypatch.setattr(
             hay_mejores,
             "min_rival_price_ars",
@@ -633,3 +633,94 @@ class TestC2OnBaseCatalogData(TestRankingConSellInOut):
         self._wire(monkeypatch, MarkupsDePrecio(12.0, None), {"A": (5.0, None)})
         self._wire_c2(monkeypatch, self._base(ptw=950.0), sellers_excluidos=["777"])
         assert self._listar(940) == []
+
+
+class TestC2SnapshotPrecedence(TestRankingConSellInOut):
+    """End to end over stored rows: which snapshot drives C2 (newest ok < 24h, unless the
+    newest row says the listing left the catalog)."""
+
+    @staticmethod
+    def _row(db, *, hours_ago, status="ok", source="items_api", ptw_ars=None, mla="MLA1"):
+        from datetime import UTC, datetime, timedelta
+
+        from app.models.ml_catalog_competition import MLCatalogCompetition
+
+        db.add(
+            MLCatalogCompetition(
+                mla=mla,
+                fecha_consulta=datetime.now(UTC) - timedelta(hours=hours_ago),
+                fetch_status=status,
+                source=source,
+                ptw_status="competing" if source == "price_to_win" else None,
+                price_to_win_ars=Decimal(str(ptw_ars)) if ptw_ars is not None else None,
+                competitors=[{"item_id": "MLA9", "seller_id": "777", "is_winner": True}]
+                if source == "price_to_win"
+                else [],
+                competitor_count=0,
+            )
+        )
+        db.commit()
+
+    def _wire_c2(self, monkeypatch) -> dict:
+        seen: dict = {"lists": [], "enqueued": []}
+        monkeypatch.setattr(
+            hay_mejores,
+            "get_criterios",
+            lambda _db, mla: replace(default_criterios(mla), c2_activo=True, c2_solo_markup_positivo=True),
+        )
+
+        def _min_rival(snapshot, **_k):
+            seen["lists"].append(snapshot.source)
+            return 900.0
+
+        monkeypatch.setattr(hay_mejores, "min_rival_price_ars", _min_rival)
+        monkeypatch.setattr(
+            hay_mejores, "_enqueue_catalog_competition_refresh", lambda _db, mla: seen["enqueued"].append(mla)
+        )
+        self._wire(monkeypatch, MarkupsDePrecio(12.0, None), {"A": (5.0, None)})
+        return seen
+
+    @staticmethod
+    def _listar(db, price):
+        return listar_mejores_candidatas(
+            db, "MLA1", [{"id": "A", "type": "SMART", "status": "candidate", "price": price}], 1000.0
+        )
+
+    def test_newer_base_data_wins_over_an_older_list(self, db, monkeypatch) -> None:
+        seen = self._wire_c2(monkeypatch)
+        self._row(db, hours_ago=5)
+        self._row(db, hours_ago=1, source="price_to_win", ptw_ars=950)
+
+        assert self._listar(db, 950) == [("A", 950.0)]
+        assert seen["lists"] == []
+
+    def test_a_newer_list_wins_over_older_base_data(self, db, monkeypatch) -> None:
+        seen = self._wire_c2(monkeypatch)
+        self._row(db, hours_ago=5, source="price_to_win", ptw_ars=950)
+        self._row(db, hours_ago=1)
+
+        assert self._listar(db, 890) == [("A", 890.0)]
+        assert seen["lists"] == ["items_api"]
+
+    def test_base_data_older_than_24h_is_inert_and_enqueues(self, db, monkeypatch) -> None:
+        seen = self._wire_c2(monkeypatch)
+        self._row(db, hours_ago=25, source="price_to_win", ptw_ars=950)
+
+        assert self._listar(db, 900) == []
+        assert seen["enqueued"] == ["MLA1"]
+
+    def test_an_error_row_falls_back_to_the_last_ok_under_24h(self, db, monkeypatch) -> None:
+        self._wire_c2(monkeypatch)
+        self._row(db, hours_ago=3, source="price_to_win", ptw_ars=950)
+        self._row(db, hours_ago=1, status="error")
+
+        assert self._listar(db, 950) == [("A", 950.0)]
+
+    def test_a_newer_not_catalog_row_makes_c2_inert(self, db, monkeypatch) -> None:
+        """The listing left the catalog: an older ok row must not drive C2, and nothing is enqueued."""
+        seen = self._wire_c2(monkeypatch)
+        self._row(db, hours_ago=3, source="price_to_win", ptw_ars=950)
+        self._row(db, hours_ago=1, status="not_catalog")
+
+        assert self._listar(db, 900) == []
+        assert seen["enqueued"] == []

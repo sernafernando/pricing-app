@@ -51,14 +51,14 @@ def _client(items=BLOCK, ptw=PTW, product=PRODUCT) -> MagicMock:
     return client
 
 
-def _refresh(client: MagicMock, *, allows: bool = True, stored=None, mlas=("MLA1",)):
+def _refresh(client: MagicMock, *, allows: bool = True, stored=None, mlas=("MLA1",), tc_usd=None):
     db = MagicMock()
     with (
         patch(f"{SVC}.ml_webhook_client", client),
         patch(f"{SVC}.ml_block") as breaker,
         patch(f"{SVC}._schedule_background_reputation_enrich"),
         patch(f"{SVC}._resolve_pricing_context", return_value=None),
-        patch(f"{SVC}.obtener_tipo_cambio_actual", return_value=None),
+        patch(f"{SVC}.obtener_tipo_cambio_actual", return_value=tc_usd),
         patch(f"{SVC}._stored_price_to_win", return_value=stored),
     ):
         breaker.allows_call.return_value = allows
@@ -148,6 +148,28 @@ class TestBaseModeWhenBlocked:
 
         assert rows[0].competitors[0]["item_id"] == "MLA2866677164"
         assert rows[0].competitors[0]["seller_id"] is None
+
+
+class TestUsdPriceToWin:
+    def test_a_usd_price_to_win_is_converted_at_the_usd_rate(self) -> None:
+        ptw = {
+            **PTW,
+            "currency_id": "USD",
+            "price_to_win": 100,
+            "winner": {**PTW["winner"], "currency_id": "USD", "price": 90},
+        }
+        product = {**PRODUCT, "buy_box_winner": {**PRODUCT["buy_box_winner"], "currency_id": "USD", "price": 90}}
+        rows, _ = _refresh(_client(ptw=ptw, product=product), allows=False, tc_usd=1500.0)
+
+        assert float(rows[0].price_to_win) == 100
+        assert float(rows[0].price_to_win_ars) == 150000.0
+        assert rows[0].competitors[0]["price_ars"] == 135000.0
+
+    def test_a_usd_price_to_win_without_a_rate_has_no_ars_value(self) -> None:
+        """Never compared as if it were pesos: no rate, no threshold (C2 inert)."""
+        ptw = {**PTW, "currency_id": "USD", "price_to_win": 100}
+        rows, _ = _refresh(_client(ptw=ptw), allows=False, tc_usd=None)
+        assert rows[0].price_to_win_ars is None
 
 
 class TestSameMlaTwice:
@@ -252,6 +274,17 @@ class TestC2FromBase:
 
     def test_an_unknown_winner_seller_without_exclusions_still_counts(self) -> None:
         assert c2_desde_base(_base(winner_seller=None), sellers_excluidos=[]).umbral == 1000.0
+
+    def test_no_winner_entry_with_exclusions_is_inert(self) -> None:
+        """Competing with no winner at all (price_to_win and buy_box both silent): fail closed."""
+        row = _base()
+        row.competitors = []
+        assert c2_desde_base(row, sellers_excluidos=["555"]).umbral is None
+
+    def test_no_winner_entry_without_exclusions_still_counts(self) -> None:
+        row = _base()
+        row.competitors = []
+        assert c2_desde_base(row, sellers_excluidos=[]).umbral == 1000.0
 
     def test_no_price_to_win_is_inert(self) -> None:
         assert c2_desde_base(_base(ptw_ars=None), sellers_excluidos=[]).umbral is None

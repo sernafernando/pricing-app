@@ -489,9 +489,11 @@ def c2_desde_base(row: Any, *, sellers_excluidos: Sequence[str] | None = None) -
     is a seller the PM unchecked, C2 stays inert (fail-closed)."""
     ya_ganamos = getattr(row, "ptw_status", None) in PTW_ALREADY_WINS
     excluded = {str(x) for x in (sellers_excluidos or []) if x}
-    for entry in getattr(row, "competitors", None) or []:
-        if not isinstance(entry, dict) or not entry.get("is_winner"):
-            continue
+    winners = [e for e in getattr(row, "competitors", None) or [] if isinstance(e, dict) and e.get("is_winner")]
+    # No winner entry (price_to_win and buy_box_winner both silent): the exclusions cannot be checked.
+    if excluded and not winners:
+        return C2Base(umbral=None, ya_ganamos=ya_ganamos)
+    for entry in winners:
         seller_id = str(entry.get("seller_id") or "")
         # An unknown seller (the product read failed) cannot be checked against the exclusions.
         if (excluded and not seller_id) or seller_id in excluded or str(entry.get("item_id") or "") in excluded:
@@ -607,6 +609,19 @@ def obtener_ultimo_snapshot_ok(db: Session, mla: str) -> Optional[MLCatalogCompe
     if isinstance(getattr(db, "info", None), dict):
         cache[mla] = row
     return row
+
+
+def obtener_snapshot_c2(db: Session, mla: str) -> Tuple[Optional[MLCatalogCompetition], bool]:
+    """The snapshot C2 decides on, and whether the listing left the catalog.
+
+    The newest row wins when it says `not_catalog` (the listing left the catalog): C2 is inert
+    and there is nothing to refresh, so it returns `(None, True)`. Otherwise it is the newest
+    `ok` row (`obtener_ultimo_snapshot_ok`): an `error` row falls back to it, and the caller
+    still checks it is fresh."""
+    latest = obtener_ultimo_snapshot(db, mla)
+    if isinstance(latest, MLCatalogCompetition) and latest.fetch_status == "not_catalog":
+        return None, True
+    return obtener_ultimo_snapshot_ok(db, mla), False
 
 
 def _our_competitor_entry(row: MLCatalogCompetition) -> Optional[Dict[str, Any]]:
