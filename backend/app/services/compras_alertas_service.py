@@ -23,6 +23,7 @@ from app.services.notificacion_service import (
     crear_notificaciones_para_permisos,
     resolver_usuarios_con_algun_permiso,
 )
+from app.services.notificacion_suscripciones import aplicar_suscripciones, esta_silenciada
 
 logger = get_logger(__name__)
 
@@ -42,9 +43,6 @@ AUTO_VINCULO_RETRY_INTERVAL: Final[timedelta] = timedelta(hours=6)
 AUTO_VINCULO_RETRY_MAX_AGE: Final[timedelta] = timedelta(days=7)
 PERMISO_VER_ALERTAS_FACTURA: Final[str] = "administracion.ver_alertas_factura"
 PERMISO_DEPOSITO_RECEPCION: Final[str] = "deposito.recibir_mercaderia"
-# Belt-and-suspenders: Gabriel DeMarco always receives factura_cargada (brief).
-# ponytail: Gabe user id hardcoded for factura_cargada belt-and-suspenders — move to config/env when multi-env needs it
-FACTURA_ALERTA_ALWAYS_USER_IDS: Final[frozenset[int]] = frozenset({3})
 DEEP_LINK_OBSERVACIONES: Final[str] = "/administracion/compras?tab=pedidos&pedido={pedido_id}&focus=observaciones"
 DEEP_LINK_DEPOSITO: Final[str] = "/administracion/compras?tab=deposito&pedido={pedido_id}&eje=faltantes_con_res"
 
@@ -87,23 +85,17 @@ def copy_faltantes_resuelto(*, pedido_numero: str, proveedor_nombre: str, texto:
 
 
 def destinatarios_factura(session: Session) -> list[Usuario]:
-    """Active holders of administracion.ver_alertas_factura, plus always-notify ids.
+    """Active holders of administracion.ver_alertas_factura, after the notification subscriptions.
 
-    Permission fan-out stays the primary path. ``FACTURA_ALERTA_ALWAYS_USER_IDS``
-    (Gabe / user id 3) is unioned in when that user is active, even if the
-    hybrid resolver somehow omits them.
+    Users who muted ``compras.factura_cargada`` are dropped and users with an explicit
+    ``recibir=true`` row are added (Gabe's former hardcoded always-receive is such a row, seeded by
+    migration ``20261126_notificacion_suscripciones``).
     """
     holders = resolver_usuarios_con_algun_permiso(
         session,
         permisos_requeridos=[PERMISO_VER_ALERTAS_FACTURA],
     )
-    by_id: dict[int, Usuario] = {int(u.id): u for u in holders}
-    missing = [uid for uid in FACTURA_ALERTA_ALWAYS_USER_IDS if uid not in by_id]
-    if missing:
-        extras = session.query(Usuario).filter(Usuario.id.in_(missing), Usuario.activo.is_(True)).all()
-        for user in extras:
-            by_id[int(user.id)] = user
-    return list(by_id.values())
+    return aplicar_suscripciones(session, TIPO_FACTURA_CARGADA, holders)
 
 
 def notificar_factura_cargada(
@@ -333,7 +325,7 @@ def notificar_faltantes(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="faltantes_texto no puede estar vacío.",
         )
-    if pedido.responsable_id is None:
+    if pedido.responsable_id is None or esta_silenciada(session, int(pedido.responsable_id), TIPO_FALTANTES):
         return []
 
     created_at = _ahora_utc(ahora)

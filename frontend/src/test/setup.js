@@ -76,6 +76,14 @@ vi.mock('../services/api', () => ({
     login: vi.fn(),
     me: vi.fn(),
   },
+  // Notification subscriptions: an empty read-only own list; another user's list is 403
+  // (the default viewer lacks notificaciones.gestionar), so the admin section hides itself.
+  notificacionSuscripcionesAPI: {
+    mias: vi.fn().mockResolvedValue({ data: { usuario_id: 1, usuario_nombre: 'Test User', puede_editar: false, tipos: [] } }),
+    cambiarMias: vi.fn(),
+    deUsuario: vi.fn().mockRejectedValue({ response: { status: 403 } }),
+    cambiarDeUsuario: vi.fn(),
+  },
   registerAuthFailureHandler: vi.fn(),
 }));
 
