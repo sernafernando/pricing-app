@@ -835,6 +835,10 @@ async def refrescar_competencia_catalogo(
     `_bounded_str` before it reaches a column.
     """
     rows: List[MLCatalogCompetition] = []
+    # ML's answer about the competitor list, recorded on the breaker once the
+    # loop is over (after the optional rollback below, so it is not discarded).
+    ml_reachable = False
+    ml_blocked = False
 
     for mla in mlas:
         # A batch is expensive: each MLA costs 3+N calls through ml-webhook's
@@ -849,12 +853,11 @@ async def refrescar_competencia_catalogo(
 
             if status == "ok":
                 row = _build_ok_row(db, mla, result.get("payload") or {})
-                ml_block.record_reachable(db)
+                ml_reachable = True
             else:
                 detail = (result or {}).get("detail")
                 row = _build_failed_row(mla, status, detail)
-                if ml_block.is_block_detail(detail):
-                    ml_block.record_blocked(db, datetime.now(UTC))
+                ml_blocked = ml_blocked or ml_block.is_block_detail(detail)
         except Exception as e:  # noqa: BLE001 — one MLA must not sink the batch
             logger.exception("Fallo inesperado obteniendo competencia de catálogo para %s", mla)
             row = _build_failed_row(mla, "error", str(e)[:500])
@@ -876,6 +879,12 @@ async def refrescar_competencia_catalogo(
     else:
         # Instant: cache hits only. HTTP /users runs in background after commit.
         _stamp_reputation_from_process_cache(rows)
+
+    # Joins the rows' transaction. An ok answer wins: ML returned competitors.
+    if ml_reachable:
+        ml_block.record_reachable(db)
+    elif ml_blocked:
+        ml_block.record_blocked(db, datetime.now(UTC))
 
     for row in rows:
         db.add(row)

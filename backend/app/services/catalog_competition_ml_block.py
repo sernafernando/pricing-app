@@ -20,17 +20,17 @@ An empty object means closed. Operators can force it closed by writing `{}`.
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
+from app.core.logging import get_logger
 from app.models.ml_catalog_competition import MLCatalogCompetition
 from app.services.ml_publications import settings_store
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 BLOCK_CODE = "PA_UNAUTHORIZED_RESULT_FROM_POLICIES"
 STATE_KEY = "catalog_competition_refresh.ml_block"

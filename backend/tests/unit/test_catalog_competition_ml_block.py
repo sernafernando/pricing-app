@@ -52,7 +52,7 @@ class TestOpen:
         db.add(_error_row("MLA3", first - timedelta(days=1), "HTTP 500"))
         db.commit()
 
-        with caplog.at_level(logging.WARNING, logger=ml_block.__name__):
+        with caplog.at_level(logging.WARNING, logger=ml_block.logger.name):
             ml_block.record_blocked(db, NOW)
             ml_block.record_blocked(db, NOW + timedelta(minutes=1))
         db.commit()
@@ -92,7 +92,7 @@ class TestClose:
     def test_reachable_closes_and_logs_once(self, closed, caplog) -> None:
         ml_block.record_blocked(closed, NOW)
         closed.commit()
-        with caplog.at_level(logging.WARNING, logger=ml_block.__name__):
+        with caplog.at_level(logging.WARNING, logger=ml_block.logger.name):
             ml_block.record_reachable(closed)
             ml_block.record_reachable(closed)
         closed.commit()
@@ -103,6 +103,6 @@ class TestClose:
         assert len(closed_logs) == 1
 
     def test_reachable_while_closed_writes_nothing(self, closed, caplog) -> None:
-        with caplog.at_level(logging.WARNING, logger=ml_block.__name__):
+        with caplog.at_level(logging.WARNING, logger=ml_block.logger.name):
             ml_block.record_reachable(closed)
         assert caplog.records == []

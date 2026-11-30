@@ -468,6 +468,25 @@ class TestRefrescarCompetenciaCatalogo:
         assert breaker.record_blocked.call_args.args[0] is db
         breaker.record_reachable.assert_not_called()
 
+    def test_breaker_is_recorded_after_the_wait_reputation_rollback(self) -> None:
+        """The rollback before the reputation enrich must not discard the breaker write."""
+        manager = MagicMock()
+        db = manager.db
+        client = MagicMock()
+        client.get_catalog_competition = AsyncMock(
+            return_value={"status": "error", "detail": "HTTP 403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES"}
+        )
+
+        with (
+            patch("app.services.ml_catalog_competition_service.ml_webhook_client", client),
+            patch("app.services.ml_catalog_competition_service.ml_block", manager.breaker),
+        ):
+            manager.breaker.is_block_detail.side_effect = lambda d: "PA_UNAUTHORIZED" in (d or "")
+            _run(refrescar_competencia_catalogo(db, ["MLA_BLK"], wait_reputation=True))
+
+        calls = [name for name, _args, _kwargs in manager.mock_calls]
+        assert calls.index("db.rollback") < calls.index("breaker.record_blocked") < calls.index("db.commit")
+
     def test_other_errors_leave_the_breaker_alone(self) -> None:
         db = MagicMock()
         client = MagicMock()
