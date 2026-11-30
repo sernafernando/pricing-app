@@ -110,18 +110,21 @@ def _first_blocked_answer(db: Session, now: datetime) -> datetime:
     return first if first.tzinfo else first.replace(tzinfo=timezone.utc)
 
 
+def _write(db: Session, value: dict) -> None:
+    """Write the state in its own SAVEPOINT, flushed here: two processes opening the breaker at once can
+    collide on the settings row, and that failure must not poison the caller's snapshot rows."""
+    with db.begin_nested():
+        settings_store.set_setting(STATE_KEY, value, UPDATED_BY, session=db)
+        db.flush()
+
+
 def record_blocked(db: Session, now: datetime) -> None:
     """ML answered with its policy block: open the breaker (logged once) or push its next probe."""
     try:
         block = current(db)
         next_probe_at = now + _retry(db)
         since = block.since if block is not None else _first_blocked_answer(db, now)
-        settings_store.set_setting(
-            STATE_KEY,
-            {"since": since.isoformat(), "next_probe_at": next_probe_at.isoformat()},
-            UPDATED_BY,
-            session=db,
-        )
+        _write(db, {"since": since.isoformat(), "next_probe_at": next_probe_at.isoformat()})
         if block is None:
             logger.warning(
                 "catalog competition: MercadoLibre blocks /products/{id}/items (%s) since %s; "
@@ -140,7 +143,7 @@ def record_reachable(db: Session) -> None:
         block = current(db)
         if block is None:
             return
-        settings_store.set_setting(STATE_KEY, {}, UPDATED_BY, session=db)
+        _write(db, {})
         logger.warning(
             "catalog competition: MercadoLibre returns competitors again; breaker CLOSED (blocked since %s)",
             block.since.isoformat(),

@@ -106,3 +106,22 @@ class TestClose:
         with caplog.at_level(logging.WARNING, logger=ml_block.logger.name):
             ml_block.record_reachable(closed)
         assert caplog.records == []
+
+
+class TestWriteFailure:
+    def test_a_failed_breaker_write_leaves_the_callers_transaction_usable(self, closed, monkeypatch) -> None:
+        """Two processes opening the breaker at once can collide on the settings row: the failed write is
+        contained in its own savepoint, so the snapshot rows of the same transaction still commit."""
+        db = closed
+
+        def colliding_write(key, value, updated_by, session=None):
+            session.add(MLCatalogCompetition(mla=None, fetch_status="error", competitors=[], competitor_count=0))
+            session.flush()
+
+        monkeypatch.setattr(ml_block.settings_store, "set_setting", colliding_write)
+
+        ml_block.record_blocked(db, NOW)
+        db.add(_error_row("MLA9", NOW, "HTTP 403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES"))
+        db.commit()
+
+        assert db.query(MLCatalogCompetition).filter(MLCatalogCompetition.mla == "MLA9").count() == 1
