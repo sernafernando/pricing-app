@@ -28,6 +28,10 @@ const TACTICALS = '/tacticals';
  * - `cobrar(id, body)`: `PUT /tacticals/{id}/cobranza`, saves its one collection record (`fecha_cobro` required; medio
  *   nota_credito | fondo_distribuidor | otro with nc_numero / distribuidor / otro_detalle; observaciones): "Cobrado".
  * - `deshacerCobro(id)`: `DELETE /tacticals/{id}/cobranza`, back to "Pendiente" (a 204 when there was none).
+ * - Collection documents (L46), images or PDFs on every medium, all with `<tipo>.gestionar`: `adjuntos(id)` lists them
+ *   (`[{ id, nombre_archivo, mime_type, tamano_bytes, subido_por_id, created_at }]`), `subirAdjuntos(id, files)` posts
+ *   up to 10 as multipart `archivos` (all or nothing: a 422 names the refused file), `abrirAdjunto(id, adjuntoId,
+ *   descargar)` answers the file as a Blob (inline or as a download) and `eliminarAdjunto(id, adjuntoId)` deletes one.
  * - `listar` also takes `cobranza` (`cobrados` | `pendientes`) and answers `kpis` (Pendientes / Cobrados over the
  *   other filters: `{ cantidad, montos: [{ moneda, monto }] }`).
  * - `buscarProductos(q)`: the catalog search Offset uses (`GET /buscar-productos-catalogo`, 2+ characters).
@@ -46,6 +50,15 @@ export const tacticalsAPI = {
   aprobar: (id) => api.post(`${TACTICALS}/${id}/aprobar`),
   cobrar: (id, body) => api.put(`${TACTICALS}/${id}/cobranza`, body),
   deshacerCobro: (id) => api.delete(`${TACTICALS}/${id}/cobranza`),
+  adjuntos: (id) => api.get(`${TACTICALS}/${id}/cobranza/adjuntos`),
+  subirAdjuntos: (id, files) => {
+    const form = new FormData();
+    files.forEach((file) => form.append('archivos', file));
+    return api.post(`${TACTICALS}/${id}/cobranza/adjuntos`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+  },
+  abrirAdjunto: (id, adjuntoId, descargar = false) =>
+    api.get(`${TACTICALS}/${id}/cobranza/adjuntos/${adjuntoId}`, { params: { descargar }, responseType: 'blob' }),
+  eliminarAdjunto: (id, adjuntoId) => api.delete(`${TACTICALS}/${id}/cobranza/adjuntos/${adjuntoId}`),
   buscarProductos: (q) => api.get('/buscar-productos-catalogo', { params: { q } }).then((r) => r.data ?? []),
   buscarFacturas: (q) => sellInAPI.operaciones(q ? { q } : {}).then((r) => r.data?.items ?? []),
 };
