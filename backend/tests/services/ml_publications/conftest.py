@@ -177,6 +177,8 @@ MLPUB_REVISIONS = (
     "20261117_ml_hay_mejores_criterios",
     # Boundaries prefetch_catalog_snapshots + flag_transition audit need these tables.
     "20260731_ml_catalog_competition",
+    # Snapshot source + price_to_win base data columns (catalog competition while ML blocks the list).
+    "20261130_catalog_competition_source",
     "20261117_ml_hay_mejores_audit",
 )
 

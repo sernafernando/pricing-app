@@ -496,7 +496,7 @@ class TestC2CatalogWinInListar(TestRankingConSellInOut):
                 c2_solo_markup_positivo=True,
             ),
         )
-        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot", lambda _db, _mla: object())
+        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot_ok", lambda _db, _mla: object())
         monkeypatch.setattr(hay_mejores, "min_rival_price_ars", lambda *_a, **_k: 950.0)
 
         assert listar_mejores_candidatas(
@@ -518,7 +518,7 @@ class TestC2CatalogWinInListar(TestRankingConSellInOut):
                 c2_solo_markup_positivo=True,
             ),
         )
-        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot", lambda _db, _mla: object())
+        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot_ok", lambda _db, _mla: object())
         monkeypatch.setattr(hay_mejores, "min_rival_price_ars", lambda *_a, **_k: 1200.0)
 
         assert (
@@ -538,7 +538,7 @@ class TestC2CatalogWinInListar(TestRankingConSellInOut):
             "get_criterios",
             lambda _db, mla: replace(default_criterios(mla), c2_activo=True),
         )
-        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot", lambda _db, _mla: None)
+        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot_ok", lambda _db, _mla: None)
         monkeypatch.setattr(hay_mejores, "min_rival_price_ars", lambda *_a, **_k: None)
 
         assert (
@@ -563,7 +563,7 @@ class TestC2CatalogWinInListar(TestRankingConSellInOut):
                 c2_solo_markup_positivo=True,
             ),
         )
-        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot", lambda _db, _mla: object())
+        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot_ok", lambda _db, _mla: object())
         monkeypatch.setattr(hay_mejores, "min_rival_price_ars", lambda *_a, **_k: 950.0)
 
         assert (
@@ -575,3 +575,61 @@ class TestC2CatalogWinInListar(TestRankingConSellInOut):
             )
             == []
         )
+
+
+class TestC2OnBaseCatalogData(TestRankingConSellInOut):
+    """While ML blocks the competitor list, C2 runs on BASE data: price_to_win, ptw status, winner."""
+
+    def _base(self, status="competing", ptw=950.0, winner_seller="777"):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            source="price_to_win",
+            ptw_status=status,
+            price_to_win_ars=Decimal(str(ptw)),
+            competitors=[{"item_id": "MLA9", "seller_id": winner_seller, "is_winner": True}],
+            fecha_consulta=None,
+        )
+
+    def _wire_c2(self, monkeypatch, snapshot, sellers_excluidos=()) -> None:
+        monkeypatch.setattr(
+            hay_mejores,
+            "get_criterios",
+            lambda _db, mla: replace(
+                default_criterios(mla),
+                c2_activo=True,
+                c2_solo_markup_positivo=True,
+                sellers_excluidos=list(sellers_excluidos),
+            ),
+        )
+        monkeypatch.setattr(hay_mejores, "obtener_ultimo_snapshot_ok", lambda _db, _mla: snapshot)
+        monkeypatch.setattr(
+            hay_mejores,
+            "min_rival_price_ars",
+            lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no rival ranking on base data")),
+        )
+
+    def _listar(self, price):
+        return listar_mejores_candidatas(
+            MagicMock(), "MLA1", [{"id": "A", "type": "SMART", "status": "candidate", "price": price}], 1000.0
+        )
+
+    def test_a_promo_at_the_price_to_win_is_a_c2_candidate(self, monkeypatch) -> None:
+        self._wire(monkeypatch, MarkupsDePrecio(12.0, None), {"A": (5.0, None)})
+        self._wire_c2(monkeypatch, self._base(ptw=950.0))
+        assert self._listar(950) == [("A", 950.0)]
+
+    def test_a_promo_above_the_price_to_win_is_not(self, monkeypatch) -> None:
+        self._wire(monkeypatch, MarkupsDePrecio(12.0, None), {"A": (5.0, None)})
+        self._wire_c2(monkeypatch, self._base(ptw=950.0))
+        assert self._listar(960) == []
+
+    def test_already_winning_keeps_c2_inert(self, monkeypatch) -> None:
+        self._wire(monkeypatch, MarkupsDePrecio(12.0, None), {"A": (5.0, None)})
+        self._wire_c2(monkeypatch, self._base(status="winning", ptw=950.0))
+        assert self._listar(940) == []
+
+    def test_an_excluded_winner_seller_keeps_c2_inert(self, monkeypatch) -> None:
+        self._wire(monkeypatch, MarkupsDePrecio(12.0, None), {"A": (5.0, None)})
+        self._wire_c2(monkeypatch, self._base(ptw=950.0), sellers_excluidos=["777"])
+        assert self._listar(940) == []

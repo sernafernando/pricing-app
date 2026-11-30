@@ -10,9 +10,9 @@ Gated by `catalog_competition_refresh.enabled` (kill switch overrides) and
 `catalog_competition_refresh.rate_per_min`. Shares the in-process ML `Pacer` with the
 other ML handlers. Inactive MLAs are dropped without calling the proxy.
 
-While MercadoLibre blocks the competitor list (`catalog_competition_ml_block`), the drain makes no
-call at all except one probe each retry period; a blocked answer puts its claim back untouched and
-ends the run, so the queue keeps every MLA that changed until ML lifts the block.
+While MercadoLibre blocks the competitor list (`catalog_competition_ml_block`), the drain keeps going:
+the service stores BASE data (price_to_win + buy-box winner) instead of the list, and asks for the
+list again on each due probe, so the full list comes back by itself when ML lifts the block.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from datetime import datetime, time as dtime, timedelta, timezone
 from typing import Any, Callable, Deque, Dict, Optional, Tuple
 
 from app.core import database
-from app.services import catalog_competition_ml_block as ml_block
 from app.services import catalog_competition_refresh_queue as queue
 from app.services.ml_catalog_competition_service import refrescar_competencia_catalogo
 from app.services.ml_publications import settings_store
@@ -48,8 +47,6 @@ _SETTING_KEYS = (
 _OK = "ok"
 _NOT_CATALOG = "not_catalog"
 _ERROR = "error"
-_BLOCKED = "blocked"
-STOPPED_ML_BLOCKED = "ml_blocked"
 
 
 def _utcnow() -> datetime:
@@ -93,9 +90,6 @@ class CatalogCompetitionRefreshHandler:
                 break
             now = _utcnow()
             with self._session_factory() as db:
-                if not ml_block.allows_call(now, db):
-                    stopped = STOPPED_ML_BLOCKED
-                    break
                 claim = queue.claim_one(db, now)
                 inactive = claim is not None and not is_active(db, claim.mla)
                 if claim is not None and inactive:
@@ -112,12 +106,6 @@ class CatalogCompetitionRefreshHandler:
                 break
             self._calls.append(self._monotonic())
             outcome = self._refresh(claim.mla)
-            if outcome == _BLOCKED:
-                # Not the MLA's fault: no attempt is spent, and nothing else is asked while ML blocks.
-                with self._session_factory() as db:
-                    queue.release(db, claim, _utcnow())
-                stopped = STOPPED_ML_BLOCKED
-                break
             self._settle(claim, outcome, detail)
         if stopped:
             detail["stopped"] = stopped
@@ -128,8 +116,7 @@ class CatalogCompetitionRefreshHandler:
 
         `refrescar_competencia_catalogo` does not raise on fetch failure: it stores a
         row with `fetch_status` in {ok, not_catalog, error}. Only `ok` settles as
-        success; `not_catalog` is dropped (retry cannot help); `error` reschedules;
-        ML's policy block is `blocked` (see `catalog_competition_ml_block`).
+        success; `not_catalog` is dropped (retry cannot help); `error` reschedules.
         """
         try:
             # Read the status while the session is open: the factory commits on exit,
@@ -138,11 +125,8 @@ class CatalogCompetitionRefreshHandler:
             with self._session_factory() as db:
                 rows = resolve_maybe_async(refrescar_competencia_catalogo(db, [mla]))
                 raw_status = rows[0].fetch_status if rows else None
-                blocked = bool(rows) and ml_block.is_block_detail(getattr(rows[0], "error_detail", None))
             if not rows:
                 return _ERROR
-            if blocked:
-                return _BLOCKED
             status = (raw_status or _ERROR).lower()
             if status == _OK:
                 return _OK

@@ -164,15 +164,13 @@ def open_breaker(probe_in: timedelta) -> None:
     )
 
 
-BLOCKED = SimpleNamespace(fetch_status="error", error_detail="HTTP 403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES")
-
-
 class TestMlBlock:
-    """ML blocks the competitor list: the queue keeps its rows and ML is not called until the probe is due."""
+    """ML blocks the competitor list: the drain keeps going, and the service stores BASE data
+    (price_to_win + buy-box winner) instead of the list. Covered there: test_catalog_competition_base_data."""
 
-    def test_open_breaker_calls_nothing_and_keeps_the_queue(self, env) -> None:
-        put(env, "MLA1")
-        put(env, "MLA2")
+    def test_open_breaker_keeps_draining_the_queue(self, env) -> None:
+        put(env, "MLA1", due_in=-20)
+        put(env, "MLA2", due_in=-10)
         open_breaker(timedelta(hours=2))
         handler = CatalogCompetitionRefreshHandler(session_factory=session_factory(env), pacer=Pacer(rate_per_sec=20))
         with (
@@ -183,45 +181,10 @@ class TestMlBlock:
             mock.patch("app.workers.handlers.catalog_competition_refresh.is_active", return_value=True),
         ):
             result = handler.run(ctx())
-        assert refresh.await_count == 0
-        assert result.detail["stopped"] == "ml_blocked"
-        assert pending_mlas(env) == {"MLA1", "MLA2"}
-        assert attempts(env, "MLA1") == 0
-
-    def test_due_probe_makes_one_call_and_releases_the_claim_while_still_blocked(self, env) -> None:
-        put(env, "MLA1", due_in=-20)
-        put(env, "MLA2", due_in=-10)
-        open_breaker(timedelta(seconds=-1))
-        handler = CatalogCompetitionRefreshHandler(session_factory=session_factory(env), pacer=Pacer(rate_per_sec=20))
-        with (
-            mock.patch(
-                "app.workers.handlers.catalog_competition_refresh.refrescar_competencia_catalogo",
-                new=mock.AsyncMock(return_value=[BLOCKED]),
-            ) as refresh,
-            mock.patch("app.workers.handlers.catalog_competition_refresh.is_active", return_value=True),
-        ):
-            result = handler.run(ctx())
-        assert refresh.await_count == 1
-        assert result.detail["stopped"] == "ml_blocked"
-        assert result.detail["failed"] == 0
-        assert pending_mlas(env) == {"MLA1", "MLA2"}
-        assert attempts(env, "MLA1") == 0
-
-    def test_blocked_answer_with_the_breaker_closed_stops_the_run_too(self, env) -> None:
-        put(env, "MLA1", due_in=-20)
-        put(env, "MLA2", due_in=-10)
-        handler = CatalogCompetitionRefreshHandler(session_factory=session_factory(env), pacer=Pacer(rate_per_sec=20))
-        with (
-            mock.patch(
-                "app.workers.handlers.catalog_competition_refresh.refrescar_competencia_catalogo",
-                new=mock.AsyncMock(return_value=[BLOCKED]),
-            ) as refresh,
-            mock.patch("app.workers.handlers.catalog_competition_refresh.is_active", return_value=True),
-        ):
-            result = handler.run(ctx())
-        assert refresh.await_count == 1
-        assert result.detail["stopped"] == "ml_blocked"
-        assert pending_mlas(env) == {"MLA1", "MLA2"}
+        assert refresh.await_count == 2
+        assert result.detail["refreshed"] == 2
+        assert "stopped" not in result.detail
+        assert pending_mlas(env) == set()
 
 
 class TestRealPersistence:

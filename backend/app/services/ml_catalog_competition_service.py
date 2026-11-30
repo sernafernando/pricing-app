@@ -36,7 +36,8 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -45,6 +46,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.logging import get_logger
 from app.models.ml_catalog_competition import MLCatalogCompetition
+from app.models.ml_publications import MlItemCompetition
 from app.services import catalog_competition_ml_block as ml_block
 from app.services.ml_promotions_pricing import (
     _markup_con_contexto,
@@ -62,6 +64,15 @@ logger = get_logger(__name__)
 # risk table: `/products/{id}/items` pagination is unverified, and a round
 # count like these is how silent truncation would show up.
 _SUSPICIOUS_ROUND_COUNTS = frozenset({10, 20, 50, 100})
+
+# Where a snapshot came from (`ml_catalog_competition.source`). A full list (items_api, or the
+# same list read from ML's web page through the side panel) beats BASE data while it is newer.
+SOURCE_ITEMS_API = "items_api"
+SOURCE_SIDE_PANEL = "side_panel"
+SOURCE_PRICE_TO_WIN = "price_to_win"
+# price_to_win v2 statuses where our listing already holds the buy box.
+PTW_ALREADY_WINS = frozenset({"winning", "sharing_first_place"})
+PTW_NOT_LISTED = "not_listed"
 
 
 def _normalize_installments(entry: Dict[str, Any]) -> str:
@@ -298,6 +309,7 @@ def _build_ok_row(db: Session, mla: str, payload: Dict[str, Any]) -> MLCatalogCo
         fecha_consulta=datetime.now(UTC),
         catalog_product_id=_bounded_str(payload.get("catalog_product_id"), 50),
         fetch_status="ok",
+        source=SOURCE_ITEMS_API,
         our_item_id=_bounded_str(our_entry.get("item_id") if our_entry is not None else None, 20),
         our_seller_id=our_seller_id,
         our_price=our_price,
@@ -310,7 +322,9 @@ def _build_ok_row(db: Session, mla: str, payload: Dict[str, Any]) -> MLCatalogCo
     )
 
 
-def _build_failed_row(mla: str, fetch_status: str, detail: Optional[str]) -> MLCatalogCompetition:
+def _build_failed_row(
+    mla: str, fetch_status: str, detail: Optional[str], *, source: str = SOURCE_ITEMS_API
+) -> MLCatalogCompetition:
     """Row for `not_catalog` / `error` outcomes: storing the failure IS the
     point — it lets a future cron record a no-op and lets the UI
     distinguish "no aplica" from "falló" instead of showing nothing.
@@ -324,6 +338,7 @@ def _build_failed_row(mla: str, fetch_status: str, detail: Optional[str]) -> MLC
         fecha_consulta=datetime.now(UTC),
         catalog_product_id=None,
         fetch_status=_bounded_str(fetch_status, 20) or "error",
+        source=source,
         our_item_id=None,
         our_seller_id=None,
         our_price=None,
@@ -336,16 +351,136 @@ def _build_failed_row(mla: str, fetch_status: str, detail: Optional[str]) -> MLC
     )
 
 
+def _stored_price_to_win(db: Session, mla: str, now: datetime) -> Optional[Dict[str, Any]]:
+    """The price_to_win v2 body the publications sync already stored (`ml_item_competition`),
+    when it is a good answer younger than the snapshot max age: one ML call saved per MLA."""
+    try:
+        row = db.get(MlItemCompetition, mla)
+    except Exception:  # noqa: BLE001 -- a missed reuse only costs one call
+        logger.warning("No se pudo leer price_to_win guardado de %s", mla, exc_info=True)
+        return None
+    if not isinstance(row, MlItemCompetition) or row.http_status != 200 or not isinstance(row.raw, dict):
+        return None
+    fetched_at = row.fetched_at
+    if fetched_at is None:
+        return None
+    if fetched_at.tzinfo is None:
+        fetched_at = fetched_at.replace(tzinfo=UTC)
+    if now - fetched_at > timedelta(seconds=CATALOG_SNAPSHOT_MAX_AGE_SECONDS):
+        return None
+    return row.raw
+
+
+def _winner_entry(
+    ptw: Dict[str, Any], product: Optional[Dict[str, Any]], tc_usd: Optional[float]
+) -> Optional[Dict[str, Any]]:
+    """The buy-box winner, in the same entry shape as a full-list competitor. price_to_win names
+    the winning item; `/products/{id}` `buy_box_winner` adds its seller (needed for exclusions)."""
+    ptw_winner = ptw.get("winner") if isinstance(ptw.get("winner"), dict) else {}
+    buy_box = (product or {}).get("buy_box_winner")
+    buy_box = buy_box if isinstance(buy_box, dict) else {}
+    item_id = ptw_winner.get("item_id") or buy_box.get("item_id")
+    if not item_id:
+        return None
+    same_item = buy_box.get("item_id") == item_id
+    price = (
+        ptw_winner.get("price") if ptw_winner.get("price") is not None else buy_box.get("price") if same_item else None
+    )
+    currency_id = ptw_winner.get("currency_id") or (buy_box.get("currency_id") if same_item else None)
+    return {
+        "item_id": _bounded_str(item_id, 20),
+        "seller_id": _bounded_str(buy_box.get("seller_id"), 32) if same_item else None,
+        "price": price,
+        "currency_id": currency_id,
+        "price_ars": _to_ars(price, currency_id, tc_usd),
+        "is_winner": True,
+    }
+
+
+async def _build_base_row(db: Session, mla: str, now: datetime) -> MLCatalogCompetition:
+    """BASE snapshot from the endpoints ML still answers: price_to_win v2 (reused from
+    `ml_item_competition` when fresh) and the buy-box winner of `/products/{cpid}`.
+    `competitors` holds only the winner; there is no ranking."""
+    ptw = _stored_price_to_win(db, mla, now) or await ml_webhook_client.get_price_to_win(mla)
+    if not ptw:
+        return _build_failed_row(mla, "error", "price_to_win unavailable", source=SOURCE_PRICE_TO_WIN)
+    status = ptw.get("status")
+    catalog_product_id = ptw.get("catalog_product_id")
+    if status == PTW_NOT_LISTED or not catalog_product_id:
+        reasons = ", ".join(str(r) for r in (ptw.get("reason") or []))
+        return _build_failed_row(
+            mla, "not_catalog", f"price_to_win: {status} {reasons}".strip(), source=SOURCE_PRICE_TO_WIN
+        )
+    product = await ml_webhook_client.get_catalog_product(catalog_product_id)
+    tc_usd = obtener_tipo_cambio_actual(db, "USD")
+    winner = _winner_entry(ptw, product, tc_usd)
+    competitors = [winner] if winner is not None else []
+    currency_id = ptw.get("currency_id")
+    canonical = json.dumps(
+        {"price_to_win": ptw, "buy_box_winner": (product or {}).get("buy_box_winner")}, sort_keys=True, default=str
+    )
+    return MLCatalogCompetition(
+        mla=mla,
+        fecha_consulta=now,
+        catalog_product_id=_bounded_str(catalog_product_id, 50),
+        fetch_status="ok",
+        source=SOURCE_PRICE_TO_WIN,
+        our_item_id=_bounded_str(mla, 20),
+        our_seller_id=None,
+        our_price=ptw.get("current_price"),
+        our_currency_id=_bounded_str(currency_id, 8),
+        our_bucket_key=None,
+        competitors=competitors,
+        competitor_count=len(competitors),
+        source_payload_hash=sha256(canonical.encode("utf-8")).hexdigest(),
+        error_detail=None,
+        ptw_status=_bounded_str(status, 30),
+        price_to_win=ptw.get("price_to_win"),
+        price_to_win_ars=_to_ars(ptw.get("price_to_win"), currency_id, tc_usd),
+    )
+
+
+def es_base(row: Any) -> bool:
+    """True for a BASE snapshot (price_to_win + winner, no competitor ranking)."""
+    return getattr(row, "source", None) == SOURCE_PRICE_TO_WIN
+
+
+@dataclass(frozen=True)
+class C2Base:
+    """C2 inputs from BASE data. `umbral`: a promo at or under it takes the buy box (ML's
+    price_to_win, which also weighs shipping and installments). None means C2 is inert."""
+
+    umbral: Optional[float]
+    ya_ganamos: bool
+
+
+def c2_desde_base(row: Any, *, sellers_excluidos: Sequence[str] | None = None) -> C2Base:
+    """C2 on BASE data. Without the ranking there is no "next rival": when the buy-box winner
+    is a seller the PM unchecked, C2 stays inert (fail-closed)."""
+    ya_ganamos = getattr(row, "ptw_status", None) in PTW_ALREADY_WINS
+    excluded = {str(x) for x in (sellers_excluidos or []) if x}
+    for entry in getattr(row, "competitors", None) or []:
+        if not isinstance(entry, dict) or not entry.get("is_winner"):
+            continue
+        if str(entry.get("seller_id") or "") in excluded or str(entry.get("item_id") or "") in excluded:
+            return C2Base(umbral=None, ya_ganamos=ya_ganamos)
+    value = getattr(row, "price_to_win_ars", None)
+    return C2Base(umbral=float(value) if value is not None else None, ya_ganamos=ya_ganamos)
+
+
 _SNAPSHOT_CACHE_KEY = "ml_catalog_competition_snapshot_cache"
 # C2/Auto require a fresh catalog (design: frescor obligatorio). Older → inert + enqueue refresh.
 CATALOG_SNAPSHOT_MAX_AGE_SECONDS = 24 * 3600
 
 
-def _session_snapshot_cache(db: Session) -> Dict[str, Optional[MLCatalogCompetition]]:
+_OK_SNAPSHOT_CACHE_KEY = "ml_catalog_competition_ok_snapshot_cache"
+
+
+def _session_snapshot_cache(db: Session, key: str = _SNAPSHOT_CACHE_KEY) -> Dict[str, Optional[MLCatalogCompetition]]:
     info = getattr(db, "info", None)
     if not isinstance(info, dict):
         return {}
-    return info.setdefault(_SNAPSHOT_CACHE_KEY, {})
+    return info.setdefault(key, {})
 
 
 def prefetch_catalog_snapshots(db: Session, mlas: Sequence[str]) -> Dict[str, Optional[MLCatalogCompetition]]:
@@ -366,12 +501,16 @@ def prefetch_catalog_snapshots(db: Session, mlas: Sequence[str]) -> Dict[str, Op
     if not isinstance(rows, list):
         rows = []
     latest: Dict[str, Optional[MLCatalogCompetition]] = {mla: None for mla in ids}
+    latest_ok: Dict[str, Optional[MLCatalogCompetition]] = {mla: None for mla in ids}
     for row in rows:
         if not isinstance(row, MLCatalogCompetition):
             continue
         if latest.get(row.mla) is None:
             latest[row.mla] = row
+        if row.fetch_status == "ok" and latest_ok.get(row.mla) is None:
+            latest_ok[row.mla] = row
     cache.update(latest)
+    _session_snapshot_cache(db, _OK_SNAPSHOT_CACHE_KEY).update(latest_ok)
     return latest
 
 
@@ -418,16 +557,24 @@ def obtener_ultimo_snapshot(db: Session, mla: str) -> Optional[MLCatalogCompetit
 
 
 def obtener_ultimo_snapshot_ok(db: Session, mla: str) -> Optional[MLCatalogCompetition]:
-    """Latest snapshot of `mla` that has competitors (`fetch_status='ok'`), or `None`.
+    """Latest snapshot of `mla` that has data (`fetch_status='ok'`), or `None`.
 
-    What the panel shows while MercadoLibre blocks the competitor list: the newest
-    rows are all errors then, and the last good one is still worth seeing."""
-    return (
+    This is the snapshot C2 uses (when fresh) and the panel shows under an error. Any source
+    counts, so the freshness rule is just "the newest good row": a full list (items_api or
+    side_panel) wins while it is newer than the BASE data, and newer BASE data wins over an
+    older list. Uses the prefetch cache when present."""
+    cache = _session_snapshot_cache(db, _OK_SNAPSHOT_CACHE_KEY)
+    if mla in cache:
+        return cache[mla]
+    row = (
         db.query(MLCatalogCompetition)
         .filter(MLCatalogCompetition.mla == mla, MLCatalogCompetition.fetch_status == "ok")
         .order_by(MLCatalogCompetition.fecha_consulta.desc())
         .first()
     )
+    if isinstance(getattr(db, "info", None), dict):
+        cache[mla] = row
+    return row
 
 
 def _our_competitor_entry(row: MLCatalogCompetition) -> Optional[Dict[str, Any]]:
@@ -839,6 +986,11 @@ async def refrescar_competencia_catalogo(
     # loop is over (after the optional rollback below, so it is not discarded).
     ml_reachable = False
     ml_blocked = False
+    now = datetime.now(UTC)
+    # The full list stays the first choice: it is asked whenever the breaker allows it (closed,
+    # or its probe due), so ML lifting the block brings it back with no code change. While ML
+    # blocks it, the snapshot is BASE data instead (`_build_base_row`).
+    ask_full_list = ml_block.allows_call(now, db)
 
     for mla in mlas:
         # A batch is expensive: each MLA costs 3+N calls through ml-webhook's
@@ -846,6 +998,10 @@ async def refrescar_competencia_catalogo(
         # loop, so ANY exception here would discard every row already paid
         # for — not just this MLA's. Degrade to an error row instead.
         try:
+            if not ask_full_list:
+                row = await _build_base_row(db, mla, now)
+                rows.append(row)
+                continue
             result = await ml_webhook_client.get_catalog_competition(mla)
             # `status` is normalised because it lands in a NOT NULL column:
             # persisting None would fail the commit for the whole batch.
@@ -856,8 +1012,13 @@ async def refrescar_competencia_catalogo(
                 ml_reachable = True
             else:
                 detail = (result or {}).get("detail")
-                row = _build_failed_row(mla, status, detail)
-                ml_blocked = ml_blocked or ml_block.is_block_detail(detail)
+                if ml_block.is_block_detail(detail):
+                    # One blocked answer is enough: the rest of the batch goes straight to BASE data.
+                    ml_blocked = True
+                    ask_full_list = False
+                    row = await _build_base_row(db, mla, now)
+                else:
+                    row = _build_failed_row(mla, status, detail)
         except Exception as e:  # noqa: BLE001 — one MLA must not sink the batch
             logger.exception("Fallo inesperado obteniendo competencia de catálogo para %s", mla)
             row = _build_failed_row(mla, "error", str(e)[:500])
