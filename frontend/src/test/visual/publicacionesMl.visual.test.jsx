@@ -1236,6 +1236,8 @@ describe('Publicaciones ML Producto view (visual)', () => {
         await showCost(plain);
         const plainHeight = rowWith(scrollerOf(), 'Router Archer AX55').getBoundingClientRect().height;
         plain.unmount();
+        // The column picks are saved per view: the next render starts from the defaults again, Costo hidden.
+        SAVED_LAYOUTS.clear();
 
         const rows = [{ ...PRODUCT_ROWS[0], ...COST_LINES }, ...PRODUCT_ROWS.slice(1)];
         const screen = await renderProducts({ width, height, theme, rows });
@@ -3493,7 +3495,7 @@ describe('Publicaciones ML panel, Promos tab of the S9 design (visual)', () => {
         // The trigger stays on the row's line, right of the card's top; the card spans the row under it.
         expect(rect(close).bottom).toBeLessThanOrEqual(rect(cardEl).top + 0.5);
         expect(rect(close).right).toBeGreaterThan(rect(cardEl).right - 40);
-        const price = screen.getByLabelText('Precio').element();
+        const price = screen.getByRole('spinbutton', { name: 'Precio' }).element();
         const stock = screen.getByLabelText('Stock a reservar').element();
         const markup = cardEl.querySelector('output');
         expect(price.value).toBe('73558.15');
