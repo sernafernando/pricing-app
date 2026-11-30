@@ -258,6 +258,8 @@ export function pickMejoresCandidatas(
     c2SoloMarkupPositivo = true,
     c2BuscaGanar = false,
     minRivalPrice = null,
+    // Base catalog data: the price to win is reached at or under it (full list: strictly under).
+    c2Inclusive = false,
   } = {},
 ) {
   const baseline = { nuestro_markup: baselineMarkup, markup_sell_in_out: baselineSellInOut };
@@ -274,7 +276,7 @@ export function pickMejoresCandidatas(
     const pasaC2 =
       c2BuscaGanar &&
       minRivalPrice != null &&
-      Number(price) < Number(minRivalPrice) &&
+      (c2Inclusive ? Number(price) <= Number(minRivalPrice) : Number(price) < Number(minRivalPrice)) &&
       markupPasaC2(candidateMarkup, { c2Activo, c2SoloMarkupPositivo }) &&
       pasaC1;
     return pasaClasico || pasaC2;

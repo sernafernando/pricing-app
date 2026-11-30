@@ -139,6 +139,14 @@ def catalog_win_con_precio(promo_price: Optional[float], min_rival_price: Option
     return float(promo_price) < float(min_rival_price)
 
 
+def catalog_win_base(promo_price: Optional[float], price_to_win: Optional[float]) -> bool:
+    """BASE catalog data: ML's price_to_win is the price that takes the buy box, so a promo at or
+    under it wins (no rival list to be strictly cheaper than)."""
+    if promo_price is None or price_to_win is None:
+        return False
+    return float(promo_price) <= float(price_to_win)
+
+
 def markup_pasa_c2(
     markup: Optional[float],
     *,
