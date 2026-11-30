@@ -83,7 +83,7 @@ def _insert(engine: Engine, componente: int, cantidad: str) -> None:
 
 def test_revises_the_current_head() -> None:
     module = _module()
-    assert (module.revision, module.down_revision) == (_REVISION, "20261126_costo_si_lista_mismo_dia")
+    assert (module.revision, module.down_revision) == (_REVISION, "20261130_tn_orders")
 
 
 @pytest.mark.postgres
