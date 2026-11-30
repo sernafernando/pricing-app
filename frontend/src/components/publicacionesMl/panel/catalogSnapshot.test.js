@@ -84,6 +84,12 @@ describe('c2DesdeSnapshot (full list vs base data)', () => {
     );
   });
 
+  it('base data: an unknown winner seller with exclusions keeps C2 inert (fail closed)', () => {
+    const snap = base({ winner: { item_id: 'MLA9', seller_id: null } });
+    expect(c2DesdeSnapshot(snap, 'MLA1', ['555'], 1000).minRivalPrice).toBeNull();
+    expect(c2DesdeSnapshot(snap, 'MLA1', [], 1000).minRivalPrice).toBe(950);
+  });
+
   it('base data: an excluded winner seller keeps C2 inert', () => {
     expect(c2DesdeSnapshot(base(), 'MLA1', ['777'], 1000)).toEqual({
       minRivalPrice: null,

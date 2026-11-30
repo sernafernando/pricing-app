@@ -25,7 +25,7 @@ from typing import Any, Callable, Deque, Dict, Optional, Tuple
 
 from app.core import database
 from app.services import catalog_competition_refresh_queue as queue
-from app.services.ml_catalog_competition_service import SOURCE_PRICE_TO_WIN, refrescar_competencia_catalogo
+from app.services.ml_catalog_competition_service import refrescar_competencia_catalogo
 from app.services.ml_publications import settings_store
 from app.services.ml_publications.pacing import DEADLINE, Pacer
 from app.services.promo_refresh_queue import is_active
@@ -105,17 +105,17 @@ class CatalogCompetitionRefreshHandler:
                 stopped = "deadline"
                 break
             self._calls.append(self._monotonic())
-            outcome, source = self._refresh(claim.mla)
-            if source == SOURCE_PRICE_TO_WIN:
-                # Base data costs a second ML call (price_to_win + /products/{cpid}).
+            outcome, calls = self._refresh(claim.mla)
+            # One call is already counted; base data costs more (list probe, price_to_win, /products).
+            for _ in range(calls - 1):
                 self._calls.append(self._monotonic())
             self._settle(claim, outcome, detail)
         if stopped:
             detail["stopped"] = stopped
         return JobResult(success=True, detail=detail)
 
-    def _refresh(self, mla: str) -> Tuple[str, Optional[str]]:
-        """Persist one snapshot; returns its settlement token and source. Never raises.
+    def _refresh(self, mla: str) -> Tuple[str, int]:
+        """Persist one snapshot; returns its settlement token and the ML calls it cost. Never raises.
 
         `refrescar_competencia_catalogo` does not raise on fetch failure: it stores a
         row with `fetch_status` in {ok, not_catalog, error}. Only `ok` settles as
@@ -128,18 +128,19 @@ class CatalogCompetitionRefreshHandler:
             with self._session_factory() as db:
                 rows = resolve_maybe_async(refrescar_competencia_catalogo(db, [mla]))
                 raw_status = rows[0].fetch_status if rows else None
-                source = getattr(rows[0], "source", None) if rows else None
+                calls = getattr(rows[0], "ml_calls", 1) if rows else 1
+            calls = calls if isinstance(calls, int) else 1
             if not rows:
-                return _ERROR, None
+                return _ERROR, calls
             status = (raw_status or _ERROR).lower()
             if status == _OK:
-                return _OK, source
+                return _OK, calls
             if status == _NOT_CATALOG:
-                return _NOT_CATALOG, source
-            return _ERROR, source
+                return _NOT_CATALOG, calls
+            return _ERROR, calls
         except Exception:  # noqa: BLE001
             logger.warning("catalog_competition_refresh: refresh failed for %s", mla, exc_info=True)
-            return _ERROR, None
+            return _ERROR, 1
 
     def _settle(self, claim: queue.Claim, outcome: str, detail: Dict[str, Any]) -> None:
         with self._session_factory() as db:

@@ -141,6 +141,20 @@ class TestBaseModeWhenBlocked:
         assert rows[0].competitors[0]["seller_id"] is None
 
 
+class TestCallCount:
+    def test_list_then_base_costs_three_calls(self) -> None:
+        rows, _ = _refresh(_client())
+        assert rows[0].ml_calls == 3
+
+    def test_base_with_a_stored_price_to_win_costs_one_call(self) -> None:
+        rows, _ = _refresh(_client(), allows=False, stored=PTW)
+        assert rows[0].ml_calls == 1
+
+    def test_full_list_costs_one_call(self) -> None:
+        rows, _ = _refresh(_client(items={"status": "ok", "payload": {"competitors": []}}))
+        assert rows[0].ml_calls == 1
+
+
 class TestSwitchBack:
     def test_when_ml_answers_the_list_again_it_is_used_and_no_base_call_is_made(self) -> None:
         client = _client(items={"status": "ok", "payload": {"competitors": []}})
@@ -206,6 +220,13 @@ class TestC2FromBase:
 
     def test_an_excluded_winner_item_makes_c2_inert(self) -> None:
         assert c2_desde_base(_base(), sellers_excluidos=["MLA9"]).umbral is None
+
+    def test_an_unknown_winner_seller_with_exclusions_is_inert(self) -> None:
+        """Without the winner's seller the exclusion cannot be checked: fail closed."""
+        assert c2_desde_base(_base(winner_seller=None), sellers_excluidos=["555"]).umbral is None
+
+    def test_an_unknown_winner_seller_without_exclusions_still_counts(self) -> None:
+        assert c2_desde_base(_base(winner_seller=None), sellers_excluidos=[]).umbral == 1000.0
 
     def test_no_price_to_win_is_inert(self) -> None:
         assert c2_desde_base(_base(ptw_ars=None), sellers_excluidos=[]).umbral is None

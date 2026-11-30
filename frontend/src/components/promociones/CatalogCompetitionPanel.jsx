@@ -57,7 +57,9 @@ function BaseDataView({ data, mla, fechaLabel, mlBlockedSince, refreshButton, re
           {fechaLabel ? `Última actualización del catálogo: ${fechaLabel}` : 'Sin fecha de consulta'}
         </span>
         {data.our_price != null && (
-          <span className={styles.treeNodeSummaryCounts}>Nuestro precio: {formatPrice(data.our_price)}</span>
+          <span className={styles.treeNodeSummaryCounts}>
+            Nuestro precio: {data.our_currency_id === 'USD' ? `US${formatPrice(data.our_price)}` : formatPrice(data.our_price)}
+          </span>
         )}
         {refreshButton}
         {refreshing && <span className={styles.provisionalPending}>Consultando…</span>}

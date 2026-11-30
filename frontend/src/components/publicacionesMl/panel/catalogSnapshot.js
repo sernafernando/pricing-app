@@ -50,9 +50,12 @@ export function c2DesdeSnapshot(snapshot, ourMla, sellersExcluidos = [], compare
   if (isBaseSnapshot(snapshot)) {
     const excluded = new Set((sellersExcluidos || []).map(String));
     const winner = snapshot.winner;
+    const sellerId = winner?.seller_id != null && winner.seller_id !== '' ? String(winner.seller_id) : '';
+    // An unknown winner seller cannot be checked against the exclusions: fail closed.
     const winnerExcluded =
       winner != null &&
-      ((winner.seller_id != null && excluded.has(String(winner.seller_id))) ||
+      ((excluded.size > 0 && !sellerId) ||
+        excluded.has(sellerId) ||
         (winner.item_id != null && excluded.has(String(winner.item_id))));
     const price = snapshot.price_to_win_ars;
     const minRivalPrice = winnerExcluded || price == null || !Number.isFinite(Number(price)) ? null : Number(price);

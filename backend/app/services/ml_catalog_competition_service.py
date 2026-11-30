@@ -398,20 +398,37 @@ def _winner_entry(
     }
 
 
+def _with_calls(row: MLCatalogCompetition, calls: int) -> MLCatalogCompetition:
+    """Tag `row` with the ML calls it cost (`ml_calls`, not a column): the refresh worker
+    counts them against its rate."""
+    row.ml_calls = calls
+    return row
+
+
 async def _build_base_row(db: Session, mla: str, now: datetime) -> MLCatalogCompetition:
     """BASE snapshot from the endpoints ML still answers: price_to_win v2 (reused from
     `ml_item_competition` when fresh) and the buy-box winner of `/products/{cpid}`.
     `competitors` holds only the winner; there is no ranking."""
-    ptw = _stored_price_to_win(db, mla, now) or await ml_webhook_client.get_price_to_win(mla)
+    calls = 0
+    ptw = _stored_price_to_win(db, mla, now)
+    if ptw is None:
+        calls += 1
+        ptw = await ml_webhook_client.get_price_to_win(mla)
     if not ptw:
-        return _build_failed_row(mla, "error", "price_to_win unavailable", source=SOURCE_PRICE_TO_WIN)
+        return _with_calls(
+            _build_failed_row(mla, "error", "price_to_win unavailable", source=SOURCE_PRICE_TO_WIN), calls
+        )
     status = ptw.get("status")
     catalog_product_id = ptw.get("catalog_product_id")
     if status == PTW_NOT_LISTED or not catalog_product_id:
         reasons = ", ".join(str(r) for r in (ptw.get("reason") or []))
-        return _build_failed_row(
-            mla, "not_catalog", f"price_to_win: {status} {reasons}".strip(), source=SOURCE_PRICE_TO_WIN
+        return _with_calls(
+            _build_failed_row(
+                mla, "not_catalog", f"price_to_win: {status} {reasons}".strip(), source=SOURCE_PRICE_TO_WIN
+            ),
+            calls,
         )
+    calls += 1
     product = await ml_webhook_client.get_catalog_product(catalog_product_id)
     tc_usd = obtener_tipo_cambio_actual(db, "USD")
     winner = _winner_entry(ptw, product, tc_usd)
@@ -420,7 +437,7 @@ async def _build_base_row(db: Session, mla: str, now: datetime) -> MLCatalogComp
     canonical = json.dumps(
         {"price_to_win": ptw, "buy_box_winner": (product or {}).get("buy_box_winner")}, sort_keys=True, default=str
     )
-    return MLCatalogCompetition(
+    row = MLCatalogCompetition(
         mla=mla,
         fecha_consulta=now,
         catalog_product_id=_bounded_str(catalog_product_id, 50),
@@ -439,6 +456,7 @@ async def _build_base_row(db: Session, mla: str, now: datetime) -> MLCatalogComp
         price_to_win=ptw.get("price_to_win"),
         price_to_win_ars=_to_ars(ptw.get("price_to_win"), currency_id, tc_usd),
     )
+    return _with_calls(row, calls)
 
 
 def es_base(row: Any) -> bool:
@@ -463,7 +481,9 @@ def c2_desde_base(row: Any, *, sellers_excluidos: Sequence[str] | None = None) -
     for entry in getattr(row, "competitors", None) or []:
         if not isinstance(entry, dict) or not entry.get("is_winner"):
             continue
-        if str(entry.get("seller_id") or "") in excluded or str(entry.get("item_id") or "") in excluded:
+        seller_id = str(entry.get("seller_id") or "")
+        # An unknown seller (the product read failed) cannot be checked against the exclusions.
+        if (excluded and not seller_id) or seller_id in excluded or str(entry.get("item_id") or "") in excluded:
             return C2Base(umbral=None, ya_ganamos=ya_ganamos)
     value = getattr(row, "price_to_win_ars", None)
     return C2Base(umbral=float(value) if value is not None else None, ya_ganamos=ya_ganamos)
@@ -1004,6 +1024,7 @@ async def refrescar_competencia_catalogo(
                 rows.append(row)
                 continue
             result = await ml_webhook_client.get_catalog_competition(mla)
+            list_calls = 1
             # `status` is normalised because it lands in a NOT NULL column:
             # persisting None would fail the commit for the whole batch.
             status = (result or {}).get("status") or "error"
@@ -1018,8 +1039,10 @@ async def refrescar_competencia_catalogo(
                     ml_blocked = True
                     ask_full_list = False
                     row = await _build_base_row(db, mla, now)
+                    list_calls += row.ml_calls
                 else:
                     row = _build_failed_row(mla, status, detail)
+            _with_calls(row, list_calls)
         except Exception as e:  # noqa: BLE001 — one MLA must not sink the batch
             logger.exception("Fallo inesperado obteniendo competencia de catálogo para %s", mla)
             row = _build_failed_row(mla, "error", str(e)[:500])

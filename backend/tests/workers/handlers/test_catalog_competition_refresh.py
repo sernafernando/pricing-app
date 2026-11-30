@@ -186,14 +186,14 @@ class TestMlBlock:
         assert "stopped" not in result.detail
         assert pending_mlas(env) == set()
 
-    def test_a_base_refresh_counts_two_calls_against_the_rate(self, env) -> None:
+    def test_a_base_refresh_counts_its_calls_against_the_rate(self, env) -> None:
         from app.services.ml_publications.settings_store import set_setting
 
         set_setting("catalog_competition_refresh.rate_per_min", 2, "test")
         put(env, "MLA1", due_in=-20)
         put(env, "MLA2", due_in=-10)
         handler = CatalogCompetitionRefreshHandler(session_factory=session_factory(env), pacer=Pacer(rate_per_sec=20))
-        base_row = SimpleNamespace(fetch_status="ok", source="price_to_win", error_detail=None)
+        base_row = SimpleNamespace(fetch_status="ok", source="price_to_win", error_detail=None, ml_calls=2)
         with (
             mock.patch(
                 "app.workers.handlers.catalog_competition_refresh.refrescar_competencia_catalogo",

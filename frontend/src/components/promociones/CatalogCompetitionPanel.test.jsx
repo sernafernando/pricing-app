@@ -144,6 +144,25 @@ describe('CatalogCompetitionPanel', () => {
     expect(screen.queryByText(/Sin competidores/)).not.toBeInTheDocument();
   });
 
+  it('base data: our price in dollars says so', async () => {
+    promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({
+      data: {
+        mla: 'MLA001',
+        fetch_status: 'ok',
+        source: 'price_to_win',
+        fecha_consulta: '2026-11-30T12:00:00Z',
+        our_price: 150,
+        our_currency_id: 'USD',
+        ptw_status: 'competing',
+        undercutting: [],
+        same_bucket: [],
+      },
+    });
+
+    renderPanel();
+    await waitFor(() => expect(screen.getByText(/Nuestro precio: US\$150/)).toBeInTheDocument());
+  });
+
   it('base data while we hold the buy box: says so', async () => {
     promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({
       data: {
