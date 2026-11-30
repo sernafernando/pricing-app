@@ -168,6 +168,32 @@ class TestGetCatalogCompetition:
 
         assert result["status"] == "error"
 
+    def test_403_keeps_mls_upstream_code_in_the_detail(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """ML's policy block must survive the proxy: the breaker and the panel key on its code."""
+        body = (
+            "<div class='alert alert-danger m-4'>No se pudieron obtener competidores: "
+            '{"blocked_by":"PolicyAgent","code":"PA_UNAUTHORIZED_RESULT_FROM_POLICIES","status":403}</div>'
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(403, content=body.encode(), headers={"content-type": "text/html"})
+
+        _patch_client(monkeypatch, httpx.MockTransport(handler))
+
+        result = asyncio.run(MLWebhookClient().get_catalog_competition("MLA_403"))
+
+        assert result == {"status": "error", "detail": "HTTP 403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES"}
+
+    def test_error_without_upstream_code_keeps_the_bare_status(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(502, content=b"bad gateway", headers={"content-type": "text/html"})
+
+        _patch_client(monkeypatch, httpx.MockTransport(handler))
+
+        result = asyncio.run(MLWebhookClient().get_catalog_competition("MLA_502"))
+
+        assert result == {"status": "error", "detail": "HTTP 502"}
+
     def test_timeout_returns_error_never_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             raise httpx.TimeoutException("boom", request=request)

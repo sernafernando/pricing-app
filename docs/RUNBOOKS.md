@@ -1308,6 +1308,27 @@ the panel refresh), paced with the shared ML `Pacer`.
 - **Disable:** `ml_pub_settings` key `catalog_competition_refresh.enabled=false`,
   or `ML_PUB_KILL_SWITCH=true` (env-only, forces every `*.enabled` off).
 - **Rate:** `catalog_competition_refresh.rate_per_min` (env default 10/min).
+- **ML block breaker:** since 2026-11-23 ML answers `/products/{id}/items` with
+  `403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES` (PolicyAgent, also without a token). The
+  first such answer opens a breaker stored in `ml_pub_settings`
+  (`catalog_competition_refresh.ml_block`, `{"since", "next_probe_at"}`; `{}` = closed):
+  the list is not asked while it is open (refreshes store base data, below); one probe
+  for the list goes through every `catalog_competition_refresh.ml_block_retry_hours`
+  (env default 3). An `ok` list fetch closes it. Open/close are logged once
+  (`breaker OPEN` / `breaker CLOSED`). The read/refresh endpoints serve the newest `ok`
+  snapshot when the latest row is an error (always, the same one C2 reads) and add
+  `ml_blocked_since` while the breaker is open. Force-close: set the key to `{}`.
+- **Base data while blocked:** with the breaker open (or after a blocked answer), each
+  refresh stores a `source='price_to_win'` snapshot instead of the list: price_to_win v2
+  (reused from `ml_item_competition` when it is <30 min old, else read through the render
+  proxy) plus the buy-box winner of `/products/{cpid}` (gives the winner's seller_id).
+  `competitors` holds only the winner; `ptw_status`, `price_to_win(_ars)` are columns.
+  The drain keeps going while the breaker is open; each refresh counts its real ML calls
+  against `rate_per_min` (up to 3: list probe + price_to_win + `/products`; `not_listed`
+  skips `/products`). The list is asked again on each due probe. C2 reads the newest `ok` snapshot of any source (fresh = <24h): on base
+  data the threshold is `price_to_win_ars` (inclusive), `winning`/`sharing_first_place`
+  means we already win, and an excluded winner seller keeps C2 inert. `side_panel`
+  rows (the full list read from ML's web page) have the same shape as `items_api`.
 
 ### Hay mejores — exclusion (`hay_mejores_excluido`)
 

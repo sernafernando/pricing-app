@@ -14,6 +14,10 @@ Arriba hay nueve pestañas: **General**, **Empresas**, **Comisiones**, **Subcate
 
 En **General** se puede sincronizar todo (tipo de cambio, productos ERP, etc.) y hay limpieza masiva de rebate/web transferencia (con confirmación por palabra). En las demás pestañas se gestionan empresas, comisiones, subcategorías, constantes de pricing, tiendas oficiales, permisos de usuarios y roles.
 
+### Usuarios: notificaciones que recibe
+
+Al elegir un usuario, debajo de sus permisos aparece **Notificaciones que recibe**: cada tipo de notificación con **Recibe** / **No recibe**. Silenciar un tipo hace que dejen de crearse esas notificaciones para ese usuario y marca como leídas las que tenía sin leer; activarlo lo suma aunque su rol no lo reciba. Solo se ve con el permiso **Gestionar notificaciones de cualquier usuario** (notificaciones.gestionar). Cada usuario ve sus propias preferencias en **Notificaciones → Preferencias** y solo las cambia con **Gestionar mis notificaciones** (notificaciones.gestionar_propias).
+
 ### Marcas sin stock
 
 Una marca sin ningún producto en stock no aparece en los filtros ni en los selectores de marca de ninguna pantalla. Sus productos, ventas e historial se siguen viendo; solo deja de ofrecerse como opción. Si un filtro guardado o un link ya la tiene elegida, el filtro sigue funcionando y la marca se ve tildada.

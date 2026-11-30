@@ -29,6 +29,7 @@ from app.models.ml_costo_si import MlCostoSiDirty
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.models.notificacion import Notificacion
+from app.models.notificacion_suscripcion import NotificacionSuscripcion
 from app.models.offset_ganancia import OffsetGanancia
 from app.models.offset_grupo import OffsetGrupo
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
@@ -92,6 +93,7 @@ TABLES = [
     OffsetIndividualConsumo.__table__,
     OffsetIndividualResumen.__table__,
     Notificacion.__table__,
+    NotificacionSuscripcion.__table__,  # the markup fan-out reads who muted markup_bajo
     PricingConstants.__table__,
     MarcaPM.__table__,
     MlCostoSiDirty.__table__,  # the ML sales callback (`despues/ml_ventas`) queues here on every dispatch

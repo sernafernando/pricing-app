@@ -536,3 +536,8 @@
   color: var(--tone-danger-fg);
   font-size: 14px;
 }
+
+/* Bandeja / Preferencias switch under the header. */
+.seccion {
+  margin-bottom: var(--space-4);
+}

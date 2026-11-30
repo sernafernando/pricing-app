@@ -9,6 +9,10 @@ panel's refresh button). No UI; runs in the ML worker.
 Gated by `catalog_competition_refresh.enabled` (kill switch overrides) and
 `catalog_competition_refresh.rate_per_min`. Shares the in-process ML `Pacer` with the
 other ML handlers. Inactive MLAs are dropped without calling the proxy.
+
+While MercadoLibre blocks the competitor list (`catalog_competition_ml_block`), the drain keeps going:
+the service stores BASE data (price_to_win + buy-box winner) instead of the list, and asks for the
+list again on each due probe, so the full list comes back by itself when ML lifts the block.
 """
 
 from __future__ import annotations
@@ -101,13 +105,17 @@ class CatalogCompetitionRefreshHandler:
                 stopped = "deadline"
                 break
             self._calls.append(self._monotonic())
-            self._settle(claim, self._refresh(claim.mla), detail)
+            outcome, calls = self._refresh(claim.mla)
+            # One call is already counted; base data costs more (list probe, price_to_win, /products).
+            for _ in range(calls - 1):
+                self._calls.append(self._monotonic())
+            self._settle(claim, outcome, detail)
         if stopped:
             detail["stopped"] = stopped
         return JobResult(success=True, detail=detail)
 
-    def _refresh(self, mla: str) -> str:
-        """Persist one snapshot. Never raises.
+    def _refresh(self, mla: str) -> Tuple[str, int]:
+        """Persist one snapshot; returns its settlement token and the ML calls it cost. Never raises.
 
         `refrescar_competencia_catalogo` does not raise on fetch failure: it stores a
         row with `fetch_status` in {ok, not_catalog, error}. Only `ok` settles as
@@ -120,17 +128,19 @@ class CatalogCompetitionRefreshHandler:
             with self._session_factory() as db:
                 rows = resolve_maybe_async(refrescar_competencia_catalogo(db, [mla]))
                 raw_status = rows[0].fetch_status if rows else None
+                calls = getattr(rows[0], "ml_calls", 1) if rows else 1
+            calls = calls if isinstance(calls, int) else 1
             if not rows:
-                return _ERROR
+                return _ERROR, calls
             status = (raw_status or _ERROR).lower()
             if status == _OK:
-                return _OK
+                return _OK, calls
             if status == _NOT_CATALOG:
-                return _NOT_CATALOG
-            return _ERROR
+                return _NOT_CATALOG, calls
+            return _ERROR, calls
         except Exception:  # noqa: BLE001
             logger.warning("catalog_competition_refresh: refresh failed for %s", mla, exc_info=True)
-            return _ERROR
+            return _ERROR, 1
 
     def _settle(self, claim: queue.Claim, outcome: str, detail: Dict[str, Any]) -> None:
         with self._session_factory() as db:

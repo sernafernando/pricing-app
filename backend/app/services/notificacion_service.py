@@ -15,6 +15,7 @@ from decimal import Decimal
 from app.models.notificacion import Notificacion, SeveridadNotificacion, EstadoNotificacion
 from app.models.notificacion_ignorada import NotificacionIgnorada
 from app.models.usuario import Usuario
+from app.services.notificacion_suscripciones import aplicar_suscripciones, esta_silenciada
 
 logger = logging.getLogger(__name__)
 
@@ -103,9 +104,10 @@ def crear_notificaciones_para_permisos(
     Returns:
         Lista de `Notificacion` agregadas a la sesión (aún sin flush/commit).
     """
-    destinatarios = resolver_usuarios_con_algun_permiso(
+    destinatarios = aplicar_suscripciones(
         session,
-        permisos_requeridos=permisos_requeridos,
+        tipo,
+        resolver_usuarios_con_algun_permiso(session, permisos_requeridos=permisos_requeridos),
     )
     if not destinatarios:
         logger.warning(
@@ -302,6 +304,10 @@ class NotificacionService:
                 f"Notificación ignorada: tipo={tipo}, user_id={user_id}, "
                 f"item_id={item_id}, markup={markup_real} (regla de ignorar activa)"
             )
+            return None
+
+        if esta_silenciada(self.db, user_id, tipo):
+            logger.info(f"Notificación silenciada por suscripción: tipo={tipo}, user_id={user_id}")
             return None
 
         # Calcular severidad si no se proveyó

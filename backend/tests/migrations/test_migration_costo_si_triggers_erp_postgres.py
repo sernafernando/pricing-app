@@ -22,7 +22,7 @@ from tests.services.sell._schema import throwaway_schema
 
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _REVISION = "20261126_costo_si_triggers_erp"
-_ANTERIOR = "20261126_combo_componentes_cantidad_negativa"
+_ANTERIOR = "20261126_notificacion_suscripciones"
 _ERP = {"costo_si_erp_ct", "costo_si_erp_item"}
 
 
@@ -48,7 +48,7 @@ def migrada() -> Iterator[Engine]:
         yield engine
 
 
-def test_it_chains_on_the_negative_combo_quantity_revision_and_reaches_the_head() -> None:
+def test_it_chains_on_the_subscription_notifications_revision_and_reaches_the_head() -> None:
     config = Config(os.path.join(_BACKEND_ROOT, "alembic.ini"))
     config.set_main_option("script_location", os.path.join(_BACKEND_ROOT, "alembic"))
     script = ScriptDirectory.from_config(config)

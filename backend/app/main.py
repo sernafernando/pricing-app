@@ -35,6 +35,7 @@ from app.api.endpoints import (
     tn_measurement_profiles,
     gbp_parser,
     notificaciones,
+    notificacion_suscripciones,
     offsets_ganancia,
     rentabilidad,
     rentabilidad_fuera,
@@ -389,6 +390,7 @@ app.include_router(tienda_nube.router, prefix="/api/tienda-nube", tags=["tienda-
 app.include_router(tienda_nube_reconcile.router, prefix="/api", tags=["tienda-nube-reconcile"])
 app.include_router(tn_measurement_profiles.router, prefix="/api", tags=["tn-measurement-profiles"])
 app.include_router(gbp_parser.router, prefix="/api", tags=["gbp-parser"])
+app.include_router(notificacion_suscripciones.router, prefix="/api", tags=["notificaciones"])
 app.include_router(notificaciones.router, prefix="/api", tags=["notificaciones"])
 app.include_router(offsets_ganancia.router, prefix="/api", tags=["offsets-ganancia"])
 app.include_router(rentabilidad.router, prefix="/api", tags=["rentabilidad"])

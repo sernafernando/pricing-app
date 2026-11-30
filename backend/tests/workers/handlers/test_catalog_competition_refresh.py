@@ -149,6 +149,63 @@ class TestDrain:
         assert pending_mlas(env) == set()
 
 
+def attempts(engine, mla: str) -> int:
+    with engine.connect() as conn:
+        return conn.execute(
+            text("SELECT attempts FROM catalog_competition_refresh_pending WHERE mla = :m"), {"m": mla}
+        ).scalar_one()
+
+
+def open_breaker(probe_in: timedelta) -> None:
+    set_setting(
+        "catalog_competition_refresh.ml_block",
+        {"since": "2026-11-23T17:22:42+00:00", "next_probe_at": (now() + probe_in).isoformat()},
+        "test",
+    )
+
+
+class TestMlBlock:
+    """ML blocks the competitor list: the drain keeps going, and the service stores BASE data
+    (price_to_win + buy-box winner) instead of the list. Covered there: test_catalog_competition_base_data."""
+
+    def test_open_breaker_keeps_draining_the_queue(self, env) -> None:
+        put(env, "MLA1", due_in=-20)
+        put(env, "MLA2", due_in=-10)
+        open_breaker(timedelta(hours=2))
+        handler = CatalogCompetitionRefreshHandler(session_factory=session_factory(env), pacer=Pacer(rate_per_sec=20))
+        with (
+            mock.patch(
+                "app.workers.handlers.catalog_competition_refresh.refrescar_competencia_catalogo",
+                new=mock.AsyncMock(return_value=[_row("ok")]),
+            ) as refresh,
+            mock.patch("app.workers.handlers.catalog_competition_refresh.is_active", return_value=True),
+        ):
+            result = handler.run(ctx())
+        assert refresh.await_count == 2
+        assert result.detail["refreshed"] == 2
+        assert "stopped" not in result.detail
+        assert pending_mlas(env) == set()
+
+    def test_a_base_refresh_counts_its_calls_against_the_rate(self, env) -> None:
+        from app.services.ml_publications.settings_store import set_setting
+
+        set_setting("catalog_competition_refresh.rate_per_min", 2, "test")
+        put(env, "MLA1", due_in=-20)
+        put(env, "MLA2", due_in=-10)
+        handler = CatalogCompetitionRefreshHandler(session_factory=session_factory(env), pacer=Pacer(rate_per_sec=20))
+        base_row = SimpleNamespace(fetch_status="ok", source="price_to_win", error_detail=None, ml_calls=2)
+        with (
+            mock.patch(
+                "app.workers.handlers.catalog_competition_refresh.refrescar_competencia_catalogo",
+                new=mock.AsyncMock(return_value=[base_row]),
+            ) as refresh,
+            mock.patch("app.workers.handlers.catalog_competition_refresh.is_active", return_value=True),
+        ):
+            result = handler.run(ctx())
+        assert refresh.await_count == 1
+        assert result.detail["stopped"] == "rate_cap"
+
+
 class TestRealPersistence:
     """Regression: the real `refrescar_competencia_catalogo` persists ORM rows that the
     session commit expires; reading them after the session closes raised

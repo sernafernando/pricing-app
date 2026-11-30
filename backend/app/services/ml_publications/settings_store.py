@@ -102,6 +102,15 @@ def _json_object(value: Any) -> bool:
     return isinstance(value, dict)
 
 
+def _ml_block_state(value: Any) -> bool:
+    """`{}` (closed) or `{"since": iso, "next_probe_at": iso}` (open); see `catalog_competition_ml_block`."""
+    return (
+        isinstance(value, dict)
+        and set(value) <= {"since", "next_probe_at"}
+        and all(isinstance(v, str) for v in value.values())
+    )
+
+
 _FLAGS = (
     "refresh",
     "intake",
@@ -136,6 +145,10 @@ SETTING_DEFS: Dict[str, _Def] = {
     "promo_refresh.rate_per_min": _Def("ML_PUB_PROMO_REFRESH_RATE_PER_MIN", _int_between(1, 120)),
     "catalog_competition_refresh.rate_per_min": _Def(
         "ML_PUB_CATALOG_COMPETITION_REFRESH_RATE_PER_MIN", _int_between(1, 120)
+    ),
+    "catalog_competition_refresh.ml_block": _Def("ML_PUB_CATALOG_COMPETITION_ML_BLOCK", _ml_block_state),
+    "catalog_competition_refresh.ml_block_retry_hours": _Def(
+        "ML_PUB_CATALOG_COMPETITION_ML_BLOCK_RETRY_HOURS", _int_between(1, 48)
     ),
     "bulk_max_ids": _Def("ML_PUB_BULK_MAX_IDS", _int_between(1, 20)),
     "refresh.runners": _Def("ML_PUB_REFRESH_RUNNERS", _int_between(1, 8)),

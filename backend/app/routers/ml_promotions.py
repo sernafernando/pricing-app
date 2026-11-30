@@ -31,8 +31,14 @@ from app.models.ml_publications import MlItemSellerPromotions
 from app.models.usuario import Usuario
 from app.services.ml_hay_mejores_audit_service import latest_auto_fail_message
 from app.services.ml_publications import admin as ml_pub_admin
+from app.services import catalog_competition_ml_block as ml_block
 from app.services.ml_catalog_competition_service import (
+    SOURCE_ITEMS_API,
+    SOURCE_PRICE_TO_WIN,
+    SOURCE_SIDE_PANEL,
+    es_base,
     obtener_ultimo_snapshot,
+    obtener_ultimo_snapshot_ok,
     refrescar_competencia_catalogo,
     same_bucket_competitors,
     undercutting_competitors,
@@ -390,6 +396,18 @@ class CatalogCompetitionSnapshot(BaseModel):
     """Full same-bucket ranking (any price), sorted cheapest-first — publication
     panel Ver competencia column 2. Does not replace `undercutting`."""
     error_detail: Optional[str] = None
+    ml_blocked_since: Optional[datetime] = None
+    """Set while MercadoLibre blocks the competitor list (403 PolicyAgent): when it started.
+    The snapshot is then the last `ok` one, when there is any."""
+    source: Literal[SOURCE_ITEMS_API, SOURCE_SIDE_PANEL, SOURCE_PRICE_TO_WIN] = SOURCE_ITEMS_API
+    """`items_api` / `side_panel`: the full competitor list. `price_to_win`: BASE data while ML
+    blocks the list: no ranking, only `winner`, `ptw_status` and `price_to_win_ars`."""
+    ptw_status: Optional[str] = None
+    """price_to_win v2 status of our listing: competing, winning, sharing_first_place, listed."""
+    price_to_win_ars: Optional[float] = None
+    """The price ML says takes the buy box (it also weighs shipping and installments)."""
+    winner: Optional[CatalogCompetitorPrice] = None
+    """The buy-box winner, BASE data only."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -441,6 +459,8 @@ def _snapshot_to_response(mla: str, row: Optional[Any], db: Optional[Session] = 
     is refreshed to today's sell in / sell out (promos-panel basis)."""
     if row is None:
         return CatalogCompetitionSnapshot(mla=mla, fetch_status="never")
+    if es_base(row):
+        return _base_snapshot_response(mla, row)
     undercutting = [_to_competitor_price(c) for c in undercutting_competitors(row)]
     same_bucket = [_to_competitor_price(c) for c in same_bucket_competitors(row)]
     if db is not None:
@@ -457,7 +477,43 @@ def _snapshot_to_response(mla: str, row: Optional[Any], db: Optional[Session] = 
         undercutting=undercutting,
         same_bucket=same_bucket,
         error_detail=row.error_detail,
+        source=getattr(row, "source", None) or SOURCE_ITEMS_API,
     )
+
+
+def _base_snapshot_response(mla: str, row: Any) -> CatalogCompetitionSnapshot:
+    """BASE snapshot (price_to_win + buy-box winner): no ranking to show, only who wins and at what price."""
+    winner = next((c for c in (row.competitors or []) if isinstance(c, dict) and c.get("is_winner")), None)
+    return CatalogCompetitionSnapshot(
+        mla=mla,
+        fetch_status=row.fetch_status,
+        fecha_consulta=row.fecha_consulta,
+        our_price=float(row.our_price) if row.our_price is not None else None,
+        our_currency_id=row.our_currency_id,
+        competitor_count=row.competitor_count,
+        error_detail=row.error_detail,
+        source=row.source,
+        ptw_status=row.ptw_status,
+        price_to_win_ars=float(row.price_to_win_ars) if row.price_to_win_ars is not None else None,
+        winner=_to_competitor_price(winner) if winner is not None else None,
+    )
+
+
+def _competencia_response(db: Session, mla: str, latest: Optional[Any]) -> CatalogCompetitionSnapshot:
+    """Response for the read and refresh endpoints. An error row is replaced by the last good
+    snapshot when there is one: the same snapshot C2 reads (`obtener_ultimo_snapshot_ok`), so a
+    failed fetch never makes the panel and the hay_mejores flag decide on different data. A
+    `not_catalog` row is a fact about the listing and is shown as is; C2 is inert on it too
+    (`obtener_snapshot_c2`). While MercadoLibre blocks the competitor
+    list, the block date is attached too."""
+    shown = latest
+    if latest is None or latest.fetch_status == "error":
+        shown = obtener_ultimo_snapshot_ok(db, mla) or latest
+    response = _snapshot_to_response(mla, shown, db=db)
+    block = ml_block.current(db)
+    if block is not None:
+        response.ml_blocked_since = block.since
+    return response
 
 
 # ── Write outcome -> HTTP status mapping ─────────────────────────
@@ -1247,10 +1303,16 @@ def obtener_competencia_catalogo(
     nosotros (product decision #6, spec C2.6) — el frontend nunca
     recalcula bucket, conversión de moneda ni markup.
 
+    Una foto con error se reemplaza por la última buena (la misma que usa C2,
+    así panel y flag no deciden con datos distintos); la fecha de la foto dice
+    de cuándo es. Mientras MercadoLibre bloquea la lista de competidores (403
+    PolicyAgent, `catalog_competition_ml_block`) la respuesta trae además
+    `ml_blocked_since`, y la foto puede ser de datos base (`source=price_to_win`).
+
     Requiere permiso: promos.ver
     """
     row = obtener_ultimo_snapshot(db, mla_id)
-    return _snapshot_to_response(mla_id, row, db=db)
+    return _competencia_response(db, mla_id, row)
 
 
 @router.post("/catalogo-competencia/{mla_id}/refresh", response_model=CatalogCompetitionSnapshot)
@@ -1282,4 +1344,4 @@ def refrescar_competencia_catalogo_item(
     """
     rows = resolve_maybe_async(refrescar_competencia_catalogo(db, [mla_id]))
     row = rows[0] if rows else None
-    return _snapshot_to_response(mla_id, row, db=db)
+    return _competencia_response(db, mla_id, row)

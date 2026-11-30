@@ -292,6 +292,17 @@ class OrderFetch:
     payload: Optional[Dict] = None
 
 
+# Catalog ids reach the proxy's `resource=` path: only a plain MLA id is ever interpolated.
+_ML_ID_RE = re.compile(r"MLA\d+", re.ASCII)
+_UPSTREAM_CODE_RE = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_]+)"')
+
+
+def upstream_code(body: Optional[str]) -> Optional[str]:
+    """ML's error `code` inside a proxy error body (HTML wrapping ML's JSON), or None."""
+    match = _UPSTREAM_CODE_RE.search(body or "")
+    return match.group(1) if match else None
+
+
 class MLWebhookClient:
     """Cliente para el servicio ml-webhook que consulta la API de MercadoLibre"""
 
@@ -444,7 +455,11 @@ class MLWebhookClient:
                 f"Error obteniendo competencia de catálogo para {mla_id}: "
                 f"HTTP {response.status_code}: {response.text[:200]}"
             )
-            return {"status": "error", "detail": f"HTTP {response.status_code}"}
+            # ML's own error code (e.g. PA_UNAUTHORIZED_RESULT_FROM_POLICIES) is kept: the catalog
+            # competition breaker and the panel key on it.
+            code = upstream_code(response.text)
+            detail = f"HTTP {response.status_code} {code}" if code else f"HTTP {response.status_code}"
+            return {"status": "error", "detail": detail}
 
         content_type = response.headers.get("content-type") or ""
         if "application/json" not in content_type:
@@ -464,6 +479,46 @@ class MLWebhookClient:
             return {"status": "error", "detail": "unparseable json"}
 
         return {"status": "ok", "payload": payload}
+
+    async def _render_json(self, resource: str, what: str) -> Optional[Dict]:
+        """GET `resource` through the `render` proxy as JSON. None on any failure."""
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    f"{self.base_url}/api/ml/render", params={"resource": resource, "format": "json"}
+                )
+            if response.status_code != 200:
+                logger.warning(f"{what}: HTTP {response.status_code}")
+                return None
+            data = response.json()
+            return data if isinstance(data, dict) else None
+        except Exception as e:
+            logger.error(f"{what}: {_describe_exc(e)}")
+            return None
+
+    async def get_price_to_win(self, mla_id: str) -> Optional[Dict]:
+        """`/items/{id}/price_to_win` (the proxy asks ML for `version=v2`). Catalog base data
+        while ML blocks the competitor list.
+
+        The proxy answers ML's own errors with a 200 JSON body, so only a body that carries a
+        `status` is a price_to_win answer. None otherwise, or for an id that is not an MLA.
+        """
+        if not isinstance(mla_id, str) or not _ML_ID_RE.fullmatch(mla_id):
+            return None
+        data = await self._render_json(f"/items/{mla_id}/price_to_win", f"price_to_win de {mla_id}")
+        if data is None or not isinstance(data.get("status"), str) or "item_id" not in data:
+            return None
+        return data
+
+    async def get_catalog_product(self, product_id: str) -> Optional[Dict]:
+        """`/products/{id}`: the catalog product, whose `buy_box_winner` names the winning
+        item and its seller. None on any failure, or for an id that is not an MLA catalog id."""
+        if not isinstance(product_id, str) or not _ML_ID_RE.fullmatch(product_id):
+            return None
+        data = await self._render_json(f"/products/{product_id}", f"producto de catálogo {product_id}")
+        if data is None or data.get("id") != product_id:
+            return None
+        return data
 
     async def get_items_full_batch(self, mla_ids: List[str]) -> Dict[str, Dict]:
         """Obtiene el item COMPLETO (`get_item_full`) para múltiples MLAs.
