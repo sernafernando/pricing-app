@@ -1474,6 +1474,59 @@ def test_l62_gbps_own_list_rewrite_at_an_invoice_load_is_not_a_reset(engine: Eng
     assert [(p[0], p[5]) for p in w.pasos(engine, SIN_SELL_IN)][-1] == ("lista", D("28.00000"))
 
 
+def test_l62_a_rewrite_of_an_invoice_later_annulled_is_still_automatic(engine: Engine) -> None:
+    """GBP wrote the row when it loaded the invoice; annulling that invoice afterwards does not make the row manual:
+    any purchase document of the item loaded within 1 s by the same user counts, annulled or not."""
+    _sin_sell_in(engine)
+    ct = w.factura(
+        engine,
+        SIN_SELL_IN,
+        date(2026, 11, 8),
+        datetime(2026, 11, 8, 10),
+        100,
+        "28",
+        previo=300,
+        cargada=datetime(2026, 11, 8, 10, 0, 0),
+        usuario=50040,
+    )
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 11, 8, 10, 0, 0, 400_000), "28", usuario=50040)
+    w.run(engine, "DELETE FROM v_facturas_compra_vigentes WHERE ct_transaction = :ct", ct=ct)
+    w.run(engine, "DELETE FROM costo_si_dirty")
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert [p[0] for p in w.pasos(engine, SIN_SELL_IN)] == ["inicio", "compra"]
+
+
+@pytest.mark.parametrize("lado", ["lista", "factura"])
+def test_l62_a_rewrite_with_no_user_on_either_side_matches_by_time_alone(engine: Engine, lado: str) -> None:
+    """A NULL user on the list row or on the invoice cannot prove a different person: within 1 s it is automatic."""
+    _sin_sell_in(engine)
+    w.factura(
+        engine,
+        SIN_SELL_IN,
+        date(2026, 11, 8),
+        datetime(2026, 11, 8, 10),
+        100,
+        "28",
+        previo=300,
+        cargada=datetime(2026, 11, 8, 10, 0, 0),
+        usuario=None if lado == "factura" else 50040,
+    )
+    w.costo_lista(
+        engine,
+        SIN_SELL_IN,
+        datetime(2026, 11, 8, 10, 0, 0, 400_000),
+        "28",
+        usuario=None if lado == "lista" else 50040,
+    )
+    w.run(engine, "DELETE FROM costo_si_dirty")
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert [p[0] for p in w.pasos(engine, SIN_SELL_IN)] == ["inicio", "compra", "compra"]
+
+
 def test_l62_a_manual_row_repeating_the_last_list_cost_still_resets_the_average(engine: Engine) -> None:
     """OPEN-2: list 25, the 11-05 invoice takes the average to 24, a manual 25 on 11-07 sets it back to 25 (the old
     dedupe compared with the previous list row and skipped it)."""
@@ -1604,7 +1657,8 @@ def test_a_start_at_a_zero_list_row_takes_the_first_positive_list_cost_after_it(
 
 def test_a_no_sell_in_start_at_a_zero_list_row_takes_the_first_positive_list_cost_too(engine: Engine) -> None:
     """Same rule without sell in (L21): 0.00 in force on 11-01, 1014 from 11-05. L62: the row the start borrowed is
-    still a manual change at its own instant (with no purchase in between it repeats the same cost)."""
+    still a manual change at its own instant: a step even with no purchase in between (with a bonus on the start, it
+    moves the costo SI back to the list cost without the bonus: see the Tapo case)."""
     w.producto(engine, SIN_SELL_IN)
     w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "0")
     w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 11, 5, 9, 0), "1014")

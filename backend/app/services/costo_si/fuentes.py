@@ -186,19 +186,20 @@ _COSTO_LISTA_SQL = text("""
 # ("tiene que actualizarse el costo de un producto puntual cuando ... se modifica el costo manualmente en el ERP"),
 # in its order, up to the end of `hoy`; naive local time like GBP's timestamps. The start itself keeps S2 (the row in
 # force at its 00:00, `_COSTO_LISTA_SQL`).
-# Not manual: GBP's own rewrite when it loads a purchase invoice of the item, written within `SEGUNDOS_REESCRITURA` of
-# that invoice's load (`ct_cd`) by the same user (measured on prod: 205 rows within 1 s, all the invoice's user, none
-# between 1 s and 3 min). That invoice is already in the average.
+# Not manual: GBP's own rewrite when it loads a purchase document of the item (`supp_id` set), written within
+# `SEGUNDOS_REESCRITURA` of that document's load (`ct_cd`) by the same user (measured on prod: 205 rows within 1 s, all
+# the invoice's user, none between 1 s and 3 min). Any such document counts, an invoice annulled later included (the
+# row was still GBP's), and a NULL user on either side matches by time alone (nothing proves another person).
 SEGUNDOS_REESCRITURA = 1
 _CAMBIOS_LISTA_SQL = text(f"""
     SELECT h.iclh_cd, h.iclh_price FROM tb_item_cost_list_history h
     WHERE h.item_id = :i AND h.coslis_id = 1 AND COALESCE(h.curr_id, 1) = :curr AND h.iclh_cd >= :t0
       AND h.iclh_cd < CAST(:hoy AS timestamp) + interval '1 day'
       AND NOT EXISTS (
-          SELECT 1 FROM v_facturas_compra_vigentes v
-          JOIN tb_commercial_transactions ct ON ct.ct_transaction = v.ct_transaction
+          SELECT 1 FROM tb_commercial_transactions ct
           JOIN tb_item_transactions it ON it.ct_transaction = ct.ct_transaction AND it.item_id = h.item_id
-          WHERE v.clasificacion = 'FACTURA' AND ct.user_id = h.user_id_lastupdate
+          WHERE ct.supp_id IS NOT NULL
+            AND (ct.user_id = h.user_id_lastupdate OR ct.user_id IS NULL OR h.user_id_lastupdate IS NULL)
             AND ct.ct_cd BETWEEN h.iclh_cd - interval '{SEGUNDOS_REESCRITURA} second'
                              AND h.iclh_cd + interval '{SEGUNDOS_REESCRITURA} second'
       )
