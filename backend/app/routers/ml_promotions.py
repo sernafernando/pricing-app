@@ -31,8 +31,10 @@ from app.models.ml_publications import MlItemSellerPromotions
 from app.models.usuario import Usuario
 from app.services.ml_hay_mejores_audit_service import latest_auto_fail_message
 from app.services.ml_publications import admin as ml_pub_admin
+from app.services import catalog_competition_ml_block as ml_block
 from app.services.ml_catalog_competition_service import (
     obtener_ultimo_snapshot,
+    obtener_ultimo_snapshot_ok,
     refrescar_competencia_catalogo,
     same_bucket_competitors,
     undercutting_competitors,
@@ -390,6 +392,9 @@ class CatalogCompetitionSnapshot(BaseModel):
     """Full same-bucket ranking (any price), sorted cheapest-first — publication
     panel Ver competencia column 2. Does not replace `undercutting`."""
     error_detail: Optional[str] = None
+    ml_blocked_since: Optional[datetime] = None
+    """Set while MercadoLibre blocks the competitor list (403 PolicyAgent): when it started.
+    The snapshot is then the last `ok` one, when there is any."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -458,6 +463,21 @@ def _snapshot_to_response(mla: str, row: Optional[Any], db: Optional[Session] = 
         same_bucket=same_bucket,
         error_detail=row.error_detail,
     )
+
+
+def _competencia_response(db: Session, mla: str, latest: Optional[Any]) -> CatalogCompetitionSnapshot:
+    """Response for the read and refresh endpoints. While MercadoLibre blocks the competitor
+    list, an error row is replaced by the last good snapshot (when there is one) and the
+    block date is attached, so the panel shows data and why it is not fresher."""
+    block = ml_block.current(db)
+    if block is None:
+        return _snapshot_to_response(mla, latest, db=db)
+    shown = latest
+    if latest is None or latest.fetch_status == "error":
+        shown = obtener_ultimo_snapshot_ok(db, mla) or latest
+    response = _snapshot_to_response(mla, shown, db=db)
+    response.ml_blocked_since = block.since
+    return response
 
 
 # ── Write outcome -> HTTP status mapping ─────────────────────────
@@ -1247,10 +1267,14 @@ def obtener_competencia_catalogo(
     nosotros (product decision #6, spec C2.6) — el frontend nunca
     recalcula bucket, conversión de moneda ni markup.
 
+    Mientras MercadoLibre bloquea la lista de competidores (403 PolicyAgent,
+    `catalog_competition_ml_block`), una foto con error se reemplaza por la
+    última buena y la respuesta trae `ml_blocked_since`.
+
     Requiere permiso: promos.ver
     """
     row = obtener_ultimo_snapshot(db, mla_id)
-    return _snapshot_to_response(mla_id, row, db=db)
+    return _competencia_response(db, mla_id, row)
 
 
 @router.post("/catalogo-competencia/{mla_id}/refresh", response_model=CatalogCompetitionSnapshot)
@@ -1282,4 +1306,4 @@ def refrescar_competencia_catalogo_item(
     """
     rows = resolve_maybe_async(refrescar_competencia_catalogo(db, [mla_id]))
     row = rows[0] if rows else None
-    return _snapshot_to_response(mla_id, row, db=db)
+    return _competencia_response(db, mla_id, row)

@@ -92,6 +92,52 @@ describe('CatalogCompetitionPanel', () => {
     expect(screen.getByText(/HTTP 500/)).toBeInTheDocument();
   });
 
+  it('ML block: shows the last ok snapshot with since when ML blocks, never the bare HTTP 403', async () => {
+    promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({
+      data: {
+        mla: 'MLA001',
+        fetch_status: 'ok',
+        fecha_consulta: '2026-11-22T21:00:00Z',
+        our_price: 1000,
+        competitor_count: 5,
+        ml_blocked_since: '2026-11-23T17:22:42Z',
+        undercutting: [
+          { item_id: 'RIVAL1', seller_nickname: 'Rival Uno', price: 900, price_ars: 900, markup: 32.5 },
+        ],
+      },
+    });
+
+    renderPanel();
+    await waitFor(() => expect(screen.getByText('Rival Uno')).toBeInTheDocument());
+    expect(
+      screen.getByText(/MercadoLibre bloqueó la consulta de competidores desde el 23\/11/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Consultado 22\/11\/2026/)).toBeInTheDocument();
+    expect(screen.queryByText(/HTTP 403/)).not.toBeInTheDocument();
+  });
+
+  it('ML block without any earlier ok snapshot: explains the block instead of the error', async () => {
+    promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({
+      data: {
+        mla: 'MLA001',
+        fetch_status: 'error',
+        error_detail: 'HTTP 403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES',
+        ml_blocked_since: '2026-11-23T17:22:42Z',
+        undercutting: [],
+      },
+    });
+
+    renderPanel();
+    await waitFor(() =>
+      expect(
+        screen.getByText(/MercadoLibre bloqueó la consulta de competidores desde el 23\/11/),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/no hay una consulta anterior/i)).toBeInTheDocument();
+    expect(screen.queryByText(/error al consultar/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/HTTP 403/)).not.toBeInTheDocument();
+  });
+
   it('shows an error state when the read request itself fails, with a working retry', async () => {
     promocionesAPI.getCompetenciaCatalogo.mockRejectedValueOnce(new Error('network'));
     renderPanel();
