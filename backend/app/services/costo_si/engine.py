@@ -181,8 +181,8 @@ def _aplicacion(a: Aplicacion, promedio: Optional[Decimal]) -> Paso:
 
 
 def _anclaje(lista: Lista, entrado: int = 0) -> Paso:
-    """`entrado`: units of the same day's purchases whose goods entered before a timed change (L45), on top of the
-    00:00 stock. Display only: the next purchase weighs its own stock before, never this one."""
+    """`entrado`: units whose goods entered on the change's day before a timed change (L45), from invoices of any
+    date, on top of the 00:00 stock. Display only: the next purchase weighs its own stock before, never this one."""
     stock = lista.stock + (entrado if lista.momento is not None else 0)
     costo = redondear(lista.costo_usd)
     base = max(stock, 0)
@@ -241,16 +241,13 @@ def calcular(
         )
     ]
     dias = {x.fecha for x in pendientes if isinstance(x, Lista) and x.momento is not None}
-    entrado: dict[date, int] = {}  # units entered on their own invoice day, so far (a timed change's stock)
-    for c in _por_instante(list(compras), dias):
+    compras = list(compras)
+    for c in _por_instante(compras, dias):
         while pendientes and _antes(pendientes[0], c):
-            x = pendientes.pop(0)
-            pasos.append(_pendiente(x, promedio, entrado.get(x.fecha, 0)))
+            pasos.append(_pendiente(pendientes.pop(0), promedio, compras))
             promedio = pasos[-1].promedio_usd
         if c.cantidad <= 0:
             continue
-        if c.entrada is not None and c.entrada.date() == c.fecha:
-            entrado[c.fecha] = entrado.get(c.fecha, 0) + c.cantidad
         pct, nn = neto_neto(c.costo_neto_usd, c.sell_ins)
         base = max(c.stock_antes, 0)
         precio = redondear(c.costo_neto_usd)
@@ -290,7 +287,7 @@ def calcular(
             )
         )
     for x in pendientes:
-        pasos.append(_pendiente(x, promedio, entrado.get(x.fecha, 0)))
+        pasos.append(_pendiente(x, promedio, compras))
         promedio = pasos[-1].promedio_usd
     return pasos
 
@@ -337,5 +334,18 @@ def _antes(x: Lista | Aplicacion, c: Compra) -> bool:
     return x.momento <= c.entrada
 
 
-def _pendiente(x: Lista | Aplicacion, promedio: Optional[Decimal], entrado: int = 0) -> Paso:
-    return _aplicacion(x, promedio) if isinstance(x, Aplicacion) else _anclaje(x, entrado)
+def _pendiente(x: Lista | Aplicacion, promedio: Optional[Decimal], compras: Iterable[Compra] = ()) -> Paso:
+    if isinstance(x, Aplicacion):
+        return _aplicacion(x, promedio)
+    return _anclaje(x, _entrado(x, compras))
+
+
+def _entrado(lista: Lista, compras: Iterable[Compra]) -> int:
+    """The units whose goods entered on a timed change's day, up to its instant (the same `<=` as `_antes`)."""
+    if lista.momento is None:
+        return 0
+    return sum(
+        c.cantidad
+        for c in compras
+        if c.cantidad > 0 and c.entrada is not None and c.entrada.date() == lista.fecha and c.entrada <= lista.momento
+    )

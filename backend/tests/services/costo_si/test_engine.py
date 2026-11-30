@@ -157,6 +157,27 @@ def test_a_timed_list_change_after_a_same_day_purchase_shows_the_stock_at_its_in
     assert (lista.cantidad, lista.stock_antes, lista.stock_base, lista.stock_despues) == (120, 120, 120, 120)
 
 
+def test_a_timed_list_change_counts_goods_that_entered_that_day_from_invoices_of_other_dates() -> None:
+    """Invoice 1 is dated 11-05 but its 30 units entered on 11-10 at 09:00; invoice 2 is dated 11-12 but its 7 units
+    entered on 11-10 at 11:00; invoice 3's 4 units entered at 13:00, after the 12:00 change. The change shows the 00:00
+    stock 100 plus the 37 units on hand by then."""
+
+    def compra(ct: int, fecha: date, hora: int, cantidad: int) -> Compra:
+        return Compra(fecha, ct, cantidad, D("20"), (), 100, entrada=datetime(2026, 11, 10, hora))
+
+    pasos = calcular(
+        Inicio(fecha=date(2026, 11, 1), stock=100, costo_usd=D("10")),
+        [
+            compra(1, date(2026, 11, 5), 9, 30),
+            compra(2, date(2026, 11, 12), 11, 7),
+            compra(3, date(2026, 11, 12), 13, 4),
+        ],
+        listas=[Lista(date(2026, 11, 10), D("50"), 100, datetime(2026, 11, 10, 12))],
+    )
+
+    assert next(p for p in pasos if p.tipo == "lista").stock_antes == 137
+
+
 def test_without_a_list_change_the_day_s_purchases_keep_their_order() -> None:
     def compra(ct: int, hora: int) -> Compra:
         return Compra(date(2026, 11, 10), ct, 10, D("20"), (), 0, entrada=datetime(2026, 11, 10, hora))
