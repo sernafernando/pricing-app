@@ -45,42 +45,85 @@ describe('TacticalDocumentos', () => {
     expect(await screen.findByText('Sin documentos.')).toBeInTheDocument();
   });
 
-  it('uploads several files at once and adds them to the list', async () => {
-    tacticalsAPI.subirAdjuntos.mockResolvedValue({ data: [FOTO] });
-    render(<TacticalDocumentos tacticalId={7} />);
-    await screen.findByText('NC 0003-1.pdf');
+  it('uploads each file in its own request, one after another, and adds them to the list', async () => {
     const pdf = archivo('nc2.pdf');
     const png = archivo('foto.png', 'image/png');
+    let terminar;
+    tacticalsAPI.subirAdjuntos
+      .mockImplementationOnce(() => new Promise((resolve) => (terminar = () => resolve({ data: [{ ...NC, id: 3, nombre_archivo: 'nc2.pdf' }] }))))
+      .mockResolvedValueOnce({ data: [FOTO] });
+    render(<TacticalDocumentos tacticalId={7} />);
+    await screen.findByText('NC 0003-1.pdf');
 
     await userEvent.upload(input(), [pdf, png]);
 
-    expect(tacticalsAPI.subirAdjuntos).toHaveBeenCalledWith(7, [pdf, png]);
-    expect(await screen.findByText('foto.png')).toBeInTheDocument();
-    expect(screen.getByText('NC 0003-1.pdf')).toBeInTheDocument();
+    // The first is uploading, the second waits for it: one request at a time.
+    const subidas = screen.getByRole('list', { name: 'Subidas' });
+    expect(within(subidas).getByText('Subiendo…')).toBeInTheDocument();
+    expect(within(subidas).getByText('Esperando')).toBeInTheDocument();
+    expect(tacticalsAPI.subirAdjuntos).toHaveBeenCalledTimes(1);
+    expect(tacticalsAPI.subirAdjuntos).toHaveBeenNthCalledWith(1, 7, [pdf]);
+    expect(screen.getByRole('button', { name: /Subiendo/ })).toBeDisabled();
+
+    terminar();
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Subidas' })).not.toBeInTheDocument());
+    expect(tacticalsAPI.subirAdjuntos).toHaveBeenNthCalledWith(2, 7, [png]);
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      expect.stringContaining('NC 0003-1.pdf'),
+      expect.stringContaining('nc2.pdf'),
+      expect.stringContaining('foto.png'),
+    ]);
+    expect(screen.getByRole('button', { name: 'Subir documentos' })).toBeEnabled();
   });
 
-  it('refuses a file that is not an image or a PDF in the box, sends nothing and never alerts', async () => {
+  it('a file that is not an image or a PDF is refused on its row; the others still upload; never an alert', async () => {
+    tacticalsAPI.subirAdjuntos.mockResolvedValue({ data: [{ ...NC, id: 3, nombre_archivo: 'nc2.pdf' }] });
     render(<TacticalDocumentos tacticalId={7} />);
     await screen.findByText('NC 0003-1.pdf');
 
-    await userEvent.upload(input(), [archivo('nc.pdf'), archivo('planilla.xlsx', '')], { applyAccept: false });
+    await userEvent.upload(input(), [archivo('planilla.xlsx', ''), archivo('nc2.pdf')], { applyAccept: false });
 
+    await waitFor(() => expect(screen.queryByText('Subiendo…')).not.toBeInTheDocument());
+    expect(screen.getAllByRole('listitem').some((li) => li.textContent.includes('nc2.pdf') && !li.querySelector('[role="alert"]'))).toBe(true);
     expect(screen.getByRole('alert')).toHaveTextContent('«planilla.xlsx» no es una imagen (JPG, PNG, WebP) ni un PDF.');
-    expect(tacticalsAPI.subirAdjuntos).not.toHaveBeenCalled();
+    expect(tacticalsAPI.subirAdjuntos).toHaveBeenCalledTimes(1);
+    expect(tacticalsAPI.subirAdjuntos).toHaveBeenCalledWith(7, [expect.objectContaining({ name: 'nc2.pdf' })]);
     expect(window.alert).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Quitar planilla.xlsx de la lista' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('shows the server refusal (a file told by its content) and keeps the list as it was', async () => {
-    tacticalsAPI.subirAdjuntos.mockRejectedValue({
-      response: { status: 422, data: { error: { message: '«nc.pdf» no es una imagen (JPG, PNG, WebP) ni un PDF' } } },
-    });
+  it("shows the server refusal and a 413 on each file's row, and the rest uploads", async () => {
+    tacticalsAPI.subirAdjuntos
+      .mockRejectedValueOnce({
+        response: { status: 422, data: { error: { message: '«falso.pdf» no es una imagen (JPG, PNG, WebP) ni un PDF' } } },
+      })
+      .mockRejectedValueOnce({ response: { status: 413, data: '<html>413 Request Entity Too Large</html>' } })
+      .mockResolvedValueOnce({ data: [FOTO] });
     render(<TacticalDocumentos tacticalId={7} />);
     await screen.findByText('NC 0003-1.pdf');
 
-    await userEvent.upload(input(), [archivo('nc.pdf')]);
+    await userEvent.upload(input(), [archivo('falso.pdf'), archivo('enorme.pdf'), archivo('foto.png', 'image/png')]);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('«nc.pdf» no es una imagen (JPG, PNG, WebP) ni un PDF');
-    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    await waitFor(() => expect(tacticalsAPI.subirAdjuntos).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByText('Subiendo…')).not.toBeInTheDocument());
+    const errores = screen.getAllByRole('alert').map((a) => a.textContent);
+    expect(errores).toEqual([
+      '«falso.pdf» no es una imagen (JPG, PNG, WebP) ni un PDF',
+      '«enorme.pdf» es demasiado grande para subirlo (máximo 10 MB).',
+    ]);
+    expect(tacticalsAPI.subirAdjuntos).toHaveBeenCalledTimes(3);
+  });
+
+  it('more than 10 files at once sends nothing', async () => {
+    render(<TacticalDocumentos tacticalId={7} />);
+    await screen.findByText('NC 0003-1.pdf');
+
+    await userEvent.upload(input(), Array.from({ length: 11 }, (_, i) => archivo(`${i}.pdf`)));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Se suben hasta 10 archivos a la vez.');
+    expect(tacticalsAPI.subirAdjuntos).not.toHaveBeenCalled();
   });
 
   it('opens a document in a new tab and downloads it with its name', async () => {

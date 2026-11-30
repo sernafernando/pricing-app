@@ -1,3 +1,5 @@
+import { apiErrorMessage } from '../../utils/apiErrorMessage';
+
 /**
  * The documents of a tactical's collection (L46): what the file picker offers and the quick checks before an upload.
  * The server checks again by content (the picker's filter and the extension are only a hint).
@@ -14,14 +16,20 @@ const extensionDe = (nombre) => {
   return punto < 0 ? '' : nombre.slice(punto + 1).toLowerCase();
 };
 
-/** What stops an upload before it is sent, or null: too many files, a non image/PDF one or one too heavy. */
-export function problemaDeDocumentos(archivos) {
-  if (archivos.length > MAX_DOCUMENTOS) return `Se suben hasta ${MAX_DOCUMENTOS} archivos a la vez.`;
-  for (const archivo of archivos) {
-    if (!EXTENSIONES.has(extensionDe(archivo.name))) return `«${archivo.name}» no es una imagen (JPG, PNG, WebP) ni un PDF.`;
-    if (archivo.size > MAX_MB * 1024 * 1024) return `«${archivo.name}» pesa más de ${MAX_MB} MB.`;
-  }
+/** What stops one file before it is sent, or null: not an image or a PDF, or over 10 MB. */
+export function problemaDeArchivo(archivo) {
+  if (!EXTENSIONES.has(extensionDe(archivo.name))) return `«${archivo.name}» no es una imagen (JPG, PNG, WebP) ni un PDF.`;
+  if (archivo.size > MAX_MB * 1024 * 1024) return `«${archivo.name}» pesa más de ${MAX_MB} MB.`;
   return null;
+}
+
+/**
+ * The message for a file the server did not take: a 413 (the proxy refused the request for its size, before the app
+ * saw it) says so; otherwise the server's own message (it names the file), else a generic one naming it.
+ */
+export function mensajeDeSubida(err, nombre) {
+  if (err?.response?.status === 413) return `«${nombre}» es demasiado grande para subirlo (máximo ${MAX_MB} MB).`;
+  return apiErrorMessage(err, `No se pudo subir «${nombre}».`);
 }
 
 const NUMERO = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });

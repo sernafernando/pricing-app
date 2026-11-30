@@ -108,6 +108,24 @@ def test_upload_list_open_and_delete(client, tactical_id, lector, carpeta, db) -
     assert client.delete(_url(tactical_id, subidos[0]["id"]), headers=lector).status_code == 404
 
 
+def test_one_file_per_request_two_8_mb_files_each_upload(client, tactical_id, lector, carpeta) -> None:
+    """The screen sends one file per request (nginx caps a whole request at 15 MB): two 8 MB PDFs in two requests are
+    both stored, and the list has them in upload order."""
+    ocho_mb = PDF + b"0" * (8 * 1024 * 1024 - len(PDF))
+
+    primero = _subir(client, tactical_id, lector, ("nc-1.pdf", ocho_mb, "application/pdf"))
+    segundo = _subir(client, tactical_id, lector, ("nc-2.pdf", ocho_mb, "application/pdf"))
+
+    assert (primero.status_code, segundo.status_code) == (201, 201), (primero.text, segundo.text)
+    assert [len(primero.json()), len(segundo.json())] == [1, 1]
+    listado = client.get(_url(tactical_id), headers=lector).json()
+    assert [(a["nombre_archivo"], a["tamano_bytes"]) for a in listado] == [
+        ("nc-1.pdf", 8 * 1024 * 1024),
+        ("nc-2.pdf", 8 * 1024 * 1024),
+    ]
+    assert len(_archivos(carpeta)) == 2
+
+
 def test_documents_go_with_every_medium_and_stay_after_undoing_the_collection(client, tactical_id, lector) -> None:
     """Before the collection is saved, with any medium, and after Deshacer cobro: the documents are the tactical's."""
     assert _subir(client, tactical_id, lector, ("nc.pdf", PDF, "application/pdf")).status_code == 201

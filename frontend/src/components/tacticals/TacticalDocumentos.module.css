@@ -136,3 +136,33 @@
   font-size: var(--font-sm);
   color: var(--cf-text-secondary);
 }
+
+/* The files of the batch being uploaded and the refused ones, one row each, above the documents. */
+.subidas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.subida {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-2);
+}
+
+.iconoError {
+  flex: none;
+  color: var(--tone-danger-fg);
+}
+
+.subidaError {
+  flex: none;
+  max-width: 60%;
+  font-size: var(--font-xs);
+  color: var(--tone-danger-fg);
+}
