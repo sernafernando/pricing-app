@@ -87,19 +87,17 @@ any error propagates and the caller rolls back.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, Iterable, List, Literal, Optional, Tuple
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, insert, or_, text
 from sqlalchemy.orm import Session
 
 from app.models.sell_out import SellOutCampana, SellOutCampanaItem, SellOutConsumo
 from app.models.tipo_cambio import TipoCambio
-from app.services.costo_si import overrides_vigentes
-from app.services.pricing_calculator import moneda_de
+from app.services.costo_si import fuentes, overrides_vigentes
 from app.services.sell_in.bonos import tasas_bna_por_fecha
 from app.services.sell_out import alcance, reparto, tienda_scope, tope
 from app.services.sell_out.tienda_scope import Scope
@@ -350,39 +348,12 @@ def _base(c: SellOutCampana, v: alcance.Venta, iva: Optional[Decimal], tasas: _T
     return base if c.moneda == "ARS" else base / _tasa(c, v.fecha, tasas)
 
 
-_ZONA = ZoneInfo("America/Argentina/Buenos_Aires")
-_MONEDAS_SQL = text("SELECT item_id, moneda_costo FROM productos_erp WHERE item_id = ANY(CAST(:ids AS integer[]))")
-_INICIOS_SQL = text(
-    "SELECT item_id, MIN(fecha) FROM costo_si_pasos WHERE orden = 0 AND item_id = ANY(CAST(:ids AS integer[])) "
-    "GROUP BY item_id"
-)
-
-
 def overrides_de(db: Session, item_ids: Iterable[int], hoy: Optional[date] = None) -> Overrides:
-    """The costo SI override windows the allocator honours, per product: exactly the ones the costo SI engine honours
-    (`costo_si.fuentes.overrides_de`): dated from the product's start through `hoy` and in its cost currency, each
-    window re-cut to end at the next one kept; a product whose cost currency costo SI does not know has none. The
-    start is the stored one (`costo_si_pasos` step 0, what the engine computed); a product not computed yet keeps
-    them all (the API refuses one before the start). No query beyond `de_items` when no product has an override."""
-    ventanas = overrides_vigentes.de_items(db, item_ids)
-    if not ventanas:
-        return {}
-    ids = sorted(ventanas)
-    monedas = {i: moneda_de(m) for i, m in db.execute(_MONEDAS_SQL, {"ids": ids})}
-    inicios = dict(db.execute(_INICIOS_SQL, {"ids": ids}).all())
-    hoy = hoy or datetime.now(_ZONA).date()
-    salida: Overrides = {}
-    for item, vs in ventanas.items():
-        moneda = monedas.get(item, moneda_de(None))
-        if moneda not in ("ARS", "USD"):  # the currencies costo SI converts (`fuentes.MONEDAS`)
-            continue
-        inicio = inicios.get(item)
-        validas = [v for v in vs if v.moneda == moneda and (inicio is None or inicio <= v.desde) and v.desde <= hoy]
-        if validas:
-            salida[item] = [
-                replace(v, hasta=validas[k + 1].desde if k + 1 < len(validas) else None) for k, v in enumerate(validas)
-            ]
-    return salida
+    """The costo SI override windows the allocator honours, per product: the very ones the costo SI engine honours,
+    read by its own reader (`costo_si.fuentes.overrides_de`: from the product's live start through `hoy` (today) and
+    in its cost currency, each window re-cut to end at the next one kept). No query beyond the overrides' own read
+    when no product has one."""
+    return fuentes.overrides_de(db, item_ids, hoy or datetime.now(fuentes.ZONA).date())
 
 
 def excluida(c: SellOutCampana, v: alcance.Venta, overrides: Overrides) -> bool:

@@ -16,6 +16,9 @@ import pytest
 from sqlalchemy import Engine, event, text
 from sqlalchemy.orm import sessionmaker
 
+from app.models.commercial_transaction import CommercialTransaction
+from app.models.item_cost_list_history import ItemCostListHistory
+from app.models.item_transaction import ItemTransaction
 from app.models.producto import ProductoERP
 from app.models.sell_in import SellInBonoItem
 from app.models.tactical import TacticalCobranza
@@ -33,8 +36,30 @@ HOY = D(2026, 11, 10)
 ROUTER = 2964  # TP-LINK Routers, iva 21, cost 50000 ARS
 SWITCH = 2270  # TP-LINK Switches, iva 10.5, no sell in nor sell out anywhere
 
-TABLES = list(dict.fromkeys([*si.TABLES, SellInBonoItem.__table__, TacticalCobranza.__table__, *so.TABLES]))
-STUBS = [*si.STUBS, so.STUBS[-1]]  # usuarios / proveedores / pedidos_compra + offsets_ganancia
+# CommercialTransaction / ItemTransaction / ItemCostListHistory: the costo SI start (`fuentes.inicio_de`) the c/SO
+# credit's override filter shares with the engine.
+TABLES = list(
+    dict.fromkeys(
+        [
+            *si.TABLES,
+            SellInBonoItem.__table__,
+            TacticalCobranza.__table__,
+            *so.TABLES,
+            CommercialTransaction.__table__,
+            ItemTransaction.__table__,
+            ItemCostListHistory.__table__,
+        ]
+    )
+)
+STUBS = [
+    *si.STUBS,
+    so.STUBS[-1],
+    # what the costo SI start reads (`fuentes.inicio_de`), the filter the c/SO credit shares with the engine
+    "CREATE TABLE IF NOT EXISTS pedido_compra_facturas (id BIGSERIAL PRIMARY KEY, pedido_id BIGINT NOT NULL, "
+    "ct_transaction_id BIGINT NOT NULL, fecha_factura DATE)",
+    "CREATE TABLE IF NOT EXISTS v_facturas_compra_vigentes (ct_transaction BIGINT PRIMARY KEY, clasificacion TEXT, "
+    "ct_docnumber TEXT)",
+]  # usuarios / proveedores / pedidos_compra + offsets_ganancia
 BUDGET = 6  # statements of a page's batch with a USD campaign (TestNoData); +1 the costo SI overrides read
 
 

@@ -15,7 +15,11 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import sessionmaker
 
+from app.models.commercial_transaction import CommercialTransaction
 from app.models.costo_si import CostoSiOverride, CostoSiPaso
+from app.models.item_cost_list_history import ItemCostListHistory
+from app.models.item_transaction import ItemTransaction
+from app.models.sell_in import SellInBonoItem, SellInBonoMarca, SellInCompra, SellInCompraItem, SellInCompraPedido
 from app.models.sell_out import SellOutCampana
 from app.services.sell_out import asignacion, resumen
 from app.services.sell_out.asignacion import recalcular
@@ -28,11 +32,35 @@ D = date
 ROUTERS = {"categoria": "Routers"}  # 2964 (TP-LINK) and 950 (MERCUSYS)
 
 
+# What the costo SI engine reads to find a product's start (`costo_si.fuentes.inicio_de`): the allocator honours an
+# override only from that same live start.
+INICIO_TABLES = [
+    CostoSiOverride.__table__,
+    CostoSiPaso.__table__,
+    SellInBonoMarca.__table__,
+    SellInBonoItem.__table__,
+    SellInCompra.__table__,
+    SellInCompraItem.__table__,
+    SellInCompraPedido.__table__,
+    CommercialTransaction.__table__,
+    ItemTransaction.__table__,
+    ItemCostListHistory.__table__,
+]
+INICIO_STUBS = [
+    "CREATE TABLE IF NOT EXISTS proveedores (id INTEGER PRIMARY KEY, nombre TEXT)",
+    "CREATE TABLE IF NOT EXISTS pedidos_compra (id BIGINT PRIMARY KEY, tipo_cambio NUMERIC(18, 6), "
+    "tipo_cambio_manual NUMERIC(18, 6))",
+    "CREATE TABLE IF NOT EXISTS pedido_compra_facturas (id BIGSERIAL PRIMARY KEY, pedido_id BIGINT NOT NULL, "
+    "ct_transaction_id BIGINT NOT NULL, fecha_factura DATE)",
+    "CREATE TABLE IF NOT EXISTS v_facturas_compra_vigentes (ct_transaction BIGINT PRIMARY KEY, clasificacion TEXT, "
+    "ct_docnumber TEXT)",
+]
+
+
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    with throwaway_schema(
-        "sell_out_override", [*w.TABLES, CostoSiOverride.__table__, CostoSiPaso.__table__], w.STUBS, after=w._install
-    ) as e:
+    tablas = {t.name: t for t in [*w.TABLES, *INICIO_TABLES]}
+    with throwaway_schema("sell_out_override", list(tablas.values()), [*w.STUBS, *INICIO_STUBS], after=w._install) as e:
         yield e
 
 
@@ -334,27 +362,31 @@ class TestSameFilterAsCostoSi:
 
         assert [f[1] for f in _filas(engine, campana)] == [2964]
 
-    def test_an_override_dated_before_the_products_start_excludes_nothing(self, engine: Engine) -> None:
+    def test_an_override_dated_before_the_live_start_excludes_nothing_whatever_the_stored_start(
+        self, engine: Engine
+    ) -> None:
+        # Live start (no sell in reaches it): 2026-11-01, as the engine reads it; the stored step 0 is stale (10-01).
         campana = self._campana(engine)
         w.execute(
             engine,
             "INSERT INTO costo_si_pasos (item_id, orden, tipo, fecha, cantidad, costo_neto_usd, stock_antes, stock_base, stock_despues) "
-            "VALUES (2964, 0, 'inicio', '2026-11-10', 0, 50, 0, 0, 0)",
+            "VALUES (2964, 0, 'inicio', '2026-10-01', 0, 50, 0, 0, 0)",
         )
         w.venta(engine, "ml", 2964, 1, D(2026, 11, 12))
-        _override(engine, 2964, D(2026, 11, 1), tipos=["por_unidad"])
+        _override(engine, 2964, D(2026, 10, 25), tipos=["por_unidad"])
 
         _recalcular(engine, campana)
 
         assert [f[1] for f in _filas(engine, campana)] == [2964]
 
-    def test_one_from_the_start_on_in_its_currency_still_excludes(self, engine: Engine) -> None:
+    def test_one_from_the_live_start_on_in_its_currency_still_excludes(self, engine: Engine) -> None:
+        # Live start 2026-11-01; the stored step 0 is stale (11-10) and must not hide the override.
         campana = self._campana(engine)
         w.execute(engine, "UPDATE productos_erp SET moneda_costo = 'USD' WHERE item_id = 2964")
         w.execute(
             engine,
             "INSERT INTO costo_si_pasos (item_id, orden, tipo, fecha, cantidad, costo_neto_usd, stock_antes, stock_base, stock_despues) "
-            "VALUES (2964, 0, 'inicio', '2026-11-01', 0, 50, 0, 0, 0)",
+            "VALUES (2964, 0, 'inicio', '2026-11-10', 0, 50, 0, 0, 0)",
         )
         w.venta(engine, "ml", 2964, 1, D(2026, 11, 12))
         _override(engine, 2964, D(2026, 11, 1), tipos=["por_unidad"], moneda="USD")
