@@ -545,3 +545,8 @@
     font-size: var(--font-lg);
   }
 }
+
+/* The user's notification subscriptions, under his permissions (only with notificaciones.gestionar). */
+.notificaciones {
+  margin-top: var(--space-6);
+}
