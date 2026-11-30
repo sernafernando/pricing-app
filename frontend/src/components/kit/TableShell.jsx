@@ -160,6 +160,7 @@ function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, 
   const keys = sort?.keys ?? (sort ? [sort] : []);
   const position = keys.findIndex((entry) => entry.key === column.key);
   const entry = position >= 0 ? keys[position] : null;
+  const grip = Boolean(column.resizable && onResize);
   return (
     <th
       scope="col"
@@ -171,6 +172,8 @@ function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, 
       data-fit={column.fit ? '' : undefined}
       data-group-start={groupStart ? '' : undefined}
       aria-sort={active ? ARIA_SORT[sort.dir] : undefined}
+      // The grip's own label would join the header's name ("Tienda Ajustar ancho de Tienda"): the title alone names it.
+      aria-label={grip && typeof column.header === 'string' ? column.header : undefined}
     >
       {column.headerControl}
       {column.sortable ? (
@@ -194,7 +197,7 @@ function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, 
       ) : (
         column.header
       )}
-      {column.resizable && onResize && <ResizeGrip column={column} onResize={onResize} />}
+      {grip && <ResizeGrip column={column} onResize={onResize} />}
     </th>
   );
 }
