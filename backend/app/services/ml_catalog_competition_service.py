@@ -41,12 +41,13 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.logging import get_logger
 from app.models.ml_catalog_competition import MLCatalogCompetition
-from app.models.ml_publications import MlItemCompetition
+from app.models.ml_publications import MlItem, MlItemCompetition
 from app.services import catalog_competition_ml_block as ml_block
 from app.services.ml_promotions_pricing import (
     _markup_con_contexto,
@@ -255,7 +256,9 @@ def _build_competitor(
     }
 
 
-def _build_ok_row(db: Session, mla: str, payload: Dict[str, Any]) -> MLCatalogCompetition:
+def _build_ok_row(
+    db: Session, mla: str, payload: Dict[str, Any], *, source: str = SOURCE_ITEMS_API
+) -> MLCatalogCompetition:
     raw_competitors = payload.get("competitors") or []
 
     our_entry = next((c for c in raw_competitors if c.get("item_id") == mla), None)
@@ -313,7 +316,7 @@ def _build_ok_row(db: Session, mla: str, payload: Dict[str, Any]) -> MLCatalogCo
         fecha_consulta=datetime.now(UTC),
         catalog_product_id=_bounded_str(payload.get("catalog_product_id"), 50),
         fetch_status="ok",
-        source=SOURCE_ITEMS_API,
+        source=source,
         our_item_id=_bounded_str(our_entry.get("item_id") if our_entry is not None else None, 20),
         our_seller_id=our_seller_id,
         our_price=our_price,
@@ -324,6 +327,42 @@ def _build_ok_row(db: Session, mla: str, payload: Dict[str, Any]) -> MLCatalogCo
         source_payload_hash=source_payload_hash,
         error_detail=None,
     )
+
+
+def _side_panel_entry(competitor: Dict[str, Any]) -> Dict[str, Any]:
+    """A seller of the side panel's list in the shape `_build_ok_row` reads from `/products/{cpid}/items`: the page
+    says "FULL" as a flag, the API as a shipping badge."""
+    entry = {key: value for key, value in competitor.items() if key not in ("seller_nickname", "is_full")}
+    entry["nickname"] = competitor.get("seller_nickname")
+    if competitor.get("is_full") is not None:
+        entry["shipping_badges"] = ["FULL"] if competitor["is_full"] else []
+    return entry
+
+
+def guardar_competencia_side_panel(
+    db: Session, catalog_product_id: str, competitors: List[Dict[str, Any]]
+) -> List[str]:
+    """Store the catalog sellers list the side panel read from ML's `/p/{cpid}/s` page (owner L54/L55): one `ok`
+    snapshot with `source='side_panel'` per active catalog publication of ours in that catalog, built like the
+    items_api list (buckets, ARS prices, markups). ML is never called. Returns the MLAs stored, sorted; a catalog we
+    do not sell in stores nothing.
+    """
+    mlas = sorted(
+        db.execute(
+            select(MlItem.item_id).where(
+                MlItem.catalog_product_id == catalog_product_id,
+                MlItem.catalog_listing.is_(True),
+                MlItem.status == "active",
+            )
+        ).scalars()
+    )
+    if not mlas:
+        return []
+    payload = {"catalog_product_id": catalog_product_id, "competitors": [_side_panel_entry(c) for c in competitors]}
+    for mla in mlas:
+        db.add(_build_ok_row(db, mla, payload, source=SOURCE_SIDE_PANEL))
+    db.commit()
+    return mlas
 
 
 def _build_failed_row(

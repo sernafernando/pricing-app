@@ -1,0 +1,217 @@
+"""
+POST /api/promociones/catalogo-competencia/side-panel (owner L54/L55): the catalog sellers list the side panel read
+from ML's `/p/{cpid}/s` page, sent by the Pricing tab, stored as `ml_catalog_competition` snapshots with
+`source='side_panel'` -- one per publication of ours in that catalog -- so opening the list enriches the BASE data.
+
+The endpoint never calls ML; `promos.ver` gates it like the other catalog-competition endpoints, and the body is
+bounded and validated (422, nothing stored).
+"""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
+
+import pytest
+from fastapi import HTTPException, status
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from app.api.deps import get_current_user
+from app.core.database import get_db
+from app.main import app
+from app.models.ml_catalog_competition import MLCatalogCompetition
+from app.models.ml_publications import MlItem
+from app.models.usuario import Usuario
+
+URL = "/api/promociones/catalogo-competencia/side-panel"
+CPID = "MLA61813247"
+
+
+def _fake_user() -> Usuario:
+    user = Usuario()
+    user.id = 1
+    user.username = "tester"
+    return user
+
+
+class _FakePermisosService:
+    def __init__(self, allowed: bool) -> None:
+        self.allowed = allowed
+        self.calls: list[str] = []
+
+    def tiene_permiso(self, usuario, codigo: str) -> bool:
+        self.calls.append(codigo)
+        return self.allowed
+
+
+def _unauthenticated() -> Usuario:
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No autenticado")
+
+
+@pytest.fixture()
+def client(db) -> TestClient:
+    def _override_get_db():
+        yield db
+
+    app.dependency_overrides[get_db] = _override_get_db
+    app.dependency_overrides[get_current_user] = _fake_user
+    with TestClient(app, raise_server_exceptions=False) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture()
+def catalog(db) -> None:
+    """Two catalog publications of ours in CPID, plus ones that must not get a snapshot."""
+    for item_id, cpid, catalog_listing, item_status in (
+        ("MLA1000000001", CPID, True, "active"),
+        ("MLA1000000002", CPID, True, "active"),
+        ("MLA1000000003", CPID, False, "active"),  # the same product, not a catalog listing
+        ("MLA1000000004", CPID, True, "closed"),  # no longer selling
+        ("MLA1000000005", "MLA99999999", True, "active"),  # another catalog
+    ):
+        db.add(MlItem(item_id=item_id, catalog_product_id=cpid, catalog_listing=catalog_listing, status=item_status))
+    db.commit()
+
+
+def _competitor(item_id: str, price: float, **fields) -> dict:
+    return {
+        "item_id": item_id,
+        "seller_nickname": f"VENDEDOR_{item_id[-3:]}",
+        "price": price,
+        "currency_id": "ARS",
+        "listing_type_id": "gold_special",
+        "installments": 0,
+        "shipping_free": True,
+        **fields,
+    }
+
+
+BODY = {
+    "catalog_product_id": CPID,
+    "competitors": [
+        _competitor("MLA2000000001", 95000),
+        _competitor("MLA1000000001", 100000),
+        _competitor("MLA2000000002", 98000, listing_type_id="gold_pro", installments=6),
+        _competitor("MLA1000000002", 101000, shipping_free=False),
+        _competitor("MLA2000000003", 120000, is_full=True),
+    ],
+}
+
+
+def _rows(db) -> list[MLCatalogCompetition]:
+    db.expire_all()
+    return list(db.execute(select(MLCatalogCompetition).order_by(MLCatalogCompetition.mla)).scalars())
+
+
+def _count(db) -> int:
+    db.expire_all()
+    return db.execute(select(func.count()).select_from(MLCatalogCompetition)).scalar_one()
+
+
+def _post(client, body, allowed=True):
+    with patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(allowed)):
+        return client.post(URL, json=body)
+
+
+class TestAccess:
+    def test_needs_promos_ver_and_stores_nothing(self, client, db, catalog) -> None:
+        fake = _FakePermisosService(allowed=False)
+        with patch("app.routers.ml_promotions.PermisosService", return_value=fake):
+            response = client.post(URL, json=BODY)
+        assert response.status_code == 403
+        assert fake.calls == ["promos.ver"]
+        assert _count(db) == 0
+
+    def test_needs_a_session(self, client, db, catalog) -> None:
+        app.dependency_overrides[get_current_user] = _unauthenticated
+        assert client.post(URL, json=BODY).status_code == 401
+        assert _count(db) == 0
+
+
+class TestSave:
+    def test_one_side_panel_snapshot_per_catalog_publication_of_ours(self, client, db, catalog) -> None:
+        ml = MagicMock()
+        with patch("app.services.ml_catalog_competition_service.ml_webhook_client", ml):
+            response = _post(client, BODY)
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "catalog_product_id": CPID,
+            "mlas": ["MLA1000000001", "MLA1000000002"],
+            "competitor_count": 5,
+        }
+        rows = _rows(db)
+        assert [row.mla for row in rows] == ["MLA1000000001", "MLA1000000002"]
+        for row in rows:
+            assert row.source == "side_panel"
+            assert row.fetch_status == "ok"
+            assert row.catalog_product_id == CPID
+            assert row.our_item_id == row.mla
+            assert row.competitor_count == 5
+            assert [c["item_id"] for c in row.competitors] == [c["item_id"] for c in BODY["competitors"]]
+        first = rows[0]
+        assert float(first.our_price) == 100000
+        assert first.our_bucket_key == "gold_special|0"
+        cheaper = first.competitors[0]
+        assert cheaper["seller_nickname"] == "VENDEDOR_001"
+        assert cheaper["same_bucket"] is True
+        assert cheaper["is_cheaper_than_us"] is True
+        assert first.competitors[2]["same_bucket"] is False
+        assert first.competitors[4]["is_full"] is True
+        # The page's list is the data: ML is never asked.
+        ml.assert_not_called()
+        assert not ml.method_calls
+
+    def test_the_panel_then_reads_the_side_panel_list(self, client, db, catalog) -> None:
+        assert _post(client, BODY).status_code == 200
+        with patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(True)):
+            body = client.get("/api/promociones/catalogo-competencia/MLA1000000001").json()
+        assert body["fetch_status"] == "ok"
+        assert body["source"] == "side_panel"
+        assert body["competitor_count"] == 5
+        assert [c["item_id"] for c in body["undercutting"]] == ["MLA2000000001"]
+
+    def test_a_catalog_we_do_not_sell_in_stores_nothing(self, client, db, catalog) -> None:
+        response = _post(client, {**BODY, "catalog_product_id": "MLA12345678"})
+        assert response.status_code == 200
+        assert response.json() == {"catalog_product_id": "MLA12345678", "mlas": [], "competitor_count": 5}
+        assert _count(db) == 0
+
+
+class TestValidation:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {**BODY, "catalog_product_id": "MLA61813247/s"},
+            {**BODY, "catalog_product_id": "61813247"},
+            {**BODY, "competitors": []},
+            {**BODY, "competitors": [_competitor(f"MLA3{n:09d}", 1000) for n in range(201)]},
+            {**BODY, "competitors": [_competitor("ML-1", 1000)]},
+            {**BODY, "competitors": [_competitor("MLA2000000001", -1)]},
+            {**BODY, "competitors": [_competitor("MLA2000000001", "barato")]},
+            {**BODY, "competitors": [_competitor("MLA2000000001", 1000, currency_id="EUR")]},
+            {**BODY, "competitors": [_competitor("MLA2000000001", 1000, seller_nickname="x" * 121)]},
+            {**BODY, "competitors": [_competitor("MLA2000000001", 1000, installments=999)]},
+            {**BODY, "competitors": [_competitor("MLA2000000001", 1000, cookie="sid=1")]},
+            {**BODY, "token": "x"},
+        ],
+        ids=[
+            "cpid-with-path",
+            "cpid-without-site",
+            "no-competitors",
+            "over-200-competitors",
+            "bad-item-id",
+            "negative-price",
+            "text-price",
+            "unknown-currency",
+            "long-nickname",
+            "absurd-installments",
+            "unknown-competitor-field",
+            "unknown-body-field",
+        ],
+    )
+    def test_an_invalid_body_is_422_and_stores_nothing(self, client, db, catalog, body) -> None:
+        response = _post(client, body)
+        assert response.status_code == 422, response.text
+        assert _count(db) == 0

@@ -37,6 +37,7 @@ from app.services.ml_catalog_competition_service import (
     SOURCE_PRICE_TO_WIN,
     SOURCE_SIDE_PANEL,
     es_base,
+    guardar_competencia_side_panel,
     obtener_ultimo_snapshot,
     obtener_ultimo_snapshot_ok,
     refrescar_competencia_catalogo,
@@ -1281,6 +1282,70 @@ def remover_item_de_promocion(
 
 
 # ── Catalog-competition endpoints (slice C2) ─────────────────────
+
+
+# The side panel's capture of ML's catalog sellers page (owner L54/L55). Bounded on purpose: the Pricing page relays
+# what an extension read from a third-party page, so the body is the gate -- one catalog, a list no longer than any
+# real sellers page, short strings, no field nobody asked for.
+SIDE_PANEL_MAX_COMPETITORS = 200
+MlaId = Annotated[str, StringConstraints(pattern=r"^MLA\d{6,15}$")]
+
+
+class SidePanelCompetitor(BaseModel):
+    """One seller of the `/p/{cpid}/s` list, as the side panel read it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: MlaId
+    seller_id: Optional[Annotated[str, StringConstraints(max_length=32)]] = None
+    seller_nickname: Optional[Annotated[str, StringConstraints(max_length=120)]] = None
+    price: Annotated[float, Field(strict=True, ge=0, le=1_000_000_000)]
+    currency_id: Literal["ARS", "USD"] = "ARS"
+    listing_type_id: Optional[Annotated[str, StringConstraints(max_length=40)]] = None
+    listing_label: Optional[Annotated[str, StringConstraints(max_length=60)]] = None
+    installments: Optional[Annotated[StrictInt, Field(ge=0, le=72)]] = None
+    shipping_free: Optional[bool] = None
+    is_full: Optional[bool] = None
+
+
+class SidePanelCatalogCapture(BaseModel):
+    """`POST /catalogo-competencia/side-panel`: one catalog's sellers list."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    catalog_product_id: Annotated[str, StringConstraints(pattern=r"^MLA\d{4,15}$")]
+    competitors: List[SidePanelCompetitor] = Field(min_length=1, max_length=SIDE_PANEL_MAX_COMPETITORS)
+
+
+class SidePanelCatalogSaved(BaseModel):
+    catalog_product_id: str
+    # The publications of ours in that catalog that got the snapshot; none when we do not sell in it.
+    mlas: List[str]
+    competitor_count: int
+
+
+@router.post("/catalogo-competencia/side-panel", response_model=SidePanelCatalogSaved)
+def guardar_competencia_catalogo_side_panel(
+    body: SidePanelCatalogCapture,
+    current_user: Usuario = Depends(require_promos_read()),
+    db: Session = Depends(get_db),
+) -> SidePanelCatalogSaved:
+    """
+    Guarda la lista de vendedores de un catálogo que el side panel leyó de la página de ML (`/p/{cpid}/s`) y le
+    pasó la pestaña de Pricing (owner L54/L55): una foto `ok` con `source='side_panel'` por cada publicación de
+    catálogo activa nuestra en ese catálogo, armada como la lista de `/products/{cpid}/items` (buckets, precio en
+    pesos, markups). Así, abrir la lista en el side panel amplía los datos base (price_to_win) de ese catálogo.
+
+    Nunca llama a ML. Un catálogo en el que no vendemos no guarda nada (`mlas` vacío). El cuerpo está acotado
+    (un catálogo, hasta 200 vendedores, campos conocidos): fuera de eso, 422 sin guardar nada.
+
+    Requiere permiso: promos.ver -- the same gate as reading and refreshing the snapshot.
+    """
+    competitors = [competitor.model_dump() for competitor in body.competitors]
+    mlas = guardar_competencia_side_panel(db, body.catalog_product_id, competitors)
+    return SidePanelCatalogSaved(
+        catalog_product_id=body.catalog_product_id, mlas=mlas, competitor_count=len(competitors)
+    )
 
 
 @router.get("/catalogo-competencia/{mla_id}", response_model=CatalogCompetitionSnapshot)

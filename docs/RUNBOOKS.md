@@ -1329,6 +1329,27 @@ the panel refresh), paced with the shared ML `Pacer`.
   data the threshold is `price_to_win_ars` (inclusive), `winning`/`sharing_first_place`
   means we already win, and an excluded winner seller keeps C2 inert. `side_panel`
   rows (the full list read from ML's web page) have the same shape as `items_api`.
+- **Side-panel capture (`source='side_panel'`, owner L54/L55):** the browser extension reads
+  the sellers list of `https://www.mercadolibre.com.ar/p/{cpid}/s` in its side panel. Its
+  content script on the Pricing origin then posts it into the page:
+  `window.postMessage({type: 'ml-catalog-capture', catalog_product_id, competitors: [...]}, origin)`.
+  - **What the page accepts:** `useSidePanelCatalogCapture`, mounted in `AppLayout`, takes only
+    a message whose `event.source === window` and `event.origin === location.origin`, with the
+    exact type and a valid shape. It sends that message with the user's session to
+    `POST /api/promociones/catalogo-competencia/side-panel` (`promos.ver`).
+  - **The reply:** the page answers `{type: 'ml-catalog-capture-result', catalog_product_id, ok, mlas | error}`.
+    The extension never holds a token.
+  - **The request:** one catalog per request, at most 200 sellers, `extra="forbid"`. Each seller
+    carries `item_id` (`MLA…`), `price`, and optionally `currency_id` (ARS/USD), `seller_id`,
+    `seller_nickname`, `listing_type_id`, `listing_label`, `installments`, `shipping_free` and
+    `is_full`. Anything else gets a 422 and nothing is stored.
+  - **What is stored:** one `ok` snapshot per active catalog publication of ours in that `cpid`
+    (`ml_items.catalog_listing`), built like the items_api list. ML is never called. A catalog we
+    do not sell in stores nothing (`mlas: []`).
+  - **Ranking:** the list ranks in the same tier only when our own row carries `listing_type_id`
+    and `installments`.
+  - **Staleness:** a later `price_to_win` refresh is newer and becomes the latest snapshot
+    again; C2 keeps reading the newest `ok` snapshot.
 
 ### Hay mejores — exclusion (`hay_mejores_excluido`)
 
