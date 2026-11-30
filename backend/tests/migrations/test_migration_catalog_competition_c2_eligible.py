@@ -22,7 +22,7 @@ def _script() -> ScriptDirectory:
 
 def test_it_chains_on_tn_orders_and_the_graph_has_one_head() -> None:
     script = _script()
-    assert script.get_revision(_REVISION).down_revision == "20261130_tn_orders"
+    assert script.get_revision(_REVISION).down_revision == "20261201_tn_orders_clientes"
     # Not `get_heads() == [this]`: later revisions chain on top.
     (head,) = script.get_heads()
     assert _REVISION in {rev.revision for rev in script.iterate_revisions(head, "base")}

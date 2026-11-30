@@ -1,7 +1,7 @@
 """catalog competition: whether a side-panel list may decide C2 / Auto-aplicación
 
 Revision ID: 20261130_catalog_competition_c2_eligible
-Revises: 20261130_tn_orders
+Revises: 20261201_tn_orders_clientes
 Create Date: 2026-11-30
 
 A side-panel list (`source='side_panel'`) is read by a browser extension from ML's web page, so before it
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "20261130_catalog_competition_c2_eligible"
-down_revision = "20261130_tn_orders"
+down_revision = "20261201_tn_orders_clientes"
 branch_labels = None
 depends_on = None
 
