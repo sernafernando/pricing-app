@@ -6,12 +6,12 @@ for every product, with or without a token. Retrying cannot help, and each retry
 spends the ML throttle shared with sales processing, so the first blocked answer
 OPENS the breaker:
 
-- the refresh worker stops calling ML while it is open (every enqueue source drains
-  through it: store changes, hay_mejores, backfill); the queue keeps its rows, so
-  everything that changed refreshes once ML lifts the block;
-- one probe goes through every `catalog_competition_refresh.ml_block_retry_hours`;
-  a probe that gets competitors back CLOSES the breaker;
-- the panel shows the last good snapshot and when ML started blocking.
+- while it is open the refresh does not ask for the list: it stores BASE data instead
+  (price_to_win + the buy-box winner, `ml_catalog_competition_service._build_base_row`),
+  so the worker keeps draining the queue;
+- the list is asked again every `catalog_competition_refresh.ml_block_retry_hours`;
+  a probe that gets competitors back CLOSES the breaker and the full list is used again;
+- the panel shows when ML started blocking next to the snapshot it shows.
 
 The state lives in `ml_pub_settings` (`catalog_competition_refresh.ml_block`), so every
 process (API workers and the ML worker) sees the same breaker without a migration.

@@ -67,7 +67,7 @@ triviales por tarea.
 - [x] T3 Ventas ML (backend): `categorias` en `/sales`, `/sales/export`, `/sales/kpis`; `facets.product` simétrico incl. tienda, tests Postgres + router.
 - [x] T4 Frontend compartido: `ProductFiltersPanel` con Categoría y opciones del servidor (sin carga propia), tests vitest.
 - [x] T5 Frontend cableado: Métricas ML + Ventas ML (params `categorias`, `options` desde `facets.product`, limpiar filtros), tests vitest + visual.
-- [ ] T6 Medición EXPLAIN ANALYZE + verificación completa.
+- [x] T6 Medición EXPLAIN ANALYZE + verificación completa. En main con #1388 (merge 2026-10-06; T1-T5 y las mediciones de `test_board_volume_postgres.py`, commit 3abd00834). Reconciliado 2026-10-27.
 
 ## Criterios de aceptación
 

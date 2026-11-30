@@ -6,6 +6,7 @@ import { getMarkupColor } from '../../hooks/useProductosOffsets';
 import styles from './promociones.module.css';
 import { usePermisos } from '../../contexts/PermisosContext';
 import SellInOutMarkupExtra from './SellInOutMarkupExtra';
+import { isBaseSnapshot } from '../publicacionesMl/panel/catalogSnapshot';
 
 function formatFechaConsulta(iso) {
   if (!iso) return null;
@@ -32,6 +33,62 @@ function MlBlockNotice({ since }) {
     <p className={styles.feedbackError} role="status">
       MercadoLibre bloqueó la consulta de competidores{dia ? ` desde el ${dia}` : ''}.
     </p>
+  );
+}
+
+// price_to_win v2 status of our listing, as the panel names it.
+const PTW_STATUS_LABEL = {
+  winning: 'Ganando',
+  sharing_first_place: 'Compartiendo el primer lugar',
+  competing: 'Compitiendo',
+  listed: 'Publicada, sin competir todavía',
+  not_listed: 'No compite en el catálogo ahora',
+};
+
+/** BASE data (ML blocks the competitor list): who wins, at what price, and where we stand. */
+function BaseDataView({ data, mla, fechaLabel, mlBlockedSince, refreshButton, refreshing, refreshError }) {
+  const winner = data.winner;
+  const winnerIsUs = winner?.item_id === mla;
+  const winnerPrice = winner?.price_ars ?? winner?.price;
+  return (
+    <div>
+      {mlBlockedSince && <MlBlockNotice since={mlBlockedSince} />}
+      <div className={styles.rankingToolbar}>
+        <span className={styles.rankingUpdated}>
+          {fechaLabel ? `Última actualización del catálogo: ${fechaLabel}` : 'Sin fecha de consulta'}
+        </span>
+        {data.our_price != null && (
+          <span className={styles.treeNodeSummaryCounts}>
+            Nuestro precio: {data.our_currency_id === 'USD' ? `US${formatPrice(data.our_price)}` : formatPrice(data.our_price)}
+          </span>
+        )}
+        {refreshButton}
+        {refreshing && <span className={styles.provisionalPending}>Consultando…</span>}
+        {refreshError && <span className={styles.feedbackError}>No se pudo consultar</span>}
+      </div>
+      <ul className={styles.baseDataList} aria-label="Estado en el catálogo">
+        <li>
+          <strong>Estado en el catálogo:</strong> {PTW_STATUS_LABEL[data.ptw_status] || data.ptw_status || 'sin dato'}
+        </li>
+        {data.price_to_win_ars != null && (
+          <li>
+            <strong>Precio para ganar:</strong> {formatPrice(data.price_to_win_ars)}
+          </li>
+        )}
+        {winner && (
+          <li>
+            <strong>Gana:</strong>{' '}
+            {winnerIsUs
+              ? 'esta publicación'
+              : `${winner.item_id}${winnerPrice != null ? ` a ${formatPrice(winnerPrice)}` : ''}`}
+          </li>
+        )}
+      </ul>
+      <p className={styles.rankingHint}>
+        MercadoLibre no muestra hoy la lista de competidores: se ve quién gana y a qué precio. Para ver la lista
+        completa, abrí el catálogo en el side panel (se ve en MercadoLibre, la app todavía no la guarda).
+      </p>
+    </div>
   );
 }
 
@@ -252,6 +309,20 @@ function CatalogCompetitionPanel({ mla, catalogCompetitionCacheRef, variant = 'u
         {refreshing && <span className={styles.provisionalPending}>Reintentando…</span>}
         {refreshError && <span className={styles.feedbackError}>No se pudo consultar</span>}
       </div>
+    );
+  }
+
+  if (isBaseSnapshot(data)) {
+    return (
+      <BaseDataView
+        data={data}
+        mla={mla}
+        fechaLabel={fechaLabel}
+        mlBlockedSince={mlBlockedSince}
+        refreshButton={refreshButton}
+        refreshing={refreshing}
+        refreshError={refreshError}
+      />
     );
   }
 

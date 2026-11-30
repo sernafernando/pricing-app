@@ -38,6 +38,7 @@ from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.sell_in import SellInBonoItem, SellInBonoMarca, SellInCompra, SellInCompraItem, SellInCompraPedido
 from app.models.tactical import Tactical
 from app.models.tb_item import TBItem
+from app.models.tb_sale_document import SaleDocument
 from app.models.cur_exch_history import CurExchHistory
 from app.models.tipo_cambio import TipoCambio
 from app.services.costo_si import queue, sospechas
@@ -83,6 +84,7 @@ TABLES = [
     SellInCompraPedido.__table__,
     TipoCambio.__table__,
     CurExchHistory.__table__,
+    SaleDocument.__table__,
     CommercialTransaction.__table__,
     ItemTransaction.__table__,
     SaleOrderHeader.__table__,
@@ -131,6 +133,7 @@ def clean(engine: Engine) -> None:
             "v_facturas_compra_vigentes",
             "tb_item_transactions",
             "tb_commercial_transactions",
+            "tb_sale_document",
             "tb_sale_order_header",
             "tb_sale_order_detail",
             "tb_sale_order_header_history",

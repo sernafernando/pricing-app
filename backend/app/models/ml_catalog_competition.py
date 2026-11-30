@@ -43,6 +43,14 @@ class MLCatalogCompetition(Base):
     competitor_count = Column(Integer, nullable=False, server_default="0")
     source_payload_hash = Column(String(64), nullable=True)
     error_detail = Column(String(500), nullable=True)
+    # Where the data came from (see SOURCE_* in ml_catalog_competition_service):
+    # items_api = the full competitor list (/products/{cpid}/items), side_panel = the same
+    # list read from ML's web page, price_to_win = BASE data while ML blocks the list
+    # (price_to_win v2 + the buy-box winner; `competitors` then holds only the winner).
+    source = Column(String(20), nullable=False, server_default="items_api")
+    ptw_status = Column(String(30), nullable=True)
+    price_to_win = Column(Numeric(18, 2), nullable=True)
+    price_to_win_ars = Column(Numeric(18, 2), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (UniqueConstraint("mla", "fecha_consulta", name="uq_ml_catalog_competition_mla_fecha"),)

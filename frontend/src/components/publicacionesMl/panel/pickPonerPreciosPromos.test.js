@@ -256,6 +256,28 @@ describe('baselineMarkupFromPromos', () => {
 });
 
 describe('esMejorOferta / pickMejoresCandidatas', () => {
+  it('C2 on base data reaches the price to win at or under it; on a full list only strictly under', () => {
+    const now = new Date('2026-11-16T12:00:00Z');
+    const promo = {
+      status: 'candidate',
+      promotion_type: 'SMART',
+      promotion_id: 'P-C2',
+      price: 950,
+      nuestro_markup: 5,
+      start_date: '2026-11-01T00:00:00Z',
+    };
+    const opts = {
+      baselinePrice: 1000,
+      baselineMarkup: 12,
+      now,
+      c2Activo: true,
+      c2BuscaGanar: true,
+      minRivalPrice: 950,
+    };
+    expect(pickMejoresCandidatas([promo], { ...opts, c2Inclusive: true }).SMART?.promotion_id).toBe('P-C2');
+    expect(pickMejoresCandidatas([promo], opts).SMART).toBeNull();
+  });
+
   it('drops candidatas outside the C1 markup band when C1 is on', () => {
     const now = new Date('2026-11-16T12:00:00Z');
     const promo = {
