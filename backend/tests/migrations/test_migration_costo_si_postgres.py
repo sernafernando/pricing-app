@@ -88,15 +88,21 @@ def test_it_chains_on_the_head_of_main() -> None:
 
 def test_the_frozen_trigger_sql_is_the_live_definition() -> None:
     """The live definition is this revision's frozen copy with the bono function `20261125_costo_si_bono_unidad`
-    replaced."""
+    replaced, then `20261126_costo_si_triggers_erp`'s bono function and GBP sync triggers."""
     module = _module()
-    path = os.path.join(_BACKEND_ROOT, "alembic", "versions", "20261125_costo_si_bono_unidad.py")
-    spec = importlib.util.spec_from_file_location("costo_si_bono_unidad_migration", path)
-    bono = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(bono)
+
+    def cargar(revision: str):
+        path = os.path.join(_BACKEND_ROOT, "alembic", "versions", f"{revision}.py")
+        spec = importlib.util.spec_from_file_location(f"{revision}_migration", path)
+        loaded = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(loaded)
+        return loaded
+
+    bono = cargar("20261125_costo_si_bono_unidad")
+    erp = cargar("20261126_costo_si_triggers_erp")
     assert module.UPGRADE_SQL.count(bono.BONO_SQL_ANTERIOR) == 1
-    vigente = [bono.BONO_SQL if s == bono.BONO_SQL_ANTERIOR else s for s in module.UPGRADE_SQL]
-    assert (vigente, module.DOWNGRADE_SQL) == (queue.UPGRADE_SQL, queue.DOWNGRADE_SQL)
+    vigente = [erp.BONO_SQL if s == bono.BONO_SQL_ANTERIOR else s for s in module.UPGRADE_SQL] + erp.UPGRADE_SQL_ERP
+    assert (vigente, erp.DOWNGRADE_SQL_ERP + module.DOWNGRADE_SQL) == (queue.UPGRADE_SQL, queue.DOWNGRADE_SQL)
 
 
 @pytest.mark.postgres
