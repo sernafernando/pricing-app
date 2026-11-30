@@ -27,6 +27,7 @@ from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.routers import prearmado as prearmado_router
 from app.schemas.prearmado import PrearmadoCreate
 from app.scripts.report_prearmado_ghost_serials import _bom_actual_por_combo, reportar
+from app.services.ml_publications.view import stock_audit
 from app.services.combos.componentes import (
     DETALLE_COMBOS_NO_SINCRONIZADOS,
     CombosNoSincronizados,
@@ -164,6 +165,10 @@ class TestNegativeComponentIsNotAPart:
 
     def test_ghost_serial_report_bom_leaves_it_out(self, bom_con_descuento) -> None:
         assert _bom_actual_por_combo(bom_con_descuento, COMBO) == {500: 2.0, 600: 1.0}
+
+    def test_stock_audit_bom_leaves_it_out(self, bom_con_descuento) -> None:
+        # With the -1 a one-part pack read as a kit (hidden from the stock audit).
+        assert sorted(stock_audit._bom(bom_con_descuento)[COMBO]) == [(500, Decimal("2")), (600, Decimal("1"))]
 
 
 class TestCrearPrearmado:
