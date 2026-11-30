@@ -186,6 +186,39 @@ describe('widths (L60)', () => {
     await waitFor(() => expect(result.current.widths).toEqual({ titulo: 610 }));
   });
 
+  it('the width this browser kept moves to the server once: after a reset it does not come back', async () => {
+    let stored = { columns: null, preset_activo_id: null };
+    mlPublicationsPresetsAPI.getLayout.mockImplementation(() => Promise.resolve(stored));
+    mlPublicationsPresetsAPI.saveLayout.mockImplementation((vista, body) => {
+      stored = body;
+      return Promise.resolve(body);
+    });
+    localStorage.setItem('pubml:colsizing:lista', JSON.stringify({ titulo: 520 }));
+    const first = setup();
+    await waitFor(() => expect(first.result.current.widths).toEqual({ titulo: 520 }));
+    // Saved right away, as the layout the server keeps from now on.
+    await waitFor(() => expect(stored.columns?.widths).toEqual({ titulo: 520 }));
+    expect(mlPublicationsPresetsAPI.saveLayout).toHaveBeenCalledTimes(1);
+    act(() => first.result.current.reset());
+    await waitFor(() => expect(stored.columns).toBeNull());
+    first.unmount();
+
+    const again = setup();
+    await waitFor(() => expect(again.result.current.loaded).toBe(true));
+    expect(again.result.current.widths).toEqual({});
+    expect(mlPublicationsPresetsAPI.saveLayout).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed move keeps the width this browser kept for the next load', async () => {
+    mlPublicationsPresetsAPI.saveLayout.mockRejectedValue(new Error('offline'));
+    localStorage.setItem('pubml:colsizing:lista', JSON.stringify({ titulo: 520 }));
+    const first = setup();
+    await waitFor(() => expect(mlPublicationsPresetsAPI.saveLayout).toHaveBeenCalledTimes(1));
+    first.unmount();
+    const again = setup();
+    await waitFor(() => expect(again.result.current.widths).toEqual({ titulo: 520 }));
+  });
+
   it('widths on the server win over the ones this browser kept', async () => {
     localStorage.setItem('pubml:colsizing:lista', JSON.stringify({ titulo: 520 }));
     mlPublicationsPresetsAPI.getLayout.mockResolvedValue({ columns: { visibility: {}, order: [], widths: { tipo: 99 } }, preset_activo_id: null });

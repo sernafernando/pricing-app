@@ -30,7 +30,10 @@ export const SAVE_DELAY_MS = 600;
 const AUDIT_LEGACY_KEY = 'publicaciones-ml.auditoria.columnas-ocultas';
 
 // Before the widths went into the layout, the first column's width lived in this browser, one key per table
-// (pubml-tabla-columnas S5). A layout with no widths on the server starts from it; the next save takes it there.
+// (pubml-tabla-columnas S5). It moves to the server once per view: a layout with no widths starts from it and is saved
+// right away; once that save lands, the view is marked moved and the old key is never read for it again (so a
+// double click or Restablecer does not bring it back). A failed save leaves it for the next load.
+const LEGACY_MOVED_PREFIX = 'pubml:colsizing:movido:';
 export const LEGACY_WIDTH_KEYS = {
   publicacion: 'pubml:colsizing:lista',
   precios: 'pubml:colsizing:lista',
@@ -53,10 +56,26 @@ function legacyHidden(vista) {
   return sanitizeLayout({ visibility: Object.fromEntries(hidden.map((key) => [key, false])), order: [] });
 }
 
+function legacyWidthsMoved(vista) {
+  try {
+    return localStorage.getItem(LEGACY_MOVED_PREFIX + vista) !== null;
+  } catch {
+    return true;
+  }
+}
+
+function markLegacyWidthsMoved(vista) {
+  try {
+    localStorage.setItem(LEGACY_MOVED_PREFIX + vista, '1');
+  } catch {
+    // Without storage the old key cannot be read either.
+  }
+}
+
 /** The server's layout, or what this browser kept before it did (hidden audit columns, the first column's width). */
 function withLegacy(vista, columns) {
   const layout = columns ?? legacyHidden(vista);
-  if (layout?.widths || !LEGACY_WIDTH_KEYS[vista]) return layout;
+  if (layout?.widths || !LEGACY_WIDTH_KEYS[vista] || legacyWidthsMoved(vista)) return layout;
   const widths = readJson(LEGACY_WIDTH_KEYS[vista]);
   const seeded = sanitizeLayout({ ...(layout ?? { visibility: {}, order: [] }), widths });
   return seeded?.widths ? seeded : layout;
@@ -89,7 +108,15 @@ export function useLayoutStore(vista) {
       .then((data) => {
         if (cancelled) return;
         const presetId = Number.isInteger(data?.preset_activo_id) ? data.preset_activo_id : null;
-        setState({ vista, columns: withLegacy(vista, sanitizeLayout(data?.columns)), presetId, loaded: true });
+        const server = sanitizeLayout(data?.columns);
+        const columns = withLegacy(vista, server);
+        setState({ vista, columns, presetId, loaded: true });
+        if (columns?.widths && !server?.widths) {
+          mlPublicationsPresetsAPI
+            .saveLayout(vista, { columns, preset_activo_id: presetId })
+            .then(() => markLegacyWidthsMoved(vista))
+            .catch(() => {});
+        }
       })
       .catch(() => {
         if (!cancelled) setState({ vista, columns: withLegacy(vista, null), presetId: null, loaded: true });
