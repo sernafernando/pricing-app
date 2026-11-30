@@ -197,4 +197,28 @@ describe('ModalEditarCosto (restored, vpf-operaciones S4)', () => {
       expect(await screen.findByTestId('tc-actual')).toHaveTextContent('TC actual (BNA venta, 29/11/2026): $ 1.480,00');
     });
   });
+  describe('layout over the invoice side panel (ventas-fuera-tc-historico L2)', () => {
+    it('renders as a dialog portaled to <body>, above the side panel and the top bar', () => {
+      const { container } = render(
+        <div data-testid="pagina">
+          <ModalEditarCosto mostrar operacion={operacion} onClose={vi.fn()} onSave={vi.fn()} guardarCosto={vi.fn()} />
+        </div>,
+      );
+      const dialogo = screen.getByRole('dialog', { name: 'Editar Costo de Operacion' });
+      expect(dialogo).toHaveAttribute('aria-modal', 'true');
+      // Out of the page's stacking context, so a fixed side panel or the top bar cannot cover it.
+      expect(container.contains(dialogo)).toBe(false);
+      expect(document.body.contains(dialogo)).toBe(true);
+    });
+
+    it('keeps Guardar / Cancelar in a footer outside the scrolling body', () => {
+      render(<ModalEditarCosto mostrar operacion={operacion} onClose={vi.fn()} onSave={vi.fn()} guardarCosto={vi.fn()} />);
+      const cuerpo = screen.getByTestId('costo-cuerpo');
+      const pie = screen.getByTestId('costo-pie');
+      expect(cuerpo).toContainElement(screen.getByLabelText(/Costo Unitario Total/));
+      expect(cuerpo).not.toContainElement(screen.getByRole('button', { name: 'Guardar Costo' }));
+      expect(pie).toContainElement(screen.getByRole('button', { name: 'Guardar Costo' }));
+      expect(pie).toContainElement(screen.getByRole('button', { name: 'Cancelar' }));
+    });
+  });
 });

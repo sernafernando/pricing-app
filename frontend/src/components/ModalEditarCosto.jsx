@@ -1,4 +1,5 @@
 import { useState, useEffect, useId } from 'react';
+import { createPortal } from 'react-dom';
 import api from '../services/api';
 import { COSTO_D_FACTOR } from '../utils/ventasFueraOperaciones';
 import styles from './TabRentabilidad.module.css';
@@ -25,6 +26,7 @@ export default function ModalEditarCosto({
   const idMarkup = useId();
   const idMoneda = useId();
   const idTipoCambio = useId();
+  const idTitulo = useId();
   const [costoUnitario, setCostoUnitario] = useState('');
   const [monedaCosto, setMonedaCosto] = useState('ARS'); // ARS o USD
   const [guardando, setGuardando] = useState(false);
@@ -302,233 +304,294 @@ export default function ModalEditarCosto({
   const gananciaPreview = montoTotal - costoTotal;
   const markupPreview = costoTotal > 0 ? ((montoTotal / costoTotal) - 1) * 100 : null;
 
-  return (
-    <div className={styles.modalOverlay}>
-      <div className={styles.modal} onClick={e => e.stopPropagation()} style={{ maxWidth: '700px' }}>
-        <h3>Editar Costo de Operacion</h3>
+  // Portaled to <body> above the page's side panel and the top bar (both stack over z-index 1000). The body
+  // scrolls and the footer with Guardar / Cancelar stays visible, so the form fits short screens (1440x900).
+  return createPortal(
+    <div className={`${styles.modalOverlay} ${styles.costoOverlay}`}>
+      <div
+        className={`${styles.modal} ${styles.costoModal}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={idTitulo}
+        onClick={e => e.stopPropagation()}
+      >
+        <h3 id={idTitulo} className={styles.costoTitulo}>Editar Costo de Operacion</h3>
 
         {error && (
           <div className={styles.error} role="alert">{error}</div>
         )}
 
-        {/* Info de la operación */}
-        <div className={styles.offsetForm} style={{ marginBottom: '1rem' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', fontSize: '0.9rem' }}>
-            <div><strong>Codigo:</strong> {operacion.codigo_item || '-'}</div>
-            <div><strong>Fecha:</strong> {fechaCorta(operacion.fecha)}</div>
-            <div style={{ gridColumn: '1 / -1' }}><strong>Descripcion:</strong> {operacion.descripcion || '-'}</div>
-            <div><strong>Cantidad:</strong> {cantidad}</div>
-            <div><strong>Precio Unit:</strong> {formatMoney(operacion.precio_unitario_sin_iva)}</div>
-            <div><strong>Total s/IVA:</strong> {formatMoney(montoTotal)}</div>
-            <div><strong>Costo Actual:</strong> {operacion.costo_pesos_sin_iva > 0 ? formatMoney(operacion.costo_pesos_sin_iva) : <span style={{ color: '#ef4444' }}>Sin costo</span>}</div>
-          </div>
-        </div>
-
-        {/* Buscar producto para traer costo */}
-        <div className={styles.offsetForm}>
-          <h4>Buscar productos para componer costo</h4>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>
-            Busca uno o mas productos para sumar sus costos (productos compuestos)
-          </p>
-
-          <div className={styles.productoBusqueda}>
-            <input
-              type="text"
-              placeholder="Buscar producto por codigo o descripcion..."
-              value={busquedaProducto}
-              onChange={(e) => setBusquedaProducto(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && buscarProductos()}
-            />
-            <button
-              onClick={buscarProductos}
-              disabled={busquedaProducto.length < 2 || buscandoProductos}
-              className={styles.btnBuscar}
-            >
-              {buscandoProductos ? '...' : 'Buscar'}
-            </button>
-          </div>
-
-          {productosEncontrados.length > 0 && (
-            <div className={styles.productosResultados}>
-              {productosEncontrados.map(producto => (
-                <div
-                  key={producto.item_id}
-                  className={styles.productoItem}
-                  onClick={() => agregarProducto(producto)}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <div className={styles.productoInfo}>
-                    <span className={styles.productoCodigo}>{producto.codigo}</span>
-                    <span className={styles.productoNombre}>{producto.descripcion}</span>
-                    <span className={styles.productoMarca}>
-                      {producto.costo_unitario > 0
-                        ? `Costo: ${producto.moneda_costo === 'USD' ? 'U$S' : '$'} ${producto.costo_unitario?.toFixed(2)}`
-                        : 'Sin costo'}
-                    </span>
-                  </div>
-                  <span style={{ color: '#3b82f6', fontSize: '1.2rem', marginLeft: '0.5rem' }}>+</span>
-                </div>
-              ))}
+        <div className={styles.costoCuerpo} data-testid="costo-cuerpo">
+          {/* Info de la operación */}
+          <div className={styles.offsetForm} style={{ marginBottom: '1rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', fontSize: '0.9rem' }}>
+              <div><strong>Codigo:</strong> {operacion.codigo_item || '-'}</div>
+              <div><strong>Fecha:</strong> {fechaCorta(operacion.fecha)}</div>
+              <div style={{ gridColumn: '1 / -1' }}><strong>Descripcion:</strong> {operacion.descripcion || '-'}</div>
+              <div><strong>Cantidad:</strong> {cantidad}</div>
+              <div><strong>Precio Unit:</strong> {formatMoney(operacion.precio_unitario_sin_iva)}</div>
+              <div><strong>Total s/IVA:</strong> {formatMoney(montoTotal)}</div>
+              <div><strong>Costo Actual:</strong> {operacion.costo_pesos_sin_iva > 0 ? formatMoney(operacion.costo_pesos_sin_iva) : <span style={{ color: '#ef4444' }}>Sin costo</span>}</div>
             </div>
-          )}
+          </div>
 
-          {/* Lista de productos seleccionados */}
-          {productosSeleccionados.length > 0 && (
-            <div style={{
-              marginTop: '0.75rem',
-              border: '1px solid var(--border-color)',
-              borderRadius: '6px',
-              overflow: 'hidden'
-            }}>
-              <div style={{
-                background: 'var(--bg-tertiary)',
-                padding: '0.5rem 0.75rem',
-                fontWeight: 600,
-                fontSize: '0.85rem',
-                borderBottom: '1px solid var(--border-color)'
-              }}>
-                Productos seleccionados ({productosSeleccionados.length})
-              </div>
-              {productosSeleccionados.map(producto => {
-                const tc = parseFloat(tipoCambio) || 1;
-                const costoEnARS = producto.moneda_costo === 'USD'
-                  ? (producto.costo_unitario || 0) * tc
-                  : (producto.costo_unitario || 0);
-                const subtotal = costoEnARS * producto.cantidad;
+          {/* Buscar producto para traer costo */}
+          <div className={styles.offsetForm}>
+            <h4>Buscar productos para componer costo</h4>
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>
+              Busca uno o mas productos para sumar sus costos (productos compuestos)
+            </p>
 
-                return (
+            <div className={styles.productoBusqueda}>
+              <input
+                type="text"
+                placeholder="Buscar producto por codigo o descripcion..."
+                value={busquedaProducto}
+                onChange={(e) => setBusquedaProducto(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && buscarProductos()}
+              />
+              <button
+                onClick={buscarProductos}
+                disabled={busquedaProducto.length < 2 || buscandoProductos}
+                className={styles.btnBuscar}
+              >
+                {buscandoProductos ? '...' : 'Buscar'}
+              </button>
+            </div>
+
+            {productosEncontrados.length > 0 && (
+              <div className={styles.productosResultados}>
+                {productosEncontrados.map(producto => (
                   <div
                     key={producto.item_id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      padding: '0.5rem 0.75rem',
-                      borderBottom: '1px solid var(--border-color)',
-                      gap: '0.5rem',
-                      fontSize: '0.85rem'
-                    }}
+                    className={styles.productoItem}
+                    onClick={() => agregarProducto(producto)}
+                    style={{ cursor: 'pointer' }}
                   >
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {producto.codigo}
-                      </div>
-                      <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {producto.descripcion?.substring(0, 50)}
-                      </div>
+                    <div className={styles.productoInfo}>
+                      <span className={styles.productoCodigo}>{producto.codigo}</span>
+                      <span className={styles.productoNombre}>{producto.descripcion}</span>
+                      <span className={styles.productoMarca}>
+                        {producto.costo_unitario > 0
+                          ? `Costo: ${producto.moneda_costo === 'USD' ? 'U$S' : '$'} ${producto.costo_unitario?.toFixed(2)}`
+                          : 'Sin costo'}
+                      </span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Cant:</span>
-                      <input
-                        type="number"
-                        min="1"
-                        value={producto.cantidad}
-                        onChange={(e) => cambiarCantidadProducto(producto.item_id, e.target.value)}
-                        style={{
-                          width: '50px',
-                          padding: '0.25rem',
-                          textAlign: 'center',
-                          border: '1px solid var(--border-color)',
-                          borderRadius: '4px'
-                        }}
-                      />
-                    </div>
-                    <div style={{ minWidth: '80px', textAlign: 'right' }}>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                        {producto.moneda_costo === 'USD' ? `U$S ${producto.costo_unitario?.toFixed(2)}` : `$ ${producto.costo_unitario?.toFixed(0)}`}
-                      </div>
-                      <div style={{ fontWeight: 500, color: '#059669' }}>
-                        {formatMoney(subtotal)}
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => quitarProducto(producto.item_id)}
-                      style={{
-                        background: '#fee2e2',
-                        border: 'none',
-                        borderRadius: '4px',
-                        padding: '0.25rem 0.5rem',
-                        cursor: 'pointer',
-                        color: '#dc2626',
-                        fontSize: '0.8rem'
-                      }}
-                      title="Quitar producto"
-                    >
-                      X
-                    </button>
+                    <span style={{ color: '#3b82f6', fontSize: '1.2rem', marginLeft: '0.5rem' }}>+</span>
                   </div>
-                );
-              })}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
 
-          {/* Input de costo manual con selector de moneda */}
-          <div className={styles.formRow} style={{ marginTop: '1rem' }}>
-            <div style={{ flex: 2 }}>
-              <label htmlFor={idCosto}>Costo Unitario Total:</label>
-              <input
-                id={idCosto}
-                type="number"
-                step="0.01"
-                min="0"
-                placeholder={monedaCosto === 'USD' ? 'Ej: 150' : 'Ej: 150000'}
-                value={costoUnitario}
-                onChange={e => setCostoUnitario(e.target.value)}
-                style={{ fontSize: '1.1rem', padding: '0.5rem' }}
-              />
-            </div>
-            <div style={{ flex: 1 }}>
-              <label htmlFor={idMoneda}>Moneda:</label>
-              <select
-                id={idMoneda}
-                value={monedaCosto}
-                onChange={e => setMonedaCosto(e.target.value)}
-                style={{ fontSize: '1.1rem', padding: '0.5rem', width: '100%' }}
-                disabled={productosSeleccionados.length > 0}
-              >
-                <option value="ARS">ARS ($)</option>
-                <option value="USD">USD (U$S)</option>
-              </select>
-            </div>
-          </div>
+            {/* Lista de productos seleccionados */}
+            {productosSeleccionados.length > 0 && (
+              <div style={{
+                marginTop: '0.75rem',
+                border: '1px solid var(--border-color)',
+                borderRadius: '6px',
+                overflow: 'hidden'
+              }}>
+                <div style={{
+                  background: 'var(--bg-tertiary)',
+                  padding: '0.5rem 0.75rem',
+                  fontWeight: 600,
+                  fontSize: '0.85rem',
+                  borderBottom: '1px solid var(--border-color)'
+                }}>
+                  Productos seleccionados ({productosSeleccionados.length})
+                </div>
+                {productosSeleccionados.map(producto => {
+                  const tc = parseFloat(tipoCambio) || 1;
+                  const costoEnARS = producto.moneda_costo === 'USD'
+                    ? (producto.costo_unitario || 0) * tc
+                    : (producto.costo_unitario || 0);
+                  const subtotal = costoEnARS * producto.cantidad;
 
-          {/* Tipo de cambio editable - mostrar siempre si hay productos USD o si moneda es USD */}
-          {(monedaCosto === 'USD' || productosSeleccionados.some(p => p.moneda_costo === 'USD')) && (
-            <div className={styles.formRow} style={{ marginTop: '0.75rem' }}>
-              <div style={{ flex: 1 }}>
-                <label htmlFor={idTipoCambio}>Tipo de Cambio (USD/ARS):</label>
+                  return (
+                    <div
+                      key={producto.item_id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        padding: '0.5rem 0.75rem',
+                        borderBottom: '1px solid var(--border-color)',
+                        gap: '0.5rem',
+                        fontSize: '0.85rem'
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {producto.codigo}
+                        </div>
+                        <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {producto.descripcion?.substring(0, 50)}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Cant:</span>
+                        <input
+                          type="number"
+                          min="1"
+                          value={producto.cantidad}
+                          onChange={(e) => cambiarCantidadProducto(producto.item_id, e.target.value)}
+                          style={{
+                            width: '50px',
+                            padding: '0.25rem',
+                            textAlign: 'center',
+                            border: '1px solid var(--border-color)',
+                            borderRadius: '4px'
+                          }}
+                        />
+                      </div>
+                      <div style={{ minWidth: '80px', textAlign: 'right' }}>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                          {producto.moneda_costo === 'USD' ? `U$S ${producto.costo_unitario?.toFixed(2)}` : `$ ${producto.costo_unitario?.toFixed(0)}`}
+                        </div>
+                        <div style={{ fontWeight: 500, color: '#059669' }}>
+                          {formatMoney(subtotal)}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => quitarProducto(producto.item_id)}
+                        style={{
+                          background: '#fee2e2',
+                          border: 'none',
+                          borderRadius: '4px',
+                          padding: '0.25rem 0.5rem',
+                          cursor: 'pointer',
+                          color: '#dc2626',
+                          fontSize: '0.8rem'
+                        }}
+                        title="Quitar producto"
+                      >
+                        X
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Input de costo manual con selector de moneda */}
+            <div className={styles.formRow} style={{ marginTop: '1rem' }}>
+              <div style={{ flex: 2 }}>
+                <label htmlFor={idCosto}>Costo Unitario Total:</label>
                 <input
-                  id={idTipoCambio}
+                  id={idCosto}
                   type="number"
                   step="0.01"
                   min="0"
-                  placeholder="Ej: 1050"
-                  value={tipoCambio}
-                  onChange={e => setTipoCambio(e.target.value)}
+                  placeholder={monedaCosto === 'USD' ? 'Ej: 150' : 'Ej: 150000'}
+                  value={costoUnitario}
+                  onChange={e => setCostoUnitario(e.target.value)}
                   style={{ fontSize: '1.1rem', padding: '0.5rem' }}
                 />
-                {avisoTipoCambio && (
-                  <p
-                    data-testid="tc-aviso"
-                    className={avisoTipoCambio.tipo === 'ok' ? styles.tcAyuda : styles.tcAviso}
-                    role={avisoTipoCambio.tipo === 'ok' ? undefined : 'status'}
-                  >
-                    {avisoTipoCambio.texto}
-                  </p>
-                )}
-                {tipoCambioActual && (
-                  <p data-testid="tc-actual" className={styles.tcAyuda}>
-                    TC actual (BNA venta, {fechaCorta(tipoCambioActual.fecha)}): {formatMoney2(tipoCambioActual.venta)}
-                  </p>
-                )}
-                <p className={styles.tcAyuda}>
-                  Se completa con el TC de la fecha de la factura; podés cambiarlo antes de guardar.
-                </p>
               </div>
-              {tipoCambioOriginal && tipoCambio !== tipoCambioOriginal.toString() && (
+              <div style={{ flex: 1 }}>
+                <label htmlFor={idMoneda}>Moneda:</label>
+                <select
+                  id={idMoneda}
+                  value={monedaCosto}
+                  onChange={e => setMonedaCosto(e.target.value)}
+                  style={{ fontSize: '1.1rem', padding: '0.5rem', width: '100%' }}
+                  disabled={productosSeleccionados.length > 0}
+                >
+                  <option value="ARS">ARS ($)</option>
+                  <option value="USD">USD (U$S)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Tipo de cambio editable - mostrar siempre si hay productos USD o si moneda es USD */}
+            {(monedaCosto === 'USD' || productosSeleccionados.some(p => p.moneda_costo === 'USD')) && (
+              <div className={styles.formRow} style={{ marginTop: '0.75rem' }}>
+                <div style={{ flex: 1 }}>
+                  <label htmlFor={idTipoCambio}>Tipo de Cambio (USD/ARS):</label>
+                  <input
+                    id={idTipoCambio}
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="Ej: 1050"
+                    value={tipoCambio}
+                    onChange={e => setTipoCambio(e.target.value)}
+                    style={{ fontSize: '1.1rem', padding: '0.5rem' }}
+                  />
+                  {avisoTipoCambio && (
+                    <p
+                      data-testid="tc-aviso"
+                      className={avisoTipoCambio.tipo === 'ok' ? styles.tcAyuda : styles.tcAviso}
+                      role={avisoTipoCambio.tipo === 'ok' ? undefined : 'status'}
+                    >
+                      {avisoTipoCambio.texto}
+                    </p>
+                  )}
+                  {tipoCambioActual && (
+                    <p data-testid="tc-actual" className={styles.tcAyuda}>
+                      TC actual (BNA venta, {fechaCorta(tipoCambioActual.fecha)}): {formatMoney2(tipoCambioActual.venta)}
+                    </p>
+                  )}
+                  <p className={styles.tcAyuda}>
+                    Se completa con el TC de la fecha de la factura; podés cambiarlo antes de guardar.
+                  </p>
+                </div>
+                {tipoCambioOriginal && tipoCambio !== tipoCambioOriginal.toString() && (
+                  <div style={{ flex: 0, alignSelf: 'flex-end', marginBottom: '0.25rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setTipoCambio(tipoCambioOriginal.toString())}
+                      style={{
+                        padding: '0.5rem 0.75rem',
+                        fontSize: '0.8rem',
+                        background: 'var(--bg-tertiary)',
+                        border: '1px solid var(--border-color)',
+                        borderRadius: '4px',
+                        cursor: 'pointer',
+                        color: 'var(--text-secondary)'
+                      }}
+                      title="Restaurar TC original"
+                    >
+                      Restaurar
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Mostrar conversión si es USD */}
+            {monedaCosto === 'USD' && costoUnitario && parseFloat(costoUnitario) > 0 && tipoCambio && parseFloat(tipoCambio) > 0 && (
+              <p style={{ fontSize: '0.85rem', color: '#3b82f6', marginTop: '0.5rem', fontWeight: 500 }}>
+                U$S {parseFloat(costoUnitario).toFixed(2)} x ${parseFloat(tipoCambio).toFixed(2)} = {formatMoney(costoUnitarioARS)}
+              </p>
+            )}
+
+            {/* Markup de costo (VARIOS) */}
+            <div className={styles.formRow} style={{ marginTop: '0.75rem' }}>
+              <div style={{ flex: 1 }}>
+                <label htmlFor={idMarkup}>
+                  Markup Costo (%):
+                  <span style={{ fontWeight: 'normal', marginLeft: '0.5rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                    {porFuera
+                      ? '(opcional hasta la decisión de gerencia; Costo D x 1,065 se suma en el listado)'
+                      : `(VARIOS - default ${markupCostoOriginal}%)`}
+                  </span>
+                </label>
+                <input
+                  id={idMarkup}
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  placeholder="Ej: 6.5"
+                  value={markupCosto}
+                  onChange={e => setMarkupCosto(e.target.value)}
+                  style={{ fontSize: '1.1rem', padding: '0.5rem' }}
+                />
+              </div>
+              {!porFuera && Boolean(markupCostoOriginal) && markupCosto !== markupCostoOriginal.toString() && (
                 <div style={{ flex: 0, alignSelf: 'flex-end', marginBottom: '0.25rem' }}>
                   <button
                     type="button"
-                    onClick={() => setTipoCambio(tipoCambioOriginal.toString())}
+                    onClick={() => setMarkupCosto(markupCostoOriginal.toString())}
                     style={{
                       padding: '0.5rem 0.75rem',
                       fontSize: '0.8rem',
@@ -538,123 +601,74 @@ export default function ModalEditarCosto({
                       cursor: 'pointer',
                       color: 'var(--text-secondary)'
                     }}
-                    title="Restaurar TC original"
+                    title="Restaurar markup original"
                   >
                     Restaurar
                   </button>
                 </div>
               )}
             </div>
-          )}
 
-          {/* Mostrar conversión si es USD */}
-          {monedaCosto === 'USD' && costoUnitario && parseFloat(costoUnitario) > 0 && tipoCambio && parseFloat(tipoCambio) > 0 && (
-            <p style={{ fontSize: '0.85rem', color: '#3b82f6', marginTop: '0.5rem', fontWeight: 500 }}>
-              U$S {parseFloat(costoUnitario).toFixed(2)} x ${parseFloat(tipoCambio).toFixed(2)} = {formatMoney(costoUnitarioARS)}
-            </p>
-          )}
+            {porFuera && costoUnitarioARS > 0 && (
+              <p data-testid="costo-guardado-preview" style={{ fontSize: '0.85rem', color: '#8b5cf6', marginTop: '0.5rem', fontWeight: 500 }}>
+                Se guarda {formatMoney2(costoConMarkup)} · Costo D {formatMoney2(costoConMarkup * COSTO_D_FACTOR)}
+              </p>
+            )}
 
-          {/* Markup de costo (VARIOS) */}
-          <div className={styles.formRow} style={{ marginTop: '0.75rem' }}>
-            <div style={{ flex: 1 }}>
-              <label htmlFor={idMarkup}>
-                Markup Costo (%):
-                <span style={{ fontWeight: 'normal', marginLeft: '0.5rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                  {porFuera
-                    ? '(opcional hasta la decisión de gerencia; Costo D x 1,065 se suma en el listado)'
-                    : `(VARIOS - default ${markupCostoOriginal}%)`}
-                </span>
-              </label>
-              <input
-                id={idMarkup}
-                type="number"
-                step="0.1"
-                min="0"
-                placeholder="Ej: 6.5"
-                value={markupCosto}
-                onChange={e => setMarkupCosto(e.target.value)}
-                style={{ fontSize: '1.1rem', padding: '0.5rem' }}
-              />
-            </div>
-            {!porFuera && Boolean(markupCostoOriginal) && markupCosto !== markupCostoOriginal.toString() && (
-              <div style={{ flex: 0, alignSelf: 'flex-end', marginBottom: '0.25rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setMarkupCosto(markupCostoOriginal.toString())}
-                  style={{
-                    padding: '0.5rem 0.75rem',
-                    fontSize: '0.8rem',
-                    background: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '4px',
-                    cursor: 'pointer',
-                    color: 'var(--text-secondary)'
-                  }}
-                  title="Restaurar markup original"
-                >
-                  Restaurar
-                </button>
+            {/* Mostrar cálculo del markup */}
+            {!porFuera && costoUnitarioARS > 0 && markupCostoVal > 0 && (
+              <p style={{ fontSize: '0.85rem', color: '#8b5cf6', marginTop: '0.5rem', fontWeight: 500 }}>
+                {formatMoney(costoUnitarioARS)} + {markupCostoVal}% = {formatMoney(costoConMarkup)}
+              </p>
+            )}
+
+            {/* Preview de cálculos */}
+            {costoUnitario && parseFloat(costoUnitario) > 0 && (monedaCosto === 'ARS' || (monedaCosto === 'USD' && tipoCambio && parseFloat(tipoCambio) > 0)) && (
+              <div style={{
+                marginTop: '1rem',
+                padding: '1rem',
+                background: gananciaPreview >= 0 ? '#d1fae5' : '#fee2e2',
+                borderRadius: '8px',
+                border: gananciaPreview >= 0 ? '1px solid #10b981' : '1px solid #ef4444'
+              }}>
+                <h4 style={{ margin: '0 0 0.5rem 0', color: '#1f2937' }}>Vista previa (se guarda con markup {markupCostoVal}%):</h4>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', fontSize: '0.9rem', color: '#374151' }}>
+                  <div><strong>Costo Base:</strong> {formatMoney(costoUnitarioARS)}</div>
+                  <div><strong>Costo c/Markup:</strong> {formatMoney(costoConMarkup)}</div>
+                  <div><strong>{porFuera ? 'Costo D Total:' : 'Costo Total:'}</strong> {formatMoney(costoTotal)}</div>
+                  <div>
+                    <strong>Ganancia:</strong>{' '}
+                    <span style={{ color: gananciaPreview >= 0 ? '#059669' : '#dc2626', fontWeight: 'bold' }}>
+                      {formatMoney(gananciaPreview)}
+                    </span>
+                  </div>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <strong>Markup Final:</strong>{' '}
+                    <span style={{ color: markupPreview !== null && markupPreview >= 0 ? '#059669' : '#dc2626', fontWeight: 'bold' }}>
+                      {markupPreview !== null ? `${markupPreview.toFixed(1)}%` : '-'}
+                    </span>
+                  </div>
+                </div>
               </div>
             )}
-          </div>
 
-          {porFuera && costoUnitarioARS > 0 && (
-            <p data-testid="costo-guardado-preview" style={{ fontSize: '0.85rem', color: '#8b5cf6', marginTop: '0.5rem', fontWeight: 500 }}>
-              Se guarda {formatMoney2(costoConMarkup)} · Costo D {formatMoney2(costoConMarkup * COSTO_D_FACTOR)}
-            </p>
-          )}
-
-          {/* Mostrar cálculo del markup */}
-          {!porFuera && costoUnitarioARS > 0 && markupCostoVal > 0 && (
-            <p style={{ fontSize: '0.85rem', color: '#8b5cf6', marginTop: '0.5rem', fontWeight: 500 }}>
-              {formatMoney(costoUnitarioARS)} + {markupCostoVal}% = {formatMoney(costoConMarkup)}
-            </p>
-          )}
-
-          {/* Preview de cálculos */}
-          {costoUnitario && parseFloat(costoUnitario) > 0 && (monedaCosto === 'ARS' || (monedaCosto === 'USD' && tipoCambio && parseFloat(tipoCambio) > 0)) && (
-            <div style={{
-              marginTop: '1rem',
-              padding: '1rem',
-              background: gananciaPreview >= 0 ? '#d1fae5' : '#fee2e2',
-              borderRadius: '8px',
-              border: gananciaPreview >= 0 ? '1px solid #10b981' : '1px solid #ef4444'
-            }}>
-              <h4 style={{ margin: '0 0 0.5rem 0', color: '#1f2937' }}>Vista previa (se guarda con markup {markupCostoVal}%):</h4>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', fontSize: '0.9rem', color: '#374151' }}>
-                <div><strong>Costo Base:</strong> {formatMoney(costoUnitarioARS)}</div>
-                <div><strong>Costo c/Markup:</strong> {formatMoney(costoConMarkup)}</div>
-                <div><strong>{porFuera ? 'Costo D Total:' : 'Costo Total:'}</strong> {formatMoney(costoTotal)}</div>
-                <div>
-                  <strong>Ganancia:</strong>{' '}
-                  <span style={{ color: gananciaPreview >= 0 ? '#059669' : '#dc2626', fontWeight: 'bold' }}>
-                    {formatMoney(gananciaPreview)}
-                  </span>
-                </div>
-                <div style={{ gridColumn: '1 / -1' }}>
-                  <strong>Markup Final:</strong>{' '}
-                  <span style={{ color: markupPreview !== null && markupPreview >= 0 ? '#059669' : '#dc2626', fontWeight: 'bold' }}>
-                    {markupPreview !== null ? `${markupPreview.toFixed(1)}%` : '-'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className={styles.formRow} style={{ marginTop: '1rem' }}>
-            <button
-              onClick={guardarCosto}
-              disabled={guardando || !costoUnitario || parseFloat(costoUnitario) <= 0 || (monedaCosto === 'USD' && (!tipoCambio || parseFloat(tipoCambio) <= 0))}
-              className={styles.btnGuardar}
-            >
-              {guardando ? 'Guardando...' : 'Guardar Costo'}
-            </button>
-            <button onClick={onClose} className={styles.btnCancelar}>
-              Cancelar
-            </button>
           </div>
         </div>
+
+        <div className={styles.costoPie} data-testid="costo-pie">
+          <button
+            onClick={guardarCosto}
+            disabled={guardando || !costoUnitario || parseFloat(costoUnitario) <= 0 || (monedaCosto === 'USD' && (!tipoCambio || parseFloat(tipoCambio) <= 0))}
+            className={styles.btnGuardar}
+          >
+            {guardando ? 'Guardando...' : 'Guardar Costo'}
+          </button>
+          <button onClick={onClose} className={styles.btnCancelar}>
+            Cancelar
+          </button>
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
