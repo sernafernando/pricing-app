@@ -28,8 +28,8 @@ the step carries its reference, so the caller can list it for review.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import AbstractSet, Iterable, List, Optional, Tuple
 
@@ -79,11 +79,13 @@ class Aplicacion:
 
 @dataclass(frozen=True)
 class Lista:
-    """A list-cost change of a product without sell in (L23): from 00:00 of `fecha` the average is `costo_usd`."""
+    """A list-cost change of a product without sell in (L23): from `momento` (the ERP row's own timestamp, L45) the
+    average is `costo_usd`; `fecha` is that instant's day. Without `momento` it is in force from 00:00 of `fecha`."""
 
     fecha: date
     costo_usd: Decimal
-    stock: int  # available stock at that instant
+    stock: int  # available stock at 00:00 of `fecha`
+    momento: Optional[datetime] = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,7 @@ class Compra:
     # The unit price as loaded on the invoice, in its own currency (L29: what a reviewer looks for on the invoice).
     precio_factura: Optional[Decimal] = None
     moneda_factura: Optional[str] = None
+    entrada: Optional[datetime] = None  # when its goods entered the depot (`it_cd`): orders it against a list change
 
 
 @dataclass(frozen=True)
@@ -177,19 +180,22 @@ def _aplicacion(a: Aplicacion, promedio: Optional[Decimal]) -> Paso:
     )
 
 
-def _anclaje(lista: Lista) -> Paso:
+def _anclaje(lista: Lista, entrado: int = 0) -> Paso:
+    """`entrado`: units whose goods entered on the change's day before a timed change (L45), from invoices of any
+    date, on top of the 00:00 stock. Display only: the next purchase weighs its own stock before, never this one."""
+    stock = lista.stock + (entrado if lista.momento is not None else 0)
     costo = redondear(lista.costo_usd)
-    base = max(lista.stock, 0)
+    base = max(stock, 0)
     return Paso(
         tipo="lista",
         fecha=lista.fecha,
         ct_transaction=None,
-        cantidad=lista.stock,
+        cantidad=stock,
         costo_neto_usd=costo,
         sell_ins=(),
         sell_in_pct=Decimal(0),
         costo_neto_neto_usd=costo,
-        stock_antes=lista.stock,
+        stock_antes=stock,
         stock_base=base,
         stock_despues=base,
         promedio_usd=costo,
@@ -209,7 +215,8 @@ def calcular(
     'excluido' step that leaves the average as it was."""
     # Re-anchors first on a shared day: a product with a bonus has none (L23), so it never happens on prod.
     pendientes: List[Lista | Aplicacion] = sorted(
-        [*listas, *aplicaciones], key=lambda x: (x.fecha, isinstance(x, Aplicacion))
+        [*listas, *aplicaciones],
+        key=lambda x: (x.fecha, isinstance(x, Aplicacion), getattr(x, "momento", None) or datetime.min),
     )
     costo_inicio = redondear(inicio.costo_usd) if inicio.costo_usd is not None else None
     sell_ins_inicio = resolver(inicio.sell_ins, costo_inicio)
@@ -233,9 +240,11 @@ def calcular(
             promedio_usd=promedio,
         )
     ]
-    for c in compras:
-        while pendientes and pendientes[0].fecha <= c.fecha:
-            pasos.append(_pendiente(pendientes.pop(0), promedio))
+    dias = {x.fecha for x in pendientes if isinstance(x, Lista) and x.momento is not None}
+    compras = list(compras)
+    for c in _por_instante(compras, dias):
+        while pendientes and _antes(pendientes[0], c):
+            pasos.append(_pendiente(pendientes.pop(0), promedio, compras))
             promedio = pasos[-1].promedio_usd
         if c.cantidad <= 0:
             continue
@@ -278,10 +287,65 @@ def calcular(
             )
         )
     for x in pendientes:
-        pasos.append(_pendiente(x, promedio))
+        pasos.append(_pendiente(x, promedio, compras))
         promedio = pasos[-1].promedio_usd
     return pasos
 
 
-def _pendiente(x: Lista | Aplicacion, promedio: Optional[Decimal]) -> Paso:
-    return _aplicacion(x, promedio) if isinstance(x, Aplicacion) else _anclaje(x)
+def _por_instante(compras: List[Compra], dias: AbstractSet[date]) -> List[Compra]:
+    """The purchases in the given order, except that on a day with a timed list change (`dias`) that day's run is
+    ordered by goods entry, so the list change falls between them by instant. Every other day keeps its order."""
+    salida: List[Compra] = []
+    i = 0
+    while i < len(compras):
+        j = i
+        while j < len(compras) and compras[j].fecha == compras[i].fecha:
+            j += 1
+        tramo = compras[i:j]
+        if compras[i].fecha in dias:
+            tramo = _reordenar(tramo)
+        salida += tramo
+        i = j
+    return salida
+
+
+def _reordenar(tramo: List[Compra]) -> List[Compra]:
+    """One day's purchases ordered by goods entry, each with its stock before moved to match. The source built every
+    stock before in invoice order (`fuentes._stock_antes`): a same-day purchase with goods entry counts its units in
+    the stock of those after it and not of those before it, so moving it across another adds or takes away its units
+    there. A purchase without goods entry counts the same either way."""
+    orden = sorted(range(len(tramo)), key=lambda k: tramo[k].entrada or datetime.min)
+    salida: List[Compra] = []
+    for n, k in enumerate(orden):
+        ahora_antes = sum(tramo[g].cantidad for g in orden[:n] if g > k and tramo[g].entrada is not None)
+        ahora_despues = sum(tramo[g].cantidad for g in orden[n + 1 :] if g < k and tramo[g].entrada is not None)
+        salida.append(replace(tramo[k], stock_antes=tramo[k].stock_antes + ahora_antes - ahora_despues))
+    return salida
+
+
+def _antes(x: Lista | Aplicacion, c: Compra) -> bool:
+    """Whether `x` goes before purchase `c`: an earlier day; on the same day a bonus on the stock on hand (00:00), or a
+    list change made before the purchase's goods entered (L45: a list change counts from its own timestamp, so a PM
+    re-pricing after an invoice has the last word)."""
+    if x.fecha != c.fecha:
+        return x.fecha < c.fecha
+    if isinstance(x, Aplicacion) or x.momento is None or c.entrada is None:
+        return True
+    return x.momento <= c.entrada
+
+
+def _pendiente(x: Lista | Aplicacion, promedio: Optional[Decimal], compras: Iterable[Compra] = ()) -> Paso:
+    if isinstance(x, Aplicacion):
+        return _aplicacion(x, promedio)
+    return _anclaje(x, _entrado(x, compras))
+
+
+def _entrado(lista: Lista, compras: Iterable[Compra]) -> int:
+    """The units whose goods entered on a timed change's day, up to its instant (the same `<=` as `_antes`)."""
+    if lista.momento is None:
+        return 0
+    return sum(
+        c.cantidad
+        for c in compras
+        if c.cantidad > 0 and c.entrada is not None and c.entrada.date() == lista.fecha and c.entrada <= lista.momento
+    )

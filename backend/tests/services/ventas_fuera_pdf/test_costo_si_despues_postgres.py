@@ -163,6 +163,9 @@ def _mundo(engine: Engine) -> dict[str, int]:
     # The combo line already holds its broken-down value (0): it must not change nor be backed up.
     w.run(engine, "UPDATE ventas_fuera_operacion_lineas SET precio_costo = 0 WHERE id = :i", i=lineas["desglosado"])
     w.run(engine, "DELETE FROM sell_dirty")
+    # The list rows above are real list 1 changes, so their trigger (#2401) queued P and OTRO: the drain under test
+    # starts from the bonus alone.
+    w.run(engine, "DELETE FROM costo_si_dirty")
     w.bono_marca(engine, "3.6", DESDE, date(2026, 12, 31))  # queues P from 10-01
     return lineas
 
