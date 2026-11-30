@@ -6,10 +6,10 @@ owner's own example and must be reproduced exactly.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
-from app.services.costo_si.engine import Compra, Inicio, SellIn, calcular
+from app.services.costo_si.engine import Compra, Inicio, Lista, SellIn, calcular
 
 D = Decimal
 
@@ -93,3 +93,41 @@ def test_a_start_without_a_historical_cost_starts_at_the_first_purchase() -> Non
 
     assert pasos[0].promedio_usd is None
     assert pasos[1].promedio_usd == D("12.00000")
+
+
+def test_a_timed_list_change_falls_between_the_day_s_purchases_by_goods_entry() -> None:
+    """L45: a list change counts from its own instant. Invoice 1 entered at 15:00, invoice 2 at 09:00 (given in
+    invoice order), the list changed at 12:00: invoice 2, then the list, then invoice 1."""
+
+    def compra(ct: int, hora: int, neto: str) -> Compra:
+        return Compra(
+            fecha=date(2026, 11, 10),
+            ct_transaction=ct,
+            cantidad=10,
+            costo_neto_usd=D(neto),
+            sell_ins=(),
+            stock_antes=0,
+            entrada=datetime(2026, 11, 10, hora),
+        )
+
+    pasos = calcular(
+        Inicio(fecha=date(2026, 11, 1), stock=0, costo_usd=D("10")),
+        [compra(1, 15, "20"), compra(2, 9, "30")],
+        listas=[Lista(date(2026, 11, 10), D("50"), 0, datetime(2026, 11, 10, 12))],
+    )
+
+    assert [(p.tipo, p.ct_transaction) for p in pasos] == [
+        ("inicio", None),
+        ("compra", 2),
+        ("lista", None),
+        ("compra", 1),
+    ]
+
+
+def test_without_a_list_change_the_day_s_purchases_keep_their_order() -> None:
+    def compra(ct: int, hora: int) -> Compra:
+        return Compra(date(2026, 11, 10), ct, 10, D("20"), (), 0, entrada=datetime(2026, 11, 10, hora))
+
+    pasos = calcular(Inicio(fecha=date(2026, 11, 1), stock=0, costo_usd=D("10")), [compra(1, 15), compra(2, 9)])
+
+    assert [p.ct_transaction for p in pasos] == [None, 1, 2]

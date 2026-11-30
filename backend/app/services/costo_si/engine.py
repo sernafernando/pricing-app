@@ -237,7 +237,8 @@ def calcular(
             promedio_usd=promedio,
         )
     ]
-    for c in compras:
+    dias = {x.fecha for x in pendientes if isinstance(x, Lista) and x.momento is not None}
+    for c in _por_instante(list(compras), dias):
         while pendientes and _antes(pendientes[0], c):
             pasos.append(_pendiente(pendientes.pop(0), promedio))
             promedio = pasos[-1].promedio_usd
@@ -285,6 +286,23 @@ def calcular(
         pasos.append(_pendiente(x, promedio))
         promedio = pasos[-1].promedio_usd
     return pasos
+
+
+def _por_instante(compras: List[Compra], dias: AbstractSet[date]) -> List[Compra]:
+    """The purchases in the given order, except that on a day with a timed list change (`dias`) that day's run is
+    ordered by goods entry, so the list change falls between them by instant. Every other day keeps its order."""
+    salida: List[Compra] = []
+    i = 0
+    while i < len(compras):
+        j = i
+        while j < len(compras) and compras[j].fecha == compras[i].fecha:
+            j += 1
+        tramo = compras[i:j]
+        if compras[i].fecha in dias:
+            tramo = sorted(tramo, key=lambda c: c.entrada or datetime.min)
+        salida += tramo
+        i = j
+    return salida
 
 
 def _antes(x: Lista | Aplicacion, c: Compra) -> bool:

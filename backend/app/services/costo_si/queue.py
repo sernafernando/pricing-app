@@ -16,7 +16,6 @@ channel `sell.drain` already listens on; the drain recomputes them after the sal
   products of the documents it annuls (same `supp_id` + `ct_docnumber`, as `v_facturas_compra_vigentes` matches it).
   These two never raise: the line sync rolls back its uncommitted batch on any error and then resumes after
   `max(it_transaction)`, so an error here would lose ERP lines for good. A skipped enqueue is logged as a WARNING.
-
 - a list 1 cost row the GBP sync writes to `tb_item_cost_list_history` (L45: "se modifica el costo manualmente en el
   ERP"): its product, from the row's day; a product without sell in re-anchors from that row's timestamp (L23).
 
