@@ -547,7 +547,8 @@ CATALOG_SNAPSHOT_MAX_AGE_SECONDS = 24 * 3600
 
 
 _OK_SNAPSHOT_CACHE_KEY = "ml_catalog_competition_ok_snapshot_cache"
-# What C2 reads: the same latest / latest-ok rows, among ML's snapshots only (never a side-panel capture).
+# ML's own rows (any source but side_panel): whether the listing left the catalog, and the base to fall back on when a
+# side-panel list cannot place us (see obtener_snapshot_c2).
 _ML_SNAPSHOT_CACHE_KEY = "ml_catalog_competition_ml_snapshot_cache"
 _ML_OK_SNAPSHOT_CACHE_KEY = "ml_catalog_competition_ml_ok_snapshot_cache"
 
@@ -640,10 +641,10 @@ def obtener_ultimo_snapshot(db: Session, mla: str) -> Optional[MLCatalogCompetit
 def obtener_ultimo_snapshot_ok(db: Session, mla: str) -> Optional[MLCatalogCompetition]:
     """Latest snapshot of `mla` that has data (`fetch_status='ok'`), or `None`.
 
-    This is the snapshot the panel shows under an error. Any source counts, so the freshness rule
-    is just "the newest good row": a full list (items_api or side_panel) wins while it is newer
-    than the BASE data, and newer BASE data wins over an older list. C2 reads the same among ML's
-    snapshots only (`obtener_snapshot_c2`). Uses the prefetch cache when present."""
+    This is the snapshot C2 uses (when fresh) and the panel shows under an error. Any source
+    counts, so the freshness rule is just "the newest good row": a full list (items_api or
+    side_panel) wins while it is newer than the BASE data, and newer BASE data wins over an
+    older list. Uses the prefetch cache when present."""
     cache = _session_snapshot_cache(db, _OK_SNAPSHOT_CACHE_KEY)
     if mla in cache:
         return cache[mla]
@@ -678,15 +679,29 @@ def _ultimo_snapshot_ml(db: Session, mla: str, *, ok: bool) -> Optional[MLCatalo
 def obtener_snapshot_c2(db: Session, mla: str) -> Tuple[Optional[MLCatalogCompetition], bool]:
     """The snapshot C2 decides on, and whether the listing left the catalog.
 
-    Only ML's snapshots count: a side-panel capture is data the client sent (owner L54/L55), shown
-    in the panel but never what C2 and Auto-aplicación enroll promos on, and it never makes a stale
-    snapshot fresh. Among them, the newest row wins when it says `not_catalog` (the listing left the
-    catalog): C2 is inert and there is nothing to refresh, so it returns `(None, True)`. Otherwise it
-    is the newest `ok` one: an `error` row falls back to it, and the caller still checks it is fresh."""
-    latest = _ultimo_snapshot_ml(db, mla, ok=False)
-    if isinstance(latest, MLCatalogCompetition) and latest.fetch_status == "not_catalog":
+    handoffs/catalogo-competencia-c-mapeo.md, "which row wins" (owner L55):
+    1. A full list (`items_api` or `side_panel`) that is `ok` and newer than the latest base row wins.
+    2. Otherwise the latest `price_to_win` base row.
+    3. The caller then checks the chosen row is younger than 24h; if not, C2 is inert and a refresh
+       is enqueued. A list older than the base is never the newest, so it never wins; a stale list
+       over a stale base stays inert.
+
+    Fail-closed on top: when ML's newest row says `not_catalog` (the listing left the catalog), C2
+    is inert and there is nothing to refresh, so it returns `(None, True)`; a later side-panel
+    capture does not overrule what ML says about our own listing. A side-panel list that cannot
+    place us -- our row missing, or with no known bucket -- gives no ranking (C2 would find no
+    rival), so it does not displace the base: ML's newest `ok` row is used instead."""
+    latest_ml = _ultimo_snapshot_ml(db, mla, ok=False)
+    if isinstance(latest_ml, MLCatalogCompetition) and latest_ml.fetch_status == "not_catalog":
         return None, True
-    return _ultimo_snapshot_ml(db, mla, ok=True), False
+    newest_ok = obtener_ultimo_snapshot_ok(db, mla)
+    if (
+        isinstance(newest_ok, MLCatalogCompetition)
+        and newest_ok.source == SOURCE_SIDE_PANEL
+        and _resolve_our_bucket_key(newest_ok) is None
+    ):
+        return _ultimo_snapshot_ml(db, mla, ok=True), False
+    return newest_ok, False
 
 
 def _our_competitor_entry(row: MLCatalogCompetition) -> Optional[Dict[str, Any]]:

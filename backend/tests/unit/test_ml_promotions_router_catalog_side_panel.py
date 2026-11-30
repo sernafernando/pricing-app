@@ -217,12 +217,14 @@ class TestValidation:
         assert _count(db) == 0
 
 
-class TestDisplayOnly:
-    """A capture is data the client sent, not ML's: it is shown, but C2 and Auto-aplicación (which enroll promos at
-    real prices) keep deciding on ML's snapshots only, and a capture never makes a stale one fresh."""
+class TestC2Freshness:
+    """Which snapshot C2 and Auto-aplicación decide on (handoffs/catalogo-competencia-c-mapeo.md, rules 1-3): a full
+    side-panel list that is ok, newer than the latest base row and younger than 24h wins; otherwise the latest base
+    row when fresh; otherwise C2 is inert. A list that cannot place us (our row missing or with no known bucket) gives
+    no ranking, so it does not displace the base data."""
 
     @staticmethod
-    def _snapshot(db, source: str, minutes_ago: int, fetch_status: str = "ok") -> MLCatalogCompetition:
+    def _snapshot(db, source: str, minutes_ago: float, fetch_status: str = "ok") -> MLCatalogCompetition:
         from datetime import UTC, datetime, timedelta
 
         row = MLCatalogCompetition(
@@ -238,44 +240,95 @@ class TestDisplayOnly:
         db.commit()
         return row
 
-    @pytest.mark.parametrize("prefetched", [False, True], ids=["one-by-one", "prefetched"])
-    def test_c2_reads_the_newest_ml_snapshot_under_a_newer_capture(self, client, db, catalog, prefetched) -> None:
-        from app.services.ml_catalog_competition_service import obtener_snapshot_c2, prefetch_catalog_snapshots
+    @staticmethod
+    def _age_capture(db, minutes_ago: float) -> None:
+        from datetime import UTC, datetime, timedelta
 
-        ml_row = self._snapshot(db, "items_api", minutes_ago=60)
-        assert _post(client, BODY).status_code == 200
+        for row in db.query(MLCatalogCompetition).filter(MLCatalogCompetition.source == "side_panel"):
+            row.fecha_consulta = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+        db.commit()
+
+    @staticmethod
+    def _c2(db, prefetched: bool):
+        from app.services.ml_catalog_competition_service import (
+            obtener_snapshot_c2,
+            prefetch_catalog_snapshots,
+            snapshot_is_fresh,
+        )
+
         db.expire_all()
+        db.info.clear()
         if prefetched:
             prefetch_catalog_snapshots(db, ["MLA1000000001"])
-
         snapshot, left_catalog = obtener_snapshot_c2(db, "MLA1000000001")
+        return snapshot, left_catalog, snapshot_is_fresh(snapshot)
+
+    @pytest.mark.parametrize("prefetched", [False, True], ids=["one-by-one", "prefetched"])
+    def test_a_list_newer_than_the_base_and_under_24h_wins(self, client, db, catalog, prefetched) -> None:
+        from app.services.ml_catalog_competition_service import min_rival_price_ars
+
+        self._snapshot(db, "price_to_win", minutes_ago=60)
+        assert _post(client, BODY).status_code == 200
+
+        snapshot, left_catalog, fresh = self._c2(db, prefetched)
 
         assert left_catalog is False
-        assert snapshot is not None and snapshot.id == ml_row.id
-        assert snapshot.source == "items_api"
+        assert snapshot.source == "side_panel" and fresh is True
+        # The full ranking: the cheapest rival in our tier (Clásica, no installments).
+        assert min_rival_price_ars(snapshot, our_item_id="MLA1000000001") == 95000
 
     @pytest.mark.parametrize("prefetched", [False, True], ids=["one-by-one", "prefetched"])
-    def test_a_capture_alone_gives_c2_nothing_to_decide_on(self, client, db, catalog, prefetched) -> None:
-        from app.services.ml_catalog_competition_service import obtener_snapshot_c2, prefetch_catalog_snapshots
-
+    def test_a_list_older_than_the_base_is_ignored(self, client, db, catalog, prefetched) -> None:
         assert _post(client, BODY).status_code == 200
-        db.expire_all()
-        if prefetched:
-            prefetch_catalog_snapshots(db, ["MLA1000000001"])
+        self._age_capture(db, minutes_ago=120)
+        base = self._snapshot(db, "price_to_win", minutes_ago=60)
 
-        assert obtener_snapshot_c2(db, "MLA1000000001") == (None, False)
+        snapshot, left_catalog, fresh = self._c2(db, prefetched)
+
+        assert left_catalog is False
+        assert snapshot.id == base.id and fresh is True
+
+    @pytest.mark.parametrize("prefetched", [False, True], ids=["one-by-one", "prefetched"])
+    def test_a_list_24h_old_is_ignored_and_c2_stays_inert(self, client, db, catalog, prefetched) -> None:
+        self._snapshot(db, "price_to_win", minutes_ago=25 * 60)
+        assert _post(client, BODY).status_code == 200
+        self._age_capture(db, minutes_ago=24 * 60 + 1)
+
+        snapshot, left_catalog, fresh = self._c2(db, prefetched)
+
+        # Rule 3: neither the list nor the (older) base is fresh -> C2 inert and a refresh gets enqueued.
+        assert left_catalog is False and fresh is False
+
+    @pytest.mark.parametrize("prefetched", [False, True], ids=["one-by-one", "prefetched"])
+    def test_a_list_that_cannot_place_us_leaves_the_base(self, client, db, catalog, prefetched) -> None:
+        base = self._snapshot(db, "price_to_win", minutes_ago=60)
+        competitors = [{k: v for k, v in c.items() if k != "listing_type_id"} for c in BODY["competitors"]]
+        assert _post(client, {**BODY, "competitors": competitors}).status_code == 200
+
+        snapshot, _left_catalog, fresh = self._c2(db, prefetched)
+
+        assert snapshot.id == base.id and fresh is True
+
+    @pytest.mark.parametrize("prefetched", [False, True], ids=["one-by-one", "prefetched"])
+    def test_a_list_without_us_leaves_the_base(self, client, db, catalog, prefetched) -> None:
+        base = self._snapshot(db, "price_to_win", minutes_ago=60)
+        competitors = [c for c in BODY["competitors"] if c["item_id"] != "MLA1000000001"]
+        assert _post(client, {**BODY, "competitors": competitors}).status_code == 200
+
+        snapshot, _left_catalog, _fresh = self._c2(db, prefetched)
+
+        assert snapshot.id == base.id
 
     def test_a_listing_ml_says_left_the_catalog_stays_out_after_a_capture(self, client, db, catalog) -> None:
-        from app.services.ml_catalog_competition_service import obtener_snapshot_c2
-
         self._snapshot(db, "items_api", minutes_ago=60, fetch_status="not_catalog")
         assert _post(client, BODY).status_code == 200
-        db.expire_all()
 
-        assert obtener_snapshot_c2(db, "MLA1000000001") == (None, True)
+        snapshot, left_catalog, _fresh = self._c2(db, prefetched=False)
 
-    def test_the_panel_still_shows_the_capture(self, client, db, catalog) -> None:
-        self._snapshot(db, "items_api", minutes_ago=60)
+        assert (snapshot, left_catalog) == (None, True)
+
+    def test_the_panel_shows_the_capture(self, client, db, catalog) -> None:
+        self._snapshot(db, "price_to_win", minutes_ago=60)
         assert _post(client, BODY).status_code == 200
         with patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(True)):
             body = client.get("/api/promociones/catalogo-competencia/MLA1000000001").json()

@@ -1328,7 +1328,7 @@ the panel refresh), paced with the shared ML `Pacer`.
   skips `/products`). The list is asked again on each due probe. C2 reads the newest `ok` snapshot of any source (fresh = <24h): on base
   data the threshold is `price_to_win_ars` (inclusive), `winning`/`sharing_first_place`
   means we already win, and an excluded winner seller keeps C2 inert. `side_panel`
-  rows (the full list read from ML's web page) have the same shape as `items_api`, but C2 never reads them (see below).
+  rows (the full list read from ML's web page) have the same shape as `items_api`.
 - **Side-panel capture (`source='side_panel'`, owner L54/L55):** the browser extension reads
   the sellers list of `https://www.mercadolibre.com.ar/p/{cpid}/s` in its side panel. Its
   content script on the Pricing origin then posts it into the page:
@@ -1348,13 +1348,13 @@ the panel refresh), paced with the shared ML `Pacer`.
     do not sell in stores nothing (`mlas: []`).
   - **Ranking:** the list ranks in the same tier only when our own row carries `listing_type_id`
     and `installments`.
-  - **Display only:** a capture is data the client sent, so it is shown in the panel but
-    never decides C2 or Auto-aplicación, which enroll promos at real prices.
-    `obtener_snapshot_c2` reads ML's snapshots only (any source but `side_panel`), and so
-    does the prefetch's C2 cache. A capture never makes a stale snapshot fresh: C2 stays
-    inert and enqueues its refresh as before.
-  - **Staleness:** a later `price_to_win` refresh is newer and becomes what the panel shows
-    again.
+  - **C2 / Auto-aplicación** (`obtener_snapshot_c2`, rules of `catalogo-competencia-c-mapeo.md`):
+    an `ok` capture that is newer than the latest base row and younger than 24h wins and gives
+    the full ranking. A capture older than the base, or 24h old, is ignored; if the base is stale
+    too, C2 stays inert and enqueues a refresh.
+  - **Fail-closed:** a capture that cannot place us (our row missing, or with no known
+    `listing_type_id`) gives no ranking, so ML's newest `ok` row (the base) is used instead. A
+    capture never overrules ML's `not_catalog` for our listing.
 
 ### Hay mejores — exclusion (`hay_mejores_excluido`)
 

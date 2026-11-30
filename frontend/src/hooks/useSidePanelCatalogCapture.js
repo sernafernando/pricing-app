@@ -14,8 +14,7 @@ import { promocionesAPI } from '../services/api';
  *
  * Any script on the page can post messages, so only a message of this very window, from this origin and with the
  * exact type is taken, and its body must have the expected shape (anything else is turned down without a request).
- * The backend stays the gate: the permission and its own bounds on every field. What is stored is shown in the
- * catalog competition panel only: C2 and Auto-aplicación keep deciding on ML's own snapshots.
+ * The backend stays the gate: the permission and its own bounds on every field.
  */
 export const CAPTURE_MESSAGE = 'ml-catalog-capture';
 export const CAPTURE_RESULT_MESSAGE = 'ml-catalog-capture-result';

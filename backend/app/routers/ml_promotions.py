@@ -502,8 +502,8 @@ def _base_snapshot_response(mla: str, row: Any) -> CatalogCompetitionSnapshot:
 
 def _competencia_response(db: Session, mla: str, latest: Optional[Any]) -> CatalogCompetitionSnapshot:
     """Response for the read and refresh endpoints. An error row is replaced by the last good
-    snapshot when there is one (`obtener_ultimo_snapshot_ok`), the same one C2 reads unless it is a
-    side-panel capture: C2 decides on ML's snapshots only (`obtener_snapshot_c2`). A
+    snapshot when there is one: the same snapshot C2 reads (`obtener_ultimo_snapshot_ok`), so a
+    failed fetch never makes the panel and the hay_mejores flag decide on different data. A
     `not_catalog` row is a fact about the listing and is shown as is; C2 is inert on it too
     (`obtener_snapshot_c2`). While MercadoLibre blocks the competitor
     list, the block date is attached too."""
@@ -1337,9 +1337,10 @@ def guardar_competencia_catalogo_side_panel(
     catálogo activa nuestra en ese catálogo, armada como la lista de `/products/{cpid}/items` (buckets, precio en
     pesos, markups). Así, abrir la lista en el side panel amplía los datos base (price_to_win) de ese catálogo.
 
-    Nunca llama a ML. Un catálogo en el que no vendemos no guarda nada (`mlas` vacío). La foto es para mostrar:
-    son datos que manda el cliente, así que C2 y la auto-aplicación (que inscriben promos) no la usan ni la
-    cuentan como frescura; siguen con las fotos de ML (`obtener_snapshot_c2`). El cuerpo está acotado
+    Nunca llama a ML. Un catálogo en el que no vendemos no guarda nada (`mlas` vacío). Para C2 y la
+    auto-aplicación vale la regla acordada (handoffs/catalogo-competencia-c-mapeo.md, regla 1, owner L55): la
+    lista gana mientras sea más nueva que la base y tenga menos de 24 h, y solo si nos ubica en un tramo
+    (`obtener_snapshot_c2`). El cuerpo está acotado
     (un catálogo, hasta 200 vendedores, campos conocidos): fuera de eso, 422 sin guardar nada.
 
     Requiere permiso: promos.ver -- the same gate as reading and refreshing the snapshot.
