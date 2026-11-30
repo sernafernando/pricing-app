@@ -8,13 +8,21 @@ channel `sell.drain` already listens on; the drain recomputes them after the sal
 - a brand bonus of the sale-cost kind (the loyalty, S6) and its models: `sell_in_bonos_marca`, `sell_in_bono_items`;
   every product of its scope, from `fecha_desde`;
 - a purchase link: `pedido_compra_facturas` (an invoice linked to or unlinked from a Compras operation, S7) and a PM
-  FX correction `costo_si_factura_tc`; the invoice's products, from its date.
+  FX correction `costo_si_factura_tc`; the invoice's products, from its date;
+- the GBP sync (`app.scripts.sync_all_incremental`, every 5 minutes) bringing a purchase document or an annulment
+  (owner L45: "tiene que actualizarse el costo de un producto puntual cuando entra una factura"): a purchase line in
+  `tb_item_transactions` queues its product from the invoice date; a purchase header in `tb_commercial_transactions`
+  queues the lines already synced (a line can arrive in an earlier run than its header); an annulment header queues the
+  products of the documents it annuls (same `supp_id` + `ct_docnumber`, as `v_facturas_compra_vigentes` matches it).
+  These two never raise: the line sync rolls back its uncommitted batch on any error and then resumes after
+  `max(it_transaction)`, so an error here would lose ERP lines for good. A skipped enqueue is logged as a WARNING.
 
-A new purchase invoice arrives through the GBP sync, which has no trigger: the daily `stock.snapshot` job queues every
-product, sell in or not (L21) (`encolar_vigentes`), so it enters the average within a day. A list-cost change has no
-trigger either: the same daily pass re-anchors a product without sell in (L23).
+The daily `stock.snapshot` job still queues every product, sell in or not (L21) (`encolar_vigentes`): the safety net
+for whatever the sync triggers missed, and the pass that re-anchors a product without sell in on a list-cost change
+(L23).
 
-`UPGRADE_SQL`/`DOWNGRADE_SQL` are the live definition; the migration `20261125_costo_si` carries a frozen copy.
+`UPGRADE_SQL`/`DOWNGRADE_SQL` are the live definition; the migration `20261125_costo_si` carries a frozen copy, then
+`20261125_costo_si_bono_unidad` and `20261126_costo_si_triggers_erp` change it.
 """
 
 from __future__ import annotations
@@ -107,10 +115,23 @@ $t$ LANGUAGE plpgsql
 """
 
 # A product's brand or category decides which loyalty bonuses reach it (S6): its whole history again.
+# `productos_erp` is written by the ERP master sync (`erp_sync`): same never-raise, never-wait-past-1-s rule as `_ERP`.
 _PRODUCTO = """
-CREATE OR REPLACE FUNCTION costo_si_trg_producto() RETURNS TRIGGER AS $t$
+CREATE OR REPLACE FUNCTION costo_si_trg_producto() RETURNS TRIGGER
+SET lock_timeout = '1s'
+AS $t$
 BEGIN
-    PERFORM costo_si_encolar(NEW.item_id, NULL);
+    IF current_setting('costo_si.erp_sin_cola', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+    BEGIN
+        PERFORM costo_si_encolar(NEW.item_id, NULL);
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLSTATE = '55P03' THEN
+            PERFORM set_config('costo_si.erp_sin_cola', 'on', true);
+        END IF;
+        RAISE WARNING 'costo_si: product % not queued after its brand/category change: % %', NEW.item_id, SQLSTATE, SQLERRM;
+    END;
     RETURN NULL;
 END
 $t$ LANGUAGE plpgsql
@@ -120,7 +141,7 @@ $t$ LANGUAGE plpgsql
 _BONO = """
 CREATE OR REPLACE FUNCTION costo_si_encolar_bono(r sell_in_bonos_marca) RETURNS void AS $f$
 BEGIN
-    IF r.base = 'costo_venta' AND r.tipo IN ('porcentaje', 'por_unidad') THEN
+    IF r.base = 'costo_venta' AND r.tipo IN ('porcentaje', 'por_unidad', 'monto_total') THEN
         PERFORM costo_si_encolar(p.item_id, r.fecha_desde)
         FROM productos_erp p
         WHERE (r.alcance = 'marca' AND p.marca = r.marca AND (r.categoria IS NULL OR p.categoria = r.categoria))
@@ -179,6 +200,76 @@ BEGIN
 END
 $t$ LANGUAGE plpgsql
 """
+
+# The GBP sync (owner L45). Each body runs in its own exception block: whatever fails (a lock, a missing row, a bug)
+# is a WARNING and the ERP row still lands. Purchase = `tb_sale_document.sd_ispurchase` (a credit note too: queuing it
+# costs one idempotent recompute); never the view `v_facturas_compra_vigentes`, too costly per row.
+#
+# Never a wait the block cannot catch: a `statement_timeout` (57014 query_canceled, 60 s on the app role) escapes
+# `WHEN OTHERS`, rolls the sync batch back and loses its ERP lines. The enqueue can wait on a `costo_si_dirty` row:
+# the one the drain holds `FOR UPDATE` while it recomputes that product, or every row of the 06:00
+# `encolar_vigentes` upsert until it commits. So each body waits at most `lock_timeout` (1 s, 55P03, caught), and
+# the first such timeout turns the enqueue off for the rest of that sync transaction (`costo_si.erp_sin_cola`): the
+# ORM sends up to 100 lines as ONE multi-row INSERT, so 1 s per line would add up past the statement timeout. What
+# is skipped is logged and the daily pass brings it in.
+_ERP = """
+CREATE OR REPLACE FUNCTION costo_si_trg_erp_item() RETURNS TRIGGER
+SET lock_timeout = '1s'
+AS $t$
+BEGIN
+    IF current_setting('costo_si.erp_sin_cola', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+    BEGIN
+        PERFORM costo_si_encolar(NEW.item_id, ct.ct_date::date)
+        FROM tb_commercial_transactions ct JOIN tb_sale_document sd ON sd.sd_id = ct.sd_id
+        WHERE ct.ct_transaction = NEW.ct_transaction AND sd.sd_ispurchase AND NOT sd.sd_isannulment;
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLSTATE = '55P03' THEN
+            PERFORM set_config('costo_si.erp_sin_cola', 'on', true);
+        END IF;
+        RAISE WARNING 'costo_si: ERP line % (product %) not queued: % %', NEW.it_transaction, NEW.item_id, SQLSTATE, SQLERRM;
+    END;
+    RETURN NULL;
+END
+$t$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION costo_si_trg_erp_ct() RETURNS TRIGGER
+SET lock_timeout = '1s'
+AS $t$
+DECLARE
+    doc tb_sale_document%ROWTYPE;
+BEGIN
+    IF current_setting('costo_si.erp_sin_cola', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+    BEGIN
+        SELECT * INTO doc FROM tb_sale_document WHERE sd_id = NEW.sd_id;
+        IF doc.sd_isannulment THEN
+            PERFORM costo_si_encolar_factura(a.ct_transaction)
+            FROM tb_commercial_transactions a
+            WHERE a.supp_id = NEW.supp_id AND a.ct_docnumber = NEW.ct_docnumber
+              AND a.ct_transaction <> NEW.ct_transaction;
+        ELSIF doc.sd_ispurchase THEN
+            PERFORM costo_si_encolar_factura(NEW.ct_transaction);
+        END IF;
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLSTATE = '55P03' THEN
+            PERFORM set_config('costo_si.erp_sin_cola', 'on', true);
+        END IF;
+        RAISE WARNING 'costo_si: ERP document % not queued: % %', NEW.ct_transaction, SQLSTATE, SQLERRM;
+    END;
+    RETURN NULL;
+END
+$t$ LANGUAGE plpgsql
+"""
+
+_TRIGGERS_ERP = [
+    ("tb_commercial_transactions", "costo_si_erp_ct", "INSERT", "costo_si_trg_erp_ct()"),
+    ("tb_item_transactions", "costo_si_erp_item", "INSERT", "costo_si_trg_erp_item()"),
+]
+
+_FUNCIONES_ERP = ["costo_si_trg_erp_ct()", "costo_si_trg_erp_item()"]
 
 _TRIGGERS = [
     ("sell_in_compra_items", "costo_si_compra_item", "INSERT OR UPDATE OR DELETE", "costo_si_trg_compra_item()"),
@@ -253,9 +344,19 @@ UPGRADE_SQL: List[str] = [
     _PRODUCTO,
 ] + [_crear(*t) for t in _TRIGGERS]
 
-DOWNGRADE_SQL: List[str] = [f"DROP TRIGGER IF EXISTS {t[1]} ON {t[0]}" for t in _TRIGGERS] + [
-    f"DROP FUNCTION IF EXISTS {fn}" for fn in _FUNCIONES
+# `20261126_costo_si_triggers_erp`: the GBP sync triggers, after the rest (they call `costo_si_encolar_factura`).
+UPGRADE_SQL_ERP: List[str] = [_ERP] + [_crear(*t) for t in _TRIGGERS_ERP]
+DOWNGRADE_SQL_ERP: List[str] = [f"DROP TRIGGER IF EXISTS {t[1]} ON {t[0]}" for t in _TRIGGERS_ERP] + [
+    f"DROP FUNCTION IF EXISTS {fn}" for fn in _FUNCIONES_ERP
 ]
+
+UPGRADE_SQL = UPGRADE_SQL + UPGRADE_SQL_ERP
+
+DOWNGRADE_SQL: List[str] = (
+    DOWNGRADE_SQL_ERP
+    + [f"DROP TRIGGER IF EXISTS {t[1]} ON {t[0]}" for t in _TRIGGERS]
+    + [f"DROP FUNCTION IF EXISTS {fn}" for fn in _FUNCIONES]
+)
 
 
 _VIGENTES_SQL = """
@@ -265,9 +366,9 @@ _VIGENTES_SQL = """
     UNION SELECT p.item_id FROM sell_in_bonos_marca b JOIN productos_erp p
             ON (b.alcance = 'marca' AND p.marca = b.marca AND (b.categoria IS NULL OR p.categoria = b.categoria))
             OR (b.alcance = 'categoria' AND p.categoria = b.categoria)
-          WHERE b.estado = 'activa' AND b.base = 'costo_venta' AND b.tipo IN ('porcentaje', 'por_unidad')
+          WHERE b.estado = 'activa' AND b.base = 'costo_venta' AND b.tipo IN ('porcentaje', 'por_unidad', 'monto_total')
     UNION SELECT bi.item_id FROM sell_in_bono_items bi JOIN sell_in_bonos_marca b ON b.id = bi.bono_id
-          WHERE b.estado = 'activa' AND b.base = 'costo_venta' AND b.tipo IN ('porcentaje', 'por_unidad')
+          WHERE b.estado = 'activa' AND b.base = 'costo_venta' AND b.tipo IN ('porcentaje', 'por_unidad', 'monto_total')
     UNION SELECT item_id FROM productos_erp
 """
 # The last branch is L21: a product no sell in reaches has a costo SI too (from `fuentes.INICIO_SIN_SELL_IN`), and
