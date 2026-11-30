@@ -34,11 +34,11 @@ def migrada() -> Iterator[Engine]:
         yield engine
 
 
-def test_it_chains_on_the_list_same_day_revision_and_reaches_the_head() -> None:
+def test_it_chains_on_the_tn_orders_revision_and_reaches_the_head() -> None:
     config = Config(os.path.join(_BACKEND_ROOT, "alembic.ini"))
     config.set_main_option("script_location", os.path.join(_BACKEND_ROOT, "alembic"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_revision(_REVISION).down_revision == "20261126_costo_si_lista_mismo_dia"
+    assert script.get_revision(_REVISION).down_revision == "20261130_tn_orders"
     # Not `get_heads() == [this]`: later revisions chain on top.
     (head,) = script.get_heads()
     assert _REVISION in {r.revision for r in script.iterate_revisions(head, "base")}
