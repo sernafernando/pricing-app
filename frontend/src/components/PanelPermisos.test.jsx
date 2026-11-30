@@ -9,6 +9,11 @@ vi.mock('../services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   marcasPmAPI: { listarTodosLosPares: vi.fn(), obtenerConteosSubPMs: vi.fn() },
   mcpConexionesAPI: { listarDeUsuario: vi.fn(), revocar: vi.fn() },
+  // The viewer lacks notificaciones.gestionar: the subscriptions section hides itself.
+  notificacionSuscripcionesAPI: {
+    deUsuario: vi.fn(() => Promise.reject({ response: { status: 403 } })),
+    cambiarDeUsuario: vi.fn(),
+  },
 }));
 
 // The viewer of the panel; only the MCP connections test makes it an ADMIN.

@@ -18,6 +18,8 @@ Al expandir una notificación se marca como leída automáticamente y se ven má
 
 En la vista agrupada, cada acción se aplica a todo el grupo de una sola vez, aunque tenga miles de notificaciones. **Ignorar** pide una confirmación y crea la regla para no volver a notificar ese producto con ese markup.
 
+Arriba de las pestañas, **Bandeja** muestra las notificaciones y **Preferencias** muestra qué tipos de notificación recibís, agrupados por familia. Cada tipo dice si lo recibís por tu rol o permisos, si alguien lo activó o lo silenció a mano, o si solo llega cuando te toca (por ejemplo, el pedido a tu cargo). Solo podés cambiarlo si tenés el permiso **Gestionar mis notificaciones** (notificaciones.gestionar_propias); si no, la lista es de solo lectura. Al silenciar un tipo dejan de crearse esas notificaciones para vos y las que tenías sin leer de ese tipo se marcan como leídas.
+
 ## Filtros y columnas
 
 Filtros: pestaña de familia (Todas, Compras, Markup, Técnicas, Otras), PM, urgencia, solo no leídas, agrupada/lista, ordenamiento.
@@ -28,6 +30,8 @@ Filtros: pestaña de familia (Todas, Compras, Markup, Técnicas, Otras), PM, urg
 - **Limpiar leídas**.
 - **Revisada**, **Ignorar**, **Resuelta** y **Eliminar** en cada notificación.
 - Expandir para ver detalles.
+- **Bandeja** / **Preferencias**: ver las notificaciones o qué tipos recibís.
+- En **Preferencias**, **Recibe** / **No recibe** en cada tipo (con permiso).
 
 ## Preguntas frecuentes
 
@@ -39,3 +43,6 @@ Abrí la pestaña **Compras** en la campana o en esta pantalla: muestra solo esa
 
 **¿Qué significa "solo no leídas"?**
 Filtra para mostrar únicamente las notificaciones que todavía no leíste.
+
+**No quiero recibir un tipo de notificación, ¿cómo lo saco?**
+En **Preferencias** tocá **Recibe** en ese tipo. Si la lista es de solo lectura, pedíselo a un administrador: con el permiso **Gestionar notificaciones de cualquier usuario** (notificaciones.gestionar) lo cambia desde **Administración → Usuarios**, en **Notificaciones que recibe**.

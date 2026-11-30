@@ -8,6 +8,7 @@ import ListaUsuarios from './permisos/ListaUsuarios';
 import AvatarIniciales from './permisos/AvatarIniciales';
 import ModalUsuario from './permisos/ModalUsuario';
 import RolesAdicionales from './permisos/RolesAdicionales';
+import SuscripcionesNotificaciones from './notificaciones/SuscripcionesNotificaciones';
 import { SegmentedControl, StatusPill } from './kit';
 import { contarOverrides } from '../registry/permisosAcceso';
 import styles from './PanelPermisos.module.css';
@@ -526,6 +527,13 @@ export default function PanelPermisos() {
                   )}
                 </>
               )}
+              <div className={styles.notificaciones}>
+                <SuscripcionesNotificaciones
+                  key={`notif:${usuarioSeleccionado.id}`}
+                  usuarioId={usuarioSeleccionado.id}
+                  titulo="Notificaciones que recibe"
+                />
+              </div>
             </>
           ) : (
             <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-secondary)' }}>

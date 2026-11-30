@@ -3,6 +3,8 @@ import api from '../services/api';
 import styles from './Notificaciones.module.css';
 import NotificacionFamiliaTabs from '../components/NotificacionFamiliaTabs';
 import NotificacionIcono from '../components/NotificacionIcono';
+import SuscripcionesNotificaciones from '../components/notificaciones/SuscripcionesNotificaciones';
+import { SegmentedControl } from '../components/kit';
 import { esNotificacionMarkup, tituloDeTipo } from '../utils/notificacionFamilias';
 
 const ITEMS_PER_PAGE = 20;
@@ -15,12 +17,19 @@ const soloFiltrosActivos = (params) =>
 const formatearCosto = (valor) =>
   valor ? `$${parseFloat(valor).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Sin costo';
 
+// The inbox, or which notification tipos the user receives (owner L47/L48).
+const SECCIONES = [
+  { value: 'bandeja', label: 'Bandeja' },
+  { value: 'preferencias', label: 'Preferencias' },
+];
+
 export default function Notificaciones() {
   const [notificaciones, setNotificaciones] = useState([]);
   const [stats, setStats] = useState({ total: 0, no_leidas: 0, por_tipo: {} });
   const [loading, setLoading] = useState(false);
   const [errorGrupo, setErrorGrupo] = useState(null);
   const [familia, setFamilia] = useState(null);
+  const [seccion, setSeccion] = useState('bandeja');
   const [totalServidor, setTotalServidor] = useState(0);
   const [pmsServidor, setPmsServidor] = useState([]);
   const [filtroPM, setFiltroPM] = useState(null);
@@ -373,6 +382,14 @@ export default function Notificaciones() {
         </div>
       </div>
 
+      <div className={styles.seccion}>
+        <SegmentedControl label="Sección" options={SECCIONES} value={seccion} onChange={setSeccion} />
+      </div>
+
+      {seccion === 'preferencias' ? (
+        <SuscripcionesNotificaciones titulo="Qué notificaciones recibís" />
+      ) : (
+      <>
       <NotificacionFamiliaTabs familia={familia} onChange={setFamilia} stats={stats} />
 
       <div className={styles.filters}>
@@ -881,6 +898,8 @@ export default function Notificaciones() {
             </div>
           )}
         </>
+      )}
+      </>
       )}
     </div>
   );

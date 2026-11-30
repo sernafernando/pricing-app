@@ -40,6 +40,7 @@ from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.notificacion import Notificacion
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario, RolUsuario
+from app.services.notificacion_suscripciones import aplicar_suscripciones
 from app.services.permisos_service import PermisosService
 from app.utils.ml_metrics_calculator import calcular_metricas_ml
 from app.services.ml_ventas_metricas_costo import (
@@ -321,6 +322,7 @@ def crear_notificacion_markup_bajo(db: Session, row, metricas, producto_erp):
             usuarios_notificar = [
                 u for u in usuarios_activos if permisos_service.tiene_permiso(u, PERMISO_RECIBIR_MARKUP)
             ]
+            usuarios_notificar = aplicar_suscripciones(db, "markup_bajo", usuarios_notificar)
 
             if not usuarios_notificar:
                 return False
