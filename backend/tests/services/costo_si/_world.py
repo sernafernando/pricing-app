@@ -208,16 +208,19 @@ def producto(
     )
 
 
-def costo_lista(engine: Engine, item_id: int, cuando: datetime, precio: str, curr_id: int = 2) -> None:
+def costo_lista(
+    engine: Engine, item_id: int, cuando: datetime, precio: str, curr_id: int = 2, usuario: Optional[int] = None
+) -> None:
     run(
         engine,
-        "INSERT INTO tb_item_cost_list_history (iclh_id, coslis_id, item_id, iclh_price, curr_id, iclh_cd) "
-        "VALUES (:id, 1, :i, :p, :curr, :cd)",
+        "INSERT INTO tb_item_cost_list_history (iclh_id, coslis_id, item_id, iclh_price, curr_id, iclh_cd,"
+        " user_id_lastupdate) VALUES (:id, 1, :i, :p, :curr, :cd, :u)",
         id=next(_ids),
         i=item_id,
         p=Decimal(precio),
         curr=curr_id,
         cd=cuando,
+        u=usuario,
     )
 
 
@@ -271,17 +274,22 @@ def factura(
     supp_id: int = 14,
     pedido: Optional[int] = None,
     tc_pedido: Optional[str] = None,
+    cargada: Optional[datetime] = None,
+    usuario: Optional[int] = None,
 ) -> int:
     """A purchase invoice dated `fecha` (supplier date) whose goods entered depot 1 at `entrada`; optionally linked
-    to a Compras operation `pedido` with its TC."""
+    to a Compras operation `pedido` with its TC. `cargada` / `usuario`: when and by whom it was loaded in GBP
+    (`ct_cd`, `user_id`)."""
     ct = next(_ids)
     run(
         engine,
-        "INSERT INTO tb_commercial_transactions (ct_transaction, bra_id, sd_id, ct_date, supp_id) "
-        "VALUES (:ct, 1, 101, :d, :s)",
+        "INSERT INTO tb_commercial_transactions (ct_transaction, bra_id, sd_id, ct_date, supp_id, ct_cd, user_id) "
+        "VALUES (:ct, 1, 101, :d, :s, :cd, :u)",
         ct=ct,
         d=datetime.combine(fecha, datetime.min.time()),
         s=supp_id,
+        cd=cargada,
+        u=usuario,
     )
     run(engine, "INSERT INTO v_facturas_compra_vigentes VALUES (:ct, 'FACTURA', :n)", ct=ct, n=f"0001-{ct}")
     run(

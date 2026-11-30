@@ -1238,7 +1238,7 @@ def test_l21_an_invoice_dated_before_11_01_entering_after_it_counts_as_start_sto
 def test_l23_a_list_change_without_an_invoice_re_anchors_the_costo_si_from_that_day(engine: Engine) -> None:
     """L23 (4766): list 1014 on 11-01, then 1260 at 11-10 09:00 with no invoice: costo SI 1260 from 11-10, the day
     of the change (L45: "tiene que actualizarse el costo de un producto puntual cuando ... se modifica el costo
-    manualmente en el ERP"). A row repeating the price in force moves nothing."""
+    manualmente en el ERP"). L62: a manual row repeating the price in force is a reset too (11-05)."""
     from app.services.costo_si import lote
 
     w.producto(engine, SIN_SELL_IN)
@@ -1251,6 +1251,7 @@ def test_l23_a_list_change_without_an_invoice_re_anchors_the_costo_si_from_that_
 
     assert w.pasos(engine, SIN_SELL_IN) == [
         ("inicio", date(2026, 11, 1), 200, 200, D("1014.00000"), D("1014.00000")),
+        ("lista", date(2026, 11, 5), 200, 200, D("1014.00000"), D("1014.00000")),
         ("lista", date(2026, 11, 10), 200, 200, D("1260.00000"), D("1260.00000")),
     ]
     assert resultado.desde == date(2026, 11, 1)
@@ -1418,8 +1419,9 @@ def test_l23_the_daily_pass_picks_up_a_list_change_and_re_costs_what_follows_fro
     assert (SIN_SELL_IN, date(2026, 11, 10)) in despachados
 
 
-def test_l23_a_product_with_a_sell_in_ignores_every_list_change(engine: Engine) -> None:
-    """L23 is the no-sell-in scope only: a product with a sell in keeps averaging its invoices whatever its list does."""
+def test_l62_a_manual_list_change_resets_a_product_with_a_sell_in_too(engine: Engine) -> None:
+    """L62: "a MANUAL cost change in the ERP resets costo SI to that cost from that instant, for EVERY product incl.
+    sell-in ones". The invoice on 10-05 (100 less its 5 %) is the average; each manual row after it resets it."""
     w.producto(engine, OTRA_MARCA, marca="OTRA")
     w.costo_lista(engine, OTRA_MARCA, datetime(2026, 9, 1), "100")
     w.factura(engine, OTRA_MARCA, date(2026, 10, 5), datetime(2026, 10, 5, 10), 10, "100", previo=0, pedido=11)
@@ -1429,7 +1431,148 @@ def test_l23_a_product_with_a_sell_in_ignores_every_list_change(engine: Engine) 
 
     _recalcular(engine, OTRA_MARCA)
 
-    assert [p[0] for p in w.pasos(engine, OTRA_MARCA)] == ["inicio", "compra"]
+    assert [(p[0], p[1], p[5]) for p in w.pasos(engine, OTRA_MARCA)] == [
+        ("inicio", date(2026, 10, 5), D("100.00000")),
+        ("compra", date(2026, 10, 5), D("95.00000")),
+        ("lista", date(2026, 10, 20), D("200.00000")),
+        ("lista", date(2026, 11, 10), D("300.00000")),
+    ]
+
+
+def test_l62_gbps_own_list_rewrite_at_an_invoice_load_is_not_a_reset(engine: Engine) -> None:
+    """GBP rewrites list 1 when it loads a purchase invoice, at the same instant and as the same user (measured on
+    prod: 205 rows within 1 s, all the invoice's user). That row is the invoice, already in the average: no reset.
+    The same row by another user, or minutes later, is a manual change."""
+    _sin_sell_in(engine)
+    w.factura(
+        engine,
+        SIN_SELL_IN,
+        date(2026, 11, 8),
+        datetime(2026, 11, 8, 10),
+        100,
+        "28",
+        previo=300,
+        cargada=datetime(2026, 11, 8, 10, 0, 0),
+        usuario=50040,
+    )
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 11, 8, 10, 0, 0, 400_000), "28", usuario=50040)
+    w.run(engine, "DELETE FROM costo_si_dirty")
+
+    _recalcular(engine, SIN_SELL_IN)
+    assert [p[0] for p in w.pasos(engine, SIN_SELL_IN)] == ["inicio", "compra", "compra"]
+
+    w.run(engine, "UPDATE tb_item_cost_list_history SET user_id_lastupdate = 50037 WHERE iclh_price = 28")
+    _recalcular(engine, SIN_SELL_IN)
+    assert [(p[0], p[5]) for p in w.pasos(engine, SIN_SELL_IN)][-1] == ("lista", D("28.00000"))
+
+    w.run(
+        engine,
+        "UPDATE tb_item_cost_list_history SET user_id_lastupdate = 50040, iclh_cd = :cd WHERE iclh_price = 28",
+        cd=datetime(2026, 11, 8, 10, 0, 5),
+    )
+    _recalcular(engine, SIN_SELL_IN)
+    assert [(p[0], p[5]) for p in w.pasos(engine, SIN_SELL_IN)][-1] == ("lista", D("28.00000"))
+
+
+def test_l62_a_manual_row_repeating_the_last_list_cost_still_resets_the_average(engine: Engine) -> None:
+    """OPEN-2: list 25, the 11-05 invoice takes the average to 24, a manual 25 on 11-07 sets it back to 25 (the old
+    dedupe compared with the previous list row and skipped it)."""
+    _sin_sell_in(engine)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 11, 7, 9, 0), "25")
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert [(p[0], p[1], p[5]) for p in w.pasos(engine, SIN_SELL_IN)] == [
+        ("inicio", date(2026, 11, 1), D("25.00000")),
+        ("compra", date(2026, 11, 5), D("24.00000")),
+        ("lista", date(2026, 11, 7), D("25.00000")),
+    ]
+
+
+KINDLE = 5110
+
+
+def test_l62_acceptance_840268989538_the_manual_171_10_resets_after_the_fob_invoice(engine: Engine) -> None:
+    """handoffs/costo-si-840268989538-diagnostico.md: no list cost in force on 11-01 (a 0.00 row on 11-26), so the
+    start borrows the first cost > 0 after it (§7): the manual 171.10 by user 50037 on 11-28 10:32. Invoice 961698,
+    450 u FOB at 142.80 dated 11-20, was loaded on 11-28 10:35 by the same user. Its 11-20 date puts it first; the
+    manual row, later in time, resets the costo SI to 171.10 from 11-28 (it was 142.80)."""
+    from app.services.costo_si import lote
+
+    w.producto(engine, KINDLE)
+    w.costo_lista(engine, KINDLE, datetime(2026, 11, 26, 8, 50, 43), "0")
+    w.costo_lista(engine, KINDLE, datetime(2026, 11, 28, 10, 32, 37), "171.10", usuario=50037)
+    w.factura(
+        engine,
+        KINDLE,
+        date(2026, 11, 20),
+        datetime(2026, 11, 28, 10, 35, 39),
+        450,
+        "142.80",
+        previo=0,
+        cargada=datetime(2026, 11, 28, 10, 35, 39),
+        usuario=50037,
+    )
+    w.run(engine, "DELETE FROM costo_si_dirty")
+
+    _recalcular(engine, KINDLE)
+
+    assert [(p[0], p[1], p[5]) for p in w.pasos(engine, KINDLE)] == [
+        ("inicio", date(2026, 11, 1), D("171.10000")),
+        ("compra", date(2026, 11, 20), D("142.80000")),
+        ("lista", date(2026, 11, 28), D("171.10000")),
+    ]
+    with sessionmaker(bind=engine)() as db:
+        costo = lote.actuales(db, [KINDLE], tipo_cambio=1000)[KINDLE]
+    assert (costo.fuente, costo.costo, costo.costo_si_desde) == (
+        lote.FUENTE_COSTO_SI,
+        D("171.10000"),
+        date(2026, 11, 28),
+    )
+
+
+TPLINK = 5111
+
+
+def test_l62_acceptance_the_13_10_tp_link_bulk_load_resets_a_sell_in_product(engine: Engine) -> None:
+    """Owner L67: the 13/10 bulk load by user 50001 counts as manual. A TP-Link product with the 3.6 % loyalty from
+    10-01: GBP's rewrite of the 10-06 ARS invoice (same instant, same user 50040) is not a reset; on 10-13 the row
+    typed x100 at 15:24 and its fix at 15:26 are two resets of that day, and the fix stands: costo SI 13.63."""
+    from app.services.costo_si import lote
+
+    w.producto(engine, TPLINK, marca="TP-LINK")
+    w.bono_marca(engine, "3.6", date(2026, 10, 1), date(2026, 12, 31), marca="TP-LINK")
+    w.costo_lista(engine, TPLINK, datetime(2026, 9, 23, 11, 0), "14.20", usuario=50040)
+    w.factura(engine, TPLINK, date(2026, 9, 23), datetime(2026, 9, 23, 11), 50, "14.20", previo=0)
+    w.factura(
+        engine,
+        TPLINK,
+        date(2026, 10, 6),
+        datetime(2026, 10, 6, 16, 19),
+        100,
+        "13.9799",
+        previo=50,
+        cargada=datetime(2026, 10, 6, 16, 19, 0),
+        usuario=50040,
+    )
+    w.costo_lista(engine, TPLINK, datetime(2026, 10, 6, 16, 19, 0, 300_000), "13.9799", usuario=50040)
+    w.costo_lista(engine, TPLINK, datetime(2026, 10, 13, 15, 24, 31), "1363", usuario=50001)
+    w.costo_lista(engine, TPLINK, datetime(2026, 10, 13, 15, 26, 33), "13.63", usuario=50001)
+    w.run(engine, "DELETE FROM costo_si_dirty")
+
+    _recalcular(engine, TPLINK)
+
+    pasos = [(p[0], p[1], p[5]) for p in w.pasos(engine, TPLINK)]
+    assert [p[:2] for p in pasos] == [
+        ("inicio", date(2026, 10, 1)),
+        ("compra", date(2026, 10, 6)),
+        ("lista", date(2026, 10, 13)),
+        ("lista", date(2026, 10, 13)),
+    ]
+    assert [p[2] for p in pasos[2:]] == [D("1363.00000"), D("13.63000")]
+    with sessionmaker(bind=engine)() as db:
+        costo = lote.actuales(db, [TPLINK], tipo_cambio=1000)[TPLINK]
+    assert (costo.costo, costo.costo_si_desde) == (D("13.63000"), date(2026, 10, 13))
 
 
 # --- §7 at the start: a list row <= 0 is never a cost; the start takes the first list cost > 0 on or after it -------
@@ -1450,13 +1593,18 @@ def test_a_start_at_a_zero_list_row_takes_the_first_positive_list_cost_after_it(
 
     _recalcular(engine, TAPO)
 
-    # 74.95 less the 3 % loyalty in force on the start day (L39/L40)
-    assert w.pasos(engine, TAPO) == [("inicio", date(2026, 10, 1), 40, 40, D("72.70150"), D("72.70150"))]
+    # 74.95 less the 3 % loyalty in force on the start day (L39/L40). L62: the borrowed row is also a manual change at
+    # its own instant (10-13), and so is the 10-20 one: each resets the costo SI to its list cost.
+    assert w.pasos(engine, TAPO) == [
+        ("inicio", date(2026, 10, 1), 40, 40, D("72.70150"), D("72.70150")),
+        ("lista", date(2026, 10, 13), 40, 40, D("74.95000"), D("74.95000")),
+        ("lista", date(2026, 10, 20), 40, 40, D("76.86670"), D("76.86670")),
+    ]
 
 
 def test_a_no_sell_in_start_at_a_zero_list_row_takes_the_first_positive_list_cost_too(engine: Engine) -> None:
-    """Same rule without sell in (L21): 0.00 in force on 11-01, 1014 from 11-05; the re-anchor (L23) to that same
-    price adds no step."""
+    """Same rule without sell in (L21): 0.00 in force on 11-01, 1014 from 11-05. L62: the row the start borrowed is
+    still a manual change at its own instant (with no purchase in between it repeats the same cost)."""
     w.producto(engine, SIN_SELL_IN)
     w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "0")
     w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 11, 5, 9, 0), "1014")
@@ -1464,7 +1612,8 @@ def test_a_no_sell_in_start_at_a_zero_list_row_takes_the_first_positive_list_cos
     _recalcular(engine, SIN_SELL_IN)
 
     assert [(p[0], p[1], p[5]) for p in w.pasos(engine, SIN_SELL_IN)] == [
-        ("inicio", date(2026, 11, 1), D("1014.00000"))
+        ("inicio", date(2026, 11, 1), D("1014.00000")),
+        ("lista", date(2026, 11, 5), D("1014.00000")),
     ]
 
 
