@@ -1299,7 +1299,7 @@ class SidePanelCompetitor(BaseModel):
 
     item_id: MlaId
     # ML gives it as a number; the page may read it as text.
-    seller_id: Optional[StrictInt | Annotated[str, StringConstraints(max_length=32)]] = None
+    seller_id: Optional[Annotated[StrictInt, Field(ge=0)] | Annotated[str, StringConstraints(max_length=32)]] = None
     seller_nickname: Optional[Annotated[str, StringConstraints(max_length=120)]] = None
     # A seller at 0 is a misread price, not a free listing.
     price: Annotated[float, Field(strict=True, gt=0, le=1_000_000_000)]

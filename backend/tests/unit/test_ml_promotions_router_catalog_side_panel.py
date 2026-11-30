@@ -3,8 +3,8 @@ POST /api/promociones/catalogo-competencia/side-panel (owner L54/L55): the catal
 from ML's `/p/{cpid}/s` page, sent by the Pricing tab, stored as `ml_catalog_competition` snapshots with
 `source='side_panel'` -- one per publication of ours in that catalog -- so opening the list enriches the BASE data.
 
-The endpoint never calls ML; `promos.ver` gates it like the other catalog-competition endpoints, and the body is
-bounded and validated (422, nothing stored).
+The endpoint never calls ML; `promos.escribir` gates it (the list decides C2 / Auto-aplicación), and the body is
+bounded and validated (422, nothing stored); a list far from ML's base winner is rejected (409, base kept).
 """
 
 from __future__ import annotations
@@ -424,3 +424,16 @@ class TestMoneyGuards:
         _base(db, 95000, mla="MLA1000000001", minutes_ago=600)
         _base(db, 400000, mla="MLA1000000002", minutes_ago=30)
         assert _post(client, BODY).status_code == 409
+
+
+def test_a_list_with_no_ars_price_cannot_be_checked_against_the_base_and_is_rejected(client, db, catalog) -> None:
+    base = _base(db, 95000)
+    competitors = [{**c, "currency_id": "USD", "price": 100} for c in BODY["competitors"]]
+    assert _post(client, {**BODY, "competitors": competitors}).status_code == 409
+    assert [row.id for row in _rows(db)] == [base.id]
+
+
+def test_a_negative_seller_id_is_422(client, db, catalog) -> None:
+    competitors = [_competitor("MLA2000000001", 95000, seller_id=-1)]
+    assert _post(client, {**BODY, "competitors": competitors}).status_code == 422
+    assert _count(db) == 0

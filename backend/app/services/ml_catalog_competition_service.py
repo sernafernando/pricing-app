@@ -396,15 +396,19 @@ def _validar_side_panel(
     if catalogos:
         raise _side_panel_rechazo(422, catalog_product_id, f"catalog ids listed as sellers: {sorted(catalogos)}")
     ganador = _precio_ganador_base(db, mlas)
+    if not ganador or ganador <= 0:
+        return
     precios = [float(c["price"]) for c in competitors if c.get("currency_id", "ARS") == "ARS"]
-    if ganador and ganador > 0 and precios:
-        minimo = min(precios)
-        if abs(minimo - ganador) / ganador > SIDE_PANEL_MAX_BASE_GAP:
-            raise _side_panel_rechazo(
-                409,
-                catalog_product_id,
-                f"cheapest seller {minimo:.2f} is more than 50% away from the base winner {ganador:.2f}; base kept",
-            )
+    if not precios:
+        # Nothing comparable with the base (ARS): the list cannot be checked, so it is not used.
+        raise _side_panel_rechazo(409, catalog_product_id, "no ARS price to check against the base winner; base kept")
+    minimo = min(precios)
+    if abs(minimo - ganador) / ganador > SIDE_PANEL_MAX_BASE_GAP:
+        raise _side_panel_rechazo(
+            409,
+            catalog_product_id,
+            f"cheapest seller {minimo:.2f} is more than 50% away from the base winner {ganador:.2f}; base kept",
+        )
 
 
 def guardar_competencia_side_panel(

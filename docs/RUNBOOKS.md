@@ -1348,8 +1348,8 @@ the panel refresh), paced with the shared ML `Pacer`.
     - **422:** the request's catalog id or any other catalog id of ours listed as a seller, a listing
       repeated, or a price <= 0.
     - **409:** the list's cheapest ARS price is more than 50% away from the winner of the latest
-      `price_to_win` row of our listings in that catalog; the base is kept. Without a base row there
-      is no reference and the check is skipped.
+      `price_to_win` row of our listings in that catalog, or it has no ARS price to compare; the base
+      is kept. Without a base row there is no reference and the check is skipped.
   - **Extension (v0.8.1, `sellers.js`):** fails closed. Any seller row without exactly one readable
     item id and price drops the whole list (console: `sellers list not sent: N of M seller rows
     unreadable`). Item ids come only from buy-form inputs, `data-item-id`, `pdp_filters=item_id:`
