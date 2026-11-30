@@ -194,7 +194,7 @@ _COSTO_LISTA_SQL = text("""
 
 # The same row as `_COSTO_LISTA_SQL`, with its timestamp: L58 compares its day with the last pre-start invoice's.
 _LISTA_VIGENTE_SQL = text("""
-    SELECT iclh_cd, iclh_price FROM tb_item_cost_list_history
+    SELECT iclh_cd, iclh_price, iclh_id FROM tb_item_cost_list_history
     WHERE item_id = :i AND coslis_id = 1 AND COALESCE(curr_id, 1) = :curr AND iclh_cd < :t
     ORDER BY iclh_cd DESC, iclh_id DESC LIMIT 1
 """)
@@ -219,7 +219,7 @@ _CAMBIOS_LISTA_SQL = text("""
 
 # §7 at the start: the first list 1 cost > 0 on or after `t` (00:00 of the start), in the product's currency.
 _PRIMER_COSTO_LISTA_SQL = text("""
-    SELECT iclh_price FROM tb_item_cost_list_history
+    SELECT iclh_price, iclh_id FROM tb_item_cost_list_history
     WHERE item_id = :i AND coslis_id = 1 AND COALESCE(curr_id, 1) = :curr AND iclh_cd >= :t AND iclh_price > 0
     ORDER BY iclh_cd, iclh_id LIMIT 1
 """)
@@ -484,7 +484,20 @@ def cambios_de_lista(db: Session, item_id: int, inicio: Inicio, moneda: str, hoy
     return listas
 
 
+@dataclass(frozen=True)
+class CostoInicio:
+    """A start cost and where it came from (`Inicio.fuente` / `Inicio.ref`)."""
+
+    costo: Optional[Decimal]
+    fuente: Optional[str] = None
+    ref: Optional[int] = None
+
+
 def costo_de_inicio(db: Session, item_id: int, dia: date, moneda: str = "USD") -> Optional[Decimal]:
+    return arranque_de(db, item_id, dia, moneda).costo
+
+
+def arranque_de(db: Session, item_id: int, dia: date, moneda: str = "USD") -> CostoInicio:
     """The start cost (S2 + L58): the most recent real evidence at 00:00 of `dia`, by document date: the list 1 row in
     force then, or the last purchase invoice dated before `dia` (`factura_previa`) when it is dated after that row's
     day, or when no row > 0 is in force. A same-day tie keeps the list row; a suspicious invoice price (L29's rule
@@ -508,18 +521,18 @@ def costo_de_inicio(db: Session, item_id: int, dia: date, moneda: str = "USD") -
                 lista,
             )
         else:
-            return previa.costo
+            return CostoInicio(previa.costo, "factura", previa.ct_transaction)
     if lista is not None:
-        return lista
-    value = db.execute(
+        return CostoInicio(lista, "lista", fila[2])
+    primera = db.execute(
         _PRIMER_COSTO_LISTA_SQL, {"i": item_id, "t": inicio_del_dia(dia), "curr": CURRS[moneda]}
-    ).scalar()
-    if value is None:
+    ).first()
+    if primera is None:
         logger.warning(
             "costo SI: product %s has no list cost > 0 on or after its start %s: start unknown", item_id, dia
         )
-        return None
-    return Decimal(value)
+        return CostoInicio(None)
+    return CostoInicio(Decimal(primera[0]), "lista_posterior", primera[1])
 
 
 # ------------------------------------------------------------------------------------------------------ purchases
@@ -819,6 +832,8 @@ class EnMano:
     stock: int
     costo: Optional[Decimal]  # None: unknown, never a 0 (§7)
     moneda: str
+    fuente: Optional[str] = None  # the start day only: where its cost came from (`CostoInicio`)
+    ref: Optional[int] = None
 
 
 def _stock_al(db: Session, item_id: int, dia: date, facturas: Sequence[Factura]) -> int:
@@ -834,8 +849,11 @@ def _stock_al(db: Session, item_id: int, dia: date, facturas: Sequence[Factura])
 
 
 def _en_mano(db: Session, item_id: int, dia: date, inicio: date, facturas: Sequence[Factura], moneda: str) -> EnMano:
-    costo = costo_de_inicio(db, item_id, dia, moneda) if dia == inicio else costo_lista(db, item_id, dia, moneda)
-    return EnMano(_stock_al(db, item_id, dia, facturas), costo, moneda)
+    stock = _stock_al(db, item_id, dia, facturas)
+    if dia == inicio:
+        arranque = arranque_de(db, item_id, dia, moneda)
+        return EnMano(stock, arranque.costo, moneda, arranque.fuente, arranque.ref)
+    return EnMano(stock, costo_lista(db, item_id, dia, moneda), moneda)
 
 
 _EN_MANO_GUARDADO_SQL = text("""
@@ -900,7 +918,14 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
         if b.id in sobre_stock:
             por_dia[b.desde].append(sobre_stock[b.id])
     arranque = propio[inicio_fecha]
-    inicio = Inicio(inicio_fecha, arranque.stock, arranque.costo, tuple(por_dia.pop(inicio_fecha, ())))
+    inicio = Inicio(
+        inicio_fecha,
+        arranque.stock,
+        arranque.costo,
+        tuple(por_dia.pop(inicio_fecha, ())),
+        arranque.fuente,
+        arranque.ref,
+    )
     aplicaciones = [Aplicacion(d, propio[d].stock, tuple(v)) for d, v in sorted(por_dia.items())]
     manuales = {}
     if posteriores:

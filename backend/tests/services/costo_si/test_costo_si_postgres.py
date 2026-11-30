@@ -1457,6 +1457,57 @@ def test_l58_a_list_row_newer_than_the_last_pre_start_invoice_stays_the_start(en
     assert w.pasos(engine, SIN_SELL_IN)[0][-1] == D("40.00000")
 
 
+def _fuente_inicio(engine: Engine, item_id: int) -> list:
+    return w.rows(
+        engine, "SELECT inicio_fuente, inicio_ref FROM costo_si_pasos WHERE item_id = :i AND orden = 0", i=item_id
+    )
+
+
+def test_l58_the_start_step_records_the_invoice_it_came_from(engine: Engine) -> None:
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    ct = w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert _fuente_inicio(engine, SIN_SELL_IN) == [("factura", ct)]
+
+
+def test_l58_the_start_step_records_the_list_row_it_came_from(engine: Engine) -> None:
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    [(fila,)] = w.rows(engine, "SELECT iclh_id FROM tb_item_cost_list_history WHERE item_id = :i", i=SIN_SELL_IN)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert _fuente_inicio(engine, SIN_SELL_IN) == [("lista", fila)]
+
+
+def test_l58_a_start_from_the_first_list_cost_after_it_records_that_row(engine: Engine) -> None:
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 11, 5, 9, 0), "1014")
+    [(fila,)] = w.rows(engine, "SELECT iclh_id FROM tb_item_cost_list_history WHERE item_id = :i", i=SIN_SELL_IN)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert _fuente_inicio(engine, SIN_SELL_IN) == [("lista_posterior", fila)]
+
+
+def test_l58_recording_the_start_source_on_a_stored_history_is_not_a_change(engine: Engine) -> None:
+    """A history stored before the source columns existed gets them filled in place: no backup, no `desde`, so no
+    follow-up (ML re-freeze, metrics, markups) runs just for it."""
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    _recalcular(engine, SIN_SELL_IN)
+    w.run(engine, "UPDATE costo_si_pasos SET inicio_fuente = NULL, inicio_ref = NULL WHERE item_id = :i", i=SIN_SELL_IN)
+
+    resultado = _recalcular(engine, SIN_SELL_IN)
+
+    assert (resultado.desde, resultado.reemplazados) == (None, 0)
+    assert w.rows(engine, "SELECT count(*) FROM costo_si_backups WHERE item_id = :i", i=SIN_SELL_IN) == [(0,)]
+    assert _fuente_inicio(engine, SIN_SELL_IN)[0][0] == "lista"
+
+
 def test_l58_an_invoice_dated_the_same_day_as_the_list_row_keeps_the_list(engine: Engine) -> None:
     """OPEN-2: on a tie the list row stays (GBP usually writes it when that same invoice is entered)."""
     w.producto(engine, SIN_SELL_IN)

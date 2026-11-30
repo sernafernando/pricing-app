@@ -65,6 +65,11 @@ class Inicio:
     costo_usd: Optional[Decimal]  # historical list cost in force; None: there is none
     # The brand bonuses that start on `fecha` (owner L39-L41): the starting stock gets them, as a % of its cost.
     sell_ins: Tuple[SellIn, ...] = ()
+    # Where the start cost came from (L58): 'lista' (the row in force), 'factura' (the last pre-start invoice) or
+    # 'lista_posterior' (the first list cost after the start, S2), with that row's iclh_id or the invoice's
+    # ct_transaction. None: the start is unknown.
+    fuente: Optional[str] = None
+    ref: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -128,6 +133,8 @@ class Paso:
     fuente_ref: Optional[str] = None
     precio_factura: Optional[Decimal] = None  # the invoice's own unit price and currency, set with `referencia`
     moneda_factura: Optional[str] = None
+    inicio_fuente: Optional[str] = None  # the start step only: `Inicio.fuente` / `Inicio.ref`
+    inicio_ref: Optional[int] = None
 
 
 def sospechoso(precio: Decimal, referencia: Optional[Decimal]) -> bool:
@@ -231,6 +238,8 @@ def calcular(
             stock_base=base_inicio,
             stock_despues=base_inicio,
             promedio_usd=promedio,
+            inicio_fuente=inicio.fuente,
+            inicio_ref=inicio.ref,
         )
     ]
     for c in compras:
