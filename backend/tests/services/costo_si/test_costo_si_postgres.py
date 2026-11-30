@@ -1437,14 +1437,37 @@ def test_l58_a_late_loaded_pre_start_invoice_becomes_the_start_once_it_lands(eng
     assert w.pasos(engine, HP) == [("inicio", date(2026, 11, 1), 150, 150, D("100.89893"), D("100.89893"))]
 
 
-def test_l58_a_pre_start_invoice_newer_than_the_list_row_is_the_start(engine: Engine) -> None:
+def test_l65_a_pre_start_invoice_more_than_six_months_newer_than_the_list_row_is_the_start(engine: Engine) -> None:
+    """L65: the list row in force (04-19) is stale: the invoice (10-20) is more than six months newer."""
     w.producto(engine, SIN_SELL_IN)
-    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 4, 19, 9, 0), "25")
     w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
 
     _recalcular(engine, SIN_SELL_IN)
 
     assert w.pasos(engine, SIN_SELL_IN) == [("inicio", date(2026, 11, 1), 200, 200, D("30.00000"), D("30.00000"))]
+
+
+def test_l65_a_list_row_exactly_six_months_older_than_the_invoice_stays_the_start(engine: Engine) -> None:
+    """L65's boundary: 04-20 to 10-20 is six months, not more: the list is not stale and stays."""
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 4, 20, 9, 0), "25")
+    w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert w.pasos(engine, SIN_SELL_IN)[0][-1] == D("25.00000")
+
+
+def test_l65_a_recent_list_row_stays_the_start_against_a_newer_invoice(engine: Engine) -> None:
+    """The TP-Link case: list 08-14, invoice 09-25 in pesos: the list is recent, so the start stays on it."""
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 8, 14, 9, 0), "25")
+    w.factura(engine, SIN_SELL_IN, date(2026, 9, 25), datetime(2026, 9, 25, 10), 50, "30", previo=150)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert w.pasos(engine, SIN_SELL_IN)[0][-1] == D("25.00000")
 
 
 def test_l58_a_list_row_newer_than_the_last_pre_start_invoice_stays_the_start(engine: Engine) -> None:
@@ -1465,7 +1488,7 @@ def _fuente_inicio(engine: Engine, item_id: int) -> list:
 
 def test_l58_the_start_step_records_the_invoice_it_came_from(engine: Engine) -> None:
     w.producto(engine, SIN_SELL_IN)
-    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 3, 15, 9, 0), "25")
     ct = w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
 
     _recalcular(engine, SIN_SELL_IN)
@@ -1520,9 +1543,9 @@ def test_l58_an_invoice_dated_the_same_day_as_the_list_row_keeps_the_list(engine
 
 
 def test_l58_a_pre_start_invoice_in_pesos_converts_at_the_rate_of_its_date(engine: Engine) -> None:
-    """S4 without a Compras operation: ARS 45,000 on 10-20 at that day's rate 1,500 is USD 30."""
+    """S4 without a Compras operation: ARS 45,000 on 10-20 at that day's rate 1,500 is USD 30 (stale list, L65)."""
     w.producto(engine, SIN_SELL_IN)
-    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 3, 15, 9, 0), "25")
     w.tipo_cambio(engine, date(2026, 10, 20), 1500)
     w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "45000", previo=150, curr_id=1)
 
@@ -1537,7 +1560,7 @@ def test_l58_a_suspicious_pre_start_invoice_price_never_becomes_the_start_and_is
     """OPEN-3, L29's rule (below 1/10 or above 10x the list row it would replace): item 3700, list 1.606 and an
     invoice at 0.0101 / u. The list stays; the invoice is logged for Compras."""
     w.producto(engine, SIN_SELL_IN)
-    w.costo_lista(engine, SIN_SELL_IN, datetime(2025, 10, 23, 9, 0), "1.606")
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2025, 4, 23, 9, 0), "1.606")
     ct = w.factura(engine, SIN_SELL_IN, date(2025, 12, 26), datetime(2026, 1, 13, 16), 3, "0.0101", previo=0)
 
     with caplog.at_level("WARNING", logger="app.services.costo_si.fuentes"):

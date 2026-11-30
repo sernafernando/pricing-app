@@ -31,6 +31,7 @@
 
 from __future__ import annotations
 
+import calendar
 import logging
 from bisect import bisect_right
 from dataclasses import dataclass, field
@@ -484,6 +485,24 @@ def cambios_de_lista(db: Session, item_id: int, inicio: Inicio, moneda: str, hoy
     return listas
 
 
+# L65: a list row in force at the start is stale, and the last pre-start invoice replaces it, only when that invoice
+# is dated more than this many months after the row (HP 714: a 2023 row against a 2026-10 invoice). A recent row
+# (TP-Link: August/September 2026 rows against 09-25 invoices) keeps the start on the list.
+MESES_LISTA_VENCIDA = 6
+
+
+def _mas_meses(dia: date, meses: int) -> date:
+    """`dia` plus `meses` calendar months, on the last day of the month when it has no such day (08-31 -> 02-28)."""
+    total = dia.month - 1 + meses
+    anio, mes = dia.year + total // 12, total % 12 + 1
+    return date(anio, mes, min(dia.day, calendar.monthrange(anio, mes)[1]))
+
+
+def lista_vencida(fecha_lista: date, fecha_factura: date) -> bool:
+    """L65: the invoice is dated more than `MESES_LISTA_VENCIDA` months after the list row (exactly that many is not)."""
+    return fecha_factura > _mas_meses(fecha_lista, MESES_LISTA_VENCIDA)
+
+
 @dataclass(frozen=True)
 class CostoInicio:
     """A start cost and where it came from (`Inicio.fuente` / `Inicio.ref`)."""
@@ -498,16 +517,16 @@ def costo_de_inicio(db: Session, item_id: int, dia: date, moneda: str = "USD") -
 
 
 def arranque_de(db: Session, item_id: int, dia: date, moneda: str = "USD") -> CostoInicio:
-    """The start cost (S2 + L58): the most recent real evidence at 00:00 of `dia`, by document date: the list 1 row in
-    force then, or the last purchase invoice dated before `dia` (`factura_previa`) when it is dated after that row's
-    day, or when no row > 0 is in force. A same-day tie keeps the list row; a suspicious invoice price (L29's rule
-    against that row) is skipped and logged. A late-loaded pre-start invoice counts once it lands (its trigger queues
+    """The start cost (S2 + L58 + L65): the list 1 row in force at 00:00 of `dia`, unless it is stale: the last purchase
+    invoice dated before `dia` (`factura_previa`) replaces it when dated more than `MESES_LISTA_VENCIDA` months after
+    that row (`lista_vencida`), or when no row > 0 was in force. A suspicious invoice price (L29's rule against that
+    row) is skipped and logged. A late-loaded pre-start invoice counts once it lands (its trigger queues
     the product). Without either, the first list cost > 0 on or after `dia` (§7: 0 is never a cost), for sell-in and
     no-sell-in products alike. None when there is none yet: the start stays unknown and is logged."""
     fila = db.execute(_LISTA_VIGENTE_SQL, {"i": item_id, "t": inicio_del_dia(dia), "curr": CURRS[moneda]}).first()
     lista = Decimal(fila[1]) if fila is not None and fila[1] is not None and fila[1] > 0 else None
     previa = factura_previa(db, item_id, dia, moneda)
-    if previa is not None and (lista is None or previa.fecha > fila[0].date()):
+    if previa is not None and (lista is None or lista_vencida(fila[0].date(), previa.fecha)):
         if lista is not None and sospechoso(redondear(previa.precio), redondear(lista)):
             logger.warning(
                 "costo SI: product %s start %s: pre-start invoice %s of %s at %s %s/u is suspicious against list %s; "
