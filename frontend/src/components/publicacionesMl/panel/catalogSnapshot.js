@@ -32,3 +32,41 @@ export function minRivalPriceArs(sameBucket, ourMla, sellersExcluidos = []) {
   }
   return prices.length ? Math.min(...prices) : null;
 }
+
+/** price_to_win v2 statuses where our listing already holds the buy box (mirror of backend PTW_ALREADY_WINS). */
+export const PTW_ALREADY_WINS = ['winning', 'sharing_first_place'];
+
+/** BASE data: ML blocks the competitor list, the snapshot has price_to_win + the buy-box winner only. */
+export function isBaseSnapshot(snapshot) {
+  return snapshot?.source === 'price_to_win';
+}
+
+/**
+ * C2 inputs from a fresh snapshot (same rules as backend `evaluar_mejores_candidatas`).
+ * Full list: the cheapest checked rival, beaten strictly under it.
+ * Base data: ML's price to win, reached at or under it; an excluded winner seller keeps C2 inert.
+ */
+export function c2DesdeSnapshot(snapshot, ourMla, sellersExcluidos = [], comparePrice) {
+  if (isBaseSnapshot(snapshot)) {
+    const excluded = new Set((sellersExcluidos || []).map(String));
+    const winner = snapshot.winner;
+    const sellerId = winner?.seller_id != null && winner.seller_id !== '' ? String(winner.seller_id) : '';
+    // No winner, or an unknown winner seller, cannot be checked against the exclusions: fail closed.
+    const winnerExcluded =
+      winner == null
+        ? excluded.size > 0
+        : (excluded.size > 0 && !sellerId) ||
+          excluded.has(sellerId) ||
+          (winner.item_id != null && excluded.has(String(winner.item_id)));
+    const price = snapshot.price_to_win_ars;
+    const minRivalPrice = winnerExcluded || price == null || !Number.isFinite(Number(price)) ? null : Number(price);
+    const yaGanamos = PTW_ALREADY_WINS.includes(snapshot.ptw_status);
+    return { minRivalPrice, c2Inclusive: true, c2BuscaGanar: minRivalPrice != null && !yaGanamos };
+  }
+  const minRivalPrice = minRivalPriceArs(snapshot?.same_bucket || [], ourMla, sellersExcluidos);
+  return {
+    minRivalPrice,
+    c2Inclusive: false,
+    c2BuscaGanar: minRivalPrice != null && !(comparePrice < minRivalPrice),
+  };
+}

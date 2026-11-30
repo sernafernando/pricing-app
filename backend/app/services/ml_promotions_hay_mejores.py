@@ -49,14 +49,17 @@ from app.services.ml_promotions_pricing import (
 from app.services.productos_sell_in_out import SellInOutBatch
 from app.services.ml_publications.parsers.seller_promotions import STATUS_CANDIDATE, promotion_key
 from app.services.ml_catalog_competition_service import (
+    c2_desde_base,
+    es_base,
     min_rival_price_ars,
-    obtener_ultimo_snapshot,
+    obtener_snapshot_c2,
     snapshot_is_fresh,
 )
 from app.services.ml_hay_mejores_audit_service import record_flag_transition
 from app.services.ml_hay_mejores_criterios_service import (
     CriteriosView,
     catalog_win_con_precio,
+    catalog_win_base,
     get_criterios,
     markup_pasa_c1,
     markup_pasa_c2,
@@ -380,19 +383,29 @@ def evaluar_mejores_candidatas(
     # keep the toggle ON for later loss-of-position, but do not surface worse promos.
     c2_busca_ganar = False
     snapshot = None
+    # BASE data (no competitor ranking): min_rival is ML's price_to_win, reached at or under it.
+    base = False
     if criterios.c2_activo:
-        snapshot = obtener_ultimo_snapshot(db, mla)
-        if not snapshot_is_fresh(snapshot):
+        # The newest good snapshot, full list or BASE data; none when the listing left the
+        # catalog (see obtener_snapshot_c2).
+        snapshot, left_catalog = obtener_snapshot_c2(db, mla)
+        if not left_catalog and not snapshot_is_fresh(snapshot):
             # One enqueue per evaluate when the snapshot is missing/stale (not per rival).
             _enqueue_catalog_competition_refresh(db, mla)
             snapshot = None
-        if snapshot is not None:
-            min_rival = min_rival_price_ars(
-                snapshot,
-                our_item_id=mla,
-                sellers_excluidos=criterios.sellers_excluidos,
-            )
-        ya_ganamos = catalog_win_con_precio(status_quo_price, min_rival)
+        if snapshot is not None and es_base(snapshot):
+            base = True
+            c2_base = c2_desde_base(snapshot, sellers_excluidos=criterios.sellers_excluidos)
+            min_rival = c2_base.umbral
+            ya_ganamos = c2_base.ya_ganamos
+        else:
+            if snapshot is not None:
+                min_rival = min_rival_price_ars(
+                    snapshot,
+                    our_item_id=mla,
+                    sellers_excluidos=criterios.sellers_excluidos,
+                )
+            ya_ganamos = catalog_win_con_precio(status_quo_price, min_rival)
         c2_busca_ganar = min_rival is not None and not ya_ganamos
     mejores: List[MejorTuple] = []
     candidatas: List[Dict[str, Any]] = []
@@ -409,7 +422,7 @@ def evaluar_mejores_candidatas(
         # Owner: C1 always wins — C2/Auto may only suggest/apply inside the C1 band.
         pasa_c2 = (
             c2_busca_ganar
-            and catalog_win_con_precio(price, min_rival)
+            and (catalog_win_base(price, min_rival) if base else catalog_win_con_precio(price, min_rival))
             and markup_pasa_c2(
                 markup,
                 c2_activo=criterios.c2_activo,

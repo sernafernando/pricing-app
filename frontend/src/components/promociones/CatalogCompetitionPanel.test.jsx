@@ -116,6 +116,72 @@ describe('CatalogCompetitionPanel', () => {
     expect(screen.queryByText(/HTTP 403/)).not.toBeInTheDocument();
   });
 
+  it('base data: shows who wins, the price to win and our status, no ranking', async () => {
+    promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({
+      data: {
+        mla: 'MLA001',
+        fetch_status: 'ok',
+        source: 'price_to_win',
+        fecha_consulta: '2026-11-30T12:00:00Z',
+        our_price: 2738514,
+        ptw_status: 'competing',
+        price_to_win_ars: 1363327,
+        ml_blocked_since: '2026-11-23T17:22:42Z',
+        winner: { item_id: 'MLA2866677164', seller_id: '777', price: 1128109.03, price_ars: 1128109.03 },
+        undercutting: [],
+        same_bucket: [],
+      },
+    });
+
+    renderPanel();
+    await waitFor(() => expect(screen.getByText(/Precio para ganar/)).toBeInTheDocument());
+    expect(screen.getByText(/Compitiendo/)).toBeInTheDocument();
+    expect(screen.getByText(/MLA2866677164/)).toBeInTheDocument();
+    expect(screen.getByText(/abrí el catálogo en el side panel/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/MercadoLibre bloqueó la consulta de competidores desde el 23\/11/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Sin competidores/)).not.toBeInTheDocument();
+  });
+
+  it('base data: our price in dollars says so', async () => {
+    promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({
+      data: {
+        mla: 'MLA001',
+        fetch_status: 'ok',
+        source: 'price_to_win',
+        fecha_consulta: '2026-11-30T12:00:00Z',
+        our_price: 150,
+        our_currency_id: 'USD',
+        ptw_status: 'competing',
+        undercutting: [],
+        same_bucket: [],
+      },
+    });
+
+    renderPanel();
+    await waitFor(() => expect(screen.getByText(/Nuestro precio: US\$150/)).toBeInTheDocument());
+  });
+
+  it('base data while we hold the buy box: says so', async () => {
+    promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({
+      data: {
+        mla: 'MLA001',
+        fetch_status: 'ok',
+        source: 'price_to_win',
+        fecha_consulta: '2026-11-30T12:00:00Z',
+        ptw_status: 'winning',
+        winner: { item_id: 'MLA001' },
+        undercutting: [],
+        same_bucket: [],
+      },
+    });
+
+    renderPanel();
+    await waitFor(() => expect(screen.getByText(/Ganando/)).toBeInTheDocument());
+    expect(screen.getByText(/esta publicación/)).toBeInTheDocument();
+  });
+
   it('ML block without any earlier ok snapshot: explains the block instead of the error', async () => {
     promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({
       data: {
