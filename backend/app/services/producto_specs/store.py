@@ -147,7 +147,7 @@ def _componentes(db: Session, prods: list[Producto]) -> dict[int, list[normalize
             FROM combo_componentes c
             JOIN tb_item t ON t.item_id = c.componente_item_id
             LEFT JOIN productos_erp p ON p.item_id = c.componente_item_id
-            WHERE c.combo_item_id IN :ids AND t.cat_id IN :cats
+            WHERE c.combo_item_id IN :ids AND t.cat_id IN :cats AND c.cantidad > 0
             """
         ).bindparams(bindparam("ids", expanding=True), bindparam("cats", expanding=True)),
         {"ids": pcs, "cats": list(normalize.CATEGORIAS_COMPONENTE)},

@@ -637,7 +637,8 @@ def _full_units(db: Session, pairs: list[tuple[str, int]]) -> dict[int, int]:
 def _bom(db: Session) -> dict[int, list[tuple[int, Decimal]]]:
     components: dict[int, list[tuple[int, Decimal]]] = defaultdict(list)
     for combo, item, qty in db.execute(
-        text("SELECT combo_item_id, componente_item_id, cantidad FROM combo_componentes")
+        # The parts only: a notebook variant's discount item (-1) is not stock nor a pack/kit member.
+        text("SELECT combo_item_id, componente_item_id, cantidad FROM combo_componentes WHERE cantidad > 0")
     ).all():
         components[combo].append((item, Decimal(qty)))
     return components

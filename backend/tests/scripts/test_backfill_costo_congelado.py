@@ -592,6 +592,42 @@ class TestACombosCostIsTheSumOfItsComponents:
         assert db.query(MlOrderItemCosto).filter_by(order_id=4002).count() == 0
         assert result.skipped[script.SKIP_COMBO_COMPONENT_NO_COST] == 1
 
+    def test_a_notebook_variant_nets_its_discount_component(self, db):
+        """A variant (DESCUENTO item at -1) sums signed: 2x100 + 1x50 - 1x30 = 220."""
+        _producto(db, item_id=500)
+        _publicacion(db)
+        _componente(db, combo_id=500, componente_id=901, qty=2)
+        _componente(db, combo_id=500, componente_id=902, qty=1)
+        _componente(db, combo_id=500, componente_id=903, qty=-1)
+        _history(db, item_id=901, price=100.0, when=date(2026, 5, 1), iclh_id=1)
+        _history(db, item_id=902, price=50.0, when=date(2026, 5, 1), iclh_id=2)
+        _history(db, item_id=903, price=30.0, when=date(2026, 5, 1), iclh_id=3)
+        db.add(_order(4011, datetime(2026, 7, 15, tzinfo=timezone.utc)))
+        db.add(_item(4011))
+        db.commit()
+
+        script.run_backfill(limit=None, dry_run=False)
+
+        row = db.query(MlOrderItemCosto).filter_by(order_id=4011).one()
+        assert row.costo_unitario_ars == Decimal("220.0")
+        assert row.fuente == FUENTE_BACKFILL_COMBO
+
+    def test_a_notebook_variant_whose_discount_has_no_cost_is_not_costed(self, db):
+        """The discount without a dated cost sinks the variant like any component: never read as 0."""
+        _producto(db, item_id=500)
+        _publicacion(db)
+        _componente(db, combo_id=500, componente_id=901, qty=1)
+        _componente(db, combo_id=500, componente_id=903, qty=-1)
+        _history(db, item_id=901, price=100.0, when=date(2026, 5, 1), iclh_id=1)
+        db.add(_order(4012, datetime(2026, 7, 15, tzinfo=timezone.utc)))
+        db.add(_item(4012))
+        db.commit()
+
+        result = script.run_backfill(limit=None, dry_run=False)
+
+        assert db.query(MlOrderItemCosto).filter_by(order_id=4012).count() == 0
+        assert result.skipped[script.SKIP_COMBO_COMPONENT_NO_COST] == 1
+
     def test_a_component_priced_in_usd_converts_at_the_sale_date_rate(self, db):
         """A combo can mix an ARS component with a USD one, so the summed
         figure is ARS and each component converts at the rate in effect at

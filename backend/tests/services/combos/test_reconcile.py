@@ -18,19 +18,29 @@ D = Decimal
 
 
 class TestNormalize:
-    def test_drops_rows_without_a_positive_quantity_and_combos_left_empty(self) -> None:
+    def test_drops_rows_without_a_quantity_or_with_zero_and_combos_left_empty(self) -> None:
         snapshot = {
-            100: {500: 2, 501: 0, 502: None, 503: D("-1")},
+            100: {500: 2, 501: 0, 502: None},
             200: {600: 0},
         }
         assert normalize(snapshot) == {100: {500: D("2")}}
+
+    def test_keeps_a_negative_component(self) -> None:
+        # A notebook variant's discount item (NBDTO512 x -1 in 4711636592352-1TWH, prod 2026-11-30).
+        assert normalize({4768: {4766: 1, 3446: 1, 3447: D("-1")}}) == {
+            4768: {4766: D("1"), 3446: D("1"), 3447: D("-1")}
+        }
+
+    def test_a_negative_quantity_is_rounded_like_a_positive_one(self) -> None:
+        assert normalize({100: {500: D("-1.00005")}}) == {100: {500: D("-1.0001")}}
+        assert normalize({100: {500: D("-0.00004")}}) == {}
 
     def test_rounds_to_the_stored_scale(self) -> None:
         # Stored as Numeric(18, 4): an unrounded source value would look changed on every run.
         assert normalize({100: {500: D("1.00004")}}) == {100: {500: D("1.0000")}}
 
     def test_a_quantity_that_rounds_to_zero_is_not_a_component(self) -> None:
-        # The CHECK (cantidad > 0) would reject the stored 0.0000.
+        # The CHECK (cantidad <> 0) would reject the stored 0.0000.
         assert normalize({100: {500: D("0.00004")}}) == {}
         assert normalize({100: {500: D("0.00001")}}) == {}
         assert normalize({100: {500: 0.00001}}) == {}
@@ -93,7 +103,13 @@ class TestPlanFull:
         plan = plan_full({100: {500: D("2")}}, {100: {500: D("2.0000")}})
         assert plan == Plan()
 
-    def test_source_rows_without_a_positive_quantity_are_not_stored(self) -> None:
+    def test_a_negative_source_row_is_inserted_and_updated(self) -> None:
+        plan = plan_full({100: {500: D("1"), 501: D("-1"), 502: D("-2")}}, {100: {500: D("1"), 502: D("-1")}})
+        assert plan.inserts == ((100, 501, D("-1")),)
+        assert plan.updates == ((100, 502, D("-2")),)
+        assert plan.deletes == ()
+
+    def test_source_rows_with_zero_quantity_are_not_stored(self) -> None:
         # A row the source now reports with quantity 0 is removed like an absent one.
         plan = plan_full({100: {500: 0, 501: D("1")}}, {100: {500: D("1")}})
         assert plan.inserts == ((100, 501, D("1")),)

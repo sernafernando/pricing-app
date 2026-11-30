@@ -253,6 +253,35 @@ class TestCombos:
         assert row.costo_tp_tipo_cambio is None
         assert row.costo_tp_fuente == resolver.FUENTE_TP_HISTORIA_COMBO
 
+    def test_a_notebook_variant_nets_its_discount_component(self, db):
+        _venta(db, 26, producto_item_id=500)
+        _componente(db, 500, 901, 2)
+        _componente(db, 500, 902, 1)
+        _componente(db, 500, 903, -1)
+        _hist(db, 901, 30, date(2026, 7, 1))
+        _hist(db, 902, 20, date(2026, 7, 1))
+        _hist(db, 903, 15, date(2026, 7, 1))
+        db.commit()
+
+        script.run_backfill(limit=None, dry_run=False)
+
+        row = _row(db, 26)
+        # 2 * 30 + 1 * 20 - 1 * 15 = 65
+        assert row.costo_tp_unitario_ars == Decimal("65")
+        assert row.costo_tp_fuente == resolver.FUENTE_TP_HISTORIA_COMBO
+
+    def test_a_notebook_variant_whose_discount_was_never_priced_stays_tp_null(self, db):
+        _venta(db, 27, producto_item_id=500)
+        _componente(db, 500, 901, 1)
+        _componente(db, 500, 903, -1)
+        _hist(db, 901, 30, date(2026, 7, 1))
+        db.commit()
+
+        result = script.run_backfill(limit=None, dry_run=False)
+
+        _assert_tp_null(_row(db, 27))
+        assert result.skipped[resolver.SKIP_FUERA_CATALOGO] == 1
+
     def test_one_component_never_priced_sinks_the_combo(self, db):
         _venta(db, 21, producto_item_id=500)
         _componente(db, 500, 901, 1)
