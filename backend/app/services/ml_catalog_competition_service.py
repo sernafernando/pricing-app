@@ -41,12 +41,13 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.logging import get_logger
 from app.models.ml_catalog_competition import MLCatalogCompetition
-from app.models.ml_publications import MlItemCompetition
+from app.models.ml_publications import MlItem, MlItemCompetition
 from app.services import catalog_competition_ml_block as ml_block
 from app.services.ml_promotions_pricing import (
     _markup_con_contexto,
@@ -255,7 +256,9 @@ def _build_competitor(
     }
 
 
-def _build_ok_row(db: Session, mla: str, payload: Dict[str, Any]) -> MLCatalogCompetition:
+def _build_ok_row(
+    db: Session, mla: str, payload: Dict[str, Any], *, source: str = SOURCE_ITEMS_API
+) -> MLCatalogCompetition:
     raw_competitors = payload.get("competitors") or []
 
     our_entry = next((c for c in raw_competitors if c.get("item_id") == mla), None)
@@ -313,7 +316,7 @@ def _build_ok_row(db: Session, mla: str, payload: Dict[str, Any]) -> MLCatalogCo
         fecha_consulta=datetime.now(UTC),
         catalog_product_id=_bounded_str(payload.get("catalog_product_id"), 50),
         fetch_status="ok",
-        source=SOURCE_ITEMS_API,
+        source=source,
         our_item_id=_bounded_str(our_entry.get("item_id") if our_entry is not None else None, 20),
         our_seller_id=our_seller_id,
         our_price=our_price,
@@ -324,6 +327,145 @@ def _build_ok_row(db: Session, mla: str, payload: Dict[str, Any]) -> MLCatalogCo
         source_payload_hash=source_payload_hash,
         error_detail=None,
     )
+
+
+def _side_panel_entry(competitor: Dict[str, Any]) -> Dict[str, Any]:
+    """A seller of the side panel's list in the shape `_build_ok_row` reads from `/products/{cpid}/items`: the page
+    says "FULL" as a flag, the API as a shipping badge."""
+    entry = {key: value for key, value in competitor.items() if key not in ("seller_nickname", "is_full")}
+    entry["nickname"] = competitor.get("seller_nickname")
+    if competitor.get("is_full") is not None:
+        entry["shipping_badges"] = ["FULL"] if competitor["is_full"] else []
+    return entry
+
+
+class SidePanelCaptureRejected(ValueError):
+    """A side-panel list that cannot be the catalog's sellers list; nothing is stored.
+
+    `status_code` is 422 when the list itself is impossible, 409 when it contradicts ML's base data."""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+# How far the list's cheapest price may be from the base winner's (ML's price_to_win data) before the list is
+# taken for a misread page: a parser that lost or invented a rival would move real promo prices.
+SIDE_PANEL_MAX_BASE_GAP = 0.5
+
+
+def _side_panel_rechazo(status_code: int, catalog_product_id: str, motivo: str) -> SidePanelCaptureRejected:
+    logger.warning("catalog competition: side-panel list rejected for %s: %s", catalog_product_id, motivo)
+    return SidePanelCaptureRejected(status_code, motivo)
+
+
+def _precio_ganador_base(db: Session, mlas: Sequence[str]) -> Optional[float]:
+    """The winner's ARS price in the latest base (price_to_win) row of any of `mlas`, or None."""
+    row = (
+        db.query(MLCatalogCompetition)
+        .filter(
+            MLCatalogCompetition.mla.in_(list(mlas)),
+            MLCatalogCompetition.source == SOURCE_PRICE_TO_WIN,
+            MLCatalogCompetition.fetch_status == "ok",
+        )
+        .order_by(MLCatalogCompetition.fecha_consulta.desc())
+        .first()
+    )
+    for entry in (row.competitors or []) if row is not None else []:
+        if isinstance(entry, dict) and entry.get("is_winner") and entry.get("price_ars") is not None:
+            try:
+                return float(entry["price_ars"])
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def invalidar_side_panel_catalogo(db: Session, catalog_product_id: str) -> None:
+    """The newest side-panel attempt of a catalog was rejected (409 or 422): no earlier list of it may decide C2
+    any longer, and the base rules apply. Covers every listing of the catalog -- active, paused or closed --
+    by the row's own catalog id or by `ml_items`."""
+    listings = select(MlItem.item_id).where(MlItem.catalog_product_id == catalog_product_id)
+    db.query(MLCatalogCompetition).filter(
+        MLCatalogCompetition.source == SOURCE_SIDE_PANEL,
+        or_(
+            MLCatalogCompetition.catalog_product_id == catalog_product_id,
+            MLCatalogCompetition.mla.in_(listings),
+        ),
+    ).update({MLCatalogCompetition.c2_eligible: False}, synchronize_session=False)
+    db.commit()
+
+
+def _rechazar_lista(db: Session, status_code: int, catalog_product_id: str, motivo: str) -> SidePanelCaptureRejected:
+    """Reject the list (nothing stored) and put the catalog's earlier lists out of C2, so "base kept" holds."""
+    invalidar_side_panel_catalogo(db, catalog_product_id)
+    return _side_panel_rechazo(status_code, catalog_product_id, motivo)
+
+
+def _validar_side_panel(
+    db: Session, catalog_product_id: str, competitors: List[Dict[str, Any]], mlas: Sequence[str]
+) -> bool:
+    """Fail-closed checks of a side-panel list against what we know. Returns whether the list may decide C2 /
+    Auto-aplicación; raises `SidePanelCaptureRejected` when it cannot be stored at all.
+
+    The body schema already rejects duplicates, the catalog's own id as an item and prices <= 0. Here:
+    an item id that is the id of any catalog of ours is not a listing (a catalog link read as a rival) -> 422.
+    Against the winner of the latest base row of our listings: the list's cheapest ARS price more than 50% away,
+    or no ARS price to compare -> 409. Either rejection makes the catalog's earlier lists ineligible. Without a base winner
+    price there is nothing to check against: the list is stored for display only (not eligible)."""
+    item_ids = [c["item_id"] for c in competitors]
+    catalogos = set(
+        db.execute(select(MlItem.catalog_product_id).where(MlItem.catalog_product_id.in_(item_ids))).scalars()
+    )
+    if catalogos:
+        raise _rechazar_lista(db, 422, catalog_product_id, f"catalog ids listed as sellers: {sorted(catalogos)}")
+    ganador = _precio_ganador_base(db, mlas)
+    if not ganador or ganador <= 0:
+        logger.info(
+            "catalog competition: side-panel list for %s stored for display only (no base winner)", catalog_product_id
+        )
+        return False
+    precios = [float(c["price"]) for c in competitors if c.get("currency_id", "ARS") == "ARS"]
+    if not precios:
+        raise _rechazar_lista(db, 409, catalog_product_id, "no ARS price to check against the base winner; base kept")
+    minimo = min(precios)
+    if abs(minimo - ganador) / ganador > SIDE_PANEL_MAX_BASE_GAP:
+        raise _rechazar_lista(
+            db,
+            409,
+            catalog_product_id,
+            f"cheapest seller {minimo:.2f} is more than 50% away from the base winner {ganador:.2f}; base kept",
+        )
+    return True
+
+
+def guardar_competencia_side_panel(
+    db: Session, catalog_product_id: str, competitors: List[Dict[str, Any]]
+) -> Tuple[List[str], bool]:
+    """Store the catalog sellers list the side panel read from ML's `/p/{cpid}/s` page (owner L54/L55): one `ok`
+    snapshot with `source='side_panel'` per active catalog publication of ours in that catalog, built like the
+    items_api list (buckets, ARS prices, markups). ML is never called. Returns the MLAs stored, sorted (a catalog we
+    do not sell in stores nothing), and whether the list may decide C2 (`_validar_side_panel`).
+    """
+    mlas = sorted(
+        db.execute(
+            select(MlItem.item_id).where(
+                MlItem.catalog_product_id == catalog_product_id,
+                MlItem.catalog_listing.is_(True),
+                MlItem.status == "active",
+            )
+        ).scalars()
+    )
+    if not mlas:
+        return [], False
+    eligible = _validar_side_panel(db, catalog_product_id, competitors, mlas)
+    payload = {"catalog_product_id": catalog_product_id, "competitors": [_side_panel_entry(c) for c in competitors]}
+    for mla in mlas:
+        row = _build_ok_row(db, mla, payload, source=SOURCE_SIDE_PANEL)
+        row.c2_eligible = eligible
+        db.add(row)
+    db.commit()
+    return mlas, eligible
 
 
 def _build_failed_row(
@@ -508,6 +650,10 @@ CATALOG_SNAPSHOT_MAX_AGE_SECONDS = 24 * 3600
 
 
 _OK_SNAPSHOT_CACHE_KEY = "ml_catalog_competition_ok_snapshot_cache"
+# ML's own rows (any source but side_panel): whether the listing left the catalog, and the base to fall back on when a
+# side-panel list cannot place us (see obtener_snapshot_c2).
+_ML_SNAPSHOT_CACHE_KEY = "ml_catalog_competition_ml_snapshot_cache"
+_ML_OK_SNAPSHOT_CACHE_KEY = "ml_catalog_competition_ml_ok_snapshot_cache"
 
 
 def _session_snapshot_cache(db: Session, key: str = _SNAPSHOT_CACHE_KEY) -> Dict[str, Optional[MLCatalogCompetition]]:
@@ -536,15 +682,20 @@ def prefetch_catalog_snapshots(db: Session, mlas: Sequence[str]) -> Dict[str, Op
         rows = []
     latest: Dict[str, Optional[MLCatalogCompetition]] = {mla: None for mla in ids}
     latest_ok: Dict[str, Optional[MLCatalogCompetition]] = {mla: None for mla in ids}
+    latest_ml: Dict[str, Optional[MLCatalogCompetition]] = {mla: None for mla in ids}
+    latest_ml_ok: Dict[str, Optional[MLCatalogCompetition]] = {mla: None for mla in ids}
     for row in rows:
         if not isinstance(row, MLCatalogCompetition):
             continue
-        if latest.get(row.mla) is None:
-            latest[row.mla] = row
-        if row.fetch_status == "ok" and latest_ok.get(row.mla) is None:
-            latest_ok[row.mla] = row
+        ok = row.fetch_status == "ok"
+        from_ml = row.source != SOURCE_SIDE_PANEL
+        for bucket, keep in ((latest, True), (latest_ok, ok), (latest_ml, from_ml), (latest_ml_ok, from_ml and ok)):
+            if keep and bucket.get(row.mla) is None:
+                bucket[row.mla] = row
     cache.update(latest)
     _session_snapshot_cache(db, _OK_SNAPSHOT_CACHE_KEY).update(latest_ok)
+    _session_snapshot_cache(db, _ML_SNAPSHOT_CACHE_KEY).update(latest_ml)
+    _session_snapshot_cache(db, _ML_OK_SNAPSHOT_CACHE_KEY).update(latest_ml_ok)
     return latest
 
 
@@ -611,17 +762,50 @@ def obtener_ultimo_snapshot_ok(db: Session, mla: str) -> Optional[MLCatalogCompe
     return row
 
 
+def _ultimo_snapshot_ml(db: Session, mla: str, *, ok: bool) -> Optional[MLCatalogCompetition]:
+    """Newest snapshot of `mla` that came from ML (any source but `side_panel`), only `ok` ones when
+    `ok`. Uses the prefetch cache when present."""
+    cache = _session_snapshot_cache(db, _ML_OK_SNAPSHOT_CACHE_KEY if ok else _ML_SNAPSHOT_CACHE_KEY)
+    if mla in cache:
+        return cache[mla]
+    query = db.query(MLCatalogCompetition).filter(
+        MLCatalogCompetition.mla == mla, MLCatalogCompetition.source != SOURCE_SIDE_PANEL
+    )
+    if ok:
+        query = query.filter(MLCatalogCompetition.fetch_status == "ok")
+    row = query.order_by(MLCatalogCompetition.fecha_consulta.desc()).first()
+    if isinstance(getattr(db, "info", None), dict):
+        cache[mla] = row
+    return row
+
+
 def obtener_snapshot_c2(db: Session, mla: str) -> Tuple[Optional[MLCatalogCompetition], bool]:
     """The snapshot C2 decides on, and whether the listing left the catalog.
 
-    The newest row wins when it says `not_catalog` (the listing left the catalog): C2 is inert
-    and there is nothing to refresh, so it returns `(None, True)`. Otherwise it is the newest
-    `ok` row (`obtener_ultimo_snapshot_ok`): an `error` row falls back to it, and the caller
-    still checks it is fresh."""
-    latest = obtener_ultimo_snapshot(db, mla)
-    if isinstance(latest, MLCatalogCompetition) and latest.fetch_status == "not_catalog":
+    handoffs/catalogo-competencia-c-mapeo.md, "which row wins" (owner L55):
+    1. A full list (`items_api` or `side_panel`) that is `ok` and newer than the latest base row wins.
+    2. Otherwise the latest `price_to_win` base row.
+    3. The caller then checks the chosen row is younger than 24h; if not, C2 is inert and a refresh
+       is enqueued. A list older than the base is never the newest, so it never wins; a stale list
+       over a stale base stays inert.
+
+    Fail-closed on top: when ML's newest row says `not_catalog` (the listing left the catalog), C2
+    is inert and there is nothing to refresh, so it returns `(None, True)`; a later side-panel
+    capture does not overrule what ML says about our own listing. A side-panel list that is not
+    `c2_eligible` (never checked against ML's base winner, or a newer list of the catalog was
+    rejected) or that cannot place us -- our row missing, or with no known bucket, so C2 would find
+    no rival -- does not displace the base: ML's newest `ok` row is used instead."""
+    latest_ml = _ultimo_snapshot_ml(db, mla, ok=False)
+    if isinstance(latest_ml, MLCatalogCompetition) and latest_ml.fetch_status == "not_catalog":
         return None, True
-    return obtener_ultimo_snapshot_ok(db, mla), False
+    newest_ok = obtener_ultimo_snapshot_ok(db, mla)
+    if (
+        isinstance(newest_ok, MLCatalogCompetition)
+        and newest_ok.source == SOURCE_SIDE_PANEL
+        and (newest_ok.c2_eligible is not True or _resolve_our_bucket_key(newest_ok) is None)
+    ):
+        return _ultimo_snapshot_ml(db, mla, ok=True), False
+    return newest_ok, False
 
 
 def _our_competitor_entry(row: MLCatalogCompetition) -> Optional[Dict[str, Any]]:

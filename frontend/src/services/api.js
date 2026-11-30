@@ -356,6 +356,9 @@ export const promocionesAPI = {
   // shared with sales-webhook processing).
   getCompetenciaCatalogo: (mlaId) => api.get(`/promociones/catalogo-competencia/${mlaId}`),
   refreshCompetenciaCatalogo: (mlaId) => api.post(`/promociones/catalogo-competencia/${mlaId}/refresh`),
+  // The sellers list the side panel read from ML's `/p/{cpid}/s` page (owner L54/L55): stored for every catalog
+  // publication of ours in that catalog. Sent by `useSidePanelCatalogCapture`.
+  guardarCompetenciaSidePanel: (body) => api.post('/promociones/catalogo-competencia/side-panel', body),
 };
 
 // PxQ (wholesale, price-by-quantity) tiers.

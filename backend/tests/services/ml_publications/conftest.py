@@ -179,6 +179,8 @@ MLPUB_REVISIONS = (
     "20260731_ml_catalog_competition",
     # Snapshot source + price_to_win base data columns (catalog competition while ML blocks the list).
     "20261130_catalog_competition_source",
+    # Whether a side-panel list may decide C2 (read by obtener_snapshot_c2 on every snapshot query).
+    "20261130_catalog_competition_c2_eligible",
     "20261117_ml_hay_mejores_audit",
 )
 

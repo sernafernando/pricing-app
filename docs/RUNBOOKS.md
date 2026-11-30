@@ -1329,6 +1329,56 @@ the panel refresh), paced with the shared ML `Pacer`.
   data the threshold is `price_to_win_ars` (inclusive), `winning`/`sharing_first_place`
   means we already win, and an excluded winner seller keeps C2 inert. `side_panel`
   rows (the full list read from ML's web page) have the same shape as `items_api`.
+- **Side-panel capture (`source='side_panel'`, owner L54/L55):** the browser extension reads
+  the sellers list of `https://www.mercadolibre.com.ar/p/{cpid}/s` in its side panel. Its
+  content script on the Pricing origin then posts it into the page:
+  `window.postMessage({type: 'ml-catalog-capture', catalog_product_id, competitors: [...]}, origin)`.
+  - **What the page accepts:** `useSidePanelCatalogCapture`, mounted in `AppLayout`, takes only
+    a message whose `event.source === window` and `event.origin === location.origin`, with the
+    exact type and a valid shape. It sends that message with the user's session to
+    `POST /api/promociones/catalogo-competencia/side-panel` (`promos.escribir`: the list decides C2 /
+    Auto-aplicación).
+  - **The reply:** the page answers `{type: 'ml-catalog-capture-result', catalog_product_id, ok, mlas | error}`.
+    The extension never holds a token.
+  - **The request:** one catalog per request, at most 200 sellers, `extra="forbid"`. Each seller
+    carries `item_id` (`MLA…`), `price`, and optionally `currency_id` (ARS/USD), `seller_id` (a number or text),
+    `seller_nickname`, `listing_type_id`, `listing_label`, `installments`, `shipping_free` and
+    `is_full`. Anything else gets a 422 and nothing is stored.
+  - **Money guards:** each rejection stores nothing and is logged as `side-panel list rejected`. Any
+    rejection (422 or 409) of a list with a valid catalog id also makes every earlier side-panel list
+    of that catalog ineligible (`invalidar_side_panel_catalogo`). That covers all of the catalog's
+    listings, active, paused or closed, matched by the row's catalog id or by `ml_items`. A 403 marks
+    nothing.
+    - **422:** the request's catalog id or any other catalog id of ours listed as a seller, a listing
+      repeated, or a price <= 0.
+    - **409:** the list's cheapest ARS price is more than 50% away from the winner of the latest
+      `price_to_win` row of our listings in that catalog, or it has no ARS price to compare. The
+      base really is kept (see above).
+  - **`c2_eligible`** (migration `20261130_catalog_competition_c2_eligible`): only a list that passed
+    the base check is `true` and may decide C2. With no base row, or a base winner without
+    `price_ars`, the list is stored for display only (`false`, the response and the panel notice say
+    so). C2 never uses a side-panel row unless it is `true`. `GET /catalogo-competencia/{mla}` returns
+    `c2_eligible` for side-panel snapshots (`null` for ML's), and the panel says «Lista del side
+    panel: solo informativa, no se usa para competir.» or «… se usa para competir.»
+  - **Extension (v0.8.1, `sellers.js`):** fails closed. Any seller row without exactly one readable
+    item id and price drops the whole list (console: `sellers list not sent: N of M seller rows
+    unreadable`). Item ids come only from buy-form inputs, `data-item-id`, `pdp_filters=item_id:`
+    links of this catalog, or listing links; a plain `/p/{catalog}` link is never a seller. Repeated
+    listings are deduped, and a repeat with another price drops the list. v0.8.2 also reconciles:
+    any marked seller (buy-form input, `data-item-id`, `pdp_filters` link) missing from the parsed
+    rows, for example a row whose only price is struck through, drops the list.
+  - **What is stored:** one `ok` snapshot per active catalog publication of ours in that `cpid`
+    (`ml_items.catalog_listing`), built like the items_api list. ML is never called. A catalog we
+    do not sell in stores nothing (`mlas: []`).
+  - **Ranking:** the list ranks in the same tier only when our own row carries `listing_type_id`
+    and `installments`.
+  - **C2 / Auto-aplicación** (`obtener_snapshot_c2`, rules of `catalogo-competencia-c-mapeo.md`):
+    an `ok` capture that is newer than the latest base row and younger than 24h wins and gives
+    the full ranking. A capture older than the base, or 24h old, is ignored; if the base is stale
+    too, C2 stays inert and enqueues a refresh.
+  - **Fail-closed:** a capture that cannot place us (our row missing, or with no known
+    `listing_type_id`) gives no ranking, so ML's newest `ok` row (the base) is used instead. A
+    capture never overrules ML's `not_catalog` for our listing.
 
 ### Hay mejores — exclusion (`hay_mejores_excluido`)
 

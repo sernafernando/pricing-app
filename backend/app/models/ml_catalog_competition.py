@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, Numeric, UniqueConstraint
+from sqlalchemy import Boolean, Column, Integer, String, DateTime, Numeric, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import func
 from app.core.database import Base
@@ -51,6 +51,9 @@ class MLCatalogCompetition(Base):
     ptw_status = Column(String(30), nullable=True)
     price_to_win = Column(Numeric(18, 2), nullable=True)
     price_to_win_ars = Column(Numeric(18, 2), nullable=True)
+    # Side-panel lists only: True when the list passed the check against ML's base winner and may decide C2 /
+    # Auto-aplicación; False/NULL never (no base to check against, or a newer list of the catalog was rejected).
+    c2_eligible = Column(Boolean, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (UniqueConstraint("mla", "fecha_consulta", name="uq_ml_catalog_competition_mla_fecha"),)

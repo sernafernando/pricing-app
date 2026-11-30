@@ -86,7 +86,8 @@ function BaseDataView({ data, mla, fechaLabel, mlBlockedSince, refreshButton, re
       </ul>
       <p className={styles.rankingHint}>
         MercadoLibre no muestra hoy la lista de competidores: se ve quién gana y a qué precio. Para ver la lista
-        completa, abrí el catálogo en el side panel (se ve en MercadoLibre, la app todavía no la guarda).
+        completa, abrí el catálogo en el side panel: la lista se guarda y se ve acá, y el criterio de ganar catálogo
+        la usa mientras tenga menos de 24 horas y sea más nueva que la última consulta a MercadoLibre.
       </p>
     </div>
   );
@@ -368,6 +369,15 @@ function CatalogCompetitionPanel({ mla, catalogCompetitionCacheRef, variant = 'u
         {!ranking && refreshing && <span className={styles.provisionalPending}>Consultando…</span>}
         {refreshError && <span className={styles.feedbackError}>No se pudo consultar</span>}
       </div>
+      {data.source === 'side_panel' && (
+        // A list read by the side panel decides C2 / Auto-aplicación only after it passed the check against
+        // MercadoLibre's own data (c2_eligible); otherwise it is shown for information only.
+        <p className={styles.rankingHint}>
+          {data.c2_eligible
+            ? 'Lista del side panel: se usa para competir.'
+            : 'Lista del side panel: solo informativa, no se usa para competir.'}
+        </p>
+      )}
       {ranking && (
         <p className={styles.rankingHint}>
           Destildá quien no cuente para ganar catálogo. Los nuevos en un refresh vuelven tildados.

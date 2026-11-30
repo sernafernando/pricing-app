@@ -9,6 +9,7 @@ import { useSSE } from '../contexts/SSEContext';
 import { useAuthStore } from '../store/authStore';
 import { usePermisos } from '../contexts/PermisosContext';
 import { nextPedidoOpenNonce } from '../hooks/useRecepcionDeposito';
+import useSidePanelCatalogCapture from '../hooks/useSidePanelCatalogCapture';
 import api from '../services/api';
 import styles from './AppLayout.module.css';
 
@@ -64,6 +65,8 @@ function AppLayoutInner() {
 
   const user = useAuthStore((state) => state.user);
   const navigate = useNavigate();
+  // The browser extension's side panel hands its catalog sellers captures to this page, which holds the session.
+  useSidePanelCatalogCapture();
 
   // Brand-only users (every permission lives under the dashboard_tplink.*
   // namespace) get a focused, chrome-free view: no sidebar. SUPERADMIN and
