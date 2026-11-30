@@ -124,6 +124,39 @@ def test_a_timed_list_change_falls_between_the_day_s_purchases_by_goods_entry() 
     ]
 
 
+def test_reordering_a_day_s_purchases_by_goods_entry_moves_their_stock_before_too() -> None:
+    """The source reconstructs each stock before in invoice order (00:00 stock 100: invoice 1 sees 100, invoice 2
+    sees 100 + invoice 1's 10). Once invoice 2 (09:00) goes first, it sees 100 and invoice 1 (15:00) sees 120."""
+
+    def compra(ct: int, hora: int, cantidad: int, stock_antes: int) -> Compra:
+        return Compra(date(2026, 11, 10), ct, cantidad, D("20"), (), stock_antes, entrada=datetime(2026, 11, 10, hora))
+
+    pasos = calcular(
+        Inicio(fecha=date(2026, 11, 1), stock=100, costo_usd=D("10")),
+        [compra(1, 15, 10, 100), compra(2, 9, 20, 110)],
+        listas=[Lista(date(2026, 11, 10), D("50"), 100, datetime(2026, 11, 10, 12))],
+    )
+
+    assert [(p.ct_transaction, p.stock_antes) for p in pasos if p.tipo == "compra"] == [(2, 100), (1, 120)]
+
+
+def test_a_timed_list_change_after_a_same_day_purchase_shows_the_stock_at_its_instant() -> None:
+    """Display only (the next purchase weighs its own stock before): a 12:00 change after 20 units entered at 09:00,
+    on a 00:00 stock of 100, shows 120. A purchase whose goods entered after the change does not count."""
+
+    def compra(ct: int, hora: int, cantidad: int, stock_antes: int) -> Compra:
+        return Compra(date(2026, 11, 10), ct, cantidad, D("20"), (), stock_antes, entrada=datetime(2026, 11, 10, hora))
+
+    pasos = calcular(
+        Inicio(fecha=date(2026, 11, 1), stock=100, costo_usd=D("10")),
+        [compra(1, 9, 20, 100), compra(2, 15, 5, 120)],
+        listas=[Lista(date(2026, 11, 10), D("50"), 100, datetime(2026, 11, 10, 12))],
+    )
+
+    lista = next(p for p in pasos if p.tipo == "lista")
+    assert (lista.cantidad, lista.stock_antes, lista.stock_base, lista.stock_despues) == (120, 120, 120, 120)
+
+
 def test_without_a_list_change_the_day_s_purchases_keep_their_order() -> None:
     def compra(ct: int, hora: int) -> Compra:
         return Compra(date(2026, 11, 10), ct, 10, D("20"), (), 0, entrada=datetime(2026, 11, 10, hora))
