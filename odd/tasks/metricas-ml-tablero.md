@@ -698,3 +698,11 @@ una consulta por fila).
       volumen) 173 passed; vitest 144 archivos / 1924 tests; test:visual 10 /
       80 + 2 expected fail; eslint 0 errores; lint:css OK; build OK; suite
       backend completa, sola: **7869 passed, 16 skipped**.
+
+## Unidades del período y filtros en la URL (2026-10-27, auditoría)
+
+Orquestador (textual): "(4) units of the chosen period column + filters in the URL." Auditoría: /mnt/kingston/sistema/dev/handoffs/metricas-gaps.md.
+
+- S-U1 (auditoría B2, textual): "The "Unidades" column for the selected period is missing. The API sends `units` and accepts it as a sort, but there is no column. Only the 24H–30D windows have columns, so "what sold most in this range" is not visible (the old "Top Productos por Unidades")."
+- S-U2 (auditoría B3, textual): "Filters are not kept in the URL. The old screen kept tab, dates, brands, categories, stores and PMs in the URL. A reload resets Métricas ML, and a filtered view cannot be bookmarked or shared."
+- [x] U1 (S-U1, S-U2) columna Unidades del período + filtros en la URL. Inline, pricing-app-7. Split in two PRs (~400 lines): S-U1 → PR #1831 (column "Unidades {período}", sortable); S-U2 → PR #1833 (period, grouping, filters and sort in the URL; view modes Publicidad/Costos TP left out). Both RED then green, visuals checked; assess medium/under_budget. Independent, any merge order.

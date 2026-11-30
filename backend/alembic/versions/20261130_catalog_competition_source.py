@@ -1,7 +1,7 @@
 """catalog competition: where each snapshot came from + price_to_win base data
 
 Revision ID: 20261130_catalog_competition_source
-Revises: 20261126_costo_si_lista_mismo_dia
+Revises: 20261126_combo_componentes_cantidad_negativa
 Create Date: 2026-11-30
 
 Since 2026-11-23 MercadoLibre blocks `/products/{cpid}/items` (403 PolicyAgent). While it does,
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "20261130_catalog_competition_source"
-down_revision = "20261126_costo_si_lista_mismo_dia"
+down_revision = "20261126_combo_componentes_cantidad_negativa"
 branch_labels = None
 depends_on = None
 
