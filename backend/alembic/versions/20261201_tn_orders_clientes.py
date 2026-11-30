@@ -1,7 +1,7 @@
 """tn_orders customer link + cliente_datos_tn (Tienda Nube customer <-> our customer)
 
 Revision ID: 20261201_tn_orders_clientes
-Revises: 20261130_tn_orders
+Revises: 20261201_ml_metricas_presets_compartidos
 Create Date: 2026-12-01
 
 tn-ventas-directo L60b (design §8). Additive only: four nullable columns on `tn_orders` (our customer, how it was
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261201_tn_orders_clientes"
-down_revision: Union[str, None] = "20261130_tn_orders"
+down_revision: Union[str, None] = "20261201_ml_metricas_presets_compartidos"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
