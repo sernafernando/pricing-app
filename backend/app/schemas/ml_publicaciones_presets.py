@@ -27,7 +27,8 @@ from pydantic import (
     model_validator,
 )
 
-Vista = Literal["publicacion", "precios", "producto", "agrupado", "auditoria"]
+# The Publicaciones ML views, and Métricas ML's board (one view: its columns do not change with the grouping).
+Vista = Literal["publicacion", "precios", "producto", "agrupado", "auditoria", "metricas"]
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
 ParamValue = Annotated[str, StringConstraints(max_length=2000)]
@@ -111,7 +112,8 @@ class LayoutBody(BaseModel):
 
 
 class PresetCreate(BaseModel):
-    """A new preset; `compartido` makes it shared (needs `ml_publicaciones.presets_compartidos`)."""
+    """A new preset; `compartido` makes it shared (needs the view's shared presets' permission:
+    `ml_publicaciones.presets_compartidos`, or `ml_metricas.presets_compartidos` for `metricas`)."""
 
     model_config = ConfigDict(extra="forbid")
 

@@ -184,14 +184,6 @@ export function normalizePresetParams(params) {
   );
 }
 
-/** Whether two preset params say the same. */
-export function samePresetParams(a, b) {
-  const left = normalizePresetParams(a);
-  const right = normalizePresetParams(b);
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
-}
-
 /**
  * The sorts of the list. A column sort's key IS the backend's `orden`; `DEFAULT_DIRECTION` mirrors the backend's
  * default per sort. The Métricas ML sorts rank the whole filtered set by Métricas' figures and are the backend's
