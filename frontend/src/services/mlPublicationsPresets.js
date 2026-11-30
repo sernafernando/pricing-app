@@ -5,7 +5,7 @@ import api from './api';
  * `vista` is one of publicacion | precios | producto | agrupado | auditoria. Every call resolves to the response body;
  * they are `async` so that even a broken client rejects instead of throwing.
  *
- * - layout: `{ columns: { visibility: { key: bool }, order: [key] } | null, preset_activo_id: int | null }`.
+ * - layout: `{ columns: { visibility: { key: bool }, order: [key], widths?: { key: px } } | null, preset_activo_id: int | null }`.
  * - preset: `{ id, vista, nombre, compartido, editable, payload: { columns, params: { key: string } }, updated_at }`.
  *   A name already used answers 409; a shared preset without `ml_publicaciones.presets_compartidos`, 403.
  */

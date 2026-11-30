@@ -1,7 +1,7 @@
 """Publicaciones ML column layouts and presets (S2, S3, S4).
 
 - `MlPublicacionesLayout`: one row per user and view (`vista`) with the column layout the user last left
-  (visibility + order, NULL = the view's defaults) and the preset they last applied (`preset_activo_id`, NULL when
+  (visibility, order and optional widths, NULL = the view's defaults) and the preset they last applied (`preset_activo_id`, NULL when
   none or when the preset was deleted).
 - `MlPublicacionesPreset`: a named snapshot of a view's columns and URL params. `usuario_id` is the owner of a
   personal preset; NULL means shared (visible to everyone with access to the view, written only with
@@ -27,7 +27,7 @@ class MlPublicacionesPreset(Base):
     usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=True)  # NULL = shared
     vista = Column(String(20), nullable=False)
     nombre = Column(String(60), nullable=False)
-    payload = Column(JSONB, nullable=False)  # PresetPayload: {columns: {visibility, order}, params}
+    payload = Column(JSONB, nullable=False)  # PresetPayload: {columns: {visibility, order, widths?}, params}
     created_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())

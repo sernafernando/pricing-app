@@ -39,7 +39,6 @@ import useColorOverlay from '../components/publicacionesMl/useColorOverlay';
 import { useSSEChannel } from '../hooks/useSSEChannel';
 import useHiddenKpis from '../hooks/useHiddenKpis';
 import useRowDensity from '../hooks/useRowDensity';
-import useResizableColumns, { PUBML_COLUMN_SIZING_KEYS } from '../components/publicacionesMl/useResizableColumns';
 import { PREARMADAS_LIMITE, usePrearmadasStats } from '../hooks/usePrearmadasStats';
 import { useEquipos } from '../hooks/useEquipos';
 import EquiposModal from '../components/EquiposModal';
@@ -646,10 +645,6 @@ export default function PublicacionesML() {
   const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('publicaciones-ml.kpis-ocultos', kpiOptions);
   // "Filas finas": the tables' Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('publicaciones-ml.filas-finas');
-  // The first column's width, dragged by the user (S5): the list and the Producto view each keep their own.
-  const listSizing = useResizableColumns(PUBML_COLUMN_SIZING_KEYS.lista);
-  const productSizing = useResizableColumns(PUBML_COLUMN_SIZING_KEYS.producto);
-  const treeSizing = useResizableColumns(PUBML_COLUMN_SIZING_KEYS.agrupado);
   const stats = usePublicationStats(buildStatsParams(rowFilters), !layerPending && !publicacion && !auditoria);
   // The stock audit's rows, KPIs and rate; its hideable columns and KPI cards, each remembered per browser (L6).
   // Its opened rows live in the URL (`abiertos`), so a reload opens them again (auditoria-stock-niveles S1).
@@ -801,7 +796,7 @@ export default function PublicacionesML() {
   );
 
   // The view's saved layout read over its columns (S1, S2): the audit's own columns there, the list's elsewhere. The
-  // first column (Publicación / Producto) stays first; the rest show and go as the user left them.
+  // first column (Publicación / Producto) stays first; the rest show, go and are as wide as the user left them (L60).
   const auditColumnMeta = useMemo(() => auditColumnLayout({ canSeeSales, canSeeMargin }), [canSeeSales, canSeeMargin]);
   const columnLayout = useMemo(
     () => layoutView(layoutStore, auditoria ? auditColumnMeta : columns, auditoria ? NO_HIDDEN_COLUMNS : columnDefaults),
@@ -1188,8 +1183,8 @@ export default function PublicacionesML() {
       selectedKey={filters.sel || undefined}
       offset={TABLE_OFFSET}
       emptyMessage={emptyMessage}
-      columnWidths={treeSizing.columnWidths}
-      onColumnResize={treeSizing.onColumnResize}
+      columnWidths={columnLayout.widths}
+      onColumnResize={columnLayout.resize}
     />
   );
   const overlays = (
@@ -1280,6 +1275,8 @@ export default function PublicacionesML() {
       canSeeSales={canSeeSales}
       canSeeMargin={canSeeMargin}
       arrange={columnLayout.arrange}
+      columnWidths={columnLayout.widths}
+      onColumnResize={columnLayout.resize}
       nivel={filters.nivel}
       onDrill={setFilters}
       sort={sort}
@@ -1731,8 +1728,8 @@ export default function PublicacionesML() {
                   onSort={handleSort}
                   offset={TABLE_OFFSET}
                   emptyMessage={hasActiveFilters ? 'Ningún producto coincide con los filtros' : 'No hay productos'}
-                  columnWidths={productSizing.columnWidths}
-                  onColumnResize={productSizing.onColumnResize}
+                  columnWidths={columnLayout.widths}
+                  onColumnResize={columnLayout.resize}
                 />
               ) : agrupado ? (
                 agrupadoTable
@@ -1754,8 +1751,8 @@ export default function PublicacionesML() {
                   offset={TABLE_OFFSET}
                   emptyMessage={emptyMessage}
                   ariaLabel="Publicaciones de Mercado Libre"
-                  columnWidths={listSizing.columnWidths}
-                  onColumnResize={listSizing.onColumnResize}
+                  columnWidths={columnLayout.widths}
+                  onColumnResize={columnLayout.resize}
                   virtualizeFrom={virtualizeFrom}
                   onEndReached={lazy ? loadMoreItems : undefined}
                 />

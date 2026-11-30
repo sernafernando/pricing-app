@@ -1,7 +1,9 @@
 """Schemas of the Publicaciones ML column layouts and presets (`routers/ml_publications_presets.py`, S2-S4).
 
 Every body forbids unknown fields. Keys (column keys and URL param names) match `^[a-z0-9_]{1,64}$`. A column
-layout holds at most 200 entries in `visibility` and in `order`, `order` without duplicates. A preset's `params`
+layout holds at most 200 entries in `visibility`, `order` and `widths`, `order` without duplicates, each width a whole
+number of px from 40 to 2000. `widths` is optional: a layout saved before it existed (or without any column sized)
+leaves it out, and it is left out of what is stored and returned too, so those rows read exactly as before. A preset's `params`
 are the page's URL search params as strings (at most 80, values up to 2000 chars), never the navigation ones
 (`vista`, `pagina`, `sel`, `tab`, `prod`); the backend stores them opaquely. A serialized payload over 32 KB is
 refused. Every violation is a 422 before anything is written.
@@ -13,12 +15,24 @@ import json
 from datetime import datetime
 from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StrictInt,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 Vista = Literal["publicacion", "precios", "producto", "agrupado", "auditoria"]
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
 ParamValue = Annotated[str, StringConstraints(max_length=2000)]
+# A column width the user dragged, in px.
+Width = Annotated[StrictInt, Field(ge=40, le=2000)]
 Nombre = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
 MAX_COLUMN_ENTRIES = 200
@@ -34,12 +48,14 @@ def _serialized_size(value: dict) -> int:
 
 
 class ColumnLayout(BaseModel):
-    """Which columns are shown and in what order (keys the frontend's column ids)."""
+    """Which columns are shown, in what order and how wide (keys the frontend's column ids; a column without a
+    width takes its default one)."""
 
     model_config = ConfigDict(extra="forbid")
 
     visibility: dict[Key, bool] = Field(max_length=MAX_COLUMN_ENTRIES)
     order: list[Key] = Field(max_length=MAX_COLUMN_ENTRIES)
+    widths: Optional[dict[Key, Width]] = Field(default=None, max_length=MAX_COLUMN_ENTRIES)
 
     @field_validator("order")
     @classmethod
@@ -47,6 +63,13 @@ class ColumnLayout(BaseModel):
         if len(set(order)) != len(order):
             raise ValueError("order must not repeat a column")
         return order
+
+    @model_serializer(mode="wrap")
+    def _without_absent_widths(self, handler: SerializerFunctionWrapHandler) -> dict:
+        data = handler(self)
+        if data.get("widths") is None:
+            data.pop("widths", None)
+        return data
 
     @model_validator(mode="after")
     def _size_cap(self) -> "ColumnLayout":

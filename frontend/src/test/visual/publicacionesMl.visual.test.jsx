@@ -85,6 +85,11 @@ const DEFAULT_TREE = vi.hoisted(() => ({
     skipped_edges: [],
   },
 }));
+// The column layouts the page saves (`PUT /ml-publications/layouts/{vista}`), read back on the next mount like the
+// server would: the widths the user drags live there (L60).
+const SAVED_LAYOUTS = vi.hoisted(() => new Map());
+const LAYOUT_URL = /^\/ml-publications\/layouts\//;
+
 // The reads of `api.get` the page makes: Productos' Tienda Nube card surcharge (the Web Transf. hint) and the
 // Auditoría panel's users and kinds, the long ones as in production; every other read, an empty list.
 const API_GETS = vi.hoisted(() => ({
@@ -102,7 +107,13 @@ const API_GETS = vi.hoisted(() => ({
 }));
 vi.mock('../../services/api', () => ({
   default: {
-    get: vi.fn((url) => Promise.resolve({ data: API_GETS[url] ?? [] })),
+    get: vi.fn((url) =>
+      Promise.resolve({ data: LAYOUT_URL.test(url) ? (SAVED_LAYOUTS.get(url) ?? { columns: null, preset_activo_id: null }) : (API_GETS[url] ?? []) }),
+    ),
+    put: vi.fn((url, body) => {
+      if (LAYOUT_URL.test(url)) SAVED_LAYOUTS.set(url, body);
+      return Promise.resolve({ data: body });
+    }),
     // Only the prearmadas badge posts here: two ready for every product asked.
     post: vi.fn((url, body) =>
       Promise.resolve({ data: { stats: Object.fromEntries((body?.items ?? []).map(({ item_id }) => [item_id, { exact: 2, upgrade: 0 }])) } }),
@@ -358,6 +369,7 @@ const wrapped = (elements) =>
 
 // Every suite shows the strip unless it says otherwise.
 beforeEach(() => {
+  SAVED_LAYOUTS.clear();
   // Promos opens first and pulls; the pull TTL is module-wide, so each test starts with none.
   resetPromoPulls();
   canSeeKpis = true;
@@ -1224,6 +1236,8 @@ describe('Publicaciones ML Producto view (visual)', () => {
         await showCost(plain);
         const plainHeight = rowWith(scrollerOf(), 'Router Archer AX55').getBoundingClientRect().height;
         plain.unmount();
+        // The column picks are saved per view: the next render starts from the defaults again, Costo hidden.
+        SAVED_LAYOUTS.clear();
 
         const rows = [{ ...PRODUCT_ROWS[0], ...COST_LINES }, ...PRODUCT_ROWS.slice(1)];
         const screen = await renderProducts({ width, height, theme, rows });
@@ -3481,7 +3495,7 @@ describe('Publicaciones ML panel, Promos tab of the S9 design (visual)', () => {
         // The trigger stays on the row's line, right of the card's top; the card spans the row under it.
         expect(rect(close).bottom).toBeLessThanOrEqual(rect(cardEl).top + 0.5);
         expect(rect(close).right).toBeGreaterThan(rect(cardEl).right - 40);
-        const price = screen.getByLabelText('Precio').element();
+        const price = screen.getByRole('spinbutton', { name: 'Precio' }).element();
         const stock = screen.getByLabelText('Stock a reservar').element();
         const markup = cardEl.querySelector('output');
         expect(price.value).toBe('73558.15');
@@ -3873,6 +3887,29 @@ describe('Publicaciones ML columns sized by their content (visual)', () => {
       again.unmount();
     });
 
+    it(`1440x900 ${theme}: any column drags wider by its header edge, the others keep theirs, and the width is saved in the view's layout (L60)`, async () => {
+      const screen = await renderMarginPage({ width: 1440, height: 900, theme });
+      await frame();
+      const scroller = scrollerOf();
+      const widthsBefore = columnWidths(scroller);
+      const grip = screen.getByRole('separator', { name: 'Ajustar ancho de Estado' }).element();
+      const box = grip.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
+      document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x + 60, clientY: y, pointerId: 1 }));
+      document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x + 60, clientY: y, pointerId: 1 }));
+      await frame();
+      const { estado: after, ...others } = columnWidths(scroller);
+      expect(Math.abs(after - (widthsBefore.estado + 60))).toBeLessThanOrEqual(1);
+      const { estado: _before, ...othersBefore } = widthsBefore;
+      expect(others).toEqual(othersBefore);
+      await expect.poll(() => SAVED_LAYOUTS.get('/ml-publications/layouts/publicacion')?.columns?.widths?.estado, { timeout: 2000 }).toBe(
+        Math.round(widthsBefore.estado + 60),
+      );
+      screen.unmount();
+    });
+
     it(`1440x900 ${theme}: the Agrupado tree's first column has its own grip and key`, async () => {
       const screen = await renderTree({ width: 1440, height: 900, theme });
       await frame();
@@ -3884,8 +3921,9 @@ describe('Publicaciones ML columns sized by their content (visual)', () => {
       const after = columnWidths(scrollerOf()).titulo;
       expect(after).toBeGreaterThanOrEqual(before + 40);
       screen.unmount();
-      expect(JSON.parse(localStorage.getItem('pubml:colsizing:agrupado') ?? '{}').titulo).toBe(after);
-      expect(localStorage.getItem('pubml:colsizing:lista')).toBeNull();
+      // Saved in the Agrupado view's layout (written at the latest on unmount): the list's keeps no width.
+      await expect.poll(() => SAVED_LAYOUTS.get('/ml-publications/layouts/agrupado')?.columns?.widths?.titulo).toBe(after);
+      expect(SAVED_LAYOUTS.get('/ml-publications/layouts/publicacion')?.columns?.widths).toBeUndefined();
     });
 
     it(`1440x900 ${theme}: the Producto view's first column has its own grip and reads a long product name whole`, async () => {
@@ -3908,9 +3946,9 @@ describe('Publicaciones ML columns sized by their content (visual)', () => {
       expect(after).toBeGreaterThanOrEqual(before + 40);
       if (PRODUCT_SHOTS_DIR) await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/columnas-producto-1440-${theme}.png` });
       screen.unmount();
-      // Saved under the Producto view's own key (written at the latest on unmount): the list keeps its width.
-      expect(JSON.parse(localStorage.getItem('pubml:colsizing:producto') ?? '{}').titulo).toBe(after);
-      expect(localStorage.getItem('pubml:colsizing:lista')).toBeNull();
+      // Saved in the Producto view's own layout (written at the latest on unmount): the list keeps its width.
+      await expect.poll(() => SAVED_LAYOUTS.get('/ml-publications/layouts/producto')?.columns?.widths?.titulo).toBe(after);
+      expect(SAVED_LAYOUTS.get('/ml-publications/layouts/publicacion')?.columns?.widths).toBeUndefined();
     });
   }
 });

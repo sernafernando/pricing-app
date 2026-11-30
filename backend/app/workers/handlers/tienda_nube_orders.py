@@ -1,0 +1,71 @@
+"""`tienda_nube.orders` (tn-ventas-directo PR 1): brings Tienda Nube orders straight from the TN Orders API into
+`tn_orders` and its child tables. No cron and no ERP/GBP table (owner L59).
+
+Schedule-only, every 10 minutes, all day (orders also come at night). Each run:
+- With `tn_orders` empty, fetches the whole store history: that is the backfill (1368 orders since 2025-05-12 on
+  2026-11-30, ~7 pages of 200).
+- Otherwise fetches the orders TN changed since the newest stored `updated_at` minus `OVERLAP` (a few minutes of
+  overlap absorb clock skew and orders committed late on TN's side; re-reading them is a no-op).
+
+The fetch (paged HTTP, no database session open) is bounded by `ctx.deadline`. A partial fetch writes NOTHING: TN does
+not return the list sorted by `updated_at`, so storing half of it could move the cursor past orders that were never
+read. The next interval retries the same window. Webhooks (a later PR, once the owner gives the TN app secret) only
+lower the latency; this poll stays as the safety net.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, time, timedelta
+
+from app.core.database import get_background_db
+from app.services.tn_orders_api import fetch_orders
+from app.services.tn_orders_ingestion import latest_tn_updated_at, upsert_orders
+from app.workers.context import JobResult, WorkerContext
+
+logger = logging.getLogger(__name__)
+
+OVERLAP = timedelta(minutes=15)
+# Under this much time left before `ctx.deadline`, a fetch is not worth starting.
+MIN_FETCH_SECONDS = 5
+
+
+class TiendaNubeOrdersHandler:
+    """`JobHandler` for `tienda_nube.orders`."""
+
+    name = "tienda_nube.orders"
+    channels: tuple[str, ...] = ()
+    interval: timedelta | None = timedelta(minutes=10)
+    run_at_local: time | None = None
+    # The backfill is the long run: ~7 pages, each bounded by `REQUEST_TIMEOUT_SECONDS` (20 s), plus 429 waits.
+    deadline_seconds = 240
+
+    def run(self, ctx: WorkerContext) -> JobResult:
+        if (ctx.deadline - datetime.now(UTC)).total_seconds() < MIN_FETCH_SECONDS:
+            return JobResult(success=True, detail={"skipped": "deadline"})
+        with get_background_db() as db:
+            cursor = latest_tn_updated_at(db)
+        source = "backfill" if cursor is None else "poll"
+        desde = None if cursor is None else cursor - OVERLAP
+        try:
+            orders, completo = fetch_orders(updated_at_min=desde, deadline=ctx.deadline)
+        except Exception as exc:  # TN is outside our control: log, write nothing, retry next interval
+            logger.warning("tienda_nube.orders: fetch failed, nothing written: %s", exc)
+            return JobResult(success=False, error=f"{type(exc).__name__}: {exc}")
+        if not completo:
+            logger.warning("tienda_nube.orders: partial %s fetch (%s orders), nothing written", source, len(orders))
+            return JobResult(
+                success=False,
+                detail={"source": source, "recibidas": len(orders)},
+                error="fetch parcial: no se guardó nada, el próximo intervalo reintenta",
+            )
+
+        with get_background_db() as db:
+            detail = upsert_orders(db, orders, source=source)
+            db.commit()
+        detail = {"source": source, "desde": desde.isoformat() if desde else None, **detail}
+        logger.info("tienda_nube.orders: %s", detail)
+        return JobResult(success=True, detail=detail)
+
+
+orders = TiendaNubeOrdersHandler()
