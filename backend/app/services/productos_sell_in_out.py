@@ -51,7 +51,7 @@ from sqlalchemy.orm import Session
 
 from app.models.sell_out import SellOutCampana, SellOutCampanaItem, SellOutConsumo
 from app.schemas.sell_in_out_producto import SellInOutProducto, SellOutProducto
-from app.services.costo_si import lote as costo_si_lote, so
+from app.services.costo_si import lote as costo_si_lote, overrides_vigentes, so
 from app.services.pricing_calculator import convertir_a_pesos, moneda_de
 from app.services.sell_in.bonos import tasas_bna_por_fecha
 from app.services.sell_out import alcance, asignacion
@@ -238,7 +238,7 @@ def resolver_sell_in_out_por_contexto(
     Publicaciones page): the database is read ONCE for every key, and only the scope and cap rules run per key."""
     ids = sorted({int(i) for i in item_ids if i is not None})
     con_scope = any(c is not None for c in contextos_por_clave.values())
-    por_item = alcance.campanas_por_item(db, {(i, hoy) for i in ids})
+    por_item = _sin_excluidas(db, alcance.campanas_por_item(db, {(i, hoy) for i in ids}), hoy)
     cids = sorted(set().union(*por_item.values())) if por_item else []
     filas: list = []
     usado_global: Dict[int, Tuple[int, Decimal]] = {}
@@ -276,6 +276,27 @@ def resolver_sell_in_out_por_contexto(
     else:
         costos = {i: costos[i] for i in ids if i in costos}  # the caller's read (`markups` converts at its rate)
     return {clave: SellInOutBatch(hoy, campanas_por_clave[clave], bna, costos) for clave in contextos_por_clave}
+
+
+def _sin_excluidas(db: Session, por_item: Dict[int, Set[int]], hoy: date) -> Dict[int, Set[int]]:
+    """`por_item` without the campaigns a product's costo SI override excludes `hoy` (costo-si-override S4, owner L73:
+    an excluded sell out is not counted for the product's sales, so it is no credit of its next one either). One read of
+    the overrides; the campaigns' kinds only when some product has one in force."""
+    if not por_item:
+        return por_item
+    vigentes = {}
+    for item_id, ventanas in overrides_vigentes.de_items(db, por_item).items():
+        o = overrides_vigentes.vigente(ventanas, hoy)
+        if o is not None and (o.sell_out_tipos_excluidos or o.sell_out_campanas_excluidas):
+            vigentes[item_id] = o
+    if not vigentes:
+        return por_item
+    cids = sorted(set().union(*(por_item[i] for i in vigentes)))
+    tipos = dict(db.query(SellOutCampana.id, SellOutCampana.tipo).filter(SellOutCampana.id.in_(cids))) if cids else {}
+    salida = dict(por_item)
+    for item_id, o in vigentes.items():
+        salida[item_id] = {c for c in por_item[item_id] if not o.excluye_campana(c, tipos.get(c))}
+    return salida
 
 
 def _campanas_vigentes(

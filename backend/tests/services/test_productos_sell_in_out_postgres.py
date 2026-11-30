@@ -35,7 +35,7 @@ SWITCH = 2270  # TP-LINK Switches, iva 10.5, no sell in nor sell out anywhere
 
 TABLES = list(dict.fromkeys([*si.TABLES, SellInBonoItem.__table__, TacticalCobranza.__table__, *so.TABLES]))
 STUBS = [*si.STUBS, so.STUBS[-1]]  # usuarios / proveedores / pedidos_compra + offsets_ganancia
-BUDGET = 5  # statements of a page's batch with a USD campaign (TestNoData)
+BUDGET = 6  # statements of a page's batch with a USD campaign (TestNoData); +1 the costo SI overrides read
 
 
 def _install(engine: Engine) -> None:
@@ -63,6 +63,7 @@ def _clean(engine: Engine) -> Iterator[None]:
     si.clean(engine)
     so.clean(engine)
     with engine.begin() as conn:
+        conn.execute(text("DELETE FROM costo_si_overrides"))
         conn.execute(text("DELETE FROM sell_in_bonos_marca"))  # items and consumptions cascade
         conn.execute(text("DELETE FROM tactical_cobranzas"))
         conn.execute(text("DELETE FROM tacticals"))
@@ -399,3 +400,53 @@ class TestPendienteDeAprobacion:
         so.campana(engine, [gid], monto_unit="500.00", estado="pendiente")
 
         assert _payload(engine) is None  # active, it is its sell out (`TestSellOut`)
+
+
+def _override(engine, item_id: int, desde: date, tipos=(), campanas=(), anulado: bool = False) -> None:
+    """A costo SI override of `item_id` from `desde` that excludes the given sell out kinds / campaigns."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO costo_si_overrides (item_id, fecha_desde, costo, moneda, se_actualiza, "
+                "sell_in_alcances_excluidos, sell_in_bonos_excluidos, sell_in_compras_excluidas, "
+                "sell_out_tipos_excluidos, sell_out_campanas_excluidas, motivo, anulado_at, anulado_motivo) "
+                "VALUES (:i, :d, 100, 'ARS', true, '{}', '{}', '{}', :t, :c, 'test', "
+                + ("now(), 'quitado'" if anulado else "NULL, NULL")
+                + ")"
+            ),
+            {"i": item_id, "d": desde, "t": list(tipos), "c": list(campanas)},
+        )
+
+
+class TestOverrideExclusions:
+    """costo-si-override S4 (owner L73: "si pongo que un sell out no aplique no aplique"): a campaign the product's
+    costo SI override excludes today is no credit of its next sale, like it is no consumption of its sales."""
+
+    def test_a_campaign_excluded_by_tipo_today_gives_no_sell_out(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        so.campana(engine, [gid], monto_unit="500.00")
+        _override(engine, ROUTER, D(2026, 11, 1), tipos=["por_unidad"])
+
+        assert _payload(engine) is None
+
+    def test_only_the_excluded_campaign_is_dropped(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        excluida = so.campana(engine, [gid], monto_unit="500.00")
+        sigue = so.campana(engine, [gid], monto_unit="300.00")
+        _override(engine, ROUTER, D(2026, 11, 1), campanas=[excluida])
+
+        payload = _payload(engine)
+
+        assert payload.sell_out.campana_ids == [sigue]
+        assert payload.sell_out.monto_unit == 300.0
+
+    def test_an_override_from_tomorrow_or_removed_excludes_nothing_today(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.campana(engine, [gid], monto_unit="500.00")
+        _override(engine, ROUTER, HOY.replace(day=HOY.day + 1), tipos=["por_unidad"])
+        _override(engine, ROUTER, D(2026, 11, 1), campanas=[cid], anulado=True)
+
+        payload = _payload(engine)
+
+        assert payload.sell_out.campana_ids == [cid]
+        assert payload.sell_out.monto_unit == 500.0
