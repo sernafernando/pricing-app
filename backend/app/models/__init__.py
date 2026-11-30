@@ -252,6 +252,7 @@ from app.models.sell_out import (
 from app.models.tactical import (
     Tactical,
     TacticalCobranza,
+    TacticalCobranzaAdjunto,
     TacticalFacturaPendiente,
     TacticalLineaFactura,
     TacticalMarca,
@@ -559,6 +560,7 @@ __all__ = [
     "Tactical",
     "TacticalMarca",
     "TacticalCobranza",
+    "TacticalCobranzaAdjunto",
     "TacticalFacturaPendiente",
     "TacticalLineaFactura",
     "TacticalTienda",

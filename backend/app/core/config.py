@@ -392,6 +392,9 @@ class Settings(BaseSettings):
     # entidad_tipo ∈ {pedido_compra, orden_pago}.
     COMPRAS_UPLOADS_DIR: str = "uploads/compras"
     COMPRAS_MAX_FILE_SIZE_MB: int = 20
+    # Tacticals — documents of a collection (cobranza): {TACTICALS_UPLOADS_DIR}/{tactical_id}/{uuid}{ext}
+    TACTICALS_UPLOADS_DIR: str = "uploads/tacticals"
+    TACTICALS_MAX_FILE_SIZE_MB: int = 10
     # OC-match (feat-compras-oc-match). Keys stay in Settings — never log them.
     # COMPRAS_OC_MATCH_DIR is a sibling of COMPRAS_UPLOADS_DIR (excel on disk).
     GEMINI_API_KEY: Optional[str] = None

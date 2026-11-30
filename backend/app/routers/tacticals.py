@@ -16,6 +16,10 @@ build against is `handoffs/tactical-tarea.md` "Contrato final".
   The list filters by `cobranza` (cobrados | pendientes) and returns `kpis` (Pendientes / Cobrados: count and money
   used per currency) over the other filters, leaving pending tacticals and lines out, and `pendientes_aprobacion`
   (tacticals approval S12): how many loads wait for approval.
+- Collection documents (L46): `POST /{id}/cobranza/adjuntos` (multipart `archivos`, up to 10 images or PDFs, told by
+  content), `GET /{id}/cobranza/adjuntos`, `GET /{id}/cobranza/adjuntos/{adjunto_id}` (the file, inline or as a
+  download, always with its detected type and `nosniff`) and `DELETE` of one; all need `<tipo>.gestionar`, like the
+  collection itself. A refused file is a 422 naming it, and nothing of that upload is stored.
 - `GET /cargas-pendientes` (tacticals approval S10, S11): the bonuses, purchases, campaigns and profit offsets
   loaded on their own that wait for approval, of the kinds the caller may read, by pages (`page`, `page_size` up to
   200, with `total`): every one is reachable.
@@ -28,7 +32,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional, Union
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user
@@ -44,6 +49,7 @@ from app.schemas.tacticals import (
     EstadoFiltro,
     Moneda,
     TacticalAnularIn,
+    TacticalCobranzaAdjuntoOut,
     TacticalCobranzaIn,
     TacticalEditarIn,
     TacticalIn,
@@ -52,6 +58,7 @@ from app.schemas.tacticals import (
     TipoTactical,
 )
 from app.services import tacticals as service
+from app.services import tacticals_adjuntos as adjuntos
 from app.services.sell_in import aprobacion
 from app.services.permisos_service import verificar_permiso
 
@@ -304,3 +311,96 @@ def deshacer_cobro_tactical(
     if not service.deshacer_cobro(db, tactical_id):
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     return _serializar(db, [tactical])[0]
+
+
+def _adjunto(db: Session, tactical_id: int, adjunto_id: int):
+    adjunto = adjuntos.obtener(db, tactical_id, adjunto_id)
+    if adjunto is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"El documento {adjunto_id} no existe")
+    return adjunto
+
+
+@router.post(
+    "/{tactical_id}/cobranza/adjuntos",
+    response_model=list[TacticalCobranzaAdjuntoOut],
+    status_code=status.HTTP_201_CREATED,
+)
+def subir_adjuntos_cobranza(
+    tactical_id: int,
+    archivos: list[UploadFile] = File(..., description="Imágenes (JPG, PNG, WebP) o PDF"),
+    user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list:
+    """Upload documents to the tactical's collection (the credit note or any proof, every medio, L46): images or PDFs
+    told by their content, up to `TACTICALS_MAX_FILE_SIZE_MB` each and 10 at a time. All or nothing: one refused file
+    is a 422 naming it and none is stored. Permission `<tipo>.gestionar`, as saving the collection."""
+    _buscar(db, user, tactical_id, "gestionar")
+    try:
+        creados, escritos = adjuntos.subir(db, tactical_id, archivos, user.id)
+    except adjuntos.AdjuntoInvalido as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        adjuntos.borrar_archivos(escritos)
+        raise
+    return creados
+
+
+@router.get("/{tactical_id}/cobranza/adjuntos", response_model=list[TacticalCobranzaAdjuntoOut])
+def listar_adjuntos_cobranza(
+    tactical_id: int, user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)
+) -> list:
+    """The documents of the tactical's collection, in upload order. Permission `<tipo>.gestionar`."""
+    _buscar(db, user, tactical_id, "gestionar")
+    return adjuntos.listar(db, tactical_id)
+
+
+@router.get(
+    "/{tactical_id}/cobranza/adjuntos/{adjunto_id}",
+    response_class=FileResponse,
+    responses={status.HTTP_200_OK: {"content": {"application/pdf": {}, "image/*": {}}}},
+)
+def descargar_adjunto_cobranza(
+    tactical_id: int,
+    adjunto_id: int,
+    descargar: bool = Query(False, description="true: as a download; false: shown in the browser"),
+    user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    """One document's file, with the type detected on upload (PDF or image, never HTML) and `nosniff`; a document of
+    another tactical is a 404. Permission `<tipo>.gestionar`."""
+    _buscar(db, user, tactical_id, "gestionar")
+    adjunto = _adjunto(db, tactical_id, adjunto_id)
+    try:
+        ruta = adjuntos.ruta_de(adjunto)
+    except adjuntos.AdjuntoInvalido as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if not ruta.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El archivo ya no está en el servidor")
+    return FileResponse(
+        ruta,
+        media_type=adjunto.mime_type,
+        filename=adjunto.nombre_archivo,
+        content_disposition_type="attachment" if descargar else "inline",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+    )
+
+
+@router.delete(
+    "/{tactical_id}/cobranza/adjuntos/{adjunto_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+def eliminar_adjunto_cobranza(
+    tactical_id: int, adjunto_id: int, user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)
+) -> Response:
+    """Delete one document (its row, then its file once committed); another tactical's is a 404. Permission
+    `<tipo>.gestionar`."""
+    _buscar(db, user, tactical_id, "gestionar")
+    ruta = adjuntos.eliminar(db, _adjunto(db, tactical_id, adjunto_id))
+    db.commit()
+    if ruta is not None:
+        adjuntos.borrar_archivos([ruta])
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

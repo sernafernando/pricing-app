@@ -4,12 +4,14 @@
  * Otro → Detalle) and Observaciones. Guardar saves the record (`PUT /tacticals/{id}/cobranza`) and the row reads
  * "Cobrado"; on a collected tactical, Deshacer cobro deletes it and the row is "Pendiente" again. `onGuardado` runs
  * after either, `onCerrar` on Cancelar or Escape. The server's refusal shows inside the box. A tactical that takes the
- * rate the brand paid at (`pide_tc_cobro`: a sell in in USD al cobro) also asks "Tipo de cambio del cobro *".
+ * rate the brand paid at (`pide_tc_cobro`: a sell in in USD al cobro) also asks "Tipo de cambio del cobro *". Under
+ * Observaciones, on every medium, the Documentos field uploads the NC or any proof (TacticalDocumentos, L46).
  */
 import { useState } from 'react';
 import { SegmentedControl } from '../kit';
 import { tacticalsAPI } from '../../services/tacticalsAPI';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
+import TacticalDocumentos from './TacticalDocumentos';
 import { DETALLE_DE_MEDIO, MEDIOS, cuerpoDeCobranza, problemaDeCobranza, valoresDeCobranza } from './tacticalCobranza';
 import dialogos from './tacticalDialogos.module.css';
 import styles from './TacticalCobranza.module.css';
@@ -108,6 +110,7 @@ export default function TacticalCobranza({ tactical, onGuardado, onCerrar }) {
           onChange={(e) => cambiar({ observaciones: e.target.value })}
         />
       </label>
+      <TacticalDocumentos tacticalId={tactical.id} />
       {error && (
         <div className={dialogos.error} role="alert">
           {error}
