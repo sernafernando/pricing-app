@@ -346,7 +346,7 @@ def sell_in_compra(engine: Engine, item_id: int, pedido: int, porcentaje: str, f
 
 
 def bono_factura(
-    engine: Engine, alcance: str, compra_id: int, pedido: int, *, tope_unidades: Optional[int] = None
+    engine: Engine, alcance: str, compra_id: Optional[int], pedido: int, *, tope_unidades: Optional[int] = None
 ) -> int:
     """Turn Compras sell in `compra_id` (operation `pedido`) into the purchase an invoice-based sell in line generates
     (`sell_in.bonos`, `origen = 'bono_marca'`): a line loaded with Alcance `alcance` ('marca' | 'categoria' |
@@ -364,6 +364,8 @@ def bono_factura(
                 "t": tope_unidades,
             },
         ).scalar()
+        if compra_id is None:  # the line alone: it generated nothing for this product (yet)
+            return bono
         conn.exec_driver_sql(
             "UPDATE sell_in_compras SET origen = 'bono_marca', bono_id = %(b)s, bono_pedido_id = %(p)s "
             "WHERE id = %(c)s",

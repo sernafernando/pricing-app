@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Iterator
+from typing import Iterator, Optional
 
 import pytest
 from sqlalchemy import Engine
@@ -19,7 +19,9 @@ from sqlalchemy.orm import sessionmaker
 from app.main import app
 from app.models.costo_si import CostoSiOverride
 from app.models.pedido_compra_linea_facturada import PedidoCompraLineaFacturada
+from app.models.pedido_compra_linea_facturada_ct import PedidoCompraLineaFacturadaCt
 from app.models.sell_in import SellInBonoDirty
+from app.models.tactical import TacticalLineaFactura
 from app.routers import costo_si_override as router_module
 from app.services.costo_si import fuentes, overrides_sql, recompute
 from app.services.sell_out import triggers as sell_out_triggers
@@ -35,7 +37,11 @@ URL = "/api/productos/{}/costo-si-override"
 # The sell out campaign tables the options and the trigger read (a campaign reaches products through its groups'
 # filter rows), as stand-ins: the reach rule is `sell_out_alcance`, installed below.
 STUBS = [
-    *[s for s in w.STUBS if "sell_out_campanas" not in s],
+    # The operation as an invoice-based line's reconcile scopes it (`sell_in.bonos`): its invoice date and estado.
+    # First: the world's other stand-ins reference it.
+    "CREATE TABLE pedidos_compra (id BIGINT PRIMARY KEY, tipo_cambio NUMERIC(18, 6), tipo_cambio_manual NUMERIC(18, 6),"
+    " proveedor_id INTEGER, estado VARCHAR(24) NOT NULL DEFAULT 'aprobado', fecha_factura DATE)",
+    *[s for s in w.STUBS if "sell_out_campanas" not in s and "TABLE pedidos_compra " not in s],
     "CREATE TABLE sell_out_campanas (id BIGSERIAL PRIMARY KEY, nombre TEXT, tipo TEXT, fecha_desde DATE,"
     " fecha_hasta DATE, estado TEXT)",
     "CREATE TABLE sell_out_campana_grupos (id BIGSERIAL PRIMARY KEY, campana_id BIGINT, grupo_id BIGINT)",
@@ -57,7 +63,15 @@ def pg(client, db, active_user) -> Iterator[Engine]:
     """The product store behind the router. `client` goes first so the shared column types are Postgres' again."""
     # The invoice-based lines' reconcile queue and the invoiced lines an invoice line reaches its products by: what
     # an override requeues for an invoice-based capped line (`overrides.encolar_lineas`).
-    tablas = [*w.TABLES, CostoSiOverride.__table__, PedidoCompraLineaFacturada.__table__, SellInBonoDirty.__table__]
+    # The picked invoices of a tactical line too: the reconcile's own scope reads them (`facturas_elegidas`).
+    tablas = [
+        *w.TABLES,
+        CostoSiOverride.__table__,
+        PedidoCompraLineaFacturada.__table__,
+        PedidoCompraLineaFacturadaCt.__table__,
+        TacticalLineaFactura.__table__,
+        SellInBonoDirty.__table__,
+    ]
     with throwaway_schema("costo_si_ovr_api", tablas, STUBS, after=_install) as eng:
         w.run(eng, "INSERT INTO usuarios (id, nombre) VALUES (:i, :n)", i=active_user.id, n=active_user.nombre)
         factory = sessionmaker(bind=eng, autoflush=False)
@@ -348,6 +362,18 @@ def test_excluding_a_capped_line_requeues_the_other_products_of_its_scope(
     assert ((OTRO, date(2026, 11, 2)) in w.encolados(pg)) is encola_otro
 
 
+def _facturado(engine: Engine, pedido: int, item_id: int, fecha: Optional[date]) -> None:
+    """Operation `pedido` invoiced on `fecha` with 50 units of `item_id` (the invoiced lines' snapshot)."""
+    w.run(engine, "INSERT INTO pedidos_compra (id) VALUES (:p) ON CONFLICT (id) DO NOTHING", p=pedido)
+    w.run(engine, "UPDATE pedidos_compra SET fecha_factura = :f WHERE id = :p", p=pedido, f=fecha)
+    w.run(
+        engine,
+        "INSERT INTO pedido_compra_lineas_facturadas (pedido_id, item_id, cantidad) VALUES (:p, :i, 50)",
+        p=pedido,
+        i=item_id,
+    )
+
+
 def _reconcile_encolados(engine: Engine) -> list:
     return w.rows(engine, "SELECT tipo, ref FROM sell_in_bono_dirty ORDER BY tipo, ref")
 
@@ -372,8 +398,7 @@ def test_excluding_an_invoice_based_capped_line_requeues_its_reconcile(
     their triggers requeue the other products' costo SI. An uncapped line shares nothing: no requeue."""
     ids = _l1(pg)
     linea = w.bono_factura(pg, alcance, ids["b"], 2, tope_unidades=tope)
-    w.run(pg, "INSERT INTO pedidos_compra (id) VALUES (2) ON CONFLICT (id) DO NOTHING")
-    w.run(pg, "INSERT INTO pedido_compra_lineas_facturadas (pedido_id, item_id, cantidad) VALUES (2, :i, 50)", i=P)
+    _facturado(pg, 2, P, date(2026, 11, 3))
     w.run(pg, "DELETE FROM sell_in_bono_dirty")
     if cambios.get("sell_in_bonos_excluidos") == "linea":
         cambios = {"sell_in_bonos_excluidos": [linea]}
@@ -381,6 +406,36 @@ def test_excluding_an_invoice_based_capped_line_requeues_its_reconcile(
     assert client.post(URL.format(P), json=_body(**cambios), headers=auth_headers).status_code == 201
 
     assert _reconcile_encolados(pg) == ([("bono", linea)] if encola else [])
+
+
+@pytest.mark.parametrize(
+    ("facturado", "aplica"),
+    [
+        ((2, P, date(2026, 11, 3)), True),
+        ((2, OTRO, date(2026, 11, 3)), False),
+        ((2, P, date(2026, 12, 3)), False),
+        ((2, P, None), False),
+    ],
+    ids=["invoiced-in-range", "only-another-product-invoiced", "invoiced-out-of-range", "not-invoiced-yet"],
+)
+def test_an_invoice_based_line_is_offered_and_requeued_only_where_its_reconcile_applies_it(
+    client, pg, editar, auth_headers, facturado: tuple, aplica: bool
+) -> None:
+    """The ficha offers, and excluding requeues, an invoice-based line exactly when its reconcile applies it to this
+    product: an operation invoiced in the line's range with units of the product (the invoiced lines' snapshot).
+    Matching the product's brand is not enough. It is offered even when it generated no purchase for the product
+    (its cap left nothing, or an override already took the product out of it)."""
+    _l1(pg)
+    linea = w.bono_factura(pg, "marca", None, 2, tope_unidades=10)
+    _facturado(pg, *facturado)
+    w.run(pg, "DELETE FROM sell_in_bono_dirty")
+
+    ofrecidas = client.get(URL.format(P), headers=auth_headers).json()["opciones"]["sell_in_lineas"]
+    r = client.post(URL.format(P), json=_body(sell_in_alcances_excluidos=["marca"]), headers=auth_headers)
+
+    assert (("bono", linea, "marca") in {(x["tipo"], x["id"], x["alcance"]) for x in ofrecidas}) is aplica
+    assert r.status_code == 201
+    assert _reconcile_encolados(pg) == ([("bono", linea)] if aplica else [])
 
 
 def test_an_override_that_ends_an_excluding_ones_window_requeues_that_lines_other_products(

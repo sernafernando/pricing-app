@@ -153,3 +153,17 @@ def vigente(ventanas_item: Sequence[OverrideVigente], dia: date) -> Optional[Ove
         if v.rige(dia):
             return v
     return None
+
+
+def vigente_en(
+    ventanas_item: Sequence[OverrideVigente], dia: date, instante: Optional[datetime]
+) -> Optional[OverrideVigente]:
+    """The override governing a sell in applied on `dia` at `instante` (local, naive; None: no instant known). One
+    typed on `dia` itself (`momento`) governs from that instant, like its reset in the costo SI walk (`engine._antes`:
+    the reset goes before a purchase whose goods entered at or after it, or with no goods entry): before it, the
+    previous window still does (or none). A back-dated one governs the whole day."""
+    v = vigente(ventanas_item, dia)
+    if v is None or v.momento is None or v.desde != dia or instante is None or v.momento <= instante:
+        return v
+    k = next(i for i, x in enumerate(ventanas_item) if x is v)
+    return ventanas_item[k - 1] if k > 0 else None

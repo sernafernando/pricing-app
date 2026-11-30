@@ -58,7 +58,7 @@ from app.services.combos.pcs import pcs_entre
 from app.services.pricing_calculator import moneda_de
 from app.services.costo_si import full_ml
 from app.services.costo_si import overrides_vigentes, sospechas
-from app.services.costo_si.overrides_vigentes import OverrideVigente, vigente
+from app.services.costo_si.overrides_vigentes import OverrideVigente, vigente_en
 from app.services.costo_si.engine import (
     Aplicacion,
     Compra,
@@ -169,7 +169,8 @@ _LINEAS_SQL = text(f"""{_ALCANCE}
     SELECT ct.ct_transaction, it.item_id, sum(it.it_qty) AS cantidad,
            sum(it.it_qty * it.it_price) / NULLIF(sum(it.it_qty), 0) AS precio, min(it.curr_id) AS curr_id,
            a.pct, a.unit, a.iva,
-           {sql_tc_factura("ct.ct_transaction", "ct.ct_date::date")} AS tc, ct.ct_date::date AS fecha
+           {sql_tc_factura("ct.ct_transaction", "ct.ct_date::date")} AS tc, ct.ct_date::date AS fecha,
+           min(it.it_cd) AS entrada
     FROM alcance a
     JOIN tb_item_transactions it ON it.item_id = a.item_id
     JOIN tb_commercial_transactions ct ON ct.ct_transaction = it.ct_transaction
@@ -317,6 +318,7 @@ class Linea:
     iva: Optional[Decimal]
     tc: Optional[Decimal]  # ARS per USD
     fecha: Optional[date] = None  # the invoice's date; on hand: None (the line's first day)
+    entrada: Optional[datetime] = None  # its goods entry (`Factura.entrada`); on hand: None (00:00 of the first day)
 
 
 def _convertir(valor: Decimal, de: str, a: str, tc: Optional[Decimal], que: str) -> Decimal:
@@ -418,8 +420,20 @@ def lineas_de(db: Session, bono: Bono, item_id: Optional[int]) -> List[Linea]:
         },
     )
     return [
-        Linea(ct, item, int(q or 0), Decimal(str(precio or 0)), curr, _dec(pct), _dec(unit), _dec(iva), _dec(tc), fecha)
-        for ct, item, q, precio, curr, pct, unit, iva, tc, fecha in filas
+        Linea(
+            ct,
+            item,
+            int(q or 0),
+            Decimal(str(precio or 0)),
+            curr,
+            _dec(pct),
+            _dec(unit),
+            _dec(iva),
+            _dec(tc),
+            fecha,
+            entrada,
+        )
+        for ct, item, q, precio, curr, pct, unit, iva, tc, fecha, entrada in filas
     ]
 
 
@@ -539,20 +553,27 @@ def _excluida(v: Optional[OverrideVigente], origen: str, ref: int, lineas: Linea
 
 
 def _fuera_de_linea(ventanas: Optional[Sequence[OverrideVigente]], b: Bono, ln: Linea) -> bool:
-    """A product's units out of `b`'s walk: an override governing the invoice's day (on hand: the line's first day)
-    excludes the line."""
+    """A product's units out of `b`'s walk: an override governing the invoice's goods entry (on hand: 00:00 of the
+    line's first day) excludes the line (`vigente_en`)."""
     if not ventanas:
         return False
-    dia = b.desde if ln.ct_transaction == EN_MANO else ln.fecha
-    v = vigente(ventanas, dia)
+    if ln.ct_transaction == EN_MANO:
+        v = vigente_en(ventanas, b.desde, inicio_del_dia(b.desde))
+    else:
+        v = vigente_en(ventanas, ln.fecha, ln.entrada)
     return v is not None and v.no_aplica_bono(b.id, b.alcance)
 
 
 def _sin_excluidas(
-    sell_ins: Sequence[SellIn], ventanas: Sequence[OverrideVigente], dia: date, lineas: Lineas
+    sell_ins: Sequence[SellIn],
+    ventanas: Sequence[OverrideVigente],
+    dia: date,
+    lineas: Lineas,
+    instante: Optional[datetime],
 ) -> Tuple[SellIn, ...]:
-    """`sell_ins` dated `dia` less the ones the override governing that day excludes."""
-    v = vigente(ventanas, dia) if ventanas else None
+    """`sell_ins` applied on `dia` at `instante` (a purchase's goods entry; 00:00 on the stock on hand) less the ones
+    the override governing that instant excludes (`vigente_en`: a same-day override from the instant it was typed)."""
+    v = vigente_en(ventanas, dia, instante) if ventanas else None
     if v is None:
         return tuple(sell_ins)
     return tuple(s for s in sell_ins if not _excluida(v, s.origen, s.ref, lineas))
@@ -1084,12 +1105,13 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
         inicio_fecha,
         arranque.stock,
         arranque.costo,
-        _sin_excluidas(por_dia.pop(inicio_fecha, ()), mias, inicio_fecha, lineas),
+        _sin_excluidas(por_dia.pop(inicio_fecha, ()), mias, inicio_fecha, lineas, inicio_del_dia(inicio_fecha)),
         arranque.fuente,
         arranque.ref,
     )
     aplicaciones = [
-        Aplicacion(d, propio[d].stock, _sin_excluidas(v, mias, d, lineas)) for d, v in sorted(por_dia.items())
+        Aplicacion(d, propio[d].stock, _sin_excluidas(v, mias, d, lineas, inicio_del_dia(d)))
+        for d, v in sorted(por_dia.items())
     ]
     manuales = {}
     if posteriores:
@@ -1118,7 +1140,7 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
                 ct_transaction=f.ct_transaction,
                 cantidad=f.cantidad,
                 costo_neto_usd=neto,
-                sell_ins=_sin_excluidas(sell_ins_de(f, del_compras, bonos, por_bono), mias, f.fecha, lineas),
+                sell_ins=_sin_excluidas(sell_ins_de(f, del_compras, bonos, por_bono), mias, f.fecha, lineas, f.entrada),
                 stock_antes=_stock_antes(db, item_id, f, previas + posteriores[:n], posteriores[n + 1 :]),
                 tipo_cambio=tc,
                 fuente_tc=fuente,

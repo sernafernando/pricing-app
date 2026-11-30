@@ -466,3 +466,71 @@ def test_on_the_same_day_as_a_gbp_manual_change_the_later_instant_wins(
     pasos = w.pasos(engine, SIN_SELL_IN)
     assert [p[0] for p in pasos] == ["inicio", *tipos, "compra"]
     assert pasos[-1][5] == promedio
+
+
+@pytest.mark.parametrize(
+    ("creado", "kwargs", "compras"),
+    [
+        (
+            datetime(2026, 11, 3, 15, 0),
+            {"alcances": ["factura"]},
+            [(date(2026, 11, 3), D("5")), (date(2026, 11, 4), D("0"))],
+        ),
+        (
+            datetime(2026, 11, 3, 15, 0),
+            {"se_actualiza": False},
+            [(date(2026, 11, 3), D("5")), (date(2026, 11, 4), D("0"))],
+        ),
+        (
+            datetime(2026, 11, 3, 8, 0),
+            {"alcances": ["factura"]},
+            [(date(2026, 11, 3), D("0")), (date(2026, 11, 4), D("0"))],
+        ),
+        (
+            datetime(2026, 11, 5, 9, 0),
+            {"alcances": ["factura"]},
+            [(date(2026, 11, 3), D("0")), (date(2026, 11, 4), D("0"))],
+        ),
+    ],
+    ids=["typed-after-the-goods-entry", "fijo-typed-after-it", "typed-before-it", "back-dated"],
+)
+def test_a_same_day_overrides_sell_in_exclusions_start_at_the_instant_of_its_reset(
+    engine: Engine, creado: datetime, kwargs: dict, compras: list
+) -> None:
+    """Typed on its own day, an override's exclusions (and fijo) start where its reset does, at the instant it was
+    typed: B's goods entered on 11-03 at 10:00, before an override typed at 15:00, so B keeps its 5 % (no override
+    governed it yet) and averages in before the reset; C (11-04) is excluded. Typed at 08:00, or back-dated (from
+    00:00), B is excluded too."""
+    _l1(engine)
+    _override(engine, P, date(2026, 11, 3), "23", creado=creado, **kwargs)
+
+    _recalcular(engine, P)
+
+    assert [(r[1], r[3]) for r in _resumen(engine, P) if r[0] == "compra"][1:] == compras
+
+
+@pytest.mark.parametrize(
+    ("creado", "p_netos"),
+    [(datetime(2026, 10, 5, 12, 0), [D("97.00000"), D("100.00000")]), (None, [D("94.00000"), D("97.00000")])],
+    ids=["typed-after-the-goods-entry", "back-dated"],
+)
+def test_a_same_day_override_leaves_a_capped_line_from_the_instant_of_its_reset(
+    engine: Engine, creado: Optional[datetime], p_netos: list
+) -> None:
+    """OTRO's 10-05 invoice entered at 10:00; its override excluding Productos was typed on 10-05 at 12:00, so that
+    invoice is still in the capped line and takes 10 of its 15 units (P: 97, then 100), as with no override.
+    Back-dated, OTRO is out of the line from 00:00 and P gets the whole cap (94, 97)."""
+    w.producto(engine, P)
+    w.producto(engine, OTRO, marca="OTRA")
+    w.costo_lista(engine, P, datetime(2026, 9, 1), "100")
+    w.costo_lista(engine, OTRO, datetime(2026, 9, 1), "100")
+    w.bono_modelos(engine, [P, OTRO], "porcentaje", "6", date(2026, 10, 1), date(2026, 12, 31), tope_unidades=15)
+    w.factura(engine, OTRO, date(2026, 10, 5), datetime(2026, 10, 5, 10), 10, "100", previo=0)
+    w.factura(engine, P, date(2026, 10, 8), datetime(2026, 10, 8), 10, "100", previo=0)
+    w.factura(engine, P, date(2026, 10, 15), datetime(2026, 10, 15), 10, "100", previo=0)
+    w.run(engine, "DELETE FROM costo_si_dirty")
+    _override(engine, OTRO, date(2026, 10, 5), "100", alcances=["productos"], creado=creado or datetime(2026, 11, 1))
+
+    _recalcular(engine, P)
+
+    assert [r[2] for r in _resumen(engine, P) if r[0] == "compra"] == p_netos

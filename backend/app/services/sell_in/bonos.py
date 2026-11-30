@@ -126,7 +126,7 @@ from app.models.tactical import Tactical
 from app.models.tipo_cambio import TipoCambio
 from app.schemas.sell_in_bonos import BASE_FACTURA
 from app.services.costo_si import fuentes as costo_si_fuentes
-from app.services.costo_si.overrides_vigentes import OverrideVigente, vigente
+from app.services.costo_si.overrides_vigentes import OverrideVigente, vigente_en
 from app.services.sell_in import facturas_elegidas
 from app.services.sell_in.compras import SellInError, audit, costo_en_moneda, moneda
 from app.services.sell_in.split import CENT
@@ -677,6 +677,70 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
     return result
 
 
+def bonos_que_alcanzan(db: Session, item_id: int) -> List[SellInBonoMarca]:
+    """The active invoice-based bonuses this reconcile applies to `item_id` on some operation, by its own rules and
+    source: an operation invoiced in the bonus's range (an invoice bonus: its own), not cancelled or rejected, whose
+    invoiced lines (the snapshot, or a tactical line's picked invoices) hold units of the product the bonus reaches
+    (`_alcanzadas`). What a costo SI override can exclude for that product (`costo_si.overrides`), whether or not its
+    cap left the product a share. Id order."""
+    con_unidades = db.query(PedidoCompraLineaFacturada.pedido_id).filter(PedidoCompraLineaFacturada.item_id == item_id)
+    pares = (
+        db.query(SellInBonoMarca, PedidoCompra.id, PedidoCompra.fecha_factura)
+        .join(PedidoCompra, _en_rango())
+        .filter(
+            SellInBonoMarca.estado == "activa",
+            PedidoCompra.fecha_factura.isnot(None),
+            PedidoCompra.estado.notin_(ESTADOS_EXCLUIDOS),
+            PedidoCompra.id.in_(con_unidades),
+        )
+        .order_by(SellInBonoMarca.id, PedidoCompra.id)
+        .all()
+    )
+    if not pares:
+        return []
+    bonos = {b.id: b for b, _, _ in pares}
+    producto = (
+        db.query(ProductoERP.marca, ProductoERP.categoria, ProductoERP.costo, ProductoERP.moneda_costo)
+        .filter(ProductoERP.item_id == item_id)
+        .first()
+    )
+    if producto is None:  # a line with no product is never read
+        return []
+    agregado = {
+        pid: _Linea(
+            item_id, cantidad, producto.marca, producto.categoria, neto, moneda, producto.costo, producto.moneda_costo
+        )
+        for pid, cantidad, neto, moneda in db.query(
+            PedidoCompraLineaFacturada.pedido_id,
+            PedidoCompraLineaFacturada.cantidad,
+            PedidoCompraLineaFacturada.importe_neto,
+            PedidoCompraLineaFacturada.moneda,
+        ).filter(PedidoCompraLineaFacturada.item_id == item_id)
+    }
+    elegidas = facturas_elegidas.de_lineas(
+        db, [(b.tactical_id, b.tactical_linea) for b in bonos.values() if b.alcance == "factura"]
+    )
+    modelos = {
+        bid
+        for (bid,) in db.query(SellInBonoItem.bono_id).filter(
+            SellInBonoItem.bono_id.in_(list(bonos)), SellInBonoItem.item_id == item_id
+        )
+    }
+    alcanzan: Dict[int, SellInBonoMarca] = {}
+    for bono, pid, fecha in pares:
+        if bono.id in alcanzan:
+            continue
+        clave = (bono.tactical_id, bono.tactical_linea)
+        if bono.alcance == "factura" and clave in elegidas:
+            lineas = [ln for ln in _lineas_elegidas(db, pid, elegidas[clave]) if ln.item_id == item_id]
+        else:
+            lineas = [agregado[pid]] if pid in agregado else []
+        pedido = _Pedido(pid, 0, "", None, fecha)
+        if _alcanzadas(bono, pedido, lineas, {item_id} if bono.id in modelos else ()):
+            alcanzan[bono.id] = bono
+    return [alcanzan[bid] for bid in sorted(alcanzan)]
+
+
 def _lineas_elegidas(db: Session, pedido_id: int, elegidas: frozenset) -> List[_Linea]:
     """An operation's invoiced lines over the picked invoices only (`facturas_elegidas.facturado_elegido`), joined to
     their product like the aggregate's (a line with no product is never read)."""
@@ -759,7 +823,11 @@ def _fuera_del_tope(
     day and does not apply a capped bonus there (by its Alcance, by its id, or fijo: `no_aplica_bono`) does not use up
     that bonus's cap, and the bonus's other products get what it frees. The overrides are the ones costo SI honours
     (`fuentes.overrides_de`, the reader the sell out allocator uses too), so the cap and the costo SI walk agree. None
-    (today's allocation, untouched) when no capped bonus has a line or none of its products has one."""
+    (today's allocation, untouched) when no capped bonus has a line or none of its products has one.
+
+    An operation has an invoice date and no instant (its invoices may have entered at different times), so an
+    override typed on that very day governs its whole day here (`vigente_en` with no instant: as the costo SI walk
+    treats a purchase with no goods entry, which goes after the reset); back-dated ones govern from 00:00 anyway."""
     items = {
         item_id
         for (bono_id, _), deseada in deseadas.items()
@@ -774,7 +842,7 @@ def _fuera_del_tope(
         return None
 
     def fuera(bono: SellInBonoMarca, item_id: int, fecha: date) -> bool:
-        v = vigente(ventanas.get(item_id, ()), fecha)
+        v = vigente_en(ventanas.get(item_id, ()), fecha, None)
         return v is not None and v.no_aplica_bono(bono.id, bono.alcance)
 
     return fuera
