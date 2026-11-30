@@ -186,6 +186,25 @@ class TestMlBlock:
         assert "stopped" not in result.detail
         assert pending_mlas(env) == set()
 
+    def test_a_base_refresh_counts_two_calls_against_the_rate(self, env) -> None:
+        from app.services.ml_publications.settings_store import set_setting
+
+        set_setting("catalog_competition_refresh.rate_per_min", 2, "test")
+        put(env, "MLA1", due_in=-20)
+        put(env, "MLA2", due_in=-10)
+        handler = CatalogCompetitionRefreshHandler(session_factory=session_factory(env), pacer=Pacer(rate_per_sec=20))
+        base_row = SimpleNamespace(fetch_status="ok", source="price_to_win", error_detail=None)
+        with (
+            mock.patch(
+                "app.workers.handlers.catalog_competition_refresh.refrescar_competencia_catalogo",
+                new=mock.AsyncMock(return_value=[base_row]),
+            ) as refresh,
+            mock.patch("app.workers.handlers.catalog_competition_refresh.is_active", return_value=True),
+        ):
+            result = handler.run(ctx())
+        assert refresh.await_count == 1
+        assert result.detail["stopped"] == "rate_cap"
+
 
 class TestRealPersistence:
     """Regression: the real `refrescar_competencia_catalogo` persists ORM rows that the

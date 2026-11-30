@@ -34,6 +34,8 @@ from app.services.ml_publications import admin as ml_pub_admin
 from app.services import catalog_competition_ml_block as ml_block
 from app.services.ml_catalog_competition_service import (
     SOURCE_ITEMS_API,
+    SOURCE_PRICE_TO_WIN,
+    SOURCE_SIDE_PANEL,
     es_base,
     obtener_ultimo_snapshot,
     obtener_ultimo_snapshot_ok,
@@ -397,7 +399,7 @@ class CatalogCompetitionSnapshot(BaseModel):
     ml_blocked_since: Optional[datetime] = None
     """Set while MercadoLibre blocks the competitor list (403 PolicyAgent): when it started.
     The snapshot is then the last `ok` one, when there is any."""
-    source: str = SOURCE_ITEMS_API
+    source: Literal[SOURCE_ITEMS_API, SOURCE_SIDE_PANEL, SOURCE_PRICE_TO_WIN] = SOURCE_ITEMS_API
     """`items_api` / `side_panel`: the full competitor list. `price_to_win`: BASE data while ML
     blocks the list: no ranking, only `winner`, `ptw_status` and `price_to_win_ars`."""
     ptw_status: Optional[str] = None
@@ -498,17 +500,17 @@ def _base_snapshot_response(mla: str, row: Any) -> CatalogCompetitionSnapshot:
 
 
 def _competencia_response(db: Session, mla: str, latest: Optional[Any]) -> CatalogCompetitionSnapshot:
-    """Response for the read and refresh endpoints. While MercadoLibre blocks the competitor
-    list, an error row is replaced by the last good snapshot (when there is one) and the
-    block date is attached, so the panel shows data and why it is not fresher."""
-    block = ml_block.current(db)
-    if block is None:
-        return _snapshot_to_response(mla, latest, db=db)
+    """Response for the read and refresh endpoints. An error row is replaced by the last good
+    snapshot when there is one: the same snapshot C2 reads (`obtener_ultimo_snapshot_ok`), so
+    the panel and the hay_mejores flag never decide on different data. While MercadoLibre
+    blocks the competitor list, the block date is attached too."""
     shown = latest
     if latest is None or latest.fetch_status == "error":
         shown = obtener_ultimo_snapshot_ok(db, mla) or latest
     response = _snapshot_to_response(mla, shown, db=db)
-    response.ml_blocked_since = block.since
+    block = ml_block.current(db)
+    if block is not None:
+        response.ml_blocked_since = block.since
     return response
 
 

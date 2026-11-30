@@ -319,12 +319,14 @@ class TestMlBlock:
         assert body["fetch_status"] == "error"
         assert body["ml_blocked_since"].startswith("2026-11-23T17:22:42")
 
-    def test_closed_breaker_keeps_the_latest_row_and_no_block_date(self, client: TestClient, db) -> None:
+    def test_closed_breaker_also_serves_the_last_ok_snapshot_without_a_block_date(self, client: TestClient, db) -> None:
+        """Same snapshot as C2 reads (the newest ok one), so the panel and the hay_mejores flag agree."""
         self._rows(db, "MLA702")
 
         body = self._get(client, "MLA702")
 
-        assert body["fetch_status"] == "error"
+        assert body["fetch_status"] == "ok"
+        assert body["fecha_consulta"].startswith("2026-11-22")
         assert body["ml_blocked_since"] is None
 
     def test_refresh_while_blocked_answers_with_the_last_ok_snapshot(self, client: TestClient, db) -> None:

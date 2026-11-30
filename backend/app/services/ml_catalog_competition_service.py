@@ -68,6 +68,7 @@ _SUSPICIOUS_ROUND_COUNTS = frozenset({10, 20, 50, 100})
 # Where a snapshot came from (`ml_catalog_competition.source`). A full list (items_api, or the
 # same list read from ML's web page through the side panel) beats BASE data while it is newer.
 SOURCE_ITEMS_API = "items_api"
+# Written by the side-panel capture endpoint (the full list read from ML's catalog page).
 SOURCE_SIDE_PANEL = "side_panel"
 SOURCE_PRICE_TO_WIN = "price_to_win"
 # price_to_win v2 statuses where our listing already holds the buy box.
