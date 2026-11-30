@@ -27,6 +27,7 @@ from app.models.empresa import Empresa
 from app.models.marca_pm import MarcaPM
 from app.models.marca_sub_pm import MarcaSubPM
 from app.models.notificacion import EstadoNotificacion, Notificacion
+from app.models.notificacion_suscripcion import NotificacionSuscripcion
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_factura_documento import PedidoFacturaDocumento
 from app.models.permiso import Permiso, RolPermisoBase, UsuarioPermisoOverride
@@ -439,8 +440,7 @@ class TestFanoutFactura:
         assert fanout_users["superadmin"].id in ids
         assert fanout_users["admin"].id not in ids
 
-    def test_always_includes_user_id_3_without_permiso(self, db, roles_pipeline) -> None:
-        """Gabe (user id 3) is belt-and-suspenders even without ver_alertas_factura."""
+    def _gabe(self, db, roles_pipeline) -> Usuario:
         existing = db.get(Usuario, 3)
         if existing is not None:
             db.delete(existing)
@@ -458,8 +458,36 @@ class TestFanoutFactura:
         )
         db.add(gabe)
         db.flush()
+        return gabe
+
+    def test_user_id_3_receives_through_his_explicit_subscription_row(self, db, roles_pipeline) -> None:
+        """Gabe's former hardcoded always-receive is now a recibir=true row (seeded by migration)."""
+        gabe = self._gabe(db, roles_pipeline)
+        db.add(NotificacionSuscripcion(user_id=gabe.id, tipo="compras.factura_cargada", recibir=True))
+        db.flush()
         recipients = compras_alertas_service.destinatarios_factura(db)
         assert any(int(u.id) == 3 for u in recipients)
+
+    def test_user_id_3_is_not_hardcoded_anymore(self, db, roles_pipeline) -> None:
+        self._gabe(db, roles_pipeline)
+        recipients = compras_alertas_service.destinatarios_factura(db)
+        assert all(int(u.id) != 3 for u in recipients)
+
+    def test_muted_holder_gets_no_row(self, db, empresa, proveedor, fanout_users) -> None:
+        db.add(
+            NotificacionSuscripcion(user_id=fanout_users["holder_h1"].id, tipo="compras.factura_cargada", recibir=False)
+        )
+        pedido = _pedido(db, empresa, proveedor, fanout_users["titular"])
+        row = _alta_constancia(db, pedido, fanout_users["titular"])
+        db.flush()
+        _check_erp(db, pedido, row, fanout_users["titular"], ahora=T0)
+        db.flush()
+        _fire_at(db, ahora=T_5)
+        db.flush()
+        assert _notif_ids(db, tipo="compras.factura_cargada") == {
+            fanout_users["holder_h2"].id,
+            fanout_users["superadmin"].id,
+        }
 
     def test_empty_numero_creates_no_alert(self, db, empresa, proveedor, fanout_users) -> None:
         pedido = _pedido(db, empresa, proveedor, fanout_users["titular"])
@@ -531,6 +559,14 @@ class TestFaltantes:
         assert "P-01-2026-00012" in notif.mensaje
         assert "focus=observaciones" in (notif.mensaje + (notif.codigo_producto or ""))
         assert notif.item_id == pedido.id
+
+    def test_muted_responsable_gets_no_row(self, db, empresa, proveedor, fanout_users) -> None:
+        responsable = fanout_users["titular"]
+        db.add(NotificacionSuscripcion(user_id=responsable.id, tipo="compras.faltantes", recibir=False))
+        pedido = _pedido(db, empresa, proveedor, fanout_users["admin"], responsable_id=responsable.id)
+        db.flush()
+        assert compras_alertas_service.notificar_faltantes(db, pedido=pedido, texto="Faltan 2", ahora=MARK) == []
+        assert db.query(Notificacion).filter(Notificacion.tipo == "compras.faltantes").count() == 0
 
     def test_empty_texto_422_no_alert(self, db, empresa, proveedor, fanout_users) -> None:
         pedido = _pedido(db, empresa, proveedor, fanout_users["titular"])

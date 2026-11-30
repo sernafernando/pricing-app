@@ -50,6 +50,7 @@ from app.models.ml_item_relation import MlItemRelation
 from app.models.tb_item_serials import TbItemSerial
 from app.models.tb_item_transaction_serials import TbItemTransactionSerial
 from app.models.notificacion import Notificacion
+from app.models.notificacion_suscripcion import NotificacionSuscripcion
 from app.models.tb_customer import TBCustomer
 from app.models.tb_branch import TBBranch
 from app.models.tb_salesman import TBSalesman
@@ -332,6 +333,7 @@ __all__ = [
     "TbItemSerial",
     "TbItemTransactionSerial",
     "Notificacion",
+    "NotificacionSuscripcion",
     "TBCustomer",
     "TBBranch",
     "TBSalesman",
