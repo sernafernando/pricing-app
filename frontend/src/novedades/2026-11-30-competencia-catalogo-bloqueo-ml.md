@@ -5,7 +5,7 @@
 ## Resumen ejecutivo
 
 - Desde el 23/11 MercadoLibre no deja consultar la lista de competidores de un catálogo. El panel ya no muestra «HTTP 403»: muestra la última consulta buena con su fecha y el aviso **MercadoLibre bloqueó la consulta de competidores desde el 23/11**.
-- Mientras dure el bloqueo, la app deja de consultarle a MercadoLibre cada cambio y prueba una vez cada 3 horas. Cuando MercadoLibre vuelva a responder, se ponen al día solas las publicaciones que cambiaron mientras tanto.
+- Mientras dure el bloqueo, la app deja de consultarle a MercadoLibre cada cambio y prueba una vez cada unas horas (3 por defecto, se configura). Cuando MercadoLibre vuelva a responder, se ponen al día solas las publicaciones que cambiaron mientras tanto.
 
 ## Cómo se usa
 
