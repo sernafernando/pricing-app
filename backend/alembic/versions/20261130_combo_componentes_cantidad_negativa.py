@@ -1,7 +1,7 @@
 """combo_componentes: a component may have a negative quantity (the notebook variants' discount items)
 
 Revision ID: 20261130_combo_componentes_cantidad_negativa
-Revises: 20261130_tn_orders
+Revises: 20261130_costo_si_inicio_fuente
 Create Date: 2026-11-30
 
 A notebook variant is an ERP combo: the base notebook x1, the parts it adds (+1) and a "DESCUENTO ..." item (-1) for
@@ -25,7 +25,7 @@ from typing import List, Sequence, Union
 from alembic import op
 
 revision: str = "20261130_combo_componentes_cantidad_negativa"
-down_revision: Union[str, None] = "20261130_tn_orders"
+down_revision: Union[str, None] = "20261130_costo_si_inicio_fuente"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
