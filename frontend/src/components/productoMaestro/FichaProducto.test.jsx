@@ -22,6 +22,8 @@ vi.mock('../../services/api', () => ({
   productoTnVinculosAPI: { leer: vi.fn(), candidatos: vi.fn(), vincular: vi.fn() },
   productoMarcasAPI: { listar: vi.fn() },
   productoCategoriasAPI: { listar: vi.fn() },
+  // The costo SI override block has its own tests (CostoSiOverride.test.jsx): here it reads nothing.
+  costoSiOverrideAPI: { leer: vi.fn(() => Promise.reject(new Error('sin override'))), crear: vi.fn(), anular: vi.fn() },
   registerAuthFailureHandler: vi.fn(),
 }));
 

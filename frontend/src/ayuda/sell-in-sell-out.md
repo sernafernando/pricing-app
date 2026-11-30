@@ -81,6 +81,8 @@ Los lotes de sell in se retiraron: el costo es el **costo SI**. El sell in baja 
 
 Para ver el costo de un producto, mirá su costo SI: la columna **Costo SI** de **Productos** (con el mouse encima, desde cuándo rige) y la fila **Costo SI** de la información detallada del producto. Ver **Productos → Filtros y columnas**.
 
+> Un sell in o un sell out se puede dejar afuera para un producto puntual: en **ABM de productos**, en la ficha del producto, **Pisar costo SI** permite destildar una forma de carga o un tipo de campaña entero, o una línea o una campaña en particular. Lo destildado no aplica a ese producto mientras rija el override (un sell in no baja su costo SI; un sell out no cuenta sus ventas ni usa su tope con ellas). Ver **ABM de productos → Pisar el costo SI**.
+
 ### Pestaña Productos
 
 La pestaña **Productos** ya no está: listaba los productos con unidades en lotes, con su modo de costo y su sell in por unidad, y los lotes y los modos se retiraron. Un link viejo a esa pestaña abre **Tacticals**. El costo de cada producto es su costo SI (ver **Lotes de un producto**).

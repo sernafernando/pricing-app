@@ -2,7 +2,7 @@
 
 Área: Productos
 Ruta: Productos → ABM de productos
-Permiso: Acceso a Productos para verla; editar la parte general requiere el permiso del maestro de productos (productos.editar_maestro), editar las specs el de specs (productos.editar_specs) y cambiar las unidades por caja el de Depósitos de Gestión Full.
+Permiso: Acceso a Productos para verla; editar la parte general requiere el permiso del maestro de productos (productos.editar_maestro), editar las specs el de specs (productos.editar_specs) cambiar las unidades por caja el de Depósitos de Gestión Full y pisar el costo SI el de override del costo SI (costo_si.override, de entrada solo administradores).
 
 ## Para qué sirve
 
@@ -24,7 +24,23 @@ Para notebooks y PCs tiene además las **Specs técnicas** (procesador, memoria,
 - **Unidades por caja** es el mismo dato que se carga en **Gestión Full**: cambiarlo acá lo cambia allá. Para editarlo hace falta el permiso de Depósitos de Gestión Full; sin él se ve pero no se puede cambiar.
 - **Tienda Nube**: el producto de Tienda Nube vinculado, con su nombre, id, SKU, precio y si está publicado. **Automático por SKU** quiere decir que lo vinculó la sincronización por SKU; **Manual**, que alguien lo eligió acá. **Cambiar** abre un buscador con sugeridos (**Mismo EAN** primero, después **Nombre parecido**) y la búsqueda por nombre o SKU; **Vincular** lo vincula al toque. **Desvincular** lo deja sin vínculo. Un vínculo manual no lo cambia la sincronización de TN.
 - **Títulos y descripciones**: **Título ML**, **Título web**, **Descripción ML** y **Descripción web**. En **Tomar de** elegís de dónde sale cada texto: la publicación ganadora de Mercado Libre, **Tienda Nube**, **GBP**, el **Nombre** del producto o **Texto propio**. Un texto tomado de otro lado lo sigue cuando cambia; si lo escribís a mano pasa a **Texto propio** y queda fijo.
-- **Precio, stock y canales · solo lectura**: costo de lista, **Costo SI** (el promedio con sell in que usan los cálculos; si el producto no tiene costo SI muestra el de lista con "(de lista)", y **Sin costo** si no hay ninguno), IVA, stock, precio de lista ML, proveedor, publicaciones vinculadas y si está publicado en Tienda Nube.
+- **Precio, stock y canales · solo lectura**: costo de lista, **Costo SI** (el promedio con sell in que usan los cálculos; si el producto no tiene costo SI muestra el de lista con "(de lista)", y **Sin costo** si no hay ninguno), IVA, stock, precio de lista ML, proveedor, publicaciones vinculadas y si está publicado en Tienda Nube. El costo de lista (el de GBP) nunca se edita acá.
+
+### Pisar el costo SI
+
+El **Costo SI** se puede pisar desde la ficha, como una carga manual de costo en GBP, pero sin tocar GBP: el costo de lista de GBP no cambia nunca. Desde el día que elegís, el costo SI del producto pasa a ser el valor que cargás (es el costo SI final: no se le descuenta nada más) y desde ahí sigue según lo que tildes.
+
+- Al lado del **Costo SI**, una etiqueta muestra el override que rige, por ejemplo «Override desde 01/11 · fijo · Gabe».
+- **Pisar costo SI** (solo con el permiso `costo_si.override`) abre el panel:
+  - **Valor**: el costo SI nuevo, en la moneda del producto. Tiene que ser mayor a cero.
+  - **Desde**: el día desde el que rige. Puede ser hacia atrás, pero no antes del arranque del costo SI del producto, ni una fecha futura. Rige por día: desde ese día entero.
+  - **Se actualiza solo** (tildado de entrada): después del override, los cambios manuales de costo en GBP, las compras y los sell in que apliquen siguen moviendo el costo SI, como siempre. Sin tildar queda **Fijo hasta la próxima modificación**: nada mueve el costo SI (ni los cambios manuales de GBP, ni las compras, ni los sell in) hasta el próximo override o hasta que se quite. Las compras igual suman sus unidades al stock.
+  - **Sell in que aplican** (solo con **Se actualiza solo**): un tilde por cada forma de cargar un sell in (**Productos**, **Marca**, **Categoría** y **Factura**) y, debajo, cada línea de sell in que alcanza al producto con su propio tilde.
+  - **Sell out que aplican**: un tilde por cada tipo de campaña (**Por unidad**, **Porcentaje** y **Monto total**) y, debajo, cada campaña que alcanza al producto con su propio tilde.
+  - Todo arranca tildado, que es lo de siempre. Destildar quiere decir «no aplica a este producto» mientras rija el override: un sell in destildado no baja el costo SI de este producto ni usa su tope con las facturas de este producto; un sell out destildado no cuenta las ventas de este producto (no suma ganancia ni usa su tope, que queda para los otros productos de la campaña). Destildar una forma de carga o un tipo deja afuera todas sus líneas o campañas.
+  - **Motivo** es obligatorio. **Guardar** carga el override; si algo no se puede, el panel dice por qué.
+- El costo SI se recalcula en unos minutos, con toda su historia desde el día del override. Las ventas de Mercado Libre de esos días se vuelven a congelar con el costo nuevo (con copia de respaldo del costo anterior), y se actualizan los markups y las métricas.
+- **Historial**: cada override con su fecha desde, valor, si es fijo o se actualiza solo, el costo SI anterior, quién lo cargó y cuándo, el motivo y qué sell in y sell out quedaron afuera. **Quitar** (con el mismo permiso) pide un motivo y lo quita: es como si nunca hubiera existido, y el costo SI se recalcula sin él. Uno quitado sigue en el historial como **Quitado**, con quién, cuándo y por qué.
 
 ### Pestaña Specs técnicas (notebooks y PCs)
 
@@ -36,4 +52,6 @@ Para notebooks y PCs tiene además las **Specs técnicas** (procesador, memoria,
 
 - **¿Cambiar un dato acá lo cambia en GBP?** No. GBP no se toca: el maestro guarda su propio valor y muestra el de GBP al lado.
 - **¿Por qué no puedo editar?** Ver la pantalla solo requiere acceso a Productos. Editar la parte general, las specs y las unidades por caja requiere cada uno su permiso; pedíselo a un administrador.
+- **¿Pisar el costo SI cambia el costo en GBP?** No. Solo cambia el costo SI que usa Pricing; el costo de lista de GBP queda igual.
+- **¿Por qué no veo Pisar costo SI?** Hace falta el permiso `costo_si.override`, que de entrada tienen solo los administradores.
 - **¿Dónde más está esta ficha?** En **Publicaciones ML**, en el panel de un producto, pestaña **Ficha**.

@@ -11,6 +11,7 @@ import { page } from 'vitest/browser';
 import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import api, {
+  costoSiOverrideAPI,
   productoMaestroAPI,
   productoSpecsAPI,
   productoTnVinculosAPI,
@@ -95,6 +96,19 @@ const maestro = (lectura) => ({
 
 const mockFicha = (lectura) => {
   vi.spyOn(productoMaestroAPI, 'leer').mockResolvedValue({ data: maestro(lectura) });
+  // No override and no permission: the ficha shows the read-only costs only (costo-si-override).
+  vi.spyOn(costoSiOverrideAPI, 'leer').mockResolvedValue({
+    data: {
+      item_id: 455,
+      moneda: 'USD',
+      inicio: null,
+      costo_si_actual: null,
+      puede_editar: false,
+      vigente_id: null,
+      overrides: [],
+      opciones: { sell_in_alcances: [], sell_in_lineas: [], sell_out_tipos: [], sell_out_campanas: [] },
+    },
+  });
   vi.spyOn(productoTnVinculosAPI, 'leer').mockResolvedValue({ data: { item_id: 455, origen: null, tn: null, can_edit: false } });
   vi.spyOn(productoTnVinculosAPI, 'candidatos').mockResolvedValue({ data: [] });
   vi.spyOn(productoMarcasAPI, 'listar').mockResolvedValue({ data: [{ id: 12, nombre: 'TP-LINK', activa: true }] });
