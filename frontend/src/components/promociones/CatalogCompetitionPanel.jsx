@@ -86,7 +86,8 @@ function BaseDataView({ data, mla, fechaLabel, mlBlockedSince, refreshButton, re
       </ul>
       <p className={styles.rankingHint}>
         MercadoLibre no muestra hoy la lista de competidores: se ve quién gana y a qué precio. Para ver la lista
-        completa, abrí el catálogo en el side panel (se ve en MercadoLibre, la app todavía no la guarda).
+        completa, abrí el catálogo en el side panel: cuando el side panel envía la lista, se guarda y se ve acá. Esa
+        lista es solo para consultar: el criterio de ganar catálogo sigue usando los datos de MercadoLibre.
       </p>
     </div>
   );
