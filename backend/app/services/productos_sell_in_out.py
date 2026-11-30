@@ -285,7 +285,7 @@ def _sin_excluidas(db: Session, por_item: Dict[int, Set[int]], hoy: date) -> Dic
     if not por_item:
         return por_item
     vigentes = {}
-    for item_id, ventanas in overrides_vigentes.de_items(db, por_item).items():
+    for item_id, ventanas in asignacion.overrides_de(db, por_item, hoy).items():  # the filter costo SI uses
         o = overrides_vigentes.vigente(ventanas, hoy)
         if o is not None and (o.sell_out_tipos_excluidos or o.sell_out_campanas_excluidas):
             vigentes[item_id] = o

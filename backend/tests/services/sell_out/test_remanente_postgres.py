@@ -182,9 +182,10 @@ class TestRemanentes:
 
         assert contar() == 1  # none in the period: the lookup only
         grupo = w.grupo(engine, [TP_LINK])
-        w.monto_total(engine, [grupo], "10.00", moneda="USD", tc_modo="dia_venta", monto_incluye_iva=True)
+        primera = w.monto_total(engine, [grupo], "10.00", moneda="USD", tc_modo="dia_venta", monto_incluye_iva=True)
+        w.reparto(engine, primera, 2964, porcentaje="10")  # hand-set shares read the costo SI overrides once
         uno = contar()
         for _ in range(4):
             c = w.monto_total(engine, [grupo], "10.00", moneda="USD", tc_modo="dia_venta", monto_incluye_iva=True)
             w.reparto(engine, c, 2964, porcentaje="10")
-        assert contar() == uno <= 6
+        assert contar() == uno <= 7

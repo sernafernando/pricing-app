@@ -329,12 +329,14 @@ class SellOutRecalculoOut(BaseModel):
 class SellOutRepartoResumenOut(BaseModel):
     """A `monto_total` campaign's split (`reparto.resumen_monto_total`), in the campaign currency: what its shares
     assign (`asignado`), the shares of products without sales in the dates (`asignado_sin_ventas`) and the total
-    nobody was given (`sin_asignar`). None amounts: the stored shares cannot be split as they stand, and `motivo`
-    says why (else None)."""
+    nobody was given (`sin_asignar`), plus the hand-set shares of products whose costo SI override excludes the
+    campaign, left unassigned (`sin_asignar_excluido`, owner A3). None amounts: the stored shares cannot be split as
+    they stand, and `motivo` says why (else None)."""
 
     asignado: Optional[Decimal]
     asignado_sin_ventas: Optional[Decimal]
     sin_asignar: Optional[Decimal]
+    sin_asignar_excluido: Optional[Decimal] = None
     motivo: Optional[str] = None
 
 

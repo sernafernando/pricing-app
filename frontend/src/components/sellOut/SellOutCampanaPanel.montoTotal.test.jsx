@@ -175,6 +175,36 @@ describe('SellOutCampanaPanel — reparto of a monto total campaign (T26d)', () 
     expect(within(reparto()).queryByRole('combobox')).not.toBeInTheDocument();
   });
 
+  it('shows the share of a product its costo SI override excludes as "Sin asignar (producto excluido)"', async () => {
+    // Owner A3: the excluded product's hand-set share stays unassigned; the other shares never move.
+    const reparto0 = CAMPANA_MONTO_TOTAL.resumen.reparto;
+    abrir({
+      ...CAMPANA_MONTO_TOTAL,
+      resumen: {
+        ...CAMPANA_MONTO_TOTAL.resumen,
+        reparto: { ...reparto0, asignado: '1200000.00', sin_asignar_excluido: '500000.00', asignado_sin_ventas: '0.00' },
+      },
+    });
+
+    await screen.findByRole('region', { name: 'Reparto del monto total' });
+    expect(resumen('Asignado')).toHaveTextContent('$ 1.200.000,00');
+    expect(resumen('Sin asignar (producto excluido)')).toHaveTextContent('$ 500.000,00');
+    expect(resumen('Sin asignar')).toHaveTextContent('$ 300.000,00');
+  });
+
+  it('without an excluded product there is no "producto excluido" line', async () => {
+    abrir({
+      ...CAMPANA_MONTO_TOTAL,
+      resumen: {
+        ...CAMPANA_MONTO_TOTAL.resumen,
+        reparto: { ...CAMPANA_MONTO_TOTAL.resumen.reparto, sin_asignar_excluido: '0.00' },
+      },
+    });
+
+    await screen.findByRole('region', { name: 'Reparto del monto total' });
+    expect(within(reparto()).queryByText('Sin asignar (producto excluido)')).not.toBeInTheDocument();
+  });
+
   it('shows the reason when the stored split cannot be computed', async () => {
     abrir({
       ...CAMPANA_MONTO_TOTAL,

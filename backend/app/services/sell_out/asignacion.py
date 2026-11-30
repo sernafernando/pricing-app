@@ -87,10 +87,11 @@ any error propagates and the caller rolls back.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
-from datetime import date
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, Iterable, List, Literal, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, insert, or_, text
 from sqlalchemy.orm import Session
@@ -98,6 +99,7 @@ from sqlalchemy.orm import Session
 from app.models.sell_out import SellOutCampana, SellOutCampanaItem, SellOutConsumo
 from app.models.tipo_cambio import TipoCambio
 from app.services.costo_si import overrides_vigentes
+from app.services.pricing_calculator import moneda_de
 from app.services.sell_in.bonos import tasas_bna_por_fecha
 from app.services.sell_out import alcance, reparto, tienda_scope, tope
 from app.services.sell_out.tienda_scope import Scope
@@ -348,7 +350,42 @@ def _base(c: SellOutCampana, v: alcance.Venta, iva: Optional[Decimal], tasas: _T
     return base if c.moneda == "ARS" else base / _tasa(c, v.fecha, tasas)
 
 
-def _excluida(c: SellOutCampana, v: alcance.Venta, overrides: Overrides) -> bool:
+_ZONA = ZoneInfo("America/Argentina/Buenos_Aires")
+_MONEDAS_SQL = text("SELECT item_id, moneda_costo FROM productos_erp WHERE item_id = ANY(CAST(:ids AS integer[]))")
+_INICIOS_SQL = text(
+    "SELECT item_id, MIN(fecha) FROM costo_si_pasos WHERE orden = 0 AND item_id = ANY(CAST(:ids AS integer[])) "
+    "GROUP BY item_id"
+)
+
+
+def overrides_de(db: Session, item_ids: Iterable[int], hoy: Optional[date] = None) -> Overrides:
+    """The costo SI override windows the allocator honours, per product: exactly the ones the costo SI engine honours
+    (`costo_si.fuentes.overrides_de`): dated from the product's start through `hoy` and in its cost currency, each
+    window re-cut to end at the next one kept; a product whose cost currency costo SI does not know has none. The
+    start is the stored one (`costo_si_pasos` step 0, what the engine computed); a product not computed yet keeps
+    them all (the API refuses one before the start). No query beyond `de_items` when no product has an override."""
+    ventanas = overrides_vigentes.de_items(db, item_ids)
+    if not ventanas:
+        return {}
+    ids = sorted(ventanas)
+    monedas = {i: moneda_de(m) for i, m in db.execute(_MONEDAS_SQL, {"ids": ids})}
+    inicios = dict(db.execute(_INICIOS_SQL, {"ids": ids}).all())
+    hoy = hoy or datetime.now(_ZONA).date()
+    salida: Overrides = {}
+    for item, vs in ventanas.items():
+        moneda = monedas.get(item, moneda_de(None))
+        if moneda not in ("ARS", "USD"):  # the currencies costo SI converts (`fuentes.MONEDAS`)
+            continue
+        inicio = inicios.get(item)
+        validas = [v for v in vs if v.moneda == moneda and (inicio is None or inicio <= v.desde) and v.desde <= hoy]
+        if validas:
+            salida[item] = [
+                replace(v, hasta=validas[k + 1].desde if k + 1 < len(validas) else None) for k, v in enumerate(validas)
+            ]
+    return salida
+
+
+def excluida(c: SellOutCampana, v: alcance.Venta, overrides: Overrides) -> bool:
     """The costo SI override governing the sale's day excludes this campaign for its product (module docstring)."""
     ventanas = overrides.get(v.item_id)
     if not ventanas:
@@ -370,7 +407,7 @@ def _asignar(
     """`{campana_id: [Consumo]}`, campaigns in id order, each after those taking precedence over it.
     `montos`: the campaigns' per-product amounts (`montos_item`); `repartos`: their shares (`repartos_item`).
     `scopes`: tactical store scope per campaign id (`None` = no tactical / global). `overrides`: the costo SI
-    override windows of the products sold (`overrides_vigentes.de_items`)."""
+    override windows of the products sold (`overrides_de`)."""
     montos = montos or {}
     repartos = repartos or {}
     scopes = scopes or {}
@@ -395,7 +432,7 @@ def _asignar(
                 continue
             if not tienda_scope.alcanza(scope, v.canal, v.store_id):
                 continue
-            if _excluida(c, v, overrides):
+            if excluida(c, v, overrides):
                 continue  # the product is out of this campaign on that day (module docstring)
             if v.objetivo is not None and (*v.objetivo, v.item_id) not in admitidas:
                 continue  # it returns a sale this campaign does not count (before it, or waiting for its base)
@@ -504,7 +541,7 @@ def filas_de(db: Session, campana: SellOutCampana) -> List[tope.Consumo]:
     ventas = alcance.ventas(
         db, items, campana.fecha_desde, campana.fecha_hasta, tienda_scope.necesita_tiendas(scopes.values())
     )
-    overrides = overrides_vigentes.de_items(db, {v.item_id for v in ventas})
+    overrides = overrides_de(db, {v.item_id for v in ventas})
     salida, _ = _asignar(
         [campana], productos, ventas, _Tasas({}, None), {}, repartos_item(db, [campana]), scopes, overrides
     )
@@ -533,7 +570,7 @@ def recalcular(db: Session, campana_ids: Iterable[int]) -> RecomputeResult:
         hasta = max(c.fecha_hasta for c in activas)
         ventas = alcance.ventas(db, items, desde, hasta, tienda_scope.necesita_tiendas(scopes.values()))
     tasas = _tasas(db, activas, ventas)
-    overrides = overrides_vigentes.de_items(db, {v.item_id for v in ventas})
+    overrides = overrides_de(db, {v.item_id for v in ventas})
     deseados, pendientes = _asignar(
         activas, productos, ventas, tasas, montos_item(db, activas), repartos_item(db, activas), scopes, overrides
     )

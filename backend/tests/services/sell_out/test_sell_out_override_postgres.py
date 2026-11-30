@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import sessionmaker
 
-from app.models.costo_si import CostoSiOverride
+from app.models.costo_si import CostoSiOverride, CostoSiPaso
 from app.models.sell_out import SellOutCampana
 from app.services.sell_out import asignacion, resumen
 from app.services.sell_out.asignacion import recalcular
@@ -30,7 +30,9 @@ ROUTERS = {"categoria": "Routers"}  # 2964 (TP-LINK) and 950 (MERCUSYS)
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    with throwaway_schema("sell_out_override", [*w.TABLES, CostoSiOverride.__table__], w.STUBS, after=w._install) as e:
+    with throwaway_schema(
+        "sell_out_override", [*w.TABLES, CostoSiOverride.__table__, CostoSiPaso.__table__], w.STUBS, after=w._install
+    ) as e:
         yield e
 
 
@@ -39,6 +41,8 @@ def _clean(engine: Engine) -> Iterator[None]:
     yield
     w.clean(engine)
     w.execute(engine, "DELETE FROM costo_si_overrides")
+    w.execute(engine, "DELETE FROM costo_si_pasos")
+    w.execute(engine, "UPDATE productos_erp SET moneda_costo = NULL")
 
 
 def _override(
@@ -49,6 +53,7 @@ def _override(
     tipos: Sequence[str] = (),
     campanas: Sequence[int] = (),
     anulado: bool = False,
+    moneda: str = "ARS",  # the world's products have no moneda_costo: ARS, like the costo SI engine reads it
 ) -> int:
     """A costo SI override of `item_id` from `desde` excluding the given sell out kinds / campaigns."""
     with engine.begin() as conn:
@@ -56,10 +61,10 @@ def _override(
             text(
                 "INSERT INTO costo_si_overrides (item_id, fecha_desde, costo, moneda, se_actualiza, "
                 "sell_out_tipos_excluidos, sell_out_campanas_excluidas, motivo, usuario_id, anulado_at, "
-                "anulado_motivo) VALUES (:i, :d, 100, 'USD', true, CAST(:t AS varchar[]), CAST(:c AS bigint[]), "
+                "anulado_motivo) VALUES (:i, :d, 100, :m, true, CAST(:t AS varchar[]), CAST(:c AS bigint[]), "
                 "'test', 7, CASE WHEN :a THEN now() END, CASE WHEN :a THEN 'quitado' END) RETURNING id"
             ),
-            {"i": item_id, "d": desde, "t": list(tipos), "c": list(campanas), "a": anulado},
+            {"i": item_id, "d": desde, "t": list(tipos), "c": list(campanas), "a": anulado, "m": moneda},
         ).scalar()
 
 
@@ -229,22 +234,59 @@ class TestMontoTotal:
 
         assert _filas(engine, campana) == [(otro, 950, 1, Decimal("100.00"))]
 
-    def test_a_hand_split_share_of_the_excluded_product_is_asignado_sin_ventas(self, engine: Engine) -> None:
-        # Assumption A3 (open owner question): like a product with no sale in the dates.
+    def _hand_split(self, engine: Engine) -> tuple:
+        """60/40 by hand; 2964 (60) excluded by an override, 950 (40) sells. Returns (campaign, 950's sale)."""
         campana = self._campana(engine, "100.00")
         w.reparto(engine, campana, 2964, porcentaje="60")
         w.reparto(engine, campana, 950, porcentaje="40")
         w.venta(engine, "ml", 2964, 1, D(2026, 11, 2))
         otro = w.venta(engine, "ml", 950, 1, D(2026, 11, 3))
         _override(engine, 2964, D(2026, 11, 1), tipos=["monto_total"])
-
         _recalcular(engine, campana)
+        return campana, otro
+
+    def test_a_hand_split_share_of_the_excluded_product_stays_unassigned(self, engine: Engine) -> None:
+        # Owner A3: the excluded product's hand-set share stays unassigned; the other products' shares never move.
+        campana, otro = self._hand_split(engine)
 
         assert _filas(engine, campana) == [(otro, 950, 1, Decimal("40.00"))]
         with sessionmaker(bind=engine)() as db:
             [out] = resumen.serializar(db, [db.get(SellOutCampana, campana)])
         reparto = out["resumen"]["reparto"]
-        assert (reparto["asignado_sin_ventas"], reparto["sin_asignar"]) == (Decimal("60.00"), Decimal("0.00"))
+        assert {k: reparto[k] for k in ("asignado", "asignado_sin_ventas", "sin_asignar", "sin_asignar_excluido")} == {
+            "asignado": Decimal("40.00"),
+            "asignado_sin_ventas": Decimal("0.00"),
+            "sin_asignar": Decimal("0.00"),
+            "sin_asignar_excluido": Decimal("60.00"),
+        }
+
+    def test_without_an_override_nothing_is_unassigned_for_exclusion(self, engine: Engine) -> None:
+        campana = self._campana(engine, "100.00")
+        w.reparto(engine, campana, 2964, porcentaje="60")
+        w.reparto(engine, campana, 950, porcentaje="40")
+        w.venta(engine, "ml", 950, 1, D(2026, 11, 3))
+        _recalcular(engine, campana)
+
+        with sessionmaker(bind=engine)() as db:
+            [out] = resumen.serializar(db, [db.get(SellOutCampana, campana)])
+        reparto = out["resumen"]["reparto"]
+        assert (reparto["asignado_sin_ventas"], reparto["sin_asignar_excluido"]) == (Decimal("60.00"), Decimal("0.00"))
+
+    def test_the_metricas_totals_count_it_once_like_sin_asignar(self, engine: Engine) -> None:
+        # Like "Sin asignar" it belongs to no product: counted once on fecha_hasta, and for a scoped viewer only when
+        # they see the campaign's whole reach (never as the excluded product's own share).
+        self._hand_split(engine)
+
+        with sessionmaker(bind=engine)() as db:
+            todos = resumen.remanentes(db, D(2026, 11, 1), D(2026, 12, 31))
+            solo_excluido = resumen.remanentes(db, D(2026, 11, 1), D(2026, 12, 31), visibles=[2964])
+            ambos = resumen.remanentes(db, D(2026, 11, 1), D(2026, 12, 31), visibles=[2964, 950])
+
+        assert (todos.monto_ars, solo_excluido.monto_ars, ambos.monto_ars) == (
+            Decimal("60.00"),
+            Decimal("0"),
+            Decimal("60.00"),
+        )
 
     def test_the_split_preview_drops_the_excluded_sales_too(self, engine: Engine) -> None:
         campana = self._campana(engine, "100.00", "unidades")
@@ -256,3 +298,67 @@ class TestMontoTotal:
             filas = asignacion.filas_de(db, db.get(SellOutCampana, campana))
 
         assert [(x.venta_ref, x.item_id, x.unidades, x.monto) for x in filas] == [(otro, 950, 1, Decimal("100.00"))]
+
+
+class TestPendientesBase:
+    def test_the_sales_of_an_excluded_product_are_not_pending(self, engine: Engine) -> None:
+        # Owner: an excluded product's sales never get this campaign, so they are not waiting for their base either.
+        campana = w.campana(engine, [w.grupo(engine, [ROUTERS])], tipo="porcentaje", monto_unit=None, porcentaje="10")
+        for item_id, dia in ((2964, D(2026, 11, 2)), (2964, D(2026, 11, 3)), (950, D(2026, 11, 3))):
+            ref = w.venta(engine, "ml", item_id, 1, dia)
+            w.execute(engine, "UPDATE ml_sale_lines SET gross = 0, mcosto = 0 WHERE item_row_id = :r", r=ref)
+        _override(engine, 2964, D(2026, 11, 3), campanas=[campana])
+
+        with sessionmaker(bind=engine)() as db:
+            result = recalcular(db, [campana])
+            r = resumen.resumenes(db, [db.get(SellOutCampana, campana)])
+
+        # 2964 on 11/02 (before its override) and 950 wait; 2964 on 11/03 is excluded. Allocator and summary agree.
+        assert (result.pendientes_base, r[campana]["pendientes_base"]) == ({campana: 2}, 2)
+
+
+class TestSameFilterAsCostoSi:
+    """The allocator honours exactly the overrides the costo SI engine honours (`fuentes.overrides_de`): from the
+    product's start through today and in its cost currency; any other one does not exist."""
+
+    def _campana(self, engine: Engine) -> int:
+        return w.campana(engine, [w.grupo(engine, [ROUTERS])])
+
+    def test_an_override_in_another_currency_excludes_nothing(self, engine: Engine) -> None:
+        campana = self._campana(engine)
+        w.execute(engine, "UPDATE productos_erp SET moneda_costo = 'USD' WHERE item_id = 2964")
+        w.venta(engine, "ml", 2964, 1, D(2026, 11, 2))
+        _override(engine, 2964, D(2026, 11, 1), tipos=["por_unidad"], moneda="ARS")
+
+        _recalcular(engine, campana)
+
+        assert [f[1] for f in _filas(engine, campana)] == [2964]
+
+    def test_an_override_dated_before_the_products_start_excludes_nothing(self, engine: Engine) -> None:
+        campana = self._campana(engine)
+        w.execute(
+            engine,
+            "INSERT INTO costo_si_pasos (item_id, orden, tipo, fecha, cantidad, costo_neto_usd, stock_antes, stock_base, stock_despues) "
+            "VALUES (2964, 0, 'inicio', '2026-11-10', 0, 50, 0, 0, 0)",
+        )
+        w.venta(engine, "ml", 2964, 1, D(2026, 11, 12))
+        _override(engine, 2964, D(2026, 11, 1), tipos=["por_unidad"])
+
+        _recalcular(engine, campana)
+
+        assert [f[1] for f in _filas(engine, campana)] == [2964]
+
+    def test_one_from_the_start_on_in_its_currency_still_excludes(self, engine: Engine) -> None:
+        campana = self._campana(engine)
+        w.execute(engine, "UPDATE productos_erp SET moneda_costo = 'USD' WHERE item_id = 2964")
+        w.execute(
+            engine,
+            "INSERT INTO costo_si_pasos (item_id, orden, tipo, fecha, cantidad, costo_neto_usd, stock_antes, stock_base, stock_despues) "
+            "VALUES (2964, 0, 'inicio', '2026-11-01', 0, 50, 0, 0, 0)",
+        )
+        w.venta(engine, "ml", 2964, 1, D(2026, 11, 12))
+        _override(engine, 2964, D(2026, 11, 1), tipos=["por_unidad"], moneda="USD")
+
+        _recalcular(engine, campana)
+
+        assert _filas(engine, campana) == []

@@ -311,5 +311,6 @@ class TestUnidades:
             "asignado": Decimal("0.00"),
             "asignado_sin_ventas": Decimal("0.00"),
             "sin_asignar": Decimal("300.00"),
+            "sin_asignar_excluido": Decimal("0.00"),
             "motivo": None,
         }

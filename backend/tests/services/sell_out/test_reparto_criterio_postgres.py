@@ -129,6 +129,7 @@ class TestIguales:
             "asignado": D("1000.00"),
             "asignado_sin_ventas": D("0.00"),
             "sin_asignar": D("0.00"),
+            "sin_asignar_excluido": D("0.00"),
             "motivo": None,
         }
 
@@ -245,6 +246,7 @@ class TestCostoEntreVendidos:
             "asignado": D("1000.00"),
             "asignado_sin_ventas": D("0.00"),
             "sin_asignar": D("0.00"),
+            "sin_asignar_excluido": D("0.00"),
             "motivo": None,
         }
 
@@ -312,6 +314,7 @@ class TestUnidades:
             "asignado": D("0.00"),
             "asignado_sin_ventas": D("0.00"),
             "sin_asignar": D("1200.00"),
+            "sin_asignar_excluido": D("0.00"),
             "motivo": None,
         }
 
