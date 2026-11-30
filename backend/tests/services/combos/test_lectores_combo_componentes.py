@@ -27,6 +27,7 @@ from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.routers import prearmado as prearmado_router
 from app.schemas.prearmado import PrearmadoCreate
 from app.scripts.report_prearmado_ghost_serials import _bom_actual_por_combo, reportar
+from app.services.ml_publications.view import stock_audit
 from app.services.combos.componentes import (
     DETALLE_COMBOS_NO_SINCRONIZADOS,
     CombosNoSincronizados,
@@ -130,6 +131,44 @@ class TestPrearmadoComponentes:
 
         assert [c.item_code for c in out.componentes] == ["DISCO", "RAM"]
         assert out.incluye_windows == "home"
+
+
+DESCUENTO = 800  # a notebook variant's discount item (-1), e.g. NBDTO512
+
+
+@pytest.fixture()
+def bom_con_descuento(bom):
+    """COMBO also takes a discount component (-1): stored since the BOM keeps negative quantities (prod 2026-11-30,
+    4711636592352-1TWH - NBDTO512). Only cost readers sum it; every reader here keeps seeing the parts."""
+    bom.add(TBItem(comp_id=1, item_id=DESCUENTO, item_code="NBDTO512", item_desc="DESCUENTO DISCO 480/512GB"))
+    bom.add(ComboComponente(combo_item_id=COMBO, componente_item_id=DESCUENTO, cantidad=Decimal("-1")))
+    bom.flush()
+    return bom
+
+
+class TestNegativeComponentIsNotAPart:
+    def test_componentes_de_leaves_it_out(self, bom_con_descuento) -> None:
+        assert componentes_de(bom_con_descuento, [COMBO]) == {COMBO: {500: Decimal("2"), 600: Decimal("1")}}
+
+    def test_no_combo_contains_it(self, bom_con_descuento) -> None:
+        assert combos_que_contienen(bom_con_descuento, [DESCUENTO, 500]) == {500: {COMBO}}
+
+    def test_a_combo_with_only_a_negative_component_is_not_a_combo(self, bom_con_descuento) -> None:
+        bom_con_descuento.add(ComboComponente(combo_item_id=SOLO_ESPEJO, componente_item_id=DESCUENTO, cantidad=-1))
+        bom_con_descuento.flush()
+        assert es_combo(bom_con_descuento, SOLO_ESPEJO) is False
+        assert es_combo(bom_con_descuento, COMBO) is True
+
+    def test_prearmado_does_not_ask_for_it(self, bom_con_descuento) -> None:
+        out = prearmado_router.obtener_componentes_para_prearmado(COMBO, db=bom_con_descuento)
+        assert [c.item_id for c in out.componentes] == [500, 600]
+
+    def test_ghost_serial_report_bom_leaves_it_out(self, bom_con_descuento) -> None:
+        assert _bom_actual_por_combo(bom_con_descuento, COMBO) == {500: 2.0, 600: 1.0}
+
+    def test_stock_audit_bom_leaves_it_out(self, bom_con_descuento) -> None:
+        # With the -1 a one-part pack read as a kit (hidden from the stock audit).
+        assert sorted(stock_audit._bom(bom_con_descuento)[COMBO]) == [(500, Decimal("2")), (600, Decimal("1"))]
 
 
 class TestCrearPrearmado:

@@ -166,6 +166,19 @@ class TestPreload:
         assert fields(body)["ram_gb"] == (16, "ml")
         assert body["fuente_mla"] == "MLA2"
 
+    def test_a_pcs_discount_component_adds_no_memory(self, client, pg, reader):
+        # A "DESCUENTO ..." item at -1 (stored since the BOM keeps negative quantities) is not a part: read as 1 it
+        # would add its 8GB to the 16GB stick.
+        with pg.begin() as conn:
+            product(conn, 21, "PC ARMADA GAMER RYZEN 7 5700G A520", cat_id=47, marca="GAUSS")
+            component(conn, 21, 211, 51, "MEMORIA DDR4 16GB 3200 KINGSTON", "KINGSTON")
+            component(conn, 21, 212, 51, "DESCUENTO MEMORIA 8GB SODIMM D4", "GAUSS", cantidad=-1)
+        preload_all(pg)
+
+        body = fields(read(client, reader, 21))
+
+        assert body["ram_gb"] == (16, "combo")
+
     def test_a_pc_takes_its_parts_from_the_combo(self, client, pg, reader):
         with pg.begin() as conn:
             product(conn, 20, "PC ARMADA GAMER RYZEN 7 5700G A520 32GB 480GB", cat_id=47, marca="GAUSS")
