@@ -75,7 +75,7 @@ def _cuantos(engine: Engine) -> int:
 
 def test_revises_the_orchestrator_assigned_head() -> None:
     module = _module()
-    assert (module.revision, module.down_revision) == (_REVISION, "20261126_combo_componentes_cantidad_negativa")
+    assert (module.revision, module.down_revision) == (_REVISION, "20261125_sell_in_bono_usd_anulado")
 
 
 @pytest.mark.postgres

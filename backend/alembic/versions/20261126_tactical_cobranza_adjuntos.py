@@ -1,7 +1,7 @@
 """tacticals: documents of a collection (cobranza adjuntos)
 
 Revision ID: 20261126_tactical_cobranza_adjuntos
-Revises: 20261126_combo_componentes_cantidad_negativa
+Revises: 20261125_sell_in_bono_usd_anulado
 Create Date: 2026-11-26
 
 Owner, 2026-11-25 (L46): "en la parte de cobranza de sell in, hay que agregar la opción de poder subir la NC ya sea en
@@ -23,7 +23,7 @@ from typing import List, Sequence, Union
 from alembic import op
 
 revision: str = "20261126_tactical_cobranza_adjuntos"
-down_revision: Union[str, None] = "20261126_combo_componentes_cantidad_negativa"
+down_revision: Union[str, None] = "20261125_sell_in_bono_usd_anulado"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
