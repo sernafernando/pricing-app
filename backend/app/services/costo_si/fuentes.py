@@ -31,6 +31,7 @@
 
 from __future__ import annotations
 
+import calendar
 import logging
 from bisect import bisect_right
 from dataclasses import dataclass, field
@@ -48,7 +49,17 @@ from app.services.combos.pcs import pcs_entre
 from app.services.pricing_calculator import moneda_de
 from app.services.costo_si import full_ml
 from app.services.costo_si import sospechas
-from app.services.costo_si.engine import Aplicacion, Compra, Inicio, Lista, SellIn
+from app.services.costo_si.engine import (
+    Aplicacion,
+    Compra,
+    Inicio,
+    Lista,
+    SellIn,
+    neto_neto,
+    redondear,
+    resolver,
+    sospechoso,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +193,13 @@ _COSTO_LISTA_SQL = text("""
     ORDER BY iclh_cd DESC, iclh_id DESC LIMIT 1
 """)
 
+# The same row as `_COSTO_LISTA_SQL`, with its timestamp: L58 compares its day with the last pre-start invoice's.
+_LISTA_VIGENTE_SQL = text("""
+    SELECT iclh_cd, iclh_price, iclh_id FROM tb_item_cost_list_history
+    WHERE item_id = :i AND coslis_id = 1 AND COALESCE(curr_id, 1) = :curr AND iclh_cd < :t
+    ORDER BY iclh_cd DESC, iclh_id DESC LIMIT 1
+""")
+
 # L23 + L45 + L62: every MANUAL list 1 row since `t0` (00:00 of the start) is a change in force from its own timestamp
 # ("tiene que actualizarse el costo de un producto puntual cuando ... se modifica el costo manualmente en el ERP"),
 # in its order, up to the end of `hoy`; naive local time like GBP's timestamps. The start itself keeps S2 (the row in
@@ -208,7 +226,7 @@ _CAMBIOS_LISTA_SQL = text(f"""
 
 # §7 at the start: the first list 1 cost > 0 on or after `t` (00:00 of the start), in the product's currency.
 _PRIMER_COSTO_LISTA_SQL = text("""
-    SELECT iclh_price FROM tb_item_cost_list_history
+    SELECT iclh_price, iclh_id FROM tb_item_cost_list_history
     WHERE item_id = :i AND coslis_id = 1 AND COALESCE(curr_id, 1) = :curr AND iclh_cd >= :t AND iclh_price > 0
     ORDER BY iclh_cd, iclh_id LIMIT 1
 """)
@@ -477,22 +495,74 @@ def cambios_de_lista(db: Session, item_id: int, inicio: Inicio, moneda: str, hoy
     return listas
 
 
+# L65: a list row in force at the start is stale, and the last pre-start invoice replaces it, only when that invoice
+# is dated more than this many months after the row (HP 714: a 2023 row against a 2026-10 invoice). A recent row
+# (TP-Link: August/September 2026 rows against 09-25 invoices) keeps the start on the list.
+MESES_LISTA_VENCIDA = 6
+
+
+def _mas_meses(dia: date, meses: int) -> date:
+    """`dia` plus `meses` calendar months, on the last day of the month when it has no such day (08-31 -> 02-28)."""
+    total = dia.month - 1 + meses
+    anio, mes = dia.year + total // 12, total % 12 + 1
+    return date(anio, mes, min(dia.day, calendar.monthrange(anio, mes)[1]))
+
+
+def lista_vencida(fecha_lista: date, fecha_factura: date) -> bool:
+    """L65: the invoice is dated more than `MESES_LISTA_VENCIDA` months after the list row (exactly that many is not)."""
+    return fecha_factura > _mas_meses(fecha_lista, MESES_LISTA_VENCIDA)
+
+
+@dataclass(frozen=True)
+class CostoInicio:
+    """A start cost and where it came from (`Inicio.fuente` / `Inicio.ref`)."""
+
+    costo: Optional[Decimal]
+    fuente: Optional[str] = None
+    ref: Optional[int] = None
+
+
 def costo_de_inicio(db: Session, item_id: int, dia: date, moneda: str = "USD") -> Optional[Decimal]:
-    """The start cost (S2): the list 1 cost in force at 00:00 of `dia`. When that row is <= 0 or missing (§7: 0 is
-    never a cost), the first list cost > 0 on or after `dia`, for sell-in and no-sell-in products alike. None when
-    there is none yet: the start stays unknown and is logged, so someone loads a cost."""
-    costo = costo_lista(db, item_id, dia, moneda)
-    if costo is not None:
-        return costo
-    value = db.execute(
+    """The start cost alone (`arranque_de` without its source): what the money caps value stock on hand at."""
+    return arranque_de(db, item_id, dia, moneda).costo
+
+
+def arranque_de(db: Session, item_id: int, dia: date, moneda: str = "USD") -> CostoInicio:
+    """The start cost (S2 + L58 + L65): the list 1 row in force at 00:00 of `dia`, unless it is stale: the last purchase
+    invoice dated before `dia` (`factura_previa`) replaces it when dated more than `MESES_LISTA_VENCIDA` months after
+    that row (`lista_vencida`), or when no row > 0 was in force. A suspicious invoice price (L29's rule against that
+    row) is skipped and logged. A late-loaded pre-start invoice counts once it lands (its trigger queues
+    the product). Without either, the first list cost > 0 on or after `dia` (§7: 0 is never a cost), for sell-in and
+    no-sell-in products alike. None when there is none yet: the start stays unknown and is logged."""
+    fila = db.execute(_LISTA_VIGENTE_SQL, {"i": item_id, "t": inicio_del_dia(dia), "curr": CURRS[moneda]}).first()
+    lista = Decimal(fila[1]) if fila is not None and fila[1] is not None and fila[1] > 0 else None
+    previa = factura_previa(db, item_id, dia, moneda)
+    if previa is not None and (lista is None or lista_vencida(fila[0].date(), previa.fecha)):
+        if lista is not None and sospechoso(redondear(previa.precio), redondear(lista)):
+            logger.warning(
+                "costo SI: product %s start %s: pre-start invoice %s of %s at %s %s/u is suspicious against list %s; "
+                "the list stays (check the invoice in Compras)",
+                item_id,
+                dia,
+                previa.ct_transaction,
+                previa.fecha,
+                previa.precio,
+                moneda,
+                lista,
+            )
+        else:
+            return CostoInicio(previa.costo, "factura", previa.ct_transaction)
+    if lista is not None:
+        return CostoInicio(lista, "lista", fila[2])
+    primera = db.execute(
         _PRIMER_COSTO_LISTA_SQL, {"i": item_id, "t": inicio_del_dia(dia), "curr": CURRS[moneda]}
-    ).scalar()
-    if value is None:
+    ).first()
+    if primera is None:
         logger.warning(
             "costo SI: product %s has no list cost > 0 on or after its start %s: start unknown", item_id, dia
         )
-        return None
-    return Decimal(value)
+        return CostoInicio(None)
+    return CostoInicio(Decimal(primera[0]), "lista_posterior", primera[1])
 
 
 # ------------------------------------------------------------------------------------------------------ purchases
@@ -507,6 +577,21 @@ _FACTURAS_SQL = text("""
     WHERE v.clasificacion = 'FACTURA' AND ct.ct_date >= :desde
     GROUP BY ct.ct_transaction, ct.ct_date
     ORDER BY ct.ct_date, min(it.it_transaction)
+""")
+
+# L58: the last purchase invoice dated before the start that brought units of the product (same shape as above).
+_FACTURA_PREVIA_SQL = text("""
+    SELECT ct.ct_transaction, ct.ct_date::date AS fecha, min(it.it_transaction) AS orden, min(it.it_cd) AS entrada,
+           sum(it.it_qty) AS cantidad, sum(it.it_qty * it.it_price) / NULLIF(sum(it.it_qty), 0) AS precio,
+           min(it.curr_id) AS curr_id, count(DISTINCT it.curr_id) AS monedas
+    FROM v_facturas_compra_vigentes v
+    JOIN tb_commercial_transactions ct ON ct.ct_transaction = v.ct_transaction
+    JOIN tb_item_transactions it ON it.ct_transaction = ct.ct_transaction AND it.item_id = :i
+    WHERE v.clasificacion = 'FACTURA' AND ct.ct_date < :t
+    GROUP BY ct.ct_transaction, ct.ct_date
+    HAVING sum(it.it_qty) > 0
+    ORDER BY ct.ct_date DESC, min(it.it_transaction) DESC
+    LIMIT 1
 """)
 
 _PEDIDOS_SQL = text("""
@@ -557,8 +642,12 @@ class Factura:
 
 
 def facturas_de(db: Session, item_id: int, desde: date) -> List[Factura]:
+    return _facturas(db, item_id, _FACTURAS_SQL, {"i": item_id, "desde": inicio_del_dia(desde)})
+
+
+def _facturas(db: Session, item_id: int, sql, params: dict) -> List[Factura]:
     facturas = []
-    for r in db.execute(_FACTURAS_SQL, {"i": item_id, "desde": inicio_del_dia(desde)}):
+    for r in db.execute(sql, params):
         if r[7] > 1 or r[6] not in MONEDAS:
             raise MonedaNoSoportada(
                 f"product {item_id}: invoice {r[0]} of {r[1]} is in currency {r[6]}"
@@ -638,6 +727,51 @@ def sell_ins_de(
         if pct:
             out.append(SellIn("bono", b.id, pct))
     return tuple(out)
+
+
+@dataclass(frozen=True)
+class Previa:
+    """L58: the last purchase invoice dated before the start, in the product's currency (S4 conversion)."""
+
+    ct_transaction: int
+    fecha: date
+    precio: Decimal  # net unit price, before its sell ins: what L29's suspicious-price rule checks
+    costo: Decimal  # net of its own sell-in % (S5): the start cost when it is the newest evidence
+
+
+def factura_previa(db: Session, item_id: int, dia: date, moneda: str = "USD") -> Optional[Previa]:
+    """The last purchase invoice dated before `dia` with units of `item_id` and a price > 0, converted into `moneda`
+    like a purchase after the start (S4: PM correction, else the Compras operation's TC, else the rate of its date),
+    net of its own sell ins. None when there is none, or when it cannot be valued (another currency, no rate): the
+    start then stays on the list, and the second case is logged."""
+    try:
+        facturas = _facturas(db, item_id, _FACTURA_PREVIA_SQL, {"i": item_id, "t": inicio_del_dia(dia)})
+    except MonedaNoSoportada as e:
+        logger.warning("costo SI: product %s start %s: pre-start invoice not used: %s", item_id, dia, e)
+        return None
+    if not facturas or facturas[0].precio <= 0:
+        return None
+    f = facturas[0]
+    manuales = {ct: Decimal(tc) for ct, tc in db.execute(_TC_MANUAL_SQL, {"cts": [f.ct_transaction]})}
+    tc, _ = tipo_cambio_de(f, manuales, tipos_de_cambio(db, [f], moneda), moneda)
+    if MONEDAS[f.curr_id] == moneda:
+        precio = f.precio
+    elif not tc:
+        logger.warning(
+            "costo SI: product %s start %s: pre-start invoice %s has no exchange rate for %s; not used",
+            item_id,
+            dia,
+            f.ct_transaction,
+            f.fecha,
+        )
+        return None
+    else:
+        precio = f.precio / tc if moneda == "USD" else f.precio * tc
+    # A pre-start invoice almost never has a sell in (one would have made it the start), but it is valued exactly
+    # like any other purchase, so a rare one is not silently ignored.
+    compras = sell_ins_compras(db, item_id) if f.pedidos else []
+    sell_ins = sell_ins_de(f, compras, bonos_de(db, item_id))
+    return Previa(f.ct_transaction, f.fecha, precio, neto_neto(precio, resolver(sell_ins, precio))[1])
 
 
 # --------------------------------------------------------------------------------------------------------- stock
@@ -730,6 +864,8 @@ class EnMano:
     stock: int
     costo: Optional[Decimal]  # None: unknown, never a 0 (§7)
     moneda: str
+    fuente: Optional[str] = None  # the start day only: where its cost came from (`CostoInicio`)
+    ref: Optional[int] = None
 
 
 def _stock_al(db: Session, item_id: int, dia: date, facturas: Sequence[Factura]) -> int:
@@ -745,8 +881,11 @@ def _stock_al(db: Session, item_id: int, dia: date, facturas: Sequence[Factura])
 
 
 def _en_mano(db: Session, item_id: int, dia: date, inicio: date, facturas: Sequence[Factura], moneda: str) -> EnMano:
-    costo = costo_de_inicio(db, item_id, dia, moneda) if dia == inicio else costo_lista(db, item_id, dia, moneda)
-    return EnMano(_stock_al(db, item_id, dia, facturas), costo, moneda)
+    stock = _stock_al(db, item_id, dia, facturas)
+    if dia == inicio:
+        arranque = arranque_de(db, item_id, dia, moneda)
+        return EnMano(stock, arranque.costo, moneda, arranque.fuente, arranque.ref)
+    return EnMano(stock, costo_lista(db, item_id, dia, moneda), moneda)
 
 
 _EN_MANO_GUARDADO_SQL = text("""
@@ -811,7 +950,14 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
         if b.id in sobre_stock:
             por_dia[b.desde].append(sobre_stock[b.id])
     arranque = propio[inicio_fecha]
-    inicio = Inicio(inicio_fecha, arranque.stock, arranque.costo, tuple(por_dia.pop(inicio_fecha, ())))
+    inicio = Inicio(
+        inicio_fecha,
+        arranque.stock,
+        arranque.costo,
+        tuple(por_dia.pop(inicio_fecha, ())),
+        arranque.fuente,
+        arranque.ref,
+    )
     aplicaciones = [Aplicacion(d, propio[d].stock, tuple(v)) for d, v in sorted(por_dia.items())]
     manuales = {}
     if posteriores:
