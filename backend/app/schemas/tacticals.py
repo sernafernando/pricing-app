@@ -242,6 +242,20 @@ class TacticalCobranzaOut(BaseModel):
     updated_at: datetime
 
 
+class TacticalCobranzaAdjuntoOut(BaseModel):
+    """A document of a tactical's collection (`GET /tacticals/{id}/cobranza/adjuntos`)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tactical_id: int
+    nombre_archivo: str
+    mime_type: str
+    tamano_bytes: int
+    subido_por_id: Optional[int]
+    created_at: datetime
+
+
 class TacticalOut(BaseModel):
     id: int
     tipo: TipoTactical

@@ -201,6 +201,34 @@ class TacticalCobranza(Base):
     tactical = relationship("Tactical", back_populates="cobranza")
 
 
+class TacticalCobranzaAdjunto(Base):
+    """A document of a tactical's collection: the credit note or any other proof, an image (JPG, PNG, WebP) or a PDF
+    (owner 2026-11-25, L46: "Directamente en todos los modos un campo para subir documentos y listo"). It hangs off the
+    tactical, not off its collection record, so it can be uploaded before the record is saved and undoing the
+    collection keeps it. The file lives at `{TACTICALS_UPLOADS_DIR}/{path_archivo}`; `path_archivo` is relative and
+    built by the server only (`<tactical_id>/<uuid><ext>`), never from the uploaded name. `mime_type` comes from the
+    file's content, never from the client. Migration `20261126_tactical_cobranza_adjuntos`."""
+
+    __tablename__ = "tactical_cobranza_adjuntos"
+    __table_args__ = (
+        CheckConstraint(
+            "mime_type IN ('application/pdf', 'image/jpeg', 'image/png', 'image/webp')",
+            name="ck_tactical_cobranza_adjuntos_mime",
+        ),
+        Index("ix_tactical_cobranza_adjuntos_tactical_id", "tactical_id"),
+        Index("ix_tactical_cobranza_adjuntos_subido_por_id", "subido_por_id"),
+    )
+
+    id = Column(BigInteger, primary_key=True)
+    tactical_id = Column(BigInteger, ForeignKey("tacticals.id", ondelete="CASCADE"), nullable=False)
+    nombre_archivo = Column(String(255), nullable=False)  # the uploaded name, sanitized: shown and downloaded as
+    path_archivo = Column(String(500), nullable=False)
+    mime_type = Column(String(100), nullable=False)
+    tamano_bytes = Column(Integer, nullable=False)
+    subido_por_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 FACTURA_PENDIENTE_ESTADO = "estado IN ('pendiente', 'aplicada', 'anulada')"
 # Applied: it names the purchase it became; otherwise it has none.
 FACTURA_PENDIENTE_COMPRA = "(estado = 'aplicada') = (compra_id IS NOT NULL)"
