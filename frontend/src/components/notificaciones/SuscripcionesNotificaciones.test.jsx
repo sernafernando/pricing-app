@@ -73,6 +73,17 @@ describe('SuscripcionesNotificaciones (own list)', () => {
     expect(within(screen.getByRole('region', { name: 'Compras' })).getByText(/Factura cargada/)).toBeInTheDocument();
   });
 
+  it('speaks to the user about his own role', async () => {
+    notificacionSuscripcionesAPI.mias.mockResolvedValue({
+      data: datos(false, [tipo(), tipo({ tipo: 'markup_bajo', label: 'Markup', familia: 'markup', por_defecto: false, recibe: false }), tipo({ tipo: 'compras.faltantes', label: 'Faltantes', por_defecto: null, recibe: null })]),
+    });
+    render(<SuscripcionesNotificaciones />);
+
+    expect(await screen.findByText('Por tu rol o permisos')).toBeInTheDocument();
+    expect(screen.getByText('Tu rol no la recibe')).toBeInTheDocument();
+    expect(screen.getByText('Solo cuando te toca (por ejemplo, el pedido a tu cargo)')).toBeInTheDocument();
+  });
+
   it('a refused change says so', async () => {
     notificacionSuscripcionesAPI.mias.mockResolvedValue({ data: datos(true) });
     notificacionSuscripcionesAPI.cambiarMias.mockRejectedValue({ response: { status: 403 } });
@@ -96,6 +107,18 @@ describe('SuscripcionesNotificaciones (another user)', () => {
 
     expect(notificacionSuscripcionesAPI.deUsuario).toHaveBeenCalledWith(7);
     expect(notificacionSuscripcionesAPI.cambiarDeUsuario).toHaveBeenCalledWith(7, 'compras.factura_cargada', false);
+  });
+
+  it('speaks about that user ("su"), never "tu"', async () => {
+    notificacionSuscripcionesAPI.deUsuario.mockResolvedValue({
+      data: datos(true, [tipo(), tipo({ tipo: 'markup_bajo', label: 'Markup', familia: 'markup', por_defecto: false, recibe: false }), tipo({ tipo: 'compras.faltantes', label: 'Faltantes', por_defecto: null, recibe: null })]),
+    });
+    render(<SuscripcionesNotificaciones usuarioId={7} titulo="Notificaciones que recibe" />);
+
+    expect(await screen.findByText('Por su rol o permisos')).toBeInTheDocument();
+    expect(screen.getByText('Su rol no la recibe')).toBeInTheDocument();
+    expect(screen.getByText('Solo cuando le toca (por ejemplo, el pedido a su cargo)')).toBeInTheDocument();
+    expect(screen.queryByText(/\btu\b/i)).not.toBeInTheDocument();
   });
 
   it('renders nothing when the viewer lacks notificaciones.gestionar (403)', async () => {

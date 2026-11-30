@@ -40,4 +40,12 @@ describe('SwitchChip', () => {
     await userEvent.click(toggle);
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it('adds the caller className next to its own', () => {
+    render(<SwitchChip label="Recibe" checked onChange={() => {}} className="ancho" />);
+
+    const toggle = screen.getByRole('switch', { name: 'Recibe' });
+    expect(toggle).toHaveClass('ancho');
+    expect(toggle.className.split(' ').length).toBeGreaterThan(1);
+  });
 });

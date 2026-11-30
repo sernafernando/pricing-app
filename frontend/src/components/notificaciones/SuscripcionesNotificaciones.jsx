@@ -72,6 +72,7 @@ export default function SuscripcionesNotificaciones({ usuarioId = null, titulo =
           guardando={guardando}
           onCambiar={cambiar}
           avisoSoloLectura={usuarioId ? AVISO_OTRO : AVISO_PROPIO}
+          propio={!usuarioId}
         />
       )}
     </section>
