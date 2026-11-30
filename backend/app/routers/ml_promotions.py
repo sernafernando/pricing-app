@@ -1301,9 +1301,11 @@ def obtener_competencia_catalogo(
     nosotros (product decision #6, spec C2.6) — el frontend nunca
     recalcula bucket, conversión de moneda ni markup.
 
-    Mientras MercadoLibre bloquea la lista de competidores (403 PolicyAgent,
-    `catalog_competition_ml_block`), una foto con error se reemplaza por la
-    última buena y la respuesta trae `ml_blocked_since`.
+    Una foto con error se reemplaza por la última buena (la misma que usa C2,
+    así panel y flag no deciden con datos distintos); la fecha de la foto dice
+    de cuándo es. Mientras MercadoLibre bloquea la lista de competidores (403
+    PolicyAgent, `catalog_competition_ml_block`) la respuesta trae además
+    `ml_blocked_since`, y la foto puede ser de datos base (`source=price_to_win`).
 
     Requiere permiso: promos.ver
     """

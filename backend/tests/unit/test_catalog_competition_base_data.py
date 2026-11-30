@@ -201,6 +201,15 @@ class TestStoredPriceToWin:
     def test_failed_fetch_is_not(self) -> None:
         assert svc._stored_price_to_win(self._db(self._row(timedelta(hours=1), 500)), "MLA1", self.NOW) is None
 
+    def test_a_body_without_status_is_not(self) -> None:
+        row = MlItemCompetition(item_id="MLA1", raw={"message": "x"}, http_status=200, fetched_at=self.NOW)
+        assert svc._stored_price_to_win(self._db(row), "MLA1", self.NOW) is None
+
+    def test_base_rows_ask_no_seller_reputation(self) -> None:
+        base = SimpleNamespace(fetch_status="ok", source=SOURCE_PRICE_TO_WIN, competitors=[{"seller_id": "777"}])
+        full = SimpleNamespace(fetch_status="ok", source=SOURCE_ITEMS_API, competitors=[{"seller_id": "5"}])
+        assert svc._collect_unique_seller_ids([base, full]) == ["5"]
+
     def test_missing_row_is_not(self) -> None:
         assert svc._stored_price_to_win(self._db(None), "MLA1", self.NOW) is None
 

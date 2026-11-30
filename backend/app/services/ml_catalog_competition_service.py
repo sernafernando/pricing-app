@@ -365,6 +365,9 @@ def _stored_price_to_win(db: Session, mla: str, now: datetime) -> Optional[Dict[
         return None
     if not isinstance(row, MlItemCompetition) or row.http_status != 200 or not isinstance(row.raw, dict):
         return None
+    # Same shape check as a live read (`ml_webhook_client.get_price_to_win`).
+    if not isinstance(row.raw.get("status"), str) or "item_id" not in row.raw:
+        return None
     fetched_at = row.fetched_at
     if fetched_at is None:
         return None
@@ -745,7 +748,9 @@ def _collect_unique_seller_ids(rows: Sequence[MLCatalogCompetition]) -> List[Any
     seller_ids: List[Any] = []
     seen: set[str] = set()
     for row in rows:
-        if getattr(row, "fetch_status", None) != "ok":
+        # BASE rows show no reputation (only the winner): a /users call would be ML traffic
+        # outside the worker's call count.
+        if getattr(row, "fetch_status", None) != "ok" or es_base(row):
             continue
         for competitor in row.competitors or []:
             seller_id = competitor.get("seller_id")
