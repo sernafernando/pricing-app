@@ -15,7 +15,8 @@ must not decide what a stronger one could not). No key = `none`. Rules:
 - Only orders without a customer are processed: a link is never overwritten.
 - Unlinked orders (`none` / `ambiguo`) are retried once a day, in case the customer appears in GBP later.
 - `tb_customer` is only read. A TN email / phone / address goes to `cliente_datos_tn` only when our customer has that
-  field empty, with the order and the date TN saw it; the same value is stored once.
+  field empty, with the order and the date TN saw it; the same value is stored once (emails trimmed and lowercased).
+- `reporte_vinculos` counts the result for administrators (counts only).
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ def email_key(value: Any) -> str | None:
 
 def phone_key(value: Any) -> str | None:
     """Last 10 digits (area code + number, whatever prefix was typed: +54, 9, 0). Under 8 digits is not a phone.
-    Same rule as `_CANDIDATES_SQL`, which compares `right(digits, 10)`."""
+    Same rule as `_BY_CONTACT_SQL`, which compares `right(digits, 10)`."""
     digits = _digits(value)
     return digits[-10:] if len(digits) >= 8 else None
 
@@ -79,25 +80,57 @@ _PENDING_SQL = text("""
     WHERE cliente_id IS NULL AND (cliente_matched_at IS NULL OR cliente_matched_at <= :retry_before)
 """)
 
-_CANDIDATES_SQL = text("""
-    WITH c AS (
-        SELECT DISTINCT ON (cust_id) cust_id,
-               regexp_replace(coalesce(cust_taxnumber, ''), '\\D', '', 'g') AS doc,
-               lower(trim(coalesce(cust_email, ''))) AS email,
-               right(regexp_replace(coalesce(cust_phone1, ''), '\\D', '', 'g'), 10) AS phone1,
-               right(regexp_replace(coalesce(cust_cellphone, ''), '\\D', '', 'g'), 10) AS phone2,
-               cust_email, cust_phone1, cust_cellphone, cust_address
-        FROM tb_customer
-        ORDER BY cust_id, comp_id
-    )
-    SELECT * FROM c
-    WHERE doc = ANY(:cuits)
-       OR (length(doc) BETWEEN 6 AND 9 AND ltrim(doc, '0') = ANY(:dnis))
-       OR (length(doc) = 11 AND ltrim(substr(doc, 3, 8), '0') = ANY(:dnis))
-       OR email = ANY(:emails)
-       OR phone1 = ANY(:phones)
-       OR phone2 = ANY(:phones)
-""")
+# No DISTINCT ON / ORDER BY here: with them Postgres walks the `cust_id` index over every customer instead of looking
+# the documents up. `_Index` keeps one row per customer (lowest `comp_id`).
+_CANDIDATE_COLUMNS = """
+    SELECT cust_id, comp_id,
+           regexp_replace(coalesce(cust_taxnumber, ''), '\\D', '', 'g') AS doc,
+           lower(trim(coalesce(cust_email, ''))) AS email,
+           right(regexp_replace(coalesce(cust_phone1, ''), '\\D', '', 'g'), 10) AS phone1,
+           right(regexp_replace(coalesce(cust_cellphone, ''), '\\D', '', 'g'), 10) AS phone2,
+           cust_email, cust_phone1, cust_cellphone, cust_address
+    FROM tb_customer
+"""
+# Documents: equality on the raw column, so it is an index lookup (`ix_tb_customer_cust_taxnumber`) instead of a scan
+# of every customer. `_taxnumber_forms` lists the formats GBP stores (prod 2026-11-30: 332k digits only, 68k CUIT with
+# dashes, 4 with dots, 42 other shapes that this lookup does not find).
+_BY_DOC_SQL = text(_CANDIDATE_COLUMNS + " WHERE cust_taxnumber = ANY(:taxnumbers)")
+# Email / phone: a scan, so it only runs for the orders no document found (~2% of them).
+_BY_CONTACT_SQL = text(
+    _CANDIDATE_COLUMNS
+    + """
+    WHERE lower(trim(coalesce(cust_email, ''))) = ANY(:emails)
+       OR right(regexp_replace(coalesce(cust_phone1, ''), '\\D', '', 'g'), 10) = ANY(:phones)
+       OR right(regexp_replace(coalesce(cust_cellphone, ''), '\\D', '', 'g'), 10) = ANY(:phones)
+"""
+)
+
+# CUIT prefixes for people (20, 23, 24, 27) and companies (30, 33, 34).
+_CUIT_PREFIXES = ("20", "23", "24", "27", "30", "33", "34")
+
+
+def _dni_forms(dni: str) -> set[str]:
+    """A DNI as GBP may store it: digits, zero-padded up to 9, or with thousands dots."""
+    forms = {dni.zfill(width) for width in range(len(dni), 10)}
+    forms.add(f"{int(dni):,}".replace(",", "."))
+    return forms
+
+
+def _cuit_forms(cuit: str) -> set[str]:
+    return {cuit, f"{cuit[:2]}-{cuit[2:10]}-{cuit[10]}"}
+
+
+def _taxnumber_forms(doc: tuple[str, str]) -> set[str]:
+    """Every stored `cust_taxnumber` that steps 1-2 can match for a TN document."""
+    kind, digits = doc
+    if kind == "cuit":
+        return _cuit_forms(digits) | _dni_forms(_cuit_middle(digits))
+    forms = _dni_forms(digits)
+    if len(digits) <= 8:  # a CUIT holding this DNI: any prefix, any check digit
+        middle = digits.zfill(8)
+        forms |= {f for p in _CUIT_PREFIXES for check in "0123456789" for f in _cuit_forms(f"{p}{middle}{check}")}
+    return forms
+
 
 # One statement for the whole batch; `cliente_id IS NULL` keeps an existing link even if another run got there first.
 _LINK_SQL = text("""
@@ -137,6 +170,7 @@ def _address(value: Any) -> str | None:
 
 class _Index:
     def __init__(self, rows: list[Any]) -> None:
+        rows = list({row.cust_id: row for row in sorted(rows, key=lambda r: (r.cust_id, -r.comp_id))}.values())
         self.customers = {row.cust_id: row for row in rows}
         self.cuit: dict[str, set[int]] = defaultdict(set)
         self.dni: dict[str, set[int]] = defaultdict(set)
@@ -156,17 +190,19 @@ class _Index:
                 if phone and len(phone) >= 8:
                     self.phone[phone].add(row.cust_id)
 
+    def _doc_steps(self, doc: tuple[str, str] | None) -> list[tuple[str, set[int]]]:
+        if doc and doc[0] == "cuit":
+            return [("doc", self.cuit.get(doc[1], set())), ("doc_cuit_dni", self.dni.get(_cuit_middle(doc[1]), set()))]
+        if doc:
+            return [("doc", self.dni.get(doc[1], set())), ("doc_cuit_dni", self.cuit_middle.get(doc[1], set()))]
+        return []
+
+    def doc_hit(self, keys: dict[str, Any]) -> bool:
+        return any(hits for _, hits in self._doc_steps(keys["doc"]))
+
     def match(self, keys: dict[str, Any]) -> tuple[str, int | None]:
         """`(source, cust_id)`; `cust_id` is None for `none` and `ambiguo`."""
-        steps: list[tuple[str, set[int]]] = []
-        doc = keys["doc"]
-        if doc and doc[0] == "cuit":
-            steps += [
-                ("doc", self.cuit.get(doc[1], set())),
-                ("doc_cuit_dni", self.dni.get(_cuit_middle(doc[1]), set())),
-            ]
-        elif doc:
-            steps += [("doc", self.dni.get(doc[1], set())), ("doc_cuit_dni", self.cuit_middle.get(doc[1], set()))]
+        steps = self._doc_steps(keys["doc"])
         if keys["email"]:
             steps.append(("email", self.email.get(keys["email"], set())))
         for phone in keys["phones"]:
@@ -183,7 +219,7 @@ def _datos_vacios(customer: Any, keys: dict[str, Any]) -> list[tuple[str, str]]:
     """The TN values of the fields our customer has empty."""
     datos = []
     if not email_key(customer.cust_email) and email_key(keys["email_value"]):
-        datos.append(("email", keys["email_value"].strip()))
+        datos.append(("email", email_key(keys["email_value"])))
     if not phone_key(customer.cust_phone1) and not phone_key(customer.cust_cellphone) and keys["phone_value"]:
         datos.append(("telefono", keys["phone_value"].strip()))
     if not (customer.cust_address or "").strip() and keys["address_value"]:
@@ -200,14 +236,15 @@ def vincular_clientes(db: Session, *, now: datetime | None = None) -> dict[str, 
         return counters
 
     keys = {order["tn_order_id"]: _tn_keys(order) for order in pending}
-    docs = [k["doc"] for k in keys.values() if k["doc"]]
-    params = {
-        "cuits": sorted({d for kind, d in docs if kind == "cuit"}),
-        "dnis": sorted({d if kind == "dni" else _cuit_middle(d) for kind, d in docs}),
-        "emails": sorted({k["email"] for k in keys.values() if k["email"]}),
-        "phones": sorted({p for k in keys.values() for p in k["phones"]}),
-    }
-    index = _Index(list(db.execute(_CANDIDATES_SQL, params)))
+    taxnumbers = sorted({f for k in keys.values() if k["doc"] for f in _taxnumber_forms(k["doc"])})
+    rows = list(db.execute(_BY_DOC_SQL, {"taxnumbers": taxnumbers})) if taxnumbers else []
+    index = _Index(rows)
+    sin_doc = [k for k in keys.values() if not index.doc_hit(k)]
+    emails = sorted({k["email"] for k in sin_doc if k["email"]})
+    phones = sorted({p for k in sin_doc for p in k["phones"]})
+    if emails or phones:
+        rows += db.execute(_BY_CONTACT_SQL, {"emails": emails, "phones": phones})
+        index = _Index(rows)
 
     links: list[tuple[int, int | None, str]] = []
     datos: list[dict[str, Any]] = []
@@ -250,3 +287,37 @@ def vincular_clientes(db: Session, *, now: datetime | None = None) -> dict[str, 
         counters["datos_tn_nuevos"] = result.rowcount or 0
     db.flush()
     return counters
+
+
+_REPORT_SQL = text("""
+    SELECT count(*) AS ordenes,
+           count(*) FILTER (WHERE cliente_match_source IS NULL) AS sin_intentar,
+           count(DISTINCT cliente_id) AS clientes_vinculados,
+           count(DISTINCT cliente_id) FILTER (WHERE inactivo) AS clientes_inactivos,
+           count(*) FILTER (WHERE inactivo) AS ordenes_cliente_inactivo
+    FROM (
+        SELECT o.cliente_id, o.cliente_match_source,
+               EXISTS (SELECT 1 FROM tb_customer c WHERE c.cust_id = o.cliente_id AND c.cust_inactive) AS inactivo
+        FROM tn_orders o
+    ) t
+""")
+_REPORT_BY_SOURCE_SQL = text("""
+    SELECT cliente_match_source, count(*) FROM tn_orders
+    WHERE cliente_match_source IS NOT NULL GROUP BY cliente_match_source
+""")
+
+
+def reporte_vinculos(db: Session) -> dict[str, Any]:
+    """How the TN orders matched our customers (design §8 report). Counts only, no customer data.
+    `sin_intentar`: stored but not processed yet; `clientes_inactivos`: linked customers GBP marks inactive."""
+    totals = dict(db.execute(_REPORT_SQL).mappings().one())
+    por_fuente = {source: 0 for source in (*CONFIDENCE, "none", "ambiguo")}
+    por_fuente.update({source: n for source, n in db.execute(_REPORT_BY_SOURCE_SQL)})
+    return {
+        "ordenes": totals["ordenes"],
+        "sin_intentar": totals["sin_intentar"],
+        "por_fuente": por_fuente,
+        "clientes_vinculados": totals["clientes_vinculados"],
+        "clientes_inactivos": totals["clientes_inactivos"],
+        "ordenes_cliente_inactivo": totals["ordenes_cliente_inactivo"],
+    }

@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.services.tn_clientes_match import doc_key, email_key, phone_key, vincular_clientes
+from app.services.tn_clientes_match import doc_key, email_key, phone_key, reporte_vinculos, vincular_clientes
 from app.services.tn_orders_ingestion import upsert_orders
 from tests.services.tn_orders_pg import cliente, tn_order, tn_orders_pg  # noqa: F401
 
@@ -207,3 +207,73 @@ def test_the_same_tn_value_from_two_orders_is_stored_once_with_the_first_date(tn
             text("SELECT tn_order_id, observado_at FROM cliente_datos_tn WHERE campo = 'telefono'")
         ).all()
     assert [tuple(r) for r in rows] == [(1, datetime(2026, 11, 20, 10, tzinfo=UTC))]
+
+
+@pytestmark_pg
+def test_a_tn_email_is_stored_trimmed_and_lowercased(tn_orders_pg) -> None:
+    with tn_orders_pg.begin() as conn:
+        cliente(conn, 1, cust_taxnumber="12345678", cust_email="  ")
+    _ingest(tn_orders_pg, _order(1, contact_identification="12345678", contact_email="  Otro@Example.INVALID "))
+
+    _match(tn_orders_pg)
+
+    with tn_orders_pg.connect() as conn:
+        assert conn.execute(text("SELECT valor FROM cliente_datos_tn WHERE campo = 'email'")).scalar_one() == (
+            "otro@example.invalid"
+        )
+
+
+@pytestmark_pg
+def test_gbp_documents_match_in_their_stored_formats(tn_orders_pg) -> None:
+    """The candidate query looks `tb_customer.cust_taxnumber` up by its index, so it asks for each document in the
+    formats GBP stores: digits, CUIT with dashes, DNI with dots or leading zeros."""
+    with tn_orders_pg.begin() as conn:
+        cliente(conn, 1, cust_taxnumber="012345678")
+        cliente(conn, 2, cust_taxnumber="22.333.444")
+        cliente(conn, 3, cust_taxnumber="20-33444555-9")
+        cliente(conn, 4, cust_taxnumber="27445556661")
+    _ingest(
+        tn_orders_pg,
+        _order(1, contact_identification="12345678"),
+        _order(2, contact_identification="22333444"),
+        _order(3, contact_identification="20334445559"),
+        _order(4, contact_identification="44555666"),  # TN DNI -> GBP CUIT without dashes
+    )
+
+    _match(tn_orders_pg)
+
+    assert {k: v[:2] for k, v in _links(tn_orders_pg).items()} == {
+        1: (1, "doc"),
+        2: (2, "doc"),
+        3: (3, "doc"),
+        4: (4, "doc_cuit_dni"),
+    }
+
+
+@pytestmark_pg
+def test_the_report_counts_orders_by_source_and_linked_inactive_customers(tn_orders_pg) -> None:
+    with tn_orders_pg.begin() as conn:
+        cliente(conn, 1, cust_taxnumber="12345678")
+        cliente(conn, 2, cust_taxnumber="22333444", cust_inactive=True)
+        cliente(conn, 3, cust_taxnumber="33444555")
+        cliente(conn, 4, cust_taxnumber="33444555")
+    _ingest(
+        tn_orders_pg,
+        _order(1, contact_identification="12345678"),
+        _order(2, contact_identification="12345678"),
+        _order(3, contact_identification="22333444"),
+        _order(4, contact_identification="33444555"),
+        _order(5, contact_identification="99999999"),
+    )
+    _match(tn_orders_pg)
+    _ingest(tn_orders_pg, _order(6, contact_identification="12345678"))
+
+    with Session(tn_orders_pg) as db:
+        assert reporte_vinculos(db) == {
+            "ordenes": 6,
+            "sin_intentar": 1,
+            "por_fuente": {"doc": 3, "doc_cuit_dni": 0, "email": 0, "phone": 0, "none": 1, "ambiguo": 1},
+            "clientes_vinculados": 2,
+            "clientes_inactivos": 1,
+            "ordenes_cliente_inactivo": 1,
+        }
