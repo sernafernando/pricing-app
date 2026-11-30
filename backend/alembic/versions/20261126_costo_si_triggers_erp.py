@@ -1,7 +1,7 @@
 """costo SI: the GBP sync queues the product of a new purchase invoice or annulment; a lump-sum bonus queues too
 
 Revision ID: 20261126_costo_si_triggers_erp
-Revises: 20261126_combo_componentes_cantidad_negativa
+Revises: 20261126_notificacion_suscripciones
 Create Date: 2026-11-30
 
 Owner L45: "la actualización de costo si solamente a las 6 am es poco util, tiene que actualizarse el costo de un
@@ -28,7 +28,7 @@ from typing import Union
 from alembic import op
 
 revision: str = "20261126_costo_si_triggers_erp"
-down_revision: Union[str, None] = "20261126_combo_componentes_cantidad_negativa"
+down_revision: Union[str, None] = "20261126_notificacion_suscripciones"
 branch_labels = None
 depends_on = None
 
