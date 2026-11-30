@@ -22,6 +22,7 @@ import { tpCellState, tpIncompleteTitle } from '../../utils/metricasMlTp';
 import { sellOutEstimatedTitle, sellOutPendingTitle } from '../../utils/metricasMlSell';
 import { ROW_CANAL_LABELS, isSinProducto } from '../../utils/metricasMlCanal';
 import { useVirtualRows } from '../kit/useVirtualRows';
+import { ResizeGrip } from '../kit/TableShell';
 import styles from './BoardTable.module.css';
 
 const rowKey = (row) => row.key;
@@ -31,7 +32,7 @@ const rowKey = (row) => row.key;
  * per product (or publication), expandable publication sub-rows, inline
  * sparklines. Purely presentational: the page owns the data, the expanded
  * set and the sort; this renders the columns the page says are visible
- * (`columns`, from the TanStack visibility state the ColumnPicker drives).
+ * (`columns`, the user's saved layout: shown columns and their widths).
  *
  * Layout promises (pinned by the visual suite): the table scrolls on BOTH
  * axes INSIDE its card (same sticky model as Publicaciones ML's TableShell),
@@ -546,6 +547,8 @@ export default function BoardTable({
   virtualizeFrom,
   onEndReached,
   scrollerRef,
+  columnWidths = {},
+  onColumnResize,
 }) {
   // "Todos" (filas-sin-limite S3): past `virtualizeFrom` rows only the rows in view are in the DOM, each board row
   // with what it opened into in its own measured `<tbody>`. With `scrollerRef` (the page's `.tableScroll`) the
@@ -570,6 +573,13 @@ export default function BoardTable({
     edges.set(lastId, { ...(edges.get(lastId) || {}), end: true, soon: group.soon });
   }
   const ctxBase = { groupBy, canSeeMargin, now };
+  // A width the user gave a column (L60, px) holds every cell of it, over the CSS widths; without one the column
+  // keeps its own. `columns[].resizable` columns get the header grip (`onColumnResize(id, px | null)`).
+  const sizeOf = (colId) => {
+    const width = columnWidths[colId];
+    // Border-box: the grip measures the whole cell, padding included, so that is what the width says.
+    return width == null ? undefined : { boxSizing: 'border-box', width, minWidth: width, maxWidth: width };
+  };
   const colClass = (col) => {
     const edge = edges.get(col.id) || {};
     return `${cellClass(col.id, edge.start, edge.end)} ${SOON_GROUPS.has(col.group) ? styles.soonCol : ''}`;
@@ -587,7 +597,7 @@ export default function BoardTable({
         className={isSub ? `${styles.subRow} ${expanded.has(id) ? styles.openRow : ''}` : expanded.has(id) ? styles.openRow : ''}
       >
         {columns.map((col) => (
-          <td key={col.id} className={colClass(col)} data-col-id={col.id}>
+          <td key={col.id} className={colClass(col)} style={sizeOf(col.id)} data-col-id={col.id}>
             {renderCell(col.id, row, {
               ...ctxBase,
               isSub,
@@ -603,7 +613,7 @@ export default function BoardTable({
 
   const note = (key, id, text, extra) => (
     <tr key={`${key}-${id}`} className={styles.subRow} data-note={key}>
-      <td className={styles.colProducto}>
+      <td className={styles.colProducto} style={sizeOf('producto')}>
         <span className={styles.subNote}>{text}</span>
         {extra}
       </td>
@@ -656,6 +666,8 @@ export default function BoardTable({
               scope="colgroup"
               colSpan={group.columns.length}
               className={`${group.id === 'producto' ? styles.colProducto : styles.groupHead} ${group.soon ? styles.soonHead : ''}`}
+              // Over the product column alone it carries the CSS widths too: a hand width must hold it as well.
+              style={group.id === 'producto' && group.columns.length === 1 ? sizeOf('producto') : undefined}
             >
               {group.label}
               {group.soon && <span className={styles.soonBadge}>Próximamente</span>}
@@ -666,12 +678,16 @@ export default function BoardTable({
           {columns.map((col) => {
             const sortKey = col.sortable === false ? null : SORT_BY[col.id];
             const active = sortKey && sortKey === sort;
+            const grip = Boolean(col.resizable && onColumnResize);
             return (
               <th
                 key={col.id}
                 scope="col"
                 className={colClass(col)}
+                style={sizeOf(col.id)}
                 title={col.title}
+                // The grip is inside the header: its own name must not become the column's.
+                aria-label={grip && typeof col.header === 'string' ? col.header : undefined}
                 aria-sort={active ? (sortDesc ? 'descending' : 'ascending') : undefined}
               >
                 {sortKey ? (
@@ -687,6 +703,7 @@ export default function BoardTable({
                 ) : (
                   col.header
                 )}
+                {grip && <ResizeGrip column={{ ...col, key: col.id }} onResize={onColumnResize} />}
               </th>
             );
           })}

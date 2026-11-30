@@ -295,6 +295,14 @@ thead .colProducto {
   text-overflow: ellipsis;
 }
 
+/* A product column narrowed by hand (L60): the line's pieces give way with an ellipsis instead of poking out of the
+   cell; the whole line is in the cell's title. At the column's own width they all fit, so nothing changes there. */
+.meta > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .sku,
 .mla {
   font-family: var(--font-mono);
