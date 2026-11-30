@@ -244,6 +244,17 @@ export const authAPI = {
   me: () => api.get('/auth/me'),
 };
 
+// Which notification tipos a user receives (owner L47/L48). Changing your own needs
+// `notificaciones.gestionar_propias`; reading or changing anyone's needs `notificaciones.gestionar`.
+// `recibir: null` resets the tipo to what the user gets by default.
+export const notificacionSuscripcionesAPI = {
+  mias: () => api.get('/notificaciones/suscripciones/me'),
+  cambiarMias: (tipo, recibir) => api.put('/notificaciones/suscripciones/me', { tipo, recibir }),
+  deUsuario: (usuarioId) => api.get(`/notificaciones/suscripciones/usuarios/${usuarioId}`),
+  cambiarDeUsuario: (usuarioId, tipo, recibir) =>
+    api.put(`/notificaciones/suscripciones/usuarios/${usuarioId}`, { tipo, recibir }),
+};
+
 export const productosAPI = {
   // `config.signal` aborts it (Publicaciones ML's price parts of a page that moved on).
   listar: (params, config = {}) => api.get('/productos', { ...config, params }),

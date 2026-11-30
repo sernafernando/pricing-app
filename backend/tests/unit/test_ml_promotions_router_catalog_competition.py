@@ -248,3 +248,103 @@ class TestRefreshEndpoint:
         app.dependency_overrides[get_current_user] = _unauthenticated
         response = client.post("/api/promociones/catalogo-competencia/MLA444/refresh")
         assert response.status_code == 401
+
+
+class TestMlBlock:
+    """ML blocks the competitor list (403 PolicyAgent): show the last good snapshot and since when."""
+
+    SINCE = "2026-11-23T17:22:42+00:00"
+
+    def _open(self, db) -> None:
+        from app.services.ml_publications.settings_store import set_setting
+
+        set_setting(
+            "catalog_competition_refresh.ml_block",
+            {"since": self.SINCE, "next_probe_at": "2026-11-30T15:00:00+00:00"},
+            "test",
+            session=db,
+        )
+        db.commit()
+
+    def _rows(self, db, mla: str, *, with_ok: bool = True) -> None:
+        if with_ok:
+            db.add(
+                MLCatalogCompetition(
+                    mla=mla,
+                    fecha_consulta=datetime(2026, 11, 22, 21, 0, tzinfo=UTC),
+                    fetch_status="ok",
+                    our_item_id=mla,
+                    our_price=1000.0,
+                    competitors=[],
+                    competitor_count=3,
+                )
+            )
+        db.add(
+            MLCatalogCompetition(
+                mla=mla,
+                fecha_consulta=datetime(2026, 11, 30, 11, 59, tzinfo=UTC),
+                fetch_status="error",
+                competitors=[],
+                competitor_count=0,
+                error_detail="HTTP 403",
+            )
+        )
+        db.commit()
+
+    def _get(self, client: TestClient, mla: str) -> dict:
+        with patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(allowed=True)):
+            response = client.get(f"/api/promociones/catalogo-competencia/{mla}")
+        assert response.status_code == 200
+        return response.json()
+
+    def test_open_block_serves_the_last_ok_snapshot_with_the_block_date(self, client: TestClient, db) -> None:
+        self._open(db)
+        self._rows(db, "MLA700")
+
+        body = self._get(client, "MLA700")
+
+        assert body["fetch_status"] == "ok"
+        assert body["competitor_count"] == 3
+        assert body["fecha_consulta"].startswith("2026-11-22")
+        assert body["ml_blocked_since"].startswith("2026-11-23T17:22:42")
+
+    def test_open_block_without_any_ok_snapshot_keeps_the_error_with_the_block_date(
+        self, client: TestClient, db
+    ) -> None:
+        self._open(db)
+        self._rows(db, "MLA701", with_ok=False)
+
+        body = self._get(client, "MLA701")
+
+        assert body["fetch_status"] == "error"
+        assert body["ml_blocked_since"].startswith("2026-11-23T17:22:42")
+
+    def test_closed_breaker_keeps_the_latest_row_and_no_block_date(self, client: TestClient, db) -> None:
+        self._rows(db, "MLA702")
+
+        body = self._get(client, "MLA702")
+
+        assert body["fetch_status"] == "error"
+        assert body["ml_blocked_since"] is None
+
+    def test_refresh_while_blocked_answers_with_the_last_ok_snapshot(self, client: TestClient, db) -> None:
+        self._open(db)
+        self._rows(db, "MLA703")
+        blocked_row = MLCatalogCompetition(
+            mla="MLA703",
+            fecha_consulta=datetime(2026, 11, 30, 12, 5, tzinfo=UTC),
+            fetch_status="error",
+            competitors=[],
+            competitor_count=0,
+            error_detail="HTTP 403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES",
+        )
+        with (
+            patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(allowed=True)),
+            patch("app.routers.ml_promotions.refrescar_competencia_catalogo", AsyncMock(return_value=[blocked_row])),
+        ):
+            response = client.post("/api/promociones/catalogo-competencia/MLA703/refresh")
+
+        body = response.json()
+        assert body["fetch_status"] == "ok"
+        assert body["fecha_consulta"].startswith("2026-11-22")
+        assert body["ml_blocked_since"].startswith("2026-11-23T17:22:42")

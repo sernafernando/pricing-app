@@ -45,6 +45,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.logging import get_logger
 from app.models.ml_catalog_competition import MLCatalogCompetition
+from app.services import catalog_competition_ml_block as ml_block
 from app.services.ml_promotions_pricing import (
     _markup_con_contexto,
     _markup_sell_in_out_seguro,
@@ -414,6 +415,19 @@ def obtener_ultimo_snapshot(db: Session, mla: str) -> Optional[MLCatalogCompetit
     if isinstance(getattr(db, "info", None), dict):
         cache[mla] = row
     return row
+
+
+def obtener_ultimo_snapshot_ok(db: Session, mla: str) -> Optional[MLCatalogCompetition]:
+    """Latest snapshot of `mla` that has competitors (`fetch_status='ok'`), or `None`.
+
+    What the panel shows while MercadoLibre blocks the competitor list: the newest
+    rows are all errors then, and the last good one is still worth seeing."""
+    return (
+        db.query(MLCatalogCompetition)
+        .filter(MLCatalogCompetition.mla == mla, MLCatalogCompetition.fetch_status == "ok")
+        .order_by(MLCatalogCompetition.fecha_consulta.desc())
+        .first()
+    )
 
 
 def _our_competitor_entry(row: MLCatalogCompetition) -> Optional[Dict[str, Any]]:
@@ -821,6 +835,10 @@ async def refrescar_competencia_catalogo(
     `_bounded_str` before it reaches a column.
     """
     rows: List[MLCatalogCompetition] = []
+    # ML's answer about the competitor list, recorded on the breaker once the
+    # loop is over (after the optional rollback below, so it is not discarded).
+    ml_reachable = False
+    ml_blocked = False
 
     for mla in mlas:
         # A batch is expensive: each MLA costs 3+N calls through ml-webhook's
@@ -835,8 +853,11 @@ async def refrescar_competencia_catalogo(
 
             if status == "ok":
                 row = _build_ok_row(db, mla, result.get("payload") or {})
+                ml_reachable = True
             else:
-                row = _build_failed_row(mla, status, (result or {}).get("detail"))
+                detail = (result or {}).get("detail")
+                row = _build_failed_row(mla, status, detail)
+                ml_blocked = ml_blocked or ml_block.is_block_detail(detail)
         except Exception as e:  # noqa: BLE001 — one MLA must not sink the batch
             logger.exception("Fallo inesperado obteniendo competencia de catálogo para %s", mla)
             row = _build_failed_row(mla, "error", str(e)[:500])
@@ -858,6 +879,12 @@ async def refrescar_competencia_catalogo(
     else:
         # Instant: cache hits only. HTTP /users runs in background after commit.
         _stamp_reputation_from_process_cache(rows)
+
+    # Joins the rows' transaction. An ok answer wins: ML returned competitors.
+    if ml_reachable:
+        ml_block.record_reachable(db)
+    elif ml_blocked:
+        ml_block.record_blocked(db, datetime.now(UTC))
 
     for row in rows:
         db.add(row)

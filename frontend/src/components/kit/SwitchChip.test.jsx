@@ -29,4 +29,23 @@ describe('SwitchChip', () => {
     expect(onChange).toHaveBeenCalledWith(false);
     expect(screen.getByRole('switch')).toHaveAttribute('title', 'ayuda');
   });
+
+  it('disabled: shows the state but a click asks for nothing', async () => {
+    const onChange = vi.fn();
+    render(<SwitchChip label="Recibe" checked disabled onChange={onChange} />);
+
+    const toggle = screen.getByRole('switch', { name: 'Recibe' });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await userEvent.click(toggle);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('adds the caller className next to its own', () => {
+    render(<SwitchChip label="Recibe" checked onChange={() => {}} className="ancho" />);
+
+    const toggle = screen.getByRole('switch', { name: 'Recibe' });
+    expect(toggle).toHaveClass('ancho');
+    expect(toggle.className.split(' ').length).toBeGreaterThan(1);
+  });
 });
