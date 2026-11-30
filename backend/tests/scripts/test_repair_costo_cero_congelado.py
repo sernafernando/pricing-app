@@ -505,6 +505,37 @@ class TestHoleDiagnosisChecksComboComponentsAreCosteable:
         assert result.motivos_hueco[script.HUECO_IVA_DESCONOCIDO] == 0
         assert result.motivos_hueco[script.HUECO_OTRO] == 0
 
+    def _variante(self, db, order_id: int, costo_descuento: float) -> None:
+        db.add(_order(order_id))
+        db.add(_item_ops(order_id, item_id="MLA1"))
+        _producto(db, item_id=800, costo=0.0, iva=21.0)
+        _producto(db, item_id=801, costo=100.0, iva=21.0)
+        _producto(db, item_id=802, costo=costo_descuento, iva=21.0)
+        _publicacion(db, mla="MLA1", item_id=800)
+        db.add(ComboComponente(combo_item_id=800, componente_item_id=801, cantidad=1))
+        db.add(ComboComponente(combo_item_id=800, componente_item_id=802, cantidad=-1))
+        _frozen_row(db, order_id=order_id, item_id="MLA1", costo_unitario_ars=0.0, iva_pct=21.0, producto_item_id=800)
+        db.commit()
+
+    def test_a_variant_whose_discount_has_no_cost_is_labeled_sin_costo_ni_combo(self, db):
+        """The DESCUENTO item (-1) is a component of the cost sum: without a cost of its own the variant is not
+        costeable, the same unknown as costo SI."""
+        self._variante(db, order_id=810, costo_descuento=0.0)
+
+        result = script.run_repair(limit=None, dry_run=False)
+
+        assert result.huecos == 1
+        assert result.motivos_hueco[script.HUECO_SIN_COSTO_NI_COMBO] == 1
+
+    def test_a_variant_whose_discount_has_a_cost_is_a_costeable_combo(self, db):
+        """Every part, the discount included, has a cost: the variant is costeable, so a hole left here is
+        never blamed on its composition."""
+        self._variante(db, order_id=811, costo_descuento=30.0)
+
+        result = script.run_repair(limit=None, dry_run=False)
+
+        assert result.motivos_hueco[script.HUECO_SIN_COSTO_NI_COMBO] == 0
+
 
 class TestDeleteAndRefreezeAreOneTransaction:
     """Deleting a wrong value is recoverable. Deleting it and then failing to

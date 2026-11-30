@@ -941,3 +941,45 @@ def test_l22_a_component_change_reaches_every_pc_above_it(engine: Engine) -> Non
     assert HONDO[0] not in arriba[A]  # past the guard: unknown whatever A costs
     assert PC_468 in arriba[B] and PC_465 not in arriba[B]
     assert len(arriba[A]) == len(set(arriba[A]))
+
+
+VARIANTE, VARIANTE_SIN_COSTO, DESCUENTO, DESCUENTO_CERO = 5221, 5222, 5223, 5224
+
+
+def test_a_notebook_variant_subtracts_its_negative_component_and_one_without_cost_is_unknown(engine: Engine) -> None:
+    """Prod 2026-11-30: 4711636592352-1TWH = base + NB1024 - NBDTO512 cost 1,399.31 USD instead of 1,334.31 because the
+    BOM dropped the -1. VARIANTE = 2 A + B - DESCUENTO (costo SI 2 USD). VARIANTE_SIN_COSTO = A - DESCUENTO_CERO, an
+    item like NBDTO8D4: no productos_erp row, GBP list 0. Owner: a component without cost makes the combo costo SI
+    unknown, exactly as for a positive one (no coalesce to 0)."""
+    _mundo(engine)
+    w.producto(engine, VARIANTE)
+    w.producto(engine, VARIANTE_SIN_COSTO)
+    w.producto(engine, DESCUENTO)
+    _paso(engine, DESCUENTO, 0, date(2026, 10, 1), "2.00000")
+    w.costo_lista(engine, DESCUENTO_CERO, datetime(2026, 10, 1, 9), "0")
+    for combo, componente, cantidad in [
+        (VARIANTE, A, 2),
+        (VARIANTE, B, 1),
+        (VARIANTE, DESCUENTO, -1),
+        (VARIANTE_SIN_COSTO, A, 1),
+        (VARIANTE_SIN_COSTO, DESCUENTO_CERO, -1),
+    ]:
+        w.run(
+            engine,
+            "INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (:c, :p, :q)",
+            c=combo,
+            p=componente,
+            q=cantidad,
+        )
+    dia = date(2026, 10, 7)
+
+    with _db(engine) as db:
+        uno = lectura.leer(db, VARIANTE, dia)
+        sin = lectura.leer(db, VARIANTE_SIN_COSTO, dia)
+        varios = lote.en_fechas(db, [(VARIANTE, dia), (VARIANTE_SIN_COSTO, dia)])
+
+    assert (uno.costo_si_usd, uno.moneda) == (D("58.12345"), "USD")  # 2 x 25 + 10.12345 - 2
+    assert [(c.item_id, c.cantidad) for c in uno.componentes] == [(A, D("2")), (B, D("1")), (DESCUENTO, D("-1"))]
+    assert (varios[(VARIANTE, dia)].costo, varios[(VARIANTE, dia)].fuente) == (D("58.12345"), SI)
+    assert sin.costo_si_usd is None
+    assert varios[(VARIANTE_SIN_COSTO, dia)].costo is None

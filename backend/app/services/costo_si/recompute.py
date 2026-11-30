@@ -41,14 +41,22 @@ _COLUMNAS = (
     "en_compras",
     "moneda",
 )
+# Where the start cost came from (L58): stored, but not part of a step's value, so filling it in never counts as a
+# change (no backup, no `desde`, no follow-up).
+_FUENTE = ("inicio_fuente", "inicio_ref")
+_GUARDADAS = _COLUMNAS + _FUENTE
 
 _GUARDADOS_SQL = text(
-    f"SELECT orden, {', '.join(_COLUMNAS)}, calculado_at FROM costo_si_pasos WHERE item_id = :i ORDER BY orden"
+    f"SELECT orden, {', '.join(_GUARDADAS)}, calculado_at FROM costo_si_pasos WHERE item_id = :i ORDER BY orden"
 )
 
 _INSERT_SQL = text(
-    f"INSERT INTO costo_si_pasos (item_id, orden, {', '.join(_COLUMNAS)}) VALUES "
-    f"(:item_id, :orden, {', '.join(':' + c for c in _COLUMNAS)})"
+    f"INSERT INTO costo_si_pasos (item_id, orden, {', '.join(_GUARDADAS)}) VALUES "
+    f"(:item_id, :orden, {', '.join(':' + c for c in _GUARDADAS)})"
+)
+
+_FUENTE_SQL = text(
+    "UPDATE costo_si_pasos SET inicio_fuente = :inicio_fuente, inicio_ref = :inicio_ref WHERE item_id = :i AND orden = 0"
 )
 
 
@@ -78,6 +86,8 @@ def _fila(paso: Paso, moneda: str) -> dict:
         "fuente_tc": paso.fuente_tc,
         "en_compras": paso.en_compras,
         "moneda": moneda,
+        "inicio_fuente": paso.inicio_fuente,
+        "inicio_ref": paso.inicio_ref,
     }
 
 
@@ -107,6 +117,8 @@ def guardar(db: Session, item_id: int, pasos: Sequence[Paso], motivo: str, moned
     k = 0
     while k < len(guardados) and k < len(nuevos) and _clave(guardados[k]) == _clave(nuevos[k]):
         k += 1
+    if k > 0 and any(guardados[0][c] != nuevos[0][c] for c in _FUENTE):
+        db.execute(_FUENTE_SQL, {"i": item_id, **{c: nuevos[0][c] for c in _FUENTE}})
     if k == len(guardados) == len(nuevos):
         return Resultado(item_id, len(nuevos), 0, None)
     fechas = [f["fecha"] for f in (guardados[k : k + 1] + nuevos[k : k + 1])]

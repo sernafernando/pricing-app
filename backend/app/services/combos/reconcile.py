@@ -13,10 +13,13 @@ empty or brings fewer than `PISO_SNAPSHOT_COMPLETO` of the stored combos. Only
 stored combos count: combos new to the table do not make up for stored ones
 the snapshot lost.
 
-A source row whose quantity is missing, not a finite number, not positive at
-the stored scale or beyond the stored precision is not a component: it is never
-stored, and a stored pair the source now reports that way is deleted like an
-absent one. One bad row never aborts the reconcile.
+A source row whose quantity is missing, not a finite number, zero at the stored
+scale or beyond the stored precision is not a component: it is never stored,
+and a stored pair the source now reports that way is deleted like an absent
+one. One bad row never aborts the reconcile. A negative quantity IS a component:
+a notebook variant subtracts the part it removes with a "DESCUENTO ..." item at
+-1 (4711636592352-1TWH = base + NB1024 - NBDTO512). Only cost readers sum it;
+`componentes` keeps every other reader on the positive rows.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ logger = logging.getLogger(__name__)
 # reasoning as `RECONCILIACION_GLOBAL_PISO` in `sync_item_associations`.
 PISO_SNAPSHOT_COMPLETO = 0.5
 
-# `combo_componentes.cantidad` is Numeric(18, 4): 4 decimals, under 10**14.
+# `combo_componentes.cantidad` is Numeric(18, 4): 4 decimals, under 10**14 in absolute value.
 _ESCALA = Decimal("0.0001")
 _MAXIMO = Decimal(10) ** 14
 
@@ -65,10 +68,10 @@ def _cantidad(value: Cantidad) -> Decimal | None:
         cantidad = Decimal(str(value))
     except InvalidOperation:
         return None
-    if not cantidad.is_finite() or cantidad <= 0 or cantidad >= _MAXIMO:
+    if not cantidad.is_finite() or cantidad == 0 or abs(cantidad) >= _MAXIMO:
         return None
     cantidad = cantidad.quantize(_ESCALA, rounding=ROUND_HALF_UP)
-    return cantidad if 0 < cantidad < _MAXIMO else None
+    return cantidad if 0 < abs(cantidad) < _MAXIMO else None
 
 
 def _componentes(componentes: Mapping[int, Cantidad]) -> Componentes:
@@ -81,7 +84,7 @@ def _componentes(componentes: Mapping[int, Cantidad]) -> Componentes:
 
 
 def normalize(snapshot: Mapping[int, Mapping[int, Cantidad]]) -> Bom:
-    """Drop rows without a positive quantity, round to the stored scale and
+    """Drop rows without a non-zero quantity, round to the stored scale and
     drop combos left without components."""
     out: Bom = {}
     for combo, componentes in snapshot.items():

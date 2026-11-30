@@ -1139,10 +1139,11 @@ SIN_SELL_IN = 5105
 
 
 def _sin_sell_in(engine: Engine) -> None:
-    """No sell in, no bonus: list cost 25 since 10-15; an invoice at 30 on 10-20 (in stock by 11-01: 200 then) and,
-    since 11-01, one at 22 on 11-05 linked to a Compras order without any sell in."""
+    """No sell in, no bonus: an invoice at 30 on 10-20 (in stock by 11-01: 200 then), list cost 25 since 10-21 (the
+    newest evidence at the start, L58) and, since 11-01, an invoice at 22 on 11-05 linked to a Compras order without
+    any sell in."""
     w.producto(engine, SIN_SELL_IN)
-    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 21, 9, 0), "25")
     w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
     w.factura(engine, SIN_SELL_IN, date(2026, 11, 5), datetime(2026, 11, 5, 10), 100, "22", previo=200, pedido=7)
     w.run(engine, "DELETE FROM costo_si_dirty")
@@ -1166,7 +1167,7 @@ def test_l21_a_product_without_sell_in_starts_on_11_01_and_averages_every_invoic
 
 def test_l21_without_an_invoice_since_11_01_the_costo_si_is_the_start_cost(engine: Engine) -> None:
     w.producto(engine, SIN_SELL_IN)
-    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 21, 9, 0), "25")
     w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
 
     _recalcular(engine, SIN_SELL_IN)
@@ -1224,7 +1225,7 @@ def test_l21_an_invoice_dated_before_11_01_entering_after_it_counts_as_start_sto
     """S2/S3 at L21's start: invoiced on 10-25 but received on 11-03, its 50 are stock at the start cost, never a
     purchase in the average (verifier probe A)."""
     w.producto(engine, SIN_SELL_IN)
-    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 26, 9, 0), "25")  # after the invoice: the newest (L58)
     w.factura(engine, SIN_SELL_IN, date(2026, 10, 25), datetime(2026, 11, 3, 10), 50, "30", previo=150)
 
     _recalcular(engine, SIN_SELL_IN)
@@ -1242,7 +1243,7 @@ def test_l23_a_list_change_without_an_invoice_re_anchors_the_costo_si_from_that_
     from app.services.costo_si import lote
 
     w.producto(engine, SIN_SELL_IN)
-    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "1014")
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 21, 9, 0), "1014")  # after the invoice: the newest (L58)
     w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "900", previo=150)
     w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 11, 5, 9, 0), "1014")
     w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 11, 10, 9, 0), "1260")
@@ -1437,10 +1438,11 @@ def test_l23_a_product_with_a_sell_in_ignores_every_list_change(engine: Engine) 
 TAPO = 5108
 
 
-def test_a_start_at_a_zero_list_row_takes_the_first_positive_list_cost_after_it(engine: Engine) -> None:
-    """The Tapo case (L24 check, items 4745-4751): a loyalty from 10-01 starts the product there, the list in force at
-    that 00:00 is a 0.00 row and the real price (74.95) comes on 10-13, with no invoice: the start is 74.95, never
-    unknown, never 0."""
+def test_a_start_at_a_zero_list_row_takes_the_pre_start_invoice(engine: Engine) -> None:
+    """The Tapo case (L24 check, items 4745-4751): a loyalty from 10-01 starts the product there and the list in force
+    at that 00:00 is a 0.00 row, so no cost. L58: the invoice of 09-25 at 70 is the newest real evidence, so it is
+    the start, before the first positive list cost after it (74.95 on 10-13); never unknown, never 0. Without an
+    invoice the later list cost still applies (next tests)."""
     w.producto(engine, TAPO)
     w.costo_lista(engine, TAPO, datetime(2026, 9, 30, 9, 0), "0")
     w.costo_lista(engine, TAPO, datetime(2026, 10, 13, 9, 0), "74.95")
@@ -1450,8 +1452,8 @@ def test_a_start_at_a_zero_list_row_takes_the_first_positive_list_cost_after_it(
 
     _recalcular(engine, TAPO)
 
-    # 74.95 less the 3 % loyalty in force on the start day (L39/L40)
-    assert w.pasos(engine, TAPO) == [("inicio", date(2026, 10, 1), 40, 40, D("72.70150"), D("72.70150"))]
+    # 70 less the 3 % loyalty in force on the start day (L39/L40)
+    assert w.pasos(engine, TAPO) == [("inicio", date(2026, 10, 1), 40, 40, D("67.90000"), D("67.90000"))]
 
 
 def test_a_no_sell_in_start_at_a_zero_list_row_takes_the_first_positive_list_cost_too(engine: Engine) -> None:
@@ -1482,6 +1484,171 @@ def test_a_start_with_no_positive_list_cost_yet_stays_unknown_and_is_logged(
 
     assert [p[5] for p in w.pasos(engine, TAPO)] in ([], [None])
     assert any(str(TAPO) in r.getMessage() and "no list cost" in r.getMessage() for r in caplog.records)
+
+
+# --- L58: the start cost is the newest real evidence: the list row in force or the last pre-start invoice ----------
+
+HP = 5120
+
+
+def test_l58_a_late_loaded_pre_start_invoice_becomes_the_start_once_it_lands(engine: Engine) -> None:
+    """The HP 107W case (item 714): a 0.47 % bonus starts it on 11-01 at a 2023 list cost of 334.29. Invoice 960399,
+    dated 10-21 (before the start) but loaded on 11-27, at ARS 160,680 with its Compras operation's TC 1,585 (S4),
+    is newer than that row: once it lands the start is 160,680 / 1,585 = 101.37539, less the bonus."""
+    w.producto(engine, HP)
+    w.costo_lista(engine, HP, datetime(2023, 9, 20, 12, 49), "334.29")
+    w.bono_marca(engine, "0.47", date(2026, 11, 1), date(2026, 12, 31))
+    _recalcular(engine, HP)
+    assert w.pasos(engine, HP)[0][-1] == D("332.71884")
+
+    w.factura(
+        engine,
+        HP,
+        date(2026, 10, 21),
+        datetime(2026, 11, 27, 14, 54),
+        150,
+        "160680",
+        previo=0,
+        curr_id=1,
+        pedido=21,
+        tc_pedido="1585",
+    )
+    _recalcular(engine, HP)
+
+    assert w.pasos(engine, HP) == [("inicio", date(2026, 11, 1), 150, 150, D("100.89893"), D("100.89893"))]
+
+
+def test_l65_a_pre_start_invoice_more_than_six_months_newer_than_the_list_row_is_the_start(engine: Engine) -> None:
+    """L65: the list row in force (04-19) is stale: the invoice (10-20) is more than six months newer."""
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 4, 19, 9, 0), "25")
+    w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert w.pasos(engine, SIN_SELL_IN) == [("inicio", date(2026, 11, 1), 200, 200, D("30.00000"), D("30.00000"))]
+
+
+def test_l65_a_list_row_exactly_six_months_older_than_the_invoice_stays_the_start(engine: Engine) -> None:
+    """L65's boundary: 04-20 to 10-20 is six months, not more: the list is not stale and stays."""
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 4, 20, 9, 0), "25")
+    w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert w.pasos(engine, SIN_SELL_IN)[0][-1] == D("25.00000")
+
+
+def test_l65_a_recent_list_row_stays_the_start_against_a_newer_invoice(engine: Engine) -> None:
+    """The TP-Link case: list 08-14, invoice 09-25 in pesos: the list is recent, so the start stays on it."""
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 8, 14, 9, 0), "25")
+    w.factura(engine, SIN_SELL_IN, date(2026, 9, 25), datetime(2026, 9, 25, 10), 50, "30", previo=150)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert w.pasos(engine, SIN_SELL_IN)[0][-1] == D("25.00000")
+
+
+def test_l58_a_list_row_newer_than_the_last_pre_start_invoice_stays_the_start(engine: Engine) -> None:
+    w.producto(engine, SIN_SELL_IN)
+    w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 25, 9, 0), "40")
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert w.pasos(engine, SIN_SELL_IN)[0][-1] == D("40.00000")
+
+
+def _fuente_inicio(engine: Engine, item_id: int) -> list:
+    return w.rows(
+        engine, "SELECT inicio_fuente, inicio_ref FROM costo_si_pasos WHERE item_id = :i AND orden = 0", i=item_id
+    )
+
+
+def test_l58_the_start_step_records_the_invoice_it_came_from(engine: Engine) -> None:
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 3, 15, 9, 0), "25")
+    ct = w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert _fuente_inicio(engine, SIN_SELL_IN) == [("factura", ct)]
+
+
+def test_l58_the_start_step_records_the_list_row_it_came_from(engine: Engine) -> None:
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    [(fila,)] = w.rows(engine, "SELECT iclh_id FROM tb_item_cost_list_history WHERE item_id = :i", i=SIN_SELL_IN)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert _fuente_inicio(engine, SIN_SELL_IN) == [("lista", fila)]
+
+
+def test_l58_a_start_from_the_first_list_cost_after_it_records_that_row(engine: Engine) -> None:
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 11, 5, 9, 0), "1014")
+    [(fila,)] = w.rows(engine, "SELECT iclh_id FROM tb_item_cost_list_history WHERE item_id = :i", i=SIN_SELL_IN)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert _fuente_inicio(engine, SIN_SELL_IN) == [("lista_posterior", fila)]
+
+
+def test_l58_recording_the_start_source_on_a_stored_history_is_not_a_change(engine: Engine) -> None:
+    """A history stored before the source columns existed gets them filled in place: no backup, no `desde`, so no
+    follow-up (ML re-freeze, metrics, markups) runs just for it."""
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 15, 9, 0), "25")
+    _recalcular(engine, SIN_SELL_IN)
+    w.run(engine, "UPDATE costo_si_pasos SET inicio_fuente = NULL, inicio_ref = NULL WHERE item_id = :i", i=SIN_SELL_IN)
+
+    resultado = _recalcular(engine, SIN_SELL_IN)
+
+    assert (resultado.desde, resultado.reemplazados) == (None, 0)
+    assert w.rows(engine, "SELECT count(*) FROM costo_si_backups WHERE item_id = :i", i=SIN_SELL_IN) == [(0,)]
+    assert _fuente_inicio(engine, SIN_SELL_IN)[0][0] == "lista"
+
+
+def test_l58_an_invoice_dated_the_same_day_as_the_list_row_keeps_the_list(engine: Engine) -> None:
+    """OPEN-2: on a tie the list row stays (GBP usually writes it when that same invoice is entered)."""
+    w.producto(engine, SIN_SELL_IN)
+    w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 10, 20, 15, 0), "40")
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert w.pasos(engine, SIN_SELL_IN)[0][-1] == D("40.00000")
+
+
+def test_l58_a_pre_start_invoice_in_pesos_converts_at_the_rate_of_its_date(engine: Engine) -> None:
+    """S4 without a Compras operation: ARS 45,000 on 10-20 at that day's rate 1,500 is USD 30 (stale list, L65)."""
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 3, 15, 9, 0), "25")
+    w.tipo_cambio(engine, date(2026, 10, 20), 1500)
+    w.factura(engine, SIN_SELL_IN, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "45000", previo=150, curr_id=1)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert w.pasos(engine, SIN_SELL_IN)[0][-1] == D("30.00000")
+
+
+def test_l58_a_suspicious_pre_start_invoice_price_never_becomes_the_start_and_is_logged(
+    engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """OPEN-3, L29's rule (below 1/10 or above 10x the list row it would replace): item 3700, list 1.606 and an
+    invoice at 0.0101 / u. The list stays; the invoice is logged for Compras."""
+    w.producto(engine, SIN_SELL_IN)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2025, 4, 23, 9, 0), "1.606")
+    ct = w.factura(engine, SIN_SELL_IN, date(2025, 12, 26), datetime(2026, 1, 13, 16), 3, "0.0101", previo=0)
+
+    with caplog.at_level("WARNING", logger="app.services.costo_si.fuentes"):
+        _recalcular(engine, SIN_SELL_IN)
+
+    assert w.pasos(engine, SIN_SELL_IN)[0][-1] == D("1.60600")
+    assert any(str(ct) in r.getMessage() and "suspicious" in r.getMessage() for r in caplog.records)
 
 
 # --- L22: a PC never has a history of its own; its cost is its components' sum, read at read time ------------------

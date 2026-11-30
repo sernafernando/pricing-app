@@ -67,6 +67,21 @@ const OWN_PARAMS = [
   ...Object.values(LISTS).map(([param]) => param),
 ];
 
+/**
+ * What a Métricas ML preset saves and applies besides its columns (L60/L61): every board param of the URL -- period,
+ * grouping, filters, channel, sort. The URL holds only what differs from the defaults (`writeMetricasUrl`), so a
+ * param present is a choice; another page's params are never a preset's.
+ */
+export const METRICAS_PRESET_PARAMS = OWN_PARAMS;
+
+/** The preset params of `params` (a URLSearchParams or a plain object), without empty values. */
+export function normalizeMetricasPresetParams(params) {
+  const entries = params instanceof URLSearchParams ? [...params.entries()] : Object.entries(params ?? {});
+  return Object.fromEntries(
+    entries.filter(([key, value]) => OWN_PARAMS.includes(key) && typeof value === 'string' && value !== ''),
+  );
+}
+
 const LISTING_SORT = 'listing_kind';
 
 /**

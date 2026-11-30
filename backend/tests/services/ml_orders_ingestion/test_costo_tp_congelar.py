@@ -262,6 +262,40 @@ class TestTpCostCombos:
         # The normal cost keeps using the combo's own cost.
         assert row.costo_unitario_ars == Decimal("100")
 
+    def test_a_variant_without_own_list8_price_nets_its_discount_component(self, db):
+        """A notebook variant (combo with a DESCUENTO item at -1) and no list-8
+        price of its own: the TP sum nets the discount, the costo SI rule."""
+        self._combo(db)
+        _producto(db, item_id=903, costo=5.0, codigo="NBDTO")
+        _componente(db, combo_id=500, componente_id=903, qty=-1)
+        _lista8(db, item_id=901, price=30)
+        _lista8(db, item_id=902, price=20)
+        _lista8(db, item_id=903, price=15)
+        db.commit()
+
+        congelar(db, order_id=26, items=[_item()])
+        db.commit()
+
+        row = _row(db, 26)
+        # 2 * 30 + 1 * 20 - 1 * 15 = 65
+        assert row.costo_tp_unitario_ars == Decimal("65")
+        assert row.costo_tp_fuente == FUENTE_TP_COMBO
+
+    def test_a_variant_whose_discount_has_no_list8_price_leaves_tp_null(self, db):
+        """Same as costo SI: a component without a price, the discount
+        included, makes the sum unknown -- never read as 0."""
+        self._combo(db)
+        _producto(db, item_id=903, costo=5.0, codigo="NBDTO")
+        _componente(db, combo_id=500, componente_id=903, qty=-1)
+        _lista8(db, item_id=901, price=30)
+        _lista8(db, item_id=902, price=20)
+        db.commit()
+
+        congelar(db, order_id=27, items=[_item()])
+        db.commit()
+
+        _assert_tp_null(_row(db, 27))
+
     def test_combo_with_a_component_missing_list8_leaves_tp_null(self, db):
         self._combo(db)
         _lista8(db, item_id=901, price=30)

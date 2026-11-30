@@ -48,6 +48,8 @@ vi.mock('../../services/api', () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(),
+    // The column layout saves (L60): answered with what was sent.
+    put: vi.fn((url, body) => Promise.resolve({ data: body })),
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
   },
   productosAPI: {
@@ -610,6 +612,46 @@ describe('Métricas ML board c/ SO (visual)', () => {
       scroller.scrollLeft = scroller.scrollWidth;
       await shot(`board-c-so-1440-${theme}-columns`, size);
       expect(overflowingCells(document.querySelector('table'))).toEqual([]);
+      screen.unmount();
+    });
+  }
+});
+
+describe('Métricas ML resizable columns (visual, L60)', () => {
+  beforeEach(() => {
+    api.get.mockReset();
+    api.get.mockImplementation((url) => Promise.resolve(routeGet(url)));
+    api.put.mockClear();
+  });
+
+  const drag = (grip, dx) => {
+    const box = grip.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
+    document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x + dx, clientY: y, pointerId: 1 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x + dx, clientY: y, pointerId: 1 }));
+  };
+  const widthOf = (selector) => Math.round(document.querySelector(selector).getBoundingClientRect().width);
+  const savedWidths = () => api.put.mock.calls.filter(([url]) => url === '/ml-publications/layouts/metricas').at(-1)?.[1]?.columns?.widths;
+
+  for (const theme of THEMES) {
+    it(`1440x900 ${theme}: dragging a header's edge sizes the whole column and is saved; the product column narrows too`, async () => {
+      const screen = await renderPage({ width: 1440, height: 900, theme });
+      const stockHead = 'thead th[aria-label="Stock"]';
+      const before = widthOf(stockHead);
+
+      drag(screen.getByRole('separator', { name: 'Ajustar ancho de Stock' }).element(), 120);
+      await expect.poll(() => widthOf(stockHead)).toBe(before + 120);
+      // Every cell of the column follows its header.
+      expect(widthOf('tbody td[data-col-id="stock"]')).toBe(before + 120);
+      await expect.poll(savedWidths, { timeout: 2000 }).toEqual({ stock: before + 120 });
+
+      const productBefore = widthOf('tbody td[data-col-id="producto"]');
+      drag(screen.getByRole('separator', { name: 'Ajustar ancho de Detalle / SKU / Marca' }).element(), -100);
+      await expect.poll(() => widthOf('tbody td[data-col-id="producto"]')).toBe(productBefore - 100);
+      expect(overflowingCells(document.querySelector('table'))).toEqual([]);
+      await shot(`board-1440-${theme}-resized`, { width: 1440, height: 900 });
       screen.unmount();
     });
   }

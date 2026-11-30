@@ -64,10 +64,11 @@ def _desglosado(item: str, comp: str, ct: str, grupo: str, *, en_grupo: bool) ->
             " AND d.it_isassociationgroup IS NOT NULL)"
         )
     return f"""(
-        EXISTS (SELECT 1 FROM combo_componentes cc WHERE cc.combo_item_id = {item})
+        EXISTS (SELECT 1 FROM combo_componentes cc WHERE cc.combo_item_id = {item} AND cc.cantidad > 0)
         AND NOT EXISTS (
+            /* the parts only, as costo_erp.combos_desglosados: a discount item (-1) is not a line to break it down */
             SELECT 1 FROM combo_componentes cc
-            WHERE cc.combo_item_id = {item}
+            WHERE cc.combo_item_id = {item} AND cc.cantidad > 0
               AND NOT EXISTS (
                   SELECT 1 FROM tb_item_transactions d
                   WHERE d.comp_id = {comp} AND d.ct_transaction = {ct} AND {alcance}
