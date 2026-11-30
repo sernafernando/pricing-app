@@ -58,16 +58,27 @@ def exigir_combos_disponibles(db: Session) -> None:
 
 
 def componentes_de(db: Session, combo_item_ids: Iterable[int]) -> dict[int, dict[int, Decimal]]:
-    """`{combo: {component: quantity}}` for these combos, in one query.
-    A combo with no stored components is absent from the result."""
+    """`{combo: {component: quantity}}` for these combos, in one query: the
+    parts only (positive quantities). A combo with no stored parts is absent
+    from the result."""
+    return _componentes(db, combo_item_ids, con_descuentos=False)
+
+
+def componentes_para_costo_de(db: Session, combo_item_ids: Iterable[int]) -> dict[int, dict[int, Decimal]]:
+    """Like `componentes_de`, for a reader that SUMS a cost: every stored row,
+    a notebook variant's discount item at its negative quantity included, so
+    the sum nets it (the costo SI rule, `costo_si.lote`)."""
+    return _componentes(db, combo_item_ids, con_descuentos=True)
+
+
+def _componentes(db: Session, combo_item_ids: Iterable[int], *, con_descuentos: bool) -> dict[int, dict[int, Decimal]]:
     ids = sorted(set(combo_item_ids))
     if not ids:
         return {}
-    rows = db.execute(
-        select(_T.c.combo_item_id, _T.c.componente_item_id, _T.c.cantidad).where(
-            _T.c.combo_item_id.in_(ids), _T.c.cantidad > 0
-        )
-    )
+    condiciones = [_T.c.combo_item_id.in_(ids)]
+    if not con_descuentos:
+        condiciones.append(_T.c.cantidad > 0)
+    rows = db.execute(select(_T.c.combo_item_id, _T.c.componente_item_id, _T.c.cantidad).where(*condiciones))
     out: dict[int, dict[int, Decimal]] = {}
     for combo, componente, cantidad in rows:
         out.setdefault(combo, {})[componente] = Decimal(str(cantidad))

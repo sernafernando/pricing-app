@@ -49,7 +49,7 @@ from app.models.item_cost_list import ItemCostList
 from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.producto import ProductoERP
 from app.models.publicacion_ml import PublicacionML
-from app.services.combos.componentes import combos_disponibles, componentes_de
+from app.services.combos.componentes import combos_disponibles, componentes_para_costo_de
 from app.services.costo_si import lote
 from app.services.ml_orders_ingestion.mapper import OrderItemOpsDTO
 from app.services.ml_orders_ingestion.recongelar_costo_si import (
@@ -304,12 +304,13 @@ def componentes_por_combo(db: Session, erp_ids: Sequence[int]) -> Dict[int, List
     callers.
 
     The bill of materials is the app-owned `combo_componentes`
-    (`app.services.combos.componentes`), the same one `prearmado` reads:
-    only positive quantities, a pair the ERP listed twice stored once with
-    the sum. It has no ERP company: the sync refuses a snapshot from more
+    (`app.services.combos.componentes.componentes_para_costo_de`): every
+    caller SUMS a cost over it, so a notebook variant's discount item comes
+    at its negative quantity and the sum nets it, the costo SI rule. A pair
+    the ERP listed twice is stored once with the sum. It has no ERP company: the sync refuses a snapshot from more
     than one company (`app.services.combos.fuente_erp`), which is where the
     old "never sum across companies" guard lives now."""
-    return {combo: sorted(componentes.items()) for combo, componentes in componentes_de(db, erp_ids).items()}
+    return {combo: sorted(componentes.items()) for combo, componentes in componentes_para_costo_de(db, erp_ids).items()}
 
 
 def _precios_lista8(db: Session, erp_ids: Sequence[int]) -> Tuple[Dict[int, Tuple[Decimal, str]], set]:
@@ -501,7 +502,9 @@ def _resolve_tp_cost(
 ) -> Optional[_ResolvedTpCost]:
     """The TP-Link cost for one product (D3: unchanged by costo SI): the
     product's OWN list-8 price first; failing that, for a combo, the sum of
-    its components' list-8 prices -- ALL OR NOTHING and NO RECURSION, same
+    its components' list-8 prices x quantity (a notebook variant's discount
+    item at -1 is netted, the costo SI rule; it needs its list-8 price like
+    any component) -- ALL OR NOTHING and NO RECURSION, same
     as the pre-costo-SI normal-cost combo sum was. Converted with the same `_convertir_a_ars`
     and the same once-per-call USD rate as the normal cost.
 
@@ -602,7 +605,7 @@ def congelar(db: Session, order_id: int, items: Sequence[OrderItemOpsDTO], fecha
     costos_si = _costos_en_fecha(db, sorted(erp_ids), fecha_venta)
     # Every bill of materials of the batch in ONE query: the combos the reader summed (their `fuente`; a PC is one
     # too, L22) and the TP list-8 combo composition below.
-    boms = componentes_de(db, erp_ids)
+    boms = componentes_para_costo_de(db, erp_ids)  # signed: the TP combo sum nets discount items
     combos_si = set(boms)
 
     precios_lista8, rechazados_lista8 = _precios_lista8(db, erp_ids)

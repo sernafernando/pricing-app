@@ -1,4 +1,4 @@
-"""Migration `20261126_combo_componentes_cantidad_negativa` on a real Postgres.
+"""Migration `20261130_combo_componentes_cantidad_negativa` on a real Postgres.
 
 Prod 2026-11-30: a notebook variant's discount component (-1, e.g. NBDTO512 in 4711636592352-1TWH) never reached
 `combo_componentes` (CHECK cantidad > 0), so its costo SI summed only the parts that add cost. A component may now be
@@ -23,7 +23,7 @@ from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
 _VERSIONS = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "alembic", "versions"
 )
-_REVISION = "20261126_combo_componentes_cantidad_negativa"
+_REVISION = "20261130_combo_componentes_cantidad_negativa"
 
 
 def _module():
@@ -83,7 +83,7 @@ def _insert(engine: Engine, componente: int, cantidad: str) -> None:
 
 def test_revises_the_current_head() -> None:
     module = _module()
-    assert (module.revision, module.down_revision) == (_REVISION, "20261130_catalog_competition_source")
+    assert (module.revision, module.down_revision) == (_REVISION, "20261126_costo_si_lista_mismo_dia")
 
 
 @pytest.mark.postgres
