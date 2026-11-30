@@ -5,7 +5,10 @@ webhook receiver (later PR) will call it too.
 Rules:
 - An order is written only when its payload is newer than the stored one (`updated_at` > `tn_orders.tn_updated_at`):
   an overlapping poll, a repeated page or an out-of-order delivery is a no-op.
-- Every write appends one `tn_order_events` row with the old/new status trio and the changed top-level keys.
+- Every write that changed something besides `updated_at` appends one `tn_order_events` row with the old/new status
+  trio and the changed top-level keys; personal data keys (contact_*, billing_*, addresses, customer) are recorded as
+  `{"changed": true}`, never with their values. An order whose `updated_at` can't be parsed is skipped, counted in
+  `sin_fecha` and logged.
 - Lines are replaced by the payload's lines, except `item_id`/`match_source`: once a line has a product it keeps it,
   so re-linking a TN variant later does not rewrite past sales.
 - A line's product: `tienda_nube_productos` by (product_id, variant_id) (it already carries the SKU match and the
@@ -15,7 +18,8 @@ Rules:
 
 from __future__ import annotations
 
-from datetime import datetime
+import logging
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -25,19 +29,29 @@ from sqlalchemy.orm import Session
 
 from app.models.tn_order import TnOrder, TnOrderEvent, TnOrderFulfillment, TnOrderItem
 
-TS_FORMAT = "%Y-%m-%dT%H:%M:%S%z"
+logger = logging.getLogger(__name__)
+
 # Keys that change on every write and say nothing about the order.
 _DIFF_IGNORED = {"updated_at"}
+# Personal data: an event records THAT it changed, never its values (the current values live only in `tn_orders`).
+_PII_KEYS = {"customer", "client_details", "shipping_address", "billing_address", "note"}
+_PII_PREFIXES = ("contact_", "billing_")
+
+
+def _is_pii(key: str) -> bool:
+    return key in _PII_KEYS or key.startswith(_PII_PREFIXES)
 
 
 def parse_ts(value: Any) -> datetime | None:
-    """TN timestamps: `2026-11-29T14:03:44+0000` (also `+00:00`)."""
+    """TN timestamps (`2026-11-29T14:03:44+0000`, also `+00:00`, `Z` or fractional seconds). A value without an
+    offset is UTC, as TN sends every timestamp."""
     if not value or not isinstance(value, str):
         return None
     try:
-        return datetime.strptime(value, TS_FORMAT)
+        parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _money(value: Any) -> Decimal | None:
@@ -175,7 +189,7 @@ def _diff(old: dict, new: dict) -> dict[str, Any]:
         before, after = old.get(key), new.get(key)
         if before == after:
             continue
-        if isinstance(before, (dict, list)) or isinstance(after, (dict, list)):
+        if _is_pii(key) or isinstance(before, (dict, list)) or isinstance(after, (dict, list)):
             changes[key] = {"changed": True}
         else:
             changes[key] = {"old": before, "new": after}
@@ -225,14 +239,25 @@ def resolver_productos(db: Session, rows: list[dict[str, Any]]) -> None:
 
 def upsert_orders(db: Session, orders: list[dict], *, source: str) -> dict[str, int]:
     """Writes the orders that are newer than what is stored. Does not commit. Returns counters for the job detail."""
+    counters = {
+        "recibidas": len(orders),
+        "nuevas": 0,
+        "actualizadas": 0,
+        "sin_cambios": 0,
+        "sin_fecha": 0,
+        "lineas_sin_producto": 0,
+    }
     latest: dict[int, dict] = {}
     for order in orders:
         if not isinstance(order, dict) or order.get("id") is None or parse_ts(order.get("updated_at")) is None:
+            # Never silent: without `updated_at` the order can't be ordered against what is stored.
+            counters["sin_fecha"] += 1
+            order_id = order.get("id") if isinstance(order, dict) else None
+            logger.warning("tn_orders: order %s skipped, unparseable updated_at", order_id)
             continue
         key = int(order["id"])
         if key not in latest or parse_ts(order["updated_at"]) > parse_ts(latest[key]["updated_at"]):
             latest[key] = order
-    counters = {"recibidas": len(orders), "nuevas": 0, "actualizadas": 0, "sin_cambios": 0, "lineas_sin_producto": 0}
     if not latest:
         return counters
 
@@ -311,20 +336,22 @@ def upsert_orders(db: Session, orders: list[dict], *, source: str) -> dict[str, 
                 )
             )
 
-        db.add(
-            TnOrderEvent(
-                tn_order_id=order_id,
-                source=source,
-                tn_updated_at=columns["tn_updated_at"],
-                status_old=before.status if before else None,
-                status_new=columns["status"],
-                payment_status_old=before.payment_status if before else None,
-                payment_status_new=columns["payment_status"],
-                shipping_status_old=before.shipping_status if before else None,
-                shipping_status_new=columns["shipping_status"],
-                diff=_diff(before.raw or {}, order) if before else None,
+        diff = _diff(before.raw or {}, order) if before else None
+        if before is None or diff:
+            db.add(
+                TnOrderEvent(
+                    tn_order_id=order_id,
+                    source=source,
+                    tn_updated_at=columns["tn_updated_at"],
+                    status_old=before.status if before else None,
+                    status_new=columns["status"],
+                    payment_status_old=before.payment_status if before else None,
+                    payment_status_new=columns["payment_status"],
+                    shipping_status_old=before.shipping_status if before else None,
+                    shipping_status_new=columns["shipping_status"],
+                    diff=diff,
+                )
             )
-        )
         counters["actualizadas" if before else "nuevas"] += 1
     db.flush()
     return counters

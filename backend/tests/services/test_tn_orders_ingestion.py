@@ -6,6 +6,7 @@ and each line mapped to our product without reading any ERP table."""
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -42,10 +43,34 @@ def test_tn_timestamps_parse_with_both_offset_shapes() -> None:
     assert parse_ts(None) is None and parse_ts("nope") is None
 
 
+def test_tn_timestamps_with_fractional_seconds_or_z_parse_and_naive_ones_are_utc() -> None:
+    assert parse_ts("2026-11-29T14:03:44.123+0000") == datetime(2026, 11, 29, 14, 3, 44, 123000, tzinfo=UTC)
+    assert parse_ts("2026-11-29T14:03:44Z") == datetime(2026, 11, 29, 14, 3, 44, tzinfo=UTC)
+    assert parse_ts("2026-11-29T14:03:44") == datetime(2026, 11, 29, 14, 3, 44, tzinfo=UTC)
+
+
+def test_an_order_with_an_unparseable_updated_at_is_counted_and_warned_never_dropped_silently(
+    tn_orders_pg, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="app.services.tn_orders_ingestion"):
+        counters = _upsert(tn_orders_pg, [tn_order(updated_at="ayer a la tarde"), tn_order(id=900002, number=502)])
+
+    assert counters["sin_fecha"] == 1 and counters["nuevas"] == 1
+    assert "900001" in caplog.text
+    assert [r["tn_order_id"] for r in _all(tn_orders_pg, "SELECT tn_order_id FROM tn_orders")] == [900002]
+
+
 def test_a_new_order_stores_payment_shipping_coupons_lines_fulfillments_and_a_first_event(tn_orders_pg) -> None:
     counters = _upsert(tn_orders_pg, [tn_order()], source="backfill")
 
-    assert counters == {"recibidas": 1, "nuevas": 1, "actualizadas": 0, "sin_cambios": 0, "lineas_sin_producto": 2}
+    assert counters == {
+        "recibidas": 1,
+        "nuevas": 1,
+        "actualizadas": 0,
+        "sin_cambios": 0,
+        "sin_fecha": 0,
+        "lineas_sin_producto": 2,
+    }
     order = _one(tn_orders_pg, "SELECT * FROM tn_orders WHERE tn_order_id = 900001")
     assert order["number"] == 501
     assert (order["status"], order["payment_status"], order["shipping_status"]) == ("open", "pending", "unpacked")
@@ -190,3 +215,53 @@ def test_the_poll_cursor_is_the_newest_stored_tn_update(tn_orders_pg) -> None:
 
     with Session(tn_orders_pg) as db:
         assert latest_tn_updated_at(db) == datetime(2026, 11, 30, 1, tzinfo=UTC)
+
+
+def test_a_bare_updated_at_bump_moves_the_cursor_but_appends_no_event(tn_orders_pg) -> None:
+    _upsert(tn_orders_pg, [tn_order()])
+
+    counters = _upsert(tn_orders_pg, [tn_order(updated_at="2026-11-30T09:00:00+0000")])
+
+    assert counters["actualizadas"] == 1
+    assert _one(tn_orders_pg, "SELECT tn_updated_at FROM tn_orders")["tn_updated_at"] == datetime(
+        2026, 11, 30, 9, tzinfo=UTC
+    )
+    assert _one(tn_orders_pg, "SELECT COUNT(*) AS n FROM tn_order_events")["n"] == 1
+
+
+def test_changed_personal_data_is_recorded_as_changed_without_its_values(tn_orders_pg) -> None:
+    _upsert(tn_orders_pg, [tn_order(billing_phone="1111", contact_phone="2222", shipping_address={"street": "A"})])
+
+    _upsert(
+        tn_orders_pg,
+        [
+            tn_order(
+                updated_at="2026-11-30T09:00:00+0000",
+                contact_email="otro@example.invalid",
+                contact_phone="3333",
+                contact_identification="99999999",
+                contact_name="Otro Nombre",
+                billing_phone="4444",
+                billing_address="Calle Inventada 1",
+                shipping_address={"street": "B"},
+                customer={"id": 3001, "email": "otro@example.invalid"},
+                status="closed",
+            )
+        ],
+    )
+
+    diff = _all(tn_orders_pg, "SELECT diff FROM tn_order_events ORDER BY id")[-1]["diff"]
+    for key in (
+        "contact_email",
+        "contact_phone",
+        "contact_identification",
+        "contact_name",
+        "billing_phone",
+        "billing_address",
+        "shipping_address",
+        "customer",
+    ):
+        assert diff[key] == {"changed": True}, key
+    assert diff["status"] == {"old": "open", "new": "closed"}
+    for value in ("otro@example.invalid", "3333", "99999999", "Otro Nombre", "4444", "Calle Inventada 1", "2222"):
+        assert value not in str(diff), value

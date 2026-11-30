@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from app.services import tn_orders_api
+from app.services import tn_api_pacer, tn_orders_api
 
 
 def _deadline() -> datetime:
@@ -20,8 +20,26 @@ def _orders(n: int, start: int = 0) -> list[dict]:
     return [{"id": start + i} for i in range(n)]
 
 
+class RecordingPacer:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def wait(self) -> None:
+        self.calls.append("wait")
+
+    def observe(self, response: httpx.Response) -> None:
+        self.calls.append(f"observe {response.status_code}")
+
+
 @pytest.fixture()
-def tn(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
+def pacer(monkeypatch: pytest.MonkeyPatch) -> RecordingPacer:
+    recording = RecordingPacer()
+    monkeypatch.setattr(tn_api_pacer, "pacer", recording)
+    return recording
+
+
+@pytest.fixture()
+def tn(monkeypatch: pytest.MonkeyPatch, pacer: RecordingPacer) -> list[tuple[str, dict]]:
     monkeypatch.setattr(tn_orders_api.settings, "TN_STORE_ID", "1")
     monkeypatch.setattr(tn_orders_api.settings, "TN_ACCESS_TOKEN", "t")
     return []
@@ -130,3 +148,13 @@ def test_without_credentials_it_refuses(monkeypatch: pytest.MonkeyPatch) -> None
 
     with pytest.raises(RuntimeError, match="no configurados"):
         tn_orders_api.fetch_orders(updated_at_min=None, deadline=_deadline())
+
+
+def test_every_request_waits_for_the_shared_pacer_and_reports_tn_bucket_to_it(
+    tn, pacer: RecordingPacer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(monkeypatch, tn, [httpx.Response(429), httpx.Response(200, json=_orders(1))])
+
+    tn_orders_api.fetch_orders(updated_at_min=None, deadline=_deadline(), sleep_fn=lambda _s: None)
+
+    assert pacer.calls == ["wait", "observe 429", "wait", "observe 200"]

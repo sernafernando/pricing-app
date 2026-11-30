@@ -2,7 +2,8 @@
 
 Same pagination and partial-fetch rule as the old cron script: an error after some pages returns what was fetched
 with `completo=False`, so the sync updates those products and inactivates nothing. Every request is bounded by the
-time left before `deadline`; running out of it also ends the fetch as partial.
+time left before `deadline`; running out of it also ends the fetch as partial. Every request first waits for the
+process-wide `tn_api_pacer` (~2 req/s, shared with the orders worker).
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from datetime import UTC, datetime
 import httpx
 
 from app.core.config import settings
+from app.services import tn_api_pacer
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,8 @@ def fetch_productos(*, deadline: datetime) -> tuple[list[dict], bool]:
     page = 1
     with httpx.Client() as client:
         while True:
+            # The pacer may hold us a moment: the time left is measured after it.
+            tn_api_pacer.pacer.wait()
             remaining = _segundos_restantes(deadline)
             if remaining < MIN_REQUEST_SECONDS:
                 logger.warning(
@@ -53,6 +57,7 @@ def fetch_productos(*, deadline: datetime) -> tuple[list[dict], bool]:
                     params={"page": page, "per_page": PER_PAGE},
                     timeout=min(REQUEST_TIMEOUT_SECONDS, remaining),
                 )
+                tn_api_pacer.pacer.observe(response)
                 response.raise_for_status()
             except httpx.HTTPError as exc:
                 logger.warning("tienda_nube.sync: page %s failed, partial fetch: %s", page, exc)

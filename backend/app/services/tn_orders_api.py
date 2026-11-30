@@ -5,7 +5,8 @@
 - TN answers a page past the end with 404 "Last page is N" (also when the filter matches nothing): that is the end of
   the list, not an error.
 - A 429 is a clean rejection (nothing happened on TN's side): retried honouring `Retry-After` (capped), else 1/2/4/8 s,
-  same budget as `tn_publish_core.batch`. Any other HTTP error, a timeout or running out of time before `deadline`
+  same budget as `tn_publish_core.batch`. Every request first waits for the process-wide `tn_api_pacer` (~2 req/s,
+  shared with the catalog sync). Any other HTTP error, a timeout or running out of time before `deadline`
   ends the fetch as partial (`completo=False`); the caller decides what a partial fetch is worth.
 """
 
@@ -19,6 +20,7 @@ from datetime import UTC, datetime
 import httpx
 
 from app.core.config import settings
+from app.services import tn_api_pacer
 from app.services.tn_publish_core.batch import (
     DEFAULT_BACKOFF_STEPS,
     MAX_RATE_LIMIT_ATTEMPTS,
@@ -76,6 +78,8 @@ def fetch_orders(
     rate_limited = 0
     with httpx.Client() as client:
         while True:
+            # The pacer may hold us a moment: the time left is measured after it.
+            tn_api_pacer.pacer.wait()
             remaining = _segundos_restantes(deadline)
             if remaining < MIN_REQUEST_SECONDS:
                 logger.warning(
@@ -94,6 +98,7 @@ def fetch_orders(
             except httpx.HTTPError as exc:
                 logger.warning("tienda_nube.orders: page %s failed, partial fetch: %s", page, exc)
                 return orders, False
+            tn_api_pacer.pacer.observe(response)
             if response.status_code == 429:
                 if rate_limited >= MAX_RATE_LIMIT_ATTEMPTS:
                     logger.warning("tienda_nube.orders: page %s still rate limited, partial fetch", page)
