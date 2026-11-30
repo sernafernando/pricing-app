@@ -4,7 +4,7 @@
  * jsdom, so a drag ends through the picker's own `onDragEnd` (captured per DndContext `id`), as a real one would.
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
-import { act, screen, waitFor, within, render } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import PublicacionesML from './PublicacionesML';
@@ -390,7 +390,8 @@ describe('S3: presets', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Tienda' }));
     expect(presetButton()).toHaveAccessibleName('Preset: Pausadas por precio (modificado)');
     await openPresets();
-    await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios en Pausadas por precio' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sobrescribir' }));
     await waitFor(() => expect(mlPublicationsPresetsAPI.update).toHaveBeenCalledTimes(1));
     const [id, body] = mlPublicationsPresetsAPI.update.mock.calls[0];
     expect(id).toBe(5);
@@ -461,6 +462,130 @@ describe('S3: presets', () => {
     await waitFor(() => expect(mlPublicationsPresetsAPI.remove).toHaveBeenCalledWith(5));
     await openPresets();
     expect(screen.queryByRole('button', { name: 'Aplicar Pausadas por precio' })).not.toBeInTheDocument();
+  });
+});
+
+// The width a `<col>` gives a column of the table, by its key ('' = its default).
+const colWidth = (key) => {
+  const index = order().indexOf(key);
+  return index < 0 ? undefined : screen.getByRole('table').querySelectorAll('colgroup col')[index].style.width;
+};
+const grip = (label) => screen.getByRole('separator', { name: `Ajustar ancho de ${label}` });
+// jsdom has no layout: every header measures 100 px when a drag or an arrow starts from it.
+const headersMeasure100 = () =>
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 100, height: 20, top: 0, left: 0, right: 100, bottom: 20, x: 0, y: 0 });
+
+describe('L60/L61: column widths in the layout and the presets', () => {
+  it('every column has a grip; a width is saved with the view layout (never in this browser) and back to default on a double click', async () => {
+    await page();
+    const leaves = screen.getByRole('table').querySelectorAll('thead th[data-column]');
+    expect(screen.getAllByRole('separator', { name: /^Ajustar ancho de / })).toHaveLength(leaves.length);
+    const rect = headersMeasure100();
+    grip('Tipo').focus();
+    expect(colWidth('tipo')).toBe('110px');
+    await userEvent.keyboard('{ArrowLeft}');
+    rect.mockRestore();
+    expect(colWidth('tipo')).toBe('90px');
+    await waitFor(() => expect(lastSave()?.[1].columns.widths).toEqual({ tipo: 90 }), { timeout: 2000 });
+    expect(lastSave()[0]).toBe('publicacion');
+    expect(Object.keys(localStorage).filter((key) => key.startsWith('pubml:colsizing'))).toEqual([]);
+    fireEvent.doubleClick(grip('Tipo'));
+    expect(colWidth('tipo')).toBe('110px');
+    await waitFor(() => expect(lastSave()[1].columns).not.toHaveProperty('widths'), { timeout: 2000 });
+  });
+
+  it('a layout saved with widths loads them; one saved before them loads every column at its default width', async () => {
+    mlPublicationsPresetsAPI.getLayout.mockResolvedValue({ columns: { visibility: {}, order: [], widths: { tipo: 210 } }, preset_activo_id: null });
+    await page();
+    await waitFor(() => expect(colWidth('tipo')).toBe('210px'));
+  });
+
+  it('resizing marks the preset modificado; Guardar cambios en <preset> asks in a dialog and only then overwrites it with the widths', async () => {
+    await page();
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar Pausadas por precio' }));
+    await waitFor(() => expect(presetButton()).toHaveAccessibleName('Preset: Pausadas por precio'));
+    const rect = headersMeasure100();
+    grip('Tienda').focus();
+    await userEvent.keyboard('{ArrowLeft}');
+    rect.mockRestore();
+    expect(presetButton()).toHaveAccessibleName('Preset: Pausadas por precio (modificado)');
+
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios en Pausadas por precio' }));
+    expect(screen.getByText('Guardar cambios en el preset')).toBeInTheDocument();
+    expect(screen.getByText(/^¿Sobrescribir/)).toHaveTextContent(
+      '¿Sobrescribir Pausadas por precio con las columnas, anchos y filtros que ves ahora? Es compartido: cambia para todos.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByText('Guardar cambios en el preset')).not.toBeInTheDocument();
+    expect(mlPublicationsPresetsAPI.update).not.toHaveBeenCalled();
+    expect(presetButton()).toHaveAccessibleName('Preset: Pausadas por precio (modificado)');
+
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios en Pausadas por precio' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sobrescribir' }));
+    await waitFor(() => expect(mlPublicationsPresetsAPI.update).toHaveBeenCalledTimes(1));
+    const [id, body] = mlPublicationsPresetsAPI.update.mock.calls[0];
+    expect(id).toBe(5);
+    expect(body.payload.columns.widths).toEqual({ tienda: 90 });
+    expect(body.payload.params).toEqual(SHARED.payload.params);
+    await waitFor(() => expect(presetButton()).toHaveAccessibleName('Preset: Pausadas por precio'));
+    expect(screen.queryByText('Guardar cambios en el preset')).not.toBeInTheDocument();
+  });
+
+  it('a failed overwrite says so and keeps the dialog open', async () => {
+    mlPublicationsPresetsAPI.update.mockRejectedValue(httpError(403));
+    await page();
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar Mío' }));
+    await openPicker();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Tienda' }));
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios en Mío' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sobrescribir' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText('Guardar cambios en el preset')).toBeInTheDocument();
+    expect(presetButton()).toHaveAccessibleName('Preset: Mío (modificado)');
+  });
+
+  it('a shared preset the user may not edit offers no overwrite, only Guardar como nuevo', async () => {
+    await page();
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar Del equipo' }));
+    const rect = headersMeasure100();
+    grip('Tipo').focus();
+    await userEvent.keyboard('{ArrowRight}');
+    rect.mockRestore();
+    expect(presetButton()).toHaveAccessibleName('Preset: Del equipo (modificado)');
+    await openPresets();
+    expect(screen.queryByRole('button', { name: /^Guardar cambios/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guardar como nuevo' })).toBeInTheDocument();
+  });
+
+  it('applying a preset with widths sizes its columns; an old preset without widths puts them back to default; a new one saves them', async () => {
+    const sized = { ...SHARED, payload: { ...SHARED.payload, columns: { ...SHARED.payload.columns, widths: { tienda: 333 } } } };
+    mlPublicationsPresetsAPI.list.mockResolvedValue([sized, OTHERS_SHARED, PERSONAL]);
+    await page();
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar Pausadas por precio' }));
+    await waitFor(() => expect(colWidth('tienda')).toBe('333px'));
+    expect(presetButton()).toHaveAccessibleName('Preset: Pausadas por precio');
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar Mío' }));
+    await waitFor(() => expect(presetButton()).toHaveAccessibleName('Preset: Mío'));
+    expect(colWidth('tienda')).not.toBe('333px');
+
+    const rect = headersMeasure100();
+    grip('Tipo').focus();
+    await userEvent.keyboard('{ArrowRight}');
+    rect.mockRestore();
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar como nuevo' }));
+    await userEvent.type(screen.getByLabelText('Nombre'), 'Anchos');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(mlPublicationsPresetsAPI.create).toHaveBeenCalledTimes(1));
+    expect(mlPublicationsPresetsAPI.create.mock.calls[0][0].payload.columns.widths).toEqual({ tipo: 110 });
   });
 });
 

@@ -131,3 +131,74 @@ describe('Auditoría', () => {
     expect(keys(result.current.arrange(COLUMNS))).toEqual(['titulo', 'unidades_7d', 'unidades_30d']);
   });
 });
+
+describe('widths (L60)', () => {
+  it('every visible column is resizable and starts at its default width', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.widths).toEqual({});
+    expect(result.current.arrange(COLUMNS).every((column) => column.resizable && column.minWidth >= 40)).toBe(true);
+  });
+
+  it('a drag is shown at every step and saved once with the layout, in whole px inside the server range', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    vi.useFakeTimers();
+    act(() => result.current.resize('tipo', 150));
+    act(() => result.current.resize('tipo', 180.4));
+    expect(result.current.widths).toEqual({ tipo: 180 });
+    act(() => result.current.resize('codigo', 5000));
+    expect(mlPublicationsPresetsAPI.saveLayout).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(SAVE_DELAY_MS));
+    expect(mlPublicationsPresetsAPI.saveLayout).toHaveBeenCalledTimes(1);
+    expect(mlPublicationsPresetsAPI.saveLayout.mock.calls[0][1].columns.widths).toEqual({ tipo: 180, codigo: 2000 });
+  });
+
+  it('a width back to default (double click) leaves the column out; with none left, the layout has no widths', async () => {
+    mlPublicationsPresetsAPI.getLayout.mockResolvedValue({
+      columns: { visibility: {}, order: [], widths: { tipo: 200, ya_no_existe: 90 } },
+      preset_activo_id: null,
+    });
+    const { result } = setup();
+    await waitFor(() => expect(result.current.widths).toEqual({ tipo: 200 }));
+    vi.useFakeTimers();
+    act(() => result.current.resize('tipo', null));
+    expect(result.current.widths).toEqual({});
+    await act(async () => vi.advanceTimersByTime(SAVE_DELAY_MS));
+    // The width of a column this view does not show now is kept for when it does.
+    expect(mlPublicationsPresetsAPI.saveLayout.mock.calls[0][1].columns.widths).toEqual({ ya_no_existe: 90 });
+  });
+
+  it('a layout saved before the widths loads with every column at its default width', async () => {
+    mlPublicationsPresetsAPI.getLayout.mockResolvedValue({ columns: { visibility: { codigo: true }, order: ['titulo', 'codigo'] }, preset_activo_id: null });
+    const { result } = setup();
+    await waitFor(() => expect(result.current.visibility.codigo).toBe(true));
+    expect(result.current.widths).toEqual({});
+    expect(result.current.current).not.toHaveProperty('widths');
+  });
+
+  it('with no widths on the server, starts from the first-column width this browser kept before', async () => {
+    localStorage.setItem('pubml:colsizing:lista', JSON.stringify({ titulo: 520 }));
+    localStorage.setItem('pubml:colsizing:producto', JSON.stringify({ titulo: 610 }));
+    const { result, rerender } = setup('precios');
+    await waitFor(() => expect(result.current.widths).toEqual({ titulo: 520 }));
+    rerender({ vista: 'producto' });
+    await waitFor(() => expect(result.current.widths).toEqual({ titulo: 610 }));
+  });
+
+  it('widths on the server win over the ones this browser kept', async () => {
+    localStorage.setItem('pubml:colsizing:lista', JSON.stringify({ titulo: 520 }));
+    mlPublicationsPresetsAPI.getLayout.mockResolvedValue({ columns: { visibility: {}, order: [], widths: { tipo: 99 } }, preset_activo_id: null });
+    const { result } = setup();
+    await waitFor(() => expect(result.current.widths).toEqual({ tipo: 99 }));
+  });
+
+  it('matches tells a saved layout with other widths (or none) from what is on screen', async () => {
+    mlPublicationsPresetsAPI.getLayout.mockResolvedValue({ columns: { visibility: {}, order: [], widths: { tipo: 120 } }, preset_activo_id: null });
+    const { result } = setup();
+    await waitFor(() => expect(result.current.widths).toEqual({ tipo: 120 }));
+    expect(result.current.matches({ visibility: {}, order: [], widths: { tipo: 120 } })).toBe(true);
+    expect(result.current.matches({ visibility: {}, order: [], widths: { tipo: 121 } })).toBe(false);
+    expect(result.current.matches({ visibility: {}, order: [] })).toBe(false);
+  });
+});

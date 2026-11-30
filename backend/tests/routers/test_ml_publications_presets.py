@@ -303,6 +303,44 @@ class TestLayouts:
         assert response.status_code == 422
         assert _count(db, MlPublicacionesLayout) == 0
 
+    def test_widths_roundtrip_with_the_layout(self, client, db, cast):
+        columns = {**COLUMNS, "widths": {"titulo": 520, "markup": 40, "ventas_30d": 2000}}
+        body = {"columns": columns, "preset_activo_id": None}
+
+        response = client.put(f"{LAYOUTS}/publicacion", headers=cast["ana"], json=body)
+
+        assert response.status_code == 200
+        assert response.json() == body
+        assert client.get(f"{LAYOUTS}/publicacion", headers=cast["ana"]).json() == body
+        assert _layout(db, cast["ids"]["ana"], "publicacion").column_layout == columns
+
+    def test_a_layout_saved_before_widths_reads_back_unchanged(self, client, db, cast):
+        """Rows stored before the widths existed hold only visibility and order: they keep reading the same."""
+        client.put(f"{LAYOUTS}/publicacion", headers=cast["ana"], json={"columns": COLUMNS, "preset_activo_id": None})
+
+        assert _layout(db, cast["ids"]["ana"], "publicacion").column_layout == COLUMNS
+        assert client.get(f"{LAYOUTS}/publicacion", headers=cast["ana"]).json()["columns"] == COLUMNS
+
+    @pytest.mark.parametrize(
+        "widths",
+        [
+            {"titulo": 39},  # under the minimum
+            {"titulo": 2001},  # over the maximum
+            {"titulo": "300"},  # not a number
+            {"titulo": 300.5},  # not whole
+            {"titulo": True},  # a bool is no width
+            {"Titulo": 300},  # bad key
+            {f"c{i}": 100 for i in range(201)},  # too many entries
+        ],
+    )
+    def test_an_invalid_width_is_422_and_nothing_stored(self, client, db, cast, widths):
+        columns = {**COLUMNS, "widths": widths}
+        response = client.put(
+            f"{LAYOUTS}/publicacion", headers=cast["ana"], json={"columns": columns, "preset_activo_id": None}
+        )
+        assert response.status_code == 422
+        assert _count(db, MlPublicacionesLayout) == 0
+
 
 # --------------------------------------------------------------------------------------------------------------
 # Presets: visibility and ownership
@@ -400,6 +438,23 @@ class TestPresetWrites:
         stored = _preset(db, preset["id"])
         assert stored.nombre == "Nuevo"
         assert stored.payload == new_payload
+
+    def test_owner_overwrites_with_widths_and_an_old_preset_keeps_reading(self, client, db, cast):
+        old = _created(client, cast["ana"], nombre="Viejo")
+        preset = _created(client, cast["ana"])
+        columns = {**COLUMNS, "widths": {"titulo": 360}}
+        new_payload = {"columns": columns, "params": PAYLOAD["params"]}
+
+        response = client.put(f"{PRESETS}/{preset['id']}", headers=cast["ana"], json={"payload": new_payload})
+
+        assert response.status_code == 200
+        assert response.json()["payload"] == new_payload
+        assert _preset(db, preset["id"]).payload == new_payload
+        by_id = {item["id"]: item for item in _list(client, cast["ana"])}
+        assert by_id[preset["id"]]["payload"] == new_payload
+        # A preset saved without widths lists exactly as it was stored.
+        assert by_id[old["id"]]["payload"] == PAYLOAD
+        assert _preset(db, old["id"]).payload == PAYLOAD
 
     def test_owner_deletes(self, client, db, cast):
         preset = _created(client, cast["ana"])

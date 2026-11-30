@@ -1,38 +1,65 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { mlPublicationsPresetsAPI } from '../services/mlPublicationsPresets';
 import {
+  clampWidth,
   layoutMatches,
   layoutPayload,
   resolveOrder,
   resolveVisibility,
+  resolveWidths,
   sanitizeLayout,
 } from '../components/publicacionesMl/presets/columnLayout';
 
 /**
  * The column layout of each Publicaciones ML view, per user and on the server (pubml-columnas-presets S1, S2): which
- * columns show and in which order, plus the preset last applied (`preset_activo_id`).
+ * columns show, in which order and how wide (L60), plus the preset last applied (`preset_activo_id`).
  *
  * Split in two because the page needs the stored state long before it knows its columns (the remembered preset may
  * change the URL before the rows are asked): `useLayoutStore(vista)` loads and saves, `layoutView(store, columns,
  * defaults)` reads it over the columns the view has right now. `useColumnLayout` is both at once.
  */
 
-// A burst of picker clicks is one save.
+// The least a dragged column takes (px): the server's floor is lower, this keeps a header readable.
+const MIN_RESIZE_WIDTH = 56;
+
+// A burst of picker clicks (or a column drag) is one save.
 export const SAVE_DELAY_MS = 600;
 
 // Before the server kept it, the Auditoría view remembered its hidden columns in this browser (auditoria-stock L6):
 // with nothing on the server, that is where the user left it.
 const AUDIT_LEGACY_KEY = 'publicaciones-ml.auditoria.columnas-ocultas';
 
-function legacySeed(vista) {
-  if (vista !== 'auditoria') return null;
+// Before the widths went into the layout, the first column's width lived in this browser, one key per table
+// (pubml-tabla-columnas S5). A layout with no widths on the server starts from it; the next save takes it there.
+export const LEGACY_WIDTH_KEYS = {
+  publicacion: 'pubml:colsizing:lista',
+  precios: 'pubml:colsizing:lista',
+  producto: 'pubml:colsizing:producto',
+  agrupado: 'pubml:colsizing:agrupado',
+};
+
+function readJson(key) {
   try {
-    const hidden = JSON.parse(localStorage.getItem(AUDIT_LEGACY_KEY));
-    if (!Array.isArray(hidden) || hidden.length === 0) return null;
-    return sanitizeLayout({ visibility: Object.fromEntries(hidden.map((key) => [key, false])), order: [] });
+    return JSON.parse(localStorage.getItem(key));
   } catch {
     return null;
   }
+}
+
+function legacyHidden(vista) {
+  if (vista !== 'auditoria') return null;
+  const hidden = readJson(AUDIT_LEGACY_KEY);
+  if (!Array.isArray(hidden) || hidden.length === 0) return null;
+  return sanitizeLayout({ visibility: Object.fromEntries(hidden.map((key) => [key, false])), order: [] });
+}
+
+/** The server's layout, or what this browser kept before it did (hidden audit columns, the first column's width). */
+function withLegacy(vista, columns) {
+  const layout = columns ?? legacyHidden(vista);
+  if (layout?.widths || !LEGACY_WIDTH_KEYS[vista]) return layout;
+  const widths = readJson(LEGACY_WIDTH_KEYS[vista]);
+  const seeded = sanitizeLayout({ ...(layout ?? { visibility: {}, order: [] }), widths });
+  return seeded?.widths ? seeded : layout;
 }
 
 const NOT_LOADED = { columns: null, presetId: null, loaded: false };
@@ -62,10 +89,10 @@ export function useLayoutStore(vista) {
       .then((data) => {
         if (cancelled) return;
         const presetId = Number.isInteger(data?.preset_activo_id) ? data.preset_activo_id : null;
-        setState({ vista, columns: sanitizeLayout(data?.columns) ?? legacySeed(vista), presetId, loaded: true });
+        setState({ vista, columns: withLegacy(vista, sanitizeLayout(data?.columns)), presetId, loaded: true });
       })
       .catch(() => {
-        if (!cancelled) setState({ vista, columns: legacySeed(vista), presetId: null, loaded: true });
+        if (!cancelled) setState({ vista, columns: withLegacy(vista, null), presetId: null, loaded: true });
       });
     return () => {
       cancelled = true;
@@ -92,26 +119,37 @@ export function useLayoutStore(vista) {
 
 /**
  * The store read over `columns` (the view's, in default order, each `{ key, group?, label?, header? }`; the first one
- * is fixed): the effective `visibility` and `order`, `arrange(cols)` (the visible ones in order), the kit
- * ColumnPicker's `pickerTable`, and the writes `reorder`, `reset`, `applyLayout`, `setPresetId`. `current` is the
- * layout as a preset saves it; `matches(saved)` whether a saved layout shows exactly what is on screen.
+ * is fixed): the effective `visibility`, `order` and `widths`, `arrange(cols)` (the visible ones in order, each
+ * resizable), the kit ColumnPicker's `pickerTable`, and the writes `reorder`, `resize`, `reset`, `applyLayout`,
+ * `setPresetId`. `current` is the layout as a preset saves it; `matches(saved)` whether a saved layout shows exactly
+ * what is on screen.
  */
 export function layoutView(store, columns, defaults = {}) {
   const saved = store.columns;
   const visibility = resolveVisibility(columns, defaults, saved?.visibility);
   const order = resolveOrder(columns, saved?.order);
+  const widths = resolveWidths(columns, saved?.widths);
   const fixedKey = columns[0]?.key;
   const current = layoutPayload(saved, visibility, order);
   const byKey = new Map(columns.map((column) => [column.key, column]));
 
-  const write = (nextVisibility, nextOrder) => store.save(layoutPayload(saved, nextVisibility, nextOrder), store.presetId);
+  const write = (nextVisibility, nextOrder, nextWidths = saved?.widths) =>
+    store.save(layoutPayload(saved, nextVisibility, nextOrder, nextWidths), store.presetId);
   const toggle = (key) => write({ ...visibility, [key]: !visibility[key] }, order);
 
+  // Every column the user sees gets the header grip (L60); none goes under the server's minimum width.
   const arrange = (cols) => {
     const own = new Map(cols.map((column) => [column.key, column]));
     return resolveOrder(cols, order)
       .map((key) => own.get(key))
-      .filter((column) => visibility[column.key] !== false);
+      .filter((column) => visibility[column.key] !== false)
+      .map((column) => ({ ...column, resizable: true, minWidth: Math.max(column.minWidth ?? 0, MIN_RESIZE_WIDTH) }));
+  };
+
+  // A drag reports every step: the store shows each at once and writes the last one after the pause.
+  const resize = (key, width) => {
+    const { [key]: _dropped, ...rest } = saved?.widths ?? {};
+    write(visibility, order, width == null ? rest : { ...rest, [key]: clampWidth(width) });
   };
 
   const pickerTable = {
@@ -139,15 +177,17 @@ export function layoutView(store, columns, defaults = {}) {
     presetId: store.presetId,
     visibility,
     order,
+    widths,
     current,
     arrange,
     pickerTable,
     reorder,
+    resize,
     // "Restablecer": the view's defaults and no preset, saved right away.
     reset: () => store.save(null, null, { immediate: true }),
     applyLayout: (layout, presetId) => store.save(sanitizeLayout(layout), presetId),
     setPresetId: (presetId) => store.save(saved, presetId),
-    matches: (layout) => layoutMatches(columns, defaults, layout, visibility, order),
+    matches: (layout) => layoutMatches(columns, defaults, layout, visibility, order, widths),
   };
 }
 

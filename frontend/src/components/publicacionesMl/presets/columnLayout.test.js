@@ -3,7 +3,16 @@
  * group, whatever the server kept.
  */
 import { describe, it, expect } from 'vitest';
-import { columnBlocks, layoutPayload, mergeOrder, resolveOrder, resolveVisibility } from './columnLayout';
+import {
+  columnBlocks,
+  layoutMatches,
+  layoutPayload,
+  mergeOrder,
+  resolveOrder,
+  resolveVisibility,
+  resolveWidths,
+  sanitizeLayout,
+} from './columnLayout';
 
 const COLUMNS = [
   { key: 'titulo' },
@@ -106,5 +115,42 @@ describe('layoutPayload within the server limit of 200 keys', () => {
     expect(payload.order).toHaveLength(200);
     expect(order.every((key) => payload.order.includes(key))).toBe(true);
     expect(payload.order.filter((key) => order.includes(key))).toEqual(order);
+  });
+});
+
+describe('widths (L60)', () => {
+  it('sanitizeLayout keeps whole widths inside 40..2000 under valid keys, and no widths key when none is left', () => {
+    expect(
+      sanitizeLayout({
+        visibility: {},
+        order: [],
+        widths: { titulo: 520, tipo: 39, precio: 2001, codigo: 120.5, stock_erp: '90', stock_full: true, Bad: 100, unidades_7d: 40 },
+      }),
+    ).toEqual({ visibility: {}, order: [], widths: { titulo: 520, unidades_7d: 40 } });
+    expect(sanitizeLayout({ visibility: {}, order: [], widths: { tipo: 10 } })).toEqual({ visibility: {}, order: [] });
+    expect(sanitizeLayout({ visibility: {}, order: [] })).toEqual({ visibility: {}, order: [] });
+  });
+
+  it('resolveWidths reads only the columns the view has', () => {
+    expect(resolveWidths(COLUMNS, { tipo: 90, ya_no_existe: 300 })).toEqual({ tipo: 90 });
+    expect(resolveWidths(COLUMNS, undefined)).toEqual({});
+  });
+
+  it('layoutPayload saves the widths given (the saved ones by default) and leaves the key out with none', () => {
+    const saved = { visibility: {}, order: [], widths: { tipo: 90 } };
+    expect(layoutPayload(saved, { titulo: true }, ['titulo']).widths).toEqual({ tipo: 90 });
+    expect(layoutPayload(saved, { titulo: true }, ['titulo'], { tipo: 90, precio: 150 }).widths).toEqual({ tipo: 90, precio: 150 });
+    expect(layoutPayload(saved, { titulo: true }, ['titulo'], {})).not.toHaveProperty('widths');
+    expect(layoutPayload(null, { titulo: true }, ['titulo'])).not.toHaveProperty('widths');
+  });
+
+  it('layoutMatches compares the widths too; an old layout without them matches columns at their default width', () => {
+    const visibility = resolveVisibility(COLUMNS);
+    const order = resolveOrder(COLUMNS, []);
+    const old = { visibility: {}, order: [] };
+    expect(layoutMatches(COLUMNS, {}, old, visibility, order)).toBe(true);
+    expect(layoutMatches(COLUMNS, {}, old, visibility, order, { tipo: 90 })).toBe(false);
+    expect(layoutMatches(COLUMNS, {}, { ...old, widths: { tipo: 90 } }, visibility, order, { tipo: 90 })).toBe(true);
+    expect(layoutMatches(COLUMNS, {}, { ...old, widths: { tipo: 90 } }, visibility, order)).toBe(false);
   });
 });
