@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { errorText } from '../../pricing/priceWrites';
 import { promocionesAPI } from '../../../services/api';
 import { promoDisplayPrice } from '../../promociones/promoDisplayPrice';
-import { catalogSnapshotIsFresh, minRivalPriceArs } from './catalogSnapshot';
+import { c2DesdeSnapshot, catalogSnapshotIsFresh } from './catalogSnapshot';
 import {
   baselinePromo,
   hasPickedSlot,
@@ -103,6 +103,7 @@ export function useMejoresCandidatas({
           statusQuoPromo != null ? Number(promoDisplayPrice(statusQuoPromo)) : Number(baselinePrice);
         let minRivalPrice = null;
         let c2BuscaGanar = false;
+        let c2Inclusive = false;
         if (criterios.c2_activo) {
           try {
             const snapRes = await promocionesAPI.getCompetenciaCatalogo(itemId);
@@ -112,9 +113,13 @@ export function useMejoresCandidatas({
               minRivalPrice = null;
               c2BuscaGanar = false;
             } else {
-              const sameBucket = snapshot?.same_bucket || [];
-              minRivalPrice = minRivalPriceArs(sameBucket, itemId, criterios.sellers_excluidos || []);
-              c2BuscaGanar = minRivalPrice != null && !(comparePrice < minRivalPrice);
+              // Full list or base data (price to win), same rules as the backend.
+              ({ minRivalPrice, c2BuscaGanar, c2Inclusive } = c2DesdeSnapshot(
+                snapshot,
+                itemId,
+                criterios.sellers_excluidos || [],
+                comparePrice,
+              ));
             }
           } catch {
             minRivalPrice = null;
@@ -134,6 +139,7 @@ export function useMejoresCandidatas({
           c2SoloMarkupPositivo: criterios.c2_solo_markup_positivo !== false,
           c2BuscaGanar,
           minRivalPrice,
+          c2Inclusive,
         });
         setSlots(hasPickedSlot(picked) ? picked : null);
         onSuggestedRef.current?.(slotEntries(picked).map(([, promo]) => promo.promotion_id));

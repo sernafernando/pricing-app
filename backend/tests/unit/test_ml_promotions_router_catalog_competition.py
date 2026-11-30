@@ -319,12 +319,14 @@ class TestMlBlock:
         assert body["fetch_status"] == "error"
         assert body["ml_blocked_since"].startswith("2026-11-23T17:22:42")
 
-    def test_closed_breaker_keeps_the_latest_row_and_no_block_date(self, client: TestClient, db) -> None:
+    def test_closed_breaker_also_serves_the_last_ok_snapshot_without_a_block_date(self, client: TestClient, db) -> None:
+        """Same snapshot as C2 reads (the newest ok one), so the panel and the hay_mejores flag agree."""
         self._rows(db, "MLA702")
 
         body = self._get(client, "MLA702")
 
-        assert body["fetch_status"] == "error"
+        assert body["fetch_status"] == "ok"
+        assert body["fecha_consulta"].startswith("2026-11-22")
         assert body["ml_blocked_since"] is None
 
     def test_refresh_while_blocked_answers_with_the_last_ok_snapshot(self, client: TestClient, db) -> None:
@@ -348,3 +350,72 @@ class TestMlBlock:
         assert body["fetch_status"] == "ok"
         assert body["fecha_consulta"].startswith("2026-11-22")
         assert body["ml_blocked_since"].startswith("2026-11-23T17:22:42")
+
+
+class TestBaseData:
+    """Snapshot built from price_to_win + buy-box winner (no ranking): the panel gets the winner
+    and the price to win, and no competitor list."""
+
+    def _get(self, client: TestClient, mla: str) -> dict:
+        with patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(allowed=True)):
+            response = client.get(f"/api/promociones/catalogo-competencia/{mla}")
+        assert response.status_code == 200
+        return response.json()
+
+    def test_base_row_returns_winner_and_price_to_win(self, client: TestClient, db) -> None:
+        db.add(
+            MLCatalogCompetition(
+                mla="MLA1",
+                fecha_consulta=datetime(2026, 11, 30, 12, 0, tzinfo=UTC),
+                fetch_status="ok",
+                source="price_to_win",
+                our_item_id="MLA1",
+                our_price=2738514,
+                our_currency_id="ARS",
+                ptw_status="competing",
+                price_to_win=1363327,
+                price_to_win_ars=1363327,
+                competitors=[
+                    {
+                        "item_id": "MLA2866677164",
+                        "seller_id": "777",
+                        "price": 1128109.03,
+                        "currency_id": "ARS",
+                        "price_ars": 1128109.03,
+                        "is_winner": True,
+                    }
+                ],
+                competitor_count=1,
+            )
+        )
+        db.commit()
+
+        body = self._get(client, "MLA1")
+
+        assert body["source"] == "price_to_win"
+        assert body["ptw_status"] == "competing"
+        assert body["price_to_win_ars"] == 1363327
+        assert body["winner"]["item_id"] == "MLA2866677164"
+        assert body["winner"]["seller_id"] == "777"
+        assert body["same_bucket"] == []
+        assert body["undercutting"] == []
+
+    def test_full_list_row_has_no_winner_block(self, client: TestClient, db) -> None:
+        db.add(
+            MLCatalogCompetition(
+                mla="MLA2",
+                fecha_consulta=datetime(2026, 11, 30, 12, 0, tzinfo=UTC),
+                fetch_status="ok",
+                our_item_id="MLA2",
+                our_price=1000.0,
+                competitors=[],
+                competitor_count=0,
+            )
+        )
+        db.commit()
+
+        body = self._get(client, "MLA2")
+
+        assert body["source"] == "items_api"
+        assert body["winner"] is None
+        assert body["ptw_status"] is None

@@ -455,6 +455,7 @@ class TestRefrescarCompetenciaCatalogo:
         client.get_catalog_competition = AsyncMock(
             return_value={"status": "error", "detail": "HTTP 403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES"}
         )
+        client.get_price_to_win = AsyncMock(return_value=None)
 
         with (
             patch("app.services.ml_catalog_competition_service.ml_webhook_client", client),
@@ -463,7 +464,9 @@ class TestRefrescarCompetenciaCatalogo:
             breaker.is_block_detail.side_effect = lambda d: "PA_UNAUTHORIZED" in (d or "")
             rows = _run(refrescar_competencia_catalogo(db, ["MLA_BLK"]))
 
-        assert rows[0].error_detail == "HTTP 403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES"
+        # The block sends the MLA to BASE data (test_catalog_competition_base_data); here it has none.
+        assert rows[0].source == "price_to_win"
+        assert rows[0].error_detail == "price_to_win unavailable"
         breaker.record_blocked.assert_called_once()
         assert breaker.record_blocked.call_args.args[0] is db
         breaker.record_reachable.assert_not_called()
