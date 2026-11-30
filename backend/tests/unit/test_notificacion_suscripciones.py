@@ -184,6 +184,19 @@ class TestGuardarSuscripcion:
         row = db.get(NotificacionSuscripcion, (users["h1"].id, TIPO))
         assert row.recibir is False and row.actualizado_por_id == users["h2"].id
 
+    def test_muting_a_tipo_he_does_not_get_by_default_still_marks_his_unread_read(self, db, users) -> None:
+        """The outsider lacks the permission (default: not received), so no row is stored, but his old unread
+        rows of the tipo (from before he lost it) still go read."""
+        db.add(Notificacion(user_id=users["outsider"].id, tipo=TIPO, mensaje="viejo", leida=False))
+        db.flush()
+        marcadas = suscripciones.guardar_suscripcion(
+            db, usuario=users["outsider"], tipo=TIPO, recibir=False, actor=users["h1"]
+        )
+        db.flush()
+        assert marcadas == 1
+        assert db.get(NotificacionSuscripcion, (users["outsider"].id, TIPO)) is None
+        assert db.query(Notificacion).filter(Notificacion.leida.is_(False)).count() == 0
+
     def test_setting_the_default_value_removes_the_override(self, db, users) -> None:
         _sub(db, users["h1"], TIPO, False)
         suscripciones.guardar_suscripcion(db, usuario=users["h1"], tipo=TIPO, recibir=True, actor=users["h1"])

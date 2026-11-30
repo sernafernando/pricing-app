@@ -12,8 +12,8 @@ _REVISION = "20261126_notificacion_suscripciones"
 CODIGOS = ["notificaciones.gestionar", "notificaciones.gestionar_propias"]
 
 
-def test_it_sits_on_top_of_the_erp_triggers_migration() -> None:
-    assert _script().get_revision(_REVISION).down_revision == "20261126_costo_si_triggers_erp"
+def test_it_sits_on_top_of_the_cobranza_adjuntos_migration() -> None:
+    assert _script().get_revision(_REVISION).down_revision == "20261126_tactical_cobranza_adjuntos"
 
 
 def _base_tables(eng, *, with_gabe: bool) -> None:

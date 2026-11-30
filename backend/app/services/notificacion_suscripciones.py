@@ -171,10 +171,12 @@ def guardar_suscripcion(
 
     Only overrides are stored: a value equal to what the user gets by default (or ``True`` on a tipo
     whose creator targets the user itself) removes the row instead. Muting marks the user's unread
-    notifications of the tipo as read (they stop showing as banners) and returns how many it marked.
+    notifications of the tipo as read (they stop showing as banners) and returns how many it marked, also
+    when no row is stored because he does not get the tipo by default (old rows from before he lost it).
     """
     if tipo not in TIPOS:
         raise ValueError(f"Unknown notification tipo: {tipo}")
+    silenciar = recibir is False
     if recibir is not None:
         from app.services.permisos_service import PermisosService  # noqa: PLC0415
 
@@ -186,14 +188,14 @@ def guardar_suscripcion(
     if recibir is None:
         if row is not None:
             session.delete(row)
-        return 0
-    if row is None:
-        row = NotificacionSuscripcion(user_id=usuario.id, tipo=tipo)
-        session.add(row)
-    row.recibir = recibir
-    row.actualizado_por_id = actor.id
-    row.updated_at = datetime.now(UTC)
-    if recibir:
+    else:
+        if row is None:
+            row = NotificacionSuscripcion(user_id=usuario.id, tipo=tipo)
+            session.add(row)
+        row.recibir = recibir
+        row.actualizado_por_id = actor.id
+        row.updated_at = datetime.now(UTC)
+    if not silenciar:
         return 0
     return (
         session.query(Notificacion)

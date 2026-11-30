@@ -1,7 +1,7 @@
 """notificacion_suscripciones: per user x tipo notification subscriptions + two permissions
 
 Revision ID: 20261126_notificacion_suscripciones
-Revises: 20261126_costo_si_triggers_erp
+Revises: 20261126_tactical_cobranza_adjuntos
 Create Date: 2026-11-30
 
 Owner L47/L48 (handoffs/notificaciones-gestor-tarea.md): a manager of which notification tipos each
@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261126_notificacion_suscripciones"
-down_revision: Union[str, None] = "20261126_costo_si_triggers_erp"
+down_revision: Union[str, None] = "20261126_tactical_cobranza_adjuntos"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
