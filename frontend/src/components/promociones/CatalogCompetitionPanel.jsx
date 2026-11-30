@@ -14,6 +14,27 @@ function formatFechaConsulta(iso) {
   return date.toLocaleString('es-AR');
 }
 
+// Day/month of the date MercadoLibre started blocking the competitor list, in Argentina time.
+function formatDiaMes(iso) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString('es-AR', {
+    day: '2-digit',
+    month: '2-digit',
+    timeZone: 'America/Argentina/Buenos_Aires',
+  });
+}
+
+function MlBlockNotice({ since }) {
+  const dia = formatDiaMes(since);
+  return (
+    <p className={styles.feedbackError} role="status">
+      MercadoLibre bloqueó la consulta de competidores{dia ? ` desde el ${dia}` : ''}.
+    </p>
+  );
+}
+
 function formatPrice(value) {
   if (value === null || value === undefined) return 'N/A';
   return `$${Number(value).toLocaleString('es-AR')}`;
@@ -191,6 +212,8 @@ function CatalogCompetitionPanel({ mla, catalogCompetitionCacheRef, variant = 'u
 
   const fetchStatus = data?.fetch_status || 'never';
   const fechaLabel = formatFechaConsulta(data?.fecha_consulta);
+  // Set by the backend while ML blocks /products/{id}/items: the snapshot is then the last ok one.
+  const mlBlockedSince = data?.ml_blocked_since || null;
 
   if (fetchStatus === 'never') {
     return (
@@ -207,6 +230,17 @@ function CatalogCompetitionPanel({ mla, catalogCompetitionCacheRef, variant = 'u
       <div className={styles.panelState}>
         No aplica: esta publicación no pertenece a un catálogo de MercadoLibre.
         {fechaLabel && <span className={styles.treeNodeSummaryCounts}> (consultado {fechaLabel})</span>}
+      </div>
+    );
+  }
+
+  if (fetchStatus === 'error' && mlBlockedSince) {
+    return (
+      <div className={styles.panelState}>
+        <MlBlockNotice since={mlBlockedSince} />
+        No hay una consulta anterior para mostrar. {refreshButton}
+        {refreshing && <span className={styles.provisionalPending}>Reintentando…</span>}
+        {refreshError && <span className={styles.feedbackError}>No se pudo consultar</span>}
       </div>
     );
   }
@@ -238,6 +272,7 @@ function CatalogCompetitionPanel({ mla, catalogCompetitionCacheRef, variant = 'u
 
   return (
     <div>
+      {mlBlockedSince && <MlBlockNotice since={mlBlockedSince} />}
       <div className={ranking ? styles.rankingToolbar : styles.filterMessage}>
         {ranking ? (
           <>

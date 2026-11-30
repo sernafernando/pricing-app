@@ -1,6 +1,6 @@
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from typing import List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from app.core.ads_formulas import ADS_FORMULA_NAMES, DEFAULT_ADS_FORMULA
 
@@ -229,6 +229,10 @@ class Settings(BaseSettings):
     # younger than the gap (owner, 2026-11-16: 30 minutes).
     ML_PUB_CATALOG_COMPETITION_CHANGE_DEBOUNCE_SECONDS: int = Field(default=120, ge=0, le=3600)
     ML_PUB_CATALOG_COMPETITION_CHANGE_GAP_SECONDS: int = Field(default=1800, ge=0, le=86400)
+    # Breaker for ML blocking /products/{id}/items (403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES since 2026-11-23):
+    # its state (empty = closed) and how often one probe goes through while it is open.
+    ML_PUB_CATALOG_COMPETITION_ML_BLOCK: Dict[str, Any] = Field(default_factory=dict)
+    ML_PUB_CATALOG_COMPETITION_ML_BLOCK_RETRY_HOURS: int = Field(default=3, ge=1, le=48)
     # Core-first read of the notification lane's item cores (`ml_publications.core_first`, S1c). A kill switch,
     # ON by default (owner: nothing ships off); it also needs `refresh.enabled`, so a fresh deploy stays inert.
     ML_PUB_CORE_FIRST_ENABLED: bool = True

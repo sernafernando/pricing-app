@@ -292,6 +292,15 @@ class OrderFetch:
     payload: Optional[Dict] = None
 
 
+_UPSTREAM_CODE_RE = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_]+)"')
+
+
+def upstream_code(body: Optional[str]) -> Optional[str]:
+    """ML's error `code` inside a proxy error body (HTML wrapping ML's JSON), or None."""
+    match = _UPSTREAM_CODE_RE.search(body or "")
+    return match.group(1) if match else None
+
+
 class MLWebhookClient:
     """Cliente para el servicio ml-webhook que consulta la API de MercadoLibre"""
 
@@ -444,7 +453,11 @@ class MLWebhookClient:
                 f"Error obteniendo competencia de catálogo para {mla_id}: "
                 f"HTTP {response.status_code}: {response.text[:200]}"
             )
-            return {"status": "error", "detail": f"HTTP {response.status_code}"}
+            # ML's own error code (e.g. PA_UNAUTHORIZED_RESULT_FROM_POLICIES) is kept: the catalog
+            # competition breaker and the panel key on it.
+            code = upstream_code(response.text)
+            detail = f"HTTP {response.status_code} {code}" if code else f"HTTP {response.status_code}"
+            return {"status": "error", "detail": detail}
 
         content_type = response.headers.get("content-type") or ""
         if "application/json" not in content_type:

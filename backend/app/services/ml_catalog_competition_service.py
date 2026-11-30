@@ -45,6 +45,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.logging import get_logger
 from app.models.ml_catalog_competition import MLCatalogCompetition
+from app.services import catalog_competition_ml_block as ml_block
 from app.services.ml_promotions_pricing import (
     _markup_con_contexto,
     _markup_sell_in_out_seguro,
@@ -414,6 +415,19 @@ def obtener_ultimo_snapshot(db: Session, mla: str) -> Optional[MLCatalogCompetit
     if isinstance(getattr(db, "info", None), dict):
         cache[mla] = row
     return row
+
+
+def obtener_ultimo_snapshot_ok(db: Session, mla: str) -> Optional[MLCatalogCompetition]:
+    """Latest snapshot of `mla` that has competitors (`fetch_status='ok'`), or `None`.
+
+    What the panel shows while MercadoLibre blocks the competitor list: the newest
+    rows are all errors then, and the last good one is still worth seeing."""
+    return (
+        db.query(MLCatalogCompetition)
+        .filter(MLCatalogCompetition.mla == mla, MLCatalogCompetition.fetch_status == "ok")
+        .order_by(MLCatalogCompetition.fecha_consulta.desc())
+        .first()
+    )
 
 
 def _our_competitor_entry(row: MLCatalogCompetition) -> Optional[Dict[str, Any]]:
@@ -835,8 +849,12 @@ async def refrescar_competencia_catalogo(
 
             if status == "ok":
                 row = _build_ok_row(db, mla, result.get("payload") or {})
+                ml_block.record_reachable(db)
             else:
-                row = _build_failed_row(mla, status, (result or {}).get("detail"))
+                detail = (result or {}).get("detail")
+                row = _build_failed_row(mla, status, detail)
+                if ml_block.is_block_detail(detail):
+                    ml_block.record_blocked(db, datetime.now(UTC))
         except Exception as e:  # noqa: BLE001 — one MLA must not sink the batch
             logger.exception("Fallo inesperado obteniendo competencia de catálogo para %s", mla)
             row = _build_failed_row(mla, "error", str(e)[:500])

@@ -1308,6 +1308,15 @@ the panel refresh), paced with the shared ML `Pacer`.
 - **Disable:** `ml_pub_settings` key `catalog_competition_refresh.enabled=false`,
   or `ML_PUB_KILL_SWITCH=true` (env-only, forces every `*.enabled` off).
 - **Rate:** `catalog_competition_refresh.rate_per_min` (env default 10/min).
+- **ML block breaker:** since 2026-11-23 ML answers `/products/{id}/items` with
+  `403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES` (PolicyAgent, also without a token). The
+  first such answer opens a breaker stored in `ml_pub_settings`
+  (`catalog_competition_refresh.ml_block`, `{"since", "next_probe_at"}`; `{}` = closed):
+  the drain stops calling ML, puts the claim back without spending an attempt and keeps
+  the queue; one probe goes through every `catalog_competition_refresh.ml_block_retry_hours`
+  (env default 3). An `ok` fetch (probe, panel **Actualizar**) closes it. Open/close are
+  logged once (`breaker OPEN` / `breaker CLOSED`). The read/refresh endpoints then serve
+  the last `ok` snapshot with `ml_blocked_since`. Force-close: set the key to `{}`.
 
 ### Hay mejores — exclusion (`hay_mejores_excluido`)
 
