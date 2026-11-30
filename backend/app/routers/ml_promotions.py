@@ -21,7 +21,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, model_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -36,6 +36,7 @@ from app.services.ml_catalog_competition_service import (
     SOURCE_ITEMS_API,
     SOURCE_PRICE_TO_WIN,
     SOURCE_SIDE_PANEL,
+    SidePanelCaptureRejected,
     es_base,
     guardar_competencia_side_panel,
     obtener_ultimo_snapshot,
@@ -1300,7 +1301,8 @@ class SidePanelCompetitor(BaseModel):
     # ML gives it as a number; the page may read it as text.
     seller_id: Optional[StrictInt | Annotated[str, StringConstraints(max_length=32)]] = None
     seller_nickname: Optional[Annotated[str, StringConstraints(max_length=120)]] = None
-    price: Annotated[float, Field(strict=True, ge=0, le=1_000_000_000)]
+    # A seller at 0 is a misread price, not a free listing.
+    price: Annotated[float, Field(strict=True, gt=0, le=1_000_000_000)]
     currency_id: Literal["ARS", "USD"] = "ARS"
     listing_type_id: Optional[Annotated[str, StringConstraints(max_length=40)]] = None
     listing_label: Optional[Annotated[str, StringConstraints(max_length=60)]] = None
@@ -1317,6 +1319,16 @@ class SidePanelCatalogCapture(BaseModel):
     catalog_product_id: Annotated[str, StringConstraints(pattern=r"^MLA\d{4,15}$")]
     competitors: List[SidePanelCompetitor] = Field(min_length=1, max_length=SIDE_PANEL_MAX_COMPETITORS)
 
+    @model_validator(mode="after")
+    def _one_row_per_listing(self) -> "SidePanelCatalogCapture":
+        # A list with the catalog's own id as a seller, or one listing twice, is a misread page (vpfdiseno).
+        item_ids = [competitor.item_id for competitor in self.competitors]
+        if self.catalog_product_id in item_ids:
+            raise ValueError("the catalog id is not a seller's listing")
+        if len(set(item_ids)) != len(item_ids):
+            raise ValueError("a listing appears more than once")
+        return self
+
 
 class SidePanelCatalogSaved(BaseModel):
     catalog_product_id: str
@@ -1328,7 +1340,7 @@ class SidePanelCatalogSaved(BaseModel):
 @router.post("/catalogo-competencia/side-panel", response_model=SidePanelCatalogSaved)
 def guardar_competencia_catalogo_side_panel(
     body: SidePanelCatalogCapture,
-    current_user: Usuario = Depends(require_promos_read()),
+    current_user: Usuario = Depends(require_promos_write()),
     db: Session = Depends(get_db),
 ) -> SidePanelCatalogSaved:
     """
@@ -1343,11 +1355,18 @@ def guardar_competencia_catalogo_side_panel(
     (`obtener_snapshot_c2`). El cuerpo está acotado
     (un catálogo, hasta 200 vendedores, campos conocidos): fuera de eso, 422 sin guardar nada.
 
-    Requiere permiso: promos.ver -- the same gate as reading and refreshing the snapshot.
+    Rechaza la lista entera sin guardar nada si no puede ser la del catálogo: el id del catálogo (o de otro
+    catálogo nuestro) como vendedor, una publicación repetida o un precio <= 0 (422), o el más barato a más de
+    50% del ganador de la base de ML (409; queda la base).
+
+    Requiere permiso: promos.escribir -- the list decides C2 / Auto-aplicación, which enroll promos at real prices.
     """
     # A field the page did not read stays absent ("no data"), not stored as false.
     competitors = [competitor.model_dump(exclude_none=True) for competitor in body.competitors]
-    mlas = guardar_competencia_side_panel(db, body.catalog_product_id, competitors)
+    try:
+        mlas = guardar_competencia_side_panel(db, body.catalog_product_id, competitors)
+    except SidePanelCaptureRejected as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return SidePanelCatalogSaved(
         catalog_product_id=body.catalog_product_id, mlas=mlas, competitor_count=len(competitors)
     )

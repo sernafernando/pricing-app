@@ -115,12 +115,13 @@ def _post(client, body, allowed=True):
 
 
 class TestAccess:
-    def test_needs_promos_ver_and_stores_nothing(self, client, db, catalog) -> None:
+    def test_needs_promos_escribir_and_stores_nothing(self, client, db, catalog) -> None:
+        # The list decides C2 / Auto-aplicación (real prices), so storing it is a write.
         fake = _FakePermisosService(allowed=False)
         with patch("app.routers.ml_promotions.PermisosService", return_value=fake):
             response = client.post(URL, json=BODY)
         assert response.status_code == 403
-        assert fake.calls == ["promos.ver"]
+        assert fake.calls == ["promos.escribir"]
         assert _count(db) == 0
 
     def test_needs_a_session(self, client, db, catalog) -> None:
@@ -349,3 +350,77 @@ def test_a_seller_without_shipping_data_is_stored_as_unknown(client, db, catalog
     del seller["shipping_free"]
     assert _post(client, {**BODY, "competitors": [seller]}).status_code == 200
     assert _rows(db)[0].competitors[0]["shipping_free"] is None  # no data, not "no free shipping"
+
+
+def _base(db, winner_price: float, mla: str = "MLA1000000001", minutes_ago: int = 60) -> MLCatalogCompetition:
+    """ML's base row (price_to_win) for one of our listings in CPID, whose winner sells at `winner_price`."""
+    from datetime import UTC, datetime, timedelta
+
+    row = MLCatalogCompetition(
+        mla=mla,
+        fecha_consulta=datetime.now(UTC) - timedelta(minutes=minutes_ago),
+        catalog_product_id=CPID,
+        fetch_status="ok",
+        source="price_to_win",
+        competitors=[
+            {
+                "item_id": "MLA2000000009",
+                "seller_id": "1",
+                "price": winner_price,
+                "price_ars": winner_price,
+                "currency_id": "ARS",
+                "is_winner": True,
+            }
+        ],
+        competitor_count=1,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+class TestMoneyGuards:
+    """vpfdiseno review: a list that decides real prices is rejected whole, and nothing is stored, when it cannot be
+    the catalog's sellers list."""
+
+    @pytest.mark.parametrize(
+        "competitors",
+        [
+            BODY["competitors"] + [_competitor(CPID, 90000)],
+            # probe: a fake MLA99999999 at 90k -- the id of another catalog of ours, not a listing.
+            BODY["competitors"] + [_competitor("MLA99999999", 90000)],
+            # probe: collapsed sellers -- several rows under one item id.
+            BODY["competitors"] + [_competitor("MLA2000000001", 97000)],
+            BODY["competitors"] + [_competitor("MLA2000000004", 0)],
+        ],
+        ids=["catalog-id-as-item", "other-catalog-id-as-item", "duplicate-item-id", "zero-price"],
+    )
+    def test_an_impossible_list_is_422_and_stores_nothing(self, client, db, catalog, competitors) -> None:
+        response = _post(client, {**BODY, "competitors": competitors})
+        assert response.status_code == 422, response.text
+        assert _count(db) == 0
+
+    @pytest.mark.parametrize("winner_price", [190001, 47000], ids=["base-far-above", "base-far-below"])
+    def test_a_list_far_from_the_base_winner_is_rejected_and_the_base_kept(
+        self, client, db, catalog, caplog, winner_price
+    ) -> None:
+        base = _base(db, winner_price)  # the list's cheapest is 95000: more than 50% away
+
+        with caplog.at_level("WARNING"):
+            response = _post(client, BODY)
+
+        assert response.status_code == 409, response.text
+        assert [row.id for row in _rows(db)] == [base.id]
+        assert "side-panel list rejected" in caplog.text and CPID in caplog.text
+
+    # The list's cheapest (95000) exactly 50% under the winner, and just under 50% over it: still within.
+    @pytest.mark.parametrize("winner_price", [95000, 190000, 63334], ids=["equal", "exactly-50pct", "just-under-50pct"])
+    def test_a_list_close_to_the_base_winner_is_stored(self, client, db, catalog, winner_price) -> None:
+        _base(db, winner_price)
+        assert _post(client, BODY).status_code == 200
+        assert len([row for row in _rows(db) if row.source == "side_panel"]) == 2
+
+    def test_the_latest_base_of_any_of_our_listings_is_the_reference(self, client, db, catalog) -> None:
+        _base(db, 95000, mla="MLA1000000001", minutes_ago=600)
+        _base(db, 400000, mla="MLA1000000002", minutes_ago=30)
+        assert _post(client, BODY).status_code == 409

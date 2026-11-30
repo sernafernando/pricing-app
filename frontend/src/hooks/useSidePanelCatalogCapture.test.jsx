@@ -15,7 +15,7 @@ import { promocionesAPI } from '../services/api';
 
 let allowed = true;
 vi.mock('../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ tienePermiso: (codigo) => allowed && codigo === 'promos.ver' }),
+  usePermisos: () => ({ tienePermiso: (codigo) => allowed && codigo === 'promos.escribir' }),
 }));
 
 vi.mock('../services/api', async (importOriginal) => {
@@ -110,7 +110,7 @@ describe('useSidePanelCatalogCapture', () => {
     expect(promocionesAPI.guardarCompetenciaSidePanel).not.toHaveBeenCalled();
   });
 
-  it('without promos.ver it stores nothing and says why', async () => {
+  it('without promos.escribir it stores nothing and says why', async () => {
     allowed = false;
     renderHook(() => useSidePanelCatalogCapture());
 
@@ -139,6 +139,18 @@ describe('useSidePanelCatalogCapture', () => {
       ok: false,
       error: 'No se pudo guardar la lista de vendedores.',
     });
+  });
+
+  it('says when the backend found the list far from MercadoLibre\'s data and kept the base', async () => {
+    promocionesAPI.guardarCompetenciaSidePanel.mockRejectedValue({ response: { status: 409 } });
+    renderHook(() => useSidePanelCatalogCapture());
+
+    post(CAPTURE);
+
+    await waitFor(() => expect(collectReplies()).toHaveLength(1));
+    expect(replies[0].data.error).toBe(
+      'La lista no coincide con los datos de MercadoLibre (precio del ganador); no se guardó.',
+    );
   });
 
   it('stops listening once unmounted', async () => {
@@ -177,6 +189,9 @@ describe('parseCatalogCapture', () => {
     ['a long nickname', { competitors: [competitor('MLA2000000001', 1, { seller_nickname: 'x'.repeat(121) })] }],
     ['a seller that is not an object', { competitors: [null] }],
     ['a fractional seller id', { competitors: [competitor('MLA2000000001', 1, { seller_id: 1.5 })] }],
+    ['a zero price', { competitors: [competitor('MLA2000000001', 0)] }],
+    ['the catalog id as a seller', { competitors: [competitor('MLA61813247', 1)] }],
+    ['one listing twice', { competitors: [competitor('MLA2000000001', 1), competitor('MLA2000000001', 2)] }],
   ])('is null for %s', (_label, change) => {
     expect(parseCatalogCapture({ ...CAPTURE, ...change })).toBeNull();
   });

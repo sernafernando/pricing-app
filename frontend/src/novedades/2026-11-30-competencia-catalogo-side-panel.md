@@ -11,4 +11,5 @@
 
 1. Con la app abierta en una pestaña, abrí el catálogo en el side panel (Alt+Shift+M) y esperá a que cargue la lista de vendedores. El side panel avisa cuando la guardó.
 2. En **Publicaciones ML**, abrí una publicación de ese catálogo y andá a la pestaña **Promos**: la competencia muestra la lista completa, con la fecha en que se guardó.
-3. Una consulta posterior de MercadoLibre vuelve a mostrar sus datos. Guardar la lista requiere el permiso de ver promociones.
+3. Una consulta posterior de MercadoLibre vuelve a mostrar sus datos. Guardar la lista requiere el permiso de escribir promociones.
+4. Si el side panel no puede leer completo algún vendedor, no envía la lista. Si el precio más bajo de la lista está muy lejos del precio del ganador que informa MercadoLibre, la lista no se guarda y se siguen usando los datos de MercadoLibre.

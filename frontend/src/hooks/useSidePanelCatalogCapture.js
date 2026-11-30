@@ -9,7 +9,8 @@ import { promocionesAPI } from '../services/api';
  *   window.postMessage({ type: 'ml-catalog-capture', catalog_product_id, competitors: [...] }, origin)
  *
  * This page holds the user's session, so it is the one that stores it (`POST
- * /promociones/catalogo-competencia/side-panel`, `promos.ver`); the extension never sees a token. The answer goes back
+ * /promociones/catalogo-competencia/side-panel`, `promos.escribir`: the list decides C2 / Auto-aplicación); the
+ * extension never sees a token. The answer goes back
  * the same way: `{ type: 'ml-catalog-capture-result', catalog_product_id, ok, mlas | error }`.
  *
  * Any script on the page can post messages, so only a message of this very window, from this origin and with the
@@ -19,7 +20,7 @@ import { promocionesAPI } from '../services/api';
 export const CAPTURE_MESSAGE = 'ml-catalog-capture';
 export const CAPTURE_RESULT_MESSAGE = 'ml-catalog-capture-result';
 
-const PERMISSION = 'promos.ver';
+const PERMISSION = 'promos.escribir';
 const MAX_COMPETITORS = 200;
 const CATALOG_ID = /^MLA\d{4,15}$/;
 const ITEM_ID = /^MLA\d{6,15}$/;
@@ -29,6 +30,8 @@ const MESSAGES = {
   shape: 'La lista de vendedores no tiene el formato esperado.',
   permission: 'No tenés permiso para guardar la competencia de catálogo.',
   failed: 'No se pudo guardar la lista de vendedores.',
+  // 409: the cheapest seller is more than 50% away from the base winner; the backend kept the base.
+  conflict: 'La lista no coincide con los datos de MercadoLibre (precio del ganador); no se guardó.',
 };
 
 const isOptionalText = (value, max) => value == null || (typeof value === 'string' && value.length <= max);
@@ -47,7 +50,7 @@ function parseCompetitor(raw) {
     ITEM_ID.test(item_id) &&
     typeof price === 'number' &&
     Number.isFinite(price) &&
-    price >= 0 &&
+    price > 0 &&
     price <= 1_000_000_000 &&
     CURRENCIES.has(currency_id) &&
     isOptionalSellerId(seller_id) &&
@@ -80,7 +83,11 @@ export function parseCatalogCapture(data) {
   if (typeof cpid !== 'string' || !CATALOG_ID.test(cpid)) return null;
   if (!Array.isArray(list) || list.length === 0 || list.length > MAX_COMPETITORS) return null;
   const competitors = list.map(parseCompetitor);
-  return competitors.every(Boolean) ? { catalog_product_id: cpid, competitors } : null;
+  if (!competitors.every(Boolean)) return null;
+  // One row per listing, and never the catalog itself as a seller (a misread page).
+  const ids = competitors.map((competitor) => competitor.item_id);
+  if (ids.includes(cpid) || new Set(ids).size !== ids.length) return null;
+  return { catalog_product_id: cpid, competitors };
 }
 
 const reply = (data) => window.postMessage({ type: CAPTURE_RESULT_MESSAGE, ...data }, window.location.origin);
@@ -107,8 +114,9 @@ export default function useSidePanelCatalogCapture() {
       try {
         const { data } = await promocionesAPI.guardarCompetenciaSidePanel(body);
         reply({ catalog_product_id: cpid, ok: true, mlas: data?.mlas ?? [] });
-      } catch {
-        reply({ catalog_product_id: cpid, ok: false, error: MESSAGES.failed });
+      } catch (error) {
+        const message = error?.response?.status === 409 ? MESSAGES.conflict : MESSAGES.failed;
+        reply({ catalog_product_id: cpid, ok: false, error: message });
       }
     };
     window.addEventListener('message', onMessage);

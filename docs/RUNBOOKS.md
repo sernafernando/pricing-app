@@ -1336,13 +1336,25 @@ the panel refresh), paced with the shared ML `Pacer`.
   - **What the page accepts:** `useSidePanelCatalogCapture`, mounted in `AppLayout`, takes only
     a message whose `event.source === window` and `event.origin === location.origin`, with the
     exact type and a valid shape. It sends that message with the user's session to
-    `POST /api/promociones/catalogo-competencia/side-panel` (`promos.ver`).
+    `POST /api/promociones/catalogo-competencia/side-panel` (`promos.escribir`: the list decides C2 /
+    Auto-aplicación).
   - **The reply:** the page answers `{type: 'ml-catalog-capture-result', catalog_product_id, ok, mlas | error}`.
     The extension never holds a token.
   - **The request:** one catalog per request, at most 200 sellers, `extra="forbid"`. Each seller
     carries `item_id` (`MLA…`), `price`, and optionally `currency_id` (ARS/USD), `seller_id` (a number or text),
     `seller_nickname`, `listing_type_id`, `listing_label`, `installments`, `shipping_free` and
     `is_full`. Anything else gets a 422 and nothing is stored.
+  - **Money guards:** each rejection stores nothing and is logged as `side-panel list rejected`.
+    - **422:** the request's catalog id or any other catalog id of ours listed as a seller, a listing
+      repeated, or a price <= 0.
+    - **409:** the list's cheapest ARS price is more than 50% away from the winner of the latest
+      `price_to_win` row of our listings in that catalog; the base is kept. Without a base row there
+      is no reference and the check is skipped.
+  - **Extension (v0.8.1, `sellers.js`):** fails closed. Any seller row without exactly one readable
+    item id and price drops the whole list (console: `sellers list not sent: N of M seller rows
+    unreadable`). Item ids come only from buy-form inputs, `data-item-id`, `pdp_filters=item_id:`
+    links of this catalog, or listing links; a plain `/p/{catalog}` link is never a seller. Repeated
+    listings are deduped, and a repeat with another price drops the list.
   - **What is stored:** one `ok` snapshot per active catalog publication of ours in that `cpid`
     (`ml_items.catalog_listing`), built like the items_api list. ML is never called. A catalog we
     do not sell in stores nothing (`mlas: []`).

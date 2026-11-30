@@ -339,6 +339,74 @@ def _side_panel_entry(competitor: Dict[str, Any]) -> Dict[str, Any]:
     return entry
 
 
+class SidePanelCaptureRejected(ValueError):
+    """A side-panel list that cannot be the catalog's sellers list; nothing is stored.
+
+    `status_code` is 422 when the list itself is impossible, 409 when it contradicts ML's base data."""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+# How far the list's cheapest price may be from the base winner's (ML's price_to_win data) before the list is
+# taken for a misread page: a parser that lost or invented a rival would move real promo prices.
+SIDE_PANEL_MAX_BASE_GAP = 0.5
+
+
+def _side_panel_rechazo(status_code: int, catalog_product_id: str, motivo: str) -> SidePanelCaptureRejected:
+    logger.warning("catalog competition: side-panel list rejected for %s: %s", catalog_product_id, motivo)
+    return SidePanelCaptureRejected(status_code, motivo)
+
+
+def _precio_ganador_base(db: Session, mlas: Sequence[str]) -> Optional[float]:
+    """The winner's ARS price in the latest base (price_to_win) row of any of `mlas`, or None."""
+    row = (
+        db.query(MLCatalogCompetition)
+        .filter(
+            MLCatalogCompetition.mla.in_(list(mlas)),
+            MLCatalogCompetition.source == SOURCE_PRICE_TO_WIN,
+            MLCatalogCompetition.fetch_status == "ok",
+        )
+        .order_by(MLCatalogCompetition.fecha_consulta.desc())
+        .first()
+    )
+    for entry in (row.competitors or []) if row is not None else []:
+        if isinstance(entry, dict) and entry.get("is_winner") and entry.get("price_ars") is not None:
+            try:
+                return float(entry["price_ars"])
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _validar_side_panel(
+    db: Session, catalog_product_id: str, competitors: List[Dict[str, Any]], mlas: Sequence[str]
+) -> None:
+    """Fail-closed checks of a side-panel list against what we know; raises `SidePanelCaptureRejected`.
+
+    The body schema already rejects duplicates, the catalog's own id as an item and prices <= 0. Here:
+    an item id that is the id of any catalog of ours is not a listing (a catalog link read as a rival), and
+    the list's cheapest ARS price must be within 50% of the base winner's price when there is a base row."""
+    item_ids = [c["item_id"] for c in competitors]
+    catalogos = set(
+        db.execute(select(MlItem.catalog_product_id).where(MlItem.catalog_product_id.in_(item_ids))).scalars()
+    )
+    if catalogos:
+        raise _side_panel_rechazo(422, catalog_product_id, f"catalog ids listed as sellers: {sorted(catalogos)}")
+    ganador = _precio_ganador_base(db, mlas)
+    precios = [float(c["price"]) for c in competitors if c.get("currency_id", "ARS") == "ARS"]
+    if ganador and ganador > 0 and precios:
+        minimo = min(precios)
+        if abs(minimo - ganador) / ganador > SIDE_PANEL_MAX_BASE_GAP:
+            raise _side_panel_rechazo(
+                409,
+                catalog_product_id,
+                f"cheapest seller {minimo:.2f} is more than 50% away from the base winner {ganador:.2f}; base kept",
+            )
+
+
 def guardar_competencia_side_panel(
     db: Session, catalog_product_id: str, competitors: List[Dict[str, Any]]
 ) -> List[str]:
@@ -358,6 +426,7 @@ def guardar_competencia_side_panel(
     )
     if not mlas:
         return []
+    _validar_side_panel(db, catalog_product_id, competitors, mlas)
     payload = {"catalog_product_id": catalog_product_id, "competitors": [_side_panel_entry(c) for c in competitors]}
     for mla in mlas:
         db.add(_build_ok_row(db, mla, payload, source=SOURCE_SIDE_PANEL))
