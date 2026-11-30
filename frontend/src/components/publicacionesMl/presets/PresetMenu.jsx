@@ -1,10 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown, Pencil, Save, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import ModalTesla, { ModalFooterButtons } from '../../ModalTesla';
-import { normalizePresetParams, samePresetParams } from '../../../hooks/usePublicacionesMLFilters';
+import { normalizePresetParams } from '../../../hooks/usePublicacionesMLFilters';
 import styles from './PresetMenu.module.css';
 
 const DEFAULT_NAME = 'Predeterminado';
+
+/** Whether two preset params say the same, once `normalize` keeps only the page's preset params. */
+function sameParams(normalize, a, b) {
+  const left = normalize(a);
+  const right = normalize(b);
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
+}
 
 /** What to tell the user when a preset write fails. */
 function describeError(error) {
@@ -174,6 +182,8 @@ function OverwriteModal({ preset, onCancel, onConfirm }) {
  *
  * `presets` is `usePresets`, `view` the page's `layoutView` (its `presetId` is the active preset), `canShare` the
  * `ml_publicaciones.presets_compartidos` permission. `onApplied` is called after a preset sets the URL.
+ * `normalizeParams` keeps the page's preset params of a URL or a saved preset (Publicaciones ML's by default; Métricas
+ * ML passes its own).
  */
 export default function PresetMenu({
   presets,
@@ -183,6 +193,7 @@ export default function PresetMenu({
   defaultParams = {},
   canShare = false,
   onApplied,
+  normalizeParams = normalizePresetParams,
   buttonClassName = 'btn-tesla outline sm',
 }) {
   const popoverId = useId();
@@ -214,9 +225,9 @@ export default function PresetMenu({
   const active = presets.items.find((preset) => preset.id === view.presetId) ?? null;
   const activeName = active?.nombre ?? DEFAULT_NAME;
   const modified = active
-    ? !view.matches(active.payload?.columns) || !samePresetParams(presetParams, active.payload?.params)
-    : !view.matches(null) || !samePresetParams(presetParams, defaultParams);
-  const payload = () => ({ columns: view.current, params: normalizePresetParams(presetParams) });
+    ? !view.matches(active.payload?.columns) || !sameParams(normalizeParams, presetParams, active.payload?.params)
+    : !view.matches(null) || !sameParams(normalizeParams, presetParams, defaultParams);
+  const payload = () => ({ columns: view.current, params: normalizeParams(presetParams) });
 
   const apply = (preset) => {
     view.applyLayout(preset?.payload?.columns ?? null, preset?.id ?? null);

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useReactTable, getCoreRowModel } from '@tanstack/react-table';
 import {
   AlertTriangle,
   Clock,
@@ -21,6 +20,10 @@ import SearchInput from '../components/SearchInput';
 import ProductFiltersPanel from '../components/shared/ProductFiltersPanel';
 import FacetChips from '../components/ventasMl/FacetChips';
 import ColumnPicker from '../components/ventasMl/ColumnPicker';
+import PresetMenu from '../components/publicacionesMl/presets/PresetMenu';
+import usePresets from '../components/publicacionesMl/presets/usePresets';
+import usePresetEntry from '../components/publicacionesMl/presets/usePresetEntry';
+import { layoutView, useLayoutStore } from '../hooks/useColumnLayout';
 import Pagination from '../components/ventasMl/Pagination';
 import SegmentedControl from '../components/metricasMl/SegmentedControl';
 import ToggleChips from '../components/metricasMl/ToggleChips';
@@ -55,8 +58,10 @@ import {
 } from '../utils/metricasMlCanal';
 import {
   DEFAULT_PRESET,
+  METRICAS_PRESET_PARAMS,
   defaultSortFor,
   defaultView,
+  normalizeMetricasPresetParams,
   readMetricasUrl,
   sortOnGroupChange,
   writeMetricasUrl,
@@ -107,6 +112,11 @@ const DEFAULT_PAGE_SIZE = 50;
 const ALL_ROWS = 9999;
 const BOARD_PART = 2000;
 const VIRTUALIZE_FROM = 100;
+// The board's column layout and presets (L60/L61): their view on the server, the permission that writes the shared
+// presets, and the narrowest the product column goes by hand.
+const METRICAS_VISTA = 'metricas';
+const SHARED_PRESETS_PERMISSION = 'ml_metricas.presets_compartidos';
+const PRODUCT_MIN_WIDTH = 200;
 // A phone shows the board as cards, 20 at a time: "Cargar 20 más" appends the next 20, the way "Todos" appends its
 // parts (handoffs `mobile-metricas-pubml-tarea` T1).
 const PHONE_PAGE = 20;
@@ -228,6 +238,31 @@ export default function MetricasML() {
   // The query this page wrote last: a different one is a link followed while the page is open.
   const writtenQueryRef = useRef(searchParams.toString());
 
+  // The board's column layout (shown columns and widths) and its presets, per user on the server like Publicaciones
+  // ML's (L60/L61): one view, `metricas`. A preset also keeps the board's params of the URL.
+  const layoutStore = useLayoutStore(METRICAS_VISTA);
+  const presets = usePresets(METRICAS_VISTA);
+  const presetParams = useMemo(() => normalizeMetricasPresetParams(searchParams), [searchParams]);
+  // A preset's params replace the board's params of the URL at once; the sync below then sets the view from them.
+  const applyPresetParams = useCallback(
+    (params, options) =>
+      setSearchParams((prev) => {
+        const next = new URLSearchParams();
+        for (const [key, value] of prev) if (!METRICAS_PRESET_PARAMS.includes(key)) next.append(key, value);
+        for (const [key, value] of Object.entries(normalizeMetricasPresetParams(params))) next.set(key, value);
+        return next;
+      }, options),
+    [setSearchParams],
+  );
+  // The remembered preset, against a link with the board's params (the link wins): the board waits for it.
+  const presetEntry = usePresetEntry({
+    vista: METRICAS_VISTA,
+    store: layoutStore,
+    presets,
+    hasListParams: Object.keys(presetParams).length > 0,
+    applyPresetParams,
+  });
+
   const [range, setRange] = useState(fromUrl.range);
   const [compararCon, setCompararCon] = useState(fromUrl.compararCon);
   const [groupBy, setGroupBy] = useState(fromUrl.groupBy);
@@ -289,7 +324,6 @@ export default function MetricasML() {
   // the same key under two parents is two nodes): a product's publications or
   // a node's next level (`{ loading, rows, total, level, fetched, error }`).
   const [subRows, setSubRows] = useState({});
-  const [columnVisibility, setColumnVisibility] = useState({});
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState(null);
   const [exportingSheets, setExportingSheets] = useState(false);
@@ -563,8 +597,9 @@ export default function MetricasML() {
   }, []);
 
   useEffect(() => {
+    if (presetEntry.pending) return;
     cargar();
-  }, [cargar]);
+  }, [cargar, presetEntry.pending]);
 
   // Opens or closes a row and loads what it opens into: a product's
   // publications, or the level below a node of the "Agrupado" tree. `path` is
@@ -707,18 +742,15 @@ export default function MetricasML() {
     () => buildBoardColumns({ canSeeMargin, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo }),
     [canSeeMargin, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo],
   );
-  const table = useReactTable({
-    data: [],
-    columns: columnDefs,
-    getCoreRowModel: getCoreRowModel(),
-    state: { columnVisibility },
-    onColumnVisibilityChange: setColumnVisibility,
-  });
-  const byId = Object.fromEntries(columnDefs.map((col) => [col.id, col]));
-  const visibleColumns = table
-    .getVisibleLeafColumns()
-    .map((col) => byId[col.id])
-    .filter(Boolean);
+  // The saved layout over the board's columns: the picker lists them flat (no groups, no reordering: the header
+  // groups need their columns together) and the table gets the shown ones, each with its header grip.
+  const boardColumns = useMemo(
+    () => columnDefs.map((col) => ({ ...col, key: col.id, ...(col.id === 'producto' ? { minWidth: PRODUCT_MIN_WIDTH } : {}) })),
+    [columnDefs],
+  );
+  const pickerColumns = useMemo(() => boardColumns.map((col) => ({ ...col, group: null })), [boardColumns]);
+  const columnLayout = layoutView(layoutStore, pickerColumns);
+  const visibleColumns = columnLayout.arrange(boardColumns);
 
   const facets = board?.facets;
   const hasActiveFilters = Boolean(
@@ -1114,7 +1146,15 @@ export default function MetricasML() {
               Subir PDF de ventas
             </button>
           )}
-          <ColumnPicker table={table} />
+          <PresetMenu
+            presets={presets}
+            view={columnLayout}
+            presetParams={presetParams}
+            applyPresetParams={applyPresetParams}
+            normalizeParams={normalizeMetricasPresetParams}
+            canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
+          />
+          <ColumnPicker table={columnLayout.pickerTable} />
           <ColumnPicker table={kpiPicker} label="Indicadores" icon={Gauge} groupLabel="Elegir indicadores visibles" />
           <button type="button" className={`btn-tesla outline sm ${styles.densityToggle}`} aria-pressed={dense} onClick={toggleDense}>
             <Rows4 size={14} />
@@ -1305,6 +1345,8 @@ export default function MetricasML() {
             virtualizeFrom={allRows ? VIRTUALIZE_FROM : undefined}
             onEndReached={allRows ? loadMoreRows : undefined}
             scrollerRef={tableScrollerRef}
+            columnWidths={columnLayout.widths}
+            onColumnResize={columnLayout.resize}
           />
         </div>
         {allRows && moreError && (

@@ -91,7 +91,8 @@ describe('MetricasML page', () => {
 
     const group = await screen.findByRole('group', { name: 'Filtrar por tienda oficial' });
     const gauss = within(group).getByRole('button', { name: /Gauss · 0/ });
-    expect(gauss).toHaveAttribute('title', expect.stringMatching(/^Sin operaciones en el período/));
+    // The hint comes with the board's answer, which waits for the column layout and the presets (L60/L61).
+    await waitFor(() => expect(gauss).toHaveAttribute('title', expect.stringMatching(/^Sin operaciones en el período/)));
     // A store with neither operations nor rows gets no hint.
     expect(within(group).getByRole('button', { name: /Otra · 0/ })).not.toHaveAttribute('title');
     await userEvent.click(gauss);

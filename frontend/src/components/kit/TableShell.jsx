@@ -46,7 +46,7 @@ const RESIZE_STEP = 10;
 const DEFAULT_MIN_WIDTH = 80;
 
 /** The header grip of a `resizable` column: pointer drag and ←/→, its width reported in px (null = default). */
-function ResizeGrip({ column, onResize }) {
+export function ResizeGrip({ column, onResize }) {
   const cleanupRef = useRef(null);
   useEffect(() => () => cleanupRef.current?.(), []);
   const min = column.minWidth ?? DEFAULT_MIN_WIDTH;

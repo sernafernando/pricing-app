@@ -30,7 +30,7 @@ Con **Por fuera** se ocultan Tienda ML, Publicación, Publicidad, Costos TP, Por
 
 ## Cómo se usa
 
-Arriba dice **Métricas ML** y aclara que muestra rendimiento y rentabilidad por producto y publicación en Mercado Libre Argentina. El encabezado muestra cuándo se actualizó por última vez. Los botones son **Exportar CSV**, **Exportar a Sheets** (si está habilitado) y el selector de columnas.
+Arriba dice **Métricas ML** y aclara que muestra rendimiento y rentabilidad por producto y publicación en Mercado Libre Argentina. El encabezado muestra cuándo se actualizó por última vez. Los botones son **Preset**, el selector de columnas, **Exportar CSV** y **Exportar a Sheets** (si está habilitado).
 
 Debajo está la barra de filtros: rango de fechas (máx. 1 año), búsqueda (título, MLA, SKU/EAN o producto, con los mismos operadores que Publicaciones ML; ver **Operadores de búsqueda** abajo), agrupar por (Producto/Publicación/Agrupado), comparar con (Período anterior/Mismo período año pasado), tienda, publicidad (si tenés permiso de ganancia), costos TP (si tenés permiso), solo con ventas en el período, stock, ageing, alertas (Sin ventas 30d, Ageing > 60d, Markup cayendo), producto (marca/categoría/subcategoría/PM), estado y tipo de publicación. Los filtros de producto funcionan como en Productos: al abrir uno, el cursor queda en la búsqueda (✕ la borra); en **Subcategoría**, tildar una categoría marca todas sus subcategorías a la vista (a medias muestra cuántas, por ejemplo 1/2), buscar el nombre de una categoría muestra todas sus subcategorías, cada subcategoría muestra su grupo de comisión (G1, G2…) y cada PM su email.
 
@@ -80,12 +80,25 @@ Filtros: fecha, búsqueda, tienda, producto, publicación (estado/tipo), stock, 
 
 En el filtro de **Marca** una marca sin ningún producto en stock solo aparece si vendió en el período y con los filtros que estás viendo, o si está en **Admin → Marcas sin stock**. Lo ya tildado sigue a la vista.
 
-Columnas: definidas por el selector de columnas (incluye métricas de ventas, margen, ads, etc.; las de margen solo si tenés permiso de ganancia).
+Columnas: definidas por el selector de columnas (incluye métricas de ventas, margen, ads, etc.; las de margen solo si tenés permiso de ganancia). Las columnas que ocultás y sus anchos quedan guardados para tu usuario: se mantienen al recargar y en otra computadora.
+
+Ancho de columnas: pasá el mouse por el borde derecho del título de una columna y arrastralo; con el teclado, tabulá hasta ese borde y usá **←** y **→**. Doble clic en el borde la devuelve a su ancho original. La columna de producto no baja de 200 px; si se achica, sus datos (SKU, marca, publicaciones) se cortan con "…" y se ven completos al pasar el mouse.
+
+### Presets
+
+Un preset guarda el tablero entero para volver a él con un clic: qué columnas se ven y con qué ancho, y los parámetros del tablero (período, comparación, agrupación, dimensión, canal, costo, búsqueda, tienda, filtros y orden).
+
+- El botón **Preset** dice qué preset está activo. Si después de aplicarlo cambiás columnas, anchos o filtros, aparece la marca **modificado**.
+- Al abrirlo se listan **Predeterminado** (las columnas de siempre y sin filtros), los presets **compartidos** y los tuyos. Un clic en uno lo aplica.
+- **Guardar cambios en <preset>** sobrescribe el preset activo con lo que ves; pide confirmación. **Guardar como nuevo** crea otro.
+- Los presets compartidos los crea, edita y borra quien tiene el permiso **Gestionar presets compartidos de Métricas ML**; el resto los puede aplicar y guardar como propios.
+- Al entrar se aplica el último preset que usaste, salvo que abras un link con filtros: ahí manda el link.
 
 ## Botones y acciones
 
 - **Exportar CSV**: descarga el tablero filtrado; con permiso de ganancia trae **Sell out**, **Sell out pendientes**, **Total Gauss c/ SO** y **Markup c/ SO %** (no hay columna de sell in). Si alguna campaña de **Monto total** termina en el período, el archivo cierra con una línea **Sell out de montos totales sin producto (Sin asignar y Asignado sin ventas)** con ese monto en la columna **Sell out**.
 - **Exportar a Sheets**: crea una hoja de Google Sheets (si está habilitado).
+- **Preset**: aplica, guarda, sobrescribe, renombra o borra presets (ver **Presets**).
 - Selector de columnas: elige qué columnas mostrar.
 - **Indicadores**: elige qué tarjetas de KPI mostrar (todas visibles por defecto). Lista solo las que se ven en la pantalla; ocultar una no cambia ningún número. La elección queda guardada en este navegador.
 - **Filas finas**: muestra la tabla con filas más bajas, al estilo de una planilla, para ver muchos productos a la vez. Cada fila queda en una sola línea: el nombre del producto o de la publicación y sus datos (SKU, marca, cantidad de publicaciones, tipo y estado) se cortan con "…" si no entran y se ven completos al pasar el mouse sobre ellos. Se apaga con el mismo botón y la elección queda guardada en este navegador.
