@@ -1344,17 +1344,22 @@ the panel refresh), paced with the shared ML `Pacer`.
     carries `item_id` (`MLA…`), `price`, and optionally `currency_id` (ARS/USD), `seller_id` (a number or text),
     `seller_nickname`, `listing_type_id`, `listing_label`, `installments`, `shipping_free` and
     `is_full`. Anything else gets a 422 and nothing is stored.
-  - **Money guards:** each rejection stores nothing and is logged as `side-panel list rejected`.
+  - **Money guards:** each rejection stores nothing and is logged as `side-panel list rejected`. Any
+    rejection (422 or 409) of a list with a valid catalog id also makes every earlier side-panel list
+    of that catalog ineligible (`invalidar_side_panel_catalogo`). That covers all of the catalog's
+    listings, active, paused or closed, matched by the row's catalog id or by `ml_items`. A 403 marks
+    nothing.
     - **422:** the request's catalog id or any other catalog id of ours listed as a seller, a listing
       repeated, or a price <= 0.
     - **409:** the list's cheapest ARS price is more than 50% away from the winner of the latest
-      `price_to_win` row of our listings in that catalog, or it has no ARS price to compare. Every
-      earlier side-panel list of that catalog becomes ineligible too (`c2_eligible=false`), so the
-      base really is kept.
+      `price_to_win` row of our listings in that catalog, or it has no ARS price to compare. The
+      base really is kept (see above).
   - **`c2_eligible`** (migration `20261130_catalog_competition_c2_eligible`): only a list that passed
     the base check is `true` and may decide C2. With no base row, or a base winner without
     `price_ars`, the list is stored for display only (`false`, the response and the panel notice say
-    so). C2 never uses a side-panel row unless it is `true`.
+    so). C2 never uses a side-panel row unless it is `true`. `GET /catalogo-competencia/{mla}` returns
+    `c2_eligible` for side-panel snapshots (`null` for ML's), and the panel says «Lista del side
+    panel: solo informativa, no se usa para competir.» or «… se usa para competir.»
   - **Extension (v0.8.1, `sellers.js`):** fails closed. Any seller row without exactly one readable
     item id and price drops the whole list (console: `sellers list not sent: N of M seller rows
     unreadable`). Item ids come only from buy-form inputs, `data-item-id`, `pdp_filters=item_id:`

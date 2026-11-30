@@ -487,6 +487,47 @@ describe('CatalogCompetitionPanel', () => {
     expect(await screen.findByText(/Última actualización del catálogo:/i)).toBeInTheDocument();
   });
 
+  it.each([
+    [false, 'Lista del side panel: solo informativa, no se usa para competir.'],
+    [true, 'Lista del side panel: se usa para competir.'],
+  ])('a side-panel list says whether it is used to compete (c2_eligible %s)', async (eligible, copy) => {
+    promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({
+      data: {
+        mla: 'MLA001',
+        fetch_status: 'ok',
+        source: 'side_panel',
+        c2_eligible: eligible,
+        fecha_consulta: '2026-11-30T10:00:00Z',
+        our_price: 1000,
+        undercutting: [],
+        same_bucket: [{ item_id: 'R1', seller_nickname: 'Rival', price_ars: 900, markup: 30 }],
+      },
+    });
+
+    renderPanel({ variant: 'ranking' });
+
+    expect(await screen.findByText(copy)).toBeInTheDocument();
+  });
+
+  it('an ML list says nothing about the side panel', async () => {
+    promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({
+      data: {
+        mla: 'MLA001',
+        fetch_status: 'ok',
+        source: 'items_api',
+        c2_eligible: null,
+        fecha_consulta: '2026-11-30T10:00:00Z',
+        undercutting: [],
+        same_bucket: [{ item_id: 'R1', seller_nickname: 'Rival', price_ars: 900, markup: 30 }],
+      },
+    });
+
+    renderPanel({ variant: 'ranking' });
+
+    await screen.findByText(/Última actualización del catálogo:/i);
+    expect(screen.queryByText(/Lista del side panel/)).toBeNull();
+  });
+
   it('refresh button triggers exactly one POST, then re-reads the snapshot', async () => {
     promocionesAPI.getCompetenciaCatalogo
       .mockResolvedValueOnce({ data: { mla: 'MLA001', fetch_status: 'never', undercutting: [] } })

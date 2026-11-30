@@ -16,12 +16,14 @@ cambió en ML; lo corre el handler `promo_price.recompute` del worker ML
 (hilo propio, cada 5 s).
 """
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, model_validator
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Response, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, ValidationError, model_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -39,6 +41,7 @@ from app.services.ml_catalog_competition_service import (
     SidePanelCaptureRejected,
     es_base,
     guardar_competencia_side_panel,
+    invalidar_side_panel_catalogo,
     obtener_ultimo_snapshot,
     obtener_ultimo_snapshot_ok,
     refrescar_competencia_catalogo,
@@ -408,6 +411,10 @@ class CatalogCompetitionSnapshot(BaseModel):
     """price_to_win v2 status of our listing: competing, winning, sharing_first_place, listed."""
     price_to_win_ars: Optional[float] = None
     """The price ML says takes the buy box (it also weighs shipping and installments)."""
+    c2_eligible: Optional[bool] = None
+    """`side_panel` only: whether this list may decide C2 / Auto-aplicación (it passed the check against ML's base
+    winner and no newer attempt of the catalog was rejected). False: shown for information only. None for ML's
+    own snapshots."""
     winner: Optional[CatalogCompetitorPrice] = None
     """The buy-box winner, BASE data only."""
 
@@ -480,6 +487,7 @@ def _snapshot_to_response(mla: str, row: Optional[Any], db: Optional[Session] = 
         same_bucket=same_bucket,
         error_detail=row.error_detail,
         source=getattr(row, "source", None) or SOURCE_ITEMS_API,
+        c2_eligible=(getattr(row, "c2_eligible", None) is True) if row.source == SOURCE_SIDE_PANEL else None,
     )
 
 
@@ -503,8 +511,9 @@ def _base_snapshot_response(mla: str, row: Any) -> CatalogCompetitionSnapshot:
 
 def _competencia_response(db: Session, mla: str, latest: Optional[Any]) -> CatalogCompetitionSnapshot:
     """Response for the read and refresh endpoints. An error row is replaced by the last good
-    snapshot when there is one: the same snapshot C2 reads (`obtener_ultimo_snapshot_ok`), so a
-    failed fetch never makes the panel and the hay_mejores flag decide on different data. A
+    snapshot when there is one (`obtener_ultimo_snapshot_ok`). That is also what C2 reads, except
+    for a side-panel list that is not `c2_eligible`: the panel shows it (flagged `c2_eligible=false`,
+    for information only) while C2 decides on ML's newest `ok` row (`obtener_snapshot_c2`). A
     `not_catalog` row is a fact about the listing and is shown as is; C2 is inert on it too
     (`obtener_snapshot_c2`). While MercadoLibre blocks the competitor
     list, the block date is attached too."""
@@ -1289,6 +1298,7 @@ def remover_item_de_promocion(
 # what an extension read from a third-party page, so the body is the gate -- one catalog, a list no longer than any
 # real sellers page, short strings, no field nobody asked for.
 SIDE_PANEL_MAX_COMPETITORS = 200
+SIDE_PANEL_CATALOG_ID = re.compile(r"^MLA\d{4,15}$")
 MlaId = Annotated[str, StringConstraints(pattern=r"^MLA\d{6,15}$")]
 
 
@@ -1316,7 +1326,7 @@ class SidePanelCatalogCapture(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    catalog_product_id: Annotated[str, StringConstraints(pattern=r"^MLA\d{4,15}$")]
+    catalog_product_id: Annotated[str, StringConstraints(pattern=SIDE_PANEL_CATALOG_ID.pattern)]
     competitors: List[SidePanelCompetitor] = Field(min_length=1, max_length=SIDE_PANEL_MAX_COMPETITORS)
 
     @model_validator(mode="after")
@@ -1342,7 +1352,7 @@ class SidePanelCatalogSaved(BaseModel):
 
 @router.post("/catalogo-competencia/side-panel", response_model=SidePanelCatalogSaved)
 def guardar_competencia_catalogo_side_panel(
-    body: SidePanelCatalogCapture,
+    raw_body: Dict[str, Any] = Body(..., description="SidePanelCatalogCapture"),
     current_user: Usuario = Depends(require_promos_write()),
     db: Session = Depends(get_db),
 ) -> SidePanelCatalogSaved:
@@ -1365,6 +1375,15 @@ def guardar_competencia_catalogo_side_panel(
     Requiere permiso: promos.escribir -- the list decides C2 / Auto-aplicación, which enroll promos at real prices.
     """
     # A field the page did not read stays absent ("no data"), not stored as false.
+    # Validated here, after the permission check, so a rejected list of a known catalog (422) also puts that
+    # catalog's earlier lists out of C2, like a 409 does (vpfdiseno r3).
+    try:
+        body = SidePanelCatalogCapture.model_validate(raw_body)
+    except ValidationError as exc:
+        catalogo = raw_body.get("catalog_product_id")
+        if isinstance(catalogo, str) and SIDE_PANEL_CATALOG_ID.fullmatch(catalogo):
+            invalidar_side_panel_catalogo(db, catalogo)
+        raise RequestValidationError(exc.errors(include_url=False, include_context=False)) from exc
     competitors = [competitor.model_dump(exclude_none=True) for competitor in body.competitors]
     try:
         mlas, c2_eligible = guardar_competencia_side_panel(db, body.catalog_product_id, competitors)

@@ -369,6 +369,15 @@ function CatalogCompetitionPanel({ mla, catalogCompetitionCacheRef, variant = 'u
         {!ranking && refreshing && <span className={styles.provisionalPending}>Consultando…</span>}
         {refreshError && <span className={styles.feedbackError}>No se pudo consultar</span>}
       </div>
+      {data.source === 'side_panel' && (
+        // A list read by the side panel decides C2 / Auto-aplicación only after it passed the check against
+        // MercadoLibre's own data (c2_eligible); otherwise it is shown for information only.
+        <p className={styles.rankingHint}>
+          {data.c2_eligible
+            ? 'Lista del side panel: se usa para competir.'
+            : 'Lista del side panel: solo informativa, no se usa para competir.'}
+        </p>
+      )}
       {ranking && (
         <p className={styles.rankingHint}>
           Destildá quien no cuente para ganar catálogo. Los nuevos en un refresh vuelven tildados.

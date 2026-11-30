@@ -41,7 +41,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -381,14 +381,25 @@ def _precio_ganador_base(db: Session, mlas: Sequence[str]) -> Optional[float]:
     return None
 
 
-def _rechazar_contra_base(db: Session, catalog_product_id: str, mlas: Sequence[str], motivo: str):
-    """A 409: the newest attempt of this catalog contradicts ML's base, so no side-panel list of it may decide C2
-    any longer -- older accepted ones included -- and the base rules apply ("base kept" holds)."""
+def invalidar_side_panel_catalogo(db: Session, catalog_product_id: str) -> None:
+    """The newest side-panel attempt of a catalog was rejected (409 or 422): no earlier list of it may decide C2
+    any longer, and the base rules apply. Covers every listing of the catalog -- active, paused or closed --
+    by the row's own catalog id or by `ml_items`."""
+    listings = select(MlItem.item_id).where(MlItem.catalog_product_id == catalog_product_id)
     db.query(MLCatalogCompetition).filter(
-        MLCatalogCompetition.mla.in_(list(mlas)), MLCatalogCompetition.source == SOURCE_SIDE_PANEL
+        MLCatalogCompetition.source == SOURCE_SIDE_PANEL,
+        or_(
+            MLCatalogCompetition.catalog_product_id == catalog_product_id,
+            MLCatalogCompetition.mla.in_(listings),
+        ),
     ).update({MLCatalogCompetition.c2_eligible: False}, synchronize_session=False)
     db.commit()
-    return _side_panel_rechazo(409, catalog_product_id, motivo)
+
+
+def _rechazar_lista(db: Session, status_code: int, catalog_product_id: str, motivo: str) -> SidePanelCaptureRejected:
+    """Reject the list (nothing stored) and put the catalog's earlier lists out of C2, so "base kept" holds."""
+    invalidar_side_panel_catalogo(db, catalog_product_id)
+    return _side_panel_rechazo(status_code, catalog_product_id, motivo)
 
 
 def _validar_side_panel(
@@ -400,14 +411,14 @@ def _validar_side_panel(
     The body schema already rejects duplicates, the catalog's own id as an item and prices <= 0. Here:
     an item id that is the id of any catalog of ours is not a listing (a catalog link read as a rival) -> 422.
     Against the winner of the latest base row of our listings: the list's cheapest ARS price more than 50% away,
-    or no ARS price to compare -> 409, and older lists of the catalog stop being eligible. Without a base winner
+    or no ARS price to compare -> 409. Either rejection makes the catalog's earlier lists ineligible. Without a base winner
     price there is nothing to check against: the list is stored for display only (not eligible)."""
     item_ids = [c["item_id"] for c in competitors]
     catalogos = set(
         db.execute(select(MlItem.catalog_product_id).where(MlItem.catalog_product_id.in_(item_ids))).scalars()
     )
     if catalogos:
-        raise _side_panel_rechazo(422, catalog_product_id, f"catalog ids listed as sellers: {sorted(catalogos)}")
+        raise _rechazar_lista(db, 422, catalog_product_id, f"catalog ids listed as sellers: {sorted(catalogos)}")
     ganador = _precio_ganador_base(db, mlas)
     if not ganador or ganador <= 0:
         logger.info(
@@ -416,15 +427,13 @@ def _validar_side_panel(
         return False
     precios = [float(c["price"]) for c in competitors if c.get("currency_id", "ARS") == "ARS"]
     if not precios:
-        raise _rechazar_contra_base(
-            db, catalog_product_id, mlas, "no ARS price to check against the base winner; base kept"
-        )
+        raise _rechazar_lista(db, 409, catalog_product_id, "no ARS price to check against the base winner; base kept")
     minimo = min(precios)
     if abs(minimo - ganador) / ganador > SIDE_PANEL_MAX_BASE_GAP:
-        raise _rechazar_contra_base(
+        raise _rechazar_lista(
             db,
+            409,
             catalog_product_id,
-            mlas,
             f"cheapest seller {minimo:.2f} is more than 50% away from the base winner {ganador:.2f}; base kept",
         )
     return True

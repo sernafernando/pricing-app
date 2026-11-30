@@ -13,3 +13,4 @@
 2. En **Publicaciones ML**, abrí una publicación de ese catálogo y andá a la pestaña **Promos**: la competencia muestra la lista completa, con la fecha en que se guardó.
 3. Una consulta posterior de MercadoLibre vuelve a mostrar sus datos. Guardar la lista requiere el permiso de escribir promociones.
 4. Si el side panel no puede leer completo algún vendedor, no envía la lista. Si el precio más bajo de la lista está muy lejos del precio del ganador que informa MercadoLibre, la lista no se guarda y se siguen usando los datos de MercadoLibre, aunque antes se haya guardado otra lista de ese catálogo. Si MercadoLibre no informa el precio del ganador para comparar, la lista se ve en la competencia pero no decide promociones.
+5. La competencia indica si la lista del side panel se usa para competir o es solo informativa.

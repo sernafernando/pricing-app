@@ -520,3 +520,111 @@ class TestEligibility:
         assert _post(client, other).status_code == 409
 
         assert _c2_snapshot(db).source == "side_panel"
+
+
+def _side_panel_row(db, mla: str, *, cpid: str | None = CPID, eligible: bool = True) -> MLCatalogCompetition:
+    """An earlier side-panel list of `mla` that was eligible for C2."""
+    from datetime import UTC, datetime, timedelta
+
+    row = MLCatalogCompetition(
+        mla=mla,
+        fecha_consulta=datetime.now(UTC) - timedelta(minutes=10),
+        catalog_product_id=cpid,
+        fetch_status="ok",
+        source="side_panel",
+        competitors=[],
+        competitor_count=0,
+        c2_eligible=eligible,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _eligibility(db) -> dict:
+    db.expire_all()
+    return {row.id: row.c2_eligible for row in db.query(MLCatalogCompetition).filter_by(source="side_panel")}
+
+
+FAR = {**BODY, "competitors": [{**c, "price": c["price"] * 3} for c in BODY["competitors"]]}
+
+
+class TestRejectionsReachTheWholeCatalog:
+    """vpfdiseno r3 notes (a) and (c): any rejection of a catalog's newest list -- 409 or 422 -- makes every earlier
+    side-panel list of that catalog ineligible, for all of its listings (paused or closed included)."""
+
+    def test_a_409_marks_paused_and_closed_listings_too(self, client, db, catalog) -> None:
+        db.add(MlItem(item_id="MLA1000000006", catalog_product_id=CPID, catalog_listing=True, status="paused"))
+        db.commit()
+        _base(db, 96000)
+        paused = _side_panel_row(db, "MLA1000000006")
+        closed_without_cpid = _side_panel_row(db, "MLA1000000004", cpid=None)
+
+        assert _post(client, FAR).status_code == 409
+
+        assert _eligibility(db)[paused.id] is False
+        assert _eligibility(db)[closed_without_cpid.id] is False
+
+    @pytest.mark.parametrize(
+        "competitors",
+        [
+            BODY["competitors"] + [_competitor("MLA2000000001", 97000)],  # schema: a listing twice
+            BODY["competitors"] + [_competitor("MLA2000000004", 0)],  # schema: price <= 0
+            BODY["competitors"] + [_competitor("MLA99999999", 90000)],  # service: another catalog's id
+        ],
+        ids=["duplicate", "zero-price", "catalog-id-as-seller"],
+    )
+    def test_a_422_marks_earlier_lists_of_the_catalog(self, client, db, catalog, competitors) -> None:
+        db.add(MlItem(item_id="MLA1000000006", catalog_product_id=CPID, catalog_listing=True, status="paused"))
+        db.commit()
+        earlier = [_side_panel_row(db, "MLA1000000001"), _side_panel_row(db, "MLA1000000006")]
+
+        assert _post(client, {**BODY, "competitors": competitors}).status_code == 422
+
+        assert [_eligibility(db)[row.id] for row in earlier] == [False, False]
+        _base(db, 96000)
+        assert _c2_snapshot(db).source == "price_to_win"
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {**BODY, "catalog_product_id": "MLA61813247/s"},  # not a catalog id: no catalog to mark
+            {**BODY, "catalog_product_id": "MLA99999999", "competitors": [_competitor("MLA2000000001", 0)]},
+        ],
+        ids=["bad-catalog-id", "another-catalog"],
+    )
+    def test_a_422_leaves_other_catalogs_alone(self, client, db, catalog, body) -> None:
+        mine = _side_panel_row(db, "MLA1000000001")
+        assert _post(client, body).status_code == 422
+        assert _eligibility(db)[mine.id] is True
+
+    def test_without_promos_escribir_nothing_is_marked(self, client, db, catalog) -> None:
+        mine = _side_panel_row(db, "MLA1000000001")
+        bad = {**BODY, "competitors": BODY["competitors"] + [_competitor("MLA2000000001", 97000)]}
+        assert _post(client, bad, allowed=False).status_code == 403
+        assert _eligibility(db)[mine.id] is True
+
+
+class TestPanelSeesEligibility:
+    """vpfdiseno r3 note (b): the read endpoint says whether the side-panel list shown may decide C2."""
+
+    @pytest.mark.parametrize("eligible", [True, False])
+    def test_a_side_panel_snapshot_carries_c2_eligible(self, client, db, catalog, eligible) -> None:
+        _side_panel_row(db, "MLA1000000001", eligible=eligible)
+        with patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(True)):
+            body = client.get("/api/promociones/catalogo-competencia/MLA1000000001").json()
+        assert body["source"] == "side_panel" and body["c2_eligible"] is eligible
+
+    def test_a_side_panel_row_never_marked_reads_as_not_eligible(self, client, db, catalog) -> None:
+        row = _side_panel_row(db, "MLA1000000001")
+        row.c2_eligible = None
+        db.commit()
+        with patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(True)):
+            body = client.get("/api/promociones/catalogo-competencia/MLA1000000001").json()
+        assert body["c2_eligible"] is False
+
+    def test_an_ml_snapshot_has_no_c2_eligible(self, client, db, catalog) -> None:
+        _base(db, 96000)
+        with patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(True)):
+            body = client.get("/api/promociones/catalogo-competencia/MLA1000000001").json()
+        assert body["source"] == "price_to_win" and body["c2_eligible"] is None
