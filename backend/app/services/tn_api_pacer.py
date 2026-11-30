@@ -1,4 +1,6 @@
-"""One pacer for every read of the Tienda Nube API in this process (orders and catalog share the store token).
+"""One pacer for the Tienda Nube API reads of THIS process: the worker's orders fetch and catalog sync, which share the
+store token. It is per process (module level), not across processes: the API process (TN publisher) and manual
+scripts are not paced by it and rely on their own 429 backoff.
 
 TN rate-limits per store token with a leaky bucket: about 2 requests per second, 40 of burst. `wait()` keeps requests
 at least `MIN_INTERVAL_SECONDS` apart; `observe()` reads TN's `x-rate-limit-remaining` / `x-rate-limit-reset` (ms)

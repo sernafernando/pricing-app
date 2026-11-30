@@ -1,4 +1,4 @@
-"""tn-ventas-directo PR 1 (verification 4): every read of the TN API in this process goes through one pacer that keeps
+"""tn-ventas-directo PR 1 (verification 4): every TN read of the worker process goes through one per-process pacer that keeps
 the shared store token under TN's ~2 requests/second leak rate (bucket of 40), and backs off further when TN's
 `x-rate-limit-remaining` runs low, before any 429."""
 

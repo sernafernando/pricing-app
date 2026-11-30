@@ -137,7 +137,7 @@ def test_a_newer_payload_updates_the_order_and_appends_an_event_with_the_changes
     event = _all(tn_orders_pg, "SELECT * FROM tn_order_events ORDER BY id")[-1]
     assert (event["payment_status_old"], event["payment_status_new"]) == ("pending", "paid")
     assert event["diff"]["payment_status"] == {"old": "pending", "new": "paid"}
-    assert event["diff"]["fulfillments"] == {"changed": True}
+    assert event["diff"]["fulfillments"]["new"] == [] and event["diff"]["fulfillments"]["old"][0]["id"] == "FUL1"
     assert "updated_at" not in event["diff"]
 
 
@@ -229,39 +229,31 @@ def test_a_bare_updated_at_bump_moves_the_cursor_but_appends_no_event(tn_orders_
     assert _one(tn_orders_pg, "SELECT COUNT(*) AS n FROM tn_order_events")["n"] == 1
 
 
-def test_changed_personal_data_is_recorded_as_changed_without_its_values(tn_orders_pg) -> None:
-    _upsert(tn_orders_pg, [tn_order(billing_phone="1111", contact_phone="2222", shipping_address={"street": "A"})])
+def test_an_event_keeps_the_full_old_and_new_values_personal_data_included(
+    tn_orders_pg, caplog: pytest.LogCaptureFixture
+) -> None:
+    _upsert(tn_orders_pg, [tn_order(contact_phone="2222", shipping_address={"street": "A"})])
 
-    _upsert(
-        tn_orders_pg,
-        [
-            tn_order(
-                updated_at="2026-11-30T09:00:00+0000",
-                contact_email="otro@example.invalid",
-                contact_phone="3333",
-                contact_identification="99999999",
-                contact_name="Otro Nombre",
-                billing_phone="4444",
-                billing_address="Calle Inventada 1",
-                shipping_address={"street": "B"},
-                customer={"id": 3001, "email": "otro@example.invalid"},
-                status="closed",
-            )
-        ],
-    )
+    with caplog.at_level(logging.DEBUG):
+        _upsert(
+            tn_orders_pg,
+            [
+                tn_order(
+                    updated_at="2026-11-30T09:00:00+0000",
+                    contact_email="otro@example.invalid",
+                    contact_phone="3333",
+                    billing_address="Calle Inventada 1",
+                    shipping_address={"street": "B"},
+                    status="closed",
+                )
+            ],
+        )
 
     diff = _all(tn_orders_pg, "SELECT diff FROM tn_order_events ORDER BY id")[-1]["diff"]
-    for key in (
-        "contact_email",
-        "contact_phone",
-        "contact_identification",
-        "contact_name",
-        "billing_phone",
-        "billing_address",
-        "shipping_address",
-        "customer",
-    ):
-        assert diff[key] == {"changed": True}, key
+    assert diff["contact_email"] == {"old": "cliente@example.invalid", "new": "otro@example.invalid"}
+    assert diff["contact_phone"] == {"old": "2222", "new": "3333"}
+    assert diff["billing_address"] == {"old": None, "new": "Calle Inventada 1"}
+    assert diff["shipping_address"] == {"old": {"street": "A"}, "new": {"street": "B"}}
     assert diff["status"] == {"old": "open", "new": "closed"}
-    for value in ("otro@example.invalid", "3333", "99999999", "Otro Nombre", "4444", "Calle Inventada 1", "2222"):
-        assert value not in str(diff), value
+    for value in ("otro@example.invalid", "3333", "Calle Inventada 1"):
+        assert value not in caplog.text, value

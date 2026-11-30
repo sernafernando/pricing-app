@@ -3,7 +3,7 @@
 Same pagination and partial-fetch rule as the old cron script: an error after some pages returns what was fetched
 with `completo=False`, so the sync updates those products and inactivates nothing. Every request is bounded by the
 time left before `deadline`; running out of it also ends the fetch as partial. Every request first waits for the
-process-wide `tn_api_pacer` (~2 req/s, shared with the orders worker).
+per-process `tn_api_pacer` (~2 req/s, shared with the orders fetch in the same worker).
 """
 
 from __future__ import annotations

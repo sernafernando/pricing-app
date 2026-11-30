@@ -5,8 +5,8 @@
 - TN answers a page past the end with 404 "Last page is N" (also when the filter matches nothing): that is the end of
   the list, not an error.
 - A 429 is a clean rejection (nothing happened on TN's side): retried honouring `Retry-After` (capped), else 1/2/4/8 s,
-  same budget as `tn_publish_core.batch`. Every request first waits for the process-wide `tn_api_pacer` (~2 req/s,
-  shared with the catalog sync). Any other HTTP error, a timeout or running out of time before `deadline`
+  same budget as `tn_publish_core.batch`. Every request first waits for the per-process `tn_api_pacer` (~2 req/s,
+  shared with the catalog sync in the same worker). Any other HTTP error, a timeout or running out of time before `deadline`
   ends the fetch as partial (`completo=False`); the caller decides what a partial fetch is worth.
 """
 

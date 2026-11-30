@@ -6,9 +6,9 @@ Rules:
 - An order is written only when its payload is newer than the stored one (`updated_at` > `tn_orders.tn_updated_at`):
   an overlapping poll, a repeated page or an out-of-order delivery is a no-op.
 - Every write that changed something besides `updated_at` appends one `tn_order_events` row with the old/new status
-  trio and the changed top-level keys; personal data keys (contact_*, billing_*, addresses, customer) are recorded as
-  `{"changed": true}`, never with their values. An order whose `updated_at` can't be parsed is skipped, counted in
-  `sin_fecha` and logged.
+  trio and the full old and new value of every changed top-level key, personal data included (owner L63: "sí,
+  guardalo completo"). Personal data is never logged and no endpoint exposes the events. An order whose `updated_at`
+  can't be parsed is skipped, counted in `sin_fecha` and logged (by id only).
 - Lines are replaced by the payload's lines, except `item_id`/`match_source`: once a line has a product it keeps it,
   so re-linking a TN variant later does not rewrite past sales.
 - A line's product: `tienda_nube_productos` by (product_id, variant_id) (it already carries the SKU match and the
@@ -33,13 +33,6 @@ logger = logging.getLogger(__name__)
 
 # Keys that change on every write and say nothing about the order.
 _DIFF_IGNORED = {"updated_at"}
-# Personal data: an event records THAT it changed, never its values (the current values live only in `tn_orders`).
-_PII_KEYS = {"customer", "client_details", "shipping_address", "billing_address", "note"}
-_PII_PREFIXES = ("contact_", "billing_")
-
-
-def _is_pii(key: str) -> bool:
-    return key in _PII_KEYS or key.startswith(_PII_PREFIXES)
 
 
 def parse_ts(value: Any) -> datetime | None:
@@ -184,15 +177,13 @@ def fulfillment_rows(order: dict) -> list[dict[str, Any]]:
 
 
 def _diff(old: dict, new: dict) -> dict[str, Any]:
+    """`{key: {"old": v, "new": v}}` for every changed top-level key except `updated_at`, values in full."""
     changes: dict[str, Any] = {}
     for key in sorted((set(old) | set(new)) - _DIFF_IGNORED):
         before, after = old.get(key), new.get(key)
         if before == after:
             continue
-        if _is_pii(key) or isinstance(before, (dict, list)) or isinstance(after, (dict, list)):
-            changes[key] = {"changed": True}
-        else:
-            changes[key] = {"old": before, "new": after}
+        changes[key] = {"old": before, "new": after}
     return changes
 
 

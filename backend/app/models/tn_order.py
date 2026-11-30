@@ -132,6 +132,6 @@ class TnOrderEvent(Base):
     payment_status_new = Column(String(32), nullable=True)
     shipping_status_old = Column(String(32), nullable=True)
     shipping_status_new = Column(String(32), nullable=True)
-    # NULL for the first sight of an order; else {key: {"old": v, "new": v}} for changed scalar keys and
-    # {key: {"changed": true}} for changed objects/lists (products, fulfillments, ...).
+    # NULL for the first sight of an order; else {key: {"old": v, "new": v}} with the FULL values of every changed
+    # top-level key, personal data included (owner L63). Never logged; no endpoint exposes it.
     diff = Column(JSONB, nullable=True)
