@@ -16,10 +16,11 @@ channel `sell.drain` already listens on; the drain recomputes them after the sal
   products of the documents it annuls (same `supp_id` + `ct_docnumber`, as `v_facturas_compra_vigentes` matches it).
   These two never raise: the line sync rolls back its uncommitted batch on any error and then resumes after
   `max(it_transaction)`, so an error here would lose ERP lines for good. A skipped enqueue is logged as a WARNING.
+- a list 1 cost row the GBP sync writes to `tb_item_cost_list_history` (L45: "se modifica el costo manualmente en el
+  ERP"): its product, from the row's day; a product without sell in re-anchors from that row's timestamp (L23).
 
 The daily `stock.snapshot` job still queues every product, sell in or not (L21) (`encolar_vigentes`): the safety net
-for whatever the sync triggers missed, and the pass that re-anchors a product without sell in on a list-cost change
-(L23).
+for whatever the sync triggers missed or skipped.
 
 `UPGRADE_SQL`/`DOWNGRADE_SQL` are the live definition; the migration `20261125_costo_si` carries a frozen copy, then
 `20261125_costo_si_bono_unidad` and `20261126_costo_si_triggers_erp` change it.
@@ -264,6 +265,50 @@ END
 $t$ LANGUAGE plpgsql
 """
 
+# A list 1 cost row from the GBP sync (L45: "se modifica el costo manualmente en el ERP"): the product from that row's
+# day; an UPDATE that changes the price or the timestamp, from the earlier of both days. The sync re-writes rows it
+# already has, so an UPDATE that changes neither queues nothing (the trigger's WHEN). Same never-raise rule as `_ERP`.
+_LISTA = """
+CREATE OR REPLACE FUNCTION costo_si_trg_lista() RETURNS TRIGGER
+SET lock_timeout = '1s'
+AS $t$
+BEGIN
+    IF current_setting('costo_si.erp_sin_cola', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+    BEGIN
+        IF TG_OP = 'UPDATE' THEN
+            PERFORM costo_si_encolar(NEW.item_id, LEAST(OLD.iclh_cd, NEW.iclh_cd)::date);
+            IF OLD.item_id IS DISTINCT FROM NEW.item_id THEN
+                PERFORM costo_si_encolar(OLD.item_id, OLD.iclh_cd::date);
+            END IF;
+        ELSE
+            PERFORM costo_si_encolar(NEW.item_id, NEW.iclh_cd::date);
+        END IF;
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLSTATE = '55P03' THEN
+            PERFORM set_config('costo_si.erp_sin_cola', 'on', true);
+        END IF;
+        RAISE WARNING 'costo_si: list cost row % (product %) not queued: % %', NEW.iclh_id, NEW.item_id, SQLSTATE, SQLERRM;
+    END;
+    RETURN NULL;
+END
+$t$ LANGUAGE plpgsql
+"""
+
+_TRIGGERS_LISTA = [
+    ("tb_item_cost_list_history", "costo_si_lista", "INSERT", "costo_si_trg_lista()", "NEW.coslis_id = 1"),
+    (
+        "tb_item_cost_list_history",
+        "costo_si_lista_cambio",
+        "UPDATE",
+        "costo_si_trg_lista()",
+        "(OLD.coslis_id = 1 OR NEW.coslis_id = 1) AND (OLD.iclh_price IS DISTINCT FROM NEW.iclh_price "
+        "OR OLD.iclh_cd IS DISTINCT FROM NEW.iclh_cd OR OLD.item_id IS DISTINCT FROM NEW.item_id "
+        "OR OLD.coslis_id IS DISTINCT FROM NEW.coslis_id OR OLD.curr_id IS DISTINCT FROM NEW.curr_id)",
+    ),
+]
+
 _TRIGGERS_ERP = [
     ("tb_commercial_transactions", "costo_si_erp_ct", "INSERT", "costo_si_trg_erp_ct()"),
     ("tb_item_transactions", "costo_si_erp_item", "INSERT", "costo_si_trg_erp_item()"),
@@ -350,10 +395,17 @@ DOWNGRADE_SQL_ERP: List[str] = [f"DROP TRIGGER IF EXISTS {t[1]} ON {t[0]}" for t
     f"DROP FUNCTION IF EXISTS {fn}" for fn in _FUNCIONES_ERP
 ]
 
-UPGRADE_SQL = UPGRADE_SQL + UPGRADE_SQL_ERP
+# `20261126_costo_si_lista_mismo_dia`: the list-cost trigger (L45).
+UPGRADE_SQL_LISTA: List[str] = [_LISTA] + [_crear(*t) for t in _TRIGGERS_LISTA]
+DOWNGRADE_SQL_LISTA: List[str] = [f"DROP TRIGGER IF EXISTS {t[1]} ON {t[0]}" for t in _TRIGGERS_LISTA] + [
+    "DROP FUNCTION IF EXISTS costo_si_trg_lista()"
+]
+
+UPGRADE_SQL = UPGRADE_SQL + UPGRADE_SQL_ERP + UPGRADE_SQL_LISTA
 
 DOWNGRADE_SQL: List[str] = (
-    DOWNGRADE_SQL_ERP
+    DOWNGRADE_SQL_LISTA
+    + DOWNGRADE_SQL_ERP
     + [f"DROP TRIGGER IF EXISTS {t[1]} ON {t[0]}" for t in _TRIGGERS]
     + [f"DROP FUNCTION IF EXISTS {fn}" for fn in _FUNCIONES]
 )

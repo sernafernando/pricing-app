@@ -103,8 +103,10 @@ def test_the_frozen_trigger_sql_is_the_live_definition() -> None:
     assert module.UPGRADE_SQL.count(bono.BONO_SQL_ANTERIOR) == 1
     assert module.UPGRADE_SQL.count(erp.PRODUCTO_SQL_ANTERIOR) == 1
     reemplazos = {bono.BONO_SQL_ANTERIOR: erp.BONO_SQL, erp.PRODUCTO_SQL_ANTERIOR: erp.PRODUCTO_SQL}
-    vigente = [reemplazos.get(s, s) for s in module.UPGRADE_SQL] + erp.UPGRADE_SQL_ERP
-    assert (vigente, erp.DOWNGRADE_SQL_ERP + module.DOWNGRADE_SQL) == (queue.UPGRADE_SQL, queue.DOWNGRADE_SQL)
+    lista = cargar("20261126_costo_si_lista_mismo_dia")
+    vigente = [reemplazos.get(s, s) for s in module.UPGRADE_SQL] + erp.UPGRADE_SQL_ERP + lista.UPGRADE_SQL_LISTA
+    bajada = lista.DOWNGRADE_SQL_LISTA + erp.DOWNGRADE_SQL_ERP + module.DOWNGRADE_SQL
+    assert (vigente, bajada) == (queue.UPGRADE_SQL, queue.DOWNGRADE_SQL)
 
 
 @pytest.mark.postgres

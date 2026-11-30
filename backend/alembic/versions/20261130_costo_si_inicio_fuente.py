@@ -1,7 +1,7 @@
 """costo SI: the start step records where its cost came from
 
 Revision ID: 20261130_costo_si_inicio_fuente
-Revises: 20261130_catalog_competition_source
+Revises: 20261126_costo_si_lista_mismo_dia
 Create Date: 2026-11-30
 
 L58: the start cost is the list row in force, the last pre-start purchase invoice, or the first list cost after the
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261130_costo_si_inicio_fuente"
-down_revision: Union[str, None] = "20261130_catalog_competition_source"
+down_revision: Union[str, None] = "20261126_costo_si_lista_mismo_dia"
 branch_labels = None
 depends_on = None
 

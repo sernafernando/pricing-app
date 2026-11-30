@@ -200,22 +200,15 @@ _LISTA_VIGENTE_SQL = text("""
     ORDER BY iclh_cd DESC, iclh_id DESC LIMIT 1
 """)
 
-# L23: every day a new list 1 cost comes in force (00:00 after the row, the S2 rule) since `t0`, up to `hoy`, with the
-# cost in force at that day's 00:00, naive local time like GBP's timestamps (`inicio_del_dia`): the same row
-# `_COSTO_LISTA_SQL` would pick for that day.
+# L23 + L45: every list 1 row since `t0` (00:00 of the start) is a change in force from its own timestamp
+# ("tiene que actualizarse el costo de un producto puntual cuando ... se modifica el costo manualmente en el ERP"),
+# in its order, up to the end of `hoy`; naive local time like GBP's timestamps. The start itself keeps S2 (the row in
+# force at its 00:00, `_COSTO_LISTA_SQL`).
 _CAMBIOS_LISTA_SQL = text("""
-    SELECT d.dia, (
-        SELECT h.iclh_price FROM tb_item_cost_list_history h
-        WHERE h.item_id = :i AND h.coslis_id = 1 AND COALESCE(h.curr_id, 1) = :curr
-          AND h.iclh_cd < CAST(d.dia AS timestamp)
-        ORDER BY h.iclh_cd DESC, h.iclh_id DESC LIMIT 1
-    )
-    FROM (
-        SELECT DISTINCT CAST(iclh_cd AS date) + 1 AS dia FROM tb_item_cost_list_history
-        WHERE item_id = :i AND coslis_id = 1 AND COALESCE(curr_id, 1) = :curr AND iclh_cd >= :t0
-    ) d
-    WHERE d.dia <= :hoy
-    ORDER BY d.dia
+    SELECT iclh_cd, iclh_price FROM tb_item_cost_list_history
+    WHERE item_id = :i AND coslis_id = 1 AND COALESCE(curr_id, 1) = :curr AND iclh_cd >= :t0
+      AND iclh_cd < CAST(:hoy AS timestamp) + interval '1 day'
+    ORDER BY iclh_cd, iclh_id
 """)
 
 # §7 at the start: the first list 1 cost > 0 on or after `t` (00:00 of the start), in the product's currency.
@@ -468,19 +461,23 @@ def costo_lista(db: Session, item_id: int, dia: date, moneda: str = "USD") -> Op
 
 
 def cambios_de_lista(db: Session, item_id: int, inicio: Inicio, moneda: str, hoy: Optional[date] = None) -> List[Lista]:
-    """L23, for a product no sell in reaches: every list-cost change after its start re-anchors the costo SI, from
-    00:00 of the day it is in force (S2), in the product's currency only. A row repeating the cost in force, or one
-    <= 0 (no cost), moves nothing. A change in force tomorrow waits for tomorrow's daily recompute."""
+    """L23, for a product no sell in reaches: every list-cost change after its start re-anchors the costo SI from its
+    own timestamp (L45), in the product's currency only: a step dated that day, ordered against the day's purchases
+    by instant (`engine`). A row repeating the cost in force, or one <= 0 (no cost), moves nothing. The ERP sync's
+    trigger queues the product when the row lands (`queue._LISTA`)."""
     hoy = hoy or datetime.now(ZONA).date()
     previo = inicio.costo_usd
     listas = []
     params = {"i": item_id, "curr": CURRS[moneda], "t0": inicio_del_dia(inicio.fecha), "hoy": hoy}
-    for dia, valor in db.execute(_CAMBIOS_LISTA_SQL, params):
+    stock: Dict[date, int] = {}
+    for momento, valor in db.execute(_CAMBIOS_LISTA_SQL, params):
         costo = Decimal(valor) if valor is not None and valor > 0 else None
         if costo is None or costo == previo:
             continue
-        # The stock at that instant is a point-in-time reconstruction, like an invoice's: one read per change.
-        listas.append(Lista(dia, costo, disponible(db, item_id, dia)))
+        dia = momento.date()
+        if dia not in stock:  # the stock at 00:00 of that day, a point-in-time reconstruction: one read per day
+            stock[dia] = disponible(db, item_id, dia)
+        listas.append(Lista(dia, costo, stock[dia], momento))
         previo = costo
     return listas
 
@@ -981,6 +978,7 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
                 referencia_lista=costo_lista(db, item_id, f.fecha, moneda) if inicio.costo_usd is None else None,
                 precio_factura=f.precio,
                 moneda_factura=MONEDAS[f.curr_id],
+                entrada=f.entrada,
             )
         )
     listas = cambios_de_lista(db, item_id, inicio, moneda) if primera is None else []
