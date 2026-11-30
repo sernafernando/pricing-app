@@ -448,7 +448,9 @@ async def _build_base_row(db: Session, mla: str, now: datetime) -> MLCatalogComp
     )
     row = MLCatalogCompetition(
         mla=mla,
-        fecha_consulta=now,
+        # Its own instant, like `_build_ok_row`: one batch may hold the same MLA twice, and
+        # (mla, fecha_consulta) is unique.
+        fecha_consulta=datetime.now(UTC),
         catalog_product_id=_bounded_str(catalog_product_id, 50),
         fetch_status="ok",
         source=SOURCE_PRICE_TO_WIN,

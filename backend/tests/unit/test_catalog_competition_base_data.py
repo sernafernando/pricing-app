@@ -150,6 +150,12 @@ class TestBaseModeWhenBlocked:
         assert rows[0].competitors[0]["seller_id"] is None
 
 
+class TestSameMlaTwice:
+    def test_two_base_rows_for_one_mla_get_distinct_instants(self) -> None:
+        rows, _ = _refresh(_client(), allows=False, mlas=("MLA1", "MLA1"))
+        assert rows[0].fecha_consulta != rows[1].fecha_consulta
+
+
 class TestCallCount:
     def test_list_then_base_costs_three_calls(self) -> None:
         rows, _ = _refresh(_client())

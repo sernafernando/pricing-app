@@ -501,9 +501,11 @@ def _base_snapshot_response(mla: str, row: Any) -> CatalogCompetitionSnapshot:
 
 def _competencia_response(db: Session, mla: str, latest: Optional[Any]) -> CatalogCompetitionSnapshot:
     """Response for the read and refresh endpoints. An error row is replaced by the last good
-    snapshot when there is one: the same snapshot C2 reads (`obtener_ultimo_snapshot_ok`), so
-    the panel and the hay_mejores flag never decide on different data. While MercadoLibre
-    blocks the competitor list, the block date is attached too."""
+    snapshot when there is one: the same snapshot C2 reads (`obtener_ultimo_snapshot_ok`), so a
+    failed fetch never makes the panel and the hay_mejores flag decide on different data. A
+    `not_catalog` row is a fact about the listing and is shown as is (C2 may still read an ok
+    snapshot younger than 24h until it ages out). While MercadoLibre blocks the competitor
+    list, the block date is attached too."""
     shown = latest
     if latest is None or latest.fetch_status == "error":
         shown = obtener_ultimo_snapshot_ok(db, mla) or latest
