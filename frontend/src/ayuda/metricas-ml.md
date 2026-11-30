@@ -57,7 +57,9 @@ Las tarjetas KPI muestran los totales del conjunto filtrado. El **Sell out** del
 
 Con publicidad restada, arriba de las tarjetas aparece **Publicidad restada**: lo que se le restó al Total Gauss y al markup, línea por línea y sin IVA. Primero los **Product Ads de publicaciones** y, sin filtros, los **Product Ads sin producto**; después, en verde, los **Aportes de marcas (Product Ads)** que las marcas nos devuelven, y el subtotal **Product Ads neto**. Sin filtros también se ven **Display** (menos sus aportes de marcas) y **Brand Ads**: con **Restar toda la publicidad** dicen **Restado** y suman al total; con **Restar Ads de publicaciones** dicen **No restado** y no suman. Abajo, **= Publicidad restada** es el total que se restó. Si parte de los Product Ads es de anuncios sin campaña, la tarjeta lo dice: ningún aporte puede cubrirlos. **Ver aportes** abre la página de aportes. En el bloque de ads, **Inversión (bruta)** es lo gastado antes de restar aportes; la columna **Publicidad restada (neta de aportes)** muestra lo que se le restó a cada fila.
 
-**Costo y sell out (c/ SO).** El costo de cada venta es el **costo SI** vigente el día de la venta, que ya tiene descontado el sell in: por eso no hay columna de sell in ni de costo con sell in. El sell out se **suma a la ganancia**, nunca se resta del costo: si de ganancia tenés $ 1.000 y el sell out suma 10 %, tenés $ 1.100. Con permiso de ganancia, el grupo de columnas **Sell out** muestra **Costo**, **Sell out**, **Total c/ SO** (Total Gauss + sell out) y **Markup c/ SO** ((ganancia + sell out) / costo); las tarjetas **Total Gauss** y **Markup promedio** muestran debajo la línea **C/ SO**, y la tarjeta **Sell out** el sell out del período y el costo. Donde una fila no tiene sell out, esas celdas quedan vacías. Con **Costos TP** no hay Markup c/ SO (el costo es el de TP).
+**Costo y sell out (c/ SO).** El costo de cada venta es el **costo SI** vigente el día de la venta, que ya tiene descontado el sell in: por eso no hay columna de sell in ni de costo con sell in. El sell out se **suma a la ganancia**, nunca se resta del costo: si de ganancia tenés $ 1.000 y el sell out suma 10 %, tenés $ 1.100. Con permiso de ganancia, el grupo de columnas **Sell out** muestra **Costo**, **Costo SI unit.**, **Sell out**, **Total c/ SO** (Total Gauss + sell out) y **Markup c/ SO** ((ganancia + sell out) / costo); las tarjetas **Total Gauss** y **Markup promedio** muestran debajo la línea **C/ SO**, y la tarjeta **Sell out** el sell out del período y el costo. Donde una fila no tiene sell out, esas celdas quedan vacías. Con **Costos TP** no hay Markup c/ SO (el costo es el de TP).
+
+**Costo SI unit.** es informativa: el costo SI **actual** del producto, por unidad y en su moneda (no cambia ningún otro número; **Costo** sigue siendo el total congelado de las ventas del período). Al pasar el mouse dice desde cuándo rige y, si está en dólares, cuánto es en pesos y con qué tipo de cambio. Un producto sin costo dice **sin costo**, nunca 0; si no tiene costo SI y se usa el costo de lista, la celda dice **lista**. Las filas de grupo y las ventas sin producto muestran "—". No se puede ordenar por ella.
 
 La tabla lista los productos/publicaciones con sus métricas; al expandir una fila se ven sus publicaciones o el siguiente nivel (en vista agrupada). Al bajar por la tabla, las cabeceras de columnas quedan fijas dentro del tablero (los filtros y los indicadores de arriba pueden ocultarse). La paginación está abajo.
 
@@ -80,15 +82,17 @@ Filtros: fecha, búsqueda, tienda, producto, publicación (estado/tipo), stock, 
 
 En el filtro de **Marca** una marca sin ningún producto en stock solo aparece si vendió en el período y con los filtros que estás viendo, o si está en **Admin → Marcas sin stock**. Lo ya tildado sigue a la vista.
 
-Columnas: definidas por el selector de columnas (incluye métricas de ventas, margen, ads, etc.; las de margen solo si tenés permiso de ganancia). Las columnas que ocultás y sus anchos quedan guardados para tu usuario: se mantienen al recargar y en otra computadora.
+Columnas: definidas por el selector de columnas (incluye métricas de ventas, margen, ads, etc.; las de margen solo si tenés permiso de ganancia). Las columnas que ocultás, su orden y sus anchos quedan guardados para tu usuario: se mantienen al recargar y en otra computadora.
+
+Orden de columnas: en el selector de columnas, arrastrá el ícono de la izquierda de un grupo (por ejemplo **Rotación**) para moverlo entero, o el de una columna para moverla dentro de su grupo; con el teclado, **Espacio** levanta, las flechas mueven y **Espacio** suelta. La columna de producto queda siempre primera. **Restablecer** vuelve al orden, las columnas y los anchos originales.
 
 Ancho de columnas: pasá el mouse por el borde derecho del título de una columna y arrastralo; con el teclado, tabulá hasta ese borde y usá **←** y **→**. Doble clic en el borde la devuelve a su ancho original. La columna de producto no baja de 200 px; si se achica, sus datos (SKU, marca, publicaciones) se cortan con "…" y se ven completos al pasar el mouse.
 
 ### Presets
 
-Un preset guarda el tablero entero para volver a él con un clic: qué columnas se ven y con qué ancho, y los parámetros del tablero (período, comparación, agrupación, dimensión, canal, costo, búsqueda, tienda, filtros y orden).
+Un preset guarda el tablero entero para volver a él con un clic: qué columnas se ven, en qué orden y con qué ancho, y los parámetros del tablero (período, comparación, agrupación, dimensión, canal, costo, búsqueda, tienda, filtros y orden).
 
-- El botón **Preset** dice qué preset está activo. Si después de aplicarlo cambiás columnas, anchos o filtros, aparece la marca **modificado**.
+- El botón **Preset** dice qué preset está activo. Si después de aplicarlo cambiás columnas, su orden, anchos o filtros, aparece la marca **modificado**. Un preset guardado antes de poder mover columnas se ve con el orden de siempre.
 - Al abrirlo se listan **Predeterminado** (las columnas de siempre y sin filtros), los presets **compartidos** y los tuyos. Un clic en uno lo aplica.
 - **Guardar cambios en <preset>** sobrescribe el preset activo con lo que ves; pide confirmación. **Guardar como nuevo** crea otro.
 - Los presets compartidos los crea, edita y borra quien tiene el permiso **Gestionar presets compartidos de Métricas ML**; el resto los puede aplicar y guardar como propios.
@@ -99,7 +103,7 @@ Un preset guarda el tablero entero para volver a él con un clic: qué columnas 
 - **Exportar CSV**: descarga el tablero filtrado; con permiso de ganancia trae **Sell out**, **Sell out pendientes**, **Total Gauss c/ SO** y **Markup c/ SO %** (no hay columna de sell in). Si alguna campaña de **Monto total** termina en el período, el archivo cierra con una línea **Sell out de montos totales sin producto (Sin asignar y Asignado sin ventas)** con ese monto en la columna **Sell out**.
 - **Exportar a Sheets**: crea una hoja de Google Sheets (si está habilitado).
 - **Preset**: aplica, guarda, sobrescribe, renombra o borra presets (ver **Presets**).
-- Selector de columnas: elige qué columnas mostrar.
+- Selector de columnas: elige qué columnas mostrar y en qué orden (arrastrando grupos o columnas); **Restablecer** vuelve a las originales.
 - **Indicadores**: elige qué tarjetas de KPI mostrar (todas visibles por defecto). Lista solo las que se ven en la pantalla; ocultar una no cambia ningún número. La elección queda guardada en este navegador.
 - **Filas finas**: muestra la tabla con filas más bajas, al estilo de una planilla, para ver muchos productos a la vez. Cada fila queda en una sola línea: el nombre del producto o de la publicación y sus datos (SKU, marca, cantidad de publicaciones, tipo y estado) se cortan con "…" si no entran y se ven completos al pasar el mouse sobre ellos. Se apaga con el mismo botón y la elección queda guardada en este navegador.
 - **Limpiar filtros**: vuelve a los valores por defecto.
