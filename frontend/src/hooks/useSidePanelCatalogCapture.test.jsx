@@ -159,6 +159,11 @@ describe('parseCatalogCapture', () => {
     expect(parsed).toEqual({ catalog_product_id: 'MLA61813247', competitors: [competitor('MLA2000000001', 95000)] });
   });
 
+  it.each([123456789, '123456789'])('takes a seller id as ML gives it (a number) or as text: %s', (sellerId) => {
+    const seller = competitor('MLA2000000001', 95000, { seller_id: sellerId });
+    expect(parseCatalogCapture({ ...CAPTURE, competitors: [seller] }).competitors).toEqual([seller]);
+  });
+
   it.each([
     ['no catalog id', { catalog_product_id: undefined }],
     ['a catalog id with a path', { catalog_product_id: 'MLA1/s' }],
@@ -171,6 +176,7 @@ describe('parseCatalogCapture', () => {
     ['an unknown currency', { competitors: [competitor('MLA2000000001', 1, { currency_id: 'EUR' })] }],
     ['a long nickname', { competitors: [competitor('MLA2000000001', 1, { seller_nickname: 'x'.repeat(121) })] }],
     ['a seller that is not an object', { competitors: [null] }],
+    ['a fractional seller id', { competitors: [competitor('MLA2000000001', 1, { seller_id: 1.5 })] }],
   ])('is null for %s', (_label, change) => {
     expect(parseCatalogCapture({ ...CAPTURE, ...change })).toBeNull();
   });

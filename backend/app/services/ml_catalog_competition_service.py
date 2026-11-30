@@ -547,6 +547,9 @@ CATALOG_SNAPSHOT_MAX_AGE_SECONDS = 24 * 3600
 
 
 _OK_SNAPSHOT_CACHE_KEY = "ml_catalog_competition_ok_snapshot_cache"
+# What C2 reads: the same latest / latest-ok rows, among ML's snapshots only (never a side-panel capture).
+_ML_SNAPSHOT_CACHE_KEY = "ml_catalog_competition_ml_snapshot_cache"
+_ML_OK_SNAPSHOT_CACHE_KEY = "ml_catalog_competition_ml_ok_snapshot_cache"
 
 
 def _session_snapshot_cache(db: Session, key: str = _SNAPSHOT_CACHE_KEY) -> Dict[str, Optional[MLCatalogCompetition]]:
@@ -575,15 +578,20 @@ def prefetch_catalog_snapshots(db: Session, mlas: Sequence[str]) -> Dict[str, Op
         rows = []
     latest: Dict[str, Optional[MLCatalogCompetition]] = {mla: None for mla in ids}
     latest_ok: Dict[str, Optional[MLCatalogCompetition]] = {mla: None for mla in ids}
+    latest_ml: Dict[str, Optional[MLCatalogCompetition]] = {mla: None for mla in ids}
+    latest_ml_ok: Dict[str, Optional[MLCatalogCompetition]] = {mla: None for mla in ids}
     for row in rows:
         if not isinstance(row, MLCatalogCompetition):
             continue
-        if latest.get(row.mla) is None:
-            latest[row.mla] = row
-        if row.fetch_status == "ok" and latest_ok.get(row.mla) is None:
-            latest_ok[row.mla] = row
+        ok = row.fetch_status == "ok"
+        from_ml = row.source != SOURCE_SIDE_PANEL
+        for bucket, keep in ((latest, True), (latest_ok, ok), (latest_ml, from_ml), (latest_ml_ok, from_ml and ok)):
+            if keep and bucket.get(row.mla) is None:
+                bucket[row.mla] = row
     cache.update(latest)
     _session_snapshot_cache(db, _OK_SNAPSHOT_CACHE_KEY).update(latest_ok)
+    _session_snapshot_cache(db, _ML_SNAPSHOT_CACHE_KEY).update(latest_ml)
+    _session_snapshot_cache(db, _ML_OK_SNAPSHOT_CACHE_KEY).update(latest_ml_ok)
     return latest
 
 
@@ -632,10 +640,10 @@ def obtener_ultimo_snapshot(db: Session, mla: str) -> Optional[MLCatalogCompetit
 def obtener_ultimo_snapshot_ok(db: Session, mla: str) -> Optional[MLCatalogCompetition]:
     """Latest snapshot of `mla` that has data (`fetch_status='ok'`), or `None`.
 
-    This is the snapshot C2 uses (when fresh) and the panel shows under an error. Any source
-    counts, so the freshness rule is just "the newest good row": a full list (items_api or
-    side_panel) wins while it is newer than the BASE data, and newer BASE data wins over an
-    older list. Uses the prefetch cache when present."""
+    This is the snapshot the panel shows under an error. Any source counts, so the freshness rule
+    is just "the newest good row": a full list (items_api or side_panel) wins while it is newer
+    than the BASE data, and newer BASE data wins over an older list. C2 reads the same among ML's
+    snapshots only (`obtener_snapshot_c2`). Uses the prefetch cache when present."""
     cache = _session_snapshot_cache(db, _OK_SNAPSHOT_CACHE_KEY)
     if mla in cache:
         return cache[mla]
@@ -650,17 +658,35 @@ def obtener_ultimo_snapshot_ok(db: Session, mla: str) -> Optional[MLCatalogCompe
     return row
 
 
+def _ultimo_snapshot_ml(db: Session, mla: str, *, ok: bool) -> Optional[MLCatalogCompetition]:
+    """Newest snapshot of `mla` that came from ML (any source but `side_panel`), only `ok` ones when
+    `ok`. Uses the prefetch cache when present."""
+    cache = _session_snapshot_cache(db, _ML_OK_SNAPSHOT_CACHE_KEY if ok else _ML_SNAPSHOT_CACHE_KEY)
+    if mla in cache:
+        return cache[mla]
+    query = db.query(MLCatalogCompetition).filter(
+        MLCatalogCompetition.mla == mla, MLCatalogCompetition.source != SOURCE_SIDE_PANEL
+    )
+    if ok:
+        query = query.filter(MLCatalogCompetition.fetch_status == "ok")
+    row = query.order_by(MLCatalogCompetition.fecha_consulta.desc()).first()
+    if isinstance(getattr(db, "info", None), dict):
+        cache[mla] = row
+    return row
+
+
 def obtener_snapshot_c2(db: Session, mla: str) -> Tuple[Optional[MLCatalogCompetition], bool]:
     """The snapshot C2 decides on, and whether the listing left the catalog.
 
-    The newest row wins when it says `not_catalog` (the listing left the catalog): C2 is inert
-    and there is nothing to refresh, so it returns `(None, True)`. Otherwise it is the newest
-    `ok` row (`obtener_ultimo_snapshot_ok`): an `error` row falls back to it, and the caller
-    still checks it is fresh."""
-    latest = obtener_ultimo_snapshot(db, mla)
+    Only ML's snapshots count: a side-panel capture is data the client sent (owner L54/L55), shown
+    in the panel but never what C2 and Auto-aplicación enroll promos on, and it never makes a stale
+    snapshot fresh. Among them, the newest row wins when it says `not_catalog` (the listing left the
+    catalog): C2 is inert and there is nothing to refresh, so it returns `(None, True)`. Otherwise it
+    is the newest `ok` one: an `error` row falls back to it, and the caller still checks it is fresh."""
+    latest = _ultimo_snapshot_ml(db, mla, ok=False)
     if isinstance(latest, MLCatalogCompetition) and latest.fetch_status == "not_catalog":
         return None, True
-    return obtener_ultimo_snapshot_ok(db, mla), False
+    return _ultimo_snapshot_ml(db, mla, ok=True), False
 
 
 def _our_competitor_entry(row: MLCatalogCompetition) -> Optional[Dict[str, Any]]:

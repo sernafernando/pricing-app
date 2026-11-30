@@ -502,8 +502,8 @@ def _base_snapshot_response(mla: str, row: Any) -> CatalogCompetitionSnapshot:
 
 def _competencia_response(db: Session, mla: str, latest: Optional[Any]) -> CatalogCompetitionSnapshot:
     """Response for the read and refresh endpoints. An error row is replaced by the last good
-    snapshot when there is one: the same snapshot C2 reads (`obtener_ultimo_snapshot_ok`), so a
-    failed fetch never makes the panel and the hay_mejores flag decide on different data. A
+    snapshot when there is one (`obtener_ultimo_snapshot_ok`), the same one C2 reads unless it is a
+    side-panel capture: C2 decides on ML's snapshots only (`obtener_snapshot_c2`). A
     `not_catalog` row is a fact about the listing and is shown as is; C2 is inert on it too
     (`obtener_snapshot_c2`). While MercadoLibre blocks the competitor
     list, the block date is attached too."""
@@ -1297,7 +1297,8 @@ class SidePanelCompetitor(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     item_id: MlaId
-    seller_id: Optional[Annotated[str, StringConstraints(max_length=32)]] = None
+    # ML gives it as a number; the page may read it as text.
+    seller_id: Optional[StrictInt | Annotated[str, StringConstraints(max_length=32)]] = None
     seller_nickname: Optional[Annotated[str, StringConstraints(max_length=120)]] = None
     price: Annotated[float, Field(strict=True, ge=0, le=1_000_000_000)]
     currency_id: Literal["ARS", "USD"] = "ARS"
@@ -1336,7 +1337,9 @@ def guardar_competencia_catalogo_side_panel(
     catálogo activa nuestra en ese catálogo, armada como la lista de `/products/{cpid}/items` (buckets, precio en
     pesos, markups). Así, abrir la lista en el side panel amplía los datos base (price_to_win) de ese catálogo.
 
-    Nunca llama a ML. Un catálogo en el que no vendemos no guarda nada (`mlas` vacío). El cuerpo está acotado
+    Nunca llama a ML. Un catálogo en el que no vendemos no guarda nada (`mlas` vacío). La foto es para mostrar:
+    son datos que manda el cliente, así que C2 y la auto-aplicación (que inscriben promos) no la usan ni la
+    cuentan como frescura; siguen con las fotos de ML (`obtener_snapshot_c2`). El cuerpo está acotado
     (un catálogo, hasta 200 vendedores, campos conocidos): fuera de eso, 422 sin guardar nada.
 
     Requiere permiso: promos.ver -- the same gate as reading and refreshing the snapshot.

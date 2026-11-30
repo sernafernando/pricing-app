@@ -215,3 +215,77 @@ class TestValidation:
         response = _post(client, body)
         assert response.status_code == 422, response.text
         assert _count(db) == 0
+
+
+class TestDisplayOnly:
+    """A capture is data the client sent, not ML's: it is shown, but C2 and Auto-aplicación (which enroll promos at
+    real prices) keep deciding on ML's snapshots only, and a capture never makes a stale one fresh."""
+
+    @staticmethod
+    def _snapshot(db, source: str, minutes_ago: int, fetch_status: str = "ok") -> MLCatalogCompetition:
+        from datetime import UTC, datetime, timedelta
+
+        row = MLCatalogCompetition(
+            mla="MLA1000000001",
+            fecha_consulta=datetime.now(UTC) - timedelta(minutes=minutes_ago),
+            catalog_product_id=CPID,
+            fetch_status=fetch_status,
+            source=source,
+            competitors=[],
+            competitor_count=0,
+        )
+        db.add(row)
+        db.commit()
+        return row
+
+    @pytest.mark.parametrize("prefetched", [False, True], ids=["one-by-one", "prefetched"])
+    def test_c2_reads_the_newest_ml_snapshot_under_a_newer_capture(self, client, db, catalog, prefetched) -> None:
+        from app.services.ml_catalog_competition_service import obtener_snapshot_c2, prefetch_catalog_snapshots
+
+        ml_row = self._snapshot(db, "items_api", minutes_ago=60)
+        assert _post(client, BODY).status_code == 200
+        db.expire_all()
+        if prefetched:
+            prefetch_catalog_snapshots(db, ["MLA1000000001"])
+
+        snapshot, left_catalog = obtener_snapshot_c2(db, "MLA1000000001")
+
+        assert left_catalog is False
+        assert snapshot is not None and snapshot.id == ml_row.id
+        assert snapshot.source == "items_api"
+
+    @pytest.mark.parametrize("prefetched", [False, True], ids=["one-by-one", "prefetched"])
+    def test_a_capture_alone_gives_c2_nothing_to_decide_on(self, client, db, catalog, prefetched) -> None:
+        from app.services.ml_catalog_competition_service import obtener_snapshot_c2, prefetch_catalog_snapshots
+
+        assert _post(client, BODY).status_code == 200
+        db.expire_all()
+        if prefetched:
+            prefetch_catalog_snapshots(db, ["MLA1000000001"])
+
+        assert obtener_snapshot_c2(db, "MLA1000000001") == (None, False)
+
+    def test_a_listing_ml_says_left_the_catalog_stays_out_after_a_capture(self, client, db, catalog) -> None:
+        from app.services.ml_catalog_competition_service import obtener_snapshot_c2
+
+        self._snapshot(db, "items_api", minutes_ago=60, fetch_status="not_catalog")
+        assert _post(client, BODY).status_code == 200
+        db.expire_all()
+
+        assert obtener_snapshot_c2(db, "MLA1000000001") == (None, True)
+
+    def test_the_panel_still_shows_the_capture(self, client, db, catalog) -> None:
+        self._snapshot(db, "items_api", minutes_ago=60)
+        assert _post(client, BODY).status_code == 200
+        with patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(True)):
+            body = client.get("/api/promociones/catalogo-competencia/MLA1000000001").json()
+        assert body["source"] == "side_panel"
+
+
+class TestSellerId:
+    @pytest.mark.parametrize("seller_id", [123456789, "123456789"], ids=["number", "text"])
+    def test_a_seller_id_as_ml_gives_it_or_as_text(self, client, db, catalog, seller_id) -> None:
+        competitors = [_competitor("MLA1000000001", 100000, seller_id=seller_id)]
+        response = _post(client, {**BODY, "competitors": competitors})
+        assert response.status_code == 200, response.text
+        assert _rows(db)[0].our_seller_id == "123456789"
