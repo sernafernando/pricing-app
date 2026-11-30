@@ -1317,6 +1317,16 @@ the panel refresh), paced with the shared ML `Pacer`.
   (env default 3). An `ok` fetch (probe, panel **Actualizar**) closes it. Open/close are
   logged once (`breaker OPEN` / `breaker CLOSED`). The read/refresh endpoints then serve
   the last `ok` snapshot with `ml_blocked_since`. Force-close: set the key to `{}`.
+- **Base data while blocked:** with the breaker open (or after a blocked answer), each
+  refresh stores a `source='price_to_win'` snapshot instead of the list: price_to_win v2
+  (reused from `ml_item_competition` when it is <24h old, else read through the render
+  proxy) plus the buy-box winner of `/products/{cpid}` (gives the winner's seller_id).
+  `competitors` holds only the winner; `ptw_status`, `price_to_win(_ars)` are columns.
+  The drain no longer stops while the breaker is open; the list is asked again on each
+  due probe. C2 reads the newest `ok` snapshot of any source (fresh = <24h): on base
+  data the threshold is `price_to_win_ars` (inclusive), `winning`/`sharing_first_place`
+  means we already win, and an excluded winner seller keeps C2 inert. `side_panel`
+  rows (the full list read from ML's web page) have the same shape as `items_api`.
 
 ### Hay mejores — exclusion (`hay_mejores_excluido`)
 

@@ -1485,6 +1485,21 @@
   overflow: hidden;
 }
 
+/* Base catalog data (ML blocks the competitor list): status, price to win, winner. */
+.baseDataList {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  display: grid;
+  gap: var(--space-1);
+  border: 1px solid var(--cf-border-default, var(--border-secondary));
+  border-radius: var(--radius-sm, 4px);
+}
+
+.baseDataList strong {
+  font-weight: 600;
+}
+
 .rankingRow {
   /* Tracks: check | pos | name(fr) | Full | rep | price | markup.
      Keep fixed tracks tight so name keeps width on phone (~390px);
