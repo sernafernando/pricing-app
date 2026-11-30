@@ -78,6 +78,13 @@ class TnOrder(Base):
     note = Column(Text, nullable=True)
     owner_note = Column(Text, nullable=True)
 
+    # Our customer (`tb_customer.cust_id`), linked by `app.services.tn_clientes_match` (L60b). NULL = not linked;
+    # `cliente_match_source`: doc | doc_cuit_dni | email | phone | none | ambiguo (NULL = never tried).
+    cliente_id = Column(Integer, nullable=True, index=True)
+    cliente_match_source = Column(String(16), nullable=True)
+    cliente_match_confidence = Column(Numeric(3, 2), nullable=True)
+    cliente_matched_at = Column(DateTime(timezone=True), nullable=True)
+
     raw = Column(JSONB, nullable=False)
     ingested_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     refreshed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

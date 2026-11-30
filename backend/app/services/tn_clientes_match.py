@@ -1,0 +1,244 @@
+"""Links each Tienda Nube order to our customer (`tb_customer`, the customer table synced from GBP) and keeps the TN
+values of fields that customer has empty (tn-ventas-directo L60b, design §8).
+
+Match order, first hit wins (dry-run 2026-11-30 on 1,368 orders: 98.2% by document, 0.3% email, 1.5% none):
+
+| step | TN key -> our key                                   | source         | confidence |
+|------|-----------------------------------------------------|----------------|------------|
+| 1    | document, same kind (CUIT = CUIT, DNI = DNI)         | `doc`          | 1.00       |
+| 2    | CUIT <-> DNI (a CUIT's middle 8 digits are the DNI)  | `doc_cuit_dni` | 0.90       |
+| 3    | email, trimmed and lowercased                       | `email`        | 0.80       |
+| 4    | phone, last 10 digits                               | `phone`        | 0.60       |
+
+A key that points to several customers is `ambiguo`: nothing is linked and the next steps are NOT tried (a weaker key
+must not decide what a stronger one could not). No key = `none`. Rules:
+- Only orders without a customer are processed: a link is never overwritten.
+- Unlinked orders (`none` / `ambiguo`) are retried once a day, in case the customer appears in GBP later.
+- `tb_customer` is only read. A TN email / phone / address goes to `cliente_datos_tn` only when our customer has that
+  field empty, with the order and the date TN saw it; the same value is stored once.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.models.cliente_dato_tn import ClienteDatoTn
+
+RETRY_AFTER = timedelta(days=1)
+CONFIDENCE = {
+    "doc": Decimal("1.00"),
+    "doc_cuit_dni": Decimal("0.90"),
+    "email": Decimal("0.80"),
+    "phone": Decimal("0.60"),
+}
+
+_DIGITS = re.compile(r"\D")
+
+
+def _digits(value: Any) -> str:
+    return _DIGITS.sub("", value) if isinstance(value, str) else ""
+
+
+def doc_key(value: Any) -> tuple[str, str] | None:
+    """`("cuit", 11 digits)` or `("dni", digits without leading zeros)`; anything else is not a document."""
+    digits = _digits(value)
+    if len(digits) == 11:
+        return "cuit", digits
+    if 6 <= len(digits) <= 9:
+        return "dni", digits.lstrip("0")
+    return None
+
+
+def _cuit_middle(cuit: str) -> str:
+    return cuit[2:10].lstrip("0")
+
+
+def email_key(value: Any) -> str | None:
+    email = value.strip().lower() if isinstance(value, str) else ""
+    return email if "@" in email else None
+
+
+def phone_key(value: Any) -> str | None:
+    """Last 10 digits (area code + number, whatever prefix was typed: +54, 9, 0). Under 8 digits is not a phone.
+    Same rule as `_CANDIDATES_SQL`, which compares `right(digits, 10)`."""
+    digits = _digits(value)
+    return digits[-10:] if len(digits) >= 8 else None
+
+
+_PENDING_SQL = text("""
+    SELECT tn_order_id, tn_created_at, contact_identification, contact_email, contact_phone, raw
+    FROM tn_orders
+    WHERE cliente_id IS NULL AND (cliente_matched_at IS NULL OR cliente_matched_at <= :retry_before)
+""")
+
+_CANDIDATES_SQL = text("""
+    WITH c AS (
+        SELECT DISTINCT ON (cust_id) cust_id,
+               regexp_replace(coalesce(cust_taxnumber, ''), '\\D', '', 'g') AS doc,
+               lower(trim(coalesce(cust_email, ''))) AS email,
+               right(regexp_replace(coalesce(cust_phone1, ''), '\\D', '', 'g'), 10) AS phone1,
+               right(regexp_replace(coalesce(cust_cellphone, ''), '\\D', '', 'g'), 10) AS phone2,
+               cust_email, cust_phone1, cust_cellphone, cust_address
+        FROM tb_customer
+        ORDER BY cust_id, comp_id
+    )
+    SELECT * FROM c
+    WHERE doc = ANY(:cuits)
+       OR (length(doc) BETWEEN 6 AND 9 AND ltrim(doc, '0') = ANY(:dnis))
+       OR (length(doc) = 11 AND ltrim(substr(doc, 3, 8), '0') = ANY(:dnis))
+       OR email = ANY(:emails)
+       OR phone1 = ANY(:phones)
+       OR phone2 = ANY(:phones)
+""")
+
+_LINK_SQL = text("""
+    UPDATE tn_orders
+    SET cliente_id = :cliente_id, cliente_match_source = :source, cliente_match_confidence = :confidence,
+        cliente_matched_at = :now
+    WHERE tn_order_id = :tn_order_id AND cliente_id IS NULL
+""")
+
+
+def _tn_keys(order: dict[str, Any]) -> dict[str, Any]:
+    raw = order["raw"] or {}
+    customer = raw.get("customer") if isinstance(raw.get("customer"), dict) else {}
+    phones = [order["contact_phone"], customer.get("phone"), raw.get("billing_phone")]
+    return {
+        "doc": doc_key(order["contact_identification"] or customer.get("identification")),
+        "email": email_key(order["contact_email"] or customer.get("email")),
+        "phones": [p for p in dict.fromkeys(phone_key(v) for v in phones) if p],
+        "email_value": order["contact_email"] or customer.get("email"),
+        "phone_value": next((v for v in phones if phone_key(v)), None),
+        "address_value": _address(raw.get("shipping_address")),
+    }
+
+
+def _address(value: Any) -> str | None:
+    if not isinstance(value, dict) or not value.get("address"):
+        return None
+    street = " ".join(str(value[k]).strip() for k in ("address", "number") if value.get(k))
+    city = str(value.get("city") or "").strip()
+    zipcode = str(value.get("zipcode") or "").strip()
+    text_value = ", ".join(p for p in (street, city) if p)
+    return f"{text_value} ({zipcode})" if zipcode else text_value
+
+
+class _Index:
+    def __init__(self, rows: list[Any]) -> None:
+        self.customers = {row.cust_id: row for row in rows}
+        self.cuit: dict[str, set[int]] = defaultdict(set)
+        self.dni: dict[str, set[int]] = defaultdict(set)
+        self.cuit_middle: dict[str, set[int]] = defaultdict(set)
+        self.email: dict[str, set[int]] = defaultdict(set)
+        self.phone: dict[str, set[int]] = defaultdict(set)
+        for row in rows:
+            key = doc_key(row.doc)
+            if key and key[0] == "cuit":
+                self.cuit[key[1]].add(row.cust_id)
+                self.cuit_middle[_cuit_middle(key[1])].add(row.cust_id)
+            elif key:
+                self.dni[key[1]].add(row.cust_id)
+            if email_key(row.email):
+                self.email[row.email].add(row.cust_id)
+            for phone in (row.phone1, row.phone2):
+                if phone and len(phone) >= 8:
+                    self.phone[phone].add(row.cust_id)
+
+    def match(self, keys: dict[str, Any]) -> tuple[str, int | None]:
+        """`(source, cust_id)`; `cust_id` is None for `none` and `ambiguo`."""
+        steps: list[tuple[str, set[int]]] = []
+        doc = keys["doc"]
+        if doc and doc[0] == "cuit":
+            steps += [
+                ("doc", self.cuit.get(doc[1], set())),
+                ("doc_cuit_dni", self.dni.get(_cuit_middle(doc[1]), set())),
+            ]
+        elif doc:
+            steps += [("doc", self.dni.get(doc[1], set())), ("doc_cuit_dni", self.cuit_middle.get(doc[1], set()))]
+        if keys["email"]:
+            steps.append(("email", self.email.get(keys["email"], set())))
+        for phone in keys["phones"]:
+            steps.append(("phone", self.phone.get(phone, set())))
+        for source, hits in steps:
+            if len(hits) == 1:
+                return source, next(iter(hits))
+            if len(hits) > 1:
+                return "ambiguo", None
+        return "none", None
+
+
+def _datos_vacios(customer: Any, keys: dict[str, Any]) -> list[tuple[str, str]]:
+    """The TN values of the fields our customer has empty."""
+    datos = []
+    if not email_key(customer.cust_email) and email_key(keys["email_value"]):
+        datos.append(("email", keys["email_value"].strip()))
+    if not phone_key(customer.cust_phone1) and not phone_key(customer.cust_cellphone) and keys["phone_value"]:
+        datos.append(("telefono", keys["phone_value"].strip()))
+    if not (customer.cust_address or "").strip() and keys["address_value"]:
+        datos.append(("direccion", keys["address_value"]))
+    return datos
+
+
+def vincular_clientes(db: Session, *, now: datetime | None = None) -> dict[str, int]:
+    """Links the orders without a customer that are due (never tried, or tried over a day ago). Does not commit."""
+    now = now or datetime.now(UTC)
+    pending = [dict(r) for r in db.execute(_PENDING_SQL, {"retry_before": now - RETRY_AFTER}).mappings()]
+    counters = {"revisadas": len(pending), **{s: 0 for s in (*CONFIDENCE, "none", "ambiguo")}, "datos_tn_nuevos": 0}
+    if not pending:
+        return counters
+
+    keys = {order["tn_order_id"]: _tn_keys(order) for order in pending}
+    docs = [k["doc"] for k in keys.values() if k["doc"]]
+    params = {
+        "cuits": sorted({d for kind, d in docs if kind == "cuit"}),
+        "dnis": sorted({d if kind == "dni" else _cuit_middle(d) for kind, d in docs}),
+        "emails": sorted({k["email"] for k in keys.values() if k["email"]}),
+        "phones": sorted({p for k in keys.values() for p in k["phones"]}),
+    }
+    index = _Index(list(db.execute(_CANDIDATES_SQL, params)))
+
+    for order in pending:
+        order_keys = keys[order["tn_order_id"]]
+        source, cust_id = index.match(order_keys)
+        counters[source] += 1
+        db.execute(
+            _LINK_SQL,
+            {
+                "tn_order_id": order["tn_order_id"],
+                "cliente_id": cust_id,
+                "source": source,
+                "confidence": CONFIDENCE.get(source),
+                "now": now,
+            },
+        )
+        if cust_id is None:
+            continue
+        datos = _datos_vacios(index.customers[cust_id], order_keys)
+        if datos:
+            result = db.execute(
+                insert(ClienteDatoTn)
+                .values(
+                    [
+                        {
+                            "cust_id": cust_id,
+                            "campo": campo,
+                            "valor": valor,
+                            "tn_order_id": order["tn_order_id"],
+                            "observado_at": order["tn_created_at"] or now,
+                        }
+                        for campo, valor in datos
+                    ]
+                )
+                .on_conflict_do_nothing(constraint="uq_cliente_datos_tn_cust_campo_valor")
+            )
+            counters["datos_tn_nuevos"] += result.rowcount or 0
+    db.flush()
+    return counters

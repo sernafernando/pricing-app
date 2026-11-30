@@ -15,7 +15,7 @@ from app.workers.context import WorkerContext
 from app.workers.handlers import tienda_nube_orders
 from app.workers.handlers.tienda_nube_orders import orders as handler
 from app.workers.registry import REGISTRY
-from tests.services.tn_orders_pg import tn_order, tn_orders_pg  # noqa: F401
+from tests.services.tn_orders_pg import cliente, tn_order, tn_orders_pg  # noqa: F401
 
 
 def ctx() -> WorkerContext:
@@ -98,3 +98,18 @@ def test_a_failed_fetch_writes_nothing(tn_orders_pg, monkeypatch: pytest.MonkeyP
 
     assert result.success is False and "TN 503" in result.error
     assert _count(tn_orders_pg, "tn_orders") == 0
+
+
+@pytest.mark.postgres
+def test_after_storing_orders_it_links_their_customers(tn_orders_pg, monkeypatch: pytest.MonkeyPatch) -> None:
+    with tn_orders_pg.begin() as conn:
+        cliente(conn, 7, cust_taxnumber="12345678")
+    monkeypatch.setattr(
+        tienda_nube_orders, "fetch_orders", lambda **_: ([tn_order(contact_identification="12.345.678")], True)
+    )
+
+    result = handler.run(ctx())
+
+    assert result.detail["clientes"]["doc"] == 1
+    with tn_orders_pg.connect() as conn:
+        assert conn.execute(text("SELECT cliente_id FROM tn_orders")).scalar_one() == 7

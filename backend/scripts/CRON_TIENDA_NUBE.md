@@ -27,3 +27,10 @@ No hay línea de cron y no se lee ninguna tabla del ERP/GBP.
   contra `productos_erp.codigo` (exacto, sin o con un 0 adelante). Una vez asignado, no cambia.
 - Estado y último resultado: tabla `worker_job_state`, fila `tienda_nube.orders`.
 - Modo sombra: ninguna pantalla lee estas tablas todavía.
+- Cliente de cada orden (después de guardar las órdenes, en la misma corrida): se vincula con nuestro cliente
+  (`tb_customer`, la tabla de clientes que sincronizamos de GBP) en `tn_orders.cliente_id`, con
+  `cliente_match_source` y `cliente_match_confidence`. Orden: documento (1,00), CUIT ↔ DNI (0,90), email (0,80),
+  teléfono (0,60). Si un dato apunta a varios clientes queda `ambiguo`, sin vincular. Un vínculo nunca se pisa; las
+  órdenes sin vincular se reintentan una vez por día.
+- `tb_customer` no se escribe nunca. El email, teléfono o dirección que TN trae y nuestro cliente tiene vacío se
+  guarda en `cliente_datos_tn`, con la orden y la fecha.

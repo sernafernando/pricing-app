@@ -13,7 +13,9 @@ import pytest
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from app.models.cliente_dato_tn import ClienteDatoTn
 from app.models.producto import ProductoERP
+from app.models.tb_customer import TBCustomer
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.tn_order import TnOrder, TnOrderEvent, TnOrderFulfillment, TnOrderItem
 from tests.conftest import (
@@ -30,6 +32,8 @@ TABLES = [
     TnOrderItem.__table__,
     TnOrderFulfillment.__table__,
     TnOrderEvent.__table__,
+    TBCustomer.__table__,
+    ClienteDatoTn.__table__,
 ]
 
 
@@ -59,6 +63,14 @@ def tn_orders_pg(monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
 
 def erp(conn, item_id: int, codigo: str) -> None:
     conn.execute(text("INSERT INTO productos_erp (item_id, codigo) VALUES (:i, :c)"), {"i": item_id, "c": codigo})
+
+
+def cliente(conn, cust_id: int, **fields: str | None) -> None:
+    """A `tb_customer` row (the GBP customer mirror); `fields` are its columns (cust_taxnumber, cust_email, ...)."""
+    columns = {"comp_id": 1, "cust_id": cust_id, "cust_name": f"Cliente {cust_id}", **fields}
+    names = ", ".join(columns)
+    values = ", ".join(f":{k}" for k in columns)
+    conn.execute(text(f"INSERT INTO tb_customer ({names}) VALUES ({values})"), columns)
 
 
 def tn_variant(conn, product_id: int, variant_id: int, item_id: int | None, sku: str = "X") -> None:
