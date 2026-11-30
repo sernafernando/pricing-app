@@ -127,12 +127,50 @@ function DeleteModal({ preset, onCancel, onDelete }) {
   );
 }
 
+/** The confirm of "Guardar cambios" (L61): the preset's columns, widths and filters become what is on screen. */
+function OverwriteModal({ preset, onCancel, onConfirm }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const confirm = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await onConfirm();
+    } catch (err) {
+      setError(describeError(err));
+      setSaving(false);
+    }
+  };
+  return (
+    <ModalTesla
+      isOpen
+      onClose={saving ? () => {} : onCancel}
+      title="Guardar cambios en el preset"
+      size="sm"
+      closeOnOverlay={false}
+      closeOnEsc={false}
+      footer={<ModalFooterButtons onCancel={onCancel} onConfirm={confirm} confirmText="Sobrescribir" confirmLoading={saving} />}
+    >
+      <p>
+        ¿Sobrescribir <strong>{preset.nombre}</strong> con las columnas, anchos y filtros que ves ahora?
+        {preset.compartido ? ' Es compartido: cambia para todos.' : ''}
+      </p>
+      {error && (
+        <p role="alert" className={styles.error}>
+          {error}
+        </p>
+      )}
+    </ModalTesla>
+  );
+}
+
 /**
  * The column presets of the view, next to the column picker (pubml-columnas-presets S3, S6, S8). A preset is the
- * columns (visibility and order) plus the URL params of the list (`presetParams`: filters, sort, modo, agrupar,
+ * columns (visibility, order and widths) plus the URL params of the list (`presetParams`: filters, sort, modo, agrupar,
  * familias, equipo). "Predeterminado" is built in: the view's default columns and no filters (`defaultParams`, the
  * user's default layer). The button names the active preset, marked "modificado" when the columns or the params on
- * screen differ from it.
+ * screen differ from it. "Guardar cambios en <preset>" overwrites an editable one after a confirm (L61); who may edit a
+ * shared one is the server's `editable`.
  *
  * `presets` is `usePresets`, `view` the page's `layoutView` (its `presetId` is the active preset), `canShare` the
  * `ml_publicaciones.presets_compartidos` permission. `onApplied` is called after a preset sets the URL.
@@ -193,14 +231,9 @@ export default function PresetMenu({
     setDialog(next);
   };
 
-  const saveChanges = async () => {
-    setError(null);
-    try {
-      await presets.update(active.id, { payload: payload() });
-      setOpen(false);
-    } catch (err) {
-      setError(describeError(err));
-    }
+  const overwrite = async (preset) => {
+    await presets.update(preset.id, { payload: payload() });
+    setDialog(null);
   };
 
   const saveNew = async ({ nombre, compartido }) => {
@@ -302,9 +335,15 @@ export default function PresetMenu({
           )}
           <div className={styles.actions}>
             {active?.editable && (
-              <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={!modified} onClick={saveChanges}>
+              <button
+                type="button"
+                className={`btn-tesla outline-subtle-primary sm ${styles.saveChanges}`}
+                disabled={!modified}
+                title={`Guardar cambios en ${active.nombre}`}
+                onClick={() => openDialog({ kind: 'overwrite', preset: active })}
+              >
                 <Save size={14} aria-hidden="true" />
-                Guardar cambios
+                <span className={styles.saveChangesLabel}>Guardar cambios en {active.nombre}</span>
               </button>
             )}
             <button type="button" className="btn-tesla ghost sm" onClick={() => openDialog({ kind: 'new' })}>
@@ -323,6 +362,9 @@ export default function PresetMenu({
           onCancel={() => setDialog(null)}
           onSave={(values) => rename(dialog.preset, values)}
         />
+      )}
+      {dialog?.kind === 'overwrite' && (
+        <OverwriteModal preset={dialog.preset} onCancel={() => setDialog(null)} onConfirm={() => overwrite(dialog.preset)} />
       )}
       {dialog?.kind === 'delete' && (
         <DeleteModal preset={dialog.preset} onCancel={() => setDialog(null)} onDelete={() => remove(dialog.preset)} />

@@ -1,6 +1,8 @@
 /**
- * The column layout of a Publicaciones ML view (pubml-columnas-presets S1, S2): which columns show and in which
- * order, as the server keeps it (`{ visibility: { key: bool }, order: [key] }`, `GET/PUT /ml-publications/layouts`).
+ * The column layout of a Publicaciones ML view (pubml-columnas-presets S1, S2): which columns show, in which order
+ * and how wide (L60), as the server keeps it (`{ visibility: { key: bool }, order: [key], widths?: { key: px } }`,
+ * `GET/PUT /ml-publications/layouts`). A layout without `widths` (saved before they existed) sizes every column by
+ * default, and a layout with none sized is written without the key, as before.
  *
  * A saved layout is a hint, never a contract: the columns a view has change with permissions, filters (the SKU
  * divergence column), the price mode and new releases. So every reading here starts from the view's own columns in
@@ -14,8 +16,20 @@
 // The server's key rule (`^[a-z0-9_]{1,64}$`) and its cap per map/list.
 const KEY_PATTERN = /^[a-z0-9_]{1,64}$/;
 const MAX_KEYS = 200;
+// The server's width range (px): a dragged width is kept inside it.
+export const MIN_COLUMN_WIDTH = 40;
+export const MAX_COLUMN_WIDTH = 2000;
 
 const validKey = (key) => typeof key === 'string' && KEY_PATTERN.test(key);
+const validWidth = (width) => Number.isInteger(width) && width >= MIN_COLUMN_WIDTH && width <= MAX_COLUMN_WIDTH;
+
+/** `width` rounded into the server's range. */
+export const clampWidth = (width) => Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, Math.round(width)));
+
+function sanitizeWidths(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).filter(([key, width]) => validKey(key) && validWidth(width)));
+}
 
 /**
  * `defaultIds` in the order of `savedIds`; an id `savedIds` lacks goes right after the id it follows in
@@ -78,7 +92,13 @@ export function resolveVisibility(columns, defaults = {}, savedVisibility) {
   );
 }
 
-/** A layout as the server may send it, or null when it is not one. */
+/** The widths the user gave the view's `columns` (px); a column without one takes its default width. */
+export function resolveWidths(columns, savedWidths) {
+  const saved = sanitizeWidths(savedWidths);
+  return Object.fromEntries(columns.filter((column) => column.key in saved).map((column) => [column.key, saved[column.key]]));
+}
+
+/** A layout as the server may send it (`widths` only when some column is sized), or null when it is not one. */
 export function sanitizeLayout(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const visibility = Object.fromEntries(
@@ -87,7 +107,8 @@ export function sanitizeLayout(raw) {
     ),
   );
   const order = [...new Set(Array.isArray(raw.order) ? raw.order.filter(validKey) : [])];
-  return { visibility, order };
+  const widths = sanitizeWidths(raw.widths);
+  return Object.keys(widths).length > 0 ? { visibility, order, widths } : { visibility, order };
 }
 
 /**
@@ -104,8 +125,11 @@ function carryOrder(order, previous) {
   return result;
 }
 
-/** The body a layout is saved with: the current choices over the saved ones, within the server's limits. */
-export function layoutPayload(saved, visibility, order) {
+/**
+ * The body a layout is saved with: the current choices over the saved ones, within the server's limits. `widths` is
+ * the whole map to keep (by default the saved one); it is left out when no column is sized.
+ */
+export function layoutPayload(saved, visibility, order, widths = saved?.widths) {
   // The current columns always fit; keys only the saved layout still carries fill what is left of the cap.
   const isEntry = ([key, value]) => validKey(key) && typeof value === 'boolean';
   const current = Object.entries(visibility).filter(isEntry).slice(0, MAX_KEYS);
@@ -114,19 +138,25 @@ export function layoutPayload(saved, visibility, order) {
     .slice(0, MAX_KEYS - current.length);
   const currentOrder = new Set(order.filter(validKey));
   let room = MAX_KEYS - currentOrder.size;
-  return {
+  const layout = {
     visibility: Object.fromEntries([...current, ...carried]),
     order: carryOrder(order, saved?.order ?? [])
       .filter(validKey)
       .filter((key) => currentOrder.has(key) || room-- > 0),
   };
+  const sized = Object.entries(sanitizeWidths(widths)).slice(0, MAX_KEYS);
+  return sized.length > 0 ? { ...layout, widths: Object.fromEntries(sized) } : layout;
 }
 
 const sameList = (a, b) => a.length === b.length && a.every((item, index) => item === b[index]);
 
-/** Whether `saved` shows `columns` exactly as `visibility` and `order` do. */
-export function layoutMatches(columns, defaults, saved, visibility, order) {
+/** Whether `saved` shows `columns` exactly as `visibility`, `order` and `widths` do (a width absent = default). */
+export function layoutMatches(columns, defaults, saved, visibility, order, widths = {}) {
   const layout = sanitizeLayout(saved);
   const theirs = resolveVisibility(columns, defaults, layout?.visibility);
-  return sameList(resolveOrder(columns, layout?.order), order) && columns.every((column) => theirs[column.key] === visibility[column.key]);
+  const theirWidths = resolveWidths(columns, layout?.widths);
+  return (
+    sameList(resolveOrder(columns, layout?.order), order) &&
+    columns.every((column) => theirs[column.key] === visibility[column.key] && theirWidths[column.key] === widths[column.key])
+  );
 }

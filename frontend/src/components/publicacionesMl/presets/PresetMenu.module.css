@@ -160,6 +160,18 @@
   border-top: 1px solid var(--border-primary);
 }
 
+/* "Guardar cambios en <preset>": a long name is cut, the full one is in the title. */
+.saveChanges {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.saveChangesLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .error {
   margin: 0;
   padding: var(--space-1, 4px) var(--space-2, 8px);
