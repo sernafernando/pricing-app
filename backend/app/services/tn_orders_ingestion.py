@@ -247,12 +247,19 @@ def upsert_orders(db: Session, orders: list[dict], *, source: str) -> dict[str, 
             TnOrder.raw,
         ).filter(TnOrder.tn_order_id.in_(list(latest)))
     }
+    to_write: list[tuple[int, dict, dict[str, Any], list[dict[str, Any]]]] = []
     for order_id, order in latest.items():
         columns = order_columns(order)
         before = stored.get(order_id)
         if before is not None and before.tn_updated_at >= columns["tn_updated_at"]:
             counters["sin_cambios"] += 1
             continue
+        to_write.append((order_id, order, columns, item_rows(order)))
+    # One product lookup for every line of the batch (the backfill brings ~1.4k orders at once).
+    resolver_productos(db, [line for *_, lines in to_write for line in lines])
+
+    for order_id, order, columns, lines in to_write:
+        before = stored.get(order_id)
 
         insert_order = insert(TnOrder).values(**columns)
         db.execute(
@@ -265,8 +272,6 @@ def upsert_orders(db: Session, orders: list[dict], *, source: str) -> dict[str, 
             )
         )
 
-        lines = item_rows(order)
-        resolver_productos(db, lines)
         line_ids = [r["tn_line_id"] for r in lines]
         stale = db.query(TnOrderItem).filter(TnOrderItem.tn_order_id == order_id)
         if line_ids:
