@@ -75,7 +75,8 @@ class TiendaNubeOrdersHandler:
             with get_background_db() as db:
                 detail["clientes"] = vincular_clientes(db)
                 db.commit()
-        except SQLAlchemyError as exc:
+        # A database error or an odd payload in the link step must not mark the run failed: the orders are stored.
+        except (SQLAlchemyError, TypeError, ValueError, KeyError, AttributeError) as exc:
             logger.warning("tienda_nube.orders: customer link failed, orders kept: %s", type(exc).__name__)
             detail["clientes_error"] = type(exc).__name__
         logger.info("tienda_nube.orders: %s", detail)

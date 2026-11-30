@@ -184,3 +184,26 @@ def test_unlinked_orders_are_retried_after_a_day_when_the_customer_appears(tn_or
     assert same_day["revisadas"] == 0
     assert next_day["revisadas"] == 1
     assert _links(tn_orders_pg)[1] == (1, "doc", Decimal("1.00"))
+
+
+@pytestmark_pg
+def test_the_same_tn_value_from_two_orders_is_stored_once_with_the_first_date(tn_orders_pg) -> None:
+    with tn_orders_pg.begin() as conn:
+        cliente(conn, 1, cust_taxnumber="12345678")
+    _ingest(
+        tn_orders_pg,
+        _order(
+            2, contact_identification="12345678", contact_phone="11 4444-5555", created_at="2026-11-30T10:00:00+0000"
+        ),
+        _order(
+            1, contact_identification="12345678", contact_phone="11 4444-5555", created_at="2026-11-20T10:00:00+0000"
+        ),
+    )
+
+    _match(tn_orders_pg)
+
+    with tn_orders_pg.connect() as conn:
+        rows = conn.execute(
+            text("SELECT tn_order_id, observado_at FROM cliente_datos_tn WHERE campo = 'telefono'")
+        ).all()
+    assert [tuple(r) for r in rows] == [(1, datetime(2026, 11, 20, 10, tzinfo=UTC))]

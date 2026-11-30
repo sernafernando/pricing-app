@@ -113,3 +113,20 @@ def test_after_storing_orders_it_links_their_customers(tn_orders_pg, monkeypatch
     assert result.detail["clientes"]["doc"] == 1
     with tn_orders_pg.connect() as conn:
         assert conn.execute(text("SELECT cliente_id FROM tn_orders")).scalar_one() == 7
+
+
+@pytest.mark.postgres
+def test_a_failing_customer_link_keeps_the_stored_orders_and_the_run_ok(
+    tn_orders_pg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tienda_nube_orders, "fetch_orders", lambda **_: ([tn_order()], True))
+
+    def boom(db, **_):
+        raise TypeError("payload raro")
+
+    monkeypatch.setattr(tienda_nube_orders, "vincular_clientes", boom)
+
+    result = handler.run(ctx())
+
+    assert result.success is True and result.detail["clientes_error"] == "TypeError"
+    assert _count(tn_orders_pg, "tn_orders") == 1

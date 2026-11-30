@@ -99,11 +99,15 @@ _CANDIDATES_SQL = text("""
        OR phone2 = ANY(:phones)
 """)
 
+# One statement for the whole batch; `cliente_id IS NULL` keeps an existing link even if another run got there first.
 _LINK_SQL = text("""
-    UPDATE tn_orders
-    SET cliente_id = :cliente_id, cliente_match_source = :source, cliente_match_confidence = :confidence,
+    UPDATE tn_orders t
+    SET cliente_id = v.cliente_id, cliente_match_source = v.source, cliente_match_confidence = v.confidence,
         cliente_matched_at = :now
-    WHERE tn_order_id = :tn_order_id AND cliente_id IS NULL
+    FROM unnest(
+        CAST(:ids AS bigint[]), CAST(:clientes AS integer[]), CAST(:sources AS text[]), CAST(:confidences AS numeric[])
+    ) AS v(tn_order_id, cliente_id, source, confidence)
+    WHERE t.tn_order_id = v.tn_order_id AND t.cliente_id IS NULL
 """)
 
 
@@ -205,40 +209,44 @@ def vincular_clientes(db: Session, *, now: datetime | None = None) -> dict[str, 
     }
     index = _Index(list(db.execute(_CANDIDATES_SQL, params)))
 
+    links: list[tuple[int, int | None, str]] = []
+    datos: list[dict[str, Any]] = []
     for order in pending:
         order_keys = keys[order["tn_order_id"]]
         source, cust_id = index.match(order_keys)
         counters[source] += 1
-        db.execute(
-            _LINK_SQL,
-            {
-                "tn_order_id": order["tn_order_id"],
-                "cliente_id": cust_id,
-                "source": source,
-                "confidence": CONFIDENCE.get(source),
-                "now": now,
-            },
-        )
+        links.append((order["tn_order_id"], cust_id, source))
         if cust_id is None:
             continue
-        datos = _datos_vacios(index.customers[cust_id], order_keys)
-        if datos:
-            result = db.execute(
-                insert(ClienteDatoTn)
-                .values(
-                    [
-                        {
-                            "cust_id": cust_id,
-                            "campo": campo,
-                            "valor": valor,
-                            "tn_order_id": order["tn_order_id"],
-                            "observado_at": order["tn_created_at"] or now,
-                        }
-                        for campo, valor in datos
-                    ]
-                )
-                .on_conflict_do_nothing(constraint="uq_cliente_datos_tn_cust_campo_valor")
-            )
-            counters["datos_tn_nuevos"] += result.rowcount or 0
+        datos += [
+            {
+                "cust_id": cust_id,
+                "campo": campo,
+                "valor": valor,
+                "tn_order_id": order["tn_order_id"],
+                "observado_at": order["tn_created_at"] or now,
+            }
+            for campo, valor in _datos_vacios(index.customers[cust_id], order_keys)
+        ]
+
+    db.execute(
+        _LINK_SQL,
+        {
+            "ids": [tn_order_id for tn_order_id, _, _ in links],
+            "clientes": [cust_id for _, cust_id, _ in links],
+            "sources": [source for _, _, source in links],
+            "confidences": [CONFIDENCE.get(source) for _, _, source in links],
+            "now": now,
+        },
+    )
+    if datos:
+        # Earliest first: when two orders bring the same value, the stored date is the first time TN saw it.
+        datos.sort(key=lambda d: d["observado_at"])
+        result = db.execute(
+            insert(ClienteDatoTn)
+            .values(datos)
+            .on_conflict_do_nothing(constraint="uq_cliente_datos_tn_cust_campo_valor")
+        )
+        counters["datos_tn_nuevos"] = result.rowcount or 0
     db.flush()
     return counters
