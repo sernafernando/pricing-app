@@ -200,15 +200,28 @@ _LISTA_VIGENTE_SQL = text("""
     ORDER BY iclh_cd DESC, iclh_id DESC LIMIT 1
 """)
 
-# L23 + L45: every list 1 row since `t0` (00:00 of the start) is a change in force from its own timestamp
+# L23 + L45 + L62: every MANUAL list 1 row since `t0` (00:00 of the start) is a change in force from its own timestamp
 # ("tiene que actualizarse el costo de un producto puntual cuando ... se modifica el costo manualmente en el ERP"),
 # in its order, up to the end of `hoy`; naive local time like GBP's timestamps. The start itself keeps S2 (the row in
 # force at its 00:00, `_COSTO_LISTA_SQL`).
-_CAMBIOS_LISTA_SQL = text("""
-    SELECT iclh_cd, iclh_price FROM tb_item_cost_list_history
-    WHERE item_id = :i AND coslis_id = 1 AND COALESCE(curr_id, 1) = :curr AND iclh_cd >= :t0
-      AND iclh_cd < CAST(:hoy AS timestamp) + interval '1 day'
-    ORDER BY iclh_cd, iclh_id
+# Not manual: GBP's own rewrite when it loads a purchase document of the item (`supp_id` set), written within
+# `SEGUNDOS_REESCRITURA` of that document's load (`ct_cd`) by the same user (measured on prod: 205 rows within 1 s, all
+# the invoice's user, none between 1 s and 3 min). Any such document counts, an invoice annulled later included (the
+# row was still GBP's), and a NULL user on either side matches by time alone (nothing proves another person).
+SEGUNDOS_REESCRITURA = 1
+_CAMBIOS_LISTA_SQL = text(f"""
+    SELECT h.iclh_cd, h.iclh_price FROM tb_item_cost_list_history h
+    WHERE h.item_id = :i AND h.coslis_id = 1 AND COALESCE(h.curr_id, 1) = :curr AND h.iclh_cd >= :t0
+      AND h.iclh_cd < CAST(:hoy AS timestamp) + interval '1 day'
+      AND NOT EXISTS (
+          SELECT 1 FROM tb_commercial_transactions ct
+          JOIN tb_item_transactions it ON it.ct_transaction = ct.ct_transaction AND it.item_id = h.item_id
+          WHERE ct.supp_id IS NOT NULL
+            AND (ct.user_id = h.user_id_lastupdate OR ct.user_id IS NULL OR h.user_id_lastupdate IS NULL)
+            AND ct.ct_cd BETWEEN h.iclh_cd - interval '{SEGUNDOS_REESCRITURA} second'
+                             AND h.iclh_cd + interval '{SEGUNDOS_REESCRITURA} second'
+      )
+    ORDER BY h.iclh_cd, h.iclh_id
 """)
 
 # §7 at the start: the first list 1 cost > 0 on or after `t` (00:00 of the start), in the product's currency.
@@ -461,24 +474,24 @@ def costo_lista(db: Session, item_id: int, dia: date, moneda: str = "USD") -> Op
 
 
 def cambios_de_lista(db: Session, item_id: int, inicio: Inicio, moneda: str, hoy: Optional[date] = None) -> List[Lista]:
-    """L23, for a product no sell in reaches: every list-cost change after its start re-anchors the costo SI from its
-    own timestamp (L45), in the product's currency only: a step dated that day, ordered against the day's purchases
-    by instant (`engine`). A row repeating the cost in force, or one <= 0 (no cost), moves nothing. The ERP sync's
-    trigger queues the product when the row lands (`queue._LISTA`)."""
+    """L23 + L62, for every product, with or without sell in: each manual list-cost change after its start resets the
+    costo SI to that cost from its own timestamp (L45), in the product's currency only: a step dated that day, ordered
+    against the day's purchases by instant (`engine`). A row repeating the cost in force still resets (the average may
+    have moved since), and so does the row the start borrowed (§7). A row <= 0 (no cost) moves nothing, and GBP's
+    rewrite at an invoice load is not manual (`_CAMBIOS_LISTA_SQL`). The ERP sync's trigger queues the product when the
+    row lands (`queue._LISTA`)."""
     hoy = hoy or datetime.now(ZONA).date()
-    previo = inicio.costo_usd
     listas = []
     params = {"i": item_id, "curr": CURRS[moneda], "t0": inicio_del_dia(inicio.fecha), "hoy": hoy}
     stock: Dict[date, int] = {}
     for momento, valor in db.execute(_CAMBIOS_LISTA_SQL, params):
         costo = Decimal(valor) if valor is not None and valor > 0 else None
-        if costo is None or costo == previo:
+        if costo is None:
             continue
         dia = momento.date()
         if dia not in stock:  # the stock at 00:00 of that day, a point-in-time reconstruction: one read per day
             stock[dia] = disponible(db, item_id, dia)
         listas.append(Lista(dia, costo, stock[dia], momento))
-        previo = costo
     return listas
 
 
@@ -907,15 +920,15 @@ class Entrada:
     inicio: Inicio
     compras: List[Compra]
     moneda: str = "USD"  # the product's cost currency every amount is in (L18)
-    listas: List[Lista] = field(default_factory=list)  # list-cost re-anchors, no-sell-in products only (L23)
+    listas: List[Lista] = field(default_factory=list)  # manual list-cost resets, every product (L23, L62)
     aceptadas: FrozenSet[int] = frozenset()  # suspicious purchases a reviewer let in (L29), by invoice
     aplicaciones: List[Aplicacion] = field(default_factory=list)  # bonuses on the stock on hand after the start (L41)
 
 
 def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[Entrada]:
     """The engine's input for `item_id`, None for a combo or a PC (S11, L22). The start is the first sell in's date (S2), or
-    `INICIO_SIN_SELL_IN` for a product no sell in reaches (L21): no bonus then, so no invoice carries a discount, and
-    every later list-cost change re-anchors it (L23)."""
+    `INICIO_SIN_SELL_IN` for a product no sell in reaches (L21): no bonus then, so no invoice carries a discount. Every
+    later manual list-cost change resets it, sell in or not (L23, L62)."""
     if sin_historia(db, item_id):
         return None
     bonos = bonos_de(db, item_id)
@@ -984,7 +997,7 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
                 entrada=f.entrada,
             )
         )
-    listas = cambios_de_lista(db, item_id, inicio, moneda) if primera is None else []
+    listas = cambios_de_lista(db, item_id, inicio, moneda)
     return Entrada(inicio, compras, moneda, listas, sospechas.aceptadas(db, item_id, compras), aplicaciones)
 
 

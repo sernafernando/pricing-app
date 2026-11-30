@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 
-from app.services.costo_si.engine import Compra, Inicio, Lista, SellIn, calcular
+from app.services.costo_si.engine import Aplicacion, Compra, Inicio, Lista, SellIn, calcular
 
 D = Decimal
 
@@ -185,3 +185,20 @@ def test_without_a_list_change_the_day_s_purchases_keep_their_order() -> None:
     pasos = calcular(Inicio(fecha=date(2026, 11, 1), stock=0, costo_usd=D("10")), [compra(1, 15), compra(2, 9)])
 
     assert [p.ct_transaction for p in pasos] == [None, 1, 2]
+
+
+def test_a_timed_list_change_on_a_bonus_first_day_goes_after_the_bonus_on_the_stock_on_hand() -> None:
+    """L62 brings list changes to products with sell in: a bonus lands on the stock on hand at 00:00 of its first
+    day, so a manual change at 14:00 that day comes after it and stands at its own cost (no bonus on top)."""
+    pasos = calcular(
+        Inicio(fecha=date(2026, 10, 1), stock=100, costo_usd=D("20")),
+        [],
+        listas=[Lista(date(2026, 10, 13), D("30"), 100, datetime(2026, 10, 13, 14))],
+        aplicaciones=[Aplicacion(date(2026, 10, 13), 100, (SellIn("bono", 1, D("10")),))],
+    )
+
+    assert [(p.tipo, p.promedio_usd) for p in pasos] == [
+        ("inicio", D("20.00000")),
+        ("sell_in", D("18.00000")),
+        ("lista", D("30.00000")),
+    ]

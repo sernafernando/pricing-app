@@ -8,8 +8,8 @@ sell in that applies to it, all as a % of that same net and added up: 100 x (1 -
 
 Sales, returns and adjustments never change the average: they only move the stock, which the caller reads before each
 purchase (`Compra.stock_antes`). A stock of zero or less counts as zero, so the average restarts at that purchase's
-net-net (S9, L4.6). A product no sell in reaches (L21) also re-anchors at every change of its list cost (`Lista`,
-L23): from that day the average is the new list cost, and later purchases average from it. Averages are kept with 5
+net-net (S9, L4.6). Every product also resets at each manual change of its list cost (`Lista`, L23, L62 with or
+without sell in): from that instant the average is the new list cost, and later purchases average from it. Averages are kept with 5
 decimals (S10); each step uses the stored, rounded value, so the history can be re-derived from the stored rows alone.
 
 A brand bonus also lands on the stock on hand at 00:00 of its first day (owner L39-L41: "toda aplicación que sea por
@@ -84,7 +84,7 @@ class Aplicacion:
 
 @dataclass(frozen=True)
 class Lista:
-    """A list-cost change of a product without sell in (L23): from `momento` (the ERP row's own timestamp, L45) the
+    """A manual list-cost change (L23, L62: every product): from `momento` (the ERP row's own timestamp, L45) the
     average is `costo_usd`; `fecha` is that instant's day. Without `momento` it is in force from 00:00 of `fecha`."""
 
     fecha: date
@@ -220,10 +220,16 @@ def calcular(
     re-anchor (L23) and every bonus on the stock on hand (`aplicaciones`, L41) placed before the purchases of its own
     day (they are in force from 00:00). A suspicious purchase (L29) whose invoice is not in `aceptadas` is an
     'excluido' step that leaves the average as it was."""
-    # Re-anchors first on a shared day: a product with a bonus has none (L23), so it never happens on prod.
+    # On a shared day: an untimed re-anchor (00:00), then the bonus on the stock on hand (00:00), then the timed list
+    # changes by instant (L62: a product with a bonus has them too, and a change made during the day has the last word).
     pendientes: List[Lista | Aplicacion] = sorted(
         [*listas, *aplicaciones],
-        key=lambda x: (x.fecha, isinstance(x, Aplicacion), getattr(x, "momento", None) or datetime.min),
+        key=lambda x: (
+            x.fecha,
+            getattr(x, "momento", None) is not None,
+            isinstance(x, Aplicacion),
+            getattr(x, "momento", None) or datetime.min,
+        ),
     )
     costo_inicio = redondear(inicio.costo_usd) if inicio.costo_usd is not None else None
     sell_ins_inicio = resolver(inicio.sell_ins, costo_inicio)
