@@ -773,3 +773,26 @@ class TestMetricas:
         assert _preset(db, shared["id"]).payload == payload
         # Anyone with the screen sees it, read-only without the permission.
         assert [p["editable"] for p in _list(client, metricas_cast["mila"], vista="metricas")] == [False]
+
+    def test_by_id_endpoints_do_not_cross_screens(self, client, db, metricas_cast):
+        admin, mila, ana = metricas_cast["admin"], metricas_cast["mila"], metricas_cast["ana"]
+        pub_shared = _created(client, admin, compartido=True, nombre="Pub")
+        met_shared = _created(client, admin, vista="metricas", compartido=True, nombre="Met", payload=METRICAS_PAYLOAD)
+        # Métricas-only user vs a Publicaciones ML shared preset: no rename, overwrite, delete, nor remembering it.
+        assert client.put(f"{PRESETS}/{pub_shared['id']}", headers=mila, json={"nombre": "X"}).status_code == 403
+        assert (
+            client.put(f"{PRESETS}/{pub_shared['id']}", headers=mila, json={"payload": METRICAS_PAYLOAD}).status_code
+            == 403
+        )
+        assert client.delete(f"{PRESETS}/{pub_shared['id']}", headers=mila).status_code == 403
+        body = {"columns": None, "preset_activo_id": pub_shared["id"]}
+        assert client.put(f"{LAYOUTS}/metricas", headers=mila, json=body).status_code == 404
+        # Publicaciones-only user vs a Métricas shared preset, the same.
+        assert client.put(f"{PRESETS}/{met_shared['id']}", headers=ana, json={"nombre": "X"}).status_code == 403
+        assert client.delete(f"{PRESETS}/{met_shared['id']}", headers=ana).status_code == 403
+        body = {"columns": None, "preset_activo_id": met_shared["id"]}
+        assert client.put(f"{LAYOUTS}/publicacion", headers=ana, json=body).status_code == 404
+        # Nothing changed and no layout was stored.
+        assert _preset(db, pub_shared["id"]).nombre == "Pub" and _preset(db, pub_shared["id"]).payload == PAYLOAD
+        assert _preset(db, met_shared["id"]).nombre == "Met"
+        assert _count(db, MlPublicacionesLayout) == 0

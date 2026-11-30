@@ -112,7 +112,8 @@ class LayoutBody(BaseModel):
 
 
 class PresetCreate(BaseModel):
-    """A new preset; `compartido` makes it shared (needs `ml_publicaciones.presets_compartidos`)."""
+    """A new preset; `compartido` makes it shared (needs the view's shared presets' permission:
+    `ml_publicaciones.presets_compartidos`, or `ml_metricas.presets_compartidos` for `metricas`)."""
 
     model_config = ConfigDict(extra="forbid")
 
