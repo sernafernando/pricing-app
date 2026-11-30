@@ -1,19 +1,21 @@
-"""Router: Publicaciones ML column layouts and presets (S2 storage, S3, S4).
+"""Router: Publicaciones ML and Métricas ML column layouts and presets (S2 storage, S3, S4; Métricas: L60/L61).
 
 - `GET /ml-publications/layouts/{vista}`: the caller's layout of that view, `{columns, preset_activo_id}`; nulls
   when nothing is saved, and a remembered preset the caller can no longer see reads as null.
 - `PUT /ml-publications/layouts/{vista}`: saves it (one row per user and view). `preset_activo_id` must be a preset
   of the same view the caller can see (404 otherwise). "Restablecer" = `{columns: null, preset_activo_id: null}`.
 - `GET /ml-publications/presets?vista=X`: the caller's personal presets plus every shared one of that view, shared
-  first, then by name. `editable` = own personal, or shared and the caller has `ml_publicaciones.presets_compartidos`.
+  first, then by name. `editable` = own personal, or shared and the caller has the view's shared presets' permission
+  (`ml_publicaciones.presets_compartidos`, or `ml_metricas.presets_compartidos` for `metricas`).
 - `POST /ml-publications/presets` (201), `PUT /ml-publications/presets/{id}`, `DELETE /ml-publications/presets/{id}`
   (204). Another user's personal preset does not exist for the caller (404); a shared one is written only with
-  `ml_publicaciones.presets_compartidos` (403). A name already used in that view by the same owner (personal) or by
+  the view's shared presets' permission (403). A name already used in that view by the same owner (personal) or by
   another shared preset, case-insensitive, is 409; "Predeterminado" is the built-in preset's name, also 409.
   Deleting a preset nulls the layouts remembering it.
 
-Access to every endpoint is the screen's (`PERMISOS_PUBLICACIONES_ML`); the `auditoria` view also needs
-`ml_publicaciones.ver_auditoria_stock` (403). Payloads are validated by `app.schemas.ml_publicaciones_presets`
+Access to each view is its screen's: `PERMISOS_PUBLICACIONES_ML` for the Publicaciones ML views, `ml_metricas.ver` or
+`ventas_fuera.ver_metricas_pdf` for `metricas` (403); the `auditoria` view also needs
+`ml_publicaciones.ver_auditoria_stock`. Payloads are validated by `app.schemas.ml_publicaciones_presets`
 (422, nothing stored) and kept opaquely: the backend never interprets the saved filters.
 """
 
@@ -48,30 +50,44 @@ PERMISO_AUDITORIA_STOCK = "ml_publicaciones.ver_auditoria_stock"
 VISTA_AUDITORIA = "auditoria"
 NOMBRE_RESERVADO = "predeterminado"  # the built-in preset (the view's defaults), lives only in the frontend
 
-screen_user = require_algun_permiso(PERMISOS_PUBLICACIONES_ML)
+# Métricas ML's board (`/metricas-ml`): opened through ML or through the PDF sales, like its route.
+VISTA_METRICAS = "metricas"
+PERMISOS_METRICAS_ML = ["ml_metricas.ver", "ventas_fuera.ver_metricas_pdf"]
+PERMISO_PRESETS_COMPARTIDOS_METRICAS = "ml_metricas.presets_compartidos"
+
+# Every endpoint needs one of the two screens; each view then needs its own (`_check_vista`).
+screen_user = require_algun_permiso([*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML])
 
 
 def _tiene(db: Session, user: Usuario, codigo: str) -> bool:
     return PermisosService(db).tiene_permiso(user, codigo)
 
 
+def _forbidden(codigos: list[str]) -> Exception:
+    return api_error(
+        status.HTTP_403_FORBIDDEN, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Permiso requerido: {' o '.join(codigos)}"
+    )
+
+
 def _check_vista(db: Session, user: Usuario, vista: str) -> None:
-    """The Auditoría view, its layout and its presets need the view's own permission."""
+    """A view, its layout and its presets need its screen: Métricas ML's for `metricas`, Publicaciones ML's for the
+    others; the Auditoría view also needs its own permission."""
+    screen = PERMISOS_METRICAS_ML if vista == VISTA_METRICAS else PERMISOS_PUBLICACIONES_ML
+    if not PermisosService(db).tiene_algun_permiso(user, screen):
+        raise _forbidden(screen)
     if vista == VISTA_AUDITORIA and not _tiene(db, user, PERMISO_AUDITORIA_STOCK):
-        raise api_error(
-            status.HTTP_403_FORBIDDEN,
-            ErrorCode.INSUFFICIENT_PERMISSIONS,
-            f"Permiso requerido: {PERMISO_AUDITORIA_STOCK}",
-        )
+        raise _forbidden([PERMISO_AUDITORIA_STOCK])
 
 
-def _check_compartidos(db: Session, user: Usuario) -> None:
-    if not _tiene(db, user, PERMISO_PRESETS_COMPARTIDOS):
-        raise api_error(
-            status.HTTP_403_FORBIDDEN,
-            ErrorCode.INSUFFICIENT_PERMISSIONS,
-            f"Permiso requerido: {PERMISO_PRESETS_COMPARTIDOS}",
-        )
+def _permiso_compartidos(vista: str) -> str:
+    """The permission that writes the shared presets of `vista`: each screen has its own."""
+    return PERMISO_PRESETS_COMPARTIDOS_METRICAS if vista == VISTA_METRICAS else PERMISO_PRESETS_COMPARTIDOS
+
+
+def _check_compartidos(db: Session, user: Usuario, vista: str) -> None:
+    codigo = _permiso_compartidos(vista)
+    if not _tiene(db, user, codigo):
+        raise _forbidden([codigo])
 
 
 def _is_visible(preset: MlPublicacionesPreset, user: Usuario) -> bool:
@@ -97,7 +113,7 @@ def _writable_preset(db: Session, preset_id: int, user: Usuario) -> MlPublicacio
     preset = _visible_preset(db, preset_id, user)
     _check_vista(db, user, preset.vista)
     if preset.usuario_id is None:
-        _check_compartidos(db, user)
+        _check_compartidos(db, user, preset.vista)
     return preset
 
 
@@ -234,7 +250,7 @@ def list_presets(
         .scalars()
         .all()
     )
-    puede_compartidos = _tiene(db, user, PERMISO_PRESETS_COMPARTIDOS)
+    puede_compartidos = _tiene(db, user, _permiso_compartidos(vista))
     return [_item(preset, user, puede_compartidos) for preset in presets]
 
 
@@ -245,7 +261,7 @@ def create_preset(
     """Create a personal preset of the caller, or a shared one (`compartido`, needs the shared presets' permission)."""
     _check_vista(db, user, body.vista)
     if body.compartido:
-        _check_compartidos(db, user)
+        _check_compartidos(db, user, body.vista)
     owner_id = None if body.compartido else user.id
     _check_nombre(db, owner_id=owner_id, vista=body.vista, nombre=body.nombre)
     preset = MlPublicacionesPreset(

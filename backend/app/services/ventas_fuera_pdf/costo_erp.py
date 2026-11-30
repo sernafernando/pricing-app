@@ -65,7 +65,11 @@ def combos_desglosados(
     partes: dict[int, set[int]] = {}
     if candidatos:
         filas = db.execute(
-            text("SELECT combo_item_id, componente_item_id FROM combo_componentes WHERE combo_item_id = ANY(:ids)"),
+            # The parts only: a notebook variant's discount item (-1) is never a document line to break it down.
+            text(
+                "SELECT combo_item_id, componente_item_id FROM combo_componentes"
+                " WHERE combo_item_id = ANY(:ids) AND cantidad > 0"
+            ),
             {"ids": sorted(candidatos)},
         )
         for combo, componente in filas:

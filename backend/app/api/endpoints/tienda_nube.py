@@ -12,10 +12,11 @@ import logging
 
 from app.core.database import get_async_db
 from app.core.config import settings
-from app.api.deps import get_current_user
+from app.api.deps import get_current_admin, get_current_user
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.usuario import Usuario
 from app.services.permisos_service import verificar_permiso
+from app.services.tn_clientes_match import reporte_vinculos
 from app.services.tienda_nube_sync_shared import aplicar_vinculos_manuales, extract_published_flag, guardar_textos
 
 router = APIRouter()
@@ -280,3 +281,22 @@ async def sincronizar_tienda_nube(
         actualizados=actualizados,
         errores=errores,
     )
+
+
+class ReporteVinculosClientes(BaseModel):
+    ordenes: int
+    sin_intentar: int
+    por_fuente: dict[str, int]
+    clientes_vinculados: int
+    clientes_inactivos: int
+    ordenes_cliente_inactivo: int
+
+
+@router.get("/ordenes/clientes-reporte", response_model=ReporteVinculosClientes)
+def reporte_clientes_ordenes(
+    db: Session = Depends(get_async_db), current_user: Usuario = Depends(get_current_admin)
+) -> dict:
+    """How the Tienda Nube orders matched our customers (tn-ventas-directo L60b, design §8): orders per match source
+    (`doc`, `doc_cuit_dni`, `email`, `phone`, `none`, `ambiguo`, `error`), orders not processed yet, and linked customers GBP
+    marks inactive. Counts only, no customer data; administrators only."""
+    return reporte_vinculos(db)

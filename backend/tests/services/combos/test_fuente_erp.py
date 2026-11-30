@@ -42,14 +42,28 @@ class TestSnapshotDesdeRegistros:
             200: {500: D("1")},
         }
 
-    def test_ignores_rows_without_a_positive_quantity(self) -> None:
+    def test_ignores_rows_without_a_quantity_or_with_zero(self) -> None:
         registros = [
             _record(1, 100, 500, 1),
             _record(2, 100, 501, 0),
             _record(3, 100, 502, None),
-            _record(4, 300, 7, -1),
+            _record(4, 300, 7, 0),
         ]
         assert fuente_erp.snapshot_desde_registros(registros) == {100: {500: D("1")}}
+
+    def test_keeps_a_negative_component(self) -> None:
+        # A notebook variant (4711636592352-1TWH): base + NB1024 disk - NBDTO512 discount (prod 2026-11-30).
+        registros = [_record(1, 4768, 4766, 1), _record(2, 4768, 3446, 1), _record(3, 4768, 3447, "-1.0000")]
+        assert fuente_erp.snapshot_desde_registros(registros) == {4768: {4766: D("1"), 3446: D("1"), 3447: D("-1")}}
+
+    def test_a_pair_listed_with_both_signs_sums_to_its_net(self) -> None:
+        registros = [
+            _record(1, 100, 500, 2),
+            _record(2, 100, 500, -1),
+            _record(3, 100, 501, 1),
+            _record(4, 100, 501, -1),
+        ]
+        assert fuente_erp.snapshot_desde_registros(registros) == {100: {500: D("1"), 501: D("0")}}
 
     def test_sums_a_pair_that_appears_twice(self) -> None:
         registros = [_record(1, 100, 500, 1), _record(2, 100, 500, "0.5"), _record(3, 100, 500, 0)]

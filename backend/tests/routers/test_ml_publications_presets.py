@@ -678,3 +678,121 @@ def test_layout_update_with_a_preset_deleted_meanwhile_is_404_and_keeps_the_save
     assert layout.column_layout == saved
     assert layout.preset_activo_id is None
     assert _count(db, MlPublicacionesLayout) == 1
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Métricas ML (L60/L61): its own view, its screen's permissions and its own shared presets' permission
+# --------------------------------------------------------------------------------------------------------------
+
+METRICAS_VER = "ml_metricas.ver"
+FUERA_VER = "ventas_fuera.ver_metricas_pdf"
+METRICAS_COMPARTIDOS = "ml_metricas.presets_compartidos"
+METRICAS_COLUMNS = {"visibility": {"markup": False}, "order": [], "widths": {"producto": 380, "facturado": 120}}
+METRICAS_PAYLOAD = {"columns": METRICAS_COLUMNS, "params": {"rango": "30d", "agrupar": "publication"}}
+
+
+@pytest.fixture()
+def metricas_cast(db, cast, rol_admin, grant_permiso):
+    """Users of Métricas ML: `mila` sees it through ML, `fede` through the PDF sales, `pablo` sees both screens and
+    manages Publicaciones ML's shared presets only; the admin manages Métricas' too."""
+    from app.models.rol import Rol
+
+    grant_permiso(rol_admin, METRICAS_VER)
+    grant_permiso(rol_admin, METRICAS_COMPARTIDOS)
+    roles = {}
+    for codigo, permisos in {
+        "METRICAS": [METRICAS_VER],
+        "FUERA": [FUERA_VER],
+        "PUBADMIN": [VER, COMPARTIDOS, METRICAS_VER],
+    }.items():
+        rol = Rol(codigo=codigo, nombre=codigo.title(), es_sistema=False, orden=90, activo=True)
+        db.add(rol)
+        db.flush()
+        for permiso in permisos:
+            grant_permiso(rol, permiso)
+        roles[codigo] = rol
+    mila = _user(db, roles["METRICAS"], "mila")
+    fede = _user(db, roles["FUERA"], "fede")
+    pablo = _user(db, roles["PUBADMIN"], "pablo")
+    db.commit()
+    return {**cast, "mila": _headers(mila), "fede": _headers(fede), "pablo": _headers(pablo), "mila_id": mila.id}
+
+
+class TestMetricas:
+    def test_either_metricas_permission_opens_its_layout_and_presets(self, client, db, metricas_cast):
+        for who in ("mila", "fede"):
+            h = metricas_cast[who]
+            body = {"columns": METRICAS_COLUMNS, "preset_activo_id": None}
+            assert client.put(f"{LAYOUTS}/metricas", headers=h, json=body).status_code == 200, who
+            assert client.get(f"{LAYOUTS}/metricas", headers=h).json() == body, who
+            assert _created(client, h, vista="metricas", nombre=f"De {who}", payload=METRICAS_PAYLOAD)["editable"]
+            assert [p["nombre"] for p in _list(client, h, vista="metricas")] == [f"De {who}"]
+        assert _layout(db, metricas_cast["mila_id"], "metricas").column_layout == METRICAS_COLUMNS
+
+    def test_metricas_users_do_not_reach_publicaciones_ml_views_and_back(self, client, db, metricas_cast):
+        h = metricas_cast["mila"]
+        assert client.get(f"{LAYOUTS}/publicacion", headers=h).status_code == 403
+        assert client.put(f"{LAYOUTS}/publicacion", headers=h, json={"columns": COLUMNS}).status_code == 403
+        assert client.get(PRESETS, headers=h, params={"vista": "producto"}).status_code == 403
+        assert _create(client, h).status_code == 403
+        # A Publicaciones ML user does not reach Métricas.
+        ana = metricas_cast["ana"]
+        assert client.get(f"{LAYOUTS}/metricas", headers=ana).status_code == 403
+        assert client.put(f"{LAYOUTS}/metricas", headers=ana, json={"columns": METRICAS_COLUMNS}).status_code == 403
+        assert client.get(PRESETS, headers=ana, params={"vista": "metricas"}).status_code == 403
+        assert _create(client, ana, vista="metricas", payload=METRICAS_PAYLOAD).status_code == 403
+        assert _count(db, MlPublicacionesPreset) == 0
+        assert _count(db, MlPublicacionesLayout) == 0
+
+    def test_a_shared_metricas_preset_needs_its_own_permission(self, client, db, metricas_cast):
+        pablo = metricas_cast["pablo"]
+        # Publicaciones ML's shared presets' permission does not reach Métricas...
+        response = _create(client, pablo, vista="metricas", compartido=True, payload=METRICAS_PAYLOAD)
+        assert response.status_code == 403
+        assert _count(db, MlPublicacionesPreset) == 0
+        # ...but still works on its own screen.
+        assert _created(client, pablo, compartido=True, nombre="Pub compartido")["compartido"] is True
+        shared = _created(client, metricas_cast["admin"], vista="metricas", compartido=True, payload=METRICAS_PAYLOAD)
+        assert shared["editable"] is True
+
+        listed = {p["id"]: p for p in _list(client, pablo, vista="metricas")}
+        assert listed[shared["id"]]["editable"] is False
+        renamed = client.put(f"{PRESETS}/{shared['id']}", headers=pablo, json={"nombre": "Otro"})
+        assert renamed.status_code == 403
+        assert client.delete(f"{PRESETS}/{shared['id']}", headers=pablo).status_code == 403
+        assert _preset(db, shared["id"]).nombre == "Mi preset"
+
+    def test_the_metricas_permission_overwrites_a_shared_metricas_preset(self, client, db, metricas_cast):
+        admin = metricas_cast["admin"]
+        shared = _created(client, admin, vista="metricas", compartido=True, payload=METRICAS_PAYLOAD)
+        payload = {**METRICAS_PAYLOAD, "columns": {**METRICAS_COLUMNS, "widths": {"producto": 300}}}
+
+        response = client.put(f"{PRESETS}/{shared['id']}", headers=admin, json={"payload": payload})
+
+        assert response.status_code == 200
+        assert _preset(db, shared["id"]).payload == payload
+        # Anyone with the screen sees it, read-only without the permission.
+        assert [p["editable"] for p in _list(client, metricas_cast["mila"], vista="metricas")] == [False]
+
+    def test_by_id_endpoints_do_not_cross_screens(self, client, db, metricas_cast):
+        admin, mila, ana = metricas_cast["admin"], metricas_cast["mila"], metricas_cast["ana"]
+        pub_shared = _created(client, admin, compartido=True, nombre="Pub")
+        met_shared = _created(client, admin, vista="metricas", compartido=True, nombre="Met", payload=METRICAS_PAYLOAD)
+        # Métricas-only user vs a Publicaciones ML shared preset: no rename, overwrite, delete, nor remembering it.
+        assert client.put(f"{PRESETS}/{pub_shared['id']}", headers=mila, json={"nombre": "X"}).status_code == 403
+        assert (
+            client.put(f"{PRESETS}/{pub_shared['id']}", headers=mila, json={"payload": METRICAS_PAYLOAD}).status_code
+            == 403
+        )
+        assert client.delete(f"{PRESETS}/{pub_shared['id']}", headers=mila).status_code == 403
+        body = {"columns": None, "preset_activo_id": pub_shared["id"]}
+        assert client.put(f"{LAYOUTS}/metricas", headers=mila, json=body).status_code == 404
+        # Publicaciones-only user vs a Métricas shared preset, the same.
+        assert client.put(f"{PRESETS}/{met_shared['id']}", headers=ana, json={"nombre": "X"}).status_code == 403
+        assert client.delete(f"{PRESETS}/{met_shared['id']}", headers=ana).status_code == 403
+        body = {"columns": None, "preset_activo_id": met_shared["id"]}
+        assert client.put(f"{LAYOUTS}/publicacion", headers=ana, json=body).status_code == 404
+        # Nothing changed and no layout was stored.
+        assert _preset(db, pub_shared["id"]).nombre == "Pub" and _preset(db, pub_shared["id"]).payload == PAYLOAD
+        assert _preset(db, met_shared["id"]).nombre == "Met"
+        assert _count(db, MlPublicacionesLayout) == 0

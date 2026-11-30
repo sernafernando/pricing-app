@@ -4,8 +4,11 @@ The ONE place readers ask "what is this combo made of" or "is this a combo",
 over `combo_componentes` instead of the ERP mirror `tb_item_association`.
 
 Same definition the readers had over the mirror: a component is a row with a
-positive quantity (`combo_componentes` only stores those), and a pair the ERP
-listed twice is stored once with the summed quantity. The table has no ERP
+positive quantity, and a pair the ERP listed twice is stored once with the
+summed quantity. The table also stores negative rows (a notebook variant's
+"DESCUENTO ..." item at -1): only cost readers sum those (`costo_si.lote`,
+`costo_si.lectura`); every reader here leaves them out, so stock, sell in/out,
+prearmado and ML costing weights see the parts as before. The table has no ERP
 company: the sync refuses a snapshot from more than one company.
 
 Read-only and lock-free: unlike `store`, nothing here takes the reconcile lock,
@@ -55,14 +58,27 @@ def exigir_combos_disponibles(db: Session) -> None:
 
 
 def componentes_de(db: Session, combo_item_ids: Iterable[int]) -> dict[int, dict[int, Decimal]]:
-    """`{combo: {component: quantity}}` for these combos, in one query.
-    A combo with no stored components is absent from the result."""
+    """`{combo: {component: quantity}}` for these combos, in one query: the
+    parts only (positive quantities). A combo with no stored parts is absent
+    from the result."""
+    return _componentes(db, combo_item_ids, con_descuentos=False)
+
+
+def componentes_para_costo_de(db: Session, combo_item_ids: Iterable[int]) -> dict[int, dict[int, Decimal]]:
+    """Like `componentes_de`, for a reader that SUMS a cost: every stored row,
+    a notebook variant's discount item at its negative quantity included, so
+    the sum nets it (the costo SI rule, `costo_si.lote`)."""
+    return _componentes(db, combo_item_ids, con_descuentos=True)
+
+
+def _componentes(db: Session, combo_item_ids: Iterable[int], *, con_descuentos: bool) -> dict[int, dict[int, Decimal]]:
     ids = sorted(set(combo_item_ids))
     if not ids:
         return {}
-    rows = db.execute(
-        select(_T.c.combo_item_id, _T.c.componente_item_id, _T.c.cantidad).where(_T.c.combo_item_id.in_(ids))
-    )
+    condiciones = [_T.c.combo_item_id.in_(ids)]
+    if not con_descuentos:
+        condiciones.append(_T.c.cantidad > 0)
+    rows = db.execute(select(_T.c.combo_item_id, _T.c.componente_item_id, _T.c.cantidad).where(*condiciones))
     out: dict[int, dict[int, Decimal]] = {}
     for combo, componente, cantidad in rows:
         out.setdefault(combo, {})[componente] = Decimal(str(cantidad))
@@ -70,8 +86,9 @@ def componentes_de(db: Session, combo_item_ids: Iterable[int]) -> dict[int, dict
 
 
 def es_combo(db: Session, item_id: int) -> bool:
-    """True when the item has at least one component."""
-    return db.execute(select(_T.c.combo_item_id).where(_T.c.combo_item_id == item_id).limit(1)).first() is not None
+    """True when the item has at least one (positive) component."""
+    consulta = select(_T.c.combo_item_id).where(_T.c.combo_item_id == item_id, _T.c.cantidad > 0).limit(1)
+    return db.execute(consulta).first() is not None
 
 
 def combos_que_contienen(db: Session, componente_item_ids: Iterable[int]) -> dict[int, set[int]]:
@@ -79,7 +96,9 @@ def combos_que_contienen(db: Session, componente_item_ids: Iterable[int]) -> dic
     ids = sorted(set(componente_item_ids))
     if not ids:
         return {}
-    rows = db.execute(select(_T.c.componente_item_id, _T.c.combo_item_id).where(_T.c.componente_item_id.in_(ids)))
+    rows = db.execute(
+        select(_T.c.componente_item_id, _T.c.combo_item_id).where(_T.c.componente_item_id.in_(ids), _T.c.cantidad > 0)
+    )
     out: dict[int, set[int]] = {}
     for componente, combo in rows:
         out.setdefault(componente, set()).add(combo)
