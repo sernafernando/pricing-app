@@ -29,7 +29,7 @@ the step carries its reference, so the caller can list it for review.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import AbstractSet, Iterable, List, Optional, Tuple
 
@@ -79,11 +79,13 @@ class Aplicacion:
 
 @dataclass(frozen=True)
 class Lista:
-    """A list-cost change of a product without sell in (L23): from 00:00 of `fecha` the average is `costo_usd`."""
+    """A list-cost change of a product without sell in (L23): from `momento` (the ERP row's own timestamp, L45) the
+    average is `costo_usd`; `fecha` is that instant's day. Without `momento` it is in force from 00:00 of `fecha`."""
 
     fecha: date
     costo_usd: Decimal
-    stock: int  # available stock at that instant
+    stock: int  # available stock at 00:00 of `fecha`
+    momento: Optional[datetime] = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,7 @@ class Compra:
     # The unit price as loaded on the invoice, in its own currency (L29: what a reviewer looks for on the invoice).
     precio_factura: Optional[Decimal] = None
     moneda_factura: Optional[str] = None
+    entrada: Optional[datetime] = None  # when its goods entered the depot (`it_cd`): orders it against a list change
 
 
 @dataclass(frozen=True)
@@ -209,7 +212,8 @@ def calcular(
     'excluido' step that leaves the average as it was."""
     # Re-anchors first on a shared day: a product with a bonus has none (L23), so it never happens on prod.
     pendientes: List[Lista | Aplicacion] = sorted(
-        [*listas, *aplicaciones], key=lambda x: (x.fecha, isinstance(x, Aplicacion))
+        [*listas, *aplicaciones],
+        key=lambda x: (x.fecha, isinstance(x, Aplicacion), getattr(x, "momento", None) or datetime.min),
     )
     costo_inicio = redondear(inicio.costo_usd) if inicio.costo_usd is not None else None
     sell_ins_inicio = resolver(inicio.sell_ins, costo_inicio)
@@ -234,7 +238,7 @@ def calcular(
         )
     ]
     for c in compras:
-        while pendientes and pendientes[0].fecha <= c.fecha:
+        while pendientes and _antes(pendientes[0], c):
             pasos.append(_pendiente(pendientes.pop(0), promedio))
             promedio = pasos[-1].promedio_usd
         if c.cantidad <= 0:
@@ -281,6 +285,17 @@ def calcular(
         pasos.append(_pendiente(x, promedio))
         promedio = pasos[-1].promedio_usd
     return pasos
+
+
+def _antes(x: Lista | Aplicacion, c: Compra) -> bool:
+    """Whether `x` goes before purchase `c`: an earlier day; on the same day a bonus on the stock on hand (00:00), or a
+    list change made before the purchase's goods entered (L45: a list change counts from its own timestamp, so a PM
+    re-pricing after an invoice has the last word)."""
+    if x.fecha != c.fecha:
+        return x.fecha < c.fecha
+    if isinstance(x, Aplicacion) or x.momento is None or c.entrada is None:
+        return True
+    return x.momento <= c.entrada
 
 
 def _pendiente(x: Lista | Aplicacion, promedio: Optional[Decimal]) -> Paso:
