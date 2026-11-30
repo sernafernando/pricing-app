@@ -59,7 +59,18 @@ function parseCompetitor(raw) {
     isOptionalBool(shipping_free) &&
     isOptionalBool(is_full);
   if (!valid) return null;
-  const fields = { item_id, seller_id, seller_nickname, price, currency_id, listing_type_id, listing_label, installments, shipping_free, is_full };
+  const fields = {
+    item_id,
+    seller_id,
+    seller_nickname,
+    price,
+    currency_id,
+    listing_type_id,
+    listing_label,
+    installments,
+    shipping_free,
+    is_full,
+  };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }
 

@@ -289,3 +289,10 @@ class TestSellerId:
         response = _post(client, {**BODY, "competitors": competitors})
         assert response.status_code == 200, response.text
         assert _rows(db)[0].our_seller_id == "123456789"
+
+
+def test_a_seller_without_shipping_data_is_stored_as_unknown(client, db, catalog) -> None:
+    seller = _competitor("MLA2000000001", 95000)
+    del seller["shipping_free"]
+    assert _post(client, {**BODY, "competitors": [seller]}).status_code == 200
+    assert _rows(db)[0].competitors[0]["shipping_free"] is None  # no data, not "no free shipping"

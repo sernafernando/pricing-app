@@ -1344,7 +1344,8 @@ def guardar_competencia_catalogo_side_panel(
 
     Requiere permiso: promos.ver -- the same gate as reading and refreshing the snapshot.
     """
-    competitors = [competitor.model_dump() for competitor in body.competitors]
+    # A field the page did not read stays absent ("no data"), not stored as false.
+    competitors = [competitor.model_dump(exclude_none=True) for competitor in body.competitors]
     mlas = guardar_competencia_side_panel(db, body.catalog_product_id, competitors)
     return SidePanelCatalogSaved(
         catalog_product_id=body.catalog_product_id, mlas=mlas, competitor_count=len(competitors)
