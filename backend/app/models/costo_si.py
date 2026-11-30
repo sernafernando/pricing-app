@@ -65,6 +65,11 @@ class CostoSiPaso(Base):
     # The product's cost currency the step is in (owner L18, migration 20261126_costo_si_moneda): the `*_usd`
     # columns kept their names and hold amounts in this currency.
     moneda = Column(String(3), nullable=False, server_default=text("'USD'"))
+    # The start step only (L58, migration 20261130_costo_si_inicio_fuente): where its cost came from, 'lista' (the
+    # row in force), 'factura' (the last pre-start invoice) or 'lista_posterior' (the first list cost after the
+    # start), and that row's iclh_id or the invoice's ct_transaction. NULL: another step, or an unknown start.
+    inicio_fuente = Column(String(16), nullable=True)
+    inicio_ref = Column(BigInteger, nullable=True)
     calculado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
