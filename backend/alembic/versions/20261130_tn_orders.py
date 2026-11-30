@@ -1,7 +1,7 @@
 """tn_orders, tn_order_items, tn_order_fulfillments, tn_order_events (Tienda Nube orders straight from the TN API)
 
 Revision ID: 20261130_tn_orders
-Revises: 20261130_catalog_competition_source
+Revises: 20261126_costo_si_lista_mismo_dia
 Create Date: 2026-11-30
 
 tn-ventas-directo PR 1 (owner L59: Tienda Nube is the source of truth for its operations, no ERP/GBP). Additive only:
@@ -16,7 +16,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "20261130_tn_orders"
-down_revision: Union[str, None] = "20261130_catalog_competition_source"
+down_revision: Union[str, None] = "20261126_costo_si_lista_mismo_dia"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
