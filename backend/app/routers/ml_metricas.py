@@ -44,6 +44,8 @@ from app.api.deps import get_current_user
 from app.core.exceptions import api_error
 from app.core.database import get_background_db, get_db
 from app.models.usuario import Usuario
+from app.schemas.costo_si import CostoSiPayload
+from app.services.costo_si import columna, lote
 from app.services.ml_sales_query.params import parse_csv_ids, parse_csv_stores, parse_csv_strings
 from app.services.ml_daily_metrics import board, fuera, groups
 from app.services.ml_publications.view.filters import FilterError, normalize_q
@@ -101,7 +103,7 @@ SELL_CSV_HEADER = (
     "Total Gauss c/ SO",
     "Markup c/ SO %",
 )
-TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out"})
+TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out", "costo_si"})
 TP_SOLO_DENY_CSV = frozenset({"Total Gauss", *SELL_CSV_HEADER})
 
 logger = logging.getLogger(__name__)
@@ -207,6 +209,10 @@ class BoardRow(BaseModel):
     store_id: Optional[int] = None
     is_best: Optional[bool] = None
     thumbnail: Optional[str] = None
+    # The product's CURRENT unit costo SI, informative (L75): the board's own cost (`sell_in_out.costo`) is the
+    # period's frozen total. Null without `ml_metricas.ver_ganancia`, on a group row, on "sin producto" and for a
+    # product with no cost (never 0).
+    costo_si: Optional[CostoSiPayload] = None
 
 
 class BoardFacets(BaseModel):
@@ -677,8 +683,24 @@ def _margin_gate(f: board.BoardFilter, can_see_margin: bool) -> board.BoardFilte
 # ── Shaping ──────────────────────────────────────────────────────
 
 
-def _row_out(row: board.Row, can_see_margin: bool, group_view: bool = False, leaf: bool = False) -> BoardRow:
-    """`group_view`: a node of the "Agrupado" tree; `leaf`: a product under one."""
+def _costos_si(db: Session, rows: Sequence[board.Row], can_see_margin: bool, group_view: bool = False) -> dict:
+    """The current costo SI of every product of `rows`, in ONE read (`lote.actuales`) whatever the page size; none
+    without the profit view, for group rows, or for "sin producto" (a negative id)."""
+    if not can_see_margin or group_view:
+        return {}
+    ids = sorted({row.product_item_id for row in rows if row.product_item_id > 0})
+    return lote.actuales(db, ids) if ids else {}
+
+
+def _row_out(
+    row: board.Row,
+    can_see_margin: bool,
+    group_view: bool = False,
+    leaf: bool = False,
+    costos_si: Optional[dict] = None,
+) -> BoardRow:
+    """`group_view`: a node of the "Agrupado" tree; `leaf`: a product under one; `costos_si`: `_costos_si` of the
+    page."""
     known = [m for m in row.series_markup if m is not None]
     pub = row.pub
     # Alerts are product filters: a group row has none.
@@ -724,6 +746,7 @@ def _row_out(row: board.Row, can_see_margin: bool, group_view: bool = False, lea
         is_full=pub.is_full if pub else None,
         store_id=pub.store_id if pub else None,
         thumbnail=row.thumbnail,
+        costo_si=columna.payload((costos_si or {}).get(row.product_item_id)),
     )
 
 
@@ -825,6 +848,7 @@ def build_board_response(
                 b.por_canal() if f.canal == "todo" else None,
             )
         )
+    costos_si = _costos_si(db, rows, can_see_margin, group_view=grouped)
     prev_from, prev_to = board.previous_period(f)
     response = BoardResponse(
         period=BoardPeriod(date_from=f.date_from, date_to=f.date_to, prev_from=prev_from, prev_to=prev_to),
@@ -839,7 +863,7 @@ def build_board_response(
         refreshed_at=board.refreshed_at(db),
         kpis=build_board_kpis(kpis, can_see_margin),
         facets=_facets(facets, can_see_margin),
-        rows=[_row_out(row, can_see_margin, group_view=grouped) for row in rows],
+        rows=[_row_out(row, can_see_margin, group_view=grouped, costos_si=costos_si) for row in rows],
     )
     if fuera_extras is None:
         return response
@@ -980,7 +1004,8 @@ def get_product_publications(
     )
     with board.Board(db, by_pub, product_item_id=product_item_id, scope_pairs=scope_pairs, kind_first=True) as b:
         rows = b.page(limit=None, apply_alerts=False)
-    out = [_row_out(row, can_see_margin) for row in rows]
+    costos_si = _costos_si(db, rows, can_see_margin)
+    out = [_row_out(row, can_see_margin, costos_si=costos_si) for row in rows]
 
     def earned(r: board.Row) -> tuple:
         if tp_solo:  # never Total Gauss
@@ -1082,9 +1107,10 @@ def get_group_nodes(
         else:
             total = b.group_counts()[0]
             rows = b.group_page(limit, offset)
+    costos_si = _costos_si(db, rows, can_see_margin, group_view=not leaf)
     response = GroupNodesResponse(
         level=levels[len(scope)],
-        rows=[_row_out(row, can_see_margin, group_view=not leaf, leaf=leaf) for row in rows],
+        rows=[_row_out(row, can_see_margin, group_view=not leaf, leaf=leaf, costos_si=costos_si) for row in rows],
         total=total,
         limit=limit,
         offset=offset,

@@ -150,3 +150,14 @@ def board_pg(board_pg_engine):
     session.close()
     transaction.rollback()
     connection.close()
+
+
+@pytest.fixture(autouse=True)
+def no_costo_si_reader(monkeypatch) -> None:
+    """The board's rows carry each product's current costo SI (`lote.actuales`, columnas-redimensionables L75), read
+    after the board's own SQL. These fixtures create only the tables the board reads, none of the costo SI reader's
+    (`costo_si_pasos`, `tipo_cambio`, the ERP rates and lists): here no product has a cost. The reader is tested on
+    Postgres on its own, and its use by the board in `tests/integration/test_ml_metricas_board_costo_si_router.py`."""
+    from app.services.costo_si import lote
+
+    monkeypatch.setattr(lote, "actuales", lambda db, item_ids, **kwargs: {})

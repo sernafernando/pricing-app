@@ -142,6 +142,9 @@ def _board_response(session, name: str, spec: Dict[str, Any]) -> Dict[str, Any]:
 
 
 TP_FIELDS = (
+    # The product's current unit costo SI (columnas-redimensionables L75): informative, read apart from the board's
+    # SQL; null here (`conftest.no_costo_si_reader`).
+    "costo_si",
     "total_tp",
     "tp_incompletos",
     # sell-in-sell-out T11, null with `sell_in_out` OFF.
