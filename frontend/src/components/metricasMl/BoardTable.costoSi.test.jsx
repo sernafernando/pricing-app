@@ -67,6 +67,9 @@ describe('BoardTable: Costo SI unit. (L75)', () => {
 
     const header = screen.getByRole('columnheader', { name: 'Costo SI unit.' });
     expect(header).toHaveAttribute('title', expect.stringContaining('actual'));
+    // The column's tooltip explains the cell's marks: the list cost standing in, and a product without a cost.
+    expect(header.getAttribute('title')).toContain('«lista»');
+    expect(header.getAttribute('title')).toContain('«sin costo»');
     // Informative: no sort button.
     expect(header.querySelector('button')).toBeNull();
     const ids = [...document.querySelectorAll('thead tr:last-child th')].map((th) => th.textContent);

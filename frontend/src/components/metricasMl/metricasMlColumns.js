@@ -39,8 +39,12 @@ export const MARGIN_COLUMNS = new Set([
   'markup_sell',
 ]);
 
-export const COSTO_SI_HINT =
-  'Costo SI actual del producto, por unidad. Informativo: el Costo es el total congelado de las ventas del período.';
+// The column's tooltip: what it is, next to the period's Costo, and the marks its cells may carry.
+export const COSTO_SI_HINT = [
+  'Costo SI actual del producto, por unidad. Informativo: el Costo es el total congelado de las ventas del período.',
+  '«lista»: el producto no tiene costo SI y se muestra su costo de lista.',
+  '«sin costo»: el producto no tiene costo SI ni costo de lista.',
+].join('\n');
 
 function productHeader(groupBy, dimension) {
   if (groupBy === 'publication') return 'Publicación / Producto';
