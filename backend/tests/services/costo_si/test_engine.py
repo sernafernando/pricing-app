@@ -6,10 +6,10 @@ owner's own example and must be reproduced exactly.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
-from app.services.costo_si.engine import Compra, Inicio, SellIn, calcular
+from app.services.costo_si.engine import Compra, Inicio, Lista, SellIn, calcular
 
 D = Decimal
 
@@ -93,3 +93,95 @@ def test_a_start_without_a_historical_cost_starts_at_the_first_purchase() -> Non
 
     assert pasos[0].promedio_usd is None
     assert pasos[1].promedio_usd == D("12.00000")
+
+
+def test_a_timed_list_change_falls_between_the_day_s_purchases_by_goods_entry() -> None:
+    """L45: a list change counts from its own instant. Invoice 1 entered at 15:00, invoice 2 at 09:00 (given in
+    invoice order), the list changed at 12:00: invoice 2, then the list, then invoice 1."""
+
+    def compra(ct: int, hora: int, neto: str) -> Compra:
+        return Compra(
+            fecha=date(2026, 11, 10),
+            ct_transaction=ct,
+            cantidad=10,
+            costo_neto_usd=D(neto),
+            sell_ins=(),
+            stock_antes=0,
+            entrada=datetime(2026, 11, 10, hora),
+        )
+
+    pasos = calcular(
+        Inicio(fecha=date(2026, 11, 1), stock=0, costo_usd=D("10")),
+        [compra(1, 15, "20"), compra(2, 9, "30")],
+        listas=[Lista(date(2026, 11, 10), D("50"), 0, datetime(2026, 11, 10, 12))],
+    )
+
+    assert [(p.tipo, p.ct_transaction) for p in pasos] == [
+        ("inicio", None),
+        ("compra", 2),
+        ("lista", None),
+        ("compra", 1),
+    ]
+
+
+def test_reordering_a_day_s_purchases_by_goods_entry_moves_their_stock_before_too() -> None:
+    """The source reconstructs each stock before in invoice order (00:00 stock 100: invoice 1 sees 100, invoice 2
+    sees 100 + invoice 1's 10). Once invoice 2 (09:00) goes first, it sees 100 and invoice 1 (15:00) sees 120."""
+
+    def compra(ct: int, hora: int, cantidad: int, stock_antes: int) -> Compra:
+        return Compra(date(2026, 11, 10), ct, cantidad, D("20"), (), stock_antes, entrada=datetime(2026, 11, 10, hora))
+
+    pasos = calcular(
+        Inicio(fecha=date(2026, 11, 1), stock=100, costo_usd=D("10")),
+        [compra(1, 15, 10, 100), compra(2, 9, 20, 110)],
+        listas=[Lista(date(2026, 11, 10), D("50"), 100, datetime(2026, 11, 10, 12))],
+    )
+
+    assert [(p.ct_transaction, p.stock_antes) for p in pasos if p.tipo == "compra"] == [(2, 100), (1, 120)]
+
+
+def test_a_timed_list_change_after_a_same_day_purchase_shows_the_stock_at_its_instant() -> None:
+    """Display only (the next purchase weighs its own stock before): a 12:00 change after 20 units entered at 09:00,
+    on a 00:00 stock of 100, shows 120. A purchase whose goods entered after the change does not count."""
+
+    def compra(ct: int, hora: int, cantidad: int, stock_antes: int) -> Compra:
+        return Compra(date(2026, 11, 10), ct, cantidad, D("20"), (), stock_antes, entrada=datetime(2026, 11, 10, hora))
+
+    pasos = calcular(
+        Inicio(fecha=date(2026, 11, 1), stock=100, costo_usd=D("10")),
+        [compra(1, 9, 20, 100), compra(2, 15, 5, 120)],
+        listas=[Lista(date(2026, 11, 10), D("50"), 100, datetime(2026, 11, 10, 12))],
+    )
+
+    lista = next(p for p in pasos if p.tipo == "lista")
+    assert (lista.cantidad, lista.stock_antes, lista.stock_base, lista.stock_despues) == (120, 120, 120, 120)
+
+
+def test_a_timed_list_change_counts_goods_that_entered_that_day_from_invoices_of_other_dates() -> None:
+    """Invoice 1 is dated 11-05 but its 30 units entered on 11-10 at 09:00; invoice 2 is dated 11-12 but its 7 units
+    entered on 11-10 at 11:00; invoice 3's 4 units entered at 13:00, after the 12:00 change. The change shows the 00:00
+    stock 100 plus the 37 units on hand by then."""
+
+    def compra(ct: int, fecha: date, hora: int, cantidad: int) -> Compra:
+        return Compra(fecha, ct, cantidad, D("20"), (), 100, entrada=datetime(2026, 11, 10, hora))
+
+    pasos = calcular(
+        Inicio(fecha=date(2026, 11, 1), stock=100, costo_usd=D("10")),
+        [
+            compra(1, date(2026, 11, 5), 9, 30),
+            compra(2, date(2026, 11, 12), 11, 7),
+            compra(3, date(2026, 11, 12), 13, 4),
+        ],
+        listas=[Lista(date(2026, 11, 10), D("50"), 100, datetime(2026, 11, 10, 12))],
+    )
+
+    assert next(p for p in pasos if p.tipo == "lista").stock_antes == 137
+
+
+def test_without_a_list_change_the_day_s_purchases_keep_their_order() -> None:
+    def compra(ct: int, hora: int) -> Compra:
+        return Compra(date(2026, 11, 10), ct, 10, D("20"), (), 0, entrada=datetime(2026, 11, 10, hora))
+
+    pasos = calcular(Inicio(fecha=date(2026, 11, 1), stock=0, costo_usd=D("10")), [compra(1, 15), compra(2, 9)])
+
+    assert [p.ct_transaction for p in pasos] == [None, 1, 2]
