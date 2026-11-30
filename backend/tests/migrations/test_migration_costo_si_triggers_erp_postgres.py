@@ -62,6 +62,8 @@ def test_the_frozen_copies_are_the_live_definition() -> None:
     assert (module.UPGRADE_SQL_ERP, module.DOWNGRADE_SQL_ERP) == (queue.UPGRADE_SQL_ERP, queue.DOWNGRADE_SQL_ERP)
     assert module.BONO_SQL == queue._BONO
     assert module.BONO_SQL_ANTERIOR == _module("20261125_costo_si_bono_unidad").BONO_SQL
+    assert module.PRODUCTO_SQL == queue._PRODUCTO
+    assert module.PRODUCTO_SQL_ANTERIOR in _module("20261125_costo_si").UPGRADE_SQL
 
 
 def _factura(engine: Engine, ct: int) -> list:

@@ -8,6 +8,7 @@ Invented data."""
 from __future__ import annotations
 
 import select
+import time
 from datetime import UTC, date, datetime, timedelta
 from typing import Iterator
 
@@ -207,6 +208,119 @@ def test_a_queue_failure_never_drops_or_rolls_back_the_erp_rows(engine: Engine) 
     ]
     assert w.rows(engine, "SELECT it_transaction FROM tb_item_transactions") == [(910_001,)]
     assert w.encolados(engine) == []
+
+
+def _sincronizar(engine: Engine, ct: int, items: list, timeout: str) -> float:
+    """Writes a purchase header and its lines as the sync does (ORM rows, the lines flushed as ONE multi-row INSERT),
+    under the app role's kind of `statement_timeout`; returns the seconds it took."""
+    started = time.monotonic()
+    with sessionmaker(bind=engine)() as db:
+        db.execute(text(f"SET LOCAL statement_timeout = '{timeout}'"))
+        db.add(
+            CommercialTransaction(
+                ct_transaction=ct,
+                bra_id=1,
+                sd_id=COMPRA,
+                ct_date=datetime(2026, 11, 26),
+                supp_id=14,
+                ct_docNumber=f"0001-{ct}",
+            )
+        )
+        db.flush()
+        db.add_all(
+            [
+                ItemTransaction(it_transaction=ct * 10 + n, ct_transaction=ct, bra_id=1, item_id=item, it_qty=1)
+                for n, item in enumerate(items)
+            ]
+        )
+        db.commit()
+    return time.monotonic() - started
+
+
+def test_a_queue_row_the_drain_holds_never_blocks_the_sync_past_its_lock_timeout(engine: Engine) -> None:
+    """The drain claims a product's queue row `FOR UPDATE` and keeps it through the recompute. A sync line of that
+    product waits at most the trigger's 1 s `lock_timeout` (caught), never up to the statement timeout (57014 is not
+    caught by `WHEN OTHERS` and would roll the sync batch back): the ERP rows land."""
+    _documentos(engine)
+    w.run(engine, "INSERT INTO costo_si_dirty (item_id, desde) VALUES (:i, :d)", i=P, d=date(2026, 11, 1))
+    drain = engine.connect()
+    try:
+        drain.begin()
+        drain.execute(text("SELECT 1 FROM costo_si_dirty WHERE item_id = :i FOR UPDATE"), {"i": P})
+
+        segundos = _sincronizar(engine, 900_001, [P, P, Q], timeout="3s")
+    finally:
+        drain.rollback()
+        drain.close()
+
+    assert segundos < 2.5
+    assert w.rows(engine, "SELECT count(*) FROM tb_item_transactions WHERE ct_transaction = 900001") == [(3,)]
+    assert w.rows(engine, "SELECT count(*) FROM tb_commercial_transactions WHERE ct_transaction = 900001") == [(1,)]
+
+
+def test_the_daily_bulk_upsert_in_flight_never_makes_a_multi_row_sync_insert_time_out(engine: Engine) -> None:
+    """At 06:00 `encolar_vigentes` upserts every product in one statement and holds them until it commits. The sync
+    sends 6 lines of 6 products as one INSERT: 1 s per line would be 6 s, past this 2.5 s statement timeout. The
+    first lock timeout turns the enqueue off for the rest of the sync transaction, so it lands in about 1 s."""
+    _documentos(engine)
+    productos = [5311, 5312, 5313, 5314, 5315, 5316]
+    bulk = engine.connect()
+    try:
+        bulk.begin()
+        bulk.execute(
+            text("INSERT INTO costo_si_dirty (item_id, desde) SELECT unnest(CAST(:ids AS integer[])), NULL"),
+            {"ids": productos},
+        )
+
+        segundos = _sincronizar(engine, 900_002, productos, timeout="2500ms")
+    finally:
+        bulk.rollback()
+        bulk.close()
+
+    assert segundos < 2.0
+    assert w.rows(engine, "SELECT count(*) FROM tb_item_transactions WHERE ct_transaction = 900002") == [(6,)]
+
+
+def test_the_skip_is_per_sync_transaction_only(engine: Engine) -> None:
+    """After a lock timeout turned the enqueue off, the next sync transaction queues again."""
+    _documentos(engine)
+    w.run(engine, "INSERT INTO costo_si_dirty (item_id, desde) VALUES (:i, :d)", i=P, d=date(2026, 11, 1))
+    drain = engine.connect()
+    try:
+        drain.begin()
+        drain.execute(text("SELECT 1 FROM costo_si_dirty WHERE item_id = :i FOR UPDATE"), {"i": P})
+        _sincronizar(engine, 900_003, [P, Q], timeout="3s")
+    finally:
+        drain.rollback()
+        drain.close()
+    assert w.encolados(engine) == [(P, date(2026, 11, 1))]  # Q skipped with P: same transaction
+
+    _sincronizar(engine, 900_004, [Q], timeout="3s")
+
+    assert w.encolados(engine) == [(P, date(2026, 11, 1)), (Q, date(2026, 11, 26))]
+
+
+def test_a_brand_change_from_the_master_sync_never_waits_on_the_drain_either(engine: Engine) -> None:
+    """`erp_sync` writes `productos_erp`; its brand/category trigger has the same 1 s cap and never raises."""
+    w.producto(engine, P)
+    w.run(engine, "DELETE FROM costo_si_dirty")
+    w.run(engine, "INSERT INTO costo_si_dirty (item_id, desde) VALUES (:i, :d)", i=P, d=date(2026, 11, 1))
+    drain = engine.connect()
+    try:
+        drain.begin()
+        drain.execute(text("SELECT 1 FROM costo_si_dirty WHERE item_id = :i FOR UPDATE"), {"i": P})
+        started = time.monotonic()
+        with sessionmaker(bind=engine)() as db:
+            db.execute(text("SET LOCAL statement_timeout = '3s'"))
+            db.execute(text("UPDATE productos_erp SET marca = 'OTRA' WHERE item_id = :i"), {"i": P})
+            db.commit()
+        segundos = time.monotonic() - started
+    finally:
+        drain.rollback()
+        drain.close()
+
+    assert segundos < 2.5
+    assert w.rows(engine, "SELECT marca FROM productos_erp WHERE item_id = :i", i=P) == [("OTRA",)]
 
 
 def test_a_lump_sum_brand_bonus_queues_its_models(engine: Engine) -> None:

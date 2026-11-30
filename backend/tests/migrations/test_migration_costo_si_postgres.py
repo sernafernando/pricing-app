@@ -101,7 +101,9 @@ def test_the_frozen_trigger_sql_is_the_live_definition() -> None:
     bono = cargar("20261125_costo_si_bono_unidad")
     erp = cargar("20261126_costo_si_triggers_erp")
     assert module.UPGRADE_SQL.count(bono.BONO_SQL_ANTERIOR) == 1
-    vigente = [erp.BONO_SQL if s == bono.BONO_SQL_ANTERIOR else s for s in module.UPGRADE_SQL] + erp.UPGRADE_SQL_ERP
+    assert module.UPGRADE_SQL.count(erp.PRODUCTO_SQL_ANTERIOR) == 1
+    reemplazos = {bono.BONO_SQL_ANTERIOR: erp.BONO_SQL, erp.PRODUCTO_SQL_ANTERIOR: erp.PRODUCTO_SQL}
+    vigente = [reemplazos.get(s, s) for s in module.UPGRADE_SQL] + erp.UPGRADE_SQL_ERP
     assert (vigente, erp.DOWNGRADE_SQL_ERP + module.DOWNGRADE_SQL) == (queue.UPGRADE_SQL, queue.DOWNGRADE_SQL)
 
 

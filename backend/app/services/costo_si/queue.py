@@ -115,10 +115,23 @@ $t$ LANGUAGE plpgsql
 """
 
 # A product's brand or category decides which loyalty bonuses reach it (S6): its whole history again.
+# `productos_erp` is written by the ERP master sync (`erp_sync`): same never-raise, never-wait-past-1-s rule as `_ERP`.
 _PRODUCTO = """
-CREATE OR REPLACE FUNCTION costo_si_trg_producto() RETURNS TRIGGER AS $t$
+CREATE OR REPLACE FUNCTION costo_si_trg_producto() RETURNS TRIGGER
+SET lock_timeout = '1s'
+AS $t$
 BEGIN
-    PERFORM costo_si_encolar(NEW.item_id, NULL);
+    IF current_setting('costo_si.erp_sin_cola', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+    BEGIN
+        PERFORM costo_si_encolar(NEW.item_id, NULL);
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLSTATE = '55P03' THEN
+            PERFORM set_config('costo_si.erp_sin_cola', 'on', true);
+        END IF;
+        RAISE WARNING 'costo_si: product % not queued after its brand/category change: % %', NEW.item_id, SQLSTATE, SQLERRM;
+    END;
     RETURN NULL;
 END
 $t$ LANGUAGE plpgsql
@@ -191,24 +204,45 @@ $t$ LANGUAGE plpgsql
 # The GBP sync (owner L45). Each body runs in its own exception block: whatever fails (a lock, a missing row, a bug)
 # is a WARNING and the ERP row still lands. Purchase = `tb_sale_document.sd_ispurchase` (a credit note too: queuing it
 # costs one idempotent recompute); never the view `v_facturas_compra_vigentes`, too costly per row.
+#
+# Never a wait the block cannot catch: a `statement_timeout` (57014 query_canceled, 60 s on the app role) escapes
+# `WHEN OTHERS`, rolls the sync batch back and loses its ERP lines. The enqueue can wait on a `costo_si_dirty` row:
+# the one the drain holds `FOR UPDATE` while it recomputes that product, or every row of the 06:00
+# `encolar_vigentes` upsert until it commits. So each body waits at most `lock_timeout` (1 s, 55P03, caught), and
+# the first such timeout turns the enqueue off for the rest of that sync transaction (`costo_si.erp_sin_cola`): the
+# ORM sends up to 100 lines as ONE multi-row INSERT, so 1 s per line would add up past the statement timeout. What
+# is skipped is logged and the daily pass brings it in.
 _ERP = """
-CREATE OR REPLACE FUNCTION costo_si_trg_erp_item() RETURNS TRIGGER AS $t$
+CREATE OR REPLACE FUNCTION costo_si_trg_erp_item() RETURNS TRIGGER
+SET lock_timeout = '1s'
+AS $t$
 BEGIN
+    IF current_setting('costo_si.erp_sin_cola', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
     BEGIN
         PERFORM costo_si_encolar(NEW.item_id, ct.ct_date::date)
         FROM tb_commercial_transactions ct JOIN tb_sale_document sd ON sd.sd_id = ct.sd_id
         WHERE ct.ct_transaction = NEW.ct_transaction AND sd.sd_ispurchase AND NOT sd.sd_isannulment;
     EXCEPTION WHEN OTHERS THEN
+        IF SQLSTATE = '55P03' THEN
+            PERFORM set_config('costo_si.erp_sin_cola', 'on', true);
+        END IF;
         RAISE WARNING 'costo_si: ERP line % (product %) not queued: % %', NEW.it_transaction, NEW.item_id, SQLSTATE, SQLERRM;
     END;
     RETURN NULL;
 END
 $t$ LANGUAGE plpgsql;
 
-CREATE OR REPLACE FUNCTION costo_si_trg_erp_ct() RETURNS TRIGGER AS $t$
+CREATE OR REPLACE FUNCTION costo_si_trg_erp_ct() RETURNS TRIGGER
+SET lock_timeout = '1s'
+AS $t$
 DECLARE
     doc tb_sale_document%ROWTYPE;
 BEGIN
+    IF current_setting('costo_si.erp_sin_cola', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
     BEGIN
         SELECT * INTO doc FROM tb_sale_document WHERE sd_id = NEW.sd_id;
         IF doc.sd_isannulment THEN
@@ -220,6 +254,9 @@ BEGIN
             PERFORM costo_si_encolar_factura(NEW.ct_transaction);
         END IF;
     EXCEPTION WHEN OTHERS THEN
+        IF SQLSTATE = '55P03' THEN
+            PERFORM set_config('costo_si.erp_sin_cola', 'on', true);
+        END IF;
         RAISE WARNING 'costo_si: ERP document % not queued: % %', NEW.ct_transaction, SQLSTATE, SQLERRM;
     END;
     RETURN NULL;
