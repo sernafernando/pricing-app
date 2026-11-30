@@ -1,0 +1,93 @@
+/* Notification subscriptions: one row per tipo, grouped by family. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.titulo {
+  margin: 0;
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+  color: var(--cf-text-primary);
+}
+
+.lista {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.familia {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.familiaTitulo {
+  margin: 0;
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+  color: var(--cf-text-tertiary);
+}
+
+.tipos {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md);
+  background: var(--cf-bg-card);
+}
+
+.tipo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.tipo + .tipo {
+  border-top: 1px solid var(--cf-border-default);
+}
+
+.tipoTexto {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tipoLabel {
+  font-size: var(--font-sm);
+  color: var(--cf-text-primary);
+}
+
+.tipoDetalle {
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}
+
+.soloLectura {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+.estado {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-tertiary);
+}
+
+.error {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--cf-accent-red);
+}

@@ -5,8 +5,9 @@ import styles from './SwitchChip.module.css';
  * An on/off filter shaped like the board's chips (Métricas ML "Solo con
  * ventas en el período"): a `role="switch"` pill, filled while on, with a
  * check box saying so. `onChange(next)` gets the state a click asks for.
+ * `disabled` shows the state without letting it change.
  */
-export default function SwitchChip({ label, checked, onChange, title }) {
+export default function SwitchChip({ label, checked, onChange, title, disabled = false }) {
   return (
     <button
       type="button"
@@ -14,6 +15,7 @@ export default function SwitchChip({ label, checked, onChange, title }) {
       aria-checked={checked}
       className={`${styles.chip} ${checked ? styles.on : ''}`}
       title={title}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
     >
       <span className={styles.box} aria-hidden="true">

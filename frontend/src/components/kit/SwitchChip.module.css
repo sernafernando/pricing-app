@@ -18,8 +18,13 @@
   white-space: nowrap;
 }
 
-.chip:hover {
+.chip:hover:not(:disabled) {
   border-color: var(--cf-border-strong);
+}
+
+.chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .chip:focus-visible {
