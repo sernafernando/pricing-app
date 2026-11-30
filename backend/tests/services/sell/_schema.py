@@ -11,6 +11,7 @@ from typing import Callable, Iterator, Optional, Sequence
 import pytest
 from sqlalchemy import Engine, Table, create_engine, text
 
+from app.models.costo_si import CostoSiOverride
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
@@ -53,6 +54,10 @@ def throwaway_schema(
     unicas: dict = {}
     for table in tables:
         unicas.setdefault(table.name, table)
+    # The costo SI engine and the sell out allocator both read `costo_si_overrides` (costo-si-override): a world that
+    # runs either gets the (empty) table, so no world has to list it.
+    if {"costo_si_pasos", "sell_out_consumos"} & set(unicas):
+        unicas.setdefault(CostoSiOverride.__table__.name, CostoSiOverride.__table__)
     tables = list(unicas.values())
     _restore_pristine_pg_types(tables)
     schema = f"{prefix}_{uuid.uuid4().hex[:8]}"
@@ -65,6 +70,11 @@ def throwaway_schema(
             assert conn.execute(text("SELECT current_schema()")).scalar() == schema
             for statement in statements:
                 conn.execute(text(statement))
+            if any(t.name == CostoSiOverride.__table__.name for t in tables) and not any(
+                t.name == "usuarios" for t in tables
+            ):
+                # Its `usuario_id` / `anulado_por` reference `usuarios`; most worlds stub it in `statements` already.
+                conn.execute(text("CREATE TABLE IF NOT EXISTS usuarios (id INTEGER PRIMARY KEY)"))
             for table in tables:
                 # checkfirst: worlds built from another world's list may name a table twice (`tipo_cambio`, read by
                 # every costo SI reader since sell-in-costo-si T3 PR 5); it is created once

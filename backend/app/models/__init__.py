@@ -230,6 +230,7 @@ from app.models.costo_si import (
     CostoSiCompraSospechosa,
     CostoSiDirty,
     CostoSiFacturaTc,
+    CostoSiOverride,
     CostoSiPaso,
     CostoSiStockDiario,
 )
@@ -609,6 +610,7 @@ __all__ = [
     "MlOrderItemCostoBackup",
     "CostoSiFacturaTc",
     "CostoSiCompraSospechosa",
+    "CostoSiOverride",
     "CostoSiPaso",
     "CostoSiStockDiario",
     "McpWriteAction",
