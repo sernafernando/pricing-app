@@ -6,6 +6,8 @@ Schedule-only, every 10 minutes, all day (orders also come at night). Each run:
   2026-11-30, ~7 pages of 200).
 - Otherwise fetches the orders TN changed since the newest stored `updated_at` minus `OVERLAP` (a few minutes of
   overlap absorb clock skew and orders committed late on TN's side; re-reading them is a no-op).
+- Then links the orders' customers to ours (`tn_clientes_match.vincular_clientes`, L60b): new orders now, unlinked
+  ones once a day.
 
 The fetch (paged HTTP, no database session open) is bounded by `ctx.deadline`. A partial fetch writes NOTHING: TN does
 not return the list sorted by `updated_at`, so storing half of it could move the cursor past orders that were never
@@ -18,7 +20,10 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, time, timedelta
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.core.database import get_background_db
+from app.services.tn_clientes_match import vincular_clientes
 from app.services.tn_orders_api import fetch_orders
 from app.services.tn_orders_ingestion import latest_tn_updated_at, upsert_orders
 from app.workers.context import JobResult, WorkerContext
@@ -64,6 +69,16 @@ class TiendaNubeOrdersHandler:
             detail = upsert_orders(db, orders, source=source)
             db.commit()
         detail = {"source": source, "desde": desde.isoformat() if desde else None, **detail}
+        # Customer link (L60b) in its own transaction: a failure here never undoes the orders just stored, and the
+        # orders it could not link stay due for the next run.
+        try:
+            with get_background_db() as db:
+                detail["clientes"] = vincular_clientes(db)
+                db.commit()
+        # A database error or an odd payload in the link step must not mark the run failed: the orders are stored.
+        except (SQLAlchemyError, TypeError, ValueError, KeyError, AttributeError) as exc:
+            logger.warning("tienda_nube.orders: customer link failed, orders kept: %s", type(exc).__name__)
+            detail["clientes_error"] = type(exc).__name__
         logger.info("tienda_nube.orders: %s", detail)
         return JobResult(success=True, detail=detail)
 

@@ -27,3 +27,17 @@ No hay línea de cron y no se lee ninguna tabla del ERP/GBP.
   contra `productos_erp.codigo` (exacto, sin o con un 0 adelante). Una vez asignado, no cambia.
 - Estado y último resultado: tabla `worker_job_state`, fila `tienda_nube.orders`.
 - Modo sombra: ninguna pantalla lee estas tablas todavía.
+- Cliente de cada orden (después de guardar las órdenes, en la misma corrida): se vincula con nuestro cliente
+  (`tb_customer`, la tabla de clientes que sincronizamos de GBP) en `tn_orders.cliente_id`, con
+  `cliente_match_source` y `cliente_match_confidence`. Orden: documento (1,00), CUIT ↔ DNI (0,90), email (0,80),
+  teléfono (0,60). Si un dato apunta a varios clientes queda `ambiguo`, sin vincular. Un vínculo nunca se pisa; las
+  órdenes sin vincular se reintentan una vez por día.
+- `tb_customer` no se escribe nunca. El email, teléfono o dirección que TN trae y nuestro cliente tiene vacío se
+  guarda en `cliente_datos_tn`, con la orden y la fecha.
+- Los emails de TN se guardan sin espacios y en minúsculas. El documento se busca por el índice de
+  `tb_customer.cust_taxnumber` en los formatos que guarda GBP (solo dígitos, CUIT con guiones, DNI con puntos o ceros a
+  la izquierda); email y teléfono se buscan solo para las órdenes que no encontró ningún documento.
+- Reporte para administradores (solo conteos, sin datos del cliente): `GET /api/tienda-nube/ordenes/clientes-reporte`,
+  con órdenes por método, sin procesar, clientes vinculados y cuántos de ellos GBP marca inactivos.
+- Un documento de puros ceros no cuenta como documento: esa orden se busca por email o teléfono. Si una orden falla por
+  datos raros queda como `error` (se reintenta una vez por día) y el resto del lote sigue.

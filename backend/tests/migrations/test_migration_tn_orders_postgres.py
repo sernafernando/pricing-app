@@ -25,6 +25,8 @@ _PATH = os.path.join(
     "20261130_tn_orders.py",
 )
 _MODELS = (TnOrder, TnOrderItem, TnOrderFulfillment, TnOrderEvent)
+# Added later by `20261201_tn_orders_clientes` (its own test covers them).
+_LATER = {"cliente_id", "cliente_match_source", "cliente_match_confidence", "cliente_matched_at"}
 
 
 def _step(engine: Engine, step: str) -> None:
@@ -62,15 +64,15 @@ def test_upgrade_creates_the_model_tables_and_downgrade_drops_them(engine: Engin
     for model in _MODELS:
         table = model.__table__
         columns = {c["name"]: c for c in inspector.get_columns(table.name)}
-        assert set(columns) == set(table.columns.keys()), table.name
-        for column in table.columns:
+        assert set(columns) == set(table.columns.keys()) - _LATER, table.name
+        for column in (c for c in table.columns if c.name not in _LATER):
             assert columns[column.name]["nullable"] == column.nullable, (table.name, column.name)
         assert set(inspector.get_pk_constraint(table.name)["constrained_columns"]) == {
             c.name for c in table.primary_key.columns
         }
         indexed = {tuple(i["column_names"]) for i in inspector.get_indexes(table.name)}
         for column in table.columns:
-            if column.index:
+            if column.index and column.name not in _LATER:
                 assert (column.name,) in indexed, (table.name, column.name)
 
     _step(engine, "downgrade")

@@ -33,6 +33,7 @@ from app.models.producto_marca import ProductoMarca
 from app.models.producto_tn_vinculo import ProductoTnVinculo
 from app.models.tienda_nube_producto_texto import TiendaNubeProductoTexto
 from app.models.tn_order import TnOrder, TnOrderEvent, TnOrderFulfillment, TnOrderItem
+from app.models.cliente_dato_tn import ClienteDatoTn
 from app.models.producto_envio_eleccion import ProductoEnvioEleccion
 from app.models.ml_item_override import MlItemOverride
 from app.models.ml_hay_mejores_criterios import MlHayMejoresCriterios
@@ -578,6 +579,7 @@ __all__ = [
     "ProductoTnVinculo",
     "TiendaNubeProductoTexto",
     "TnOrder",
+    "ClienteDatoTn",
     "TnOrderEvent",
     "TnOrderFulfillment",
     "TnOrderItem",
