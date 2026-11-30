@@ -71,12 +71,13 @@ describe('buildBoardColumns for a tplink.solo user', () => {
 });
 
 describe('buildBoardColumns: sell out c/ SO (Costo SI T3 D1)', () => {
-  const SELL = ['costo', 'sell_out', 'total_gauss_sell', 'markup_sell'];
+  // L75: the product's current unit costo SI, informative, next to the period's cost.
+  const SELL = ['costo', 'costo_si', 'sell_out', 'total_gauss_sell', 'markup_sell'];
 
   it('has no sell in column nor cost with sell in, and labels the figures c/ SO', () => {
     const columns = buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product' });
     const sell = columns.filter((col) => col.group === 'sellin');
-    expect(sell.map((col) => col.header)).toEqual(['Costo', 'Sell out', 'Total c/ SO', 'Markup c/ SO']);
+    expect(sell.map((col) => col.header)).toEqual(['Costo', 'Costo SI unit.', 'Sell out', 'Total c/ SO', 'Markup c/ SO']);
     expect(columns.some((col) => ['sell_in', 'costo_sell_in'].includes(col.id))).toBe(false);
     expect([...MARGIN_COLUMNS].some((id) => ['sell_in', 'costo_sell_in'].includes(id))).toBe(false);
     expect(COLUMN_GROUPS.find((g) => g.id === 'sellin').label).toBe('Sell out');
