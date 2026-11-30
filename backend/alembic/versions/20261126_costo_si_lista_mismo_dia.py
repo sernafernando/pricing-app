@@ -1,7 +1,7 @@
 """costo SI: a list-cost row from the GBP sync queues its product the moment it lands
 
 Revision ID: 20261126_costo_si_lista_mismo_dia
-Revises: 20261126_costo_si_triggers_erp
+Revises: 20261130_catalog_competition_source
 Create Date: 2026-11-30
 
 Owner L45: "tiene que actualizarse el costo de un producto puntual cuando entra una factura o se modifica el costo
@@ -19,7 +19,7 @@ from typing import Union
 from alembic import op
 
 revision: str = "20261126_costo_si_lista_mismo_dia"
-down_revision: Union[str, None] = "20261126_costo_si_triggers_erp"
+down_revision: Union[str, None] = "20261130_catalog_competition_source"
 branch_labels = None
 depends_on = None
 
