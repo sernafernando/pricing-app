@@ -12,9 +12,10 @@ net-net (S9, L4.6). Every product also resets at each manual change of its list 
 without sell in): from that instant the average is the new list cost, and later purchases average from it. Averages are kept with 5
 decimals (S10); each step uses the stored, rounded value, so the history can be re-derived from the stored rows alone.
 
-A costo SI typed in Pricing (owner L69-L74, `overrides_vigentes`) is a reset too, at 00:00 of its day, after that day's
-bonus on the stock on hand and before its purchases and timed list changes: the typed value is the final costo SI
-('override' step). Ticked (`se_actualiza`), later purchases, manual list changes and sell ins move it as usual (the
+A costo SI typed in Pricing (owner L69-L74, `overrides_vigentes`) is a reset too: back-dated, at 00:00 of its day,
+after that day's bonus on the stock on hand and before its purchases and timed list changes; typed on its own day,
+from that instant, like a GBP manual change (the later of the two has the last word). The typed value is the final
+costo SI ('override' step). Ticked (`se_actualiza`), later purchases, manual list changes and sell ins move it as usual (the
 caller drops the sell ins it excludes). Unticked (fijo), nothing moves it until the next override: manual list
 changes are skipped, purchases add their units to the stock at the average in force and every sell in is dropped.
 
@@ -97,7 +98,8 @@ class Lista:
     costo_usd: Decimal
     stock: int  # available stock at 00:00 of `fecha`
     momento: Optional[datetime] = None
-    # A costo SI typed in Pricing (owner L69-L74), in force from 00:00 of `fecha` (no `momento`): an 'override' step.
+    # A costo SI typed in Pricing (owner L69-L74): an 'override' step, from 00:00 of `fecha` when back-dated (no
+    # `momento`), else from the instant it was typed, like a timed list change.
     # `se_actualiza` False (fijo): nothing after it moves the average until the next override.
     override: bool = False
     se_actualiza: bool = True
@@ -231,15 +233,20 @@ def calcular(
     `override`) placed before the purchases of its own day (they are in force from 00:00). A suspicious purchase (L29)
     whose invoice is not in `aceptadas` is an 'excluido' step that leaves the average as it was. After a fijo override
     nothing moves the average until the next override (`_fija`)."""
-    # On a shared day: an untimed re-anchor (00:00), then the bonus on the stock on hand (00:00), then a Pricing
-    # override (00:00, the final value), then the timed list changes by instant (L62: a product with a bonus has them
-    # too, and a change made during the day has the last word).
+    # On a shared day: an untimed re-anchor (00:00), then the bonus on the stock on hand (00:00), then a back-dated
+    # Pricing override (00:00, the final value), then the timed list changes by instant, an override typed that day
+    # among them by the instant it was typed (L62: a product with a bonus has them too, and a change made during the
+    # day has the last word).
     pendientes: List[Lista | Aplicacion] = sorted(
         [*listas, *aplicaciones],
         key=lambda x: (
             x.fecha,
             getattr(x, "momento", None) is not None,
-            2 if getattr(x, "override", False) else int(isinstance(x, Aplicacion)),
+            0
+            if getattr(x, "momento", None) is not None
+            else 2
+            if getattr(x, "override", False)
+            else int(isinstance(x, Aplicacion)),
             getattr(x, "momento", None) or datetime.min,
         ),
     )

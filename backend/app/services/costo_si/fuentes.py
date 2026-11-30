@@ -25,11 +25,14 @@
   Full (`full_ml`, L11; no Mercado Libre call). A day with a costo SI photo (`costo_si_stock_diario`) reads it
   instead.
 - Pricing overrides (owner L69-L74, `overrides_vigentes`): each one in force (from the product's start through today,
-  in its cost currency) is a reset at 00:00 of its day (`Lista.override`). While it governs, the sell ins it excludes
-  (by load mode or by line; every one when fijo) are not netted on this product's purchases or stock on hand, and
-  this product's units are left out of those lines' walks, so they do not use up a cap: exactly as if the product
-  were outside the line's scope (`porcentajes_de_bonos`). The other products of such a capped line are requeued by
-  the service that loads or removes the override (`overrides.encolar_lineas`).
+  in its cost currency) is a reset at 00:00 of its day, or from the instant it was typed when typed on its own day
+  (`Lista.override`). While it governs, the sell ins it excludes (by load mode or by line; every one when fijo) are
+  not netted on this product's purchases or stock on hand. A Compras sell in an invoice-based line generated answers
+  to that line's Alcance and id (`Lineas`), one loaded directly to Factura. This product's units are left out of the
+  excluded sale-cost lines' walks, so they do not use up a cap: exactly as if the product were outside the line's
+  scope (`porcentajes_de_bonos`); an invoice-based line's cap does the same in its reconcile
+  (`sell_in.bonos._fuera_del_tope`). The other products of such a capped line are requeued by the service that loads
+  or removes the override (`overrides.encolar_lineas`).
 - Combos (S11, L7.1) have no stock, purchases or sell ins of their own: the engine never computes one (`es_combo`);
   their cost is their components' at read time. A PC (cat 47) too, with or without a bill of materials (L22:
   "las pcs son la suma de sus componentes el costo", `sin_historia`).
@@ -514,14 +517,25 @@ def overrides_de(
     return out
 
 
-def _excluida(v: Optional[OverrideVigente], origen: str, ref: int, alcance: Optional[str]) -> bool:
-    """Whether a sell in (`SellIn.origen` / `ref`; a bono's stored `alcance`) does not apply under override `v`: every
-    one under a fijo override, else the ones it excludes by load mode or by line."""
+# What an override excludes a sell in by (`_excluida`): a sale-cost line's stored Alcance per line id, and per Compras
+# sell in the invoice-based line that generated it with that line's Alcance ((None, None): loaded directly).
+@dataclass(frozen=True)
+class Lineas:
+    bonos: Dict[int, str] = field(default_factory=dict)
+    compras: Dict[int, Tuple[Optional[int], Optional[str]]] = field(default_factory=dict)
+
+
+def _excluida(v: Optional[OverrideVigente], origen: str, ref: int, lineas: Lineas) -> bool:
+    """Whether a sell in (`SellIn.origen` / `ref`) does not apply under override `v`: every one under a fijo override,
+    else the ones it excludes by load mode or by line (a Compras sell in an invoice-based line generated: by that
+    line's, `excluye_compra`)."""
     if v is None:
         return False
     if not v.se_actualiza:
         return True
-    return v.excluye_bono(ref, alcance or "") if origen == "bono" else v.excluye_compra(ref)
+    if origen == "bono":
+        return v.excluye_bono(ref, lineas.bonos.get(ref, ""))
+    return v.excluye_compra(ref, *lineas.compras.get(ref, (None, None)))
 
 
 def _fuera_de_linea(ventanas: Optional[Sequence[OverrideVigente]], b: Bono, ln: Linea) -> bool:
@@ -530,17 +544,18 @@ def _fuera_de_linea(ventanas: Optional[Sequence[OverrideVigente]], b: Bono, ln: 
     if not ventanas:
         return False
     dia = b.desde if ln.ct_transaction == EN_MANO else ln.fecha
-    return _excluida(vigente(ventanas, dia), "bono", b.id, b.alcance)
+    v = vigente(ventanas, dia)
+    return v is not None and v.no_aplica_bono(b.id, b.alcance)
 
 
 def _sin_excluidas(
-    sell_ins: Sequence[SellIn], ventanas: Sequence[OverrideVigente], dia: date, alcances: Dict[int, str]
+    sell_ins: Sequence[SellIn], ventanas: Sequence[OverrideVigente], dia: date, lineas: Lineas
 ) -> Tuple[SellIn, ...]:
     """`sell_ins` dated `dia` less the ones the override governing that day excludes."""
     v = vigente(ventanas, dia) if ventanas else None
     if v is None:
         return tuple(sell_ins)
-    return tuple(s for s in sell_ins if not _excluida(v, s.origen, s.ref, alcances.get(s.ref)))
+    return tuple(s for s in sell_ins if not _excluida(v, s.origen, s.ref, lineas))
 
 
 def primera_fecha_sell_in(db: Session, item_id: int, bonos: Sequence[Bono]) -> Optional[date]:
@@ -710,15 +725,18 @@ _TC_FECHAS_SQL = text("""
     ORDER BY fecha
 """)
 
-# The product's active Compras sell ins with the Compras operations each one covers (its own and its linked ones).
+# The product's active Compras sell ins with the Compras operations each one covers (its own and its linked ones), and
+# for one an invoice-based line generated, that line and its stored Alcance (what an override excludes it by).
 _SELL_IN_COMPRAS_SQL = text("""
     SELECT c.id, c.tipo, c.porcentaje, ci.cantidad, ci.costo_base_unit, ci.monto_asignado,
-           array_remove(array_append(array_agg(cp.pedido_compra_id), c.bono_pedido_id), NULL) AS pedidos
+           array_remove(array_append(array_agg(cp.pedido_compra_id), c.bono_pedido_id), NULL) AS pedidos,
+           b.id AS bono_id, b.alcance
     FROM sell_in_compras c
     JOIN sell_in_compra_items ci ON ci.compra_id = c.id AND ci.item_id = :i
     LEFT JOIN sell_in_compra_pedidos cp ON cp.compra_id = c.id
+    LEFT JOIN sell_in_bonos_marca b ON b.id = c.bono_id AND c.origen = 'bono_marca'
     WHERE c.estado = 'activa'
-    GROUP BY c.id, ci.id
+    GROUP BY c.id, ci.id, b.id
     ORDER BY c.id
 """)
 
@@ -765,6 +783,8 @@ class SellInCompras:
     id: int
     porcentaje: Decimal
     pedidos: frozenset
+    bono_id: Optional[int] = None  # the invoice-based line that generated it; None: loaded directly in Compras
+    alcance: Optional[str] = None  # that line's stored Alcance
 
 
 def tipos_de_cambio(db: Session, facturas: Sequence[Factura], moneda: str = "USD") -> List[Tuple[date, Decimal]]:
@@ -794,14 +814,24 @@ def tipo_cambio_de(
 def sell_ins_compras(db: Session, item_id: int) -> List[SellInCompras]:
     """The product's active Compras sell ins as % of the net, with the operations they cover (one query)."""
     out: List[SellInCompras] = []
-    for cid, tipo, pct, cantidad, base, monto, pedidos in db.execute(_SELL_IN_COMPRAS_SQL, {"i": item_id}):
+    for cid, tipo, pct, cantidad, base, monto, pedidos, bono_id, alcance in db.execute(
+        _SELL_IN_COMPRAS_SQL, {"i": item_id}
+    ):
         if tipo == "porcentaje" and pct is not None:
             porcentaje = Decimal(pct)
         elif cantidad and base:
             porcentaje = Decimal(monto) / (Decimal(cantidad) * Decimal(base)) * 100
         else:
             continue
-        out.append(SellInCompras(int(cid), porcentaje.quantize(Decimal("0.0001")), frozenset(pedidos or ())))
+        out.append(
+            SellInCompras(
+                int(cid),
+                porcentaje.quantize(Decimal("0.0001")),
+                frozenset(pedidos or ()),
+                int(bono_id) if bono_id is not None else None,
+                alcance,
+            )
+        )
     return out
 
 
@@ -1038,7 +1068,7 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
     hoy = hoy or datetime.now(ZONA).date()
     # Pricing overrides (owner L69-L74): one query; with none, nothing below changes.
     mias = overrides_de(db, [item_id], hoy, {item_id: (inicio_fecha, moneda)}).get(item_id, [])
-    alcances = {b.id: b.alcance for b in bonos}
+    lineas = Lineas(bonos={b.id: b.alcance for b in bonos})
     dias = {inicio_fecha} | {b.desde for b in bonos if b.desde <= hoy}
     propio = {d: _en_mano(db, item_id, d, inicio_fecha, facturas, moneda) for d in dias}
     por_bono, sobre_stock = porcentajes_de_bonos(
@@ -1054,12 +1084,12 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
         inicio_fecha,
         arranque.stock,
         arranque.costo,
-        _sin_excluidas(por_dia.pop(inicio_fecha, ()), mias, inicio_fecha, alcances),
+        _sin_excluidas(por_dia.pop(inicio_fecha, ()), mias, inicio_fecha, lineas),
         arranque.fuente,
         arranque.ref,
     )
     aplicaciones = [
-        Aplicacion(d, propio[d].stock, _sin_excluidas(v, mias, d, alcances)) for d, v in sorted(por_dia.items())
+        Aplicacion(d, propio[d].stock, _sin_excluidas(v, mias, d, lineas)) for d, v in sorted(por_dia.items())
     ]
     manuales = {}
     if posteriores:
@@ -1068,6 +1098,7 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
         }
     tasas = tipos_de_cambio(db, posteriores, moneda)
     del_compras = sell_ins_compras(db, item_id) if any(f.pedidos for f in posteriores) else []
+    lineas.compras.update({c.id: (c.bono_id, c.alcance) for c in del_compras})
     compras = []
     # The stock before each invoice is a point-in-time reconstruction (its own instant): one read per invoice.
     for n, f in enumerate(posteriores):
@@ -1087,7 +1118,7 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
                 ct_transaction=f.ct_transaction,
                 cantidad=f.cantidad,
                 costo_neto_usd=neto,
-                sell_ins=_sin_excluidas(sell_ins_de(f, del_compras, bonos, por_bono), mias, f.fecha, alcances),
+                sell_ins=_sin_excluidas(sell_ins_de(f, del_compras, bonos, por_bono), mias, f.fecha, lineas),
                 stock_antes=_stock_antes(db, item_id, f, previas + posteriores[:n], posteriores[n + 1 :]),
                 tipo_cambio=tc,
                 fuente_tc=fuente,
@@ -1100,9 +1131,10 @@ def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[E
             )
         )
     listas = cambios_de_lista(db, item_id, inicio, moneda)
-    # Each override: a reset at 00:00 of its day, with that instant's stock (display only, like a list change).
+    # Each override: a reset at 00:00 of its day, or from the instant it was typed when that was on its own day (like
+    # a GBP manual change: the later one that day has the last word), with that day's 00:00 stock (display only).
     listas += [
-        Lista(v.desde, v.costo, disponible(db, item_id, v.desde), override=True, se_actualiza=v.se_actualiza)
+        Lista(v.desde, v.costo, disponible(db, item_id, v.desde), v.momento, override=True, se_actualiza=v.se_actualiza)
         for v in mias
     ]
     return Entrada(inicio, compras, moneda, listas, sospechas.aceptadas(db, item_id, compras), aplicaciones)

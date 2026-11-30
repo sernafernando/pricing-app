@@ -15,7 +15,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import sessionmaker
 
 from app.models.costo_si import CostoSiOverride
-from app.services.costo_si import recompute
+from app.services.costo_si import fuentes, recompute
 from tests.services.costo_si import _world as w
 from tests.services.sell._schema import throwaway_schema
 
@@ -56,11 +56,15 @@ def _override(
     bonos: Sequence[int] = (),
     compras: Sequence[int] = (),
     moneda: str = "USD",
+    creado: Optional[datetime] = None,
 ) -> int:
+    """`creado`: when it was typed (Buenos Aires local time); default now."""
+    extra = {"created_at": creado.replace(tzinfo=fuentes.ZONA)} if creado is not None else {}
     with engine.begin() as conn:
         return conn.execute(
             CostoSiOverride.__table__.insert()
             .values(
+                **extra,
                 item_id=item_id,
                 fecha_desde=desde,
                 costo=D(costo),
@@ -264,6 +268,44 @@ def test_excluding_one_compras_sell_in_by_id_keeps_the_others(engine: Engine) ->
     ]
 
 
+@pytest.mark.parametrize(
+    ("alcance", "alcances", "por_linea", "b_pct", "c_pct"),
+    [
+        ("marca", ["marca"], False, D("0"), D("2")),
+        ("modelos", ["productos"], False, D("0"), D("2")),
+        ("categoria", ["categoria"], False, D("0"), D("2")),
+        ("marca", [], True, D("0"), D("2")),
+        ("marca", ["factura"], False, D("5"), D("0")),
+        ("marca", ["productos", "categoria"], False, D("5"), D("2")),
+        ("factura", ["factura"], False, D("0"), D("0")),
+        ("factura", ["marca", "productos", "categoria"], False, D("5"), D("2")),
+    ],
+    ids=[
+        "marca-line-by-marca",
+        "productos-line-by-productos",
+        "categoria-line-by-categoria",
+        "marca-line-by-its-id",
+        "marca-line-not-by-factura",
+        "marca-line-not-by-other-modes",
+        "factura-line-by-factura",
+        "factura-line-not-by-other-modes",
+    ],
+)
+def test_an_invoice_based_line_answers_to_the_alcance_it_was_loaded_with_and_to_its_line_id(
+    engine: Engine, alcance: str, alcances: list, por_linea: bool, b_pct: Decimal, c_pct: Decimal
+) -> None:
+    """S4/L72: B's 5 % comes from an invoice-based line (base 'factura') loaded as `alcance`; C's 2 % is a sell in
+    loaded directly in Compras (Factura). Each answers to its own Alcance label, and B also to its line's id (the
+    `sell_in_bonos_marca.id` the panel offers), never to the Factura of the purchase it generated."""
+    ids = _l1(engine)
+    bono = w.bono_factura(engine, alcance, ids["b"], 2)
+    _override(engine, P, date(2026, 11, 3), "23", alcances=alcances, bonos=[bono] if por_linea else [])
+
+    _recalcular(engine, P)
+
+    assert [(r[0], r[3]) for r in _resumen(engine, P)[3:]] == [("compra", b_pct), ("compra", c_pct)]
+
+
 def _loyalty(engine: Engine) -> int:
     """P with the brand 3.6 % loyalty from 10-01 (alcance Marca) and an invoice of 10 at 100 on 10-08."""
     w.producto(engine, P)
@@ -398,3 +440,29 @@ def test_two_overrides_on_the_same_day_the_last_one_loaded_wins(engine: Engine) 
 
     assert [p[0] for p in w.pasos(engine, SIN_SELL_IN)] == ["inicio", "override", "compra"]
     assert _paso_en(engine, SIN_SELL_IN, "override")[5] == D("31.00000")
+
+
+@pytest.mark.parametrize(
+    ("creado", "tipos", "promedio"),
+    [
+        (datetime(2026, 11, 3, 15, 0), ["lista", "override"], D("27.33333")),
+        (datetime(2026, 11, 3, 8, 0), ["override", "lista"], D("24.66667")),
+        (datetime(2026, 11, 5, 9, 0), ["override", "lista"], D("24.66667")),
+    ],
+    ids=["typed-after-the-gbp-change", "typed-before-it", "back-dated"],
+)
+def test_on_the_same_day_as_a_gbp_manual_change_the_later_instant_wins(
+    engine: Engine, creado: datetime, tipos: list, promedio: Decimal
+) -> None:
+    """S2 ("como una carga manual en gbp"): an override typed on its own day counts from the instant it was typed, so
+    against a GBP manual change (#2410, 11-03 10:00 at 26) that day the later one has the last word. A back-dated one
+    (typed on a later day) governs from 00:00 of its day, before that day's changes, as before."""
+    _sin_sell_in(engine)
+    w.costo_lista(engine, SIN_SELL_IN, datetime(2026, 11, 3, 10, 0), "26")
+    _override(engine, SIN_SELL_IN, date(2026, 11, 3), "30", creado=creado)
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    pasos = w.pasos(engine, SIN_SELL_IN)
+    assert [p[0] for p in pasos] == ["inicio", *tipos, "compra"]
+    assert pasos[-1][5] == promedio

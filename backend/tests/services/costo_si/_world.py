@@ -345,6 +345,33 @@ def sell_in_compra(engine: Engine, item_id: int, pedido: int, porcentaje: str, f
     return cid
 
 
+def bono_factura(
+    engine: Engine, alcance: str, compra_id: int, pedido: int, *, tope_unidades: Optional[int] = None
+) -> int:
+    """Turn Compras sell in `compra_id` (operation `pedido`) into the purchase an invoice-based sell in line generates
+    (`sell_in.bonos`, `origen = 'bono_marca'`): a line loaded with Alcance `alcance` ('marca' | 'categoria' |
+    'modelos' | 'factura', as stored). Returns the line's id."""
+    with engine.begin() as conn:
+        bono = conn.exec_driver_sql(
+            "INSERT INTO sell_in_bonos_marca (alcance, marca, categoria, pedido_id, tipo, porcentaje, moneda, "
+            "fecha_desde, fecha_hasta, base, usuario_id, tope_unidades) VALUES (%(a)s, %(m)s, %(c)s, %(p)s, "
+            "'porcentaje', 5, 'USD', '2026-11-01', '2026-11-30', 'factura', 7, %(t)s) RETURNING id",
+            {
+                "a": alcance,
+                "m": MARCA if alcance == "marca" else None,
+                "c": "CAT" if alcance == "categoria" else None,
+                "p": pedido if alcance == "factura" else None,
+                "t": tope_unidades,
+            },
+        ).scalar()
+        conn.exec_driver_sql(
+            "UPDATE sell_in_compras SET origen = 'bono_marca', bono_id = %(b)s, bono_pedido_id = %(p)s "
+            "WHERE id = %(c)s",
+            {"b": bono, "p": pedido, "c": compra_id},
+        )
+    return bono
+
+
 def tactical(engine: Engine, desde: date, hasta: date, marca: str = MARCA) -> int:
     """A sell-in tactical of the brand (the loyalty is loaded through one on prod: bono 94, tactical 38)."""
     with engine.begin() as conn:

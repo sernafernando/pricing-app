@@ -112,7 +112,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Collection, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Collection, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set, Tuple
 
 from sqlalchemy import ColumnElement, and_, func, or_, text
 from sqlalchemy.orm import Session
@@ -125,6 +125,8 @@ from app.models.sell_in import SellInBonoItem, SellInBonoMarca, SellInCompra, Se
 from app.models.tactical import Tactical
 from app.models.tipo_cambio import TipoCambio
 from app.schemas.sell_in_bonos import BASE_FACTURA
+from app.services.costo_si import fuentes as costo_si_fuentes
+from app.services.costo_si.overrides_vigentes import OverrideVigente, vigente
 from app.services.sell_in import facturas_elegidas
 from app.services.sell_in.compras import SellInError, audit, costo_en_moneda, moneda
 from app.services.sell_in.split import CENT
@@ -644,7 +646,7 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
             )
         except SellInError as exc:
             result.fallidas[par] = str(exc)
-    _aplicar_topes(bonos, pedidos, deseadas, result.fallidas)
+    _aplicar_topes(bonos, pedidos, deseadas, result.fallidas, _fuera_del_tope(db, bonos, pedidos, deseadas))
     for par in sorted(deseadas):
         bono_id, pedido_id = par
         pedido = pedidos.get(pedido_id)
@@ -743,16 +745,53 @@ def _orden(pedido: _Pedido) -> Tuple[date, int]:
     return (pedido.fecha_factura, pedido.id)
 
 
+# Whether a capped bonus's line of a product on an invoice date is out of its cap walk (`_fuera_del_tope`).
+Fuera = Callable[[SellInBonoMarca, int, date], bool]
+
+
+def _fuera_del_tope(
+    db: Session,
+    bonos: Mapping[int, SellInBonoMarca],
+    pedidos: Mapping[int, _Pedido],
+    deseadas: Mapping[Par, Optional[_Deseada]],
+) -> Optional[Fuera]:
+    """Costo SI overrides (owner L74, `costo_si.overrides_vigentes`): a product whose override governs an invoice's
+    day and does not apply a capped bonus there (by its Alcance, by its id, or fijo: `no_aplica_bono`) does not use up
+    that bonus's cap, and the bonus's other products get what it frees. The overrides are the ones costo SI honours
+    (`fuentes.overrides_de`, the reader the sell out allocator uses too), so the cap and the costo SI walk agree. None
+    (today's allocation, untouched) when no capped bonus has a line or none of its products has one."""
+    items = {
+        item_id
+        for (bono_id, _), deseada in deseadas.items()
+        if deseada is not None and (bonos[bono_id].tope_unidades is not None or bonos[bono_id].tope_monto is not None)
+        for item_id in deseada.lineas
+    }
+    if not items:
+        return None
+    hoy = datetime.now(costo_si_fuentes.ZONA).date()
+    ventanas: Dict[int, List[OverrideVigente]] = costo_si_fuentes.overrides_de(db, items, hoy)
+    if not ventanas:
+        return None
+
+    def fuera(bono: SellInBonoMarca, item_id: int, fecha: date) -> bool:
+        v = vigente(ventanas.get(item_id, ()), fecha)
+        return v is not None and v.no_aplica_bono(bono.id, bono.alcance)
+
+    return fuera
+
+
 def _aplicar_topes(
     bonos: Mapping[int, SellInBonoMarca],
     pedidos: Mapping[int, _Pedido],
     deseadas: Dict[Par, Optional[_Deseada]],
     fallidas: Dict[Par, str],
+    fuera: Optional[Fuera] = None,
 ) -> None:
     """Cuts the desired purchases down to what each bonus takes, in place, bonuses in id order (module docstring):
     the units of earlier bonuses it does not stack with (S36), then its cap. A pair moves from `deseadas` to
     `fallidas` when an earlier bonus it does not stack with failed on that operation (its free units are unknown),
-    or when its operation comes after a failed one of the same capped bonus."""
+    or when its operation comes after a failed one of the same capped bonus. `fuera`: a capped bonus's lines a costo
+    SI override takes out of its cap walk (`_fuera_del_tope`) are dropped before the cap is allocated."""
     por_bono: Dict[int, List[int]] = defaultdict(list)
     for bono_id, pedido_id in list(deseadas) + list(fallidas):
         if bono_id in bonos:
@@ -790,6 +829,8 @@ def _aplicar_topes(
                             "su parte del tope queda sin definir"
                         )
                 vigentes = [p for p in vigentes if _orden(p) < corte]
+            if fuera is not None:
+                vigentes = _sin_fuera(bono, vigentes, deseadas, fuera)
         ocupado: Dict[Tuple[int, int], Set[int]] = {}
         for pedido in vigentes:
             for item_id in deseadas[(bono_id, pedido.id)].lineas:
@@ -804,6 +845,23 @@ def _aplicar_topes(
             }
             continue
         tenidas[bono_id] = _topear(bono, vigentes, deseadas, ocupado)
+
+
+def _sin_fuera(
+    bono: SellInBonoMarca, vigentes: List[_Pedido], deseadas: Dict[Par, Optional[_Deseada]], fuera: Fuera
+) -> List[_Pedido]:
+    """`vigentes` with the lines `fuera` takes out of the bonus's cap walk removed from their desired purchase (they
+    take nothing); an operation left with no line desires nothing (no purchase) and leaves the walk."""
+    quedan = []
+    for pedido in vigentes:
+        par = (bono.id, pedido.id)
+        deseada = deseadas[par]
+        lineas = {i: v for i, v in deseada.lineas.items() if not fuera(bono, i, pedido.fecha_factura)}
+        if len(lineas) != len(deseada.lineas):
+            deseadas[par] = _Deseada(deseada.cabecera, lineas) if lineas else None
+        if lineas:
+            quedan.append(pedido)
+    return quedan
 
 
 def _topear(

@@ -3,9 +3,14 @@
 Only `costo_si_overrides` is written, never a GBP/ERP-synced table. Its trigger (`overrides_sql`) requeues the
 product's costo SI from the override's day and the sell out campaigns that reach it; the recompute and the sell out
 allocator then apply it (`fuentes`, `overrides_vigentes`). One more requeue is done here: an override that takes the
-product out of a capped sell in line (by load mode, by line, or fijo: every line) changes how that line's units go
-to its OTHER products, so those are requeued from the line's first day through `costo_si_encolar_bono`, the same
-function the line's own trigger uses (`queue._BONO`). Without this, the daily 06:00 requeue would catch them.
+product out of a capped sell in line (by load mode, by line, or fijo: every line) changes how that line's cap goes
+to its OTHER products. A sale-cost line's cap is walked by costo SI: its products are requeued from the line's first
+day through `costo_si_encolar_bono`, the same function the line's own trigger uses (`queue._BONO`). An invoice-based
+line's (base 'factura') is allocated by its reconcile (`sell_in.bonos`): the line is queued for it in
+`sell_in_bono_dirty` (`bono_queue`), and the purchases it regenerates requeue their products' costo SI. Every override
+of the product counts, not only the one loaded or removed: a new one ends an earlier one's window (and removing it
+gives the window back), so the lines the earlier one excludes move too. Without this, the daily 06:00 requeue would
+catch them.
 
 Every check answers `OverrideInvalido` with a Spanish message the ficha shows as is.
 """
@@ -21,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.models.costo_si import CostoSiOverride
 from app.services.costo_si import fuentes, overrides_vigentes
+from app.services.sell_in import bono_queue
 from app.services.costo_si.overrides_vigentes import ALCANCE_COMPRA, ALCANCE_DE_BONO, SELL_IN_ALCANCES, SELL_OUT_TIPOS
 
 
@@ -75,6 +81,25 @@ _CAMPANAS_SQL = text("""
 _ENCOLAR_BONOS_SQL = text(
     "SELECT costo_si_encolar_bono(b) FROM sell_in_bonos_marca b WHERE b.id IN :ids ORDER BY b.id"
 ).bindparams(bindparam("ids", expanding=True))
+
+# The active capped invoice-based lines (base 'factura') that reach the product: the scope rule of their reconcile
+# (`sell_in.bonos._alcanzadas`; an invoice line reaches the products its operation invoiced).
+_LINEAS_FACTURA_SQL = text("""
+    SELECT b.id, b.alcance FROM sell_in_bonos_marca b
+    JOIN productos_erp p ON p.item_id = :i
+    WHERE b.estado = 'activa' AND b.base = 'factura' AND (b.tope_unidades IS NOT NULL OR b.tope_monto IS NOT NULL)
+      AND ((b.alcance = 'marca' AND p.marca = b.marca AND (b.categoria IS NULL OR p.categoria = b.categoria))
+        OR (b.alcance = 'categoria' AND p.categoria = b.categoria)
+        OR (b.alcance = 'modelos'
+            AND EXISTS (SELECT 1 FROM sell_in_bono_items bi WHERE bi.bono_id = b.id AND bi.item_id = p.item_id))
+        OR (b.alcance = 'factura' AND EXISTS (
+            SELECT 1 FROM pedido_compra_lineas_facturadas l WHERE l.pedido_id = b.pedido_id AND l.item_id = p.item_id)))
+    ORDER BY b.id
+""")
+
+# One line for its reconcile: the queue's own upsert (`bono_queue`), as every trigger of that queue writes it.
+_ENCOLAR_RECONCILE_SQL = text(bono_queue._UPSERT.format(tipo="'bono'", ref=":b"))
+_NOTIFICAR_RECONCILE_SQL = text("SELECT pg_notify(:canal, '')")
 
 
 def hoy() -> date:
@@ -146,22 +171,31 @@ def _moneda(db: Session, item_id: int) -> Optional[str]:
 
 def _lineas_sell_in(db: Session, item_id: int, bonos: List[fuentes.Bono]) -> List[dict]:
     """The sell in lines that reach the product, named as the app names them: a tactical's line as
-    '<tactical> · línea N', else its description."""
-    out = []
-    if bonos:
-        nombres = {
-            bid: (desc, tac, linea) for bid, desc, tac, linea in db.execute(_BONOS_SQL, {"ids": [b.id for b in bonos]})
-        }
-        for b in bonos:
-            desc, tac, linea = nombres.get(b.id, (None, None, None))
-            label = f"{tac} · línea {linea}" if tac and linea else (desc or f"Sell in #{b.id}")
-            out.append(
-                {"tipo": "bono", "id": b.id, "label": label, "alcance": ALCANCE_DE_BONO.get(b.alcance, b.alcance)}
-            )
+    '<tactical> · línea N', else its description. A sale-cost line and an invoice-based one (offered once, by the line
+    that generated its purchases, with that line's own Alcance) are a 'bono'; a sell in loaded directly in Compras is
+    a 'compra' (Factura)."""
     compras = fuentes.sell_ins_compras(db, item_id)
-    if compras:
-        desc = dict(db.execute(_COMPRAS_SQL, {"ids": [c.id for c in compras]}).all())
-        for c in compras:
+    de_linea: Dict[int, str] = {}  # invoice-based line -> its stored Alcance
+    for c in compras:
+        if c.bono_id is not None and c.bono_id not in de_linea:
+            de_linea[c.bono_id] = c.alcance or ""
+    lineas = [(b.id, b.alcance) for b in bonos] + [
+        (bid, a) for bid, a in de_linea.items() if bid not in {b.id for b in bonos}
+    ]
+    out = []
+    if lineas:
+        nombres = {
+            bid: (desc, tac, linea)
+            for bid, desc, tac, linea in db.execute(_BONOS_SQL, {"ids": [bid for bid, _ in lineas]})
+        }
+        for bid, alcance in lineas:
+            desc, tac, linea = nombres.get(bid, (None, None, None))
+            label = f"{tac} · línea {linea}" if tac and linea else (desc or f"Sell in #{bid}")
+            out.append({"tipo": "bono", "id": bid, "label": label, "alcance": ALCANCE_DE_BONO.get(alcance, alcance)})
+    directas = [c for c in compras if c.bono_id is None]
+    if directas:
+        desc = dict(db.execute(_COMPRAS_SQL, {"ids": [c.id for c in directas]}).all())
+        for c in directas:
             label = desc.get(c.id) or f"Sell in de compra #{c.id}"
             out.append({"tipo": "compra", "id": c.id, "label": label, "alcance": ALCANCE_COMPRA})
     return out
@@ -201,23 +235,40 @@ def leer(db: Session, item_id: int, puede_editar: bool) -> dict:
     }
 
 
-def _excluye_linea(f: CostoSiOverride, b: fuentes.Bono) -> bool:
+def _excluye_linea(f: CostoSiOverride, bono_id: int, alcance: str) -> bool:
+    """`OverrideVigente.no_aplica_bono` on a stored row (removed ones included: what they excluded moves back)."""
     return (
         not f.se_actualiza
-        or b.id in _lista(f.sell_in_bonos_excluidos)
-        or ALCANCE_DE_BONO.get(b.alcance) in _lista(f.sell_in_alcances_excluidos)
+        or bono_id in _lista(f.sell_in_bonos_excluidos)
+        or ALCANCE_DE_BONO.get(alcance) in _lista(f.sell_in_alcances_excluidos)
     )
 
 
 def encolar_lineas(db: Session, f: CostoSiOverride) -> None:
-    """Requeue the other products of every capped sell in line the override takes this product out of (module doc)."""
+    """Requeue the other products of every capped sell in line the product's overrides take it out of (module doc):
+    `f`, just loaded or removed, and the product's other active ones, whose windows `f` cut or gave back."""
+    filas = [f] + [
+        o
+        for o in db.query(CostoSiOverride).filter(
+            CostoSiOverride.item_id == f.item_id, CostoSiOverride.anulado_at.is_(None), CostoSiOverride.id != f.id
+        )
+    ]
+
+    def excluida(bono_id: int, alcance: str) -> bool:
+        return any(_excluye_linea(o, bono_id, alcance) for o in filas)
+
     ids = [
         b.id
         for b in fuentes.bonos_de(db, f.item_id)
-        if (b.tope_unidades is not None or b.tope_monto is not None) and _excluye_linea(f, b)
+        if (b.tope_unidades is not None or b.tope_monto is not None) and excluida(b.id, b.alcance)
     ]
     if ids:
         db.execute(_ENCOLAR_BONOS_SQL, {"ids": ids})
+    de_factura = [bid for bid, alcance in db.execute(_LINEAS_FACTURA_SQL, {"i": f.item_id}) if excluida(bid, alcance)]
+    for bid in de_factura:
+        db.execute(_ENCOLAR_RECONCILE_SQL, {"b": bid})
+    if de_factura:
+        db.execute(_NOTIFICAR_RECONCILE_SQL, {"canal": bono_queue.CHANNEL})
 
 
 def crear(db: Session, item_id: int, datos: dict, usuario_id: Optional[int]) -> dict:
