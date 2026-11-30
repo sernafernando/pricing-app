@@ -65,13 +65,18 @@ def test_upgrade_queues_a_per_unit_line_edit_and_downgrade_does_not(migrada: Eng
     assert editar(200) == []
 
 
-def test_the_frozen_copy_is_the_live_bono_function() -> None:
+def test_the_frozen_copy_is_the_bono_function_the_next_revision_replaces() -> None:
+    """`20261126_costo_si_triggers_erp` changes the bono function again (a lump sum queues too) and restores this
+    revision's body on downgrade."""
     assert queue._BONO in queue.UPGRADE_SQL
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location(
-        "m", os.path.join(_BACKEND_ROOT, "alembic", "versions", f"{_REVISION}.py")
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    assert module.BONO_SQL == queue._BONO
+    def cargar(revision: str):
+        spec = importlib.util.spec_from_file_location(
+            revision, os.path.join(_BACKEND_ROOT, "alembic", "versions", f"{revision}.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    assert cargar(_REVISION).BONO_SQL == cargar("20261126_costo_si_triggers_erp").BONO_SQL_ANTERIOR
