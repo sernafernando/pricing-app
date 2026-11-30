@@ -4,7 +4,7 @@
 
 ## Resumen ejecutivo
 
-El costo de arranque del **costo SI** era siempre el costo de lista vigente el primer día. Ahora, si esa lista quedó vieja (la última factura de compra anterior al arranque es de más de 6 meses después), el arranque toma el costo de esa factura. Por ejemplo, la impresora HP 107W arrancaba con una lista de 2023 (USD 334,29) y ahora arranca con su factura de octubre de 2026 (USD 101,38).
+El costo de arranque del **costo SI** era siempre el costo de lista vigente el primer día. Ahora, si esa lista quedó vieja (la última factura de compra anterior al arranque es de más de 6 meses después), el arranque toma el costo de esa factura. Por ejemplo, la impresora HP 107W arrancaba con una lista de 2023 (USD 334,29) y ahora arranca con su factura de octubre de 2026 (USD 101,38). Como esa marca tiene un bono de sell in desde el arranque, la columna **Costo SI** muestra ese costo ya descontado: unos USD 100,90.
 
 ## Cómo se usa
 
