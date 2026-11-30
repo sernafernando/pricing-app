@@ -12,6 +12,7 @@ from app.workers.handlers.compras_factura_cargada import factura_cargada_alerts
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry
 from app.workers.handlers.order_metrics import divergence, drain, reconcile
 from app.workers.handlers.producto_specs_preload import preload as producto_specs_preload
+from app.workers.handlers.tienda_nube_orders import orders as tienda_nube_orders
 from app.workers.handlers.tienda_nube_sync import sync as tienda_nube_sync
 from app.workers.handlers.promo_price_recompute import recompute as promo_price_recompute
 from app.workers.handlers.promo_refresh import promo_write_refresh
@@ -40,6 +41,7 @@ class TestExistingRegistryIsUntouched:
             factura_cargada_alerts,
             producto_specs_preload,
             tienda_nube_sync,
+            tienda_nube_orders,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -55,6 +57,7 @@ class TestExistingRegistryIsUntouched:
             "compras.factura_cargada_alerts",
             "producto_specs.preload",
             "tienda_nube.sync",
+            "tienda_nube.orders",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:
