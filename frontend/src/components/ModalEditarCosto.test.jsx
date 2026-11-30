@@ -172,8 +172,13 @@ describe('ModalEditarCosto (restored, vpf-operaciones S4)', () => {
         'No hay TC cargado para el 10/11/2026 ni días anteriores: ingresalo a mano',
       );
       expect(screen.getByLabelText(/Tipo de Cambio \(USD\/ARS\)/)).toHaveValue(null);
+      await userEvent.clear(screen.getByLabelText(/Costo Unitario Total/));
       await userEvent.type(screen.getByLabelText(/Costo Unitario Total/), '100');
       expect(screen.getByRole('button', { name: 'Guardar Costo' })).toBeDisabled();
+      // 100 USD without a FX is not 100 pesos: no "Se guarda" amount until the FX is typed.
+      expect(screen.queryByTestId('costo-guardado-preview')).not.toBeInTheDocument();
+      await userEvent.type(screen.getByLabelText(/Tipo de Cambio \(USD\/ARS\)/), '1400');
+      expect(screen.getByTestId('costo-guardado-preview')).toHaveTextContent('Se guarda $ 140.000,00');
     });
 
     it('a failed lookup also leaves it empty with a message (no silent current rate)', async () => {

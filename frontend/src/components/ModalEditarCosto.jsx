@@ -233,21 +233,22 @@ export default function ModalEditarCosto({
     if (!costoUnitario || parseFloat(costoUnitario) <= 0) return 0;
     const costo = parseFloat(costoUnitario);
     const tc = parseFloat(tipoCambio) || 0;
-    if (monedaCosto === 'USD' && tc > 0) {
-      return costo * tc;
+    if (monedaCosto === 'USD') {
+      // Without a FX a USD cost has no peso value yet: never show or save it as if it were pesos.
+      return tc > 0 ? costo * tc : 0;
     }
     return costo;
   };
 
   const guardarCosto = async () => {
-    const costoARS = getCostoEnARS();
-    if (costoARS <= 0) {
-      setError('Debe ingresar un costo válido mayor a 0');
+    if (monedaCosto === 'USD' && (!tipoCambio || parseFloat(tipoCambio) <= 0)) {
+      setError('Debe ingresar un tipo de cambio válido para convertir USD a ARS');
       return;
     }
 
-    if (monedaCosto === 'USD' && (!tipoCambio || parseFloat(tipoCambio) <= 0)) {
-      setError('Debe ingresar un tipo de cambio válido para convertir USD a ARS');
+    const costoARS = getCostoEnARS();
+    if (costoARS <= 0) {
+      setError('Debe ingresar un costo válido mayor a 0');
       return;
     }
 

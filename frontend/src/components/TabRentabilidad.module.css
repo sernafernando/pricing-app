@@ -480,8 +480,13 @@
   margin-top: 0.5rem;
 }
 
-.btnGuardar:hover {
+.btnGuardar:hover:not(:disabled) {
   background: #16a34a;
+}
+
+.btnGuardar:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .offsetsLista {
