@@ -13,7 +13,8 @@ Match order, first hit wins (dry-run 2026-11-30 on 1,368 orders: 98.2% by docume
 A key that points to several customers is `ambiguo`: nothing is linked and the next steps are NOT tried (a weaker key
 must not decide what a stronger one could not). No key = `none`. Rules:
 - Only orders without a customer are processed: a link is never overwritten.
-- Unlinked orders (`none` / `ambiguo`) are retried once a day, in case the customer appears in GBP later.
+- An order that fails (odd payload) is `error`; it never stops the rest of the batch.
+- Unlinked orders (`none` / `ambiguo` / `error`) are retried once a day, in case the customer appears in GBP later.
 - `tb_customer` is only read. A TN email / phone / address goes to `cliente_datos_tn` only when our customer has that
   field empty, with the order and the date TN saw it; the same value is stored once (emails trimmed and lowercased).
 - `reporte_vinculos` counts the result for administrators (counts only).
@@ -21,6 +22,7 @@ must not decide what a stronger one could not). No key = `none`. Rules:
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
@@ -33,13 +35,21 @@ from sqlalchemy.orm import Session
 
 from app.models.cliente_dato_tn import ClienteDatoTn
 
+logger = logging.getLogger(__name__)
+
 RETRY_AFTER = timedelta(days=1)
+# What an odd payload can raise while one order is read or matched. The order is marked `error` (retried daily like
+# the other unlinked ones) and the rest of the batch goes on.
+_ORDER_ERRORS = (ValueError, TypeError, KeyError, AttributeError, IndexError)
 CONFIDENCE = {
     "doc": Decimal("1.00"),
     "doc_cuit_dni": Decimal("0.90"),
     "email": Decimal("0.80"),
     "phone": Decimal("0.60"),
 }
+
+# Every `tn_orders.cliente_match_source` value.
+SOURCES = (*CONFIDENCE, "none", "ambiguo", "error")
 
 _DIGITS = re.compile(r"\D")
 
@@ -49,12 +59,14 @@ def _digits(value: Any) -> str:
 
 
 def doc_key(value: Any) -> tuple[str, str] | None:
-    """`("cuit", 11 digits)` or `("dni", digits without leading zeros)`; anything else is not a document."""
+    """`("cuit", 11 digits)` or `("dni", digits without leading zeros)`; anything else is not a document.
+    Zeros only (a CUIT whose middle 8 digits are zeros, a DNI of zeros) are placeholders, not documents."""
     digits = _digits(value)
     if len(digits) == 11:
-        return "cuit", digits
+        return ("cuit", digits) if _cuit_middle(digits) else None
     if 6 <= len(digits) <= 9:
-        return "dni", digits.lstrip("0")
+        dni = digits.lstrip("0")
+        return ("dni", dni) if dni else None
     return None
 
 
@@ -227,16 +239,34 @@ def _datos_vacios(customer: Any, keys: dict[str, Any]) -> list[tuple[str, str]]:
     return datos
 
 
+class _OrderFailed(Exception):
+    """An order whose keys could not be read (already logged)."""
+
+
+def _log_error(tn_order_id: int, exc: Exception) -> None:
+    # The order id and the error type only: the message could carry the customer's data.
+    logger.warning("tn_clientes_match: order %s skipped: %s", tn_order_id, type(exc).__name__)
+
+
 def vincular_clientes(db: Session, *, now: datetime | None = None) -> dict[str, int]:
     """Links the orders without a customer that are due (never tried, or tried over a day ago). Does not commit."""
     now = now or datetime.now(UTC)
     pending = [dict(r) for r in db.execute(_PENDING_SQL, {"retry_before": now - RETRY_AFTER}).mappings()]
-    counters = {"revisadas": len(pending), **{s: 0 for s in (*CONFIDENCE, "none", "ambiguo")}, "datos_tn_nuevos": 0}
+    counters = {"revisadas": len(pending), **{s: 0 for s in SOURCES}, "datos_tn_nuevos": 0}
     if not pending:
         return counters
 
-    keys = {order["tn_order_id"]: _tn_keys(order) for order in pending}
-    taxnumbers = sorted({f for k in keys.values() if k["doc"] for f in _taxnumber_forms(k["doc"])})
+    keys: dict[int, dict[str, Any]] = {}
+    forms: set[str] = set()
+    for order in pending:
+        try:
+            order_keys = _tn_keys(order)
+            forms |= _taxnumber_forms(order_keys["doc"]) if order_keys["doc"] else set()
+        except _ORDER_ERRORS as exc:
+            _log_error(order["tn_order_id"], exc)
+            continue
+        keys[order["tn_order_id"]] = order_keys
+    taxnumbers = sorted(forms)
     rows = list(db.execute(_BY_DOC_SQL, {"taxnumbers": taxnumbers})) if taxnumbers else []
     index = _Index(rows)
     sin_doc = [k for k in keys.values() if not index.doc_hit(k)]
@@ -249,12 +279,19 @@ def vincular_clientes(db: Session, *, now: datetime | None = None) -> dict[str, 
     links: list[tuple[int, int | None, str]] = []
     datos: list[dict[str, Any]] = []
     for order in pending:
-        order_keys = keys[order["tn_order_id"]]
-        source, cust_id = index.match(order_keys)
+        order_keys = keys.get(order["tn_order_id"])
+        try:
+            if order_keys is None:  # failed while reading its keys
+                raise _OrderFailed
+            source, cust_id = index.match(order_keys)
+            datos_order = _datos_vacios(index.customers[cust_id], order_keys) if cust_id is not None else []
+        except _OrderFailed:
+            source, cust_id, datos_order = "error", None, []
+        except _ORDER_ERRORS as exc:
+            _log_error(order["tn_order_id"], exc)
+            source, cust_id, datos_order = "error", None, []
         counters[source] += 1
         links.append((order["tn_order_id"], cust_id, source))
-        if cust_id is None:
-            continue
         datos += [
             {
                 "cust_id": cust_id,
@@ -263,7 +300,7 @@ def vincular_clientes(db: Session, *, now: datetime | None = None) -> dict[str, 
                 "tn_order_id": order["tn_order_id"],
                 "observado_at": order["tn_created_at"] or now,
             }
-            for campo, valor in _datos_vacios(index.customers[cust_id], order_keys)
+            for campo, valor in datos_order
         ]
 
     db.execute(
@@ -311,7 +348,7 @@ def reporte_vinculos(db: Session) -> dict[str, Any]:
     """How the TN orders matched our customers (design §8 report). Counts only, no customer data.
     `sin_intentar`: stored but not processed yet; `clientes_inactivos`: linked customers GBP marks inactive."""
     totals = dict(db.execute(_REPORT_SQL).mappings().one())
-    por_fuente = {source: 0 for source in (*CONFIDENCE, "none", "ambiguo")}
+    por_fuente = {source: 0 for source in SOURCES}
     por_fuente.update({source: n for source, n in db.execute(_REPORT_BY_SOURCE_SQL)})
     return {
         "ordenes": totals["ordenes"],

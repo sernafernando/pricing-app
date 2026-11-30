@@ -297,6 +297,6 @@ def reporte_clientes_ordenes(
     db: Session = Depends(get_async_db), current_user: Usuario = Depends(get_current_admin)
 ) -> dict:
     """How the Tienda Nube orders matched our customers (tn-ventas-directo L60b, design §8): orders per match source
-    (`doc`, `doc_cuit_dni`, `email`, `phone`, `none`, `ambiguo`), orders not processed yet, and linked customers GBP
+    (`doc`, `doc_cuit_dni`, `email`, `phone`, `none`, `ambiguo`, `error`), orders not processed yet, and linked customers GBP
     marks inactive. Counts only, no customer data; administrators only."""
     return reporte_vinculos(db)

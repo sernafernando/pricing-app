@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.services import tn_clientes_match
 from app.services.tn_clientes_match import doc_key, email_key, phone_key, reporte_vinculos, vincular_clientes
 from app.services.tn_orders_ingestion import upsert_orders
 from tests.services.tn_orders_pg import cliente, tn_order, tn_orders_pg  # noqa: F401
@@ -272,8 +273,57 @@ def test_the_report_counts_orders_by_source_and_linked_inactive_customers(tn_ord
         assert reporte_vinculos(db) == {
             "ordenes": 6,
             "sin_intentar": 1,
-            "por_fuente": {"doc": 3, "doc_cuit_dni": 0, "email": 0, "phone": 0, "none": 1, "ambiguo": 1},
+            "por_fuente": {"doc": 3, "doc_cuit_dni": 0, "email": 0, "phone": 0, "none": 1, "ambiguo": 1, "error": 0},
             "clientes_vinculados": 2,
             "clientes_inactivos": 1,
             "ordenes_cliente_inactivo": 1,
         }
+
+
+@pytest.mark.parametrize("value", ["000000", "00000000000", "20-00000000-1"])
+def test_an_all_zero_document_is_not_a_document(value: str) -> None:
+    assert doc_key(value) is None
+
+
+@pytestmark_pg
+def test_all_zero_documents_fall_through_to_email(tn_orders_pg) -> None:
+    with tn_orders_pg.begin() as conn:
+        cliente(conn, 1, cust_email="a@example.invalid")
+        cliente(conn, 2, cust_email="b@example.invalid")
+        cliente(conn, 3, cust_email="c@example.invalid")
+    _ingest(
+        tn_orders_pg,
+        _order(1, contact_identification="000000", contact_email="a@example.invalid"),
+        _order(2, contact_identification="00000000000", contact_email="b@example.invalid"),
+        _order(3, contact_identification="20-00000000-1", contact_email="c@example.invalid"),
+    )
+
+    _match(tn_orders_pg)
+
+    assert {k: v[:2] for k, v in _links(tn_orders_pg).items()} == {1: (1, "email"), 2: (2, "email"), 3: (3, "email")}
+
+
+@pytestmark_pg
+def test_one_failing_order_never_stops_the_batch(tn_orders_pg, monkeypatch: pytest.MonkeyPatch) -> None:
+    with tn_orders_pg.begin() as conn:
+        cliente(conn, 1, cust_taxnumber="12345678")
+    _ingest(
+        tn_orders_pg,
+        _order(1, contact_identification="12345678"),
+        _order(2, contact_identification="99.999.999"),
+    )
+    real = tn_clientes_match._tn_keys
+
+    def poison(order: dict) -> dict:
+        if order["tn_order_id"] == 2:
+            raise ValueError("payload raro")
+        return real(order)
+
+    monkeypatch.setattr(tn_clientes_match, "_tn_keys", poison)
+
+    counters = _match(tn_orders_pg)
+
+    assert counters["error"] == 1 and counters["doc"] == 1
+    assert _links(tn_orders_pg) == {1: (1, "doc", Decimal("1.00")), 2: (None, "error", None)}
+    # Retried once a day like the other unlinked orders, not on every run.
+    assert _match(tn_orders_pg, now=NOW + timedelta(hours=1))["revisadas"] == 0

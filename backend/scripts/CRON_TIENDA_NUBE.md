@@ -39,3 +39,5 @@ No hay línea de cron y no se lee ninguna tabla del ERP/GBP.
   la izquierda); email y teléfono se buscan solo para las órdenes que no encontró ningún documento.
 - Reporte para administradores (solo conteos, sin datos del cliente): `GET /api/tienda-nube/ordenes/clientes-reporte`,
   con órdenes por método, sin procesar, clientes vinculados y cuántos de ellos GBP marca inactivos.
+- Un documento de puros ceros no cuenta como documento: esa orden se busca por email o teléfono. Si una orden falla por
+  datos raros queda como `error` (se reintenta una vez por día) y el resto del lote sigue.

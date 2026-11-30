@@ -33,7 +33,7 @@ def test_an_admin_gets_the_counts(client, db, admin_auth_headers) -> None:
     assert resp.json() == {
         "ordenes": 1,
         "sin_intentar": 0,
-        "por_fuente": {"doc": 0, "doc_cuit_dni": 0, "email": 0, "phone": 0, "none": 1, "ambiguo": 0},
+        "por_fuente": {"doc": 0, "doc_cuit_dni": 0, "email": 0, "phone": 0, "none": 1, "ambiguo": 0, "error": 0},
         "clientes_vinculados": 0,
         "clientes_inactivos": 0,
         "ordenes_cliente_inactivo": 0,
