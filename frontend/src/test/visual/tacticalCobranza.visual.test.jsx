@@ -50,7 +50,7 @@ vi.mock('../../services/sellOutAPI', () => ({
 }));
 
 vi.mock('../../services/tacticalsAPI', () => ({
-  tacticalsAPI: { listar: vi.fn(), editar: vi.fn(), anular: vi.fn(), cobrar: vi.fn(), deshacerCobro: vi.fn() },
+  tacticalsAPI: { listar: vi.fn(), editar: vi.fn(), anular: vi.fn(), cobrar: vi.fn(), deshacerCobro: vi.fn(), adjuntos: vi.fn() },
 }));
 
 const MONITORES = {
@@ -69,6 +69,14 @@ const COBRANZAS = {
   otro: { ...COBRANZA_FONDO, medio: 'otro', distribuidor: null, otro_detalle: 'Transferencia directa de la marca',
           observaciones: null },  // prettier-ignore
 };
+
+// Documentos (L46): the collection's NC as a PDF and a photo, on every medium.
+const DOCUMENTOS = [
+  { id: 1, tactical_id: TACTICAL_REBATE.id, nombre_archivo: 'NC 0003-00012345.pdf', mime_type: 'application/pdf',
+    tamano_bytes: 184_320, subido_por_id: 1, created_at: '2026-11-25T14:02:00Z' },
+  { id: 2, tactical_id: TACTICAL_REBATE.id, nombre_archivo: 'comprobante-transferencia.jpg', mime_type: 'image/jpeg',
+    tamano_bytes: 1_363_149, subido_por_id: 1, created_at: '2026-11-25T14:03:00Z' },
+];  // prettier-ignore
 
 const Shell = ({ children }) => (
   <div style={{ paddingTop: 'var(--cf-topbar-height)', paddingLeft: 'var(--cf-sidebar-width-collapsed)' }}>{children}</div>
@@ -89,6 +97,7 @@ describe.each([
       sellInAPI.listar.mockResolvedValue({ data: LISTA });
       sellInAPI.resumen.mockResolvedValue({ data: RESUMEN });
       sellInBonosAPI.listar.mockResolvedValue({ data: BONOS_LISTA });
+      tacticalsAPI.adjuntos.mockResolvedValue({ data: DOCUMENTOS });
     });
 
     it('shows the KPIs, the column and the open box with its medium field, inside the window', async () => {
@@ -123,6 +132,8 @@ describe.each([
       const campo = { nota_credito: 'Número de NC', fondo_distribuidor: 'Distribuidor', otro: 'Detalle' }[medio];
       await expect.element(screen.getByLabelText(campo)).toBeVisible();
       await expect.element(screen.getByRole('button', { name: 'Deshacer cobro' })).toBeVisible();
+      await expect.element(screen.getByRole('button', { name: 'Subir documentos' })).toBeVisible();
+      await expect.element(screen.getByText('NC 0003-00012345.pdf')).toBeVisible();
       // The page is taller than the window: the box is under the last row, so it is scrolled to, as a user would.
       document.querySelector('form[aria-label^="Cobranza de"]').scrollIntoView({ block: 'end' });
       const caja = document.querySelector('form[aria-label^="Cobranza de"]').getBoundingClientRect();

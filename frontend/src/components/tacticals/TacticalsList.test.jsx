@@ -20,6 +20,7 @@ vi.mock('../../services/tacticalsAPI', () => ({
     aprobarOffset: vi.fn(),
     cobrar: vi.fn(),
     deshacerCobro: vi.fn(),
+    adjuntos: vi.fn(() => Promise.resolve({ data: [] })),
   },
 }));
 

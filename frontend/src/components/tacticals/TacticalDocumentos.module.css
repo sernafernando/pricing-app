@@ -1,0 +1,168 @@
+/* The Documentos field of the Cobranza box (TacticalDocumentos): a header with the upload button and one quiet row
+   per document, on the box's card. */
+
+.documentos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--cf-border-default);
+}
+
+.cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.titulo {
+  font-size: var(--font-sm);
+  font-weight: var(--font-medium);
+  color: var(--cf-text-primary);
+}
+
+.ayuda {
+  font-size: var(--font-xs);
+  color: var(--cf-text-tertiary);
+}
+
+.subir {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.girando {
+  animation: girar 1s linear infinite;
+}
+
+@keyframes girar {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.vacio {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-tertiary);
+}
+
+.lista {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-sm);
+}
+
+.documento {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--cf-border-default);
+}
+
+.documento:first-child {
+  border-top: none;
+}
+
+.icono {
+  flex: none;
+  color: var(--cf-text-secondary);
+}
+
+.nombre {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-sm);
+  color: var(--cf-text-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tamano {
+  flex: none;
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-tertiary);
+}
+
+.accion {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--cf-text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.accion:hover:not(:disabled) {
+  color: var(--cf-text-primary);
+  background: var(--cf-bg-hover);
+}
+
+.accion:focus-visible {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: 1px;
+}
+
+.accion:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.peligro:hover:not(:disabled) {
+  color: var(--cf-danger);
+}
+
+/* «¿Eliminar?» Sí / No, in place of the row's actions. */
+.confirmar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+/* The files of the batch being uploaded and the refused ones, one row each, above the documents. */
+.subidas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.subida {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-2);
+}
+
+.iconoError {
+  flex: none;
+  color: var(--tone-danger-fg);
+}
+
+.subidaError {
+  flex: none;
+  max-width: 60%;
+  font-size: var(--font-xs);
+  color: var(--tone-danger-fg);
+}
