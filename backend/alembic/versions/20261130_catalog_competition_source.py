@@ -6,9 +6,9 @@ Create Date: 2026-11-30
 
 Since 2026-11-23 MercadoLibre blocks `/products/{cpid}/items` (403 PolicyAgent). While it does,
 the snapshot is built from the endpoints that still answer (price_to_win v2 + the buy-box
-winner of `/products/{cpid}`), and the full list comes back when someone opens the catalog
-page in the side panel. `source` tells the three apart; every existing row is a full list
-(`items_api`). Additive only: nullable columns and a defaulted one.
+winner of `/products/{cpid}`). `side_panel` is reserved for the full list read from ML's
+catalog page (a later change stores it). `source` tells them apart; every existing row is a
+full list (`items_api`). Additive only: nullable columns and a defaulted one.
 """
 
 import sqlalchemy as sa

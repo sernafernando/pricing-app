@@ -117,13 +117,22 @@ class TestBaseModeWhenBlocked:
         client.get_price_to_win.assert_not_awaited()
         assert rows[0].ptw_status == "competing"
 
-    def test_not_listed_in_the_catalog_is_not_catalog(self) -> None:
-        client = _client(ptw={**PTW, "status": "not_listed", "catalog_product_id": None, "winner": None})
+    def test_not_listed_is_a_good_answer_with_no_winner(self) -> None:
+        """Real data: `not_listed` (item_not_opted_in) comes from paused/closed catalog listings
+        and some active ones; it means "not competing now", not "not a catalog listing"."""
+        ptw = {**PTW, "status": "not_listed", "catalog_product_id": None, "winner": None, "price_to_win": None}
+        client = _client(ptw=ptw)
         rows, _ = _refresh(client, allows=False)
 
-        assert rows[0].fetch_status == "not_catalog"
-        assert rows[0].source == SOURCE_PRICE_TO_WIN
+        assert rows[0].fetch_status == "ok"
+        assert rows[0].ptw_status == "not_listed"
+        assert rows[0].competitors == []
+        assert rows[0].price_to_win_ars is None
         client.get_catalog_product.assert_not_awaited()
+
+    def test_competing_without_catalog_product_is_an_error(self) -> None:
+        rows, _ = _refresh(_client(ptw={**PTW, "catalog_product_id": None}), allows=False)
+        assert rows[0].fetch_status == "error"
 
     def test_no_price_to_win_is_an_error_row(self) -> None:
         client = _client(ptw=None)
@@ -183,10 +192,11 @@ class TestStoredPriceToWin:
         return MlItemCompetition(item_id="MLA1", raw=PTW, http_status=status, fetched_at=self.NOW - age)
 
     def test_fresh_row_is_reused(self) -> None:
-        assert svc._stored_price_to_win(self._db(self._row(timedelta(hours=23))), "MLA1", self.NOW) == PTW
+        assert svc._stored_price_to_win(self._db(self._row(timedelta(minutes=29))), "MLA1", self.NOW) == PTW
 
-    def test_stale_row_is_not(self) -> None:
-        assert svc._stored_price_to_win(self._db(self._row(timedelta(hours=25))), "MLA1", self.NOW) is None
+    def test_a_23h_old_row_is_not_reused(self) -> None:
+        """Reusing it would make a snapshot that C2 trusts for 24h more (~47h-old data)."""
+        assert svc._stored_price_to_win(self._db(self._row(timedelta(hours=23))), "MLA1", self.NOW) is None
 
     def test_failed_fetch_is_not(self) -> None:
         assert svc._stored_price_to_win(self._db(self._row(timedelta(hours=1), 500)), "MLA1", self.NOW) is None

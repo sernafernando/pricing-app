@@ -12,4 +12,4 @@
 
 1. En **Publicaciones ML**, abrí una publicación de catálogo y andá a la pestaña **Promos**.
 2. En la competencia vas a ver **Estado en el catálogo**, **Precio para ganar** y **Gana**, con la fecha de la consulta.
-3. Para ver la lista completa de competidores, abrí el catálogo en el side panel.
+3. Para ver la lista completa de competidores, abrí el catálogo en el side panel: se ve en la página de MercadoLibre, la app todavía no la guarda.

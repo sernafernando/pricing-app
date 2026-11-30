@@ -42,6 +42,7 @@ const PTW_STATUS_LABEL = {
   sharing_first_place: 'Compartiendo el primer lugar',
   competing: 'Compitiendo',
   listed: 'Publicada, sin competir todavía',
+  not_listed: 'No compite en el catálogo ahora',
 };
 
 /** BASE data (ML blocks the competitor list): who wins, at what price, and where we stand. */
@@ -85,7 +86,7 @@ function BaseDataView({ data, mla, fechaLabel, mlBlockedSince, refreshButton, re
       </ul>
       <p className={styles.rankingHint}>
         MercadoLibre no muestra hoy la lista de competidores: se ve quién gana y a qué precio. Para ver la lista
-        completa, abrí el catálogo en el side panel.
+        completa, abrí el catálogo en el side panel (se ve en MercadoLibre, la app todavía no la guarda).
       </p>
     </div>
   );

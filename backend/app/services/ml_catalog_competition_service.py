@@ -74,6 +74,9 @@ SOURCE_PRICE_TO_WIN = "price_to_win"
 # price_to_win v2 statuses where our listing already holds the buy box.
 PTW_ALREADY_WINS = frozenset({"winning", "sharing_first_place"})
 PTW_NOT_LISTED = "not_listed"
+# A stored price_to_win is reused only this fresh: the snapshot is stamped `now` and C2 trusts
+# it for CATALOG_SNAPSHOT_MAX_AGE_SECONDS more, so an older body would stretch that window.
+PTW_REUSE_MAX_AGE = timedelta(minutes=30)
 
 
 def _normalize_installments(entry: Dict[str, Any]) -> str:
@@ -354,7 +357,7 @@ def _build_failed_row(
 
 def _stored_price_to_win(db: Session, mla: str, now: datetime) -> Optional[Dict[str, Any]]:
     """The price_to_win v2 body the publications sync already stored (`ml_item_competition`),
-    when it is a good answer younger than the snapshot max age: one ML call saved per MLA."""
+    when it is a good answer younger than `PTW_REUSE_MAX_AGE`: one ML call saved per MLA."""
     try:
         row = db.get(MlItemCompetition, mla)
     except Exception:  # noqa: BLE001 -- a missed reuse only costs one call
@@ -367,7 +370,7 @@ def _stored_price_to_win(db: Session, mla: str, now: datetime) -> Optional[Dict[
         return None
     if fetched_at.tzinfo is None:
         fetched_at = fetched_at.replace(tzinfo=UTC)
-    if now - fetched_at > timedelta(seconds=CATALOG_SNAPSHOT_MAX_AGE_SECONDS):
+    if now - fetched_at > PTW_REUSE_MAX_AGE:
         return None
     return row.raw
 
@@ -420,18 +423,21 @@ async def _build_base_row(db: Session, mla: str, now: datetime) -> MLCatalogComp
         )
     status = ptw.get("status")
     catalog_product_id = ptw.get("catalog_product_id")
-    if status == PTW_NOT_LISTED or not catalog_product_id:
-        reasons = ", ".join(str(r) for r in (ptw.get("reason") or []))
-        return _with_calls(
-            _build_failed_row(
-                mla, "not_catalog", f"price_to_win: {status} {reasons}".strip(), source=SOURCE_PRICE_TO_WIN
-            ),
-            calls,
-        )
-    calls += 1
-    product = await ml_webhook_client.get_catalog_product(catalog_product_id)
+    # `not_listed` is "not competing right now" (prod: mostly paused or closed catalog listings,
+    # some active ones), not "not a catalog listing": a good answer with no winner, so C2 is inert.
+    product = None
+    if status != PTW_NOT_LISTED:
+        if not catalog_product_id:
+            return _with_calls(
+                _build_failed_row(
+                    mla, "error", f"price_to_win {status} without catalog product", source=SOURCE_PRICE_TO_WIN
+                ),
+                calls,
+            )
+        calls += 1
+        product = await ml_webhook_client.get_catalog_product(catalog_product_id)
     tc_usd = obtener_tipo_cambio_actual(db, "USD")
-    winner = _winner_entry(ptw, product, tc_usd)
+    winner = _winner_entry(ptw, product, tc_usd) if status != PTW_NOT_LISTED else None
     competitors = [winner] if winner is not None else []
     currency_id = ptw.get("currency_id")
     canonical = json.dumps(
