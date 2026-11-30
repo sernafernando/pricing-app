@@ -87,8 +87,8 @@ def snapshot_desde_registros(registros: Iterable[Mapping[str, Any]]) -> Snapshot
         combo, componente = _item_id(registro, "item_id"), _item_id(registro, "item_id_1")
         companias.add(registro.get("comp_id", _SIN_COMPANIA))
         cantidad = _cantidad(registro)
-        if cantidad is None or cantidad <= 0:
-            continue
+        if cantidad is None or cantidad == 0:
+            continue  # a negative quantity is a component (a notebook variant's discount item)
         componentes = snapshot.setdefault(combo, {})
         componentes[componente] = componentes.get(componente, Decimal(0)) + cantidad
     if len(companias) > 1:

@@ -481,6 +481,7 @@ def obtener_componentes_para_prearmado(
             LEFT JOIN tb_item ti
                 ON ti.item_id = cc.componente_item_id AND ti.comp_id = :comp_id
             WHERE cc.combo_item_id = :combo_id
+              AND cc.cantidad > 0  -- a discount item (-1) is not a part to assemble
             ORDER BY cc.componente_item_id
             """
             ),

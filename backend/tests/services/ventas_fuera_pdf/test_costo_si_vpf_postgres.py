@@ -203,3 +203,45 @@ def test_recostear_by_product_and_date_recosts_only_those_lines(engine: Engine, 
         Decimal("600000.00"),
         Decimal("50000.00"),
     ]
+
+
+VARIANTE, DESCUENTO = "7790000000910", "7790000000404"
+P_VARIANTE, P_DESCUENTO = 711, 704
+
+
+def _variante(engine: Engine) -> None:
+    """A notebook variant (prod 2026-11-30, 4711636592352-1TWH shape): the notebook + a discount item at -1 whose costo
+    SI is 65 USD (NBDTO512)."""
+    with engine.begin() as conn:
+        producto(conn, P_VARIANTE, VARIANTE, "NOTEBOOK VARIANTE EJEMPLO")
+        producto(conn, P_DESCUENTO, DESCUENTO, "DESCUENTO DISCO EJEMPLO", moneda_costo="USD")
+        paso(conn, P_DESCUENTO, date(2026, 10, 1), "65")
+        componente(conn, P_VARIANTE, P_NB, "1")
+        componente(conn, P_VARIANTE, P_DESCUENTO, "-1")
+
+
+def test_a_notebook_variant_subtracts_its_discount_component(engine: Engine, db: Session, mundo: None) -> None:
+    _variante(engine)
+
+    _cargar(db, doc(1, [linea(VARIANTE, "NOTEBOOK VARIANTE EJEMPLO", precio="2000000")], fecha=VENTA))
+
+    assert _costo(engine, 1) == Decimal("1402500.00")  # (1,000 - 65) USD x 1,500 (not 1,500,000)
+
+
+def test_a_variant_broken_down_without_its_discount_line_is_still_broken_down(
+    engine: Engine, db: Session, mundo: None
+) -> None:
+    """L19 breakdown is about the parts: the notebook line alone breaks the variant down, with or without a discount
+    line, as before the BOM kept negative components."""
+    _variante(engine)
+
+    _cargar(
+        db,
+        doc(
+            1,
+            [linea(VARIANTE, "NOTEBOOK VARIANTE EJEMPLO", precio="0"), linea(NB, "NOTEBOOK EJEMPLO", precio="1800000")],
+            fecha=VENTA,
+        ),
+    )
+
+    assert [_costo(engine, 1, r) for r in (1, 2)] == [Decimal("0.00"), Decimal("1500000.00")]
