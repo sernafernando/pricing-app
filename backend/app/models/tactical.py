@@ -221,7 +221,7 @@ class TacticalCobranzaAdjunto(Base):
 
     id = Column(BigInteger, primary_key=True)
     tactical_id = Column(BigInteger, ForeignKey("tacticals.id", ondelete="CASCADE"), nullable=False)
-    nombre_archivo = Column(String(255), nullable=False)  # the uploaded name, sanitized: shown and downloaded as
+    nombre_archivo = Column(String(255), nullable=False)  # the uploaded name, sanitized: the name shown and downloaded
     path_archivo = Column(String(500), nullable=False)
     mime_type = Column(String(100), nullable=False)
     tamano_bytes = Column(Integer, nullable=False)

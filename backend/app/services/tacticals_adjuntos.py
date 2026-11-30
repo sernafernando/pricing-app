@@ -3,7 +3,8 @@ de cobranza de sell in, hay que agregar la opción de poder subir la NC ya sea e
 los modos un campo para subir documentos y listo").
 
 Same storage pattern as the Compras attachments (`app.services.compras_adjuntos_service`): local files under a
-settings root, a relative path in the row, the uploaded name sanitized by the same helper. Narrower on purpose:
+settings root, a relative path in the row, the uploaded name sanitized by the same helper
+(`app.utils.nombre_archivo`). Narrower on purpose:
 
 - Only PDF, JPEG, PNG and WebP, told by the file's first bytes, never by its extension nor the client's content type.
   The stored `mime_type` is the detected one, so a file is always served as what it really is (never as HTML).
@@ -28,7 +29,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.tactical import TacticalCobranzaAdjunto
-from app.services.compras_adjuntos_service import _sanitize_filename
+from app.utils.nombre_archivo import sanitize_filename
 
 logger = get_logger("services.tacticals_adjuntos")
 
@@ -62,7 +63,7 @@ def formato_de(contenido: bytes) -> Optional[tuple[str, str]]:
 def nombre_seguro(nombre: Optional[str]) -> str:
     """The uploaded name to show and download as: no folders (the Compras helper), no control characters, at most
     `NOMBRE_MAX` characters keeping its extension."""
-    base = _sanitize_filename(nombre or "archivo")
+    base = sanitize_filename(nombre or "archivo")
     base = "".join(c for c in base if unicodedata.category(c)[0] != "C").strip() or "archivo"
     if len(base) > NOMBRE_MAX:
         raiz, punto, ext = base.rpartition(".")

@@ -101,18 +101,32 @@ describe('TacticalDocumentos', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:documento');
   });
 
-  it('deletes a document and takes it off the list; a failure stays in the box', async () => {
+  it('asks in the row before deleting; No keeps it, Sí deletes it; a failure stays in the box', async () => {
     tacticalsAPI.adjuntos.mockResolvedValue({ data: [NC, FOTO] });
-    tacticalsAPI.eliminarAdjunto.mockResolvedValueOnce({}).mockRejectedValueOnce({ response: { status: 403, data: { error: { message: 'Falta el permiso sell_in.gestionar' } } } });
+    tacticalsAPI.eliminarAdjunto
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce({ response: { status: 403, data: { error: { message: 'Falta el permiso sell_in.gestionar' } } } });
+    vi.spyOn(window, 'confirm');
     render(<TacticalDocumentos tacticalId={7} />);
     await screen.findByText('foto.png');
 
     await userEvent.click(screen.getByRole('button', { name: 'Eliminar NC 0003-1.pdf' }));
+    const pregunta = screen.getByRole('group', { name: 'Eliminar NC 0003-1.pdf' });
+    expect(pregunta).toHaveTextContent('¿Eliminar?');
+    await userEvent.click(within(pregunta).getByRole('button', { name: 'No' }));
+    expect(tacticalsAPI.eliminarAdjunto).not.toHaveBeenCalled();
+    expect(screen.getByText('NC 0003-1.pdf')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Eliminar NC 0003-1.pdf' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sí, eliminar' }));
     await waitFor(() => expect(screen.queryByText('NC 0003-1.pdf')).not.toBeInTheDocument());
     expect(tacticalsAPI.eliminarAdjunto).toHaveBeenCalledWith(7, 1);
 
     await userEvent.click(screen.getByRole('button', { name: 'Eliminar foto.png' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sí, eliminar' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Falta el permiso sell_in.gestionar');
     expect(screen.getByText('foto.png')).toBeInTheDocument();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(window.alert).not.toHaveBeenCalled();
   });
 });

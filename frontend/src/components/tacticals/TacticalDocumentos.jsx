@@ -2,7 +2,8 @@
  * TacticalDocumentos — the Documentos field of a tactical's Cobranza box, on every medium (owner 2026-11-25, L46: "en
  * la parte de cobranza de sell in, hay que agregar la opción de poder subir la NC ya sea en imagen o pdf ...
  * Directamente en todos los modos un campo para subir documentos y listo"). Subir documentos takes one or more images
- * (JPG, PNG, WebP) or PDFs; each listed document opens (Ver), downloads (Descargar) or goes (Eliminar). The documents
+ * (JPG, PNG, WebP) or PDFs; each listed document opens (Ver), downloads (Descargar) or goes (Eliminar, confirmed in
+ * its own row: «¿Eliminar?» Sí / No, never a browser dialog). The documents
  * belong to the tactical: they upload right away, before or after Guardar, and stay when the collection is undone.
  * The server tells the type by content and refuses the whole upload naming the file; that message shows here.
  */
@@ -19,6 +20,8 @@ export default function TacticalDocumentos({ tacticalId }) {
   const [error, setError] = useState(null);
   const [subiendo, setSubiendo] = useState(false);
   const [borrando, setBorrando] = useState(null);
+  // The document whose row asks «¿Eliminar?», or null.
+  const [confirmando, setConfirmando] = useState(null);
   const input = useRef(null);
 
   useEffect(() => {
@@ -80,6 +83,7 @@ export default function TacticalDocumentos({ tacticalId }) {
   };
 
   const eliminar = async (documento) => {
+    setConfirmando(null);
     setBorrando(documento.id);
     setError(null);
     try {
@@ -136,28 +140,48 @@ export default function TacticalDocumentos({ tacticalId }) {
                   {d.nombre_archivo}
                 </span>
                 <span className={styles.tamano}>{formatTamano(d.tamano_bytes)}</span>
-                <button type="button" className={styles.accion} aria-label={`Ver ${d.nombre_archivo}`} title="Ver" onClick={() => abrir(d, false)}>
-                  <Eye size={14} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  className={styles.accion}
-                  aria-label={`Descargar ${d.nombre_archivo}`}
-                  title="Descargar"
-                  onClick={() => abrir(d, true)}
-                >
-                  <Download size={14} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.accion} ${styles.peligro}`}
-                  aria-label={`Eliminar ${d.nombre_archivo}`}
-                  title="Eliminar"
-                  disabled={borrando === d.id}
-                  onClick={() => eliminar(d)}
-                >
-                  <Trash2 size={14} aria-hidden />
-                </button>
+                {confirmando === d.id ? (
+                  <span className={styles.confirmar} role="group" aria-label={`Eliminar ${d.nombre_archivo}`}>
+                    <span>¿Eliminar?</span>
+                    <button type="button" className={dialogos.danger} onClick={() => eliminar(d)}>
+                      Sí, eliminar
+                    </button>
+                    <button type="button" className={dialogos.ghost} onClick={() => setConfirmando(null)}>
+                      No
+                    </button>
+                  </span>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.accion}
+                      aria-label={`Ver ${d.nombre_archivo}`}
+                      title="Ver"
+                      onClick={() => abrir(d, false)}
+                    >
+                      <Eye size={14} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.accion}
+                      aria-label={`Descargar ${d.nombre_archivo}`}
+                      title="Descargar"
+                      onClick={() => abrir(d, true)}
+                    >
+                      <Download size={14} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.accion} ${styles.peligro}`}
+                      aria-label={`Eliminar ${d.nombre_archivo}`}
+                      title="Eliminar"
+                      disabled={borrando === d.id}
+                      onClick={() => setConfirmando(d.id)}
+                    >
+                      <Trash2 size={14} aria-hidden />
+                    </button>
+                  </>
+                )}
               </li>
             );
           })}

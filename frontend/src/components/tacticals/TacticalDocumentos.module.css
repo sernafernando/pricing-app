@@ -126,3 +126,13 @@
 .peligro:hover:not(:disabled) {
   color: var(--cf-danger);
 }
+
+/* «¿Eliminar?» Sí / No, in place of the row's actions. */
+.confirmar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
