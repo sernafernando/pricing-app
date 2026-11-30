@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from app.services import tienda_nube_catalogo
+from app.services import tienda_nube_catalogo, tn_api_pacer
 
 
 def _page(n: int) -> list[dict]:
@@ -19,11 +19,16 @@ def _page(n: int) -> list[dict]:
 
 @pytest.fixture()
 def tn(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    waits: list[int] = []
+    monkeypatch.setattr(
+        tn_api_pacer, "pacer", type("P", (), {"wait": lambda self: waits.append(1), "observe": lambda self, r: None})()
+    )
     monkeypatch.setattr(tienda_nube_catalogo.settings, "TN_STORE_ID", "1")
     monkeypatch.setattr(tienda_nube_catalogo.settings, "TN_ACCESS_TOKEN", "t")
     pages: list[int] = []
 
     def get(self, url, *, params, **_):
+        assert len(waits) == len(pages) + 1, "every catalog page waits for the shared TN pacer first"
         pages.append(params["page"])
         return httpx.Response(200, json=_page(tienda_nube_catalogo.PER_PAGE), request=httpx.Request("GET", url))
 
