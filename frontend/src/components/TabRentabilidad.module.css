@@ -1423,3 +1423,20 @@
 .totalCard .notaSinCosto {
   margin-top: var(--spacing-sm);
 }
+
+/* ModalEditarCosto: where the prefilled FX comes from, and the current rate legend */
+.tcAyuda {
+  margin: 0.35rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.tcAviso {
+  margin: 0.35rem 0 0;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.8rem;
+  color: var(--tone-warning-fg);
+  background: var(--tone-warning-bg);
+  border: 1px solid var(--tone-warning-border);
+  border-radius: 4px;
+}

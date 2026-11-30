@@ -3,6 +3,14 @@ import api from '../services/api';
 import { COSTO_D_FACTOR } from '../utils/ventasFueraOperaciones';
 import styles from './TabRentabilidad.module.css';
 
+// 'YYYY-MM-DD' -> 'DD/MM/YYYY' as that calendar day. `new Date('YYYY-MM-DD')` parses as UTC midnight, which
+// Argentina (UTC-3) shows as the previous day; datetimes keep the locale formatting.
+const fechaCorta = (valor) => {
+  if (!valor) return '-';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : new Date(valor).toLocaleDateString('es-AR');
+};
+
 export default function ModalEditarCosto({
   mostrar,
   onClose,
@@ -15,6 +23,8 @@ export default function ModalEditarCosto({
   const porFuera = Boolean(guardarCostoExterno);
   const idCosto = useId();
   const idMarkup = useId();
+  const idMoneda = useId();
+  const idTipoCambio = useId();
   const [costoUnitario, setCostoUnitario] = useState('');
   const [monedaCosto, setMonedaCosto] = useState('ARS'); // ARS o USD
   const [guardando, setGuardando] = useState(false);
@@ -22,7 +32,9 @@ export default function ModalEditarCosto({
   // Tipo de cambio
   const [tipoCambio, setTipoCambio] = useState('');
   const [tipoCambioOriginal, setTipoCambioOriginal] = useState(null);
-  const [fechaTipoCambio, setFechaTipoCambio] = useState(null);
+  // How the prefilled FX was found (invoice date, previous day, none, failed) and the current rate legend.
+  const [avisoTipoCambio, setAvisoTipoCambio] = useState(null);
+  const [tipoCambioActual, setTipoCambioActual] = useState(null);
 
   // Markup de costo (VARIOS) - carga desde configuración
   const [markupCosto, setMarkupCosto] = useState('6.5');
@@ -54,12 +66,14 @@ export default function ModalEditarCosto({
       setBusquedaProducto('');
       setTipoCambio('');
       setTipoCambioOriginal(null);
-      setFechaTipoCambio(null);
+      setAvisoTipoCambio(null);
+      setTipoCambioActual(null);
 
-      // Cargar tipo de cambio de la fecha de la operación
+      // FX of the invoice date (prefill, still editable) and the current one (legend only)
       if (operacion.fecha) {
         cargarTipoCambioFecha(operacion.fecha);
       }
+      cargarTipoCambioActual();
 
       if (porFuera) {
         // Owner L4: optional % until management decides how the cost is overridden.
@@ -89,29 +103,42 @@ export default function ModalEditarCosto({
     }
   };
 
+  // Same source as pricing and costo SI: `tipo_cambio` USD venta (BNA billete) of that date, else the closest
+  // previous day. No rate never becomes 0/1 nor the current rate: the field stays empty and the user types it.
   const cargarTipoCambioFecha = async (fecha) => {
+    const fechaStr = fecha.split('T')[0];
     try {
-      // Extraer solo la fecha (YYYY-MM-DD)
-      const fechaStr = fecha.split('T')[0];
-      const response = await api.get(`/tipo-cambio/fecha/${fechaStr}`);
-      if (response.data.venta) {
-        setTipoCambio(response.data.venta.toString());
-        setTipoCambioOriginal(response.data.venta);
-        setFechaTipoCambio(response.data.fecha);
+      const { data } = await api.get(`/tipo-cambio/fecha/${fechaStr}`);
+      if (!data?.venta || data.venta <= 0) {
+        setAvisoTipoCambio({
+          tipo: 'falta',
+          texto: `No hay TC cargado para el ${fechaCorta(fechaStr)} ni días anteriores: ingresalo a mano`,
+        });
+        return;
       }
+      setTipoCambio(data.venta.toString());
+      setTipoCambioOriginal(data.venta);
+      setAvisoTipoCambio(
+        data.fecha === fechaStr
+          ? { tipo: 'ok', texto: `TC BNA venta del ${fechaCorta(fechaStr)} (fecha de la factura)` }
+          : {
+              tipo: 'anterior',
+              texto: `No hay TC BNA del ${fechaCorta(fechaStr)}: se usa el del ${fechaCorta(data.fecha)} (día anterior más cercano)`,
+            },
+      );
     } catch (error) {
       console.error('Error cargando tipo de cambio:', error);
-      // Fallback: cargar TC actual
-      try {
-        const response = await api.get('/tipo-cambio/actual');
-        if (response.data.venta) {
-          setTipoCambio(response.data.venta.toString());
-          setTipoCambioOriginal(response.data.venta);
-          setFechaTipoCambio(response.data.fecha);
-        }
-      } catch (err) {
-        console.error('Error cargando TC actual:', err);
-      }
+      setAvisoTipoCambio({ tipo: 'falta', texto: `No se pudo traer el TC del ${fechaCorta(fechaStr)}: ingresalo a mano` });
+    }
+  };
+
+  const cargarTipoCambioActual = async () => {
+    try {
+      const { data } = await api.get('/tipo-cambio/actual');
+      if (data?.venta > 0) setTipoCambioActual({ venta: data.venta, fecha: data.fecha });
+    } catch (error) {
+      // The legend is a help: without it the FX of the invoice date still works.
+      console.error('Error cargando TC actual:', error);
     }
   };
 
@@ -287,7 +314,7 @@ export default function ModalEditarCosto({
         <div className={styles.offsetForm} style={{ marginBottom: '1rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', fontSize: '0.9rem' }}>
             <div><strong>Codigo:</strong> {operacion.codigo_item || '-'}</div>
-            <div><strong>Fecha:</strong> {operacion.fecha ? new Date(operacion.fecha).toLocaleDateString('es-AR') : '-'}</div>
+            <div><strong>Fecha:</strong> {fechaCorta(operacion.fecha)}</div>
             <div style={{ gridColumn: '1 / -1' }}><strong>Descripcion:</strong> {operacion.descripcion || '-'}</div>
             <div><strong>Cantidad:</strong> {cantidad}</div>
             <div><strong>Precio Unit:</strong> {formatMoney(operacion.precio_unitario_sin_iva)}</div>
@@ -449,8 +476,9 @@ export default function ModalEditarCosto({
               />
             </div>
             <div style={{ flex: 1 }}>
-              <label>Moneda:</label>
+              <label htmlFor={idMoneda}>Moneda:</label>
               <select
+                id={idMoneda}
                 value={monedaCosto}
                 onChange={e => setMonedaCosto(e.target.value)}
                 style={{ fontSize: '1.1rem', padding: '0.5rem', width: '100%' }}
@@ -466,15 +494,9 @@ export default function ModalEditarCosto({
           {(monedaCosto === 'USD' || productosSeleccionados.some(p => p.moneda_costo === 'USD')) && (
             <div className={styles.formRow} style={{ marginTop: '0.75rem' }}>
               <div style={{ flex: 1 }}>
-                <label>
-                  Tipo de Cambio (USD/ARS):
-                  {fechaTipoCambio && (
-                    <span style={{ fontWeight: 'normal', marginLeft: '0.5rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                      (TC del {new Date(fechaTipoCambio).toLocaleDateString('es-AR')})
-                    </span>
-                  )}
-                </label>
+                <label htmlFor={idTipoCambio}>Tipo de Cambio (USD/ARS):</label>
                 <input
+                  id={idTipoCambio}
                   type="number"
                   step="0.01"
                   min="0"
@@ -483,6 +505,23 @@ export default function ModalEditarCosto({
                   onChange={e => setTipoCambio(e.target.value)}
                   style={{ fontSize: '1.1rem', padding: '0.5rem' }}
                 />
+                {avisoTipoCambio && (
+                  <p
+                    data-testid="tc-aviso"
+                    className={avisoTipoCambio.tipo === 'ok' ? styles.tcAyuda : styles.tcAviso}
+                    role={avisoTipoCambio.tipo === 'ok' ? undefined : 'status'}
+                  >
+                    {avisoTipoCambio.texto}
+                  </p>
+                )}
+                {tipoCambioActual && (
+                  <p data-testid="tc-actual" className={styles.tcAyuda}>
+                    TC actual (BNA venta, {fechaCorta(tipoCambioActual.fecha)}): {formatMoney2(tipoCambioActual.venta)}
+                  </p>
+                )}
+                <p className={styles.tcAyuda}>
+                  Se completa con el TC de la fecha de la factura; podés cambiarlo antes de guardar.
+                </p>
               </div>
               {tipoCambioOriginal && tipoCambio !== tipoCambioOriginal.toString() && (
                 <div style={{ flex: 0, alignSelf: 'flex-end', marginBottom: '0.25rem' }}>
