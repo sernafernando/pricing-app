@@ -22,6 +22,24 @@ import {
 import { CAMPOS_SPECS, CATEGORIAS, LISTA, MAESTRO, MARCAS, SPECS_4874, TOTALES, VINCULOS } from './abmProductosFixtures';
 
 vi.mock('../../services/api', () => ({
+  // The product ficha reads its costo SI override (costo-si-override): none, read-only.
+  costoSiOverrideAPI: {
+    leer: vi.fn(() =>
+      Promise.resolve({
+        data: {
+          moneda: 'USD',
+          inicio: null,
+          costo_si_actual: null,
+          puede_editar: false,
+          vigente_id: null,
+          overrides: [],
+          opciones: { sell_in_alcances: [], sell_in_lineas: [], sell_out_tipos: [], sell_out_campanas: [] },
+        },
+      }),
+    ),
+    crear: vi.fn(),
+    anular: vi.fn(),
+  },
   default: { get: vi.fn() },
   productoMaestroAPI: { listar: vi.fn(), leer: vi.fn(), guardar: vi.fn() },
   productoSpecsAPI: { leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn() },

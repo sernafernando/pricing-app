@@ -2,7 +2,7 @@
 
 Área: Productos
 Ruta: Productos → ABM de productos
-Permiso: Acceso a Productos para verla; editar la parte general requiere el permiso del maestro de productos (productos.editar_maestro), editar las specs el de specs (productos.editar_specs) cambiar las unidades por caja el de Depósitos de Gestión Full y pisar el costo SI el de override del costo SI (costo_si.override, de entrada solo administradores).
+Permiso: Acceso a Productos para verla; editar la parte general requiere el permiso del maestro de productos (productos.editar_maestro), editar las specs el de specs (productos.editar_specs), cambiar las unidades por caja el de Depósitos de Gestión Full y pisar el costo SI el de override del costo SI (costo_si.override, de entrada solo administradores).
 
 ## Para qué sirve
 
