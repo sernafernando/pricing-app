@@ -1,7 +1,7 @@
 """ml_metricas.presets_compartidos (create, edit and delete Métricas ML's shared presets)
 
 Revision ID: 20261201_ml_metricas_presets_compartidos
-Revises: 20261130_tn_orders
+Revises: 20261130_combo_componentes_cantidad_negativa
 Create Date: 2026-11-30
 
 Métricas ML keeps its column layout and presets in the Publicaciones ML tables (`ml_publicaciones_layouts`,
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261201_ml_metricas_presets_compartidos"
-down_revision: Union[str, None] = "20261130_tn_orders"
+down_revision: Union[str, None] = "20261130_combo_componentes_cantidad_negativa"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
