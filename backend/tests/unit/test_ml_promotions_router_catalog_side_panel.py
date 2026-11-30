@@ -141,6 +141,7 @@ class TestSave:
             "catalog_product_id": CPID,
             "mlas": ["MLA1000000001", "MLA1000000002"],
             "competitor_count": 5,
+            "c2_eligible": False,  # no ML base row to check it against: stored for display only
         }
         rows = _rows(db)
         assert [row.mla for row in rows] == ["MLA1000000001", "MLA1000000002"]
@@ -176,7 +177,12 @@ class TestSave:
     def test_a_catalog_we_do_not_sell_in_stores_nothing(self, client, db, catalog) -> None:
         response = _post(client, {**BODY, "catalog_product_id": "MLA12345678"})
         assert response.status_code == 200
-        assert response.json() == {"catalog_product_id": "MLA12345678", "mlas": [], "competitor_count": 5}
+        assert response.json() == {
+            "catalog_product_id": "MLA12345678",
+            "mlas": [],
+            "competitor_count": 5,
+            "c2_eligible": False,
+        }
         assert _count(db) == 0
 
 
@@ -228,14 +234,16 @@ class TestC2Freshness:
     def _snapshot(db, source: str, minutes_ago: float, fetch_status: str = "ok") -> MLCatalogCompetition:
         from datetime import UTC, datetime, timedelta
 
+        # A base row carries ML's winner, the reference a side-panel list is checked against.
+        winner = [{"item_id": "MLA2000000009", "price": 96000, "price_ars": 96000, "is_winner": True}]
         row = MLCatalogCompetition(
             mla="MLA1000000001",
             fecha_consulta=datetime.now(UTC) - timedelta(minutes=minutes_ago),
             catalog_product_id=CPID,
             fetch_status=fetch_status,
             source=source,
-            competitors=[],
-            competitor_count=0,
+            competitors=winner if source == "price_to_win" else [],
+            competitor_count=1 if source == "price_to_win" else 0,
         )
         db.add(row)
         db.commit()
@@ -437,3 +445,78 @@ def test_a_negative_seller_id_is_422(client, db, catalog) -> None:
     competitors = [_competitor("MLA2000000001", 95000, seller_id=-1)]
     assert _post(client, {**BODY, "competitors": competitors}).status_code == 422
     assert _count(db) == 0
+
+
+def _c2_snapshot(db, mla: str = "MLA1000000001"):
+    from app.services.ml_catalog_competition_service import obtener_snapshot_c2
+
+    db.expire_all()
+    db.info.clear()
+    return obtener_snapshot_c2(db, mla)[0]
+
+
+class TestEligibility:
+    """vpfdiseno residuals: a side-panel list decides C2 / Auto-aplicación only after it was checked against ML's base
+    winner, and the newest attempt of a catalog being rejected puts the base back in charge."""
+
+    @pytest.mark.parametrize("winner", ["no-base-row", "base-without-winner-price"])
+    def test_a_list_with_nothing_to_check_against_is_stored_for_display_only(self, client, db, catalog, winner) -> None:
+        if winner == "base-without-winner-price":
+            base = _base(db, 95000)
+            base.competitors = [{"item_id": "MLA2000000009", "price": 95000, "is_winner": True}]
+            db.commit()
+
+        response = _post(client, BODY)
+
+        assert response.status_code == 200 and response.json()["c2_eligible"] is False
+        captures = [row for row in _rows(db) if row.source == "side_panel"]
+        assert len(captures) == 2 and all(row.c2_eligible is False for row in captures)
+        snapshot = _c2_snapshot(db)
+        assert snapshot is None or snapshot.source == "price_to_win"
+        with patch("app.routers.ml_promotions.PermisosService", return_value=_FakePermisosService(True)):
+            assert client.get("/api/promociones/catalogo-competencia/MLA1000000001").json()["source"] == "side_panel"
+
+    def test_a_checked_list_is_eligible_and_wins(self, client, db, catalog) -> None:
+        _base(db, 96000)
+        response = _post(client, BODY)
+        assert response.json()["c2_eligible"] is True
+        assert _c2_snapshot(db).source == "side_panel"
+
+    def test_a_rejected_attempt_puts_the_base_back_for_older_lists(self, client, db, catalog, caplog) -> None:
+        base = _base(db, 96000)
+        assert _post(client, BODY).json()["c2_eligible"] is True
+        far = [{**c, "price": c["price"] * 3} for c in BODY["competitors"]]
+
+        with caplog.at_level("WARNING"):
+            response = _post(client, {**BODY, "competitors": far})
+
+        assert response.status_code == 409
+        assert all(row.c2_eligible is False for row in _rows(db) if row.source == "side_panel")
+        for mla in ("MLA1000000001", "MLA1000000002"):
+            assert _c2_snapshot(db, mla) is None or _c2_snapshot(db, mla).id == base.id
+        assert _c2_snapshot(db).id == base.id
+
+    def test_a_later_checked_list_is_eligible_again(self, client, db, catalog) -> None:
+        _base(db, 96000)
+        assert _post(client, BODY).status_code == 200
+        assert (
+            _post(
+                client, {**BODY, "competitors": [{**c, "price": c["price"] * 3} for c in BODY["competitors"]]}
+            ).status_code
+            == 409
+        )
+
+        assert _post(client, BODY).json()["c2_eligible"] is True
+
+        assert _c2_snapshot(db).source == "side_panel"
+
+    def test_a_rejection_in_another_catalog_does_not_touch_this_one(self, client, db, catalog) -> None:
+        _base(db, 96000)
+        assert _post(client, BODY).status_code == 200
+        db.add(MlItem(item_id="MLA1000000009", catalog_product_id="MLA77777777", catalog_listing=True, status="active"))
+        db.commit()
+        _base(db, 96000, mla="MLA1000000009")
+        other = {"catalog_product_id": "MLA77777777", "competitors": [_competitor("MLA1000000009", 900000)]}
+        assert _post(client, other).status_code == 409
+
+        assert _c2_snapshot(db).source == "side_panel"

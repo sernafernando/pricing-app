@@ -11,7 +11,7 @@ import { promocionesAPI } from '../services/api';
  * This page holds the user's session, so it is the one that stores it (`POST
  * /promociones/catalogo-competencia/side-panel`, `promos.escribir`: the list decides C2 / Auto-aplicación); the
  * extension never sees a token. The answer goes back
- * the same way: `{ type: 'ml-catalog-capture-result', catalog_product_id, ok, mlas | error }`.
+ * the same way: `{ type: 'ml-catalog-capture-result', catalog_product_id, ok, mlas, c2_eligible | error }`.
  *
  * Any script on the page can post messages, so only a message of this very window, from this origin and with the
  * exact type is taken, and its body must have the expected shape (anything else is turned down without a request).
@@ -113,7 +113,7 @@ export default function useSidePanelCatalogCapture() {
       }
       try {
         const { data } = await promocionesAPI.guardarCompetenciaSidePanel(body);
-        reply({ catalog_product_id: cpid, ok: true, mlas: data?.mlas ?? [] });
+        reply({ catalog_product_id: cpid, ok: true, mlas: data?.mlas ?? [], c2_eligible: data?.c2_eligible === true });
       } catch (error) {
         const message = error?.response?.status === 409 ? MESSAGES.conflict : MESSAGES.failed;
         reply({ catalog_product_id: cpid, ok: false, error: message });

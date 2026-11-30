@@ -1348,13 +1348,20 @@ the panel refresh), paced with the shared ML `Pacer`.
     - **422:** the request's catalog id or any other catalog id of ours listed as a seller, a listing
       repeated, or a price <= 0.
     - **409:** the list's cheapest ARS price is more than 50% away from the winner of the latest
-      `price_to_win` row of our listings in that catalog, or it has no ARS price to compare; the base
-      is kept. Without a base row there is no reference and the check is skipped.
+      `price_to_win` row of our listings in that catalog, or it has no ARS price to compare. Every
+      earlier side-panel list of that catalog becomes ineligible too (`c2_eligible=false`), so the
+      base really is kept.
+  - **`c2_eligible`** (migration `20261130_catalog_competition_c2_eligible`): only a list that passed
+    the base check is `true` and may decide C2. With no base row, or a base winner without
+    `price_ars`, the list is stored for display only (`false`, the response and the panel notice say
+    so). C2 never uses a side-panel row unless it is `true`.
   - **Extension (v0.8.1, `sellers.js`):** fails closed. Any seller row without exactly one readable
     item id and price drops the whole list (console: `sellers list not sent: N of M seller rows
     unreadable`). Item ids come only from buy-form inputs, `data-item-id`, `pdp_filters=item_id:`
     links of this catalog, or listing links; a plain `/p/{catalog}` link is never a seller. Repeated
-    listings are deduped, and a repeat with another price drops the list.
+    listings are deduped, and a repeat with another price drops the list. v0.8.2 also reconciles:
+    any marked seller (buy-form input, `data-item-id`, `pdp_filters` link) missing from the parsed
+    rows, for example a row whose only price is struck through, drops the list.
   - **What is stored:** one `ok` snapshot per active catalog publication of ours in that `cpid`
     (`ml_items.catalog_listing`), built like the items_api list. ML is never called. A catalog we
     do not sell in stores nothing (`mlas: []`).

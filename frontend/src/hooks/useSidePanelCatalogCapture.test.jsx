@@ -59,7 +59,7 @@ beforeEach(() => {
   postMessage = vi.spyOn(window, 'postMessage');
   promocionesAPI.guardarCompetenciaSidePanel.mockReset();
   promocionesAPI.guardarCompetenciaSidePanel.mockResolvedValue({
-    data: { catalog_product_id: 'MLA61813247', mlas: ['MLA1000000001'], competitor_count: 2 },
+    data: { catalog_product_id: 'MLA61813247', mlas: ['MLA1000000001'], competitor_count: 2, c2_eligible: false },
   });
 });
 
@@ -79,7 +79,14 @@ describe('useSidePanelCatalogCapture', () => {
     });
     expect(replies[0]).toEqual({
       origin: window.location.origin,
-      data: { type: CAPTURE_RESULT_MESSAGE, catalog_product_id: 'MLA61813247', ok: true, mlas: ['MLA1000000001'] },
+      data: {
+        type: CAPTURE_RESULT_MESSAGE,
+        catalog_product_id: 'MLA61813247',
+        ok: true,
+        mlas: ['MLA1000000001'],
+        // Stored for display only: ML's base had no winner price to check it against.
+        c2_eligible: false,
+      },
     });
   });
 

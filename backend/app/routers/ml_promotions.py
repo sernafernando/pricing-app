@@ -1335,6 +1335,9 @@ class SidePanelCatalogSaved(BaseModel):
     # The publications of ours in that catalog that got the snapshot; none when we do not sell in it.
     mlas: List[str]
     competitor_count: int
+    # Whether the list may decide C2 / Auto-aplicación: false when ML's base had no winner price to check it
+    # against (stored for display only).
+    c2_eligible: bool
 
 
 @router.post("/catalogo-competencia/side-panel", response_model=SidePanelCatalogSaved)
@@ -1364,11 +1367,14 @@ def guardar_competencia_catalogo_side_panel(
     # A field the page did not read stays absent ("no data"), not stored as false.
     competitors = [competitor.model_dump(exclude_none=True) for competitor in body.competitors]
     try:
-        mlas = guardar_competencia_side_panel(db, body.catalog_product_id, competitors)
+        mlas, c2_eligible = guardar_competencia_side_panel(db, body.catalog_product_id, competitors)
     except SidePanelCaptureRejected as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return SidePanelCatalogSaved(
-        catalog_product_id=body.catalog_product_id, mlas=mlas, competitor_count=len(competitors)
+        catalog_product_id=body.catalog_product_id,
+        mlas=mlas,
+        competitor_count=len(competitors),
+        c2_eligible=c2_eligible,
     )
 
 
