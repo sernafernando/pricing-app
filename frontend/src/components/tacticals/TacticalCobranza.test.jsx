@@ -10,7 +10,9 @@ import TacticalCobranza from './TacticalCobranza';
 import { tacticalsAPI } from '../../services/tacticalsAPI';
 import { COBRANZA_FONDO, TACTICAL_REBATE } from './tacticalsFixtures';
 
-vi.mock('../../services/tacticalsAPI', () => ({ tacticalsAPI: { cobrar: vi.fn(), deshacerCobro: vi.fn() } }));
+vi.mock('../../services/tacticalsAPI', () => ({
+  tacticalsAPI: { cobrar: vi.fn(), deshacerCobro: vi.fn(), adjuntos: vi.fn() },
+}));
 
 const PENDIENTE = { ...TACTICAL_REBATE, cobranza: null };
 const COBRADO = { ...TACTICAL_REBATE, cobranza: COBRANZA_FONDO };
@@ -25,6 +27,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   tacticalsAPI.cobrar.mockResolvedValue({ data: COBRADO });
   tacticalsAPI.deshacerCobro.mockResolvedValue({ data: PENDIENTE });
+  tacticalsAPI.adjuntos.mockResolvedValue({ data: [] });
 });
 
 describe('TacticalCobranza', () => {
@@ -128,5 +131,17 @@ describe('TacticalCobranza: tipo de cambio del cobro', () => {
 
     expect(tacticalsAPI.cobrar).toHaveBeenCalledWith(USD_AL_COBRO.id, expect.objectContaining({ tipo_cambio: 1350.5 }));
     expect(props.onGuardado).toHaveBeenCalled();
+  });
+
+  // L46: "Directamente en todos los modos un campo para subir documentos y listo".
+  it('offers Documentos on every medium, with no medium chosen too', async () => {
+    renderizar(PENDIENTE);
+
+    expect(await screen.findByText('Sin documentos.')).toBeInTheDocument();
+    for (const medio of ['Nota de crédito', 'Fondo en distribuidor', 'Otro']) {
+      await userEvent.click(screen.getByRole('button', { name: medio }));
+      expect(screen.getByRole('button', { name: 'Subir documentos' })).toBeInTheDocument();
+    }
+    expect(tacticalsAPI.adjuntos).toHaveBeenCalledWith(PENDIENTE.id);
   });
 });

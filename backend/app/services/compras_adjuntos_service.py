@@ -29,7 +29,6 @@ que el ID esté disponible.
 
 from __future__ import annotations
 
-import os
 import uuid
 from pathlib import Path
 from typing import Literal, Optional
@@ -41,6 +40,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.compra_adjunto import CompraAdjunto
+from app.utils.nombre_archivo import sanitize_filename
 
 logger = get_logger("services.compras_adjuntos_service")
 
@@ -132,12 +132,7 @@ def _validar_tipo(tipo: Optional[str]) -> None:
         )
 
 
-def _sanitize_filename(name: str) -> str:
-    """Quita path components y chars peligrosos. Mantiene espacios y unicode."""
-    base = os.path.basename(name or "archivo")
-    # Bloqueo defensivo de `..` en windows rutas con `\`
-    base = base.replace("\\", "_").replace("/", "_")
-    return base or "archivo"
+_sanitize_filename = sanitize_filename  # moved to app.utils.nombre_archivo, shared with tacticals
 
 
 def _full_path(adj: CompraAdjunto) -> Path:
