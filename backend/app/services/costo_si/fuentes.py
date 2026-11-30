@@ -510,6 +510,7 @@ class CostoInicio:
 
 
 def costo_de_inicio(db: Session, item_id: int, dia: date, moneda: str = "USD") -> Optional[Decimal]:
+    """The start cost alone (`arranque_de` without its source): what the money caps value stock on hand at."""
     return arranque_de(db, item_id, dia, moneda).costo
 
 
@@ -753,6 +754,8 @@ def factura_previa(db: Session, item_id: int, dia: date, moneda: str = "USD") ->
         return None
     else:
         precio = f.precio / tc if moneda == "USD" else f.precio * tc
+    # A pre-start invoice almost never has a sell in (one would have made it the start), but it is valued exactly
+    # like any other purchase, so a rare one is not silently ignored.
     compras = sell_ins_compras(db, item_id) if f.pedidos else []
     sell_ins = sell_ins_de(f, compras, bonos_de(db, item_id))
     return Previa(f.ct_transaction, f.fecha, precio, neto_neto(precio, resolver(sell_ins, precio))[1])
