@@ -26,7 +26,13 @@ Returns mirror sell in (`sell_in.fifo`, owner's decision 2026-10-17): a return
 1. its `objetivo`, the sale it reverses (resolved by the caller, like
    `sell_in.costing.resolver_objetivos`), up to what that sale still holds here;
 2. then the most recent earlier sale OF THE SAME PRODUCT still holding units.
-Freed units and money go to LATER sales, in order. A return finding nothing to
+   A return carrying a `cliente` (a fuera credit note, diagnosis 4a) looks only
+   at its own customer's earlier sales of its own channel, never another
+   channel's or another customer's.
+Freed units and money go to LATER sales of any channel, in order: the cap is
+ONE pool for every channel (owner, verbatim: "si tienen un total se resta por
+igual no por separado, si tenés un tope de 70 y se venden primero 70 por ml en
+ventas por fuera no entra ninguna, y viceversa."). A return finding nothing to
 free frees nothing. A sale whose units all go back leaves no row.
 
 Amount per unit, in the campaign currency (VAT: owner, 2026-10-20; sell out
@@ -100,6 +106,7 @@ class Linea:
     base_unit: Optional[Decimal] = None  # `porcentaje` only: per unit, campaign currency, without VAT
     ocupadas: int = 0
     objetivo: Optional[Tuple[str, int]] = None  # a return's original (canal, venta_ref), when the caller resolved one
+    cliente: Optional[str] = None  # fuera: the customer; a return with one frees only that customer's sales
 
 
 @dataclass(frozen=True)
@@ -200,7 +207,12 @@ def asignar(campana: Campana, lineas: Iterable[Linea], por_linea: Optional[Dict[
                 por_linea[clave] = toma
             continue
         # A return: its target first, then the latest earlier holder of the same product.
-        mismo_producto = [c for c in reversed(tenencia) if ventas[c].item_id == linea.item_id]
+        mismo_producto = [
+            c
+            for c in reversed(tenencia)
+            if ventas[c].item_id == linea.item_id
+            and (linea.cliente is None or (ventas[c].canal, ventas[c].cliente) == (linea.canal, linea.cliente))
+        ]
         objetivo = (*linea.objetivo, linea.item_id) if linea.objetivo is not None else None
         candidatas = [objetivo] if objetivo in mismo_producto else []
         candidatas += [c for c in mismo_producto if c != objetivo]

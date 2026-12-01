@@ -372,3 +372,81 @@ def test_a_percentage_campaign_never_uses_product_amounts() -> None:
 def test_a_non_positive_product_amount_is_rejected(monto) -> None:
     with pytest.raises(ValueError):
         asignar(_campana(montos_item={1: monto}), [_linea(1, 1)])
+
+
+# ── One cap shared by every channel ─────────────────────────────────
+# Owner (pinned, verbatim): "y acordate que si tienen un total se resta por igual no por separado, si tenés un tope de
+# 70 y se venden primero 70 por ml en ventas por fuera no entra ninguna, y viceversa."
+
+
+def test_a_cap_filled_by_ml_first_leaves_nothing_for_fuera() -> None:
+    lineas = [_linea(1, 70, dia=1), _linea(2, 5, dia=2, canal="fuera")]
+    assert _filas(asignar(_campana(tope_unidades=70), lineas)) == [("ml", 1, 70, D("700.00"))]
+
+
+def test_a_cap_filled_by_fuera_first_leaves_nothing_for_ml() -> None:
+    lineas = [_linea(1, 70, dia=1, canal="fuera"), _linea(2, 5, dia=2)]
+    assert _filas(asignar(_campana(tope_unidades=70), lineas)) == [("fuera", 1, 70, D("700.00"))]
+
+
+def test_ml_and_fuera_sales_take_the_one_cap_in_sale_order() -> None:
+    lineas = [
+        _linea(1, 30, dia=1),
+        _linea(2, 30, dia=2, canal="fuera"),
+        _linea(3, 30, dia=3),
+        _linea(4, 30, dia=4, canal="fuera"),
+    ]
+    assert _filas(asignar(_campana(tope_unidades=70), lineas)) == [
+        ("ml", 1, 30, D("300.00")),
+        ("fuera", 2, 30, D("300.00")),
+        ("ml", 3, 10, D("100.00")),
+    ]
+
+
+# ── A fuera return without target (diagnosis 4a) ────────────────────
+# It frees units only from its own customer's earlier fuera sales, never another channel's or another customer's;
+# finding none, it frees nothing. What it frees goes to the next later sale of ANY channel (the one shared cap).
+
+
+def test_a_fuera_return_without_target_never_frees_an_ml_sale() -> None:
+    lineas = [
+        _linea(1, 1, dia=1, canal="fuera", cliente="A"),
+        _linea(2, 1, dia=2, canal="fuera", cliente="A"),
+        _linea(3, 1, dia=3),
+        _linea(4, -1, dia=4, canal="fuera", cliente="A"),
+    ]
+    assert _filas(asignar(_campana(), lineas)) == [("fuera", 1, 1, D("10.00")), ("ml", 3, 1, D("10.00"))]
+
+
+def test_a_fuera_return_without_target_never_frees_another_customers_sale() -> None:
+    lineas = [
+        _linea(1, 1, dia=1, canal="fuera", cliente="A"),
+        _linea(2, 1, dia=2, canal="fuera", cliente="A"),
+        _linea(3, 1, dia=3, canal="fuera", cliente="B"),
+        _linea(4, -1, dia=4, canal="fuera", cliente="A"),
+    ]
+    assert _filas(asignar(_campana(), lineas)) == [("fuera", 1, 1, D("10.00")), ("fuera", 3, 1, D("10.00"))]
+
+
+def test_a_fuera_return_whose_customer_holds_nothing_frees_nothing() -> None:
+    # The cap went to ML first; the customer's two invoices got nothing, so its credit note frees nothing.
+    lineas = [
+        _linea(1, 1, dia=1),
+        _linea(2, 1, dia=2, canal="fuera", cliente="A"),
+        _linea(3, 1, dia=3, canal="fuera", cliente="A"),
+        _linea(4, -1, dia=4, canal="fuera", cliente="A"),
+    ]
+    assert _filas(asignar(_campana(tope_unidades=1), lineas)) == [("ml", 1, 1, D("10.00"))]
+
+
+def test_units_a_fuera_return_frees_go_to_the_next_sale_of_any_channel() -> None:
+    lineas = [
+        _linea(1, 1, dia=1, canal="fuera", cliente="A"),
+        _linea(2, 1, dia=2, canal="fuera", cliente="A"),
+        _linea(3, -1, dia=3, canal="fuera", cliente="A"),
+        _linea(4, 1, dia=4),
+    ]
+    assert _filas(asignar(_campana(tope_unidades=2), lineas)) == [
+        ("fuera", 1, 1, D("10.00")),
+        ("ml", 4, 1, D("10.00")),
+    ]

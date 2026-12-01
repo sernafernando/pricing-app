@@ -435,6 +435,7 @@ def _asignar(
                     base_unit=base_unit,
                     ocupadas=len(ocupado),
                     objetivo=v.objetivo,
+                    cliente=v.cliente,
                 )
             )
             targets.append(tienda_scope.target_key(v.canal, v.store_id))
