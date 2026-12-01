@@ -7,6 +7,8 @@ solo"); its author may approve; a new tactical reads `pendiente`; the pending fi
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import pytest
 
 from app.models.permiso import Permiso, UsuarioPermisoOverride
@@ -25,8 +27,8 @@ def aprobador(rol_admin, grant_permiso, sell_out):
     return sell_out
 
 
-def _crear(client, headers) -> dict:
-    resp = client.post(BASE, json=_body(), headers=headers)
+def _crear(client, headers, **overrides) -> dict:
+    resp = client.post(BASE, json=_body(**overrides), headers=headers)
     assert resp.status_code == 201, resp.text
     return resp.json()
 
@@ -38,7 +40,25 @@ def test_a_new_tactical_reads_pending_with_no_approver(client, productos, sell_o
     assert creado["lineas"][0]["estado"] == "pendiente"
     pendientes = client.get(BASE, params={"estado": "pendientes_aprobacion"}, headers=sell_out).json()
     assert [t["id"] for t in pendientes["items"]] == [creado["id"]]
-    assert client.get(BASE, params={"estado": "vigentes"}, headers=sell_out).json()["total"] == 0
+
+
+def test_a_pending_tactical_is_neither_current_nor_expired(client, productos, aprobador) -> None:
+    pendiente = _crear(client, aprobador, nombre="Pendiente")
+    vigente = _crear(client, aprobador, nombre="Vigente")
+    hoy = date.today()
+    vencido = _crear(
+        client, aprobador, nombre="Vencido",
+        fecha_desde=(hoy - timedelta(days=60)).isoformat(), fecha_hasta=(hoy - timedelta(days=1)).isoformat(),
+    )  # fmt: skip
+    for aprobado in (vigente, vencido):
+        assert client.post(f"{BASE}/{aprobado['id']}/aprobar", headers=aprobador).status_code == 200
+
+    def ids(estado: str) -> list[int]:
+        return [t["id"] for t in client.get(BASE, params={"estado": estado}, headers=aprobador).json()["items"]]
+
+    assert ids("vigentes") == [vigente["id"]]
+    assert ids("vencidos") == [vencido["id"]]
+    assert ids("pendientes_aprobacion") == [pendiente["id"]]
 
 
 def test_without_the_permission_it_is_a_403_and_nothing_changes(client, productos, sell_out) -> None:

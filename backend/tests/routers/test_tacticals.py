@@ -4,6 +4,8 @@ The engines' rules are proven on Postgres (`tests/services/test_tacticals_postgr
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import pytest
 
 from app.models.producto import ProductoERP
@@ -30,12 +32,14 @@ def sell_out(rol_admin, admin_auth_headers, grant_permiso):
 
 
 def _body(**overrides) -> dict:
+    """A tactical current today: the list's `estado=vigentes` compares its end against the real date."""
+    hoy = date.today()
     body = {
         "tipo": "sell_out",
         "nombre": "Tactical noviembre",
         "marca": "TP-LINK",
-        "fecha_desde": "2026-11-01",
-        "fecha_hasta": "2026-11-30",
+        "fecha_desde": (hoy - timedelta(days=15)).isoformat(),
+        "fecha_hasta": (hoy + timedelta(days=15)).isoformat(),
         "moneda": "ARS",
         "lineas": [{"alcance": "productos", "item_ids": [4512], "modo_monto": "por_unidad", "valor": "10",
                     "tope_unidades": 50}],
