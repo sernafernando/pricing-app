@@ -5,6 +5,8 @@ import Toast from './Toast';
 import WebTransfAjustes from './WebTransfAjustes';
 import SearchInput from './SearchInput';
 import { Check, CreditCard, Pencil, Store, X } from 'lucide-react';
+import MarkupMarcasMasivo from './MarkupMarcasMasivo';
+import { claveMarca, formatoNumero } from './claveMarca';
 import styles from './SetupMarkups.module.css';
 
 export default function SetupMarkups() {
@@ -12,6 +14,8 @@ export default function SetupMarkups() {
   const [brands, setBrands] = useState([]);
   const [loadingBrands, setLoadingBrands] = useState(false);
   const [busquedaMarca, setBusquedaMarca] = useState('');
+  // Brands checked for the bulk Markup Gremio (Map key -> brand): kept across searches and filters.
+  const [seleccionMarcas, setSeleccionMarcas] = useState(() => new Map());
   const [soloConMarkup, setSoloConMarkup] = useState(false);
   const [editandoMarkupMarca, setEditandoMarkupMarca] = useState(null);
   const [markupTempMarca, setMarkupTempMarca] = useState('');
@@ -162,6 +166,38 @@ export default function SetupMarkups() {
       console.error('Error guardando markup:', error);
       showToast('Error al guardar markup', 'error');
     }
+  };
+
+  const agregarASeleccion = (lista) => {
+    setSeleccionMarcas((prev) => {
+      const next = new Map(prev);
+      lista.forEach((brand) => next.set(claveMarca(brand), brand));
+      return next;
+    });
+  };
+
+  const alternarMarca = (brand) => {
+    setSeleccionMarcas((prev) => {
+      const next = new Map(prev);
+      const clave = claveMarca(brand);
+      if (next.has(clave)) next.delete(clave);
+      else next.set(clave, brand);
+      return next;
+    });
+  };
+
+  const visiblesSeleccionadas = brands.length > 0 && brands.every((brand) => seleccionMarcas.has(claveMarca(brand)));
+
+  const alternarVisibles = () => {
+    if (!visiblesSeleccionadas) {
+      agregarASeleccion(brands);
+      return;
+    }
+    setSeleccionMarcas((prev) => {
+      const next = new Map(prev);
+      brands.forEach((brand) => next.delete(claveMarca(brand)));
+      return next;
+    });
   };
 
   const eliminarMarkupMarca = async (brand) => {
@@ -545,6 +581,19 @@ export default function SetupMarkups() {
           </label>
         </div>
 
+        <MarkupMarcasMasivo
+          seleccion={seleccionMarcas}
+          visibles={brands}
+          onSeleccionar={agregarASeleccion}
+          onLimpiar={() => setSeleccionMarcas(new Map())}
+          onAplicado={() => {
+            setSeleccionMarcas(new Map());
+            cargarBrands();
+            cargarStats();
+          }}
+          showToast={showToast}
+        />
+
         {/* Tabla de marcas */}
         {loadingBrands ? (
           <div className={styles.loading}>
@@ -556,6 +605,15 @@ export default function SetupMarkups() {
             <table className={styles.table}>
               <thead>
                 <tr>
+                  <th className={styles.selectCol}>
+                    <input
+                      type="checkbox"
+                      checked={visiblesSeleccionadas}
+                      onChange={alternarVisibles}
+                      disabled={brands.length === 0}
+                      aria-label="Seleccionar las marcas filtradas"
+                    />
+                  </th>
                   <th>Marca</th>
                   <th>Markup Gremio (%)</th>
                   <th>Sugerido (%)</th>
@@ -566,14 +624,22 @@ export default function SetupMarkups() {
               <tbody>
                 {brands.length === 0 ? (
                   <tr>
-                    <td colSpan="5" className={styles.emptyState}>
+                    <td colSpan="6" className={styles.emptyState}>
                       <div className={styles.emptyIcon}>📦</div>
                       <p>No se encontraron marcas</p>
                     </td>
                   </tr>
                 ) : (
                   brands.map((brand) => (
-                    <tr key={`${brand.comp_id}-${brand.brand_id}`} className={styles.row}>
+                    <tr key={claveMarca(brand)} className={styles.row}>
+                      <td className={styles.selectCol}>
+                        <input
+                          type="checkbox"
+                          checked={seleccionMarcas.has(claveMarca(brand))}
+                          onChange={() => alternarMarca(brand)}
+                          aria-label={`Seleccionar ${brand.brand_desc}`}
+                        />
+                      </td>
                       <td className={styles.brandName}>
                         <strong>{brand.brand_desc}</strong>
                         <span className={styles.brandId}>ID: {brand.brand_id}</span>
@@ -602,7 +668,7 @@ export default function SetupMarkups() {
                           >
                             {brand.markup_porcentaje ? (
                               <>
-                                <span className={styles.markupValue}>{brand.markup_porcentaje}</span>
+                                <span className={styles.markupValue}>{formatoNumero(brand.markup_porcentaje)}</span>
                                 <span className={styles.percentSign}>%</span>
                               </>
                             ) : (
@@ -649,7 +715,7 @@ export default function SetupMarkups() {
                           >
                             {brand.markup_sugerido != null ? (
                               <>
-                                <span className={styles.markupValue}>{brand.markup_sugerido}</span>
+                                <span className={styles.markupValue}>{formatoNumero(brand.markup_sugerido)}</span>
                                 <span className={styles.percentSign}>%</span>
                               </>
                             ) : (

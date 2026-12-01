@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, text
 from typing import List, Optional
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.database import get_db
 from app.api.deps import get_current_user
@@ -44,6 +44,23 @@ class MarkupBrandCreate(BaseModel):
     markup_sugerido: Optional[float] = None
     activo: bool = True
     notas: Optional[str] = None
+
+
+class MarcaRef(BaseModel):
+    comp_id: int
+    brand_id: int
+    brand_desc: Optional[str] = None
+
+
+class MarkupBrandMasivo(BaseModel):
+    marcas: List[MarcaRef] = Field(min_length=1, max_length=5000)
+    markup_porcentaje: float = Field(allow_inf_nan=False)
+
+
+class MarkupBrandMasivoResponse(BaseModel):
+    actualizadas: int
+    creadas: int
+    markup_porcentaje: float
 
 
 class MarkupBrandUpdate(BaseModel):
@@ -250,6 +267,67 @@ def crear_o_actualizar_markup_brand(
         db.commit()
         db.refresh(nuevo_markup)
         return nuevo_markup
+
+
+@router.post("/brands/markup-masivo", response_model=MarkupBrandMasivoResponse)
+def aplicar_markup_brands_masivo(
+    data: MarkupBrandMasivo,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> MarkupBrandMasivoResponse:
+    """
+    Sets one Markup Gremio % on several brands in one save (Setup Markups > Markups por marca, multiple selection).
+
+    Same permission and audit as the per-brand edit: each brand's row is created or updated, active, with
+    created_by_id / updated_by_id. Only the Gremio % changes: an existing brand keeps its Sugerido % and notes.
+    Nothing is recalculated here, as in the per-brand edit (the Gremio price reads the brand markup live).
+    One transaction: all brands change or none.
+    """
+    if not verificar_permiso(db, current_user, "productos.gestionar_markups_tienda"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="No tienes permiso para gestionar markups de tienda"
+        )
+
+    marcas = {(m.comp_id, m.brand_id): m for m in data.marcas}
+    existentes = {
+        (row.comp_id, row.brand_id): row
+        for row in db.query(MarkupTiendaBrand)
+        .filter(MarkupTiendaBrand.brand_id.in_({brand_id for _, brand_id in marcas}))
+        .all()
+        if (row.comp_id, row.brand_id) in marcas
+    }
+    for clave, marca in marcas.items():
+        row = existentes.get(clave)
+        if row is not None:
+            row.markup_porcentaje = data.markup_porcentaje
+            row.activo = True
+            if marca.brand_desc:
+                row.brand_desc = marca.brand_desc
+            row.updated_by_id = current_user.id
+        else:
+            db.add(
+                MarkupTiendaBrand(
+                    comp_id=marca.comp_id,
+                    brand_id=marca.brand_id,
+                    brand_desc=marca.brand_desc,
+                    markup_porcentaje=data.markup_porcentaje,
+                    activo=True,
+                    created_by_id=current_user.id,
+                )
+            )
+    db.commit()
+    logger.info(
+        "markup gremio masivo: user=%s marcas=%d (actualizadas=%d) markup=%s",
+        current_user.id,
+        len(marcas),
+        len(existentes),
+        data.markup_porcentaje,
+    )
+    return MarkupBrandMasivoResponse(
+        actualizadas=len(existentes),
+        creadas=len(marcas) - len(existentes),
+        markup_porcentaje=data.markup_porcentaje,
+    )
 
 
 @router.delete("/brands/{comp_id}/{brand_id}/markup")

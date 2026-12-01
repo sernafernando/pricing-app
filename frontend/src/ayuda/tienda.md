@@ -22,6 +22,8 @@ Una marca sin ningún producto en stock no aparece en el filtro de marca, salvo 
 
 En **⚙️ Setup Markups** tampoco aparece una marca sin stock, salvo que ya tenga un markup configurado o esté en **Admin → Marcas sin stock**.
 
+En **Markups por marca** se puede poner el mismo **Markup Gremio** a varias marcas juntas: tildá las marcas (o usá **Seleccionar filtradas** para las de la búsqueda actual, o **Seleccionar todas**), escribí el % y tocá **Aplicar a N marcas**. La app pide confirmar diciendo cuántas marcas cambian. La selección se mantiene aunque cambies la búsqueda. Solo cambia el Markup Gremio: el Sugerido de cada marca queda como estaba.
+
 Columnas principales: código, descripción, marca, stock, costo, precio gremio (ARS o USD según el toggle), cuotas y web/transferencia. En vista cuotas se muestran las cuotas.
 
 La columna **Costo SI**, al lado de **Costo**, muestra el costo SI del producto en su moneda (el costo sobre el que se calculan los markups; se puede ordenar por ella). Si el producto todavía no tiene costo SI, muestra el costo de lista con **lista** al lado y más chico; sin costo, «—» (nunca 0). Con el mouse encima se ve desde cuándo rige y, si está en dólares, el costo en pesos con el tipo de cambio y su fecha. Un producto con precio pero sin costo en pesos (sin costo, o en dólares sin tipo de cambio) muestra «—» como markup debajo del precio: no se calcula, nunca un número viejo.
