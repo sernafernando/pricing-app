@@ -131,6 +131,7 @@ def _documents() -> Any:
     sin_producto = -func.min(LN.c.id).over(partition_by=(LN.c.codigo, no_code_article))
     return (
         select(
+            LN.c.id.label("linea_id"),
             LN.c.operacion_id,
             OP.c.tipo,
             OP.c.letra,
@@ -197,7 +198,8 @@ def fuera_lines(
     tp: bool = False,
 ) -> Any:
     """The fuera sold lines of `ranges` as a SELECT with `sales.lines_source`'s columns, in its order: `keyed` adds
-    `item_row_id` / `order_id` (NULL: no ML line, so no sell in / sell out) and `group_key` (the document); `tp` adds
+    `item_row_id` (the PDF line id: the `venta_ref` its sell out rows carry under canal 'fuera', diagnosis 4c),
+    `order_id` (NULL: no ML order) and `group_key` (the document); `tp` adds
     the TP shares (NULL: never a TP-store sale)."""
     d = _documents()
     group_date = _group_date(d.c.fecha, sqlite)
@@ -210,7 +212,7 @@ def fuera_lines(
     query = select(
         *(
             [
-                cast(null(), Integer).label("item_row_id"),
+                cast(d.c.linea_id, Integer).label("item_row_id"),
                 cast(null(), BigInteger).label("order_id"),
                 (literal("f:") + cast(d.c.operacion_id, String)).label("group_key"),
             ]
