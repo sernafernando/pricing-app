@@ -480,8 +480,13 @@
   margin-top: 0.5rem;
 }
 
-.btnGuardar:hover {
+.btnGuardar:hover:not(:disabled) {
   background: #16a34a;
+}
+
+.btnGuardar:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .offsetsLista {
@@ -1422,4 +1427,69 @@
 
 .totalCard .notaSinCosto {
   margin-top: var(--spacing-sm);
+}
+
+/* ModalEditarCosto: where the prefilled FX comes from, and the current rate legend */
+.tcAyuda {
+  margin: 0.35rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.tcAviso {
+  margin: 0.35rem 0 0;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.8rem;
+  color: var(--tone-warning-fg);
+  background: var(--tone-warning-bg);
+  border: 1px solid var(--tone-warning-border);
+  border-radius: 4px;
+}
+
+/* ModalEditarCosto: above the side panel (--z-sticky) and the top bar (--z-fixed - 1); the body scrolls and the
+   footer keeps Guardar / Cancelar visible on short screens. Other modals here keep .modalOverlay / .modal as is. */
+.costoOverlay {
+  z-index: var(--z-modal);
+  padding: 1rem;
+}
+
+.costoModal {
+  display: flex;
+  flex-direction: column;
+  max-width: 700px;
+  width: 100%;
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  overflow: hidden;
+}
+
+.modal .costoTitulo {
+  margin: 0;
+  padding: 1.25rem 1.5rem 0.75rem;
+}
+
+.costoModal > .error {
+  margin: 0 1.5rem 0.75rem;
+}
+
+.costoCuerpo {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 1.5rem 1rem;
+}
+
+.costoPie {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.75rem 1.5rem;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-primary);
+}
+
+.costoPie .btnGuardar,
+.costoPie .btnCancelar {
+  flex: 1;
+  margin-top: 0;
 }
