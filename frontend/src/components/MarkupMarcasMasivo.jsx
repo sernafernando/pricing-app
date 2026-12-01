@@ -66,13 +66,13 @@ export default function MarkupMarcasMasivo({ seleccion, visibles, onSeleccionar,
       </span>
       <button
         type="button"
-        className="btn-tesla outline sm"
+        className="btn-tesla ghost sm"
         onClick={() => onSeleccionar(visibles)}
         disabled={visibles.length === 0}
       >
         Seleccionar filtradas ({visibles.length})
       </button>
-      <button type="button" className="btn-tesla outline sm" onClick={seleccionarTodas} disabled={cargandoTodas}>
+      <button type="button" className="btn-tesla ghost sm" onClick={seleccionarTodas} disabled={cargandoTodas}>
         Seleccionar todas
       </button>
       <button type="button" className="btn-tesla ghost sm" onClick={onLimpiar} disabled={cantidad === 0}>
