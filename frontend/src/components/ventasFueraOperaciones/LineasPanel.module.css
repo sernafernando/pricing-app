@@ -94,3 +94,11 @@
   composes: btn-tesla outline-subtle-primary xs from '../../styles/buttons-tesla.css';
   gap: 4px;
 }
+
+/* Sell out cell (sell-out-ventas-fuera): the ARS amount, the USD part and the pending count stacked, right-aligned. */
+.sellOut {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}

@@ -55,6 +55,8 @@ from app.models.offset_grupo_filtro import OffsetGrupoFiltro
 from app.models.producto import ProductoERP
 from app.models.sell_out import SellOutCampana, SellOutCampanaGrupo
 from app.services.combos.ventas import Parte, partes_de_combos, repartir, unidades_de
+from app.services.ventas_fuera_pdf.costo_erp import lineas_de_combo_desglosado
+from app.services.ventas_fuera_pdf.ventas import CANAL as CANAL_FUERA
 from app.services.sell_in.costing import VENTAS_FACTURADAS, resolver_objetivos, unidades_firmadas, utc_date
 
 
@@ -71,6 +73,8 @@ class Venta:
     precio_con_iva: bool = False
     # ML only: current official store of the publication (`mla`); None = sin_tienda / unknown / fuera|tn
     store_id: Optional[int] = None
+    # fuera only: the customer (`VentasPdf.cust_id`); a return without target frees only its sales (`tope`, 4a)
+    cliente: Optional[str] = None
 
 
 def stores_por_mla(db: Session, mlas: Set[str]) -> Dict[str, Optional[int]]:
@@ -324,19 +328,34 @@ def ventas(db: Session, item_ids: Set[int], desde: date, hasta: date, con_tienda
             model.fecha_venta >= inicio,
             model.fecha_venta <= fin,
         )
+        rows = list(rows)
+        # fuera: a combo whose document brings its breakdown counts no units, its components do (4b, like costing).
+        desglosadas = (
+            lineas_de_combo_desglosado(db, [r[0] for r in rows if r[1] in combos]) if canal == CANAL_FUERA else set()
+        )
         devoluciones = []
         for ref, item_id, fecha, signo, cantidad, cust_id, monto, costo in rows:
+            if ref in desglosadas:
+                continue
             unidades = unidades_firmadas(signo, cantidad)
+            cliente = cust_id if canal == CANAL_FUERA else None
             if unidades > 0:
                 costo_unit = _por_unidad(costo, unidades, _positivo)
                 precio_unit = _por_unidad(monto, unidades, _no_negativo)
-                salida.append(Venta(canal, ref, item_id, utc_date(fecha), unidades, None, costo_unit, precio_unit))
+                salida.append(
+                    Venta(
+                        canal, ref, item_id, utc_date(fecha), unidades, None, costo_unit, precio_unit, cliente=cliente
+                    )
+                )
             elif unidades < 0:
                 devoluciones.append((ref, item_id, utc_date(fecha), unidades, cust_id))
         objetivos = resolver_objetivos(db, model, devoluciones)
-        for ref, item_id, fecha, unidades, _ in devoluciones:
+        for ref, item_id, fecha, unidades, cust_id in devoluciones:
             objetivo = objetivos.get(ref)
-            salida.append(Venta(canal, ref, item_id, fecha, unidades, (canal, objetivo) if objetivo else None))
+            cliente = cust_id if canal == CANAL_FUERA else None
+            salida.append(
+                Venta(canal, ref, item_id, fecha, unidades, (canal, objetivo) if objetivo else None, cliente=cliente)
+            )
     return [suya for venta in salida for suya in _de_componentes(venta, combos, item_ids)]
 
 

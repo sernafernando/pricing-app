@@ -15,8 +15,11 @@ import pytest
 from sqlalchemy import Engine
 from sqlalchemy.orm import sessionmaker
 
+from sqlalchemy import text
+
 from app.services.sell_out import queue as sell_out_queue
 from app.services.sell_out.asignacion import recalcular
+from tests.services.sell_in import _world as wi
 from tests.services.sell_out import _world as w
 
 pytestmark = pytest.mark.postgres
@@ -95,6 +98,111 @@ class TestCredito:
         _recalcular(engine, campana)
 
         assert _filas(engine, campana) == [("fuera", pdf, 2, Decimal("200.00"))]
+
+
+def _otra_linea(engine: Engine, ref: int, item_id: int, cantidad: int, precio: Decimal = Decimal("0")) -> int:
+    """One more line on the document of PDF line `ref` (signed like it), as GBP prints a combo with its breakdown."""
+    with engine.begin() as conn:
+        operacion, signo = conn.execute(
+            text("SELECT operacion_id, sign(cantidad) FROM ventas_fuera_operacion_lineas WHERE id = :r"), {"r": ref}
+        ).one()
+        nuevo = ref + 500_000  # clear of the world's own line ids (`venta`)
+        conn.execute(
+            text(
+                "INSERT INTO ventas_fuera_operacion_lineas (id, operacion_id, renglon, codigo, articulo, cantidad, "
+                "moneda, precio, precio_costo, precio_costo_pp, item_id) "
+                "VALUES (:id, :o, 2, :cod, 'Articulo demo', :q, 'ARS', :p, 0, 0, :i)"
+            ),
+            {
+                "id": nuevo,
+                "o": operacion,
+                "cod": f"C{item_id}",
+                "q": cantidad * signo,
+                "p": precio * signo,
+                "i": item_id,
+            },
+        )
+    return nuevo
+
+
+class TestDevolucionSinObjetivo:
+    """Diagnosis 4a (NB 4766, Nc B 2484): a fuera credit note whose customer has more than one earlier invoice of the
+    product has no target; it frees units only from that customer's earlier fuera sales, never an ML sale."""
+
+    def test_it_never_frees_an_ml_sale_when_its_customer_holds_nothing(self, engine: Engine) -> None:
+        campana = w.campana(engine, [w.grupo(engine, [TP])], tope_unidades=1)
+        ml = w.venta(engine, "ml", 2964, 1, D(2026, 11, 2))
+        w.venta(engine, "fuera", 2964, 1, D(2026, 11, 3), cliente=101)
+        w.venta(engine, "fuera", 2964, 1, D(2026, 11, 3), cliente=101)
+        w.venta(engine, "fuera", 2964, 1, D(2026, 11, 4), signo=-1, cliente=101)
+
+        _recalcular(engine, campana)
+
+        assert _filas(engine, campana) == [("ml", ml, 1, Decimal("10.00"))]
+
+    def test_it_frees_its_own_customers_latest_fuera_sale(self, engine: Engine) -> None:
+        campana = w.campana(engine, [w.grupo(engine, [TP])])
+        primera = w.venta(engine, "fuera", 2964, 1, D(2026, 11, 2), cliente=101)
+        w.venta(engine, "fuera", 2964, 1, D(2026, 11, 3), cliente=101)
+        ml = w.venta(engine, "ml", 2964, 1, D(2026, 11, 4))
+        otro = w.venta(engine, "fuera", 2964, 1, D(2026, 11, 4), cliente=202)
+        w.venta(engine, "fuera", 2964, 1, D(2026, 11, 5), signo=-1, cliente=101)
+
+        _recalcular(engine, campana)
+
+        assert sorted(_filas(engine, campana)) == sorted(
+            [
+                ("fuera", primera, 1, Decimal("10.00")),
+                ("ml", ml, 1, Decimal("10.00")),
+                ("fuera", otro, 1, Decimal("10.00")),
+            ]
+        )
+
+
+class TestComboDesglosado:
+    """Diagnosis 4b: GBP prints a combo at $0 with its components on the same document; like costing (owner L19,
+    `costo_erp.combos_desglosados`) the combo line counts no units, its components do."""
+
+    def test_a_combo_line_broken_down_on_its_document_counts_no_units(self, engine: Engine) -> None:
+        wi.combo(engine, 2270, {2964: 1})
+        try:
+            campana = w.campana(engine, [w.grupo(engine, [{"item_id": 2964}])])
+            combo = w.venta(engine, "fuera", 2270, 1, D(2026, 11, 2), precio=Decimal("0"))
+            componente = _otra_linea(engine, combo, 2964, 1, Decimal("54298.64"))
+
+            _recalcular(engine, campana)
+
+            assert _filas(engine, campana) == [("fuera", componente, 1, Decimal("10.00"))]
+        finally:
+            w.execute(engine, "DELETE FROM combo_componentes WHERE combo_item_id = 2270")
+
+    def test_a_credit_note_with_the_same_breakdown_nets_it(self, engine: Engine) -> None:
+        wi.combo(engine, 2270, {2964: 1})
+        try:
+            campana = w.campana(engine, [w.grupo(engine, [{"item_id": 2964}])])
+            for dia in (2, 3):
+                combo = w.venta(engine, "fuera", 2270, 1, D(2026, 11, dia), precio=Decimal("0"), cliente=101)
+                _otra_linea(engine, combo, 2964, 1, Decimal("54298.64"))
+            nc = w.venta(engine, "fuera", 2270, 1, D(2026, 11, 4), signo=-1, precio=Decimal("0"), cliente=101)
+            _otra_linea(engine, nc, 2964, 1, Decimal("54298.64"))
+
+            _recalcular(engine, campana)
+
+            assert [(canal, u) for canal, _, u, _ in _filas(engine, campana)] == [("fuera", 1)]
+        finally:
+            w.execute(engine, "DELETE FROM combo_componentes WHERE combo_item_id = 2270")
+
+    def test_a_combo_sold_alone_still_counts_its_components(self, engine: Engine) -> None:
+        wi.combo(engine, 2270, {2964: 1})
+        try:
+            campana = w.campana(engine, [w.grupo(engine, [{"item_id": 2964}])])
+            combo = w.venta(engine, "fuera", 2270, 1, D(2026, 11, 2))
+
+            _recalcular(engine, campana)
+
+            assert _filas(engine, campana) == [("fuera", combo, 1, Decimal("10.00"))]
+        finally:
+            w.execute(engine, "DELETE FROM combo_componentes WHERE combo_item_id = 2270")
 
 
 class TestCola:

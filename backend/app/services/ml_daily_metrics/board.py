@@ -1281,7 +1281,8 @@ class Board:
         return canal_of(r["c_ml_sold"], r["c_fuera_sold"], r["c_ml"], r["c_fuera"])
 
     def _sell_line_sums(self, lines: Any) -> Tuple[Any, List[Any]]:
-        """Sell out per sold line (`venta_ref` = its `item_row_id`, channel 'ml'): `(the lines joined to it, its
+        """Sell out per sold line (`venta_ref` = its `item_row_id`, under the line's own channel: 'ml', or 'fuera'
+        for a fuera line, whose `item_row_id` is its PDF line id; diagnosis 4c): `(the lines joined to it, its
         sums)`. A line's sell out is in ARS like the sell-out screen (`resumen.ARS_FILA`); a USD row without its rate
         leaves the line's sell out unknown (pending, never partial nor 0), a campaign whose rate is still an estimate
         makes it estimated. Only the lines inside Total Gauss count (a line whose Total Gauss is not known yet, or
@@ -1293,6 +1294,7 @@ class Board:
         estimado = and_(campana.moneda == "USD", campana.tc_modo == "al_cobro", campana.tipo_cambio.is_(None))
         sell_out = (
             select(
+                so.canal,
                 so.venta_ref,
                 case(
                     (sin_tasa > 0, None), else_=func.sum(case((campana.moneda == "ARS", so.monto), else_=ARS_FILA))
@@ -1301,11 +1303,12 @@ class Board:
                 func.sum(case((estimado, 1), else_=0)).label("estimados"),
             )
             .join(campana, campana.id == so.campana_id)
-            .where(so.canal == "ml")
-            .group_by(so.venta_ref)
+            .where(so.canal.in_(("ml", "fuera")))
+            .group_by(so.canal, so.venta_ref)
             .subquery("line_sell_out")
         )
-        joined = lines.outerjoin(sell_out, sell_out.c.venta_ref == lines.c.item_row_id)
+        canal = case((lines.c.mla == fuera.FUERA_MLA, literal("fuera")), else_=literal("ml"))
+        joined = lines.outerjoin(sell_out, and_(sell_out.c.venta_ref == lines.c.item_row_id, sell_out.c.canal == canal))
         # A line with a KNOWN Total Gauss -- a real 0 included -- takes its sell out (audit A3).
         in_gauss, in_markup = lines.c.tg_known, lines.c.mcosto > 0
         sell_out_ars = func.coalesce(sell_out.c.ars, 0)

@@ -93,6 +93,24 @@ def combos_desglosados(
     return desglosados
 
 
+def lineas_de_combo_desglosado(db: Session, lineas: Iterable[int]) -> set[int]:
+    """Which of the PDF line ids `lineas` are a combo whose document brings its breakdown (owner L19,
+    `combos_desglosados`): those count no units in sell out either (diagnosis 4b), their component lines do. One query
+    for the documents' products, one for the bill of materials."""
+    ids = sorted({int(i) for i in lineas})
+    if not ids:
+        return set()
+    LN = VentaFueraOperacionLinea
+    propias = select(LN.operacion_id).where(LN.id.in_(ids))
+    filas = db.execute(select(LN.id, LN.operacion_id, LN.item_id).where(LN.operacion_id.in_(propias))).all()
+    por_operacion: dict[int, list[Optional[int]]] = {}
+    for _, operacion_id, item_id in filas:
+        por_operacion.setdefault(operacion_id, []).append(item_id)
+    desglosados = combos_desglosados(db, por_operacion, origen="sell_out")
+    pedidas = set(ids)
+    return {i for i, op, item in filas if i in pedidas and item in desglosados[op]}
+
+
 def precio_costo(costo_unitario: Optional[Decimal], cantidad: Decimal) -> Decimal:
     """The line's Precio Costo: unit cost x `cantidad`, to the cent (a credit note's negative quantity stays)."""
     if costo_unitario is None:

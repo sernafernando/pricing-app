@@ -415,6 +415,43 @@ class TestFuera:
         assert august["kpis"]["units"]["value"] == 1
 
 
+class TestFueraSellOut:
+    """Owner: "Las métricas de ventas por fuera no tienen el sell out [...] en ambos lados tienen que aparecer". A fuera
+    line takes what the allocator credited to it (`sell_out_consumos`, canal 'fuera', `venta_ref` = the PDF line id),
+    exactly like an ML line takes its own (diagnosis 4c: the join read canal 'ml' only); never another channel's row
+    with the same number."""
+
+    def _seed(self, db) -> int:
+        _products(db)
+        _doc(db, date(2026, 9, 10), "2420", [_monitor("2000", "1600", cantidad="2")])
+        linea = db.execute(text("SELECT max(id) FROM ventas_fuera_operacion_lineas")).scalar_one()
+        db.execute(
+            text("INSERT INTO sell_out_consumos VALUES (1, 'fuera', :r, 50, NULL), (1, 'ml', :r, 7000, NULL)"),
+            {"r": linea},
+        )
+        return linea
+
+    @pytest.mark.parametrize("canal", ["fuera", "todo"])
+    def test_a_fuera_line_shows_its_sell_out_and_the_figures_c_so(self, client, db, canal):
+        self._seed(db)
+
+        body = _get(client, canal=canal)
+
+        (row,) = body["rows"]
+        # Total Gauss 2000 - 1600 x 1.065 = 296; c/ SO = 296 + 50.
+        assert (row["sell_in_out"]["sell_out"], row["sell_in_out"]["total_gauss"]) == (50.0, 346.0)
+        assert row["sell_in_out"]["markup_pct"] is not None
+        assert (body["kpis"]["sell_in_out"]["sell_out"], body["kpis"]["sell_in_out"]["total_gauss"]) == (50.0, 346.0)
+
+    def test_ml_never_reads_a_fuera_sell_out(self, client, db):
+        self._seed(db)
+        _ml_sale(db, MONITOR, "MLA9001", date(2026, 9, 5))
+
+        (row,) = _get(client, canal="ml")["rows"]
+
+        assert row["sell_in_out"]["sell_out"] is None
+
+
 class TestVentaWithVat:
     """S11: Venta of a fuera line carries VAT like the ML Venta: the product's `productos_erp.iva`, or the rate its
     document's header Importe leaves for the lines without product. Total Gauss and markup stay without VAT."""

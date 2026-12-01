@@ -10,6 +10,8 @@ Read only, from what the allocator wrote, for any channel (`venta_ref` is the ch
   sell-out screen (`resumen.monto_ars`). A USD row without its rate leaves it unknown (None), never a
   partial sum, and makes it `sell_out_estimado`, as does an `al_cobro` campaign whose rate is not set
   yet (`resumen.ars_estimado`).
+- `sell_out_usd`: the part credited by USD campaigns, in USD as they wrote it (None when no USD campaign credited
+  the sale): the screens show it next to the ARS, like a USD cost.
 A sale without sell out rows is not in the result. One query for the whole page, whatever its size.
 """
 
@@ -31,10 +33,11 @@ from app.services.sell_out import resumen
 class MontosVenta:
     sell_out_ars: Optional[Decimal] = None
     sell_out_estimado: Optional[bool] = None
+    sell_out_usd: Optional[Decimal] = None
 
 
 def _sell_out(db: Session, canal: str, refs: List[int]) -> Dict[int, tuple]:
-    """`{venta_ref: (sell_out_ars, estimado)}`, from one row per sale and campaign."""
+    """`{venta_ref: (sell_out_ars, estimado, sell_out_usd)}`, from one row per sale and campaign."""
     t = SellOutConsumo
     rows = (
         db.query(
@@ -51,13 +54,19 @@ def _sell_out(db: Session, canal: str, refs: List[int]) -> Dict[int, tuple]:
     por_venta: Dict[int, List[tuple]] = defaultdict(list)
     for ref, campana, monto, monto_ars_fila, sin_tasa in rows:
         ars = resumen.monto_ars(campana, Decimal(monto), [monto_ars_fila], int(sin_tasa))
-        por_venta[int(ref)].append((ars, resumen.ars_estimado(campana)))
+        usd = Decimal(monto) if campana.moneda == "USD" else None
+        por_venta[int(ref)].append((ars, resumen.ars_estimado(campana), usd))
     salida = {}
     for ref, campanas in por_venta.items():
-        montos = [ars for ars, _ in campanas]
+        montos = [ars for ars, _, _ in campanas]
         desconocido = any(ars is None for ars in montos)
         total = None if desconocido else sum(montos, Decimal(0))
-        salida[ref] = (total, desconocido or any(estimado for _, estimado in campanas))
+        usds = [usd for _, _, usd in campanas if usd is not None]
+        salida[ref] = (
+            total,
+            desconocido or any(estimado for _, estimado, _ in campanas),
+            sum(usds, Decimal(0)) if usds else None,
+        )
     return salida
 
 
@@ -67,8 +76,8 @@ def montos_por_venta(db: Session, canal: str, refs: Iterable[int]) -> Dict[int, 
     if not refs:
         return {}
     return {
-        ref: MontosVenta(sell_out_ars=ars, sell_out_estimado=estimado)
-        for ref, (ars, estimado) in _sell_out(db, canal, refs).items()
+        ref: MontosVenta(sell_out_ars=ars, sell_out_estimado=estimado, sell_out_usd=usd)
+        for ref, (ars, estimado, usd) in _sell_out(db, canal, refs).items()
     }
 
 
@@ -82,8 +91,11 @@ def sumar(partes: Iterable[Optional[MontosVenta]]) -> Optional[MontosVenta]:
     con_sell_out = [p for p in partes if p.sell_out_estimado is not None]
     sell_out_ars = None
     estimado = None
+    usds = [p.sell_out_usd for p in partes if p.sell_out_usd is not None]
     if con_sell_out:
         estimado = any(p.sell_out_estimado for p in con_sell_out)
         if not any(p.sell_out_ars is None for p in con_sell_out):
             sell_out_ars = sum((p.sell_out_ars for p in con_sell_out), Decimal(0))
-    return MontosVenta(sell_out_ars=sell_out_ars, sell_out_estimado=estimado)
+    return MontosVenta(
+        sell_out_ars=sell_out_ars, sell_out_estimado=estimado, sell_out_usd=sum(usds, Decimal(0)) if usds else None
+    )

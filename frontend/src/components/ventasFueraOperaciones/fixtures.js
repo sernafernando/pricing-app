@@ -15,6 +15,12 @@ const linea = (overrides) => ({
   sin_producto: false,
   sin_producto_causa: null,
   override: null,
+  sell_out_ars: null,
+  sell_out_usd: null,
+  sell_out_estimado: null,
+  sell_out_pendiente: false,
+  total_gauss_sell: null,
+  markup_sell: null,
   ...overrides,
 });
 
@@ -38,6 +44,13 @@ export const OPERACION_MIXTA = {
   markup: 34.1,
   sin_producto_lineas: 1,
   revisar_lineas: 1,
+  // Sell out (sell-out-ventas-fuera): line 1 credited by a USD campaign, line 3 waiting for its cost.
+  sell_out_ars: 3060,
+  sell_out_usd: 3,
+  sell_out_estimado: false,
+  total_gauss_sell: 28510,
+  markup_sell: 38.2,
+  sell_out_pendientes: 1,
   lineas: [
     linea({
       id: 9001,
@@ -57,6 +70,11 @@ export const OPERACION_MIXTA = {
       marca: 'MarcaDemo',
       categoria: 'Monitores',
       override: { estado: 'aplicado', costo_unitario: 22365, item_id: null, usuario: 'Operador Demo', updated_at: '2026-11-13T10:20:00' },
+      sell_out_ars: 3060,
+      sell_out_usd: 3,
+      sell_out_estimado: false,
+      total_gauss_sell: 18330,
+      markup_sell: 41.3,
     }),
     linea({
       id: 9002,
@@ -91,6 +109,7 @@ export const OPERACION_MIXTA = {
       marca: 'OtraMarca',
       categoria: 'Periféricos',
       override: { estado: 'revisar', costo_unitario: 5000, item_id: 7002, usuario: 'Operador Demo', updated_at: '2026-11-10T09:00:00' },
+      sell_out_pendiente: true,
     }),
   ],
 };
@@ -191,6 +210,12 @@ export const LISTADO = {
     sin_producto_lineas: 2,
     sin_producto_venta: 23000,
     revisar_lineas: 1,
+    sell_out_ars: 3060,
+    sell_out_usd: 3,
+    sell_out_estimado: false,
+    total_gauss_sell: 26095,
+    markup_sell: 40.2,
+    sell_out_pendientes: 1,
   },
   facets: {
     empresas: [
@@ -206,7 +231,18 @@ export const LISTADO = {
 };
 
 /** The same list as a user without `ventas_fuera.ver_ganancia` gets it: Total Gauss and markup are null. */
-const sinGanancia = (registro) => ({ ...registro, total_gauss: null, markup: null });
+// Without ventas_fuera.ver_ganancia the API sends every profit figure null, the sell out included.
+const sinGanancia = (registro) => ({
+  ...registro,
+  total_gauss: null,
+  markup: null,
+  sell_out_ars: null,
+  sell_out_usd: null,
+  sell_out_estimado: null,
+  total_gauss_sell: null,
+  markup_sell: null,
+  ...('sell_out_pendiente' in registro ? { sell_out_pendiente: false } : { sell_out_pendientes: 0 }),
+});
 export const LISTADO_SIN_GANANCIA = {
   ...LISTADO,
   totales: sinGanancia(LISTADO.totales),

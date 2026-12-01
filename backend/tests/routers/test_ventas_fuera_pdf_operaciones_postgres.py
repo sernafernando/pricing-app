@@ -222,6 +222,13 @@ class TestListado:
             "sin_producto_lineas": 3,
             "sin_producto_venta": 800.0,
             "revisar_lineas": 0,
+            # sell-out-ventas-fuera: additive, nothing credited here (no campaign), so empty, never 0.
+            "sell_out_ars": None,
+            "sell_out_usd": None,
+            "sell_out_estimado": None,
+            "total_gauss_sell": None,
+            "markup_sell": None,
+            "sell_out_pendientes": 0,
         }
         assert body["facets"] == {"empresas": [EMPRESA], "vendedores": [DOS, UNO]}
 

@@ -451,7 +451,19 @@ class OverrideResponse(BaseModel):
     updated_at: Optional[datetime]
 
 
-class LineaListadoResponse(BaseModel):
+class SellOutListado(BaseModel):
+    """The sell out of a line, a document or the totals (`listado` module docstring): ARS (null while a USD row has
+    no rate), the USD campaigns' part, estimated while an `al_cobro` rate is not set, and Total / markup c/ SO as
+    Métricas computes them. All null without `ventas_fuera.ver_ganancia` or when nothing applies."""
+
+    sell_out_ars: Optional[float] = None
+    sell_out_usd: Optional[float] = None
+    sell_out_estimado: Optional[bool] = None
+    total_gauss_sell: Optional[float] = None
+    markup_sell: Optional[float] = None
+
+
+class LineaListadoResponse(SellOutListado):
     """A line: `costo` on the chosen basis; `total_gauss` / `markup` (%) null when the line is not ARS or has no cost,
     or without `ventas_fuera.ver_ganancia`; `precio_costo` the ERP cost list's (or a manual cost),
     `precio_costo_pdf` the PDF's "Precio Costo", only as a reference (vpf-costo-d-erp)."""
@@ -476,9 +488,11 @@ class LineaListadoResponse(BaseModel):
     sin_producto: bool
     sin_producto_causa: Optional[Literal["sin_codigo_manual", "sin_codigo", "codigo_no_encontrado"]]
     override: Optional[OverrideResponse]
+    # A percentage campaign skips the line while its base (cost) is unknown: its sell out is pending, never 0.
+    sell_out_pendiente: bool = False
 
 
-class OperacionListadoResponse(BaseModel):
+class OperacionListadoResponse(SellOutListado):
     id: int
     fecha: date
     empresa: str
@@ -498,10 +512,11 @@ class OperacionListadoResponse(BaseModel):
     markup: Optional[float]
     sin_producto_lineas: int
     revisar_lineas: int
+    sell_out_pendientes: int = 0
     lineas: list[LineaListadoResponse]
 
 
-class TotalesListado(BaseModel):
+class TotalesListado(SellOutListado):
     documentos: int
     lineas: int
     unidades: float
@@ -512,6 +527,7 @@ class TotalesListado(BaseModel):
     sin_producto_lineas: int
     sin_producto_venta: float
     revisar_lineas: int
+    sell_out_pendientes: int = 0
 
 
 class FacetsListado(BaseModel):

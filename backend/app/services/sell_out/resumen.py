@@ -126,16 +126,56 @@ def _pendientes_base(db: Session, campanas: List[SellOutCampana]) -> Dict[int, i
     for c in porcentaje:
         alcanzados = productos.get(c.id, {})
         scope = scopes.get(c.id)
-        salida[c.id] = sum(
-            1
-            for v in ventas
-            if v.item_id in alcanzados
-            and alcance.en_campana(c, v)
-            and tienda_scope.alcanza(scope, v.canal, v.store_id)
-            and asignacion.base_desconocida(c, v)
-            and not asignacion.excluida(c, v, overrides)
-        )
+        salida[c.id] = sum(1 for v in ventas if _espera_base(c, v, alcanzados, scope, overrides))
     return salida
+
+
+def _espera_base(c: SellOutCampana, v: alcance.Venta, alcanzados, scope, overrides) -> bool:
+    """`v` is a sale `c` reaches and skips while its base is unknown, with the allocator's own tests (scope,
+    `asignacion.base_desconocida`, `asignacion.excluida`)."""
+    return (
+        v.item_id in alcanzados
+        and alcance.en_campana(c, v)
+        and tienda_scope.alcanza(scope, v.canal, v.store_id)
+        and asignacion.base_desconocida(c, v)
+        and not asignacion.excluida(c, v, overrides)
+    )
+
+
+def ventas_esperando_base(db: Session, canal: str, refs: Iterable[int], desde: date, hasta: date) -> Set[int]:
+    """Which of the `canal` sales `refs`, dated `desde`..`hasta`, an active percentage campaign skips while their base
+    (the cost, or the price) is unknown: their sell out is pending, never 0 (the Operaciones por fuera list). The same
+    rule as each campaign's `pendientes_base`; a handful of queries, none when no such campaign overlaps the dates."""
+    refs = set(refs)
+    if not refs:
+        return set()
+    porcentaje = (
+        db.query(SellOutCampana)
+        .filter(
+            SellOutCampana.estado == "activa",
+            SellOutCampana.tipo == "porcentaje",
+            SellOutCampana.fecha_desde <= hasta,
+            SellOutCampana.fecha_hasta >= desde,
+        )
+        .all()
+    )
+    productos = alcance.productos(db, [c.id for c in porcentaje])
+    items = {item for alcanzados in productos.values() for item in alcanzados}
+    if not items:
+        return set()
+    scopes = tienda_scope.scopes_de(db, porcentaje)
+    ventas = [
+        v
+        for v in alcance.ventas(db, items, desde, hasta, tienda_scope.necesita_tiendas(scopes.values()))
+        if v.canal == canal and v.venta_ref in refs
+    ]
+    overrides = asignacion.overrides_de(db, {v.item_id for v in ventas})
+    return {
+        v.venta_ref
+        for c in porcentaje
+        for v in ventas
+        if _espera_base(c, v, productos.get(c.id, {}), scopes.get(c.id), overrides)
+    }
 
 
 def _recalculos(db: Session, ids: List[int]) -> Tuple[Dict[int, SellOutDirty], set]:

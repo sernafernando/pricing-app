@@ -55,9 +55,29 @@ El resultado muestra la empresa, los vendedores, el rango, los comprobantes por 
 **Operaciones por Fuera** (**Reportes → Operaciones por Fuera**) es la lista de las ventas cargadas desde los PDF, comprobante por comprobante, como la de **Ventas ML**. Pide el mismo permiso que ver las métricas por fuera (ventas_fuera.ver_metricas_pdf).
 
 1. Elegí el período. Podés buscar por cliente, artículo, código o número de comprobante, y filtrar por **Empresa**, **Vendedor**, **Tipo** (Fc, Nc, Nd), **Sin producto** y **Revisar**.
-2. Arriba ves los totales de lo filtrado: comprobantes, unidades, venta, costo, Total Gauss, markup, líneas sin producto y líneas a revisar. Con **Costo D / Costo** elegís qué costo usar, igual que en Métricas.
+2. Arriba ves los totales de lo filtrado: comprobantes, unidades, venta, costo, Total Gauss, markup, **Sell out**, **Total c/ SO**, **Markup c/ SO**, líneas sin producto y líneas a revisar. Con **Costo D / Costo** elegís qué costo usar, igual que en Métricas.
 3. Cada fila es un comprobante, con sus marcas: **Nc**, **Cheque** (con el recargo financiero), cuántas líneas **sin producto** tiene y cuántas **a revisar**.
-4. Tocá un comprobante para ver sus líneas al costado: artículo, producto, cantidad, precio, costo, Total Gauss y markup.
+4. Tocá un comprobante para ver sus líneas al costado: artículo, producto, cantidad, precio, costo, Total Gauss, markup, **Sell out**, **Total c/ SO** y **Markup c/ SO**.
+
+### Sell out de las ventas por fuera
+
+Con el permiso de ver la ganancia (ventas_fuera.ver_ganancia), el sell out que las campañas le dieron a cada venta por fuera se ve en los dos lados:
+
+- En **Métricas** con el canal **Por fuera** o **Todo**: las columnas **Sell out**, **Total c/ SO** y **Markup c/ SO** y las tarjetas de arriba, igual que para las ventas de Mercado Libre.
+- En **Operaciones por Fuera**: en cada línea, en cada comprobante (la suma de sus líneas con costo, como en Métricas) y en los totales.
+
+Cómo se lee:
+
+- El sell out está en pesos, como en **Ventas ML**. Si lo dio una campaña en dólares, debajo se ve la parte en dólares (por ejemplo `USD 380,00`). Con **≈** adelante, el tipo de cambio de la campaña todavía es estimado; **a definir** quiere decir que la campaña en dólares todavía no tiene tipo de cambio.
+- **Total c/ SO** = Total Gauss + sell out. **Markup c/ SO** = (ganancia + sell out) / costo. El sell out se suma a la ganancia, nunca se resta del costo.
+- **pendiente**: la línea no tiene costo y una campaña por % del costo lo necesita para calcular el sell out. Nunca se muestra como $ 0. Cuando la línea tiene costo (corregila con **Costo**), el sell out se calcula solo. El comprobante y los totales cuentan cuántas líneas están pendientes.
+- Si no se ve nada (—), ninguna campaña le dio sell out a esa línea.
+
+Cómo cuenta el sell out una venta por fuera:
+
+- **El tope de una campaña es uno solo para todos los canales**: se descuenta en el orden de las ventas, sean de Mercado Libre o por fuera. Con un tope de 70 unidades, si primero se venden 70 por Mercado Libre, a las ventas por fuera no les toca ninguna, y al revés.
+- **Una nota de crédito por fuera** devuelve las unidades de la factura que anula. Si el cliente tiene varias facturas de ese producto y no se sabe cuál anula, devuelve las de la factura por fuera más reciente de **ese mismo cliente**; nunca las de una venta de Mercado Libre ni las de otro cliente. Si ese cliente no tiene ninguna con sell out, no devuelve nada. Lo que devuelve queda libre para la venta siguiente de cualquier canal.
+- **Combos**: si el comprobante trae el combo y también **todos** sus componentes, la línea del combo no cuenta unidades (son las de los componentes), igual que con el costo. Así una notebook facturada como "combo + notebook" cuenta una sola vez.
 
 ### Por qué hay líneas sin producto
 

@@ -3,6 +3,7 @@ import { StatusPill, TableShell } from '../kit';
 import { formatPct } from '../kit/kpiFormat';
 import { comprobante, dinero, entero, fecha } from '../ventasFueraPdf/formato';
 import { CAUSAS_SIN_PRODUCTO, ORIGEN_PRODUCTO } from '../../utils/ventasFueraOperaciones';
+import SellOutCelda from './SellOutCelda';
 import styles from './LineasPanel.module.css';
 
 const enRevision = (linea) => linea.override_estado === 'revisar' || linea.override?.estado === 'revisar';
@@ -118,6 +119,10 @@ export default function LineasPanel({
       ? [
           { key: 'total_gauss', fit: true, header: 'Total Gauss', width: 120, align: 'right', render: (l) => dinero(l.total_gauss) },
           { key: 'markup', fit: true, header: 'Markup', width: 80, align: 'right', render: (l) => formatPct(l.markup) },
+          // sell-out-ventas-fuera: the sell out credited to the line and the figures with it, as Métricas names them.
+          { key: 'sell_out', fit: true, header: 'Sell out', width: 120, align: 'right', render: (l) => <SellOutCelda registro={l} /> },
+          { key: 'total_gauss_sell', fit: true, header: 'Total c/ SO', width: 120, align: 'right', render: (l) => dinero(l.total_gauss_sell) },
+          { key: 'markup_sell', fit: true, header: 'Markup c/ SO', width: 90, align: 'right', render: (l) => formatPct(l.markup_sell) },
         ]
       : []),
   ];
