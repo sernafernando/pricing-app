@@ -49,6 +49,10 @@ export function useProductosKeyboard({
       toggles.setWebTransfTemp({
         participa: producto.participa_web_transferencia || false,
         porcentaje: producto.porcentaje_markup_web || 6.0,
+        // Same shape as the click path (useProductosToggles): without these the editor's checkboxes start
+        // uncontrolled and "preservar" is sent as undefined.
+        preservar: producto.preservar_porcentaje_web || false,
+        sigue: producto.web_transf_sigue_clasica !== false,
       });
     } else if (columna === 'cuotas_3') {
       editing.iniciarEdicionCuota(producto, '3');

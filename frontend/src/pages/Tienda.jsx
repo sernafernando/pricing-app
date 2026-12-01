@@ -28,7 +28,7 @@ import CostoSiCell from '../components/CostoSiCell';
 import SellInOutLine from '../components/SellInOutLine';
 import { tiendaSellInOutDe } from '../utils/tiendaSellInOut';
 import { costoSiArs } from '../utils/tiendaGremio';
-import { DollarSign, BarChart3, Check, X, RotateCcw, Ban, CreditCard } from 'lucide-react';
+import { DollarSign, BarChart3, Check, X, RotateCcw, Ban, CreditCard, Pin } from 'lucide-react';
 
 // The list cost in its own currency, as Productos writes it (CostoCell).
 const formatCostoLista = (monto, moneda) => `${moneda} $${monto?.toFixed(2)}`;
@@ -2023,7 +2023,12 @@ export default function Tienda() {
                                 ✓ {p.markup_web_real ? `${p.markup_web_real.toFixed(2)}%` : '-'}
                                 {p.preservar_porcentaje_web && <span className="ml-4 text-sm">🔒</span>}
                                 {p.web_transf_sigue_clasica === false && (
-                                  <span className="ml-4 text-sm" title="Precio fijo: no sigue a la clásica">📌</span>
+                                  <Pin
+                                    size={12}
+                                    className="ml-4"
+                                    aria-label="Precio fijo: no sigue a la clásica"
+                                    title="Precio fijo: no sigue a la clásica"
+                                  />
                                 )}
                               </div>
                               <div className="web-transf-porcentaje">

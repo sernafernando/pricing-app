@@ -134,8 +134,9 @@ def test_recompute_waits_for_a_clasica_edit_and_uses_the_new_clasica(pg: Engine)
 
 
 def test_worker_pass_commits_by_chunks_and_saves_the_signature_last(
-    engine: Engine, monkeypatch: pytest.MonkeyPatch
+    pg: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    engine = pg
     _sembrar(engine, [201, 202, 203, 204, 205])
     original = rms.markup_clasica_vivo
 

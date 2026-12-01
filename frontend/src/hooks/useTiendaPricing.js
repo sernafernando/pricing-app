@@ -597,7 +597,8 @@ export function useTiendaPricing({
         // Sin esto `guardarWebTransf` manda `preservar_porcentaje: undefined`,
         // axios lo omite y el server lo resetea a false. Mismo shape que
         // iniciarEdicionWebTransf (la ruta por clic).
-        preservar: producto.preservar_porcentaje_web || false
+        preservar: producto.preservar_porcentaje_web || false,
+        sigue: producto.web_transf_sigue_clasica !== false
       });
     } else if (columna === 'cuotas_3') {
       iniciarEdicionCuota(producto, '3');

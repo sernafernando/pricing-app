@@ -16,7 +16,7 @@ import { usePrearmadasStats, PREARMADAS_LIMITE } from '../hooks/usePrearmadasSta
 import PrearmadaBadge from '../components/PrearmadaBadge';
 import PxqTramosBadge from '../components/PxqTramosBadge';
 import { NEUTRAL_TONE, catalogState, catalogTooltip } from '../components/catalogStatus';
-import { ChevronDown, ChevronRight, Users } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pin, Users } from 'lucide-react';
 import { useExpandedSet } from '../hooks/useExpandedSet';
 import ProductoMLAsPanel from '../components/promociones/ProductoMLAsPanel';
 import EquiposModal from '../components/EquiposModal';
@@ -2129,7 +2129,12 @@ export default function Productos() {
                                 ✓ {p.markup_web_real ? `${p.markup_web_real.toFixed(2)}%` : '-'}
                                 {p.preservar_porcentaje_web && <span style={{ marginLeft: '4px', fontSize: '10px' }}>🔒</span>}
                                 {p.web_transf_sigue_clasica === false && (
-                                  <span className="ml-4 text-sm" title="Precio fijo: no sigue a la clásica">📌</span>
+                                  <Pin
+                                    size={12}
+                                    className="ml-4"
+                                    aria-label="Precio fijo: no sigue a la clásica"
+                                    title="Precio fijo: no sigue a la clásica"
+                                  />
                                 )}
                               </div>
                               <div className="web-transf-porcentaje">
