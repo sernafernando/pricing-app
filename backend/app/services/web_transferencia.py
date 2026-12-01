@@ -62,6 +62,8 @@ SIN_COSTO = "sin_costo"
 SIN_IVA = "sin_iva"
 SIN_PORCENTAJE = "sin_porcentaje"
 SIN_COMISION = "sin_comision_clasica"
+# The solver did not reach the target or gave a price <= 0 (e.g. a Clásica markup far below -100 %): never written.
+SIN_PRECIO_VALIDO = "sin_precio_valido"
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,24 @@ def markup_objetivo(markup_clasica: Optional[float], porcentaje_web: float, piso
 
 def _num(valor) -> Optional[float]:
     return float(valor) if valor is not None else None
+
+
+def bloquear_filas(db: Session, item_ids: Iterable[int]) -> Dict[int, ProductoPricing]:
+    """Lock the `productos_pricing` rows of `item_ids` in item order (the order every recompute locks in) and re-read
+    them. A caller that changes several rows before recomputing takes these locks FIRST, so it never holds a row a
+    worker chunk waits for while waiting for one that chunk holds (#2420 B2). A no-op lock off Postgres."""
+    ids = sorted({int(i) for i in item_ids if i is not None})
+    if not ids:
+        return {}
+    filas = (
+        db.query(ProductoPricing)
+        .filter(ProductoPricing.item_id.in_(ids))
+        .order_by(ProductoPricing.item_id)
+        .with_for_update()
+        .populate_existing()
+        .all()
+    )
+    return {fila.item_id: fila for fila in filas}
 
 
 def recalcular_precios_web(
@@ -192,6 +212,16 @@ def recalcular_precios_web(
             piso=ajustes.piso / 100 if ajustes.piso is not None else None,
         )
         precio_nuevo = round(float(resultado["precio"]), 2)
+        if not resultado["convergio"] or precio_nuevo <= 0:
+            logger.warning(
+                "web transferencia: item %s target %.2f%% gives no valid price (%s, converged=%s)",
+                item_id,
+                objetivo,
+                precio_nuevo,
+                resultado["convergio"],
+            )
+            omitir(item_id, SIN_PRECIO_VALIDO)
+            continue
         precio_anterior = _num(pricing.precio_web_transferencia)
         markup_anterior = _num(pricing.markup_web_real)
         pricing.markup_web_real = resultado["markup_real"]
@@ -286,6 +316,9 @@ def recalcular_si_cambio_global(db: Session, tamano_lote: int = TAMANO_LOTE) -> 
     ]
     total = Resumen(lote_id=str(uuid.uuid4()))
     for inicio in range(0, len(ids), tamano_lote):
+        if db.get_bind().dialect.name == "postgresql":
+            # A row held by a long request fails this chunk (retried next pass) instead of stalling the worker.
+            db.execute(text("SET LOCAL lock_timeout = '30s'"))
         parte = recalcular_precios_web(db, ids[inicio : inicio + tamano_lote], MOTIVO_TC, lote_id=total.lote_id)
         db.commit()
         total.cambiados.extend(parte.cambiados)

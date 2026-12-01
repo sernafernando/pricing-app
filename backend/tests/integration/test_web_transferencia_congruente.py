@@ -390,6 +390,43 @@ def test_bulk_web_tool_uses_the_live_clasica_and_skips_preserved_n(mundo, active
     assert _cambios(mundo, C)[-1].motivo == wt.MOTIVO_MASIVO
 
 
+def test_a_price_that_does_not_converge_or_is_not_positive_is_never_written(mundo, monkeypatch) -> None:
+    """Verifier #2420 B1: a Clásica markup far below -100 % (prod items 758/764/765, -4656 %) made the solver diverge
+    to a NEGATIVE price, rewritten on every dollar pass. Such a product is skipped and reported, its price untouched."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA, precio_web_transferencia=5000.0, markup_web_real=3.0)
+    monkeypatch.setattr(rms, "markup_clasica_vivo", lambda *a, **k: -4656.0)
+
+    resumen = wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_TC)
+
+    assert resumen.cambiados == [] and resumen.omitidos == [(C, wt.SIN_PRECIO_VALIDO)]
+    fila = _fila(mundo, C)
+    assert (float(fila.precio_web_transferencia), float(fila.markup_web_real)) == (5000.0, 3.0)
+    assert _cambios(mundo, C) == []
+
+
+def test_bulk_web_tool_locks_its_rows_before_changing_n(mundo, active_user, monkeypatch) -> None:
+    """Verifier #2420 B2: the bulk tool set n on many rows (flushed in PK order) BEFORE the engine locked them in
+    item order, so it could deadlock with a worker chunk. It now takes the item-ordered locks first."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA, porcentaje_markup_web=3.0)
+    vistos = []
+    original = wt.bloquear_filas
+
+    def espiar(db, item_ids):
+        vistos.append((sorted(item_ids), float(_fila(db, C).porcentaje_markup_web)))
+        return original(db, item_ids)
+
+    monkeypatch.setattr(epp, "bloquear_filas", espiar)
+
+    epp.calcular_web_masivo(
+        CalculoWebMasivoRequest(porcentaje_con_precio=6.0, porcentaje_sin_precio=9.0, item_ids=[C]),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    assert vistos[0] == ([C], 3.0)  # locked while n was still the old one
+    assert float(_fila(mundo, C).porcentaje_markup_web) == 6.0
+
+
 # --- Setup Markups settings ------------------------------------------------------------------------------------------
 
 

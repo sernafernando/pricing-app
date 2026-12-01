@@ -10,7 +10,7 @@ from app.models.auditoria_precio import AuditoriaPrecio
 from app.api.deps import get_current_user, require_permiso
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import SIN_COSTO_ERROR, markup_sobre_costo, pct
-from app.services.web_transferencia import MOTIVO_MASIVO, MOTIVO_N, SIN_COSTO, recalcular_precios_web
+from app.services.web_transferencia import MOTIVO_MASIVO, MOTIVO_N, SIN_COSTO, bloquear_filas, recalcular_precios_web
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -542,8 +542,11 @@ def calcular_web_masivo(
     costos = costos_ars_actuales(db, [p.item_id for p, _ in productos], tipo_cambio_usd)  # one query for the set
 
     a_calcular = []
+    # Item-ordered row locks before n changes anywhere, as the recompute takes them (no deadlock with the worker).
+    bloqueadas = bloquear_filas(db, [p.item_id for p, _ in productos])
 
-    for producto_erp, producto_pricing in productos:
+    for producto_erp, _ in productos:
+        producto_pricing = bloqueadas.get(producto_erp.item_id)
         # "preservar %" keeps its own n out of the bulk tool (L2 Q6: "lo que se preserva es el +n")
         if producto_pricing and producto_pricing.preservar_porcentaje_web:
             continue

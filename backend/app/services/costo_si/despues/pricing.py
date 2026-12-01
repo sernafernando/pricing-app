@@ -20,12 +20,13 @@ from sqlalchemy.orm import Session
 from app.services.costo_si import lote
 from app.services.costo_si.despues import registrar
 from app.services.recalcular_markups_service import recalcular_markups_guardados
-from app.services.web_transferencia import MOTIVO_COSTO_SI, recalcular_precios_web
+from app.services.web_transferencia import MOTIVO_COSTO_SI, bloquear_filas, recalcular_precios_web
 
 
 def recalcular_markups(db: Session, item_id: int, desde: date) -> None:
     """`desde` does not matter: stored markups are figures over the CURRENT cost, so recomputing is idempotent."""
     item_ids = [item_id, *lote.combos_con(db, [item_id]).get(item_id, [])]
+    bloquear_filas(db, item_ids)  # item-ordered locks before the markups change (no deadlock with the web worker)
     recalcular_markups_guardados(db, item_ids)
     recalcular_precios_web(db, item_ids, MOTIVO_COSTO_SI)
 

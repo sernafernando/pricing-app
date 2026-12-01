@@ -93,6 +93,11 @@ def _precio_esperado(markup_clasica: float) -> float:
     return round(float(r["precio"]), 2)
 
 
+def _precio_con_n(markup_clasica: float, n: float) -> float:
+    r = calcular_precio_web_transferencia(COSTO, 21.0, (markup_clasica + n) / 100, COMISION_TN, VARIOS)
+    return round(float(r["precio"]), 2)
+
+
 def _precio_web(engine: Engine, item_id: int) -> float:
     with engine.connect() as conn:
         return float(
@@ -163,3 +168,48 @@ def test_worker_pass_commits_by_chunks_and_saves_the_signature_last(
     with sessionmaker(bind=engine)() as db:
         assert wt.firma_aplicada(db) == wt.firma_global(db)
         assert {r.lote_id for r in db.query(WebTransferenciaCambio).filter_by(item_id=205)} == {resumen.lote_id}
+
+
+def test_bulk_n_edit_and_a_worker_chunk_do_not_deadlock(pg: Engine) -> None:
+    """Verifier #2420 B2: rows whose PK order is the reverse of their item order (1,856 such pairs in prod). The worker
+    locks by item; the bulk tool must too, BEFORE changing n, or each holds one row the other one waits for."""
+    engine = pg
+    _sembrar(engine, [302])  # lower PK, higher item_id
+    _sembrar(engine, [301])
+    Sesion = sessionmaker(bind=engine)
+    worker_tiene_301 = threading.Event()
+    errores: list[BaseException] = []
+
+    def worker() -> None:
+        with Sesion() as db:
+            try:
+                db.execute(text("SET lock_timeout = '15s'"))
+                db.execute(text("SELECT 1 FROM productos_pricing WHERE item_id = 301 FOR UPDATE"))
+                worker_tiene_301.set()
+                time.sleep(1.0)  # the bulk run starts meanwhile
+                wt.recalcular_precios_web(db, [301, 302], wt.MOTIVO_TC)
+                db.commit()
+            except BaseException as exc:  # noqa: BLE001 -- surfaced by the assertion below
+                errores.append(exc)
+
+    def masivo() -> None:
+        worker_tiene_301.wait(10)
+        with Sesion() as db:
+            try:
+                db.execute(text("SET lock_timeout = '15s'"))
+                filas = wt.bloquear_filas(db, [302, 301])
+                for fila in filas.values():
+                    fila.porcentaje_markup_web = 20.0
+                wt.recalcular_precios_web(db, [301, 302], wt.MOTIVO_MASIVO, forzar=True)
+                db.commit()
+            except BaseException as exc:  # noqa: BLE001
+                errores.append(exc)
+
+    hilos = [threading.Thread(target=worker), threading.Thread(target=masivo)]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join(30)
+
+    assert not errores, errores
+    assert [_precio_web(engine, i) for i in (301, 302)] == [_precio_con_n(100.0, 20.0)] * 2
