@@ -12,6 +12,8 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
+from tests.costo_si_lista import costo_si_lista  # noqa: F401 -- the costo SI reader's SQLite stand-in
+
 
 @pytest.fixture(scope="session", autouse=True)
 def erp_stub_tables(engine) -> None:
@@ -100,3 +102,14 @@ def erp_stub_tables(engine) -> None:
             )
         )
         conn.commit()
+
+
+@pytest.fixture(autouse=True)
+def costo_si_reader_on_sqlite(request) -> None:
+    """The Métricas ML board reads each product's current costo SI (`lote.actuales`, columnas-redimensionables L75),
+    which is Postgres SQL: a test on the SQLite `db` gets the reader's documented 'lista' stand-in
+    (`tests.costo_si_lista`). A Postgres test keeps the real reader."""
+    if "db" not in request.fixturenames:
+        return
+    if request.getfixturevalue("db").bind.dialect.name == "sqlite":
+        request.getfixturevalue("costo_si_lista")

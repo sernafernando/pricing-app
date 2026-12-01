@@ -23,6 +23,8 @@ import { sellOutEstimatedTitle, sellOutPendingTitle } from '../../utils/metricas
 import { ROW_CANAL_LABELS, isSinProducto } from '../../utils/metricasMlCanal';
 import { useVirtualRows } from '../kit/useVirtualRows';
 import { ResizeGrip } from '../kit/TableShell';
+import CostoSiCell from '../CostoSiCell';
+import { formatAmount } from '../../utils/ventasMlFormat';
 import styles from './BoardTable.module.css';
 
 const rowKey = (row) => row.key;
@@ -356,6 +358,31 @@ function ProductCell({ row, groupBy, canSeeMargin, isSub, depth, expanded, onTog
   );
 }
 
+// A costo SI in its own currency, as Publicaciones ML and the ficha write it.
+const costoSiAmount = (monto, moneda) => (moneda === 'ARS' ? `$ ${formatAmount(monto)}` : `${moneda} ${formatAmount(monto)}`);
+
+const GROUP_BY_ID = new Map(COLUMN_GROUPS.map((group) => [group.id, group]));
+
+/**
+ * The header groups over `columns`, in the order the columns come (the user may move them, L75): each run of columns
+ * of one group is one header over them. The product group's header names the product column: Canal moved away from
+ * it gets an empty one, never a second "Producto".
+ */
+function headerGroups(columns) {
+  const runs = [];
+  for (const col of columns) {
+    const last = runs.at(-1);
+    if (last && last.id === col.group) last.columns.push(col);
+    else runs.push({ ...GROUP_BY_ID.get(col.group), id: col.group, columns: [col] });
+  }
+  return runs.map((run, index) => ({
+    ...run,
+    key: `${run.id}-${index}`,
+    product: run.columns[0].id === 'producto',
+    label: run.id === 'producto' && run.columns[0].id !== 'producto' ? '' : run.label,
+  }));
+}
+
 function renderCell(colId, row, ctx) {
   const { isSub } = ctx;
   switch (colId) {
@@ -476,6 +503,12 @@ function renderCell(colId, row, ctx) {
     // sell out) is left empty so it does not add noise.
     case 'costo':
       return <SellMoneyCell value={row.sell_in_out?.costo} />;
+    case 'costo_si':
+      // The product's current unit costo SI, informative (L75), in its own currency: a row with no product (a group,
+      // "sin producto") has none; a product without a cost says so, never 0.
+      if ((row.level && row.level !== 'product') || isSinProducto(row)) return <span className={styles.placeholder}>—</span>;
+      if (!row.costo_si) return <span className={styles.muted}>sin costo</span>;
+      return <CostoSiCell costoSi={row.costo_si} format={costoSiAmount} />;
     case 'sell_out':
       return <SellOutCell figures={row.sell_in_out} />;
     case 'total_gauss_sell':
@@ -508,6 +541,7 @@ const NUMERIC = new Set([
   'total_tp',
   'ads_cost',
   'costo',
+  'costo_si',
   'sell_out',
   'total_gauss_sell',
   'markup_sell',
@@ -562,10 +596,7 @@ export default function BoardTable({
     scrollerRef,
     listRef: tableRef,
   });
-  const groups = COLUMN_GROUPS.map((group) => ({
-    ...group,
-    columns: columns.filter((col) => col.group === group.id),
-  })).filter((group) => group.columns.length > 0);
+  const groups = headerGroups(columns);
   const edges = new Map();
   for (const group of groups) {
     edges.set(group.columns[0].id, { ...(edges.get(group.columns[0].id) || {}), start: true, soon: group.soon });
@@ -662,12 +693,12 @@ export default function BoardTable({
         <tr className={styles.groupRow}>
           {groups.map((group) => (
             <th
-              key={group.id}
+              key={group.key}
               scope="colgroup"
               colSpan={group.columns.length}
-              className={`${group.id === 'producto' ? styles.colProducto : styles.groupHead} ${group.soon ? styles.soonHead : ''}`}
+              className={`${group.product ? styles.colProducto : styles.groupHead} ${group.soon ? styles.soonHead : ''}`}
               // Over the product column alone it carries the CSS widths too: a hand width must hold it as well.
-              style={group.id === 'producto' && group.columns.length === 1 ? sizeOf('producto') : undefined}
+              style={group.product && group.columns.length === 1 ? sizeOf('producto') : undefined}
             >
               {group.label}
               {group.soon && <span className={styles.soonBadge}>Próximamente</span>}

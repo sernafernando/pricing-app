@@ -44,7 +44,7 @@ import { PAGE_SIZE_OPTIONS } from './ventasMlTableHelpers';
 import { adsRequestParams } from '../utils/metricasMlAds';
 import { TP_SOLO_DIMENSION, tpErrorMessage, tpRequestParams, tpSoloSortKey } from '../utils/metricasMlTp';
 import { isTpSolo } from '../components/ventasMl/tpMode';
-import { DIMENSION_OPTIONS, MARGIN_COLUMNS, buildBoardColumns } from '../components/metricasMl/metricasMlColumns';
+import { COLUMN_GROUPS, DIMENSION_OPTIONS, MARGIN_COLUMNS, buildBoardColumns } from '../components/metricasMl/metricasMlColumns';
 import { buildStoreChips } from '../constants/tiendasOficiales';
 import { useTiendasOficiales } from '../hooks/useTiendasOficiales';
 import { buildMetricasMLParams } from '../utils/metricasMlParams';
@@ -117,6 +117,8 @@ const VIRTUALIZE_FROM = 100;
 const METRICAS_VISTA = 'metricas';
 const SHARED_PRESETS_PERMISSION = 'ml_metricas.presets_compartidos';
 const PRODUCT_MIN_WIDTH = 200;
+// The picker's groups are the board's header groups, by name (L75): a group moves as a block.
+const GROUP_LABELS = new Map(COLUMN_GROUPS.map((group) => [group.id, group.label]));
 // A phone shows the board as cards, 20 at a time: "Cargar 20 más" appends the next 20, the way "Todos" appends its
 // parts (handoffs `mobile-metricas-pubml-tarea` T1).
 const PHONE_PAGE = 20;
@@ -742,13 +744,17 @@ export default function MetricasML() {
     () => buildBoardColumns({ canSeeMargin, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo }),
     [canSeeMargin, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo],
   );
-  // The saved layout over the board's columns: the picker lists them flat (no groups, no reordering: the header
-  // groups need their columns together) and the table gets the shown ones, each with its header grip.
+  // The saved layout over the board's columns: the picker lists them by header group and moves them like Publicaciones
+  // ML's (L75): a group as a block, a column only inside its group, so the header groups keep their columns together.
+  // The table gets the shown ones in that order, each with its header grip.
   const boardColumns = useMemo(
     () => columnDefs.map((col) => ({ ...col, key: col.id, ...(col.id === 'producto' ? { minWidth: PRODUCT_MIN_WIDTH } : {}) })),
     [columnDefs],
   );
-  const pickerColumns = useMemo(() => boardColumns.map((col) => ({ ...col, group: null })), [boardColumns]);
+  const pickerColumns = useMemo(
+    () => boardColumns.map((col) => ({ ...col, group: GROUP_LABELS.get(col.group) ?? null })),
+    [boardColumns],
+  );
   const columnLayout = layoutView(layoutStore, pickerColumns);
   const visibleColumns = columnLayout.arrange(boardColumns);
 
@@ -1154,7 +1160,7 @@ export default function MetricasML() {
             normalizeParams={normalizeMetricasPresetParams}
             canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
           />
-          <ColumnPicker table={columnLayout.pickerTable} />
+          <ColumnPicker table={columnLayout.pickerTable} onReorder={columnLayout.reorder} onReset={columnLayout.reset} />
           <ColumnPicker table={kpiPicker} label="Indicadores" icon={Gauge} groupLabel="Elegir indicadores visibles" />
           <button type="button" className={`btn-tesla outline sm ${styles.densityToggle}`} aria-pressed={dense} onClick={toggleDense}>
             <Rows4 size={14} />

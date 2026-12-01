@@ -32,10 +32,19 @@ export const MARGIN_COLUMNS = new Set([
   'total_tp',
   'ads_cost',
   'costo',
+  // The product's current unit costo SI (L75): cost data, like the period's cost beside it.
+  'costo_si',
   'sell_out',
   'total_gauss_sell',
   'markup_sell',
 ]);
+
+// The column's tooltip: what it is, next to the period's Costo, and the marks its cells may carry.
+export const COSTO_SI_HINT = [
+  'Costo SI actual del producto, por unidad. Informativo: el Costo es el total congelado de las ventas del período.',
+  '«lista»: el producto no tiene costo SI y se muestra su costo de lista.',
+  '«sin costo»: el producto no tiene costo SI ni costo de lista.',
+].join('\n');
 
 function productHeader(groupBy, dimension) {
   if (groupBy === 'publication') return 'Publicación / Producto';
@@ -100,6 +109,9 @@ export function buildBoardColumns({
       ? []
       : [
           { id: 'costo', group: 'sellin', header: 'Costo' },
+          // Informative (L75: "solo trae el costo totalizado"): the product's costo SI today, per unit, next to the
+          // period's frozen total. Never a sort: it is not a figure of the period.
+          { id: 'costo_si', group: 'sellin', header: 'Costo SI unit.', title: COSTO_SI_HINT, sortable: false },
           { id: 'sell_out', group: 'sellin', header: 'Sell out' },
           { id: 'total_gauss_sell', group: 'sellin', header: 'Total c/ SO' },
           // No such markup with "Costos TP" (it is over the Gauss cost): shown empty, never a sort -- from the

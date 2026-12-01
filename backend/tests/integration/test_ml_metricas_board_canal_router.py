@@ -38,13 +38,15 @@ ENDPOINTS = {
 # gives the previous digests byte for byte. `board`, `board_group`, `publications` and `export` re-recorded when Costo SI
 # T3 D1 dropped the sell in figures (`sell_in`, `sell_in_estimados`, `costo_sell_in`; the CSV's "Sell in" / "Costo c/
 # sell in" columns, the c/ sell in/out headers renamed c/ SO): the bodies differ from the previous ones only by those.
+# `board`, `board_group` and `publications` re-recorded when each row gained `costo_si` (the product's current unit
+# costo SI, columnas-redimensionables L75): removing that one key from every row gives the previous digests byte for byte.
 BEFORE = {
-    "board": "9f3a05ff1518dfebac6efeed6766b8e6a7c3354cc36e22d09ca60f0492562890",
-    "board_group": "3719d8c1ecf38cdf369a1595d9fd7aecd75c8766ded6f44a476c26eb77130b87",
+    "board": "bcba7b6317b6a7254e1d56aae1d4fc345dde08c3430d58c1509c02635eefc3bc",
+    "board_group": "a1d1ef0357d870e9f8b6ff081497b8b7da54ba326d34277f8e9b380223d454e2",
     "group_nodes": "cb5d47e33dd725b7e6ce2a1fdb8b36f73ddbdb0683a900a92bed8603ca567c25",
     "envios": "07fa64de8c9f2a887da307a3a76750d838c85def276035384b301ec41d59cd79",
     "export": "9131ce80a147a1cb81d6e81b8c31a9939fcd2a8370e1c439967066424e2af5a6",
-    "publications": "27c1268ad11a3ce6a00805016b1edf17614a3512e345dd472917e0c923fad3c3",
+    "publications": "f51fa5d0c0ff1b607822458b050e361b083612a46ba0853c400b324f7306b20d",
 }
 
 
