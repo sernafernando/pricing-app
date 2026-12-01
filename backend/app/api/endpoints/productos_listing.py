@@ -1798,6 +1798,7 @@ def listar_productos_tienda(
     from app.models.markup_tienda import MarkupTiendaBrand, MarkupTiendaProducto
     from app.services.pricing_calculator import (
         limpio_web_transferencia,
+        markup_sobre_costo,
         obtener_constantes_pricing,
         obtener_tipo_cambio_actual,
     )
@@ -2611,6 +2612,22 @@ def listar_productos_tienda(
             if producto_pricing and producto_pricing.precio_web_transferencia
             else None
         )
+        # The Web Transf. net at today's constants: the base of both its markup and its "c/ SO" line, so the two
+        # always read the same net and the same costo SI (never the stored `markup_web_real`, which does not follow a
+        # rate or costo SI change; the stored price and markup are left as they are).
+        limpio_web_t = (
+            limpio_web_transferencia(
+                precio_web_t, iva_producto, constantes_pricing["comision_tienda_nube"], varios_porcentaje
+            )
+            if precio_web_t
+            else None
+        )
+        # In percent over costo SI in pesos; None without a price or a positive cost (interfaz §7), as "c/ SO".
+        markup_web_t = (
+            round(markup_sobre_costo(limpio_web_t, costo_si_ars) * 100, 2)
+            if limpio_web_t is not None and costo_si_ars
+            else None
+        )
         sell_in_out_t = sell_in_out_tienda(
             sell_in_out_batches_t,
             producto_erp,
@@ -2625,14 +2642,7 @@ def listar_productos_tienda(
                 )
                 if precio_sugerido_sin_iva and precio_sugerido_con_iva
                 else None,
-                CLAVE_WEB_TRANSF: PrecioTienda(
-                    precio_web_t,
-                    limpio_web_transferencia(
-                        precio_web_t, iva_producto, constantes_pricing["comision_tienda_nube"], varios_porcentaje
-                    ),
-                )
-                if precio_web_t
-                else None,
+                CLAVE_WEB_TRANSF: PrecioTienda(precio_web_t, limpio_web_t) if precio_web_t else None,
             },
             tipo_cambio=tipo_cambio_usd_t,
             iva=iva_producto,
@@ -2684,9 +2694,7 @@ def listar_productos_tienda(
                 precio_web_transferencia=float(producto_pricing.precio_web_transferencia)
                 if producto_pricing and producto_pricing.precio_web_transferencia
                 else None,
-                markup_web_real=float(producto_pricing.markup_web_real)
-                if producto_pricing and producto_pricing.markup_web_real
-                else None,
+                markup_web_real=markup_web_t,
                 preservar_porcentaje_web=producto_pricing.preservar_porcentaje_web if producto_pricing else False,
                 mejor_oferta_precio=mejor_oferta_precio,
                 mejor_oferta_monto_rebate=mejor_oferta_monto,
