@@ -213,3 +213,56 @@ def test_bulk_n_edit_and_a_worker_chunk_do_not_deadlock(pg: Engine) -> None:
 
     assert not errores, errores
     assert [_precio_web(engine, i) for i in (301, 302)] == [_precio_con_n(100.0, 20.0)] * 2
+
+
+def test_sync_markup_recompute_and_a_worker_chunk_do_not_deadlock(pg: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verifier #2420 note: the admin /sync `recalcular_markups` rewrote `markup_calculado` on every row in one
+    transaction, flushed in PK order, while the worker (now on every dollar change) locks in item order. It now locks
+    and commits in item-ordered chunks like the worker."""
+    engine = pg
+    _sembrar(engine, [402])  # lower PK, higher item_id
+    _sembrar(engine, [401])
+    monkeypatch.setattr(rms, "obtener_tipo_cambio_actual", lambda db, moneda="USD": 1000.0)
+    monkeypatch.setattr(rms, "resolver_costos_envio_batch", lambda db, ids: {})
+    monkeypatch.setattr(rms, "costos_ars_actuales", lambda db, ids, tc: {i: COSTO for i in ids})
+    monkeypatch.setattr(rms, "obtener_grupo_subcategoria", lambda db, sub: 1)
+    monkeypatch.setattr(rms, "_markup_clasica", lambda db, p, e, costo, envio, grupo: 55.0)
+    Sesion = sessionmaker(bind=engine)
+    worker_tiene_401 = threading.Event()
+    errores: list[BaseException] = []
+    resultado: dict = {}
+
+    def worker() -> None:
+        with Sesion() as db:
+            try:
+                db.execute(text("SET lock_timeout = '15s'"))
+                db.execute(text("SELECT 1 FROM productos_pricing WHERE item_id = 401 FOR UPDATE"))
+                worker_tiene_401.set()
+                time.sleep(1.0)  # the sync starts meanwhile
+                wt.recalcular_precios_web(db, [401, 402], wt.MOTIVO_TC)
+                db.commit()
+            except BaseException as exc:  # noqa: BLE001 -- surfaced by the assertion below
+                errores.append(exc)
+
+    def sync() -> None:
+        worker_tiene_401.wait(10)
+        with Sesion() as db:
+            try:
+                db.execute(text("SET lock_timeout = '15s'"))
+                resultado.update(rms.recalcular_markups(db))
+            except BaseException as exc:  # noqa: BLE001
+                errores.append(exc)
+
+    hilos = [threading.Thread(target=worker), threading.Thread(target=sync)]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join(30)
+
+    assert not errores, errores
+    assert resultado == {"status": "success", "actualizados": 2, "errores": 0}
+    with engine.connect() as conn:
+        markups = conn.execute(
+            text("SELECT markup_calculado FROM productos_pricing WHERE item_id IN (401, 402) ORDER BY item_id")
+        ).scalars()
+        assert [float(m) for m in markups] == [55.0, 55.0]

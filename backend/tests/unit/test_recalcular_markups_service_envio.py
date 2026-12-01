@@ -12,6 +12,8 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -52,6 +54,8 @@ def _run_recalc(
         mock_q = MagicMock()
         # All pricings query (filter.all)
         mock_q.filter.return_value.all.return_value = pricings
+        # item-ordered ids of the chunked recompute
+        mock_q.filter.return_value.order_by.return_value.all.return_value = [(p.item_id,) for p in pricings]
         # Per-product query (filter.first) — side_effect will be consumed in order
         mock_q.filter.return_value.first.side_effect = list(productos)
         return mock_q
@@ -77,6 +81,18 @@ def _run_recalc(
         recalcular_markups(db)
 
 
+@pytest.fixture(autouse=True)
+def _filas_bloqueadas():
+    """The recompute locks each chunk with `web_transferencia.bloquear_filas` (#2420); here it hands back the mocked
+    pricings of those ids."""
+
+    def bloquear(db, ids):
+        return {p.item_id: p for p in db.query(None).filter().all() if p.item_id in set(ids)}
+
+    with patch("app.services.web_transferencia.bloquear_filas", side_effect=bloquear):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -99,6 +115,10 @@ class TestRecalcularMarkupsServiceUsesResolver:
         def _db_query_side(*args):
             mock_q = MagicMock()
             mock_q.filter.return_value.all.return_value = [pricing_1, pricing_2]
+            # item-ordered ids of the chunked recompute
+            mock_q.filter.return_value.order_by.return_value.all.return_value = [
+                (p.item_id,) for p in [pricing_1, pricing_2]
+            ]
             mock_q.filter.return_value.first.side_effect = [prod_1, prod_2]
             return mock_q
 
@@ -135,6 +155,8 @@ class TestRecalcularMarkupsServiceUsesResolver:
         def _db_query_side(*args):
             mock_q = MagicMock()
             mock_q.filter.return_value.all.return_value = [pricing_1]
+            # item-ordered ids of the chunked recompute
+            mock_q.filter.return_value.order_by.return_value.all.return_value = [(p.item_id,) for p in [pricing_1]]
             mock_q.filter.return_value.first.return_value = prod_1
             return mock_q
 
@@ -177,6 +199,8 @@ class TestRecalcularMarkupsServiceUsesResolver:
         def _db_query_side(*args):
             mock_q = MagicMock()
             mock_q.filter.return_value.all.return_value = [pricing_2]
+            # item-ordered ids of the chunked recompute
+            mock_q.filter.return_value.order_by.return_value.all.return_value = [(p.item_id,) for p in [pricing_2]]
             mock_q.filter.return_value.first.return_value = prod_2
             return mock_q
 
@@ -219,6 +243,8 @@ class TestRecalcularMarkupsServiceUsesResolver:
         def _db_query_side(*args):
             mock_q = MagicMock()
             mock_q.filter.return_value.all.return_value = [pricing_1]
+            # item-ordered ids of the chunked recompute
+            mock_q.filter.return_value.order_by.return_value.all.return_value = [(p.item_id,) for p in [pricing_1]]
             mock_q.filter.return_value.first.return_value = prod_1
             return mock_q
 
