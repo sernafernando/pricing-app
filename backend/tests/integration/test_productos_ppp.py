@@ -216,6 +216,7 @@ class TestNoDataGoldenNoRegression:
             "precio_web_transferencia",
             "markup_web_real",
             "preservar_porcentaje_web",
+            "web_transf_sigue_clasica",
             "mejor_oferta_precio",
             "mejor_oferta_monto_rebate",
             "mejor_oferta_pvp_seller",

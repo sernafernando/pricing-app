@@ -17,6 +17,7 @@ from app.models.usuario import Usuario
 from app.models.markup_tienda import MarkupTiendaBrand, MarkupTiendaProducto, TiendaConfig
 from app.models.producto import ProductoERP, ProductoPricing
 from app.services.marcas_visibles import brand_visibility
+from app.services import web_transferencia
 from app.services.permisos_service import verificar_permiso
 from app.services.pricing_calculator import (
     costo_ars_actual,
@@ -641,6 +642,25 @@ class ConfigUpdate(BaseModel):
     valor: float
 
 
+def _validar_ajuste_web(clave: str, valor: float) -> None:
+    """The Web Transferencia settings only take their own values: a rounding step of the list, a 0/1 switch and a
+    floor percentage within range. 422 otherwise, before anything is written."""
+    if clave == web_transferencia.CLAVE_REDONDEO and valor not in web_transferencia.REDONDEOS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Redondeo inválido: elegí uno de {', '.join(str(r) for r in web_transferencia.REDONDEOS)}",
+        )
+    if clave == web_transferencia.CLAVE_PISO_ACTIVO and valor not in (0, 1):
+        raise HTTPException(status_code=422, detail="El piso se activa con 1 y se desactiva con 0")
+    if clave == web_transferencia.CLAVE_PISO and not (
+        web_transferencia.PISO_MIN <= valor <= web_transferencia.PISO_MAX
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Piso inválido: entre {web_transferencia.PISO_MIN:g} % y {web_transferencia.PISO_MAX:g} %",
+        )
+
+
 @router.get("/config")
 def obtener_config_tienda(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """
@@ -699,6 +719,9 @@ def actualizar_config_valor(
             status_code=status.HTTP_403_FORBIDDEN, detail="No tienes permiso para gestionar markups de tienda"
         )
 
+    if clave in web_transferencia.CLAVES_AJUSTES:
+        _validar_ajuste_web(clave, data.valor)
+
     config = db.query(TiendaConfig).filter(TiendaConfig.clave == clave).first()
     if config:
         config.valor = data.valor
@@ -706,6 +729,12 @@ def actualizar_config_valor(
     else:
         config = TiendaConfig(clave=clave, valor=data.valor, updated_by_id=current_user.id)
         db.add(config)
+
+    if clave in web_transferencia.CLAVES_AJUSTES:
+        # The Web Transferencia rounding/floor changed: every following web price is recomputed (worker
+        # `web_transf.recalc`, woken on commit).
+        db.flush()
+        web_transferencia.notificar(db)
 
     db.commit()
     db.refresh(config)

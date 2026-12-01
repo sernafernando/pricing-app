@@ -28,7 +28,7 @@ import CostoSiCell from '../components/CostoSiCell';
 import SellInOutLine from '../components/SellInOutLine';
 import { tiendaSellInOutDe } from '../utils/tiendaSellInOut';
 import { costoSiArs } from '../utils/tiendaGremio';
-import { DollarSign, BarChart3, Check, X, RotateCcw, Ban, CreditCard } from 'lucide-react';
+import { DollarSign, BarChart3, Check, X, RotateCcw, Ban, CreditCard, Pin } from 'lucide-react';
 
 // The list cost in its own currency, as Productos writes it (CostoCell).
 const formatCostoLista = (monto, moneda) => `${moneda} $${monto?.toFixed(2)}`;
@@ -1991,6 +1991,15 @@ export default function Tienda() {
                             />
                             🔒
                           </label>
+                          <label className="web-transf-checkbox text-11 ml-8" title="Seguir a la clásica: se recalcula solo cuando cambian la clásica, el costo o el dólar">
+                            <input
+                              type="checkbox"
+                              checked={webTransfTemp.sigue}
+                              onChange={(e) => setWebTransfTemp({...webTransfTemp, sigue: e.target.checked})}
+                              aria-label="Seguir a la clásica"
+                            />
+                            Auto
+                          </label>
                           <div className="inline-edit">
                             <button onClick={() => guardarWebTransf(p.item_id)} onKeyDown={(e) => {
                               if (e.key === 'Enter') {
@@ -2013,6 +2022,14 @@ export default function Tienda() {
                               <div className="web-transf-markup" style={{ color: getMarkupColor(p.markup_web_real) }}>
                                 ✓ {p.markup_web_real ? `${p.markup_web_real.toFixed(2)}%` : '-'}
                                 {p.preservar_porcentaje_web && <span className="ml-4 text-sm">🔒</span>}
+                                {p.web_transf_sigue_clasica === false && (
+                                  <Pin
+                                    size={12}
+                                    className="ml-4"
+                                    aria-label="Precio fijo: no sigue a la clásica"
+                                    title="Precio fijo: no sigue a la clásica"
+                                  />
+                                )}
                               </div>
                               <div className="web-transf-porcentaje">
                                 (+{p.porcentaje_markup_web}%)

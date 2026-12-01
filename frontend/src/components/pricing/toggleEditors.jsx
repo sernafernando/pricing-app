@@ -121,6 +121,10 @@ export function WebTransfEditor({ initial, saving, onSave, onCancel, className }
         <input type="checkbox" checked={draft.preservar} onChange={(event) => setDraft({ ...draft, preservar: event.target.checked })} disabled={saving} />
         Conservar el % en cambios masivos
       </label>
+      <label className={styles.check}>
+        <input type="checkbox" checked={draft.sigue} onChange={(event) => setDraft({ ...draft, sigue: event.target.checked })} disabled={saving} />
+        Seguir a la clásica (recalcular solo)
+      </label>
       <EditorActions saving={saving} onCancel={onCancel} />
     </EditorForm>
   );

@@ -95,9 +95,12 @@ def test_aplicar_markup_masivo_happy_path_guarda_markup_en_porcentaje():
         patch("app.api.endpoints.pricing.calcular_markup_oferta", return_value=None),
         patch("app.api.endpoints.pricing.obtener_tipo_cambio_actual", return_value=None),
         patch("app.services.auditoria_service.registrar_auditoria") as audit,
+        patch("app.api.endpoints.pricing.recalcular_precios_web") as web,
     ):
         result = aplicar_markup_masivo(request, db, user)
 
+    # the new Clásica price moves the Web Transferencia price (web-transf-congruente), before the item's commit
+    assert web.call_args.args[1:3] == ([10], "clasica") and web.call_args.kwargs["usuario_id"] == 19
     assert result["ok"] == 1
     assert result["errores"] == 0
     assert result["resultados"][0]["precio_antes"] == 0.0

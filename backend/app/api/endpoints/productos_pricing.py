@@ -4,11 +4,13 @@ from sqlalchemy import or_, func, and_, select, tuple_
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
+from typing import Optional
 from datetime import UTC, datetime
 from app.models.auditoria_precio import AuditoriaPrecio
 from app.api.deps import get_current_user, require_permiso
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import SIN_COSTO_ERROR, markup_sobre_costo, pct
+from app.services.web_transferencia import MOTIVO_MASIVO, MOTIVO_N, SIN_COSTO, bloquear_filas, recalcular_precios_web
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -168,26 +170,32 @@ def actualizar_web_transferencia(
     participa: bool,
     porcentaje_markup: float = 6.0,
     preservar_porcentaje: bool = False,
+    sigue_clasica: Optional[bool] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    """Activa/desactiva web transferencia y calcula precio"""
+    """Activa/desactiva web transferencia y calcula precio.
+
+    The price is the live Clásica markup + `porcentaje_markup` (web-transf-congruente), computed now even when the
+    product's switch is off: editing n is an explicit request. `sigue_clasica` sets the switch (None keeps it): on,
+    the price follows every later change of Clásica, costo SI or the dollar; off, it moves only when edited."""
     from app.services.permisos_service import verificar_permiso
 
     if not verificar_permiso(db, current_user, "productos.toggle_web_transferencia"):
         raise HTTPException(status_code=403, detail="No tienes permiso para gestionar web transferencia")
-    from app.services.pricing_calculator import (
-        calcular_precio_web_transferencia,
-        obtener_constantes_pricing,
-        obtener_tipo_cambio_actual,
-        costo_ars_actual,
-    )
     from app.services.auditoria_service import registrar_auditoria
     from app.models.auditoria import TipoAccion
 
     producto_erp = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
     if not producto_erp:
         raise HTTPException(404, "Producto no encontrado")
+
+    if participa:
+        from app.services.pricing_calculator import costo_ars_actual
+
+        # Unknown cost (interfaz §7): no web price from a made-up one (D4); rejected before anything is changed
+        if costo_ars_actual(db, item_id) is None:
+            raise HTTPException(status_code=400, detail=SIN_COSTO_ERROR)
 
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
 
@@ -200,6 +208,7 @@ def actualizar_web_transferencia(
         "precio_web_transferencia": float(pricing.precio_web_transferencia)
         if pricing and pricing.precio_web_transferencia
         else None,
+        "web_transf_sigue_clasica": bool(pricing.web_transf_sigue_clasica) if pricing else True,
     }
 
     if not pricing:
@@ -208,6 +217,7 @@ def actualizar_web_transferencia(
             participa_web_transferencia=participa,
             porcentaje_markup_web=porcentaje_markup,
             preservar_porcentaje_web=preservar_porcentaje,
+            web_transf_sigue_clasica=True if sigue_clasica is None else sigue_clasica,
             usuario_id=current_user.id,
         )
         db.add(pricing)
@@ -215,40 +225,22 @@ def actualizar_web_transferencia(
         pricing.participa_web_transferencia = participa
         pricing.porcentaje_markup_web = porcentaje_markup
         pricing.preservar_porcentaje_web = preservar_porcentaje
+        if sigue_clasica is not None:
+            pricing.web_transf_sigue_clasica = sigue_clasica
         pricing.fecha_modificacion = datetime.now(UTC)
 
     precio_web = None
     markup_web_real = None
 
     if participa:
-        tipo_cambio = None
-        if producto_erp.moneda_costo == "USD":
-            tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
-
-        costo_ars = costo_ars_actual(db, producto_erp.item_id, tipo_cambio)
-        if costo_ars is None:  # unknown cost (interfaz §7): no web price from a made-up one (D4)
+        resumen = recalcular_precios_web(db, [item_id], MOTIVO_N, forzar=True, usuario_id=current_user.id)
+        omitido = next((motivo for omitido_id, motivo in resumen.omitidos if omitido_id == item_id), None)
+        if omitido == SIN_COSTO:
             raise HTTPException(status_code=400, detail=SIN_COSTO_ERROR)
-
-        if pricing.markup_calculado is not None and pricing.precio_lista_ml is not None:
-            markup_clasica = pricing.markup_calculado / 100
-        else:
-            markup_clasica = 0
-
-        markup_objetivo = markup_clasica + (porcentaje_markup / 100)
-
-        constantes = obtener_constantes_pricing(db)
-        resultado = calcular_precio_web_transferencia(
-            costo_ars=costo_ars,
-            iva=producto_erp.iva,
-            markup_objetivo=markup_objetivo,
-            comision_web=constantes["comision_tienda_nube"],
-            iibb=constantes["varios"],
-        )
-
-        precio_web = resultado["precio"]
-        markup_web_real = resultado["markup_real"]
-        pricing.precio_web_transferencia = precio_web
-        pricing.markup_web_real = markup_web_real
+        if omitido is not None:  # nothing is committed: the request's session is discarded
+            raise HTTPException(status_code=400, detail=f"No se puede calcular el precio web: {omitido}")
+        precio_web = float(pricing.precio_web_transferencia) if pricing.precio_web_transferencia is not None else None
+        markup_web_real = float(pricing.markup_web_real) if pricing.markup_web_real is not None else None
     else:
         pricing.precio_web_transferencia = None
         pricing.markup_web_real = None
@@ -276,6 +268,7 @@ def actualizar_web_transferencia(
             "porcentaje_markup_web": porcentaje_markup,
             "precio_web_transferencia": precio_web,
             "markup_web_real": markup_web_real,
+            "web_transf_sigue_clasica": bool(pricing.web_transf_sigue_clasica),
         },
     )
 
@@ -283,6 +276,7 @@ def actualizar_web_transferencia(
         "item_id": item_id,
         "participa_web_transferencia": participa,
         "porcentaje_markup_web": porcentaje_markup,
+        "web_transf_sigue_clasica": bool(pricing.web_transf_sigue_clasica),
         "precio_web_transferencia": precio_web,
         "markup_web_real": markup_web_real if precio_web else None,
     }
@@ -292,15 +286,15 @@ def actualizar_web_transferencia(
 def calcular_web_masivo(
     request: CalculoWebMasivoRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
-    """Calcula precio web transferencia masivamente"""
+    """Calcula precio web transferencia masivamente.
+
+    Sets n (`porcentaje_con_precio` with a Clásica price, `porcentaje_sin_precio` without) on every product in scope
+    except those with "preservar %", then prices them all through `recalcular_precios_web` (live Clásica markup + n,
+    Setup Markups floor and rounding), whatever their follow-Clásica switch: it is an explicit request."""
     from app.services.pricing_calculator import (
-        calcular_precio_web_transferencia,
-        obtener_constantes_pricing,
         obtener_tipo_cambio_actual,
         costos_ars_actuales,
     )
-
-    constantes = obtener_constantes_pricing(db)
 
     # Obtener productos base
     layer_activo = resolver_layer_activo(coerce_equipo_id(request.filtros), current_user, db)
@@ -547,51 +541,35 @@ def calcular_web_masivo(
     tipo_cambio_usd = obtener_tipo_cambio_actual(db, "USD")
     costos = costos_ars_actuales(db, [p.item_id for p, _ in productos], tipo_cambio_usd)  # one query for the set
 
-    procesados = 0
+    a_calcular = []
+    # Item-ordered row locks before n changes anywhere, as the recompute takes them (no deadlock with the worker).
+    bloqueadas = bloquear_filas(db, [p.item_id for p, _ in productos])
 
-    for producto_erp, producto_pricing in productos:
-        # Si el producto tiene preservar_porcentaje_web=True, saltar
+    for producto_erp, _ in productos:
+        producto_pricing = bloqueadas.get(producto_erp.item_id)
+        # "preservar %" keeps its own n out of the bulk tool (L2 Q6: "lo que se preserva es el +n")
         if producto_pricing and producto_pricing.preservar_porcentaje_web:
             continue
 
-        # Determinar markup a usar
-        if producto_pricing and producto_pricing.precio_lista_ml:
-            # Tiene precio: sumar porcentaje
-            markup_base = (producto_pricing.markup_calculado or 0) / 100
-            porcentaje_adicional = request.porcentaje_con_precio
-        else:
-            # No tiene precio: usar porcentaje base
-            markup_base = 0
-            porcentaje_adicional = request.porcentaje_sin_precio
+        # Con precio Clásica: n sobre su markup; sin precio: n solo sobre el costo
+        tiene_clasica = bool(producto_pricing and producto_pricing.precio_lista_ml)
+        porcentaje_adicional = request.porcentaje_con_precio if tiene_clasica else request.porcentaje_sin_precio
 
-        markup_objetivo = markup_base + (porcentaje_adicional / 100)
-
-        # Calcular precio
-        costo_ars = costos.get(producto_erp.item_id)
-        if costo_ars is None:  # unknown cost (no cost, or USD without a rate): no price from a made-up cost (D4)
+        if costos.get(producto_erp.item_id) is None:  # unknown cost: no price from a made-up cost (D4)
             logger.warning("calcular-web-masivo: item %s skipped: sin_costo", producto_erp.item_id)
             continue
 
-        resultado = calcular_precio_web_transferencia(
-            costo_ars=costo_ars,
-            iva=producto_erp.iva,
-            markup_objetivo=markup_objetivo,
-            comision_web=constantes["comision_tienda_nube"],
-            iibb=constantes["varios"],
-        )
-
-        # Crear o actualizar pricing
         if not producto_pricing:
             producto_pricing = ProductoPricing(item_id=producto_erp.item_id, usuario_id=current_user.id)
             db.add(producto_pricing)
 
         producto_pricing.participa_web_transferencia = True
         producto_pricing.porcentaje_markup_web = porcentaje_adicional
-        producto_pricing.precio_web_transferencia = resultado["precio"]
-        producto_pricing.markup_web_real = resultado["markup_real"]
         producto_pricing.fecha_modificacion = datetime.now(UTC)
+        a_calcular.append(producto_erp.item_id)
 
-        procesados += 1
+    resumen = recalcular_precios_web(db, a_calcular, MOTIVO_MASIVO, forzar=True, usuario_id=current_user.id)
+    procesados = len(a_calcular)  # as before: every product with a cost the run set n on
 
     db.commit()
 
@@ -618,6 +596,8 @@ def calcular_web_masivo(
 
     return {
         "procesados": procesados,
+        "precios_cambiados": len(resumen.cambiados),
+        "sin_precio": len(resumen.omitidos),  # price kept: no VAT or no Clásica commission (logged per product)
         "porcentaje_con_precio": request.porcentaje_con_precio,
         "porcentaje_sin_precio": request.porcentaje_sin_precio,
     }

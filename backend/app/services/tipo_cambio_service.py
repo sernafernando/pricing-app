@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.models.tipo_cambio import TipoCambio
 from app.models.worker_job_state import WorkerJobState
 from app.services import wabot_client
+from app.services import web_transferencia
 from app.services.sell_out import queue as sell_out_queue
 
 logger = logging.getLogger(__name__)
@@ -139,7 +140,8 @@ def _registrar_estado(db: Session, *, fallas: int, alertado: bool, ultimo_error:
 def guardar_cotizacion_bna(db: Session, compra: float, venta: float) -> None:
     """Guarda la cotización USD de hoy y, si `venta` cambió, encola en la misma transacción las
     campañas de sell out que se mueven con el BNA (`sell_out.queue.enqueue_por_bna`), en un savepoint:
-    si encolar falla se loguea y la cotización se guarda igual. Los bonos de costo de sell in ya no se
+    si encolar falla se loguea y la cotización se guarda igual. También despierta el recálculo de Web
+    Transferencia (`web_transferencia.notificar`), igual en un savepoint. Los bonos de costo de sell in ya no se
     aplican por venta (sell-in-costo-si T5, L24): no se encolan. Commitea."""
     hoy = date.today()
     tc = db.query(TipoCambio).filter(TipoCambio.moneda == "USD", TipoCambio.fecha == hoy).first()
@@ -156,4 +158,13 @@ def guardar_cotizacion_bna(db: Session, compra: float, venta: float) -> None:
                 sell_out_queue.enqueue_por_bna(db, hoy)
         except Exception:
             logger.exception("BNA: no se pudieron encolar las campañas de sell-out; el tipo de cambio se guarda igual")
+        # Web Transferencia follows the dollar (web-transf-congruente L2 Q1: "cada vez que cambia"): wake the
+        # `web_transf.recalc` worker on commit; its interval pass catches a missed wake-up.
+        try:
+            with db.begin_nested():
+                web_transferencia.notificar(db)
+        except Exception:
+            logger.exception(
+                "BNA: no se pudo avisar el recálculo de Web Transferencia; el tipo de cambio se guarda igual"
+            )
     db.commit()

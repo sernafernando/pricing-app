@@ -30,58 +30,76 @@ from app.services.pricing_calculator import (
 logger = logging.getLogger(__name__)
 
 
-def recalcular_markups(db: Session) -> Dict:
+TAMANO_LOTE = 200
+
+
+def recalcular_markups(db: Session, tamano_lote: int = TAMANO_LOTE) -> Dict:
     """
     Recalcula markups de todos los productos que tienen precio_lista_ml.
+
+    In item-ordered chunks of `tamano_lote`, each locked first (`web_transferencia.bloquear_filas`) and committed, as
+    the Web Transferencia worker does: one transaction over every row, flushed in PK order, could deadlock with a
+    worker chunk (#2420). Idempotent, so a chunk that fails is redone by the next run.
 
     Returns:
         Dict con status, actualizados, errores
     """
+    from app.services.web_transferencia import bloquear_filas
+
     actualizados = 0
     errores = 0
 
-    pricings = db.query(ProductoPricing).filter(ProductoPricing.precio_lista_ml.isnot(None)).all()
+    ids = [
+        item_id
+        for (item_id,) in db.query(ProductoPricing.item_id)
+        .filter(ProductoPricing.precio_lista_ml.isnot(None))
+        .order_by(ProductoPricing.item_id)
+        .all()
+    ]
+    tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
 
-    # Pre-fetch real shipping costs for all products in one batch query.
-    # Items absent from the dict fall back to ProductoERP.envio (ERP value).
-    all_item_ids = [p.item_id for p in pricings]
-    envio_real_by_item: Dict[int, float] = resolver_costos_envio_batch(db, all_item_ids)
-    costos = costos_ars_actuales(db, all_item_ids, obtener_tipo_cambio_actual(db, "USD"))  # costo SI (S13)
+    for inicio in range(0, len(ids), tamano_lote):
+        pricings = list(bloquear_filas(db, ids[inicio : inicio + tamano_lote]).values())
+        # Pre-fetch real shipping costs for the chunk in one batch query.
+        # Items absent from the dict fall back to ProductoERP.envio (ERP value).
+        chunk_ids = [p.item_id for p in pricings]
+        envio_real_by_item: Dict[int, float] = resolver_costos_envio_batch(db, chunk_ids)
+        costos = costos_ars_actuales(db, chunk_ids, tipo_cambio)  # costo SI (S13)
 
-    for pricing in pricings:
-        try:
-            producto = db.query(ProductoERP).filter(ProductoERP.item_id == pricing.item_id).first()
+        for pricing in pricings:
+            try:
+                producto = db.query(ProductoERP).filter(ProductoERP.item_id == pricing.item_id).first()
 
-            if not producto:
+                if not producto:
+                    continue
+
+                costo_ars = costos.get(pricing.item_id)
+                if not costo_ars:  # unknown cost: never a made-up 0 % markup
+                    logger.warning(
+                        "costo_si pricing: item %s markup %s not recomputed: %s",
+                        pricing.item_id,
+                        "markup_calculado",
+                        SIN_COSTO,
+                    )
+                    continue
+                grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
+                # Use real shipping cost when available; fall back to ERP envio otherwise.
+                costo_envio = envio_real_by_item.get(pricing.item_id)
+                if costo_envio is None:
+                    costo_envio = float(producto.envio or 0)
+
+                markup = _markup_clasica(db, pricing, producto, costo_ars, costo_envio, grupo_id)
+                if markup is None:
+                    continue
+
+                pricing.markup_calculado = markup
+                actualizados += 1
+
+            except Exception:
+                errores += 1
                 continue
 
-            costo_ars = costos.get(pricing.item_id)
-            if not costo_ars:  # unknown cost: never a made-up 0 % markup
-                logger.warning(
-                    "costo_si pricing: item %s markup %s not recomputed: %s",
-                    pricing.item_id,
-                    "markup_calculado",
-                    SIN_COSTO,
-                )
-                continue
-            grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
-            # Use real shipping cost when available; fall back to ERP envio otherwise.
-            costo_envio = envio_real_by_item.get(pricing.item_id)
-            if costo_envio is None:
-                costo_envio = float(producto.envio or 0)
-
-            markup = _markup_clasica(db, pricing, producto, costo_ars, costo_envio, grupo_id)
-            if markup is None:
-                continue
-
-            pricing.markup_calculado = markup
-            actualizados += 1
-
-        except Exception:
-            errores += 1
-            continue
-
-    db.commit()
+        db.commit()
     return {"status": "success", "actualizados": actualizados, "errores": errores}
 
 
@@ -97,6 +115,10 @@ def _markup_clasica(
         pricing.precio_lista_ml, producto.iva, costo_envio, comisiones["comision_total"], db=db, grupo_id=grupo_id
     )
     return round(calcular_markup(limpio, costo_ars) * 100, 2)
+
+
+# Public name: the Web Transferencia recompute targets this same live Clásica markup (`app.services.web_transferencia`).
+markup_clasica_vivo = _markup_clasica
 
 
 # Stored PVP markups: (price column, pricelist, markup column), as `scripts/recalcular_markups_pricing.py`.

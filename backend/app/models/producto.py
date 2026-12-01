@@ -82,6 +82,8 @@ class ProductoPricing(Base):
     porcentaje_markup_web = Column(Numeric(5, 2), default=6.0)
     precio_web_transferencia = Column(Numeric(15, 2))
     preservar_porcentaje_web = Column(Boolean, nullable=False, default=False)
+    # Web Transferencia follows Clásica (live Clásica markup + porcentaje_markup_web) on every recompute trigger
+    web_transf_sigue_clasica = Column(Boolean, nullable=False, default=True, server_default="true")
 
     # Tienda Nube
     precio_tiendanube = Column(Numeric(15, 2))

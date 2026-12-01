@@ -61,6 +61,7 @@ class ProductoResponse(BaseModel):
     precio_web_transferencia: Optional[float] = None
     markup_web_real: Optional[float] = None
     preservar_porcentaje_web: Optional[bool] = False
+    web_transf_sigue_clasica: Optional[bool] = True
     mejor_oferta_precio: Optional[float] = None
     mejor_oferta_monto_rebate: Optional[float] = None
     mejor_oferta_pvp_seller: Optional[float] = None
@@ -178,6 +179,7 @@ class ProductoTiendaResponse(BaseModel):
     precio_web_transferencia: Optional[float] = None
     markup_web_real: Optional[float] = None
     preservar_porcentaje_web: Optional[bool] = False
+    web_transf_sigue_clasica: Optional[bool] = True
     mejor_oferta_precio: Optional[float] = None
     mejor_oferta_monto_rebate: Optional[float] = None
     mejor_oferta_pvp_seller: Optional[float] = None

@@ -34,10 +34,25 @@ El markup de **Web Transf.** se calcula en el momento con el dólar, el % de var
 
 Filtros avanzados: presencia (Rebate, Mejor Oferta, Web Transferencia, Tienda Nube, Out of Cards), markup y estado. Filtro de auditoría por usuario, tipo y rango de fechas.
 
+## Web Transferencia sigue a la clásica
+
+El precio **Web Transf.** se calcula para ganar el markup de la clásica **más** el adicional del producto (el «+n %»). Si la clásica gana 5 % y el adicional es +15 %, la web transferencia gana 20 %. El markup de la clásica es el de hoy: su precio sobre el **costo SI** al dólar del día.
+
+Se recalcula solo cuando cambia algo de eso: el precio de la clásica (edición, edición rápida o acción masiva de markup), el costo SI del producto y **cada vez que cambia el dólar**. Si el producto no tiene precio clásica, gana solo el adicional sobre su costo. Si no hay costo en pesos, el precio web queda como estaba.
+
+Al editar la Web Transf. de un producto:
+
+- **🔒** conserva el adicional en el cálculo masivo; el precio igual sigue a la clásica con ese adicional.
+- **Auto** (tildado por defecto) hace que el precio siga a la clásica. Destildado, el precio queda fijo (📌) y solo cambia cuando lo editás vos o usás **Calcular Web Transf.**
+
+En **⚙️ Setup Markups → Configuración Global** se elige el **Redondeo Web Transf.** (a $1, $10, $100 o $1.000; por defecto $10) y el **Piso Web Transf. %**: la ganancia mínima del precio web aunque clásica + adicional dé menos (desactivado por defecto). Al cambiar cualquiera de los dos se recalculan todos los precios web que siguen a la clásica.
+
+Cada precio web que cambia queda registrado con el precio anterior, el nuevo y por qué cambió.
+
 ## Botones y acciones
 
 - **Exportar**: exporta el listado.
-- **Calcular Web Transf.**: cálculo masivo (si tenés permiso).
+- **Calcular Web Transf.**: cálculo masivo (si tenés permiso): pone el adicional elegido (salvo en los productos con 🔒) y calcula el precio con la clásica de hoy, el piso y el redondeo.
 - **Resetear Precios Gremio**: elimina todos los precios gremio manuales (si tenés permiso).
 - Editar en línea: precios gremio, cuotas, web/transferencia, markup sugerido; ✓ guarda, ✗ cancela. Con Ctrl + clic en el Gremio se carga un markup y el precio se arma sobre el costo SI con el % de varios vigente (el de **Constantes de pricing**); sin costo SI en pesos, o si no se pudieron leer las constantes, no se puede: cargá el precio.
 - **Toggle Rebate**, **Toggle Web Transferencia**, **Toggle Out of Cards**.

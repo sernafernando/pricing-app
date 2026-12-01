@@ -31,6 +31,7 @@ from app.workers.handlers.sell_out_drain import drain as _sell_out_drain
 from app.workers.handlers.tienda_nube_orders import orders as _tienda_nube_orders
 from app.workers.handlers.tienda_nube_sync import sync as _tienda_nube_sync
 from app.workers.handlers.tp_cost_fill import fill as _tp_cost_fill
+from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc as _web_transferencia_recalc
 
 
 class JobHandler(Protocol):
@@ -72,6 +73,7 @@ class JobHandler(Protocol):
 # abm-specs-productos T1 appends `producto_specs.preload` (daily 05:15; also the initial backfill).
 # abm-productos T6 appends `tienda_nube.sync` (every 15 min, 06-21 h; replaces the TN catalog crontab line).
 # tn-ventas-directo PR 1 appends `tienda_nube.orders` (every 10 min, all day; TN orders from the TN API, no ERP).
+# web-transf-congruente appends `web_transf.recalc` (notify-driven + every 5 min; web prices follow the dollar).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -87,6 +89,7 @@ REGISTRY: List[JobHandler] = [
     _producto_specs_preload,
     _tienda_nube_sync,
     _tienda_nube_orders,
+    _web_transferencia_recalc,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

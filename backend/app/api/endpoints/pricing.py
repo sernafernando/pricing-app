@@ -9,6 +9,7 @@ from app.api.deps import get_current_user, require_algun_permiso
 from app.core.database import get_db
 from app.services.envio_real_service import resolver_costo_envio
 from app.services.precio_variantes_envio import calcular_variantes_envio
+from app.services.web_transferencia import MOTIVO_CLASICA, recalcular_precios_web
 from app.schemas.pricing_variantes_envio import VariantesEnvioResponse
 
 logger = logging.getLogger(__name__)
@@ -506,6 +507,8 @@ def setear_precio(request: SetPrecioRequest, db: Session = Depends(get_db), curr
         campo for campo, valor in precios_cuotas_calculados.items() if valor is not None
     ]
     upsert_origen_manual(db, request.item_id, columnas_escritas)
+    # A new Clásica price moves the Web Transferencia price with it (web-transf-congruente L1)
+    recalcular_precios_web(db, [request.item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
 
     db.commit()
     db.refresh(pricing)
@@ -897,27 +900,10 @@ def setear_precio_rapido(
     # Recalcular web transferencia si está activo (solo para web)
     # NO hacer refresh aquí porque sobrescribe los valores asignados antes del commit
 
-    if lista_tipo == "web" and pricing.participa_web_transferencia and pricing.porcentaje_markup_web and markup is None:
-        # Unknown cost (interfaz §7): the stored web transferencia price stays, never one from a made-up markup (D4)
-        logger.warning("set-rapido: item %s web transferencia not recalculated: sin costo en pesos", item_id)
-    elif lista_tipo == "web" and pricing.participa_web_transferencia and pricing.porcentaje_markup_web:
-        from app.services.pricing_calculator import (
-            calcular_precio_web_transferencia,
-            obtener_constantes_pricing,
-        )
-
-        markup_base = markup
-        markup_objetivo = markup_base + (float(pricing.porcentaje_markup_web) / 100)
-        constantes_web = obtener_constantes_pricing(db)
-        resultado_web = calcular_precio_web_transferencia(
-            costo_ars=costo_ars,
-            iva=producto.iva,
-            markup_objetivo=markup_objetivo,
-            comision_web=constantes_web["comision_tienda_nube"],
-            iibb=constantes_web["varios"],
-        )
-        pricing.precio_web_transferencia = resultado_web["precio"]
-        pricing.markup_web_real = resultado_web["markup_real"]
+    if lista_tipo == "web":
+        # A new Clásica price moves the Web Transferencia price with it (web-transf-congruente L1): live Clásica
+        # markup + n, only when the product's switch is on; an unknown cost keeps the stored web price (D4).
+        recalcular_precios_web(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
 
     # Tag origen='manual' for the classic column just written + any cascaded cuotas
     campo_clasica = "precio_pvp" if lista_tipo == "pvp" else "precio_lista_ml"
@@ -1545,6 +1531,8 @@ def aplicar_markup_masivo(
             pricing_obj.markup_oferta = calcular_markup_oferta(
                 db, producto, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
             )
+            # A new Clásica price moves the Web Transferencia price with it (web-transf-congruente L1)
+            recalcular_precios_web(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
 
             db.commit()
 
