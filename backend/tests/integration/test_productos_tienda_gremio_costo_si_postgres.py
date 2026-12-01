@@ -172,3 +172,30 @@ def test_the_estimate_needs_its_url_and_never_runs_without_it(tmp_path, monkeypa
 
     assert script.main(["--out", str(tmp_path)]) == 2
     assert script.URL_ENV in capsys.readouterr().err
+
+
+def test_the_web_transf_markup_sort_filter_and_card_read_the_live_markup(client, mundo, pg) -> None:  # noqa: F811
+    """The live Web Transf. markup (`app.services.tienda_web_transf`) on Postgres with the real reader: the stored
+    markups are stale on purpose (opposite sign), and the sort, the filter and the Tienda stat card follow the numbers
+    the rows show. Web price 110000 for all: G2 (costo SI 90000) is the only live negative."""
+    from app.services.pricing_calculator import limpio_web_transferencia
+
+    guardado = {G1: -5.0, G2: 50.0, G3: -1.0}
+    for item, markup in guardado.items():
+        pg.query(ProductoPricing).filter(ProductoPricing.item_id == item).update(
+            {"precio_web_transferencia": 110_000.0, "markup_web_real": markup, "participa_web_transferencia": True}
+        )
+    pg.flush()
+    k = obtener_constantes_pricing(pg)
+    limpio = limpio_web_transferencia(110_000.0, 21.0, k["comision_tienda_nube"], k.get("varios", 6.5))
+
+    asc = _tienda(client, orden_campos="web_transf", orden_direcciones="asc")
+    assert [p["item_id"] for p in asc] == [G2, G3, G1]
+    for p in asc:
+        costo = COSTO_SI_ARS[p["item_id"]]
+        assert p["markup_web_real"] == pytest.approx(round((limpio - costo) / costo * 100, 2)), p["item_id"]
+
+    assert [p["item_id"] for p in _tienda(client, markup_web_transf_positivo="false")] == [G2]
+    stats = client.get("/api/stats-dinamicos", params={"markup_web_vivo": "true"})
+    assert stats.status_code == 200, stats.text
+    assert stats.json()["markup_negativo_web"] == 1

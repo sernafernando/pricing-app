@@ -30,6 +30,8 @@ La columna **Costo** ocupa una sola línea: el costo en su moneda. No hay costo 
 
 Los precios **Gremio** y **Sugerido**, los markups de las cuotas y el markup de un precio gremio cargado a mano se calculan sobre el **costo SI** en pesos (el costo promedio con sell in; si el producto no tiene, su costo de lista). Gremio = costo SI × (1 + varios) × (1 + markup gremio); Sugerido = costo SI × (1 + varios) × (1 + markup clásica + markup sugerido). Ordenar por Gremio o Sugerido usa esos mismos precios, y **Exportar** (Lista Gremio y Lista Sugerido) da los mismos números. El precio gremio cargado a mano no cambia. Si el costo SI está en dólares y no hay tipo de cambio, o el producto no tiene costo, no hay precio Gremio ni Sugerido (la celda dice «Sin costo en pesos: no se calcula») y esos markups quedan vacíos: nunca se calculan sobre el costo de lista ni sobre 0. Un combo cuesta la suma de sus componentes; un componente que el sistema no trae del ERP como producto (por ejemplo, de la categoría PRODUCCIÓN) toma su costo de lista de GBP. Si ese costo es 0 o no está, el combo no tiene precio.
 
+El markup de **Web Transf.** se calcula en el momento con el dólar, el % de varios y la comisión de Tienda Nube de hoy y el **costo SI** del producto, sobre el precio Web Transf. guardado: es el mismo neto y el mismo costo que el **c/ SO** de abajo, así que el **c/ SO** nunca es menor que el markup. El precio no cambia: si querés que el precio siga al dólar, usá **Calcular Web Transf.** Ordenar por Web Transf., el filtro de markup Web Transf. y la tarjeta **Markup negativo → Web** usan ese mismo markup. Sin costo SI en pesos, el markup queda en «-». (En **Productos** el markup Web Transf. sigue siendo el guardado.)
+
 Filtros avanzados: presencia (Rebate, Mejor Oferta, Web Transferencia, Tienda Nube, Out of Cards), markup y estado. Filtro de auditoría por usuario, tipo y rango de fechas.
 
 ## Web Transferencia sigue a la clásica
@@ -52,7 +54,7 @@ Cada precio web que cambia queda registrado con el precio anterior, el nuevo y p
 - **Exportar**: exporta el listado.
 - **Calcular Web Transf.**: cálculo masivo (si tenés permiso): pone el adicional elegido (salvo en los productos con 🔒) y calcula el precio con la clásica de hoy, el piso y el redondeo.
 - **Resetear Precios Gremio**: elimina todos los precios gremio manuales (si tenés permiso).
-- Editar en línea: precios gremio, cuotas, web/transferencia, markup sugerido; ✓ guarda, ✗ cancela. Con Ctrl + clic en el Gremio se carga un markup y el precio se arma sobre el costo SI; sin costo SI en pesos no se puede, cargá el precio.
+- Editar en línea: precios gremio, cuotas, web/transferencia, markup sugerido; ✓ guarda, ✗ cancela. Con Ctrl + clic en el Gremio se carga un markup y el precio se arma sobre el costo SI con el % de varios vigente (el de **Constantes de pricing**); sin costo SI en pesos, o si no se pudieron leer las constantes, no se puede: cargá el precio.
 - **Toggle Rebate**, **Toggle Web Transferencia**, **Toggle Out of Cards**.
 - Asignar color a un producto o a varios seleccionados.
 - Configurar cuotas individuales desde el ícono de configuración.

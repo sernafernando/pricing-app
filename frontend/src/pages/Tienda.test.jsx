@@ -48,3 +48,20 @@ describe('per-product instalment config', () => {
     });
   });
 });
+
+// Audit (handoffs/tienda-sell-out-auditoria.md, Web Transf.): the rows show the live Web Transf. markup, so the
+// "Markup negativo -> Web" card and its filter must count the live one too (Productos keeps the stored one).
+describe('stats card', () => {
+  it('asks the stats for the live Web Transf. markup', async () => {
+    setupApiMocks([]);
+
+    await act(async () => {
+      renderWithRouter(<Tienda />);
+    });
+
+    await waitFor(() => expect(productosAPI.statsDinamicos).toHaveBeenCalled());
+    for (const [params] of productosAPI.statsDinamicos.mock.calls) {
+      expect(params).toMatchObject({ markup_web_vivo: true });
+    }
+  });
+});
