@@ -1,0 +1,164 @@
+"""Web Transferencia recompute under concurrency (odd/tasks/web-transf-congruente.md S2, S10; verifier B1/B2).
+
+- A recompute locks the product rows it rewrites: while another transaction is changing a product's Clásica price,
+  the recompute waits and then computes from the NEW Clásica, never writing a web price from the old one.
+- The worker's full pass commits in chunks: rows are locked a chunk at a time, a failure keeps the chunks already
+  done, and the signature is saved only after the last chunk (the next pass retries everything).
+
+The pricing inputs (cost, Clásica markup, commission) are stubbed: what this pins is locking and commits.
+Invented data.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from types import SimpleNamespace
+from typing import Iterator
+
+import pytest
+from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.models.markup_tienda import TiendaConfig
+from app.models.producto import ProductoERP, ProductoPricing
+from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
+from app.services import recalcular_markups_service as rms
+from app.services import web_transferencia as wt
+from app.services.costo_si import lote
+from app.services.pricing_calculator import calcular_precio_web_transferencia
+from tests.services.sell._schema import throwaway_schema
+
+pytestmark = pytest.mark.postgres
+
+COSTO = 1000.0
+COMISION_TN, VARIOS = 1.0, 6.5
+STUBS = ["CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre TEXT)"]
+TABLES = [
+    ProductoERP.__table__,
+    ProductoPricing.__table__,
+    TiendaConfig.__table__,
+    WebTransferenciaCambio.__table__,
+    WebTransferenciaEstado.__table__,
+]
+
+
+@pytest.fixture(scope="module")
+def pg() -> Iterator[Engine]:
+    with throwaway_schema("web_transf_conc", TABLES, STUBS) as engine:
+        yield engine
+
+
+@pytest.fixture(autouse=True)
+def _entradas(pg: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Cost 1000 for everyone; the Clásica markup is read off the Clásica price (2000 -> 100 %, 3000 -> 200 %)."""
+    monkeypatch.setattr(wt, "obtener_tipo_cambio_actual", lambda db, moneda="USD": 1000.0)
+    monkeypatch.setattr(wt, "resolver_costos_envio_batch", lambda db, ids: {})
+    monkeypatch.setattr(
+        wt, "obtener_constantes_pricing", lambda db: {"comision_tienda_nube": COMISION_TN, "varios": VARIOS}
+    )
+    monkeypatch.setattr(wt, "obtener_grupo_subcategoria", lambda db, sub: 1)
+    monkeypatch.setattr(
+        lote, "actuales", lambda db, ids, tipo_cambio=None: {i: SimpleNamespace(costo_ars=COSTO) for i in ids}
+    )
+    monkeypatch.setattr(
+        rms, "markup_clasica_vivo", lambda db, p, e, costo, envio, grupo: (float(p.precio_lista_ml) / costo - 1) * 100
+    )
+    yield
+    with pg.begin() as conn:
+        for tabla in ("web_transferencia_cambios", "web_transferencia_estado", "productos_pricing", "productos_erp"):
+            conn.execute(text(f"DELETE FROM {tabla}"))
+
+
+def _sembrar(engine: Engine, item_ids: list[int], clasica: float = 2000.0) -> None:
+    with sessionmaker(bind=engine)() as db:
+        for item_id in item_ids:
+            db.add(ProductoERP(item_id=item_id, codigo=str(item_id), descripcion=f"P{item_id}", iva=21.0))
+        db.flush()
+        for item_id in item_ids:
+            db.add(
+                ProductoPricing(
+                    item_id=item_id,
+                    precio_lista_ml=clasica,
+                    participa_web_transferencia=True,
+                    porcentaje_markup_web=10.0,
+                    precio_web_transferencia=1.0,
+                )
+            )
+        db.commit()
+
+
+def _precio_esperado(markup_clasica: float) -> float:
+    r = calcular_precio_web_transferencia(COSTO, 21.0, (markup_clasica + 10.0) / 100, COMISION_TN, VARIOS)
+    return round(float(r["precio"]), 2)
+
+
+def _precio_web(engine: Engine, item_id: int) -> float:
+    with engine.connect() as conn:
+        return float(
+            conn.execute(
+                text("SELECT precio_web_transferencia FROM productos_pricing WHERE item_id = :i"), {"i": item_id}
+            ).scalar_one()
+        )
+
+
+def test_recompute_waits_for_a_clasica_edit_and_uses_the_new_clasica(pg: Engine) -> None:
+    engine = pg
+    _sembrar(engine, [101])
+    Sesion = sessionmaker(bind=engine)
+    editor: Session = Sesion()
+    editor.execute(text("UPDATE productos_pricing SET precio_lista_ml = 3000 WHERE item_id = 101"))  # holds the row
+
+    errores: list[BaseException] = []
+
+    def recalcular() -> None:
+        with Sesion() as db:
+            try:
+                db.execute(text("SET lock_timeout = '15s'"))
+                wt.recalcular_precios_web(db, [101], wt.MOTIVO_TC)
+                db.commit()
+            except BaseException as exc:  # noqa: BLE001 -- surfaced by the assertion below
+                errores.append(exc)
+
+    hilo = threading.Thread(target=recalcular)
+    hilo.start()
+    time.sleep(1.0)
+    esperaba = hilo.is_alive()
+    editor.commit()
+    editor.close()
+    hilo.join(20)
+
+    assert not errores
+    assert esperaba, "the recompute did not wait for the row being edited"
+    assert _precio_web(engine, 101) == _precio_esperado(200.0)
+
+
+def test_worker_pass_commits_by_chunks_and_saves_the_signature_last(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sembrar(engine, [201, 202, 203, 204, 205])
+    original = rms.markup_clasica_vivo
+
+    def falla_en_205(db, p, e, costo, envio, grupo):
+        if p.item_id == 205:
+            raise RuntimeError("boom")
+        return original(db, p, e, costo, envio, grupo)
+
+    monkeypatch.setattr(rms, "markup_clasica_vivo", falla_en_205)
+
+    with sessionmaker(bind=engine)() as db, pytest.raises(RuntimeError):
+        wt.recalcular_si_cambio_global(db, tamano_lote=2)
+
+    esperado = _precio_esperado(100.0)
+    assert [_precio_web(engine, i) for i in (201, 202, 203, 204)] == [esperado] * 4
+    assert _precio_web(engine, 205) == 1.0
+    with sessionmaker(bind=engine)() as db:
+        assert wt.firma_aplicada(db) is None
+
+    monkeypatch.setattr(rms, "markup_clasica_vivo", original)
+    with sessionmaker(bind=engine)() as db:
+        resumen = wt.recalcular_si_cambio_global(db, tamano_lote=2)
+        assert resumen is not None and resumen.cambiados == [205] and resumen.sin_cambio == 4
+    with sessionmaker(bind=engine)() as db:
+        assert wt.firma_aplicada(db) == wt.firma_global(db)
+        assert {r.lote_id for r in db.query(WebTransferenciaCambio).filter_by(item_id=205)} == {resumen.lote_id}

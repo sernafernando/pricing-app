@@ -3,8 +3,9 @@
 Owner (web-transf-congruente L2 Q1): "cada vez que cambia". Woken by `pg_notify('web_transf_recalc')` when the BNA
 rate changes (`tipo_cambio_service.guardar_cotizacion_bna`) or the rounding/floor is saved in Setup Markups, and every
 5 minutes as a safety pass. Each pass compares the shared inputs (dollar, rounding, floor, TN/varios constants) with
-those of the last full recompute and, only when they differ, recomputes every product whose switch is on, in ONE
-short transaction with the new signature (a failed pass leaves the old one: the next pass retries). Idempotent: a
+those of the last full recompute and, only when they differ, recomputes every product whose switch is on, in chunks
+of 200 (one transaction each, rows locked; the signature is saved after the last one, so a failed pass is retried by
+the next one). Idempotent: a
 price that comes out equal is not written. The first pass after deploy is the initial recompute (owner L2 Q3:
 "cambialos").
 """
@@ -35,8 +36,7 @@ class WebTransferenciaRecalcHandler:
     def run(self, ctx: WorkerContext) -> JobResult:
         try:
             with get_background_db() as db:
-                resumen = web_transferencia.recalcular_si_cambio_global(db)
-                db.commit()
+                resumen = web_transferencia.recalcular_si_cambio_global(db)  # commits chunk by chunk
         except Exception as exc:  # noqa: BLE001 -- any failure is reported; the next pass retries
             logger.warning("%s: recompute failed: %s", HANDLER_NAME, exc)
             return JobResult(success=False, error=f"{type(exc).__name__}: {exc}")

@@ -135,7 +135,10 @@ def recalcular_precios_web(
         query = query.filter(ProductoPricing.item_id.in_(ids))
     if not forzar:
         query = query.filter(ProductoPricing.web_transf_sigue_clasica.is_(True))
-    filas = query.all()
+    # Lock the rows to rewrite, in item order (no deadlock between two recomputes), and re-read them: a concurrent
+    # Clásica edit / costo SI drain on the same product is waited for, and the price is computed from ITS result,
+    # never written from the Clásica read before it committed. A no-op off Postgres.
+    filas = query.order_by(ProductoPricing.item_id).with_for_update(of=ProductoPricing).populate_existing().all()
     if not filas:
         return resumen
 
@@ -259,15 +262,38 @@ def guardar_firma(db: Session, firma: str) -> None:
     db.flush()
 
 
-def recalcular_si_cambio_global(db: Session) -> Optional[Resumen]:
+TAMANO_LOTE = 200
+
+
+def recalcular_si_cambio_global(db: Session, tamano_lote: int = TAMANO_LOTE) -> Optional[Resumen]:
     """The worker's pass: recompute every following product when the shared inputs changed since the last full
-    recompute; None when nothing changed. The signature is stored in the same transaction as the prices."""
+    recompute; None when nothing changed. COMMITS: one transaction per chunk of `tamano_lote` products, so rows are
+    locked a chunk at a time (a user edit waits a moment, never the whole pass); the signature is saved only after the
+    last chunk, so a failed pass keeps the chunks done and the next pass retries (unchanged prices are not rewritten).
+    If an input changes again mid-pass, the stored signature is the one read at the start and the next pass redoes it."""
     firma = firma_global(db)
     if firma == firma_aplicada(db):
         return None
-    resumen = recalcular_precios_web(db, None, MOTIVO_TC)
+    ids = [
+        item_id
+        for (item_id,) in db.query(ProductoPricing.item_id)
+        .filter(
+            ProductoPricing.participa_web_transferencia.is_(True),
+            ProductoPricing.web_transf_sigue_clasica.is_(True),
+        )
+        .order_by(ProductoPricing.item_id)
+        .all()
+    ]
+    total = Resumen(lote_id=str(uuid.uuid4()))
+    for inicio in range(0, len(ids), tamano_lote):
+        parte = recalcular_precios_web(db, ids[inicio : inicio + tamano_lote], MOTIVO_TC, lote_id=total.lote_id)
+        db.commit()
+        total.cambiados.extend(parte.cambiados)
+        total.sin_cambio += parte.sin_cambio
+        total.omitidos.extend(parte.omitidos)
     guardar_firma(db, firma)
-    return resumen
+    db.commit()
+    return total
 
 
 def notificar(db: Session) -> None:

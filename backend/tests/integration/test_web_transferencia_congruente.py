@@ -300,6 +300,18 @@ def test_quick_clasica_edit_moves_the_web_price_and_keeps_preserved_n(mundo, act
     assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 20.0, abs=0.02)
 
 
+def test_quick_clasica_edit_with_n_zero_makes_the_web_earn_the_clasica_markup(mundo, active_user) -> None:
+    """+0 % means web = Clásica's markup (S1). Before this change a 0 % skipped the quick-edit web recompute."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA, porcentaje_markup_web=0.0, precio_web_transferencia=1.0)
+
+    ep.setear_precio_rapido(
+        C, precio=CLASICA * 1.1, recalcular_cuotas=False, lista_tipo="web", db=mundo, current_user=active_user
+    )
+
+    assert float(_fila(mundo, C).precio_web_transferencia) != 1.0
+    assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C), abs=0.02)
+
+
 def test_quick_clasica_edit_skips_a_product_whose_switch_is_off(mundo, active_user) -> None:
     _pricing(mundo, C, precio_lista_ml=CLASICA, precio_web_transferencia=1.0, web_transf_sigue_clasica=False)
 
