@@ -389,12 +389,17 @@ def obtener_stats_dinamicos(
     audit_fecha_desde: Optional[str] = None,
     audit_fecha_hasta: Optional[str] = None,
     equipo_id: Optional[int] = None,
+    markup_web_vivo: bool = False,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
     """
     Obtiene estadísticas dinámicas de productos según filtros aplicados.
     Las estadísticas se calculan SOLO sobre los productos que cumplen con los filtros.
+
+    `markup_web_vivo` (Tienda only): the Web Transf. markup filter and the "markup negativo web" count read the live
+    markup the Tienda listing shows (`app.services.tienda_web_transf`), not the stored `markup_web_real`, which goes
+    stale with the USD rate, varios and costo SI. Without it (Productos) they keep reading the stored column.
     """
     from datetime import datetime, timedelta, date, timezone
     from app.models.oferta_ml import OfertaML
@@ -409,6 +414,16 @@ def obtener_stats_dinamicos(
         ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id
     )
     query = join_color_layer(query, layer_activo_t)
+
+    if markup_web_vivo:
+        from app.services.pricing_calculator import obtener_constantes_pricing, obtener_tipo_cambio_actual
+        from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
+
+        constantes = obtener_constantes_pricing(db)
+        query, costos = unir_costos_si(query, obtener_tipo_cambio_actual(db, "USD"))
+        markup_web = markup_web_vivo_sql(costos, constantes["comision_tienda_nube"], constantes.get("varios", 6.5))
+    else:
+        markup_web = ProductoPricing.markup_web_real
 
     # EXCLUIR PRODUCTOS BANEADOS (consistente con /productos)
     from app.models.producto_banlist import ProductoBanlist
@@ -622,9 +637,9 @@ def obtener_stats_dinamicos(
 
     if markup_web_transf_positivo is not None:
         if markup_web_transf_positivo:
-            query = query.filter(ProductoPricing.markup_web_real > 0)
+            query = query.filter(markup_web > 0)
         else:
-            query = query.filter(ProductoPricing.markup_web_real < 0)
+            query = query.filter(markup_web < 0)
 
     if out_of_cards is not None:
         if out_of_cards:
@@ -839,7 +854,7 @@ def obtener_stats_dinamicos(
     markup_negativo_clasica = query.filter(ProductoPricing.markup_calculado < 0).count()
     markup_negativo_rebate = query.filter(ProductoPricing.markup_rebate < 0).count()
     markup_negativo_oferta = query.filter(ProductoPricing.markup_oferta < 0).count()
-    markup_negativo_web = query.filter(ProductoPricing.markup_web_real < 0).count()
+    markup_negativo_web = query.filter(markup_web < 0).count()
 
     return {
         "total_productos": total_filtrado,

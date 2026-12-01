@@ -37,33 +37,55 @@ PRECIO_WEB = 150_000.0
 MARKUP_GUARDADO = 99.99  # stale on purpose: the listing must never show it
 
 
+# Sort / filter / stat card: stored vs live disagree in sign and order on purpose. Same web price 150000 (net
+# 114409.09); live = (114409.09 - cost) / cost:
+# - NEGATIVO: USD 120 -> 120000, live -4.66%, stored +50.
+# - NEGATIVO_2: USD 130 -> 130000, live -11.99%, stored +5.
+# - POSITIVO: ARS 50000, live +128.82%, stored -10.
+NEGATIVO, NEGATIVO_2, POSITIVO = 9812, 9814, 9813
+CATALOGO = (
+    (USD_ITEM, 100.0, "USD", MARKUP_GUARDADO),
+    (NEGATIVO, 120.0, "USD", 50.0),
+    (NEGATIVO_2, 130.0, "USD", 5.0),
+    (POSITIVO, 50_000.0, "ARS", -10.0),
+)
+
+
 @pytest.fixture()
 def catalogo(db):
     _guard_incompatible_raw_sql(db)
-    db.add(
-        ProductoERP(
-            item_id=USD_ITEM,
-            codigo="TWTM-1",
-            descripcion="Producto",
-            marca="MARCA",
-            costo=100.0,
-            moneda_costo="USD",
-            iva=21.0,
-            activo=True,
-            envio=0.0,
+    for item_id, costo, moneda, guardado in CATALOGO:
+        db.add(
+            ProductoERP(
+                item_id=item_id,
+                codigo=f"TWTM-{item_id}",
+                descripcion="Producto",
+                marca="MARCA",
+                costo=costo,
+                moneda_costo=moneda,
+                iva=21.0,
+                activo=True,
+                envio=0.0,
+            )
         )
-    )
     db.flush()
-    db.add(
-        ProductoPricing(
-            item_id=USD_ITEM,
-            participa_web_transferencia=True,
-            precio_web_transferencia=PRECIO_WEB,
-            markup_web_real=MARKUP_GUARDADO,
+    for item_id, _, _, guardado in CATALOGO:
+        db.add(
+            ProductoPricing(
+                item_id=item_id,
+                participa_web_transferencia=True,
+                precio_web_transferencia=PRECIO_WEB,
+                markup_web_real=guardado,
+            )
         )
-    )
     db.add(TipoCambio(fecha=date.today(), moneda="USD", compra=1000.0, venta=1000.0))
     db.commit()
+
+
+def _listar(client, auth_headers, **params) -> list:
+    response = client.get("/api/productos/tienda", params={"page": 1, "page_size": 10, **params}, headers=auth_headers)
+    assert response.status_code == 200, response.text
+    return response.json()["productos"]
 
 
 def _producto(client, auth_headers) -> dict:
@@ -109,3 +131,47 @@ def test_with_sell_out_the_c_so_line_is_never_below_the_markup(client, auth_head
     assert con_so >= markup
     # The same net and cost: the gap is exactly the sell out over the cost (5000 / 100000).
     assert con_so - markup == pytest.approx(5.0, abs=0.011)
+
+
+def test_sorting_by_web_transf_follows_the_live_markup_on_screen(client, auth_headers, catalogo):
+    asc = _listar(client, auth_headers, orden_campos="web_transf", orden_direcciones="asc")
+    desc = _listar(client, auth_headers, orden_campos="web_transf", orden_direcciones="desc")
+
+    assert [p["item_id"] for p in asc] == [NEGATIVO_2, NEGATIVO, USD_ITEM, POSITIVO]
+    assert [p["item_id"] for p in desc] == [POSITIVO, USD_ITEM, NEGATIVO, NEGATIVO_2]
+    markups = [p["markup_web_real"] for p in asc]
+    assert markups == sorted(markups)
+
+
+def test_sorting_by_web_transf_and_a_derived_price_together_shares_one_costo_si_join(client, auth_headers, catalogo):
+    productos = _listar(client, auth_headers, orden_campos="precio_gremio,web_transf", orden_direcciones="asc,asc")
+
+    assert sorted(p["item_id"] for p in productos) == sorted(i for i, *_ in CATALOGO)
+
+
+def test_the_web_transf_markup_filter_reads_the_live_markup(client, auth_headers, catalogo):
+    negativos = _listar(client, auth_headers, markup_web_transf_positivo="false")
+    positivos = _listar(client, auth_headers, markup_web_transf_positivo="true")
+
+    assert sorted(p["item_id"] for p in negativos) == [NEGATIVO, NEGATIVO_2]
+    assert all(p["markup_web_real"] < 0 for p in negativos)
+    assert sorted(p["item_id"] for p in positivos) == [USD_ITEM, POSITIVO]
+
+
+def _stats(client, auth_headers, **params) -> dict:
+    response = client.get("/api/stats-dinamicos", params=params, headers=auth_headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_tiendas_stat_card_counts_the_live_negative_web_markups(client, auth_headers, catalogo):
+    assert _stats(client, auth_headers, markup_web_vivo="true")["markup_negativo_web"] == 2
+    assert (
+        _stats(client, auth_headers, markup_web_vivo="true", markup_web_transf_positivo="false")["total_productos"] == 2
+    )
+
+
+def test_without_the_flag_the_stats_keep_reading_the_stored_markup(client, auth_headers, catalogo):
+    # Productos (no flag) is unchanged: it shows the stored markup, so its card counts the stored one.
+    assert _stats(client, auth_headers)["markup_negativo_web"] == 1
+    assert _stats(client, auth_headers, markup_web_transf_positivo="false")["total_productos"] == 1

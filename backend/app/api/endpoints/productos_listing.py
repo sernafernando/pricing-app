@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, func, and_, select, tuple_
 from sqlalchemy import false as sa_false
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.sql.selectable import Subquery
 from typing import Annotated, Optional
 from app.core.database import get_db
 from app.models.equipo import Equipo
@@ -18,6 +19,7 @@ from app.api.endpoints.pricing import PERMISOS_EDITAR_PRODUCTOS_O_TIENDA
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.productos_sell_in_out import MarkupCompanions, parse_contextos_query, resolver_sell_in_out_batch
 from app.services.costo_si import columna as costo_si_columna, lote as costo_si_lote
+from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
 from app.services.tienda_sell_in_out import (
     CLAVE_GREMIO,
     CLAVE_SUGERIDO,
@@ -162,7 +164,9 @@ def parse_listing_item_ids(value: Optional[str]) -> Optional[list[int]]:
     return [int(part) for part in parts]
 
 
-def construir_orden_precios_derivados(varios_porcentaje: float, tipo_cambio_usd: Optional[float]):
+def construir_orden_precios_derivados(
+    varios_porcentaje: float, tipo_cambio_usd: Optional[float], costos: Optional[Subquery] = None
+):
     """Build the LEFT JOIN plan and the ORDER BY expressions that reproduce, in
     SQL, the `precio_gremio_sin_iva` / `precio_sugerido_sin_iva` values that
     `listar_productos_tienda` computes per row in Python.
@@ -223,6 +227,9 @@ def construir_orden_precios_derivados(varios_porcentaje: float, tipo_cambio_usd:
         tipo_cambio_usd: USD→ARS rate for this request (the one the page's
             `lote.actuales` read uses), or None: then the reader's latest rate,
             and a USD cost without any rate has no pesos (NULL, no price).
+        costos: the costo SI subquery when the caller already joined it
+            (`tienda_web_transf.unir_costos_si`, shared with the Web Transf.
+            sort and filter): it is reused, never joined twice.
 
     Returns:
         Tuple `(joins, expresiones)` where `joins` is a list of
@@ -297,8 +304,9 @@ def construir_orden_precios_derivados(varios_porcentaje: float, tipo_cambio_usd:
     # The price base: costo SI in pesos at the request's rate (owner L20), the very number `lote.actuales` gives the
     # Python path; NULL when unknown, so the row has no price and sorts like one without it (§7). One set-based read
     # of the reader joined on item_id (at most one row per item_id), not a correlated subquery per row and per use.
-    costos = costo_si_columna.costos_ars_conjunto(tipo_cambio_usd)
-    joins.append((costos, costos.c.item_id == ProductoERP.item_id))
+    if costos is None:
+        costos = costo_si_columna.costos_ars_conjunto(tipo_cambio_usd)
+        joins.append((costos, costos.c.item_id == ProductoERP.item_id))
     costo_ars = costos.c.costo_si_ars
 
     factor_varios = 1.0 + varios_porcentaje / 100.0
@@ -2002,11 +2010,7 @@ def listar_productos_tienda(
         else:
             query = query.filter(ProductoPricing.markup_oferta < 0)
 
-    if markup_web_transf_positivo is not None:
-        if markup_web_transf_positivo:
-            query = query.filter(ProductoPricing.markup_web_real > 0)
-        else:
-            query = query.filter(ProductoPricing.markup_web_real < 0)
+    # The Web Transf. markup filter reads the live markup, below (it needs the request's constants and rate).
 
     # Filtro out of cards
     if out_of_cards is not None:
@@ -2139,6 +2143,24 @@ def listar_productos_tienda(
     varios_porcentaje = constantes_pricing.get("varios", 6.5)
     tipo_cambio_usd_t = obtener_tipo_cambio_actual(db, "USD")
 
+    # The live Web Transf. markup the rows show (audit: the stored `markup_web_real` goes stale), as SQL for the
+    # filter and the sort; costo SI is joined at most once and shared with the derived price sort.
+    costos_t: Optional[Subquery] = None
+
+    def _unir_costos(q):
+        nonlocal costos_t
+        if costos_t is None:
+            q, costos_t = unir_costos_si(q, tipo_cambio_usd_t)
+        return q
+
+    def _markup_web_vivo():
+        return markup_web_vivo_sql(costos_t, constantes_pricing["comision_tienda_nube"], varios_porcentaje)
+
+    if markup_web_transf_positivo is not None:
+        query = _unir_costos(query)
+        markup_web = _markup_web_vivo()
+        query = query.filter(markup_web > 0 if markup_web_transf_positivo else markup_web < 0)
+
     orden_aplicado = False
     expresiones_derivadas = None
     # The total, counted before the sort: the sort's joins are at most one row per product
@@ -2178,9 +2200,9 @@ def listar_productos_tienda(
                 # según el endpoint.
                 col = ProductoPricing.markup_calculado
             elif campo == "web_transf":
-                # Idem `listar_productos`: la columna Web Transf. muestra el
-                # markup real como valor principal.
-                col = ProductoPricing.markup_web_real
+                # The live markup the column shows (`tienda_web_transf`), never the stored one.
+                query = _unir_costos(query)
+                col = _markup_web_vivo()
             elif campo == "web_tarjeta":
                 # NO TOCAR: "Web Tarjeta" no tiene columna propia en la DB.
                 # El frontend la calcula al renderizar como
@@ -2216,9 +2238,11 @@ def listar_productos_tienda(
                 # `construir_orden_precios_derivados` para la equivalencia y
                 # para la prueba de que los JOIN no multiplican filas.
                 if expresiones_derivadas is None:
+                    query = _unir_costos(query)
                     joins_derivados, expresiones_derivadas = construir_orden_precios_derivados(
                         varios_porcentaje=varios_porcentaje,
                         tipo_cambio_usd=tipo_cambio_usd_t,
+                        costos=costos_t,
                     )
                     # Se agregan una sola vez aunque el cliente ordene por las
                     # dos claves a la vez.

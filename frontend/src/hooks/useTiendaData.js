@@ -87,7 +87,8 @@ export function useTiendaData({
 
   const cargarStats = useCallback(async () => {
     try {
-      const params = construirFiltrosParams();
+      // The rows show the live Web Transf. markup, so its card and filter count the live one (not the stored one).
+      const params = { ...construirFiltrosParams(), markup_web_vivo: true };
       const statsRes = await productosAPI.statsDinamicos(params);
       setStats(statsRes.data);
     } catch {
