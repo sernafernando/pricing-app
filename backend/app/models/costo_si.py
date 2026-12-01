@@ -90,6 +90,9 @@ class CostoSiDirty(Base):
 
     item_id = Column(Integer, primary_key=True, autoincrement=False)
     desde = Column(Date, nullable=True)  # earliest date a change touched; NULL: unknown (whole history)
+    # A combo whose bill of materials changed (`costo_si.queue.encolar_combos`): its sum moved from this date, so the
+    # drain dispatches what follows it from here (its recompute stores nothing, S11). NULL: not a BOM change.
+    bom_desde = Column(Date, nullable=True)
     enqueued_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     attempts = Column(Integer, nullable=False, server_default=text("0"))
     last_error = Column(Text, nullable=True)

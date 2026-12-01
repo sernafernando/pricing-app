@@ -166,3 +166,69 @@ def test_every_module_of_the_package_is_loaded_on_the_first_dispatch(
 
     assert sorted(registrados) == sorted([*modulos, "probe_area"])
     assert w.rows(engine, "SELECT item_id, nombre FROM despues_probe") == [(P, "auto")]
+
+
+COMBO = 5601
+
+
+def _combo(engine: Engine) -> None:
+    """A notebook variant: the base product with a costo SI, plus a "DESCUENTO" item at -1. Drained once, so only
+    what each test queues next is dispatched."""
+    _producto_con_sell_in(engine)
+    w.producto(engine, COMBO)
+    w.run(
+        engine,
+        "INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (:c, :p, 1), (:c, 5502, -1)",
+        c=COMBO,
+        p=P,
+    )
+    _drenar(engine)
+    w.run(engine, "DELETE FROM despues_probe")
+
+
+def _encolar_combo(engine: Engine) -> None:
+    with sessionmaker(bind=engine)() as db:
+        queue.encolar_combos(db, [(COMBO, 5502)])
+        db.commit()
+
+
+def test_a_bill_of_materials_change_dispatches_the_combo_follow_ups_once(engine: Engine) -> None:
+    """`combos.store.apply` queues the combo with `bom_desde`: its recompute stores nothing (S11), so the drain
+    dispatches what follows from that date, once, as for a component whose history changed."""
+    despues.registrar("a", _probe("a"))
+    _combo(engine)
+
+    _encolar_combo(engine)
+    _encolar_combo(engine)
+    _drenar(engine)
+
+    assert w.rows(engine, "SELECT item_id, desde, nombre FROM despues_probe") == [(COMBO, date(2026, 10, 1), "a")]
+    assert w.encolados(engine) == []
+
+
+def test_a_combo_queued_by_anything_else_dispatches_nothing(engine: Engine) -> None:
+    """A brand bonus, a list cost row or the daily pass queue a combo too (with or without a date): its components'
+    own changes already reach it (`lote.combos_con`), so dispatching it again would double the work."""
+    despues.registrar("a", _probe("a"))
+    _combo(engine)
+    w.run(engine, "SELECT costo_si_encolar(:c, DATE '2026-11-01')", c=COMBO)
+    _drenar(engine)
+    w.run(engine, "INSERT INTO costo_si_dirty (item_id, desde) VALUES (:c, NULL)", c=COMBO)
+    _drenar(engine)
+
+    assert w.rows(engine, "SELECT count(*) FROM despues_probe") == [(0,)]
+
+
+def test_the_daily_pass_keeps_a_queued_combo_bill_of_materials_date(engine: Engine) -> None:
+    """A combo still waiting when the daily pass (or any other trigger) re-queues it keeps its `bom_desde`."""
+    despues.registrar("a", _probe("a"))
+    _combo(engine)
+    _encolar_combo(engine)
+    w.run(engine, "SELECT costo_si_encolar(:c, NULL)", c=COMBO)
+    with sessionmaker(bind=engine)() as db:
+        queue.encolar_vigentes(db)
+        db.commit()
+
+    assert w.rows(engine, "SELECT bom_desde FROM costo_si_dirty WHERE item_id = :c", c=COMBO) == [(date(2026, 10, 1),)]
+    _drenar(engine)
+    assert w.rows(engine, "SELECT item_id, desde FROM despues_probe") == [(COMBO, date(2026, 10, 1))]

@@ -16,7 +16,9 @@ counts smaller than the plan, never wrong, and never make the apply raise.
 
 `apply` also queues every sale line of each combo the plan touches in `sell_dirty`
 (`sell.queue.enqueue_combos`), in the same transaction: a combo's sale counts for its
-components in sell in and sell out, so a new bill of materials re-counts it.
+components in sell in and sell out, so a new bill of materials re-counts it. It also queues each such combo in `costo_si_dirty` (`costo_si.queue.encolar_combos`), from its
+components' first costo SI date: the combo's costo SI is their sum, so what follows it (ML sale re-freeze, stored
+markups, metrics: `costo_si.despues`) is redone like for a component whose history changed.
 """
 
 from __future__ import annotations
@@ -90,4 +92,8 @@ def apply(db: Session, plan: Plan) -> dict[str, int]:
         counts["deleted"] = db.execute(_DELETE, {"c": list(c), "k": list(k)}).rowcount
     # A combo whose components changed re-counts its sales in sell in and sell out (owner, 2026-11-05).
     sell_queue.enqueue_combos(db, {fila[0] for fila in (*plan.inserts, *plan.updates, *plan.deletes)})
+    # ...and its costo SI (its components' sum) moved: queue what follows it, as a component's history change does.
+    from app.services.costo_si import queue as costo_si_queue  # costo SI reads the combos package: import at call
+
+    costo_si_queue.encolar_combos(db, [fila[:2] for fila in (*plan.inserts, *plan.updates, *plan.deletes)])
     return counts
