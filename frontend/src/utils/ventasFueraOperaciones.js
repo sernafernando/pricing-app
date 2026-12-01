@@ -94,3 +94,24 @@ export function lineaParaModalCosto(linea, operacion) {
     costo_pesos_sin_iva: Math.round(precioCosto * COSTO_D_FACTOR * 100) / 100,
   };
 }
+
+/** Why a line's sell out is pending (`sell_out_pendiente`): a percentage campaign waits for its cost. */
+export const PENDIENTE_TITULO = 'Sell out pendiente: la línea está sin costo y una campaña por % lo necesita para calcularlo';
+
+/**
+ * The ARS sell out of a line, a document or the totals as Ventas ML writes it: `≈` while the rate is an estimate,
+ * 'a definir' while a USD sell out has no rate yet, '—' when none applies (never $ 0 for a missing one).
+ */
+export function textoSellOut(registro, dinero) {
+  if (registro.sell_out_ars != null) return `${registro.sell_out_estimado ? '≈ ' : ''}${dinero(registro.sell_out_ars)}`;
+  return registro.sell_out_estimado ? 'a definir' : '—';
+}
+
+const USD = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** The USD campaigns' part (`sell_out_usd`) as `USD 3,00`, or null when no USD campaign credited it. */
+export function usdSellOut(registro) {
+  const valor = registro.sell_out_usd;
+  if (valor == null) return null;
+  return `${valor < 0 ? '-' : ''}USD ${USD.format(Math.abs(valor))}`;
+}

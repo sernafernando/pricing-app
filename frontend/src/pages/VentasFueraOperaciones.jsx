@@ -8,6 +8,8 @@
  * fix that a re-upload flagged for review. Fixes are stored apart from the PDF rows, so they survive re-uploads.
  *
  * Total Gauss and markup come null without `ventas_fuera.ver_ganancia`: then their columns and cards are hidden.
+ * So does the sell out (sell-out-ventas-fuera): each document and line shows what the allocator credited to it and
+ * the Total / Markup c/ SO, with the labels Métricas uses; a line waiting for its cost says "pendiente", never $ 0.
  */
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Search } from 'lucide-react';
@@ -19,9 +21,12 @@ import { FacetChips, Pagination, SegmentedControl, SplitPanelLayout, StatusPill,
 import { formatPct } from '../components/kit/kpiFormat';
 import { comprobante, dinero, entero, fecha, mensajeError } from '../components/ventasFueraPdf/formato';
 import LineasPanel from '../components/ventasFueraOperaciones/LineasPanel';
+import SellOutCelda from '../components/ventasFueraOperaciones/SellOutCelda';
 import AsignarProductoModal from '../components/ventasFueraOperaciones/AsignarProductoModal';
 import { currentMonthRange } from '../utils/dateRangePresets';
 import {
+  textoSellOut,
+  usdSellOut,
   buildListadoParams,
   CAUSAS_SIN_PRODUCTO,
   facetas,
@@ -72,6 +77,13 @@ function productoDe(operacion) {
 
 const unidadesDe = (operacion) => (operacion.lineas || []).reduce((suma, l) => suma + (Number(l.cantidad) || 0), 0);
 
+/** Under the totals' sell out: its USD part and the lines still waiting for their cost. */
+function subSellOut(totales) {
+  const pendientes = totales.sell_out_pendientes ?? 0;
+  const partes = [usdSellOut(totales), pendientes > 0 ? `${entero(pendientes)} pendiente${pendientes === 1 ? '' : 's'}` : null];
+  return partes.filter(Boolean).join(' · ') || 'Acreditado a las líneas con costo';
+}
+
 function Totales({ totales, conGanancia, costoLabel }) {
   if (!totales) return null;
   const tarjetas = [
@@ -82,6 +94,9 @@ function Totales({ totales, conGanancia, costoLabel }) {
       ? [
           { label: 'Total Gauss', valor: dinero(totales.total_gauss), sub: 'Venta − costo' },
           { label: 'Markup', valor: formatPct(totales.markup), sub: 'Venta / costo − 1' },
+          { label: 'Sell out', valor: textoSellOut(totales, dinero), sub: subSellOut(totales) },
+          { label: 'Total c/ SO', valor: dinero(totales.total_gauss_sell), sub: 'Total Gauss + sell out' },
+          { label: 'Markup c/ SO', valor: formatPct(totales.markup_sell), sub: 'Con el sell out en la ganancia' },
         ]
       : []),
     { label: 'Sin producto', valor: entero(totales.sin_producto_lineas), sub: `${dinero(totales.sin_producto_venta)} de venta`, aviso: totales.sin_producto_lineas > 0 },
@@ -227,6 +242,9 @@ export default function VentasFueraOperaciones() {
       ? [
           { key: 'total_gauss', fit: true, header: 'Total Gauss', width: 124, align: 'right', render: (op) => dinero(op.total_gauss) },
           { key: 'markup', fit: true, header: 'Markup', width: 80, align: 'right', render: (op) => formatPct(op.markup) },
+          { key: 'sell_out', fit: true, header: 'Sell out', width: 124, align: 'right', render: (op) => <SellOutCelda registro={op} /> },
+          { key: 'total_gauss_sell', fit: true, header: 'Total c/ SO', width: 124, align: 'right', render: (op) => dinero(op.total_gauss_sell) },
+          { key: 'markup_sell', fit: true, header: 'Markup c/ SO', width: 90, align: 'right', render: (op) => formatPct(op.markup_sell) },
         ]
       : []),
     { key: 'marcas', header: 'Marcas', width: 190, render: (op) => <Marcas operacion={op} /> },

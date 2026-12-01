@@ -18,6 +18,7 @@ from app.models.item_cost_list import ItemCostList
 from app.models.item_cost_list_history import ItemCostListHistory
 from app.models.marca_pm import MarcaPM
 from app.models.producto import ProductoERP
+from app.models.sell_out import SellOutCampana, SellOutConsumo
 from app.models.tb_item import TBItem
 from app.models.tipo_cambio import TipoCambio
 from app.models.vendedor_excluido import VendedorExcluido
@@ -58,10 +59,17 @@ TABLAS = [
     # it has none (`costo_si.lote`), a combo the sum of its components.
     CostoSiPaso.__table__,
     ComboComponente.__table__,
+    # The sell out each line shows in the list (`listado`, sell-out-ventas-fuera): what the allocator credited.
+    SellOutCampana.__table__,
+    SellOutConsumo.__table__,
 ]
 STUBS = [
     "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre VARCHAR(255) NOT NULL)",
     "INSERT INTO usuarios VALUES (7, 'Usuaria Ejemplo')",
+    # Targets of the campaigns' foreign keys the list never reads.
+    "CREATE TABLE offsets_ganancia (id INTEGER PRIMARY KEY)",
+    "CREATE TABLE sell_out_programas (id INTEGER PRIMARY KEY)",
+    "CREATE TABLE tacticals (id INTEGER PRIMARY KEY)",
 ]
 TRUNCATE = (
     "TRUNCATE ventas_fuera_pdf_resumen_documentos, ventas_fuera_pdf_alcances, ventas_fuera_operacion_lineas, "

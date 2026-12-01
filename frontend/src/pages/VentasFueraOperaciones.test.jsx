@@ -128,6 +128,49 @@ describe('Operaciones por Fuera: list', () => {
   });
 });
 
+describe('Operaciones por Fuera: sell out (sell-out-ventas-fuera)', () => {
+  // Owner: "Las métricas de ventas por fuera no tienen el sell out, y las operaciones por fuera tampoco lo tienen,
+  // en ambos lados tienen que aparecer...". Same labels as Métricas: Sell out, Total c/ SO, Markup c/ SO.
+  it('shows each document sell out and its Total and Markup c/ SO', async () => {
+    await renderPage();
+    for (const nombre of ['Sell out', 'Total c/ SO', 'Markup c/ SO']) {
+      expect(screen.getByRole('columnheader', { name: nombre })).toBeInTheDocument();
+    }
+    const fila = screen.getByRole('row', { name: /Fc A 00008-00018044/ });
+    for (const texto of ['$ 3.060,00', 'USD 3,00', '$ 28.510,00', '38,2%']) {
+      expect(within(fila).getByText(texto)).toBeInTheDocument();
+    }
+    expect(within(fila).getByText('1 pendiente')).toBeInTheDocument();
+  });
+
+  it('shows the sell out of the filtered set in the totals', async () => {
+    await renderPage();
+    const kpis = screen.getByRole('region', { name: 'Totales' });
+    for (const texto of ['Sell out', 'Total c/ SO', 'Markup c/ SO', '$ 3.060,00', '$ 26.095,00', '40,2%']) {
+      expect(within(kpis).getByText(texto)).toBeInTheDocument();
+    }
+  });
+
+  it('shows each line sell out in ARS and USD, and a line waiting for its cost as pendiente, never 0', async () => {
+    const user = await renderPage();
+    const panel = await abrirDocumento(user);
+    const acreditada = filaLinea(panel, 1);
+    for (const texto of ['$ 3.060,00', 'USD 3,00', '$ 18.330,00', '41,3%']) {
+      expect(within(acreditada).getByText(texto)).toBeInTheDocument();
+    }
+    const pendiente = within(filaLinea(panel, 3)).getByText('pendiente');
+    expect(pendiente).toHaveAttribute('title', expect.stringMatching(/sin costo/));
+    expect(within(filaLinea(panel, 3)).queryByText('$ 0,00')).not.toBeInTheDocument();
+  });
+
+  it('hides the sell out without ver_ganancia', async () => {
+    listado = LISTADO_SIN_GANANCIA;
+    await renderPage([VER]);
+    expect(screen.queryByRole('columnheader', { name: 'Sell out' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Totales' })).queryByText('Sell out')).not.toBeInTheDocument();
+  });
+});
+
 describe('Operaciones por Fuera: filters build the contract query', () => {
   it('empresa, vendedor, tipo, Sin producto, Revisar, cost basis and search', async () => {
     const user = await renderPage();

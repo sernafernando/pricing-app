@@ -6,6 +6,16 @@ and markup only when it is ARS and has a cost (precio_costo != 0); cost = Costo 
 default) or precio_costo (`costo='costo'`); Total Gauss = precio - cost; markup (%) = Total Gauss / cost x 100; the
 sale (`venta`) is the ARS lines' precio (without VAT); credit notes are negative as stored. `markup` is a percentage
 rounded to 2 decimals. Total Gauss and markup are None for a caller without `ventas_fuera.ver_ganancia`.
+
+Sell out (owner: "Las métricas de ventas por fuera no tienen el sell out, y las operaciones por fuera tampoco lo
+tienen, en ambos lados tienen que aparecer..."): each line carries what the allocator credited to it, read with the
+Ventas ML reader (`sell_in_out_ventas.montos_por_venta`, canal 'fuera', `venta_ref` = the line id): `sell_out_ars`
+(None while a USD row has no rate), `sell_out_usd` (the USD campaigns' part), `sell_out_estimado`, and
+`sell_out_pendiente` when a percentage campaign skips it while its base is unknown (`resumen.ventas_esperando_base`;
+the screen says so, never 0). The figures WITH it are Métricas' (`board.ConSo`, `costo_si.so`): `total_gauss_sell` =
+Total Gauss + sell out and `markup_sell` = `so.markup_con_so`, only on a line inside Total Gauss with a sell out. A
+document and the totals add their lines like the board does: the sell out of the lines inside Total Gauss
+(`sell_in_out_ventas.sumar`), and `sell_out_pendientes` counts the pending lines. All of it only with `ver_ganancia`.
 """
 
 from __future__ import annotations
@@ -26,7 +36,10 @@ from app.models.venta_fuera_pdf import (
     VentaFueraOperacion,
     VentaFueraOperacionLinea,
 )
+from app.services.costo_si import so
 from app.services.ml_daily_metrics.fuera import COSTO_D_FACTOR, _vendedores_guardados
+from app.services.sell_in_out_ventas import MontosVenta, montos_por_venta, sumar
+from app.services.sell_out.resumen import ventas_esperando_base
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE
 from app.services.ventas_fuera_pdf.resolucion import causa_sin_producto
 
@@ -75,6 +88,57 @@ def _markup(total_gauss: Any, costo: Any) -> Optional[float]:
     if total_gauss is None or not costo:
         return None
     return float(round(Decimal(total_gauss) / Decimal(costo) * 100, 2))
+
+
+CANAL_FUERA = "fuera"
+SIN_SELL_OUT = {
+    "sell_out_ars": None,
+    "sell_out_usd": None,
+    "sell_out_estimado": None,
+    "total_gauss_sell": None,
+    "markup_sell": None,
+}
+
+
+@dataclass
+class _SellOut:
+    """The page's sell out read once: per line id, what was credited and whether it waits for its base."""
+
+    montos: dict[int, MontosVenta] = field(default_factory=dict)
+    pendientes: set[int] = field(default_factory=set)
+
+
+def _sell_out(db: Session, ids: list[int], desde: date, hasta: date) -> _SellOut:
+    return _SellOut(montos_por_venta(db, CANAL_FUERA, ids), ventas_esperando_base(db, CANAL_FUERA, ids, desde, hasta))
+
+
+def _con_so(montos: Optional[MontosVenta], total_gauss: Any, costo: Any) -> dict:
+    """The sell out fields of a line, a document or the totals; `total_gauss` None = outside Total Gauss."""
+    if montos is None:
+        return dict(SIN_SELL_OUT)
+    figuras = dict(SIN_SELL_OUT)
+    figuras.update(
+        sell_out_ars=_num(montos.sell_out_ars),
+        sell_out_usd=_num(montos.sell_out_usd),
+        sell_out_estimado=bool(montos.sell_out_estimado),
+    )
+    if total_gauss is not None and montos.sell_out_ars is not None:
+        tg, cost = Decimal(total_gauss), Decimal(costo or 0)
+        figuras["total_gauss_sell"] = _num(tg + montos.sell_out_ars)
+        ratio = so.markup_con_so(tg + cost, montos.sell_out_ars, cost)
+        figuras["markup_sell"] = None if ratio is None else float(round(ratio * 100, 2))
+    return figuras
+
+
+def _contado(ln: Any) -> bool:
+    """A line inside Total Gauss and the markup: ARS with a cost (module docstring)."""
+    return ln.moneda == "ARS" and Decimal(ln.precio_costo) != 0
+
+
+def _agrupado(sell: _SellOut, lineas: list) -> tuple[Optional[MontosVenta], int]:
+    """A document's or the totals' sell out: its lines inside Total Gauss summed, and how many lines are pending."""
+    montos = sumar(sell.montos.get(ln.id) for ln in lineas if _contado(ln))
+    return montos, sum(1 for ln in lineas if ln.id in sell.pendientes)
 
 
 def _agregados(costo: str) -> Any:
@@ -168,8 +232,19 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
     )
     lineas_por_op = _lineas(db, [fila["id"] for fila in filas])
     detalle = _detalle(db, [ln for lns in lineas_por_op.values() for ln in lns])
+    # Sell out: the lines of every filtered document (the totals), the page's among them.
+    todas: list = []
+    sell = _SellOut()
+    if ver_ganancia:
+        filtradas = select(OP.c.id).select_from(base).where(*condiciones)
+        todas = db.execute(
+            select(LN.c.id, LN.c.moneda, LN.c.precio_costo).where(LN.c.operacion_id.in_(filtradas))
+        ).all()
+        sell = _sell_out(db, [ln.id for ln in todas], f.desde, f.hasta)
     operaciones = []
     for fila in filas:
+        lineas_op = lineas_por_op.get(fila["id"], [])
+        montos_op, pendientes_op = _agrupado(sell, lineas_op)
         operaciones.append(
             {
                 "id": fila["id"],
@@ -191,9 +266,16 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
                 "markup": _markup(fila["total_gauss"], fila["costo"]) if ver_ganancia else None,
                 "sin_producto_lineas": fila["sin_producto_lineas"] or 0,
                 "revisar_lineas": fila["revisar_lineas"] or 0,
-                "lineas": [linea_dict(ln, detalle, f.costo, ver_ganancia) for ln in lineas_por_op.get(fila["id"], [])],
+                **(
+                    _con_so(montos_op, fila["total_gauss"] or CERO, fila["costo"])
+                    if ver_ganancia
+                    else dict(SIN_SELL_OUT)
+                ),
+                "sell_out_pendientes": pendientes_op,
+                "lineas": [linea_dict(ln, detalle, f.costo, ver_ganancia, sell) for ln in lineas_op],
             }
         )
+    montos_total, pendientes_total = _agrupado(sell, todas)
     return Listado(
         total=documentos,
         page=f.page,
@@ -209,6 +291,8 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
             "sin_producto_lineas": int(sp_lineas),
             "sin_producto_venta": _num(sp_venta),
             "revisar_lineas": int(revisar),
+            **(_con_so(montos_total, total_gauss, costo) if ver_ganancia else dict(SIN_SELL_OUT)),
+            "sell_out_pendientes": pendientes_total,
         },
         facets=_facets(db, f, agg),
         operaciones=operaciones,
@@ -297,9 +381,11 @@ def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
     return _Detalle(productos, overrides)
 
 
-def linea_dict(ln: VentaFueraOperacionLinea, detalle: _Detalle, costo: str, ver_ganancia: bool) -> dict:
-    """A line as the list shows it."""
-    counted = ln.moneda == "ARS" and Decimal(ln.precio_costo) != 0
+def linea_dict(
+    ln: VentaFueraOperacionLinea, detalle: _Detalle, costo: str, ver_ganancia: bool, sell: Optional[_SellOut] = None
+) -> dict:
+    """A line as the list shows it; `sell`: the page's sell out (module docstring), read only with `ver_ganancia`."""
+    counted = _contado(ln)
     costo_linea = Decimal(ln.precio_costo) * _factor(costo)
     tg = Decimal(ln.precio) - costo_linea if counted and ver_ganancia else None
     descripcion, marca, categoria = detalle.productos.get(ln.item_id, (None, None, None))
@@ -318,6 +404,8 @@ def linea_dict(ln: VentaFueraOperacionLinea, detalle: _Detalle, costo: str, ver_
         "costo": _num(costo_linea),
         "total_gauss": _num(tg),
         "markup": _markup(tg, costo_linea) if tg is not None else None,
+        **(_con_so(sell.montos.get(ln.id), tg, costo_linea) if sell is not None else dict(SIN_SELL_OUT)),
+        "sell_out_pendiente": sell is not None and ln.id in sell.pendientes,
         "item_id": ln.item_id,
         "item_origen": ln.item_origen,
         "producto": descripcion,
@@ -341,7 +429,11 @@ def linea_dict(ln: VentaFueraOperacionLinea, detalle: _Detalle, costo: str, ver_
 
 def linea_listado(db: Session, ln: VentaFueraOperacionLinea, ver_ganancia: bool, costo: str = "costo_d") -> dict:
     """One line as the list shows it (the answer of the fix endpoints)."""
-    return linea_dict(ln, _detalle(db, [ln]), costo, ver_ganancia)
+    sell = None
+    if ver_ganancia:
+        fecha = db.execute(select(OP.c.fecha).where(OP.c.id == ln.operacion_id)).scalar_one()
+        sell = _sell_out(db, [ln.id], fecha, fecha)
+    return linea_dict(ln, _detalle(db, [ln]), costo, ver_ganancia, sell)
 
 
 def resumen_sin_producto(db: Session, desde: Optional[date], hasta: Optional[date]) -> list[dict]:
