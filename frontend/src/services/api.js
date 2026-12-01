@@ -942,6 +942,18 @@ export const productoMaestroAPI = {
   guardar: (itemId, body) => api.patch(`/productos-propios/${itemId}/maestro`, body),
 };
 
+// Costo SI override of a product (costo-si-override): the history, the one in force, the exclusion options and
+// whether the user may load one. Loading or removing one recalculates the costo SI in the background.
+export const costoSiOverrideAPI = {
+  // -> `{ item_id, moneda, inicio, costo_si_actual, puede_editar, vigente_id, overrides: [...], opciones: {...} }`.
+  leer: (itemId) => api.get(`/productos/${itemId}/costo-si-override`),
+  // `{ fecha_desde, costo, se_actualiza, sell_in_alcances_excluidos, sell_in_bonos_excluidos,
+  //    sell_in_compras_excluidas, sell_out_tipos_excluidos, sell_out_campanas_excluidas, motivo }`.
+  crear: (itemId, body) => api.post(`/productos/${itemId}/costo-si-override`, body),
+  // `{ motivo }`: a removal is soft and works as if the override never existed.
+  anular: (itemId, id, body) => api.post(`/productos/${itemId}/costo-si-override/${id}/anular`, body),
+};
+
 // Technical specs of notebooks and PCs.
 export const productoSpecsAPI = {
   leer: (itemId) => api.get(`/producto-specs/${itemId}`),

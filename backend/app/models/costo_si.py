@@ -29,7 +29,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -149,3 +149,46 @@ class CostoSiCompraSospechosa(Base):
     revisado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     revisado_at = Column(DateTime(timezone=True), nullable=True)
     nota = Column(Text, nullable=True)
+
+
+class CostoSiOverride(Base):
+    """A costo SI typed by hand in Pricing (owner L69-L74), never written to GBP. From `fecha_desde` (a whole day:
+    readers resolve per day) the product's costo SI restarts at `costo`, in the product's cost currency, as the final
+    value. `se_actualiza` is the owner's tick: True, later purchases, GBP manual list changes and the sell ins that are
+    not excluded move it again, like a #2410 reset; False, nothing moves it until the next override. The `*_excluidos`
+    lists hold what does NOT apply to this product while the override is in force (until the next one): sell in by
+    load mode (`alcance`) or by line (`sell_in_bonos_marca.id`, `sell_in_compras.id`), sell out by `tipo` or by
+    campaign. Empty = everything applies (today's behaviour). Never deleted: removing one fills `anulado_*`, and the
+    history is recomputed as if it never existed. Insert/update requeues the product's costo SI and the sell out
+    campaigns that reach it (trigger in migration 20261201_costo_si_override)."""
+
+    __tablename__ = "costo_si_overrides"
+    __table_args__ = (
+        CheckConstraint("costo > 0", name="ck_costo_si_overrides_costo_positivo"),
+        CheckConstraint("moneda IN ('ARS', 'USD')", name="ck_costo_si_overrides_moneda"),
+        CheckConstraint(
+            "(anulado_at IS NULL) = (anulado_motivo IS NULL)", name="ck_costo_si_overrides_anulado_con_motivo"
+        ),
+        Index("ix_costo_si_overrides_item_fecha", "item_id", "fecha_desde", "id"),
+        Index("ix_costo_si_overrides_usuario_id", "usuario_id"),
+        Index("ix_costo_si_overrides_anulado_por", "anulado_por"),
+    )
+
+    id = Column(BigInteger, primary_key=True)
+    item_id = Column(Integer, nullable=False)
+    fecha_desde = Column(Date, nullable=False)
+    costo = Column(USD, nullable=False)  # the final costo SI, in `moneda`
+    moneda = Column(String(3), nullable=False)  # the product's cost currency when it was loaded
+    se_actualiza = Column(Boolean, nullable=False)
+    sell_in_alcances_excluidos = Column(ARRAY(String(16)), nullable=False, server_default=text("'{}'"))
+    sell_in_bonos_excluidos = Column(ARRAY(BigInteger), nullable=False, server_default=text("'{}'"))
+    sell_in_compras_excluidas = Column(ARRAY(BigInteger), nullable=False, server_default=text("'{}'"))
+    sell_out_tipos_excluidos = Column(ARRAY(String(16)), nullable=False, server_default=text("'{}'"))
+    sell_out_campanas_excluidas = Column(ARRAY(BigInteger), nullable=False, server_default=text("'{}'"))
+    motivo = Column(Text, nullable=False)
+    costo_si_anterior = Column(USD, nullable=True)  # the costo SI in force that day when it was loaded, if any
+    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    anulado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    anulado_at = Column(DateTime(timezone=True), nullable=True)
+    anulado_motivo = Column(Text, nullable=True)

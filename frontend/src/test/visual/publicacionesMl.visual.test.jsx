@@ -106,6 +106,24 @@ const API_GETS = vi.hoisted(() => ({
   },
 }));
 vi.mock('../../services/api', () => ({
+  // The product ficha reads its costo SI override (costo-si-override): none, read-only.
+  costoSiOverrideAPI: {
+    leer: vi.fn(() =>
+      Promise.resolve({
+        data: {
+          moneda: 'USD',
+          inicio: null,
+          costo_si_actual: null,
+          puede_editar: false,
+          vigente_id: null,
+          overrides: [],
+          opciones: { sell_in_alcances: [], sell_in_lineas: [], sell_out_tipos: [], sell_out_campanas: [] },
+        },
+      }),
+    ),
+    crear: vi.fn(),
+    anular: vi.fn(),
+  },
   default: {
     get: vi.fn((url) =>
       Promise.resolve({ data: LAYOUT_URL.test(url) ? (SAVED_LAYOUTS.get(url) ?? { columns: null, preset_activo_id: null }) : (API_GETS[url] ?? []) }),

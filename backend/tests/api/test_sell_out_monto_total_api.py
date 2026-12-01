@@ -102,6 +102,7 @@ def test_create_a_fixed_total_campaign_without_shares(client, gestor, grupo) -> 
         "asignado": 0.0,
         "asignado_sin_ventas": 0.0,
         "sin_asignar": 2000000.0,
+        "sin_asignar_excluido": 0.0,  # additive (costo SI override A3): no product excluded
     }
 
 
@@ -151,7 +152,12 @@ def test_create_with_shares_returns_them_with_the_product(client, gestor, grupo)
     ]
     reparto = {k: float(v) for k, v in out["resumen"]["reparto"].items() if k != "motivo"}
     # No sale yet: everything assigned has no sales; the rest is unassigned.
-    assert reparto == {"asignado": 1300000.0, "asignado_sin_ventas": 1300000.0, "sin_asignar": 700000.0}
+    assert reparto == {
+        "asignado": 1300000.0,
+        "asignado_sin_ventas": 1300000.0,
+        "sin_asignar": 700000.0,
+        "sin_asignar_excluido": 0.0,  # additive (costo SI override A3): no product excluded
+    }
 
 
 def test_a_share_on_a_per_unit_campaign_and_an_amount_on_a_fixed_total_are_a_422(client, gestor, grupo) -> None:
@@ -529,6 +535,7 @@ def test_the_summary_only_absorbs_a_split_refusal(client, gestor, grupo, monkeyp
         "asignado": None,
         "asignado_sin_ventas": None,
         "sin_asignar": None,
+        "sin_asignar_excluido": None,  # additive: None with the others when the split cannot be computed
         "motivo": "El reparto (3.00) supera el monto total (2.00) en 1.00",
     }
 
@@ -553,6 +560,7 @@ def test_a_vat_loaded_split_on_a_product_without_vat_does_not_break_the_list(cli
         "asignado": None,
         "asignado_sin_ventas": None,
         "sin_asignar": None,
+        "sin_asignar_excluido": None,  # additive: None with the others when the split cannot be computed
         "motivo": f"El producto {ROUTER} no tiene IVA y el monto se cargó con IVA",
     }
     assert float(por_id[sana["id"]]["sin_asignar"]) == 1999995.0

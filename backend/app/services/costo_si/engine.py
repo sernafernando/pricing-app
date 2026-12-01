@@ -12,6 +12,13 @@ net-net (S9, L4.6). Every product also resets at each manual change of its list 
 without sell in): from that instant the average is the new list cost, and later purchases average from it. Averages are kept with 5
 decimals (S10); each step uses the stored, rounded value, so the history can be re-derived from the stored rows alone.
 
+A costo SI typed in Pricing (owner L69-L74, `overrides_vigentes`) is a reset too: back-dated, at 00:00 of its day,
+after that day's bonus on the stock on hand and before its purchases and timed list changes; typed on its own day,
+from that instant, like a GBP manual change (the later of the two has the last word). The typed value is the final
+costo SI ('override' step). Ticked (`se_actualiza`), later purchases, manual list changes and sell ins move it as usual (the
+caller drops the sell ins it excludes). Unticked (fijo), nothing moves it until the next override: manual list
+changes are skipped, purchases add their units to the stock at the average in force and every sell in is dropped.
+
 A brand bonus also lands on the stock on hand at 00:00 of its first day (owner L39-L41: "toda aplicación que sea por
 marca tiene que aplicar [...] todo aplica igual"): on the start itself (`Inicio.sell_ins`) when it starts that day,
 else as a 'sell_in' step (`Aplicacion`) that lowers the average in force by its % (net-net = average x (1 - %)),
@@ -91,6 +98,11 @@ class Lista:
     costo_usd: Decimal
     stock: int  # available stock at 00:00 of `fecha`
     momento: Optional[datetime] = None
+    # A costo SI typed in Pricing (owner L69-L74): an 'override' step, from 00:00 of `fecha` when back-dated (no
+    # `momento`), else from the instant it was typed, like a timed list change.
+    # `se_actualiza` False (fijo): nothing after it moves the average until the next override.
+    override: bool = False
+    se_actualiza: bool = True
 
 
 @dataclass(frozen=True)
@@ -115,7 +127,7 @@ class Compra:
 class Paso:
     """One step of a product's history: the average in force from `fecha` on, with its breakdown."""
 
-    tipo: str  # 'inicio' | 'compra' | 'lista' (L23) | 'excluido' (L29) | 'sell_in' (L41)
+    tipo: str  # 'inicio' | 'compra' | 'lista' (L23) | 'excluido' (L29) | 'sell_in' (L41) | 'override' (L69)
     fecha: date
     ct_transaction: Optional[int]
     cantidad: int
@@ -194,7 +206,7 @@ def _anclaje(lista: Lista, entrado: int = 0) -> Paso:
     costo = redondear(lista.costo_usd)
     base = max(stock, 0)
     return Paso(
-        tipo="lista",
+        tipo="override" if lista.override else "lista",
         fecha=lista.fecha,
         ct_transaction=None,
         cantidad=stock,
@@ -217,17 +229,24 @@ def calcular(
     aplicaciones: Iterable[Aplicacion] = (),
 ) -> List[Paso]:
     """The product's history: its start, then one step per purchase in the given order, with every list-cost
-    re-anchor (L23) and every bonus on the stock on hand (`aplicaciones`, L41) placed before the purchases of its own
-    day (they are in force from 00:00). A suspicious purchase (L29) whose invoice is not in `aceptadas` is an
-    'excluido' step that leaves the average as it was."""
-    # On a shared day: an untimed re-anchor (00:00), then the bonus on the stock on hand (00:00), then the timed list
-    # changes by instant (L62: a product with a bonus has them too, and a change made during the day has the last word).
+    re-anchor (L23), every bonus on the stock on hand (`aplicaciones`, L41) and every Pricing override (a `Lista` with
+    `override`) placed before the purchases of its own day (they are in force from 00:00). A suspicious purchase (L29)
+    whose invoice is not in `aceptadas` is an 'excluido' step that leaves the average as it was. After a fijo override
+    nothing moves the average until the next override (`_fija`)."""
+    # On a shared day: an untimed re-anchor (00:00), then the bonus on the stock on hand (00:00), then a back-dated
+    # Pricing override (00:00, the final value), then the timed list changes by instant, an override typed that day
+    # among them by the instant it was typed (L62: a product with a bonus has them too, and a change made during the
+    # day has the last word).
     pendientes: List[Lista | Aplicacion] = sorted(
         [*listas, *aplicaciones],
         key=lambda x: (
             x.fecha,
             getattr(x, "momento", None) is not None,
-            isinstance(x, Aplicacion),
+            0
+            if getattr(x, "momento", None) is not None
+            else 2
+            if getattr(x, "override", False)
+            else int(isinstance(x, Aplicacion)),
             getattr(x, "momento", None) or datetime.min,
         ),
     )
@@ -257,11 +276,26 @@ def calcular(
     ]
     dias = {x.fecha for x in pendientes if isinstance(x, Lista) and x.momento is not None}
     compras = list(compras)
+    fijo = False  # after an unticked override, until the next one
+
+    def avanzar(x: Lista | Aplicacion) -> None:
+        nonlocal promedio, fijo
+        if fijo and isinstance(x, Lista) and not x.override:
+            return  # a manual list change does not move a fixed costo SI
+        if fijo and isinstance(x, Aplicacion):
+            x = replace(x, sell_ins=())  # nor does a bonus on the stock on hand
+        pasos.append(_pendiente(x, promedio, compras))
+        promedio = pasos[-1].promedio_usd
+        if isinstance(x, Lista) and x.override:
+            fijo = not x.se_actualiza
+
     for c in _por_instante(compras, dias):
         while pendientes and _antes(pendientes[0], c):
-            pasos.append(_pendiente(pendientes.pop(0), promedio, compras))
-            promedio = pasos[-1].promedio_usd
+            avanzar(pendientes.pop(0))
         if c.cantidad <= 0:
+            continue
+        if fijo:
+            pasos.append(_fija(c, promedio))
             continue
         pct, nn = neto_neto(c.costo_neto_usd, c.sell_ins)
         base = max(c.stock_antes, 0)
@@ -302,9 +336,31 @@ def calcular(
             )
         )
     for x in pendientes:
-        pasos.append(_pendiente(x, promedio, compras))
-        promedio = pasos[-1].promedio_usd
+        avanzar(x)
     return pasos
+
+
+def _fija(c: Compra, promedio: Optional[Decimal]) -> Paso:
+    """A purchase after a fijo override: its units enter the stock at the average in force, no sell in, no check."""
+    base = max(c.stock_antes, 0)
+    precio = redondear(c.costo_neto_usd)
+    return Paso(
+        tipo="compra",
+        fecha=c.fecha,
+        ct_transaction=c.ct_transaction,
+        cantidad=c.cantidad,
+        costo_neto_usd=precio,
+        sell_ins=(),
+        sell_in_pct=Decimal(0),
+        costo_neto_neto_usd=neto_neto(c.costo_neto_usd, ())[1],
+        stock_antes=c.stock_antes,
+        stock_base=base,
+        stock_despues=base + c.cantidad,
+        promedio_usd=promedio,
+        tipo_cambio=c.tipo_cambio,
+        fuente_tc=c.fuente_tc,
+        en_compras=c.en_compras,
+    )
 
 
 def _por_instante(compras: List[Compra], dias: AbstractSet[date]) -> List[Compra]:

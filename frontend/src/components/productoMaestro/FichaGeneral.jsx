@@ -2,6 +2,8 @@ import { useId } from 'react';
 import { GENERAL, TEXTOS, original, textoActual, valorGeneral } from './fichaEdits';
 import { moneda, numero, pesos } from './formato';
 import TnVinculo from './TnVinculo';
+import CostoSiOverride from './CostoSiOverride';
+import { badgeOverride, useCostoSiOverride } from './costoSiOverrideDatos';
 import m from './maestro.module.css';
 import f from './Ficha.module.css';
 
@@ -167,8 +169,10 @@ function costoSi({ costo_si: costo, costo_si_moneda: codigo, costo_si_fuente: fu
   return fuente === 'lista' ? `${valor} (de lista)` : valor;
 }
 
-function Lectura({ lectura, vinculo }) {
+function Lectura({ itemId, lectura, vinculo, onLectura }) {
   const tn = vinculo?.tn;
+  const override = useCostoSiOverride(itemId);
+  const badge = badgeOverride(override.datos);
   const filas = [
     ['Costo', moneda(lectura.moneda_costo, lectura.costo)],
     ['Costo SI', costoSi(lectura)],
@@ -185,13 +189,24 @@ function Lectura({ lectura, vinculo }) {
         Precio, stock y canales <span className={f.legendNota}>· solo lectura</span>
       </legend>
       <dl className={f.lectura}>
-        {filas.map(([etiqueta, valor]) => (
-          <div key={etiqueta} className={f.lecturaItem}>
-            <dt>{etiqueta}</dt>
-            <dd className={m.mono}>{valor}</dd>
-          </div>
-        ))}
+        {filas.map(([etiqueta, valor]) =>
+          etiqueta === 'Costo SI' && badge ? (
+            <div key={etiqueta} className={f.lecturaItem}>
+              <dt>{etiqueta}</dt>
+              <dd className={f.lecturaWrap}>
+                <span className={m.mono}>{valor}</span>
+                <span className={`${m.tag} ${m.oOv}`}>{badge}</span>
+              </dd>
+            </div>
+          ) : (
+            <div key={etiqueta} className={f.lecturaItem}>
+              <dt>{etiqueta}</dt>
+              <dd className={m.mono}>{valor}</dd>
+            </div>
+          ),
+        )}
       </dl>
+      <CostoSiOverride itemId={itemId} override={override} onCambio={onLectura} />
     </fieldset>
   );
 }
@@ -200,7 +215,7 @@ function Lectura({ lectura, vinculo }) {
  * The ficha's General tab (the approved mock): Identidad and Logística y garantía over GBP, the Tienda Nube link,
  * titles and descriptions with their sources, and the read-only prices, stock and channels.
  */
-export default function FichaGeneral({ maestro, edits, maestros, vinculo, onCampo, onVolver, onTexto, onVinculo }) {
+export default function FichaGeneral({ maestro, edits, maestros, vinculo, onCampo, onVolver, onTexto, onVinculo, onLectura }) {
   const editable = maestro.can_edit;
   const categoriaId = valorGeneral(maestro, edits, GENERAL.find((d) => d.key === 'categoria_id'));
   return (
@@ -237,7 +252,7 @@ export default function FichaGeneral({ maestro, edits, maestros, vinculo, onCamp
         ))}
       </fieldset>
 
-      <Lectura lectura={maestro.lectura} vinculo={vinculo} />
+      <Lectura itemId={maestro.item_id} lectura={maestro.lectura} vinculo={vinculo} onLectura={onLectura} />
     </div>
   );
 }

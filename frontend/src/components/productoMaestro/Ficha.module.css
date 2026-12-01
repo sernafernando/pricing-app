@@ -310,3 +310,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The costo SI cell carries the override badge under the value, so it wraps instead of clipping. */
+.lecturaItem .lecturaWrap {
+  white-space: normal;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}

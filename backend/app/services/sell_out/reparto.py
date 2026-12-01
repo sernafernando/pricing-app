@@ -20,7 +20,10 @@ Not written, only reported (`resumen_monto_total`; readers count both on the
 campaign's `fecha_hasta`, T26b2): a share whose product has no sale in the
 dates ("Asignado sin ventas", net of VAT like the rows it would have written)
 and the remainder nobody was given, total − Σ shares ("Sin asignar", as
-loaded: it has no product, so no VAT rate to strip).
+loaded: it has no product, so no VAT rate to strip). A share of a product whose
+costo SI override excludes the campaign (and no row carries) is neither: it is
+"Sin asignar (producto excluido)" (`excluidas`, owner A3), counted like "Sin
+asignar"; the other products' hand-set shares never grow to cover it.
 
 By units (`criterio = 'unidades'`, tactical monto total S2 (b)): no stored share; the whole total spreads over
 every net unit of the campaign's products in its dates (`repartir_por_unidades`), so it follows sales and returns
@@ -229,23 +232,36 @@ def repartir_entre_vendidos(c: MontoTotal, consumos: Iterable[Consumo]) -> List[
     return repartir(fijo, consumos)
 
 
-def sin_ventas(c: MontoTotal, con_ventas: Iterable[int]) -> Dict[int, Decimal]:
-    """`{item_id: its share}` of the products whose share no row carries ("Asignado sin ventas", `cuota`)."""
+def sin_ventas(c: MontoTotal, con_ventas: Iterable[int], excluidos: Iterable[int] = ()) -> Dict[int, Decimal]:
+    """`{item_id: its share}` of the products whose share no row carries ("Asignado sin ventas", `cuota`).
+    `excluidos`: products whose costo SI override excludes the campaign; their share is not "Asignado sin ventas"
+    but "Sin asignar (producto excluido)" (`excluidas`)."""
     if c.criterio in DINAMICOS:  # no share is fixed per product: none is waiting for its sales
         return {}
     validar(c)
+    fuera = set(con_ventas) | set(excluidos)
+    return {i: cuota(c, i) for i in c.repartos if i not in fuera}
+
+
+def excluidas(c: MontoTotal, con_ventas: Iterable[int], excluidos: Iterable[int]) -> Dict[int, Decimal]:
+    """`{item_id: its share}` of the excluded products whose share no row carries (owner A3): it stays unassigned,
+    the other products' hand-set shares never grow to cover it. Net of the product's VAT like its share (`cuota`)."""
+    if c.criterio in DINAMICOS:  # the dynamic criteria already split among the products whose sales count
+        return {}
+    validar(c)
     con_ventas = set(con_ventas)
-    return {i: cuota(c, i) for i in c.repartos if i not in con_ventas}
+    return {i: cuota(c, i) for i in c.repartos if i in set(excluidos) and i not in con_ventas}
 
 
-def resumen_monto_total(c: MontoTotal, con_ventas: Iterable[int]) -> Dict[str, Decimal]:
+def resumen_monto_total(c: MontoTotal, con_ventas: Iterable[int], excluidos: Iterable[int] = ()) -> Dict[str, Decimal]:
     """`{asignado_sin_ventas, sin_asignar}`: what the campaign's rows do not carry (module docstring).
     `con_ventas`: the products with sales the campaign reaches in its dates, as the readers pass them: the products
-    with a written row. By `unidades`: all of it goes to the rows once any row carries it, else (no sale, or every
-    sale returned in the dates, so no row) it is all "Sin asignar"."""
+    with a written row. `excluidos`: the products whose costo SI override excludes the campaign; their share is in
+    neither amount but in `excluidas` ("Sin asignar (producto excluido)"). By `unidades`: all of it goes to the rows
+    once any row carries it, else (no sale, or every sale returned in the dates, so no row) it is all "Sin asignar"."""
     if c.criterio in DINAMICOS:
         hay = bool(set(con_ventas))
         return {"asignado_sin_ventas": Decimal("0.00"), "sin_asignar": Decimal("0.00") if hay else cents(c.monto_total)}
-    sin_ventas_ = sum(sin_ventas(c, con_ventas).values(), Decimal("0.00"))
+    sin_ventas_ = sum(sin_ventas(c, con_ventas, excluidos).values(), Decimal("0.00"))
     asignado = sum((_cargada(c, i) for i in c.repartos), Decimal("0.00"))
     return {"asignado_sin_ventas": sin_ventas_, "sin_asignar": cents(Decimal(c.monto_total)) - asignado}

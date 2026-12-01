@@ -81,6 +81,8 @@ Los lotes de sell in se retiraron: el costo es el **costo SI**. El sell in baja 
 
 Para ver el costo de un producto, mirá su costo SI: la columna **Costo SI** de **Productos** (con el mouse encima, desde cuándo rige) y la fila **Costo SI** de la información detallada del producto. Ver **Productos → Filtros y columnas**.
 
+> Un sell in o un sell out se puede dejar afuera para un producto puntual: en **ABM de productos**, en la ficha del producto, **Pisar costo SI** permite destildar una forma de carga o un tipo de campaña entero, o una línea o una campaña en particular. Lo destildado no aplica a ese producto mientras rija el override (un sell in no baja su costo SI; un sell out no cuenta sus ventas ni usa su tope con ellas, y esas ventas no figuran como pendientes de base). Ver **ABM de productos → Pisar el costo SI**.
+
 ### Pestaña Productos
 
 La pestaña **Productos** ya no está: listaba los productos con unidades en lotes, con su modo de costo y su sell in por unidad, y los lotes y los modos se retiraron. Un link viejo a esa pestaña abre **Tacticals**. El costo de cada producto es su costo SI (ver **Lotes de un producto**).
@@ -162,6 +164,7 @@ Arriba de la sección, la campaña muestra:
 - **Asignado**: la suma de lo que se le dio a cada producto.
 - **Asignado sin ventas**: la parte de lo asignado que fue a productos sin ventas en las fechas de la campaña.
 - **Sin asignar**: lo que todavía no se le dio a ningún producto (monto total menos lo asignado, con el mismo signo).
+- **Sin asignar (producto excluido)**: aparece solo si un producto del reparto tiene la campaña destildada en su override del costo SI (**ABM de productos → Pisar el costo SI**). Su parte no se le da a nadie: no pasa a los otros productos (sus partes cargadas a mano no cambian) y suma en los totales de Métricas ML igual que **Sin asignar**, en la fecha de fin de la campaña.
 
 Con **Incluye IVA** tildado, el IVA se descuenta con el IVA de cada producto en el momento en que el monto se le asigna: cada producto usa el suyo, aunque sean distintos. Por eso lo asignado a productos sin ventas ya se ve sin IVA, y lo **Sin asignar** se ve tal como se cargó, con IVA, con la aclaración **con IVA: se descuenta al asignarlo a un producto**. Sin tildar, todo se usa tal como se cargó. Al pasar el mouse sobre **Sin asignar** se ve esta regla.
 

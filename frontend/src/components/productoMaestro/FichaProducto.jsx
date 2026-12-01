@@ -40,6 +40,8 @@ const LEYENDA_SPECS = [
   ['Manual', m.oManual, 'a mano'],
 ];
 
+const AVISO_LECTURA = 'No se pudo volver a leer el producto: recargá la página para ver el costo SI nuevo';
+
 function meta(maestro, vinculo) {
   const { campos, lectura } = maestro;
   const cat = campos.categoria_id?.nombre;
@@ -180,6 +182,14 @@ export default function FichaProducto({ itemId, onSaved }) {
     }
   };
 
+  // After a costo SI override is saved or removed: the read-only data (costo SI) comes again; pending edits stay.
+  const recargarLectura = () => {
+    productoMaestroAPI
+      .leer(itemId)
+      .then(({ data }) => setMaestro(data))
+      .catch(() => setAvisos((prev) => (prev.includes(AVISO_LECTURA) ? prev : [...prev, AVISO_LECTURA])));
+  };
+
   const precargar = async () => {
     if (enviando) return;
     setEnviando(true);
@@ -282,6 +292,7 @@ export default function FichaProducto({ itemId, onSaved }) {
             onVolver={volver}
             onTexto={(clave, edit) => setEdits({ ...edits, textos: { ...edits.textos, [clave]: edit } })}
             onVinculo={setVinculo}
+            onLectura={recargarLectura}
           />
         )}
       </div>

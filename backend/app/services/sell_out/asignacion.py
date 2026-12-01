@@ -72,6 +72,13 @@ campaign like a missing VAT rate does, writing nothing. Only its rows may be neg
 `por_unidad` or `porcentaje` campaign fails the rebuild (the DB no longer
 refuses it).
 
+Costo SI overrides (costo-si-override S4, owner L73/L74): a campaign excluded for a product, by its `tipo` or
+its id, by the override governing a sale's day (`costo_si.overrides_vigentes`, the one shared reader, read in ONE
+query per call) does not see that product's sales and returns of that day, exactly as if the product were outside
+its groups then: no row, its cap is left to the other products, a fixed total's split moves to the products that
+sold and a hand-split share of that product carries no row (like a product with no sale in the dates). Whatever
+`se_actualiza` says. With no override everything is as before.
+
 Concurrency: `pg_advisory_xact_lock(LOCK_NAMESPACE, campana_id)` for every
 campaign rebuilt, in id order, before reading what is stored. Does not commit;
 any error propagates and the caller rolls back.
@@ -81,7 +88,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, Iterable, List, Literal, Optional, Tuple
 
@@ -90,6 +97,7 @@ from sqlalchemy.orm import Session
 
 from app.models.sell_out import SellOutCampana, SellOutCampanaItem, SellOutConsumo
 from app.models.tipo_cambio import TipoCambio
+from app.services.costo_si import fuentes, overrides_vigentes
 from app.services.sell_in.bonos import tasas_bna_por_fecha
 from app.services.sell_out import alcance, reparto, tienda_scope, tope
 from app.services.sell_out.tienda_scope import Scope
@@ -108,6 +116,7 @@ Clave = tope.Clave  # (canal, venta_ref, item_id)
 Productos = Dict[int, Dict[int, Optional[Decimal]]]
 Montos = Dict[int, Dict[int, Decimal]]  # campana_id -> item_id -> its own amount per unit
 Repartos = Dict[int, Dict[int, reparto.Reparto]]  # campana_id -> item_id -> its share of the total
+Overrides = Dict[int, List[overrides_vigentes.OverrideVigente]]  # item_id -> its costo SI override windows
 
 
 CausaAsignacion = Literal["sin_tipo_cambio", "producto_sin_iva", "reparto_invalido", "monto_negativo"]
@@ -339,6 +348,23 @@ def _base(c: SellOutCampana, v: alcance.Venta, iva: Optional[Decimal], tasas: _T
     return base if c.moneda == "ARS" else base / _tasa(c, v.fecha, tasas)
 
 
+def overrides_de(db: Session, item_ids: Iterable[int], hoy: Optional[date] = None) -> Overrides:
+    """The costo SI override windows the allocator honours, per product: the very ones the costo SI engine honours,
+    read by its own reader (`costo_si.fuentes.overrides_de`: from the product's live start through `hoy` (today) and
+    in its cost currency, each window re-cut to end at the next one kept). No query beyond the overrides' own read
+    when no product has one."""
+    return fuentes.overrides_de(db, item_ids, hoy or datetime.now(fuentes.ZONA).date())
+
+
+def excluida(c: SellOutCampana, v: alcance.Venta, overrides: Overrides) -> bool:
+    """The costo SI override governing the sale's day excludes this campaign for its product (module docstring)."""
+    ventanas = overrides.get(v.item_id)
+    if not ventanas:
+        return False
+    rige = overrides_vigentes.vigente(ventanas, v.fecha)
+    return rige is not None and rige.excluye_campana(c.id, c.tipo)
+
+
 def _asignar(
     activas: List[SellOutCampana],
     productos: Productos,
@@ -347,13 +373,16 @@ def _asignar(
     montos: Optional[Montos] = None,
     repartos: Optional[Repartos] = None,
     scopes: Optional[Dict[int, Optional[Scope]]] = None,
+    overrides: Optional[Overrides] = None,
 ):
     """`{campana_id: [Consumo]}`, campaigns in id order, each after those taking precedence over it.
     `montos`: the campaigns' per-product amounts (`montos_item`); `repartos`: their shares (`repartos_item`).
-    `scopes`: tactical store scope per campaign id (`None` = no tactical / global)."""
+    `scopes`: tactical store scope per campaign id (`None` = no tactical / global). `overrides`: the costo SI
+    override windows of the products sold (`overrides_de`)."""
     montos = montos or {}
     repartos = repartos or {}
     scopes = scopes or {}
+    overrides = overrides or {}
     tenidas: Dict[int, Dict[Clave, List[int]]] = {}  # per campaign and line: the unit numbers it took or freed
     salida: Dict[int, List[tope.Consumo]] = {}
     pendientes: Dict[int, int] = {}
@@ -374,6 +403,8 @@ def _asignar(
                 continue
             if not tienda_scope.alcanza(scope, v.canal, v.store_id):
                 continue
+            if excluida(c, v, overrides):
+                continue  # the product is out of this campaign on that day (module docstring)
             if v.objetivo is not None and (*v.objetivo, v.item_id) not in admitidas:
                 continue  # it returns a sale this campaign does not count (before it, or waiting for its base)
             iva = alcance_c[v.item_id]
@@ -481,7 +512,10 @@ def filas_de(db: Session, campana: SellOutCampana) -> List[tope.Consumo]:
     ventas = alcance.ventas(
         db, items, campana.fecha_desde, campana.fecha_hasta, tienda_scope.necesita_tiendas(scopes.values())
     )
-    salida, _ = _asignar([campana], productos, ventas, _Tasas({}, None), {}, repartos_item(db, [campana]), scopes)
+    overrides = overrides_de(db, {v.item_id for v in ventas})
+    salida, _ = _asignar(
+        [campana], productos, ventas, _Tasas({}, None), {}, repartos_item(db, [campana]), scopes, overrides
+    )
     return salida.get(campana.id, [])
 
 
@@ -507,8 +541,9 @@ def recalcular(db: Session, campana_ids: Iterable[int]) -> RecomputeResult:
         hasta = max(c.fecha_hasta for c in activas)
         ventas = alcance.ventas(db, items, desde, hasta, tienda_scope.necesita_tiendas(scopes.values()))
     tasas = _tasas(db, activas, ventas)
+    overrides = overrides_de(db, {v.item_id for v in ventas})
     deseados, pendientes = _asignar(
-        activas, productos, ventas, tasas, montos_item(db, activas), repartos_item(db, activas), scopes
+        activas, productos, ventas, tasas, montos_item(db, activas), repartos_item(db, activas), scopes, overrides
     )
 
     guardados: Dict[Tuple[int, str, int, int], Tuple[int, tuple]] = {}

@@ -119,6 +119,9 @@ def _pendientes_base(db: Session, campanas: List[SellOutCampana]) -> Dict[int, i
     ventas = alcance.ventas(
         db, items, desde, max(c.fecha_hasta for c in porcentaje), tienda_scope.necesita_tiendas(scopes.values())
     )
+    # A sale its product's costo SI override excludes never gets the campaign, so it is not waiting for its base:
+    # the same test the allocator applies before counting (`asignacion.excluida`).
+    overrides = asignacion.overrides_de(db, {v.item_id for v in ventas})
     salida: Dict[int, int] = {}
     for c in porcentaje:
         alcanzados = productos.get(c.id, {})
@@ -130,6 +133,7 @@ def _pendientes_base(db: Session, campanas: List[SellOutCampana]) -> Dict[int, i
             and alcance.en_campana(c, v)
             and tienda_scope.alcanza(scope, v.canal, v.store_id)
             and asignacion.base_desconocida(c, v)
+            and not asignacion.excluida(c, v, overrides)
         )
     return salida
 
@@ -189,26 +193,53 @@ def _montos_totales(
     return mts, con_ventas, ivas
 
 
+def _excluidos(db: Session, campanas: List[SellOutCampana], mts: Dict[int, reparto.MontoTotal]) -> Dict[int, Set[int]]:
+    """`{campana_id: products with a hand-set share whose costo SI override excludes the campaign on some day of its
+    dates}` (owner A3: their share stays "Sin asignar (producto excluido)"). One query, none without hand-set
+    shares."""
+    manuales = [c for c in campanas if mts[c.id].criterio not in reparto.DINAMICOS and mts[c.id].repartos]
+    ventanas = asignacion.overrides_de(db, {i for c in manuales for i in mts[c.id].repartos})
+    salida: Dict[int, Set[int]] = defaultdict(set)
+    for c in manuales:
+        for item_id in mts[c.id].repartos:
+            if any(
+                v.excluye_campana(c.id, c.tipo)
+                and v.desde <= c.fecha_hasta
+                and (v.hasta is None or v.hasta > c.fecha_desde)
+                for v in ventanas.get(item_id, ())
+            ):
+                salida[c.id].add(item_id)
+    return salida
+
+
 def _repartos(db: Session, campanas: List[SellOutCampana]) -> Dict[int, dict]:
-    """`{campana_id: reparto summary}` of the `monto_total` campaigns, in at most three queries for the page."""
+    """`{campana_id: reparto summary}` of the `monto_total` campaigns, in at most four queries for the page."""
     total = [c for c in campanas if c.tipo == "monto_total"]
     if not total:
         return {}
     mts, con_ventas, ivas = _montos_totales(db, total)
+    excluidos = _excluidos(db, total, mts)
     salida = {}
     for c in total:
         try:
-            r = reparto.resumen_monto_total(mts[c.id], con_ventas[c.id])
+            r = reparto.resumen_monto_total(mts[c.id], con_ventas[c.id], excluidos[c.id])
+            excluido = sum(reparto.excluidas(mts[c.id], con_ventas[c.id], excluidos[c.id]).values(), Decimal("0.00"))
         # The stored shares cannot be split as they stand; anything else surfaces.
         except reparto.RepartoInvalido as exc:
             if exc.causa == "sin_iva" and exc.item_id not in ivas.get(c.id, {}):
                 # No rate because the product left the reach (the rates come from it), not because it has no VAT.
                 exc = reparto.RepartoInvalido(str(exc), causa="fuera_de_alcance", item_id=exc.item_id)
             motivo = campanas_service.mensaje_reparto(exc)
-            salida[c.id] = {"asignado": None, "asignado_sin_ventas": None, "sin_asignar": None, "motivo": motivo}
+            salida[c.id] = {
+                "asignado": None,
+                "asignado_sin_ventas": None,
+                "sin_asignar": None,
+                "sin_asignar_excluido": None,
+                "motivo": motivo,
+            }
             continue
-        asignado = cents(Decimal(c.monto_total)) - r["sin_asignar"]
-        salida[c.id] = {"asignado": asignado, **r, "motivo": None}
+        asignado = cents(Decimal(c.monto_total)) - r["sin_asignar"] - excluido
+        salida[c.id] = {"asignado": asignado, **r, "sin_asignar_excluido": excluido, "motivo": None}
     return salida
 
 
@@ -255,7 +286,7 @@ def remanentes(db: Session, desde: date, hasta: date, item_ids: Any = None, *, v
     scoped viewer gets only the "Asignado sin ventas" of the products they see, and the "Sin asignar" (it belongs
     to no product) only of a campaign whose whole reach they see.
 
-    Statements: the lookup alone when no campaign matches; else at most eight, whatever the number of campaigns."""
+    Statements: the lookup alone when no campaign matches; else at most nine, whatever the number of campaigns."""
     c = SellOutCampana
     ids_q = select(c.id).where(c.tipo == "monto_total", c.estado == "activa", c.fecha_hasta.between(desde, hasta))
     if item_ids is not None:
@@ -274,11 +305,15 @@ def remanentes(db: Session, desde: date, hasta: date, item_ids: Any = None, *, v
             if alcanzados
             else set()
         )
+    excluidos = _excluidos(db, campanas, mts)
     montos: Dict[int, Decimal] = {}
     for x in campanas:
         try:
-            por_producto = reparto.sin_ventas(mts[x.id], con_ventas[x.id])
-            sin_asignar = reparto.resumen_monto_total(mts[x.id], con_ventas[x.id])["sin_asignar"]
+            por_producto = reparto.sin_ventas(mts[x.id], con_ventas[x.id], excluidos[x.id])
+            # An excluded product's share is unassigned (owner A3): it counts like "Sin asignar", never as its own.
+            sin_asignar = reparto.resumen_monto_total(mts[x.id], con_ventas[x.id], excluidos[x.id])[
+                "sin_asignar"
+            ] + sum(reparto.excluidas(mts[x.id], con_ventas[x.id], excluidos[x.id]).values(), Decimal("0.00"))
         except reparto.RepartoInvalido:
             continue
         if vistos is None:

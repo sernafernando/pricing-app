@@ -230,6 +230,8 @@ export default function SellOutReparto({
           ['Asignado', resumen?.asignado],
           ['Asignado sin ventas', resumen?.asignado_sin_ventas],
           ['Sin asignar', resumen?.sin_asignar],
+          // A product whose costo SI override excludes the campaign: its share stays unassigned (owner A3).
+          ...(Number(resumen?.sin_asignar_excluido) ? [['Sin asignar (producto excluido)', resumen.sin_asignar_excluido]] : []),
         ].map(([label, value]) => {
           const sinAsignar = label === 'Sin asignar';
           return (
