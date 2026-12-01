@@ -116,6 +116,7 @@ export default function Tienda() {
     cambiarColorProducto, cambiarColorRapido,
     iniciarEdicionCuota, guardarCuota,
     calcularPrecioDesdeMarkup,
+    variosPorcentaje,
     iniciarEdicionPrecioGremio, guardarPrecioGremio,
     eliminarPrecioGremioManual, eliminarTodosPreciosGremioManuales,
     toggleRebateRapido, toggleWebTransfRapido, toggleOutOfCardsRapido,
@@ -1833,7 +1834,9 @@ export default function Tienda() {
                                 <div className={calcularPrecioDesdeMarkup(p, precioGremioTemp.markup) ? 'success-badge' : 'warning-badge'}>
                                   {calcularPrecioDesdeMarkup(p, precioGremioTemp.markup)
                                     ? `Preview: $${calcularPrecioDesdeMarkup(p, precioGremioTemp.markup).sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} s/IVA`
-                                    : 'Sin costo SI en pesos: no se calcula'}
+                                    : variosPorcentaje == null
+                                      ? 'Sin constantes de pricing: no se calcula'
+                                      : 'Sin costo SI en pesos: no se calcula'}
                                 </div>
                               )}
                               

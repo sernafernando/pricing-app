@@ -7,22 +7,23 @@
  * and no price, never over the list cost (`producto.costo_ars`), never over 0 (interfaz §7).
  */
 
-// System constant the screen has always used here.
-const VARIOS_PORCENTAJE = 7;
+// `variosPorcentaje` is the current `pricing_constants.varios_porcentaje` (`/pricing-constants/actual`), the same one
+// the backend builds these prices with; null while unknown gives no markup and no price, never a made-up constant.
+const conocido = (v) => v != null && Number.isFinite(Number(v));
 
 export function costoSiArs(producto) {
   const pesos = producto?.costo_si?.costo_ars;
   return pesos != null && pesos > 0 ? Number(pesos) : null;
 }
 
-export function markupGremioDesdePrecio(costoArs, precioSinIva) {
-  if (costoArs == null) return null;
-  return ((precioSinIva / (1 + VARIOS_PORCENTAJE / 100)) / costoArs - 1) * 100;
+export function markupGremioDesdePrecio(costoArs, precioSinIva, variosPorcentaje) {
+  if (costoArs == null || !conocido(variosPorcentaje)) return null;
+  return ((precioSinIva / (1 + Number(variosPorcentaje) / 100)) / costoArs - 1) * 100;
 }
 
-// Price = cost x (1 + varios%) x (1 + markup%); null without a cost.
-export function precioGremioDesdeMarkup(costoArs, markupPorcentaje, iva) {
-  if (costoArs == null) return null;
-  const sinIva = costoArs * (1 + VARIOS_PORCENTAJE / 100) * (1 + Number(markupPorcentaje) / 100);
+// Price = cost x (1 + varios%) x (1 + markup%); null without a cost or varios.
+export function precioGremioDesdeMarkup(costoArs, markupPorcentaje, iva, variosPorcentaje) {
+  if (costoArs == null || !conocido(variosPorcentaje)) return null;
+  const sinIva = costoArs * (1 + Number(variosPorcentaje) / 100) * (1 + Number(markupPorcentaje) / 100);
   return { sin_iva: sinIva, con_iva: sinIva * (1 + (iva || 21) / 100) };
 }
