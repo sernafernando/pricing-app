@@ -138,19 +138,49 @@ def test_recompute_waits_for_a_clasica_edit_and_uses_the_new_clasica(pg: Engine)
     assert _precio_web(engine, 101) == _precio_esperado(200.0)
 
 
-def test_worker_pass_commits_by_chunks_and_saves_the_signature_last(
+def test_a_product_that_breaks_the_transaction_is_isolated_and_the_pass_completes(
     pg: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """#2420 review: a product whose computation hits a database error (which aborts a Postgres transaction) is
+    rolled back alone, reported, and the pass goes on and saves its signature."""
     engine = pg
     _sembrar(engine, [201, 202, 203, 204, 205])
     original = rms.markup_clasica_vivo
 
-    def falla_en_205(db, p, e, costo, envio, grupo):
-        if p.item_id == 205:
-            raise RuntimeError("boom")
+    def rompe_en_203(db, p, e, costo, envio, grupo):
+        if p.item_id == 203:
+            db.execute(text("SELECT 1 / 0"))
         return original(db, p, e, costo, envio, grupo)
 
-    monkeypatch.setattr(rms, "markup_clasica_vivo", falla_en_205)
+    monkeypatch.setattr(rms, "markup_clasica_vivo", rompe_en_203)
+
+    with sessionmaker(bind=engine)() as db:
+        resumen = wt.recalcular_si_cambio_global(db, tamano_lote=2)
+
+    assert resumen.omitidos == [(203, wt.ERROR_CALCULO)] and resumen.cambiados == [201, 202, 204, 205]
+    assert _precio_web(engine, 203) == 1.0
+    assert [_precio_web(engine, i) for i in (201, 202, 204, 205)] == [_precio_esperado(100.0)] * 4
+    with sessionmaker(bind=engine)() as db:
+        assert wt.firma_aplicada(db) == wt.firma_global(db)
+
+
+def test_worker_pass_commits_by_chunks_and_saves_the_signature_last(
+    pg: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chunk that fails as a whole (not one product) keeps the chunks already committed and saves no signature;
+    the next pass redoes only what changed."""
+    engine = pg
+    _sembrar(engine, [201, 202, 203, 204, 205])
+    original = wt.recalcular_precios_web
+    llamadas = []
+
+    def falla_el_tercer_lote(db, ids, *a, **k):
+        llamadas.append(ids)
+        if len(llamadas) == 3:
+            raise RuntimeError("boom")
+        return original(db, ids, *a, **k)
+
+    monkeypatch.setattr(wt, "recalcular_precios_web", falla_el_tercer_lote)
 
     with sessionmaker(bind=engine)() as db, pytest.raises(RuntimeError):
         wt.recalcular_si_cambio_global(db, tamano_lote=2)
@@ -161,7 +191,7 @@ def test_worker_pass_commits_by_chunks_and_saves_the_signature_last(
     with sessionmaker(bind=engine)() as db:
         assert wt.firma_aplicada(db) is None
 
-    monkeypatch.setattr(rms, "markup_clasica_vivo", original)
+    monkeypatch.setattr(wt, "recalcular_precios_web", original)
     with sessionmaker(bind=engine)() as db:
         resumen = wt.recalcular_si_cambio_global(db, tamano_lote=2)
         assert resumen is not None and resumen.cambiados == [205] and resumen.sin_cambio == 4

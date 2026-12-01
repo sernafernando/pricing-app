@@ -22,17 +22,26 @@ export default function WebTransfAjustes({ showToast }) {
 
   useEffect(() => {
     let vivo = true;
-    Promise.all([leer(CLAVE_REDONDEO), leer(CLAVE_PISO_ACTIVO), leer(CLAVE_PISO)])
-      .then(([r, activo, p]) => {
-        if (!vivo) return;
-        setRedondeo(REDONDEOS.includes(r) ? r : REDONDEO_DEFAULT);
+    // Each setting on its own: one that fails to load keeps its default ($10 rounding, floor off), not the others.
+    Promise.allSettled([leer(CLAVE_REDONDEO), leer(CLAVE_PISO_ACTIVO), leer(CLAVE_PISO)]).then((resultados) => {
+      if (!vivo) return;
+      const [r, activo, p] = resultados.map((res) => (res.status === 'fulfilled' ? res.value : null));
+      if (r !== null) setRedondeo(REDONDEOS.includes(r) ? r : REDONDEO_DEFAULT);
+      if (activo !== null && p !== null) {
         setPisoActivo(activo === 1);
         setPiso(String(p));
-      })
-      .catch((error) => console.error('Error cargando ajustes Web Transf.:', error));
+      }
+      const fallidos = resultados.filter((res) => res.status === 'rejected');
+      if (fallidos.length) {
+        fallidos.forEach((res) => console.error('Error cargando ajuste Web Transf.:', res.reason));
+        showToast('No se pudo leer un ajuste Web Transf.: se muestra el valor por defecto', 'error');
+      }
+    });
     return () => {
       vivo = false;
     };
+    // Loads once on mount; showToast is the parent's stable notifier.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const guardar = async (clave, valor, mensaje) => {

@@ -345,6 +345,62 @@ def test_costo_si_change_moves_the_web_price(mundo, monkeypatch) -> None:
     assert _cambios(mundo, C)[-1].motivo == wt.MOTIVO_COSTO_SI
 
 
+def test_a_web_recompute_failure_never_blocks_the_costo_si_pass(mundo, monkeypatch) -> None:
+    """#2420 review: the costo SI follow-up recomputes the markups even if the web recompute fails; the failure is
+    logged and the web prices are queued again (the worker's next pass redoes them all)."""
+    monkeypatch.setattr(despues_pricing.lote, "combos_con", lambda db, ids: {})
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=999.0)
+    wt.guardar_firma(mundo, wt.firma_global(mundo))
+
+    def falla(*a, **k):
+        raise RuntimeError("web down")
+
+    monkeypatch.setattr(despues_pricing, "recalcular_precios_web", falla)
+
+    despues_pricing.recalcular_markups(mundo, C, date.today())
+
+    assert float(_fila(mundo, C).markup_calculado) == pytest.approx(_vivo(mundo, C), abs=0.02)
+    assert wt.firma_aplicada(mundo) is None
+
+
+def test_one_failing_product_does_not_stop_the_others(mundo, monkeypatch) -> None:
+    """#2420 review: a product whose computation raises is skipped and reported; the rest are still priced."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA, precio_web_transferencia=1.0)
+    _pricing(mundo, S, precio_web_transferencia=1.0)
+    original = rms.markup_clasica_vivo
+
+    def falla_en_c(db, p, *a):
+        if p.item_id == C:
+            raise RuntimeError("boom")
+        return original(db, p, *a)
+
+    monkeypatch.setattr(rms, "markup_clasica_vivo", falla_en_c)
+
+    resumen = wt.recalcular_precios_web(mundo, [C, S], wt.MOTIVO_TC)
+
+    assert resumen.omitidos == [(C, wt.ERROR_CALCULO)] and resumen.cambiados == [S]
+    assert float(_fila(mundo, C).precio_web_transferencia) == 1.0
+    assert float(_fila(mundo, S).precio_web_transferencia) != 1.0
+
+
+@pytest.mark.parametrize(
+    ("guardado", "esperado"),
+    [
+        ({wt.CLAVE_REDONDEO: 37, wt.CLAVE_PISO_ACTIVO: 1, wt.CLAVE_PISO: 8}, (10, 8.0)),
+        ({wt.CLAVE_REDONDEO: 100, wt.CLAVE_PISO_ACTIVO: 1, wt.CLAVE_PISO: 5000}, (100, None)),
+        ({wt.CLAVE_REDONDEO: 1000, wt.CLAVE_PISO_ACTIVO: 7, wt.CLAVE_PISO: 8}, (1000, None)),
+    ],
+)
+def test_each_web_setting_falls_back_to_its_default_on_its_own(mundo, guardado, esperado) -> None:
+    """#2420 review: a bad stored value degrades only its own setting ($10 rounding / floor off), not the others."""
+    for clave, valor in guardado.items():
+        _config(mundo, clave, valor)
+
+    ajustes = wt.leer_ajustes(mundo)
+
+    assert (ajustes.redondeo, ajustes.piso) == esperado
+
+
 def test_n_edit_prices_with_the_live_clasica_and_sets_the_switch(mundo, active_user) -> None:
     _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=50.0)
 

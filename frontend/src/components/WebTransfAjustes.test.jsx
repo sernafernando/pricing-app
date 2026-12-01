@@ -41,6 +41,19 @@ describe('WebTransfAjustes', () => {
     expect(screen.getByRole('textbox', { name: 'Piso Web Transf. %' })).toBeDisabled();
   });
 
+  it('a setting that fails to load falls back to its default and the others still load (#2420 review)', async () => {
+    api.get.mockImplementation((url) => {
+      const clave = url.split('/').pop();
+      if (clave === CLAVE_REDONDEO) return Promise.reject(new Error('down'));
+      return Promise.resolve({ data: { clave, valor: { [CLAVE_PISO_ACTIVO]: 1, [CLAVE_PISO]: 8 }[clave] ?? 0 } });
+    });
+    const showToast = renderAjustes();
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Activar piso Web Transf.' })).toBeChecked());
+    expect(screen.getByRole('textbox', { name: 'Piso Web Transf. %' })).toHaveValue('8');
+    expect(screen.getByRole('combobox', { name: 'Redondeo Web Transf.' })).toHaveValue('10');
+    expect(showToast).toHaveBeenCalledWith('No se pudo leer un ajuste Web Transf.: se muestra el valor por defecto', 'error');
+  });
+
   it('shows the saved rounding and floor', async () => {
     guardados({ [CLAVE_REDONDEO]: 100, [CLAVE_PISO_ACTIVO]: 1, [CLAVE_PISO]: 8 });
     renderAjustes();

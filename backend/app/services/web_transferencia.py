@@ -64,6 +64,8 @@ SIN_PORCENTAJE = "sin_porcentaje"
 SIN_COMISION = "sin_comision_clasica"
 # The solver did not reach the target or gave a price <= 0 (e.g. a Clásica markup far below -100 %): never written.
 SIN_PRECIO_VALIDO = "sin_precio_valido"
+# The computation of that one product raised: rolled back alone, logged with its traceback.
+ERROR_CALCULO = "error_calculo"
 
 
 @dataclass(frozen=True)
@@ -83,7 +85,8 @@ class Resumen:
 
 
 def leer_ajustes(db: Session) -> AjustesWeb:
-    """The rounding and floor saved in Setup Markups; an unknown rounding falls back to $10."""
+    """The rounding and floor saved in Setup Markups, each one on its own: an unknown rounding is $10, a floor that is not
+    active or out of range is no floor."""
     valores: Dict[str, float] = {
         c.clave: float(c.valor)
         for c in db.query(TiendaConfig).filter(TiendaConfig.clave.in_(CLAVES_AJUSTES)).all()
@@ -93,6 +96,10 @@ def leer_ajustes(db: Session) -> AjustesWeb:
     if redondeo not in REDONDEOS:
         redondeo = REDONDEO_DEFAULT
     piso = valores.get(CLAVE_PISO, 0.0) if valores.get(CLAVE_PISO_ACTIVO, 0.0) == 1.0 else None
+    if piso is not None and not PISO_MIN <= piso <= PISO_MAX:
+        # Each setting degrades on its own: a bad stored floor is "no floor", the rounding still applies.
+        logger.warning("web transferencia: stored floor %s out of range, ignored", piso)
+        piso = None
     return AjustesWeb(redondeo=redondeo, piso=piso)
 
 
@@ -173,18 +180,18 @@ def recalcular_precios_web(
         logger.warning("web transferencia: item %s price not recomputed: %s", item_id, motivo_omision)
         resumen.omitidos.append((item_id, motivo_omision))
 
-    for pricing, producto in filas:
+    def calcular_uno(pricing: ProductoPricing, producto: ProductoERP) -> None:
         item_id = pricing.item_id
         if pricing.porcentaje_markup_web is None:
             omitir(item_id, SIN_PORCENTAJE)
-            continue
+            return
         costo = costos.get(item_id)
         if costo is None or not costo.costo_ars or float(costo.costo_ars) <= 0:
             omitir(item_id, SIN_COSTO)
-            continue
+            return
         if producto.iva is None:
             omitir(item_id, SIN_IVA)
-            continue
+            return
         costo_ars = float(costo.costo_ars)
 
         markup_clasica: Optional[float] = None
@@ -198,7 +205,7 @@ def recalcular_precios_web(
             )
             if markup_clasica is None:
                 omitir(item_id, SIN_COMISION)
-                continue
+                return
 
         porcentaje_web = float(pricing.porcentaje_markup_web)
         objetivo = markup_objetivo(markup_clasica, porcentaje_web, ajustes.piso)
@@ -221,13 +228,13 @@ def recalcular_precios_web(
                 resultado["convergio"],
             )
             omitir(item_id, SIN_PRECIO_VALIDO)
-            continue
+            return
         precio_anterior = _num(pricing.precio_web_transferencia)
         markup_anterior = _num(pricing.markup_web_real)
         pricing.markup_web_real = resultado["markup_real"]
         if precio_anterior is not None and round(precio_anterior, 2) == precio_nuevo:
             resumen.sin_cambio += 1
-            continue
+            return
 
         pricing.precio_web_transferencia = precio_nuevo
         db.add(
@@ -249,6 +256,19 @@ def recalcular_precios_web(
             )
         )
         resumen.cambiados.append(item_id)
+
+    for pricing, producto in filas:
+        item_id = pricing.item_id
+        try:
+            # One savepoint per product: a product whose computation fails (even a database error that aborts the
+            # transaction) is rolled back alone and reported; the others are still priced (#2420 review).
+            with db.begin_nested():
+                calcular_uno(pricing, producto)
+        except Exception:  # noqa: BLE001 -- isolated, logged with its traceback and reported in the summary
+            logger.exception("web transferencia: item %s price not recomputed: unexpected error", item_id)
+            if resumen.cambiados and resumen.cambiados[-1] == item_id:
+                resumen.cambiados.pop()
+            resumen.omitidos.append((item_id, ERROR_CALCULO))
 
     db.flush()
     if resumen.cambiados or resumen.omitidos:
@@ -281,6 +301,16 @@ def firma_global(db: Session) -> str:
 def firma_aplicada(db: Session) -> Optional[str]:
     estado = db.get(WebTransferenciaEstado, ESTADO_TODOS)
     return estado.firma if estado else None
+
+
+def invalidar_firma(db: Session) -> None:
+    """Queue a full recompute: the worker's next pass sees no applied signature and redoes every following product
+    (only changed prices are written). Used when a recompute could not run inside another transaction."""
+    estado = db.get(WebTransferenciaEstado, ESTADO_TODOS)
+    if estado:
+        db.delete(estado)
+        db.flush()
+    notificar(db)
 
 
 def guardar_firma(db: Session, firma: str) -> None:
