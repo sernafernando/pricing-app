@@ -5,7 +5,7 @@ import Toast from './Toast';
 import SearchInput from './SearchInput';
 import { Check, CreditCard, Pencil, Store, X } from 'lucide-react';
 import MarkupMarcasMasivo from './MarkupMarcasMasivo';
-import { claveMarca } from './claveMarca';
+import { claveMarca, formatoNumero } from './claveMarca';
 import styles from './SetupMarkups.module.css';
 
 export default function SetupMarkups() {
@@ -665,7 +665,7 @@ export default function SetupMarkups() {
                           >
                             {brand.markup_porcentaje ? (
                               <>
-                                <span className={styles.markupValue}>{brand.markup_porcentaje}</span>
+                                <span className={styles.markupValue}>{formatoNumero(brand.markup_porcentaje)}</span>
                                 <span className={styles.percentSign}>%</span>
                               </>
                             ) : (
@@ -712,7 +712,7 @@ export default function SetupMarkups() {
                           >
                             {brand.markup_sugerido != null ? (
                               <>
-                                <span className={styles.markupValue}>{brand.markup_sugerido}</span>
+                                <span className={styles.markupValue}>{formatoNumero(brand.markup_sugerido)}</span>
                                 <span className={styles.percentSign}>%</span>
                               </>
                             ) : (

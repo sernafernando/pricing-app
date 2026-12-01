@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import api from '../services/api';
 import ModalTesla, { ModalFooterButtons } from './ModalTesla';
+import { formatoPorcentaje } from './claveMarca';
 import styles from './SetupMarkups.module.css';
 
 // Setup Markups > Markups por marca, multiple selection: one Markup Gremio % for every selected brand in one save
@@ -47,7 +48,7 @@ export default function MarkupMarcasMasivo({ seleccion, visibles, onSeleccionar,
         brand_desc,
       }));
       await api.post('/markups-tienda/brands/markup-masivo', { marcas, markup_porcentaje: confirmando });
-      showToast(`Markup ${confirmando}% guardado en ${plural(marcas.length)}`, 'success');
+      showToast(`Markup ${formatoPorcentaje(confirmando)} guardado en ${plural(marcas.length)}`, 'success');
       setConfirmando(null);
       setPorcentaje('');
       onAplicado();
@@ -120,7 +121,7 @@ export default function MarkupMarcasMasivo({ seleccion, visibles, onSeleccionar,
           }
         >
           <p className={styles.bulkConfirm}>
-            ¿Poner Markup Gremio {confirmando}% a {plural(cantidad)}?
+            ¿Poner Markup Gremio {formatoPorcentaje(confirmando)} a {plural(cantidad)}?
           </p>
         </ModalTesla>
       )}

@@ -12,7 +12,7 @@ import api from '../services/api';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 
-const ASUS = { comp_id: 1, brand_id: 10, brand_desc: 'ASUS', markup_id: 5, markup_porcentaje: 8, markup_activo: true };
+const ASUS = { comp_id: 1, brand_id: 10, brand_desc: 'ASUS', markup_id: 5, markup_porcentaje: 8.25, markup_activo: true };
 const LOGI = { comp_id: 1, brand_id: 20, brand_desc: 'LOGITECH', markup_id: null, markup_porcentaje: null };
 const KING = { comp_id: 1, brand_id: 30, brand_desc: 'KINGSTON', markup_id: null, markup_porcentaje: null };
 
@@ -58,7 +58,7 @@ describe('Markups por marca: multiple selection', () => {
     await user.type(within(barra).getByRole('textbox', { name: 'Markup Gremio % para las marcas seleccionadas' }), '12,5');
     await user.click(within(barra).getByRole('button', { name: 'Aplicar a 2 marcas' }));
 
-    expect(await screen.findByText('¿Poner Markup Gremio 12.5% a 2 marcas?')).toBeInTheDocument();
+    expect(await screen.findByText('¿Poner Markup Gremio 12,5 % a 2 marcas?')).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Confirmar' }));
 
@@ -72,6 +72,13 @@ describe('Markups por marca: multiple selection', () => {
       }),
     );
     await waitFor(() => expect(within(barra).getByText('Ninguna marca seleccionada')).toBeInTheDocument());
+    expect(await screen.findByText('Markup 12,5 % guardado en 2 marcas')).toBeInTheDocument();
+  });
+
+  it('prints the brand markups in es-AR format', async () => {
+    await renderSetup();
+    const fila = screen.getByText('ASUS').closest('tr');
+    expect(within(fila).getByText('8,25')).toBeInTheDocument();
   });
 
   it('cancelling the confirm saves nothing and keeps the selection', async () => {
