@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import api from '../services/api';
 import { useToast } from '../hooks/useToast';
 import Toast from './Toast';
+import WebTransfAjustes from './WebTransfAjustes';
 import SearchInput from './SearchInput';
 import { Check, CreditCard, Pencil, Store, X } from 'lucide-react';
 import styles from './SetupMarkups.module.css';
@@ -517,6 +518,8 @@ export default function SetupMarkups() {
             )}
           </div>
         </div>
+
+        <WebTransfAjustes showToast={showToast} />
       </div>
 
       {/* ========== SECCIÓN MARCAS ========== */}

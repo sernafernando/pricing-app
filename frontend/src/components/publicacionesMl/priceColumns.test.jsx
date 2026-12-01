@@ -300,7 +300,7 @@ describe('priceColumns', () => {
       expect(screen.getByRole('textbox', { name: '% de rebate' })).toHaveValue('3,8');
     });
 
-    it('the web transfer opens with its %, "preservar porcentaje" included, and saves all three', async () => {
+    it('the web transfer opens with its %, "preservar porcentaje" and "seguir a la clásica", and saves them all', async () => {
       const options = edit();
       const [, , , web] = columnsWith(options);
       render(<div>{web.render(item())}</div>);
@@ -309,9 +309,10 @@ describe('priceColumns', () => {
       expect(screen.getByRole('textbox', { name: '% sobre la clásica' })).toHaveValue('7');
       const preservar = screen.getByRole('checkbox', { name: 'Conservar el % en cambios masivos' });
       expect(preservar).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Seguir a la clásica (recalcular solo)' })).toBeChecked();
       await userEvent.click(preservar);
       await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
-      expect(options.onToggle).toHaveBeenCalledWith('web', PRICED, { participa: false, porcentaje: '7', preservar: false });
+      expect(options.onToggle).toHaveBeenCalledWith('web', PRICED, { participa: false, porcentaje: '7', preservar: false, sigue: true });
     });
 
     it('Cancelar or Escape closes it without saving; a failed save keeps it open', async () => {

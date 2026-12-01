@@ -163,6 +163,12 @@ export default function ProductToggles({ product, permissions, saving, onSave, o
                       % fijo
                     </span>
                   )}
+                  {product.web_transf_sigue_clasica === false && (
+                    <span className={styles.lock} title="No se recalcula cuando cambian la clásica, el costo o el dólar">
+                      <Lock size={12} aria-hidden="true" />
+                      precio fijo
+                    </span>
+                  )}
                 </div>
               )}
               {webTransferNote}

@@ -664,3 +664,15 @@
 .configValue .editInput input {
   width: 80px;
 }
+
+/* Ajustes Web Transf. (redondeo y piso): controles Tesla, sin estilos propios de caja. */
+.configSelect {
+  composes: select selectSm from '../styles/forms-tesla.css';
+  min-width: 140px;
+}
+
+.configInput {
+  composes: input inputSm from '../styles/forms-tesla.css';
+  width: 80px;
+  text-align: right;
+}

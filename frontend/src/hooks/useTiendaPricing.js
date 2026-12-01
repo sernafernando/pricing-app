@@ -27,7 +27,7 @@ export function useTiendaPricing({
   const [editandoRebate, setEditandoRebate] = useState(null);
   const [, setRebateTemp] = useState({ participa: false, porcentaje: 3.8 });
   const [editandoWebTransf, setEditandoWebTransf] = useState(null);
-  const [webTransfTemp, setWebTransfTemp] = useState({ participa: false, porcentaje: 6.0, preservar: false });
+  const [webTransfTemp, setWebTransfTemp] = useState({ participa: false, porcentaje: 6.0, preservar: false, sigue: true });
   const [editandoCuota, setEditandoCuota] = useState(null);
   const [cuotaTemp, setCuotaTemp] = useState('');
   const [editandoPrecioGremio, setEditandoPrecioGremio] = useState(null);
@@ -43,7 +43,8 @@ export function useTiendaPricing({
     setWebTransfTemp({
       participa: producto.participa_web_transferencia || false,
       porcentaje: producto.porcentaje_markup_web || 6.0,
-      preservar: producto.preservar_porcentaje_web || false
+      preservar: producto.preservar_porcentaje_web || false,
+      sigue: producto.web_transf_sigue_clasica !== false
     });
   };
 
@@ -59,7 +60,8 @@ export function useTiendaPricing({
           params: {
             participa: webTransfTemp.participa,
             porcentaje_markup: porcentajeNumerico,
-            preservar_porcentaje: webTransfTemp.preservar
+            preservar_porcentaje: webTransfTemp.preservar,
+            sigue_clasica: webTransfTemp.sigue
           }
         }
       );
@@ -71,6 +73,7 @@ export function useTiendaPricing({
               participa_web_transferencia: webTransfTemp.participa,
               porcentaje_markup_web: porcentajeNumerico,
               preservar_porcentaje_web: webTransfTemp.preservar,
+              web_transf_sigue_clasica: response.data.web_transf_sigue_clasica,
               precio_web_transferencia: response.data.precio_web_transferencia,
               markup_web_real: response.data.markup_web_real
             }

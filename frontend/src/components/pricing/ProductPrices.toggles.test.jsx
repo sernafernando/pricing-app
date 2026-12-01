@@ -68,6 +68,17 @@ describe('showing them', () => {
     expect(web).not.toHaveTextContent('% fijo');
   });
 
+  it('marks a web transferencia price that does not follow the clásica', async () => {
+    preciosAPI.obtenerProducto.mockResolvedValue({ data: { ...PRODUCTO_CON_REBATE_Y_OFERTA, web_transf_sigue_clasica: false } });
+    renderPrices({ permissions: NONE });
+    expect(await priceOf('Web transferencia')).toHaveTextContent('precio fijo');
+  });
+
+  it('a web transferencia that follows the clásica is not marked fixed', async () => {
+    renderPrices({ permissions: NONE });
+    expect(await priceOf('Web transferencia')).not.toHaveTextContent('precio fijo');
+  });
+
   it('marks a web transferencia percentage kept in bulk changes', async () => {
     preciosAPI.obtenerProducto.mockResolvedValue({ data: { ...PRODUCTO_CON_REBATE_Y_OFERTA, preservar_porcentaje_web: true } });
     renderPrices({ permissions: NONE });
@@ -232,6 +243,21 @@ describe('editing the rebate', () => {
 });
 
 describe('editing web transferencia', () => {
+  it('unticking "Seguir a la clásica" saves the price as fixed', async () => {
+    const user = userEvent.setup();
+    renderPrices();
+    await user.click(await screen.findByRole('button', { name: 'Editar web transferencia' }));
+    const editor = screen.getByRole('group', { name: 'Web transferencia' });
+    const sigue = within(editor).getByRole('checkbox', { name: 'Seguir a la clásica (recalcular solo)' });
+    expect(sigue).toBeChecked();
+    await user.click(sigue);
+    await user.click(within(editor).getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() =>
+      expect(preciosAPI.setWebTransferencia).toHaveBeenCalledWith(4101, { participa: true, porcentaje_markup: 6, preservar_porcentaje: false, sigue_clasica: false }),
+    );
+  });
+
   it('saves participation, percentage and the bulk-change lock as query params, then re-reads', async () => {
     const user = userEvent.setup();
     const onWritten = vi.fn();
@@ -246,7 +272,7 @@ describe('editing web transferencia', () => {
     await user.click(within(editor).getByRole('button', { name: 'Guardar' }));
 
     await waitFor(() =>
-      expect(preciosAPI.setWebTransferencia).toHaveBeenCalledWith(4101, { participa: true, porcentaje_markup: 7.5, preservar_porcentaje: true }),
+      expect(preciosAPI.setWebTransferencia).toHaveBeenCalledWith(4101, { participa: true, porcentaje_markup: 7.5, preservar_porcentaje: true, sigue_clasica: true }),
     );
     await waitFor(() => expect(onWritten).toHaveBeenCalledTimes(1));
     expect(preciosAPI.obtenerProducto).toHaveBeenCalledTimes(2);
@@ -264,7 +290,7 @@ describe('editing web transferencia', () => {
     await user.click(within(editor).getByRole('checkbox', { name: 'Participa' }));
     await user.click(within(editor).getByRole('button', { name: 'Guardar' }));
     await waitFor(() =>
-      expect(preciosAPI.setWebTransferencia).toHaveBeenCalledWith(4101, { participa: true, porcentaje_markup: 6, preservar_porcentaje: false }),
+      expect(preciosAPI.setWebTransferencia).toHaveBeenCalledWith(4101, { participa: true, porcentaje_markup: 6, preservar_porcentaje: false, sigue_clasica: true }),
     );
   });
 
@@ -277,7 +303,7 @@ describe('editing web transferencia', () => {
     expect(within(editor).getByRole('textbox', { name: '% sobre la clásica' })).toHaveValue('0');
     await user.click(within(editor).getByRole('button', { name: 'Guardar' }));
     await waitFor(() =>
-      expect(preciosAPI.setWebTransferencia).toHaveBeenCalledWith(4101, { participa: true, porcentaje_markup: 0, preservar_porcentaje: false }),
+      expect(preciosAPI.setWebTransferencia).toHaveBeenCalledWith(4101, { participa: true, porcentaje_markup: 0, preservar_porcentaje: false, sigue_clasica: true }),
     );
   });
 
@@ -290,7 +316,7 @@ describe('editing web transferencia', () => {
     await user.clear(pct);
     await user.click(within(editor).getByRole('button', { name: 'Guardar' }));
     await waitFor(() =>
-      expect(preciosAPI.setWebTransferencia).toHaveBeenCalledWith(4101, { participa: true, porcentaje_markup: 0, preservar_porcentaje: false }),
+      expect(preciosAPI.setWebTransferencia).toHaveBeenCalledWith(4101, { participa: true, porcentaje_markup: 0, preservar_porcentaje: false, sigue_clasica: true }),
     );
   });
 });

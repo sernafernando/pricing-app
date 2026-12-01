@@ -2089,6 +2089,15 @@ export default function Productos() {
                             />
                             🔒
                           </label>
+                          <label className="web-transf-checkbox text-11 ml-8" title="Seguir a la clásica: se recalcula solo cuando cambian la clásica, el costo o el dólar">
+                            <input
+                              type="checkbox"
+                              checked={webTransfTemp.sigue}
+                              onChange={(e) => setWebTransfTemp({...webTransfTemp, sigue: e.target.checked})}
+                              aria-label="Seguir a la clásica"
+                            />
+                            Auto
+                          </label>
                           <div className="inline-edit">
                             <button 
                               onClick={() => guardarWebTransf(p.item_id)} 
@@ -2119,6 +2128,9 @@ export default function Productos() {
                               <div className="web-transf-markup" style={{ color: getMarkupColor(p.markup_web_real) }}>
                                 ✓ {p.markup_web_real ? `${p.markup_web_real.toFixed(2)}%` : '-'}
                                 {p.preservar_porcentaje_web && <span style={{ marginLeft: '4px', fontSize: '10px' }}>🔒</span>}
+                                {p.web_transf_sigue_clasica === false && (
+                                  <span className="ml-4 text-sm" title="Precio fijo: no sigue a la clásica">📌</span>
+                                )}
                               </div>
                               <div className="web-transf-porcentaje">
                                 (+{p.porcentaje_markup_web}%)

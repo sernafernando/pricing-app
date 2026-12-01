@@ -24,6 +24,8 @@ export const webTransfDraft = (product) => ({
   participa: Boolean(product.participa_web_transferencia),
   porcentaje: formatRate(isBlank(product.porcentaje_markup_web) ? WEB_TRANSF_DEFAULT : product.porcentaje_markup_web),
   preservar: Boolean(product.preservar_porcentaje_web),
+  // Follows Clásica: recomputed when Clásica, its cost or the dollar change. Missing = on (the backend default).
+  sigue: product.web_transf_sigue_clasica !== false,
 });
 
 /**
@@ -41,11 +43,16 @@ export function rebateWrite(product, { participa, porcentaje }) {
   };
 }
 
-/** The write of an edited web transfer. As Productos, an unreadable percentage is sent as 0. */
-export function webTransfWrite(product, { participa, porcentaje, preservar }) {
+/**
+ * The write of an edited web transfer. As Productos, an unreadable percentage is sent as 0. `sigue` (follow Clásica)
+ * is sent only when the caller has it: left out, the backend keeps the product's switch.
+ */
+export function webTransfWrite(product, { participa, porcentaje, preservar, sigue }) {
   const value = parsePercent(porcentaje) || 0;
+  const params = { participa, porcentaje_markup: value, preservar_porcentaje: preservar };
+  if (typeof sigue === 'boolean') params.sigue_clasica = sigue;
   return {
-    write: (itemId) => preciosAPI.setWebTransferencia(itemId, { participa, porcentaje_markup: value, preservar_porcentaje: preservar }),
+    write: (itemId) => preciosAPI.setWebTransferencia(itemId, params),
     saved: 'Web transferencia guardada',
     fallback: 'No se pudo guardar web transferencia.',
   };
