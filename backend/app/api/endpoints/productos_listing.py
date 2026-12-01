@@ -1329,6 +1329,7 @@ def listar_productos(
             if producto_pricing and producto_pricing.markup_web_real
             else None,
             preservar_porcentaje_web=producto_pricing.preservar_porcentaje_web if producto_pricing else False,
+            web_transf_sigue_clasica=producto_pricing.web_transf_sigue_clasica if producto_pricing else True,
             mejor_oferta_precio=mejor_oferta_precio,
             mejor_oferta_monto_rebate=mejor_oferta_monto,
             mejor_oferta_pvp_seller=mejor_oferta_pvp,
@@ -2688,6 +2689,7 @@ def listar_productos_tienda(
                 if producto_pricing and producto_pricing.markup_web_real
                 else None,
                 preservar_porcentaje_web=producto_pricing.preservar_porcentaje_web if producto_pricing else False,
+                web_transf_sigue_clasica=producto_pricing.web_transf_sigue_clasica if producto_pricing else True,
                 mejor_oferta_precio=mejor_oferta_precio,
                 mejor_oferta_monto_rebate=mejor_oferta_monto,
                 mejor_oferta_pvp_seller=mejor_oferta_pvp,
@@ -3057,6 +3059,7 @@ def obtener_producto(
         if producto_pricing and producto_pricing.markup_web_real
         else None,
         preservar_porcentaje_web=producto_pricing.preservar_porcentaje_web if producto_pricing else False,
+        web_transf_sigue_clasica=producto_pricing.web_transf_sigue_clasica if producto_pricing else True,
         mejor_oferta_precio=mejor_d.precio,
         mejor_oferta_monto_rebate=mejor_d.monto_rebate,
         mejor_oferta_pvp_seller=mejor_d.pvp_seller,

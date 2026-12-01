@@ -99,6 +99,10 @@ def _markup_clasica(
     return round(calcular_markup(limpio, costo_ars) * 100, 2)
 
 
+# Public name: the Web Transferencia recompute targets this same live Clásica markup (`app.services.web_transferencia`).
+markup_clasica_vivo = _markup_clasica
+
+
 # Stored PVP markups: (price column, pricelist, markup column), as `scripts/recalcular_markups_pricing.py`.
 _PVP = (
     ("precio_pvp", 12, "markup_pvp"),

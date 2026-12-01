@@ -23,6 +23,7 @@ from app.workers.handlers.sell_drain import drain as sell_drain
 from app.workers.handlers.sell_in_bono import bono as sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as sell_out_drain
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
+from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc
 
 
 class TestExistingRegistryIsUntouched:
@@ -42,6 +43,7 @@ class TestExistingRegistryIsUntouched:
             producto_specs_preload,
             tienda_nube_sync,
             tienda_nube_orders,
+            web_transferencia_recalc,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -58,6 +60,7 @@ class TestExistingRegistryIsUntouched:
             "producto_specs.preload",
             "tienda_nube.sync",
             "tienda_nube.orders",
+            "web_transf.recalc",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

@@ -1,0 +1,427 @@
+"""Web Transferencia always congruent with Clásica (odd/tasks/web-transf-congruente.md).
+
+Owner L1: "si gano 5% y pongo +15% tengo que ganar 20% en web transferencia, siempre congruente." L2: recompute "cada
+vez que cambia" (the dollar); a per-product switch next to n; a floor and a rounding step in Setup Markups;
+"preservar %" keeps n and the price still follows Clásica; a product without Clásica follows its cost with +n.
+
+Method: SQLite `db` with the costo SI reader's 'lista' stand-in (`tests/costo_si_lista`), one Clásica commission
+version, shipping at 0. Product C has a Clásica price, S has none, both USD 100 at TC 1000 unless a test says
+otherwise. Invented data.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+from fastapi import HTTPException
+
+from app.api.endpoints import markups_tienda as emt
+from app.api.endpoints import pricing as ep
+from app.api.endpoints import productos_pricing as epp
+from app.api.endpoints.productos_shared import CalculoWebMasivoRequest
+from app.models.comision_versionada import ComisionBase, ComisionVersion
+from app.models.markup_tienda import TiendaConfig
+from app.models.producto import ProductoERP, ProductoPricing
+from app.models.tipo_cambio import TipoCambio
+from app.models.web_transferencia import WebTransferenciaCambio
+from app.services import recalcular_markups_service as rms
+from app.services import tipo_cambio_service
+from app.services import web_transferencia as wt
+from app.services.costo_si.despues import pricing as despues_pricing
+from app.services.pricing_calculator import (
+    calcular_precio_web_transferencia,
+    limpio_web_transferencia,
+    obtener_constantes_pricing,
+)
+
+pytestmark = pytest.mark.usefixtures("costo_si_lista")
+
+C, S, SIN_COSTO_ID = 9301, 9302, 9303
+TC = 1000.0
+CLASICA = 250_000.0
+
+
+@pytest.fixture()
+def mundo(db, monkeypatch):
+    for item_id, costo in ((C, 100), (S, 100), (SIN_COSTO_ID, 0)):
+        db.add(
+            ProductoERP(
+                item_id=item_id,
+                codigo=f"C{item_id}",
+                descripcion="Producto",
+                costo=costo,
+                moneda_costo="USD",
+                iva=21.0,
+                envio=0.0,
+                activo=True,
+            )
+        )
+    db.add(TipoCambio(fecha=date.today(), moneda="USD", compra=TC, venta=TC))
+    version = ComisionVersion(nombre="Test", fecha_desde=date(2000, 1, 1), activo=True)
+    db.add(version)
+    db.flush()
+    db.add(ComisionBase(version_id=version.id, grupo_id=1, comision_base=12.0))
+    db.flush()
+    monkeypatch.setattr(ep, "resolver_costo_envio", lambda db, producto, **k: 0.0)
+    monkeypatch.setattr("app.services.envio_real_service.resolver_costo_envio", lambda db, producto, **k: 0.0)
+    for mod in (epp, rms, wt):
+        monkeypatch.setattr(mod, "resolver_costos_envio_batch", lambda db, ids: {})
+    monkeypatch.setattr("app.services.permisos_service.verificar_permiso", lambda *a, **k: True)
+    monkeypatch.setattr(emt, "verificar_permiso", lambda *a, **k: True)
+    return db
+
+
+def _pricing(db, item_id: int, **valores) -> ProductoPricing:
+    base = {"participa_web_transferencia": True, "porcentaje_markup_web": 12.0}
+    fila = ProductoPricing(item_id=item_id, **{**base, **valores})
+    db.add(fila)
+    db.flush()
+    return fila
+
+
+def _fila(db, item_id: int) -> ProductoPricing:
+    db.expire_all()
+    return db.query(ProductoPricing).filter_by(item_id=item_id).one()
+
+
+def _vivo(db, item_id: int) -> float:
+    """The live Clásica markup of `item_id` (the same helper the recompute uses)."""
+    pricing = _fila(db, item_id)
+    producto = db.get(ProductoERP, item_id)
+    return rms.markup_clasica_vivo(db, pricing, producto, 100 * TC, 0.0, 1)
+
+
+def _markup_web(db, item_id: int, costo: float = 100 * TC) -> float:
+    precio = float(_fila(db, item_id).precio_web_transferencia)
+    k = obtener_constantes_pricing(db)
+    return (limpio_web_transferencia(precio, 21.0, k["comision_tienda_nube"], k["varios"]) - costo) / costo * 100
+
+
+def _config(db, clave: str, valor: float) -> None:
+    db.add(TiendaConfig(clave=clave, valor=valor))
+    db.flush()
+
+
+def _cambios(db, item_id: int):
+    return db.query(WebTransferenciaCambio).filter_by(item_id=item_id).order_by(WebTransferenciaCambio.id).all()
+
+
+# --- the rule ------------------------------------------------------------------------------------------------------
+
+
+def test_owner_example_5_percent_plus_15_earns_20_on_web(mundo, monkeypatch) -> None:
+    """L1 verbatim: "si gano 5% y pongo +15% tengo que ganar 20% en web transferencia"."""
+    monkeypatch.setattr(rms, "markup_clasica_vivo", lambda *a, **k: 5.0)
+    _pricing(mundo, C, precio_lista_ml=CLASICA, porcentaje_markup_web=15.0)
+
+    wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA)
+
+    assert wt.markup_objetivo(5.0, 15.0, None) == 20.0
+    assert _markup_web(mundo, C) == pytest.approx(20.0, abs=0.02)
+    assert float(_fila(mundo, C).markup_web_real) == pytest.approx(20.0, abs=0.02)
+
+
+def test_target_is_the_live_clasica_markup_not_the_stored_one(mundo) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=50.0)  # stale stored markup
+    vivo = _vivo(mundo, C)
+    assert vivo != pytest.approx(50.0, abs=1)
+
+    wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA)
+
+    assert _markup_web(mundo, C) == pytest.approx(vivo + 12.0, abs=0.02)
+    cambio = _cambios(mundo, C)[-1]
+    assert float(cambio.markup_clasica) == pytest.approx(vivo, abs=0.01)
+
+
+def test_without_clasica_price_the_web_price_is_cost_plus_n(mundo) -> None:
+    """L2 Q7 ("claro"): a product without Clásica follows its cost and the dollar with +n."""
+    _pricing(mundo, S, porcentaje_markup_web=12.0)
+
+    wt.recalcular_precios_web(mundo, [S], wt.MOTIVO_CLASICA)
+
+    assert _markup_web(mundo, S) == pytest.approx(12.0, abs=0.02)
+    assert _cambios(mundo, S)[-1].markup_clasica is None
+
+
+def test_floor_raises_the_target_and_holds_after_rounding(mundo, monkeypatch) -> None:
+    """L2 Q2 "también pongamos el piso": Clásica −20 % + 12 = −8 %, floor 10 % → at least 10 %."""
+    monkeypatch.setattr(rms, "markup_clasica_vivo", lambda *a, **k: -20.0)
+    _config(mundo, wt.CLAVE_PISO_ACTIVO, 1)
+    _config(mundo, wt.CLAVE_PISO, 10)
+    _config(mundo, wt.CLAVE_REDONDEO, 1000)
+    _pricing(mundo, C, precio_lista_ml=CLASICA)
+
+    wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA)
+
+    assert _markup_web(mundo, C) >= 10.0
+    assert float(_fila(mundo, C).precio_web_transferencia) % 1000 == 0
+    assert float(_cambios(mundo, C)[-1].piso) == 10.0
+
+
+def test_floor_off_keeps_todays_behaviour(mundo, monkeypatch) -> None:
+    """Default until the owner sets it: no floor (a saved floor with the switch at 0 is ignored)."""
+    monkeypatch.setattr(rms, "markup_clasica_vivo", lambda *a, **k: -20.0)
+    _config(mundo, wt.CLAVE_PISO, 10)
+    _pricing(mundo, C, precio_lista_ml=CLASICA)
+
+    wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA)
+
+    assert _markup_web(mundo, C) == pytest.approx(-8.0, abs=0.02)
+
+
+@pytest.mark.parametrize(("guardado", "paso"), [(None, 10), (1, 1), (100, 100), (1000, 1000), (7, 10)])
+def test_rounding_step_comes_from_setup_markups(mundo, guardado, paso) -> None:
+    """L2 Q5: a rounding selector in Setup Markups; missing or unknown → $10, today's step."""
+    if guardado is not None:
+        _config(mundo, wt.CLAVE_REDONDEO, guardado)
+    assert wt.leer_ajustes(mundo).redondeo == paso
+
+
+def test_calculator_rounds_to_the_given_step() -> None:
+    for paso in (1, 10, 100, 1000):
+        r = calcular_precio_web_transferencia(123_456.0, 21.0, 0.2, 1.0, 7.2, redondeo=paso)
+        assert r["precio"] % paso == 0
+    assert calcular_precio_web_transferencia(123_456.0, 21.0, 0.2, 1.0, 7.2)["precio"] % 10 == 0
+
+
+# --- who is written -------------------------------------------------------------------------------------------------
+
+
+def test_switch_off_is_not_followed_automatically_but_an_explicit_edit_prices_it(mundo) -> None:
+    """L2 Q2 "que se pueda habilitar por producto tal como está el adicional"."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA, precio_web_transferencia=1.0, web_transf_sigue_clasica=False)
+
+    wt.recalcular_precios_web(mundo, None, wt.MOTIVO_TC)
+    assert float(_fila(mundo, C).precio_web_transferencia) == 1.0
+
+    wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_N, forzar=True)
+    assert float(_fila(mundo, C).precio_web_transferencia) != 1.0
+
+
+def test_existing_products_follow_by_default(mundo) -> None:
+    """Owner "claro"/"siguen": the switch defaults to on."""
+    assert _pricing(mundo, C).web_transf_sigue_clasica is True
+
+
+def test_not_participating_and_unknown_cost_are_never_written(mundo) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, participa_web_transferencia=False, precio_web_transferencia=5.0)
+    _pricing(mundo, SIN_COSTO_ID, precio_web_transferencia=7.0)
+
+    resumen = wt.recalcular_precios_web(mundo, None, wt.MOTIVO_TC)
+
+    assert float(_fila(mundo, C).precio_web_transferencia) == 5.0
+    assert float(_fila(mundo, SIN_COSTO_ID).precio_web_transferencia) == 7.0
+    assert (SIN_COSTO_ID, wt.SIN_COSTO) in resumen.omitidos
+    assert _cambios(mundo, C) == [] and _cambios(mundo, SIN_COSTO_ID) == []
+
+
+def test_recompute_is_idempotent_and_keeps_a_backup_row(mundo) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, precio_web_transferencia=100_000.0, markup_web_real=1.0)
+
+    primero = wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA, usuario_id=7)
+    segundo = wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA)
+
+    assert primero.cambiados == [C] and segundo.cambiados == [] and segundo.sin_cambio == 1
+    (cambio,) = _cambios(mundo, C)
+    assert float(cambio.precio_anterior) == 100_000.0
+    assert float(cambio.precio_nuevo) == float(_fila(mundo, C).precio_web_transferencia)
+    assert float(cambio.markup_web_anterior) == 1.0
+    assert cambio.motivo == wt.MOTIVO_CLASICA and cambio.lote_id == primero.lote_id and cambio.usuario_id == 7
+    assert float(cambio.porcentaje_markup_web) == 12.0 and cambio.redondeo == 10
+    assert float(cambio.costo_ars) == 100_000.0 and float(cambio.tipo_cambio) == TC
+
+
+# --- triggers --------------------------------------------------------------------------------------------------------
+
+
+def test_dollar_change_recomputes_every_following_product_once(mundo) -> None:
+    """L2 Q1 "cada vez que cambia": a new rate moves the web price of a USD product; the same inputs do nothing."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA)
+    _pricing(mundo, S)
+    assert wt.recalcular_si_cambio_global(mundo) is not None
+    antes = {i: float(_fila(mundo, i).precio_web_transferencia) for i in (C, S)}
+    assert wt.recalcular_si_cambio_global(mundo) is None
+
+    mundo.query(TipoCambio).filter_by(moneda="USD").update({"venta": 1100.0})
+    mundo.flush()
+    resumen = wt.recalcular_si_cambio_global(mundo)
+
+    assert resumen is not None and sorted(resumen.cambiados) == [C, S]
+    assert float(_fila(mundo, S).precio_web_transferencia) > antes[S]
+    assert float(_fila(mundo, C).precio_web_transferencia) != antes[C]
+    assert _cambios(mundo, S)[-1].motivo == wt.MOTIVO_TC
+    assert wt.recalcular_si_cambio_global(mundo) is None
+
+
+def test_saving_the_rounding_recomputes_on_the_next_pass(mundo) -> None:
+    _pricing(mundo, S)
+    wt.recalcular_si_cambio_global(mundo)
+    _config(mundo, wt.CLAVE_REDONDEO, 1000)
+
+    assert wt.recalcular_si_cambio_global(mundo) is not None
+    assert float(_fila(mundo, S).precio_web_transferencia) % 1000 == 0
+
+
+def test_bna_rate_change_wakes_the_web_recompute(mundo, monkeypatch) -> None:
+    avisos = []
+    monkeypatch.setattr(wt, "notificar", lambda db: avisos.append(1))
+    monkeypatch.setattr(tipo_cambio_service.sell_out_queue, "enqueue_por_bna", lambda db, hoy: None)
+
+    tipo_cambio_service.guardar_cotizacion_bna(mundo, 1050.0, 1100.0)
+    assert avisos == [1]
+    tipo_cambio_service.guardar_cotizacion_bna(mundo, 1050.0, 1100.0)  # same rate: nothing to follow
+    assert avisos == [1]
+
+
+def test_clasica_edit_moves_the_web_price(mundo, active_user) -> None:
+    """L1: "si precio clásica cambia se tiene que recalcular" — the price modal (`/precios/set`)."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA)
+    wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA)
+    antes = float(_fila(mundo, C).precio_web_transferencia)
+
+    ep.setear_precio(ep.SetPrecioRequest(item_id=C, precio_lista_ml=CLASICA * 1.2), db=mundo, current_user=active_user)
+
+    assert float(_fila(mundo, C).precio_web_transferencia) > antes
+    assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
+    assert _cambios(mundo, C)[-1].usuario_id == active_user.id
+
+
+def test_quick_clasica_edit_moves_the_web_price_and_keeps_preserved_n(mundo, active_user) -> None:
+    """L2 Q6: "siguen a clásica, lo que se preserva es el +n"."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA, porcentaje_markup_web=20.0, preservar_porcentaje_web=True)
+
+    ep.setear_precio_rapido(
+        C, precio=CLASICA * 1.1, recalcular_cuotas=False, lista_tipo="web", db=mundo, current_user=active_user
+    )
+
+    fila = _fila(mundo, C)
+    assert float(fila.porcentaje_markup_web) == 20.0
+    assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 20.0, abs=0.02)
+
+
+def test_quick_clasica_edit_skips_a_product_whose_switch_is_off(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, precio_web_transferencia=1.0, web_transf_sigue_clasica=False)
+
+    ep.setear_precio_rapido(
+        C, precio=CLASICA * 1.1, recalcular_cuotas=False, lista_tipo="web", db=mundo, current_user=active_user
+    )
+
+    assert float(_fila(mundo, C).precio_web_transferencia) == 1.0
+
+
+def test_bulk_clasica_markup_moves_the_web_price(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA)
+
+    ep.aplicar_markup_masivo(
+        ep.AplicarMarkupMasivoRequest(markup_objetivo=30.0, recalcular_cuotas=False, item_ids=[C]),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
+
+
+def test_costo_si_change_moves_the_web_price(mundo, monkeypatch) -> None:
+    """L1: "si cambia el markup de clásica también se tiene que re calcular" — the costo SI follow-up."""
+    monkeypatch.setattr(despues_pricing.lote, "combos_con", lambda db, ids: {})
+    _pricing(mundo, C, precio_lista_ml=CLASICA, precio_web_transferencia=1.0)
+
+    despues_pricing.recalcular_markups(mundo, C, date.today())
+
+    assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
+    assert _cambios(mundo, C)[-1].motivo == wt.MOTIVO_COSTO_SI
+
+
+def test_n_edit_prices_with_the_live_clasica_and_sets_the_switch(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=50.0)
+
+    r = epp.actualizar_web_transferencia(
+        C, participa=True, porcentaje_markup=15.0, sigue_clasica=False, db=mundo, current_user=active_user
+    )
+
+    fila = _fila(mundo, C)
+    assert r["web_transf_sigue_clasica"] is False and fila.web_transf_sigue_clasica is False
+    assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 15.0, abs=0.02)
+    assert _cambios(mundo, C)[-1].motivo == wt.MOTIVO_N
+
+    epp.actualizar_web_transferencia(C, participa=True, porcentaje_markup=15.0, db=mundo, current_user=active_user)
+    assert _fila(mundo, C).web_transf_sigue_clasica is False  # None keeps it
+
+
+def test_n_edit_without_cost_is_rejected_and_writes_nothing(mundo, active_user) -> None:
+    _pricing(mundo, SIN_COSTO_ID, precio_web_transferencia=7.0, porcentaje_markup_web=12.0)
+
+    with pytest.raises(HTTPException) as exc:
+        epp.actualizar_web_transferencia(
+            SIN_COSTO_ID, participa=True, porcentaje_markup=30.0, db=mundo, current_user=active_user
+        )
+
+    assert exc.value.status_code == 400
+    fila = _fila(mundo, SIN_COSTO_ID)
+    assert float(fila.precio_web_transferencia) == 7.0 and float(fila.porcentaje_markup_web) == 12.0
+
+
+def test_bulk_web_tool_uses_the_live_clasica_and_skips_preserved_n(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=50.0, web_transf_sigue_clasica=False)
+    _pricing(mundo, S, porcentaje_markup_web=20.0, preservar_porcentaje_web=True)
+
+    r = epp.calcular_web_masivo(
+        CalculoWebMasivoRequest(porcentaje_con_precio=6.0, porcentaje_sin_precio=9.0, item_ids=[C, S]),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    assert r["procesados"] == 1 and r["precios_cambiados"] == 1 and r["sin_precio"] == 0
+    assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 6.0, abs=0.02)
+    assert float(_fila(mundo, S).porcentaje_markup_web) == 20.0
+    assert _cambios(mundo, C)[-1].motivo == wt.MOTIVO_MASIVO
+
+
+# --- Setup Markups settings ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("clave", "valor"),
+    [(wt.CLAVE_REDONDEO, 50), (wt.CLAVE_PISO_ACTIVO, 2), (wt.CLAVE_PISO, -150), (wt.CLAVE_PISO, 5000)],
+)
+def test_invalid_web_settings_are_rejected(mundo, active_user, clave, valor) -> None:
+    with pytest.raises(HTTPException) as exc:
+        emt.actualizar_config_valor(clave, emt.ConfigUpdate(valor=valor), db=mundo, current_user=active_user)
+    assert exc.value.status_code == 422
+    assert mundo.query(TiendaConfig).filter_by(clave=clave).first() is None
+
+
+def test_saving_a_web_setting_wakes_the_recompute_and_other_keys_do_not(mundo, active_user, monkeypatch) -> None:
+    avisos = []
+    monkeypatch.setattr(wt, "notificar", lambda db: avisos.append(1))
+
+    emt.actualizar_config_valor(wt.CLAVE_REDONDEO, emt.ConfigUpdate(valor=100), db=mundo, current_user=active_user)
+    emt.actualizar_config_valor("markup_web_tarjeta", emt.ConfigUpdate(valor=5), db=mundo, current_user=active_user)
+
+    assert avisos == [1]
+    assert wt.leer_ajustes(mundo).redondeo == 100
+
+
+# --- worker ----------------------------------------------------------------------------------------------------------
+
+
+def test_worker_recomputes_once_per_change_of_the_shared_inputs(mundo, monkeypatch) -> None:
+    from contextlib import contextmanager
+
+    from app.workers.handlers import web_transferencia_recalc as handler_mod
+
+    @contextmanager
+    def sesion():
+        yield mundo
+
+    monkeypatch.setattr(handler_mod, "get_background_db", sesion)
+    _pricing(mundo, S)
+    handler = handler_mod.web_transferencia_recalc
+
+    assert (handler.name, handler.channels) == ("web_transf.recalc", (wt.CANAL,))
+    primero = handler.run(None)
+    segundo = handler.run(None)
+
+    assert primero.success and primero.detail["recalculado"] is True and primero.detail["cambiados"] == 1
+    assert segundo.success and segundo.detail == {"recalculado": False}

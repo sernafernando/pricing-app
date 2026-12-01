@@ -1,0 +1,277 @@
+"""Web Transferencia always congruent with Clásica (web-transf-congruente).
+
+Owner rule (L1): "si gano 5% y pongo +15% tengo que ganar 20% en web transferencia, siempre congruente." The web
+price is solved for a target markup = the LIVE Clásica markup (the stored Clásica price over today's costo SI at
+today's dollar) + the product's n (`porcentaje_markup_web`), raised to the Setup Markups floor when one is set, and
+rounded to the Setup Markups step. A product without a Clásica price targets n alone over its cost (L2 Q7). The
+"preservar %" flag keeps n from the bulk tool; the price still follows (L2 Q6).
+
+`recalcular_precios_web` is the ONE writer every trigger calls (Clásica edits, costo SI, the dollar, n, the bulk
+tool). It is idempotent: a product whose price comes out equal is not written. Every price it changes leaves a
+`web_transferencia_cambios` row (old and new price, the inputs, why, which batch) — the backup. A product whose price
+cannot be computed (no cost in pesos, no VAT, no n, no Clásica commission) keeps its price and is reported, never
+priced from a made-up cost (D4). It flushes; the caller commits.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import uuid
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.models.markup_tienda import TiendaConfig
+from app.models.producto import ProductoERP, ProductoPricing
+from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
+from app.services.envio_real_service import resolver_costos_envio_batch
+from app.services.pricing_calculator import (
+    calcular_precio_web_transferencia,
+    obtener_constantes_pricing,
+    obtener_grupo_subcategoria,
+    obtener_tipo_cambio_actual,
+)
+
+logger = logging.getLogger(__name__)
+
+# Setup Markups keys (`tienda_config`). Missing = today's behaviour: $10 rounding, no floor.
+CLAVE_REDONDEO = "web_transf_redondeo"
+CLAVE_PISO_ACTIVO = "web_transf_piso_activo"
+CLAVE_PISO = "web_transf_piso"
+CLAVES_AJUSTES = (CLAVE_REDONDEO, CLAVE_PISO_ACTIVO, CLAVE_PISO)
+REDONDEOS = (1, 10, 100, 1000)
+REDONDEO_DEFAULT = 10
+PISO_MIN, PISO_MAX = -100.0, 1000.0
+
+# Why a price changed (`web_transferencia_cambios.motivo`).
+MOTIVO_CLASICA = "clasica"
+MOTIVO_COSTO_SI = "costo_si"
+MOTIVO_TC = "tipo_cambio"
+MOTIVO_N = "porcentaje_web"
+MOTIVO_MASIVO = "masivo"
+MOTIVO_SCRIPT = "script"
+
+# The worker channel and the state row of the full recompute (`web_transferencia_estado`).
+CANAL = "web_transf_recalc"
+ESTADO_TODOS = "todos"
+
+SIN_COSTO = "sin_costo"
+SIN_IVA = "sin_iva"
+SIN_PORCENTAJE = "sin_porcentaje"
+SIN_COMISION = "sin_comision_clasica"
+
+
+@dataclass(frozen=True)
+class AjustesWeb:
+    """Setup Markups settings: rounding step in pesos and the minimum web markup (%, None = no floor)."""
+
+    redondeo: int = REDONDEO_DEFAULT
+    piso: Optional[float] = None
+
+
+@dataclass
+class Resumen:
+    lote_id: str
+    cambiados: List[int] = field(default_factory=list)
+    sin_cambio: int = 0
+    omitidos: List[Tuple[int, str]] = field(default_factory=list)
+
+
+def leer_ajustes(db: Session) -> AjustesWeb:
+    """The rounding and floor saved in Setup Markups; an unknown rounding falls back to $10."""
+    valores: Dict[str, float] = {
+        c.clave: float(c.valor)
+        for c in db.query(TiendaConfig).filter(TiendaConfig.clave.in_(CLAVES_AJUSTES)).all()
+        if c.valor is not None
+    }
+    redondeo = int(valores.get(CLAVE_REDONDEO, REDONDEO_DEFAULT))
+    if redondeo not in REDONDEOS:
+        redondeo = REDONDEO_DEFAULT
+    piso = valores.get(CLAVE_PISO, 0.0) if valores.get(CLAVE_PISO_ACTIVO, 0.0) == 1.0 else None
+    return AjustesWeb(redondeo=redondeo, piso=piso)
+
+
+def markup_objetivo(markup_clasica: Optional[float], porcentaje_web: float, piso: Optional[float]) -> float:
+    """Target web markup in %: Clásica markup (None = no Clásica price → 0) + n, never under the floor."""
+    objetivo = (markup_clasica or 0.0) + porcentaje_web
+    return max(objetivo, piso) if piso is not None else objetivo
+
+
+def _num(valor) -> Optional[float]:
+    return float(valor) if valor is not None else None
+
+
+def recalcular_precios_web(
+    db: Session,
+    item_ids: Optional[Iterable[int]],
+    motivo: str,
+    *,
+    forzar: bool = False,
+    usuario_id: Optional[int] = None,
+    lote_id: Optional[str] = None,
+) -> Resumen:
+    """Recompute the Web Transferencia price of `item_ids` (None = every participating product).
+
+    Only products that participate. Without `forzar` (the automatic triggers) only those whose switch
+    `web_transf_sigue_clasica` is on; `forzar` (an explicit n edit or the bulk tool) recomputes regardless of it.
+    """
+    from app.services.costo_si import lote
+    from app.services.recalcular_markups_service import markup_clasica_vivo
+
+    resumen = Resumen(lote_id=lote_id or str(uuid.uuid4()))
+    db.flush()  # sessions here are autoflush=False: the caller's just-written Clásica price / n must be visible
+    query = (
+        db.query(ProductoPricing, ProductoERP)
+        .join(ProductoERP, ProductoERP.item_id == ProductoPricing.item_id)
+        .filter(ProductoPricing.participa_web_transferencia.is_(True))
+    )
+    if item_ids is not None:
+        ids = sorted({int(i) for i in item_ids if i is not None})
+        if not ids:
+            return resumen
+        query = query.filter(ProductoPricing.item_id.in_(ids))
+    if not forzar:
+        query = query.filter(ProductoPricing.web_transf_sigue_clasica.is_(True))
+    filas = query.all()
+    if not filas:
+        return resumen
+
+    tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
+    costos = lote.actuales(db, [p.item_id for p, _ in filas], tipo_cambio=tipo_cambio)
+    envios = resolver_costos_envio_batch(db, [p.item_id for p, _ in filas])
+    constantes = obtener_constantes_pricing(db)
+    ajustes = leer_ajustes(db)
+    grupos: Dict[Optional[int], int] = {}
+
+    def omitir(item_id: int, motivo_omision: str) -> None:
+        logger.warning("web transferencia: item %s price not recomputed: %s", item_id, motivo_omision)
+        resumen.omitidos.append((item_id, motivo_omision))
+
+    for pricing, producto in filas:
+        item_id = pricing.item_id
+        if pricing.porcentaje_markup_web is None:
+            omitir(item_id, SIN_PORCENTAJE)
+            continue
+        costo = costos.get(item_id)
+        if costo is None or not costo.costo_ars or float(costo.costo_ars) <= 0:
+            omitir(item_id, SIN_COSTO)
+            continue
+        if producto.iva is None:
+            omitir(item_id, SIN_IVA)
+            continue
+        costo_ars = float(costo.costo_ars)
+
+        markup_clasica: Optional[float] = None
+        if pricing.precio_lista_ml is not None and float(pricing.precio_lista_ml) > 0:
+            if producto.subcategoria_id not in grupos:
+                grupos[producto.subcategoria_id] = obtener_grupo_subcategoria(db, producto.subcategoria_id)
+            envio = envios.get(item_id)
+            envio = float(producto.envio or 0) if envio is None else envio
+            markup_clasica = markup_clasica_vivo(
+                db, pricing, producto, costo_ars, envio, grupos[producto.subcategoria_id]
+            )
+            if markup_clasica is None:
+                omitir(item_id, SIN_COMISION)
+                continue
+
+        porcentaje_web = float(pricing.porcentaje_markup_web)
+        objetivo = markup_objetivo(markup_clasica, porcentaje_web, ajustes.piso)
+        resultado = calcular_precio_web_transferencia(
+            costo_ars=costo_ars,
+            iva=producto.iva,
+            markup_objetivo=objetivo / 100,
+            comision_web=constantes["comision_tienda_nube"],
+            iibb=constantes["varios"],
+            redondeo=ajustes.redondeo,
+            piso=ajustes.piso / 100 if ajustes.piso is not None else None,
+        )
+        precio_nuevo = round(float(resultado["precio"]), 2)
+        precio_anterior = _num(pricing.precio_web_transferencia)
+        markup_anterior = _num(pricing.markup_web_real)
+        pricing.markup_web_real = resultado["markup_real"]
+        if precio_anterior is not None and round(precio_anterior, 2) == precio_nuevo:
+            resumen.sin_cambio += 1
+            continue
+
+        pricing.precio_web_transferencia = precio_nuevo
+        db.add(
+            WebTransferenciaCambio(
+                item_id=item_id,
+                lote_id=resumen.lote_id,
+                motivo=motivo,
+                precio_anterior=precio_anterior,
+                precio_nuevo=precio_nuevo,
+                markup_web_anterior=markup_anterior,
+                markup_web_nuevo=resultado["markup_real"],
+                markup_clasica=markup_clasica,
+                porcentaje_markup_web=porcentaje_web,
+                piso=ajustes.piso,
+                redondeo=ajustes.redondeo,
+                costo_ars=round(costo_ars, 2),
+                tipo_cambio=tipo_cambio,
+                usuario_id=usuario_id,
+            )
+        )
+        resumen.cambiados.append(item_id)
+
+    db.flush()
+    if resumen.cambiados or resumen.omitidos:
+        logger.info(
+            "web transferencia %s (%s): %s changed, %s unchanged, %s skipped",
+            resumen.lote_id,
+            motivo,
+            len(resumen.cambiados),
+            resumen.sin_cambio,
+            len(resumen.omitidos),
+        )
+    return resumen
+
+
+def firma_global(db: Session) -> str:
+    """The inputs every web price shares: today's dollar, the rounding, the floor and the TN/varios constants.
+    When it differs from the last full recompute's, every price must be recomputed (L2 Q1: "cada vez que cambia")."""
+    constantes = obtener_constantes_pricing(db)
+    ajustes = leer_ajustes(db)
+    partes = (
+        obtener_tipo_cambio_actual(db, "USD"),
+        ajustes.redondeo,
+        ajustes.piso,
+        constantes["comision_tienda_nube"],
+        constantes["varios"],
+    )
+    return hashlib.sha256(repr(partes).encode()).hexdigest()
+
+
+def firma_aplicada(db: Session) -> Optional[str]:
+    estado = db.get(WebTransferenciaEstado, ESTADO_TODOS)
+    return estado.firma if estado else None
+
+
+def guardar_firma(db: Session, firma: str) -> None:
+    estado = db.get(WebTransferenciaEstado, ESTADO_TODOS)
+    if estado:
+        estado.firma = firma
+    else:
+        db.add(WebTransferenciaEstado(clave=ESTADO_TODOS, firma=firma))
+    db.flush()
+
+
+def recalcular_si_cambio_global(db: Session) -> Optional[Resumen]:
+    """The worker's pass: recompute every following product when the shared inputs changed since the last full
+    recompute; None when nothing changed. The signature is stored in the same transaction as the prices."""
+    firma = firma_global(db)
+    if firma == firma_aplicada(db):
+        return None
+    resumen = recalcular_precios_web(db, None, MOTIVO_TC)
+    guardar_firma(db, firma)
+    return resumen
+
+
+def notificar(db: Session) -> None:
+    """Wake the worker (`web_transf.recalc`) on commit; a no-op off Postgres (tests on SQLite)."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    db.execute(text("SELECT pg_notify(:canal, '')"), {"canal": CANAL})

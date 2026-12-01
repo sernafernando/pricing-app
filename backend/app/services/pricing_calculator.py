@@ -1,4 +1,5 @@
 import logging
+import math
 from typing import Any, Dict, Optional
 from app.models.tipo_cambio import TipoCambio
 from app.models.comision_config import SubcategoriaGrupo, ComisionListaGrupo
@@ -687,7 +688,12 @@ def calcular_precio_web_transferencia(
     comision_web: float,
     iibb: float,
     max_iter: int = 100,
+    redondeo: int = 10,
+    piso: Optional[float] = None,
 ) -> dict:
+    """Web Transferencia price whose net (`limpio_web_transferencia`) makes `markup_objetivo` (ratio) over
+    `costo_ars`, rounded to the nearest `redondeo` pesos (Setup Markups; $10 before it was configurable). With a
+    `piso` (ratio), a price whose rounding falls below it is rounded UP instead, so the floor holds after rounding."""
     TOLERANCIA = 0.0001
 
     iva_decimal = iva / 100 if iva > 1 else iva
@@ -696,6 +702,22 @@ def calcular_precio_web_transferencia(
     # exacto y la condición sería False, interpretándolo como 100% (precio se rompe).
     comision_web_decimal = comision_web / 100
     iibb_decimal = iibb / 100
+    paso = redondeo if redondeo and redondeo > 0 else 10
+
+    def markup_de(precio_final: float) -> float:
+        limpio = limpio_web_transferencia(precio_final, iva, comision_web, iibb)
+        return (limpio - costo_ars) / costo_ars if costo_ars > 0 else 0
+
+    def resultado(precio_sin_redondear: float, iteraciones: int, convergio: bool) -> dict:
+        precio_redondeado = round(precio_sin_redondear / paso) * paso
+        if piso is not None and markup_de(precio_redondeado) < piso - TOLERANCIA:
+            precio_redondeado = math.ceil(precio_sin_redondear / paso) * paso
+        return {
+            "precio": precio_redondeado,
+            "markup_real": round(markup_de(precio_redondeado) * 100, 2),
+            "iteraciones": iteraciones,
+            "convergio": convergio,
+        }
 
     precio = costo_ars * (1 + iva_decimal) * (1 + markup_objetivo) * 1.1
 
@@ -712,33 +734,9 @@ def calcular_precio_web_transferencia(
         markup_real = (limpio_sin_iva - costo_ars) / costo_ars if costo_ars > 0 else 0
 
         if abs(markup_real - markup_objetivo) < TOLERANCIA:
-            precio_redondeado = round(precio / 10) * 10
-            comision_final = precio_redondeado * comision_web_decimal
-            precio_sin_iva_final = precio_redondeado / (1 + iva_decimal)
-            iibb_final = precio_sin_iva_final * iibb_decimal
-            limpio_sin_iva_final = precio_sin_iva_final - comision_final - iibb_final
-            markup_real_final = (limpio_sin_iva_final - costo_ars) / costo_ars if costo_ars > 0 else 0
-
-            return {
-                "precio": precio_redondeado,
-                "markup_real": round(markup_real_final * 100, 2),
-                "iteraciones": i + 1,
-                "convergio": True,
-            }
+            return resultado(precio, i + 1, True)
 
         factor = (1 + markup_objetivo) / (1 + markup_real) if markup_real > 0 else 1.1
         precio = precio * factor
 
-    precio_redondeado = round(precio / 10) * 10
-    comision_final = precio_redondeado * comision_web_decimal
-    precio_sin_iva_final = precio_redondeado / (1 + iva_decimal)
-    iibb_final = precio_sin_iva_final * iibb_decimal
-    limpio_sin_iva_final = precio_sin_iva_final - comision_final - iibb_final
-    markup_real_final = (limpio_sin_iva_final - costo_ars) / costo_ars if costo_ars > 0 else 0
-
-    return {
-        "precio": round(precio_redondeado, 0),
-        "markup_real": round(markup_real_final * 100, 2),
-        "iteraciones": max_iter,
-        "convergio": False,
-    }
+    return resultado(precio, max_iter, False)

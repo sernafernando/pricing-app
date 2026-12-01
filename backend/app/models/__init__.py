@@ -235,6 +235,7 @@ from app.models.costo_si import (
     CostoSiStockDiario,
 )
 from app.models.ml_costo_si import MlCostoSiDirty, MlOrderItemCostoBackup
+from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
 from app.models.sell_in import (
     SellInBonoConsumo,
     SellInBonoDirty,
@@ -615,4 +616,6 @@ __all__ = [
     "CostoSiStockDiario",
     "McpWriteAction",
     "McpWritePlan",
+    "WebTransferenciaCambio",
+    "WebTransferenciaEstado",
 ]

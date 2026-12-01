@@ -1,10 +1,7 @@
 """
-Recalcula precio_web_transferencia para todos los productos con
-participa_web_transferencia = True usando la fórmula actual con las
-constantes vigentes de pricing_constants (comision_tienda_nube + varios_porcentaje).
-
-Necesario despues de mover COMISION_WEB e IIBB del hardcode a DB:
-los precios guardados se calcularon con 0.73% y 5% en vez de los valores actuales.
+Recalcula precio_web_transferencia de los productos que participan y siguen a Clásica, con la misma regla que los
+disparadores automáticos (`app.services.web_transferencia.recalcular_precios_web`): markup Clásica en vivo + n,
+piso y redondeo de Setup Markups. Cada precio que cambia queda en `web_transferencia_cambios`.
 
 Ejecutar:
     python -m app.scripts.recalcular_precios_web_transferencia
@@ -26,16 +23,11 @@ env_path = backend_dir / ".env"
 load_dotenv(dotenv_path=env_path)
 
 import argparse
-from decimal import Decimal
+from collections import Counter
 
 from app.core.database import SessionLocal
-from app.models.producto import ProductoERP, ProductoPricing
-from app.services.pricing_calculator import (
-    calcular_precio_web_transferencia,
-    costos_ars_actuales,
-    obtener_constantes_pricing,
-    obtener_tipo_cambio_actual,
-)
+from app.models.web_transferencia import WebTransferenciaCambio
+from app.services.web_transferencia import MOTIVO_SCRIPT, recalcular_precios_web
 
 
 def main() -> int:
@@ -46,97 +38,25 @@ def main() -> int:
 
     db = SessionLocal()
     try:
-        constantes = obtener_constantes_pricing(db)
-        comision_web = constantes["comision_tienda_nube"]
-        iibb = constantes["varios"]
-        print(f"Constantes vigentes: comision_web={comision_web}% iibb={iibb}%")
-
-        tipo_cambio_usd = obtener_tipo_cambio_actual(db, "USD")
-        if not tipo_cambio_usd:
-            print("ERROR: no se encontro tipo de cambio USD")
-            return 1
-        print(f"Tipo de cambio USD: {tipo_cambio_usd}")
-
-        productos = (
-            db.query(ProductoPricing, ProductoERP)
-            .join(ProductoERP, ProductoPricing.item_id == ProductoERP.item_id)
-            .filter(ProductoPricing.participa_web_transferencia.is_(True))
-            .all()
-        )
-        print(f"Productos a recalcular: {len(productos)}")
-        # Costo SI (S13), one query for the whole set; it stays a manual script (D4).
-        costos = costos_ars_actuales(db, [p.item_id for p, _ in productos], tipo_cambio_usd)
-
-        actualizados = 0
-        sin_cambios = 0
-        sin_porcentaje = 0
-        errores = 0
-
-        for pricing, producto_erp in productos:
-            try:
-                if pricing.porcentaje_markup_web is None:
-                    sin_porcentaje += 1
-                    continue
-
-                costo_ars = costos.get(pricing.item_id)
-                if not costo_ars:
-                    raise ValueError("sin costo")
-
-                markup_clasica = (
-                    float(pricing.markup_calculado) / 100
-                    if pricing.markup_calculado is not None and pricing.precio_lista_ml is not None
-                    else 0
+        resumen = recalcular_precios_web(db, None, MOTIVO_SCRIPT)
+        if not args.quiet:
+            for cambio in db.query(WebTransferenciaCambio).filter(WebTransferenciaCambio.lote_id == resumen.lote_id):
+                print(
+                    f"item_id={cambio.item_id}  {cambio.precio_anterior} -> {cambio.precio_nuevo}  "
+                    f"markup_real={cambio.markup_web_nuevo}%"
                 )
-                markup_objetivo = markup_clasica + (float(pricing.porcentaje_markup_web) / 100)
-
-                resultado = calcular_precio_web_transferencia(
-                    costo_ars=costo_ars,
-                    iva=float(producto_erp.iva),
-                    markup_objetivo=markup_objetivo,
-                    comision_web=comision_web,
-                    iibb=iibb,
-                )
-
-                nuevo_precio = resultado["precio"]
-                nuevo_markup_real = resultado["markup_real"]
-                precio_anterior = (
-                    float(pricing.precio_web_transferencia) if pricing.precio_web_transferencia is not None else None
-                )
-
-                if precio_anterior == nuevo_precio:
-                    sin_cambios += 1
-                    continue
-
-                if not args.quiet:
-                    print(
-                        f"item_id={pricing.item_id}  "
-                        f"{precio_anterior} -> {nuevo_precio}  "
-                        f"markup_real={nuevo_markup_real}%"
-                    )
-
-                if not args.dry_run:
-                    pricing.precio_web_transferencia = Decimal(str(nuevo_precio))
-                    pricing.markup_web_real = Decimal(str(nuevo_markup_real))
-
-                actualizados += 1
-
-            except (ValueError, TypeError, ZeroDivisionError) as exc:
-                errores += 1
-                print(f"ERROR item_id={pricing.item_id}: {exc}")
-                continue
-
         if args.dry_run:
+            db.rollback()
             print("\n[DRY-RUN] No se persisten cambios")
         else:
             db.commit()
 
         print("\nResumen:")
-        print(f"  Actualizados:    {actualizados}")
-        print(f"  Sin cambios:     {sin_cambios}")
-        print(f"  Sin porcentaje:  {sin_porcentaje}")
-        print(f"  Errores:         {errores}")
+        print(f"  Lote:            {resumen.lote_id}")
+        print(f"  Actualizados:    {len(resumen.cambiados)}")
+        print(f"  Sin cambios:     {resumen.sin_cambio}")
+        print(f"  Omitidos:        {dict(Counter(motivo for _, motivo in resumen.omitidos))}")
         return 0
-
     finally:
         db.close()
 
