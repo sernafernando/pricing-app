@@ -4,6 +4,8 @@ Postgres test database (`_pg_app`): the KPIs read what costo SI took off the inv
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import pytest
 
 from app.models.producto import ProductoERP
@@ -30,7 +32,9 @@ def lector(rol_admin, admin_auth_headers, grant_permiso):
 @pytest.fixture()
 def tactical_id(client, productos, rol_admin, admin_auth_headers, grant_permiso) -> int:
     grant_permiso(rol_admin, "sell_out.gestionar")
-    resp = client.post(BASE, json=_body(), headers=admin_auth_headers)
+    # Ends after today: the list is read with `estado=vigentes`, which compares against the real date.
+    fecha_hasta = (date.today() + timedelta(days=30)).isoformat()
+    resp = client.post(BASE, json=_body(fecha_hasta=fecha_hasta), headers=admin_auth_headers)
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
 
