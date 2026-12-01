@@ -134,6 +134,54 @@
   color: var(--text-primary);
 }
 
+/* Markups por marca: multiple selection */
+.bulkBar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  flex-wrap: wrap;
+  padding: 10px 15px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
+.bulkCount {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-right: auto;
+}
+
+.bulkApply {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bulkInput {
+  composes: input inputSm from '../styles/forms-tesla.css';
+  width: 80px;
+  text-align: right;
+}
+
+.bulkConfirm {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.selectCol {
+  width: 40px;
+  text-align: center;
+}
+
+.selectCol input[type="checkbox"] {
+  cursor: pointer;
+  width: 16px;
+  height: 16px;
+}
+
 /* Loading */
 .loading {
   text-align: center;
