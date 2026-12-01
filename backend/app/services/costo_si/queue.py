@@ -458,6 +458,11 @@ def encolar_vigentes(db: Session) -> int:
     )
 
 
+# The longest `encolar_combos` waits for a combo row the drain holds `FOR UPDATE` (a whole recompute and its
+# follow-ups). Past it the caller's transaction fails and rolls back, its bill of materials included: `combos.sync`
+# retries next interval, never a bill of materials written without its follow-ups queued.
+LOCK_TIMEOUT_COMBOS = "5s"
+
 _ENCOLAR_COMBOS_SQL = text("""
     WITH RECURSIVE pares (combo, componente, nivel) AS (
         SELECT v.combo, v.componente, 1 FROM unnest(CAST(:c AS integer[]), CAST(:k AS integer[])) AS v(combo, componente)
@@ -490,7 +495,8 @@ def encolar_combos(db: Session, pares: Iterable[Tuple[int, int]]) -> int:
     included) with `bom_desde`: the first date any of its components has a costo SI step, counting the removed ones,
     the ones it has now and their nested components (`lote.MAX_NIVELES`), so both the old and the new sum are covered.
     Without any step, `fuentes.INICIO_SIN_SELL_IN`, where every costo SI starts (L21). One row per combo, the earliest
-    date wins; an already queued row keeps its `desde`. Wakes the drain. Does not commit; returns the combos queued."""
+    date wins; an already queued row keeps its `desde`. Waits at most `LOCK_TIMEOUT_COMBOS` for a row the drain holds,
+    then raises (the caller rolls back and retries). Wakes the drain. Does not commit; returns the combos queued."""
     from app.services.costo_si import fuentes, lote
 
     filas = sorted({(int(c), int(k)) for c, k in pares})
@@ -503,7 +509,10 @@ def encolar_combos(db: Session, pares: Iterable[Tuple[int, int]]) -> int:
         "niveles": lote.MAX_NIVELES,
         "inicio": fuentes.INICIO_SIN_SELL_IN,
     }
+    previo = db.execute(text("SHOW lock_timeout")).scalar()
+    db.execute(text("SELECT set_config('lock_timeout', :t, true)"), {"t": LOCK_TIMEOUT_COMBOS})
     encolados = db.execute(_ENCOLAR_COMBOS_SQL, params).scalar() or 0
+    db.execute(text("SELECT set_config('lock_timeout', :t, true)"), {"t": previo})  # the caller's, back
     db.execute(text(f"SELECT pg_notify('{CHANNEL}', '')"))
     return encolados
 

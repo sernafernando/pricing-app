@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.combo_componente import ComboComponente
@@ -23,6 +24,7 @@ from app.models.sell_dirty import SellDirty
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.services.combos import store
 from app.services.combos.reconcile import plan_combo, plan_full
+from app.services.costo_si import queue as costo_si_queue
 from app.services.costo_si.fuentes import INICIO_SIN_SELL_IN
 from tests.services.sell._schema import PDF_TABLES, USUARIOS
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
@@ -262,3 +264,31 @@ class TestApplyQueuesCostoSi:
         assert [tuple(r) for r in db.execute(text("SELECT item_id, desde, bom_desde FROM costo_si_dirty"))] == [
             (100, date(2026, 11, 20), date(2026, 11, 1))
         ]
+
+    def test_a_combo_row_held_by_the_drain_fails_fast_and_writes_nothing(
+        self, pg_sessions: sessionmaker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The drain holds a queued row `FOR UPDATE` for a whole recompute: the sync waits at most
+        `LOCK_TIMEOUT_COMBOS`, then rolls back (bill of materials included) and retries next interval, never a BOM
+        written without its follow-ups queued. A queue that succeeds restores the caller's lock_timeout."""
+        monkeypatch.setattr(costo_si_queue, "LOCK_TIMEOUT_COMBOS", "200ms")
+        db, drain = pg_sessions(), pg_sessions()
+        try:
+            drain.execute(text("INSERT INTO costo_si_dirty (item_id, desde) VALUES (100, NULL)"))
+            drain.commit()
+            drain.execute(text("SELECT 1 FROM costo_si_dirty WHERE item_id = 100 FOR UPDATE"))
+
+            with pytest.raises(OperationalError, match="lock timeout"):
+                store.apply(db, plan_combo(100, {500: D("1")}, store.load_combo(db, 100)))
+            db.rollback()
+            drain.rollback()
+
+            assert store.load_combo(db, 100) == {}
+            db.execute(text("SET lock_timeout = '7s'"))
+            store.apply(db, plan_combo(100, {500: D("1")}, store.load_combo(db, 100)))
+            assert db.execute(text("SHOW lock_timeout")).scalar() == "7s"
+            db.commit()
+            assert _encolados(db) == [(100, INICIO_SIN_SELL_IN)]
+        finally:
+            db.close()
+            drain.close()
