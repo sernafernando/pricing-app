@@ -91,6 +91,7 @@ const PRODUCTOS = [
 beforeEach(() => {
   vi.spyOn(api, 'get').mockImplementation((url) => {
     if (url === '/productos/tienda') return Promise.resolve({ data: { productos: PRODUCTOS, total: PRODUCTOS.length } });
+    if (url === '/pricing-constants/actual') return Promise.resolve({ data: { varios_porcentaje: 6.5 } });
     if (url === '/tipo-cambio-hoy') return Promise.resolve({ data: { tipo_cambio: 1000 } });
     if (url === '/tipo-cambio/actual') return Promise.resolve({ data: { compra: 1000, venta: 1000 } });
     if (url.startsWith('/auditoria') || url.startsWith('/usuarios/pms') || url === '/offsets-ganancia' || url.startsWith('/equipos')) {
@@ -154,8 +155,8 @@ describe.each(['light', 'dark'])('Tienda Gremio / Sugerido over costo SI, %s the
 
     await userEvent.click(gremio('CONSI-USD'), { modifiers: ['Control'] });
     await userEvent.fill(page.getByPlaceholder('Ej: 15 o -5'), '20');
-    // the client's preview: costo SI 25000 x 1.07 x 1.2 (its varios 7, see the PR body)
-    await expect.element(page.getByText('Preview: $32.100,00 s/IVA')).toBeVisible();
+    // the client's preview: costo SI 25000 x 1.065 x 1.2, the varios of the current constants (as the listing's price)
+    await expect.element(page.getByText('Preview: $31.950,00 s/IVA')).toBeVisible();
     await shot(`tienda-gremio-markup-preview-1440-${theme}`);
 
     await userEvent.keyboard('{Escape}');
