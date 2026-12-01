@@ -14,6 +14,7 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.models.combo_componente import ComboComponente
+from app.models.costo_si import CostoSiDirty, CostoSiPaso
 from app.models.ml_orders_ops import MlOrderItemOps
 from app.models.ml_sale_line import MlSaleLine
 from app.models.sell_dirty import SellDirty
@@ -35,6 +36,9 @@ _TABLES = [
     MlOrderItemOps.__table__,
     MlSaleLine.__table__,
     SellDirty.__table__,
+    # ...and queues its costo SI follow-ups (`costo_si.queue.encolar_combos`).
+    CostoSiPaso.__table__,
+    CostoSiDirty.__table__,
 ]
 
 

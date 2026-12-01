@@ -19,6 +19,13 @@ channel `sell.drain` already listens on; the drain recomputes them after the sal
 - a list 1 cost row the GBP sync writes to `tb_item_cost_list_history` (L45: "se modifica el costo manualmente en el
   ERP"): its product, from the row's day; every product resets from a manual row's timestamp (L23, L62).
 
+- a combo's bill of materials (`combos.store.apply`, every `combos.sync`): a combo's costo SI is its components' sum
+  read with the CURRENT bill of materials on every date, so a changed combo is queued with `bom_desde`, the first
+  date any of its components (removed, current or nested) has a costo SI step, or `fuentes.INICIO_SIN_SELL_IN`
+  without one (`encolar_combos`). Its recompute stores nothing (S11), so the drain dispatches its follow-ups from
+  `bom_desde` (`drenar`). A combo queued by anything else (a brand bonus, a list cost row, the daily pass) carries no
+  `bom_desde` and dispatches nothing: its components' own changes already reach it (`lote.combos_con`).
+
 The daily `stock.snapshot` job still queues every product, sell in or not (L21) (`encolar_vigentes`): the safety net
 for whatever the sync triggers missed or skipped.
 
@@ -31,7 +38,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Callable, Dict, List, Optional, Set
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -451,6 +458,65 @@ def encolar_vigentes(db: Session) -> int:
     )
 
 
+# The longest `encolar_combos` waits for a combo row the drain holds `FOR UPDATE` (a whole recompute and its
+# follow-ups). Past it the caller's transaction fails and rolls back, its bill of materials included: `combos.sync`
+# retries next interval, never a bill of materials written without its follow-ups queued.
+LOCK_TIMEOUT_COMBOS = "5s"
+
+_ENCOLAR_COMBOS_SQL = text("""
+    WITH RECURSIVE pares (combo, componente, nivel) AS (
+        SELECT v.combo, v.componente, 1 FROM unnest(CAST(:c AS integer[]), CAST(:k AS integer[])) AS v(combo, componente)
+        UNION
+        SELECT cc.combo_item_id, cc.componente_item_id, 1 FROM combo_componentes cc
+        WHERE cc.combo_item_id = ANY(CAST(:c AS integer[]))
+        UNION
+        SELECT p.combo, cc.componente_item_id, p.nivel + 1 FROM pares p
+        JOIN combo_componentes cc ON cc.combo_item_id = p.componente
+        WHERE p.nivel < :niveles
+    ),
+    desdes AS (
+        SELECT p.combo, COALESCE(min(s.fecha), CAST(:inicio AS date)) AS bom_desde
+        FROM pares p LEFT JOIN costo_si_pasos s ON s.item_id = p.componente
+        GROUP BY p.combo
+    ),
+    encolados AS (
+        INSERT INTO costo_si_dirty (item_id, desde, bom_desde) SELECT combo, NULL, bom_desde FROM desdes
+        ON CONFLICT (item_id) DO UPDATE
+        SET bom_desde = LEAST(COALESCE(costo_si_dirty.bom_desde, EXCLUDED.bom_desde), EXCLUDED.bom_desde),
+            enqueued_at = now(), attempts = 0, last_error = NULL
+        RETURNING 1
+    )
+    SELECT count(*) FROM encolados
+""")
+
+
+def encolar_combos(db: Session, pares: Iterable[Tuple[int, int]]) -> int:
+    """Queues every combo of `pares` (`(combo, component)`: the rows a bill-of-materials change wrote, removed ones
+    included) with `bom_desde`: the first date any of its components has a costo SI step, counting the removed ones,
+    the ones it has now and their nested components (`lote.MAX_NIVELES`), so both the old and the new sum are covered.
+    Without any step, `fuentes.INICIO_SIN_SELL_IN`, where every costo SI starts (L21). One row per combo, the earliest
+    date wins; an already queued row keeps its `desde`. Waits at most `LOCK_TIMEOUT_COMBOS` for a row the drain holds,
+    then raises (the caller rolls back and retries). Wakes the drain. Does not commit; returns the combos queued."""
+    from app.services.costo_si import fuentes, lote
+
+    filas = sorted({(int(c), int(k)) for c, k in pares})
+    if not filas:
+        return 0
+    combos, componentes = zip(*filas)
+    params = {
+        "c": list(combos),
+        "k": list(componentes),
+        "niveles": lote.MAX_NIVELES,
+        "inicio": fuentes.INICIO_SIN_SELL_IN,
+    }
+    previo = db.execute(text("SHOW lock_timeout")).scalar()
+    db.execute(text("SELECT set_config('lock_timeout', :t, true)"), {"t": LOCK_TIMEOUT_COMBOS})
+    encolados = db.execute(_ENCOLAR_COMBOS_SQL, params).scalar() or 0
+    db.execute(text("SELECT set_config('lock_timeout', :t, true)"), {"t": previo})  # the caller's, back
+    db.execute(text(f"SELECT pg_notify('{CHANNEL}', '')"))
+    return encolados
+
+
 def hay_pendientes(db: Session) -> bool:
     return db.execute(
         text("SELECT EXISTS (SELECT 1 FROM costo_si_dirty WHERE attempts < :max)"), {"max": MAX_ATTEMPTS}
@@ -460,7 +526,7 @@ def hay_pendientes(db: Session) -> bool:
 def _reclamar(db: Session, excluidos: Set[int]) -> Optional[tuple]:
     return db.execute(
         text("""
-            SELECT item_id, desde FROM costo_si_dirty
+            SELECT item_id, desde, bom_desde FROM costo_si_dirty
             WHERE attempts < :max AND NOT (item_id = ANY(:excluidos))
             ORDER BY enqueued_at, item_id
             LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -497,7 +563,8 @@ def drenar(
     """Recomputes the queued products, one per transaction, until the queue is empty or the deadline passes. A product
     that fails is charged in its own transaction and not retried in this run; it parks after `MAX_ATTEMPTS` until a
     new change re-queues it. A transient error charges nothing and stops the run. A recompute that changed the history
-    calls `despues.despachar` before its commit (L15, Q3)."""
+    calls `despues.despachar` before its commit (L15, Q3); so does a combo queued by its bill of materials, from its
+    `bom_desde` (`encolar_combos`). One dispatch per product, from the earlier of the two."""
     out = Drenado()
     while datetime.now(timezone.utc) < deadline:
         item_id: Optional[int] = None
@@ -506,11 +573,14 @@ def drenar(
                 fila = _reclamar(db, set(out.fallidos))
                 if fila is None:
                     break
-                item_id, desde = int(fila[0]), fila[1]
+                item_id, desde, bom_desde = int(fila[0]), fila[1], fila[2]
                 motivo = f"recalculo desde {desde.isoformat()}" if desde else "recalculo completo"
                 resultado = recompute.recalcular(db, item_id, motivo=motivo)
-                if resultado.desde is not None:  # what follows the average (L15, Q3), in the same transaction
-                    despues.despachar(db, item_id, resultado.desde)
+                # What follows the average (L15, Q3), in the same transaction, once: from the first date the history
+                # changed, or a combo's bill of materials (`encolar_combos`; a combo's recompute stores nothing).
+                seguir = [d for d in (resultado.desde, bom_desde) if d is not None]
+                if seguir:
+                    despues.despachar(db, item_id, min(seguir))
                 db.execute(text("DELETE FROM costo_si_dirty WHERE item_id = :i"), {"i": item_id})
                 db.commit()
             out.productos += 1
