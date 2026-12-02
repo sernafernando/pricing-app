@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import {
   canalesPermitidos,
   canalInicial,
+  margenBasePermitido,
   formatPdfStamp,
   formatPorTipo,
   margenPermitido,
@@ -45,13 +46,16 @@ describe('the old ML dashboard permission (vpf-pdf-metricas L26 A)', () => {
     expect(canalesPermitidos(conPermisos('ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf'))).toEqual(['ml', 'fuera', 'todo']);
   });
 
-  it('the ML margin with the old pair ver_dashboard + ver_ganancia, never ventas_ml.ver_ganancia alone', () => {
-    expect(margenPermitido('ml', conPermisos('ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'))).toBe(true);
-    expect(margenPermitido('ml', conPermisos('ventas_ml.ver_dashboard'))).toBe(false);
-    expect(margenPermitido('ml', conPermisos('ml_metricas.ver', 'ventas_ml.ver_ganancia'))).toBe(false);
+  it('the old pair ver_dashboard + ver_ganancia opens the BASE ML margin only, never ventas_ml.ver_ganancia alone', () => {
+    const par = conPermisos('ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia');
+    expect(margenBasePermitido('ml', par)).toBe(true);
+    expect(margenPermitido('ml', par)).toBe(false);
+    expect(margenBasePermitido('ml', conPermisos('ventas_ml.ver_dashboard'))).toBe(false);
+    expect(margenBasePermitido('ml', conPermisos('ml_metricas.ver', 'ventas_ml.ver_ganancia'))).toBe(false);
+    expect(margenBasePermitido('ml', conPermisos('ml_metricas.ver_ganancia'))).toBe(true);
     expect(
-      margenPermitido('todo', conPermisos('ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia', 'ventas_fuera.ver_ganancia')),
-    ).toBe(true);
+      margenBasePermitido('todo', conPermisos('ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia', 'ventas_fuera.ver_ganancia')),
+    ).toBe(false);
   });
 });
 

@@ -226,7 +226,7 @@ export const PERMISOS_ADICIONALES = {
     ml_metricas: ['/metricas-ml'],
     // Opens the board (canal=ml) and the old dashboard's URL, which redirects there (vpf-pdf-metricas L26 A).
     ventas_ml: ['/metricas-ml'],
-    // Opens Métricas ML, Operaciones por Fuera, Cargas de PDF and Vendedores excluidos; ver_ganancia acts on the board.
+    // Opens Métricas (canal fuera), Operaciones por Fuera, Cargas de PDF and Vendedores excluidos; ver_ganancia acts on the board.
     ventas_fuera: ['/metricas-ml'],
     produccion: ['/produccion'],
     rrhh: ['/rrhh/empleados'],

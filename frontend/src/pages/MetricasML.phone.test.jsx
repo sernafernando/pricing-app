@@ -78,6 +78,12 @@ describe('MetricasML on a phone', () => {
     expect(lastBoardParams()).toMatchObject({ limit: 20, offset: 0 });
   });
 
+  it('heads the page "Métricas", one page for every channel (vpf-pdf-metricas L26 A)', async () => {
+    await renderPhone();
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Métricas$/);
+  });
+
   it('says on each card its SKU, brand and publications, and the three figures', async () => {
     await renderPhone();
 

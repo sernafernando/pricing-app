@@ -16,3 +16,4 @@ Las métricas de Mercado Libre y las de ventas por fuera son la misma pantalla: 
 
 - **Operaciones por Fuera**, **Cargas de PDF**, **Ventas por Fuera (anterior)** y **Tienda Nube** siguen en el menú como antes.
 - Los links y favoritos a la pantalla vieja de Métricas ML abren Métricas en el canal ML. Quien tenía acceso a esa pantalla sigue viendo las ventas de ML (y la ganancia, si la veía).
+- Lo que tenía de más la pantalla vieja (exportar operaciones, el selector de PM y los desgloses por día y por logística) no está en Métricas.

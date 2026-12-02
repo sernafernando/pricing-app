@@ -54,6 +54,7 @@ import {
   canalInicial,
   canalesPermitidos,
   formatPdfStamp,
+  margenBasePermitido,
   margenPermitido,
 } from '../utils/metricasMlCanal';
 import {
@@ -213,13 +214,20 @@ function linkSortKeys(canSeeMargin) {
   return new Set([...BOARD_SORT_KEYS].filter((key) => !MODE_SORTS.has(key) && (canSeeMargin || !MARGIN_COLUMNS.has(key))));
 }
 
+// The page's subtitle per channel: it names the view, the heading is always "Métricas".
+const VISTA_DESCRIPCION = {
+  ml: 'Mercado Libre: rendimiento y rentabilidad por producto y publicación',
+  fuera: 'Por fuera: rendimiento y rentabilidad de las ventas por fuera, por producto',
+  todo: 'Todo: Mercado Libre y ventas por fuera, por producto',
+};
+
 export default function MetricasML() {
   const { permisos, tienePermiso } = usePermisos();
   // A `tplink.solo` user (backend P5b): the TP store group with TP costs always on, no Gauss figure, no PM, and
   // "Agrupado" by tienda only. The backend enforces it; the screen offers nothing it would refuse.
   const tpSolo = isTpSolo(permisos);
-  // The channels this viewer may use (vpf-metricas-canal-fe S5 / C4): ML with `ml_metricas.ver`, Por fuera with
-  // `ventas_fuera.ver_metricas_pdf`, Todo with both. The page opens with either.
+  // The channels this viewer may use (vpf-metricas-canal-fe S5 / C4): ML with `ml_metricas.ver` or the old dashboard's
+  // `ventas_ml.ver_dashboard`, Por fuera with `ventas_fuera.ver_metricas_pdf`, Todo with both. The page opens with any.
   const canales = canalesPermitidos(tienePermiso, { tpSolo });
   const canalesKey = canales.join(',');
   const puedeVer = canales.length > 0;
@@ -227,8 +235,9 @@ export default function MetricasML() {
   const puedeSubirPdf = tienePermiso('ventas_fuera.subir_pdf');
   const [subirPdfAbierto, setSubirPdfAbierto] = useState(false);
   const dimensionOptions = tpSolo ? DIMENSION_OPTIONS.filter((option) => option.value === TP_SOLO_DIMENSION) : DIMENSION_OPTIONS;
-  // The ads toggle subtracts from Total Gauss and markup: same permission as the backend's (it answers 403 otherwise).
-  // A `tplink.solo` user has the profit view without it (backend `_viewer`), so it gets the toggle too.
+  // The whole profit view (ads toggle, Costos TP, margin sorts): same permission as the backend's (it answers 403
+  // otherwise). A `tplink.solo` user has the profit view without it (backend `_viewer`), so it gets the toggle too.
+  // The old dashboard's pair sees only the base margin (`margenBasePermitido`), never these.
   const puedeVerGanancia = tpSolo || tienePermiso('ml_metricas.ver_ganancia');
   const latestRequestRef = useRef(0);
   // Bounded table scroller (sticky headers + "Todos" virtualization), same role as TableShell's scroller.
@@ -727,12 +736,14 @@ export default function MetricasML() {
   };
 
   // Each channel's margin needs its own profit permission (S6); ML keeps the backend's word as it always did.
-  const canSeeMargin = Boolean(board?.can_see_margin) && (esMl || margenPermitido(canal, tienePermiso));
+  // `canSeeMargin`: Total Gauss and markup (the base margin); `margenCompleto`: the rest of the profit view.
+  const canSeeMargin = Boolean(board?.can_see_margin) && (esMl || margenBasePermitido(canal, tienePermiso));
+  const margenCompleto = canSeeMargin && (tpSolo || margenPermitido(canal, tienePermiso));
   // `kpis.ads` exists only while the board subtracts ads.
   const ads = board?.kpis?.ads ?? null;
-  const adsOn = canSeeMargin && ads !== null;
+  const adsOn = margenCompleto && ads !== null;
   // `kpis.total_tp` exists only while the board shows the TP costs.
-  const tpOn = canSeeMargin && Boolean(board?.kpis?.total_tp);
+  const tpOn = margenCompleto && Boolean(board?.kpis?.total_tp);
   // The KPI cards (and the ads block) the viewer hid, from the "Indicadores" picker; numbers and requests never change.
   const kpiOptions = useMemo(() => metricasKpiOptions(board?.kpis, { canSeeMargin, groupBy, tpSolo }), [board?.kpis, canSeeMargin, groupBy, tpSolo]);
   const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('metricas-ml.kpis-ocultos', kpiOptions);
@@ -741,8 +752,9 @@ export default function MetricasML() {
   const periodLabel = PERIOD_LABELS[range.filtro] || 'período';
   const shownDimension = tpSolo ? TP_SOLO_DIMENSION : dimension;
   const columnDefs = useMemo(
-    () => buildBoardColumns({ canSeeMargin, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo }),
-    [canSeeMargin, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo],
+    () =>
+      buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo }),
+    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo],
   );
   // The saved layout over the board's columns: the picker lists them by header group and moves them like Publicaciones
   // ML's (L75): a group as a block, a column only inside its group, so the header groups keep their columns together.
@@ -967,7 +979,7 @@ export default function MetricasML() {
       </div>
     </>
   );
-  const alertChips = alertsOf(canal).filter((alert) => !alert.margin || canSeeMargin).map(({ value, label, icon, tone }) => {
+  const alertChips = alertsOf(canal).filter((alert) => !alert.margin || margenCompleto).map(({ value, label, icon, tone }) => {
     const Icon = icon;
     const active = alerts.includes(value);
     const count = facets?.alerts?.[value];
@@ -991,7 +1003,7 @@ export default function MetricasML() {
     <>
       {errorKind === 'forbidden' && (
         <div className={styles.errorBar}>
-          <ShieldAlert size={16} /> No tenés permiso para ver Métricas ML.
+          <ShieldAlert size={16} /> No tenés permiso para ver Métricas.
         </div>
       )}
       {errorKind === 'rejected' && (
@@ -1022,7 +1034,7 @@ export default function MetricasML() {
     return (
       <div className={styles.container}>
         <div className={styles.errorBar}>
-          <ShieldAlert size={16} /> No tenés permiso para ver Métricas ML.
+          <ShieldAlert size={16} /> No tenés permiso para ver Métricas.
         </div>
       </div>
     );
@@ -1096,7 +1108,7 @@ export default function MetricasML() {
         filterCount={filterCount}
         onOpenFilters={() => setFiltersOpen(true)}
         filterSheet={filterSheet}
-        sortOptions={phoneSortOptions({ canSeeMargin, tpOn, tpSolo })}
+        sortOptions={phoneSortOptions({ canSeeMargin: margenCompleto, tpOn, tpSolo })}
         sort={{ key: sortKey, desc: sort.desc }}
         onSortChange={withReset(setSort)}
         actions={actions}
@@ -1126,12 +1138,9 @@ export default function MetricasML() {
     <div className={styles.container}>
       <header className={styles.header}>
         <div className={styles.headerLeft}>
-          <h1>{esMl ? 'Métricas ML' : 'Métricas'}</h1>
-          <p className={styles.description}>
-            {esMl
-              ? 'Rendimiento y rentabilidad por producto y publicación en Mercado Libre Argentina'
-              : 'Rendimiento y rentabilidad por producto: Mercado Libre y ventas por fuera'}
-          </p>
+          {/* One page for every channel (vpf-pdf-metricas L26 A): the subtitle names the chosen view. */}
+          <h1>Métricas</h1>
+          <p className={styles.description}>{VISTA_DESCRIPCION[canal] ?? VISTA_DESCRIPCION.ml}</p>
         </div>
         <div className={styles.headerActions}>
           {freshnessText && (

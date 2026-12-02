@@ -3,8 +3,10 @@ view, so its permission `ventas_ml.ver_dashboard` opens canal=ml like `ml_metric
 metrics loses them. canal=fuera and canal=todo still need `ventas_fuera.ver_metricas_pdf`.
 
 The profit view mirrors what the old dashboard showed: its "ganancia" needed `ventas_ml.ver_ganancia` on top of
-`ventas_ml.ver_dashboard`, so canal=ml shows margin with `ml_metricas.ver_ganancia` OR that pair -- never with
-`ventas_ml.ver_ganancia` alone.
+`ventas_ml.ver_dashboard`, so on canal=ml that pair opens the BASE margin (`can_see_margin`, the rows' and KPIs' Total
+Gauss and markup) -- never with `ventas_ml.ver_ganancia` alone. Everything the old dashboard never had stays on
+`ml_metricas.ver_ganancia`: Costos TP, restar publicidad, margin sorts, the margen_cayendo alert, the sell out and costo
+SI figures and the export's margin columns (the old dashboard's Excel export was a separate operations endpoint).
 
 SQLite, on the seeded ML board of `test_ml_metricas_board_router` (clock frozen at 2026-09-30)."""
 
@@ -115,8 +117,61 @@ class TestProfitViewMirrorsTheOldDashboard:
 
         assert body["can_see_margin"] is True
         assert body["rows"][0]["total_gauss"] is not None
+        assert body["rows"][0]["markup_pct"] is not None
         assert body["kpis"]["total_gauss"]["value"] is not None
-        assert client.get(URL, params={"sort": "markup"}, headers=admin_auth_headers).status_code == 200
+        assert body["kpis"]["markup"]["value"] is not None
+
+    @pytest.mark.parametrize("params", [{"costos_tp": "true"}, {"restar_publicidad": "true"}])
+    def test_the_old_pair_does_not_open_tp_costs_nor_ads(self, client, admin_auth_headers, rol_admin, db, params):
+        """The old dashboard never showed TP costs or ads: those stay on ml_metricas.ver_ganancia."""
+        _grant(db, rol_admin, VER_DASHBOARD, GANANCIA_DASHBOARD)
+        db.commit()
+        resp = client.get(URL, params={"solo_con_ventas": "true", **params}, headers=admin_auth_headers)
+        assert resp.status_code == 403
+        assert "ml_metricas.ver_ganancia" in resp.text
+
+    def test_todo_margin_needs_both_channels_profit(self, client, admin_auth_headers, rol_admin, db):
+        _grant(db, rol_admin, VER_DASHBOARD, GANANCIA_DASHBOARD, FUERA)
+        db.commit()
+        body = _board(client, admin_auth_headers, canal="todo")
+        assert body["can_see_margin"] is False
+
+    @pytest.mark.parametrize("params", [{"sort": "markup"}, {"sort": "total_gauss"}, {"alerts": "margen_cayendo"}])
+    def test_the_old_pair_does_not_open_margin_sorts_nor_the_falling_markup_alert(
+        self, client, admin_auth_headers, rol_admin, db, params
+    ):
+        _grant(db, rol_admin, VER_DASHBOARD, GANANCIA_DASHBOARD)
+        db.commit()
+
+        resp = client.get(URL, params=params, headers=admin_auth_headers)
+
+        assert resp.status_code == 403
+        assert "ml_metricas.ver_ganancia" in resp.text
+
+    def test_the_old_pair_gets_no_extra_profit_figures(self, client, admin_auth_headers, rol_admin, db):
+        """Only Total Gauss and markup: no sell out, no costo SI, no falling-markup alert or chip count."""
+        _grant(db, rol_admin, VER_DASHBOARD, GANANCIA_DASHBOARD)
+        db.commit()
+
+        body = _board(client, admin_auth_headers)
+
+        row = body["rows"][0]
+        assert row["sell_in_out"] is None
+        assert row["costo_si"] is None
+        assert "margen_cayendo" not in row["alerts"]
+        assert body["kpis"]["sell_in_out"] is None
+        assert body["facets"]["alerts"]["margen_cayendo"] is None
+
+    def test_the_old_pair_exports_no_margin_columns(self, client, admin_auth_headers, rol_admin, db):
+        _grant(db, rol_admin, VER_DASHBOARD, GANANCIA_DASHBOARD)
+        db.commit()
+
+        resp = client.get(f"{URL}/export", headers=admin_auth_headers)
+
+        assert resp.status_code == 200
+        header = resp.content.decode("utf-8-sig").splitlines()[0]
+        assert "Total Gauss" not in header
+        assert "Markup" not in header
 
     def test_the_old_ganancia_without_ver_dashboard_widens_nothing(self, client, admin_auth_headers, rol_admin, db):
         _grant(db, rol_admin, "ml_metricas.ver", GANANCIA_DASHBOARD)

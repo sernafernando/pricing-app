@@ -112,7 +112,21 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
     await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
     expect(boardCalls()[0][1].params).not.toHaveProperty('canal');
     expect(canalGroup()).toBeNull();
-    expect(await screen.findByRole('heading', { name: 'Métricas ML' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Métricas' })).toBeInTheDocument();
+  });
+
+  // One page (vpf-pdf-metricas L26 A): the heading never names a channel; the subtitle names the chosen view.
+  it.each([
+    ['?canal=ml', 'Mercado Libre'],
+    ['?canal=fuera', 'Por fuera'],
+    ['?canal=todo', 'Todo'],
+  ])('on %s the heading is "Métricas" and the subtitle names the view (%s)', async (search, vista) => {
+    await renderAt(search);
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    const heading = await screen.findByRole('heading', { level: 1 });
+    expect(heading).toHaveTextContent(/^Métricas$/);
+    expect(heading.nextElementSibling).toHaveTextContent(new RegExp(`^${vista}:`));
   });
 
   it('without either permission the page says so and asks nothing', async () => {
@@ -153,7 +167,23 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
     for (const [, config] of boardCalls()) expect(config.params).not.toHaveProperty('canal');
     expect(canalGroup()).toBeNull();
     expect(screen.queryByText(/No tenés permiso/)).not.toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'Métricas ML' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Métricas' })).toBeInTheDocument();
+  });
+
+  it('the old pair ver_dashboard + ver_ganancia sees the base margin but not the TP, ads, sell out nor falling-markup controls', async () => {
+    perms.granted = ['ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'];
+    await renderAt();
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect((await screen.findAllByText('Total Gauss')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Costos TP')).not.toBeInTheDocument();
+    expect(screen.queryByText('Restar Ads de publicaciones')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Markup cayendo/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Total c/ SO')).not.toBeInTheDocument();
+    for (const [, config] of boardCalls()) {
+      expect(config.params).not.toHaveProperty('costos_tp');
+      expect(config.params).not.toHaveProperty('restar_publicidad');
+    }
   });
 
   it.each(['?canal=ml', '?canal=todo'])('a PDF-only viewer on %s lands on Por fuera and cannot pick ML', async (search) => {
