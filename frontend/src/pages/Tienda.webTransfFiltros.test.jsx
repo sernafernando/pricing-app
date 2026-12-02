@@ -1,6 +1,6 @@
 /**
  * Two fixes on Tienda's old view (the new view shares the cell and the modals, so it is pinned too):
- * - the Web Transf. editor only opens with `tienda.editar_precio_web_transf` (as the W shortcut already did);
+ * - the Web Transf. editor (click and the W shortcut) opens with `productos.toggle_web_transferencia`, what its save checks;
  * - "Calcular Web Transf." and "Exportar" get the list's Web Transf. and Tienda Nube filters, so they work over the
  *   same products the list shows.
  */
@@ -79,9 +79,10 @@ const precioWebVieja = () => document.querySelector('table.table-tesla .web-tran
 const precioWebNueva = () => screen.queryByRole('table', { name: 'Productos de Tienda' })?.querySelector('.web-transf-info');
 const editorAbierto = () => document.querySelector('.web-transf-edit');
 
+// The editor opens with exactly what its save (PATCH /productos/{id}/web-transferencia) checks.
 describe('Web Transf. editor permission', () => {
-  it('without tienda.editar_precio_web_transf the old table shows the price read only', async () => {
-    permisos.denegados = new Set(['tienda.editar_precio_web_transf']);
+  it('without productos.toggle_web_transferencia the old table shows the price read only', async () => {
+    permisos.denegados = new Set(['productos.toggle_web_transferencia']);
     await renderTienda();
     expect(precioWebVieja()).not.toBeNull();
     await click(precioWebVieja());
@@ -94,8 +95,15 @@ describe('Web Transf. editor permission', () => {
     expect(editorAbierto()).not.toBeNull();
   });
 
-  it('the new table (same cell) does not open it without the permission either', async () => {
+  it('opens it with productos.toggle_web_transferencia even without tienda.editar_precio_web_transf (the save accepts it)', async () => {
     permisos.denegados = new Set(['tienda.editar_precio_web_transf']);
+    await renderTienda();
+    await click(precioWebVieja());
+    expect(editorAbierto()).not.toBeNull();
+  });
+
+  it('the new table (same cell) does not open it without the permission either', async () => {
+    permisos.denegados = new Set(['productos.toggle_web_transferencia']);
     await renderTienda({ vistaNueva: true });
     await waitFor(() => expect(precioWebNueva()).toBeTruthy());
     await click(precioWebNueva());

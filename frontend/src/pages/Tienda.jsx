@@ -200,11 +200,16 @@ export default function Tienda() {
   //  porque useTiendaData lo consume antes de este punto.)
   const puedeEditarPrecioGremioManual = tienePermiso('tienda.editar_precio_gremio_manual');
   const puedeEditarMarkupSugerido = tienePermiso('productos.gestionar_markups_tienda');
-  const puedeEditarWebTransf = tienePermiso('tienda.editar_precio_web_transf');
+  // The Web Transf. editor (click and W) opens with exactly what its save checks
+  // (PATCH /productos/{id}/web-transferencia: `productos.toggle_web_transferencia`).
+  const puedeEditarWebTransf = tienePermiso('productos.toggle_web_transferencia');
   const puedeMarcarColor = tienePermiso('productos.marcar_color');
   const puedeMarcarColorLote = tienePermiso('productos.marcar_color_lote');
   const puedeCalcularWebMasivo = tienePermiso('productos.calcular_web_masivo');
-  const puedeEditar = tienePermiso('tienda.editar_precio_gremio') || puedeEditarWebTransf || tienePermiso('productos.editar_precio_cuotas');
+  const puedeEditar =
+    tienePermiso('tienda.editar_precio_gremio') ||
+    tienePermiso('tienda.editar_precio_web_transf') ||
+    tienePermiso('productos.editar_precio_cuotas');
 
   // === KEYBOARD HOOK: navigation, shortcuts, clipboard ===
   const {
