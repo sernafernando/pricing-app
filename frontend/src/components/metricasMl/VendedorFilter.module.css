@@ -22,3 +22,9 @@
 .dropdown {
   min-width: 260px;
 }
+
+/* "Otro" sits at the end of the chip row: open towards the page, not past its right edge. */
+.alignEnd {
+  left: auto;
+  right: 0;
+}

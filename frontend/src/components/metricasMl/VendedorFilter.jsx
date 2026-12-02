@@ -45,7 +45,7 @@ function topNames(options, counts, elegidos) {
 }
 
 /** A button that opens a checklist of `names` with a search, like the Marca filter (`ProductFiltersPanel`). */
-function Checklist({ label, ariaLabel, names, counts, elegidos, onToggle, onClear, compact }) {
+function Checklist({ label, ariaLabel, names, counts, elegidos, onToggle, onClear, compact, alignEnd = false }) {
   const [abierto, setAbierto] = useState(false);
   const [busqueda, setBusqueda] = useState('');
   const ref = useRef(null);
@@ -82,7 +82,7 @@ function Checklist({ label, ariaLabel, names, counts, elegidos, onToggle, onClea
         {compact && marcados.length > 0 && <span className={listStyles.filterBadge}>{marcados.length}</span>}
       </button>
       {abierto && (
-        <div className={`${listStyles.dropdown} ${styles.dropdown}`}>
+        <div className={`${listStyles.dropdown} ${styles.dropdown} ${alignEnd ? styles.alignEnd : ''}`}>
           <div className={listStyles.dropdownHeaderRow}>
             <h3>Vendedores</h3>
             {elegidos.length > 0 && (
@@ -155,6 +155,7 @@ export default function VendedorFilter({ options = [], counts, value = [], onCha
           <Checklist
             label="Otro"
             ariaLabel="Otro"
+            alignEnd
             names={others}
             counts={counts}
             elegidos={elegidos}

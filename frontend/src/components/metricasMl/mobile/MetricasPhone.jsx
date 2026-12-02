@@ -316,7 +316,7 @@ export default function MetricasPhone({
 
       <KpiGrid kpis={kpis} canSeeMargin={canSeeMargin} tpSolo={tpSolo} noun={nounTitle} isVisible={kpiVisible} />
 
-      {viewSwitch}
+      {viewSwitch && <div className={styles.viewSwitch}>{viewSwitch}</div>}
 
       {/* Por fuera's "Resumen por vendedor" takes the list's place (its own scroller, the first column pinned). */}
       {summary ? (
