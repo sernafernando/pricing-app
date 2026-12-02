@@ -18,6 +18,12 @@ import { formatSignedMoney } from '../utils/ventasMlTone';
 const ALL = ['ml_metricas.ver', 'ml_metricas.ver_ganancia', 'ventas_fuera.ver_metricas_pdf', 'ventas_fuera.ver_ganancia'];
 const perms = vi.hoisted(() => ({ granted: [] }));
 
+vi.mock('../utils/ventasMlExport', async (importOriginal) => ({
+  ...(await importOriginal()),
+  exportMetricasCsv: vi.fn().mockResolvedValue(undefined),
+}));
+const { exportMetricasCsv } = await import('../utils/ventasMlExport');
+
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({ permisos: perms.granted, tienePermiso: (code) => perms.granted.includes(code), cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
@@ -34,6 +40,7 @@ const answerFor = (params) => {
 
 beforeEach(() => {
   perms.granted = [...ALL];
+  exportMetricasCsv.mockClear();
   savedLayout = { columns: null, preset_activo_id: null };
   seedTiendasOficiales();
   api.get.mockReset();
@@ -130,6 +137,39 @@ describe('Por fuera: the Con IVA button', () => {
 
     await waitFor(() => expect(ivaSwitch()).toHaveAttribute('aria-checked', 'true'));
     expect(kpiValue('Facturado')).toBe(formatSignedMoney(kpis.gross.value));
+  });
+});
+
+describe('Por fuera: the CSV follows the screen', () => {
+  // Orchestrator decision on #2432: "The CSV must match the screen. The Por fuera export is sin IVA by default and
+  // con IVA when the user's 'Con IVA' switch is on."
+  const exportNow = async (user) => {
+    exportMetricasCsv.mockClear();
+    await user.click(screen.getByRole('button', { name: /Exportar CSV/ }));
+    await waitFor(() => expect(exportMetricasCsv).toHaveBeenCalled());
+    return exportMetricasCsv.mock.calls[0][0];
+  };
+
+  it('asks for the file without VAT by default and with VAT once the switch is on', async () => {
+    const user = userEvent.setup();
+    await openFuera();
+
+    expect(await exportNow(user)).toMatchObject({ canal: 'fuera', con_iva: false, sort: 'gross_sin_iva' });
+
+    await user.click(ivaSwitch());
+
+    expect(await exportNow(user)).toMatchObject({ canal: 'fuera', con_iva: true, sort: 'gross' });
+  });
+
+  it.each([
+    ['', BOARD_RESPONSE],
+    ['?canal=todo', TODO_BOARD_RESPONSE],
+  ])('%s: the export carries no VAT choice', async (search, response) => {
+    const user = userEvent.setup();
+    await renderAt(search);
+    await screen.findByText(response.rows[0].title);
+
+    expect(await exportNow(user)).not.toHaveProperty('con_iva');
   });
 });
 

@@ -1193,6 +1193,7 @@ def _csv_line(
     with_ads: bool = False,
     tp: bool = False,
     sell: bool = False,
+    gross_of: Callable[[board.Row], object] = lambda row: row.gross,
 ) -> list:
     """One CSV line: the layout's own columns, then the ones every layout
     shares, in the same order (units and windows, money, margin when allowed,
@@ -1201,7 +1202,7 @@ def _csv_line(
     already has it subtracted -- the board's column order and figures. `tp`
     ("Costos TP"): Total TP and the incomplete count after them (Total TP is
     net of the same ads). `sell`: the sell out figures after the
-    markups (`SELL_CSV_HEADER`)."""
+    markups (`SELL_CSV_HEADER`). `gross_of`: which Facturado the file writes (`_csv_facturado`)."""
     line = layout.head_of(row) + [
         row.units,
         row.units_24h,
@@ -1209,7 +1210,7 @@ def _csv_line(
         row.windows["7d"],
         row.windows["15d"],
         row.windows["30d"],
-        _csv_money(round_money(row.gross)),
+        _csv_money(round_money(gross_of(row))),
     ]
     if can_see_margin:
         line += [
@@ -1255,6 +1256,16 @@ def _csv_remanente_line(header: List[str], remanente: Optional[board.Remanente])
     return line
 
 
+def _csv_facturado(canal: str, con_iva: bool) -> Tuple[str, Callable[[board.Row], object]]:
+    """The Facturado column the file writes: Por fuera follows the screen's "Con IVA" switch (sin IVA by default,
+    metricas-fuera-iva) and its header says which; ML and Todo (no Venta without VAT) keep their "Facturado"."""
+    if canal != "fuera":
+        return "Facturado", lambda row: row.gross
+    if con_iva:
+        return "Facturado con IVA", lambda row: row.gross
+    return "Facturado sin IVA", lambda row: row.gross_net
+
+
 # The board's label of the ads column (`metricasMlColumns.js`), so the file reads like the screen.
 ADS_CSV_HEADER = "Publicidad (inversión)"
 
@@ -1278,9 +1289,15 @@ def export_board(
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
+    con_iva: bool = Query(
+        default=False,
+        description="canal=fuera: Facturado con IVA (the screen's 'Con IVA' switch); sin IVA by default. Ignored "
+        "by ml and todo.",
+    ),
 ) -> StreamingResponse:
     """CSV of every filtered row, same columns as the board (no sparklines),
     STREAMED page by page. Margin columns only with `ml_metricas.ver_ganancia`.
+    Por fuera's Facturado follows `con_iva` like the screen (`_csv_facturado`).
 
     The first short transaction fixes the ORDERED list of EVERY row key (no
     row cap: only the keys are held, a few bytes each) and reads page 1,
@@ -1329,7 +1346,9 @@ def export_board(
         buffer = io.StringIO()
         writer = csv.writer(buffer, delimiter=";")
         for row in rows:
-            line = _csv_line(row, can_see_margin, layout, with_ads, tp=f.costos_tp, sell=f.sell_in_out)
+            line = _csv_line(
+                row, can_see_margin, layout, with_ads, tp=f.costos_tp, sell=f.sell_in_out, gross_of=gross_of
+            )
             writer.writerow([line[i] for i in kept])
         return buffer.getvalue()
 
@@ -1337,7 +1356,8 @@ def export_board(
     # pooled connection): nothing may stay tied to the response's lifetime.
     db.close()
 
-    header = layout.header + ["Unidades", "24h", "3d", "7d", "15d", "30d", "Facturado"]
+    facturado, gross_of = _csv_facturado(f.canal, con_iva)
+    header = layout.header + ["Unidades", "24h", "3d", "7d", "15d", "30d", facturado]
     if can_see_margin:
         header += [
             "Total Gauss",

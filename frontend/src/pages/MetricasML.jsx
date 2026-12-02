@@ -681,7 +681,13 @@ export default function MetricasML() {
   }, []);
 
   // The CSV follows the board's "Publicidad" position and "Costos TP" (filterParams carries each only when on).
-  const exportParams = { ...filterParams, sort: requestSortKey, sort_dir: sort.desc ? 'desc' : 'asc' };
+  const exportParams = {
+    ...filterParams,
+    sort: requestSortKey,
+    sort_dir: sort.desc ? 'desc' : 'asc',
+    // Por fuera's file says what the screen says: its Facturado without VAT unless "Con IVA" is on.
+    ...(ivaAplica(canal) && { con_iva: conIva }),
+  };
 
   const handleExport = async () => {
     setExporting(true);

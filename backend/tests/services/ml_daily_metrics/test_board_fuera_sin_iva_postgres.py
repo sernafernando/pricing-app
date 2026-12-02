@@ -12,6 +12,8 @@ is 2026-09-30, the default period 2026-09-01..30)."""
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 from datetime import date
 
@@ -160,3 +162,69 @@ class TestOtherChannels:
 
             assert resp.status_code == 422, canal
             assert "gross_sin_iva" in resp.text
+
+
+def _csv(client, **params) -> list:
+    resp = client.get(f"{URL}/export", params=params)
+    assert resp.status_code == 200, resp.text
+    return list(csv.reader(io.StringIO(resp.text.lstrip("\ufeff")), delimiter=";"))
+
+
+def _column(lines: list, header: str) -> dict:
+    """{first cell: the cell under `header`} of every data line."""
+    at = lines[0].index(header)
+    return {line[0]: line[at] for line in lines[1:]}
+
+
+class TestExport:
+    """Orchestrator decision on #2432: "The CSV must match the screen. The Por fuera export is sin IVA by default and
+    con IVA when the user's 'Con IVA' switch is on. The header names which one, e.g. 'Facturado sin IVA' / 'Facturado
+    con IVA'." The screen passes its switch as `con_iva`."""
+
+    @pytest.mark.parametrize("extra", [{}, {"group_by": "group", "dimension": "marca"}])
+    def test_by_default_the_facturado_column_is_the_venta_without_vat_and_says_so(self, client, db, extra):
+        _seed(db)
+
+        lines = _csv(client, canal="fuera", **extra)
+
+        assert "Facturado" not in lines[0] and "Facturado con IVA" not in lines[0]
+        by_title = {line[lines[0].index("Producto")]: line[lines[0].index("Facturado sin IVA")] for line in lines[1:]}
+        assert by_title == {
+            "Monitor Ejemplo 24": "2000,00",
+            "Libro Ejemplo": "2000,00",
+            "Cable Ejemplo": "300,00",
+            "Flete Ejemplo": "700,00",
+        }
+
+    def test_con_iva_writes_the_venta_with_vat_and_says_so(self, client, db):
+        _seed(db)
+
+        lines = _csv(client, canal="fuera", con_iva="true")
+
+        assert "Facturado sin IVA" not in lines[0]
+        assert _column(lines, "Facturado con IVA") == {
+            "Monitor Ejemplo 24": "2420,00",
+            "Libro Ejemplo": "2210,00",
+            "Cable Ejemplo": "363,00",
+            "Flete Ejemplo": "0,00",
+        }
+
+    def test_total_gauss_and_markup_are_the_same_with_or_without_vat(self, client, db):
+        _seed(db)
+
+        sin, con = _csv(client, canal="fuera"), _csv(client, canal="fuera", con_iva="true")
+
+        assert _csv(client, canal="fuera", con_iva="false") == sin
+
+        for header in ("Total Gauss", "Markup %", "Markup anterior %", "Variación pp", "Unidades"):
+            assert _column(sin, header) == _column(con, header), header
+        assert _column(sin, "Total Gauss")["Monitor Ejemplo 24"] == "296,00"
+
+    def test_todo_writes_the_facturado_of_always(self, client, db):
+        """canal=todo stays as it is (ML has no Venta without VAT): "Facturado", con IVA, whatever the flag."""
+        _seed(db)
+
+        for flag in ({}, {"con_iva": "false"}, {"con_iva": "true"}):
+            lines = _csv(client, canal="todo", **flag)
+
+            assert _column(lines, "Facturado")["Monitor Ejemplo 24"] == "2420,00", flag
