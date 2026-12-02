@@ -11,7 +11,7 @@
  * amount is split among the line's products (`REPARTOS`, '' until chosen).
  */
 
-import { ALCANCE_POR_TIENDA, tiendasDelContrato } from './tacticalTiendas';
+import { ALCANCE_INICIAL, ALCANCE_POR_TIENDA, alcanceDelContrato } from './tacticalTiendas';
 
 let siguienteId = 0;
 
@@ -339,9 +339,8 @@ export function cuerpoDe(form, lineas, gruposTiendas = [], alcancePorTienda = AL
     acumulable: form.acumulable,
     ...(alcancePorTienda
       ? {
-          todas_tiendas: form.todasTiendas !== false,
+          ...alcanceDelContrato(form.todasTiendas !== false, form.tiendaKeys ?? ALCANCE_INICIAL.tiendaKeys, gruposTiendas),
           tope_compartido: Boolean(form.topeCompartido),
-          tiendas: tiendasDelContrato(form.todasTiendas !== false, form.tiendaKeys ?? [], gruposTiendas),
         }
       : {}),
     nota: form.nota.trim() || null,

@@ -22,7 +22,7 @@ const FORM = {
   acumulable: true,
   todasTiendas: true,
   topeCompartido: false,
-  tiendaKeys: [],
+  tiendaKeys: ['ml', 'tienda_nube', 'fuera'],
   nota: '',
 };
 
@@ -37,6 +37,20 @@ function Holder({ inicial = {}, onTipo = vi.fn(), tiposNoDisponibles, onForm = v
       tiposNoDisponibles={tiposNoDisponibles}
       marcas={['HP', 'TP-Link']}
       alcancePorTienda={alcancePorTienda}
+    />
+  );
+}
+
+function TacticalDatosHolder({ onForm }) {
+  const [form, setForm] = useState(FORM);
+  onForm(form);
+  return (
+    <TacticalDatos
+      form={form}
+      onChange={(cambios) => setForm((f) => ({ ...f, ...cambios }))}
+      onTipo={vi.fn()}
+      gruposTiendas={[{ value: '57997', ids: ['57997'], label: 'GaussOnline' }]}
+      alcancePorTienda
     />
   );
 }
@@ -119,14 +133,38 @@ describe('TacticalDatos', () => {
     expect(screen.getByText('Se usa para filtrar los tacticals por marca. Podés elegir más de una.')).toBeInTheDocument();
   });
 
-  it('with every store, Por fuera and Tienda Nube are already in: they show only to narrow (S2)', async () => {
+  // Owner (2026-12-02): "el selector de tienda está, lo que no está es el de ventas por fuera y tienda nube"; "tiene
+  // que ser el de ml, web, por fuera, y luego ml tiene el filtro de tienda dentro".
+  it('offers Mercado Libre, Web and Por fuera, each one untickable, with the stores inside Mercado Libre', async () => {
     const user = userEvent.setup();
-    render(<Holder inicial={{ tiendaKeys: ['fuera', 'tienda_nube'] }} alcancePorTienda />);
+    const onForm = vi.fn();
+    render(
+      <TacticalDatosHolder onForm={onForm} />,
+    );
     const tiendas = screen.getByRole('group', { name: 'Tiendas donde aplica' });
-    expect(within(tiendas).queryByLabelText('Por fuera')).not.toBeInTheDocument();
+    expect(within(tiendas).getAllByRole('checkbox').map((c) => c.getAttribute('aria-label') ?? c.labels[0].textContent)).toEqual([
+      'Mercado Libre',
+      'Todas las tiendas oficiales',
+      'Web (Tienda Nube)',
+      'Por fuera',
+    ]);
+    for (const caja of within(tiendas).getAllByRole('checkbox')) expect(caja).toBeChecked();
+
+    await user.click(within(tiendas).getByLabelText('Por fuera'));
+    expect(onForm).toHaveBeenLastCalledWith(expect.objectContaining({ todasTiendas: true, tiendaKeys: ['ml', 'tienda_nube'] }));
+
     await user.click(within(tiendas).getByLabelText('Todas las tiendas oficiales'));
-    expect(within(tiendas).getByLabelText('Por fuera')).toBeChecked();
-    expect(within(tiendas).getByLabelText('Tienda Nube')).toBeChecked();
+    const gauss = within(tiendas).getByLabelText('GaussOnline');
+    expect(gauss).not.toBeChecked();
+    await user.click(gauss);
+    expect(onForm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ todasTiendas: false, tiendaKeys: ['ml', 'tienda_nube', '57997'] }),
+    );
+
+    await user.click(within(tiendas).getByLabelText('Mercado Libre'));
+    expect(within(tiendas).queryByLabelText('GaussOnline')).not.toBeInTheDocument();
+    expect(within(tiendas).queryByLabelText('Todas las tiendas oficiales')).not.toBeInTheDocument();
+    expect(onForm).toHaveBeenLastCalledWith(expect.objectContaining({ tiendaKeys: ['tienda_nube', '57997'] }));
   });
 
   it('names the cap mode and says when crediting stops, with the first unit cap (S3)', async () => {
@@ -184,12 +222,12 @@ describe('TacticalDatos', () => {
   it('shows a renewed store no group covers as its own checked box, which can be unticked', async () => {
     const user = userEvent.setup();
     const onForm = vi.fn();
-    render(<Holder inicial={{ todasTiendas: false, tiendaKeys: ['999', 'fuera'] }} onForm={onForm} alcancePorTienda />);
+    render(<Holder inicial={{ todasTiendas: false, tiendaKeys: ['ml', '999', 'fuera'] }} onForm={onForm} alcancePorTienda />);
 
     const caja = screen.getByRole('checkbox', { name: 'Tienda 999' });
     expect(caja).toBeChecked();
     await user.click(caja);
-    expect(onForm).toHaveBeenLastCalledWith(expect.objectContaining({ tiendaKeys: ['fuera'] }));
+    expect(onForm).toHaveBeenLastCalledWith(expect.objectContaining({ tiendaKeys: ['ml', 'fuera'] }));
     expect(screen.queryByRole('checkbox', { name: 'Tienda 999' })).not.toBeInTheDocument();
   });
 

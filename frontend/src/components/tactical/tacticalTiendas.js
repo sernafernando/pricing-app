@@ -14,46 +14,78 @@ export const ALCANCE_POR_TIENDA = true;
  * A new tactical's scope: today's reach (every ML sale, with or without an official store, outside sales and Tienda
  * Nube, one shared cap), as an existing one got. Narrowing stores and per-store caps are the user's choice.
  */
-export const ALCANCE_INICIAL = { todasTiendas: true, topeCompartido: true, tiendaKeys: ['fuera', 'tienda_nube'] };
+/**
+ * The picker (owner 2026-12-02: "ml, web, por fuera, y luego ml tiene el filtro de tienda dentro"): `ML` in the form's
+ * `tiendaKeys` is the Mercado Libre box, with `todasTiendas` its "Todas las tiendas oficiales" (else the store keys
+ * inside it); `tienda_nube` and `fuera` are the other two channels.
+ */
+export const ML = 'ml';
 
+export const ALCANCE_INICIAL = { todasTiendas: true, topeCompartido: true, tiendaKeys: [ML, 'tienda_nube', 'fuera'] };
+
+/** The channels a tactical reaches besides Mercado Libre (also the markup context picker's). */
 export const CANALES_TACTICAL = [
   { value: 'fuera', label: 'Por fuera' },
   { value: 'tienda_nube', label: 'Tienda Nube' },
 ];
 
+/** The picker's boxes, in the owner's order. */
+export const CANALES_PICKER = [
+  { value: ML, label: 'Mercado Libre' },
+  { value: 'tienda_nube', label: 'Web (Tienda Nube)' },
+  { value: 'fuera', label: 'Por fuera' },
+];
+
 export const esCanal = (key) => CANALES_TACTICAL.some((c) => c.value === key);
+const esTienda = (key) => key !== ML && !esCanal(key);
 
-// "Todas las tiendas oficiales" is every sale of every channel (S2, owner 2026-11-10: "es todas las ventas de ese
-// producto"): it reaches each channel whatever the selection says, and the server stores it as all, with no row.
-const canalesDe = (todasTiendas, seleccionKeys) =>
-  todasTiendas ? CANALES_TACTICAL.map((c) => c.value) : seleccionKeys.filter(esCanal);
+const canalesDe = (seleccionKeys) => CANALES_TACTICAL.map((c) => c.value).filter((c) => seleccionKeys.includes(c));
 const nombreCanal = (key) => CANALES_TACTICAL.find((c) => c.value === key)?.label ?? key;
+const conMl = (seleccionKeys) => seleccionKeys.includes(ML);
+// Every store of Mercado Libre (with or without an official store).
+const todoMl = (todasTiendas, seleccionKeys) => todasTiendas && conMl(seleccionKeys);
+// The official stores picked inside Mercado Libre.
+const tiendasDe = (todasTiendas, seleccionKeys) =>
+  conMl(seleccionKeys) && !todasTiendas ? seleccionKeys.filter(esTienda) : [];
 
-/** Payload `tiendas[]` for POST /tacticals from the form selection. */
-export function tiendasDelContrato(todasTiendas, seleccionKeys, grupos = []) {
-  const tiendas = [];
-  if (todasTiendas) return tiendas;
-  for (const key of seleccionKeys) {
-    if (esCanal(key)) continue;
-    const grupo = grupos.find((g) => g.value === key);
-    const ids = grupo ? grupo.ids : String(key).split(',').filter(Boolean);
-    for (const id of ids) {
-      tiendas.push({ tipo: 'oficial', store_id: Number(id) });
-    }
+/**
+ * Payload `todas_tiendas` and `tiendas[]` for POST /tacticals from the picker. Every box with every store is stored as
+ * all, with no row (S2: "es todas las ventas de ese producto", a channel added later included); every store of
+ * Mercado Libre without some channel is an `ml` row; some stores are their `oficial` rows.
+ */
+export function alcanceDelContrato(todasTiendas, seleccionKeys, grupos = []) {
+  const canales = canalesDe(seleccionKeys);
+  if (todoMl(todasTiendas, seleccionKeys) && canales.length === CANALES_TACTICAL.length) {
+    return { todas_tiendas: true, tiendas: [] };
   }
-  for (const key of seleccionKeys) {
-    if (esCanal(key)) tiendas.push({ tipo: key, store_id: null });
+  const tiendas = todoMl(todasTiendas, seleccionKeys) ? [{ tipo: ML, store_id: null }] : [];
+  for (const key of tiendasDe(todasTiendas, seleccionKeys)) {
+    for (const id of idsDe(key, grupos)) tiendas.push({ tipo: 'oficial', store_id: Number(id) });
   }
-  return tiendas;
+  for (const canal of seleccionKeys.filter(esCanal)) tiendas.push({ tipo: canal, store_id: null });
+  return { todas_tiendas: false, tiendas };
 }
 
 /**
- * Form selection keys from a tactical detail (renovar). A saved store no whole group covers (its clave group changed,
- * or the store list failed to load) stays as its own key, so renewing never narrows the scope behind the user's back.
+ * The picker's state from a tactical detail (renovar / editar), so sending it back stores the same scope. A saved
+ * store no whole group covers (its clave group changed, or the store list failed to load) stays as its own key, so
+ * renewing never narrows the scope behind the user's back.
  */
-export function seleccionDesdeDetalle(tactical, grupos = []) {
+export function alcanceDesdeDetalle(tactical, grupos = []) {
+  if (tactical.todas_tiendas !== false) return { todasTiendas: true, tiendaKeys: [...ALCANCE_INICIAL.tiendaKeys] };
+  const filas = tactical.tiendas ?? [];
+  const oficiales = filas.some((t) => t.tipo === 'oficial');
+  const keys = oficiales || filas.some((t) => t.tipo === ML) ? [ML] : [];
+  keys.push(...tiendasGuardadas(filas, grupos));
+  for (const fila of filas) {
+    if (esCanal(fila.tipo)) keys.push(fila.tipo);
+  }
+  return { todasTiendas: !oficiales, tiendaKeys: keys };
+}
+
+function tiendasGuardadas(filas, grupos) {
   const keys = [];
-  const storeIds = (tactical.tiendas ?? [])
+  const storeIds = filas
     .filter((t) => t.tipo === 'oficial' && t.store_id != null)
     .map((t) => String(t.store_id));
   const cubiertos = new Set();
@@ -65,9 +97,6 @@ export function seleccionDesdeDetalle(tactical, grupos = []) {
   }
   for (const id of storeIds) {
     if (!cubiertos.has(id)) keys.push(id);
-  }
-  for (const fila of tactical.tiendas ?? []) {
-    if (fila.tipo === 'fuera' || fila.tipo === 'tienda_nube') keys.push(fila.tipo);
   }
   return keys;
 }
@@ -91,10 +120,10 @@ export function contadoresDelTope({
   alcancePorTienda = ALCANCE_POR_TIENDA,
 }) {
   if (!alcancePorTienda || topeCompartido) return 1;
-  const canales = canalesDe(todasTiendas, seleccionKeys).length;
-  const oficiales = todasTiendas
+  const canales = canalesDe(seleccionKeys).length;
+  const oficiales = todoMl(todasTiendas, seleccionKeys)
     ? idsDeTodas(grupos, tiendasActivas) + 1
-    : seleccionKeys.filter((k) => !esCanal(k)).reduce((n, k) => n + idsDe(k, grupos).length, 0);
+    : tiendasDe(todasTiendas, seleccionKeys).reduce((n, k) => n + idsDe(k, grupos).length, 0);
   return Math.max(oficiales + canales, 1);
 }
 
@@ -151,16 +180,14 @@ function previewDeUnTope({ todasTiendas, seleccionKeys, grupos, tiendasActivas, 
   const cadaUna = unidades ? `${unidades} cada una` : 'tope de la línea, cada una';
   const titulo = topeCompartido ? TITULO_COMPARTIDO : TITULO_POR_TIENDA;
   const labels = [];
-  if (todasTiendas) {
-    labels.push('Todas las tiendas oficiales');
-  } else {
-    for (const key of seleccionKeys) {
-      if (esCanal(key)) continue;
-      const grupo = grupos.find((g) => g.value === key);
-      labels.push(grupo ? grupo.label : `Tienda ${key}`);
-    }
+  const todas = todoMl(todasTiendas, seleccionKeys);
+  const tiendas = tiendasDe(todasTiendas, seleccionKeys);
+  if (todas) labels.push('Todas las tiendas oficiales');
+  for (const key of tiendas) {
+    const grupo = grupos.find((g) => g.value === key);
+    labels.push(grupo ? grupo.label : `Tienda ${key}`);
   }
-  if (!todasTiendas) labels.push(...seleccionKeys.filter(esCanal).map(nombreCanal));
+  labels.push(...canalesDe(seleccionKeys).map(nombreCanal));
   if (labels.length === 0) {
     return { modo: topeCompartido ? 'compartido' : 'por_tienda', titulo, filas: [], ayuda: 'Elegí al menos una tienda o canal.' };
   }
@@ -175,19 +202,18 @@ function previewDeUnTope({ todasTiendas, seleccionKeys, grupos, tiendasActivas, 
     };
   }
   const filas = [];
-  if (todasTiendas) {
+  if (todas) {
     filas.push({ label: `Cada tienda oficial (${idsDeTodas(grupos, tiendasActivas)})`, valor: cadaUna });
     filas.push({ label: 'Ventas sin tienda oficial', valor: uno });
   } else {
-    for (const key of seleccionKeys) {
-      if (esCanal(key)) continue;
+    for (const key of tiendas) {
       const grupo = grupos.find((g) => g.value === key);
       const ids = idsDe(key, grupos);
       const label = grupo ? grupo.label : `Tienda ${key}`;
       filas.push(ids.length > 1 ? { label: `${label} (${ids.length} tiendas)`, valor: cadaUna } : { label, valor: uno });
     }
   }
-  for (const key of canalesDe(todasTiendas, seleccionKeys)) filas.push({ label: nombreCanal(key), valor: uno });
+  for (const key of canalesDe(seleccionKeys)) filas.push({ label: nombreCanal(key), valor: uno });
   return {
     modo: 'por_tienda',
     titulo,

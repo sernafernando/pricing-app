@@ -1,22 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { contadoresDelTope, previewTope, seleccionDesdeDetalle, tiendasDelContrato } from './tacticalTiendas';
+import { alcanceDelContrato, alcanceDesdeDetalle, contadoresDelTope, previewTope } from './tacticalTiendas';
 
 const GRUPOS = [
   { value: '57997', ids: ['57997'], label: 'GaussOnline' },
   { value: '2645,471846', ids: ['2645', '471846'], label: 'TP-Link' },
 ];
 
-describe('tiendasDelContrato', () => {
-  it('expands a clave group and keeps channels when not todas', () => {
-    expect(tiendasDelContrato(false, ['2645,471846', 'fuera'], GRUPOS)).toEqual([
-      { tipo: 'oficial', store_id: 2645 },
-      { tipo: 'oficial', store_id: 471846 },
-      { tipo: 'fuera', store_id: null },
-    ]);
+// Owner (2026-12-02): "ml, web, por fuera, y luego ml tiene el filtro de tienda dentro". `ml` in the keys is the
+// Mercado Libre box; `todasTiendas` is "Todas las tiendas oficiales" inside it.
+const TODO = ['ml', 'tienda_nube', 'fuera'];
+
+describe('alcanceDelContrato', () => {
+  it('expands a clave group of Mercado Libre and keeps the channels', () => {
+    expect(alcanceDelContrato(false, ['ml', '2645,471846', 'fuera'], GRUPOS)).toEqual({
+      todas_tiendas: false,
+      tiendas: [
+        { tipo: 'oficial', store_id: 2645 },
+        { tipo: 'oficial', store_id: 471846 },
+        { tipo: 'fuera', store_id: null },
+      ],
+    });
   });
 
-  it('with todas sends no row: every sale of every channel, stored as all (S2)', () => {
-    expect(tiendasDelContrato(true, ['57997', 'tienda_nube'], GRUPOS)).toEqual([]);
+  it('every store of Mercado Libre, Web and Por fuera is stored as all, with no row (S2)', () => {
+    expect(alcanceDelContrato(true, TODO, GRUPOS)).toEqual({ todas_tiendas: true, tiendas: [] });
+  });
+
+  it('every store of Mercado Libre without Por fuera sends an ml row and Tienda Nube', () => {
+    expect(alcanceDelContrato(true, ['ml', 'tienda_nube'], GRUPOS)).toEqual({
+      todas_tiendas: false,
+      tiendas: [
+        { tipo: 'ml', store_id: null },
+        { tipo: 'tienda_nube', store_id: null },
+      ],
+    });
+  });
+
+  it('without Mercado Libre its stores are not sent, only the channels', () => {
+    expect(alcanceDelContrato(false, ['57997', 'fuera'], GRUPOS)).toEqual({
+      todas_tiendas: false,
+      tiendas: [{ tipo: 'fuera', store_id: null }],
+    });
   });
 });
 
@@ -24,7 +48,7 @@ describe('previewTope', () => {
   it('shows one row per target when caps are per store', () => {
     const preview = previewTope({
       todasTiendas: false,
-      seleccionKeys: ['57997', '2645,471846'],
+      seleccionKeys: ['ml', '57997', '2645,471846'],
       grupos: GRUPOS,
       topeCompartido: false,
       ejemploTope: 100,
@@ -42,7 +66,7 @@ describe('previewTope', () => {
   it('with every store and per-store caps, says each store, the no-store sales and each channel get their own cap', () => {
     const preview = previewTope({
       todasTiendas: true,
-      seleccionKeys: [],
+      seleccionKeys: TODO,
       grupos: GRUPOS,
       topeCompartido: false,
       ejemploTope: 100,
@@ -58,7 +82,7 @@ describe('previewTope', () => {
   it('shows a shared pool when the toggle is on', () => {
     const preview = previewTope({
       todasTiendas: false,
-      seleccionKeys: ['57997', 'fuera'],
+      seleccionKeys: ['ml', '57997', 'fuera'],
       grupos: GRUPOS,
       topeCompartido: true,
       ejemploTope: 100,
@@ -71,12 +95,12 @@ describe('previewTope', () => {
   });
 
   it('formats the example cap as Argentina does', () => {
-    const preview = previewTope({ todasTiendas: true, seleccionKeys: [], grupos: GRUPOS, topeCompartido: true, ejemploTope: 1500 });
-    expect(preview.filas).toEqual([{ label: 'Todas las tiendas oficiales', valor: '1.500 u. en total' }]);
+    const preview = previewTope({ todasTiendas: true, seleccionKeys: TODO, grupos: GRUPOS, topeCompartido: true, ejemploTope: 1500 });
+    expect(preview.filas).toEqual([{ label: 'Todas las tiendas oficiales + Por fuera + Tienda Nube', valor: '1.500 u. en total' }]);
   });
 
   it('without a unit cap in the lines, speaks of the line cap', () => {
-    const base = { todasTiendas: false, seleccionKeys: ['57997', '2645,471846'], grupos: GRUPOS, ejemploTope: null };
+    const base = { todasTiendas: false, seleccionKeys: ['ml', '57997', '2645,471846'], grupos: GRUPOS, ejemploTope: null };
     const compartido = previewTope({ ...base, topeCompartido: true });
     expect(compartido.filas).toEqual([{ label: 'GaussOnline + TP-Link', valor: 'tope de la línea, en total' }]);
     expect(compartido.ayuda).toBe(
@@ -114,7 +138,7 @@ describe('previewTope with several lines', () => {
   it('lists every line with its own cap and speaks of each line cap', () => {
     const preview = previewTope({
       todasTiendas: false,
-      seleccionKeys: ['57997', 'fuera'],
+      seleccionKeys: ['ml', '57997', 'fuera'],
       grupos: GRUPOS,
       topeCompartido: true,
       ejemploTope: 4,
@@ -128,9 +152,9 @@ describe('previewTope with several lines', () => {
   });
 
   it('with one line keeps its cap in the rows and lists nothing more', () => {
-    const preview = previewTope({ todasTiendas: true, seleccionKeys: [], grupos: GRUPOS, topeCompartido: true, ejemploTope: 4, lineas: lineas.slice(0, 1) });
+    const preview = previewTope({ todasTiendas: true, seleccionKeys: TODO, grupos: GRUPOS, topeCompartido: true, ejemploTope: 4, lineas: lineas.slice(0, 1) });
     expect(preview.lineas).toEqual([]);
-    expect(preview.filas).toEqual([{ label: 'Todas las tiendas oficiales', valor: '4 u. en total' }]);
+    expect(preview.filas).toEqual([{ label: 'Todas las tiendas oficiales + Por fuera + Tienda Nube', valor: '4 u. en total' }]);
   });
 });
 
@@ -138,57 +162,94 @@ describe('contadoresDelTope', () => {
   const base = { grupos: GRUPOS, alcancePorTienda: true };
 
   it('counts one cap per official store and channel, as the engines split it', () => {
-    expect(contadoresDelTope({ ...base, todasTiendas: false, seleccionKeys: ['2645,471846', 'fuera'], topeCompartido: false })).toBe(3);
-    expect(contadoresDelTope({ ...base, todasTiendas: true, seleccionKeys: [], topeCompartido: false })).toBe(6);
+    expect(contadoresDelTope({ ...base, todasTiendas: false, seleccionKeys: ['ml', '2645,471846', 'fuera'], topeCompartido: false })).toBe(3);
+    expect(contadoresDelTope({ ...base, todasTiendas: true, seleccionKeys: TODO, topeCompartido: false })).toBe(6);
   });
 
   it('with every store counts only the active ones, as the engines do', () => {
-    expect(contadoresDelTope({ ...base, tiendasActivas: 2, todasTiendas: true, seleccionKeys: [], topeCompartido: false })).toBe(5);
-    const preview = previewTope({ grupos: GRUPOS, tiendasActivas: 2, todasTiendas: true, seleccionKeys: [], topeCompartido: false, ejemploTope: 10 });
+    expect(contadoresDelTope({ ...base, tiendasActivas: 2, todasTiendas: true, seleccionKeys: TODO, topeCompartido: false })).toBe(5);
+    const preview = previewTope({ grupos: GRUPOS, tiendasActivas: 2, todasTiendas: true, seleccionKeys: TODO, topeCompartido: false, ejemploTope: 10 });
     expect(preview.filas[0]).toEqual({ label: 'Cada tienda oficial (2)', valor: '10 u. cada una' });
   });
 
-  it('is one with a shared cap, or while the store scope is off', () => {
-    expect(contadoresDelTope({ ...base, todasTiendas: true, seleccionKeys: [], topeCompartido: true })).toBe(1);
-    expect(contadoresDelTope({ ...base, alcancePorTienda: false, todasTiendas: true, seleccionKeys: [], topeCompartido: false })).toBe(1);
-  });
-});
-
-describe('seleccionDesdeDetalle', () => {
-  it('maps official store ids back to clave groups and channels', () => {
-    expect(
-      seleccionDesdeDetalle(
-        {
-          tiendas: [
-            { tipo: 'oficial', store_id: 2645 },
-            { tipo: 'oficial', store_id: 471846 },
-            { tipo: 'fuera', store_id: null },
-          ],
-        },
-        GRUPOS,
-      ),
-    ).toEqual(['2645,471846', 'fuera']);
-  });
-
-  it('keeps a saved store its group no longer covers, on its own, instead of dropping it', () => {
-    const tactical = { tiendas: [{ tipo: 'oficial', store_id: 2645 }, { tipo: 'oficial', store_id: 999 }] };
-
-    expect(seleccionDesdeDetalle(tactical, GRUPOS)).toEqual(['2645', '999']);
-    expect(tiendasDelContrato(false, seleccionDesdeDetalle(tactical, GRUPOS), GRUPOS)).toEqual([
-      { tipo: 'oficial', store_id: 2645 },
-      { tipo: 'oficial', store_id: 999 },
+  it('every store of Mercado Libre without the channels counts each store and the sales without one', () => {
+    expect(contadoresDelTope({ ...base, tiendasActivas: 2, todasTiendas: true, seleccionKeys: ['ml'], topeCompartido: false })).toBe(3);
+    const preview = previewTope({ grupos: GRUPOS, tiendasActivas: 2, todasTiendas: true, seleccionKeys: ['ml', 'tienda_nube'], topeCompartido: false, ejemploTope: 10 });
+    expect(preview.filas).toEqual([
+      { label: 'Cada tienda oficial (2)', valor: '10 u. cada una' },
+      { label: 'Ventas sin tienda oficial', valor: '10 u.' },
+      { label: 'Tienda Nube', valor: '10 u.' },
     ]);
   });
 
-  it('keeps every saved store when the store list failed to load', () => {
-    const tactical = { tiendas: [{ tipo: 'oficial', store_id: 57997 }, { tipo: 'tienda_nube', store_id: null }] };
+  it('without Mercado Libre counts only the channels', () => {
+    expect(contadoresDelTope({ ...base, todasTiendas: true, seleccionKeys: ['fuera', 'tienda_nube'], topeCompartido: false })).toBe(2);
+    const preview = previewTope({ grupos: GRUPOS, todasTiendas: true, seleccionKeys: ['fuera'], topeCompartido: true, ejemploTope: 5 });
+    expect(preview.filas).toEqual([{ label: 'Por fuera', valor: '5 u. en total' }]);
+  });
 
-    expect(seleccionDesdeDetalle(tactical, [])).toEqual(['57997', 'tienda_nube']);
+  it('is one with a shared cap, or while the store scope is off', () => {
+    expect(contadoresDelTope({ ...base, todasTiendas: true, seleccionKeys: TODO, topeCompartido: true })).toBe(1);
+    expect(contadoresDelTope({ ...base, alcancePorTienda: false, todasTiendas: true, seleccionKeys: TODO, topeCompartido: false })).toBe(1);
+  });
+});
+
+describe('alcanceDesdeDetalle', () => {
+  it('a tactical with every store shows every box ticked', () => {
+    expect(alcanceDesdeDetalle({ todas_tiendas: true, tiendas: [] }, GRUPOS)).toEqual({ todasTiendas: true, tiendaKeys: TODO });
+  });
+
+  it('maps official store ids back to clave groups under Mercado Libre, and the channels', () => {
+    const tactical = {
+      todas_tiendas: false,
+      tiendas: [
+        { tipo: 'oficial', store_id: 2645 },
+        { tipo: 'oficial', store_id: 471846 },
+        { tipo: 'fuera', store_id: null },
+      ],
+    };
+    expect(alcanceDesdeDetalle(tactical, GRUPOS)).toEqual({ todasTiendas: false, tiendaKeys: ['ml', '2645,471846', 'fuera'] });
+  });
+
+  it('an ml row is every store of Mercado Libre', () => {
+    const tactical = { todas_tiendas: false, tiendas: [{ tipo: 'ml', store_id: null }, { tipo: 'tienda_nube', store_id: null }] };
+    expect(alcanceDesdeDetalle(tactical, GRUPOS)).toEqual({ todasTiendas: true, tiendaKeys: ['ml', 'tienda_nube'] });
+  });
+
+  it('a tactical with only channels leaves Mercado Libre unticked', () => {
+    const tactical = { todas_tiendas: false, tiendas: [{ tipo: 'tienda_nube', store_id: null }] };
+    expect(alcanceDesdeDetalle(tactical, GRUPOS)).toEqual({ todasTiendas: true, tiendaKeys: ['tienda_nube'] });
+  });
+
+  it('editing changes nothing: what it reads back sends the same scope', () => {
+    for (const tactical of [
+      { todas_tiendas: true, tiendas: [] },
+      { todas_tiendas: false, tiendas: [{ tipo: 'ml', store_id: null }, { tipo: 'fuera', store_id: null }] },
+      { todas_tiendas: false, tiendas: [{ tipo: 'oficial', store_id: 57997 }, { tipo: 'tienda_nube', store_id: null }] },
+      { todas_tiendas: false, tiendas: [{ tipo: 'fuera', store_id: null }] },
+    ]) {
+      const { todasTiendas, tiendaKeys } = alcanceDesdeDetalle(tactical, GRUPOS);
+      expect(alcanceDelContrato(todasTiendas, tiendaKeys, GRUPOS)).toEqual({ todas_tiendas: tactical.todas_tiendas, tiendas: tactical.tiendas });
+    }
+  });
+
+  it('keeps a saved store its group no longer covers, on its own, instead of dropping it', () => {
+    const tactical = { todas_tiendas: false, tiendas: [{ tipo: 'oficial', store_id: 2645 }, { tipo: 'oficial', store_id: 999 }] };
+    const { todasTiendas, tiendaKeys } = alcanceDesdeDetalle(tactical, GRUPOS);
+
+    expect(tiendaKeys).toEqual(['ml', '2645', '999']);
+    expect(alcanceDelContrato(todasTiendas, tiendaKeys, GRUPOS).tiendas).toEqual(tactical.tiendas);
+  });
+
+  it('keeps every saved store when the store list failed to load', () => {
+    const tactical = { todas_tiendas: false, tiendas: [{ tipo: 'oficial', store_id: 57997 }, { tipo: 'tienda_nube', store_id: null }] };
+
+    expect(alcanceDesdeDetalle(tactical, []).tiendaKeys).toEqual(['ml', '57997', 'tienda_nube']);
   });
 
   it('does not pick a group with no stores', () => {
-    const tactical = { tiendas: [{ tipo: 'oficial', store_id: 57997 }] };
+    const tactical = { todas_tiendas: false, tiendas: [{ tipo: 'oficial', store_id: 57997 }] };
 
-    expect(seleccionDesdeDetalle(tactical, [{ value: 'vacio', ids: [], label: 'Vacío' }, ...GRUPOS])).toEqual(['57997']);
+    expect(alcanceDesdeDetalle(tactical, [{ value: 'vacio', ids: [], label: 'Vacío' }, ...GRUPOS]).tiendaKeys).toEqual(['ml', '57997']);
   });
 });

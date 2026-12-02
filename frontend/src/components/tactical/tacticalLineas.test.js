@@ -186,7 +186,7 @@ describe('what stops a save, first thing only', () => {
 describe('the body of POST /tacticals (Contrato final)', () => {
   it('sends the store scope only once the engines honour it', () => {
     const lineas = [linea({ productos: [producto(101)], monto: '220' })];
-    const form = { ...FORM, todasTiendas: false, topeCompartido: true, tiendaKeys: ['57997', 'fuera'] };
+    const form = { ...FORM, todasTiendas: false, topeCompartido: true, tiendaKeys: ['ml', '57997', 'fuera'] };
 
     expect(cuerpoDe(form, lineas, [], false).body).not.toHaveProperty('todas_tiendas');
     expect(cuerpoDe(form, lineas, [], false).body).not.toHaveProperty('tiendas');
