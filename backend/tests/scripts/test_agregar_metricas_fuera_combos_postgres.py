@@ -186,6 +186,36 @@ def test_a_plain_line_between_a_combo_and_its_components_is_its_own_row(engine: 
     ]
 
 
+def test_a_line_with_no_product_has_an_unknown_cost_never_zero(engine: Engine, db: Session) -> None:
+    """Owner: never a cost of 0 for an unknown cost. Prod ct 659109 shape: 8 units of a product plus an item-less $0
+    note line ("ORDEN DE COMPRA ..."); prod ct 653090: an item-less line with a price (a product typed by hand). No
+    product, no costo SI: the cost is unknown (NULL, "sin costo"), so there is no ganancia or markup either."""
+    ct, (nb, nota, a_mano) = _venta(
+        engine,
+        [
+            {"item": NB, "qty": "8", "precio": "1000"},
+            {"item": None, "precio": "0", "desc": "ORDEN DE COMPRA N 1234"},
+            {"item": None, "precio": "5000", "desc": "Monitor armado a mano"},
+        ],
+    )
+
+    cron_fuera.agregar(db, DESDE, HASTA)
+
+    filas = {f.it_transaction: f for f in _filas(db, ct)}
+    assert filas[nb].costo_total == (NB_ARS * D * 8).quantize(CENT)
+    for it in (nota, a_mano):
+        assert (filas[it].costo_unitario, filas[it].costo_total, filas[it].ganancia) == (None, None, None)
+    assert (
+        db.execute(
+            text(
+                "SELECT count(*) FROM ventas_fuera_ml_metricas WHERE ct_transaction = :c AND markup_porcentaje IS NULL"
+            ),
+            {"c": ct},
+        ).scalar()
+        == 2
+    )
+
+
 def test_a_credit_note_combo_is_one_row_with_a_negative_sign(engine: Engine, db: Session) -> None:
     ct, (cab, *_) = _venta(engine, _combo_gbp(COMBO, [(NB, "1", "30000"), (MOUSE, "2", "0")]), sd_id=3)
 

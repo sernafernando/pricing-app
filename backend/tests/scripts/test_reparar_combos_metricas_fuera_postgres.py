@@ -300,6 +300,111 @@ def test_a_combo_row_rewritten_whose_costo_si_is_unknown_keeps_its_stored_cost(e
     ).all() == [(PC_SIN, Decimal("30000.00"), Decimal("777.00"), Decimal("777.00"), Decimal("29223.00"))]
 
 
+def _nota(engine: Engine) -> tuple[int, int, int]:
+    """Prod ct 659109 / 653090 shape: 8 units of a product plus an item-less $0 note line."""
+    ct, (nb, nota) = _venta(
+        engine,
+        [{"item": NB, "qty": "8", "precio": "1000"}, {"item": None, "precio": "0", "desc": "ORDEN DE COMPRA N 1234"}],
+    )
+    return ct, nb, nota
+
+
+def _inflar(engine: Engine, nota: int, costo_nota: str) -> None:
+    """The note's row as the old aggregator stored it: the document's amount, as a combo, with `costo_nota`."""
+    _run(
+        engine,
+        "UPDATE ventas_fuera_ml_metricas SET monto_total = 8000, es_combo = true, costo_total = :c, costo_unitario = :c,"
+        " ganancia = 8000 - :c WHERE it_transaction = :i",
+        c=Decimal(costo_nota),
+        i=nota,
+    )
+
+
+def _nota_inflada(engine: Engine, db: Session, costo_nota: str) -> tuple[int, int, int]:
+    ct, nb, nota = _nota(engine)
+    cron_fuera.agregar(db, DESDE, HASTA)
+    _inflar(engine, nota, costo_nota)
+    return ct, nb, nota
+
+
+def _costos(db: Session, ct: int) -> dict[int, tuple]:
+    db.rollback()
+    return {
+        r.it_transaction: (r.monto_total, r.costo_total, r.costo_unitario, r.ganancia, r.markup_porcentaje)
+        for r in db.execute(
+            text(
+                "SELECT it_transaction, monto_total, costo_total, costo_unitario, ganancia, markup_porcentaje"
+                " FROM ventas_fuera_ml_metricas WHERE ct_transaction = :c"
+            ),
+            {"c": ct},
+        )
+    }
+
+
+def test_a_rewritten_row_whose_cost_is_unknown_and_stored_zero_becomes_sin_costo_never_zero(
+    engine: Engine, db: Session
+) -> None:
+    """Owner: never a cost of 0 for an unknown cost. Prod ct 653090: the note line's row was stored at the document's
+    amount with cost 0; rewritten at its own $0, its cost is unknown (no product), so NULL, not 0."""
+    ct, nb, nota = _nota_inflada(engine, db, "0")
+    nb_antes = _costos(db, ct)[nb]
+
+    reparar.aplicar(db, reparar.planificar(db, *OCTUBRE), AHORA)
+
+    filas = _costos(db, ct)
+    assert filas[nota] == (Decimal("0.00"), None, None, None, None)
+    assert filas[nb] == nb_antes
+
+
+def test_a_rewritten_note_row_keeps_its_known_stored_cost_so_the_document_cost_does_not_halve(
+    engine: Engine, db: Session
+) -> None:
+    """Prod ct 659109 / 679379: the note line's row was stored at the document's amount with a known cost. Its costo
+    SI is unknown (no product), so the stored known cost is kept (never replaced by 0), with ganancia and markup from
+    its new $0 amount."""
+    ct, nb, nota = _nota_inflada(engine, db, "6000")
+
+    plan = reparar.planificar(db, *OCTUBRE)
+    reparar.aplicar(db, plan, AHORA)
+
+    ((doc),) = plan.documentos
+    assert doc.antes.costo == doc.despues.costo
+    assert _costos(db, ct)[nota] == (
+        Decimal("0.00"),
+        Decimal("6000.00"),
+        Decimal("6000.000000"),
+        Decimal("-6000.00"),
+        Decimal("-100.00"),
+    )
+
+
+def test_the_dry_run_lists_each_row_whose_cost_the_repair_writes_with_old_new_and_reason(
+    engine: Engine, db: Session, capsys: pytest.CaptureFixture
+) -> None:
+    """Every rewritten row whose stored cost differs from what costo SI gives today: old cost, the cost written, why."""
+    _, _, nota0 = _nota(engine)
+    _, _, nota1 = _nota(engine)
+    _, (cabecera, *_) = _venta(engine, _combo_gbp(COMBO, [(NB, "1", "30000"), (MOUSE, "2", "0")]))
+    cron_fuera.agregar(db, DESDE, HASTA)
+    _inflar(engine, nota0, "0")
+    _inflar(engine, nota1, "6000")
+    _run(
+        engine,
+        "UPDATE ventas_fuera_ml_metricas SET item_id = NULL, costo_total = 0, costo_unitario = 0 WHERE it_transaction = :i",
+        i=cabecera,
+    )
+    db.commit()
+
+    reparar.main(["--desde", "2026-10-01", "--hasta", "2026-10-31"], sesion=lambda: db)
+
+    salida = capsys.readouterr().out
+    assert f"costo it {nota0}: $0.00 -> sin costo (0 es desconocido: sin costo)" in salida
+    assert f"costo it {nota1}: $6,000.00 -> $6,000.00 (costo SI desconocido: se conserva el guardado)" in salida
+    (combo,) = [ln for ln in salida.splitlines() if f"costo it {cabecera}:" in ln]
+    assert combo.startswith(f"    costo it {cabecera}: $0.00 -> $") and combo.endswith("(sin costo -> costo SI)")
+    assert "Filas con costo revisado: 3" in salida
+
+
 def test_a_rewritten_row_that_keeps_its_stored_cost_gets_ganancia_and_markup_from_its_new_amount(
     engine: Engine, db: Session
 ) -> None:

@@ -8,13 +8,16 @@ produces, and only inside its window. This script rewrites, from the same rule, 
 stored rows differ from it in rows, amounts or combo items: rows the rule adds, whose amount changes, or combo rows
 stored with another item (e.g. item NULL) are written (amount, item and costo SI), rows it no longer produces are
 removed, and the other rows are kept as stored, their cost included (a manual one, prod ct 913697). A document whose
-only difference is the cost is not touched, and a rewritten row whose costo SI is unknown today keeps its stored cost
-(prod ct 335828). Only documents that still have eligible GBP lines are touched. The GBP copies (`tb_*`) are only
-read.
+only difference is the cost is not touched, and a rewritten row whose costo SI is unknown today keeps its stored
+known cost (prod ct 335828), never a stored 0: owner, never a cost of 0 for an unknown cost, so it is stored NULL
+("sin costo"). There is no marker of a cost set by hand (`PUT /ventas-fuera-ml/metricas/{id}/costo` writes the cost
+columns only), so a rewritten row whose costo SI is known takes it. Only documents that still have eligible GBP lines
+are touched. The GBP copies (`tb_*`) are only read.
 
     python app/scripts/reparar_combos_metricas_fuera.py [--desde 2025-01-01] [--hasta <today>]
-        dry-run (default): per document ct, doc, salesperson, before vs after (rows, Σ monto, Σ costo) and totals;
-        read-only transaction, writes nothing
+        dry-run (default): per document ct, doc, salesperson, before vs after (rows, Σ monto, Σ costo), each
+        rewritten row whose stored cost differs from costo SI today (old, written, why) and totals; read-only
+        transaction, writes nothing
     ... --apply
         first copies every row of those documents (each one it changes or removes) into
         ventas_fuera_ml_metricas_backup_combos_<YYYYMMDDHHMM>, then rewrites them in one transaction per batch,
@@ -76,6 +79,35 @@ class Resumen:
         return Resumen(self.filas + otro.filas, self.monto + otro.monto, self.costo + otro.costo)
 
 
+def costo_a_escribir(nuevo: Optional[Decimal], guardado: Optional[Decimal]) -> Optional[Decimal]:
+    """The cost a rewritten row gets: costo SI today (`nuevo`), or, when it is unknown, the stored cost if it is a
+    known one. A stored 0 is not: unknown stays NULL ("sin costo"), never 0 (owner)."""
+    if nuevo is not None:
+        return nuevo
+    return guardado if guardado else None
+
+
+MOTIVO_CONSERVA = "costo SI desconocido: se conserva el guardado"
+
+
+def _motivo(guardado: Optional[Decimal], nuevo: Optional[Decimal], escrito: Optional[Decimal]) -> str:
+    if nuevo is None:
+        return MOTIVO_CONSERVA if escrito is not None else "0 es desconocido: sin costo"
+    if not guardado:
+        return "sin costo -> costo SI"
+    return "costo SI distinto del guardado"
+
+
+@dataclass(frozen=True)
+class CambioCosto:
+    """A rewritten row whose stored cost differs from costo SI today: what it holds, what it gets, why."""
+
+    it_transaction: int
+    antes: Optional[Decimal]
+    despues: Optional[Decimal]
+    motivo: str
+
+
 def _resumen(filas: dict[int, tuple]) -> Resumen:
     """`filas`: it_transaction -> (monto, costo, ...)."""
     return Resumen(
@@ -97,6 +129,7 @@ class DocumentoPlan:
         int
     ]  # it_transactions of the rows it keeps as stored (same amount; a combo, same item): every other row is removed
     esperado: Decimal  # Σ own qty x price of its eligible lines (post-write guard)
+    costos: list[CambioCosto] = field(default_factory=list)
 
 
 @dataclass
@@ -150,13 +183,15 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
         if len(conserva) == len(reglas) == len(antes):
             continue
         despues = {it: antes[it] for it in conserva}
-        despues.update(
-            {
-                it: (monto, antes[it][1] if costo is None and it in antes else costo)
-                for it, (monto, costo, _) in reglas.items()
-                if it not in despues
-            }
-        )
+        costos = []
+        for it, (monto, costo, _) in reglas.items():
+            if it in despues:
+                continue
+            guardado = antes[it][1] if it in antes else None
+            escrito = costo_a_escribir(costo, guardado)
+            despues[it] = (monto, escrito)
+            if it in antes and (costo != guardado or escrito != costo):
+                costos.append(CambioCosto(it, guardado, escrito, _motivo(guardado, costo, escrito)))
         primera = next(iter(reglas.values()))[2]
         plan.documentos.append(
             DocumentoPlan(
@@ -168,6 +203,7 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
                 filas=[fila for it, (_, _, fila) in reglas.items() if it not in conserva],
                 conserva=conserva,
                 esperado=esperado[ct],
+                costos=costos,
             )
         )
     return plan
@@ -175,6 +211,10 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
 
 def _texto(r: Resumen) -> str:
     return f"{r.filas} filas ${r.monto:,.2f} (costo ${r.costo:,.2f})"
+
+
+def _costo(valor: Optional[Decimal]) -> str:
+    return "sin costo" if valor is None else f"${valor:,.2f}"
 
 
 def imprimir_plan(plan: Plan, modo: str) -> None:
@@ -186,9 +226,12 @@ def imprimir_plan(plan: Plan, modo: str) -> None:
         print(f"ct {d.ct_transaction} | {d.doc} | {d.vendedor or '-'}")
         print(f"    antes {_texto(d.antes)}")
         print(f"    después {_texto(d.despues)}")
+        for c in d.costos:
+            print(f"    costo it {c.it_transaction}: {_costo(c.antes)} -> {_costo(c.despues)} ({c.motivo})")
     antes, despues = plan.total_antes, plan.total_despues
     print("-" * 60)
     print(f"Documentos que cambian: {len(plan.documentos)}")
+    print(f"Filas con costo revisado: {sum(len(d.costos) for d in plan.documentos)}")
     print(f"Total antes:   {_texto(antes)}")
     print(f"Total después: {_texto(despues)}")
     print(f"Diferencia: monto ${despues.monto - antes.monto:,.2f}, costo ${despues.costo - antes.costo:,.2f}")
@@ -226,7 +269,11 @@ def aplicar(db: Session, plan: Plan, ahora: datetime, lote: int = LOTE) -> Optio
             for fila in filas:
                 datos = cron.datos_fila(fila, hoy)
                 existente = existentes.get(fila.it_transaction)
-                if datos["costo_total"] is None and existente is not None and existente.costo_total is not None:
+                if (
+                    datos["costo_total"] is None
+                    and existente is not None
+                    and costo_a_escribir(None, existente.costo_total)
+                ):
                     for clave in _CAMPOS_DE_COSTO:  # an unknown costo SI never replaces a known stored cost
                         datos.pop(clave)
                     # ganancia and markup follow the new amount with the kept cost

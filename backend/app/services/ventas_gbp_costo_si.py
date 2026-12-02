@@ -9,7 +9,9 @@ One SQL piece for the four raw queries that used to carry their own list-cost LA
   in the product's currency (owner L18) at that date's rate, list cost when there is no costo SI (interface Q1), a
   combo = its components x quantity (S11; a PC too, L22);
 - `costo_unitario_ars(alias, item, comp, ct)`: that cost in pesos, NULL when unknown (no costo SI or list
-  cost, or no USD rate: interface §7, never 0), 0 for a line without a product (as before), and 0 for a combo whose breakdown the same sale brings (owner L19: "claro si el combo trae el
+  cost, or no USD rate: interface §7, never 0), NULL for a line without a product too (a note line, prod ct 659109
+  "ORDEN DE COMPRA ...", or a product typed by hand, prod ct 653090: owner, never a cost of 0 for an unknown cost),
+  and 0 for a combo whose breakdown the same sale brings (owner L19: "claro si el combo trae el
   desglose no tomarlo, si no lo trae sí"): every one of its components is another line of the same transaction that
   is costed too (`_desglosado`), a PC included (L22: "las pcs son la suma de sus componentes el costo");
   a combo's row (its own line plus its components) costs its components' sum through the shared rule
@@ -79,7 +81,7 @@ def _desglosado(item: str, comp: str, ct: str) -> str:
 def costo_unitario_ars(alias: str, item: str, comp: str, ct: str) -> str:
     """The line's own unit cost in pesos WITHOUT Costo D (module docstring)."""
     desglosado = _desglosado(item, comp, ct)
-    return f"(CASE WHEN {item} IS NULL THEN 0 WHEN {desglosado} THEN 0 ELSE {alias}.costo_si_ars END)"
+    return f"(CASE WHEN {item} IS NULL THEN NULL WHEN {desglosado} THEN 0 ELSE {alias}.costo_si_ars END)"
 
 
 def avisar_combos_parciales(db: Session, filas: Iterable[Any], *, origen: str) -> None:

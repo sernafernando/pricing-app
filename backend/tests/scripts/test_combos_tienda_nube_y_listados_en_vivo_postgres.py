@@ -165,6 +165,19 @@ def test_tn_a_zero_price_line_outside_any_combo_stays_zero_and_is_not_inflated(e
     assert sum(f.monto_total for f in filas.values()) == Decimal("3000000")
 
 
+def test_tn_a_line_with_no_product_has_an_unknown_cost_never_zero(engine: Engine, db: Session) -> None:
+    """Owner: never a cost of 0 for an unknown cost. An item-less line (a note, or a product typed by hand) has no
+    costo SI: stored NULL, with no ganancia or markup."""
+    ct, (nb, a_mano) = _venta(engine, DF_TN, [{"item": NB, "precio": "1000"}, {"item": None, "precio": "5000"}])
+
+    _guardar_tn(db)
+
+    filas = {f.it_transaction: f for f in _filas_tn(db, ct)}
+    assert filas[nb].costo_total == (NB_ARS * D).quantize(CENT)
+    fila = filas[a_mano]
+    assert (fila.costo_unitario, fila.costo_total, fila.ganancia, fila.markup_porcentaje) == (None, None, None, None)
+
+
 def test_tn_two_combos_of_one_document_are_two_rows_each_at_its_own_price(engine: Engine, db: Session) -> None:
     ct, ids = _venta(engine, DF_TN, _combo_gbp(COMBO, COMBO_UNA_LINEA) + _combo_gbp(None, [(NB, "1", "12000")]))
 
