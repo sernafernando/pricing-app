@@ -452,3 +452,21 @@ describe('the end of a virtualized table (onEndReached)', () => {
     expect(onEndReached).not.toHaveBeenCalled();
   });
 });
+
+// "Filas finas" belongs to the table (handoffs/tienda-a-pubml-plan.md P2): a page passes `density` instead of wrapping
+// the table in its own CSS.
+describe('density', () => {
+  it('carries no mark unless asked, then normal or dense', () => {
+    const { container, rerender } = renderShell();
+    const scroller = () => container.querySelector('[data-table-shell-scroller]');
+    // Unset: a page's own box around the table (Publicaciones ML) still decides.
+    expect(scroller()).not.toHaveAttribute('data-density');
+
+    rerender(<TableShell columns={COLUMNS} rows={ROWS} getRowKey={(r) => r.id} ariaLabel="Publicaciones" density="normal" />);
+    expect(scroller()).toHaveAttribute('data-density', 'normal');
+
+    rerender(<TableShell columns={COLUMNS} rows={ROWS} getRowKey={(r) => r.id} ariaLabel="Publicaciones" density="dense" />);
+    expect(scroller()).toHaveAttribute('data-density', 'dense');
+    expect(screen.getByText('Router AX').closest('[data-density]')).toBe(scroller());
+  });
+});
