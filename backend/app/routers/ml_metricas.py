@@ -398,6 +398,27 @@ class ShippingTypesResponse(BaseModel):
     rows: List[ShippingTypeRow]
 
 
+class VendedorResumenRow(BaseModel):
+    """One salesperson of "Resumen por vendedor" (`vendedor` null = the total). The cost, Total Gauss and markup are on
+    the board's cost basis (`costo`, Costo D SI by default), and null without the por fuera profit view."""
+
+    vendedor: Optional[str] = None
+    operaciones: int
+    unidades: float
+    clientes: int
+    consumidor_final_operaciones: int
+    ventas_sin_iva: float
+    ventas_con_iva: float
+    costo: Optional[float] = None
+    total_gauss: Optional[float] = None
+    markup_pct: Optional[float] = None
+
+
+class VendedoresResumenResponse(BaseModel):
+    rows: List[VendedorResumenRow]
+    total: VendedorResumenRow
+
+
 class GroupNodesResponse(BaseModel):
     """One page of the level below a node of the "Agrupado" tree (its child
     nodes, or its products at the last level) and how many it has in all."""
@@ -1129,6 +1150,47 @@ def get_board_shipping_types(
         rows = b.by_shipping()
     return ShippingTypesResponse(
         rows=[ShippingTypeRow(modo=r.modo, operations=r.operations, units=r.units, gross=float(r.gross)) for r in rows]
+    )
+
+
+def _vendedor_row(r: board.VendedorResumen, can_see_margin: bool) -> VendedorResumenRow:
+    markup = board.markup_of(r.total_gauss, r.costo)
+    return VendedorResumenRow(
+        vendedor=r.vendedor,
+        operaciones=r.operaciones,
+        unidades=float(r.unidades),
+        clientes=r.clientes,
+        consumidor_final_operaciones=r.consumidor_final_operaciones,
+        ventas_sin_iva=round_money(r.ventas_sin_iva),
+        ventas_con_iva=round_money(r.ventas_con_iva),
+        costo=round_money(r.costo) if can_see_margin else None,
+        total_gauss=round_money(r.total_gauss) if can_see_margin else None,
+        markup_pct=round_pp(markup) if can_see_margin and markup is not None else None,
+    )
+
+
+@router.get("/board/vendedores", response_model=VendedoresResumenResponse)
+def get_board_vendedores(
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> VendedoresResumenResponse:
+    """ "Resumen por vendedor" of Ventas por fuera (vpf-vendedores-multi L1/L2): one row per salesperson of the fuera
+    lines the board keeps under the same filters and permissions (operaciones, unidades, clientes, Venta sin and con
+    IVA; cost, Total Gauss and markup on the board's `costo` basis, Costo D SI by default, with the por fuera profit view
+    only), and their total -- the board's totals for the same filters --, where a document and a customer count once.
+    Por fuera only: 422 with canal=ml."""
+    if f.canal == "ml":
+        raise HTTPException(status_code=422, detail="El resumen por vendedor es de las ventas por fuera (canal=fuera)")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    can_see_margin = _can_see_margin(db, current_user, "fuera")
+    f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        rows, total = b.fuera_por_vendedor()
+    return VendedoresResumenResponse(
+        rows=[_vendedor_row(r, can_see_margin) for r in rows], total=_vendedor_row(total, can_see_margin)
     )
 
 

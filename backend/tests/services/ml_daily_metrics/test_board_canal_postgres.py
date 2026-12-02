@@ -172,6 +172,8 @@ def _doc(
     recargo: str = "0",
     empresa: str = EMPRESA,
     vendedor: str = VENDEDOR,
+    cliente: str = "CLIENTE EJEMPLO",
+    cliente_codigo: Optional[str] = None,
 ) -> None:
     carga = VentaFueraPdfCarga(
         empresa=empresa, vendedor=None, desde=fecha, hasta=fecha, documentos=1, reemplazados=0, avisos=[]
@@ -182,7 +184,8 @@ def _doc(
         carga_id=carga.id,
         empresa=empresa,
         vendedor=vendedor,
-        cliente="CLIENTE EJEMPLO",
+        cliente=cliente,
+        cliente_codigo=cliente_codigo,
         tipo=tipo,
         letra="A",
         punto_venta=9,

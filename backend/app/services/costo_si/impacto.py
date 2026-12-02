@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 
 from app.models.producto import ProductoPricing
 from app.services.costo_si import fuentes, lote, queue
+from app.services.costo_si.despues import metricas_ml_legacy
 from app.services.costo_si.engine import calcular as calcular_engine
 from app.services.costo_si.recompute import _fila
 from app.services.costo_si.simulacion import Simulacion
@@ -140,7 +141,7 @@ def _lotes(db: Session, sim: Simulacion, filas: List[dict], desdes: Dict[int, da
 
 
 # `despues.metricas_ml_legacy`'s rule (its `v` CTE): the rows from the date on whose stored unit cost differs from
-# the cost in force on their sale date, total = unit x quantity.
+# the cost in force on their sale date beyond its tolerance (`CAMBIA_SQL`), total = unit x quantity.
 _ML_LEGACY_SQL = text(
     f"""
     SELECT m.id_operacion, m.item_id, m.fecha_venta::date AS fecha,
@@ -149,7 +150,7 @@ _ML_LEGACY_SQL = text(
     FROM unnest(:items, :desdes) AS q(item_id, desde)
     JOIN ml_ventas_metricas m ON m.item_id = q.item_id AND m.fecha_venta::date >= q.desde
     LEFT JOIN LATERAL ({lote.sql_en_fecha("m.item_id", "m.fecha_venta::date")}) cs ON true
-    WHERE m.costo_unitario_sin_iva IS DISTINCT FROM round(cs.costo_si_ars, 6)
+    WHERE {metricas_ml_legacy.CAMBIA_SQL}
     ORDER BY m.id
     """
 ).bindparams(bindparam("items", type_=ARRAY(Integer)), bindparam("desdes", type_=ARRAY(Date)))
@@ -168,7 +169,8 @@ def _ml_congelado_sql():
     the product sold (ART day) on or after the date whose cost is, or was, costo SI, or of a product with a bill of
     materials (a combo or PC, always its components' sum: `rc.ELEGIBLE_SQL`), with a known cost on that date,
     where any frozen value differs. Money = unit cost x the sale line's quantity (`ml_order_items_ops`; 1 when the
-    line is missing). A row the reader cannot cost on its date is kept as frozen by the re-freeze: not a change."""
+    line is missing). A row the reader cannot cost on its date is kept as frozen by the re-freeze: not a change; nor
+    is one whose cost stays within `rc.CAMBIA_SQL`'s tolerance."""
     from app.services.ml_orders_ingestion import recongelar_costo_si as rc
 
     fecha = rc.FECHA_VENTA_SQL
@@ -186,15 +188,14 @@ def _ml_congelado_sql():
             WHERE oi.order_id = c.order_id AND oi.item_id = c.item_id
               AND oi.variation_id IS NOT DISTINCT FROM c.variation_id
         ) q ON true
+        CROSS JOIN LATERAL (
+            SELECT round(cs.costo_si_costo, 4) AS costo_origen, cs.costo_si_moneda AS moneda,
+                   round(cs.costo_si_tipo_cambio, 4) AS tipo_cambio, round(cs.costo_si_ars, 4) AS costo_unitario_ars
+        ) n
         WHERE {fecha} >= d.desde
           AND cs.costo_si_ars > 0
           AND {rc.ELEGIBLE_SQL}
-          AND (c.costo_origen, c.moneda, c.tipo_cambio, c.tipo_cambio_fecha, c.costo_unitario_ars, c.fuente,
-               c.costo_fecha)
-              IS DISTINCT FROM
-              (round(cs.costo_si_costo, 4), cs.costo_si_moneda, round(cs.costo_si_tipo_cambio, 4),
-               cs.costo_si_tipo_cambio_fecha,
-               round(cs.costo_si_ars, 4), {rc._FUENTE_SQL}, {fecha})
+          AND {rc.CAMBIA_SQL.format(n="n")}
         ORDER BY c.id
         """
     ).bindparams(

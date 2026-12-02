@@ -215,6 +215,7 @@ def get_base_ventas_query(grupo_by: str, filtros_extra: str = "", vendedores_exc
         COUNT(*) FILTER (WHERE costo_total IS NULL OR costo_total = 0) as ventas_sin_costo
     FROM ventas_fuera_ml_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND agregado_no_cuadra_at IS NULL
         AND {where_not_null}
         {filtros_extra}
         AND {metrica_presente("ventas_fuera_ml_metricas")}
@@ -602,6 +603,7 @@ def obtener_rentabilidad_fuera(
             SUM(costo_total * signo) FILTER (WHERE costo_total <> 0) as costo
         FROM ventas_fuera_ml_metricas
         WHERE fecha_venta >= :periodo_inicio AND fecha_venta < :periodo_fin
+            AND agregado_no_cuadra_at IS NULL
             {filtro_sql_extra}
             AND {metrica_presente("ventas_fuera_ml_metricas")}
         """
@@ -910,6 +912,7 @@ def buscar_productos_fuera(
         categoria
     FROM ventas_fuera_ml_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND agregado_no_cuadra_at IS NULL
         AND (codigo ILIKE :search OR descripcion ILIKE :search)
         {filtros_extra}
         AND {metrica_presente("ventas_fuera_ml_metricas")}
@@ -953,7 +956,7 @@ def obtener_filtros_disponibles_fuera(
 
     params = {"from_date": fecha_desde.isoformat(), "to_date": (fecha_hasta + timedelta(days=1)).isoformat()}
 
-    base_where = "WHERE fecha_venta BETWEEN :from_date AND :to_date"
+    base_where = "WHERE fecha_venta BETWEEN :from_date AND :to_date AND agregado_no_cuadra_at IS NULL"
     filtros_extra = ""
     # A document gone from GBP (study §7.2) offers no filter value
     base_where += " AND " + metrica_presente("ventas_fuera_ml_metricas")

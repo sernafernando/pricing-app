@@ -66,7 +66,7 @@ def _venta(engine: Engine, *items: int) -> None:
 
 def _gbp(engine: Engine) -> bool:
     with Session(engine) as db:
-        return db.execute(text(f"SELECT {_desglosado(str(VARIANTE), '1', str(CT), 'NULL', en_grupo=False)}")).scalar()
+        return db.execute(text(f"SELECT {_desglosado(str(VARIANTE), '1', str(CT))}")).scalar()
 
 
 def test_a_variant_with_its_parts_but_no_discount_line_is_broken_down_like_the_pdf_rule(engine: Engine) -> None:
