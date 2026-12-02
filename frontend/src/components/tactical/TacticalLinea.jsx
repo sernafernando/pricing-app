@@ -7,6 +7,7 @@
  */
 import { Copy, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import FacturaItems from './FacturaItems';
 import TacticalPicker from './TacticalPicker';
 import { productosAPI } from '../../services/api';
 import { tacticalsAPI } from '../../services/tacticalsAPI';
@@ -17,6 +18,7 @@ import {
   alcancesDe,
   alternarFactura,
   conAlcance,
+  conGrilla,
   conModo,
   dinero,
   esCompartida,
@@ -346,6 +348,7 @@ export default function TacticalLinea({
           value={linea.monto}
           onChange={(e) => cambiar({ monto: e.target.value })}
         />
+        {conGrilla(linea) && <span className={styles.help}>Resto de la factura</span>}
         <Seg
           size="xxs"
           label={`Unidad del monto, línea ${n}`}
@@ -424,6 +427,20 @@ export default function TacticalLinea({
           <Trash2 size={15} aria-hidden="true" />
         </button>
       </div>
+
+      {/* Sell in factura items: each operation's items, with a value per item or group (a % or per-unit line). */}
+      {conGrilla(linea) &&
+        linea.facturas.map((operacion) => (
+          <FacturaItems
+            key={operacion.id}
+            operacion={operacion}
+            linea={linea}
+            moneda={moneda}
+            onCambiar={(lista) =>
+              cambiar({ facturas: linea.facturas.map((f) => (f.id === operacion.id ? { ...f, lista } : f)) })
+            }
+          />
+        ))}
     </div>
   );
 }

@@ -11,6 +11,7 @@
  * replaces this same tactical (`PUT /tacticals/{id}`). `impactoDe` is what the confirmation tells before that save.
  */
 import { montosDeLinea } from '../tacticals/tacticalsFormat';
+import { listaDeGuardada } from './facturaItems';
 import { alcanceDeLinea, nuevaLinea } from './tacticalLineas';
 import { alcanceDesdeDetalle } from './tacticalTiendas';
 
@@ -45,7 +46,16 @@ function lineaDe(hijos, conservar, tipo) {
     // S3); the picker's details arrive later (`conFacturas`).
     facturas:
       conservar && primero.alcance === 'factura' && primero.pedido_compra_id != null
-        ? [{ id: primero.pedido_compra_id, numero: primero.pedido_numero, ...elegidasDe(primero) }]
+        ? [
+            {
+              id: primero.pedido_compra_id,
+              numero: primero.pedido_numero,
+              ...elegidasDe(primero),
+              // Its item list (sell in factura items) and its bonus, which flags the items still to load.
+              lista: listaDeGuardada(primero.grupos ?? [], primero.items ?? []),
+              bonoId: primero.origen === 'sell_in_bono' ? primero.id : null,
+            },
+          ]
         : [],
   };
   // An edit of a stored sell in lump sum may keep it while its scope stays (T5 PR A, L25); a renewal is a new one.

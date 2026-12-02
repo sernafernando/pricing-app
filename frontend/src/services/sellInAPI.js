@@ -15,6 +15,13 @@ export const sellInAPI = {
   operaciones: (params) => api.get(`${BASE}/operaciones`, { params, paramsSerializer: { indexes: null } }),
   // One operation's products (ordered and received units), for the picker's hover card; needs `sell_in.gestionar`.
   operacionProductos: (id) => api.get(`${BASE}/operaciones/${id}/productos`),
+  // One operation's invoiced lines for an invoice line's items grid (`sell_in.ver`): `facturas` the picked CT ids,
+  // `bono_id` the line's bonus, to flag its "Ítem nuevo sin cargar"; OC lines while nothing is invoiced.
+  facturado: (id, { facturas, bonoId } = {}) =>
+    api.get(`${BASE}/operaciones/${id}/facturado`, {
+      params: { ...(facturas?.length ? { facturas } : {}), ...(bonoId ? { bono_id: bonoId } : {}) },
+      paramsSerializer: { indexes: null },
+    }),
   anular: (id, motivo) => api.post(`${BASE}/${id}/anular`, { motivo: motivo?.trim() || null }),
   // A pending purchase loaded on its own starts applying (`tacticals.aprobar`); a tactical's is approved with it.
   aprobar: (id) => api.post(`${BASE}/${id}/aprobar`),
