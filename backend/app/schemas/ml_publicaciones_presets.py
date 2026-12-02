@@ -27,8 +27,9 @@ from pydantic import (
     model_validator,
 )
 
-# The Publicaciones ML views, and Métricas ML's board (one view: its columns do not change with the grouping).
-Vista = Literal["publicacion", "precios", "producto", "agrupado", "auditoria", "metricas"]
+# The Publicaciones ML views, Métricas ML's board (one view: its columns do not change with the grouping) and
+# Tienda's product table (handoffs/tienda-a-pubml-plan.md).
+Vista = Literal["publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda"]
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
 ParamValue = Annotated[str, StringConstraints(max_length=2000)]

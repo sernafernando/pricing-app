@@ -796,3 +796,85 @@ class TestMetricas:
         assert _preset(db, pub_shared["id"]).nombre == "Pub" and _preset(db, pub_shared["id"]).payload == PAYLOAD
         assert _preset(db, met_shared["id"]).nombre == "Met"
         assert _count(db, MlPublicacionesLayout) == 0
+
+
+# Tienda (handoffs/tienda-a-pubml-plan.md P1, owner Q1 "la propuesta está bien"): its own view `tienda`, opened with
+# Tienda's screen permission; its shared presets need `tienda.presets_compartidos` (Pricing and Gerencia), Ventas
+# keeps only personal ones.
+TIENDA_VER = "productos.ver_tienda"
+TIENDA_COMPARTIDOS = "tienda.presets_compartidos"
+TIENDA_COLUMNS = {
+    "visibility": {"cuota_3": False, "costo": True},
+    "order": ["codigo", "costo"],
+    "widths": {"descripcion": 320},
+}
+TIENDA_PAYLOAD = {"columns": TIENDA_COLUMNS, "params": {"stock": "con_stock", "marcas": "TP-LINK"}}
+
+
+@pytest.fixture()
+def tienda_cast(db, cast, rol_admin, grant_permiso):
+    """`vera` sells (Tienda only, personal presets), `pia` prices (Tienda + its shared presets); the admin has both."""
+    from app.models.rol import Rol
+
+    grant_permiso(rol_admin, TIENDA_VER)
+    grant_permiso(rol_admin, TIENDA_COMPARTIDOS)
+    roles = {}
+    for codigo, permisos in {"TVENTAS": [TIENDA_VER], "TPRICING": [TIENDA_VER, TIENDA_COMPARTIDOS]}.items():
+        rol = Rol(codigo=codigo, nombre=codigo.title(), es_sistema=False, orden=90, activo=True)
+        db.add(rol)
+        db.flush()
+        for permiso in permisos:
+            grant_permiso(rol, permiso)
+        roles[codigo] = rol
+    vera = _user(db, roles["TVENTAS"], "vera")
+    pia = _user(db, roles["TPRICING"], "pia")
+    db.commit()
+    return {**cast, "vera": _headers(vera), "pia": _headers(pia), "vera_id": vera.id}
+
+
+class TestTienda:
+    def test_tienda_users_save_their_layout_and_personal_presets(self, client, db, tienda_cast):
+        vera = tienda_cast["vera"]
+        body = {"columns": TIENDA_COLUMNS, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/tienda", headers=vera, json=body).status_code == 200
+        assert client.get(f"{LAYOUTS}/tienda", headers=vera).json() == body
+        created = _created(client, vera, vista="tienda", nombre="Mi lista", payload=TIENDA_PAYLOAD)
+        assert created["editable"] is True and created["compartido"] is False
+        assert [p["nombre"] for p in _list(client, vera, vista="tienda")] == ["Mi lista"]
+        assert _layout(db, tienda_cast["vera_id"], "tienda").column_layout == TIENDA_COLUMNS
+
+    def test_ventas_cannot_share_but_sees_shared_ones_read_only(self, client, db, tienda_cast):
+        vera, pia = tienda_cast["vera"], tienda_cast["pia"]
+        response = _create(client, vera, vista="tienda", compartido=True, payload=TIENDA_PAYLOAD)
+        assert response.status_code == 403
+        assert _count(db, MlPublicacionesPreset) == 0
+
+        shared = _created(
+            client, pia, vista="tienda", compartido=True, nombre="Lista comercial", payload=TIENDA_PAYLOAD
+        )
+        assert shared["compartido"] is True and shared["editable"] is True
+        listed = {p["id"]: p for p in _list(client, vera, vista="tienda")}
+        assert listed[shared["id"]]["editable"] is False
+        assert client.put(f"{PRESETS}/{shared['id']}", headers=vera, json={"nombre": "Otra"}).status_code == 403
+        assert client.delete(f"{PRESETS}/{shared['id']}", headers=vera).status_code == 403
+        assert _preset(db, shared["id"]).nombre == "Lista comercial"
+
+    def test_tienda_and_ml_screens_do_not_cross(self, client, db, tienda_cast):
+        vera, ana, pia = tienda_cast["vera"], tienda_cast["ana"], tienda_cast["pia"]
+        # A Tienda-only user does not reach the Publicaciones ML views.
+        assert client.get(f"{LAYOUTS}/publicacion", headers=vera).status_code == 403
+        assert _create(client, vera).status_code == 403
+        # A Publicaciones ML user without Tienda does not reach Tienda's view.
+        assert client.get(f"{LAYOUTS}/tienda", headers=ana).status_code == 403
+        assert client.get(PRESETS, headers=ana, params={"vista": "tienda"}).status_code == 403
+        assert _create(client, ana, vista="tienda", payload=TIENDA_PAYLOAD).status_code == 403
+        # Tienda's shared permission does not write Publicaciones ML's shared presets, nor the reverse.
+        pub_shared = _created(client, tienda_cast["admin"], compartido=True, nombre="Pub")
+        assert client.put(f"{PRESETS}/{pub_shared['id']}", headers=pia, json={"nombre": "X"}).status_code == 403
+        assert _preset(db, pub_shared["id"]).nombre == "Pub"
+        assert _count(db, MlPublicacionesLayout) == 0
+
+    def test_nobody_without_tienda_reaches_it(self, client, db, tienda_cast):
+        nadie = tienda_cast["nadie"]
+        assert client.get(f"{LAYOUTS}/tienda", headers=nadie).status_code == 403
+        assert client.get(PRESETS, headers=nadie, params={"vista": "tienda"}).status_code == 403
