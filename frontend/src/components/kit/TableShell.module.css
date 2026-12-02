@@ -276,3 +276,16 @@
 .headCell[data-fit] {
   white-space: nowrap;
 }
+
+/* "Filas finas" (Sheets-like, `density="dense"`): thin rows, one line per cell where it fits. Only spacing changes:
+   colors stay the theme's tokens. */
+.scroller[data-density='dense'] td {
+  padding-top: 3px;
+  padding-bottom: 3px;
+  line-height: 1.25;
+}
+
+.scroller[data-density='dense'] thead th {
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+}

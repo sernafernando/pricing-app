@@ -58,3 +58,25 @@ it('renders its children after the header', () => {
   renderShell({ children: <p>Contenido</p> });
   expect(screen.getByText('Contenido')).toBeInTheDocument();
 });
+
+// On a phone the panel is the whole screen: its back button names the list it returns to. Tienda's panel goes back
+// to "Tienda" (handoffs/tienda-a-pubml-plan.md P2); Publicaciones ML keeps its "Publicaciones".
+describe('phone back button', () => {
+  it('says "Publicaciones" by default and the given list otherwise, and closes the panel', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = (query) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} });
+    try {
+      const onClose = vi.fn();
+      const { unmount } = renderShell({ onClose });
+      expect(screen.getByRole('button', { name: 'Publicaciones' })).toBeInTheDocument();
+      unmount();
+
+      renderShell({ onClose, backLabel: 'Tienda' });
+      await userEvent.click(screen.getByRole('button', { name: 'Tienda' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Publicaciones' })).not.toBeInTheDocument();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+});

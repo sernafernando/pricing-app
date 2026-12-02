@@ -14,6 +14,8 @@ Arriba hay dos pestañas: **📦 Productos** y, si tenés permiso, **⚙️ Setu
 
 En **Productos** ves las tarjetas de estadísticas y el buscador **Buscar productos...**. Debajo está la barra de filtros (Stock, Precio, Marcas, Subcategorías, PM, Auditoría, Avanzados) y los botones **Limpiar**, **📊 Cuotas/Normal**, **💵 Gremio USD/💰 Gremio ARS**, **Auto-recalcular**, **Exportar**, **Calcular Web Transf.** y **Resetear Precios Gremio** (este último si tenés permiso).
 
+La lista se actualiza cuando terminás de escribir en el buscador y siempre muestra el resultado de la última búsqueda. Un link de Tienda con una búsqueda abre directamente filtrado. Abajo, la paginación muestra el rango de la página (por ejemplo **Página 2 (51 - 100 de 120)**); cambiar marcas o subcategorías vuelve a la página 1.
+
 La tabla se ordena haciendo clic en los encabezados. Cada fila muestra el producto y sus precios; los precios se pueden editar en línea.
 
 ## Filtros y columnas

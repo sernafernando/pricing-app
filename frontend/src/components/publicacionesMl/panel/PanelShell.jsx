@@ -17,7 +17,8 @@ import styles from './panel.module.css';
  * @param {string} [props.loadingLabel] Accessible name of the skeleton.
  * @param {string|null} [props.error] What to tell the operator; shows the error block when set.
  * @param {() => void} [props.onRetry] Shows "Reintentar" in the error block.
- * @param {import('react').ReactNode} [props.phoneActions] On a phone, beside "‹ Publicaciones" at the top right.
+ * @param {import('react').ReactNode} [props.phoneActions] On a phone, beside the back button at the top right.
+ * @param {string} [props.backLabel] On a phone, the list the back button returns to ("Publicaciones" by default).
  * @param {import('react').ReactNode} [props.children] The panel's content.
  */
 export default function PanelShell({
@@ -30,9 +31,10 @@ export default function PanelShell({
   error = null,
   onRetry,
   phoneActions = null,
+  backLabel = 'Publicaciones',
   children,
 }) {
-  // On a phone the panel is the whole screen (mobile-metricas-pubml S2): "‹ Publicaciones" goes back to the list.
+  // On a phone the panel is the whole screen (mobile-metricas-pubml S2): "‹ <list>" goes back to the list.
   const phone = useIsPhone();
   return (
     <div className={styles.panel}>
@@ -41,7 +43,7 @@ export default function PanelShell({
           <div className={styles.phoneBar}>
             <button type="button" className={styles.phoneBack} onClick={onClose}>
               <ChevronLeft size={18} aria-hidden="true" />
-              Publicaciones
+              {backLabel}
             </button>
             {phoneActions}
           </div>
