@@ -186,6 +186,10 @@ SD_IDS_STR = ",".join(map(str, SD_TODOS))
 ITEMS_EXCLUIDOS_STR = ",".join(map(str, ITEMS_EXCLUIDOS))
 CLIENTES_EXCLUIDOS_STR = ",".join(map(str, CLIENTES_EXCLUIDOS))
 
+# The stored metrics a reader counts: a document whose rows did not add up to its GBP lines is left out
+# (`ventas_fuera_gbp.guardia`, live-GBP study §8.3). `m` = the table alias with its dot, or "".
+_CUADRA = "{m}agregado_no_cuadra_at IS NULL"
+
 
 def get_vendedores_excluidos_str(db: Session) -> str:
     """
@@ -506,7 +510,7 @@ def get_operaciones_desde_metricas(
     Soporta paginación server-side con limit/offset.
     """
     # Construir query con filtros opcionales
-    where_clauses = ["m.fecha_venta BETWEEN :from_date AND :to_date"]
+    where_clauses = ["m.fecha_venta BETWEEN :from_date AND :to_date", _CUADRA.format(m="m.")]
     params = {"from_date": from_date, "to_date": to_date + " 23:59:59", "limit": limit, "offset": offset}
 
     if sucursal:
@@ -623,7 +627,7 @@ def get_operaciones_count(
     Usado para paginación clásica.
     """
     # Construir query con filtros opcionales (misma lógica que get_operaciones)
-    where_clauses = ["m.fecha_venta BETWEEN :from_date AND :to_date"]
+    where_clauses = ["m.fecha_venta BETWEEN :from_date AND :to_date", _CUADRA.format(m="m.")]
     params = {"from_date": from_date, "to_date": to_date + " 23:59:59"}
 
     if sucursal:
@@ -735,7 +739,7 @@ def get_ventas_fuera_ml_stats(
     Una sola query con GROUPING SETS para calcular todo de una vez.
     """
     # Construir cláusula WHERE dinámica
-    where_clause = "WHERE fecha_venta BETWEEN :from_date AND :to_date"
+    where_clause = "WHERE fecha_venta BETWEEN :from_date AND :to_date AND " + _CUADRA.format(m="")
     params = {"from_date": from_date, "to_date": to_date + " 23:59:59"}
 
     if sucursal:
@@ -881,7 +885,7 @@ def get_ventas_fuera_ml_por_marca(
     Usa la tabla de métricas pre-calculadas para mayor performance.
     """
     # Construir cláusula WHERE dinámica
-    where_clause = "WHERE fecha_venta BETWEEN :from_date AND :to_date"
+    where_clause = "WHERE fecha_venta BETWEEN :from_date AND :to_date AND " + _CUADRA.format(m="")
     params = {"from_date": from_date, "to_date": to_date + " 23:59:59", "limit": limit}
 
     if sucursal:
@@ -955,7 +959,7 @@ def get_top_productos_fuera_ml(
     Usa la tabla de métricas pre-calculadas para mayor performance.
     """
     # Construir cláusula WHERE dinámica
-    where_clause = "WHERE fecha_venta BETWEEN :from_date AND :to_date"
+    where_clause = "WHERE fecha_venta BETWEEN :from_date AND :to_date AND " + _CUADRA.format(m="")
     params = {"from_date": from_date, "to_date": to_date + " 23:59:59", "limit": limit}
 
     if sucursal:

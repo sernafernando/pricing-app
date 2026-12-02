@@ -18,7 +18,9 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api.endpoints import ventas_fuera_ml as ep_fuera
 from app.scripts import agregar_metricas_fuera_ml as cron_fuera
+from app.services.ventas_fuera_gbp.guardia import Descuadre
 from tests.scripts.test_metricas_fuera_tn_costo_si_postgres import (
     COMBO,
     D,
@@ -239,3 +241,121 @@ def test_the_gbp_copies_are_never_written_or_deleted(engine: Engine, db: Session
     cron_fuera.agregar(db, DESDE, HASTA)
 
     assert db.execute(text(gbp)).one() == antes
+
+
+def _fila_vieja(engine: Engine, ct: int, monto: str) -> int:
+    """A row left in the table by the old aggregator (e.g. a $0 line stored at the document's price)."""
+    it = next(_ids)
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_ml_metricas (it_transaction, ct_transaction, item_id, marca, sucursal, vendedor,"
+        " fecha_venta, cantidad, monto_total, costo_total, signo) VALUES (:it, :ct, :i, 'MARCA', 'CASA', 'VEND', :d, 1,"
+        " :m, 1, 1)",
+        it=it,
+        ct=ct,
+        i=MOUSE,
+        d=DIA,
+        m=Decimal(monto),
+    )
+    return it
+
+
+def _marcadas(db: Session, ct: int) -> list[bool]:
+    return [
+        r[0]
+        for r in db.execute(
+            text(
+                "SELECT agregado_no_cuadra_at IS NOT NULL FROM ventas_fuera_ml_metricas WHERE ct_transaction = :ct"
+                " ORDER BY it_transaction"
+            ),
+            {"ct": ct},
+        )
+    ]
+
+
+def test_a_document_whose_written_rows_do_not_add_up_is_flagged_and_reported(
+    engine: Engine, db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    ct, _ = _venta(engine, [{"item": NB, "precio": "3000000"}])
+    _fila_vieja(engine, ct, "3000000")
+    ok, _ = _venta(engine, [{"item": NB, "precio": "1000"}])
+
+    resultado = cron_fuera.agregar(db, DESDE, HASTA)
+
+    assert resultado.descuadres == [Descuadre(ct, Decimal("3000000"), Decimal("6000000.00"))]
+    assert _marcadas(db, ct) == [True, True]
+    assert _marcadas(db, ok) == [False]
+    avisos = [r.getMessage() for r in caplog.records if "do not add up" in r.getMessage()]
+    assert len(avisos) == 1 and str(ct) in avisos[0] and "3000000" in avisos[0] and "6000000.00" in avisos[0]
+    # nothing is deleted: the stale row stays, flagged, and so do the GBP lines
+    assert len(_filas(db, ct)) == 2
+    assert (
+        db.execute(text("SELECT count(*) FROM tb_item_transactions WHERE ct_transaction = :c"), {"c": ct}).scalar() == 1
+    )
+
+
+def test_a_document_that_adds_up_is_not_flagged_and_a_fixed_one_is_unflagged(engine: Engine, db: Session) -> None:
+    ct, _ = _venta(engine, _combo_gbp(COMBO, [(NB, "1", "30000"), (MOUSE, "2", "0")]))
+    vieja = _fila_vieja(engine, ct, "30000")
+    cron_fuera.agregar(db, DESDE, HASTA)
+    assert _marcadas(db, ct) == [True, True]
+
+    _run(engine, "DELETE FROM ventas_fuera_ml_metricas WHERE it_transaction = :i", i=vieja)  # repaired (S7)
+    resultado = cron_fuera.agregar(db, DESDE, HASTA)
+
+    assert resultado.descuadres == []
+    assert _marcadas(db, ct) == [False]
+
+
+def test_the_run_summary_reports_each_document_that_does_not_add_up(
+    engine: Engine, db: Session, capsys: pytest.CaptureFixture
+) -> None:
+    ct, _ = _venta(engine, [{"item": NB, "precio": "1000"}])
+    _fila_vieja(engine, ct, "500")
+
+    cron_fuera.imprimir_resumen(cron_fuera.agregar(db, DESDE, HASTA))
+
+    salida = capsys.readouterr().out
+    assert "Documentos que no cuadran: 1" in salida
+    assert f"ct {ct}: esperado 1000.00, escrito 1500.00" in salida
+
+
+def _todos_los_listados(db: Session) -> dict:
+    """What each old Ventas por fuera endpoint shows for October."""
+    desde, hasta = "2026-10-01", "2026-10-31"
+    comunes = {"sucursal": None, "vendedor": None, "db": db, "current_user": {}}
+    operaciones = ep_fuera.get_operaciones_desde_metricas(
+        from_date=desde, to_date=hasta, marca=None, solo_sin_costo=False, search=None, limit=1000, offset=0, **comunes
+    )
+    count = ep_fuera.get_operaciones_count(
+        from_date=desde, to_date=hasta, marca=None, solo_sin_costo=False, search=None, **comunes
+    )
+    stats = ep_fuera.get_ventas_fuera_ml_stats(from_date=desde, to_date=hasta, **comunes)
+    marcas = ep_fuera.get_ventas_fuera_ml_por_marca(from_date=desde, to_date=hasta, limit=50, **comunes)
+    top = ep_fuera.get_top_productos_fuera_ml(from_date=desde, to_date=hasta, limit=20, orden="facturacion", **comunes)
+    return {
+        "operaciones": sorted(int(_get(o, "id_operacion")) for o in operaciones),
+        "count": _get(count, "total"),
+        "stats": (stats["total_ventas"], stats["total_unidades"]),
+        "marcas": sorted(((_get(m, "marca"), int(_get(m, "total_ventas"))) for m in marcas), key=str),
+        "top": sorted(((_get(t, "item_id"), float(_get(t, "monto_total"))) for t in top), key=str),
+    }
+
+
+def _get(obj, campo: str):
+    return obj[campo] if isinstance(obj, dict) else getattr(obj, campo)
+
+
+def test_the_old_ventas_por_fuera_endpoints_leave_out_flagged_rows(engine: Engine, db: Session) -> None:
+    ct, _ = _venta(engine, [{"item": NB, "precio": "3000000"}])
+    _fila_vieja(engine, ct, "3000000")
+    ok, (bien,) = _venta(engine, [{"item": MOUSE, "qty": "2", "precio": "1000"}])
+    cron_fuera.agregar(db, DESDE, HASTA)
+
+    vistos = _todos_los_listados(db)
+
+    assert vistos["operaciones"] == [bien]
+    assert vistos["count"] == 1
+    assert vistos["stats"] == (1, 2)
+    assert [n for _, n in vistos["marcas"]] == [1]
+    assert vistos["top"] == [(MOUSE, 2000.0)]

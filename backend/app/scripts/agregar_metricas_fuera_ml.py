@@ -28,11 +28,13 @@ from typing import Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 from app.core.database import SessionLocal
 from app.services import ventas_gbp_costo_si as costo_si_gbp
-from app.services.ventas_fuera_gbp.lineas import FilaVenta, filas_de_lineas
+from app.services.ventas_fuera_gbp.guardia import Descuadre, verificar_documentos
+from app.services.ventas_fuera_gbp.lineas import FilaVenta, filas_de_lineas, monto_por_documento
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 
 
@@ -392,8 +394,35 @@ def process_and_insert(db: Session, rows):
     return total_insertados, total_actualizados, total_errores
 
 
-def agregar(db: Session, from_date, to_date):
-    return process_and_insert(db, obtener_ventas_fuera_ml(db, from_date, to_date))
+@dataclass(frozen=True)
+class ResultadoAgregado:
+    insertados: int
+    actualizados: int
+    errores: int
+    descuadres: list[Descuadre]
+
+
+def agregar(db: Session, from_date, to_date) -> ResultadoAgregado:
+    """Write the period's rows, then the post-write guard (`ventas_fuera_gbp.guardia`) over its documents."""
+    lineas = obtener_lineas_fuera_ml(db, from_date, to_date)
+    print(f"  ✓ Obtenidas {len(lineas)} líneas")
+    insertados, actualizados, errores = process_and_insert(db, filas_ventas_fuera_ml(db, lineas))
+    descuadres = verificar_documentos(db, monto_por_documento(lineas))
+    db.commit()
+    return ResultadoAgregado(insertados, actualizados, errores, descuadres)
+
+
+def imprimir_resumen(resultado: ResultadoAgregado) -> None:
+    print("\n" + "=" * 60)
+    print("✅ COMPLETADO")
+    print("=" * 60)
+    print(f"Insertados: {resultado.insertados}")
+    print(f"Actualizados: {resultado.actualizados}")
+    print(f"Errores: {resultado.errores}")
+    print(f"Documentos que no cuadran: {len(resultado.descuadres)}")
+    for d in resultado.descuadres:
+        print(f"  ct {d.ct_transaction}: esperado {d.esperado:.2f}, escrito {d.escrito:.2f}")
+    print()
 
 
 def main():
@@ -437,21 +466,8 @@ def main():
     db = SessionLocal()
 
     try:
-        # Obtener datos
         print("\n🔍 Consultando ventas fuera de ML...")
-        rows = obtener_ventas_fuera_ml(db, from_date, to_date)
-        print(f"  ✓ Obtenidos {len(rows)} registros")
-
-        # Procesar e insertar
-        insertados, actualizados, errores = process_and_insert(db, rows)
-
-        print("\n" + "=" * 60)
-        print("✅ COMPLETADO")
-        print("=" * 60)
-        print(f"Insertados: {insertados}")
-        print(f"Actualizados: {actualizados}")
-        print(f"Errores: {errores}")
-        print()
+        imprimir_resumen(agregar(db, from_date, to_date))
 
     except Exception as e:
         print(f"\n❌ Error crítico: {str(e)}")
