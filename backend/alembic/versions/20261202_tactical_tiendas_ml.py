@@ -1,7 +1,7 @@
 """tactical_tiendas: an `ml` row, every ML sale with or without an official store
 
 Revision ID: 20261202_tactical_tiendas_ml
-Revises: 20261201_web_transf_sigue_clasica
+Revises: 20261202_sell_in_factura_items
 Create Date: 2026-12-02
 
 Owner (2026-12-02): the sell out picker is "ml, web, por fuera, y luego ml tiene el filtro de tienda dentro". The
@@ -21,7 +21,7 @@ from typing import List, Sequence, Union
 from alembic import op
 
 revision: str = "20261202_tactical_tiendas_ml"
-down_revision: Union[str, None] = "20261201_web_transf_sigue_clasica"
+down_revision: Union[str, None] = "20261202_sell_in_factura_items"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
