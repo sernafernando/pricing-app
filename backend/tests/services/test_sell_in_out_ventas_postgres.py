@@ -37,6 +37,7 @@ from app.models.sell_in import (
 )
 from app.models.sell_out import SellOutCampana, SellOutConsumo, SellOutPrograma
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
+from app.models.commercial_transaction import CommercialTransaction
 from tests.services.sell._schema import PDF_TABLES
 from app.services import sell_in_out_ventas
 from tests.services.sell._schema import throwaway_schema
@@ -73,6 +74,7 @@ TABLES = [
     SellOutCampana.__table__,
     SellOutConsumo.__table__,
     VentaFueraMLMetrica.__table__,  # the synced rows the old fuera screen lists
+    CommercialTransaction.__table__,  # the old fuera screen hides rows of documents flagged borrado_en_gbp_at
     *PDF_TABLES,  # the fuera sales since VPF T4
 ]
 
