@@ -84,8 +84,8 @@ describe('Tienda sell in / sell out', () => {
   it('shows the extra profit per key, with sell out only where that key has one', async () => {
     const fila = await renderFila(CON_SELL_IN_OUT);
 
-    expect(within(fila).getByText('c/ SO: 38.89%')).toBeInTheDocument();
-    expect(within(fila).getByText('c/ SO: 50.00%')).toBeInTheDocument();
+    expect(within(fila).getByText('c/ SO: 38,89 %')).toBeInTheDocument();
+    expect(within(fila).getByText('c/ SO: 50,00 %')).toBeInTheDocument();
     // D1: no markup c/ sell in line, and web_transf has no sell out: only two "c/ SO" lines in the row.
     expect(within(fila).queryByText(/^c\/ sell in:/)).not.toBeInTheDocument();
     expect(within(fila).queryByText(/27\.12%/)).not.toBeInTheDocument();
@@ -106,7 +106,7 @@ describe('Tienda sell in / sell out', () => {
       },
     });
 
-    expect(within(fila).getByText('c/ SO: 25.50%')).toBeInTheDocument();
+    expect(within(fila).getByText('c/ SO: 25,50 %')).toBeInTheDocument();
     expect(within(fila).queryByText(/c\/ sell in/)).not.toBeInTheDocument();
     expect(within(fila).getByText('USD $10.00')).toBeInTheDocument();
   });
@@ -127,7 +127,7 @@ describe('Tienda sell in / sell out', () => {
 
     const lineas = within(fila).getAllByText(/c\/ SO/);
     expect(lineas).toHaveLength(1);
-    expect(lineas[0]).toHaveTextContent('c/ SO: 26.50%');
+    expect(lineas[0]).toHaveTextContent('c/ SO: 26,50 %');
     expect(lineas[0].closest('.web-transf-info')).not.toBeNull();
   });
 
@@ -159,8 +159,8 @@ describe('Tienda sell in / sell out', () => {
     const fila = await renderFila(CON_ML);
 
     const precio = within(fila).getByText('$90.000').closest('td');
-    expect(within(precio).getByText('c/ SO: 12.00%')).toBeInTheDocument();
-    expect(within(precio).getByText('c/ SO: 6.00%').closest('.clasica-rebate-resumen')).not.toBeNull();
+    expect(within(precio).getByText('c/ SO: 12,00 %')).toBeInTheDocument();
+    expect(within(precio).getByText('c/ SO: 6,00 %').closest('.clasica-rebate-resumen')).not.toBeNull();
   });
 
   it('shows "c/ SO" under each instalment markup in the Cuotas view', async () => {
@@ -170,8 +170,8 @@ describe('Tienda sell in / sell out', () => {
     });
 
     const fila = screen.getByText('Con precios ML').closest('tr');
-    expect(within(fila).getByText('$99.000').closest('td')).toHaveTextContent('c/ SO: 3.00%');
-    expect(within(fila).getByText('$120.000').closest('td')).toHaveTextContent('c/ SO: 4.00%');
+    expect(within(fila).getByText('$99.000').closest('td')).toHaveTextContent('c/ SO: 3,00 %');
+    expect(within(fila).getByText('$120.000').closest('td')).toHaveTextContent('c/ SO: 4,00 %');
   });
 
   it('shows the empty marker, never "undefined", for a row without a cost', async () => {
