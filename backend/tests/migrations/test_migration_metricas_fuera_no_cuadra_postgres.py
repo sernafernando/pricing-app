@@ -44,7 +44,7 @@ class TestMigrationGraph:
         assert _REVISION in lineage
 
     def test_chains_on_the_previous_head(self) -> None:
-        assert _script_directory().get_revision(_REVISION).down_revision == "20261202_tienda_presets_compartidos"
+        assert _script_directory().get_revision(_REVISION).down_revision == "20261209_sale_order_header_borrado_en_gbp"
 
 
 @pytest.fixture()
