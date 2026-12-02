@@ -194,3 +194,41 @@ describe('TacticalFila invoice total waiting for its invoice', () => {
     expect(screen.queryByRole('button', { name: 'Ver ventas de la línea 2' })).not.toBeInTheDocument();
   });
 });
+
+describe('TacticalFila invoice line items to review', () => {
+  const conLinea = (cambios) => ({
+    ...REBATE,
+    lineas: [
+      {
+        ...REBATE.lineas[0],
+        id: 9,
+        linea: 1,
+        alcance: 'factura',
+        pedido_numero: '12345',
+        modo_monto: 'porcentaje',
+        ...cambios,
+      },
+    ],
+  });
+  const renderAbierta = (tactical) =>
+    render(
+      <table>
+        <TacticalFila tactical={tactical} abierto onAlternar={() => {}} />
+      </table>,
+    );
+
+  it('flags how many items its invoices left to review: new ones without a value and ones without a costo SI %', () => {
+    renderAbierta(conLinea({ items_sin_cargar: 2, items_sin_porcentaje: 1 }));
+
+    expect(screen.getByText('3 ítems para revisar')).toBeInTheDocument();
+  });
+
+  it('one item reads in the singular, and nothing to review shows no flag', () => {
+    const { unmount } = renderAbierta(conLinea({ items_sin_cargar: 1, items_sin_porcentaje: 0 }));
+    expect(screen.getByText('1 ítem para revisar')).toBeInTheDocument();
+    unmount();
+
+    renderAbierta(conLinea({ items_sin_cargar: 0, items_sin_porcentaje: 0 }));
+    expect(screen.queryByText(/para revisar/)).not.toBeInTheDocument();
+  });
+});
