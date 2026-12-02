@@ -190,7 +190,9 @@ class TestValorPropuestoJSONBRoundTrip:
         row = pg_tickets_db.execute(
             text(
                 "SELECT data_type FROM information_schema.columns "
-                "WHERE table_name = 'tickets_propuestas_ia' AND column_name = 'valor_propuesto'"
+                # Only this engine's schema: a parallel CI worker's schema can hold the same table.
+                "WHERE table_schema = current_schema() "
+                "AND table_name = 'tickets_propuestas_ia' AND column_name = 'valor_propuesto'"
             )
         ).one()
         assert row.data_type == "jsonb"

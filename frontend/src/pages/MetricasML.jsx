@@ -57,6 +57,7 @@ import {
   margenBasePermitido,
   margenPermitido,
 } from '../utils/metricasMlCanal';
+import { ivaAplica, ivaLabel, ivaSortKey, ivaSubRows, ivaView } from '../utils/metricasMlIva';
 import {
   DEFAULT_PRESET,
   METRICAS_PRESET_PARAMS,
@@ -537,6 +538,12 @@ export default function MetricasML() {
   const normalizedSortKey = tpSoloSortKey(sort.key, tpSolo);
   if (normalizedSortKey !== sort.key) setSort({ ...sort, key: normalizedSortKey });
   const sortKey = normalizedSortKey;
+  // Por fuera shows its Venta WITHOUT VAT unless the user turned "Con IVA" on (metricas-fuera-iva; owner: "la vista
+  // default debe verse sin IVA"), a choice kept per user on the server with the board's layout. Total Gauss, costs
+  // and markup are always without VAT. The Facturado column sorts by the figure it shows.
+  const conIva = layoutStore.opciones?.con_iva === true;
+  const sinIva = ivaAplica(canal) && !conIva;
+  const requestSortKey = ivaSortKey(sortKey, sinIva);
 
   const cargar = useCallback(async () => {
     if (!puedeVer) return;
@@ -545,7 +552,7 @@ export default function MetricasML() {
     setErrorKind(null);
     const params = {
       ...filterParams,
-      sort: sortKey,
+      sort: requestSortKey,
       sort_dir: sort.desc ? 'desc' : 'asc',
       limit: isPhone ? PHONE_PAGE : allRows ? BOARD_PART : pageSize,
       offset: allRows || isPhone ? 0 : offset,
@@ -578,7 +585,7 @@ export default function MetricasML() {
     } finally {
       if (requestId === latestRequestRef.current) setLoading(false);
     }
-  }, [puedeVer, filterParams, sortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
+  }, [puedeVer, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
 
   // The next part of "Todos": the same params from the next offset, its rows appended (once each, by key). The KPIs,
   // the chips and the total stay the first part's, and so do the open rows. A part of a board that is no longer the
@@ -607,10 +614,13 @@ export default function MetricasML() {
       });
   }, []);
 
+  // Por fuera's first board waits for the saved VAT choice (its sort and figures depend on it), so a saved Con IVA
+  // never goes out sorted without VAT and flashes; a failed load counts as loaded (sin IVA). Other canals never wait.
+  const esperaIva = ivaAplica(canal) && !layoutStore.loaded;
   useEffect(() => {
-    if (presetEntry.pending) return;
+    if (presetEntry.pending || esperaIva) return;
     cargar();
-  }, [cargar, presetEntry.pending]);
+  }, [cargar, presetEntry.pending, esperaIva]);
 
   // Opens or closes a row and loads what it opens into: a product's
   // publications, or the level below a node of the "Agrupado" tree. `path` is
@@ -647,7 +657,7 @@ export default function MetricasML() {
               params: {
                 ...filterParams,
                 path: id,
-                sort: sortKey,
+                sort: requestSortKey,
                 sort_dir: sort.desc ? 'desc' : 'asc',
                 limit: GROUP_NODES_PAGE,
                 offset: fetched,
@@ -674,7 +684,7 @@ export default function MetricasML() {
         setSubRows((prev) => ({ ...prev, [id]: { loading: false, rows: previous, level, fetched, error: true } }));
       }
     },
-    [expanded, subRows, filterParams, groupBy, sortKey, sort.desc, rejectTp],
+    [expanded, subRows, filterParams, groupBy, requestSortKey, sort.desc, rejectTp],
   );
 
   const handleSort = useCallback((key) => {
@@ -683,7 +693,13 @@ export default function MetricasML() {
   }, []);
 
   // The CSV follows the board's "Publicidad" position and "Costos TP" (filterParams carries each only when on).
-  const exportParams = { ...filterParams, sort: sortKey, sort_dir: sort.desc ? 'desc' : 'asc' };
+  const exportParams = {
+    ...filterParams,
+    sort: requestSortKey,
+    sort_dir: sort.desc ? 'desc' : 'asc',
+    // Por fuera's file says what the screen says: its Facturado without VAT unless "Con IVA" is on.
+    ...(ivaAplica(canal) && { con_iva: conIva }),
+  };
 
   const handleExport = async () => {
     setExporting(true);
@@ -756,9 +772,10 @@ export default function MetricasML() {
   const periodLabel = PERIOD_LABELS[range.filtro] || 'período';
   const shownDimension = tpSolo ? TP_SOLO_DIMENSION : dimension;
   const columnDefs = useMemo(
+    // `null` while Por fuera's VAT choice is unknown: the header names neither until the layout answers.
     () =>
-      buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo }),
-    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo],
+      buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva: esperaIva ? null : conIva }),
+    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva],
   );
   // The saved layout over the board's columns: the picker lists them by header group and moves them like Publicaciones
   // ML's (L75): a group as a block, a column only inside its group, so the header groups keep their columns together.
@@ -802,7 +819,10 @@ export default function MetricasML() {
   // chips or "Hasta 30 d" ask for no stale rows: no warning.
   const storeChips = buildStoreChips({ tiendas, getLabel, counts: facets?.stores, selected: storeFilter, facetExtras: false });
   const hidesStale = soloConVentas && ageing.some((bucket) => STALE_AGEING_BUCKETS.has(bucket));
-  const rows = board?.rows || [];
+  // What the screen shows: the board with the chosen Venta (`ivaView`), the same for the opened nodes' children.
+  const shownBoard = useMemo(() => ivaView(board, sinIva), [board, sinIva]);
+  const shownSubRows = useMemo(() => ivaSubRows(subRows, sinIva), [subRows, sinIva]);
+  const rows = shownBoard?.rows || [];
   const total = board?.total ?? 0;
   const freshness = timeAgo(board?.refreshed_at);
   // Todo and Por fuera also say when the last PDF came in (`kpis.fuera.ultimo_pdf`, C3).
@@ -947,6 +967,15 @@ export default function MetricasML() {
       />
     </div>
   );
+  // Por fuera only: its Venta without VAT by default, with VAT while on (metricas-fuera-iva).
+  const ivaControl = ivaAplica(canal) && (
+    <SwitchChip
+      label="Con IVA"
+      checked={conIva}
+      onChange={(next) => layoutStore.saveOpciones({ con_iva: next })}
+      title="Muestra Facturado, el ticket y las ventas sin producto con IVA. Total Gauss, costos y markup son siempre sin IVA."
+    />
+  );
   const costoControl = !esMl && (
     <div className={styles.costoGroup}>
       <div className={styles.filterGroup}>
@@ -1073,6 +1102,7 @@ export default function MetricasML() {
           {dimensionControl}
         </SheetSection>
         <SheetSection legend="Tienda">{storeControl}</SheetSection>
+        {ivaControl && <SheetSection legend="IVA">{ivaControl}</SheetSection>}
         <SheetSection legend="Stock y ventas">
           {stockControl}
           {soloConVentasControl}
@@ -1116,7 +1146,8 @@ export default function MetricasML() {
         sort={{ key: sortKey, desc: sort.desc }}
         onSortChange={withReset(setSort)}
         actions={actions}
-        kpis={board?.kpis}
+        kpis={shownBoard?.kpis}
+        grossLabel={ivaAplica(canal) ? `Facturado ${ivaLabel(conIva)}` : undefined}
         kpiVisible={kpiVisible}
         canSeeMargin={canSeeMargin}
         tpOn={tpOn}
@@ -1129,7 +1160,7 @@ export default function MetricasML() {
         loading={loading}
         errorKind={errorKind}
         expanded={expanded}
-        subRows={subRows}
+        subRows={shownSubRows}
         onToggleExpand={toggleExpand}
         onLoadMore={loadMoreRows}
         loadingMore={loadingMore}
@@ -1216,6 +1247,7 @@ export default function MetricasML() {
           <div className={esMl ? styles.segments : `${styles.segments} ${styles.segmentsRow}`}>
             {canalControl}
             {costoControl}
+            {ivaControl}
             <div className={styles.filterGroup}>
               <span className={styles.filterLabel}>Agrupar por:</span>
               {groupControl}
@@ -1308,7 +1340,8 @@ export default function MetricasML() {
                 Recargo cheque fuera de la venta: {formatSignedMoney(recargoCheque)}
               </span>
             )}
-            {ventaDesconocida > 0 && (
+            {/* Unknown WITH VAT only: in the default sin IVA view of Por fuera their Venta is known and counted. */}
+            {ventaDesconocida > 0 && !sinIva && (
               <span className={styles.alertChip} data-tone="neutral" role="note" title="Sin una alícuota de IVA conocida, su venta con IVA no suma al Facturado">
                 <AlertTriangle size={12} aria-hidden="true" />
                 {ventaDesconocida === 1
@@ -1330,7 +1363,7 @@ export default function MetricasML() {
       <PublicidadRestada ads={ads} />
 
       <MetricasKpiStrip
-        kpis={board?.kpis}
+        kpis={shownBoard?.kpis}
         canSeeMargin={canSeeMargin}
         groupBy={groupBy}
         loading={loading}
@@ -1338,9 +1371,10 @@ export default function MetricasML() {
         isVisible={kpiVisible}
         canal={canal}
         costo={costo}
+        conIva={conIva}
       />
 
-      <VentasPorDiaChart period={board?.period} kpis={board?.kpis} canal={canal} vendedor={vendedores.length === 1 ? vendedores[0] : null} />
+      <VentasPorDiaChart period={board?.period} kpis={shownBoard?.kpis} canal={canal} conIva={conIva} vendedor={vendedores.length === 1 ? vendedores[0] : null} />
 
       {/* The shipping types are ML's: none por fuera, the ML sales only on Todo. */}
       {!esFuera && <MetricasEnviosPanel params={filterParams} note={esMl ? null : '· solo ventas ML'} />}
@@ -1355,7 +1389,7 @@ export default function MetricasML() {
             groupBy={groupBy}
             canSeeMargin={canSeeMargin}
             expanded={expanded}
-            subRows={subRows}
+            subRows={shownSubRows}
             onToggleExpand={toggleExpand}
             sort={sortKey}
             sortDesc={sort.desc}

@@ -30,6 +30,7 @@ from sqlalchemy import text
 
 from app.core.database import SessionLocal
 from app.services import ventas_gbp_costo_si as costo_si_gbp
+from app.services.costo_si import deriva
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 
@@ -338,7 +339,18 @@ def process_and_insert(db: Session, rows):
             monto_total = float(row.monto_total or 0)
             # None = unknown cost (no costo SI / list cost or no USD rate, interface §7): stored NULL, with no
             # ganancia or markup, never as 0 (logged by obtener_ventas_fuera_ml)
-            costo_total = None if row.costo_total is None else float(row.costo_total)
+            costo = {
+                "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
+                "costo_total": None if row.costo_total is None else Decimal(str(float(row.costo_total))),
+                "moneda_costo": row.moneda_costo,
+                "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
+            }
+            # Owner L0212-gbp-18: a sale is re-costed only by a real change of the cost in force on its date; the
+            # cents drift of a recomputed costo SI (same currency and rate) keeps the stored cost
+            mismo_costo = deriva.mismo_costo(existente, costo)
+            if mismo_costo:
+                costo = {campo: getattr(existente, campo) for campo in deriva.CAMPOS_COSTO}
+            costo_total = None if costo["costo_total"] is None else float(costo["costo_total"])
             iva_porcentaje = float(row.iva_porcentaje or 21)
             signo = row.signo
 
@@ -384,15 +396,16 @@ def process_and_insert(db: Session, rows):
                 "iva_porcentaje": Decimal(str(iva_porcentaje)),
                 "monto_iva": Decimal(str(monto_iva)),
                 "monto_con_iva": Decimal(str(monto_con_iva)),
-                "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
-                "costo_total": None if costo_total is None else Decimal(str(costo_total)),
-                "moneda_costo": row.moneda_costo,
-                "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
+                **costo,
                 "ganancia": None if ganancia is None else Decimal(str(ganancia)),
                 "markup_porcentaje": Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None,
                 "es_combo": bool(row.es_combo) if row.es_combo is not None else False,
                 "combo_group_id": int(row.combo_group_id) if row.combo_group_id else None,
             }
+
+            if mismo_costo and data["monto_total"] == existente.monto_total:
+                # the same sale at the same cost: its ganancia and markup stay as stored (no rounding churn)
+                data["ganancia"], data["markup_porcentaje"] = existente.ganancia, existente.markup_porcentaje
 
             if existente:
                 for key, value in data.items():

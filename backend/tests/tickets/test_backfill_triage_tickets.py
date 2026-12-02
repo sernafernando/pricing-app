@@ -24,6 +24,7 @@ import pytest
 from sqlalchemy import create_engine
 
 from app.core.database import Base
+from tests.conftest import _patch_pg_types_for_sqlite
 from app.core.security import get_password_hash
 from app.models.rol import Rol
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
@@ -361,6 +362,9 @@ class TestStandaloneScriptExecution:
         db_path = tmp_path / "backfill_standalone.db"
         db_url = f"sqlite:///{db_path}"
         tmp_engine = create_engine(db_url)
+        # Patch right here, not only through the session `engine` fixture: a Postgres world earlier in this
+        # worker may have put the real types back (e.g. `costo_si_overrides` ARRAY) and left them.
+        _patch_pg_types_for_sqlite()
         Base.metadata.create_all(bind=tmp_engine)
         tmp_engine.dispose()
 
@@ -390,6 +394,9 @@ class TestStandaloneScriptExecution:
         db_path = tmp_path / "backfill_standalone_noapply.db"
         db_url = f"sqlite:///{db_path}"
         tmp_engine = create_engine(db_url)
+        # Patch right here, not only through the session `engine` fixture: a Postgres world earlier in this
+        # worker may have put the real types back (e.g. `costo_si_overrides` ARRAY) and left them.
+        _patch_pg_types_for_sqlite()
         Base.metadata.create_all(bind=tmp_engine)
         tmp_engine.dispose()
 
