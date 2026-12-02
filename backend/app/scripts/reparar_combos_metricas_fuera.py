@@ -79,11 +79,17 @@ class Resumen:
         return Resumen(self.filas + otro.filas, self.monto + otro.monto, self.costo + otro.costo)
 
 
-def costo_a_escribir(nuevo: Optional[Decimal], guardado: Optional[Decimal]) -> Optional[Decimal]:
+def costo_a_escribir(
+    nuevo: Optional[Decimal], guardado: Optional[Decimal], item_id: Optional[int]
+) -> Optional[Decimal]:
     """The cost a rewritten row gets: costo SI today (`nuevo`), or, when it is unknown, the stored cost if it is a
-    known one. A stored 0 is not: unknown stays NULL ("sin costo"), never 0 (owner)."""
+    known one. A stored 0 is not: unknown stays NULL ("sin costo"), never 0 (owner). A row without a product (a note
+    or free-text line) never keeps a stored cost: the old aggregator copied the priced lines' cost onto it (prod ct
+    659109 / 679379), so keeping it would count that cost twice; it is "sin costo" (orchestrator, 2026-12-02)."""
     if nuevo is not None:
         return nuevo
+    if item_id is None:
+        return None
     return guardado if guardado else None
 
 
@@ -92,7 +98,9 @@ MOTIVO_CONSERVA = "costo SI desconocido: se conserva el guardado"
 
 def _motivo(guardado: Optional[Decimal], nuevo: Optional[Decimal], escrito: Optional[Decimal]) -> str:
     if nuevo is None:
-        return MOTIVO_CONSERVA if escrito is not None else "0 es desconocido: sin costo"
+        if escrito is not None:
+            return MOTIVO_CONSERVA
+        return "0 es desconocido: sin costo" if not guardado else "linea sin producto: sin costo"
     if not guardado:
         return "sin costo -> costo SI"
     return "costo SI distinto del guardado"
@@ -184,11 +192,11 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
             continue
         despues = {it: antes[it] for it in conserva}
         costos = []
-        for it, (monto, costo, _) in reglas.items():
+        for it, (monto, costo, fila) in reglas.items():
             if it in despues:
                 continue
             guardado = antes[it][1] if it in antes else None
-            escrito = costo_a_escribir(costo, guardado)
+            escrito = costo_a_escribir(costo, guardado, fila.item_id)
             despues[it] = (monto, escrito)
             if it in antes and (costo != guardado or escrito != costo):
                 costos.append(CambioCosto(it, guardado, escrito, _motivo(guardado, costo, escrito)))
@@ -272,7 +280,7 @@ def aplicar(db: Session, plan: Plan, ahora: datetime, lote: int = LOTE) -> Optio
                 if (
                     datos["costo_total"] is None
                     and existente is not None
-                    and costo_a_escribir(None, existente.costo_total)
+                    and costo_a_escribir(None, existente.costo_total, datos["item_id"])
                 ):
                     for clave in _CAMPOS_DE_COSTO:  # an unknown costo SI never replaces a known stored cost
                         datos.pop(clave)

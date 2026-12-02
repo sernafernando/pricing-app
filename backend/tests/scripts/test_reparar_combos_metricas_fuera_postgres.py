@@ -356,26 +356,20 @@ def test_a_rewritten_row_whose_cost_is_unknown_and_stored_zero_becomes_sin_costo
     assert filas[nb] == nb_antes
 
 
-def test_a_rewritten_note_row_keeps_its_known_stored_cost_so_the_document_cost_does_not_halve(
+def test_a_rewritten_note_row_without_a_product_is_sin_costo_so_its_copied_cost_is_not_counted_twice(
     engine: Engine, db: Session
 ) -> None:
-    """Prod ct 659109 / 679379: the note line's row was stored at the document's amount with a known cost. Its costo
-    SI is unknown (no product), so the stored known cost is kept (never replaced by 0), with ganancia and markup from
-    its new $0 amount."""
+    """Prod ct 659109 / 679379: the old aggregator stored the note line (no product) at the document's amount with a
+    copy of the priced line's cost. That cost is not the note's: the row becomes "sin costo" (NULL, never 0), so the
+    document's cost is the priced line's cost once (orchestrator decision, 2026-12-02)."""
     ct, nb, nota = _nota_inflada(engine, db, "6000")
 
     plan = reparar.planificar(db, *OCTUBRE)
     reparar.aplicar(db, plan, AHORA)
 
     ((doc),) = plan.documentos
-    assert doc.antes.costo == doc.despues.costo
-    assert _costos(db, ct)[nota] == (
-        Decimal("0.00"),
-        Decimal("6000.00"),
-        Decimal("6000.000000"),
-        Decimal("-6000.00"),
-        Decimal("-100.00"),
-    )
+    assert doc.despues.costo == doc.antes.costo - Decimal("6000")
+    assert _costos(db, ct)[nota] == (Decimal("0.00"), None, None, None, None)
 
 
 def test_the_dry_run_lists_each_row_whose_cost_the_repair_writes_with_old_new_and_reason(
@@ -399,7 +393,7 @@ def test_the_dry_run_lists_each_row_whose_cost_the_repair_writes_with_old_new_an
 
     salida = capsys.readouterr().out
     assert f"costo it {nota0}: $0.00 -> sin costo (0 es desconocido: sin costo)" in salida
-    assert f"costo it {nota1}: $6,000.00 -> $6,000.00 (costo SI desconocido: se conserva el guardado)" in salida
+    assert f"costo it {nota1}: $6,000.00 -> sin costo (linea sin producto: sin costo)" in salida
     (combo,) = [ln for ln in salida.splitlines() if f"costo it {cabecera}:" in ln]
     assert combo.startswith(f"    costo it {cabecera}: $0.00 -> $") and combo.endswith("(sin costo -> costo SI)")
     assert "Filas con costo revisado: 3" in salida
