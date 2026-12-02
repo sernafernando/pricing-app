@@ -15,4 +15,4 @@ Los **packs y combos** ahora muestran el sell out de sus componentes en **Tienda
 ## A tener en cuenta
 
 - Una PC armada se vende como producto propio: muestra solo sus propias campañas, no las de sus partes.
-- Si una campaña de un componente tiene tope, el pack muestra el mismo **vendidas X / tope Y**.
+- Si una campaña de un componente tiene tope, el pack muestra el mismo **vendidas X / tope Y**, y si al tope le quedan menos unidades que las que trae el pack, solo suman las que quedan.

@@ -209,7 +209,7 @@ class SellInOutBatch:
         self, partes: Dict[int, Decimal], neto: Optional[Decimal], tipo_cambio: Optional[float]
     ) -> Optional[SellOutProducto]:
         """A pack's sell out (owner 2026-12-02, "d. deben mostrar el so total."): each component's next-unit credit
-        times its units in the pack, as a sale of the pack credits its components (`alcance._de_componentes`); the
+        for its units in the pack (`_sell_out`, within each cap's room), as a sale of the pack credits its components (`alcance._de_componentes`); the
         pack's own campaigns never credit. A percentage of price base is the component's share of the pack's net,
         by cost times quantity like `combos.ventas.Parte.peso` (equal per unit when a cost is unknown)."""
         costos = {c: self._costo_pesos(c, tipo_cambio) for c in partes}
@@ -223,14 +223,14 @@ class SellInOutBatch:
             precio = None if neto is None or not suma else neto * pesos[componente] / suma / cantidad
             costo = costos[componente]
             base = {"costo": None if costo is None else Decimal(str(costo)), "precio_neto": precio}
-            suyo = self._sell_out(componente, self.campanas.get(componente, []), self.ivas.get(componente), base)
+            suyo = self._sell_out(
+                componente, self.campanas.get(componente, []), self.ivas.get(componente), base, int(cantidad)
+            )
             if suyo is None:
                 continue
             campana_ids += [c for c in suyo.campana_ids if c not in campana_ids]
             topes.update({t.campana_id: t for t in suyo.topes})
-            total = (
-                None if total is None or suyo.monto_unit is None else total + Decimal(str(suyo.monto_unit)) * cantidad
-            )
+            total = None if total is None or suyo.monto_unit is None else total + Decimal(str(suyo.monto_unit))
         if not campana_ids:
             return None
         campana_ids.sort()  # id order, as a product's own campaigns
@@ -241,8 +241,10 @@ class SellInOutBatch:
         )
 
     def _sell_out(
-        self, item_id: int, campanas: List[_Campana], iva: Optional[Decimal], base: dict
+        self, item_id: int, campanas: List[_Campana], iva: Optional[Decimal], base: dict, unidades: int = 1
     ) -> Optional[SellOutProducto]:
+        """The credit of the next `unidades` units sold together (one; a pack's quantity of a component), each campaign
+        crediting no more units than its unit cap has left and no more money than its money cap has left."""
         tomadas: List[SellOutCampana] = []
         topes: List[TopeSellOut] = []
         total: Optional[Decimal] = Decimal(0)
@@ -267,7 +269,8 @@ class SellInOutBatch:
                 total = None
                 continue
             unitario, tasa = credito
-            monto = cents(unitario) if x.monto_libre is None else min(cents(unitario), x.monto_libre)
+            n = unidades if c.tope_unidades is None else max(min(unidades, c.tope_unidades - x.vendidas), 0)
+            monto = cents(unitario) * n if x.monto_libre is None else min(cents(unitario) * n, x.monto_libre)
             total += monto if c.moneda == "ARS" else cents(monto * tasa)
         if not tomadas:
             return None

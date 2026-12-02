@@ -597,3 +597,13 @@ class TestPacks:
         _pack(engine, [(ROUTER, 5)])
 
         assert _payload(engine, PACK) is None
+
+    def test_a_unit_cap_with_fewer_units_left_than_the_pack_holds_credits_only_those(self, engine):
+        # 2 units left under the cap: a pack of five credits two routers, as `tope.asignar` would.
+        _pack(engine, [(ROUTER, 5)])
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.campana(engine, [gid], monto_unit="10.00", tope_unidades=3)
+        si.venta(engine, "fuera", ROUTER, 1, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        assert _payload(engine, PACK).sell_out.monto_unit == 20.0
