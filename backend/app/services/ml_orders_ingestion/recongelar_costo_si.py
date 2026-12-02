@@ -11,9 +11,10 @@ force on its sale date, through THE reader's SQL fragment (`lote.sql_en_fecha`),
 What is rewritten: `costo_origen`, `moneda`, `tipo_cambio`, `tipo_cambio_fecha`, `costo_unitario_ars`, `fuente`,
 `costo_fecha` -- only on a row whose cost is, or was, costo SI, or of a product with a bill of materials (a combo or
 a PC, S11/L22: always its components' sum, even when that sum is list cost and the row was frozen at the product's own
-list cost); any other list-cost row that stays list cost is left as it was frozen (`ELEGIBLE_SQL`); only when a value
-actually changes (a second run is a no-op), and each changed row is copied whole to
-`ml_order_item_costos_backups` first (same statement). Never the sale price (D4) nor the TP list-8 cost (D3); a sale
+list cost); any other list-cost row that stays list cost is left as it was frozen (`ELEGIBLE_SQL`); only when the
+cost really moves: another currency or rate, or a cost beyond `deriva.TOLERANCIA` (`CAMBIA_SQL`: a recompute that
+lands on the same costo SI by cents re-freezes nothing; a second run is a no-op), and each changed row is copied whole
+to `ml_order_item_costos_backups` first (same statement). Never the sale price (D4) nor the TP list-8 cost (D3); a sale
 whose cost is unknown on its date keeps its row. The `UPDATE OF costo_unitario_ars` trigger re-queues the order's
 metrics (`order_metrics`), which rewrites `ml_sale_lines.mcosto` and wakes sell in. A sale-cost bonus is no longer
 applied per sale (sell-in-costo-si T5 PR A, L24), so nothing else is recomputed.
@@ -31,7 +32,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
-from app.services.costo_si import lote
+from app.services.costo_si import deriva, lote
 from app.services.sell import queue as sell_queue
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,18 @@ _FUENTE_SQL = f"""
 ELEGIBLE_SQL = f"""(cs.costo_si_fuente = '{lote.FUENTE_COSTO_SI}' OR c.fuente IN :costo_si
            OR c.fuente IN ('combo', 'hist_combo') OR {_SUMA_SQL})"""
 
+# A frozen row is rewritten only when the cost in force on its sale date really moved (owner L0212-gbp-18; the daily
+# 06:05 recompute re-froze thousands of rows by cents with the SAME costo SI and rate,
+# handoffs/costo-ml-cambios-post-rollout.md): another currency or rate, or a cost (in the cost currency or in pesos)
+# beyond `deriva.TOLERANCIA` of the frozen one (`costo_si.deriva`, the rule every writer shares). Within it the
+# snapshot stays, labels included. Over `c` = ml_order_item_costos and `{n}` = the new values (`nuevos`' columns).
+CAMBIA_SQL = f"""NOT (
+        c.moneda IS NOT DISTINCT FROM {{n}}.moneda
+        AND c.tipo_cambio IS NOT DISTINCT FROM {{n}}.tipo_cambio
+        AND {deriva.sql_misma_cifra("c.costo_origen", "{n}.costo_origen")}
+        AND {deriva.sql_misma_cifra("c.costo_unitario_ars", "{n}.costo_unitario_ars")}
+    )"""
+
 _RECONGELAR_SQL = text(f"""
 WITH nuevos AS (
     SELECT c.id, {FECHA_VENTA_SQL} AS fecha_venta,
@@ -93,9 +106,7 @@ WITH nuevos AS (
 ),
 cambiados AS (
     SELECT n.* FROM nuevos n JOIN ml_order_item_costos c ON c.id = n.id
-    WHERE (c.costo_origen, c.moneda, c.tipo_cambio, c.tipo_cambio_fecha, c.costo_unitario_ars, c.fuente, c.costo_fecha)
-          IS DISTINCT FROM
-          (n.costo_origen, n.moneda, n.tipo_cambio, n.tipo_cambio_fecha, n.costo_unitario_ars, n.fuente, n.fecha_venta)
+    WHERE {CAMBIA_SQL.format(n="n")}
 ),
 respaldo AS (
     INSERT INTO ml_order_item_costos_backups (costo_id, order_id, item_id, variation_id, fila, motivo, desde)

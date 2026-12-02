@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.api.endpoints import ventas_ml
 from app.scripts import agregar_metricas_ml_incremental as incremental
 from app.scripts import agregar_metricas_ml_local as local
+from app.services.costo_si import despues
 from tests.services.metricas_ml_legacy import _world as w
 
 pytestmark = pytest.mark.postgres
@@ -143,12 +144,18 @@ def test_local_cron_costs_like_the_incremental(engine: Engine, db: Session) -> N
     assert [w.metrica(engine, v)["costo_unitario_sin_iva"] for v in ventas] == [D("25000"), D("15000"), D("60000")]
 
 
-def test_cron_rerun_picks_up_a_costo_si_change(engine: Engine, db: Session) -> None:
-    """L15 inside the window: a step loaded later for 10-03 re-costs the stored sale on the next run."""
+def test_a_costo_si_change_before_the_sale_is_applied_by_its_follow_up_and_kept_by_the_cron(
+    engine: Engine, db: Session
+) -> None:
+    """L15 / L0212-gbp-18: a step loaded later for 10-03 (before the 10-05 sale) re-costs the stored sale through the
+    costo SI follow-up from 10-03; the cron, which knows no effective date, keeps the stored cost on its next run."""
     _mundo(engine)
     venta = w.venta_ml(engine, A, datetime(2026, 10, 5, 15))
     _cron(db)
     w.paso(engine, A, 5, date(2026, 10, 3), "20.00000")
+    despues.despachar(db, A, date(2026, 10, 3))
+    db.commit()
+    assert w.metrica(engine, venta)["costo_unitario_sin_iva"] == D("20000")
 
     _cron(db, local)
 
