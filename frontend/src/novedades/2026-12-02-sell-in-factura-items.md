@@ -17,7 +17,7 @@ Hay facturas que aplican distintos descuentos dentro de la misma factura. Ahora 
   - **Sin descuento**: el ítem no recibe nada.
   - **Usar el de la línea**: vuelve al valor de la línea.
 - Cada grupo es una fila que se pliega y despliega, con su valor editable; sus ítems dicen «8,00 % del grupo» o «parte del grupo».
-- Abajo, **Total sell in de la factura (neto sin IVA)** adelanta el total y el % del neto. Es una vista previa: el cálculo final lo hace el sistema al aplicar.
+- Abajo, **Total sell in de la factura (neto sin IVA)** adelanta el total y el % del neto. Es una vista previa: el cálculo final lo hace el sistema al aplicar. Si falta el tipo de cambio de la operación o el neto de un ítem, dice **sin tipo de cambio** o **sin neto** en vez de 0.
 
 ## A tener en cuenta
 
