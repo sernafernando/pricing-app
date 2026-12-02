@@ -125,12 +125,21 @@
 }
 
 /* Every control at the height of a filter chip, in the quiet outline Publicaciones ML uses. */
-.toolbar.toolbar :global(.filter-select-compact),
 .toolbar.toolbar :global(.filter-button),
 .toolbar.toolbar :global(.btn-tesla.sm) {
   height: 32px;
   min-height: 32px;
   padding: 0 10px;
+  font-size: var(--font-xs);
+  box-shadow: none;
+  letter-spacing: 0;
+}
+
+/* The Stock / Precio selects keep the box of their shared `filter-select-compact` class (css-guard rule 2:
+   a control's padding / radius / background come from the shared control styles); here only their height and type. */
+.toolbar.toolbar :global(.filter-select-compact) {
+  height: 32px;
+  min-height: 32px;
   font-size: var(--font-xs);
   box-shadow: none;
   letter-spacing: 0;
