@@ -10,6 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict
 from app.core.database import get_db
+from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
 from app.api.deps import get_current_user
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 
@@ -457,6 +458,7 @@ def get_ventas_fuera_ml_query(vendedores_excluidos_str: str):
 
     WHERE tct.ct_date BETWEEN :from_date AND :to_date
         AND tct.df_id IN ({DF_IDS_STR})
+        AND {documento_presente("tct")}
         AND (tit.item_id NOT IN ({ITEMS_EXCLUIDOS_STR}) OR tit.item_id IS NULL)
         AND COALESCE(tct.cust_id, tct.ws_cust_id) NOT IN ({CLIENTES_EXCLUIDOS_STR})
         AND tct.sm_id NOT IN ({vendedores_excluidos_str})
@@ -537,7 +539,7 @@ def get_operaciones_desde_metricas(
         )""")
         params["search"] = f"%{search}%"
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join([*where_clauses, metrica_presente("m")])  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT
@@ -653,7 +655,7 @@ def get_operaciones_count(
         )""")
         params["search"] = f"%{search}%"
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join([*where_clauses, metrica_presente("m")])  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT COUNT(*) as total
@@ -772,6 +774,7 @@ def get_ventas_fuera_ml_stats(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN costo_total * signo ELSE 0 END), 0) as costo_con_costo
     FROM ventas_fuera_ml_metricas
     {where_clause}
+    AND {metrica_presente("ventas_fuera_ml_metricas")}
     GROUP BY GROUPING SETS (
         (),
         (sucursal),
@@ -823,10 +826,11 @@ def get_ventas_fuera_ml_stats(
         markup_promedio = (monto_con_costo / costo_con_costo) - 1
 
     # Obtener listas completas de sucursales y vendedores disponibles (sin filtro)
-    sucursales_disponibles_query = """
+    sucursales_disponibles_query = f"""
     SELECT DISTINCT sucursal
     FROM ventas_fuera_ml_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_fuera_ml_metricas")}
         AND sucursal IS NOT NULL
     ORDER BY sucursal
     """
@@ -837,10 +841,11 @@ def get_ventas_fuera_ml_stats(
         ).fetchall()
     ]
 
-    vendedores_disponibles_query = """
+    vendedores_disponibles_query = f"""
     SELECT DISTINCT vendedor
     FROM ventas_fuera_ml_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_fuera_ml_metricas")}
         AND vendedor IS NOT NULL
     ORDER BY vendedor
     """
@@ -911,6 +916,7 @@ def get_ventas_fuera_ml_por_marca(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN ganancia * signo ELSE 0 END), 0) as ganancia_con_costo
     FROM ventas_fuera_ml_metricas
     {where_clause}
+    AND {metrica_presente("ventas_fuera_ml_metricas")}
     GROUP BY marca
     ORDER BY monto_con_costo DESC
     LIMIT :limit
@@ -987,6 +993,7 @@ def get_top_productos_fuera_ml(
         COUNT(*) as cantidad_operaciones
     FROM ventas_fuera_ml_metricas
     {where_clause}
+    AND {metrica_presente("ventas_fuera_ml_metricas")}
     GROUP BY item_id, codigo, descripcion, marca
     ORDER BY {order_column} DESC
     LIMIT :limit

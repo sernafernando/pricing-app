@@ -15,6 +15,7 @@ from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.models.pricing_constants import PricingConstants
+from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 
 router = APIRouter()
 
@@ -418,6 +419,7 @@ def get_ventas_tienda_nube_query():
 
     WHERE tct.ct_date BETWEEN :from_date AND :to_date
         AND tct.df_id IN ({DF_IDS_STR})
+        AND {documento_presente("tct")}
         AND (tit.item_id NOT IN ({ITEMS_EXCLUIDOS_STR}) OR tit.item_id IS NULL)
         AND COALESCE(tct.cust_id, tct.ws_cust_id) NOT IN ({CLIENTES_EXCLUIDOS_STR})
         AND tct.sd_id IN ({SD_IDS_STR})

@@ -32,6 +32,7 @@ from app.core.database import SessionLocal
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.models.pricing_constants import PricingConstants
+from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 
 # A group line's product: GBP may leave `item_id` NULL and send it in `it_item_id_origin` (prod ct 938097), so the
 # group's cost reads the same coalesced item as every other join of the query; with `tit.item_id` each such line
@@ -83,6 +84,7 @@ def obtener_ventas_tienda_nube(db: Session, from_date, to_date, transacciones: O
     """
     item = costo_si_gbp.GBP_ITEM.format(t="tit")
     filtro = " AND tct.ct_transaction = ANY(:cts)" if transacciones is not None else ""
+    filtro += " AND " + documento_presente("tct")  # a document gone from GBP is not aggregated (study §7.2)
     query = text(f"""
     WITH combo_precios AS (
         -- Precio total del combo por transacción
