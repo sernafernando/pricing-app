@@ -181,7 +181,7 @@ class TestNoSellIn:
         payload = _payload(engine)
 
         assert payload.model_dump() == {
-            "sell_out": {"monto_unit": 500.0, "campana_ids": [cid]},
+            "sell_out": {"monto_unit": 500.0, "campana_ids": [cid], "topes": []},
             "markups_sell_in": {},  # D1: never filled
             "markups_sell_in_out": {
                 "clasica": round((60000 + 500 - 50000) / 50000 * 100, 2),
@@ -364,6 +364,38 @@ class TestCostoSi:
 
         assert _payload(engine).sell_out.monto_unit == 5.0
 
+    def test_a_unit_cap_shows_the_units_sold_and_the_cap(self, engine):
+        # Owner (2026-12-02, "c. mostrar las unidades vendidas y las que totalizan el so, o la cantidad que quedan
+        # con s.o."): a capped campaign carries what it sold against its cap; an uncapped one carries nothing.
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        topada = so.campana(engine, [gid], monto_unit="10.00", tope_unidades=62)
+        libre = so.campana(engine, [gid], monto_unit="20.00")
+        si.venta(engine, "fuera", ROUTER, 60, D(2026, 11, 5))
+        _recompute_sell_out(engine, topada, libre)
+
+        topes = _payload(engine).sell_out.topes
+
+        assert [t.model_dump() for t in topes] == [
+            {
+                "campana_id": topada,
+                "tope_unidades": 62,
+                "vendidas": 60,
+                "tope_monto": None,
+                "monto_restante": None,
+                "moneda": "ARS",
+            }
+        ]
+
+    def test_a_money_cap_shows_what_is_left_of_it(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.campana(engine, [gid], monto_unit="10.00", tope_monto="25.00")
+        si.venta(engine, "fuera", ROUTER, 2, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        (tope,) = _payload(engine).sell_out.topes
+
+        assert (tope.tope_monto, tope.monto_restante, tope.vendidas) == (25.0, 5.0, 2)
+
     def test_a_product_with_its_own_amount_shows_it_and_the_others_the_campaign_one(self, engine):
         # T22b S25: a grouped campaign, the router with its own amount, the switch with the campaign's.
         gid = so.grupo(engine, [{"marca": "TP-LINK"}])
@@ -475,3 +507,44 @@ class TestOverrideExclusions:
 
         assert payload.sell_out.campana_ids == [cid]
         assert payload.sell_out.monto_unit == 500.0
+
+
+class TestMontoTotalEstimate:
+    """Owner (2026-12-02, "e. si está vigente se tiene que mostrar el s.o. en cada producto, solo se oculta cuando ya
+    se alcanzó el tope"): an active `monto_total` campaign shows a per-unit estimate, each product's part by the
+    campaign's own split rule (`reparto`), over its units sold plus the next one. A `monto_total` campaign never has
+    a cap (`ck_sell_out_campanas_monto_segun_tipo`), so it shows for as long as it is active. All ARS, without VAT."""
+
+    def test_a_manual_share_spreads_over_the_units_sold_and_the_next_one(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.monto_total(engine, [gid], "1000.00")
+        so.reparto(engine, cid, ROUTER, monto="600.00")
+        si.venta(engine, "fuera", ROUTER, 2, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        sell_out = _payload(engine).sell_out
+
+        assert (sell_out.monto_unit, sell_out.campana_ids) == (200.0, [cid])
+
+    def test_a_product_without_a_share_gets_nothing(self, engine):
+        gid = so.grupo(engine, [{"marca": "TP-LINK"}])
+        cid = so.monto_total(engine, [gid], "1000.00")
+        so.reparto(engine, cid, ROUTER, monto="600.00")
+
+        assert _payload(engine, SWITCH) is None
+
+    def test_split_by_units_is_the_total_over_every_unit_sold_and_the_next_one(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.monto_total(engine, [gid], "1000.00", reparto_criterio="unidades")
+        si.venta(engine, "fuera", ROUTER, 4, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        assert _payload(engine).sell_out.monto_unit == 200.0
+
+    def test_equal_parts_count_the_product_among_the_ones_that_sold(self, engine):
+        gid = so.grupo(engine, [{"marca": "TP-LINK"}])
+        cid = so.monto_total(engine, [gid], "900.00", reparto_criterio="iguales")
+        si.venta(engine, "fuera", SWITCH, 3, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        assert _payload(engine).sell_out.monto_unit == 450.0

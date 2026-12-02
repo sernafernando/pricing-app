@@ -84,8 +84,8 @@ describe('Tienda sell in / sell out', () => {
   it('shows the extra profit per key, with sell out only where that key has one', async () => {
     const fila = await renderFila(CON_SELL_IN_OUT);
 
-    expect(within(fila).getByText('c/ SO: 38.89%')).toBeInTheDocument();
-    expect(within(fila).getByText('c/ SO: 50.00%')).toBeInTheDocument();
+    expect(within(fila).getByText('c/ SO: 38,89 %')).toBeInTheDocument();
+    expect(within(fila).getByText('c/ SO: 50,00 %')).toBeInTheDocument();
     // D1: no markup c/ sell in line, and web_transf has no sell out: only two "c/ SO" lines in the row.
     expect(within(fila).queryByText(/^c\/ sell in:/)).not.toBeInTheDocument();
     expect(within(fila).queryByText(/27\.12%/)).not.toBeInTheDocument();
@@ -106,7 +106,7 @@ describe('Tienda sell in / sell out', () => {
       },
     });
 
-    expect(within(fila).getByText('c/ SO: 25.50%')).toBeInTheDocument();
+    expect(within(fila).getByText('c/ SO: 25,50 %')).toBeInTheDocument();
     expect(within(fila).queryByText(/c\/ sell in/)).not.toBeInTheDocument();
     expect(within(fila).getByText('USD $10.00')).toBeInTheDocument();
   });
@@ -127,8 +127,51 @@ describe('Tienda sell in / sell out', () => {
 
     const lineas = within(fila).getAllByText(/c\/ SO/);
     expect(lineas).toHaveLength(1);
-    expect(lineas[0]).toHaveTextContent('c/ SO: 26.50%');
+    expect(lineas[0]).toHaveTextContent('c/ SO: 26,50 %');
     expect(lineas[0].closest('.web-transf-info')).not.toBeNull();
+  });
+
+  // Owner (2026-12-02, "a. En todo"): Clásica, Rebate and the instalments carry their own "c/ SO" line too.
+  const CON_ML = {
+    ...BASE,
+    item_id: 7,
+    codigo: 'SKU-ML',
+    descripcion: 'Con precios ML',
+    precio_lista_ml: 90000,
+    markup: 10,
+    participa_rebate: true,
+    precio_rebate: 85000,
+    markup_rebate: 4,
+    precio_3_cuotas: 99000,
+    markup_3_cuotas: 1,
+    precio_12_cuotas: 120000,
+    markup_12_cuotas: 2,
+    sell_in_out: {
+      sell_out: Object.fromEntries(
+        ['clasica', 'rebate', 'cuota_clasica_3', 'cuota_clasica_12'].map((k) => [k, { monto_unit: 1000, campana_ids: [5] }]),
+      ),
+      markups_sell_in: {},
+      markups_sell_in_out: { clasica: 12, rebate: 6, cuota_clasica_3: 3, cuota_clasica_12: 4 },
+    },
+  };
+
+  it('shows "c/ SO" under the Clásica and Rebate markups', async () => {
+    const fila = await renderFila(CON_ML);
+
+    const precio = within(fila).getByText('$90.000').closest('td');
+    expect(within(precio).getByText('c/ SO: 12,00 %')).toBeInTheDocument();
+    expect(within(precio).getByText('c/ SO: 6,00 %').closest('.clasica-rebate-resumen')).not.toBeNull();
+  });
+
+  it('shows "c/ SO" under each instalment markup in the Cuotas view', async () => {
+    await renderFila(CON_ML);
+    await act(async () => {
+      screen.getByRole('button', { name: 'Normal' }).click();
+    });
+
+    const fila = screen.getByText('Con precios ML').closest('tr');
+    expect(within(fila).getByText('$99.000').closest('td')).toHaveTextContent('c/ SO: 3,00 %');
+    expect(within(fila).getByText('$120.000').closest('td')).toHaveTextContent('c/ SO: 4,00 %');
   });
 
   it('shows the empty marker, never "undefined", for a row without a cost', async () => {

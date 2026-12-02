@@ -16,8 +16,10 @@ already is the "c/ sell in" one; with sell out, `(limpio + sell out - costo SI) 
 the list cost when the product has no costo SI step, Q1).
 
 Store scope: each key reads the campaigns of the channel its price
-sells through, `gremio` and `sugerido` the off-ML one (`fuera`), `web_transf` Tienda Nube (`tn`). A campaign with
-the default reach (every channel) applies to every key; one narrowed to ML stores applies to none. A percentage of
+sells through, `gremio` and `sugerido` the off-ML one (`fuera`), `web_transf` Tienda Nube (`tn`), and the ML prices
+(`CLAVES_ML`: Clásica, Rebate, the instalments; owner 2026-12-02 "a. En todo") an ML sale without an official store.
+A campaign with the default reach (every channel) applies to every key; one narrowed to ML official stores applies
+to none (owner 2026-12-02, "b. No"). A percentage of
 price campaign takes each key's OWN price with VAT as its base, never a shared one.
 """
 
@@ -36,10 +38,23 @@ CLAVE_GREMIO = "gremio"
 CLAVE_SUGERIDO = "sugerido"
 CLAVE_WEB_TRANSF = "web_transf"
 
+# The ML prices, under the keys Productos records them with (`costo_ppp_service`): Clásica, Rebate, the instalments.
+CLAVES_ML = ("clasica", "rebate", "cuota_clasica_3", "cuota_clasica_6", "cuota_clasica_9", "cuota_clasica_12")
+
 _FUERA = "fuera"
 _TN = "tn"
-CONTEXTOS_TIENDA: Dict[str, List[ContextoMarkup]] = {_FUERA: [(_FUERA, None)], _TN: [(_TN, None)]}
-CONTEXTO_DE_CLAVE: Dict[str, str] = {CLAVE_GREMIO: _FUERA, CLAVE_SUGERIDO: _FUERA, CLAVE_WEB_TRANSF: _TN}
+_ML = "ml"
+CONTEXTOS_TIENDA: Dict[str, List[ContextoMarkup]] = {
+    _FUERA: [(_FUERA, None)],
+    _TN: [(_TN, None)],
+    _ML: [(_ML, None)],
+}
+CONTEXTO_DE_CLAVE: Dict[str, str] = {
+    CLAVE_GREMIO: _FUERA,
+    CLAVE_SUGERIDO: _FUERA,
+    CLAVE_WEB_TRANSF: _TN,
+    **{clave: _ML for clave in CLAVES_ML},
+}
 
 
 @dataclass(frozen=True)

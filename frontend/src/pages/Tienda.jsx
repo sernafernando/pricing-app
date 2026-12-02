@@ -1617,6 +1617,7 @@ export default function Tienda() {
                             {p.markup.toFixed(2)}%
                           </div>
                         )}
+                        <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'clasica')} markupKey="clasica" />
                         {/* A price without a known cost: its markup is unknown, never a figure (§7). */}
                         {(p.markup === null || p.markup === undefined) && p.precio_lista_ml ? (
                           <div className="markup-display text-muted" title="Sin costo en pesos: no se calcula el markup">
@@ -1635,6 +1636,7 @@ export default function Tienda() {
                                 {p.markup_rebate.toFixed(2)}%
                               </div>
                             )}
+                            <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'rebate')} markupKey="rebate" />
                             <div className={`clasica-out-of-cards ${p.out_of_cards ? 'is-out' : 'is-in'}`}>
                               {p.out_of_cards ? <Ban size={12} aria-hidden="true" /> : <CreditCard size={12} aria-hidden="true" />}
                               <span>{p.out_of_cards ? 'Out of Cards' : 'En cards'}</span>
@@ -2110,6 +2112,7 @@ export default function Tienda() {
                                   {p.markup_3_cuotas.toFixed(2)}%
                                 </div>
                               )}
+                              <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'cuota_clasica_3')} markupKey="cuota_clasica_3" />
                             </div>
                           )}
                         </td>
@@ -2143,6 +2146,7 @@ export default function Tienda() {
                                   {p.markup_6_cuotas.toFixed(2)}%
                                 </div>
                               )}
+                              <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'cuota_clasica_6')} markupKey="cuota_clasica_6" />
                             </div>
                           )}
                         </td>
@@ -2176,6 +2180,7 @@ export default function Tienda() {
                                   {p.markup_9_cuotas.toFixed(2)}%
                                 </div>
                               )}
+                              <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'cuota_clasica_9')} markupKey="cuota_clasica_9" />
                             </div>
                           )}
                         </td>
@@ -2209,6 +2214,7 @@ export default function Tienda() {
                                   {p.markup_12_cuotas.toFixed(2)}%
                                 </div>
                               )}
+                              <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'cuota_clasica_12')} markupKey="cuota_clasica_12" />
                             </div>
                           )}
                         </td>

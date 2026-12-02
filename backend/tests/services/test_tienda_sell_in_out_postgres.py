@@ -188,6 +188,22 @@ def test_the_extra_profit_uses_the_tienda_net_never_the_ml_one(engine, mundo):
     }
 
 
+def test_the_ml_columns_read_the_ml_campaigns_of_a_sale_without_an_official_store(engine, mundo):
+    # Owner (2026-12-02, "a. En todo"): Clásica, Rebate and the instalments show "c/ SO" too, read on the ML
+    # channel like Productos; "b. No": a campaign of an ML official store only (C) stays out of Tienda. A
+    # percentage of price campaign takes the ML list price as its base, as Productos. Nets 55000 / 52000 / 50000.
+    ml = {"clasica": 55000.0, "rebate": 52000.0, "cuota_clasica_3": 50000.0}
+    precios = {**PRECIOS, **{k: PrecioTienda(con_iva=90000.0, limpio=v) for k, v in ml.items()}}
+
+    sio = _sell_in_out(engine, precios=precios)
+
+    assert {k: (sio.sell_out[k].monto_unit, sio.sell_out[k].campana_ids) for k in ml} == {
+        k: (1000.0, [mundo["A"]]) for k in ml
+    }
+    assert {k: sio.markups_sell_in_out[k] for k in ml} == {"clasica": 12.0, "rebate": 6.0, "cuota_clasica_3": 2.0}
+    assert sio.sell_out[CLAVE_GREMIO].monto_unit == 4195.0  # the off-ML keys are unchanged
+
+
 def test_a_key_without_a_price_has_no_markup_and_no_sell_out(engine, mundo):
     sio = _sell_in_out(engine, precios={**PRECIOS, CLAVE_SUGERIDO: None})
 
