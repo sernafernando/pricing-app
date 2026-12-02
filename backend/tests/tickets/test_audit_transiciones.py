@@ -22,6 +22,7 @@ from pathlib import Path
 from sqlalchemy import create_engine
 
 from app.core.database import Base
+from tests.conftest import _patch_pg_types_for_sqlite
 from app.models.usuario import Usuario, RolUsuario, AuthProvider
 from app.core.security import get_password_hash
 from app.tickets.models.historial_ticket import HistorialTicket
@@ -214,6 +215,9 @@ class TestStandaloneScriptExecution:
         db_path = tmp_path / "audit_standalone.db"
         db_url = f"sqlite:///{db_path}"
         tmp_engine = create_engine(db_url)
+        # Patch right here, not only through the session `engine` fixture: a Postgres world earlier in this
+        # worker may have put the real types back (e.g. `costo_si_overrides` ARRAY) and left them.
+        _patch_pg_types_for_sqlite()
         Base.metadata.create_all(bind=tmp_engine)
         tmp_engine.dispose()
 
