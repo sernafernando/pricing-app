@@ -952,7 +952,7 @@ def obtener_filtros_disponibles_fuera(
 
     params = {"from_date": fecha_desde.isoformat(), "to_date": (fecha_hasta + timedelta(days=1)).isoformat()}
 
-    base_where = "WHERE fecha_venta BETWEEN :from_date AND :to_date"
+    base_where = "WHERE fecha_venta BETWEEN :from_date AND :to_date AND agregado_no_cuadra_at IS NULL"
     filtros_extra = ""
 
     if sucursal:

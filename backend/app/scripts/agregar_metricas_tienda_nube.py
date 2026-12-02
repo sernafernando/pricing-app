@@ -32,7 +32,7 @@ from types import SimpleNamespace
 
 from app.core.database import SessionLocal
 from app.services import ventas_gbp_costo_si as costo_si_gbp
-from app.services.ventas_fuera_gbp.lineas import FilaVenta, filas_de_lineas
+from app.services.ventas_fuera_gbp.lineas import fila_a_escribir, filas_de_lineas
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.models.pricing_constants import PricingConstants
 
@@ -193,21 +193,6 @@ def obtener_lineas_tienda_nube(db: Session, from_date, to_date, transacciones: O
     return lineas
 
 
-def _fila(fila: FilaVenta) -> SimpleNamespace:
-    """A row to write: the describing line's columns with the row's amounts, cost and combo marks."""
-    return SimpleNamespace(
-        **{
-            **fila.linea._mapping,
-            "monto_total": fila.monto_total,
-            "monto_unitario": fila.monto_unitario,
-            "costo_total": fila.costo_total,
-            "costo_unitario": fila.costo_unitario,
-            "es_combo": fila.es_combo,
-            "combo_group_id": fila.linea.it_transaction if fila.es_combo else None,
-        }
-    )
-
-
 def obtener_ventas_tienda_nube(db: Session, from_date, to_date, transacciones: Optional[list[int]] = None):
     """The rows the metrics store for the Tienda Nube documents of the period (`ventas_fuera_gbp.lineas`, the rule of
     the por fuera metrics): a combo is one row at the combo price, every other line its own row at its own amount;
@@ -217,7 +202,7 @@ def obtener_ventas_tienda_nube(db: Session, from_date, to_date, transacciones: O
     (`costo_si.despues.metricas_fuera_tn`) that re-costs the stored rows of one product.
     """
     lineas = obtener_lineas_tienda_nube(db, from_date, to_date, transacciones)
-    filas = [_fila(f) for f in filas_de_lineas(lineas)]
+    filas = [fila_a_escribir(f) for f in filas_de_lineas(lineas)]
     costo_si_gbp.avisar_combos_parciales(db, lineas, origen="ventas_tienda_nube")
     costo_si_gbp.avisar_costos_desconocidos(filas, origen="ventas_tienda_nube")
     return filas

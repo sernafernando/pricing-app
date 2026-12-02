@@ -20,7 +20,12 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateTable
 
-from app.api.endpoints.rentabilidad_fuera import buscar_productos_fuera, obtener_rentabilidad_fuera
+from app.api.endpoints import rentabilidad_fuera
+from app.api.endpoints.rentabilidad_fuera import (
+    buscar_productos_fuera,
+    obtener_filtros_disponibles_fuera,
+    obtener_rentabilidad_fuera,
+)
 from app.api.endpoints.rentabilidad_tienda_nube import obtener_rentabilidad_tienda_nube
 from app.models.offset_ganancia import OffsetGanancia
 from app.models.offset_grupo_consumo import OffsetGrupoConsumo
@@ -327,3 +332,32 @@ def test_fuera_rows_flagged_as_not_adding_up_are_left_out(db: Session) -> None:
         q="NOCUADRA", fecha_desde=DESDE, fecha_hasta=HASTA, sucursal=None, vendedor=None, db=db, current_user=_user()
     )
     assert found == []
+
+
+def test_fuera_filter_options_do_not_offer_values_that_only_flagged_rows_hold(db: Session, monkeypatch) -> None:
+    # brand visibility reads stock tables this schema does not have; brands are not what this test checks
+    monkeypatch.setattr(rentabilidad_fuera, "filter_visible_brands", lambda db, marcas, keep: marcas)
+    db.execute(
+        text(
+            "INSERT INTO ventas_fuera_ml_metricas (it_transaction, fecha_venta, item_id, codigo, descripcion, marca, "
+            "categoria, cantidad, signo, monto_total, costo_total, agregado_no_cuadra_at) VALUES (901, "
+            "'2026-01-15 12:00:00', 1901, 'OCULTA', 'Producto', 'ACME', 'SOLO_OCULTA', 1, 1, 10, 1, "
+            "'2026-12-02 10:00:00')"
+        )
+    )
+    db.commit()
+
+    filtros = obtener_filtros_disponibles_fuera(
+        fecha_desde=DESDE,
+        fecha_hasta=HASTA,
+        sucursal=None,
+        vendedor=None,
+        marcas=None,
+        categorias=None,
+        subcategorias=None,
+        db=db,
+        current_user=_user(),
+    )
+
+    assert "SOLO_OCULTA" not in filtros["categorias"]
+    assert "Cat" in filtros["categorias"]

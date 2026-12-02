@@ -24,6 +24,8 @@ combo components), `costo_unitario` and `costo_total` (its own cost, Costo D inc
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from dataclasses import dataclass
 from decimal import Decimal
 from itertools import groupby
@@ -125,3 +127,19 @@ def monto_por_documento(lineas: Iterable[Any]) -> dict[int, Decimal]:
     for ct, grupo in groupby(sorted(lineas, key=lambda ln: ln.ct_transaction), key=lambda ln: ln.ct_transaction):
         total[ct] = sum((_monto(ln) for ln in grupo), _CERO)
     return total
+
+
+def fila_a_escribir(fila: FilaVenta) -> SimpleNamespace:
+    """A metrics row to write (por fuera and Tienda Nube crons): the describing line's columns with the row's amounts,
+    cost and combo marks. The line is a SQL row (`_mapping`)."""
+    return SimpleNamespace(
+        **{
+            **fila.linea._mapping,
+            "monto_total": fila.monto_total,
+            "monto_unitario": fila.monto_unitario,
+            "costo_total": fila.costo_total,
+            "costo_unitario": fila.costo_unitario,
+            "es_combo": fila.es_combo,
+            "combo_group_id": fila.linea.it_transaction if fila.es_combo else None,
+        }
+    )

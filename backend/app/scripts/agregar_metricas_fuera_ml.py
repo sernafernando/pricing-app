@@ -34,7 +34,7 @@ from types import SimpleNamespace
 from app.core.database import SessionLocal
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.ventas_fuera_gbp.guardia import Descuadre, verificar_documentos
-from app.services.ventas_fuera_gbp.lineas import FilaVenta, filas_de_lineas, monto_por_documento
+from app.services.ventas_fuera_gbp.lineas import fila_a_escribir, filas_de_lineas, monto_por_documento
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 
 
@@ -227,25 +227,10 @@ def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
     return lineas
 
 
-def _fila(fila: FilaVenta) -> SimpleNamespace:
-    """A row to write: the describing line's columns with the row's amounts, cost and combo marks."""
-    return SimpleNamespace(
-        **{
-            **fila.linea._mapping,
-            "monto_total": fila.monto_total,
-            "monto_unitario": fila.monto_unitario,
-            "costo_total": fila.costo_total,
-            "costo_unitario": fila.costo_unitario,
-            "es_combo": fila.es_combo,
-            "combo_group_id": fila.linea.it_transaction if fila.es_combo else None,
-        }
-    )
-
-
 def filas_ventas_fuera_ml(db: Session, lineas: list) -> list[SimpleNamespace]:
     """The rows of `lineas` (`ventas_fuera_gbp.lineas`): a combo is one row at the combo price, every other line its
     own row; unknown costs and partly broken-down combos are logged."""
-    filas = [_fila(f) for f in filas_de_lineas(lineas)]
+    filas = [fila_a_escribir(f) for f in filas_de_lineas(lineas)]
     costo_si_gbp.avisar_combos_parciales(db, lineas, origen="ventas_fuera_ml")
     costo_si_gbp.avisar_costos_desconocidos(filas, origen="ventas_fuera_ml")
     return filas
