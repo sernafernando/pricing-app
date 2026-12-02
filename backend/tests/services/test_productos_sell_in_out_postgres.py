@@ -181,7 +181,7 @@ class TestNoSellIn:
         payload = _payload(engine)
 
         assert payload.model_dump() == {
-            "sell_out": {"monto_unit": 500.0, "campana_ids": [cid]},
+            "sell_out": {"monto_unit": 500.0, "campana_ids": [cid], "topes": []},
             "markups_sell_in": {},  # D1: never filled
             "markups_sell_in_out": {
                 "clasica": round((60000 + 500 - 50000) / 50000 * 100, 2),
@@ -363,6 +363,38 @@ class TestCostoSi:
         _recompute_sell_out(engine, cid)
 
         assert _payload(engine).sell_out.monto_unit == 5.0
+
+    def test_a_unit_cap_shows_the_units_sold_and_the_cap(self, engine):
+        # Owner (2026-12-02, "c. mostrar las unidades vendidas y las que totalizan el so, o la cantidad que quedan
+        # con s.o."): a capped campaign carries what it sold against its cap; an uncapped one carries nothing.
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        topada = so.campana(engine, [gid], monto_unit="10.00", tope_unidades=62)
+        libre = so.campana(engine, [gid], monto_unit="20.00")
+        si.venta(engine, "fuera", ROUTER, 60, D(2026, 11, 5))
+        _recompute_sell_out(engine, topada, libre)
+
+        topes = _payload(engine).sell_out.topes
+
+        assert [t.model_dump() for t in topes] == [
+            {
+                "campana_id": topada,
+                "tope_unidades": 62,
+                "vendidas": 60,
+                "tope_monto": None,
+                "monto_restante": None,
+                "moneda": "ARS",
+            }
+        ]
+
+    def test_a_money_cap_shows_what_is_left_of_it(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.campana(engine, [gid], monto_unit="10.00", tope_monto="25.00")
+        si.venta(engine, "fuera", ROUTER, 2, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        (tope,) = _payload(engine).sell_out.topes
+
+        assert (tope.tope_monto, tope.monto_restante, tope.vendidas) == (25.0, 5.0, 2)
 
     def test_a_product_with_its_own_amount_shows_it_and_the_others_the_campaign_one(self, engine):
         # T22b S25: a grouped campaign, the router with its own amount, the switch with the campaign's.

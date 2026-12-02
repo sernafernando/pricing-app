@@ -10,11 +10,25 @@ from typing import Dict, List, Optional
 from pydantic import BaseModel
 
 
+class TopeSellOut(BaseModel):
+    """Where a capped campaign stands today (owner 2026-12-02, "c. mostrar las unidades vendidas y las que totalizan
+    el so, o la cantidad que quedan con s.o."): units credited against its unit cap, and its money cap and what is
+    left of it, in the campaign's currency. Read on the counter the price is shown for (per-store caps)."""
+
+    campana_id: int
+    tope_unidades: Optional[int]
+    vendidas: int
+    tope_monto: Optional[float]
+    monto_restante: Optional[float]
+    moneda: str
+
+
 class SellOutProducto(BaseModel):
     """The campaigns that would credit the next unit sold today."""
 
     monto_unit: Optional[float]  # ARS per unit, without VAT; None when a rate or base is missing
     campana_ids: List[int]
+    topes: List[TopeSellOut] = []  # one per taken campaign with a cap, in `campana_ids` order
 
 
 class SellInOutProducto(BaseModel):

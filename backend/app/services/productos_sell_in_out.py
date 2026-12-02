@@ -50,7 +50,7 @@ from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
 from app.models.sell_out import SellOutCampana, SellOutCampanaItem, SellOutConsumo
-from app.schemas.sell_in_out_producto import SellInOutProducto, SellOutProducto
+from app.schemas.sell_in_out_producto import SellInOutProducto, SellOutProducto, TopeSellOut
 from app.services.costo_si import lote as costo_si_lote, overrides_vigentes, so
 from app.services.pricing_calculator import convertir_a_pesos, moneda_de
 from app.services.sell_in.bonos import tasas_bna_por_fecha
@@ -100,6 +100,7 @@ class _Campana:
     campana: SellOutCampana
     monto_libre: Optional[Decimal]  # money cap left, campaign currency; None: no money cap
     montos_item: Dict[int, Decimal]  # item_id -> its own amount per unit in the campaign (T22b)
+    vendidas: int = 0  # units credited on the counter its cap is read on (`_estado_cap`)
 
 
 class SellInOutMarkups:
@@ -182,12 +183,15 @@ class SellInOutBatch:
         self, item_id: int, campanas: List[_Campana], iva: Optional[Decimal], base: dict
     ) -> Optional[SellOutProducto]:
         tomadas: List[SellOutCampana] = []
+        topes: List[TopeSellOut] = []
         total: Optional[Decimal] = Decimal(0)
         for x in campanas:
             c = x.campana
             if any(not (p.acumulable and c.acumulable) for p in tomadas):
                 continue  # an earlier non-stackable campaign holds the unit (asignacion module docstring)
             tomadas.append(c)
+            if c.tope_unidades is not None or c.tope_monto is not None:
+                topes.append(_tope_de(x))
             try:
                 credito = asignacion.credito_unitario(
                     c, self.hoy, iva, base.get(c.base_porcentaje), self.bna, monto_item=x.montos_item.get(item_id)
@@ -202,7 +206,21 @@ class SellInOutBatch:
             total += monto if c.moneda == "ARS" else cents(monto * tasa)
         if not tomadas:
             return None
-        return SellOutProducto(monto_unit=None if total is None else float(total), campana_ids=[c.id for c in tomadas])
+        return SellOutProducto(
+            monto_unit=None if total is None else float(total), campana_ids=[c.id for c in tomadas], topes=topes
+        )
+
+
+def _tope_de(x: _Campana) -> TopeSellOut:
+    c = x.campana
+    return TopeSellOut(
+        campana_id=c.id,
+        tope_unidades=c.tope_unidades,
+        vendidas=x.vendidas,
+        tope_monto=None if c.tope_monto is None else float(c.tope_monto),
+        monto_restante=None if x.monto_libre is None else float(x.monto_libre),
+        moneda=c.moneda,
+    )
 
 
 def resolver_sell_in_out_batch(
@@ -316,13 +334,13 @@ def _campanas_vigentes(
             if contextos is not None and not alcanza_alguno(scope, contextos):
                 agotadas.add(c.id)
                 continue
-            activa, libre = _cap_campana(
+            activa, libre, vendidas = _cap_campana(
                 c, scope, contextos, usado_global.get(c.id, (0, Decimal(0))), usado_por_target.get(c.id, {})
             )
             if not activa:
                 agotadas.add(c.id)  # the cap is used up: this campaign credits nothing more
                 continue
-            vigentes[c.id] = _Campana(c, libre, {})
+            vigentes[c.id] = _Campana(c, libre, {}, vendidas)
         if c.id in vigentes and item_id is not None:
             vigentes[c.id].montos_item[item_id] = Decimal(monto_item)
     return {item: [vigentes[c] for c in sorted(cs) if c in vigentes] for item, cs in por_item.items()}
@@ -334,9 +352,9 @@ def _cap_campana(
     contextos: Optional[Sequence[ContextoMarkup]],
     usado_global: Tuple[int, Decimal],
     usado_target: Dict[TargetKey, Tuple[int, Decimal]],
-) -> Tuple[bool, Optional[Decimal]]:
-    """Whether the campaign still credits a next unit under `contextos`, and the money left to show."""
-    return _cap_restante(
+) -> Tuple[bool, Optional[Decimal], int]:
+    """Whether the campaign still credits a next unit under `contextos`, the money left and the units sold to show."""
+    return _estado_cap(
         tope_unidades=c.tope_unidades,
         tope_monto=None if c.tope_monto is None else Decimal(c.tope_monto),
         scope=scope,
@@ -356,20 +374,42 @@ def _cap_restante(
     usado_target: Dict[TargetKey, Tuple[int, Decimal]],
 ) -> Tuple[bool, Optional[Decimal]]:
     """Shared / global pool, or per-target: active while any matching context still has room."""
+    activa, libre, _ = _estado_cap(
+        tope_unidades=tope_unidades,
+        tope_monto=tope_monto,
+        scope=scope,
+        contextos=contextos,
+        usado_global=usado_global,
+        usado_target=usado_target,
+    )
+    return activa, libre
 
-    def _desde(unidades: int, monto: Decimal) -> Tuple[bool, Optional[Decimal]]:
+
+def _estado_cap(
+    *,
+    tope_unidades: Optional[int],
+    tope_monto: Optional[Decimal],
+    scope: Optional[Scope],
+    contextos: Optional[Sequence[ContextoMarkup]],
+    usado_global: Tuple[int, Decimal],
+    usado_target: Dict[TargetKey, Tuple[int, Decimal]],
+) -> Tuple[bool, Optional[Decimal], int]:
+    """`_cap_restante` plus the units sold on the counter read: the global pool, or per target the one with the
+    most units left among those still active."""
+
+    def _desde(unidades: int, monto: Decimal) -> Tuple[bool, Optional[Decimal], int]:
         libre = None if tope_monto is None else tope_monto - monto
         if (tope_unidades is not None and tope_unidades <= unidades) or (libre is not None and libre <= 0):
-            return False, libre
-        return True, libre
+            return False, libre, unidades
+        return True, libre, unidades
 
     if contextos is None or scope is None or scope.tope_compartido:
         return _desde(*usado_global)
 
     matching = [(canal, store_id) for canal, store_id in contextos if alcanza(scope, canal, store_id)]
     if not matching:
-        return False, None if tope_monto is None else Decimal(0)
-    mejores: List[Tuple[bool, Optional[Decimal]]] = []
+        return False, None if tope_monto is None else Decimal(0), 0
+    mejores: List[Tuple[bool, Optional[Decimal], int]] = []
     for canal, store_id in matching:
         key = target_key(canal, store_id)
         if key is None:
@@ -377,9 +417,9 @@ def _cap_restante(
         mejores.append(_desde(*usado_target.get(key, (0, Decimal(0)))))
     activas = [m for m in mejores if m[0]]
     if not activas:
-        return False, None if tope_monto is None else Decimal(0)
+        return False, None if tope_monto is None else Decimal(0), 0
     libres = [m[1] for m in activas if m[1] is not None]
-    return True, (max(libres) if libres else None)
+    return True, (max(libres) if libres else None), min(m[2] for m in activas)
 
 
 def _uso_sell_out_por_target(db: Session, campana_ids: List[int]) -> Dict[int, Dict[TargetKey, Tuple[int, Decimal]]]:

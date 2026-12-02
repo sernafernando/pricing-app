@@ -160,3 +160,39 @@ describe('SellInOutLine — sell out markup companion line (D1: markups over cos
     });
   });
 });
+
+// Owner (2026-12-02, "c. mostrar las unidades vendidas y las que totalizan el so, o la cantidad que quedan con s.o."):
+// a capped campaign shows where it stands next to the "c/ SO" line.
+describe('SellInOutLine — cap of a campaign', () => {
+  const conTopes = (topes, campanaIds = [244]) => ({
+    sell_out: { monto_unit: 621300, campana_ids: campanaIds, topes },
+    markups_sell_in_out: { gremio: 30 },
+  });
+  const tope = (extra) => ({ campana_id: 244, tope_unidades: null, vendidas: 0, tope_monto: null, monto_restante: null, moneda: 'USD', ...extra });
+
+  it('shows the units sold against a unit cap', () => {
+    render(<SellInOutLine sellInOut={conTopes([tope({ tope_unidades: 62, vendidas: 60 })])} markupKey="gremio" />);
+
+    expect(screen.getByText('vendidas 60 / tope 62')).toHaveAttribute('title', 'Campaña #244: quedan 2 u con sell out');
+  });
+
+  it('shows what is left of a money cap, in the campaign currency', () => {
+    render(<SellInOutLine sellInOut={conTopes([tope({ tope_monto: 23560, monto_restante: 760, vendidas: 60 })])} markupKey="gremio" />);
+
+    expect(screen.getByText('quedan USD 760,00 de USD 23.560,00')).toBeInTheDocument();
+  });
+
+  it('names each campaign when several are capped', () => {
+    const topes = [tope({ tope_unidades: 62, vendidas: 60 }), tope({ campana_id: 250, tope_unidades: 10, vendidas: 1 })];
+    render(<SellInOutLine sellInOut={conTopes(topes, [244, 250])} markupKey="gremio" />);
+
+    expect(screen.getByText('#244 vendidas 60 / tope 62')).toBeInTheDocument();
+    expect(screen.getByText('#250 vendidas 1 / tope 10')).toBeInTheDocument();
+  });
+
+  it('adds nothing for an uncapped campaign', () => {
+    render(<SellInOutLine sellInOut={conTopes([])} markupKey="gremio" />);
+
+    expect(screen.queryByText(/tope|quedan/)).not.toBeInTheDocument();
+  });
+});
