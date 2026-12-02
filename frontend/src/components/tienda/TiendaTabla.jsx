@@ -76,7 +76,7 @@ export default function TiendaTabla({
   }, [presetPendiente, onPresetPendiente]);
   const { dense, toggleDense } = useRowDensity(DENSITY_KEY);
 
-  const columns = buildTiendaColumns({ ...ctx, productos });
+  const columns = buildTiendaColumns({ ...ctx, productos, densa: dense });
   // "Predeterminado": today's Normal columns; the instalments are listed but off.
   const columnLayout = layoutView(layoutStore, columns, CUOTAS_OCULTAS);
 

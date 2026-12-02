@@ -16,7 +16,8 @@ const CUOTAS = ['3', '6', '9', '12'];
 /**
  * @param {object} ctx The page's cell context (see `Tienda.jsx` `cellCtx`) plus the table's own inputs:
  *   `productos`, `productosSeleccionados`, `seleccionarTodos`, `toggleSeleccion` (useTiendaSelection),
- *   `puedeVerWebTarjeta` and `vistaModoPrecioGremioUSD`. Every column is returned; the column picker
+ *   `puedeVerWebTarjeta`, `vistaModoPrecioGremioUSD` and `densa` ("Filas finas": each cell shows one line, its
+ *   other lines in a tooltip). Every column is returned; the column picker
  *   (`layoutView`) decides which show, in which order and how wide. Keys are stable: saved layouts use them.
  */
 export function buildTiendaColumns(ctx) {
@@ -62,12 +63,12 @@ export function buildTiendaColumns(ctx) {
 
   return [
     codigo,
-    { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} /> },
+    { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} ctx={ctx} /> },
     { key: 'marca', header: 'Marca', group: 'Producto', width: 100, sortable: true, render: (p) => p.marca },
     { key: 'stock', header: 'Stock', group: 'Producto', width: 70, align: 'right', sortable: true, render: (p) => p.stock },
     price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110),
     price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
-    price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} />, 140),
+    price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} ctx={ctx} />, 140),
     price('precio_sugerido', 'Precio Sugerido', 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
     price('precio_gremio', `Precio Gremio ${vistaModoPrecioGremioUSD ? 'USD' : 'ARS'}`, 'Lista', (p) => <GremioCell p={p} ctx={ctx} />, 160),
     price('web_transf', 'Web Transf.', 'Web', (p) => <WebTransfCell p={p} ctx={ctx} />, 160),
