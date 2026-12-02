@@ -1,7 +1,7 @@
 """combo_componentes_historial: the dated history of the combo bill of materials
 
 Revision ID: 20261210_combo_componentes_historial
-Revises: 20261209_sale_order_header_borrado_en_gbp
+Revises: 20261220_commercial_transactions_borrado_en_gbp
 Create Date: 2026-12-02
 
 Owner rule L0212-gbp-18 (handoffs/vpf-pdf-metricas-tarea.md): a stored sale is re-costed only by a cost change in force
@@ -13,6 +13,9 @@ the costo SI follow-ups). This table keeps every version of each (combo, compone
 - the table, with the current bill of materials as versions in force since always (`desde` NULL);
 - a row trigger on `combo_componentes` that opens a version dated `CURRENT_DATE` on every insert or change and closes
   the old one that day (frozen copy of `app.services.combos.historial`).
+
+Chained after `20261220_commercial_transactions_borrado_en_gbp` (#2447). Merge order: #2445 -> #2447 -> this PR
+(#2452) -> #2448, which re-chains onto this revision.
 
 Data: inserts only (one history row per current pair, ~thousands); `combo_componentes` itself is not changed.
 
@@ -27,7 +30,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261210_combo_componentes_historial"
-down_revision: Union[str, None] = "20261209_sale_order_header_borrado_en_gbp"
+down_revision: Union[str, None] = "20261220_commercial_transactions_borrado_en_gbp"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

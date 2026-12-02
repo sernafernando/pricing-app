@@ -85,7 +85,7 @@ def _historia(engine: Engine) -> list:
 
 def test_revises_the_main_head_and_is_the_only_head() -> None:
     module = _module()
-    assert (module.revision, module.down_revision) == (_REVISION, "20261209_sale_order_header_borrado_en_gbp")
+    assert (module.revision, module.down_revision) == (_REVISION, "20261220_commercial_transactions_borrado_en_gbp")
     script = ScriptDirectory.from_config(Config(os.path.join(_BACKEND, "alembic.ini")))
     heads = script.get_heads()
     assert len(heads) == 1
