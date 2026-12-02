@@ -35,6 +35,7 @@ from tests.scripts.test_metricas_fuera_tn_costo_si_postgres import (
     STUBS,
     TABLAS,
     _mundo,
+    _paso,
     _run,
 )
 from tests.services.sell._schema import throwaway_schema
@@ -396,6 +397,111 @@ def test_a_note_row_keeps_its_copied_cost_and_the_document_is_listed_as_a_possib
     assert doc.despues.costo == doc.antes.costo
     assert doc.dobles == [reparar.PosibleDoble(nota, Decimal("6000.00"), reparar.MOTIVO_NOTA)]
     assert _costos(db, ct)[nota][1] == Decimal("6000.00")
+
+
+def test_the_six_documents_the_owner_approved_are_known_by_their_transaction() -> None:
+    """Owner L0212-gbp-19: only these 6 documents get their double-counted cost fixed."""
+    assert reparar.DOBLES_APROBADOS == frozenset({659109, 679379, 931324, 937815, 938097, 958501})
+
+
+def test_an_approved_note_row_drops_its_copied_cost_so_the_document_counts_it_once(engine: Engine, db: Session) -> None:
+    """Owner L0212-gbp-19 (prod ct 659109 / 679379): the copied note-row cost becomes NULL ("sin costo", never 0), so
+    the document's cost is the priced line's cost once."""
+    ct, nb, nota = _nota_inflada(engine, db, "6000")
+
+    plan = reparar.planificar(db, *OCTUBRE, dobles_aprobados=frozenset({ct}))
+    reparar.aplicar(db, plan, AHORA)
+
+    ((doc),) = plan.documentos
+    assert doc.despues.costo == doc.antes.costo - Decimal("6000")
+    assert doc.dobles == []
+    assert [(c.it_transaction, c.antes, c.despues, c.motivo) for c in doc.costos] == [
+        (nota, Decimal("6000.00"), None, reparar.MOTIVO_DOBLE)
+    ]
+    assert _costos(db, ct)[nota] == (Decimal("0.00"), None, None, None, None)
+
+
+def test_an_approved_rewritten_row_takes_costo_si_on_the_sale_date_instead_of_its_stored_cost(
+    engine: Engine, db: Session
+) -> None:
+    """Owner L0212-gbp-19 (prod ct 931324, 937815, 938097, 958501): the rewritten row's stored cost may also cover lines
+    that now have their own row, so it takes costo SI on the sale date; documents not approved keep it."""
+    ct, (cabecera, *_) = _venta(engine, _combo_gbp(COMBO, [(NB, "1", "30000"), (MOUSE, "2", "0")]))
+    cron_fuera.agregar(db, DESDE, HASTA)
+    (costo_si,) = db.execute(
+        text("SELECT costo_total FROM ventas_fuera_ml_metricas WHERE it_transaction = :i"), {"i": cabecera}
+    ).one()
+    _run(
+        engine,
+        "UPDATE ventas_fuera_ml_metricas SET item_id = NULL, costo_total = 777, costo_unitario = 777, ganancia = 29223"
+        " WHERE it_transaction = :i",
+        i=cabecera,
+    )
+
+    plan = reparar.planificar(db, *OCTUBRE, dobles_aprobados=frozenset({ct}))
+    reparar.aplicar(db, plan, AHORA)
+
+    assert costo_si not in (None, Decimal(0), Decimal(777))
+    assert [(d.antes.costo, d.despues.costo) for d in plan.documentos] == [(Decimal("777.00"), costo_si)]
+    assert (
+        db.execute(
+            text("SELECT costo_total FROM ventas_fuera_ml_metricas WHERE it_transaction = :i"), {"i": cabecera}
+        ).scalar_one()
+        == costo_si
+    )
+
+
+def test_the_dry_run_lists_the_rows_it_adds_and_removes_so_the_totals_reconcile(
+    mundo: dict, engine: Engine, db: Session, capsys: pytest.CaptureFixture
+) -> None:
+    """Verifier (vpfdiseno): besides the rows whose cost changes, the dry-run lists every row the rule adds or removes,
+    with its amount and cost, and totals per kind that add up to the before/after difference."""
+    (sano,) = db.execute(
+        text("SELECT it_transaction FROM ventas_fuera_ml_metricas WHERE ct_transaction = :c"), {"c": mundo["sano"]}
+    ).one()
+    _run(engine, "DELETE FROM ventas_fuera_ml_metricas WHERE it_transaction = :i", i=sano)
+
+    plan = reparar.planificar(db, *OCTUBRE)
+    reparar.imprimir_plan(plan, "DRY-RUN")
+
+    salida = capsys.readouterr().out
+    assert f"fila + it {sano}: $1,000.00 (costo " in salida
+    assert f"fila - it {mundo['vieja']}: $0.00 (costo $1.00)" in salida
+    agregadas = sum((d.agregadas for d in plan.documentos), reparar.Resumen())
+    quitadas = sum((d.quitadas for d in plan.documentos), reparar.Resumen())
+    reescritas = sum((d.reescritas for d in plan.documentos), reparar.Resumen())
+    assert (agregadas.filas, quitadas.filas) == (1, 1)
+    assert plan.total_despues.monto - plan.total_antes.monto == agregadas.monto - quitadas.monto + reescritas.monto
+    assert plan.total_despues.costo - plan.total_antes.costo == agregadas.costo - quitadas.costo + reescritas.costo
+    assert f"Filas agregadas: 1 (monto ${agregadas.monto:,.2f}, costo ${agregadas.costo:,.2f})" in salida
+    assert "Filas quitadas: 1 (monto $0.00, costo $1.00)" in salida
+    assert f"Filas reescritas: monto ${reescritas.monto:,.2f}, costo ${reescritas.costo:,.2f}" in salida
+
+
+def test_a_stored_zero_is_filled_with_costo_si_on_the_sale_date_not_a_later_one(engine: Engine, db: Session) -> None:
+    """Owner L0212-gbp-13 (a sale's cost is a snapshot): a later costo SI change does not reach the repaired row."""
+    ct, (cabecera, *_) = _venta(engine, _combo_gbp(COMBO, [(NB, "1", "30000"), (MOUSE, "2", "0")]))
+    cron_fuera.agregar(db, DESDE, HASTA)
+    (en_la_venta,) = db.execute(
+        text("SELECT costo_total FROM ventas_fuera_ml_metricas WHERE it_transaction = :i"), {"i": cabecera}
+    ).one()
+    _paso(engine, NB, "99", "USD", fecha="2026-11-20", orden=1)  # NB's costo SI changes after the sale
+    _run(
+        engine,
+        "UPDATE ventas_fuera_ml_metricas SET item_id = NULL, costo_total = 0, costo_unitario = 0 WHERE it_transaction = :i",
+        i=cabecera,
+    )
+
+    reparar.aplicar(db, reparar.planificar(db, *OCTUBRE), AHORA)
+    db.rollback()
+
+    assert en_la_venta
+    assert (
+        db.execute(
+            text("SELECT costo_total FROM ventas_fuera_ml_metricas WHERE it_transaction = :i"), {"i": cabecera}
+        ).scalar_one()
+        == en_la_venta
+    )
 
 
 def test_the_dry_run_lists_each_row_whose_cost_the_repair_writes_with_old_new_and_reason(

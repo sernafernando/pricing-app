@@ -6,17 +6,20 @@ notebook plus a free mouse stored as two notebooks). The aggregator now writes a
 and every other line at its own amount (`services/ventas_fuera_gbp/lineas.py`), but it only upserts the rows it
 produces, and only inside its window. This script rewrites, from the same rule, every document of the period whose
 stored rows differ from it in rows, amounts or combo items: rows the rule adds, whose amount changes, or combo rows
-stored with another item (e.g. item NULL) are written (amount, item and costo SI), rows it no longer produces are
-removed, and the other rows are kept as stored, their cost included (a manual one, prod ct 913697). A document whose
-only difference is the cost is not touched, and a rewritten row whose costo SI is unknown today keeps its stored
-known cost (prod ct 335828), never a stored 0: owner, never a cost of 0 for an unknown cost, so it is stored NULL
-("sin costo"). There is no marker of a cost set by hand (`PUT /ventas-fuera-ml/metricas/{id}/costo` writes the cost
-columns only), so a rewritten row whose costo SI is known takes it. Only documents that still have eligible GBP lines
-are touched. The GBP copies (`tb_*`) are only read.
+stored with another item (e.g. item NULL) are written (amount and item), rows it no longer produces are removed, and
+the other rows are kept as stored, their cost included (prod ct 913697). A document whose only difference is the cost
+is not touched.
+
+Costs are written once (owner L0212-gbp-13/14): a rewritten row never changes a stored non-zero cost; only a stored
+NULL or 0 (0 is the old bug: unknown) is filled, with costo SI at the sale date, and stays NULL ("sin costo") when that
+is unknown, never 0. The only exception is the 6 documents the owner approved (L0212-gbp-19, `DOBLES_APROBADOS`), whose
+cost the old aggregator counted twice: their rewritten rows take costo SI at the sale date and a note row's copied cost
+becomes NULL. Only documents that still have eligible GBP lines are touched. The GBP copies (`tb_*`) are only read.
 
     python app/scripts/reparar_combos_metricas_fuera.py [--desde 2025-01-01] [--hasta <today>]
         dry-run (default): per document ct, doc, salesperson, before vs after (rows, Σ monto, Σ costo), each
-        rewritten row whose stored cost differs from costo SI today (old, written, why) and totals; read-only
+        row whose cost it fills with costo SI at the sale date (old, written, why), each row it adds or removes, and
+        totals that reconcile; read-only
         transaction, writes nothing
     ... --apply
         first copies every row of those documents (each one it changes or removes) into
@@ -94,6 +97,23 @@ def _motivo(guardado: Optional[Decimal], escrito: Optional[Decimal]) -> str:
     return "sin costo -> costo SI"
 
 
+# Owner L0212-gbp-19: these documents' cost was counted twice by the old aggregator; the repair counts it once
+# (rewritten rows take costo SI on the sale date, a note row's copied cost becomes NULL). Nothing else beyond 0/NULL.
+DOBLES_APROBADOS = frozenset({659109, 679379, 931324, 937815, 938097, 958501})
+MOTIVO_DOBLE = "doble conteo aprobado (L0212-gbp-19): costo contado una vez"
+
+
+def costo_sin_doble(nuevo: Optional[Decimal], guardado: Optional[Decimal], item_id: Optional[int]) -> Optional[Decimal]:
+    """The cost of a rewritten row of an approved double-counted document: costo SI on the sale date; a row without a
+    product (its stored cost is a copy of another row's) is "sin costo"; otherwise, when costo SI is unknown, the
+    stored non-zero cost is kept. Never 0."""
+    if nuevo is not None:
+        return nuevo
+    if item_id is None:
+        return None
+    return guardado if guardado else None
+
+
 MOTIVO_NOTA = "fila sin producto con costo guardado: puede ser copia del costo de otra fila"
 MOTIVO_PLEGADA = "costo guardado conservado en una fila reescrita: puede cubrir lineas que ahora tienen fila propia"
 
@@ -110,7 +130,7 @@ class PosibleDoble:
 
 @dataclass(frozen=True)
 class CambioCosto:
-    """A rewritten row whose stored cost differs from costo SI today: what it holds, what it gets, why."""
+    """A rewritten row whose cost the repair changes (costo SI at the sale date): what it holds, what it gets, why."""
 
     it_transaction: int
     antes: Optional[Decimal]
@@ -141,6 +161,11 @@ class DocumentoPlan:
     esperado: Decimal  # Σ own qty x price of its eligible lines (post-write guard)
     costos: list[CambioCosto] = field(default_factory=list)
     dobles: list[PosibleDoble] = field(default_factory=list)  # listed for the owner, not changed
+    corrige_doble: bool = False  # an approved double-counted document (DOBLES_APROBADOS)
+    agregadas: Resumen = Resumen()  # rows the rule adds (no stored row)
+    quitadas: Resumen = Resumen()  # stored rows the rule no longer produces
+    reescritas: Resumen = Resumen()  # rows in both: rows rewritten and Σ change of amount and cost (after − before)
+    lineas_filas: list = field(default_factory=list)  # (sign, it, monto, costo) of each added (+) or removed (−) row
 
 
 @dataclass
@@ -158,7 +183,7 @@ class Plan:
         return sum((d.despues for d in self.documentos), Resumen())
 
 
-def planificar(db: Session, desde: date, hasta: date) -> Plan:
+def planificar(db: Session, desde: date, hasta: date, dobles_aprobados: frozenset[int] = DOBLES_APROBADOS) -> Plan:
     """The documents of the period whose stored rows differ from the rule in rows, amounts or combo items (a row added,
     removed, with another amount, or a combo row with another item), with what they hold now and what they will hold.
     Any other row is kept as stored, its cost included (a manual one, or costo SI the follow-ups maintain); a document
@@ -196,15 +221,20 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
         despues = {it: antes[it] for it in conserva}
         costos = []
         conservadas = []
+        corrige_doble = ct in dobles_aprobados
         for it, (monto, costo, fila) in reglas.items():
             if it in despues:
                 continue
             guardado = antes[it][1] if it in antes else None
-            escrito = costo_a_escribir(costo, guardado)
+            if corrige_doble and guardado:
+                escrito, motivo = costo_sin_doble(costo, guardado, fila.item_id), MOTIVO_DOBLE
+            else:
+                escrito = costo_a_escribir(costo, guardado)
+                motivo = _motivo(guardado, escrito)
             despues[it] = (monto, escrito)
             if it in antes and escrito != guardado:
-                costos.append(CambioCosto(it, guardado, escrito, _motivo(guardado, escrito)))
-            elif guardado:
+                costos.append(CambioCosto(it, guardado, escrito, motivo))
+            elif guardado and not corrige_doble:
                 conservadas.append((it, guardado, fila.item_id))
         nuevas_con_costo = any(it not in antes and despues[it][1] for it in reglas)
         dobles = [
@@ -212,6 +242,16 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
             for it, guardado, item_id in conservadas
             if item_id is None or nuevas_con_costo
         ]
+        agregadas = {it: despues[it] for it in despues if it not in antes}
+        quitadas = {it: antes[it] for it in antes if it not in despues}
+        comunes = [it for it in despues if it in antes and despues[it][:2] != antes[it][:2]]
+        reescritas = Resumen(
+            len(comunes),
+            sum((_centavos(despues[it][0]) - _centavos(antes[it][0]) for it in comunes), Decimal(0)),
+            sum(((despues[it][1] or Decimal(0)) - (antes[it][1] or Decimal(0)) for it in comunes), Decimal(0)),
+        )
+        lineas_filas = [("+", it, f[0], f[1]) for it, f in agregadas.items()]
+        lineas_filas += [("-", it, f[0], f[1]) for it, f in quitadas.items()]
         primera = next(iter(reglas.values()))[2]
         plan.documentos.append(
             DocumentoPlan(
@@ -225,6 +265,11 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
                 esperado=esperado[ct],
                 costos=costos,
                 dobles=dobles,
+                corrige_doble=corrige_doble,
+                agregadas=_resumen(agregadas),
+                quitadas=_resumen(quitadas),
+                reescritas=reescritas,
+                lineas_filas=lineas_filas,
             )
         )
     return plan
@@ -249,6 +294,8 @@ def imprimir_plan(plan: Plan, modo: str) -> None:
         print(f"    después {_texto(d.despues)}")
         for c in d.costos:
             print(f"    costo it {c.it_transaction}: {_costo(c.antes)} -> {_costo(c.despues)} ({c.motivo})")
+        for signo, it, monto, costo in d.lineas_filas:
+            print(f"    fila {signo} it {it}: ${monto or 0:,.2f} (costo {_costo(costo)})")
         for p in d.dobles:
             print(f"    doble? it {p.it_transaction}: {_costo(p.costo)} ({p.motivo})")
     antes, despues = plan.total_antes, plan.total_despues
@@ -256,6 +303,18 @@ def imprimir_plan(plan: Plan, modo: str) -> None:
     print(f"Documentos que cambian: {len(plan.documentos)}")
     print(f"Filas con costo revisado: {sum(len(d.costos) for d in plan.documentos)}")
     print(f"Documentos con posible doble conteo (no se cambian): {sum(1 for d in plan.documentos if d.dobles)}")
+    agregadas = sum((d.agregadas for d in plan.documentos), Resumen())
+    quitadas = sum((d.quitadas for d in plan.documentos), Resumen())
+    reescritas = sum((d.reescritas for d in plan.documentos), Resumen())
+    print(f"Filas agregadas: {agregadas.filas} (monto ${agregadas.monto:,.2f}, costo ${agregadas.costo:,.2f})")
+    print(f"Filas quitadas: {quitadas.filas} (monto ${quitadas.monto:,.2f}, costo ${quitadas.costo:,.2f})")
+    print(
+        f"Filas reescritas: monto ${reescritas.monto:,.2f}, costo ${reescritas.costo:,.2f} ({reescritas.filas} filas)"
+    )
+    corregidos = [d for d in plan.documentos if d.corrige_doble]
+    print(f"Documentos con doble conteo corregido (L0212-gbp-19): {len(corregidos)}")
+    for d in corregidos:
+        print(f"    ct {d.ct_transaction}: costo ${d.antes.costo:,.2f} -> ${d.despues.costo:,.2f}")
     print(f"Total antes:   {_texto(antes)}")
     print(f"Total después: {_texto(despues)}")
     print(f"Diferencia: monto ${despues.monto - antes.monto:,.2f}, costo ${despues.costo - antes.costo:,.2f}")
@@ -290,10 +349,16 @@ def aplicar(db: Session, plan: Plan, ahora: datetime, lote: int = LOTE) -> Optio
                 m.it_transaction: m
                 for m in db.query(VentaFueraMLMetrica).filter(VentaFueraMLMetrica.it_transaction.in_(its)).all()
             }
+            sin_doble = {d.ct_transaction for d in documentos if d.corrige_doble}
             for fila in filas:
                 datos = cron.datos_fila(fila, hoy)
                 existente = existentes.get(fila.it_transaction)
-                if existente is not None and existente.costo_total:
+                conserva = existente is not None and bool(existente.costo_total)
+                if conserva and fila.ct_transaction in sin_doble:
+                    # approved double count: `costo_sin_doble` keeps the stored cost only when costo SI is unknown
+                    # and the row has a product; a note row's copied cost becomes NULL
+                    conserva = datos["costo_total"] is None and datos["item_id"] is not None
+                if conserva:
                     for clave in _CAMPOS_DE_COSTO:  # a stored non-zero cost is a snapshot: never rewritten
                         datos.pop(clave)
                     # ganancia and markup follow the new amount with the kept cost
