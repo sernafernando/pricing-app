@@ -138,6 +138,12 @@ class TestWahaClient:
         client.close()
         assert client._http.is_closed
 
+    def test_a_200_that_is_not_json_is_a_waha_error_without_the_body(self) -> None:
+        with pytest.raises(WahaError) as err:
+            _client(lambda r: httpx.Response(200, text="<html>Cliente Uno 5491100000123</html>")).lids("Ventas_General")
+        assert str(err.value) == "WAHA lids: InvalidJSON"
+        assert err.value.__cause__ is None and err.value.__context__ is None
+
     @pytest.mark.parametrize("status", [401, 500])
     def test_an_http_error_says_only_the_status(self, status: int) -> None:
         with pytest.raises(WahaError) as err:

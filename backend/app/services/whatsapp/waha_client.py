@@ -45,7 +45,11 @@ class WahaClient:
             raise WahaError(what, kind=type(exc).__name__) from None
         if response.status_code != 200:
             raise WahaError(what, status=response.status_code) from None
-        return response.json()
+        try:
+            return response.json()
+        except ValueError:  # raised outside the handler: the decode error (which holds the body) is not chained
+            pass
+        raise WahaError(what, kind="InvalidJSON")
 
     def messages_page(self, session: str, *, since: Optional[int], limit: int, offset: int) -> list[dict[str, Any]]:
         """One page of every chat's messages, media not downloaded; `since` = epoch seconds (inclusive)."""
