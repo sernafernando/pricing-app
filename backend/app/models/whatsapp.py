@@ -51,6 +51,7 @@ class WhatsappChat(Base):
     chat_key = Column(String(100), nullable=False)
     jid = Column(String(100), nullable=False)
     peer_phone = Column(String(20), nullable=True)
+    contact_name = Column(String(255), nullable=True)  # WhatsApp contact name (saved or profile), for staff search
     is_group = Column(Boolean, nullable=False)
     last_message_at = Column(DateTime(timezone=True), nullable=True)
     last_inbound_at = Column(DateTime(timezone=True), nullable=True)
