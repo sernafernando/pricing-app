@@ -8,6 +8,7 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
 from app.services.costo_si import lote as costo_si_lote
+from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from fastapi.responses import Response
 import logging
 
@@ -1025,24 +1026,10 @@ def exportar_web_transferencia(
         else:
             query = query.filter(or_(ProductoPricing.out_of_cards == False, ProductoPricing.out_of_cards.is_(None)))
 
-    # Filtros de Tienda Nube
-    if tiendanube_con_descuento:
-        query = query.filter(ProductoPricing.descuento_tiendanube.isnot(None), ProductoPricing.descuento_tiendanube > 0)
-
-    if tiendanube_sin_descuento:
-        query = query.filter(
-            (ProductoPricing.descuento_tiendanube.is_(None)) | (ProductoPricing.descuento_tiendanube == 0)
-        )
-
-    if tiendanube_no_publicado:
-        # Productos con stock pero NO en Tienda Nube
-        from app.models.tienda_nube_producto import TiendaNubeProducto
-        from sqlalchemy.sql import exists
-
-        subquery = exists().where(
-            and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-        )
-        query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+    # Filtros de Tienda Nube: the Tienda list's own predicate (tienda_nube_productos)
+    query = aplicar_filtro_tienda_nube(
+        query, tiendanube_con_descuento, tiendanube_sin_descuento, tiendanube_no_publicado
+    )
 
     # Filtro de estado de publicaciones MLA (FF-3: helper compartido).
     query = _apply_estado_mla_filter(query, db, estado_mla)
@@ -1427,24 +1414,10 @@ def exportar_clasica(
         else:
             query = query.filter(or_(ProductoPricing.out_of_cards == False, ProductoPricing.out_of_cards.is_(None)))
 
-    # Filtros de Tienda Nube
-    if tiendanube_con_descuento:
-        query = query.filter(ProductoPricing.descuento_tiendanube.isnot(None), ProductoPricing.descuento_tiendanube > 0)
-
-    if tiendanube_sin_descuento:
-        query = query.filter(
-            (ProductoPricing.descuento_tiendanube.is_(None)) | (ProductoPricing.descuento_tiendanube == 0)
-        )
-
-    if tiendanube_no_publicado:
-        # Productos con stock pero NO en Tienda Nube
-        from app.models.tienda_nube_producto import TiendaNubeProducto
-        from sqlalchemy.sql import exists
-
-        subquery = exists().where(
-            and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-        )
-        query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+    # Filtros de Tienda Nube: the Tienda list's own predicate (tienda_nube_productos)
+    query = aplicar_filtro_tienda_nube(
+        query, tiendanube_con_descuento, tiendanube_sin_descuento, tiendanube_no_publicado
+    )
 
     # Filtro de estado de publicaciones MLA (FF-3: helper compartido; antes
     # solo este endpoint declaraba con_mla/nuevos_ultimos_7_dias en la firma
@@ -1908,28 +1881,10 @@ def exportar_vista_actual(
                     )
                 )
 
-        if tiendanube_con_descuento:
-            logger.info("Aplicando filtro: tiendanube_con_descuento")
-            query = query.filter(
-                ProductoPricing.descuento_tiendanube.isnot(None), ProductoPricing.descuento_tiendanube > 0
-            )
-
-        if tiendanube_sin_descuento:
-            logger.info("Aplicando filtro: tiendanube_sin_descuento")
-            query = query.filter(
-                or_(ProductoPricing.descuento_tiendanube.is_(None), ProductoPricing.descuento_tiendanube == 0)
-            )
-
-        if tiendanube_no_publicado:
-            logger.info("Aplicando filtro: tiendanube_no_publicado")
-            # Productos con stock pero NO en Tienda Nube
-            from app.models.tienda_nube_producto import TiendaNubeProducto
-            from sqlalchemy.sql import exists
-
-            subquery = exists().where(
-                and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-            )
-            query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+        # Filtros de Tienda Nube: the Tienda list's own predicate (tienda_nube_productos)
+        query = aplicar_filtro_tienda_nube(
+            query, tiendanube_con_descuento, tiendanube_sin_descuento, tiendanube_no_publicado
+        )
 
         if out_of_cards is not None:
             if out_of_cards:

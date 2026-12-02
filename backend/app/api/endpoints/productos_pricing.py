@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, func, and_, select, tuple_
+from sqlalchemy import or_, func, select, tuple_
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
@@ -10,6 +10,7 @@ from app.models.auditoria_precio import AuditoriaPrecio
 from app.api.deps import get_current_user, require_permiso
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import SIN_COSTO_ERROR, markup_sobre_costo, pct
+from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.web_transferencia import MOTIVO_MASIVO, MOTIVO_N, SIN_COSTO, bloquear_filas, recalcular_precios_web
 import logging
 
@@ -352,26 +353,13 @@ def calcular_web_masivo(
                     | (ProductoPricing.participa_web_transferencia.is_(None))
                 )
 
-        # Filtros de Tienda Nube
-        if request.filtros.get("tiendanube_con_descuento"):
-            query = query.filter(
-                ProductoPricing.descuento_tiendanube.isnot(None), ProductoPricing.descuento_tiendanube > 0
-            )
-
-        if request.filtros.get("tiendanube_sin_descuento"):
-            query = query.filter(
-                (ProductoPricing.descuento_tiendanube.is_(None)) | (ProductoPricing.descuento_tiendanube == 0)
-            )
-
-        if request.filtros.get("tiendanube_no_publicado"):
-            # Productos con stock pero NO en Tienda Nube
-            from app.models.tienda_nube_producto import TiendaNubeProducto
-            from sqlalchemy.sql import exists
-
-            subquery = exists().where(
-                and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-            )
-            query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+        # Filtros de Tienda Nube: the Tienda list's own predicate (tienda_nube_productos)
+        query = aplicar_filtro_tienda_nube(
+            query,
+            request.filtros.get("tiendanube_con_descuento"),
+            request.filtros.get("tiendanube_sin_descuento"),
+            request.filtros.get("tiendanube_no_publicado"),
+        )
 
         # Filtros de Markup
         if request.filtros.get("markup_clasica_positivo") is not None:

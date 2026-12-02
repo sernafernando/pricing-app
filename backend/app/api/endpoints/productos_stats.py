@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func, and_, select, tuple_
+from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from typing import Optional
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
@@ -585,36 +586,8 @@ def obtener_stats_dinamicos(
                 )
             )
 
-    # Filtros de Tienda Nube
-    if tn_con_descuento or tn_sin_descuento or tn_no_publicado:
-        from app.models.tienda_nube_producto import TiendaNubeProducto
-
-        if tn_con_descuento:
-            query = query.join(
-                TiendaNubeProducto,
-                and_(
-                    ProductoERP.item_id == TiendaNubeProducto.item_id,
-                    TiendaNubeProducto.activo == True,
-                    TiendaNubeProducto.promotional_price.isnot(None),
-                    TiendaNubeProducto.promotional_price > 0,
-                ),
-            )
-        elif tn_sin_descuento:
-            query = query.join(
-                TiendaNubeProducto,
-                and_(
-                    ProductoERP.item_id == TiendaNubeProducto.item_id,
-                    TiendaNubeProducto.activo == True,
-                    or_(TiendaNubeProducto.promotional_price.is_(None), TiendaNubeProducto.promotional_price == 0),
-                ),
-            )
-        elif tn_no_publicado:
-            from sqlalchemy.sql import exists
-
-            subquery = exists().where(
-                and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-            )
-            query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+    # Filtros de Tienda Nube (shared with stats, calcular-web-masivo and the exports)
+    query = aplicar_filtro_tienda_nube(query, tn_con_descuento, tn_sin_descuento, tn_no_publicado)
 
     # Filtros de markup
     if markup_clasica_positivo is not None:

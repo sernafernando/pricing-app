@@ -20,6 +20,7 @@ from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.productos_sell_in_out import MarkupCompanions, parse_contextos_query, resolver_sell_in_out_batch
 from app.services.costo_si import columna as costo_si_columna, lote as costo_si_lote
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
+from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.tienda_sell_in_out import (
     CLAVE_GREMIO,
     CLAVE_SUGERIDO,
@@ -445,7 +446,6 @@ def listar_productos(
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
         from app.models.auditoria import Auditoria
         from datetime import datetime
-        from sqlalchemy.sql import exists
 
         # Construir filtros de auditoría base
         filtros_audit = [Auditoria.item_id.isnot(None)]
@@ -712,39 +712,8 @@ def listar_productos(
                 )
             )
 
-    # Filtros de Tienda Nube
-    if tn_con_descuento or tn_sin_descuento or tn_no_publicado:
-        from app.models.tienda_nube_producto import TiendaNubeProducto
-
-        if tn_con_descuento:
-            # Productos que tienen promotional_price (con descuento)
-            query = query.join(
-                TiendaNubeProducto,
-                and_(
-                    ProductoERP.item_id == TiendaNubeProducto.item_id,
-                    TiendaNubeProducto.activo == True,
-                    TiendaNubeProducto.promotional_price.isnot(None),
-                    TiendaNubeProducto.promotional_price > 0,
-                ),
-            )
-        elif tn_sin_descuento:
-            # Productos publicados pero sin promotional_price
-            query = query.join(
-                TiendaNubeProducto,
-                and_(
-                    ProductoERP.item_id == TiendaNubeProducto.item_id,
-                    TiendaNubeProducto.activo == True,
-                    or_(TiendaNubeProducto.promotional_price.is_(None), TiendaNubeProducto.promotional_price == 0),
-                ),
-            )
-        elif tn_no_publicado:
-            # Productos con stock pero NO en Tienda Nube
-            from sqlalchemy.sql import exists
-
-            subquery = exists().where(
-                and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-            )
-            query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+    # Filtros de Tienda Nube (shared with stats, calcular-web-masivo and the exports)
+    query = aplicar_filtro_tienda_nube(query, tn_con_descuento, tn_sin_descuento, tn_no_publicado)
 
     # Filtros de markup
     if markup_clasica_positivo is not None:
@@ -1961,36 +1930,8 @@ def listar_productos_tienda(
                 )
             )
 
-    # Filtros de Tienda Nube
-    if tn_con_descuento or tn_sin_descuento or tn_no_publicado:
-        from app.models.tienda_nube_producto import TiendaNubeProducto
-
-        if tn_con_descuento:
-            query = query.join(
-                TiendaNubeProducto,
-                and_(
-                    ProductoERP.item_id == TiendaNubeProducto.item_id,
-                    TiendaNubeProducto.activo == True,
-                    TiendaNubeProducto.promotional_price.isnot(None),
-                    TiendaNubeProducto.promotional_price > 0,
-                ),
-            )
-        elif tn_sin_descuento:
-            query = query.join(
-                TiendaNubeProducto,
-                and_(
-                    ProductoERP.item_id == TiendaNubeProducto.item_id,
-                    TiendaNubeProducto.activo == True,
-                    or_(TiendaNubeProducto.promotional_price.is_(None), TiendaNubeProducto.promotional_price == 0),
-                ),
-            )
-        elif tn_no_publicado:
-            from sqlalchemy.sql import exists
-
-            subquery = exists().where(
-                and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-            )
-            query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+    # Filtros de Tienda Nube (shared with stats, calcular-web-masivo and the exports)
+    query = aplicar_filtro_tienda_nube(query, tn_con_descuento, tn_sin_descuento, tn_no_publicado)
 
     # Filtros de markup (soportan True=positivo, False=negativo)
     if markup_clasica_positivo is not None:
