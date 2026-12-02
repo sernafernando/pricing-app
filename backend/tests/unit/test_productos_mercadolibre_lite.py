@@ -72,6 +72,60 @@ class TestMercadolibreLiteParam:
         assert publicaciones[0]["lista_nombre"] == "Clásica"
         assert publicaciones[0]["pricelist_id"] == 4
 
+    def test_lite_fills_price_and_catalog_from_the_stored_ml_items(self) -> None:
+        """Tienda's row panel reads lite (no live call): the price and catalog id come from the
+        publications store (`ml_items`), the same values the live ml-webhook read would return."""
+        db = _make_db(_pub_row())
+        current_user = SimpleNamespace(id=1, es_superadmin=True)
+
+        with (
+            patch(
+                "app.api.endpoints.productos_detail._ml_items_guardados",
+                return_value={"MLA9101": (125000.0, "MLA-CAT-1")},
+            ) as mock_store,
+            patch(
+                "app.services.ml_webhook_client.ml_webhook_client.get_items_batch",
+                new_callable=AsyncMock,
+            ) as mock_batch,
+        ):
+            result = asyncio.run(obtener_datos_ml_producto(item_id=9101, db=db, current_user=current_user, lite=True))
+
+        mock_batch.assert_not_called()
+        mock_store.assert_called_once_with(db, ["MLA9101"])
+        pub = result["publicaciones_ml"][0]
+        assert pub["precio_ml"] == 125000.0
+        assert pub["catalog_product_id"] == "MLA-CAT-1"
+
+    def test_lite_store_read_failure_keeps_the_publication_without_price(self) -> None:
+        """The store read is fail-open: a broken read (here the mocked session's rows are not
+        tuples) leaves `precio_ml` None and the publication listed."""
+        db = _make_db(_pub_row())
+        current_user = SimpleNamespace(id=1, es_superadmin=True)
+
+        result = asyncio.run(obtener_datos_ml_producto(item_id=9101, db=db, current_user=current_user, lite=True))
+
+        pub = result["publicaciones_ml"][0]
+        assert pub["mla"] == "MLA9101"
+        assert pub["precio_ml"] is None
+        assert "catalog_product_id" not in pub
+
+    def test_live_mode_never_reads_the_store_for_prices(self) -> None:
+        db = _make_db(_pub_row())
+        current_user = SimpleNamespace(id=1, es_superadmin=True)
+
+        with (
+            patch("app.api.endpoints.productos_detail._ml_items_guardados") as mock_store,
+            patch(
+                "app.services.ml_webhook_client.ml_webhook_client.get_items_batch",
+                new_callable=AsyncMock,
+                return_value={"MLA9101": {"price": 99.0, "catalog_product_id": None}},
+            ),
+        ):
+            result = asyncio.run(obtener_datos_ml_producto(item_id=9101, db=db, current_user=current_user))
+
+        mock_store.assert_not_called()
+        assert result["publicaciones_ml"][0]["precio_ml"] == 99.0
+
     def test_publication_status_comes_from_ml_items(self) -> None:
         """The flat panel's status chip reads the ML publications store
         (`ml_items`, owner's source of truth), through the same batch

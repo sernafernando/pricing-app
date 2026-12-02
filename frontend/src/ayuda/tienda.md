@@ -18,7 +18,33 @@ La lista se actualiza cuando terminás de escribir en el buscador y siempre mues
 
 La tabla se ordena haciendo clic en los encabezados. Cada fila muestra el producto y sus precios; los precios se pueden editar en línea.
 
-**Probar vista nueva** (arriba de la tabla, al lado de **Mostrar**) cambia la tabla por la nueva, en prueba: las mismas columnas agrupadas (Producto, Costos, Mercado Libre, Lista, Web y, con **📊 Cuotas**, Cuotas), el código y la casilla de selección fijos a la izquierda y el encabezado siempre visible. Ordena igual (Shift+clic suma otra columna), edita igual y respeta los colores de las filas. Las tarjetas, los filtros, la paginación y la barra de selección son los mismos. Tu navegador se acuerda de la elección; apagalo para volver a la tabla de siempre.
+**Probar vista nueva** (arriba de la tabla, al lado de **Mostrar**) cambia la tabla por la nueva, en prueba: las mismas columnas agrupadas (Producto, Costos, Mercado Libre, Lista, Web y Cuotas), el código y la casilla de selección fijos a la izquierda y el encabezado siempre visible. Ordena igual (Shift+clic suma otra columna), edita igual y respeta los colores de las filas. La paginación y la barra de selección son las mismas. Tu navegador se acuerda de la elección; apagalo para volver a la tabla de siempre.
+
+Con la vista nueva, la parte de arriba se ordena como en **Publicaciones ML**:
+
+- Las tarjetas pasan a una **franja de indicadores** más baja, con los mismos números. Un clic en un número aplica el mismo filtro que la tarjeta (por ejemplo **Stock sin $** muestra los productos con stock y sin precio); **Total productos** limpia los filtros.
+- Debajo, **una sola barra** con el buscador, Stock, Precio, Marcas, Subcategorías, PM, Auditoría, Avanzados, **Limpiar**, **Gremio ARS/USD**, **Auto-recalcular**, **Exportar**, **Calcular Web Transf.** y **Resetear Precios Gremio** (los dos últimos si tenés permiso), el botón de **atajos de teclado** (⌨, lo mismo que **?**) y, al final, **Preset**, **Columnas** y **Filas finas**. Cada botón hace lo mismo que en la vista de siempre y abre las mismas ventanas.
+
+En la tabla nueva, al final de la barra:
+
+- **Columnas** elige qué columnas ves y en qué orden (arrastrá un grupo o una columna dentro de su grupo); **Restablecer** vuelve a las de siempre. Las de **Cuotas** (3, 6, 9 y 12) arrancan apagadas: prendelas acá. El botón **Normal / 📊 Cuotas** es solo de la tabla de siempre. Para cambiar el ancho de una columna, arrastrá el borde de su encabezado (doble clic lo devuelve a su ancho).
+- **Preset** guarda las columnas, sus anchos y los filtros que tenés puestos con un nombre, para volver a ellos con un clic. **Predeterminado** son las columnas de siempre sin filtros. Los presets son tuyos; quien tiene permiso también puede guardarlos **compartidos**, para todos.
+- **Filas finas** deja cada producto en un solo renglón, como la vista compacta de antes, para ver más productos a la vez: cada precio muestra el importe y su markup, y lo demás (c/IVA, c/ SO, el Rebate, Out of Cards / En cards, el "(+x%)") se ve al pasar el mouse sobre el precio. Lo que no entra se corta con "…" (la descripción completa también se ve al pasar el mouse). Un clic en el precio lo edita igual que siempre.
+
+El teclado funciona en las dos tablas, con las mismas teclas: **Enter** activa la navegación, las flechas mueven la celda activa, **Enter** o **Espacio** editan, **0** a **7** ponen un color, **R**/**W**/**O** cambian rebate, web transferencia y out of cards, y **Shift+↑/↓** suma filas a la selección. En la tabla nueva las flechas recorren las columnas de precio que ves, en el orden en que las tenés. **?** muestra todos los atajos.
+
+En la tabla nueva, un clic en un producto (en el código, la descripción, la marca, el stock o un costo; un clic en un precio lo edita) abre su **panel** al costado, como en Publicaciones ML. Tiene estas pestañas:
+
+- **Precios** (la primera): cada precio con todo su detalle, el que **Filas finas** esconde: Precio Clásica con su c/ SO y el bloque de Rebate (precio, markup, c/ SO, En cards / Out of Cards), Sugerido, Gremio (en pesos y en dólares), Web Transf., Web Tarjeta (si tenés permiso) y las cuotas 3, 6, 9 y 12. Se editan igual que en la tabla y con los mismos permisos.
+- **Producto**: código, descripción, marca, categoría, subcategoría, PM (el de su marca y categoría), estado, color (lo podés cambiar acá) y Costo / Costo SI.
+- **Stock y compras**: el stock y las últimas compras (si tenés permiso para verlas).
+- **Historial**: los cambios del producto, los mismos de **Ver historial de cambios**.
+- **Acciones**: los botones que en la tabla de siempre están en la columna **Acciones** (información, detalle de pricing, historial, configuración de cuotas, color y banlist), cada uno con su permiso. La tabla nueva no tiene esa columna.
+- **Publicaciones ML**: las publicaciones del producto en Mercado Libre, solo para ver (si tenés permiso para la información de Mercado Libre). Muestra lo que el sistema tiene guardado (estado, lista, precio y catálogo), sin consultar a Mercado Libre, así abre al instante.
+
+Con el teclado, en la navegación, **P** abre o cierra el panel de la fila marcada; con el panel abierto, **↑** y **↓** pasan al producto anterior o siguiente (en la misma pestaña). La **X** o **Esc** cierran el panel (si está abierto el **Historial de Cambios** encima, **Esc** cierra primero ese historial); en el celular el panel ocupa toda la pantalla y **‹ Tienda** vuelve a la lista.
+
+Las columnas, los anchos y el último preset se guardan en tu usuario (los ves igual desde otra computadora); **Filas finas**, en este navegador.
 
 ## Filtros y columnas
 

@@ -1,6 +1,35 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 
 /**
+ * Keeps the active row in view inside the new table's own scroller (TableShell, `data-table-shell-scroller`). A long
+ * page renders only the rows in view: when the row is not in the DOM yet, scroll to where it sits (row height times
+ * index) and the table renders it there.
+ */
+function seguirFilaEnVistaNueva(producto, rowIndex) {
+  const scroller = document.querySelector('.tienda-tabla-nueva [data-table-shell-scroller]');
+  if (!scroller || !producto) return;
+  // The active cell when it is there (it also scrolls sideways to a column off screen), else its row.
+  const celda = scroller.querySelector('[data-celda-activa]')?.closest('td');
+  const objetivo = celda ?? Array.from(scroller.querySelectorAll('tr[data-row-key]'))
+    .find((tr) => tr.getAttribute('data-row-key') === String(producto.item_id));
+  if (objetivo) {
+    objetivo.scrollIntoView?.({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
+    return;
+  }
+  const alguna = scroller.querySelector('tr[data-row-key]');
+  const alto = alguna?.getBoundingClientRect().height;
+  if (alto) scroller.scrollTop = Math.max(0, rowIndex * alto - scroller.clientHeight / 2);
+}
+
+/** Focus on nothing, or on the new table (a row or a cell control that is not a text field). */
+function focoEnTablaONada() {
+  const activo = document.activeElement;
+  if (!activo || activo === document.body) return true;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activo.tagName) || activo.isContentEditable) return false;
+  return Boolean(activo.closest('.tienda-tabla-nueva [data-table-shell-scroller]'));
+}
+
+/**
  * Custom hook para manejar TODA la navegación por teclado y atajos en la vista Tienda.
  * Incluye: clipboard shortcuts (Ctrl+F1/F2/F3), navegación por celdas, colores rápidos,
  * toggle rebate/webTransf/outOfCards, shortcuts de filtros y vistas.
@@ -52,7 +81,12 @@ export function useTiendaKeyboard({
     () => ['precio_clasica', 'cuotas_3', 'cuotas_6', 'cuotas_9', 'cuotas_12'],
     []
   );
-  const columnasEditables = ui.vistaModoCuotas ? columnasNavegablesCuotas : columnasNavegablesNormal;
+  // Vista nueva ("Probar vista nueva"): the page passes the price columns the new table shows, in their order
+  // (`ui.columnasNavegables`, from the column picker), instead of the fixed maps above. Null on today's table.
+  const vistaNueva = Array.isArray(ui.columnasNavegables);
+  const columnasEditables = vistaNueva
+    ? ui.columnasNavegables
+    : (ui.vistaModoCuotas ? columnasNavegablesCuotas : columnasNavegablesNormal);
 
   // Al cambiar de vista o al perder `tienda.ver_web_tarjeta` el array se achica,
   // y el colIndex actual puede quedar fuera de rango (resaltando una celda que
@@ -61,7 +95,7 @@ export function useTiendaKeyboard({
   useEffect(() => {
     setCeldaActiva((celda) => {
       if (!celda) return celda;
-      const maxColIndex = columnasEditables.length - 1;
+      const maxColIndex = Math.max(0, columnasEditables.length - 1);
       if (celda.colIndex <= maxColIndex) return celda;
       return { ...celda, colIndex: maxColIndex };
     });
@@ -184,10 +218,21 @@ export function useTiendaKeyboard({
       // ESC: Salir de edición o modo navegación
       if (e.key === 'Escape') {
         e.preventDefault();
+        // The history modal is on top of everything (the panel too): Esc closes it alone.
+        if (ui.auditoriaVisible) {
+          ui.setAuditoriaVisible(false);
+          return;
+        }
         if (editandoPrecio || editandoRebate || editandoWebTransf) {
           setEditandoPrecio(null);
           setEditandoRebate(null);
           setEditandoWebTransf(null);
+          return;
+        }
+        // The new view's row panel closes first (a dialog over it keeps its own Esc); the navigation stays. This is the
+        // panel's only Esc: the layout under it gets no `onClose` (TiendaTabla), so listener order never matters.
+        if (ui.panelAbierto && !document.querySelector('.modal-overlay, .modal-overlay-tesla')) {
+          ui.cerrarPanel();
           return;
         }
         setCeldaActiva(null);
@@ -301,8 +346,8 @@ export function useTiendaKeyboard({
         return;
       }
 
-      // Alt+V: Toggle Vista Normal / Vista Cuotas
-      if (e.altKey && e.key === 'v') {
+      // Alt+V: Toggle Vista Normal / Vista Cuotas (sólo la tabla de siempre: en la nueva las cuotas son columnas)
+      if (e.altKey && e.key === 'v' && !vistaNueva) {
         e.preventDefault();
         ui.setVistaModoCuotas(!ui.vistaModoCuotas);
         if (celdaActiva) {
@@ -338,6 +383,17 @@ export function useTiendaKeyboard({
       if (e.ctrlKey && e.key === 'k' && puedeCalcularWebMasivo) {
         e.preventDefault();
         ui.setMostrarCalcularWebModal(true);
+        return;
+      }
+
+      // With the row panel open and no navigation, ↑/↓ step it to the previous / next row (from the table or from
+      // nowhere: inside the panel or a field the arrows are theirs).
+      if (
+        ui.panelAbierto && !modoNavegacion && (e.key === 'ArrowDown' || e.key === 'ArrowUp')
+        && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && focoEnTablaONada()
+      ) {
+        e.preventDefault();
+        ui.moverPanel(e.key === 'ArrowDown' ? 1 : -1);
         return;
       }
 
@@ -472,6 +528,14 @@ export function useTiendaKeyboard({
           return;
         }
 
+        // P (new view): open the active row's panel, or close it.
+        if (e.key === 'p' && vistaNueva && ui.abrirPanel && !enModoEdicion && !e.ctrlKey && !e.altKey && !e.metaKey) {
+          e.preventDefault();
+          if (ui.panelAbierto) ui.cerrarPanel();
+          else if (productos[rowIndex]) ui.abrirPanel(productos[rowIndex]);
+          return;
+        }
+
         // R: Toggle rebate
         if (e.key === 'r' && !editandoPrecio && !editandoWebTransf && puedeEditar) {
           e.preventDefault();
@@ -517,11 +581,13 @@ export function useTiendaKeyboard({
       ui.setPanelFiltroActivo, ui.setColorDropdownAbierto, ui.setProductoInfo, ui.setMostrarModalInfo,
       ui.setMostrarFiltrosAvanzados, ui.setVistaModoCuotas, ui.setRecalcularCuotasAuto,
       ui.setVistaModoPrecioGremioUSD, ui.setMostrarExportModal, ui.setMostrarCalcularWebModal,
+      ui.panelAbierto, ui.abrirPanel, ui.cerrarPanel, ui.moverPanel,
+      ui.auditoriaVisible, ui.setAuditoriaVisible,
       // Permisos
       permissions.puedeEditar, permissions.puedeMarcarColor,
       permissions.puedeEditarWebTransf, permissions.puedeCalcularWebMasivo,
-      // Columnas navegables (memoizadas: cambian sólo con vista/permiso)
-      columnasEditables,
+      // Columnas navegables (memoizadas: cambian sólo con vista/permiso/selector de columnas)
+      columnasEditables, vistaNueva,
       // Estado local
       modoNavegacion, celdaActiva, mostrarShortcutsHelp,
       // Setter local
@@ -535,6 +601,10 @@ export function useTiendaKeyboard({
 
   // === AUTO-SCROLL para seguir la celda activa ===
   useEffect(() => {
+    if (modoNavegacion && celdaActiva && vistaNueva) {
+      seguirFilaEnVistaNueva(data.productos[celdaActiva.rowIndex], celdaActiva.rowIndex);
+      return;
+    }
     if (modoNavegacion && celdaActiva) {
       const tbody = document.querySelector('.table-tesla-body');
       if (tbody) {
@@ -549,7 +619,9 @@ export function useTiendaKeyboard({
         }
       }
     }
-  }, [celdaActiva, modoNavegacion]);
+    // data.productos se lee sólo para ubicar la fila en la vista nueva; moverse ya re-dispara el efecto
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [celdaActiva, modoNavegacion, vistaNueva]);
 
   return {
     celdaActiva, setCeldaActiva,

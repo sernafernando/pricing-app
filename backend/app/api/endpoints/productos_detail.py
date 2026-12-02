@@ -124,6 +124,7 @@ def obtener_detalle_producto(
                 "categoria": producto.categoria,
                 "subcategoria_id": producto.subcategoria_id,
                 "stock": producto.stock,
+                "pm": _pm_del_producto(db, producto),
             }
         )
         pricing_out.update(
@@ -192,6 +193,27 @@ def obtener_detalle_producto(
     }
 
 
+def _pm_del_producto(db: Session, producto: ProductoERP) -> Optional[str]:
+    """The name of the PM assigned to the product's (marca, categoria) pair in `marcas_pm`, or None.
+
+    Matched case-insensitively, exactly like the listings' PM filter (`pms` in productos_listing.py), so the
+    PM shown for a product is the one whose filter finds it. Read only."""
+    from app.models.marca_pm import MarcaPM
+
+    if not producto.marca or not producto.categoria:
+        return None
+    fila = (
+        db.query(Usuario.nombre)
+        .join(MarcaPM, MarcaPM.usuario_id == Usuario.id)
+        .filter(
+            func.upper(MarcaPM.marca) == producto.marca.upper(),
+            func.upper(MarcaPM.categoria) == producto.categoria.upper(),
+        )
+        .first()
+    )
+    return fila.nombre if fila else None
+
+
 _DETALLE_PRODUCTO_FIELDS = (
     "item_id",
     "codigo",
@@ -200,6 +222,7 @@ _DETALLE_PRODUCTO_FIELDS = (
     "categoria",
     "subcategoria_id",
     "stock",
+    "pm",
     "moneda_costo",
     "costo",
     "costo_ars",
@@ -279,6 +302,35 @@ def _ultimas_compras(db: Session, item_id: int) -> list[dict]:
     ]
 
 
+def _ml_items_guardados(db: Session, mla_ids: list) -> dict:
+    """`{mla: (price, catalog_product_id)}` from the publications store (`ml_items`): the values the
+    live ml-webhook read (`get_items_batch`) returns, as last synced, without calling ML. One query.
+
+    FAIL-OPEN, like `fetch_publication_status_by_mla`: the read runs in its own SAVEPOINT and any
+    failure is logged and returns `{}`, so the publications still list (without a price)."""
+    from app.models.ml_publications import MlItem
+
+    savepoint = None
+    try:
+        savepoint = db.begin_nested()
+        rows = (
+            db.query(MlItem.item_id, MlItem.price, MlItem.catalog_product_id).filter(MlItem.item_id.in_(mla_ids)).all()
+        )
+        savepoint.commit()
+        return {
+            mla: (float(price) if price is not None else None, catalog_product_id)
+            for mla, price, catalog_product_id in rows
+        }
+    except Exception as exc:  # noqa: BLE001 -- fail-open, see docstring
+        logger.warning("ml_items prices unavailable for %d MLAs; degrading without price: %s", len(mla_ids), exc)
+        if savepoint is not None and savepoint.is_active:
+            try:
+                savepoint.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+        return {}
+
+
 @router.get("/productos/{item_id}/mercadolibre")
 async def obtener_datos_ml_producto(
     item_id: int,
@@ -295,8 +347,10 @@ async def obtener_datos_ml_producto(
 
     `lite=True` skips the live ml-webhook enrichment (`get_items_batch`) and
     returns only the persisted fields (mla, lista_nombre, pricelist_id,
-    publication_status, persisted precios). Used by the promotions panel,
-    which never reads the live-enriched extras (precio_ml, catalog_product_id).
+    publication_status, persisted precios), with `precio_ml` and
+    `catalog_product_id` read from the publications store (`ml_items`, as last
+    synced) instead of ML. Used by Tienda's row panel, which must open
+    instantly and never call ML.
     Default (`lite=False`) preserves the full response for existing callers
     (e.g. ModalInfoProducto).
 
@@ -451,6 +505,13 @@ async def obtener_datos_ml_producto(
         except Exception as e:
             logger.error(f"Error consultando ml-webhook: {e}")
             pass
+
+    # Lite: the same two fields from the publications store (`ml_items`), never from ML.
+    if mla_ids and lite:
+        for mla_id, (precio, catalog_product_id) in _ml_items_guardados(db, mla_ids).items():
+            if mla_id in publicaciones_dict:
+                publicaciones_dict[mla_id]["precio_ml"] = precio
+                publicaciones_dict[mla_id]["catalog_product_id"] = catalog_product_id
 
     # Obtener status de catálogo desde la BD
     if mla_ids:
