@@ -95,6 +95,22 @@ class TestCargaYLectura:
             (2964, "Teclados", None),
         ]
 
+    def test_a_fixed_share_group_total_saves_its_shares_and_audits_them(self, db, engine) -> None:
+        """An `iguales` group total stores each member's share when saved; the audit row stays JSON (PR-B found a 500:
+        the stored share is a Decimal)."""
+        pedido = _pedido(engine)
+        grupos = [{"nombre": "Teclados", "tipo": "monto_total", "valor": "90", "reparto_criterio": "iguales"}]
+        items = [{"item_id": 2964, "grupo": "Teclados"}, {"item_id": 2270, "grupo": "Teclados"}]
+
+        service.crear(db, _tactical("sell_in", [_linea(pedido, grupos=grupos, items=items)]), USUARIO)
+
+        assert _sql(engine, "SELECT item_id, cuota FROM sell_in_bono_items ORDER BY item_id") == [
+            (2270, Decimal("45.00")),
+            (2964, Decimal("45.00")),
+        ]
+        [(nuevos,)] = _sql(engine, "SELECT valores_nuevos FROM auditoria WHERE tipo_accion = 'SELL_IN_BONO_CREADO'")
+        assert sorted(i["cuota"] for i in nuevos["items"]) == ["45.00", "45.00"]
+
     def test_every_other_line_reads_an_empty_list(self, db, engine) -> None:
         pedido = _pedido(engine)
         sin_lista = {"alcance": "factura", "pedido_compra_id": pedido, "modo_monto": "por_unidad", "valor": "2"}
