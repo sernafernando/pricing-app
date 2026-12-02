@@ -507,3 +507,44 @@ class TestOverrideExclusions:
 
         assert payload.sell_out.campana_ids == [cid]
         assert payload.sell_out.monto_unit == 500.0
+
+
+class TestMontoTotalEstimate:
+    """Owner (2026-12-02, "e. si está vigente se tiene que mostrar el s.o. en cada producto, solo se oculta cuando ya
+    se alcanzó el tope"): an active `monto_total` campaign shows a per-unit estimate, each product's part by the
+    campaign's own split rule (`reparto`), over its units sold plus the next one. A `monto_total` campaign never has
+    a cap (`ck_sell_out_campanas_monto_segun_tipo`), so it shows for as long as it is active. All ARS, without VAT."""
+
+    def test_a_manual_share_spreads_over_the_units_sold_and_the_next_one(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.monto_total(engine, [gid], "1000.00")
+        so.reparto(engine, cid, ROUTER, monto="600.00")
+        si.venta(engine, "fuera", ROUTER, 2, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        sell_out = _payload(engine).sell_out
+
+        assert (sell_out.monto_unit, sell_out.campana_ids) == (200.0, [cid])
+
+    def test_a_product_without_a_share_gets_nothing(self, engine):
+        gid = so.grupo(engine, [{"marca": "TP-LINK"}])
+        cid = so.monto_total(engine, [gid], "1000.00")
+        so.reparto(engine, cid, ROUTER, monto="600.00")
+
+        assert _payload(engine, SWITCH) is None
+
+    def test_split_by_units_is_the_total_over_every_unit_sold_and_the_next_one(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.monto_total(engine, [gid], "1000.00", reparto_criterio="unidades")
+        si.venta(engine, "fuera", ROUTER, 4, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        assert _payload(engine).sell_out.monto_unit == 200.0
+
+    def test_equal_parts_count_the_product_among_the_ones_that_sold(self, engine):
+        gid = so.grupo(engine, [{"marca": "TP-LINK"}])
+        cid = so.monto_total(engine, [gid], "900.00", reparto_criterio="iguales")
+        si.venta(engine, "fuera", SWITCH, 3, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        assert _payload(engine).sell_out.monto_unit == 450.0
