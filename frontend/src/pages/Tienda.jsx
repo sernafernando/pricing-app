@@ -33,6 +33,10 @@ import TiendaTabla from '../components/tienda/TiendaTabla';
 import TiendaPanel from '../components/tienda/TiendaPanel';
 import { HistorialCambios } from '../components/tienda/HistorialCambios';
 import { SwitchChip } from '../components/kit';
+import TiendaKpiStrip from '../components/tienda/TiendaKpiStrip';
+import { kpisTienda } from '../components/tienda/tiendaKpis';
+import toolbarStyles from '../components/tienda/TiendaToolbar.module.css';
+import { Keyboard } from 'lucide-react';
 
 const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
 const SIN_COLUMNAS = [];
@@ -184,6 +188,8 @@ export default function Tienda() {
   // The new table's price columns as shown (picker order, hidden ones out): what its keyboard walks. TiendaTabla
   // reports them; until it does, nothing is navigable.
   const [columnasVistaNueva, setColumnasVistaNueva] = useState(SIN_COLUMNAS);
+  // The new view's toolbar spot where TiendaTabla puts its preset / Columnas / Filas finas (S10).
+  const [herramientasTabla, setHerramientasTabla] = useState(null);
 
   // === SELECTION HOOK: multi-select, batch paint ===
   const {
@@ -543,6 +549,158 @@ export default function Tienda() {
     colorDropdownAbierto, setColorDropdownAbierto, cambiarColorProducto, abrirModalBan,
   };
 
+  // The toolbar's controls (S10): the old view lays them out as always, the new one on one toolbar.
+  const kpis = kpisTienda(stats, { limpiar: limpiarTodosFiltros, aplicar: aplicarFiltroStat });
+  const buscador = (size) => (
+    <SearchInput
+      value={searchInput}
+      onChange={(val) => { setSearchInput(val); setPage(1); }}
+      placeholder="Buscar productos..."
+      size={size}
+    />
+  );
+  const controlesFiltros = (
+    <>
+      {/* Selectores compactos de Stock y Precio */}
+      <select
+        value={filtroStock}
+        onChange={(e) => { setFiltroStock(e.target.value); setPage(1); }}
+        className="filter-select-compact"
+        title="Filtrar por stock"
+      >
+        <option value="todos">Stock</option>
+        <option value="con_stock">Con stock</option>
+        <option value="sin_stock">Sin stock</option>
+      </select>
+
+      <select
+        value={filtroPrecio}
+        onChange={(e) => { setFiltroPrecio(e.target.value); setPage(1); }}
+        className="filter-select-compact"
+        title="Filtrar por precio"
+      >
+        <option value="todos">Precio</option>
+        <option value="con_precio">Con precio</option>
+        <option value="sin_precio">Sin precio</option>
+      </select>
+
+      {/* Botones de filtro */}
+      <button
+        onClick={() => setPanelFiltroActivo(panelFiltroActivo === 'marcas' ? null : 'marcas')}
+        className={`filter-button ${marcasSeleccionadas.length > 0 ? 'active' : ''}`}
+      >
+        Marcas
+        {marcasSeleccionadas.length > 0 && (
+          <span className="filter-badge">{marcasSeleccionadas.length}</span>
+        )}
+      </button>
+
+      <button
+        onClick={() => setPanelFiltroActivo(panelFiltroActivo === 'subcategorias' ? null : 'subcategorias')}
+        className={`filter-button ${subcategoriasSeleccionadas.length > 0 ? 'active' : ''}`}
+      >
+        Subcategorías
+        {subcategoriasSeleccionadas.length > 0 && (
+          <span className="filter-badge">{subcategoriasSeleccionadas.length}</span>
+        )}
+      </button>
+
+      <button
+        onClick={() => setPanelFiltroActivo(panelFiltroActivo === 'pms' ? null : 'pms')}
+        className={`filter-button ${pmsSeleccionados.length > 0 ? 'active' : ''}`}
+      >
+        PM
+        {pmsSeleccionados.length > 0 && (
+          <span className="filter-badge">{pmsSeleccionados.length}</span>
+        )}
+      </button>
+
+      <button
+        onClick={() => setPanelFiltroActivo(panelFiltroActivo === 'auditoria' ? null : 'auditoria')}
+        className={`filter-button ${(filtrosAuditoria.usuarios.length > 0 || filtrosAuditoria.tipos_accion.length > 0 || filtrosAuditoria.fecha_desde || filtrosAuditoria.fecha_hasta) ? 'active' : ''}`}
+      >
+        Auditoría
+        {(filtrosAuditoria.usuarios.length > 0 || filtrosAuditoria.tipos_accion.length > 0) && (
+          <span className="filter-badge">
+            {filtrosAuditoria.usuarios.length + filtrosAuditoria.tipos_accion.length}
+          </span>
+        )}
+      </button>
+
+      <button
+        onClick={() => setMostrarFiltrosAvanzados(!mostrarFiltrosAvanzados)}
+        className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0) ? 'active' : ''}`}
+      >
+        Avanzados
+        {(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0) && (
+          <span className="filter-badge">
+            {[filtroRebate, filtroOferta, filtroWebTransfFiltro, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards].filter(Boolean).length + coloresSeleccionados.length}
+          </span>
+        )}
+      </button>
+
+      <button
+        onClick={limpiarTodosFiltros}
+        className="btn-tesla outline-subtle-danger sm"
+        title="Limpiar todos los filtros"
+      >
+        Limpiar
+      </button>
+    </>
+  );
+  const controlesAcciones = (
+    <>
+      {/* Toggle Precio Gremio ARS/USD */}
+      <button
+        className="filter-button"
+        onClick={() => setVistaModoPrecioGremioUSD(!vistaModoPrecioGremioUSD)}
+        title="Alt+D para cambiar"
+      >
+        {vistaModoPrecioGremioUSD ? '💵 Gremio USD' : '💰 Gremio ARS'}
+      </button>
+
+      {/* Auto-recalcular */}
+      <button
+        onClick={() => setRecalcularCuotasAuto(!recalcularCuotasAuto)}
+        className={`btn-tesla outline-subtle-primary sm ${recalcularCuotasAuto ? 'toggle-active' : ''}`}
+        title="Alt+R para toggle"
+      >
+        {recalcularCuotasAuto ? '✓ ' : ''}Auto-recalcular
+      </button>
+
+      {/* Separador visual */}
+      <div className="filter-separator"></div>
+
+      {/* Botones de Exportar y Calcular */}
+      <button
+        onClick={() => setMostrarExportModal(true)}
+        className="btn-tesla outline-subtle-success sm"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19 12v7H5v-7H3v7c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-7h-2zm-6 .67l2.59-2.58L17 11.5l-5 5-5-5 1.41-1.41L11 12.67V3h2z"/></svg>
+        Exportar
+      </button>
+
+      {puedeCalcularWebMasivo && (
+      <button
+        onClick={() => setMostrarCalcularWebModal(true)}
+        className="btn-tesla outline-subtle-primary sm"
+      >
+        Calcular Web Transf.
+      </button>
+      )}
+
+      {tienePermiso('tienda.editar_precio_gremio_manual') && (
+      <button
+        onClick={eliminarTodosPreciosGremioManuales}
+        className="btn-tesla outline-subtle-warning sm"
+        title="Eliminar todos los precios gremio manuales y volver al cálculo automático"
+      >
+        Resetear Precios Gremio
+      </button>
+      )}
+    </>
+  );
+
   return (
     <div className="productos-container">
       {/* Tabs de navegación */}
@@ -567,225 +725,56 @@ export default function Tienda() {
         <SetupMarkups />
       ) : (
         <>
+      {vistaNueva ? (
+        <>
+          <TiendaKpiStrip kpis={kpis} />
+          <section className={toolbarStyles.toolbar} aria-label="Filtros y acciones">
+            <div className={toolbarStyles.buscar}>{buscador('sm')}</div>
+            {controlesFiltros}
+            {/* Filters on the first line, actions and the table's tools on the second. */}
+            <div className={toolbarStyles.salto} aria-hidden="true" />
+            {controlesAcciones}
+            <button
+              type="button"
+              className={`btn-tesla outline-subtle-primary sm ${toolbarStyles.ayuda}`}
+              onClick={() => setMostrarShortcutsHelp(true)}
+              aria-label="Atajos de teclado"
+              title="Atajos de teclado (?)"
+            >
+              <Keyboard size={16} aria-hidden="true" />
+            </button>
+            {/* Preset / Columnas / Filas finas: TiendaTabla renders them here. */}
+            <div ref={setHerramientasTabla} className={toolbarStyles.herramientasTabla} />
+          </section>
+        </>
+      ) : (
+        <>
       <div className="stats-grid">
-        <StatCard
-          label="📦 Total Productos"
-          value={stats?.total_productos?.toLocaleString('es-AR') || 0}
-          onClick={limpiarTodosFiltros}
-        />
-
-        <StatCard
-          label="📊 Stock & Precio"
-          subItems={[
-            {
-              label: 'Con Stock:',
-              value: stats?.con_stock?.toLocaleString('es-AR') || 0,
-              color: 'green',
-              onClick: () => aplicarFiltroStat({ stock: 'con_stock' })
-            },
-            {
-              label: 'Con Precio:',
-              value: stats?.con_precio?.toLocaleString('es-AR') || 0,
-              color: 'blue',
-              onClick: () => aplicarFiltroStat({ precio: 'con_precio' })
-            },
-            {
-              label: 'Stock sin $:',
-              value: stats?.con_stock_sin_precio?.toLocaleString('es-AR') || 0,
-              color: 'red',
-              onClick: () => aplicarFiltroStat({ stock: 'con_stock', precio: 'sin_precio' })
-            }
-          ]}
-        />
-
-        <StatCard
-          label="✨ Nuevos (7 días)"
-          subItems={[
-            {
-              label: 'Total:',
-              value: stats?.nuevos_ultimos_7_dias?.toLocaleString('es-AR') || 0,
-              color: 'blue',
-              onClick: () => aplicarFiltroStat({ nuevos: 'ultimos_7_dias' })
-            },
-            {
-              label: 'Sin Precio:',
-              value: stats?.nuevos_sin_precio?.toLocaleString('es-AR') || 0,
-              color: 'red',
-              onClick: () => aplicarFiltroStat({ nuevos: 'ultimos_7_dias', precio: 'sin_precio' })
-            }
-          ]}
-        />
-
-        <StatCard
-          label="Sin MLA"
-          subItems={[
-            {
-              label: 'Total:',
-              value: stats?.sin_mla_no_banlist?.toLocaleString('es-AR') || 0,
-              color: 'orange',
-              onClick: () => aplicarFiltroStat({ mla: 'sin_mla' })
-            },
-            {
-              label: 'Con Stock:',
-              value: stats?.sin_mla_con_stock?.toLocaleString('es-AR') || 0,
-              color: 'green',
-              onClick: () => aplicarFiltroStat({ mla: 'sin_mla', stock: 'con_stock' })
-            },
-            {
-              label: 'Sin Stock:',
-              value: stats?.sin_mla_sin_stock?.toLocaleString('es-AR') || 0,
-              color: 'blue',
-              onClick: () => aplicarFiltroStat({ mla: 'sin_mla', stock: 'sin_stock' })
-            },
-            {
-              label: 'Nuevos:',
-              value: stats?.sin_mla_nuevos?.toLocaleString('es-AR') || 0,
-              color: 'blue',
-              onClick: () => aplicarFiltroStat({ mla: 'sin_mla', nuevos: 'ultimos_7_dias' })
-            }
-          ]}
-        />
-
-        <StatCard
-          label="💎 Oferta sin Rebate"
-          value={stats?.mejor_oferta_sin_rebate?.toLocaleString('es-AR') || 0}
-          color="purple"
-          onClick={() => aplicarFiltroStat({ oferta: 'con_oferta', rebate: 'sin_rebate' })}
-        />
-
-        <StatCard
-          label="📉 Markup Negativo"
-          subItems={[
-            {
-              label: 'Clásica:',
-              value: stats?.markup_negativo_clasica || 0,
-              color: 'red',
-              onClick: () => aplicarFiltroStat({ markupClasica: 'negativo' })
-            },
-            {
-              label: 'Rebate:',
-              value: stats?.markup_negativo_rebate || 0,
-              color: 'red',
-              onClick: () => aplicarFiltroStat({ markupRebate: 'negativo' })
-            },
-            {
-              label: 'Oferta:',
-              value: stats?.markup_negativo_oferta || 0,
-              color: 'red',
-              onClick: () => aplicarFiltroStat({ markupOferta: 'negativo' })
-            },
-            {
-              label: 'Web:',
-              value: stats?.markup_negativo_web || 0,
-              color: 'red',
-              onClick: () => aplicarFiltroStat({ markupWebTransf: 'negativo' })
-            }
-          ]}
-        />
+        {kpis.map((kpi) => (
+          <StatCard
+            key={kpi.id}
+            label={kpi.label}
+            value={kpi.value}
+            color={kpi.color}
+            onClick={kpi.onClick}
+            subItems={kpi.subItems}
+          />
+        ))}
       </div>
 
       <div className="search-bar">
-        <SearchInput
-          value={searchInput}
-          onChange={(val) => { setSearchInput(val); setPage(1); }}
-          placeholder="Buscar productos..."
-        />
+        {buscador()}
       </div>
 
       <div className="filters-container-modern">
         {/* Todos los filtros en una sola línea compacta */}
         <div className="filters-unified">
-          {/* Selectores compactos de Stock y Precio */}
-          <select
-            value={filtroStock}
-            onChange={(e) => { setFiltroStock(e.target.value); setPage(1); }}
-            className="filter-select-compact"
-            title="Filtrar por stock"
-          >
-            <option value="todos">Stock</option>
-            <option value="con_stock">Con stock</option>
-            <option value="sin_stock">Sin stock</option>
-          </select>
-
-          <select
-            value={filtroPrecio}
-            onChange={(e) => { setFiltroPrecio(e.target.value); setPage(1); }}
-            className="filter-select-compact"
-            title="Filtrar por precio"
-          >
-            <option value="todos">Precio</option>
-            <option value="con_precio">Con precio</option>
-            <option value="sin_precio">Sin precio</option>
-          </select>
-
-          {/* Botones de filtro */}
-          <button
-            onClick={() => setPanelFiltroActivo(panelFiltroActivo === 'marcas' ? null : 'marcas')}
-            className={`filter-button ${marcasSeleccionadas.length > 0 ? 'active' : ''}`}
-          >
-            Marcas
-            {marcasSeleccionadas.length > 0 && (
-              <span className="filter-badge">{marcasSeleccionadas.length}</span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setPanelFiltroActivo(panelFiltroActivo === 'subcategorias' ? null : 'subcategorias')}
-            className={`filter-button ${subcategoriasSeleccionadas.length > 0 ? 'active' : ''}`}
-          >
-            Subcategorías
-            {subcategoriasSeleccionadas.length > 0 && (
-              <span className="filter-badge">{subcategoriasSeleccionadas.length}</span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setPanelFiltroActivo(panelFiltroActivo === 'pms' ? null : 'pms')}
-            className={`filter-button ${pmsSeleccionados.length > 0 ? 'active' : ''}`}
-          >
-            PM
-            {pmsSeleccionados.length > 0 && (
-              <span className="filter-badge">{pmsSeleccionados.length}</span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setPanelFiltroActivo(panelFiltroActivo === 'auditoria' ? null : 'auditoria')}
-            className={`filter-button ${(filtrosAuditoria.usuarios.length > 0 || filtrosAuditoria.tipos_accion.length > 0 || filtrosAuditoria.fecha_desde || filtrosAuditoria.fecha_hasta) ? 'active' : ''}`}
-          >
-            Auditoría
-            {(filtrosAuditoria.usuarios.length > 0 || filtrosAuditoria.tipos_accion.length > 0) && (
-              <span className="filter-badge">
-                {filtrosAuditoria.usuarios.length + filtrosAuditoria.tipos_accion.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setMostrarFiltrosAvanzados(!mostrarFiltrosAvanzados)}
-            className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0) ? 'active' : ''}`}
-          >
-            Avanzados
-            {(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0) && (
-              <span className="filter-badge">
-                {[filtroRebate, filtroOferta, filtroWebTransfFiltro, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards].filter(Boolean).length + coloresSeleccionados.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={limpiarTodosFiltros}
-            className="btn-tesla outline-subtle-danger sm"
-            title="Limpiar todos los filtros"
-          >
-            Limpiar
-          </button>
+          {controlesFiltros}
 
           {/* Separador visual */}
           <div className="filter-separator"></div>
 
           {/* Toggle Vista Cuotas: only the old table; in the new one the column picker chooses the columns. */}
-          {!vistaNueva && (
           <button
             className="filter-button"
             onClick={() => {
@@ -799,58 +788,12 @@ export default function Tienda() {
           >
             {vistaModoCuotas ? '📊 Cuotas' : 'Normal'}
           </button>
-          )}
 
-          {/* Toggle Precio Gremio ARS/USD */}
-          <button
-            className="filter-button"
-            onClick={() => setVistaModoPrecioGremioUSD(!vistaModoPrecioGremioUSD)}
-            title="Alt+D para cambiar"
-          >
-            {vistaModoPrecioGremioUSD ? '💵 Gremio USD' : '💰 Gremio ARS'}
-          </button>
-
-          {/* Auto-recalcular */}
-          <button
-            onClick={() => setRecalcularCuotasAuto(!recalcularCuotasAuto)}
-            className={`btn-tesla outline-subtle-primary sm ${recalcularCuotasAuto ? 'toggle-active' : ''}`}
-            title="Alt+R para toggle"
-          >
-            {recalcularCuotasAuto ? '✓ ' : ''}Auto-recalcular
-          </button>
-
-          {/* Separador visual */}
-          <div className="filter-separator"></div>
-
-          {/* Botones de Exportar y Calcular */}
-          <button
-            onClick={() => setMostrarExportModal(true)}
-            className="btn-tesla outline-subtle-success sm"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19 12v7H5v-7H3v7c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-7h-2zm-6 .67l2.59-2.58L17 11.5l-5 5-5-5 1.41-1.41L11 12.67V3h2z"/></svg>
-            Exportar
-          </button>
-
-          {puedeCalcularWebMasivo && (
-          <button
-            onClick={() => setMostrarCalcularWebModal(true)}
-            className="btn-tesla outline-subtle-primary sm"
-          >
-            Calcular Web Transf.
-          </button>
-          )}
-
-          {tienePermiso('tienda.editar_precio_gremio_manual') && (
-          <button
-            onClick={eliminarTodosPreciosGremioManuales}
-            className="btn-tesla outline-subtle-warning sm"
-            title="Eliminar todos los precios gremio manuales y volver al cálculo automático"
-          >
-            Resetear Precios Gremio
-          </button>
-          )}
+          {controlesAcciones}
         </div>
       </div>
+        </>
+      )}
 
       {/* Panel compartido de filtros */}
       {panelFiltroActivo && (
@@ -1508,7 +1451,7 @@ export default function Tienda() {
         </div>
       )}
 
-      <div className="results-info">
+      <div className={vistaNueva ? `results-info ${toolbarStyles.resultados}` : 'results-info'}>
         <div>
           Mostrando {productos.length} de {totalProductos.toLocaleString('es-AR')} productos
           {debouncedSearch && ` (filtrado por "${debouncedSearch}")`}
@@ -1583,6 +1526,7 @@ export default function Tienda() {
             puedeCompartirPresets={tienePermiso('tienda.presets_compartidos')}
             onColumnasNavegables={setColumnasVistaNueva}
             onPresetPendiente={setPresetPendiente}
+            herramientasEn={herramientasTabla}
           />
         )}
         {loading ? (
