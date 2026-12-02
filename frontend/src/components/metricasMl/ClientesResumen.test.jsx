@@ -91,18 +91,20 @@ describe('ClientesResumen', () => {
     expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes', { params: PARAMS });
     // Sorted by Venta, highest first.
     expect(firstCells()).toEqual(['CLIENTE A', 'CLIENTE B']);
-    for (const name of ['Cliente', 'Vendedor', 'Unidades', 'Venta sin IVA', 'Compras', 'Ticket promedio', 'Última compra', 'Días sin comprar', 'Atrasado', 'Variación']) {
+    for (const name of ['Cliente', 'Vendedor', 'Unidades', 'Venta sin IVA', 'Compras', 'Ticket prom\\.', 'Última compra', 'Sin comprar', 'Variación']) {
       expect(header(name)).toBeInTheDocument();
     }
-    for (const name of ['CUIT', 'Teléfono', 'Email', 'Lista de precios', 'Condición de venta', 'Primera compra', 'Devoluciones', 'Total Gauss']) {
+    for (const name of ['Atrasado', 'CUIT', 'Teléfono', 'Email', 'Lista de precios', 'Condición de venta', 'Primera compra', 'Devoluciones', 'Total Gauss']) {
       expect(header(name)).toBeNull();
     }
     const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
-    expect(within(a).getByText('Vendedor Dos, Vendedora Uno')).toBeInTheDocument();
+    // Several salespeople: the first and how many more, every one in the tooltip.
+    expect(within(a).getByTitle('Vendedor Dos, Vendedora Uno')).toHaveTextContent('Vendedor Dos +1');
     expect(within(a).getByText('20/09/2026')).toBeInTheDocument();
     expect(within(a).getByText('▲ +200,0%')).toBeInTheDocument();
     const b = screen.getByRole('cell', { name: 'CLIENTE B' }).closest('tr');
-    expect(within(b).getByText('Sí')).toBeInTheDocument();
+    // Late for its rhythm: Sin comprar says so (its own Atrasado column is in the picker).
+    expect(within(b).getByTitle('Atrasado: suele comprar cada 2 días')).toHaveTextContent('27 d');
 
     const totales = screen.getByRole('region', { name: 'Totales de clientes' });
     expect(within(totales).getByText('2 clientes')).toBeInTheDocument();
@@ -129,10 +131,11 @@ describe('ClientesResumen', () => {
     render(<ClientesResumen params={PARAMS} costo="costo_d" />);
     await screen.findByRole('table', { name: 'Clientes' });
     await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
-    for (const name of ['CUIT', 'Condición de venta', 'Primera compra', 'Devoluciones', 'Teléfono', 'Lista de precios']) {
+    for (const name of ['Atrasado', 'CUIT', 'Condición de venta', 'Primera compra', 'Devoluciones', 'Teléfono', 'Lista de precios']) {
       await userEvent.click(screen.getByRole('checkbox', { name }));
     }
     expect(header('CUIT')).toBeInTheDocument();
+    expect(within(screen.getByRole('cell', { name: 'CLIENTE B' }).closest('tr')).getByText('Sí')).toBeInTheDocument();
     const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
     expect(within(a).getByText('20000000001')).toBeInTheDocument();
     expect(within(a).getByText('Lista 3')).toBeInTheDocument();

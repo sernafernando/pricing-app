@@ -26,7 +26,9 @@ const ivaTexto = (conIva) => (conIva ? 'con IVA' : 'sin IVA');
 const ticket = (row, conIva) => (conIva ? (row.compras ? row.ventas_con_iva / row.compras : null) : row.ticket_promedio);
 
 // Shown until the user picks others (owner-accepted plan): the rest wait in the column picker.
-const DEFAULT_VISIBLE = ['vendedores', 'unidades', 'venta', 'compras', 'ticket', 'ultima_compra', 'dias_sin_comprar', 'atrasado', 'variacion_pct'];
+// A late customer reads in Sin comprar itself (red, with its rhythm in the tooltip): its own column waits in the picker,
+// so the default columns fit a 1440 screen.
+const DEFAULT_VISIBLE = ['vendedores', 'unidades', 'venta', 'compras', 'ticket', 'ultima_compra', 'dias_sin_comprar', 'variacion_pct'];
 const PROFIT = ['costo', 'total_gauss', 'markup_pct'];
 
 function Desde({ label, desde }) {
@@ -34,6 +36,29 @@ function Desde({ label, desde }) {
   return (
     <span className={styles.hint} title={`Desde ${fecha(desde)}, el primer dato cargado`}>
       {label}
+    </span>
+  );
+}
+
+// One salesperson as is; several as the first and how many more, the whole list in the tooltip (a row stays one line).
+function Vendedores({ row }) {
+  const [primero, ...otros] = row.vendedores ?? [];
+  if (!primero) return '—';
+  if (!otros.length) return primero;
+  return (
+    <span className={styles.hint} title={row.vendedores.join(', ')}>
+      {`${primero} +${otros.length}`}
+    </span>
+  );
+}
+
+function SinComprar({ row }) {
+  if (row.dias_sin_comprar == null) return '—';
+  const dias = `${INT_FORMAT.format(row.dias_sin_comprar)} d`;
+  if (!row.atrasado) return dias;
+  return (
+    <span className={`${styles.hint} ${styles.late}`} title={`Atrasado: suele comprar cada ${DAYS_FORMAT.format(row.frecuencia_dias)} días`}>
+      {dias}
     </span>
   );
 }
@@ -50,16 +75,16 @@ function Condicion({ row }) {
 /** Every column of the view; the first (Cliente) is always shown and pinned. */
 function columnas({ costo, conIva, desde }) {
   const numero = (key, header, render, sortValue) => ({ key, header, sortable: true, align: 'right', fit: true, render, sortValue });
-  const dato = (key, header, render = (row) => texto(row[key])) => ({ key, header, sortable: true, render });
+  const dato = (key, header, render = (row) => texto(row[key])) => ({ key, header, sortable: true, fit: true, render });
   return [
-    { key: 'nombre', header: 'Cliente', sortable: true, width: 200, render: (row) => row.nombre },
-    dato('vendedores', 'Vendedor', (row) => lista(row.vendedores)),
+    { key: 'nombre', header: 'Cliente', sortable: true, width: 130, render: (row) => row.nombre },
+    dato('vendedores', 'Vendedor', (row) => <Vendedores row={row} />),
     numero('unidades', 'Unidades', (row) => formatUnits(row.unidades)),
     numero('venta', `Venta ${ivaTexto(conIva)}`, (row) => money(row[ventaKey(conIva)]), (row) => row[ventaKey(conIva)]),
     numero('compras', 'Compras', (row) => INT_FORMAT.format(row.compras)),
-    numero('ticket', 'Ticket promedio', (row) => money(ticket(row, conIva)), (row) => ticket(row, conIva)),
+    numero('ticket', 'Ticket prom.', (row) => money(ticket(row, conIva)), (row) => ticket(row, conIva)),
     dato('ultima_compra', 'Última compra', (row) => fecha(row.ultima_compra)),
-    numero('dias_sin_comprar', 'Días sin comprar', (row) => (row.dias_sin_comprar == null ? '—' : INT_FORMAT.format(row.dias_sin_comprar))),
+    numero('dias_sin_comprar', 'Sin comprar', (row) => <SinComprar row={row} />),
     dato('atrasado', 'Atrasado', (row) => (row.atrasado ? <strong className={styles.late}>Sí</strong> : '—')),
     numero('variacion_pct', 'Variación', (row) => formatDeltaPct(row.variacion_pct)),
     dato('cuit', 'CUIT'),
