@@ -26,7 +26,7 @@ const PRECIOS = [
     key: 'precio_sugerido',
     label: 'Sugerido',
     leer: (p) => (p.precio_sugerido_sin_iva
-      ? precio(formatMoney(p.precio_sugerido_sin_iva), p.markup_sugerido_total, 1)
+      ? precio(formatMoney(p.precio_sugerido_sin_iva), p.markup_sugerido_total, 2)
       : precio('—', null, 1)),
   },
   {
@@ -38,7 +38,7 @@ const PRECIOS = [
       const monto = vistaModoPrecioGremioUSD && dolarVenta
         ? `U$S${formatMoney(p.precio_gremio_sin_iva / dolarVenta).slice(1)}`
         : formatMoney(p.precio_gremio_sin_iva);
-      return precio(monto, p.markup_gremio, 1, { manual: Boolean(p.tiene_override_gremio) });
+      return precio(monto, p.markup_gremio, 2, { manual: Boolean(p.tiene_override_gremio) });
     },
   },
   {

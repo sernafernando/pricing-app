@@ -119,8 +119,9 @@ describe('Tienda new view on a phone', () => {
     ]);
     expect(precios).toEqual([
       ['Clásica', '$ 90.000,00', '10.00%'],
-      ['Sugerido', '$ 13.845,00', '30.0%'],
-      ['Gremio', '$ 12.780,00', '20.0%'],
+      // Every markup with the same two decimals, too (review of p8/pricing-claro-tarjetas.png: 3.0% next to 10.00%).
+      ['Sugerido', '$ 13.845,00', '30.00%'],
+      ['Gremio', '$ 12.780,00', '20.00%'],
       ['Web Transf.', '$ 16.000,00', '21.50%'],
     ]);
     // One value per price, like "Filas finas": no c/ SO, c/IVA or Rebate lines.
