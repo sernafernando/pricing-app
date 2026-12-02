@@ -199,6 +199,9 @@ def _row_json(row: Any) -> Dict[str, Any]:
     # `canal` (vpf-metricas-canal-fe C3) is set only with canal=fuera|todo: additive, not pinned here while None.
     if data.get("canal") is None:
         data.pop("canal", None)
+    # `gross_net` (metricas-fuera-iva) is set only with canal=fuera: additive, not pinned here while None.
+    if data.get("gross_net") is None:
+        data.pop("gross_net", None)
     data["flags"] = sorted(data.get("flags") or ())
     return data
 

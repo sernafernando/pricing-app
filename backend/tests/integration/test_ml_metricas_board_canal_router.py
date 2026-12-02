@@ -73,6 +73,14 @@ class TestCanalMlIsTheBoardAsBefore:
         assert explicit == before
         assert with_costo == before
 
+    @pytest.mark.usefixtures("board_data")
+    @pytest.mark.parametrize("con_iva", ["true", "false"])
+    def test_the_con_iva_switch_of_por_fuera_leaves_the_ml_export_as_it_was(self, client, admin_auth_headers, con_iva):
+        """metricas-fuera-iva: the Por fuera CSV follows the screen's "Con IVA" switch; the ML file ignores it."""
+        assert _body(client, admin_auth_headers, "export", con_iva=con_iva) == _body(
+            client, admin_auth_headers, "export"
+        )
+
 
 class TestParams:
     """S1, S4: canal=ml|fuera|todo (default ml), costo=costo_d|costo (default costo_d); 422 on anything else."""

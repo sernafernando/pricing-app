@@ -21,6 +21,9 @@ Rules (owner, vpf-metricas-canal S2-S12):
   units only (S9).
 - VENTA (gross) carries VAT like the ML Venta: `gross_with_vat` (S11). The cheque surcharge (`recargo_financiero`)
   never enters it (parent S12).
+- VENTA SIN IVA (`gross_net`, metricas-fuera-iva): the line's `precio` (the PDF's total without VAT), ARS lines only
+  like `gross`; known even where the con IVA Venta is not. Owner: "métricas por fuera, debe verse por default los
+  precios sin IVA y con un botón ponerlos con IVA". ML has no such figure, so only canal=fuera reads it.
 """
 
 from __future__ import annotations
@@ -198,11 +201,13 @@ def fuera_lines(
     product: Optional[int] = None,
     keyed: bool = False,
     tp: bool = False,
+    net: bool = False,
 ) -> Any:
     """The fuera sold lines of `ranges` as a SELECT with `sales.lines_source`'s columns, in its order: `keyed` adds
     `item_row_id` (the PDF line id: the `venta_ref` its sell out rows carry under canal 'fuera', diagnosis 4c),
     `order_id` (NULL: no ML order) and `group_key` (the document); `tp` adds
-    the TP shares (NULL: never a TP-store sale)."""
+    the TP shares (NULL: never a TP-store sale); `net` adds `gross_net` LAST (the Venta without VAT: canal=fuera
+    only, never in the UNION with the ML lines)."""
     d = _documents()
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
@@ -232,10 +237,16 @@ def fuera_lines(
         margin.label("mtg"),
         case((counted, cost), else_=0).label("mcosto"),
         *([unknown.label("tg_tp"), unknown.label("mtg_tp"), unknown.label("mcosto_tp")] if tp else []),
+        *([_gross_net(d)] if net else []),
     )
     if ranges is not None:
         query = query.where(_in_ranges(group_date, ranges))
     return _narrowed(query, d, scope, product)
+
+
+def _gross_net(d: Any) -> Any:
+    """A line's Venta without VAT: its `precio`, ARS lines only (like `gross`)."""
+    return case((d.c.moneda == "ARS", d.c.precio), else_=0).label("gross_net")
 
 
 def fuera_last_sales(scope: FueraScope, *, sqlite: bool, product: Optional[int] = None) -> Any:
@@ -280,7 +291,8 @@ def otro_costo(costo: str) -> str:
 def fuera_kpi_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Any:
     """The fuera sold lines of `ranges` with what the "Por fuera" KPI block reads (vpf-metricas-canal-fe C3): the
     document (`operacion_id`, `tipo`, `letra`, its cheque surcharge `recargo_financiero`), the pair (`product`, `mla`)
-    to keep only the board's rows, `sin_producto`, the line's Venta with VAT (`gross`, as the board's) and its Total
+    to keep only the board's rows, `sin_producto`, the line's Venta with VAT (`gross`, as the board's) and without it
+    (`gross_net`), and its Total
     Gauss and cost on the OTHER cost basis (`otro_costo`): `otro_margin` / `otro_mcosto`, by the board's rule (ARS
     lines with a cost only)."""
     d = _documents()
@@ -296,6 +308,7 @@ def fuera_kpi_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> 
         literal(FUERA_MLA).label("mla"),
         d.c.sin_producto,
         case((ars, d.c.gross_vat), else_=0).label("gross"),
+        _gross_net(d),
         case((counted, d.c.precio - cost), else_=0).label("otro_margin"),
         case((counted, cost), else_=0).label("otro_mcosto"),
     ).where(_in_ranges(_group_date(d.c.fecha, sqlite), ranges))
