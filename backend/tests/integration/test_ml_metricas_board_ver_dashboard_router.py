@@ -12,6 +12,7 @@ SQLite, on the seeded ML board of `test_ml_metricas_board_router` (clock frozen 
 
 from __future__ import annotations
 
+import json
 from datetime import date
 
 import pytest
@@ -181,3 +182,55 @@ class TestProfitViewMirrorsTheOldDashboard:
 
         assert body["can_see_margin"] is False
         assert body["rows"][0]["total_gauss"] is None
+
+
+SUB_ENDPOINTS = {name: ENDPOINTS[name] for name in ("publications", "group_nodes")}
+EXTRA_PROFIT_FIELDS = ("ads", "total_tp", "tp_incompletos", "sell_in_out", "costo_si")
+
+
+def _sub_rows(client, headers, name):
+    path, params = SUB_ENDPOINTS[name]
+    if name == "group_nodes":
+        # The brand node as the grouped board names it (its key), so the node opens into its products.
+        groups = client.get(
+            URL, params={"group_by": "group", "dimension": "marca", "solo_con_ventas": "true"}, headers=headers
+        )
+        assert groups.status_code == 200, groups.text
+        params = {**params, "path": json.dumps([groups.json()["rows"][0]["key"]])}
+    resp = client.get(path, params={**params, "solo_con_ventas": "true"}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    rows = resp.json()["rows"]
+    assert rows, name
+    return rows
+
+
+@pytest.mark.usefixtures("ml_rows")
+class TestSubEndpointsMirrorTheOldDashboard:
+    """The product's publications and the "Agrupado" nodes carry the same base margin as the board's rows."""
+
+    @pytest.mark.parametrize("name", sorted(SUB_ENDPOINTS))
+    def test_the_old_pair_gets_only_total_gauss_and_markup(self, client, admin_auth_headers, rol_admin, db, name):
+        _grant(db, rol_admin, VER_DASHBOARD, GANANCIA_DASHBOARD)
+        db.commit()
+
+        rows = _sub_rows(client, admin_auth_headers, name)
+
+        sold = [row for row in rows if row["units"]]
+        assert sold, name
+        for row in sold:
+            assert row["total_gauss"] is not None
+            assert row["markup_pct"] is not None
+        for row in rows:
+            for field in EXTRA_PROFIT_FIELDS:
+                assert row.get(field) is None, (name, field)
+
+    @pytest.mark.parametrize("name", sorted(SUB_ENDPOINTS))
+    def test_ver_dashboard_alone_gets_no_margin(self, client, admin_auth_headers, rol_admin, db, name):
+        _grant(db, rol_admin, VER_DASHBOARD)
+        db.commit()
+
+        rows = _sub_rows(client, admin_auth_headers, name)
+
+        for row in rows:
+            for field in ("total_gauss", "markup_pct", "series_markup_90d", *EXTRA_PROFIT_FIELDS):
+                assert row.get(field) is None, (name, field)

@@ -186,6 +186,42 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
     }
   });
 
+  // A shared link sorted by a margin figure: the backend answers 403 to margin sorts for the old pair, so the board
+  // never asks one and still renders.
+  it.each(['markup', 'markup_delta', 'total_gauss'])('the old pair opening a link sorted by %s asks no margin sort and renders', async (key) => {
+    perms.granted = ['ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'];
+    await renderAt(`?orden=${key}&dir=desc`);
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params.sort).not.toBe(key);
+    expect((await screen.findAllByText('Total Gauss')).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No tenés permiso|Error al cargar/)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Métricas$/);
+  });
+
+  it('the same link keeps its margin sort for a viewer with the profit view (the link is read)', async () => {
+    perms.granted = ['ml_metricas.ver', 'ml_metricas.ver_ganancia'];
+    await renderAt('?orden=markup&dir=desc');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(boardCalls()[0][1].params.sort).toBe('markup');
+  });
+
+  it('the old pair is not offered the TP, sell out nor ads KPIs in "Indicadores"', async () => {
+    perms.granted = ['ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'];
+    await renderAt();
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    await screen.findAllByText('Total Gauss');
+    await userEvent.click(screen.getByRole('button', { name: /Indicadores/ }));
+    // The picker's options are checkboxes named after their card.
+    expect(screen.getByRole('checkbox', { name: 'Markup promedio' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Total Gauss' })).toBeInTheDocument();
+    for (const name of ['Total TP', 'Sell out', 'Publicidad (ML Ads)']) {
+      expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
+    }
+  });
+
   it.each(['?canal=ml', '?canal=todo'])('a PDF-only viewer on %s lands on Por fuera and cannot pick ML', async (search) => {
     perms.granted = ['ventas_fuera.ver_metricas_pdf', 'ventas_fuera.ver_ganancia'];
     await renderAt(search);

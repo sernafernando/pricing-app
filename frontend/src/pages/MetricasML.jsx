@@ -745,7 +745,11 @@ export default function MetricasML() {
   // `kpis.total_tp` exists only while the board shows the TP costs.
   const tpOn = margenCompleto && Boolean(board?.kpis?.total_tp);
   // The KPI cards (and the ads block) the viewer hid, from the "Indicadores" picker; numbers and requests never change.
-  const kpiOptions = useMemo(() => metricasKpiOptions(board?.kpis, { canSeeMargin, groupBy, tpSolo }), [board?.kpis, canSeeMargin, groupBy, tpSolo]);
+  // Total Gauss and markup are always in the picker; its TP, sell out and ads cards need the whole profit view.
+  const kpiOptions = useMemo(
+    () => metricasKpiOptions(board?.kpis, { canSeeMargin: margenCompleto, groupBy, tpSolo }),
+    [board?.kpis, margenCompleto, groupBy, tpSolo],
+  );
   const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('metricas-ml.kpis-ocultos', kpiOptions);
   // "Filas finas": the board's Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('metricas-ml.filas-finas');
