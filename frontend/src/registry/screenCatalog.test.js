@@ -216,7 +216,7 @@ describe('Ventas por fuera screens (ODD vpf-metricas-canal-fe S4/S5/C4)', () => 
   });
 
   it('opens Métricas ML with either permission and lists the PDF loads and the excluded-salespeople admin', () => {
-    expect(byPath.get('/metricas-ml').permisos).toEqual(['ml_metricas.ver', 'ventas_fuera.ver_metricas_pdf']);
+    expect(byPath.get('/metricas-ml').permisos).toEqual(['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf']);
     expect(byPath.get('/metricas-ml/cargas')).toMatchObject({
       label: 'Cargas de PDF',
       section: 'Reportes',

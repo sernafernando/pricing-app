@@ -25,9 +25,9 @@ describe('/dashboard-metricas-ml redirects to the board', () => {
     expect(appSource).not.toMatch(/component: DashboardMetricasML\b/);
   });
 
-  it('keeps /metricas-ml opening with ml_metricas.ver OR ventas_fuera.ver_metricas_pdf (L23)', () => {
+  it('opens /metricas-ml with ml_metricas.ver, ventas_ml.ver_dashboard (the redirected old dashboard) OR ventas_fuera.ver_metricas_pdf', () => {
     expect(appSource).toMatch(
-      /\{ path: '\/metricas-ml', component: MetricasML, permisos: \['ml_metricas\.ver', 'ventas_fuera\.ver_metricas_pdf'\] \}/,
+      /\{ path: '\/metricas-ml', component: MetricasML, permisos: \['ml_metricas\.ver', 'ventas_ml\.ver_dashboard', 'ventas_fuera\.ver_metricas_pdf'\] \}/,
     );
   });
 });

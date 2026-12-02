@@ -1,7 +1,7 @@
 /**
  * ODD vpf-pdf-metricas L26 (A): ML metrics and the ventas por fuera are two views of ONE page, so the navbar has one
- * "Métricas" entry on /metricas-ml (desktop Reportes dropdown and mobile menu), shown with ml_metricas.ver OR
- * ventas_fuera.ver_metricas_pdf; the page picks the channel each viewer may use. "Métricas ML" (the old dashboard)
+ * "Métricas" entry on /metricas-ml (desktop Reportes dropdown and mobile menu), shown with ml_metricas.ver,
+ * ventas_ml.ver_dashboard (the old ML dashboard's) OR ventas_fuera.ver_metricas_pdf; the page picks the channel each viewer may use. "Métricas ML" (the old dashboard)
  * and "Ventas por Fuera" are gone; the other Reportes entries stay as they were.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -75,10 +75,15 @@ describe('Navbar — one Métricas entry (desktop Reportes dropdown)', () => {
     for (const anchor of screen.getAllByRole('link')) expect(anchor).not.toHaveAttribute('href', '/dashboard-metricas-ml');
   });
 
-  it('shows no Métricas entry with only the old dashboard permission (ventas_ml.ver_dashboard)', () => {
+  it('links "Métricas" with the old dashboard permission alone (ventas_ml.ver_dashboard opens canal=ml)', async () => {
     renderNavbar(['ventas_ml.ver_dashboard']);
+    await openReportes();
+    expect(link('Métricas')).toHaveAttribute('href', '/metricas-ml');
+  });
+
+  it('shows no Reportes dropdown without any Métricas or Reportes permission', () => {
+    renderNavbar(['ventas_ml.ver_ganancia']);
     expect(screen.queryByText('Reportes ▾')).not.toBeInTheDocument();
-    expect(link('Métricas')).not.toBeInTheDocument();
   });
 
   it('keeps Operaciones por Fuera, Ventas por Fuera (anterior) and Tienda Nube as they were', async () => {

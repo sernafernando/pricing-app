@@ -1,7 +1,7 @@
 /**
  * ODD vpf-pdf-metricas L26 (A): ML metrics and the ventas por fuera are two views of ONE page, so Reportes has one
- * "Métricas" entry on /metricas-ml, shown with ml_metricas.ver OR ventas_fuera.ver_metricas_pdf (the page picks the
- * channel each viewer may use). "Métricas ML", "Métricas ML (anterior)" (its route now redirects to the board) and
+ * "Métricas" entry on /metricas-ml, shown with ml_metricas.ver, ventas_ml.ver_dashboard (the old ML dashboard's, now
+ * redirected to canal=ml) OR ventas_fuera.ver_metricas_pdf (the page picks the channel each viewer may use). "Métricas ML", "Métricas ML (anterior)" (its route now redirects to the board) and
  * "Ventas por Fuera" are gone.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -59,8 +59,13 @@ describe('Sidebar — one Métricas entry', () => {
     }
   });
 
-  it('hides it with neither permission (the old dashboard one alone is not enough)', async () => {
-    await openReportes(['ventas_ml.ver_dashboard', 'ventas_tn.ver_dashboard']);
+  it('links "Métricas" with the old dashboard permission alone (ventas_ml.ver_dashboard opens canal=ml)', async () => {
+    await openReportes(['ventas_ml.ver_dashboard']);
+    expect(screen.getByRole('link', { name: 'Métricas' })).toHaveAttribute('href', '/metricas-ml');
+  });
+
+  it('hides it without ml_metricas.ver, ventas_ml.ver_dashboard or ventas_fuera.ver_metricas_pdf', async () => {
+    await openReportes(['ventas_tn.ver_dashboard', 'ventas_ml.ver_ganancia']);
     expect(screen.queryByRole('link', { name: 'Métricas' })).not.toBeInTheDocument();
   });
 

@@ -39,6 +39,22 @@ describe('canalesPermitidos (S5 / C4)', () => {
   });
 });
 
+describe('the old ML dashboard permission (vpf-pdf-metricas L26 A)', () => {
+  it('ventas_ml.ver_dashboard opens ML like ml_metricas.ver, and Todo with the PDF permission', () => {
+    expect(canalesPermitidos(conPermisos('ventas_ml.ver_dashboard'))).toEqual(['ml']);
+    expect(canalesPermitidos(conPermisos('ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf'))).toEqual(['ml', 'fuera', 'todo']);
+  });
+
+  it('the ML margin with the old pair ver_dashboard + ver_ganancia, never ventas_ml.ver_ganancia alone', () => {
+    expect(margenPermitido('ml', conPermisos('ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'))).toBe(true);
+    expect(margenPermitido('ml', conPermisos('ventas_ml.ver_dashboard'))).toBe(false);
+    expect(margenPermitido('ml', conPermisos('ml_metricas.ver', 'ventas_ml.ver_ganancia'))).toBe(false);
+    expect(
+      margenPermitido('todo', conPermisos('ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia', 'ventas_fuera.ver_ganancia')),
+    ).toBe(true);
+  });
+});
+
 describe('margenPermitido (S6)', () => {
   it('ML needs ml_metricas.ver_ganancia, Por fuera ventas_fuera.ver_ganancia, Todo both', () => {
     const ml = conPermisos('ml_metricas.ver_ganancia');

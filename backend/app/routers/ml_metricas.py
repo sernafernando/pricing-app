@@ -19,9 +19,11 @@ Permissions (migration `20261001_ml_metricas_permisos`):
   PM facet, and only the product, publication and "Agrupado" by tienda views (422 otherwise).
 - `canal` (vpf-metricas-canal-fe S5, L23: "fuera needs ver_metricas_pdf only, ml needs ml_metricas.ver, todo needs
   both"): every board endpoint asks `ml_metricas.ver` for canal=ml, `ventas_fuera.ver_metricas_pdf` for canal=fuera and
-  both for canal=todo (`require_ver`); `tplink.solo` gets 403 on fuera/todo.
+  both for canal=todo (`require_ver`); `tplink.solo` gets 403 on fuera/todo. Since /dashboard-metricas-ml redirects
+  here (vpf-pdf-metricas L26 A), `ventas_ml.ver_dashboard` opens canal=ml as `ml_metricas.ver` does.
 - The profit view per canal (S6, L24: "mirror L23 per channel"): `ml_metricas.ver_ganancia` for ml,
-  `ventas_fuera.ver_ganancia` for fuera, both for todo (`_can_see_margin`).
+  `ventas_fuera.ver_ganancia` for fuera, both for todo (`_can_see_margin`). For ml, the old dashboard's pair
+  `ventas_ml.ver_dashboard` + `ventas_ml.ver_ganancia` also counts: what it showed, nothing more.
 """
 
 from __future__ import annotations
@@ -80,13 +82,31 @@ from app.utils.csv_cells import csv_text
 PERMISO_VER = "ml_metricas.ver"
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
 PERMISO_GANANCIA_FUERA = "ventas_fuera.ver_ganancia"
-# What each canal needs (S5) and what its profit view needs (S6). An unknown canal is the ML board's (it is 422 later).
-PERMISOS_CANAL = {"ml": (PERMISO_VER,), "fuera": (PERMISO_FUERA,), "todo": (PERMISO_VER, PERMISO_FUERA)}
-GANANCIA_CANAL = {
-    "ml": (PERMISO_GANANCIA,),
-    "fuera": (PERMISO_GANANCIA_FUERA,),
-    "todo": (PERMISO_GANANCIA, PERMISO_GANANCIA_FUERA),
-}
+# The old ML dashboard's permissions (vpf-pdf-metricas L26 A): /dashboard-metricas-ml now redirects to this board's
+# ML view, so its viewers keep ML metrics, and its profit view keeps needing the dashboard's own "ganancia" permission.
+PERMISO_VER_DASHBOARD = "ventas_ml.ver_dashboard"
+PERMISO_GANANCIA_DASHBOARD = "ventas_ml.ver_ganancia"
+# What each canal needs (S5) and what its profit view needs (S6): every requirement must hold; a requirement is a tuple
+# of alternatives, each alternative a tuple of codes that must all be held. An unknown canal is the ML board's (it is
+# 422 later). The first code of a requirement names it in a 403.
+VER_ML = ((PERMISO_VER,), (PERMISO_VER_DASHBOARD,))
+VER_FUERA = ((PERMISO_FUERA,),)
+GANANCIA_ML = ((PERMISO_GANANCIA,), (PERMISO_VER_DASHBOARD, PERMISO_GANANCIA_DASHBOARD))
+GANANCIA_FUERA = ((PERMISO_GANANCIA_FUERA,),)
+PERMISOS_CANAL = {"ml": (VER_ML,), "fuera": (VER_FUERA,), "todo": (VER_ML, VER_FUERA)}
+GANANCIA_CANAL = {"ml": (GANANCIA_ML,), "fuera": (GANANCIA_FUERA,), "todo": (GANANCIA_ML, GANANCIA_FUERA)}
+
+
+def _cumple(permisos: PermisosService, user: Usuario, requisito: Tuple[Tuple[str, ...], ...]) -> bool:
+    """Whether `user` holds one alternative of `requisito` (each alternative: all its codes)."""
+    return any(all(permisos.tiene_permiso(user, codigo) for codigo in alternativa) for alternativa in requisito)
+
+
+def _nombres(requisitos: Tuple[Tuple[Tuple[str, ...], ...], ...]) -> str:
+    """The requirements as a 403 names them: the first code of each, joined by " y "."""
+    return " y ".join(requisito[0][0] for requisito in requisitos)
+
+
 DEFAULT_PERIOD_DAYS = 30
 # The CSV streams this many rows per page, each page on its own short DB
 # session: memory and the pooled connection follow ONE page, never the file.
@@ -121,9 +141,9 @@ def require_ver(
     (the `canal` param itself is `board_filter`'s, which 422s an unknown one)."""
     canal = request.query_params.get("canal") or "ml"
     permisos = PermisosService(db)
-    for codigo in PERMISOS_CANAL.get(canal, PERMISOS_CANAL["ml"]):
-        if not permisos.tiene_permiso(current_user, codigo):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Falta el permiso {codigo}")
+    for requisito in PERMISOS_CANAL.get(canal, PERMISOS_CANAL["ml"]):
+        if not _cumple(permisos, current_user, requisito):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Falta el permiso {requisito[0][0]}")
     return current_user
 
 
@@ -619,7 +639,7 @@ def board_filter_tp(
         return f
     if not _can_see_margin(db, current_user, f.canal):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=f"Costos TP requiere {' y '.join(GANANCIA_CANAL[f.canal])}"
+            status_code=status.HTTP_403_FORBIDDEN, detail=f"Costos TP requiere {_nombres(GANANCIA_CANAL[f.canal])}"
         )
     if f.sort == "markup_sell":
         # The markup c/ SO is over the Gauss cost: with "Costos TP" there is no such markup to sort by.
@@ -675,7 +695,7 @@ def _margin_gate(f: board.BoardFilter, can_see_margin: bool) -> board.BoardFilte
     if f.restar_publicidad or f.sort in board.MARGIN_SORTS or "margen_cayendo" in f.alerts:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Ordenar o filtrar por margen, o restar publicidad, requiere {' y '.join(GANANCIA_CANAL[f.canal])}",
+            detail=f"Ordenar o filtrar por margen, o restar publicidad, requiere {_nombres(GANANCIA_CANAL[f.canal])}",
         )
     return f
 
@@ -779,9 +799,9 @@ def _facets(facets: board.Facets, can_see_margin: bool) -> BoardFacets:
 
 
 def _can_see_margin(db: Session, user: Usuario, canal: str = "ml") -> bool:
-    """The profit view of `canal` (S6): every permission of `GANANCIA_CANAL[canal]`."""
+    """The profit view of `canal` (S6): every requirement of `GANANCIA_CANAL[canal]`."""
     permisos = PermisosService(db)
-    return all(permisos.tiene_permiso(user, codigo) for codigo in GANANCIA_CANAL[canal])
+    return all(_cumple(permisos, user, requisito) for requisito in GANANCIA_CANAL[canal])
 
 
 def _viewer(

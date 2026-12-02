@@ -1,0 +1,128 @@
+"""vpf-pdf-metricas L26 (A), option (a): the old ML dashboard (/dashboard-metricas-ml) now redirects to the board's ML
+view, so its permission `ventas_ml.ver_dashboard` opens canal=ml like `ml_metricas.ver` -- nobody who could read ML
+metrics loses them. canal=fuera and canal=todo still need `ventas_fuera.ver_metricas_pdf`.
+
+The profit view mirrors what the old dashboard showed: its "ganancia" needed `ventas_ml.ver_ganancia` on top of
+`ventas_ml.ver_dashboard`, so canal=ml shows margin with `ml_metricas.ver_ganancia` OR that pair -- never with
+`ventas_ml.ver_ganancia` alone.
+
+SQLite, on the seeded ML board of `test_ml_metricas_board_router` (clock frozen at 2026-09-30)."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from tests.integration.test_ml_metricas_board_canal_router import ENDPOINTS, FUERA
+from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- fixtures
+    URL,
+    _day,
+    _frozen_clock,
+    _grant,
+    _producto,
+    _pub,
+    bg_sessions,
+)
+
+VER_DASHBOARD = "ventas_ml.ver_dashboard"
+GANANCIA_DASHBOARD = "ventas_ml.ver_ganancia"
+
+
+@pytest.fixture()
+def ml_rows(db):
+    """The seeded ML board's products and sales, with no permission granted."""
+    _producto(db, 11, "Impresora Epson L3250", "Epson")
+    _producto(db, 12, "Notebook Lenovo V15", "Lenovo", subcategoria_id=2)
+    db.flush()
+    _pub(db, 1, "MLA1", 11, 57997, full=True)
+    _pub(db, 3, "MLA3", 12, 2645)
+    _day(db, 11, "MLA1", date(2026, 9, 30), 2, "200", "30", "100")
+    _day(db, 11, "MLA1", date(2026, 9, 20), 3, "300", "60", "200")
+    _day(db, 12, "MLA3", date(2026, 7, 10), 5, "500", "50", "400")
+    db.flush()
+
+
+def _board(client, headers, **params):
+    resp = client.get(URL, params={"solo_con_ventas": "true", **params}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+@pytest.mark.usefixtures("ml_rows")
+class TestVerDashboardOpensCanalMl:
+    @pytest.mark.parametrize("canal", [None, "ml"])
+    def test_ver_dashboard_alone_reads_the_ml_board(self, client, admin_auth_headers, rol_admin, db, canal):
+        _grant(db, rol_admin, VER_DASHBOARD)
+        db.commit()
+
+        body = _board(client, admin_auth_headers, **({"canal": canal} if canal else {}))
+
+        assert {row["key"] for row in body["rows"]} == {"11"}
+        assert body["rows"][0]["gross"] == 500
+
+    @pytest.mark.parametrize("name", sorted(ENDPOINTS))
+    def test_every_board_endpoint_answers_canal_ml(self, client, admin_auth_headers, rol_admin, db, name):
+        _grant(db, rol_admin, VER_DASHBOARD)
+        db.commit()
+        path, params = ENDPOINTS[name]
+        # The default ML board sorts by markup in ENDPOINTS: a margin sort, 403 without the profit view (as before).
+        params = {k: v for k, v in params.items() if k != "sort"}
+
+        resp = client.get(path, params={**params, "canal": "ml"}, headers=admin_auth_headers)
+
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.parametrize("canal", ["fuera", "todo"])
+    def test_ver_dashboard_does_not_open_fuera_nor_todo(self, client, admin_auth_headers, rol_admin, db, canal):
+        _grant(db, rol_admin, VER_DASHBOARD)
+        db.commit()
+
+        resp = client.get(URL, params={"canal": canal}, headers=admin_auth_headers)
+
+        assert resp.status_code == 403
+        assert FUERA in resp.text
+
+    def test_without_any_ml_permission_is_still_403(self, client, admin_auth_headers, rol_admin, db):
+        _grant(db, rol_admin, GANANCIA_DASHBOARD)
+        db.commit()
+
+        resp = client.get(URL, headers=admin_auth_headers)
+
+        assert resp.status_code == 403
+        assert "ml_metricas.ver" in resp.text
+
+
+@pytest.mark.usefixtures("ml_rows")
+class TestProfitViewMirrorsTheOldDashboard:
+    def test_ver_dashboard_without_its_ganancia_hides_the_margin(self, client, admin_auth_headers, rol_admin, db):
+        _grant(db, rol_admin, VER_DASHBOARD)
+        db.commit()
+
+        body = _board(client, admin_auth_headers)
+
+        assert body["can_see_margin"] is False
+        assert body["rows"][0]["total_gauss"] is None
+        assert body["rows"][0]["markup_pct"] is None
+        assert body["kpis"]["total_gauss"]["value"] is None
+        assert client.get(URL, params={"sort": "markup"}, headers=admin_auth_headers).status_code == 403
+
+    def test_ver_dashboard_with_its_ganancia_shows_the_margin(self, client, admin_auth_headers, rol_admin, db):
+        _grant(db, rol_admin, VER_DASHBOARD, GANANCIA_DASHBOARD)
+        db.commit()
+
+        body = _board(client, admin_auth_headers)
+
+        assert body["can_see_margin"] is True
+        assert body["rows"][0]["total_gauss"] is not None
+        assert body["kpis"]["total_gauss"]["value"] is not None
+        assert client.get(URL, params={"sort": "markup"}, headers=admin_auth_headers).status_code == 200
+
+    def test_the_old_ganancia_without_ver_dashboard_widens_nothing(self, client, admin_auth_headers, rol_admin, db):
+        _grant(db, rol_admin, "ml_metricas.ver", GANANCIA_DASHBOARD)
+        db.commit()
+
+        body = _board(client, admin_auth_headers)
+
+        assert body["can_see_margin"] is False
+        assert body["rows"][0]["total_gauss"] is None

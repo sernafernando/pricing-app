@@ -30,7 +30,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 20 | Reclamos ML | `reclamos-ml.md` | `/claims` | Soporte → Reclamos ML | Acceso a RMA |
 | 21 | Bot de Preguntas ML | `bot-de-preguntas-ml.md` | `/ml-preguntas` | Soporte → Bot de Preguntas ML | Acceso al bot de preguntas |
 | 22 | Ranking productos | `ranking-productos.md` | `/consultas/ranking` | Reportes → Ranking productos | Acceso al ranking completo o al ranking propio |
-| 23 | Métricas ML | `metricas-ml.md` | `/metricas-ml` (`/dashboard-metricas-ml` abre el canal ML) | Reportes → Métricas | Acceso a Métricas ML o a las métricas de ventas por fuera |
+| 23 | Métricas ML | `metricas-ml.md` | `/metricas-ml` (`/dashboard-metricas-ml` abre el canal ML) | Reportes → Métricas | Acceso a Métricas ML (o al tablero anterior de ventas ML) o a las métricas de ventas por fuera |
 | 25 | ML Ads | `ml-ads.md` | `/ml-ads-aportes` | Reportes → ML Ads | Acceso a Métricas ML y, además, permiso para ver ganancias |
 | 26 | Ventas ML | `ventas-ml.md` | `/ml-ventas-listado` | Reportes → Ventas ML | Acceso a Ventas ML |
 | 28 | Dashboard TP-Link | `dashboard-tp-link.md` | `/dashboard-tplink` | Reportes → Dashboard TP-Link | Acceso al tablero de TP-Link |

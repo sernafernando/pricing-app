@@ -79,9 +79,9 @@ export const SCREENS = [
     // One menu entry for ML and the ventas por fuera (vpf-pdf-metricas L26 A).
     label: 'Métricas',
     section: 'Reportes',
-    permisos: ['ml_metricas.ver', 'ventas_fuera.ver_metricas_pdf'],
+    permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf'],
     scope: 'data',
-    nota: 'Con ventas_fuera.ver_metricas_pdf solo, abre fijo en Por fuera.',
+    nota: 'Con ventas_fuera.ver_metricas_pdf solo, abre fijo en Por fuera. ventas_ml.ver_dashboard abre el canal ML.',
   },
   // The PDF sales per document with their lines and manual fixes (ODD vpf-operaciones S2/S3); fixes need subir_pdf.
   {
@@ -224,6 +224,8 @@ export const PERMISOS_ADICIONALES = {
     rma: ['/rma'],
     ml_ops: ['/ml-publicaciones'],
     ml_metricas: ['/metricas-ml'],
+    // Opens the board (canal=ml) and the old dashboard's URL, which redirects there (vpf-pdf-metricas L26 A).
+    ventas_ml: ['/metricas-ml'],
     // Opens Métricas ML, Operaciones por Fuera, Cargas de PDF and Vendedores excluidos; ver_ganancia acts on the board.
     ventas_fuera: ['/metricas-ml'],
     produccion: ['/produccion'],

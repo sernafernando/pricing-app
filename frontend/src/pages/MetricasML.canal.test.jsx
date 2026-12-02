@@ -145,6 +145,17 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
     expect(within(group).getByRole('button', { name: 'ML' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('a viewer with only the old dashboard permission (ventas_ml.ver_dashboard) lands on the ML board', async () => {
+    perms.granted = ['ventas_ml.ver_dashboard'];
+    await renderAt('?canal=ml');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params).not.toHaveProperty('canal');
+    expect(canalGroup()).toBeNull();
+    expect(screen.queryByText(/No tenés permiso/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Métricas ML' })).toBeInTheDocument();
+  });
+
   it.each(['?canal=ml', '?canal=todo'])('a PDF-only viewer on %s lands on Por fuera and cannot pick ML', async (search) => {
     perms.granted = ['ventas_fuera.ver_metricas_pdf', 'ventas_fuera.ver_ganancia'];
     await renderAt(search);

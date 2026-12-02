@@ -25,10 +25,17 @@ export const ROW_CANAL_LABELS = { ml: 'ML', fuera: 'Por fuera', ambos: 'ML + fue
 
 const VER_ML = 'ml_metricas.ver';
 const VER_FUERA = 'ventas_fuera.ver_metricas_pdf';
+// The old ML dashboard's permissions (vpf-pdf-metricas L26 A): /dashboard-metricas-ml redirects to canal=ml, so its
+// viewers keep ML metrics; its profit view keeps needing its own "ganancia" too. The backend applies the same rule.
+const VER_DASHBOARD = 'ventas_ml.ver_dashboard';
+const GANANCIA_DASHBOARD = 'ventas_ml.ver_ganancia';
+
+/** Whether the viewer may read the ML channel: `ml_metricas.ver` or the old dashboard's `ventas_ml.ver_dashboard`. */
+export const puedeVerMl = (tienePermiso) => tienePermiso(VER_ML) || tienePermiso(VER_DASHBOARD);
 
 /** The channels a viewer may use, in the selector's order (S5): `tplink.solo` keeps ML only (403 elsewhere). */
 export function canalesPermitidos(tienePermiso, { tpSolo = false } = {}) {
-  const ml = tienePermiso(VER_ML);
+  const ml = puedeVerMl(tienePermiso);
   const fuera = !tpSolo && tienePermiso(VER_FUERA);
   return [ml && 'ml', fuera && 'fuera', ml && fuera && 'todo'].filter(Boolean);
 }
@@ -41,7 +48,8 @@ export function canalInicial(requested, permitidos) {
 
 /** Total Gauss, markup and cost figures of a channel (S6): each side needs its own profit permission. */
 export function margenPermitido(canal, tienePermiso) {
-  const ml = tienePermiso('ml_metricas.ver_ganancia');
+  const ml =
+    tienePermiso('ml_metricas.ver_ganancia') || (tienePermiso(VER_DASHBOARD) && tienePermiso(GANANCIA_DASHBOARD));
   const fuera = tienePermiso('ventas_fuera.ver_ganancia');
   if (canal === 'fuera') return fuera;
   if (canal === 'todo') return ml && fuera;

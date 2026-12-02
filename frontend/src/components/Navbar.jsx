@@ -7,6 +7,7 @@ import logo from '../assets/white-g-logo.png';
 import { useAuthStore } from '../store/authStore';
 import { usePermisos } from '../contexts/PermisosContext';
 import ThemeToggle from './ThemeToggle';
+import { puedeVerMl } from '../utils/metricasMlCanal';
 import NotificationBell from './NotificationBell';
 
 
@@ -31,8 +32,9 @@ export default function Navbar() {
   const puedeVerTienda = tienePermiso('productos.ver_tienda');
   const puedeVerPreciosListas = tienePermiso('productos.ver');
   const puedeVerVentasFuera = tienePermiso('ventas_fuera.ver_metricas_pdf');
-  // ODD vpf-pdf-metricas L26 (A): ML and the ventas por fuera are views of ONE board, /metricas-ml (L23 gating).
-  const puedeVerMetricas = tienePermiso('ml_metricas.ver') || puedeVerVentasFuera;
+  // ODD vpf-pdf-metricas L26 (A): ML and the ventas por fuera are views of ONE board, /metricas-ml (L23 gating; the
+  // old ML dashboard's ventas_ml.ver_dashboard opens its ML view).
+  const puedeVerMetricas = puedeVerMl(tienePermiso) || puedeVerVentasFuera;
   const puedeVerVentasFueraAnterior = tienePermiso('ventas_fuera.ver_dashboard');
   const puedeVerTiendaNube = tienePermiso('ventas_tn.ver_dashboard');
   const puedeVerCalculos = tienePermiso('reportes.ver_calculadora');
