@@ -88,11 +88,11 @@ def _chat(engine) -> tuple[int, int]:
 
 
 def test_it_chains_on_the_previous_head_of_its_merge_order() -> None:
-    """Merge order #2445 -> #2447 -> #2448: it hangs from #2447's revision, never from a second head."""
+    """Merge order #2445 -> #2447 -> #2452 -> #2448: it hangs from #2452's revision, never from a second head."""
     migration = _migration()
     assert (migration.revision, migration.down_revision) == (
         _REVISION,
-        "20261220_commercial_transactions_borrado_en_gbp",
+        "20261210_combo_componentes_historial",
     )
 
 

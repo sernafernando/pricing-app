@@ -1,7 +1,7 @@
 """whatsapp_phones, whatsapp_chats, whatsapp_messages (WAHA stage 1 PR1) + the Ventas_General phone
 
 Revision ID: 20261210_whatsapp_messages
-Revises: 20261220_commercial_transactions_borrado_en_gbp (merge order: #2445 -> #2447 -> #2448)
+Revises: 20261210_combo_componentes_historial (merge order: #2445 -> #2447 -> #2452 -> #2448)
 Create Date: 2026-12-02
 """
 
@@ -12,7 +12,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "20261210_whatsapp_messages"
-down_revision: Union[str, None] = "20261220_commercial_transactions_borrado_en_gbp"
+down_revision: Union[str, None] = "20261210_combo_componentes_historial"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
