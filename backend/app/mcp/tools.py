@@ -273,6 +273,13 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Métricas ML drill-down by shipping type.",
     ),
     ToolSpec(
+        "metricas_board_vendedores",
+        "/api/ml-metricas/board/vendedores",
+        "Métricas: resumen por vendedor",
+        "Ventas por fuera by salesperson under the board's filters: operations, units, distinct customers, sales "
+        "with and without VAT; cost, Total Gauss and markup only with the por fuera profit view.",
+    ),
+    ToolSpec(
         "metricas_board_group_nodes",
         "/api/ml-metricas/board/group-nodes",
         "Métricas ML: nodos de grupo",

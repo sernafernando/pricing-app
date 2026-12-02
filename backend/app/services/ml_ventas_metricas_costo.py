@@ -55,3 +55,28 @@ def costo_actual(db: Session, item_id: int) -> Tuple[Optional[Decimal], Optional
     if costo is None:
         return None, None
     return costo.costo_ars, costo.tipo_cambio
+
+
+class _FilaConCosto:
+    """A cron row whose `costo_sin_iva` is the cost already stored for the sale; every other field is the row's."""
+
+    def __init__(self, fila: Any, costo: Decimal) -> None:
+        self._fila = fila
+        self.costo_sin_iva = costo
+
+    def __getattr__(self, nombre: str) -> Any:
+        return getattr(self._fila, nombre)
+
+
+def con_costo_guardado(fila: Any, existente: Any) -> Any:
+    """The cron row `fila` costed at the cost already stored for its sale (`existente`, an `MLVentaMetrica` or None).
+
+    A sale's cost is the one in force on its sale date (owner L0212-gbp-18): only a costo SI change effective on or
+    before that date may re-cost it, and that is `costo_si.despues.metricas_ml_legacy`'s job, from the change's date.
+    The crons know no effective date -- they re-read a window with today's bill of materials and whatever the reader
+    says today -- so they never re-cost a stored sale: a known stored cost stays (its ganancia, markup and offsets are
+    computed from it), while the non-cost fields refresh. An unknown one (NULL, or 0) takes the cost read now."""
+    costo = existente.costo_unitario_sin_iva if existente is not None else None
+    if costo is None or costo == 0:
+        return fila
+    return _FilaConCosto(fila, costo)

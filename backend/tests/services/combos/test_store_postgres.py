@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
@@ -25,7 +25,7 @@ from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.services.combos import store
 from app.services.combos.reconcile import plan_combo, plan_full
 from app.services.costo_si import queue as costo_si_queue
-from app.services.costo_si.fuentes import INICIO_SIN_SELL_IN
+from app.services.costo_si.fuentes import ZONA
 from tests.services.sell._schema import PDF_TABLES, USUARIOS
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
@@ -38,7 +38,7 @@ _TABLES = [
     MlOrderItemOps.__table__,
     MlSaleLine.__table__,
     SellDirty.__table__,
-    # A changed combo also queues its costo SI follow-ups (`costo_si_dirty.bom_desde`), from its components' first step.
+    # A changed combo also queues its costo SI follow-ups (`costo_si_dirty.bom_desde`), from today (L0212-gbp-18).
     CostoSiPaso.__table__,
     CostoSiDirty.__table__,
 ]
@@ -173,70 +173,49 @@ def _paso(db: Session, item_id: int, fecha: date) -> None:
     db.commit()
 
 
+def _hoy() -> date:
+    return datetime.now(ZONA).date()
+
+
 def _encolados(db: Session) -> list:
     return [tuple(r) for r in db.execute(text("SELECT item_id, bom_desde FROM costo_si_dirty ORDER BY item_id"))]
 
 
 @pytest.mark.postgres
 class TestApplyQueuesCostoSi:
-    """A combo's costo SI is its components' sum read with the CURRENT bill of materials on every date, so a BOM
-    change moves it from the first date any of its components has a costo SI. `apply` queues the combo in
-    `costo_si_dirty` with that date as `bom_desde`, and the drain dispatches what follows a costo SI change (ML
-    re-freeze, stored markups, metrics: `costo_si.despues`), the same path a component's history change takes."""
+    """A combo's costo SI is its components' sum read with the CURRENT bill of materials on every date. A bill of
+    materials has no history, so its change is effective today: `apply` queues the combo in `costo_si_dirty` with
+    `bom_desde` = today (ART), and the drain dispatches what follows (ML re-freeze, stored markups, metrics:
+    `costo_si.despues`) from today on, never re-costing an earlier sale (owner L0212-gbp-18)."""
 
-    def test_a_new_negative_row_queues_the_combo_from_its_components_first_step(self, pg_session: Session) -> None:
+    def test_a_new_row_queues_the_combo_from_today_not_from_its_components_first_step(
+        self, pg_session: Session
+    ) -> None:
         db = pg_session
         _seed(db, [(100, 500, 1), (100, 600, 1)])
         _paso(db, 500, date(2026, 11, 1))
-        _paso(db, 500, date(2026, 11, 20))
         _paso(db, 600, date(2026, 10, 15))
-        _paso(db, 700, date(2026, 11, 5))
 
         store.apply(db, plan_combo(100, {500: D("1"), 600: D("1"), 700: D("-1")}, store.load_combo(db, 100)))
         db.commit()
 
-        assert _encolados(db) == [(100, date(2026, 10, 15))]
+        assert _encolados(db) == [(100, _hoy())]
 
-    def test_an_update_and_a_delete_queue_the_combo_counting_the_removed_component(self, pg_session: Session) -> None:
+    def test_an_update_and_a_delete_queue_every_touched_combo_from_today(self, pg_session: Session) -> None:
         db = pg_session
         _seed(db, [(100, 500, 1), (100, 700, -1), (200, 600, 1), (200, 800, 1)])
-        _paso(db, 500, date(2026, 11, 1))
-        _paso(db, 600, date(2026, 11, 1))
-        _paso(db, 800, date(2026, 9, 1))  # the removed component: the old sum carried it from 09-01
+        _paso(db, 800, date(2026, 9, 1))  # the removed component: still not a reason to re-cost the past
 
         store.apply(db, plan_full({100: {500: D("1"), 700: D("-2")}, 200: {600: D("1")}}, store.load_current(db)))
         db.commit()
 
-        assert _encolados(db) == [(100, date(2026, 11, 1)), (200, date(2026, 9, 1))]
+        assert _encolados(db) == [(100, _hoy()), (200, _hoy())]
 
-    def test_a_combo_whose_components_have_no_costo_si_is_queued_from_the_costo_si_start(
-        self, pg_session: Session
-    ) -> None:
+    def test_an_earlier_queued_bill_of_materials_date_wins(self, pg_session: Session) -> None:
         db = pg_session
-        store.apply(db, plan_combo(100, {500: D("1"), 4772: D("-1")}, store.load_combo(db, 100)))
+        db.execute(text("INSERT INTO costo_si_dirty (item_id, desde, bom_desde) VALUES (100, NULL, DATE '2026-10-20')"))
         db.commit()
 
-        assert _encolados(db) == [(100, INICIO_SIN_SELL_IN)]
-
-    def test_a_nested_combo_counts_its_inner_components(self, pg_session: Session) -> None:
-        db = pg_session
-        _seed(db, [(300, 900, 1), (100, 500, 1)])
-        _paso(db, 500, date(2026, 11, 1))
-        _paso(db, 900, date(2026, 10, 1))
-
-        store.apply(db, plan_combo(100, {500: D("1"), 300: D("1")}, store.load_combo(db, 100)))
-        db.commit()
-
-        assert _encolados(db) == [(100, date(2026, 10, 1))]
-
-    def test_no_double_queue_the_earliest_date_wins(self, pg_session: Session) -> None:
-        db = pg_session
-        _paso(db, 500, date(2026, 11, 10))
-        _paso(db, 600, date(2026, 10, 20))
-        store.apply(db, plan_combo(100, {500: D("1")}, store.load_combo(db, 100)))
-        db.commit()
-        store.apply(db, plan_combo(100, {500: D("1"), 600: D("-1")}, store.load_combo(db, 100)))
-        db.commit()
         store.apply(db, plan_combo(100, {500: D("2"), 600: D("-1")}, store.load_combo(db, 100)))
         db.commit()
 
@@ -254,7 +233,6 @@ class TestApplyQueuesCostoSi:
 
     def test_an_already_queued_combo_keeps_its_recompute_date(self, pg_session: Session) -> None:
         db = pg_session
-        _paso(db, 500, date(2026, 11, 1))
         db.execute(text("INSERT INTO costo_si_dirty (item_id, desde) VALUES (100, DATE '2026-11-20')"))
         db.commit()
 
@@ -262,7 +240,7 @@ class TestApplyQueuesCostoSi:
         db.commit()
 
         assert [tuple(r) for r in db.execute(text("SELECT item_id, desde, bom_desde FROM costo_si_dirty"))] == [
-            (100, date(2026, 11, 20), date(2026, 11, 1))
+            (100, date(2026, 11, 20), _hoy())
         ]
 
     def test_a_combo_row_held_by_the_drain_fails_fast_and_writes_nothing(
@@ -288,7 +266,7 @@ class TestApplyQueuesCostoSi:
             store.apply(db, plan_combo(100, {500: D("1")}, store.load_combo(db, 100)))
             assert db.execute(text("SHOW lock_timeout")).scalar() == "7s"
             db.commit()
-            assert _encolados(db) == [(100, INICIO_SIN_SELL_IN)]
+            assert _encolados(db) == [(100, _hoy())]
         finally:
             db.close()
             drain.close()

@@ -344,3 +344,8 @@
 .tone_negative {
   color: var(--money-negative);
 }
+
+/* Por fuera's Detalle / Por vendedor switch, on the cards' gutter. */
+.viewSwitch {
+  padding: 0 16px 8px;
+}

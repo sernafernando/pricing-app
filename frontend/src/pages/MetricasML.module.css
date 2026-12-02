@@ -315,3 +315,10 @@
   justify-content: flex-start;
   margin-left: 0;
 }
+
+/* Por fuera's view switch (Detalle / Por vendedor), right above the table it switches. */
+.vistaBar {
+  display: flex;
+  align-items: center;
+  margin: 0 0 var(--space-2, 8px);
+}

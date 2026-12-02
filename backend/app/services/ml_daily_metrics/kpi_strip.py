@@ -424,6 +424,36 @@ def _operations_kpis(k: board.Kpis) -> Dict[str, Any]:
     }
 
 
+class KpiSinIva(BaseModel):
+    """canal=fuera (metricas-fuera-iva): the Venta-based figures WITHOUT VAT, what the screen shows by default --
+    Facturado (`gross`, with its delta and daily series), Ticket promedio (`ticket`, Facturado / operations) and the
+    "sin producto" lines' amount. They need no profit permission, like their con IVA counterparts."""
+
+    gross: KpiMoney
+    ticket: KpiTicket
+    sin_producto_monto: float
+
+
+def build_sin_iva_kpis(k: board.Kpis, sin_producto_monto: Any) -> KpiSinIva:
+    """`kpis.sin_iva` from a canal=fuera board (`Board.net`): the same formulas as `gross` and `ticket` over the
+    Venta without VAT."""
+    series = k.series_gross_net or []
+    ticket, ticket_prev = _per_operation(k.gross_net, k.operations), _per_operation(k.prev_gross_net, k.prev_operations)
+    return KpiSinIva(
+        gross=KpiMoney(
+            value=round_money(k.gross_net),
+            delta_pct=delta_pct(k.gross_net, k.prev_gross_net),
+            series=[round_money(v) for v in series],
+        ),
+        ticket=KpiTicket(
+            value=_round2(ticket),
+            delta_pct=delta_pct(ticket, ticket_prev) if ticket is not None else None,
+            series=[_round2(_per_operation(g, n)) for g, n in zip(series, k.series_operations)],
+        ),
+        sin_producto_monto=round_money(sin_producto_monto),
+    )
+
+
 def build_board_kpis(k: board.Kpis, can_see_margin: bool) -> BoardKpisWithAds:
     """`build_kpis` plus the ads block and Total TP: each present only with its toggle ON and the profit-view
     permission; and the operations figures, always."""

@@ -135,3 +135,9 @@ Resta: descuenta sus unidades y su monto del offset del grupo, también cuando e
 
 **¿Por qué no veo los botones para corregir una línea?**
 Piden el permiso ventas_fuera.subir_pdf.
+
+**¿Cómo se muestra un combo?**
+Como una sola fila, con el producto combo, la cantidad de combos y el precio del combo. Su costo es la suma del costo SI de sus componentes. Antes, algunos comprobantes con líneas en $0 (regalos, líneas de texto) mostraban el total del comprobante repetido en cada una de esas líneas. Ahora cada línea muestra solo su propio importe.
+
+**¿Por qué un comprobante no aparece en las métricas?**
+Después de calcular las métricas, el sistema controla que las filas de cada comprobante sumen lo mismo que sus líneas en GBP. Si no cuadran, el comprobante queda marcado y no se cuenta en las métricas, la rentabilidad, la búsqueda de productos ni en los filtros, para no mostrar un total equivocado. El comprobante se informa al terminar el cálculo y vuelve a aparecer solo cuando cuadra.
