@@ -125,7 +125,7 @@ def db(engine: Engine) -> Iterator[Session]:
                 "TRUNCATE tb_item_transactions, tb_commercial_transactions, tb_item, productos_erp, tipo_cambio,"
                 " tb_item_cost_list_history, costo_si_pasos, costo_si_backups, combo_componentes, ventas_fuera_ml_metricas,"
                 " ventas_tienda_nube_metricas, tb_cur_exch_history, ventas_fuera_ml_override,"
-                " ventas_tienda_nube_override"
+                " ventas_tienda_nube_override, pricing_constants"
             )
         )
 
@@ -807,3 +807,167 @@ def test_despues_both_metrics_callbacks_are_registered() -> None:
 
     assert despues._CALLBACKS["ventas_fuera_ml_metricas"] is metricas_fuera_tn.recostear_fuera
     assert despues._CALLBACKS["ventas_tienda_nube_metricas"] is metricas_fuera_tn.recostear_tn
+
+
+# --- Owner L0212-gbp-18: "lo que puede pasar es que si hoy cambia el costo me recalcules una venta de ayer". A stored
+# sale is re-costed only by a change effective on or before its date; a change effective later never touches it. ---
+
+LUEGO = "2026-10-06"  # the day after DIA's sales ("today" for a sale of "yesterday")
+
+
+def _costos_guardados(db: Session, cron, it: int) -> tuple:
+    f = _fila(db, cron, it)
+    return (f.costo_unitario, f.costo_total, f.moneda_costo, f.cotizacion_dolar, f.ganancia, f.markup_porcentaje)
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_costo_si_change_effective_after_the_sale_leaves_it_on_cron_rerun_and_follow_up(
+    engine: Engine, db: Session, cron, df_id
+) -> None:
+    (venta,) = _venta(engine, df_id, [{"item": NB, "precio": "30000"}])
+    _guardar(db, cron)
+    previa = _costos_guardados(db, cron, venta)
+    _paso(engine, NB, "20", "USD", fecha=LUEGO, orden=1)
+
+    _guardar(db, cron)
+    _recostear(db, cron, desde=date.fromisoformat(LUEGO))
+
+    assert _costos_guardados(db, cron, venta) == previa
+    assert _backups(db) == []
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_costo_si_change_effective_from_n_recosts_the_sales_from_n_only(
+    engine: Engine, db: Session, cron, df_id
+) -> None:
+    (antes,) = _venta(engine, df_id, [{"item": NB, "precio": "30000"}], dia=ANTES)
+    (desde_n,) = _venta(engine, df_id, [{"item": NB, "precio": "30000"}], dia=DESPUES)
+    _guardar(db, cron)
+    previa = _costos_guardados(db, cron, antes)
+    _paso(engine, NB, "20", "USD", fecha=CAMBIO.isoformat(), orden=1)
+
+    _guardar(db, cron)
+
+    assert _costos_guardados(db, cron, antes) == previa
+    assert _fila(db, cron, desde_n).costo_total == Decimal("20000") * D
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_usd_rate_dated_after_the_sale_leaves_it(engine: Engine, db: Session, cron, df_id) -> None:
+    (venta,) = _venta(engine, df_id, [{"item": NB, "precio": "30000"}])
+    _guardar(db, cron)
+    previa = _costos_guardados(db, cron, venta)
+    _run(engine, f"INSERT INTO tipo_cambio (fecha, moneda, compra, venta) VALUES ('{LUEGO}', 'USD', 1500, 1500)")
+
+    _guardar(db, cron)
+
+    assert _costos_guardados(db, cron, venta) == previa
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_list_cost_dated_after_the_sale_leaves_it(engine: Engine, db: Session, cron, df_id) -> None:
+    (venta,) = _venta(engine, df_id, [{"item": SIN_SI, "precio": "30000"}])
+    _guardar(db, cron)
+    previa = _costos_guardados(db, cron, venta)
+    _run(
+        engine,
+        "INSERT INTO tb_item_cost_list_history (iclh_id, comp_id, coslis_id, item_id, iclh_price, curr_id, iclh_cd)"
+        f" VALUES (:id, 1, 1, :i, 9, 2, '{LUEGO}')",
+        id=next(_ids),
+        i=SIN_SI,
+    )
+
+    _guardar(db, cron)
+
+    assert _costos_guardados(db, cron, venta) == previa
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_cents_drift_of_the_same_costo_si_rewrites_nothing(engine: Engine, db: Session, cron, df_id) -> None:
+    """handoffs/costo-ml-cambios-post-rollout.md: the daily costo SI recompute rewrites a step with a precision
+    drift (22.7531 -> 22.7527 USD, same rate). The same costo SI and rate on the sale date: the stored cost stays."""
+    (venta,) = _venta(engine, df_id, [{"item": NB, "precio": "30000"}])
+    _guardar(db, cron)
+    previa = _costos_guardados(db, cron, venta)
+    _run(engine, "UPDATE costo_si_pasos SET promedio_usd = 10.0004 WHERE item_id = :i", i=NB)
+
+    _guardar(db, cron)
+    _recostear(db, cron, desde=date(2026, 10, 1))
+
+    assert _costos_guardados(db, cron, venta) == previa
+    assert _backups(db) == []
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_real_costo_si_change_on_the_sale_date_still_recosts(engine: Engine, db: Session, cron, df_id) -> None:
+    """The drift tolerance (0.01 %) never hides a real change of the sale date's costo SI."""
+    (venta,) = _venta(engine, df_id, [{"item": NB, "precio": "30000"}])
+    _guardar(db, cron)
+    _run(engine, "UPDATE costo_si_pasos SET promedio_usd = 10.01 WHERE item_id = :i", i=NB)
+
+    _recostear(db, cron, desde=date(2026, 10, 1))
+
+    assert _fila(db, cron, venta).costo_total == Decimal("10010") * D
+
+
+def test_rule_tn_rerun_keeps_the_commission_in_force_on_the_sale_date(engine: Engine, db: Session) -> None:
+    """The Tienda Nube commission of a sale is the one in force on its date, not today's (L0212-gbp-18)."""
+    db.add_all(
+        [
+            PricingConstants(fecha_desde=date(2026, 1, 1), comision_tienda_nube=Decimal("2")),
+            PricingConstants(fecha_desde=date.fromisoformat(LUEGO), comision_tienda_nube=Decimal("5")),
+        ]
+    )
+    db.commit()
+    (venta,) = _venta(engine, DF_TN, [{"item": NB, "precio": "30000"}])
+
+    _guardar(db, cron_tn)
+
+    fila = _fila(db, cron_tn, venta)
+    assert fila.comision == Decimal("600.00")  # 2 % of 30,000
+    assert (fila.ganancia, fila.markup_porcentaje) == _esperado(cron_tn, fila, fila.costo_total)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="combo_componentes has no history: every reader costs a combo with TODAY's bill of materials on every date,"
+    " so a BOM edited today re-costs yesterday's combo sale on the next cron rerun. Needs a dated BOM (migration);"
+    " owner decision pending (L0212-gbp-16 default: BOM edits do not propagate to past sales).",
+)
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_bom_edited_after_the_sale_leaves_the_combo_sale(engine: Engine, db: Session, cron, df_id) -> None:
+    (venta,) = _venta(engine, df_id, [{"item": COMBO}])
+    _guardar(db, cron)
+    previa = _costos_guardados(db, cron, venta)
+    _run(
+        engine,
+        "UPDATE combo_componentes SET cantidad = 5 WHERE combo_item_id = :c AND componente_item_id = :m",
+        c=COMBO,
+        m=MOUSE,
+    )
+
+    _guardar(db, cron)
+
+    assert _costos_guardados(db, cron, venta) == previa
+
+
+@pytest.mark.parametrize("paso", ["cron", "seguimiento"])
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_quantity_change_at_the_same_unit_cost_rewrites_the_total(
+    engine: Engine, db: Session, cron, df_id, paso
+) -> None:
+    """The drift guard compares the whole cost, not only the unit one: the same unit cost on a line whose quantity
+    changed (1 -> 2) is a new total, written by the cron rerun and by the costo SI follow-up alike."""
+    (venta,) = _venta(engine, df_id, [{"item": NB, "precio": "30000"}])
+    _guardar(db, cron)
+    assert _fila(db, cron, venta).costo_total == NB_ARS * D
+    _run(engine, "UPDATE tb_item_transactions SET it_qty = 2 WHERE it_transaction = :t", t=venta)
+
+    if paso == "cron":
+        _guardar(db, cron)
+    else:
+        _recostear(db, cron, desde=date(2026, 10, 1))
+
+    fila = _fila(db, cron, venta)
+    assert fila.costo_total == 2 * NB_ARS * D
+    assert fila.costo_unitario * 2 == fila.costo_total

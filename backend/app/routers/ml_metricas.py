@@ -66,10 +66,12 @@ from app.services.ml_daily_metrics.kpi_strip import (
     BoardKpisWithAds,
     BoardPeriod,
     KpiMoney,
+    KpiSinIva,
     KpiAgeing,  # noqa: F401 -- part of this router's public surface (its tests import it from here)
     SellInOutFigures,
     build_board_kpis,
     build_kpis,
+    build_sin_iva_kpis,
     round_money,
     round_pp,
     sell_in_out_of,
@@ -345,6 +347,8 @@ class BoardFueraKpis(BoardKpisWithAds):
     gross: KpiMoneyPorCanal
     fuera: KpiFuera
     por_canal: Optional[KpiPorCanal] = None
+    # canal=fuera only (metricas-fuera-iva): the Venta-based figures without VAT, the screen's default.
+    sin_iva: Optional[KpiSinIva] = None
 
 
 class BoardFueraFacets(BoardFacets):
@@ -363,6 +367,8 @@ class BoardFueraRow(BoardRow):
 
     canal: str
     costo: Optional[float]
+    # canal=fuera only (metricas-fuera-iva): the row's Venta without VAT (the PDF lines' `precio`).
+    gross_sin_iva: Optional[float] = None
 
 
 class BoardFueraResponse(BoardResponse):
@@ -390,6 +396,27 @@ class ShippingTypeRow(BaseModel):
 
 class ShippingTypesResponse(BaseModel):
     rows: List[ShippingTypeRow]
+
+
+class VendedorResumenRow(BaseModel):
+    """One salesperson of "Resumen por vendedor" (`vendedor` null = the total). The cost, Total Gauss and markup are on
+    the board's cost basis (`costo`, Costo D SI by default), and null without the por fuera profit view."""
+
+    vendedor: Optional[str] = None
+    operaciones: int
+    unidades: float
+    clientes: int
+    consumidor_final_operaciones: int
+    ventas_sin_iva: float
+    ventas_con_iva: float
+    costo: Optional[float] = None
+    total_gauss: Optional[float] = None
+    markup_pct: Optional[float] = None
+
+
+class VendedoresResumenResponse(BaseModel):
+    rows: List[VendedorResumenRow]
+    total: VendedorResumenRow
 
 
 class GroupNodesResponse(BaseModel):
@@ -495,7 +522,7 @@ def board_filter(
         description="off | mla | todo: nada, sólo la publicidad de las MLA, o además la que ninguna publicación "
         "posee (Display, Brand Ads) en los totales de la vista sin filtros (requiere ml_metricas.ver_ganancia)",
     ),
-    sort: str = Query(default="gross", description=" | ".join(board.SORTS)),
+    sort: str = Query(default="gross", description=" | ".join(board.SORTS + board.FUERA_SORTS)),
     sort_dir: str = Query(default="desc", description="asc | desc"),
     canal: str = Query(
         default="ml",
@@ -523,7 +550,10 @@ def board_filter(
         raise HTTPException(status_code=422, detail=f"dimension inválida: {dimension!r}")
     if comparar_con not in board.COMPARE:
         raise HTTPException(status_code=422, detail=f"comparar_con inválido: {comparar_con!r}")
-    if sort not in board.SORTS:
+    if sort in board.FUERA_SORTS and canal != "fuera":
+        # Only the PDF lines have a Venta without VAT (metricas-fuera-iva).
+        raise HTTPException(status_code=422, detail=f"sort={sort} requiere canal=fuera")
+    if sort not in board.SORTS + board.FUERA_SORTS:
         raise HTTPException(status_code=422, detail=f"sort inválido: {sort!r}")
     if sort_dir not in ("asc", "desc"):
         raise HTTPException(status_code=422, detail=f"sort_dir inválido: {sort_dir!r}")
@@ -925,6 +955,8 @@ def build_board_response(
     body = response.model_dump()
     body["kpis"]["venta_desconocida_lineas"] = unknown
     body["kpis"]["fuera"] = _kpi_fuera(kpis_fuera, can_see_margin)
+    if kpis.gross_net is not None:
+        body["kpis"]["sin_iva"] = build_sin_iva_kpis(kpis, kpis_fuera.sin_producto_monto_net).model_dump()
     if split is not None:
         sums, series = split
         body["kpis"]["por_canal"] = {name: _kpi_canal(sums[name], can_see_margin) for name in ("ml", "fuera")}
@@ -957,6 +989,9 @@ def _fuera_row(item: dict, row: board.Row, can_see_margin: bool, *, group_view: 
     of its lines (the chosen `costo` for the fuera ones, the ML cost for the ML ones); null without the profit view
     (S6) and for a row without product."""
     item["canal"] = row.canal
+    if row.gross_net is not None:
+        # canal=fuera only: the Venta without VAT next to `gross` (metricas-fuera-iva).
+        item["gross_sin_iva"] = round_money(row.gross_net)
     sin_producto = not group_view and row.product_item_id < 0
     item["costo"] = round_money(row.costo) if can_see_margin and not sin_producto else None
 
@@ -1118,6 +1153,47 @@ def get_board_shipping_types(
     )
 
 
+def _vendedor_row(r: board.VendedorResumen, can_see_margin: bool) -> VendedorResumenRow:
+    markup = board.markup_of(r.total_gauss, r.costo)
+    return VendedorResumenRow(
+        vendedor=r.vendedor,
+        operaciones=r.operaciones,
+        unidades=float(r.unidades),
+        clientes=r.clientes,
+        consumidor_final_operaciones=r.consumidor_final_operaciones,
+        ventas_sin_iva=round_money(r.ventas_sin_iva),
+        ventas_con_iva=round_money(r.ventas_con_iva),
+        costo=round_money(r.costo) if can_see_margin else None,
+        total_gauss=round_money(r.total_gauss) if can_see_margin else None,
+        markup_pct=round_pp(markup) if can_see_margin and markup is not None else None,
+    )
+
+
+@router.get("/board/vendedores", response_model=VendedoresResumenResponse)
+def get_board_vendedores(
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> VendedoresResumenResponse:
+    """ "Resumen por vendedor" of Ventas por fuera (vpf-vendedores-multi L1/L2): one row per salesperson of the fuera
+    lines the board keeps under the same filters and permissions (operaciones, unidades, clientes, Venta sin and con
+    IVA; cost, Total Gauss and markup on the board's `costo` basis, Costo D SI by default, with the por fuera profit view
+    only), and their total -- the board's totals for the same filters --, where a document and a customer count once.
+    Por fuera only: 422 with canal=ml."""
+    if f.canal == "ml":
+        raise HTTPException(status_code=422, detail="El resumen por vendedor es de las ventas por fuera (canal=fuera)")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    can_see_margin = _can_see_margin(db, current_user, "fuera")
+    f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        rows, total = b.fuera_por_vendedor()
+    return VendedoresResumenResponse(
+        rows=[_vendedor_row(r, can_see_margin) for r in rows], total=_vendedor_row(total, can_see_margin)
+    )
+
+
 def _parse_path(raw: str, dimension: str) -> Tuple[str, ...]:
     """The node's path: a JSON list of 1..N keys (N = the group levels of the
     dimension's tree). It travels as ONE query param because a key may hold any
@@ -1250,6 +1326,7 @@ def _csv_line(
     with_ads: bool = False,
     tp: bool = False,
     sell: bool = False,
+    gross_of: Callable[[board.Row], object] = lambda row: row.gross,
 ) -> list:
     """One CSV line: the layout's own columns, then the ones every layout
     shares, in the same order (units and windows, money, margin when allowed,
@@ -1258,7 +1335,7 @@ def _csv_line(
     already has it subtracted -- the board's column order and figures. `tp`
     ("Costos TP"): Total TP and the incomplete count after them (Total TP is
     net of the same ads). `sell`: the sell out figures after the
-    markups (`SELL_CSV_HEADER`)."""
+    markups (`SELL_CSV_HEADER`). `gross_of`: which Facturado the file writes (`_csv_facturado`)."""
     line = layout.head_of(row) + [
         row.units,
         row.units_24h,
@@ -1266,7 +1343,7 @@ def _csv_line(
         row.windows["7d"],
         row.windows["15d"],
         row.windows["30d"],
-        _csv_money(round_money(row.gross)),
+        _csv_money(round_money(gross_of(row))),
     ]
     if can_see_margin:
         line += [
@@ -1312,6 +1389,16 @@ def _csv_remanente_line(header: List[str], remanente: Optional[board.Remanente])
     return line
 
 
+def _csv_facturado(canal: str, con_iva: bool) -> Tuple[str, Callable[[board.Row], object]]:
+    """The Facturado column the file writes: Por fuera follows the screen's "Con IVA" switch (sin IVA by default,
+    metricas-fuera-iva) and its header says which; ML and Todo (no Venta without VAT) keep their "Facturado"."""
+    if canal != "fuera":
+        return "Facturado", lambda row: row.gross
+    if con_iva:
+        return "Facturado con IVA", lambda row: row.gross
+    return "Facturado sin IVA", lambda row: row.gross_net
+
+
 # The board's label of the ads column (`metricasMlColumns.js`), so the file reads like the screen.
 ADS_CSV_HEADER = "Publicidad (inversión)"
 
@@ -1335,10 +1422,16 @@ def export_board(
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
+    con_iva: bool = Query(
+        default=False,
+        description="canal=fuera: Facturado con IVA (the screen's 'Con IVA' switch); sin IVA by default. Ignored "
+        "by ml and todo.",
+    ),
 ) -> StreamingResponse:
     """CSV of every filtered row, same columns as the board (no sparklines),
     STREAMED page by page. Margin columns only with the profit view (`ml_metricas.ver_ganancia`; never with the old
     dashboard's base-margin pair, whose Excel export was a separate operations endpoint).
+    Por fuera's Facturado follows `con_iva` like the screen (`_csv_facturado`).
 
     The first short transaction fixes the ORDERED list of EVERY row key (no
     row cap: only the keys are held, a few bytes each) and reads page 1,
@@ -1387,7 +1480,9 @@ def export_board(
         buffer = io.StringIO()
         writer = csv.writer(buffer, delimiter=";")
         for row in rows:
-            line = _csv_line(row, can_see_margin, layout, with_ads, tp=f.costos_tp, sell=f.sell_in_out)
+            line = _csv_line(
+                row, can_see_margin, layout, with_ads, tp=f.costos_tp, sell=f.sell_in_out, gross_of=gross_of
+            )
             writer.writerow([line[i] for i in kept])
         return buffer.getvalue()
 
@@ -1395,7 +1490,8 @@ def export_board(
     # pooled connection): nothing may stay tied to the response's lifetime.
     db.close()
 
-    header = layout.header + ["Unidades", "24h", "3d", "7d", "15d", "30d", "Facturado"]
+    facturado, gross_of = _csv_facturado(f.canal, con_iva)
+    header = layout.header + ["Unidades", "24h", "3d", "7d", "15d", "30d", facturado]
     if can_see_margin:
         header += [
             "Total Gauss",

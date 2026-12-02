@@ -136,12 +136,17 @@ SELL_SUM_COLUMNS = (
 )
 
 
+# The per-pair sums of the Venta without VAT (metricas-fuera-iva): canal=fuera only, the PDF lines' `precio`.
+NET_SUM_COLUMNS = ("gross_net", "prev_gross_net")
+
+
 def sum_columns(pairs: Any) -> tuple:
-    """`SUM_COLUMNS` plus the ads cost (net, and ML's gross that "solo con ventas" reads), the TP sums and the sell
-    out sums when the pair table carries them (their toggles ON)."""
+    """`SUM_COLUMNS` plus the ads cost (net, and ML's gross that "solo con ventas" reads), the TP sums, the sell
+    out sums and the Venta without VAT when the pair table carries them (their toggles ON, canal=fuera)."""
     ads = ("ads_cost", "ads_cost_api") if "ads_cost" in pairs.c else ()
     sell = SELL_SUM_COLUMNS if "sell_out" in pairs.c else ()
-    return SUM_COLUMNS + ads + (TP_SUM_COLUMNS if "tg_tp" in pairs.c else ()) + sell
+    net = NET_SUM_COLUMNS if "gross_net" in pairs.c else ()
+    return SUM_COLUMNS + ads + (TP_SUM_COLUMNS if "tg_tp" in pairs.c else ()) + sell + net
 
 
 class Dimension(NamedTuple):

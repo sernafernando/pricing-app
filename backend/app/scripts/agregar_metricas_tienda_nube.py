@@ -30,6 +30,7 @@ from sqlalchemy import text, and_, or_
 
 from app.core.database import SessionLocal
 from app.services import ventas_gbp_costo_si as costo_si_gbp
+from app.services.costo_si import deriva
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.models.pricing_constants import PricingConstants
 
@@ -301,9 +302,15 @@ def process_and_insert(db: Session, rows):
     total_errores = 0
     fecha_calculo = date.today()
 
-    # Obtener comisión de TN (usamos la vigente hoy, pero idealmente debería ser por fecha de venta)
-    comision_tn_pct = get_comision_tienda_nube(db, fecha_calculo)
-    print(f"  Comision TN: {comision_tn_pct}%")
+    # The Tienda Nube commission in force on each sale's date, never today's (owner L0212-gbp-18: a change effective
+    # today never re-costs an earlier sale); one read per date
+    comisiones: dict[date, float] = {}
+
+    def comision_en(fecha_venta) -> float:
+        dia = fecha_venta.date() if isinstance(fecha_venta, datetime) else fecha_venta
+        if dia not in comisiones:
+            comisiones[dia] = get_comision_tienda_nube(db, dia)
+        return comisiones[dia]
 
     for row in rows_deduplicated:
         try:
@@ -314,14 +321,26 @@ def process_and_insert(db: Session, rows):
             monto_total = float(row.monto_total or 0)
             # None = unknown cost (no costo SI / list cost or no USD rate, interface §7): stored NULL, with no
             # ganancia or markup, never as 0 (logged by obtener_ventas_tienda_nube)
-            costo_total = None if row.costo_total is None else float(row.costo_total)
+            costo = {
+                "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
+                "costo_total": None if row.costo_total is None else Decimal(str(float(row.costo_total))),
+                "moneda_costo": row.moneda_costo,
+                "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
+            }
+            # Owner L0212-gbp-18: a sale is re-costed only by a real change of the cost in force on its date; the
+            # cents drift of a recomputed costo SI (same currency and rate) keeps the stored cost
+            mismo_costo = deriva.mismo_costo(existente, costo)
+            if mismo_costo:
+                costo = {campo: getattr(existente, campo) for campo in deriva.CAMPOS_COSTO}
+            costo_total = None if costo["costo_total"] is None else float(costo["costo_total"])
             iva_porcentaje = float(row.iva_porcentaje or 21)
             signo = row.signo
 
             monto_iva = monto_total * (iva_porcentaje / 100)
             monto_con_iva = monto_total * (1 + iva_porcentaje / 100)
 
-            # Calcular comisión de Tienda Nube
+            # Calcular comisión de Tienda Nube (la vigente en la fecha de la venta)
+            comision_tn_pct = comision_en(row.fecha_venta)
             comision_monto = monto_total * (comision_tn_pct / 100)
 
             # Ganancia = monto - costo - comisión
@@ -366,10 +385,7 @@ def process_and_insert(db: Session, rows):
                 "iva_porcentaje": Decimal(str(iva_porcentaje)),
                 "monto_iva": Decimal(str(monto_iva)),
                 "monto_con_iva": Decimal(str(monto_con_iva)),
-                "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
-                "costo_total": None if costo_total is None else Decimal(str(costo_total)),
-                "moneda_costo": row.moneda_costo,
-                "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
+                **costo,
                 "comision_porcentaje": Decimal(str(comision_tn_pct)),
                 "comision_monto": Decimal(str(comision_monto)),
                 "ganancia": None if ganancia is None else Decimal(str(ganancia)),
@@ -377,6 +393,14 @@ def process_and_insert(db: Session, rows):
                 "es_combo": bool(row.es_combo) if row.es_combo is not None else False,
                 "combo_group_id": int(row.combo_group_id) if row.combo_group_id else None,
             }
+
+            if (
+                mismo_costo
+                and data["monto_total"] == existente.monto_total
+                and data["comision_monto"] == existente.comision_monto
+            ):
+                # the same sale at the same cost: its ganancia and markup stay as stored (no rounding churn)
+                data["ganancia"], data["markup_porcentaje"] = existente.ganancia, existente.markup_porcentaje
 
             if existente:
                 for key, value in data.items():

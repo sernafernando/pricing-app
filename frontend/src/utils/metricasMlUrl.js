@@ -63,6 +63,7 @@ const OWN_PARAMS = [
   'costo',
   'empresas',
   'vendedores',
+  'resumen',
   ...Object.keys(PRODUCT_LISTS),
   ...Object.values(LISTS).map(([param]) => param),
 ];
@@ -122,8 +123,12 @@ export function defaultView(today = businessToday()) {
     costo: DEFAULT_COSTO,
     empresas: [],
     vendedores: [],
+    // Por fuera's "Resumen por vendedor" ('vendedores') instead of the board's rows; '' = the rows.
+    resumen: '',
   };
 }
+
+export const RESUMEN_VENDEDORES = 'vendedores';
 
 const csv = (params, key) => (params.get(key) || '').split(',').filter(Boolean);
 
@@ -152,6 +157,7 @@ export function readMetricasUrl(params, { sortKeys, today = businessToday(), can
   if (COSTOS.includes(params.get('costo'))) view.costo = params.get('costo');
   view.empresas = csv(params, 'empresas');
   view.vendedores = csv(params, 'vendedores');
+  if (params.get('resumen') === RESUMEN_VENDEDORES) view.resumen = RESUMEN_VENDEDORES;
   const range = readRange(params, today);
   if (range) view.range = range;
   if (COMPARE.has(params.get('comparar'))) view.compararCon = params.get('comparar');
@@ -210,6 +216,7 @@ export function writeMetricasUrl(view, current = new URLSearchParams()) {
   if (view.costo && view.costo !== DEFAULT_COSTO) params.set('costo', view.costo);
   if (view.empresas?.length) params.set('empresas', view.empresas.join(','));
   if (view.vendedores?.length) params.set('vendedores', view.vendedores.join(','));
+  if (view.resumen) params.set('resumen', view.resumen);
   if (!sameSort(view.sort, defaultSortFor(view.groupBy))) {
     params.set('orden', view.sort.key);
     params.set('dir', view.sort.desc ? 'desc' : 'asc');

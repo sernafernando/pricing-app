@@ -295,6 +295,16 @@ jobs:
           pip install -r requirements.txt
           pip install pytest pytest-xdist httpx
 
+      - name: Raise the Postgres lock table
+        # Service containers take no command-line flags, so set it and restart. The shared lock table holds
+        # max_locks_per_transaction x max_connections slots (64 x 100 by default); worlds built from every
+        # model (`throwaway_schema` over Base.metadata) on 4 xdist workers ran out of it ("out of shared memory").
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_locks_per_transaction = 256"
+          docker restart ${{ job.services.postgres.id }}
+          for i in $(seq 1 30); do docker exec ${{ job.services.postgres.id }} pg_isready -U postgres && break; sleep 1; done
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -tAc "SHOW max_locks_per_transaction" | grep -qx 256
+
       - name: Run tests (postgres-only, parallel)
         # The file list goes through a file, not `< <(...)`, so a failing
         # split fails the step instead of running an empty or partial shard.

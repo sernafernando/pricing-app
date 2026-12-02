@@ -1,0 +1,11 @@
+.message {
+  margin: var(--space-4, 16px) 0;
+  color: var(--cf-text-secondary);
+}
+
+/* A count with more behind it (its tooltip): dotted like the board's hints. */
+.hint {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: help;
+}
