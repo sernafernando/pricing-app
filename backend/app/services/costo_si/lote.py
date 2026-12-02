@@ -102,9 +102,29 @@ def sql_tipo_cambio(fecha: str) -> str:
     )
 
 
-def _es_combo(item: str) -> str:
-    """A combo that takes its components' sum, a PC included (L22)."""
-    return f"(EXISTS (SELECT 1 FROM combo_componentes csi_x WHERE csi_x.combo_item_id = {item}))"
+# The current bill of materials.
+BOM_ACTUAL = "combo_componentes"
+
+
+def _bom(fecha: Optional[str]) -> str:
+    """The bill of materials in force on the SQL date `fecha` (None = the current one), as a relation (combo_item_id,
+    componente_item_id, cantidad): the `combo_componentes_historial` version in force that day, so a bill of materials
+    edited today never re-costs an earlier sale (owner L0212-gbp-18, `combos.historial`). A combo with no history at
+    all (a database without the history trigger) is read from `combo_componentes`."""
+    if fecha is None:
+        return BOM_ACTUAL
+    return f"""(
+        SELECT csi_bh.combo_item_id, csi_bh.componente_item_id, csi_bh.cantidad FROM combo_componentes_historial csi_bh
+        WHERE (csi_bh.desde IS NULL OR csi_bh.desde <= ({fecha})) AND (csi_bh.hasta IS NULL OR csi_bh.hasta > ({fecha}))
+        UNION ALL
+        SELECT csi_bc.combo_item_id, csi_bc.componente_item_id, csi_bc.cantidad FROM combo_componentes csi_bc
+        WHERE NOT EXISTS (SELECT 1 FROM combo_componentes_historial csi_bn WHERE csi_bn.combo_item_id = csi_bc.combo_item_id)
+    )"""
+
+
+def _es_combo(item: str, bom: str = BOM_ACTUAL) -> str:
+    """A combo that takes its components' sum, a PC included (L22), in the bill of materials `bom` (`_bom`)."""
+    return f"(EXISTS (SELECT 1 FROM {bom} csi_x WHERE csi_x.combo_item_id = {item}))"
 
 
 def sql_suma_componentes(item: str) -> str:
@@ -123,18 +143,19 @@ _ARBOL = "csi_at(raiz, componente_item_id, cantidad, largo, hoja, ciclo)"
 _CORTE = f"(csi_at.ciclo OR (NOT csi_at.hoja AND csi_at.largo > {MAX_NIVELES}))"
 
 
-def _arbol(raices: str, con_bom: Optional[str] = None) -> str:
+def _arbol(raices: str, con_bom: Optional[str] = None, bom: str = BOM_ACTUAL) -> str:
     """The recursive walk down the bills of materials of `raices` (an SQL query of `item_id`s): one row per path,
     (raiz, componente_item_id, cantidad = the product of the quantities on the path, largo = ids on the path, hoja =
     has no bill of materials, ciclo = the path is back at its root). A component with a bill of materials is followed
     into its own components, never read as itself. Any other cycle runs into the depth guard, so it is cut the same
     way. Portable SQL (no arrays, no `%`): the one-product reader runs it on SQLite in tests too, and raw DBAPI
     callers pass it with parameters. `con_bom`: a relation of the `item_id`s with a bill of
-    materials, joined instead of a lateral probe per component (a set read: one pass, never per row)."""
+    materials, joined instead of a lateral probe per component (a set read: one pass, never per row). `bom`: the bill
+    of materials walked (`_bom`)."""
     hoja = "csi_ab.item_id IS NULL"
     if con_bom is None:  # one index probe per component, joined (never a per-row SubPlan)
         junta = (
-            " LEFT JOIN LATERAL (SELECT csi_ay.combo_item_id AS item_id FROM combo_componentes csi_ay"
+            f" LEFT JOIN LATERAL (SELECT csi_ay.combo_item_id AS item_id FROM {bom} csi_ay"
             " WHERE csi_ay.combo_item_id = csi_ah.componente_item_id LIMIT 1) csi_ab ON true"
         )
     else:
@@ -142,19 +163,19 @@ def _arbol(raices: str, con_bom: Optional[str] = None) -> str:
     return f"""
         SELECT csi_ar.item_id, csi_ah.componente_item_id, CAST(csi_ah.cantidad AS NUMERIC),
                2, {hoja}, csi_ah.componente_item_id = csi_ar.item_id
-        FROM ({raices}) csi_ar JOIN combo_componentes csi_ah ON csi_ah.combo_item_id = csi_ar.item_id{junta}
+        FROM ({raices}) csi_ar JOIN {bom} csi_ah ON csi_ah.combo_item_id = csi_ar.item_id{junta}
         UNION ALL
         SELECT csi_at.raiz, csi_ah.componente_item_id, csi_at.cantidad * csi_ah.cantidad,
                csi_at.largo + 1, {hoja}, csi_ah.componente_item_id = csi_at.raiz
-        FROM csi_at JOIN combo_componentes csi_ah ON csi_ah.combo_item_id = csi_at.componente_item_id{junta}
+        FROM csi_at JOIN {bom} csi_ah ON csi_ah.combo_item_id = csi_at.componente_item_id{junta}
         WHERE NOT csi_at.hoja AND NOT csi_at.ciclo AND csi_at.largo <= {MAX_NIVELES}"""
 
 
-def _hojas(raices: str, con_bom: Optional[str] = None) -> str:
+def _hojas(raices: str, con_bom: Optional[str] = None, bom: str = BOM_ACTUAL) -> str:
     """What a combo sums (`_arbol`): (raiz, componente_item_id, cantidad, corte). Its leaves, plus a `corte` row for
     each path the guard stopped (a cycle, or deeper than `MAX_NIVELES`) that makes the sum unknown."""
     return f"""
-        WITH RECURSIVE {_ARBOL} AS ({_arbol(raices, con_bom)})
+        WITH RECURSIVE {_ARBOL} AS ({_arbol(raices, con_bom, bom)})
         SELECT csi_at.raiz, csi_at.componente_item_id, csi_at.cantidad, {_CORTE} AS corte FROM csi_at
         WHERE csi_at.hoja OR {_CORTE}"""
 
@@ -208,26 +229,27 @@ def _propio(item: str, fecha: Optional[str], *, componente: bool = False) -> str
         ORDER BY csi_o.prioridad LIMIT 1"""
 
 
-def _anidado(item: str) -> str:
+def _anidado(item: str, bom: str = BOM_ACTUAL) -> str:
     """The combo `item` contains another combo or PC (a component with its own bill of materials)."""
     return (
-        "EXISTS (SELECT 1 FROM combo_componentes csi_n1 JOIN combo_componentes csi_n2"
+        f"EXISTS (SELECT 1 FROM {bom} csi_n1 JOIN {bom} csi_n2"
         f" ON csi_n2.combo_item_id = csi_n1.componente_item_id WHERE csi_n1.combo_item_id = {item})"
     )
 
 
-def _partes(item: str) -> str:
+def _partes(item: str, bom: str = BOM_ACTUAL) -> str:
     """What the combo `item` sums, as `_hojas` rows: its direct components when none has a bill of materials (every
     combo on prod but one: no recursion), else the recursive walk (`_hojas`)."""
     return f"""
             SELECT csi_p1.componente_item_id, csi_p1.cantidad::numeric AS cantidad, false AS corte
-            FROM combo_componentes csi_p1 WHERE csi_p1.combo_item_id = {item} AND NOT {_anidado(item)}
+            FROM {bom} csi_p1 WHERE csi_p1.combo_item_id = {item} AND NOT {_anidado(item, bom)}
             UNION ALL
             SELECT csi_p2.componente_item_id, csi_p2.cantidad, csi_p2.corte
-            FROM ({_hojas(f"SELECT {item} AS item_id")}) csi_p2 WHERE {_anidado(item)}"""
+            FROM ({_hojas(f"SELECT {item} AS item_id", bom=bom)}) csi_p2 WHERE {_anidado(item, bom)}"""
 
 
 def _fragmento(item: str, fecha: Optional[str], tc: str) -> str:
+    bom = _bom(fecha)
     ars = "CASE WHEN csi_b.moneda = 'ARS' THEN csi_b.costo ELSE csi_b.costo * csi_fx.tc END"
     return f"""
     SELECT csi_r.costo AS costo_si_costo, csi_r.moneda AS costo_si_moneda, csi_r.fuente AS costo_si_fuente,
@@ -238,16 +260,16 @@ def _fragmento(item: str, fecha: Optional[str], tc: str) -> str:
     FROM ({tc}) csi_fx
     LEFT JOIN LATERAL (
         SELECT csi_d.costo, csi_d.moneda, csi_d.fuente, csi_d.desde FROM ({_propio(item, fecha)}) csi_d
-        WHERE NOT {_es_combo(item)}
+        WHERE NOT {_es_combo(item, bom)}
         UNION ALL
         SELECT CASE WHEN count(DISTINCT csi_b.moneda) = 1 THEN round(sum(csi_cc.cantidad * csi_b.costo), 5)
                     ELSE round(sum(csi_cc.cantidad * {ars}), 5) END,
                CASE WHEN count(DISTINCT csi_b.moneda) = 1 THEN min(csi_b.moneda) ELSE 'ARS' END,
                CASE WHEN bool_and(csi_b.fuente = '{FUENTE_COSTO_SI}') THEN '{FUENTE_COSTO_SI}' ELSE '{FUENTE_LISTA}' END,
                NULL::date
-        FROM ({_partes(item)}) csi_cc
+        FROM ({_partes(item, bom)}) csi_cc
         LEFT JOIN LATERAL ({_propio("csi_cc.componente_item_id", fecha, componente=True)}) csi_b ON true
-        WHERE {_es_combo(item)}
+        WHERE {_es_combo(item, bom)}
         HAVING count(*) > 0 AND count(csi_b.costo) = count(*) AND NOT bool_or(csi_cc.corte)
            AND (count(DISTINCT csi_b.moneda) = 1 OR csi_fx.tc IS NOT NULL)
     ) csi_r ON true"""
@@ -324,7 +346,7 @@ _ACTUALES_SQL = text(
 ).bindparams(bindparam("ids", type_=ARRAY(Integer)), bindparam("tc", type_=Numeric()))
 
 _EN_FECHAS_SQL = text(
-    f"SELECT q.item_id, q.fecha, cs.*, {_es_combo('q.item_id')} FROM unnest(:items, :fechas) AS q(item_id, fecha) "
+    f"SELECT q.item_id, q.fecha, cs.*, {_es_combo('q.item_id', _bom('q.fecha'))} FROM unnest(:items, :fechas) AS q(item_id, fecha) "
     f"LEFT JOIN LATERAL ({sql_en_fecha('q.item_id', 'q.fecha')}) cs ON true"
 ).bindparams(bindparam("items", type_=ARRAY(Integer)), bindparam("fechas", type_=ARRAY(Date)))
 
@@ -428,15 +450,20 @@ def en_pesos(costo: Optional[Decimal], moneda: Optional[str], tipo_cambio) -> Op
     return Decimal(costo) * Decimal(str(tipo_cambio))
 
 
-# Up the tree: every combo above a component, at any level (a cycle stops at the first repeat, the depth at MAX_NIVELES).
+# Up the tree: every combo above a component, at any level (a cycle stops at the first repeat, the depth at MAX_NIVELES),
+# in any version of the bill of materials (`_bom`): a combo sold while it held the component is re-costed by its change.
+_PARES_SIEMPRE = (
+    "(SELECT combo_item_id, componente_item_id FROM combo_componentes"
+    " UNION SELECT combo_item_id, componente_item_id FROM combo_componentes_historial)"
+)
 _COMBOS_CON_SQL = text(
-    """
+    f"""
     WITH RECURSIVE csi_up(componente, combo, camino) AS (
         SELECT componente_item_id, combo_item_id, ARRAY[componente_item_id, combo_item_id]::integer[]
-        FROM combo_componentes WHERE componente_item_id = ANY(:ids)
+        FROM {_PARES_SIEMPRE} csi_p0 WHERE componente_item_id = ANY(:ids)
         UNION ALL
         SELECT csi_up.componente, csi_cc.combo_item_id, csi_up.camino || csi_cc.combo_item_id::integer
-        FROM csi_up JOIN combo_componentes csi_cc ON csi_cc.componente_item_id = csi_up.combo
+        FROM csi_up JOIN {_PARES_SIEMPRE} csi_cc ON csi_cc.componente_item_id = csi_up.combo
         WHERE NOT csi_cc.combo_item_id = ANY(csi_up.camino) AND cardinality(csi_up.camino) <= :niveles
     )
     SELECT DISTINCT componente, combo FROM csi_up ORDER BY 1, 2"""

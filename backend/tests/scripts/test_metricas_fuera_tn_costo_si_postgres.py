@@ -11,7 +11,7 @@ no item, price 0) plus its component lines; a standalone line has `it_isassociat
 from __future__ import annotations
 
 import itertools
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Iterator, Optional
 
@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.endpoints import ventas_fuera_ml as ep_fuera
 from app.api.endpoints import ventas_tienda_nube as ep_tn
-from app.models.combo_componente import ComboComponente
+from app.models.combo_componente import ComboComponente, ComboComponenteHistorial
 from app.models.commercial_transaction import CommercialTransaction
 from app.models.costo_si import CostoSiBackup, CostoSiPaso
 from app.models.cur_exch_history import CurExchHistory
@@ -51,6 +51,7 @@ from app.models.venta_override import VentaFueraMLOverride, VentaTiendaNubeOverr
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.scripts import agregar_metricas_fuera_ml as cron_fuera
 from app.scripts import agregar_metricas_tienda_nube as cron_tn
+from app.services.combos import historial as bom_historial
 from app.services.costo_si import despues
 from app.services import costo_si_metricas_gbp as metricas_fuera_tn
 from tests.services.sell._schema import throwaway_schema
@@ -84,6 +85,7 @@ TABLAS = [
         CostoSiPaso,
         CostoSiBackup,
         ComboComponente,
+        ComboComponenteHistorial,
         VendedorExcluido,
         PricingConstants,
         VentaFueraMLMetrica,
@@ -123,7 +125,8 @@ def db(engine: Engine) -> Iterator[Session]:
         conn.execute(
             text(
                 "TRUNCATE tb_item_transactions, tb_commercial_transactions, tb_item, productos_erp, tipo_cambio,"
-                " tb_item_cost_list_history, costo_si_pasos, costo_si_backups, combo_componentes, ventas_fuera_ml_metricas,"
+                " tb_item_cost_list_history, costo_si_pasos, costo_si_backups, combo_componentes, combo_componentes_historial,"
+                " ventas_fuera_ml_metricas,"
                 " ventas_tienda_nube_metricas, tb_cur_exch_history, ventas_fuera_ml_override,"
                 " ventas_tienda_nube_override, pricing_constants"
             )
@@ -928,17 +931,21 @@ def test_rule_tn_rerun_keeps_the_commission_in_force_on_the_sale_date(engine: En
     assert (fila.ganancia, fila.markup_porcentaje) == _esperado(cron_tn, fila, fila.costo_total)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="combo_componentes has no history: every reader costs a combo with TODAY's bill of materials on every date,"
-    " so a BOM edited today re-costs yesterday's combo sale on the next cron rerun. Needs a dated BOM (migration);"
-    " owner decision pending (L0212-gbp-16 default: BOM edits do not propagate to past sales).",
-)
-@pytest.mark.parametrize("cron,df_id", CANALES)
-def test_rule_a_bom_edited_after_the_sale_leaves_the_combo_sale(engine: Engine, db: Session, cron, df_id) -> None:
-    (venta,) = _venta(engine, df_id, [{"item": COMBO}])
-    _guardar(db, cron)
-    previa = _costos_guardados(db, cron, venta)
+@pytest.fixture
+def bom_con_historia(engine: Engine) -> Iterator[None]:
+    """The bill of materials with its dated history, as the migration leaves it: today's pairs in force since always,
+    and the trigger that dates every later edit (`combos.historial`). Removed afterwards: the other tests run without
+    history (the reader then falls back to `combo_componentes`)."""
+    _run(engine, bom_historial.BACKFILL_SQL)
+    _run(engine, bom_historial.UPGRADE_SQL)
+    try:
+        yield
+    finally:
+        _run(engine, bom_historial.DOWNGRADE_SQL)
+
+
+def _editar_bom(engine: Engine) -> None:
+    """Today the combo takes 5 MOUSE instead of 2 (NB + 5 MOUSE = 35,000 ARS)."""
     _run(
         engine,
         "UPDATE combo_componentes SET cantidad = 5 WHERE combo_item_id = :c AND componente_item_id = :m",
@@ -946,9 +953,24 @@ def test_rule_a_bom_edited_after_the_sale_leaves_the_combo_sale(engine: Engine, 
         m=MOUSE,
     )
 
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_bom_edited_after_the_sale_leaves_the_combo_sale(
+    engine: Engine, db: Session, bom_con_historia, cron, df_id
+) -> None:
+    """A bill of materials edited today is not a cost change in force on an earlier sale date (L0212-gbp-18): neither
+    the cron rerun nor the costo SI follow-up re-costs yesterday's combo sale."""
+    (venta,) = _venta(engine, df_id, [{"item": COMBO}])
     _guardar(db, cron)
+    previa = _costos_guardados(db, cron, venta)
+    assert _fila(db, cron, venta).costo_total == COMBO_ARS * D
+
+    _editar_bom(engine)
+    _guardar(db, cron)
+    _recostear(db, cron, item_id=COMBO, desde=date(2026, 10, 1))
 
     assert _costos_guardados(db, cron, venta) == previa
+    assert db.execute(text("SELECT count(*) FROM costo_si_backups")).scalar() == 0
 
 
 @pytest.mark.parametrize("paso", ["cron", "seguimiento"])
@@ -971,3 +993,48 @@ def test_rule_a_quantity_change_at_the_same_unit_cost_rewrites_the_total(
     fila = _fila(db, cron, venta)
     assert fila.costo_total == 2 * NB_ARS * D
     assert fila.costo_unitario * 2 == fila.costo_total
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_bom_edited_today_costs_todays_combo_sale_with_it(
+    engine: Engine, db: Session, bom_con_historia, cron, df_id
+) -> None:
+    """The edit is in force from today: a combo sold today is costed with the new bill of materials."""
+    hoy = datetime.combine(date.today(), time(12))
+    (venta,) = _venta(engine, df_id, [{"item": COMBO}], dia=hoy)
+    _editar_bom(engine)
+
+    obtener = cron.obtener_ventas_fuera_ml if cron is cron_fuera else cron.obtener_ventas_tienda_nube
+    cron.process_and_insert(db, obtener(db, f"{hoy.date()} 00:00:00", f"{hoy.date()} 23:59:59"))
+
+    assert _fila(db, cron, venta).costo_total == Decimal("35000") * D
+
+
+def test_bom_history_dates_every_edit_and_keeps_the_last_of_the_day(
+    engine: Engine, db: Session, bom_con_historia
+) -> None:
+    """The trigger: a change closes the old version today and opens the new one; a second change the same day
+    replaces today's version; a removal closes it; a write that changes nothing adds no version."""
+    _editar_bom(engine)
+    _run(
+        engine,
+        "UPDATE combo_componentes SET cantidad = 7 WHERE combo_item_id = :c AND componente_item_id = :m",
+        c=COMBO,
+        m=MOUSE,
+    )
+    _run(engine, "UPDATE combo_componentes SET updated_at = now() WHERE combo_item_id = :c", c=COMBO)
+    _run(engine, "DELETE FROM combo_componentes WHERE combo_item_id = :c AND componente_item_id = :n", c=COMBO, n=NB)
+
+    hoy = date.today()
+    filas = db.execute(
+        text(
+            "SELECT componente_item_id, cantidad, desde, hasta FROM combo_componentes_historial"
+            " WHERE combo_item_id = :c ORDER BY componente_item_id, desde NULLS FIRST"
+        ),
+        {"c": COMBO},
+    ).all()
+    assert [tuple(f) for f in filas] == [
+        (NB, Decimal("1.0000"), None, hoy),
+        (MOUSE, Decimal("2.0000"), None, hoy),
+        (MOUSE, Decimal("7.0000"), hoy, None),
+    ]
