@@ -11,6 +11,7 @@ from app.api.deps import get_current_user, require_permiso
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import SIN_COSTO_ERROR, markup_sobre_costo, pct
 from app.services.producto_banlist_filtro import excluir_baneados
+from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.web_transferencia import MOTIVO_MASIVO, MOTIVO_N, SIN_COSTO, bloquear_filas, recalcular_precios_web
 import logging
@@ -310,8 +311,17 @@ def calcular_web_masivo(
     else:  # the list hides banned products: a filtered run must not rewrite them
         query = excluir_baneados(query)
 
-    # Aplicar filtros si existen
-    if request.filtros:
+    if request.item_ids is None and (request.filtros or {}).get("vista") == VISTA_TIENDA:
+        # From Tienda: exactly the products the Tienda list shows, through the list's own filters (#2438).
+        query = filtrar_como_tienda(
+            query,
+            db,
+            current_user,
+            FiltrosTienda.desde_parametros(request.filtros),
+            coerce_equipo_id(request.filtros),
+        )
+    # Aplicar filtros si existen (the Productos page's)
+    elif request.filtros:
         if request.filtros.get("search"):
             search_term = f"%{request.filtros['search']}%"
             query = query.filter((ProductoERP.descripcion.ilike(search_term)) | (ProductoERP.codigo.ilike(search_term)))

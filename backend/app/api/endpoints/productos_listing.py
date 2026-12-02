@@ -13,7 +13,7 @@ from app.models.equipo import Equipo
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.publicacion_ml import PublicacionML
 from app.models.usuario import Usuario
-from datetime import UTC, date
+from datetime import date
 from app.api.deps import get_current_user, require_algun_permiso
 from app.api.endpoints.pricing import PERMISOS_EDITAR_PRODUCTOS_O_TIENDA
 from app.services.envio_real_service import resolver_costos_envio_batch
@@ -22,6 +22,7 @@ from app.services.costo_si import columna as costo_si_columna, lote as costo_si_
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
 from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
+from app.services.tienda_filtros import FiltrosTienda, aplicar_filtros_tienda, filtrar_markup_web_vivo
 from app.services.tienda_sell_in_out import (
     CLAVE_GREMIO,
     CLAVE_SUGERIDO,
@@ -1764,260 +1765,42 @@ def listar_productos_tienda(
     )
     query = join_color_layer(query, layer_activo_t)
 
-    # EXCLUIR PRODUCTOS BANEADOS (shared with stats, calcular-web-masivo and the exports)
-    query = excluir_baneados(query)
-
-    # FILTRADO POR AUDITORÍA
-    if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
-        from app.models.auditoria import Auditoria
-        from datetime import datetime, timedelta, date as date_type
-
-        filtros_audit = [Auditoria.item_id.isnot(None)]
-
-        if audit_usuarios:
-            usuarios_ids = [int(u) for u in audit_usuarios.split(",")]
-            filtros_audit.append(Auditoria.usuario_id.in_(usuarios_ids))
-
-        if audit_tipos_accion:
-            tipos_list = audit_tipos_accion.split(",")
-            filtros_audit.append(Auditoria.tipo_accion.in_(tipos_list))
-
-        if audit_fecha_desde:
-            try:
-                fecha_desde_dt = datetime.strptime(audit_fecha_desde, "%Y-%m-%d %H:%M:%S")
-            except ValueError:
-                try:
-                    fecha_desde_dt = datetime.strptime(audit_fecha_desde, "%Y-%m-%d %H:%M")
-                except ValueError:
-                    try:
-                        fecha_desde_dt = datetime.strptime(audit_fecha_desde, "%Y-%m-%d")
-                    except ValueError:
-                        fecha_desde_dt = datetime.combine(date_type.today(), datetime.min.time())
-            fecha_desde_dt = fecha_desde_dt + timedelta(hours=3)
-            filtros_audit.append(Auditoria.fecha >= fecha_desde_dt)
-
-        if audit_fecha_hasta:
-            try:
-                fecha_hasta_dt = datetime.strptime(audit_fecha_hasta, "%Y-%m-%d %H:%M:%S")
-            except ValueError:
-                try:
-                    fecha_hasta_dt = datetime.strptime(audit_fecha_hasta, "%Y-%m-%d %H:%M")
-                except ValueError:
-                    try:
-                        fecha_hasta_dt = datetime.strptime(audit_fecha_hasta, "%Y-%m-%d")
-                        fecha_hasta_dt = fecha_hasta_dt.replace(hour=23, minute=59, second=59)
-                    except ValueError:
-                        fecha_hasta_dt = datetime.combine(date_type.today(), datetime.max.time())
-            fecha_hasta_dt = fecha_hasta_dt + timedelta(hours=3)
-            filtros_audit.append(Auditoria.fecha <= fecha_hasta_dt)
-
-        audit_query = db.query(Auditoria.item_id).filter(and_(*filtros_audit))
-        item_ids = [item_id for (item_id,) in audit_query.distinct().all()]
-
-        if item_ids:
-            query = query.filter(ProductoERP.item_id.in_(item_ids))
-        else:
-            return ProductoTiendaListResponse(total=0, page=page, page_size=page_size, productos=[])
-
-    # Aplicar filtros
-    if search:
-        search_normalized = search.replace("-", "").replace(" ", "").upper()
-        query = query.filter(
-            or_(
-                func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
-                ),
-                func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
-                ),
-                func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
-            )
-        )
-    if categoria:
-        query = query.filter(ProductoERP.categoria == categoria)
-    if marcas:
-        query = query.filter(ProductoERP.marca.in_([m.strip() for m in marcas.split(",")]))
-    if subcategorias:
-        query = query.filter(ProductoERP.subcategoria_id.in_([int(s.strip()) for s in subcategorias.split(",")]))
-
-    # Filtro por PMs (Product Managers) - filtra por pares (marca, categoria)
-    if pms:
-        from app.models.marca_pm import MarcaPM
-
-        pm_ids = [int(pm.strip()) for pm in pms.split(",")]
-        pares_pm = db.query(MarcaPM.marca, MarcaPM.categoria).filter(MarcaPM.usuario_id.in_(pm_ids)).all()
-
-        if pares_pm:
-            pares_upper = [(m.upper(), c.upper()) for m, c in pares_pm]
-            query = query.filter(
-                tuple_(func.upper(ProductoERP.marca), func.upper(ProductoERP.categoria)).in_(pares_upper)
-            )
-        else:
-            return ProductoTiendaListResponse(total=0, page=page, page_size=page_size, productos=[])
-
-    if con_stock is True:
-        query = query.filter(ProductoERP.stock > 0)
-    elif con_stock is False:
-        query = query.filter(ProductoERP.stock == 0)
-    if con_precio is True:
-        query = query.filter(ProductoPricing.precio_lista_ml.isnot(None))
-    elif con_precio is False:
-        query = query.filter(or_(ProductoPricing.precio_lista_ml.is_(None), ProductoPricing.item_id.is_(None)))
-
-    # Filtro rebate
-    if con_rebate is not None:
-        if con_rebate:
-            query = query.filter(ProductoPricing.participa_rebate == True)
-        else:
-            query = query.filter(
-                or_(ProductoPricing.participa_rebate == False, ProductoPricing.participa_rebate.is_(None))
-            )
-
-    # Filtro web transferencia
-    if con_web_transf is not None:
-        if con_web_transf:
-            query = query.filter(ProductoPricing.participa_web_transferencia == True)
-        else:
-            query = query.filter(
-                or_(
-                    ProductoPricing.participa_web_transferencia == False,
-                    ProductoPricing.participa_web_transferencia.is_(None),
-                )
-            )
-
-    # Filtros de Tienda Nube (shared with stats, calcular-web-masivo and the exports)
-    query = aplicar_filtro_tienda_nube(query, tn_con_descuento, tn_sin_descuento, tn_no_publicado)
-
-    # Filtros de markup (soportan True=positivo, False=negativo)
-    if markup_clasica_positivo is not None:
-        if markup_clasica_positivo:
-            query = query.filter(ProductoPricing.markup_calculado > 0)
-        else:
-            query = query.filter(ProductoPricing.markup_calculado < 0)
-
-    if markup_rebate_positivo is not None:
-        if markup_rebate_positivo:
-            query = query.filter(ProductoPricing.markup_rebate > 0)
-        else:
-            query = query.filter(ProductoPricing.markup_rebate < 0)
-
-    if markup_oferta_positivo is not None:
-        if markup_oferta_positivo:
-            query = query.filter(ProductoPricing.markup_oferta > 0)
-        else:
-            query = query.filter(ProductoPricing.markup_oferta < 0)
-
-    # The Web Transf. markup filter reads the live markup, below (it needs the request's constants and rate).
-
-    # Filtro out of cards
-    if out_of_cards is not None:
-        if out_of_cards:
-            query = query.filter(ProductoPricing.out_of_cards == True)
-        else:
-            query = query.filter(or_(ProductoPricing.out_of_cards == False, ProductoPricing.out_of_cards.is_(None)))
-
-    # Filtro de oferta (ofertas vigentes en MercadoLibre)
-    if con_oferta is not None:
-        from app.models.oferta_ml import OfertaML
-        from app.models.publicacion_ml import PublicacionML
-
-        hoy_date = date.today()
-
-        items_con_oferta_vigente_subquery = (
-            db.query(PublicacionML.item_id)
-            .join(OfertaML, PublicacionML.mla == OfertaML.mla)
-            .filter(OfertaML.fecha_desde <= hoy_date, OfertaML.fecha_hasta >= hoy_date, OfertaML.pvp_seller.isnot(None))
-            .distinct()
-            .scalar_subquery()
-        )
-
-        if con_oferta:
-            query = query.filter(ProductoERP.item_id.in_(items_con_oferta_vigente_subquery))
-        else:
-            query = query.filter(~ProductoERP.item_id.in_(items_con_oferta_vigente_subquery))
-
-    # Filtro de colores (vista tienda, lee del layer de equipo activo)
-    query = filtro_colores(query, colores, color_slot("tienda"))
-
-    # Filtro de MLA (con/sin publicación)
-    if con_mla is not None:
-        from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-        from app.models.item_sin_mla_banlist import ItemSinMLABanlist
-
-        if con_mla:
-            items_con_mla_subquery = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                .distinct()
-                .subquery()
-            )
-
-            query = query.filter(ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)))
-        else:
-            items_con_mla_subquery = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                .distinct()
-                .subquery()
-            )
-
-            items_en_banlist_subquery = db.query(ItemSinMLABanlist.item_id).subquery()
-
-            query = query.filter(
-                ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-                ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-            )
-
-    # Filtro de estado de publicaciones MLA
-    if estado_mla:
-        from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-
-        if estado_mla == "activa":
-            items_activos_subquery = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(
-                    MercadoLibreItemPublicado.mlp_id.isnot(None),
-                    or_(
-                        MercadoLibreItemPublicado.optval_statusId == 2,
-                        MercadoLibreItemPublicado.optval_statusId.is_(None),
-                    ),
-                )
-                .distinct()
-                .subquery()
-            )
-
-            query = query.filter(ProductoERP.item_id.in_(select(items_activos_subquery.c.item_id)))
-
-        elif estado_mla == "pausada":
-            items_con_publis = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                .distinct()
-                .subquery()
-            )
-
-            items_activos = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(
-                    MercadoLibreItemPublicado.mlp_id.isnot(None),
-                    or_(
-                        MercadoLibreItemPublicado.optval_statusId == 2,
-                        MercadoLibreItemPublicado.optval_statusId.is_(None),
-                    ),
-                )
-                .distinct()
-                .subquery()
-            )
-
-            query = query.filter(
-                ProductoERP.item_id.in_(select(items_con_publis.c.item_id)),
-                ~ProductoERP.item_id.in_(select(items_activos.c.item_id)),
-            )
-
-    # Filtro de productos nuevos (últimos 7 días)
-    if nuevos_ultimos_7_dias:
-        fecha_limite = datetime.now(UTC) - timedelta(days=7)
-        query = query.filter(ProductoERP.fecha_sync >= fecha_limite)
+    # Every list filter, shared with calcular-web-masivo and the exports Tienda calls (`vista=tienda`), so they work
+    # over exactly these products.
+    query = aplicar_filtros_tienda(
+        query,
+        db,
+        FiltrosTienda(
+            search=search,
+            categoria=categoria,
+            marcas=marcas,
+            subcategorias=subcategorias,
+            con_stock=con_stock,
+            con_precio=con_precio,
+            audit_usuarios=audit_usuarios,
+            audit_tipos_accion=audit_tipos_accion,
+            audit_fecha_desde=audit_fecha_desde,
+            audit_fecha_hasta=audit_fecha_hasta,
+            con_rebate=con_rebate,
+            con_oferta=con_oferta,
+            con_web_transf=con_web_transf,
+            tn_con_descuento=tn_con_descuento,
+            tn_sin_descuento=tn_sin_descuento,
+            tn_no_publicado=tn_no_publicado,
+            markup_clasica_positivo=markup_clasica_positivo,
+            markup_rebate_positivo=markup_rebate_positivo,
+            markup_oferta_positivo=markup_oferta_positivo,
+            markup_web_transf_positivo=markup_web_transf_positivo,
+            out_of_cards=out_of_cards,
+            colores=colores,
+            pms=pms,
+            con_mla=con_mla,
+            estado_mla=estado_mla,
+            nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+        ),
+    )
+    if query is None:  # the audit filter or the PMs matched nothing
+        return ProductoTiendaListResponse(total=0, page=page, page_size=page_size, productos=[])
 
     # ── Ordenamiento ────────────────────────────────────────────────────
     # Mismo patrón que `listar_productos` (arriba en este mismo módulo):
@@ -2053,10 +1836,11 @@ def listar_productos_tienda(
     def _markup_web_vivo():
         return markup_web_vivo_sql(costos_t, constantes_pricing["comision_tienda_nube"], varios_porcentaje)
 
-    if markup_web_transf_positivo is not None:
-        query = _unir_costos(query)
-        markup_web = _markup_web_vivo()
-        query = query.filter(markup_web > 0 if markup_web_transf_positivo else markup_web < 0)
+    # The live Web Transf. markup filter, shared with calc and the exports (`tienda_filtros`); its costo SI join is
+    # the one the sort reuses.
+    query, costos_t = filtrar_markup_web_vivo(
+        query, markup_web_transf_positivo, tipo_cambio_usd_t, constantes_pricing, costos_t
+    )
 
     orden_aplicado = False
     expresiones_derivadas = None
