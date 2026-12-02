@@ -46,6 +46,8 @@ El precio **Web Transf.** se calcula para ganar el markup de la clásica **más*
 
 Se recalcula solo cuando cambia algo de eso: el precio de la clásica (edición, edición rápida o acción masiva de markup), el costo SI del producto y **cada vez que cambia el dólar**. Si el producto no tiene precio clásica, gana solo el adicional sobre su costo. Si no hay costo en pesos, el precio web queda como estaba.
 
+El editor de **Web Transf.** (clic en el precio o la tecla **W**) se abre solo con el permiso **Editar precio web transf** (`tienda.editar_precio_web_transf`); sin él, el precio se ve pero no se edita. **Calcular Web Transf.** y **Exportar** usan los filtros de la lista, incluidos **Web Transferencia** y **Tienda Nube** de Avanzados.
+
 Al editar la Web Transf. de un producto:
 
 - **🔒** conserva el adicional en el cálculo masivo; el precio igual sigue a la clásica con ese adicional.

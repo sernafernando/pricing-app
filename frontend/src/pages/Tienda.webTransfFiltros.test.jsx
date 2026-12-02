@@ -5,7 +5,7 @@
  *   same products the list shows.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, act, fireEvent, render } from '@testing-library/react';
+import { screen, waitFor, act, within, fireEvent, render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import Tienda from './Tienda';
 import api, { productosAPI } from '../services/api';
@@ -100,5 +100,59 @@ describe('Web Transf. editor permission', () => {
     await waitFor(() => expect(precioWebNueva()).toBeTruthy());
     await click(precioWebNueva());
     expect(editorAbierto()).toBeNull();
+  });
+});
+
+describe('Calcular Web Transf. uses the list\'s filters', () => {
+  async function calcular() {
+    await click(screen.getByRole('button', { name: 'Calcular Web Transf.' }));
+    await click(screen.getByRole('button', { name: 'Calcular Precios' }));
+    const dialog = await screen.findByText(/Confirmar cálculo de precios web transferencia para los productos FILTRADOS/);
+    await click(within(dialog.closest('.modal-tesla')).getByRole('button', { name: 'Confirmar' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/productos/calcular-web-masivo', expect.anything()));
+    return api.post.mock.calls.find(([u]) => u === '/productos/calcular-web-masivo')[1];
+  }
+
+  it('sends the Web Transf. and Tienda Nube filters the list has', async () => {
+    await renderTienda({ url: '/?webtransf=con_web_transf&tiendanube=sin_descuento&stock=con_stock' });
+    const body = await calcular();
+    expect(body.filtros).toMatchObject({ con_web_transf: true, tiendanube_sin_descuento: true, con_stock: true });
+  });
+
+  it('sends neither when the list has none', async () => {
+    await renderTienda({ url: '/?stock=con_stock' });
+    const body = await calcular();
+    expect(body.filtros.con_stock).toBe(true);
+    expect(body.filtros).not.toHaveProperty('con_web_transf');
+    expect(body.filtros).not.toHaveProperty('tiendanube_sin_descuento');
+  });
+});
+
+describe('Exportar uses the list\'s Web Transf. filter', () => {
+  const exportarVistaActual = async () => {
+    await click(screen.getByRole('button', { name: /Exportar/ }));
+    await screen.findByRole('heading', { name: 'Exportar Precios' });
+    await click(screen.getByRole('button', { name: 'Exportar Vista Actual' }));
+    await waitFor(() => expect(api.get.mock.calls.some(([u]) => u.startsWith('/exportar-vista-actual?'))).toBe(true));
+    return api.get.mock.calls.find(([u]) => u.startsWith('/exportar-vista-actual?'))[0];
+  };
+
+  it('shows it in the summary and sends it with the Tienda Nube one', async () => {
+    await renderTienda({ url: '/?webtransf=con_web_transf&tiendanube=sin_descuento' });
+    await click(screen.getByRole('button', { name: /Exportar/ }));
+    expect(await screen.findByText('• Con Web Transferencia')).toBeInTheDocument();
+    await click(screen.getByRole('heading', { name: 'Exportar Precios' }).parentElement.querySelector('button'));
+
+    api.get.mockClear();
+    const url = await exportarVistaActual();
+    expect(url).toContain('con_web_transf=true');
+    expect(url).toContain('tiendanube_sin_descuento=true');
+  });
+
+  it('sends no Web Transf. filter when the list has none', async () => {
+    await renderTienda({ url: '/?stock=con_stock' });
+    const url = await exportarVistaActual();
+    expect(url).toContain('con_stock=true');
+    expect(url).not.toContain('con_web_transf');
   });
 });

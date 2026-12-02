@@ -1806,7 +1806,10 @@ export default function Tienda() {
             pmsSeleccionados,
             filtroRebate,
             filtroOferta,
-            filtroWebTransfFiltro,
+            // The modals read `filtroWebTransf` and `filtroTiendaNube`: under any other name they work over more
+            // products than the list shows.
+            filtroWebTransf: filtroWebTransfFiltro,
+            filtroTiendaNube,
             filtroMarkupClasica,
             filtroMarkupRebate,
             filtroMarkupOferta,
@@ -1837,7 +1840,7 @@ export default function Tienda() {
             pmsSeleccionados,
             filtroRebate,
             filtroOferta,
-            filtroWebTransfFiltro,
+            filtroWebTransf: filtroWebTransfFiltro,
             filtroTiendaNube,
             filtroMarkupClasica,
             filtroMarkupRebate,
