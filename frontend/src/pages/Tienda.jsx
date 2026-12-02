@@ -21,16 +21,14 @@ import ModalInfoProducto from '../components/ModalInfoProducto';
 import SetupMarkups from '../components/SetupMarkups';
 import StatCard from '../components/StatCard';
 import SearchInput from '../components/SearchInput';
-import PrecioTransfHint from '../components/PrecioTransfHint';
-import CostoCell from '../components/CostoCell';
-import CostoSiCell from '../components/CostoSiCell';
-import SellInOutLine from '../components/SellInOutLine';
-import { tiendaSellInOutDe } from '../utils/tiendaSellInOut';
-import { costoSiArs } from '../utils/tiendaGremio';
-import { DollarSign, BarChart3, Check, X, RotateCcw, Ban, CreditCard, Pin } from 'lucide-react';
-
-// The list cost in its own currency, as Productos writes it (CostoCell).
-const formatCostoLista = (monto, moneda) => `${moneda} $${monto?.toFixed(2)}`;
+import {
+  DescripcionCell, CostoListaCell, CostoSiListaCell, ClasicaCell, WebTarjetaCell, CuotaCell,
+} from '../components/tienda/TiendaCells';
+import { SugeridoCell } from '../components/tienda/SugeridoCell';
+import { GremioCell } from '../components/tienda/GremioCell';
+import { WebTransfCell } from '../components/tienda/WebTransfCell';
+import { AccionesCell } from '../components/tienda/AccionesCell';
+import { COLORES_DISPONIBLES } from '../components/tienda/tiendaCellUtils';
 
 export default function Tienda() {
   const { tienePermiso } = usePermisos();
@@ -323,24 +321,6 @@ export default function Tienda() {
     return fecha.toLocaleString('es-AR', opciones);
   };
 
-  const getMarkupColor = (markup) => {
-    if (markup === null || markup === undefined) return 'var(--text-secondary)';
-    if (markup < 0) return 'var(--error)';
-    if (markup < 1) return 'var(--warning)';
-    return 'var(--success)';
-  };
-
-  const COLORES_DISPONIBLES = [
-    { id: 'rojo', nombre: 'Urgente', color: 'var(--product-urgent-bg)', colorTexto: 'var(--product-urgent-text)' },
-    { id: 'naranja', nombre: 'Advertencia', color: 'var(--product-warning-bg)', colorTexto: 'var(--product-warning-text)' },
-    { id: 'amarillo', nombre: 'Atención', color: 'var(--product-attention-bg)', colorTexto: 'var(--product-attention-text)' },
-    { id: 'verde', nombre: 'OK', color: 'var(--product-ok-bg)', colorTexto: 'var(--product-ok-text)' },
-    { id: 'azul', nombre: 'Info', color: 'var(--product-info-bg)', colorTexto: 'var(--product-info-text)' },
-    { id: 'purpura', nombre: 'Revisión', color: 'var(--product-review-bg)', colorTexto: 'var(--product-review-text)' },
-    { id: 'gris', nombre: 'Inactivo', color: 'var(--product-inactive-bg)', colorTexto: 'var(--product-inactive-text)' },
-    { id: null, nombre: 'Sin color', color: null, colorTexto: null },
-  ];
-
   const abrirModalBan = (producto) => {
     // Obtener palabras de la descripción (filtrar palabras de más de 3 caracteres)
     const palabras = producto.descripcion
@@ -481,6 +461,23 @@ export default function Tienda() {
     setPage(1);
   };
 
+
+  // What the product cells read and call (components/tienda): the same state and `useTiendaPricing` functions for
+  // every table that renders them.
+  const cellCtx = {
+    puedeEditar, puedeMarcarColor, puedeEditarMarkupSugerido, puedeEditarPrecioGremioManual, user,
+    editandoMarkupSugerido, setEditandoMarkupSugerido, markupSugeridoTemp, setMarkupSugeridoTemp,
+    iniciarEdicionMarkupSugerido, guardarMarkupSugerido,
+    editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp,
+    guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, variosPorcentaje,
+    iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta,
+    porcentajeTarjetaTn, editandoWebTransf, setEditandoWebTransf, webTransfTemp, setWebTransfTemp,
+    guardarWebTransf, iniciarEdicionWebTransf,
+    markupWebTarjeta,
+    editandoCuota, setEditandoCuota, cuotaTemp, setCuotaTemp, guardarCuota, iniciarEdicionCuota,
+    setProductoInfo, setMostrarModalInfo, setProductoSeleccionado, verAuditoria, abrirModalConfig,
+    colorDropdownAbierto, setColorDropdownAbierto, cambiarColorProducto, abrirModalBan,
+  };
 
   return (
     <div className="productos-container">
@@ -1567,516 +1564,38 @@ export default function Tienda() {
                     </td>
                     <td>{p.codigo}</td>
                     <td>
-                      {p.descripcion}
-                      {p.has_catalog && p.catalog_status && (
-                        <span
-                          className="catalog-badge"
-                          style={{
-                            backgroundColor:
-                              p.catalog_status === 'winning' ? 'var(--success)' :
-                              p.catalog_status === 'sharing_first_place' ? 'var(--info)' :
-                              p.catalog_status === 'competing' ? 'var(--warning)' :
-                              'var(--text-secondary)'
-                          }}
-                          title={
-                            p.catalog_status === 'winning' && p.catalog_winner_price ?
-                              `Ganando a $${p.catalog_winner_price.toFixed(2)}` :
-                            p.catalog_status === 'competing' && p.catalog_price_to_win ?
-                              `Precio para ganar: $${p.catalog_price_to_win.toFixed(2)}` :
-                            p.catalog_status === 'sharing_first_place' && p.catalog_winner_price ?
-                              `Empatando a $${p.catalog_winner_price.toFixed(2)}` :
-                            ''
-                          }
-                        >
-                          {p.catalog_status === 'winning' ? '🏆' :
-                           p.catalog_status === 'sharing_first_place' ? '🤝' :
-                           p.catalog_status === 'competing' ? '⚠️' :
-                           ''}
-                        </span>
-                      )}
+                      <DescripcionCell p={p} />
                     </td>
                     <td>{p.marca}</td>
                     <td>{p.stock}</td>
                     <td>
-                      {p.costo === null || p.costo === undefined ? (
-                        <span className="text-muted">-</span>
-                      ) : (
-                        <CostoCell monto={p.costo} moneda={p.moneda_costo} format={formatCostoLista} />
-                      )}
+                      <CostoListaCell p={p} />
                     </td>
                     <td>
-                      <CostoSiCell costoSi={p.costo_si} format={formatCostoLista} />
+                      <CostoSiListaCell p={p} />
                     </td>
                     <td className={isRowActive && celdaActiva?.colIndex === 0 ? 'keyboard-cell-active' : ''}>
-                      {/* Precio solo lectura en Tienda */}
-                      <div>
-                        <div>
-                          {p.precio_lista_ml ? `$${p.precio_lista_ml.toLocaleString('es-AR')}` : 'Sin precio'}
-                        </div>
-                        {p.markup !== null && p.markup !== undefined && (
-                          <div className="markup-display" style={{ color: getMarkupColor(p.markup) }}>
-                            {p.markup.toFixed(2)}%
-                          </div>
-                        )}
-                        <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'clasica')} markupKey="clasica" />
-                        {/* A price without a known cost: its markup is unknown, never a figure (§7). */}
-                        {(p.markup === null || p.markup === undefined) && p.precio_lista_ml ? (
-                          <div className="markup-display text-muted" title="Sin costo en pesos: no se calcula el markup">
-                            —
-                          </div>
-                        ) : null}
-                        {/* Resumen de la columna Rebate (solo lectura) */}
-                        {p.participa_rebate && p.precio_rebate ? (
-                          <div className="clasica-rebate-resumen">
-                            <span className="clasica-rebate-label">Rebate</span>
-                            <div className="rebate-price">
-                              ${p.precio_rebate.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </div>
-                            {p.markup_rebate !== null && p.markup_rebate !== undefined && (
-                              <div className="markup-display" style={{ color: getMarkupColor(p.markup_rebate) }}>
-                                {p.markup_rebate.toFixed(2)}%
-                              </div>
-                            )}
-                            <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'rebate')} markupKey="rebate" />
-                            <div className={`clasica-out-of-cards ${p.out_of_cards ? 'is-out' : 'is-in'}`}>
-                              {p.out_of_cards ? <Ban size={12} aria-hidden="true" /> : <CreditCard size={12} aria-hidden="true" />}
-                              <span>{p.out_of_cards ? 'Out of Cards' : 'En cards'}</span>
-                            </div>
-                          </div>
-                        ) : null}
-                      </div>
+                      <ClasicaCell p={p} />
                     </td>
 
                     {/* Vista Normal: Sugerido, Gremio, Web Transf, Web Tarjeta */}
                     {!vistaModoCuotas ? (
                       <>
                     <td className={isRowActive && celdaActiva?.colIndex === 1 ? 'keyboard-cell-active' : ''}>
-                      {p.precio_sugerido_sin_iva ? (
-                        <div className="gremio-info">
-                          <div className="gremio-price">
-                            $ {p.precio_sugerido_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </div>
-                          <div className="gremio-price-iva">
-                            $ {p.precio_sugerido_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            <span className="iva-label"> c/IVA</span>
-                          </div>
-                          {p.markup_sugerido_total !== null && p.markup_sugerido_total !== undefined && (
-                            <div className="gremio-markup" style={{ color: getMarkupColor(p.markup_sugerido_total) }}>
-                              {p.markup_sugerido_total.toFixed(1)}%
-                              {editandoMarkupSugerido === p.item_id && puedeEditarMarkupSugerido ? (
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  className="markup-sugerido-edit-input"
-                                  value={markupSugeridoTemp}
-                                  onChange={(e) => setMarkupSugeridoTemp(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') guardarMarkupSugerido(p.item_id);
-                                    if (e.key === 'Escape') setEditandoMarkupSugerido(null);
-                                  }}
-                                  onBlur={() => setEditandoMarkupSugerido(null)}
-                                  autoFocus
-                                />
-                              ) : (p.markup_sugerido_valor !== null && p.markup_sugerido_valor !== undefined) ? (
-                                <span
-                                  className="info-text-11"
-                                  onClick={puedeEditarMarkupSugerido ? () => iniciarEdicionMarkupSugerido(p) : undefined}
-                                  style={{ cursor: puedeEditarMarkupSugerido ? 'pointer' : 'default' }}
-                                  title={puedeEditarMarkupSugerido ? 'Clic para editar markup sugerido' : undefined}
-                                >
-                                  {' '}(+{p.markup_sugerido_valor}%)
-                                  {p.markup_sugerido_origen === 'producto' && (
-                                    <span
-                                      className="markup-sugerido-origen-indicator"
-                                      title="Markup individual (producto)"
-                                      aria-label="Markup individual"
-                                      role="img"
-                                    />
-                                  )}
-                                </span>
-                              ) : puedeEditarMarkupSugerido ? (
-                                <span
-                                  className="info-text-11 markup-sugerido-add"
-                                  onClick={() => iniciarEdicionMarkupSugerido(p)}
-                                  style={{ cursor: 'pointer' }}
-                                  title="Agregar markup sugerido individual"
-                                >
-                                  {' '}(+)
-                                </span>
-                              ) : null}
-                            </div>
-                          )}
-                          <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'sugerido')} markupKey="sugerido" />
-                        </div>
-                      ) : (
-                        <div className="text-muted">
-                          {costoSiArs(p) == null ? 'Sin costo en pesos: no se calcula' : 'Sin config'}
-                        </div>
-                      )}
+                      <SugeridoCell p={p} ctx={cellCtx} />
                     </td>
                     <td className={isRowActive && celdaActiva?.colIndex === 2 ? 'keyboard-cell-active' : ''}>
-                      {editandoPrecioGremio === p.item_id  && puedeEditarPrecioGremioManual ? (
-                        <div className={`inline-edit ${modoEdicionGremio === 'precio' ? 'gremio-edit-precio' : 'gremio-edit-markup'}`}>
-                          {/* Indicador de modo */}
-                          <div className="info-text-sm font-semibold mb-6">
-                            {modoEdicionGremio === 'precio'
-                              ? <><DollarSign size={12} style={{ display: 'inline', verticalAlign: 'middle' }} /> Modo Precio</>
-                              : <><BarChart3 size={12} style={{ display: 'inline', verticalAlign: 'middle' }} /> Modo Markup</>
-                            }
-                          </div>
-                          
-                          {modoEdicionGremio === 'precio' ? (
-                            // MODO PRECIO
-                            <div className="flex-form-col">
-                              <div className="flex-form-row">
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  placeholder="Sin IVA"
-                                  value={precioGremioTemp.sin_iva}
-                                  onChange={(e) => {
-                                    const valor = e.target.value;
-                                    const valorNum = parseFloat(valor.replace(',', '.'));
-                                    setPrecioGremioTemp({
-                                      ...precioGremioTemp,
-                                      sin_iva: valor,
-                                      con_iva: !isNaN(valorNum) 
-                                        ? (valorNum * (1 + (p.iva || 21) / 100)).toFixed(2) 
-                                        : ''
-                                    });
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') guardarPrecioGremio(p.item_id);
-                                    if (e.key === 'Escape') setEditandoPrecioGremio(null);
-                                  }}
-                                  className="w-95 input-sm"
-                                  autoFocus
-                                />
-                                <span className="text-secondary text-14">↔</span>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  placeholder="Con IVA"
-                                  value={precioGremioTemp.con_iva}
-                                  onChange={(e) => {
-                                    const valor = e.target.value;
-                                    const valorNum = parseFloat(valor.replace(',', '.'));
-                                    setPrecioGremioTemp({
-                                      ...precioGremioTemp,
-                                      con_iva: valor,
-                                      sin_iva: !isNaN(valorNum) 
-                                        ? (valorNum / (1 + (p.iva || 21) / 100)).toFixed(2) 
-                                        : ''
-                                    });
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') guardarPrecioGremio(p.item_id);
-                                    if (e.key === 'Escape') setEditandoPrecioGremio(null);
-                                  }}
-                                  className="w-95 input-sm"
-                                />
-                              </div>
-                              <small className="helper-text-xs">
-                                Editá uno, el otro se calcula automáticamente
-                              </small>
-                              
-                              {/* Botones */}
-                              <div className="flex gap-4 mt-4">
-                                <button 
-                                  onClick={() => guardarPrecioGremio(p.item_id)} 
-                                  className="btn-tesla outline-subtle-success icon-only sm"
-                                  title="Guardar (Enter)"
-                                  aria-label="Guardar precio gremio"
-                                >
-                                  <Check size={14} />
-                                </button>
-                                <button 
-                                  onClick={() => setEditandoPrecioGremio(null)} 
-                                  className="btn-tesla outline-subtle-danger icon-only sm"
-                                  title="Cancelar (Esc)"
-                                  aria-label="Cancelar edición"
-                                >
-                                  <X size={14} />
-                                </button>
-                                {p.tiene_override_gremio && (
-                                  <button 
-                                    onClick={() => eliminarPrecioGremioManual(p.item_id)} 
-                                    className="btn-tesla outline-subtle-warning icon-only sm"
-                                    title="Volver al cálculo automático"
-                                    aria-label="Volver al cálculo automático"
-                                  >
-                                    <RotateCcw size={14} />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          ) : (
-                            // MODO MARKUP
-                            <div className="flex-form-col">
-                              <div className="flex-form-row">
-                                <label className="label-form-sm">
-                                  Markup %:
-                                </label>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  placeholder="Ej: 15 o -5"
-                                  value={precioGremioTemp.markup}
-                                  onChange={(e) => setPrecioGremioTemp({ ...precioGremioTemp, markup: e.target.value })}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') guardarPrecioGremio(p.item_id);
-                                    if (e.key === 'Escape') setEditandoPrecioGremio(null);
-                                  }}
-                                  className="w-80 input-sm"
-                                  autoFocus
-                                />
-                              </div>
-                              
-                              {/* Preview de precio calculado */}
-                              {precioGremioTemp.markup !== '' && !isNaN(parseFloat(precioGremioTemp.markup.replace(',', '.'))) && (
-                                <div className={calcularPrecioDesdeMarkup(p, precioGremioTemp.markup) ? 'success-badge' : 'warning-badge'}>
-                                  {calcularPrecioDesdeMarkup(p, precioGremioTemp.markup)
-                                    ? `Preview: $${calcularPrecioDesdeMarkup(p, precioGremioTemp.markup).sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} s/IVA`
-                                    : variosPorcentaje == null
-                                      ? 'Sin constantes de pricing: no se calcula'
-                                      : 'Sin costo SI en pesos: no se calcula'}
-                                </div>
-                              )}
-                              
-                              {/* Botones */}
-                              <div className="flex gap-4 mt-4">
-                                <button 
-                                  onClick={() => guardarPrecioGremio(p.item_id)} 
-                                  className="btn-tesla outline-subtle-success icon-only sm"
-                                  title="Guardar (Enter)"
-                                  aria-label="Guardar precio gremio"
-                                >
-                                  <Check size={14} />
-                                </button>
-                                <button 
-                                  onClick={() => setEditandoPrecioGremio(null)} 
-                                  className="btn-tesla outline-subtle-danger icon-only sm"
-                                  title="Cancelar (Esc)"
-                                  aria-label="Cancelar edición"
-                                >
-                                  <X size={14} />
-                                </button>
-                                {p.tiene_override_gremio && (
-                                  <button 
-                                    onClick={() => eliminarPrecioGremioManual(p.item_id)} 
-                                    className="btn-tesla outline-subtle-warning icon-only sm"
-                                    title="Volver al cálculo automático"
-                                    aria-label="Volver al cálculo automático"
-                                  >
-                                    <RotateCcw size={14} />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div 
-                          className="gremio-container"
-                          onClick={(e) => puedeEditarPrecioGremioManual && iniciarEdicionPrecioGremio(p, e)}
-                          style={{ cursor: puedeEditarPrecioGremioManual ? 'pointer' : 'default' }}
-                        >
-                          {p.precio_gremio_sin_iva ? (
-                            <div className="gremio-info">
-                              <div className="gremio-price">
-                                {vistaModoPrecioGremioUSD && dolarVenta ? (
-                                  <>U$S {(p.precio_gremio_sin_iva / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                                ) : (
-                                  <>$ {p.precio_gremio_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                                )}
-                                {p.tiene_override_gremio && <span className="manual-badge" title="Precio manual">✏️</span>}
-                              </div>
-                              <div className="gremio-price-iva">
-                                {vistaModoPrecioGremioUSD && dolarVenta ? (
-                                  <>U$S {(p.precio_gremio_con_iva / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                                ) : (
-                                  <>$ {p.precio_gremio_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                                )}
-                                <span className="iva-label"> c/IVA</span>
-                              </div>
-                              {p.markup_gremio !== null && p.markup_gremio !== undefined && (
-                                <div className="gremio-markup">
-                                  Markup: {p.markup_gremio.toFixed(1)}%
-                                </div>
-                              )}
-                              <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'gremio')} markupKey="gremio" />
-                            </div>
-                          ) : (
-                            <div className="text-muted">
-                              {/* A markup with no price: the costo SI has no pesos (interfaz §7), never a price over 0. */}
-                              {p.markup_gremio != null ? 'Sin costo en pesos: no se calcula' : 'Sin markup'}
-                            </div>
-                          )}
-                        </div>
-                      )}
+                      <GremioCell p={p} ctx={cellCtx} />
                     </td>
                     <td className={isRowActive && celdaActiva?.colIndex === 3 ? 'keyboard-cell-active' : ''}>
-                      <div>
-                        {/* Mostrar precios de Tienda Nube si existen */}
-                        {(p.tn_price || p.tn_promotional_price) && (
-                          <div className="web-transf-info divider-section">
-                            {p.tn_has_promotion && p.tn_promotional_price ? (
-                              <div>
-                                <div className="promo-price-display">
-                                  <span>${p.tn_promotional_price.toLocaleString('es-AR')}</span>
-                                  <PrecioTransfHint
-                                    precioTarjeta={p.tn_promotional_price}
-                                    porcentaje={porcentajeTarjetaTn}
-                                    className="info-text-11"
-                                  />
-                                </div>
-                                {p.tn_price && (
-                                  <div className="strikethrough-price">
-                                    ${p.tn_price.toLocaleString('es-AR')}
-                                  </div>
-                                )}
-                              </div>
-                            ) : p.tn_price ? (
-                              <div className="price-display-12">
-                                <span>${p.tn_price.toLocaleString('es-AR')}</span>
-                                <PrecioTransfHint
-                                  precioTarjeta={p.tn_price}
-                                  porcentaje={porcentajeTarjetaTn}
-                                  className="info-text-11"
-                                />
-                              </div>
-                            ) : null}
-                          </div>
-                        )}
-
-                        {/* Lógica manual de Web Transf */}
-                        {editandoWebTransf === p.item_id ? (
-                        <div className="web-transf-edit">
-                          <label className="web-transf-checkbox">
-                            <input
-                              type="checkbox"
-                              checked={webTransfTemp.participa}
-                              onChange={(e) => setWebTransfTemp({...webTransfTemp, participa: e.target.checked})}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  guardarWebTransf(p.item_id);
-                                }
-                              }}
-                              autoFocus
-                            />
-                            Participa
-                          </label>
-                         <input
-                            type="text"
-                            inputMode="decimal"
-                            value={webTransfTemp.porcentaje}
-                            onChange={(e) => {
-                              // Permitir escribir libremente
-                              setWebTransfTemp({...webTransfTemp, porcentaje: e.target.value});
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                guardarWebTransf(p.item_id);
-                              }
-                            }}
-                            onFocus={(e) => e.target.select()}
-                            placeholder="%"
-                            className="small-input-60"
-                          />
-                          <label className="web-transf-checkbox text-11 ml-8">
-                            <input
-                              type="checkbox"
-                              checked={webTransfTemp.preservar}
-                              onChange={(e) => setWebTransfTemp({...webTransfTemp, preservar: e.target.checked})}
-                              title="Preservar porcentaje en cambios masivos"
-                            />
-                            🔒
-                          </label>
-                          <label className="web-transf-checkbox text-11 ml-8" title="Seguir a la clásica: se recalcula solo cuando cambian la clásica, el costo o el dólar">
-                            <input
-                              type="checkbox"
-                              checked={webTransfTemp.sigue}
-                              onChange={(e) => setWebTransfTemp({...webTransfTemp, sigue: e.target.checked})}
-                              aria-label="Seguir a la clásica"
-                            />
-                            Auto
-                          </label>
-                          <div className="inline-edit">
-                            <button onClick={() => guardarWebTransf(p.item_id)} onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                guardarWebTransf(p.item_id);
-                              }
-                            }}>✓</button>
-                            <button onClick={() => setEditandoWebTransf(null)} onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                setEditandoWebTransf(null);
-                              }
-                            }}>✗</button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="web-transf-info" onClick={() => iniciarEdicionWebTransf(p)}>
-                          {p.participa_web_transferencia ? (
-                            <div>
-                              <div className="web-transf-markup" style={{ color: getMarkupColor(p.markup_web_real) }}>
-                                ✓ {p.markup_web_real ? `${p.markup_web_real.toFixed(2)}%` : '-'}
-                                {p.preservar_porcentaje_web && <span className="ml-4 text-sm">🔒</span>}
-                                {p.web_transf_sigue_clasica === false && (
-                                  <Pin
-                                    size={12}
-                                    className="ml-4"
-                                    aria-label="Precio fijo: no sigue a la clásica"
-                                    title="Precio fijo: no sigue a la clásica"
-                                  />
-                                )}
-                              </div>
-                              <div className="web-transf-porcentaje">
-                                (+{p.porcentaje_markup_web}%)
-                              </div>
-                              {p.precio_web_transferencia && (
-                                <div className="web-transf-precio">
-                                  ${p.precio_web_transferencia.toLocaleString('es-AR')}
-                                </div>
-                              )}
-                              <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'web_transf')} markupKey="web_transf" />
-                            </div>
-                          ) : (
-                            <span className="text-muted">-</span>
-                          )}
-                        </div>
-                        )}
-                      </div>
+                      <WebTransfCell p={p} ctx={cellCtx} />
                     </td>
                     {/* Mismo guard que el <th> de Web Tarjeta en el header:
                         si se cambia uno hay que cambiar el otro o las
                         columnas se desalinean. */}
                     {puedeVerWebTarjeta && (
                     <td className={isRowActive && celdaActiva?.colIndex === 4 ? 'keyboard-cell-active' : ''}>
-                      {p.precio_web_transferencia && markupWebTarjeta > 0 ? (
-                        <div className="web-tarjeta-info">
-                          <div className="web-tarjeta-precio">
-                            ${(p.precio_web_transferencia * (1 + markupWebTarjeta / 100)).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
-                          </div>
-                          <div className="web-tarjeta-markup">
-                            +{markupWebTarjeta}%
-                          </div>
-                        </div>
-                      ) : p.precio_web_transferencia ? (
-                        <div className="web-tarjeta-info">
-                          <div className="web-tarjeta-precio">
-                            ${p.precio_web_transferencia.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
-                          </div>
-                          <div className="web-tarjeta-markup text-muted">
-                            Sin markup
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-muted">-</span>
-                      )}
+                      <WebTarjetaCell p={p} ctx={cellCtx} />
                     </td>
                     )}
                     </>
@@ -2084,227 +1603,22 @@ export default function Tienda() {
                       /* Vista Cuotas: 3, 6, 9, 12 cuotas */
                       <>
                         <td className={isRowActive && celdaActiva?.colIndex === 1 ? 'keyboard-cell-active' : ''}>
-                          {editandoCuota?.item_id === p.item_id && editandoCuota?.tipo === '3' ? (
-                            <div className="inline-edit">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                value={cuotaTemp}
-                                onChange={(e) => setCuotaTemp(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    guardarCuota(p.item_id, '3');
-                                  }
-                                }}
-                                onFocus={(e) => e.target.select()}
-                                autoFocus
-                              />
-                              <button onClick={() => guardarCuota(p.item_id, '3')}>✓</button>
-                              <button onClick={() => setEditandoCuota(null)}>✗</button>
-                            </div>
-                          ) : (
-                            <div onClick={() => puedeEditar && iniciarEdicionCuota(p, '3')}>
-                              <div className={puedeEditar ? 'editable-field' : ''}>
-                                {p.precio_3_cuotas ? `$${p.precio_3_cuotas.toLocaleString('es-AR')}` : '-'}
-                              </div>
-                              {p.markup_3_cuotas !== null && p.markup_3_cuotas !== undefined && (
-                                <div className="markup-display" style={{ color: getMarkupColor(p.markup_3_cuotas) }}>
-                                  {p.markup_3_cuotas.toFixed(2)}%
-                                </div>
-                              )}
-                              <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'cuota_clasica_3')} markupKey="cuota_clasica_3" />
-                            </div>
-                          )}
+                          <CuotaCell p={p} ctx={cellCtx} cuotas="3" />
                         </td>
                         <td className={isRowActive && celdaActiva?.colIndex === 2 ? 'keyboard-cell-active' : ''}>
-                          {editandoCuota?.item_id === p.item_id && editandoCuota?.tipo === '6' ? (
-                            <div className="inline-edit">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                value={cuotaTemp}
-                                onChange={(e) => setCuotaTemp(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    guardarCuota(p.item_id, '6');
-                                  }
-                                }}
-                                onFocus={(e) => e.target.select()}
-                                autoFocus
-                              />
-                              <button onClick={() => guardarCuota(p.item_id, '6')}>✓</button>
-                              <button onClick={() => setEditandoCuota(null)}>✗</button>
-                            </div>
-                          ) : (
-                            <div onClick={() => puedeEditar && iniciarEdicionCuota(p, '6')}>
-                              <div className={puedeEditar ? 'editable-field' : ''}>
-                                {p.precio_6_cuotas ? `$${p.precio_6_cuotas.toLocaleString('es-AR')}` : '-'}
-                              </div>
-                              {p.markup_6_cuotas !== null && p.markup_6_cuotas !== undefined && (
-                                <div className="markup-display" style={{ color: getMarkupColor(p.markup_6_cuotas) }}>
-                                  {p.markup_6_cuotas.toFixed(2)}%
-                                </div>
-                              )}
-                              <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'cuota_clasica_6')} markupKey="cuota_clasica_6" />
-                            </div>
-                          )}
+                          <CuotaCell p={p} ctx={cellCtx} cuotas="6" />
                         </td>
                         <td className={isRowActive && celdaActiva?.colIndex === 3 ? 'keyboard-cell-active' : ''}>
-                          {editandoCuota?.item_id === p.item_id && editandoCuota?.tipo === '9' ? (
-                            <div className="inline-edit">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                value={cuotaTemp}
-                                onChange={(e) => setCuotaTemp(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    guardarCuota(p.item_id, '9');
-                                  }
-                                }}
-                                onFocus={(e) => e.target.select()}
-                                autoFocus
-                              />
-                              <button onClick={() => guardarCuota(p.item_id, '9')}>✓</button>
-                              <button onClick={() => setEditandoCuota(null)}>✗</button>
-                            </div>
-                          ) : (
-                            <div onClick={() => puedeEditar && iniciarEdicionCuota(p, '9')}>
-                              <div className={puedeEditar ? 'editable-field' : ''}>
-                                {p.precio_9_cuotas ? `$${p.precio_9_cuotas.toLocaleString('es-AR')}` : '-'}
-                              </div>
-                              {p.markup_9_cuotas !== null && p.markup_9_cuotas !== undefined && (
-                                <div className="markup-display" style={{ color: getMarkupColor(p.markup_9_cuotas) }}>
-                                  {p.markup_9_cuotas.toFixed(2)}%
-                                </div>
-                              )}
-                              <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'cuota_clasica_9')} markupKey="cuota_clasica_9" />
-                            </div>
-                          )}
+                          <CuotaCell p={p} ctx={cellCtx} cuotas="9" />
                         </td>
                         <td className={isRowActive && celdaActiva?.colIndex === 4 ? 'keyboard-cell-active' : ''}>
-                          {editandoCuota?.item_id === p.item_id && editandoCuota?.tipo === '12' ? (
-                            <div className="inline-edit">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                value={cuotaTemp}
-                                onChange={(e) => setCuotaTemp(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    guardarCuota(p.item_id, '12');
-                                  }
-                                }}
-                                onFocus={(e) => e.target.select()}
-                                autoFocus
-                              />
-                              <button onClick={() => guardarCuota(p.item_id, '12')}>✓</button>
-                              <button onClick={() => setEditandoCuota(null)}>✗</button>
-                            </div>
-                          ) : (
-                            <div onClick={() => puedeEditar && iniciarEdicionCuota(p, '12')}>
-                              <div className={puedeEditar ? 'editable-field' : ''}>
-                                {p.precio_12_cuotas ? `$${p.precio_12_cuotas.toLocaleString('es-AR')}` : '-'}
-                              </div>
-                              {p.markup_12_cuotas !== null && p.markup_12_cuotas !== undefined && (
-                                <div className="markup-display" style={{ color: getMarkupColor(p.markup_12_cuotas) }}>
-                                  {p.markup_12_cuotas.toFixed(2)}%
-                                </div>
-                              )}
-                              <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'cuota_clasica_12')} markupKey="cuota_clasica_12" />
-                            </div>
-                          )}
+                          <CuotaCell p={p} ctx={cellCtx} cuotas="12" />
                         </td>
                       </>
                     )}
 
                     <td className="table-actions">
-                      <div className="table-actions-group">
-                        <button
-                          onClick={() => {
-                            setProductoInfo(p.item_id);
-                            setMostrarModalInfo(true);
-                          }}
-                          className="btn-tesla outline-subtle-primary icon-only sm"
-                          title="Información del producto"
-                          aria-label="Información del producto"
-                        >
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
-                        </button>
-                        {puedeEditar && (
-                          <button
-                            onClick={() => setProductoSeleccionado(p)}
-                            className="btn-tesla outline-subtle-primary icon-only sm"
-                            title="Ver detalle"
-                            aria-label="Ver detalle del producto"
-                          >
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-                          </button>
-                        )}
-                        <button
-                          onClick={() => verAuditoria(p.item_id)}
-                          className="btn-tesla outline-subtle-primary icon-only sm"
-                          title="Ver historial de cambios"
-                          aria-label="Ver historial de cambios"
-                        >
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
-                        </button>
-                        {puedeEditar && (
-                          <button
-                            onClick={() => abrirModalConfig(p)}
-                            className="btn-tesla outline-subtle-primary icon-only sm"
-                            title="Configuración de cuotas"
-                            aria-label="Configuración de cuotas"
-                          >
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94L14.4 2.81c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
-                          </button>
-                        )}
-                        {puedeMarcarColor && (
-                        <div className="relative inline-block">
-                          <button
-                            onClick={() => setColorDropdownAbierto(colorDropdownAbierto === p.item_id ? null : p.item_id)}
-                            className="btn-tesla outline-subtle-primary icon-only sm"
-                            title="Marcar con color"
-                            aria-label="Marcar producto con color"
-                          >
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9c-.83 0-1.5-.67-1.5-1.5S5.67 9 6.5 9 8 9.67 8 10.5 7.33 12 6.5 12zm3-4C8.67 8 8 7.33 8 6.5S8.67 5 9.5 5s1.5.67 1.5 1.5S10.33 8 9.5 8zm5 0c-.83 0-1.5-.67-1.5-1.5S13.67 5 14.5 5s1.5.67 1.5 1.5S15.33 8 14.5 8zm3 4c-.83 0-1.5-.67-1.5-1.5S16.67 9 17.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>
-                          </button>
-                          {colorDropdownAbierto === p.item_id && (
-                            <div className="color-dropdown">
-                              {COLORES_DISPONIBLES.map(c => (
-                                <button
-                                  key={c.id || 'sin-color'}
-                                  className="color-option"
-                                  style={{
-                                    backgroundColor: c.color,
-                                    color: c.colorTexto,
-                                    border: c.id === p.color_marcado_tienda ? '2px solid var(--text-primary)' : '1px solid var(--border-secondary)'
-                                  }}
-                                   onClick={() => { cambiarColorProducto(p.item_id, c.id); setColorDropdownAbierto(null); }}
-                                  title={c.nombre}
-                                  aria-label={`Marcar producto como ${c.nombre}`}
-                                >
-                                  {c.nombre}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                        )}
-                        {['SUPERADMIN', 'ADMIN'].includes(user?.rol) && (
-                          <button
-                            onClick={() => abrirModalBan(p)}
-                            className="btn-tesla outline-subtle-danger icon-only sm"
-                            title="Agregar a banlist"
-                          >
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
-                          </button>
-                        )}
-                      </div>
+                      <AccionesCell p={p} ctx={cellCtx} />
                     </td>
                   </tr>
                   );
