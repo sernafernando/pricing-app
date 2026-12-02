@@ -24,6 +24,6 @@ Hay facturas que aplican distintos descuentos dentro de la misma factura. Ahora 
 - Con **Partes iguales por modelo** y **Proporcional al costo**, la parte de cada ítem se fija al guardar y no cambia si después cambia el costo del producto. Se vuelve a calcular solo si cambian el total, el criterio o los ítems del grupo.
 - Un ítem que aparece en una factura posterior de la misma operación queda **sin descuento** y marcado **Ítem nuevo sin cargar** hasta que alguien le ponga un valor, un grupo, **Usar el de la línea** o **Sin descuento**.
 - Un ítem con monto cuyo sell in no puede dar un % para el costo SI (sin costo, o 1000 % o más) conserva su monto pero no baja el costo SI, y se marca **Sin % para costo SI**.
-- Al editar el tactical, arriba de las líneas dice cuántos ítems hay para revisar.
+- En la lista de tacticals, la línea de factura dice «N ítems para revisar»; al editar el tactical, arriba de las líneas dice cuántos hay.
 - Una línea de factura con **monto total** sigue igual: se reparte sobre toda la factura y no muestra ítems.
 - Cambiar cualquier valor vuelve el tactical a **pendiente de aprobación**.
