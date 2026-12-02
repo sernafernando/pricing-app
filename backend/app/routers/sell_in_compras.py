@@ -22,7 +22,7 @@ lowers the cost of THAT purchase's units only. The math lives in
   permission, no Compras permission needed) searches them for the panel's
   picker (`app.services.sell_in.operaciones`); `GET /operaciones/{id}/productos`
   (same permission) lists one operation's products for the picker's popover.
-- `GET /operaciones/{id}/facturado` (`sell_in.ver`) lists one operation's invoiced lines (or, before its invoice, its
+- `GET /operaciones/{id}/facturado` (`sell_in.gestionar`, like its neighbours: it carries product cost) lists one operation's invoiced lines (or, before its invoice, its
   OC lines) for the items grid of a tactical's invoice line (sell in factura items), `facturas` narrowing it to some
   invoices and `bono_id` flagging the items missing from that bonus's list (`app.services.sell_in.facturado`).
 - `GET /resumen` takes the same filters and returns exact aggregates over every
@@ -247,7 +247,7 @@ def facturado_operacion(
     pedido_id: int,
     facturas: list[int] = Query(default_factory=list, max_length=PEDIDOS_MAX, description="CT ids of picked invoices"),
     bono_id: Optional[int] = Query(None, description="An invoice bonus of this operation: flags unlisted items"),
-    _user: Usuario = Depends(requiere_ver),
+    _user: Usuario = Depends(requiere_gestionar),
     db: Session = Depends(get_db),
 ) -> dict:
     """One operation's invoiced lines (item, category, units, unit price, net without IVA, currency) for the items

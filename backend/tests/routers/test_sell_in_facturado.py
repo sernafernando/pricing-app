@@ -65,7 +65,13 @@ def productos(db):
 
 
 @pytest.fixture()
-def lector(db, rol_admin, admin_auth_headers, grant_permiso):
+def gestor(db, rol_admin, admin_auth_headers, grant_permiso):
+    grant_permiso(rol_admin, "sell_in.gestionar")
+    return admin_auth_headers
+
+
+@pytest.fixture()
+def solo_ver(db, rol_admin, admin_auth_headers, grant_permiso):
     grant_permiso(rol_admin, "sell_in.ver")
     return admin_auth_headers
 
@@ -160,12 +166,12 @@ def _get(client, headers, pedido_id: int, **params):
     return client.get(f"{BASE}/{pedido_id}/facturado", params=params, headers=headers)
 
 
-def test_lists_the_invoiced_lines_with_unit_price_net_and_category(client, lector, productos, pedido, db):
+def test_lists_the_invoiced_lines_with_unit_price_net_and_category(client, gestor, productos, pedido, db):
     _facturada(db, pedido, 4509, 40, "9600.00")
     _facturada(db, pedido, 4601, 200, "1800.00")
     _facturada(db, pedido, 999999, 1, "5.00")  # no product: never read, like the engine
 
-    resp = _get(client, lector, pedido.id)
+    resp = _get(client, gestor, pedido.id)
 
     assert resp.status_code == 200, resp.text
     data = resp.json()
@@ -198,7 +204,7 @@ def test_lists_the_invoiced_lines_with_unit_price_net_and_category(client, lecto
 
 
 def test_an_operation_without_its_own_rate_takes_the_bna_rate_of_its_invoice_date(
-    client, lector, productos, pedido, db
+    client, gestor, productos, pedido, db
 ):
     pedido.tipo_cambio = None
     db.add_all(
@@ -209,33 +215,33 @@ def test_an_operation_without_its_own_rate_takes_the_bna_rate_of_its_invoice_dat
     )
     _facturada(db, pedido, 4509, 40, "9600.00")
 
-    data = _get(client, lector, pedido.id).json()
+    data = _get(client, gestor, pedido.id).json()
 
     assert Decimal(data["tipo_cambio"]) == Decimal("1420")
     assert Decimal(data["tasa_bna"]) == Decimal("1480")
 
 
-def test_with_facturas_only_those_invoices_lines_are_listed(client, lector, productos, pedido, db):
+def test_with_facturas_only_those_invoices_lines_are_listed(client, gestor, productos, pedido, db):
     # SQLite reads the snapshot's partial unique index as a full one: one item per invoice here.
     _facturada(db, pedido, 4509, 30, "7200.00")
     _facturada(db, pedido, 4601, 200, "1800.00")
     _por_factura(db, pedido, 501, {4601: (200, "1800.00")}, date(2026, 11, 11))
     _por_factura(db, pedido, 502, {4509: (30, "7200.00")}, date(2026, 11, 20))
 
-    resp = client.get(f"{BASE}/{pedido.id}/facturado?facturas=502", headers=lector)
+    resp = client.get(f"{BASE}/{pedido.id}/facturado?facturas=502", headers=gestor)
 
     assert resp.status_code == 200, resp.text
     assert [(i["item_id"], i["cantidad"], Decimal(i["neto"])) for i in resp.json()["items"]] == [
         (4509, 30, Decimal("7200"))
     ]
-    todas = _get(client, lector, pedido.id).json()["items"]
+    todas = _get(client, gestor, pedido.id).json()["items"]
     assert [(i["item_id"], i["cantidad"]) for i in todas] == [(4509, 30), (4601, 200)]
 
 
-def test_an_operation_not_invoiced_yet_shows_its_oc_lines_with_ordered_units(client, lector, productos, pedido, db):
+def test_an_operation_not_invoiced_yet_shows_its_oc_lines_with_ordered_units(client, gestor, productos, pedido, db):
     _oc(db, pedido, 9401, [(4601, "200"), (4509, "40")])
 
-    data = _get(client, lector, pedido.id).json()
+    data = _get(client, gestor, pedido.id).json()
 
     assert data["facturado"] is False
     assert data["moneda"] is None
@@ -249,7 +255,7 @@ def test_an_operation_not_invoiced_yet_shows_its_oc_lines_with_ordered_units(cli
 
 
 def test_with_bono_id_an_invoiced_item_missing_from_its_list_is_flagged(
-    client, lector, productos, pedido, db, admin_user
+    client, gestor, productos, pedido, db, admin_user
 ):
     """S5 (L3 "SI d. opción 2."): "Ítem nuevo sin cargar" until someone gives it a value."""
     _facturada(db, pedido, 4509, 40, "9600.00")
@@ -258,10 +264,10 @@ def test_with_bono_id_an_invoiced_item_missing_from_its_list_is_flagged(
     sin_lista = _bono(db, pedido, admin_user, [])
 
     flags = {
-        i["item_id"]: i["sin_cargar"] for i in _get(client, lector, pedido.id, bono_id=con_lista.id).json()["items"]
+        i["item_id"]: i["sin_cargar"] for i in _get(client, gestor, pedido.id, bono_id=con_lista.id).json()["items"]
     }
     legado = {
-        i["item_id"]: i["sin_cargar"] for i in _get(client, lector, pedido.id, bono_id=sin_lista.id).json()["items"]
+        i["item_id"]: i["sin_cargar"] for i in _get(client, gestor, pedido.id, bono_id=sin_lista.id).json()["items"]
     }
 
     assert flags == {4509: False, 4601: True}
@@ -269,7 +275,7 @@ def test_with_bono_id_an_invoiced_item_missing_from_its_list_is_flagged(
 
 
 def test_with_bono_id_an_item_its_percentage_purchase_left_without_a_costo_si_percentage_is_flagged(
-    client, lector, productos, pedido, db, admin_user
+    client, gestor, productos, pedido, db, admin_user
 ):
     """#2424 verify advisory: an amount line of a % purchase that got 0 % for costo SI (no cost, or 1000 % or more)
     keeps its amount and is flagged for review, like "Ítem nuevo sin cargar"."""
@@ -314,23 +320,23 @@ def test_with_bono_id_an_item_its_percentage_purchase_left_without_a_costo_si_pe
     )
     db.flush()
 
-    items = _get(client, lector, pedido.id, bono_id=bono.id).json()["items"]
-    sin_bono = _get(client, lector, pedido.id).json()["items"]
+    items = _get(client, gestor, pedido.id, bono_id=bono.id).json()["items"]
+    sin_bono = _get(client, gestor, pedido.id).json()["items"]
 
     assert {i["item_id"]: i["sin_porcentaje"] for i in items} == {4509: False, 4601: True}
     assert [i["sin_porcentaje"] for i in sin_bono] == [False, False]
 
 
-def test_oc_lines_are_never_flagged(client, lector, productos, pedido, db, admin_user):
+def test_oc_lines_are_never_flagged(client, gestor, productos, pedido, db, admin_user):
     _oc(db, pedido, 9402, [(4601, "200"), (4509, "40")])
     bono = _bono(db, pedido, admin_user, [4509])
 
-    items = _get(client, lector, pedido.id, bono_id=bono.id).json()["items"]
+    items = _get(client, gestor, pedido.id, bono_id=bono.id).json()["items"]
 
     assert [i["sin_cargar"] for i in items] == [False, False]
 
 
-def test_a_bono_of_another_operation_is_a_404(client, lector, productos, pedido, db, admin_user):
+def test_a_bono_of_another_operation_is_a_404(client, gestor, productos, pedido, db, admin_user):
     otro = PedidoCompra(
         numero="P-OTRO",
         empresa_id=pedido.empresa_id,
@@ -345,25 +351,37 @@ def test_a_bono_of_another_operation_is_a_404(client, lector, productos, pedido,
     db.flush()
     bono = _bono(db, otro, admin_user, [4509])
 
-    resp = _get(client, lector, pedido.id, bono_id=bono.id)
+    resp = _get(client, gestor, pedido.id, bono_id=bono.id)
 
     assert resp.status_code == 404
     assert str(bono.id) in _message(resp)
 
 
-def test_an_unknown_operation_is_a_404(client, lector):
-    resp = _get(client, lector, 987654)
+def test_an_unknown_operation_is_a_404(client, gestor):
+    resp = _get(client, gestor, 987654)
 
     assert resp.status_code == 404
     assert "987654" in _message(resp)
 
 
-def test_needs_sell_in_ver(client, sin_permiso, pedido):
+def test_needs_sell_in_gestionar(client, sin_permiso, pedido):
     assert _get(client, sin_permiso, pedido.id).status_code == 403
     assert client.get(f"{BASE}/{pedido.id}/facturado").status_code in (401, 403)
 
 
-def test_the_query_count_does_not_grow_with_the_lines(client, lector, productos, pedido, db, admin_user):
+def test_a_user_who_can_only_view_sell_in_is_refused_it_shows_product_cost(client, solo_ver, productos, pedido, db):
+    # Same permission as its /operaciones neighbours: the lines carry each product's cost, which only the people who
+    # load sell in (and edit tacticals) see (#2431 verify advisory A2).
+    _facturada(db, pedido, 4509, 40, "9600.00")
+
+    resp = _get(client, solo_ver, pedido.id)
+
+    assert resp.status_code == 403
+    assert "sell_in.gestionar" in _message(resp)
+    assert "costo" not in resp.text
+
+
+def test_the_query_count_does_not_grow_with_the_lines(client, gestor, productos, pedido, db, admin_user):
     bono = _bono(db, pedido, admin_user, [4509])
 
     def _contar() -> int:
@@ -372,7 +390,7 @@ def test_the_query_count_does_not_grow_with_the_lines(client, lector, productos,
         engine = db.get_bind()
         event.listen(engine, "before_cursor_execute", registrar)
         try:
-            assert _get(client, lector, pedido.id, bono_id=bono.id).status_code == 200
+            assert _get(client, gestor, pedido.id, bono_id=bono.id).status_code == 200
         finally:
             event.remove(engine, "before_cursor_execute", registrar)
         return sum(1 for s in sentencias if "productos_erp" in s or "sell_in_bono_items" in s)
