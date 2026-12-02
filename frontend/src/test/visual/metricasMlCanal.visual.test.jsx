@@ -168,7 +168,9 @@ describe('Métricas canal (visual)', () => {
       expect(leafHeaders[leafHeaders.indexOf('Total Gauss') + 1]).toBe('Costo (Costo D)');
       expect(wrapped(document.querySelectorAll('td[data-col-id="costo_canal"] [data-money]'))).toEqual([]);
       const vendedores = document.querySelector('[role="group"][aria-label="Vendedores"]');
-      expect(vendedores.querySelectorAll('button')).toHaveLength(4);
+      // Todos, the top 3 and "Otro": the rest are a checklist behind a button since several can be chosen (vpf-vendedores-multi).
+      expect(vendedores.querySelectorAll('button')).toHaveLength(5);
+      expect(vendedores.querySelector('button[aria-label="Otro"]')).not.toBeNull();
       expect(vendedores.closest('div[class*="filterBand"]').getClientRects()).toHaveLength(1);
       screen.unmount();
     });
