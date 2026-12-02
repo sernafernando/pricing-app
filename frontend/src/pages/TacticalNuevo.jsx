@@ -120,6 +120,22 @@ function Resumen({ tipo, form, lineas, contadores = 1 }) {
   );
 }
 
+/**
+ * What the invoice lines of an edited tactical leave to review (sell in factura items): the items a later invoice
+ * brought that have no value yet ("Ítem nuevo sin cargar", owner L3 Q4) and the items whose % purchase got no % for
+ * costo SI. Null when there is nothing.
+ */
+function aRevisar(tactical) {
+  const suma = (campo) => (tactical?.lineas ?? []).reduce((a, l) => a + (l[campo] ?? 0), 0);
+  const nuevos = suma('items_sin_cargar');
+  const sinPorcentaje = suma('items_sin_porcentaje');
+  const partes = [
+    nuevos ? `${nuevos} ${nuevos === 1 ? 'ítem nuevo sin cargar' : 'ítems nuevos sin cargar'}` : null,
+    sinPorcentaje ? `${sinPorcentaje} sin % para costo SI` : null,
+  ].filter(Boolean);
+  return partes.length ? `Hay ítems para revisar en las facturas de este tactical: ${partes.join(', ')}.` : null;
+}
+
 export default function TacticalNuevo() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -229,6 +245,7 @@ export default function TacticalNuevo() {
   }, []);
 
   const tipo = TIPOS[form.tipo];
+  const revisar = aRevisar(original);
   const marcasDelSelect = useMemo(() => marcas.map((m) => (typeof m === 'string' ? m : m.marca ?? m.nombre)), [marcas]);
 
   const cambiarTipo = (nuevo) => {
@@ -363,6 +380,7 @@ export default function TacticalNuevo() {
             <div className={styles.cardHead}>
               <h2 id="tactical-lineas">Líneas</h2>
               <p className={styles.hint}>{tipo.hint}</p>
+              {revisar && <p className={styles.hint}>{revisar}</p>}
             </div>
             <div className={styles.linesScroll}>
               <div className={`${styles.tbl} ${form.tipo === 'sell_in' ? styles.tblSellin : ''}`}>

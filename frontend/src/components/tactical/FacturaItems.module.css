@@ -1,0 +1,229 @@
+/* "Ítems de la factura" under an invoice line (sell in factura items, mock sell-in-factura-items-mock.png). It sits in
+   its line's grid row, which is as wide as the line's columns (min-width 1358px), but it takes only the visible width of
+   the lines' scroll box (`100cqw`, TacticalNuevo.module.css `.linesScroll`) and stays in view while the lines scroll
+   sideways: at 1440px its Descuento and Sell in columns were cut off past the card. */
+
+.items {
+  grid-column: 1 / -1;
+  position: sticky;
+  left: 0;
+  justify-self: start;
+  width: calc(100cqw - 44px - 32px); /* its left margin and the row's 16px side paddings */
+  margin: 2px 0 4px 44px;
+  overflow-x: auto; /* a narrower view scrolls the grid inside its own box */
+  font-size: var(--font-sm);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md);
+}
+
+.aviso {
+  grid-column: 1 / -1;
+  position: sticky;
+  left: 0;
+  justify-self: start;
+  max-width: calc(100cqw - 44px - 32px);
+  margin-left: 44px;
+  font-size: var(--font-xs);
+  color: var(--cf-text-tertiary);
+}
+
+.barra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  background: var(--tone-info-bg);
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.titulo {
+  flex: 1;
+  min-width: 260px;
+  font-size: var(--font-xs);
+  color: var(--tone-info-fg);
+}
+
+.contador {
+  font-size: var(--font-xs);
+  color: var(--tone-info-fg);
+}
+
+.accion {
+  composes: btn-tesla outline sm from '../../styles/buttons-tesla.css';
+}
+
+.primario {
+  composes: btn-tesla primary sm from '../../styles/buttons-tesla.css';
+}
+
+.panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.textoInput {
+  composes: input inputSm from '../../styles/forms-tesla.css';
+  width: 200px;
+  max-width: 200px;
+}
+
+.valorInput {
+  composes: input inputSm from '../../styles/forms-tesla.css';
+  width: 84px;
+  /* forms-tesla .input sets width: 100%, which can win by stylesheet order; cap it. */
+  max-width: 84px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.criterioSelect {
+  composes: select selectSm from '../../styles/forms-tesla.css';
+  width: auto;
+}
+
+.error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--tone-danger-fg);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tabla th {
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cf-text-tertiary);
+  text-align: left;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.tabla td {
+  padding: 6px 10px;
+  vertical-align: middle;
+  color: var(--cf-text-primary);
+  border-bottom: 1px solid var(--cf-border-subtle);
+}
+
+.tabla tfoot td {
+  font-weight: 600;
+  border-top: 1px solid var(--cf-border-default);
+  border-bottom: 0;
+}
+
+.tabla th.num,
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.codigo {
+  font-family: var(--font-mono);
+  color: var(--cf-text-tertiary);
+}
+
+.grupo td {
+  background: var(--cf-bg-hover);
+}
+
+.grupoNombre {
+  font-weight: 600;
+}
+
+.plegar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+}
+
+.plegar:hover {
+  background: var(--cf-bg-card);
+}
+
+.descuento {
+  text-align: right;
+}
+
+.propio {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.moneda {
+  font-family: var(--font-mono);
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}
+
+.heredado {
+  color: var(--cf-text-tertiary);
+}
+
+.sin {
+  font-style: italic;
+  color: var(--cf-text-tertiary);
+}
+
+.apagada td {
+  color: var(--cf-text-tertiary);
+}
+
+.tag {
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--tone-warning-fg);
+  background: var(--tone-warning-bg);
+  border-radius: var(--radius-sm);
+}
+
+.flag {
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tone-danger-fg);
+  background: var(--tone-danger-bg);
+  border: 1px solid var(--tone-danger-border);
+  border-radius: 999px;
+}
+
+.fuerte {
+  font-weight: 600;
+}
+
+.help {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: var(--font-xs);
+  color: var(--cf-text-tertiary);
+}
+
+.titulo .help {
+  padding: 0;
+}

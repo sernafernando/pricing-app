@@ -47,10 +47,14 @@ function QueIncluye({ linea }) {
     );
   }
   const { titulo, detalle } = alcanceDe(linea);
+  // An invoice line's items to review (sell in factura items): new in a later invoice ("Ítem nuevo sin cargar") or
+  // left without a % for costo SI ("Sin % para costo SI"). The editor's grid shows which ones.
+  const revisar = (linea.items_sin_cargar ?? 0) + (linea.items_sin_porcentaje ?? 0);
   return (
     <span className={styles.alcance}>
       {titulo}
       {detalle && <small>{detalle}</small>}
+      {revisar > 0 && <span className={styles.tag}>{`${revisar} ${revisar === 1 ? 'ítem' : 'ítems'} para revisar`}</span>}
     </span>
   );
 }

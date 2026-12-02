@@ -970,12 +970,21 @@ def items_sin_cargar(db: Session, bono_ids: Iterable[int]) -> Dict[int, List[int
         .filter(PedidoCompraLineaFacturada.pedido_id.in_(pedidos))
     ):
         facturados[pid].add(item_id)
+    # Every picked operation's lines in one batch: a page of tacticals reads them a fixed number of times (PR-B).
+    por_pick = _lineas_elegidas_de(
+        db,
+        [
+            (bonos[bid].pedido_id, elegidas[clave])
+            for bid in listados
+            if (clave := (bonos[bid].tactical_id, bonos[bid].tactical_linea)) in elegidas
+        ],
+    )
     salida: Dict[int, List[int]] = {}
     for bid in sorted(listados):
         bono = bonos[bid]
         clave = (bono.tactical_id, bono.tactical_linea)
         if clave in elegidas:
-            items = {ln.item_id for ln in _lineas_elegidas(db, bono.pedido_id, elegidas[clave])}
+            items = {ln.item_id for ln in por_pick[(bono.pedido_id, elegidas[clave])]}
         else:
             items = facturados.get(bono.pedido_id, set())
         salida[bid] = sorted(items - listados[bid])
@@ -1058,18 +1067,31 @@ def bonos_que_alcanzan(db: Session, item_id: int) -> List[SellInBonoMarca]:
 def _lineas_elegidas(db: Session, pedido_id: int, elegidas: frozenset) -> List[_Linea]:
     """An operation's invoiced lines over the picked invoices only (`facturas_elegidas.facturado_elegido`), joined to
     their product like the aggregate's (a line with no product is never read)."""
-    facturado = facturas_elegidas.facturado_elegido(db, pedido_id, elegidas)
+    elegidas = frozenset(int(ct) for ct in elegidas)
+    return _lineas_elegidas_de(db, [(pedido_id, elegidas)])[(pedido_id, elegidas)]
+
+
+def _lineas_elegidas_de(
+    db: Session, pares: Iterable[Tuple[int, frozenset]]
+) -> Dict[Tuple[int, frozenset], List[_Linea]]:
+    """`_lineas_elegidas` of several (operation, pick) pairs in a fixed number of reads, keyed like
+    `facturas_elegidas.facturado_elegidos`."""
+    facturados = facturas_elegidas.facturado_elegidos(db, pares)
+    ids = {item_id for facturado in facturados.values() for item_id in facturado}
     productos = {
         p.item_id: p
         for p in db.query(
             ProductoERP.item_id, ProductoERP.marca, ProductoERP.categoria, ProductoERP.costo, ProductoERP.moneda_costo
-        ).filter(ProductoERP.item_id.in_(list(facturado) or [-1]))
+        ).filter(ProductoERP.item_id.in_(list(ids) or [-1]))
     }
-    return [
-        _Linea(item_id, f.cantidad, p.marca, p.categoria, f.importe_neto, f.moneda, p.costo, p.moneda_costo)
-        for item_id, f in facturado.items()
-        if (p := productos.get(item_id)) is not None
-    ]
+    return {
+        par: [
+            _Linea(item_id, f.cantidad, p.marca, p.categoria, f.importe_neto, f.moneda, p.costo, p.moneda_costo)
+            for item_id, f in facturado.items()
+            if (p := productos.get(item_id)) is not None
+        ]
+        for par, facturado in facturados.items()
+    }
 
 
 def _seguir_factura(bonos: Iterable[SellInBonoMarca], pedidos: Mapping[int, _Pedido]) -> Set[int]:

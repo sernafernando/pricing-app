@@ -90,6 +90,7 @@
  * what a line takes: its columns, the 8 gaps of 10px and the 16px side paddings.
  */
 .linesScroll {
+  container-type: inline-size; /* an invoice line's items grid sizes to the visible width (FacturaItems.module.css) */
   overflow-x: auto;
 }
 

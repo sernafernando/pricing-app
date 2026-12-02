@@ -270,6 +270,7 @@ describe('the body of POST /tacticals (Contrato final)', () => {
 describe('an invoice line on an operation with several invoices (varias facturas S3)', () => {
   const SELL_IN = { ...FORM, tipo: 'sell_in', moneda: 'ARS' };
   const sinTope = { tope_unidades: null, tope_monto: null };
+  const sinLista = { grupos: [], items: [] };
   const [conDos, otra] = OPERACIONES;
 
   it('applies to every invoice by default: the body line sends no facturas_ct', () => {
@@ -283,9 +284,36 @@ describe('an invoice line on an operation with several invoices (varias facturas
     const elegida = { ...conDos, facturasCt: [70002] };
     const factura = linea({ alcance: 'factura', modo: 'porcentaje', monto: '5', facturas: [elegida, otra] });
     expect(cuerpoDe(SELL_IN, [factura]).body.lineas).toEqual([
-      { alcance: 'factura', pedido_compra_id: 9001, facturas_ct: [70002], modo_monto: 'porcentaje', valor: 5, ...sinTope },
-      { alcance: 'factura', pedido_compra_id: 9002, modo_monto: 'porcentaje', valor: 5, ...sinTope },
+      { alcance: 'factura', pedido_compra_id: 9001, facturas_ct: [70002], modo_monto: 'porcentaje', valor: 5, ...sinTope, ...sinLista },
+      { alcance: 'factura', pedido_compra_id: 9002, modo_monto: 'porcentaje', valor: 5, ...sinTope, ...sinLista },
     ]);
+  });
+
+  it('a % or per-unit invoice line always sends its item list, empty without one; a whole-invoice total never does', () => {
+    // A full edit that leaves `grupos` / `items` out keeps the stored list (PR-A `_con_listas_guardadas`): `[]` clears.
+    const lista = { grupos: [{ nombre: 'Fijo', tipo: 'por_unidad', valor: '0,5', reparto: '' }], items: { 4601: { tipo: 'grupo', grupo: 'Fijo', cuota: null }, 4700: { tipo: 'linea' } } };
+    const conLista = linea({ alcance: 'factura', modo: 'por_unidad', monto: '2', facturas: [{ ...otra, lista }] });
+    expect(cuerpoDe(SELL_IN, [conLista]).body.lineas[0]).toEqual({
+      alcance: 'factura',
+      pedido_compra_id: 9002,
+      modo_monto: 'por_unidad',
+      valor: 2,
+      ...sinTope,
+      grupos: [{ nombre: 'Fijo', tipo: 'por_unidad', valor: 0.5, reparto_criterio: null }],
+      items: [{ item_id: 4601, grupo: 'Fijo' }, { item_id: 4700 }],
+    });
+    const total = linea({ alcance: 'factura', modo: 'monto_total', monto: '850000', facturas: [{ ...otra, lista }] });
+    expect(cuerpoDe(SELL_IN, [total]).body.lineas[0]).not.toHaveProperty('items');
+    expect(cuerpoDe(SELL_IN, [total]).body.lineas[0]).not.toHaveProperty('grupos');
+  });
+
+  it('an item or group value the backend would refuse stops the save', () => {
+    const form = { ...SELL_IN, nombre: 'Epson', marcas: ['EPSON'] };
+    const mala = { grupos: [{ nombre: 'Total', tipo: 'monto_total', valor: '500', reparto: '' }], items: { 4601: { tipo: 'grupo', grupo: 'Total' } } };
+    const factura = linea({ alcance: 'factura', modo: 'porcentaje', monto: '7', facturas: [{ ...otra, lista: mala }] });
+    expect(problemaDe(form, [factura])).toBe('Hay 1 línea con ítems o grupos sin un valor válido. Corregila.');
+    const bien = { ...mala, grupos: [{ ...mala.grupos[0], reparto: 'iguales' }] };
+    expect(problemaDe(form, [{ ...factura, facturas: [{ ...otra, lista: bien }] }])).toBeNull();
   });
 
   it('a pick goes back to all invoices when its last invoice is unchecked, never an empty list', () => {
