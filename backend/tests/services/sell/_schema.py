@@ -98,8 +98,10 @@ def throwaway_schema(
         yield engine
     finally:
         engine.dispose()
-        _drop_schema(admin, schema)
-        admin.dispose()
+        try:
+            _drop_schema(admin, schema)
+        finally:
+            admin.dispose()
 
 
 # Tables created, or dropped, per transaction (`throwaway_schema`, `_drop_schema`).
