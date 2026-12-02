@@ -343,8 +343,6 @@ def fuera_vendedor_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[R
     return query.where(d.c.empresa.in_(scope.empresas)) if scope.empresas else query
 
 
-# GBP's generic customer: a document to it is a sale, never a customer of the salesperson (vpf-vendedores-multi L2,
-# orchestrator's call). Matched on the normalized name.
 # GBP's sale condition ("Cond. venta") by its id, `st_id` on the document header (tb_commercial_transactions.st_id).
 # No GBP script returns the names yet: this is THE one place that names them (study §12; 1:1 with the PDF's text on
 # every loaded operation). An id not here reads "Cond. <id>" until it is named.
@@ -386,6 +384,8 @@ def operacion_condicion(*, sqlite: bool) -> Any:
 
 # GBP's credit note: its units and amounts are negative (a return).
 NOTA_CREDITO = "Nc"
+# GBP's generic customer: a document to it is a sale, never a customer of the salesperson (vpf-vendedores-multi L2,
+# orchestrator's call). Matched on the normalized name.
 CONSUMIDOR_FINAL = "CONSUMIDOR FINAL"
 
 
@@ -413,7 +413,8 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
     Total Gauss on the board's cost basis through the board's own helper (`_cost`: Costo D SI by default, owner L8), by
     the board's rule (ARS lines with a cost only), so the summary's total is the board's. The "Clientes" view (PR2,
     L4-L6, L9) reads the same lines plus the document's type (`Nc` = a return: negative units and amounts), the
-    customer's printed name and GBP code and the document's business moment."""
+    customer's printed name and GBP code, the document's business moment and the line's printed article (a customer's
+    purchases, D1)."""
     d = _documents()
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
@@ -435,6 +436,7 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
         d.c.cliente.label("cliente_nombre"),
         d.c.cliente_codigo,
         group_date.label("momento"),
+        d.c.articulo,
     ).where(_in_ranges(group_date, ranges))
     return _narrowed(query, d, scope, None)
 

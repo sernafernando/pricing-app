@@ -35,6 +35,7 @@ import json
 import logging
 import io
 from dataclasses import replace
+from decimal import Decimal
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
@@ -436,6 +437,7 @@ class ClienteRow(BaseModel):
     compras: int
     devoluciones_unidades: float
     devoluciones_importe: float
+    devoluciones_importe_con_iva: float
     ventas_sin_iva: float
     ventas_con_iva: float
     ticket_promedio: Optional[float] = None
@@ -467,6 +469,31 @@ class ClientesResponse(BaseModel):
     # The first loaded fuera document: first purchase and returns count from here.
     datos_desde: Optional[date] = None
     consumidor_final_operaciones: int
+
+
+class CompraLineaRow(BaseModel):
+    articulo: str
+    marca: Optional[str] = None
+    unidades: float
+    importe_sin_iva: float
+    importe_con_iva: float
+
+
+class CompraRow(BaseModel):
+    operacion_id: int
+    fecha: Optional[date] = None
+    # Type, letter, point of sale and number, as GBP prints it: "Fc A 0009-00070001".
+    documento: str
+    devolucion: bool
+    vendedor: Optional[str] = None
+    unidades: float
+    importe_sin_iva: float
+    importe_con_iva: float
+    lineas: List[CompraLineaRow]
+
+
+class ComprasClienteResponse(BaseModel):
+    compras: List[CompraRow]
 
 
 class GroupNodesResponse(BaseModel):
@@ -1293,6 +1320,7 @@ def _cliente_row(r: board.ClienteResumen, ficha: Optional[Any], today: date, can
         compras=r.compras,
         devoluciones_unidades=float(r.devoluciones_unidades),
         devoluciones_importe=round_money(r.devoluciones_importe),
+        devoluciones_importe_con_iva=round_money(r.devoluciones_importe_con_iva),
         ventas_sin_iva=round_money(r.ventas_sin_iva),
         ventas_con_iva=round_money(r.ventas_con_iva),
         ticket_promedio=round_money(r.ventas_sin_iva / r.compras) if r.compras else None,
@@ -1357,6 +1385,58 @@ def get_board_clientes(
         rows=[_cliente_row(r, ficha(r.codigo), today, can_see_margin) for r in rows],
         datos_desde=desde,
         consumidor_final_operaciones=cf,
+    )
+
+
+@router.get("/board/clientes/compras", response_model=ComprasClienteResponse)
+def get_board_cliente_compras(
+    cliente: str = Query(
+        ..., min_length=3, max_length=200, description="The customer's key from /board/clientes (`cliente`: c:<code>)"
+    ),
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> ComprasClienteResponse:
+    """A customer's purchases of the "Clientes" view (Daniela D1: what it bought, how much and when), read-only: its
+    documents of the period among the fuera lines the board keeps under the same filters and permissions, newest
+    first, each with its products (article, brand, units, Venta without and with VAT). A credit note is a return, its
+    figures negative. No cost or margin. Por fuera only: 422 with canal=ml."""
+    if f.canal == "ml":
+        raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        compras = b.fuera_compras_cliente(cliente)
+
+    def total(compra: board.CompraCliente, name: str) -> float:
+        return round_money(sum((getattr(line, name) for line in compra.lineas), Decimal("0")))
+
+    return ComprasClienteResponse(
+        compras=[
+            CompraRow(
+                operacion_id=c.operacion_id,
+                fecha=c.fecha,
+                documento=c.documento,
+                devolucion=c.devolucion,
+                vendedor=c.vendedor,
+                unidades=float(sum((line.unidades for line in c.lineas), Decimal("0"))),
+                importe_sin_iva=total(c, "importe_sin_iva"),
+                importe_con_iva=total(c, "importe_con_iva"),
+                lineas=[
+                    CompraLineaRow(
+                        articulo=line.articulo,
+                        marca=line.marca,
+                        unidades=float(line.unidades),
+                        importe_sin_iva=round_money(line.importe_sin_iva),
+                        importe_con_iva=round_money(line.importe_con_iva),
+                    )
+                    for line in c.lineas
+                ],
+            )
+            for c in compras
+        ]
     )
 
 

@@ -288,6 +288,13 @@ CATALOG: tuple[ToolSpec, ...] = (
         "mirror; cost, Total Gauss and markup only with the por fuera profit view.",
     ),
     ToolSpec(
+        "metricas_board_cliente_compras",
+        "/api/ml-metricas/board/clientes/compras",
+        "Métricas: compras de un cliente por fuera",
+        "One por fuera customer's documents of the period (`cliente` = the key from metricas_board_clientes), newest "
+        "first, each with its products: article, brand, units and Venta without and with VAT; returns negative.",
+    ),
+    ToolSpec(
         "metricas_board_group_nodes",
         "/api/ml-metricas/board/group-nodes",
         "Métricas ML: nodos de grupo",

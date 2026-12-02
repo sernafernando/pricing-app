@@ -12,6 +12,7 @@ Every document, customer, product and amount here is INVENTED."""
 # ruff: noqa: F811 -- the fixtures imported below are pytest parameters of the tests
 from __future__ import annotations
 
+import re
 from datetime import date
 
 import pytest
@@ -43,6 +44,7 @@ from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa:
 pytestmark = pytest.mark.postgres
 
 CLIENTES = f"{URL}/clientes"
+COMPRAS = f"{URL}/clientes/compras"
 UNO, DOS = "Vendedor Uno", "Vendedor Dos"
 SEPTIEMBRE = {"canal": "fuera", "date_from": "2026-09-01", "date_to": "2026-09-30"}  # previous period: Aug 2-31
 
@@ -128,6 +130,8 @@ class TestClientes:
         # Units net of the returned book; purchases count invoices, not the credit note.
         assert (a["unidades"], a["compras"]) == (2, 2)
         assert (a["devoluciones_unidades"], a["devoluciones_importe"]) == (1, 2000.0)
+        # The returned book with VAT (its credit note's 2210), for the screen's Con IVA switch.
+        assert a["devoluciones_importe_con_iva"] == 2210.0
         assert (a["ventas_sin_iva"], a["ventas_con_iva"]) == (3000.0, 1210.0 + 4420.0 - 2210.0)
         assert a["ticket_promedio"] == 1500.0
         # 3000 vs the previous period's 1000.
@@ -205,3 +209,50 @@ class TestClientes:
         _seed(db)
         assert _client(conn, monkeypatch, NO_FUERA).get(CLIENTES, params=SEPTIEMBRE).status_code == 403
         assert client.get(CLIENTES, params={**SEPTIEMBRE, "canal": "ml"}).status_code == 422
+
+
+class TestComprasDelCliente:
+    """Daniela D1 "qué compró, cuánto y cuándo": a customer's documents of the period, each with its products."""
+
+    def test_each_purchase_with_its_products_newest_first(self, client, db):
+        _seed(db)
+        body = _get(client, COMPRAS, cliente="c:100", **SEPTIEMBRE)
+        compras = body["compras"]
+        # Sep 22 (the credit note), Sep 20, Sep 10; August is the previous period.
+        assert [c["fecha"] for c in compras] == ["2026-09-22", "2026-09-20", "2026-09-10"]
+        nc, libros, monitor = compras
+        assert re.fullmatch(r"Fc A 0009-\d{8}", libros["documento"])
+        assert libros["vendedor"] == DOS
+        # The two books of the document read as one product line.
+        assert libros["lineas"] == [
+            {
+                "articulo": "LIBRO EJEMPLO",
+                "marca": "MarcaDos",
+                "unidades": 2.0,
+                "importe_sin_iva": 4000.0,
+                "importe_con_iva": 4420.0,
+            }
+        ]
+        assert (libros["unidades"], libros["importe_sin_iva"], libros["importe_con_iva"]) == (2.0, 4000.0, 4420.0)
+        assert monitor["lineas"][0]["marca"] == "MarcaUno" and monitor["vendedor"] == UNO
+        # A return: its own type, negative.
+        assert nc["devolucion"] is True and nc["documento"].startswith("Nc A ")
+        assert (nc["unidades"], nc["importe_sin_iva"], nc["importe_con_iva"]) == (-1.0, -2000.0, -2210.0)
+        assert libros["devolucion"] is False
+
+    def test_the_board_filters_narrow_it_and_another_customer_is_not_there(self, client, db):
+        _seed(db)
+        solo_uno = _get(client, COMPRAS, cliente="c:100", vendedores=UNO, **SEPTIEMBRE)["compras"]
+        assert [c["fecha"] for c in solo_uno] == ["2026-09-10"]
+        assert [c["fecha"] for c in _get(client, COMPRAS, cliente="c:200", **SEPTIEMBRE)["compras"]] == [
+            "2026-09-03",
+            "2026-09-01",
+        ]
+        assert _get(client, COMPRAS, cliente="c:999", **SEPTIEMBRE)["compras"] == []
+
+    def test_fuera_permission_and_canal(self, conn, db, monkeypatch, client):
+        _seed(db)
+        params = {**SEPTIEMBRE, "cliente": "c:100"}
+        assert _client(conn, monkeypatch, NO_FUERA).get(COMPRAS, params=params).status_code == 403
+        assert client.get(COMPRAS, params={**params, "canal": "ml"}).status_code == 422
+        assert client.get(COMPRAS, params=SEPTIEMBRE).status_code == 422  # no customer

@@ -731,6 +731,13 @@ class Kpis:
     markup_so = property(lambda self: ConSo.markup(self))
 
 
+def _moment_day(moment: Any) -> Optional[date]:
+    """The business day of a fuera line's moment (`_group_date`: a timestamp on Postgres, text on SQLite)."""
+    if moment is None:
+        return None
+    return moment.date() if isinstance(moment, datetime) else date.fromisoformat(str(moment)[:10])
+
+
 @dataclass
 class ClienteResumen:
     """One customer of the "Clientes" view (`Board.fuera_por_cliente`, PR2 L4-L6, L9). Period figures of the fuera lines
@@ -746,6 +753,7 @@ class ClienteResumen:
     compras: int
     devoluciones_unidades: Decimal
     devoluciones_importe: Decimal
+    devoluciones_importe_con_iva: Decimal
     ventas_sin_iva: Decimal
     ventas_con_iva: Decimal
     costo: Decimal
@@ -757,6 +765,31 @@ class ClienteResumen:
     condiciones: List[str]
     top_marcas: List[str]
     top_rubros: List[str]
+
+
+@dataclass
+class CompraLinea:
+    """One product of a customer's document (`Board.fuera_compras_cliente`): its lines of the same article and brand
+    together."""
+
+    articulo: str
+    marca: Optional[str]
+    unidades: Decimal
+    importe_sin_iva: Decimal
+    importe_con_iva: Decimal
+
+
+@dataclass
+class CompraCliente:
+    """One document of a customer in the period (Daniela D1: what it bought, how much and when); a credit note
+    (`devolucion`) is a return, its figures negative."""
+
+    operacion_id: int
+    fecha: Optional[date]
+    documento: str
+    devolucion: bool
+    vendedor: Optional[str]
+    lineas: List[CompraLinea]
 
 
 @dataclass
@@ -3243,6 +3276,7 @@ class Board:
                 func.count(func.distinct(case((compra, period.c.operacion_id)))).label("compras"),
                 func.coalesce(func.sum(case((nc, -period.c.qty), else_=0)), 0).label("dev_unidades"),
                 func.coalesce(func.sum(case((nc, -period.c.venta_sin_iva), else_=0)), 0).label("dev_importe"),
+                func.coalesce(func.sum(case((nc, -period.c.gross), else_=0)), 0).label("dev_importe_con_iva"),
                 *(
                     func.coalesce(func.sum(period.c[name]), 0).label(name)
                     for name in ("venta_sin_iva", "gross", "costo", "margin")
@@ -3324,11 +3358,6 @@ class Board:
             )
         }
 
-        def day(moment: Any) -> Optional[date]:
-            if moment is None:
-                return None
-            return moment.date() if isinstance(moment, datetime) else date.fromisoformat(str(moment)[:10])
-
         rows = []
         for r in totals:
             h = historia.get(r.cliente)
@@ -3342,13 +3371,14 @@ class Board:
                     compras=int(r.compras),
                     devoluciones_unidades=Decimal(str(r.dev_unidades)),
                     devoluciones_importe=cents(r.dev_importe),
+                    devoluciones_importe_con_iva=cents(r.dev_importe_con_iva),
                     ventas_sin_iva=cents(r.venta_sin_iva),
                     ventas_con_iva=cents(r.gross),
                     costo=cents(r.costo),
                     total_gauss=cents(r.margin),
                     prev_ventas=cents(prev.get(r.cliente, 0)),
-                    primera_compra=day(h.primera) if h else None,
-                    ultima_compra=day(h.ultima) if h else None,
+                    primera_compra=_moment_day(h.primera) if h else None,
+                    ultima_compra=_moment_day(h.ultima) if h else None,
                     compras_historicas=int(h.compras) if h else 0,
                     condiciones=condiciones.get(r.cliente, []),
                     top_marcas=marcas.get(r.cliente, []),
@@ -3356,6 +3386,69 @@ class Board:
                 )
             )
         return rows, self._fuera_desde(), int(cf or 0)
+
+    def fuera_compras_cliente(self, cliente: str) -> List[CompraCliente]:
+        """A customer's documents (`fuera.cliente_key`) of the period among the fuera lines of the rows the board keeps
+        (Daniela D1: what it bought, how much and when), newest first, each with its products -- the lines of one
+        article and brand together, units and Venta without and with VAT. A credit note is a return: negative."""
+        f = self.f
+        joined, fp = self._members("", narrow=True)
+        period = self._fuera_kept_lines(joined, fp, [day_bounds(f.date_from, f.date_to)], "fuera_compras_kept")
+        OP = fuera.VentaFueraOperacion.__table__
+        P = ProductoERP.__table__.alias("fuera_compra_producto")
+        result = self.db.execute(
+            select(
+                period.c.operacion_id,
+                period.c.momento,
+                period.c.tipo,
+                period.c.vendedor,
+                OP.c.letra,
+                OP.c.punto_venta,
+                OP.c.numero,
+                period.c.articulo,
+                P.c.marca,
+                func.coalesce(func.sum(period.c.qty), 0).label("unidades"),
+                func.coalesce(func.sum(period.c.venta_sin_iva), 0).label("sin_iva"),
+                func.coalesce(func.sum(period.c.gross), 0).label("con_iva"),
+            )
+            .join(OP, OP.c.id == period.c.operacion_id)
+            .outerjoin(P, P.c.item_id == period.c.product)
+            .where(period.c.cliente == cliente)
+            .group_by(
+                period.c.operacion_id,
+                period.c.momento,
+                period.c.tipo,
+                period.c.vendedor,
+                OP.c.letra,
+                OP.c.punto_venta,
+                OP.c.numero,
+                period.c.articulo,
+                P.c.marca,
+            )
+            .order_by(period.c.momento.desc(), period.c.operacion_id.desc(), period.c.articulo)
+        )
+        compras: Dict[int, CompraCliente] = {}
+        for r in result:
+            compra = compras.get(r.operacion_id)
+            if compra is None:
+                compra = compras[r.operacion_id] = CompraCliente(
+                    operacion_id=r.operacion_id,
+                    fecha=_moment_day(r.momento),
+                    documento=f"{r.tipo} {r.letra} {r.punto_venta:04d}-{r.numero:08d}",
+                    devolucion=r.tipo == fuera.NOTA_CREDITO,
+                    vendedor=r.vendedor,
+                    lineas=[],
+                )
+            compra.lineas.append(
+                CompraLinea(
+                    articulo=(r.articulo or "").strip(),
+                    marca=r.marca,
+                    unidades=Decimal(str(r.unidades)),
+                    importe_sin_iva=cents(r.sin_iva),
+                    importe_con_iva=cents(r.con_iva),
+                )
+            )
+        return list(compras.values())
 
     def _fuera_desde(self) -> Optional[date]:
         """The business day of the first loaded fuera document: where the customers' history starts."""

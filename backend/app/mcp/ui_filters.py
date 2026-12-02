@@ -255,6 +255,11 @@ UI_FILTERS: dict[str, ToolFilters] = {
         "Métricas › Por fuera › Vista Por vendedor", METRICAS_COMMON, has_tienda=True
     ),
     "metricas_board_clientes": ToolFilters("Métricas › Por fuera › Vista Clientes", METRICAS_COMMON, has_tienda=True),
+    "metricas_board_cliente_compras": ToolFilters(
+        "Métricas › Por fuera › Vista Clientes › ficha del cliente",
+        METRICAS_COMMON + (("Cliente", "cliente"),),
+        has_tienda=True,
+    ),
     "metricas_board_group_nodes": ToolFilters(
         "Métricas ML › tablero agrupado", METRICAS_COMMON + (("Nodo abierto", "path"),), has_tienda=True
     ),
