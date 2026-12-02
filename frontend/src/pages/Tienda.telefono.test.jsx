@@ -150,12 +150,12 @@ describe('Tienda new view on a phone', () => {
     await renderTienda();
 
     expect(screen.getByText(/Mostrando 2 de 120 productos/)).toBeInTheDocument();
-    expect(screen.queryByRole('switch', { name: 'Probar vista nueva' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Vista nueva' })).toBeNull();
     expect(screen.queryByText('Mostrar:')).toBeNull();
 
     await click(screen.getByRole('button', { name: /Filtros/ }));
     const hoja = within(screen.getByRole('dialog', { name: 'Filtros y acciones' }));
-    expect(hoja.getByRole('switch', { name: 'Probar vista nueva' })).toBeInTheDocument();
+    expect(hoja.getByRole('switch', { name: 'Vista nueva' })).toBeInTheDocument();
     await act(async () => {
       fireEvent.change(hoja.getByRole('combobox', { name: 'Mostrar' }), { target: { value: '100' } });
     });
@@ -226,7 +226,7 @@ describe('Tienda new view on a phone', () => {
     const bar = within(screen.getByRole('region', { name: 'Filtros y acciones' }));
     expect(bar.getByTitle('Filtrar por stock')).toBeInTheDocument();
     expect(bar.queryByRole('button', { name: /^Filtros/ })).toBeNull();
-    expect(screen.getByRole('switch', { name: 'Probar vista nueva' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Vista nueva' })).toBeInTheDocument();
   });
 
   it('the old view: the tabs and a manual Gremio price use icons, not emoji', async () => {

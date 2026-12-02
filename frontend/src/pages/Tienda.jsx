@@ -94,12 +94,13 @@ export default function Tienda() {
     setPage(1);
   };
 
-  // "Probar vista nueva": per viewer, off unless this browser turned it on. Storage may be blocked: never fatal.
+  // "Vista nueva": the new table is the default; per viewer, off only when this browser turned it off ('0'), to keep
+  // the previous table for a few days. Storage may be blocked: never fatal, and the new table shows.
   const [vistaNueva, setVistaNueva] = useState(() => {
     try {
-      return localStorage.getItem(VISTA_NUEVA_KEY) === '1';
+      return localStorage.getItem(VISTA_NUEVA_KEY) !== '0';
     } catch {
-      return false;
+      return true;
     }
   });
   const cambiarVistaNueva = (on) => {
@@ -720,18 +721,18 @@ export default function Tienda() {
     </>
   );
 
-  // "Probar vista nueva" and the page size: beside "Mostrando…", or in the phone's filter sheet.
+  // "Vista nueva" and the page size: beside "Mostrando…", or in the phone's filter sheet.
   const vistaYMostrar = (
     <>
       <SwitchChip
-        label="Probar vista nueva"
+        label="Vista nueva"
         checked={vistaNueva}
         onChange={(on) => {
           // Turned off from the phone's sheet: the sheet goes with the new view, and is closed if it comes back.
           setHojaFiltros(false);
           cambiarVistaNueva(on);
         }}
-        title="Muestra los productos en la tabla nueva (en prueba); apagalo para volver a la de siempre"
+        title="La tabla nueva es la de siempre ahora; apagala para volver a la anterior por unos días"
         className="tienda-vista-nueva-switch"
       />
 
