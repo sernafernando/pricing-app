@@ -8,6 +8,9 @@ import { getMarkupColor } from './tiendaCellUtils';
 export function WebTransfCell({ p, ctx }) {
   const {
     porcentajeTarjetaTn, editandoWebTransf, setEditandoWebTransf, webTransfTemp, setWebTransfTemp, guardarWebTransf, iniciarEdicionWebTransf,
+    // Without `tienda.editar_precio_web_transf` the price is read only (same gate as the W shortcut). The save
+    // (PATCH /productos/{id}/web-transferencia) checks `productos.toggle_web_transferencia`.
+    puedeEditarWebTransf,
   } = ctx;
   return (
     <>
@@ -114,7 +117,7 @@ export function WebTransfCell({ p, ctx }) {
           </div>
         </div>
       ) : (
-        <div className="web-transf-info" onClick={() => iniciarEdicionWebTransf(p)}>
+        <div className="web-transf-info" onClick={puedeEditarWebTransf ? () => iniciarEdicionWebTransf(p) : undefined}>
           {p.participa_web_transferencia ? (
             <div>
               <div className="web-transf-markup" style={{ color: getMarkupColor(p.markup_web_real) }}>

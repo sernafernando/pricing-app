@@ -485,7 +485,7 @@ export default function Tienda() {
   // What the product cells read and call (components/tienda): the same state and `useTiendaPricing` functions for
   // every table that renders them.
   const cellCtx = {
-    puedeEditar, puedeMarcarColor, puedeEditarMarkupSugerido, puedeEditarPrecioGremioManual, user,
+    puedeEditar, puedeMarcarColor, puedeEditarMarkupSugerido, puedeEditarPrecioGremioManual, puedeEditarWebTransf, user,
     editandoMarkupSugerido, setEditandoMarkupSugerido, markupSugeridoTemp, setMarkupSugeridoTemp,
     iniciarEdicionMarkupSugerido, guardarMarkupSugerido,
     editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp,
