@@ -38,6 +38,9 @@ def _chat_jid(raw: Mapping[str, Any]) -> Optional[str]:
     return info.get("Chat") or raw.get("from")
 
 
+PHONE_SUFFIXES = ("@c.us", "@s.whatsapp.net")
+
+
 def _digits(jid: str) -> Optional[str]:
     user = re.sub(r"\D", "", jid.split("@")[0].split(":")[0])
     return user or None
@@ -51,7 +54,7 @@ def chat_identity(jid: str, lid_to_phone: Mapping[str, str]) -> tuple[str, Optio
     if jid.endswith("@lid"):
         phone = lid_to_phone.get(jid)
         return (phone, phone, False) if phone else (jid, None, False)
-    phone = _digits(jid)
+    phone = _digits(jid) if jid.endswith(PHONE_SUFFIXES) else None  # a channel or broadcast id is not a phone
     return (phone, phone, False) if phone else (jid, None, False)
 
 
