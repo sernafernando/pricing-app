@@ -8,6 +8,9 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
 from app.services.costo_si import lote as costo_si_lote
+from app.services.producto_banlist_filtro import excluir_baneados
+from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
+from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from fastapi.responses import Response
 import logging
 
@@ -856,6 +859,7 @@ def exportar_web_transferencia(
     con_promo_aplicada: Optional[bool] = None,
     con_promo_sin_aplicar: Optional[bool] = None,
     equipo_id: Optional[int] = None,
+    vista: Optional[str] = None,  # "tienda": the Tienda list's filters (`tienda_filtros`)
     body: Optional[ExportItemIdsBody] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -879,6 +883,52 @@ def exportar_web_transferencia(
     )
     query = join_color_layer(query, layer_activo)
     query = solo_item_ids(query, body.item_ids if body else None)
+    if (body.item_ids if body else None) is None:  # the list hides them; an explicit set is exactly itself
+        query = excluir_baneados(query)
+    if vista == VISTA_TIENDA and (body.item_ids if body else None) is None:
+        # From Tienda: exactly the products the Tienda list shows, through the list's own filters (#2438).
+        # The list's filters are all in that scope, so the Productos filters below must not apply again.
+        query = filtrar_como_tienda(
+            query,
+            db,
+            current_user,
+            FiltrosTienda.desde_parametros(
+                dict(
+                    search=search,
+                    con_stock=con_stock,
+                    con_precio=con_precio,
+                    marcas=marcas,
+                    subcategorias=subcategorias,
+                    con_rebate=con_rebate,
+                    con_oferta=con_oferta,
+                    con_web_transf=con_web_transf,
+                    tiendanube_con_descuento=tiendanube_con_descuento,
+                    tiendanube_sin_descuento=tiendanube_sin_descuento,
+                    tiendanube_no_publicado=tiendanube_no_publicado,
+                    markup_clasica_positivo=markup_clasica_positivo,
+                    markup_rebate_positivo=markup_rebate_positivo,
+                    markup_oferta_positivo=markup_oferta_positivo,
+                    markup_web_transf_positivo=markup_web_transf_positivo,
+                    out_of_cards=out_of_cards,
+                    colores=colores,
+                    pms=pms,
+                    audit_usuarios=audit_usuarios,
+                    audit_tipos_accion=audit_tipos_accion,
+                    audit_fecha_desde=audit_fecha_desde,
+                    audit_fecha_hasta=audit_fecha_hasta,
+                    con_mla=con_mla,
+                    estado_mla=estado_mla,
+                    nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+                )
+            ),
+            equipo_id,
+        )
+        search = con_stock = con_precio = marcas = subcategorias = None
+        con_rebate = con_oferta = con_web_transf = out_of_cards = colores = pms = None
+        tiendanube_con_descuento = tiendanube_sin_descuento = tiendanube_no_publicado = None
+        markup_clasica_positivo = markup_rebate_positivo = markup_oferta_positivo = None
+        markup_web_transf_positivo = con_mla = estado_mla = nuevos_ultimos_7_dias = None
+        audit_usuarios = audit_tipos_accion = audit_fecha_desde = audit_fecha_hasta = None
 
     # FILTRADO POR AUDITORÍA (igual que en el listado principal)
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
@@ -1025,24 +1075,10 @@ def exportar_web_transferencia(
         else:
             query = query.filter(or_(ProductoPricing.out_of_cards == False, ProductoPricing.out_of_cards.is_(None)))
 
-    # Filtros de Tienda Nube
-    if tiendanube_con_descuento:
-        query = query.filter(ProductoPricing.descuento_tiendanube.isnot(None), ProductoPricing.descuento_tiendanube > 0)
-
-    if tiendanube_sin_descuento:
-        query = query.filter(
-            (ProductoPricing.descuento_tiendanube.is_(None)) | (ProductoPricing.descuento_tiendanube == 0)
-        )
-
-    if tiendanube_no_publicado:
-        # Productos con stock pero NO en Tienda Nube
-        from app.models.tienda_nube_producto import TiendaNubeProducto
-        from sqlalchemy.sql import exists
-
-        subquery = exists().where(
-            and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-        )
-        query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+    # Filtros de Tienda Nube: the Tienda list's own predicate (tienda_nube_productos)
+    query = aplicar_filtro_tienda_nube(
+        query, tiendanube_con_descuento, tiendanube_sin_descuento, tiendanube_no_publicado
+    )
 
     # Filtro de estado de publicaciones MLA (FF-3: helper compartido).
     query = _apply_estado_mla_filter(query, db, estado_mla)
@@ -1232,6 +1268,7 @@ def exportar_clasica(
         ),
     ),
     equipo_id: Optional[int] = None,
+    vista: Optional[str] = None,  # "tienda": the Tienda list's filters (`tienda_filtros`)
     body: Optional[ExportItemIdsBody] = None,
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -1268,6 +1305,52 @@ def exportar_clasica(
     )
     query = join_color_layer(query, layer_activo)
     query = solo_item_ids(query, body.item_ids if body else None)
+    if (body.item_ids if body else None) is None:  # the list hides them; an explicit set is exactly itself
+        query = excluir_baneados(query)
+    if vista == VISTA_TIENDA and (body.item_ids if body else None) is None:
+        # From Tienda: exactly the products the Tienda list shows, through the list's own filters (#2438).
+        # The list's filters are all in that scope, so the Productos filters below must not apply again.
+        query = filtrar_como_tienda(
+            query,
+            db,
+            current_user,
+            FiltrosTienda.desde_parametros(
+                dict(
+                    search=search,
+                    con_stock=con_stock,
+                    con_precio=con_precio,
+                    marcas=marcas,
+                    subcategorias=subcategorias,
+                    con_rebate=con_rebate,
+                    con_oferta=con_oferta,
+                    con_web_transf=con_web_transf,
+                    tiendanube_con_descuento=tiendanube_con_descuento,
+                    tiendanube_sin_descuento=tiendanube_sin_descuento,
+                    tiendanube_no_publicado=tiendanube_no_publicado,
+                    markup_clasica_positivo=markup_clasica_positivo,
+                    markup_rebate_positivo=markup_rebate_positivo,
+                    markup_oferta_positivo=markup_oferta_positivo,
+                    markup_web_transf_positivo=markup_web_transf_positivo,
+                    out_of_cards=out_of_cards,
+                    colores=colores,
+                    pms=pms,
+                    audit_usuarios=audit_usuarios,
+                    audit_tipos_accion=audit_tipos_accion,
+                    audit_fecha_desde=audit_fecha_desde,
+                    audit_fecha_hasta=audit_fecha_hasta,
+                    con_mla=con_mla,
+                    estado_mla=estado_mla,
+                    nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+                )
+            ),
+            equipo_id,
+        )
+        search = con_stock = con_precio = marcas = subcategorias = None
+        con_rebate = con_oferta = con_web_transf = out_of_cards = colores = pms = None
+        tiendanube_con_descuento = tiendanube_sin_descuento = tiendanube_no_publicado = None
+        markup_clasica_positivo = markup_rebate_positivo = markup_oferta_positivo = None
+        markup_web_transf_positivo = con_mla = estado_mla = nuevos_ultimos_7_dias = None
+        audit_usuarios = audit_tipos_accion = audit_fecha_desde = audit_fecha_hasta = None
 
     # FILTRADO POR AUDITORÍA (igual que en el listado principal)
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
@@ -1427,24 +1510,10 @@ def exportar_clasica(
         else:
             query = query.filter(or_(ProductoPricing.out_of_cards == False, ProductoPricing.out_of_cards.is_(None)))
 
-    # Filtros de Tienda Nube
-    if tiendanube_con_descuento:
-        query = query.filter(ProductoPricing.descuento_tiendanube.isnot(None), ProductoPricing.descuento_tiendanube > 0)
-
-    if tiendanube_sin_descuento:
-        query = query.filter(
-            (ProductoPricing.descuento_tiendanube.is_(None)) | (ProductoPricing.descuento_tiendanube == 0)
-        )
-
-    if tiendanube_no_publicado:
-        # Productos con stock pero NO en Tienda Nube
-        from app.models.tienda_nube_producto import TiendaNubeProducto
-        from sqlalchemy.sql import exists
-
-        subquery = exists().where(
-            and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-        )
-        query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+    # Filtros de Tienda Nube: the Tienda list's own predicate (tienda_nube_productos)
+    query = aplicar_filtro_tienda_nube(
+        query, tiendanube_con_descuento, tiendanube_sin_descuento, tiendanube_no_publicado
+    )
 
     # Filtro de estado de publicaciones MLA (FF-3: helper compartido; antes
     # solo este endpoint declaraba con_mla/nuevos_ultimos_7_dias en la firma
@@ -1834,6 +1903,7 @@ def exportar_vista_actual(
     con_promo_aplicada: Optional[bool] = None,
     con_promo_sin_aplicar: Optional[bool] = None,
     equipo_id: Optional[int] = None,
+    vista: Optional[str] = None,  # "tienda": the Tienda list's filters (`tienda_filtros`)
     body: Optional[ExportItemIdsBody] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -1862,6 +1932,52 @@ def exportar_vista_actual(
         )
         query = join_color_layer(query, layer_activo)
         query = solo_item_ids(query, body.item_ids if body else None)
+        if (body.item_ids if body else None) is None:  # the list hides them; an explicit set is exactly itself
+            query = excluir_baneados(query)
+        if vista == VISTA_TIENDA and (body.item_ids if body else None) is None:
+            # From Tienda: exactly the products the Tienda list shows, through the list's own filters (#2438).
+            # The list's filters are all in that scope, so the Productos filters below must not apply again.
+            query = filtrar_como_tienda(
+                query,
+                db,
+                current_user,
+                FiltrosTienda.desde_parametros(
+                    dict(
+                        search=search,
+                        con_stock=con_stock,
+                        con_precio=con_precio,
+                        marcas=marcas,
+                        subcategorias=subcategorias,
+                        con_rebate=con_rebate,
+                        con_oferta=con_oferta,
+                        con_web_transf=con_web_transf,
+                        tiendanube_con_descuento=tiendanube_con_descuento,
+                        tiendanube_sin_descuento=tiendanube_sin_descuento,
+                        tiendanube_no_publicado=tiendanube_no_publicado,
+                        markup_clasica_positivo=markup_clasica_positivo,
+                        markup_rebate_positivo=markup_rebate_positivo,
+                        markup_oferta_positivo=markup_oferta_positivo,
+                        markup_web_transf_positivo=markup_web_transf_positivo,
+                        out_of_cards=out_of_cards,
+                        colores=colores,
+                        pms=pms,
+                        audit_usuarios=audit_usuarios,
+                        audit_tipos_accion=audit_tipos_accion,
+                        audit_fecha_desde=audit_fecha_desde,
+                        audit_fecha_hasta=audit_fecha_hasta,
+                        con_mla=con_mla,
+                        estado_mla=estado_mla,
+                        nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+                    )
+                ),
+                equipo_id,
+            )
+            search = con_stock = con_precio = marcas = subcategorias = None
+            con_rebate = con_oferta = con_web_transf = out_of_cards = colores = pms = None
+            tiendanube_con_descuento = tiendanube_sin_descuento = tiendanube_no_publicado = None
+            markup_clasica_positivo = markup_rebate_positivo = markup_oferta_positivo = None
+            markup_web_transf_positivo = con_mla = estado_mla = nuevos_ultimos_7_dias = None
+            audit_usuarios = audit_tipos_accion = audit_fecha_desde = audit_fecha_hasta = None
 
         # Aplicar todos los filtros (reutilizar la lógica del endpoint obtener_productos)
         query = _apply_search_filter(query, search)
@@ -1908,28 +2024,10 @@ def exportar_vista_actual(
                     )
                 )
 
-        if tiendanube_con_descuento:
-            logger.info("Aplicando filtro: tiendanube_con_descuento")
-            query = query.filter(
-                ProductoPricing.descuento_tiendanube.isnot(None), ProductoPricing.descuento_tiendanube > 0
-            )
-
-        if tiendanube_sin_descuento:
-            logger.info("Aplicando filtro: tiendanube_sin_descuento")
-            query = query.filter(
-                or_(ProductoPricing.descuento_tiendanube.is_(None), ProductoPricing.descuento_tiendanube == 0)
-            )
-
-        if tiendanube_no_publicado:
-            logger.info("Aplicando filtro: tiendanube_no_publicado")
-            # Productos con stock pero NO en Tienda Nube
-            from app.models.tienda_nube_producto import TiendaNubeProducto
-            from sqlalchemy.sql import exists
-
-            subquery = exists().where(
-                and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-            )
-            query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+        # Filtros de Tienda Nube: the Tienda list's own predicate (tienda_nube_productos)
+        query = aplicar_filtro_tienda_nube(
+            query, tiendanube_con_descuento, tiendanube_sin_descuento, tiendanube_no_publicado
+        )
 
         if out_of_cards is not None:
             if out_of_cards:

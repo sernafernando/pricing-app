@@ -25,7 +25,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
 from app.models.transporte import Transporte
 from app.models.codigo_postal_cordon import CodigoPostalCordon
-from app.models.sale_order_header import SaleOrderHeader
+from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.operador import Operador
 from app.models.operador_actividad import OperadorActividad
 from app.models.rma_caso_item import RmaCasoItem
@@ -85,6 +85,7 @@ def lookup_pedido(
             SaleOrderHeader.comp_id == 1,
             SaleOrderHeader.bra_id == bra_id,
             SaleOrderHeader.soh_id == soh_id,
+            presente_en_gbp(),
         )
         .first()
     )
@@ -154,6 +155,7 @@ def crear_envio_desde_pedido(
                 SaleOrderHeader.comp_id == 1,
                 SaleOrderHeader.bra_id == payload.bra_id,
                 SaleOrderHeader.soh_id == payload.soh_id,
+                presente_en_gbp(),
             )
             .first()
         )
@@ -304,6 +306,7 @@ def crear_envio_manual(
                 SaleOrderHeader.comp_id == 1,
                 SaleOrderHeader.bra_id == payload.bra_id,
                 SaleOrderHeader.soh_id == payload.soh_id,
+                presente_en_gbp(),
             )
             .first()
         )
@@ -475,6 +478,7 @@ def editar_envio_manual(
                 SaleOrderHeader.comp_id == 1,
                 SaleOrderHeader.bra_id == payload.bra_id,
                 SaleOrderHeader.soh_id == payload.soh_id,
+                presente_en_gbp(),
             )
             .first()
         )

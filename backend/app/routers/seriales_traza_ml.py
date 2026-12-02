@@ -63,6 +63,7 @@ QUERY_PEDIDOS_BY_MLID = text("""
     LEFT JOIN tb_sale_order_status ssos
         ON soh.ssos_id = ssos.ssos_id
     WHERE soh.soh_mlid = :ml_id
+        AND soh.soh_borrado_en_gbp_at IS NULL
     ORDER BY soh.soh_cd ASC NULLS LAST
 """)
 
@@ -88,6 +89,7 @@ QUERY_PEDIDOS_BY_MLGUIA = text("""
     LEFT JOIN tb_sale_order_status ssos
         ON soh.ssos_id = ssos.ssos_id
     WHERE soh.soh_mlguia = :shipping_id
+        AND soh.soh_borrado_en_gbp_at IS NULL
     ORDER BY soh.soh_cd ASC NULLS LAST
 """)
 
@@ -115,6 +117,7 @@ QUERY_PEDIDOS_BY_SHIPPINGID = text("""
     LEFT JOIN tb_sale_order_status ssos
         ON soh.ssos_id = ssos.ssos_id
     WHERE ship.mlshippingid = :shipping_id
+        AND soh.soh_borrado_en_gbp_at IS NULL
     ORDER BY soh.soh_cd ASC NULLS LAST
 """)
 
@@ -141,6 +144,7 @@ QUERY_PEDIDOS_BY_PACKID = text("""
     LEFT JOIN tb_sale_order_status ssos
         ON soh.ssos_id = ssos.ssos_id
     WHERE mlo.ml_pack_id = :pack_id
+        AND soh.soh_borrado_en_gbp_at IS NULL
     ORDER BY soh.soh_cd ASC NULLS LAST
 """)
 
@@ -265,6 +269,7 @@ QUERY_PEDIDOS_BY_SOHID = text("""
         ON soh.ssos_id = ssos.ssos_id
     WHERE soh.soh_id = :soh_id
       AND (:bra_id IS NULL OR soh.bra_id = :bra_id)
+      AND soh.soh_borrado_en_gbp_at IS NULL
     ORDER BY soh.soh_cd ASC NULLS LAST
 """)
 
@@ -289,6 +294,7 @@ QUERY_PEDIDOS_BY_MLOID = text("""
     LEFT JOIN tb_sale_order_status ssos
         ON soh.ssos_id = ssos.ssos_id
     WHERE soh.mlo_id = :mlo_id
+        AND soh.soh_borrado_en_gbp_at IS NULL
     ORDER BY soh.soh_cd ASC NULLS LAST
 """)
 

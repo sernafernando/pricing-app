@@ -1,8 +1,8 @@
 # Métricas ML
 
 Área: Reportes
-Ruta: Reportes → Métricas ML
-Permiso: Pedile a un administrador acceso a Métricas ML (ml_metricas.ver; ver ganancias pide ml_metricas.ver_ganancia). Las ventas por fuera piden ventas_fuera.ver_metricas_pdf (su ganancia, ventas_fuera.ver_ganancia).
+Ruta: Reportes → Métricas (el selector **Canal** elige ML, Por fuera o Todo). La dirección vieja `/dashboard-metricas-ml` abre esta pantalla en el canal ML.
+Permiso: Pedile a un administrador acceso a Métricas ML (ml_metricas.ver; ver ganancias pide ml_metricas.ver_ganancia). Quien tenía el tablero anterior de ML (ventas_ml.ver_dashboard) también ve el canal ML, con ganancias si además tenía ventas_ml.ver_ganancia. Las ventas por fuera piden ventas_fuera.ver_metricas_pdf (su ganancia, ventas_fuera.ver_ganancia). La entrada **Métricas** se ve con cualquiera de ellos; Todo pide el canal ML y el de por fuera.
 
 ## Para qué sirve
 

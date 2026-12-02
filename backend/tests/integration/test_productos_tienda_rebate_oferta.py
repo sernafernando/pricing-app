@@ -249,8 +249,9 @@ RECORDED_ROWS = json.loads(
 # products' list cost and the date of the page's USD rate). Costo SI T5 PR B3c dropped two of those sell in / sell out
 # statements: the payload no longer reads the sell in (`get_costing().vigentes` and the cost bonuses), which is inside
 # costo SI. Plus one for the packs on the page (owner 2026-12-02, "d."): the bill of materials of the page's products
-# (`productos_sell_in_out._packs`).
-RECORDED_STATEMENTS = 31
+# (`productos_sell_in_out._packs`). The banlist (#2438) dropped two: the banned item ids and EANs are no longer read
+# up front, the list excludes them with a NOT EXISTS inside its own query (`producto_banlist_filtro`).
+RECORDED_STATEMENTS = 29
 
 
 def _snapshot() -> dict:
@@ -279,3 +280,50 @@ class TestTiendaRebateOfertaCharacterization:
         with query_counter() as counter:
             _tienda(client, auth_headers)
         assert counter.total == _snapshot()["statements"]
+
+
+# Owner L4 (handoffs/tienda-a-pubml-tarea.md): the rebate and best-offer markups are over costo SI, the same cost the
+# rest of Tienda (and the Productos listing) uses, never the ERP list cost. The SQLite stand-in's costo SI equals the
+# list cost, so here costo SI is the list cost doubled, and item 4 has none.
+SIN_COSTO_SI = 4
+
+
+def _costo_si_distinto_de_lista(real):
+    def costos(costos_si):
+        return {
+            item_id: None if item_id == SIN_COSTO_SI or costo is None else costo * 2
+            for item_id, costo in real(costos_si).items()
+        }
+
+    return costos
+
+
+class TestTiendaRebateOfertaSobreCostoSi:
+    def _filas(self, client, auth_headers) -> dict:
+        from app.services import pricing_calculator
+
+        with patch.object(
+            pricing_calculator, "costos_ars_de", _costo_si_distinto_de_lista(pricing_calculator.costos_ars_de)
+        ):
+            return _rebate_oferta(_tienda(client, auth_headers))
+
+    def test_rebate_markup_is_over_costo_si(self, client, auth_headers, seeded) -> None:
+        filas = self._filas(client, auth_headers)
+        for item_id in ("2", "3", "5", str(OUT_OF_CARDS_ITEM)):
+            sobre_lista = RECORDED_ROWS[item_id]["markup_rebate"]
+            # Same net, twice the cost: (1 + m) / 2 - 1.
+            assert filas[item_id]["markup_rebate"] == pytest.approx(((1 + sobre_lista / 100) / 2 - 1) * 100)
+
+    def test_best_offer_markup_is_over_costo_si(self, client, auth_headers, seeded) -> None:
+        filas = self._filas(client, auth_headers)
+        sobre_lista = RECORDED_ROWS["1"]["mejor_oferta_markup"]
+        assert filas["1"]["mejor_oferta_markup"] == pytest.approx((1 + sobre_lista) / 2 - 1)
+        # Out of cards: the best offer is the rebate, over costo SI too.
+        fuera = filas[str(OUT_OF_CARDS_ITEM)]
+        assert fuera["mejor_oferta_markup"] == pytest.approx(fuera["markup_rebate"] / 100)
+
+    def test_no_costo_si_means_no_markup_never_zero(self, client, auth_headers, seeded) -> None:
+        fila = self._filas(client, auth_headers)[str(SIN_COSTO_SI)]
+        assert RECORDED_ROWS[str(SIN_COSTO_SI)]["markup_rebate"] is not None
+        assert fila["precio_rebate"] == RECORDED_ROWS[str(SIN_COSTO_SI)]["precio_rebate"]
+        assert fila["markup_rebate"] is None

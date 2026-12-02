@@ -53,12 +53,18 @@ function productHeader(groupBy, dimension) {
   return 'Detalle / SKU / Marca';
 }
 
+// The base margin the old ML dashboard's pair sees (`margenBasePermitido`): shown, never a sort (the backend refuses
+// margin sorts without the profit view).
+const BASE_MARGIN_COLUMNS = new Set(['markup', 'markup_delta', 'markup_trend', 'markup_range', 'total_gauss']);
+
 /**
+ * `margenCompleto`: the whole profit view (default: `canSeeMargin`); without it, only `BASE_MARGIN_COLUMNS`.
  * `tpSolo`: a `tplink.solo` user's board (backend P5b) always carries the TP costs and never a Total Gauss, so
  * Total TP takes its place and the markup is Markup TP.
  */
 export function buildBoardColumns({
   canSeeMargin,
+  margenCompleto = canSeeMargin,
   periodLabel,
   groupBy,
   dimension,
@@ -127,5 +133,9 @@ export function buildBoardColumns({
           },
         ]),
   ];
-  return canSeeMargin ? columns : columns.filter((col) => !MARGIN_COLUMNS.has(col.id));
+  if (canSeeMargin && margenCompleto) return columns;
+  if (!canSeeMargin) return columns.filter((col) => !MARGIN_COLUMNS.has(col.id));
+  return columns
+    .filter((col) => !MARGIN_COLUMNS.has(col.id) || BASE_MARGIN_COLUMNS.has(col.id))
+    .map((col) => (BASE_MARGIN_COLUMNS.has(col.id) ? { ...col, sortable: false } : col));
 }

@@ -39,6 +39,7 @@ from app.models.sale_order_header import SaleOrderHeader
 from app.models.sale_order_detail import SaleOrderDetail
 from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.sale_order_detail_history import SaleOrderDetailHistory
+from app.services.sale_orders.superseded import detail_tracking_values, mark_superseded_lines
 
 # URL del endpoint gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -154,6 +155,8 @@ async def sync_sale_order_header(db: Session, days: int = 7):
                     "tiendanube_number": record.get("tiendaNube_number"),
                     # Campo de ML shipping — necesario para cruzar estado ERP en envíos flex
                     "mlshippingid": record.get("MLShippingID"),
+                    # GBP returned the order: it is not gone (clears the sync_archived_orders flag)
+                    "soh_borrado_en_gbp_at": None,
                 }
 
                 if existente:
@@ -183,6 +186,19 @@ async def sync_sale_order_header(db: Session, days: int = 7):
         print(f"❌ Error: {str(e)}")
         db.rollback()
         return (0, 0, 0)
+
+
+async def fetch_order_detail(bra_id: int, soh_id: int) -> list[dict] | None:
+    """Every current line of one order (`scriptSaleOrderDetail` with `sohID` + `braID`): the full live set, used to
+    confirm a superseded line. None when GBP's answer is not a list."""
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        response = await client.get(
+            GBP_PARSER_URL,
+            params={"strScriptLabel": "scriptSaleOrderDetail", "sohID": soh_id, "braID": bra_id},
+        )
+        response.raise_for_status()
+        data = response.json()
+    return data if isinstance(data, list) else None
 
 
 async def sync_sale_order_detail(db: Session, days: int = 7):
@@ -273,6 +289,8 @@ async def sync_sale_order_detail(db: Session, days: int = 7):
                     "sod_itemdesc": record.get("sod_itemdesc"),
                     "sod_discountbyitem": record.get("sod_discountbyitem"),
                     "sod_discountbytotal": record.get("sod_discountbytotal"),
+                    # isEditing / insertDate / lastUpdate / item origin; a line GBP returns is live again
+                    **detail_tracking_values(record, parse_dt),
                 }
 
                 if existente:
@@ -311,6 +329,18 @@ async def sync_sale_order_detail(db: Session, days: int = 7):
             if errores_por_tipo:
                 print(f"\n  📊 Errores por tipo: {errores_por_tipo}")
         print(f"✓ ({nuevos} nuevos, {actualizados} actualizados, {errores} errores)")
+
+        # Lines GBP replaced when the order was re-saved: flagged, never deleted. Only orders in this answer.
+        try:
+            outcomes = await mark_superseded_lines(db, data, fetch_order_detail, parse_dt)
+            db.commit()
+            marcadas = sum(len(o.marked) for o in outcomes)
+            omitidos = sum(1 for o in outcomes if o.skipped_reason)
+            if outcomes:
+                print(f"  🔁 Líneas reemplazadas marcadas: {marcadas} ({omitidos} pedidos sin confirmar)")
+        except Exception as e:
+            db.rollback()
+            print(f"\n  ⚠️  Error marcando líneas reemplazadas: {str(e)[:200]}")
         return (nuevos, actualizados, errores)
 
     except Exception as e:

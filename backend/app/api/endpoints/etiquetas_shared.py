@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
-from app.models.sale_order_header import SaleOrderHeader
+from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.transporte import Transporte
 from app.models.usuario import Usuario
@@ -275,6 +275,7 @@ def _soh_status_subquery(db: Session, shipping_ids_sub=None):
             MercadoLibreOrderShipping.mlshippingid.isnot(None),
             MercadoLibreOrderShipping.mlo_id.isnot(None),
             SaleOrderHeader.mlo_id.isnot(None),
+            presente_en_gbp(),
         )
     )
 
@@ -325,6 +326,7 @@ def _manual_soh_status_subquery(db: Session, shipping_ids_sub=None):
             EtiquetaEnvio.es_manual.is_(True),
             EtiquetaEnvio.manual_soh_id.isnot(None),
             EtiquetaEnvio.manual_bra_id.isnot(None),
+            presente_en_gbp(),
         )
     )
 

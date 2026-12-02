@@ -106,5 +106,29 @@ class SaleOrderDetail(Base):
     sod_auxtmpvalue = Column(Numeric(18, 6))
     sod_itemdiscount2 = Column(Numeric(18, 6))
 
+    # Set by the sync when GBP's full read of this order (returned in that run) no longer holds the line: replaced by a
+    # re-save or removed on edit. NULL = live.
+    # Readers of sod_qty sum only live lines. Rows are never deleted (app/services/sale_orders/superseded.py).
+    sod_superseded_at = Column(DateTime)
+
     def __repr__(self):
         return f"<SaleOrderDetail(soh_id={self.soh_id}, sod_id={self.sod_id}, item_id={self.item_id})>"
+
+
+def de_pedido_presente():
+    """SQL condition for a detail query that does not join the header: the line's order is not flagged as gone from
+    GBP. `NOT EXISTS` a flagged header with the line's full key (comp_id, bra_id, soh_id): a line whose header is not
+    mirrored (yet) stays visible as before, and a flagged order of another branch with the same `soh_id` cannot leak
+    its lines (they were deleted before the flag existed)."""
+    from sqlalchemy import and_, exists
+
+    from app.models.sale_order_header import SaleOrderHeader
+
+    return ~exists().where(
+        and_(
+            SaleOrderHeader.comp_id == SaleOrderDetail.comp_id,
+            SaleOrderHeader.bra_id == SaleOrderDetail.bra_id,
+            SaleOrderHeader.soh_id == SaleOrderDetail.soh_id,
+            SaleOrderHeader.soh_borrado_en_gbp_at.isnot(None),
+        )
+    )

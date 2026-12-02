@@ -37,7 +37,7 @@ from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.mercadolibre_order_detail import MercadoLibreOrderDetail
 from app.models.tb_item import TBItem
-from app.models.sale_order_header import SaleOrderHeader
+from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.sale_order_status import SaleOrderStatus
 from app.services.permisos_service import verificar_permiso
@@ -337,6 +337,7 @@ def _soh_status_subquery(db: Session):
             MercadoLibreOrderShipping.mlshippingid.isnot(None),
             MercadoLibreOrderShipping.mlo_id.isnot(None),
             SaleOrderHeader.mlo_id.isnot(None),
+            presente_en_gbp(),
         )
         .subquery()
     )
@@ -621,6 +622,7 @@ def listar_etiquetas_colecta(
             MercadoLibreOrderShipping.mlshippingid.isnot(None),
             MercadoLibreOrderShipping.mlo_id.isnot(None),
             SaleOrderHeader.mlo_id.isnot(None),
+            presente_en_gbp(),
             MercadoLibreOrderShipping.mlshippingid.in_(target_ids),
         )
         .subquery()
