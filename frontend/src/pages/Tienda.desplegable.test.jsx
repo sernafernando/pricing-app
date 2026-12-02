@@ -69,25 +69,36 @@ const PRIMERO = {
 };
 const SEGUNDO = { ...PRIMERO, item_id: 2, codigo: 'SKU-DOS', descripcion: 'Producto dos', sell_in_out: null };
 
-// The stored (lite) shape: no live `precio_ml`/`catalog_product_id`, the persisted `precios` and the DB catalog status.
+// The stored (lite) shape: `precio_ml`/`catalog_product_id` from the `ml_items` store (null when it has none), the
+// persisted `precios` and the DB catalog status.
 const PUBLICACIONES = {
   publicaciones_ml: [
     {
       mla: 'MLA123456',
       lista_nombre: 'Clásica',
       pricelist_id: 4,
-      precio_ml: null,
-      precios: [{ pricelist_id: 4, precio: 90000 }],
+      precio_ml: 90000,
+      precios: [],
       publication_status: 'active',
+      catalog_product_id: null,
     },
     {
       mla: 'MLA654321',
       lista_nombre: '3 cuotas',
       pricelist_id: 17,
       precio_ml: null,
+      precios: [{ pricelist_id: 17, precio: 95000 }],
+      publication_status: 'active',
+      catalog_product_id: 'MLA-CAT-1',
+      catalog_status: 'winning',
+    },
+    {
+      mla: 'MLA777777',
+      lista_nombre: '6 cuotas',
+      pricelist_id: 14,
+      precio_ml: null,
       precios: [],
       publication_status: 'active',
-      catalog_status: 'winning',
     },
   ],
 };
@@ -390,10 +401,11 @@ describe('Tienda new view: row panel', () => {
     // Stored data only: the lite read (no live ML / webhook call), never the live one.
     expect(productosAPI.getProductoMercadolibreLite).toHaveBeenCalledWith(1);
     expect(productosAPI.getProductoMercadolibre).not.toHaveBeenCalled();
-    // The price is the persisted one of the publication's list; the catalog comes from the stored status.
-    const [clasica, cuotas] = within(cuerpo()).getAllByRole('listitem');
+    // The store's price, else the persisted price of the publication's list; the catalog from the stored id/status.
+    const [clasica, cuotas, seis] = within(cuerpo()).getAllByRole('listitem');
     expect(clasica).toHaveTextContent('Clásica · $90.000,00 · Tradicional');
-    expect(cuotas).toHaveTextContent('3 cuotas · Sin precio · Catálogo (Ganando)');
+    expect(cuotas).toHaveTextContent('3 cuotas · $95.000,00 · Catálogo (Ganando)');
+    expect(seis).toHaveTextContent('6 cuotas · Sin precio · Tradicional');
     expect(within(cuerpo()).queryAllByRole('button')).toHaveLength(0);
     expect(within(cuerpo()).queryAllByRole('textbox')).toHaveLength(0);
     expect(within(cuerpo()).queryAllByRole('checkbox')).toHaveLength(0);

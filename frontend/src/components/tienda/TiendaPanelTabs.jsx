@@ -210,12 +210,14 @@ export function AccionesTab({ p, ctx }) {
 }
 
 // Stored data only (`lite`): the live read asks Mercado Libre (ml-webhook) on every open, which is slow, rate limited
-// and impossible on a read-only database. Lite reads only the stored tables (publications, persisted prices, catalog
-// and publication status); the backend pins that it never calls ml-webhook (test_productos_mercadolibre_lite.py).
+// and impossible on a read-only database. Lite reads only the stored tables (publications, the `ml_items` store's
+// price and catalog id, catalog and publication status); the backend pins that it never calls ml-webhook
+// (test_productos_mercadolibre_lite.py).
 const leerPublicaciones = (itemId) => productosAPI.getProductoMercadolibreLite(itemId);
 
-/** The persisted price of the publication's own list (lite has no live `precio_ml`). */
+/** The publication's price as the store last synced it (lite `precio_ml`), else the persisted price of its list. */
 function precioGuardado(pub) {
+  if (pub.precio_ml) return pub.precio_ml;
   const precios = pub.precios ?? [];
   const propio = precios.find((pr) => pr.pricelist_id === pub.pricelist_id) ?? precios[0];
   return propio?.precio ?? null;
@@ -245,8 +247,8 @@ function Publicacion({ pub }) {
       </div>
       <div className={styles.secundario}>
         {pub.lista_nombre || 'Sin lista'} · {precio ? PESOS(precio) : 'Sin precio'} ·{' '}
-        {/* The stored catalog status (`v_ml_catalog_status_latest`) only exists for catalog publications. */}
-        {pub.catalog_status ? `Catálogo${CATALOGO[pub.catalog_status] ? ` (${CATALOGO[pub.catalog_status]})` : ''}` : 'Tradicional'}
+        {/* The stored catalog id (`ml_items`) or catalog status (`v_ml_catalog_status_latest`): a catalog listing. */}
+        {pub.catalog_product_id || pub.catalog_status ?`Catálogo${CATALOGO[pub.catalog_status] ? ` (${CATALOGO[pub.catalog_status]})` : ''}` : 'Tradicional'}
       </div>
     </li>
   );
