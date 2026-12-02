@@ -28,6 +28,8 @@ class WahaReader(Protocol):
 
     def lids(self, session: str) -> dict[str, str]: ...
 
+    def contacts(self, session: str) -> dict[str, str]: ...
+
 
 def _latest(a: Optional[datetime], b: Optional[datetime]) -> Optional[datetime]:
     return max((x for x in (a, b) if x is not None), default=None)
@@ -101,6 +103,19 @@ def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage]) -> i
     return sum(1 for (inserted,) in db.execute(stmt) if inserted)
 
 
+def refresh_contact_names(db: Session, phone_id: int, names: dict[str, str]) -> int:
+    """Store each 1:1 chat's WhatsApp contact name (`names`: contact id -> name), found by the chat's own id, else by its
+    phone. A chat whose contact has no name keeps the one it has. Returns how many chats changed."""
+    changed = 0
+    chats = db.query(WhatsappChat).filter(WhatsappChat.phone_id == phone_id, WhatsappChat.is_group.is_(False))
+    for chat in chats:
+        name = names.get(chat.jid) or (names.get(f"{chat.peer_phone}@c.us") if chat.peer_phone else None)
+        if name and name != chat.contact_name:
+            chat.contact_name = name
+            changed += 1
+    return changed
+
+
 def reconcile_phone(
     session_factory: SessionFactory,
     client: WahaReader,
@@ -111,7 +126,8 @@ def reconcile_phone(
     page_size: int = PAGE_SIZE,
 ) -> dict[str, Any]:
     """One pass over the messages since the cursor. A pass cut by `should_stop` saves its offset and newest message
-    with each page, and the next run resumes it (same `since`, since the cursor only moves at the end)."""
+    with each page, and the next run resumes it (same `since`, since the cursor only moves at the end). A complete
+    pass then refreshes the chats' contact names (`named`: how many changed)."""
     with session_factory() as db:
         phone = db.get(WhatsappPhone, phone_id)
         session, cursor = phone.session, phone.reconciled_until
@@ -138,10 +154,12 @@ def reconcile_phone(
             db.commit()
         if len(page) < page_size:
             break
+    names = client.contacts(session)  # after the pass, so the chats it just created get their name too
     with session_factory() as db:
+        named = refresh_contact_names(db, phone_id, names)
         phone = db.get(WhatsappPhone, phone_id)
         phone.reconciled_until = _latest(phone.reconciled_until, newest)
         phone.pass_offset = phone.pass_newest = None
         phone.last_reconciled_at = now
         db.commit()
-    return {"inserted": inserted, "pages": pages, "complete": True}
+    return {"inserted": inserted, "pages": pages, "complete": True, "named": named}

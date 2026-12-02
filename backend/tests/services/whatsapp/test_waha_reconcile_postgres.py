@@ -60,9 +60,16 @@ def sessions():
 class FakeWaha:
     """GET-only double: serves `pages` for any offset, records every call."""
 
-    def __init__(self, messages: list[dict[str, Any]], *, fail: Optional[WahaError] = None) -> None:
+    def __init__(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        fail: Optional[WahaError] = None,
+        contacts: Optional[list[dict[str, str]]] = None,
+    ) -> None:
         self.messages = messages
         self.fail = fail
+        self.contact_rows = p.CONTACTS if contacts is None else contacts
         self.calls: list[tuple] = []
 
     def messages_page(self, session: str, *, since: Optional[int], limit: int, offset: int) -> list[dict]:
@@ -75,6 +82,10 @@ class FakeWaha:
     def lids(self, session: str) -> dict[str, str]:
         self.calls.append(("lids", session))
         return {x["lid"]: x["pn"].split("@")[0] for x in p.LIDS}
+
+    def contacts(self, session: str) -> dict[str, str]:
+        self.calls.append(("contacts", session))
+        return {c["id"]: c["name"] or c["pushname"] for c in self.contact_rows if c["name"] or c["pushname"]}
 
 
 def _phone(session) -> WhatsappPhone:
@@ -103,7 +114,7 @@ HISTORY = [
 def test_first_run_backfills_everything_and_records_the_newest_seen(sessions) -> None:
     waha = FakeWaha(HISTORY)
     result = _run(sessions, waha, page_size=2)
-    assert result == {"inserted": 4, "pages": 2, "complete": True}
+    assert result == {"inserted": 4, "pages": 2, "complete": True, "named": 1}
     assert waha.calls[0] == ("messages", "Ventas_General", None, 2, 0)
     assert ("lids", "Ventas_General") in waha.calls
     assert [r[0].split("_")[-1] for r in _rows(sessions)] == ["A1", "U1", p.GROUP_MEMBER_LID, "A2"]
@@ -179,7 +190,7 @@ def test_a_waha_error_propagates_and_moves_nothing(sessions) -> None:
 
 
 def test_an_empty_session_completes_without_moving_the_cursor(sessions) -> None:
-    assert _run(sessions, FakeWaha([])) == {"inserted": 0, "pages": 0, "complete": True}
+    assert _run(sessions, FakeWaha([])) == {"inserted": 0, "pages": 0, "complete": True, "named": 0}
     phone = _phone(sessions)
     assert (phone.reconciled_until, phone.last_reconciled_at) == (None, NOW)
 
@@ -188,6 +199,42 @@ def test_lids_are_read_only_when_a_page_has_an_unknown_lid(sessions) -> None:
     waha = FakeWaha([p.message("G1", chat=p.GROUP, participant=p.GROUP_MEMBER_LID)])
     _run(sessions, waha)
     assert [c for c in waha.calls if c[0] == "lids"] == []
+
+
+def _names(session) -> dict[str, Optional[str]]:
+    with session() as db:
+        return {c.chat_key: c.contact_name for c in db.scalars(select(WhatsappChat))}
+
+
+def test_a_complete_pass_stores_each_chats_contact_name_by_its_own_id_or_its_phone(sessions) -> None:
+    """Owner L19: the linker shows and searches the WhatsApp contact name. A `@lid` chat finds its contact by the lid,
+    a phone chat by `<phone>@c.us`; the saved name wins over the profile name; groups and nameless contacts get none."""
+    other = p.message("O1", ts=1796200240, chat=f"{p.OTHER_PHONE}@c.us")
+    result = _run(sessions, FakeWaha([*HISTORY, other]))
+    assert result["named"] == 2
+    assert _names(sessions) == {
+        p.CUSTOMER_PHONE: p.CUSTOMER_PUSHNAME,
+        p.OTHER_PHONE: p.SAVED_NAME,
+        p.GROUP: None,
+        p.UNMAPPED_LID: None,
+    }
+
+
+def test_a_name_is_updated_when_it_changes_and_kept_when_the_contact_loses_it(sessions) -> None:
+    other = p.message("O1", ts=1796200240, chat=f"{p.OTHER_PHONE}@c.us")
+    _run(sessions, FakeWaha([*HISTORY, other]))
+    renamed = [{"id": f"{p.OTHER_PHONE}@c.us", "name": "Nombre Nuevo", "pushname": ""}]  # the lid contact is gone
+    assert _run(sessions, FakeWaha([*HISTORY, other], contacts=renamed))["named"] == 1
+    names = _names(sessions)
+    assert (names[p.OTHER_PHONE], names[p.CUSTOMER_PHONE]) == ("Nombre Nuevo", p.CUSTOMER_PUSHNAME)
+    assert _run(sessions, FakeWaha([*HISTORY, other], contacts=renamed))["named"] == 0
+
+
+def test_a_cut_pass_reads_no_contacts(sessions) -> None:
+    waha = FakeWaha(HISTORY)
+    stops = iter([False, True])
+    _run(sessions, waha, page_size=2, should_stop=lambda: next(stops))
+    assert [c for c in waha.calls if c[0] == "contacts"] == []
 
 
 def test_overlap_is_ten_minutes() -> None:
