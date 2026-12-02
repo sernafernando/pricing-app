@@ -44,7 +44,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable, Optional
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import Select, Subquery, and_, case, exists, func, literal, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Query, Session, selectinload
@@ -69,7 +69,13 @@ from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.models.usuario import Usuario
 from app.models.tactical import Tactical, TacticalCobranza, TacticalFacturaPendiente, TacticalMarca, TacticalTienda
 from app.schemas.sell_in import SellInCompraCreate, SellInLineaIn
-from app.schemas.sell_in_bonos import BASE_COSTO_VENTA, BASE_FACTURA, SellInBonoIn
+from app.schemas.sell_in_bonos import (
+    BASE_COSTO_VENTA,
+    BASE_FACTURA,
+    SellInBonoGrupoIn,
+    SellInBonoIn,
+    SellInBonoItemFacturaIn,
+)
 from app.schemas.sell_out import SellOutCampanaIn
 from app.schemas.tacticals import (
     HIJOS_MAX,
@@ -218,6 +224,8 @@ def _validar_tiendas(db: Session, data: TacticalIn) -> None:
         raise TacticalError("Con todas las tiendas no se listan tiendas oficiales sueltas")
     if not data.todas_tiendas and not oficiales and not canales:
         raise TacticalError("Elegí al menos una tienda oficial, Por fuera o Tienda Nube (o todas)")
+    if oficiales and any(t.tipo == "ml" for t in canales):
+        raise TacticalError("Con todas las tiendas de Mercado Libre no se listan tiendas oficiales sueltas")
     vistos_store: set[int] = set()
     vistos_canal: set[str] = set()
     for fila in data.tiendas:
@@ -281,6 +289,12 @@ def _validar_linea(db: Session, data: TacticalIn, linea: TacticalLineaIn) -> _Al
         raise TacticalError("el monto tiene que ser mayor a 0")
     if linea.modo_monto == "porcentaje" and linea.valor > 100:
         raise TacticalError("el porcentaje no puede superar 100")
+    if (linea.grupos or linea.items) and linea.alcance != "factura":
+        raise TacticalError("solo una línea por factura lleva ítems o grupos")
+    if (linea.grupos or linea.items) and linea.modo_monto == "monto_total":
+        raise TacticalError(
+            "un monto total de toda la factura no lleva ítems: para dar un total a parte de la factura, usá un grupo"
+        )
     if linea.modo_monto == "monto_total" and linea.alcance == "factura":
         if linea.reparto_criterio is not None:
             raise TacticalError(
@@ -423,7 +437,15 @@ def _sell_in(db, tactical, data, linea, numero, parte, codigos, usuario_id, here
                 "un % o monto por unidad sobre una factura usa el tipo de cambio de la operación: no lleva tipo de "
                 "cambio fijo"
             )
-        campos = {"alcance": "factura", "pedido_id": parte.pedido.id, "moneda": data.moneda, "base": BASE_FACTURA}
+        campos = {
+            "alcance": "factura",
+            "pedido_id": parte.pedido.id,
+            "moneda": data.moneda,
+            "base": BASE_FACTURA,
+            # Its item list (sell in factura items): the bonus's groups and items, validated by `bonos_crud`.
+            "grupos": linea.grupos,
+            "items": linea.items,
+        }
     else:
         if linea.modo_monto == "monto_total" and data.moneda == "USD" and tactical.tc_modo != "fijo":
             raise TacticalError(TOTAL_USD_SIN_TC_FIJO)
@@ -1307,6 +1329,7 @@ def reemplazar(
             if data.fecha_hasta < hoy:
                 raise TacticalError(f"La fecha hasta no puede ser anterior a hoy ({_fecha(hoy)})")
         hijos = serializar(db, [tactical])[0]["lineas"]
+        data = _con_listas_guardadas(data, hijos)  # before the children are voided
         dinero = _dinero(db, tactical)
         antes = {**_cabecera(tactical), "tactical_id": tactical.id, "lineas": _definicion_de(hijos)}
         conservadas = _conservables(tactical, data, hijos)
@@ -1349,9 +1372,56 @@ def _definicion_de(hijos: list[dict]) -> list[dict]:
         {
             **{c: (str(h[c]) if isinstance(h[c], Decimal) else h[c]) for c in campos},
             "item_ids": [p["item_id"] for p in h["productos"]],
+            # An invoice line's item list (sell in factura items): a change in it is a money change (back to pending)
+            # and the edit's audit row carries it before and after.
+            **({"grupos": _texto_lista(h["grupos"]), "items": _texto_lista(h["items"])} if h.get("items") else {}),
         }
         for h in hijos
     ]
+
+
+def _texto_lista(filas: list[dict]) -> list[dict]:
+    """An item list's rows, JSON-safe (decimals as text), without the catalog's text (code, description)."""
+    return [
+        {k: (str(v) if isinstance(v, Decimal) else v) for k, v in fila.items() if k not in ("codigo", "descripcion")}
+        for fila in filas
+    ]
+
+
+def _con_listas_guardadas(data: TacticalIn, hijos: list[dict]) -> TacticalIn:
+    """The definition with each invoice line that leaves `grupos` and `items` out taking the stored item list of the
+    active invoice bonus over the same operation (sell in factura items): a full edit creates the bonus again, and a
+    body without the fields (the form before it shows the list) must not wipe it. An explicit `[]` clears it."""
+    if data.tipo != "sell_in":
+        return data
+    guardadas = [
+        h
+        for h in hijos
+        if h["origen"] == "sell_in_bono"
+        and h["estado"] in aprobacion.VIVAS
+        and h["alcance"] == "factura"
+        and h["items"]
+    ]
+    lineas = []
+    for linea in data.lineas:
+        omitida = not {"grupos", "items"} & linea.model_fields_set
+        if omitida and linea.alcance == "factura" and linea.modo_monto != "monto_total":
+            vieja = next((h for h in guardadas if h["pedido_compra_id"] == linea.pedido_compra_id), None)
+            if vieja is not None:
+                guardadas.remove(vieja)
+                linea = linea.model_copy(
+                    update={
+                        "grupos": [_solo(SellInBonoGrupoIn, g) for g in vieja["grupos"]],
+                        "items": [_solo(SellInBonoItemFacturaIn, i) for i in vieja["items"]],
+                    }
+                )
+        lineas.append(linea)
+    return data.model_copy(update={"lineas": lineas})
+
+
+def _solo(esquema: type[BaseModel], fila: dict) -> BaseModel:
+    """A stored row as its input schema, without the read-only text it is served with (code, description)."""
+    return esquema(**{k: v for k, v in fila.items() if k in esquema.model_fields})
 
 
 def _heredadas(tactical: Tactical, data: TacticalIn, hijos: list[dict]) -> frozenset[int]:
@@ -2169,6 +2239,8 @@ def _lineas_bonos(db: Session, ids: list[int]) -> list[dict]:
                 "monto_usado": usado,
                 "montos_usados": montos,
                 "esperando_factura": bono.alcance == "factura" and bono.pedido_id in sin_factura,
+                "grupos": fila["grupos"],
+                "items": fila["items"],
             }
         )
     return salida
@@ -2326,6 +2398,8 @@ def serializar(db: Session, tacticals: Iterable[Tactical]) -> list[dict]:
         ]
         linea["tope_por_producto"] = por_linea[(linea["tactical_id"], linea["linea"])] > 1
         linea.setdefault("esperando_factura", False)
+        linea.setdefault("grupos", [])  # an invoice line's item list (sell in factura items)
+        linea.setdefault("items", [])
         # One amount per currency it used (sell in incident S1); every child but a cost bonus uses one.
         linea.setdefault("montos_usados", [{"moneda": linea["moneda"], "monto": linea["monto_usado"]}])
         de_tactical[linea.pop("tactical_id")].append(linea)

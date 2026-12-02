@@ -28,6 +28,12 @@ and never changes. `incluye_iva` (S33) only exists on a cost bonus; left out
 on an edit, the stored one stays.
 `offset_origen_id` is read-only (set by the offsets migration script).
 
+`grupos` and `items` (sell in factura items, design §3) exist only on an invoice bonus: its item list. A group has a
+`nombre` (unique in the bonus), a `tipo` (`porcentaje` | `por_unidad` | `monto_total`), its `valor` and, for a total,
+its `reparto_criterio`. An item is at most one of: its own `porcentaje` or `monto_unit` (either kind, whatever the
+bonus's), a member of a `grupo` (by name), or `sin_descuento`; none of them takes the bonus's value. With items the
+bonus reaches only them; without, its whole invoice as before. On an edit, both left out keep the stored list.
+
 `tipo = 'monto_total'` (tactical monto total S4) is a cost bonus whose ARS `monto_total` (> 0) is split across its
 products by `reparto_criterio` (`iguales` | `unidades` | `costo`, sell out's); it takes no `monto_unit`,
 `porcentaje`, cap nor model value. The response adds `repartos`, its fixed per-product shares (`iguales` / `costo`;
@@ -108,6 +114,54 @@ class SellInBonoModeloOut(BaseModel):
     porcentaje: Optional[Decimal] = None
 
 
+GRUPOS_MAX = 100
+GRUPO_NOMBRE_MAX = 60  # sell_in_bono_grupos.nombre is VARCHAR(60)
+TipoGrupo = Literal["porcentaje", "por_unidad", "monto_total"]
+
+
+class SellInBonoGrupoIn(BaseModel):
+    """A group of an invoice bonus's items with its own value (sell in factura items). Only the shape here; the rules
+    (a positive value, a % up to 100, 2 decimals for money, the criterion of a total) live in `bonos_crud`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: str = Field(max_length=GRUPO_NOMBRE_MAX)
+    tipo: TipoGrupo
+    valor: Decimal = Field(max_digits=18, decimal_places=4)
+    reparto_criterio: Optional[RepartoCriterio] = None
+
+
+class SellInBonoItemFacturaIn(BaseModel):
+    """An item of an invoice bonus's list: at most one of its own `porcentaje` / `monto_unit`, a `grupo` (a group's
+    name) or `sin_descuento`; none: the bonus's value."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: int = Field(ge=-(2**31), le=2**31 - 1)
+    porcentaje: Optional[Decimal] = Field(default=None, max_digits=7, decimal_places=4)
+    monto_unit: Optional[Decimal] = Field(default=None, max_digits=18, decimal_places=2)
+    grupo: Optional[str] = Field(default=None, max_length=GRUPO_NOMBRE_MAX)
+    sin_descuento: bool = False
+
+
+class SellInBonoGrupoOut(BaseModel):
+    nombre: str
+    tipo: TipoGrupo
+    valor: Decimal
+    reparto_criterio: Optional[RepartoCriterio] = None
+
+
+class SellInBonoItemFacturaOut(BaseModel):
+    item_id: int
+    codigo: Optional[str] = None  # None when the catalog no longer has the item
+    descripcion: Optional[str] = None
+    porcentaje: Optional[Decimal] = None
+    monto_unit: Optional[Decimal] = None
+    grupo: Optional[str] = None
+    sin_descuento: bool = False
+    cuota: Optional[Decimal] = None  # its fixed share of an `iguales` / `costo` group total, set when saved
+
+
 class SellInBonoRepartoOut(BaseModel):
     """A product's fixed share of a `monto_total` bonus (ARS)."""
 
@@ -126,6 +180,9 @@ class SellInBonoIn(BaseModel):
     # Item ids, or objects with a model's own value; a bare id on an edit keeps the stored value.
     modelos: list[Union[int, SellInBonoModeloIn]] = Field(default_factory=list, max_length=MODELOS_MAX)
     pedido_id: Optional[int] = None  # the Compras operation of an invoice bonus
+    # An invoice bonus's item list (sell in factura items); both left out on an edit: the stored list stays.
+    grupos: list[SellInBonoGrupoIn] = Field(default_factory=list, max_length=GRUPOS_MAX)
+    items: list[SellInBonoItemFacturaIn] = Field(default_factory=list, max_length=MODELOS_MAX)
     tipo: TipoBono = "por_unidad"
     monto_unit: Optional[Decimal] = Field(default=None, max_digits=18, decimal_places=2)  # per unit, in `moneda`
     porcentaje: Optional[Decimal] = Field(default=None, max_digits=7, decimal_places=4)  # of the invoiced net
@@ -169,6 +226,9 @@ class SellInBonoOut(BaseModel):
     modelos: list[SellInBonoModeloOut]
     pedido_id: Optional[int]
     pedido_numero: Optional[str]
+    # An invoice bonus's item list (sell in factura items); empty: none (its whole invoice, or another scope).
+    grupos: list[SellInBonoGrupoOut] = Field(default_factory=list)
+    items: list[SellInBonoItemFacturaOut] = Field(default_factory=list)
     tipo: TipoBono
     monto_unit: Optional[Decimal]
     porcentaje: Optional[Decimal]
@@ -208,12 +268,16 @@ class SellInBonoOut(BaseModel):
     # object; without one, pydantic keeps the model's own fields.
     @model_serializer(mode="wrap")
     def _sin_monto_total(self, handler: SerializerFunctionWrapHandler):
-        """Only a `monto_total` bonus carries its total, criterion and shares: every other bonus's response stays
-        exactly as it was."""
+        """Only a `monto_total` bonus carries its total, criterion and shares, and only an invoice bonus with an item
+        list its groups and items: every other bonus's response stays exactly as it was."""
         salida = handler(self)
         if self.tipo != "monto_total":
             for clave in ("monto_total", "reparto_criterio", "repartos"):
                 salida.pop(clave, None)
+        # Same for an invoice bonus's item list (sell in factura items): a bonus without one reads as before.
+        if not self.grupos and not self.items:
+            salida.pop("grupos", None)
+            salida.pop("items", None)
         return salida
 
 

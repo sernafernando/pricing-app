@@ -23,6 +23,7 @@ from app.models.pedido_compra_linea_facturada import PedidoCompraLineaFacturada
 from app.models.sell_in import (
     SellInBonoConsumo,
     SellInBonoDirty,
+    SellInBonoGrupo,
     SellInBonoItem,
     SellInBonoMarca,
     SellInBonoReparto,
@@ -60,6 +61,7 @@ TABLES = [
     TacticalCobranza.__table__,  # a USD `al_cobro` cost bonus's rate (tactical sell in USD S8)
     w.ProductoERP.__table__,
     SellInBonoMarca.__table__,
+    SellInBonoGrupo.__table__,  # an invoice bonus's groups (sell in factura items)
     SellInBonoItem.__table__,
     SellInBonoReparto.__table__,  # a total bonus's fixed shares (tactical monto total S4)
     SellInBonoConsumo.__table__,
@@ -86,7 +88,9 @@ PRODUCTOS = {
 
 def _install(engine: Engine) -> None:
     with engine.begin() as conn:
-        for statement in sell_queue.UPGRADE_SQL + bono_queue.UPGRADE_SQL + bono_queue.LINEAS_CT_SQL:
+        for statement in (
+            sell_queue.UPGRADE_SQL + bono_queue.UPGRADE_SQL + bono_queue.LINEAS_CT_SQL + bono_queue.GRUPOS_SQL
+        ):
             conn.execute(text(statement))
         for item_id, (marca, costo, moneda) in PRODUCTOS.items():
             conn.execute(

@@ -15,6 +15,9 @@ a product's sell in is already inside its costo SI, and the screens show only th
   costo SI in ARS (`costo`, Q7) or its ML list price without VAT (`precio_neto`). A
   missing rate, VAT rate or base leaves the amount unknown (None), never a
   partial sum.
+- A `monto_total` campaign (a lump sum, split after the sales) shows an estimate per unit while it is active
+  (owner 2026-12-02, "e."): `_estimacion_monto_total`. A capped campaign carries where its cap stands
+  (`TopeSellOut`, owner "c.").
 
 Markups (`SellInOutMarkups`, recorded at every site that records the PPP ones,
 same keys and scale): with sell out, `costo_si.so.markup_con_so` = (limpio +
@@ -49,12 +52,15 @@ from typing import Dict, Hashable, Iterable, List, Mapping, Optional, Sequence, 
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
+from app.models.producto import ProductoERP
 from app.models.sell_out import SellOutCampana, SellOutCampanaItem, SellOutConsumo
-from app.schemas.sell_in_out_producto import SellInOutProducto, SellOutProducto
+from app.schemas.sell_in_out_producto import SellInOutProducto, SellOutProducto, TopeSellOut
+from app.services.combos.componentes import componentes_de
+from app.services.combos.pcs import sin_pcs
 from app.services.costo_si import lote as costo_si_lote, overrides_vigentes, so
 from app.services.pricing_calculator import convertir_a_pesos, moneda_de
 from app.services.sell_in.bonos import tasas_bna_por_fecha
-from app.services.sell_out import alcance, asignacion
+from app.services.sell_out import alcance, asignacion, reparto
 from app.services.sell_out.tienda_scope import (
     Scope,
     TargetKey,
@@ -96,10 +102,21 @@ def parse_contextos_query(raw: Optional[str]) -> Optional[List[ContextoMarkup]]:
 
 
 @dataclass(frozen=True)
+class _MontoTotal:
+    """What a `monto_total` campaign's estimate reads (`_estimacion_monto_total`): every product's manual share and
+    the net units each product already credited."""
+
+    repartos: Dict[int, reparto.Reparto]
+    vendidas: Dict[int, int]
+
+
+@dataclass(frozen=True)
 class _Campana:
     campana: SellOutCampana
     monto_libre: Optional[Decimal]  # money cap left, campaign currency; None: no money cap
     montos_item: Dict[int, Decimal]  # item_id -> its own amount per unit in the campaign (T22b)
+    vendidas: int = 0  # units credited on the counter its cap is read on (`_estado_cap`)
+    monto_total: Optional[_MontoTotal] = None  # a `monto_total` campaign's shares and units sold
 
 
 class SellInOutMarkups:
@@ -155,6 +172,17 @@ class SellInOutBatch:
     costos: Dict[int, costo_si_lote.Costo] = field(
         default_factory=dict
     )  # item_id -> its current costo SI (`lote.actuales`)
+    combos: Dict[int, Dict[int, Decimal]] = field(default_factory=dict)  # pack -> {component: units in one pack}
+    ivas: Dict[int, Optional[Decimal]] = field(default_factory=dict)  # a pack's components' VAT rates
+
+    def _costo_pesos(self, item_id: int, tipo_cambio: Optional[float]) -> Optional[float]:
+        resuelto = self.costos.get(item_id)
+        if resuelto is None:
+            return None
+        # the caller's rate when it gives one (the rest of its screen converts at it), else the batch's latest
+        en_pesos = costo_si_lote.en_pesos(resuelto.costo, resuelto.moneda, tipo_cambio) if tipo_cambio else None
+        en_pesos = en_pesos if en_pesos is not None else resuelto.costo_ars
+        return None if en_pesos is None else float(en_pesos)
 
     def markups(self, producto, *, precio_lista_ml=None, tipo_cambio: Optional[float] = None) -> SellInOutMarkups:
         """`producto` is a `ProductoERP`; `tipo_cambio` the USD rate its cost converts at, as `PppMarkups`. The cost
@@ -162,47 +190,153 @@ class SellInOutBatch:
         product's own cost (a product outside the batch)."""
         moneda = moneda_de(producto.moneda_costo)
         costo = None
-        resuelto = self.costos.get(producto.item_id)
-        if resuelto is not None:
-            # the caller's rate when it gives one (the rest of its screen converts at it), else the batch's latest
-            en_pesos = costo_si_lote.en_pesos(resuelto.costo, resuelto.moneda, tipo_cambio) if tipo_cambio else None
-            en_pesos = en_pesos if en_pesos is not None else resuelto.costo_ars
-            costo = None if en_pesos is None else float(en_pesos)
+        if producto.item_id in self.costos:
+            costo = self._costo_pesos(producto.item_id, tipo_cambio)
         elif producto.costo is not None and (moneda == "ARS" or tipo_cambio):
             costo = float(convertir_a_pesos(producto.costo, moneda, tipo_cambio))
         iva = Decimal(str(producto.iva)) if producto.iva is not None else None
         neto = None
         if precio_lista_ml and iva is not None:
             neto = Decimal(str(precio_lista_ml)) / (1 + iva / 100)
+        partes = self.combos.get(producto.item_id)
+        if partes:
+            return SellInOutMarkups(self._sell_out_pack(partes, neto, tipo_cambio), costo)
         base = {"costo": None if costo is None else Decimal(str(costo)), "precio_neto": neto}
         sell_out = self._sell_out(producto.item_id, self.campanas.get(producto.item_id, []), iva, base)
         return SellInOutMarkups(sell_out, costo)
 
-    def _sell_out(
-        self, item_id: int, campanas: List[_Campana], iva: Optional[Decimal], base: dict
+    def _sell_out_pack(
+        self, partes: Dict[int, Decimal], neto: Optional[Decimal], tipo_cambio: Optional[float]
     ) -> Optional[SellOutProducto]:
+        """A pack's sell out (owner 2026-12-02, "d. deben mostrar el so total."): each component's next-unit credit
+        for its units in the pack (`_sell_out`, within each cap's room), as a sale of the pack credits its components (`alcance._de_componentes`); the
+        pack's own campaigns never credit. A percentage of price base is the component's share of the pack's net,
+        by cost times quantity like `combos.ventas.Parte.peso` (equal per unit when a cost is unknown)."""
+        costos = {c: self._costo_pesos(c, tipo_cambio) for c in partes}
+        conocidos = all(v is not None and v > 0 for v in costos.values())
+        pesos = {c: Decimal(str(costos[c])) * q if conocidos else q for c, q in partes.items()}
+        suma = sum(pesos.values())
+        total: Optional[Decimal] = Decimal(0)
+        campana_ids: List[int] = []
+        topes: Dict[int, TopeSellOut] = {}
+        tomado: Dict[int, Tuple[int, Decimal]] = {}  # what each campaign already gave this pack's earlier components
+        for componente, cantidad in sorted(partes.items()):
+            precio = None if neto is None or not suma else neto * pesos[componente] / suma / cantidad
+            costo = costos[componente]
+            base = {"costo": None if costo is None else Decimal(str(costo)), "precio_neto": precio}
+            suyo = self._sell_out(
+                componente, self.campanas.get(componente, []), self.ivas.get(componente), base, int(cantidad), tomado
+            )
+            if suyo is None:
+                continue
+            campana_ids += [c for c in suyo.campana_ids if c not in campana_ids]
+            topes.update({t.campana_id: t for t in suyo.topes})
+            total = None if total is None or suyo.monto_unit is None else total + Decimal(str(suyo.monto_unit))
+        if not campana_ids:
+            return None
+        campana_ids.sort()  # id order, as a product's own campaigns
+        return SellOutProducto(
+            monto_unit=None if total is None else float(cents(total)),
+            campana_ids=campana_ids,
+            topes=[topes[c] for c in campana_ids if c in topes],
+        )
+
+    def _sell_out(
+        self,
+        item_id: int,
+        campanas: List[_Campana],
+        iva: Optional[Decimal],
+        base: dict,
+        unidades: int = 1,
+        tomado: Optional[Dict[int, Tuple[int, Decimal]]] = None,
+    ) -> Optional[SellOutProducto]:
+        """The credit of the next `unidades` units sold together (one; a pack's quantity of a component), each campaign
+        crediting no more units than its unit cap has left and no more money than its money cap has left. `tomado`:
+        the units and money a pack's earlier components already took from each campaign, updated here, so components
+        in one capped campaign share its room as the allocator would."""
+        tomado = {} if tomado is None else tomado
         tomadas: List[SellOutCampana] = []
+        topes: List[TopeSellOut] = []
         total: Optional[Decimal] = Decimal(0)
         for x in campanas:
             c = x.campana
             if any(not (p.acumulable and c.acumulable) for p in tomadas):
                 continue  # an earlier non-stackable campaign holds the unit (asignacion module docstring)
+            if x.monto_total is not None and not _con_parte(c, x.monto_total, item_id):
+                continue  # its split gives this product nothing: outside it, as the allocator reads it
             tomadas.append(c)
+            if c.tope_unidades is not None or c.tope_monto is not None:
+                topes.append(_tope_de(x))
             try:
                 credito = asignacion.credito_unitario(
                     c, self.hoy, iva, base.get(c.base_porcentaje), self.bna, monto_item=x.montos_item.get(item_id)
                 )
-            except asignacion.SellOutAsignacionError:
+                if credito is not None and x.monto_total is not None:
+                    credito = (_estimacion_monto_total(c, x.monto_total, item_id, iva), credito[1])
+            except (asignacion.SellOutAsignacionError, reparto.RepartoInvalido):
                 credito = None
             if credito is None or total is None:
                 total = None
                 continue
             unitario, tasa = credito
-            monto = cents(unitario) if x.monto_libre is None else min(cents(unitario), x.monto_libre)
+            ya_u, ya_m = tomado.get(c.id, (0, Decimal(0)))
+            n = unidades if c.tope_unidades is None else max(min(unidades, c.tope_unidades - x.vendidas - ya_u), 0)
+            monto = cents(unitario) * n
+            if x.monto_libre is not None:
+                monto = max(min(monto, x.monto_libre - ya_m), Decimal(0))
+            tomado[c.id] = (ya_u + n, ya_m + monto)
             total += monto if c.moneda == "ARS" else cents(monto * tasa)
         if not tomadas:
             return None
-        return SellOutProducto(monto_unit=None if total is None else float(total), campana_ids=[c.id for c in tomadas])
+        return SellOutProducto(
+            monto_unit=None if total is None else float(total), campana_ids=[c.id for c in tomadas], topes=topes
+        )
+
+
+def _con_parte(c: SellOutCampana, mt: _MontoTotal, item_id: int) -> bool:
+    """Whether a `monto_total` campaign's split reaches the product: every product by units or in equal parts, else
+    only the ones with a share (`asignacion`: the shared products, or the cost weights)."""
+    return reparto.criterio_sell_out(c.reparto_criterio) in reparto.SIN_CUOTAS or item_id in mt.repartos
+
+
+def _estimacion_monto_total(c: SellOutCampana, mt: _MontoTotal, item_id: int, iva: Optional[Decimal]) -> Decimal:
+    """A `monto_total` campaign's credit per unit of a product's next sale (owner 2026-12-02, "e. si está vigente se
+    tiene que mostrar el s.o. en cada producto"): the product's part of the total by the campaign's own split rule
+    (`reparto`), counting the product among the ones that sold, over its units sold plus the next one; split by
+    `unidades`, the whole total over every unit sold plus the next one. Net of VAT like `reparto.cuota`. A product
+    the rule gives no part gets 0. The campaign has no cap (`ck_sell_out_campanas_monto_segun_tipo`)."""
+    criterio = reparto.criterio_sell_out(c.reparto_criterio)
+    total = Decimal(c.monto_total)
+    unidades = mt.vendidas.get(item_id, 0) + 1
+    if criterio == reparto.UNIDADES:
+        parte, unidades = total, sum(mt.vendidas.values()) + 1
+    elif criterio == reparto.IGUALES_VENDIDOS:
+        parte = reparto.partes_iguales(total, {*mt.vendidas, item_id}).get(item_id)
+    elif criterio == reparto.COSTO_VENDIDOS:
+        pesos = {i: abs(Decimal(m if p is None else total * p / 100)) for i, (p, m) in mt.repartos.items()}
+        pesos = {i: w for i, w in pesos.items() if i in mt.vendidas or i == item_id}
+        parte = reparto.partes_por_peso(total, pesos).get(item_id)
+    else:
+        parte = reparto.cuota(reparto.MontoTotal(total, mt.repartos), item_id) if item_id in mt.repartos else None
+    if parte is None:
+        return Decimal(0)
+    if c.monto_incluye_iva:
+        if iva is None:
+            raise reparto.RepartoInvalido(f"product {item_id} has no VAT rate", causa="sin_iva", item_id=item_id)
+        parte = parte / (1 + iva / 100)
+    return parte / unidades
+
+
+def _tope_de(x: _Campana) -> TopeSellOut:
+    c = x.campana
+    return TopeSellOut(
+        campana_id=c.id,
+        tope_unidades=c.tope_unidades,
+        vendidas=x.vendidas,
+        tope_monto=None if c.tope_monto is None else float(c.tope_monto),
+        monto_restante=None if x.monto_libre is None else float(x.monto_libre),
+        moneda=c.moneda,
+    )
 
 
 def resolver_sell_in_out_batch(
@@ -236,11 +370,14 @@ def resolver_sell_in_out_por_contexto(
 ) -> Dict[Hashable, SellInOutBatch]:
     """`resolver_sell_in_out_batch` for several store contexts at once (one per key, e.g. each official store of a
     Publicaciones page): the database is read ONCE for every key, and only the scope and cap rules run per key."""
-    ids = sorted({int(i) for i in item_ids if i is not None})
+    pagina = sorted({int(i) for i in item_ids if i is not None})
+    combos = _packs(db, pagina)
+    ids = sorted(set(pagina).union(*combos.values()))  # a pack's sell out is its components' (`_sell_out_pack`)
     con_scope = any(c is not None for c in contextos_por_clave.values())
     por_item = _sin_excluidas(db, alcance.campanas_por_item(db, {(i, hoy) for i in ids}), hoy)
     cids = sorted(set().union(*por_item.values())) if por_item else []
     filas: list = []
+    montos_totales: Dict[int, _MontoTotal] = {}
     usado_global: Dict[int, Tuple[int, Decimal]] = {}
     scopes: Dict[int, Optional[Scope]] = {}
     usado_por_target: Dict[int, Dict[TargetKey, Tuple[int, Decimal]]] = {}
@@ -259,13 +396,14 @@ def resolver_sell_in_out_por_contexto(
             .outerjoin(i, and_(i.campana_id == SellOutCampana.id, i.item_id.in_(ids)))
             .filter(SellOutCampana.id.in_(cids))
         )
+        montos_totales = _montos_totales(db, [c.id for c, _, _ in filas if c.tipo == "monto_total"])
         # Scopes only when a key asked for a store context — keeps the global query count.
         if con_scope:
             scopes = scopes_de(db, list({c.id: c for c, _, _ in filas}.values()))
             if any(s is not None and not s.tope_compartido for s in scopes.values()):
                 usado_por_target = _uso_sell_out_por_target(db, cids)
     campanas_por_clave = {
-        clave: _campanas_vigentes(filas, por_item, contextos, scopes, usado_global, usado_por_target)
+        clave: _campanas_vigentes(filas, por_item, contextos, scopes, usado_global, usado_por_target, montos_totales)
         for clave, contextos in contextos_por_clave.items()
     }
     bna = None
@@ -275,7 +413,51 @@ def resolver_sell_in_out_por_contexto(
         costos = costo_si_lote.actuales(db, ids)  # the one cost of every markup here (D1, S13)
     else:
         costos = {i: costos[i] for i in ids if i in costos}  # the caller's read (`markups` converts at its rate)
-    return {clave: SellInOutBatch(hoy, campanas_por_clave[clave], bna, costos) for clave in contextos_por_clave}
+        faltan = sorted(set(ids) - set(pagina) - set(costos))  # a pack's components outside the caller's page
+        if faltan:
+            costos.update(costo_si_lote.actuales(db, faltan))
+    ivas: Dict[int, Optional[Decimal]] = {}
+    if combos:
+        componentes = sorted(set().union(*combos.values()))
+        ivas = {
+            i: None if iva is None else Decimal(str(iva))
+            for i, iva in db.query(ProductoERP.item_id, ProductoERP.iva).filter(ProductoERP.item_id.in_(componentes))
+        }
+    return {
+        clave: SellInOutBatch(hoy, campanas_por_clave[clave], bna, costos, combos, ivas)
+        for clave in contextos_por_clave
+    }
+
+
+def _packs(db: Session, item_ids: List[int]) -> Dict[int, Dict[int, Decimal]]:
+    """`{pack: {component: units}}` for the packs and combos among `item_ids`, by the bill of materials the sell out
+    engine splits a sale with (`combos.ventas.partes_de_combos`): its parts, a PC being its own product. One read, a
+    second only when the page has a pack."""
+    if not item_ids:
+        return {}
+    composicion = componentes_de(db, item_ids)
+    return sin_pcs(db, composicion) if composicion else {}
+
+
+def _montos_totales(db: Session, campana_ids: List[int]) -> Dict[int, _MontoTotal]:
+    """Every share and the net units credited per product of the given `monto_total` campaigns, in two reads; none
+    without such a campaign (the page's query count stays as it was)."""
+    if not campana_ids:
+        return {}
+    i, t = SellOutCampanaItem, SellOutConsumo
+    salida = {cid: _MontoTotal({}, {}) for cid in campana_ids}
+    for cid, item_id, porcentaje, monto in db.query(
+        i.campana_id, i.item_id, i.reparto_porcentaje, i.reparto_monto
+    ).filter(i.campana_id.in_(campana_ids), (i.reparto_porcentaje.isnot(None)) | (i.reparto_monto.isnot(None))):
+        salida[cid].repartos[item_id] = (porcentaje, monto)
+    for cid, item_id, unidades in (
+        db.query(t.campana_id, t.item_id, func.sum(t.unidades))
+        .filter(t.campana_id.in_(campana_ids))
+        .group_by(t.campana_id, t.item_id)
+    ):
+        if unidades and unidades > 0:
+            salida[cid].vendidas[item_id] = int(unidades)
+    return salida
 
 
 def _sin_excluidas(db: Session, por_item: Dict[int, Set[int]], hoy: date) -> Dict[int, Set[int]]:
@@ -306,6 +488,7 @@ def _campanas_vigentes(
     scopes: Dict[int, Optional[Scope]],
     usado_global: Dict[int, Tuple[int, Decimal]],
     usado_por_target: Dict[int, Dict[TargetKey, Tuple[int, Decimal]]],
+    montos_totales: Optional[Dict[int, _MontoTotal]] = None,
 ) -> Dict[int, List[_Campana]]:
     """`{item_id: campaigns with cap left under contextos}`, in id order, from rows already read."""
     vigentes: Dict[int, _Campana] = {}
@@ -316,14 +499,14 @@ def _campanas_vigentes(
             if contextos is not None and not alcanza_alguno(scope, contextos):
                 agotadas.add(c.id)
                 continue
-            activa, libre = _cap_campana(
+            activa, libre, vendidas = _cap_campana(
                 c, scope, contextos, usado_global.get(c.id, (0, Decimal(0))), usado_por_target.get(c.id, {})
             )
             if not activa:
                 agotadas.add(c.id)  # the cap is used up: this campaign credits nothing more
                 continue
-            vigentes[c.id] = _Campana(c, libre, {})
-        if c.id in vigentes and item_id is not None:
+            vigentes[c.id] = _Campana(c, libre, {}, vendidas, (montos_totales or {}).get(c.id))
+        if c.id in vigentes and item_id is not None and monto_item is not None:
             vigentes[c.id].montos_item[item_id] = Decimal(monto_item)
     return {item: [vigentes[c] for c in sorted(cs) if c in vigentes] for item, cs in por_item.items()}
 
@@ -334,9 +517,9 @@ def _cap_campana(
     contextos: Optional[Sequence[ContextoMarkup]],
     usado_global: Tuple[int, Decimal],
     usado_target: Dict[TargetKey, Tuple[int, Decimal]],
-) -> Tuple[bool, Optional[Decimal]]:
-    """Whether the campaign still credits a next unit under `contextos`, and the money left to show."""
-    return _cap_restante(
+) -> Tuple[bool, Optional[Decimal], int]:
+    """Whether the campaign still credits a next unit under `contextos`, the money left and the units sold to show."""
+    return _estado_cap(
         tope_unidades=c.tope_unidades,
         tope_monto=None if c.tope_monto is None else Decimal(c.tope_monto),
         scope=scope,
@@ -356,20 +539,42 @@ def _cap_restante(
     usado_target: Dict[TargetKey, Tuple[int, Decimal]],
 ) -> Tuple[bool, Optional[Decimal]]:
     """Shared / global pool, or per-target: active while any matching context still has room."""
+    activa, libre, _ = _estado_cap(
+        tope_unidades=tope_unidades,
+        tope_monto=tope_monto,
+        scope=scope,
+        contextos=contextos,
+        usado_global=usado_global,
+        usado_target=usado_target,
+    )
+    return activa, libre
 
-    def _desde(unidades: int, monto: Decimal) -> Tuple[bool, Optional[Decimal]]:
+
+def _estado_cap(
+    *,
+    tope_unidades: Optional[int],
+    tope_monto: Optional[Decimal],
+    scope: Optional[Scope],
+    contextos: Optional[Sequence[ContextoMarkup]],
+    usado_global: Tuple[int, Decimal],
+    usado_target: Dict[TargetKey, Tuple[int, Decimal]],
+) -> Tuple[bool, Optional[Decimal], int]:
+    """`_cap_restante` plus the units sold on the counter read: the global pool, or per target the one with the
+    most units left among those still active."""
+
+    def _desde(unidades: int, monto: Decimal) -> Tuple[bool, Optional[Decimal], int]:
         libre = None if tope_monto is None else tope_monto - monto
         if (tope_unidades is not None and tope_unidades <= unidades) or (libre is not None and libre <= 0):
-            return False, libre
-        return True, libre
+            return False, libre, unidades
+        return True, libre, unidades
 
     if contextos is None or scope is None or scope.tope_compartido:
         return _desde(*usado_global)
 
     matching = [(canal, store_id) for canal, store_id in contextos if alcanza(scope, canal, store_id)]
     if not matching:
-        return False, None if tope_monto is None else Decimal(0)
-    mejores: List[Tuple[bool, Optional[Decimal]]] = []
+        return False, None if tope_monto is None else Decimal(0), 0
+    mejores: List[Tuple[bool, Optional[Decimal], int]] = []
     for canal, store_id in matching:
         key = target_key(canal, store_id)
         if key is None:
@@ -377,9 +582,9 @@ def _cap_restante(
         mejores.append(_desde(*usado_target.get(key, (0, Decimal(0)))))
     activas = [m for m in mejores if m[0]]
     if not activas:
-        return False, None if tope_monto is None else Decimal(0)
+        return False, None if tope_monto is None else Decimal(0), 0
     libres = [m[1] for m in activas if m[1] is not None]
-    return True, (max(libres) if libres else None)
+    return True, (max(libres) if libres else None), min(m[2] for m in activas)
 
 
 def _uso_sell_out_por_target(db: Session, campana_ids: List[int]) -> Dict[int, Dict[TargetKey, Tuple[int, Decimal]]]:

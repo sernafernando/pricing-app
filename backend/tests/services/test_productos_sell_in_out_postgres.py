@@ -60,7 +60,9 @@ STUBS = [
     "CREATE TABLE IF NOT EXISTS v_facturas_compra_vigentes (ct_transaction BIGINT PRIMARY KEY, clasificacion TEXT, "
     "ct_docnumber TEXT)",
 ]  # usuarios / proveedores / pedidos_compra + offsets_ganancia
-BUDGET = 6  # statements of a page's batch with a USD campaign (TestNoData); +1 the costo SI overrides read
+# statements of a page's batch with a USD campaign (TestNoData); +1 the costo SI overrides read; +1 the page's bill of
+# materials (a pack shows its components' sell out, owner 2026-12-02 "d.")
+BUDGET = 7
 
 
 def _install(engine: Engine) -> None:
@@ -181,7 +183,7 @@ class TestNoSellIn:
         payload = _payload(engine)
 
         assert payload.model_dump() == {
-            "sell_out": {"monto_unit": 500.0, "campana_ids": [cid]},
+            "sell_out": {"monto_unit": 500.0, "campana_ids": [cid], "topes": []},
             "markups_sell_in": {},  # D1: never filled
             "markups_sell_in_out": {
                 "clasica": round((60000 + 500 - 50000) / 50000 * 100, 2),
@@ -364,6 +366,38 @@ class TestCostoSi:
 
         assert _payload(engine).sell_out.monto_unit == 5.0
 
+    def test_a_unit_cap_shows_the_units_sold_and_the_cap(self, engine):
+        # Owner (2026-12-02, "c. mostrar las unidades vendidas y las que totalizan el so, o la cantidad que quedan
+        # con s.o."): a capped campaign carries what it sold against its cap; an uncapped one carries nothing.
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        topada = so.campana(engine, [gid], monto_unit="10.00", tope_unidades=62)
+        libre = so.campana(engine, [gid], monto_unit="20.00")
+        si.venta(engine, "fuera", ROUTER, 60, D(2026, 11, 5))
+        _recompute_sell_out(engine, topada, libre)
+
+        topes = _payload(engine).sell_out.topes
+
+        assert [t.model_dump() for t in topes] == [
+            {
+                "campana_id": topada,
+                "tope_unidades": 62,
+                "vendidas": 60,
+                "tope_monto": None,
+                "monto_restante": None,
+                "moneda": "ARS",
+            }
+        ]
+
+    def test_a_money_cap_shows_what_is_left_of_it(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.campana(engine, [gid], monto_unit="10.00", tope_monto="25.00")
+        si.venta(engine, "fuera", ROUTER, 2, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        (tope,) = _payload(engine).sell_out.topes
+
+        assert (tope.tope_monto, tope.monto_restante, tope.vendidas) == (25.0, 5.0, 2)
+
     def test_a_product_with_its_own_amount_shows_it_and_the_others_the_campaign_one(self, engine):
         # T22b S25: a grouped campaign, the router with its own amount, the switch with the campaign's.
         gid = so.grupo(engine, [{"marca": "TP-LINK"}])
@@ -475,3 +509,118 @@ class TestOverrideExclusions:
 
         assert payload.sell_out.campana_ids == [cid]
         assert payload.sell_out.monto_unit == 500.0
+
+
+class TestMontoTotalEstimate:
+    """Owner (2026-12-02, "e. si está vigente se tiene que mostrar el s.o. en cada producto, solo se oculta cuando ya
+    se alcanzó el tope"): an active `monto_total` campaign shows a per-unit estimate, each product's part by the
+    campaign's own split rule (`reparto`), over its units sold plus the next one. A `monto_total` campaign never has
+    a cap (`ck_sell_out_campanas_monto_segun_tipo`), so it shows for as long as it is active. All ARS, without VAT."""
+
+    def test_a_manual_share_spreads_over_the_units_sold_and_the_next_one(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.monto_total(engine, [gid], "1000.00")
+        so.reparto(engine, cid, ROUTER, monto="600.00")
+        si.venta(engine, "fuera", ROUTER, 2, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        sell_out = _payload(engine).sell_out
+
+        assert (sell_out.monto_unit, sell_out.campana_ids) == (200.0, [cid])
+
+    def test_a_product_without_a_share_gets_nothing(self, engine):
+        gid = so.grupo(engine, [{"marca": "TP-LINK"}])
+        cid = so.monto_total(engine, [gid], "1000.00")
+        so.reparto(engine, cid, ROUTER, monto="600.00")
+
+        assert _payload(engine, SWITCH) is None
+
+    def test_split_by_units_is_the_total_over_every_unit_sold_and_the_next_one(self, engine):
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.monto_total(engine, [gid], "1000.00", reparto_criterio="unidades")
+        si.venta(engine, "fuera", ROUTER, 4, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        assert _payload(engine).sell_out.monto_unit == 200.0
+
+    def test_equal_parts_count_the_product_among_the_ones_that_sold(self, engine):
+        gid = so.grupo(engine, [{"marca": "TP-LINK"}])
+        cid = so.monto_total(engine, [gid], "900.00", reparto_criterio="iguales")
+        si.venta(engine, "fuera", SWITCH, 3, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        assert _payload(engine).sell_out.monto_unit == 450.0
+
+
+PACK = 999999101  # a pack: 5 routers, or 1 router and 2 switches (`_pack`)
+
+
+def _pack(engine: Engine, partes) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO productos_erp (item_id, codigo, descripcion, marca, categoria, iva, costo, moneda_costo) "
+                "VALUES (:i, 'PACK', 'Pack', 'TP-LINK', 'Routers', 21, 250000, 'ARS') ON CONFLICT (item_id) DO NOTHING"
+            ),
+            {"i": PACK},
+        )
+        for componente, cantidad in partes:
+            conn.execute(
+                text("INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (:c, :p, :q)"),
+                {"c": PACK, "p": componente, "q": cantidad},
+            )
+
+
+class TestPacks:
+    """Owner (2026-12-02, "d. deben mostrar el so total."): a pack or combo shows the sell out of its components, each
+    unit's credit times its quantity in the pack, as a sale of the pack credits them (`alcance._de_componentes`)."""
+
+    def test_a_pack_of_five_shows_five_times_the_unit_sell_out(self, engine):
+        _pack(engine, [(ROUTER, 5)])
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.campana(engine, [gid], monto_unit="10.00")
+
+        sell_out = _payload(engine, PACK).sell_out
+
+        assert (sell_out.monto_unit, sell_out.campana_ids) == (50.0, [cid])
+
+    def test_a_combo_adds_up_each_component_by_its_quantity(self, engine):
+        _pack(engine, [(ROUTER, 1), (SWITCH, 2)])
+        a = so.campana(engine, [so.grupo(engine, [{"item_id": ROUTER}])], monto_unit="10.00")
+        b = so.campana(engine, [so.grupo(engine, [{"item_id": SWITCH}])], monto_unit="20.00")
+
+        sell_out = _payload(engine, PACK).sell_out
+
+        assert (sell_out.monto_unit, sell_out.campana_ids) == (50.0, [a, b])
+
+    def test_a_pack_whose_components_have_no_sell_out_has_none(self, engine):
+        _pack(engine, [(ROUTER, 5)])
+
+        assert _payload(engine, PACK) is None
+
+    def test_a_unit_cap_with_fewer_units_left_than_the_pack_holds_credits_only_those(self, engine):
+        # 2 units left under the cap: a pack of five credits two routers, as `tope.asignar` would.
+        _pack(engine, [(ROUTER, 5)])
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.campana(engine, [gid], monto_unit="10.00", tope_unidades=3)
+        si.venta(engine, "fuera", ROUTER, 1, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        assert _payload(engine, PACK).sell_out.monto_unit == 20.0
+
+    def test_components_in_the_same_capped_campaign_share_its_room(self, engine):
+        # 2 units left, 1 router and 2 switches in that campaign: the pack credits 2 units, not 3.
+        _pack(engine, [(ROUTER, 1), (SWITCH, 2)])
+        gid = so.grupo(engine, [{"item_id": ROUTER}, {"item_id": SWITCH}])
+        cid = so.campana(engine, [gid], monto_unit="10.00", tope_unidades=3)
+        si.venta(engine, "fuera", ROUTER, 1, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        assert _payload(engine, PACK).sell_out.monto_unit == 20.0
+
+    def test_components_in_the_same_money_capped_campaign_share_what_is_left(self, engine):
+        _pack(engine, [(ROUTER, 1), (SWITCH, 2)])
+        gid = so.grupo(engine, [{"item_id": ROUTER}, {"item_id": SWITCH}])
+        so.campana(engine, [gid], monto_unit="10.00", tope_monto="25.00")
+
+        assert _payload(engine, PACK).sell_out.monto_unit == 25.0

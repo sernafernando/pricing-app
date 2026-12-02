@@ -248,8 +248,9 @@ RECORDED_ROWS = json.loads(
 # plus one per page for the costo SI column (`lote.actuales`; its SQLite stand-in `costo_si_lista` issues two: the
 # products' list cost and the date of the page's USD rate). Costo SI T5 PR B3c dropped two of those sell in / sell out
 # statements: the payload no longer reads the sell in (`get_costing().vigentes` and the cost bonuses), which is inside
-# costo SI.
-RECORDED_STATEMENTS = 30
+# costo SI. Plus one for the packs on the page (owner 2026-12-02, "d."): the bill of materials of the page's products
+# (`productos_sell_in_out._packs`).
+RECORDED_STATEMENTS = 31
 
 
 def _snapshot() -> dict:

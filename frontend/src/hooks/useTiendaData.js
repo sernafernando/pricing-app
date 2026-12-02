@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import api, { productosAPI } from '../services/api';
 import { withSelectedBrands } from '../utils/brandOptions';
 
@@ -62,7 +62,13 @@ export function useTiendaData({
 
   // === FUNCIONES DE CARGA ===
 
+  // Every listing/stats request gets a number; only the latest one may write the page. A slower, older answer
+  // (the unfiltered list, a previous search) is dropped instead of replacing the newer one.
+  const productosSeq = useRef(0);
+  const statsSeq = useRef(0);
+
   const cargarProductos = useCallback(async () => {
+    const seq = ++productosSeq.current;
     setLoading(true);
     try {
       const params = construirFiltrosParams();
@@ -76,23 +82,26 @@ export function useTiendaData({
       }
 
       const productosRes = await productosAPI.listarTienda(params);
+      if (seq !== productosSeq.current) return;
       setTotalProductos(productosRes.data.total || productosRes.data.productos.length);
       setProductos(productosRes.data.productos);
     } catch {
-      showToast('Error cargando datos', 'error');
+      if (seq === productosSeq.current) showToast('Error cargando datos', 'error');
     } finally {
-      setLoading(false);
+      if (seq === productosSeq.current) setLoading(false);
     }
   }, [construirFiltrosParams, page, pageSize, ordenColumnas, showToast]);
 
   const cargarStats = useCallback(async () => {
+    const seq = ++statsSeq.current;
     try {
       // The rows show the live Web Transf. markup, so its card and filter count the live one (not the stored one).
       const params = { ...construirFiltrosParams(), markup_web_vivo: true };
       const statsRes = await productosAPI.statsDinamicos(params);
+      if (seq !== statsSeq.current) return;
       setStats(statsRes.data);
     } catch {
-      showToast('Error cargando estadísticas', 'error');
+      if (seq === statsSeq.current) showToast('Error cargando estadísticas', 'error');
     }
   }, [construirFiltrosParams, showToast]);
 
@@ -186,10 +195,13 @@ export function useTiendaData({
   // === useEffects DE CARGA ===
 
   // Cargar productos cuando cambian filtros/paginación/ordenamiento
+  // Not before the link's filters are in state: that first request would be the unfiltered list.
   useEffect(() => {
+    if (!filters.filtrosInicializados) return;
     cargarProductos();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    filters.filtrosInicializados,
     page, debouncedSearch, pageSize, ordenColumnas,
     filters.filtroStock, filters.filtroPrecio,
     filters.marcasSeleccionadas, filters.subcategoriasSeleccionadas,
@@ -204,9 +216,11 @@ export function useTiendaData({
 
   // Cargar stats cuando cambian filtros
   useEffect(() => {
+    if (!filters.filtrosInicializados) return;
     cargarStats();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    filters.filtrosInicializados,
     debouncedSearch,
     filters.filtroStock, filters.filtroPrecio,
     filters.marcasSeleccionadas, filters.subcategoriasSeleccionadas,
