@@ -18,6 +18,8 @@ La lista se actualiza cuando terminás de escribir en el buscador y siempre mues
 
 La tabla se ordena haciendo clic en los encabezados. Cada fila muestra el producto y sus precios; los precios se pueden editar en línea.
 
+**Probar vista nueva** (arriba de la tabla, al lado de **Mostrar**) cambia la tabla por la nueva, en prueba: las mismas columnas agrupadas (Producto, Costos, Mercado Libre, Lista, Web y, con **📊 Cuotas**, Cuotas), el código y la casilla de selección fijos a la izquierda y el encabezado siempre visible. Ordena igual (Shift+clic suma otra columna), edita igual y respeta los colores de las filas. Las tarjetas, los filtros, la paginación y la barra de selección son los mismos. Tu navegador se acuerda de la elección; apagalo para volver a la tabla de siempre.
+
 ## Filtros y columnas
 
 Una marca sin ningún producto en stock no aparece en el filtro de marca, salvo que esté en **Admin → Marcas sin stock**. Si ya la tenías elegida, el filtro sigue funcionando y la marca se ve tildada.

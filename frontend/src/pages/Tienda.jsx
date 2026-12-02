@@ -29,6 +29,10 @@ import { GremioCell } from '../components/tienda/GremioCell';
 import { WebTransfCell } from '../components/tienda/WebTransfCell';
 import { AccionesCell } from '../components/tienda/AccionesCell';
 import { COLORES_DISPONIBLES } from '../components/tienda/tiendaCellUtils';
+import TiendaTabla from '../components/tienda/TiendaTabla';
+import { SwitchChip } from '../components/kit';
+
+const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
 
 export default function Tienda() {
   const { tienePermiso } = usePermisos();
@@ -146,6 +150,22 @@ export default function Tienda() {
     return saved === null ? true : JSON.parse(saved);
   });
   const [vistaModoPrecioGremioUSD, setVistaModoPrecioGremioUSD] = useState(false);
+  // "Probar vista nueva": per viewer, off unless this browser turned it on. Storage may be blocked: never fatal.
+  const [vistaNueva, setVistaNueva] = useState(() => {
+    try {
+      return localStorage.getItem(VISTA_NUEVA_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const cambiarVistaNueva = (on) => {
+    setVistaNueva(on);
+    try {
+      localStorage.setItem(VISTA_NUEVA_KEY, on ? '1' : '0');
+    } catch {
+      // Not remembered in this browser; the switch still works for this visit.
+    }
+  };
 
   // === SELECTION HOOK: multi-select, batch paint ===
   const {
@@ -1448,6 +1468,14 @@ export default function Tienda() {
           {debouncedSearch && ` (filtrado por "${debouncedSearch}")`}
         </div>
 
+        <SwitchChip
+          label="Probar vista nueva"
+          checked={vistaNueva}
+          onChange={cambiarVistaNueva}
+          title="Muestra los productos en la tabla nueva (en prueba); apagalo para volver a la de siempre"
+          className="tienda-vista-nueva-switch"
+        />
+
         <div className="page-size-selector">
           <span>Mostrar:</span>
           <select
@@ -1466,11 +1494,24 @@ export default function Tienda() {
         </div>
       </div>
 
-      <div className="table-container-tesla">
+      {/* The new table brings its own scroller (TableShell): its wrapper must not scroll too. */}
+      <div className={vistaNueva ? 'tienda-tabla-nueva-container' : 'table-container-tesla'}>
         {loading ? (
           <div className="loading">Cargando...</div>
         ) : (
           <>
+            {vistaNueva ? (
+              <TiendaTabla
+                productos={productosOrdenados}
+                ordenColumnas={ordenColumnas}
+                onOrdenar={handleOrdenar}
+                ctx={{
+                  ...cellCtx,
+                  productosSeleccionados, seleccionarTodos, toggleSeleccion,
+                  puedeVerWebTarjeta, vistaModoCuotas,
+                }}
+              />
+            ) : (
             <table className="table-tesla striped">
               <thead className="table-tesla-head">
                 <tr>
@@ -1625,6 +1666,7 @@ export default function Tienda() {
                 })}
               </tbody>
             </table>
+            )}
 
 {auditoriaVisible && (
               <div className="modal-overlay">
