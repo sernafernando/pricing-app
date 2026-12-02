@@ -60,11 +60,14 @@
 .textoInput {
   composes: input inputSm from '../../styles/forms-tesla.css';
   width: 200px;
+  max-width: 200px;
 }
 
 .valorInput {
   composes: input inputSm from '../../styles/forms-tesla.css';
   width: 84px;
+  /* forms-tesla .input sets width: 100%, which can win by stylesheet order; cap it. */
+  max-width: 84px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   text-align: right;
