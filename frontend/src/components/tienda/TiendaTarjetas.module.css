@@ -78,29 +78,26 @@
   opacity: 0.75;
 }
 
+/* The value on one line (never split between "$" and the number), its markup always on the line below. */
 .valor {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-/* A card has no column to fit: a long price keeps its markup, on the next line if needed, never cut with "…". */
-.valor.valor :global(.tienda-celda-fina) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 6px;
-  overflow: visible;
+.manual {
+  display: inline-flex;
+  opacity: 0.7;
 }
 
-.valor.valor :global(.tienda-celda-fina__markup) {
-  margin-left: 0;
-}
-
-/* Read only here: the panel edits. */
-.valor.valor :global(.editable-field) {
-  border-bottom: 0;
-  cursor: inherit;
+.markup {
+  font-size: 11px;
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
 }
 
 .vacio {

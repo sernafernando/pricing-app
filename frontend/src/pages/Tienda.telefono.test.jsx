@@ -108,10 +108,21 @@ describe('Tienda new view on a phone', () => {
     expect(screen.queryByRole('table')).toBeNull();
     expect(within(lista()).getAllByRole('listitem')).toHaveLength(2);
     const card = tarjeta('SKU-UNO');
-    for (const texto of ['SKU-UNO', 'Producto uno', 'BRAND_X', 'Stock', '5', 'Clásica', '$90.000', 'Sugerido',
-      '$ 13.845,00', 'Gremio', '$ 12.780,00', 'Web Transf.', '$16.000']) {
+    for (const texto of ['SKU-UNO', 'Producto uno', 'BRAND_X', 'Stock', '5']) {
       expect(card).toHaveTextContent(texto);
     }
+    // Every price in one format (the app's `formatMoney`), its markup always on its own line under the value.
+    const precios = [...card.querySelectorAll('[data-precio]')].map((el) => [
+      el.dataset.precio,
+      el.querySelector('[data-rol="valor"]')?.textContent,
+      el.querySelector('[data-rol="markup"]')?.textContent,
+    ]);
+    expect(precios).toEqual([
+      ['Clásica', '$ 90.000,00', '10.00%'],
+      ['Sugerido', '$ 13.845,00', '30.0%'],
+      ['Gremio', '$ 12.780,00', '20.0%'],
+      ['Web Transf.', '$ 16.000,00', '21.50%'],
+    ]);
     // One value per price, like "Filas finas": no c/ SO, c/IVA or Rebate lines.
     expect(card).not.toHaveTextContent('c/ SO');
     expect(card).not.toHaveTextContent('c/IVA');
@@ -119,6 +130,35 @@ describe('Tienda new view on a phone', () => {
     // The row's color, as its tone.
     expect(card.querySelector('button')).toHaveAttribute('data-tono', 'OK');
     expect(tarjeta('SKU-DOS').querySelector('button')).not.toHaveAttribute('data-tono');
+  });
+
+  it('a manual Gremio price shows a pencil icon, not an emoji, on the card and in the panel', async () => {
+    productosAPI.listarTienda.mockResolvedValue({
+      data: { productos: [{ ...PRIMERO, tiene_override_gremio: true }], total: 1 },
+    });
+    await renderTienda();
+
+    const marca = tarjeta('SKU-UNO').querySelector('[aria-label="Precio manual"]');
+    expect(marca.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    await click(within(tarjeta('SKU-UNO')).getByRole('button'));
+    expect(panel().querySelector('.manual-badge svg')).not.toBeNull();
+    expect(document.body.textContent).not.toContain('✏️');
+  });
+
+  it('the view switch and "Mostrar" live in the sheet; "Mostrando" stays above the cards', async () => {
+    await renderTienda();
+
+    expect(screen.getByText(/Mostrando 2 de 120 productos/)).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Probar vista nueva' })).toBeNull();
+    expect(screen.queryByText('Mostrar:')).toBeNull();
+
+    await click(screen.getByRole('button', { name: /Filtros/ }));
+    const hoja = within(screen.getByRole('dialog', { name: 'Filtros y acciones' }));
+    expect(hoja.getByRole('switch', { name: 'Probar vista nueva' })).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.change(hoja.getByRole('combobox', { name: 'Mostrar' }), { target: { value: '100' } });
+    });
+    await waitFor(() => expect(ultimoListado()).toMatchObject({ page_size: 100 }));
   });
 
   it('a tap on a card opens its panel full screen with Precios first, and "Tienda" goes back', async () => {
@@ -185,5 +225,22 @@ describe('Tienda new view on a phone', () => {
     const bar = within(screen.getByRole('region', { name: 'Filtros y acciones' }));
     expect(bar.getByTitle('Filtrar por stock')).toBeInTheDocument();
     expect(bar.queryByRole('button', { name: /^Filtros/ })).toBeNull();
+    expect(screen.getByRole('switch', { name: 'Probar vista nueva' })).toBeInTheDocument();
+  });
+
+  it('the old view: the tabs and a manual Gremio price use icons, not emoji', async () => {
+    telefono.on = false;
+    localStorage.setItem('tienda.vistaNueva', '0');
+    productosAPI.listarTienda.mockResolvedValue({
+      data: { productos: [{ ...PRIMERO, tiene_override_gremio: true }], total: 1 },
+    });
+    await renderTienda();
+
+    for (const nombre of ['Productos', 'Setup Markups']) {
+      const tab = screen.getByRole('button', { name: nombre });
+      expect(tab.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    }
+    expect(document.querySelector('.manual-badge svg')).not.toBeNull();
+    expect(document.body.textContent).not.toMatch(/✏️|📦 Productos|⚙️ Setup/);
   });
 });

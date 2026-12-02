@@ -1197,7 +1197,16 @@
   border-radius: 4px;
 }
 
+/* Tienda's tabs (Productos / Setup Markups): a lucide icon before the name. */
+.tab-button.tienda-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .manual-badge {
+  display: inline-flex;
+  vertical-align: middle;
   font-size: 10px;
   margin-left: 4px;
   opacity: 0.7;
