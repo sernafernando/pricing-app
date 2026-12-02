@@ -26,7 +26,17 @@ from tests.scripts.test_agregar_metricas_fuera_combos_postgres import (
     _fila_vieja,
     _venta,
 )
-from tests.scripts.test_metricas_fuera_tn_costo_si_postgres import COMBO, MOUSE, NB, STUBS, TABLAS, _mundo, _run
+from tests.scripts.test_metricas_fuera_tn_costo_si_postgres import (
+    COMBO,
+    MOUSE,
+    NB,
+    PC_SIN,
+    SIN_ERP,
+    STUBS,
+    TABLAS,
+    _mundo,
+    _run,
+)
 from tests.services.sell._schema import throwaway_schema
 
 pytestmark = pytest.mark.postgres
@@ -196,3 +206,95 @@ def test_a_plan_with_nothing_to_change_applies_nothing(engine: Engine, db: Sessi
     assert plan.documentos == []
     assert reparar.aplicar(db, plan, AHORA) is None
     assert (_tabla(db), _backups(db)) == (antes, [])
+
+
+def test_a_document_whose_only_difference_is_the_cost_is_not_touched(engine: Engine, db: Session) -> None:
+    """A manual cost (`PUT /ventas-fuera-ml/metricas/{id}/costo`, prod ct 913697) or costo SI drift is not what this
+    repair is about: same rows and amounts, so the document is left as it is."""
+    ct, (nb,) = _venta(engine, [{"item": NB, "precio": "1000"}])
+    cron_fuera.agregar(db, DESDE, HASTA)
+    _run(engine, "UPDATE ventas_fuera_ml_metricas SET costo_total = 174736 WHERE it_transaction = :i", i=nb)
+    antes = _tabla(db)
+
+    plan = reparar.planificar(db, *OCTUBRE)
+
+    assert plan.documentos == []
+    assert reparar.aplicar(db, plan, AHORA) is None
+    assert _tabla(db) == antes
+
+
+def test_a_row_whose_amount_does_not_change_keeps_its_stored_cost(mundo: dict, engine: Engine, db: Session) -> None:
+    """In a document the repair rewrites, only the rows it adds or whose amount changes are written; the others keep
+    every stored value, a manual cost included."""
+    nb = db.execute(
+        text(
+            "SELECT it_transaction FROM ventas_fuera_ml_metricas WHERE ct_transaction = :c AND monto_total = 3000000"
+            " AND it_transaction <> :m"
+        ),
+        {"c": mundo["inflado"], "m": mundo["mouse"]},
+    ).scalar()
+    _run(engine, "UPDATE ventas_fuera_ml_metricas SET costo_total = 7 WHERE it_transaction = :i", i=nb)
+    fila_nb = [r for r in _tabla(db) if r[1] == nb]
+
+    plan = reparar.planificar(db, *OCTUBRE)
+    (inflado,) = [d for d in plan.documentos if d.ct_transaction == mundo["inflado"]]
+    reparar.aplicar(db, plan, AHORA)
+
+    assert [f.it_transaction for f in inflado.filas] == [mundo["mouse"]]
+    assert inflado.despues.costo - inflado.antes.costo == 0  # the mouse's cost was already its own
+    assert [r for r in _tabla(db) if r[1] == nb] == fila_nb
+
+
+def test_a_plain_row_stored_with_another_item_is_not_this_repairs_business(engine: Engine, db: Session) -> None:
+    """Prod: ~950 documents hold plain rows written with `tit.item_id` only (NULL) before the item was coalesced; same
+    amount, so this combo repair leaves them (and their cost) alone."""
+    ct, (nb,) = _venta(engine, [{"item": NB, "precio": "1000"}])
+    cron_fuera.agregar(db, DESDE, HASTA)
+    _run(engine, "UPDATE ventas_fuera_ml_metricas SET item_id = NULL WHERE it_transaction = :i", i=nb)
+    antes = _tabla(db)
+
+    assert reparar.planificar(db, *OCTUBRE).documentos == []
+    assert _tabla(db) == antes
+
+
+def test_a_combo_row_stored_without_its_item_is_rewritten_as_the_combo_item(engine: Engine, db: Session) -> None:
+    """Prod: 62 combo rows written before `it_item_id_origin` was read hold `item_id` NULL at the right amount; the
+    combo is the entity sold, so the row is rewritten with the combo item."""
+    ct, (cabecera, *_) = _venta(engine, _combo_gbp(COMBO, [(NB, "1", "30000"), (MOUSE, "2", "0")]))
+    cron_fuera.agregar(db, DESDE, HASTA)
+    _run(engine, "UPDATE ventas_fuera_ml_metricas SET item_id = NULL WHERE it_transaction = :i", i=cabecera)
+
+    plan = reparar.planificar(db, *OCTUBRE)
+    reparar.aplicar(db, plan, AHORA)
+
+    assert [(d.ct_transaction, d.antes.monto, d.despues.monto) for d in plan.documentos] == [
+        (ct, Decimal("30000.00"), Decimal("30000.00"))
+    ]
+    assert db.execute(
+        text("SELECT item_id, monto_total FROM ventas_fuera_ml_metricas WHERE ct_transaction = :c"), {"c": ct}
+    ).all() == [(COMBO, Decimal("30000.00"))]
+
+
+def test_a_combo_row_rewritten_whose_costo_si_is_unknown_keeps_its_stored_cost(engine: Engine, db: Session) -> None:
+    """Prod ct 335828: a combo row stored with item NULL and a cost, whose components' costo SI is unknown today; the
+    item is fixed, the known cost is not replaced by "sin costo"."""
+    ct, (cabecera, *_) = _venta(engine, _combo_gbp(PC_SIN, [(NB, "1", "30000"), (SIN_ERP, "1", "0")]))
+    cron_fuera.agregar(db, DESDE, HASTA)
+    _run(
+        engine,
+        "UPDATE ventas_fuera_ml_metricas SET item_id = NULL, costo_total = 777, costo_unitario = 777, ganancia = 29223"
+        " WHERE it_transaction = :i",
+        i=cabecera,
+    )
+
+    plan = reparar.planificar(db, *OCTUBRE)
+    reparar.aplicar(db, plan, AHORA)
+
+    assert [(d.antes.costo, d.despues.costo) for d in plan.documentos] == [(Decimal("777.00"), Decimal("777.00"))]
+    assert db.execute(
+        text(
+            "SELECT item_id, monto_total, costo_total, costo_unitario, ganancia FROM ventas_fuera_ml_metricas"
+            " WHERE ct_transaction = :c"
+        ),
+        {"c": ct},
+    ).all() == [(PC_SIN, Decimal("30000.00"), Decimal("777.00"), Decimal("777.00"), Decimal("29223.00"))]

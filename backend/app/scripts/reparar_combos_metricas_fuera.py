@@ -5,8 +5,12 @@ The old aggregator gave a $0 line outside any combo the sum of the document's pr
 notebook plus a free mouse stored as two notebooks). The aggregator now writes a combo as ONE row at the combo price
 and every other line at its own amount (`services/ventas_fuera_gbp/lineas.py`), but it only upserts the rows it
 produces, and only inside its window. This script rewrites, from the same rule, every document of the period whose
-stored rows differ from it: rows the rule produces are upserted, and rows it no longer produces are removed. Only
-documents that still have eligible GBP lines are touched. The GBP copies (`tb_*`) are only read.
+stored rows differ from it in rows, amounts or combo items: rows the rule adds, whose amount changes, or combo rows
+stored with another item (e.g. item NULL) are written (amount, item and costo SI), rows it no longer produces are
+removed, and the other rows are kept as stored, their cost included (a manual one, prod ct 913697). A document whose
+only difference is the cost is not touched, and a rewritten row whose costo SI is unknown today keeps its stored cost
+(prod ct 335828). Only documents that still have eligible GBP lines are touched. The GBP copies (`tb_*`) are only
+read.
 
     python app/scripts/reparar_combos_metricas_fuera.py [--desde 2025-01-01] [--hasta <today>]
         dry-run (default): per document ct, doc, salesperson, before vs after (rows, Σ monto, Σ costo) and totals;
@@ -46,6 +50,14 @@ from app.services.ventas_fuera_gbp.lineas import monto_por_documento  # noqa: E4
 TABLA = "ventas_fuera_ml_metricas"
 PREFIJO_BACKUP = f"{TABLA}_backup_combos_"
 _BACKUP = re.compile(rf"^{PREFIJO_BACKUP}\d{{12}}$")
+_CAMPOS_DE_COSTO = (
+    "costo_unitario",
+    "costo_total",
+    "moneda_costo",
+    "cotizacion_dolar",
+    "ganancia",
+    "markup_porcentaje",
+)
 DESDE_DEFAULT = date(2025, 1, 1)
 LOTE = 200
 _CENT = Decimal("0.01")
@@ -66,11 +78,12 @@ class Resumen:
         return Resumen(self.filas + otro.filas, self.monto + otro.monto, self.costo + otro.costo)
 
 
-def _resumen(filas: dict[int, tuple[Optional[Decimal], Optional[Decimal]]]) -> Resumen:
+def _resumen(filas: dict[int, tuple]) -> Resumen:
+    """`filas`: it_transaction -> (monto, costo, ...)."""
     return Resumen(
         len(filas),
-        sum((m or Decimal(0) for m, _ in filas.values()), Decimal(0)),
-        sum((c or Decimal(0) for _, c in filas.values()), Decimal(0)),
+        sum((f[0] or Decimal(0) for f in filas.values()), Decimal(0)),
+        sum((f[1] or Decimal(0) for f in filas.values()), Decimal(0)),
     )
 
 
@@ -81,7 +94,10 @@ class DocumentoPlan:
     vendedor: Optional[str]
     antes: Resumen
     despues: Resumen
-    filas: list  # the rows the rule produces (`agregar_metricas_fuera_ml.filas_ventas_fuera_ml`)
+    filas: list  # the rule's rows it writes: new, or with another amount (`agregar_metricas_fuera_ml.filas_ventas_fuera_ml`)
+    conserva: list[
+        int
+    ]  # it_transactions of the rows it keeps as stored (same amount; a combo, same item): every other row is removed
     esperado: Decimal  # Σ own qty x price of its eligible lines (post-write guard)
 
 
@@ -101,35 +117,49 @@ class Plan:
 
 
 def planificar(db: Session, desde: date, hasta: date) -> Plan:
-    """The documents of the period whose stored rows differ from the rule (a row added, removed, or with another
-    amount or cost), with what they hold now and what the rule writes."""
+    """The documents of the period whose stored rows differ from the rule in rows, amounts or combo items (a row added,
+    removed, with another amount, or a combo row with another item), with what they hold now and what they will hold.
+    Any other row is kept as stored, its cost included (a manual one, or costo SI the follow-ups maintain); a document
+    whose only difference is the cost, or a plain row's item, is not touched."""
     lineas = cron.obtener_lineas_fuera_ml(db, f"{desde} 00:00:00", f"{hasta} 23:59:59")
-    filas = cron.filas_ventas_fuera_ml(db, lineas)
     esperado = monto_por_documento(lineas)
     hoy = date.today()
     nuevas: dict[int, dict[int, tuple]] = {}
-    por_ct: dict[int, list] = {}
-    for fila in filas:
+    for fila in cron.filas_ventas_fuera_ml(db, lineas):
         datos = cron.datos_fila(fila, hoy)
         nuevas.setdefault(fila.ct_transaction, {})[fila.it_transaction] = (
             _centavos(datos["monto_total"]),
             _centavos(datos["costo_total"]),
+            fila,
         )
-        por_ct.setdefault(fila.ct_transaction, []).append(fila)
     guardadas: dict[int, dict[int, tuple]] = {}
-    for ct, it, monto, costo in db.execute(
+    for ct, it, monto, costo, item in db.execute(
         text(
-            f"SELECT ct_transaction, it_transaction, monto_total, costo_total FROM {TABLA} WHERE ct_transaction = ANY(:cts)"
+            f"SELECT ct_transaction, it_transaction, monto_total, costo_total, item_id FROM {TABLA}"
+            " WHERE ct_transaction = ANY(:cts)"
         ),
         {"cts": sorted(nuevas)},
     ):
-        guardadas.setdefault(ct, {})[it] = (monto, costo)
+        guardadas.setdefault(ct, {})[it] = (monto, costo, item)
     plan = Plan(desde, hasta)
     for ct in sorted(nuevas):
-        antes, despues = guardadas.get(ct, {}), nuevas[ct]
-        if antes == despues:
+        antes, reglas = guardadas.get(ct, {}), nuevas[ct]
+        conserva = [
+            it
+            for it, (monto, _, fila) in reglas.items()
+            if it in antes and antes[it][0] == monto and (not fila.es_combo or antes[it][2] == fila.item_id)
+        ]
+        if len(conserva) == len(reglas) == len(antes):
             continue
-        primera = por_ct[ct][0]
+        despues = {it: antes[it] for it in conserva}
+        despues.update(
+            {
+                it: (monto, antes[it][1] if costo is None and it in antes else costo)
+                for it, (monto, costo, _) in reglas.items()
+                if it not in despues
+            }
+        )
+        primera = next(iter(reglas.values()))[2]
         plan.documentos.append(
             DocumentoPlan(
                 ct_transaction=ct,
@@ -137,7 +167,8 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
                 vendedor=primera.vendedor,
                 antes=_resumen(antes),
                 despues=_resumen(despues),
-                filas=por_ct[ct],
+                filas=[fila for it, (_, _, fila) in reglas.items() if it not in conserva],
+                conserva=conserva,
                 esperado=esperado[ct],
             )
         )
@@ -185,7 +216,10 @@ def aplicar(db: Session, plan: Plan, ahora: datetime, lote: int = LOTE) -> Optio
             its = [f.it_transaction for f in filas]
             db.execute(
                 text(f"DELETE FROM {TABLA} WHERE ct_transaction = ANY(:cts) AND NOT (it_transaction = ANY(:its))"),
-                {"cts": [d.ct_transaction for d in documentos], "its": its},
+                {
+                    "cts": [d.ct_transaction for d in documentos],
+                    "its": its + [it for d in documentos for it in d.conserva],
+                },
             )
             existentes = {
                 m.it_transaction: m
@@ -194,6 +228,9 @@ def aplicar(db: Session, plan: Plan, ahora: datetime, lote: int = LOTE) -> Optio
             for fila in filas:
                 datos = cron.datos_fila(fila, hoy)
                 existente = existentes.get(fila.it_transaction)
+                if datos["costo_total"] is None and existente is not None and existente.costo_total is not None:
+                    for clave in _CAMPOS_DE_COSTO:  # an unknown costo SI never replaces a known stored cost
+                        datos.pop(clave)
                 if existente is None:
                     db.add(VentaFueraMLMetrica(**datos))
                 else:
