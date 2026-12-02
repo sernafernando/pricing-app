@@ -10,6 +10,7 @@ from app.models.auditoria_precio import AuditoriaPrecio
 from app.api.deps import get_current_user, require_permiso
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import SIN_COSTO_ERROR, markup_sobre_costo, pct
+from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.web_transferencia import MOTIVO_MASIVO, MOTIVO_N, SIN_COSTO, bloquear_filas, recalcular_precios_web
 import logging
@@ -306,6 +307,8 @@ def calcular_web_masivo(
     if request.item_ids is not None:  # an explicit write set (Publicaciones ML): exactly these, `filtros` is None
         rechazar_fuera_de_catalogo(db, request.item_ids)
         query = query.filter(ProductoERP.item_id.in_(request.item_ids))
+    else:  # the list hides banned products: a filtered run must not rewrite them
+        query = excluir_baneados(query)
 
     # Aplicar filtros si existen
     if request.filtros:

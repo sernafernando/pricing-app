@@ -8,6 +8,7 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
 from app.services.costo_si import lote as costo_si_lote
+from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from fastapi.responses import Response
 import logging
@@ -880,6 +881,8 @@ def exportar_web_transferencia(
     )
     query = join_color_layer(query, layer_activo)
     query = solo_item_ids(query, body.item_ids if body else None)
+    if (body.item_ids if body else None) is None:  # the list hides them; an explicit set is exactly itself
+        query = excluir_baneados(query)
 
     # FILTRADO POR AUDITORÍA (igual que en el listado principal)
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
@@ -1255,6 +1258,8 @@ def exportar_clasica(
     )
     query = join_color_layer(query, layer_activo)
     query = solo_item_ids(query, body.item_ids if body else None)
+    if (body.item_ids if body else None) is None:  # the list hides them; an explicit set is exactly itself
+        query = excluir_baneados(query)
 
     # FILTRADO POR AUDITORÍA (igual que en el listado principal)
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
@@ -1835,6 +1840,8 @@ def exportar_vista_actual(
         )
         query = join_color_layer(query, layer_activo)
         query = solo_item_ids(query, body.item_ids if body else None)
+        if (body.item_ids if body else None) is None:  # the list hides them; an explicit set is exactly itself
+            query = excluir_baneados(query)
 
         # Aplicar todos los filtros (reutilizar la lógica del endpoint obtener_productos)
         query = _apply_search_filter(query, search)

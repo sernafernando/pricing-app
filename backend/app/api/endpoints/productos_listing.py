@@ -20,6 +20,7 @@ from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.productos_sell_in_out import MarkupCompanions, parse_contextos_query, resolver_sell_in_out_batch
 from app.services.costo_si import columna as costo_si_columna, lote as costo_si_lote
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
+from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.tienda_sell_in_out import (
     CLAVE_GREMIO,
@@ -412,35 +413,8 @@ def listar_productos(
     if only_item_ids is not None:
         query = query.filter(ProductoERP.item_id.in_(only_item_ids))
 
-    # EXCLUIR PRODUCTOS BANEADOS
-    from app.models.producto_banlist import ProductoBanlist
-
-    # Obtener productos baneados por item_id
-    productos_baneados_item_ids = (
-        db.query(ProductoBanlist.item_id)
-        .filter(ProductoBanlist.activo == True, ProductoBanlist.item_id.isnot(None))
-        .all()
-    )
-
-    # Obtener productos baneados por EAN
-    productos_baneados_eans = (
-        db.query(ProductoBanlist.ean).filter(ProductoBanlist.activo == True, ProductoBanlist.ean.isnot(None)).all()
-    )
-
-    # Aplicar filtros de exclusión
-    filtros_ban = []
-
-    if productos_baneados_item_ids:
-        banned_ids = [pid[0] for pid in productos_baneados_item_ids]
-        filtros_ban.append(ProductoERP.item_id.in_(banned_ids))
-
-    if productos_baneados_eans:
-        banned_eans = [ean[0] for ean in productos_baneados_eans]
-        # Solo excluir por EAN si el EAN coincide Y no está vacío/null
-        filtros_ban.append(and_(ProductoERP.ean.in_(banned_eans), ProductoERP.ean.isnot(None), ProductoERP.ean != ""))
-
-    if filtros_ban:
-        query = query.filter(~or_(*filtros_ban))
+    # EXCLUIR PRODUCTOS BANEADOS (shared with stats, calcular-web-masivo and the exports)
+    query = excluir_baneados(query)
 
     # FILTRADO POR AUDITORÍA
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
@@ -1790,27 +1764,8 @@ def listar_productos_tienda(
     )
     query = join_color_layer(query, layer_activo_t)
 
-    # EXCLUIR PRODUCTOS BANEADOS
-    from app.models.producto_banlist import ProductoBanlist
-
-    productos_baneados_item_ids = (
-        db.query(ProductoBanlist.item_id)
-        .filter(ProductoBanlist.activo == True, ProductoBanlist.item_id.isnot(None))
-        .all()
-    )
-    productos_baneados_eans = (
-        db.query(ProductoBanlist.ean).filter(ProductoBanlist.activo == True, ProductoBanlist.ean.isnot(None)).all()
-    )
-
-    filtros_ban = []
-    if productos_baneados_item_ids:
-        banned_ids = [pid[0] for pid in productos_baneados_item_ids]
-        filtros_ban.append(ProductoERP.item_id.in_(banned_ids))
-    if productos_baneados_eans:
-        banned_eans = [ean[0] for ean in productos_baneados_eans]
-        filtros_ban.append(and_(ProductoERP.ean.in_(banned_eans), ProductoERP.ean.isnot(None), ProductoERP.ean != ""))
-    if filtros_ban:
-        query = query.filter(~or_(*filtros_ban))
+    # EXCLUIR PRODUCTOS BANEADOS (shared with stats, calcular-web-masivo and the exports)
+    query = excluir_baneados(query)
 
     # FILTRADO POR AUDITORÍA
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:

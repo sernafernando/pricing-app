@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func, and_, select, tuple_
+from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from typing import Optional
 from app.core.database import get_db
@@ -426,31 +427,8 @@ def obtener_stats_dinamicos(
     else:
         markup_web = ProductoPricing.markup_web_real
 
-    # EXCLUIR PRODUCTOS BANEADOS (consistente con /productos)
-    from app.models.producto_banlist import ProductoBanlist
-
-    productos_baneados_item_ids = (
-        db.query(ProductoBanlist.item_id)
-        .filter(ProductoBanlist.activo == True, ProductoBanlist.item_id.isnot(None))
-        .all()
-    )
-
-    productos_baneados_eans = (
-        db.query(ProductoBanlist.ean).filter(ProductoBanlist.activo == True, ProductoBanlist.ean.isnot(None)).all()
-    )
-
-    filtros_ban = []
-
-    if productos_baneados_item_ids:
-        banned_ids = [pid[0] for pid in productos_baneados_item_ids]
-        filtros_ban.append(ProductoERP.item_id.in_(banned_ids))
-
-    if productos_baneados_eans:
-        banned_eans = [ean[0] for ean in productos_baneados_eans]
-        filtros_ban.append(and_(ProductoERP.ean.in_(banned_eans), ProductoERP.ean.isnot(None), ProductoERP.ean != ""))
-
-    if filtros_ban:
-        query = query.filter(~or_(*filtros_ban))
+    # EXCLUIR PRODUCTOS BANEADOS (the list's own exclusion, app.services.producto_banlist_filtro)
+    query = excluir_baneados(query)
 
     # FILTRADO POR AUDITORÍA
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
