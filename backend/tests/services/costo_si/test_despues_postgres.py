@@ -16,6 +16,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.services.costo_si import despues, queue
+from app.services.costo_si.fuentes import ZONA
 from tests.services.costo_si import _world as w
 
 pytestmark = pytest.mark.postgres
@@ -186,6 +187,10 @@ def _combo(engine: Engine) -> None:
     w.run(engine, "DELETE FROM despues_probe")
 
 
+def _hoy() -> date:
+    return datetime.now(ZONA).date()
+
+
 def _encolar_combo(engine: Engine) -> None:
     with sessionmaker(bind=engine)() as db:
         queue.encolar_combos(db, [(COMBO, 5502)])
@@ -193,8 +198,9 @@ def _encolar_combo(engine: Engine) -> None:
 
 
 def test_a_bill_of_materials_change_dispatches_the_combo_follow_ups_once(engine: Engine) -> None:
-    """`combos.store.apply` queues the combo with `bom_desde`: its recompute stores nothing (S11), so the drain
-    dispatches what follows from that date, once, as for a component whose history changed."""
+    """`combos.store.apply` queues the combo with `bom_desde` = today: its recompute stores nothing (S11), so the
+    drain dispatches what follows from today, once; a bill of materials has no history, so a sale before today keeps
+    its cost (owner L0212-gbp-18)."""
     despues.registrar("a", _probe("a"))
     _combo(engine)
 
@@ -202,7 +208,7 @@ def test_a_bill_of_materials_change_dispatches_the_combo_follow_ups_once(engine:
     _encolar_combo(engine)
     _drenar(engine)
 
-    assert w.rows(engine, "SELECT item_id, desde, nombre FROM despues_probe") == [(COMBO, date(2026, 10, 1), "a")]
+    assert w.rows(engine, "SELECT item_id, desde, nombre FROM despues_probe") == [(COMBO, _hoy(), "a")]
     assert w.encolados(engine) == []
 
 
@@ -229,6 +235,6 @@ def test_the_daily_pass_keeps_a_queued_combo_bill_of_materials_date(engine: Engi
         queue.encolar_vigentes(db)
         db.commit()
 
-    assert w.rows(engine, "SELECT bom_desde FROM costo_si_dirty WHERE item_id = :c", c=COMBO) == [(date(2026, 10, 1),)]
+    assert w.rows(engine, "SELECT bom_desde FROM costo_si_dirty WHERE item_id = :c", c=COMBO) == [(_hoy(),)]
     _drenar(engine)
-    assert w.rows(engine, "SELECT item_id, desde FROM despues_probe") == [(COMBO, date(2026, 10, 1))]
+    assert w.rows(engine, "SELECT item_id, desde FROM despues_probe") == [(COMBO, _hoy())]

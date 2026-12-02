@@ -20,9 +20,9 @@ channel `sell.drain` already listens on; the drain recomputes them after the sal
   ERP"): its product, from the row's day; every product resets from a manual row's timestamp (L23, L62).
 
 - a combo's bill of materials (`combos.store.apply`, every `combos.sync`): a combo's costo SI is its components' sum
-  read with the CURRENT bill of materials on every date, so a changed combo is queued with `bom_desde`, the first
-  date any of its components (removed, current or nested) has a costo SI step, or `fuentes.INICIO_SIN_SELL_IN`
-  without one (`encolar_combos`). Its recompute stores nothing (S11), so the drain dispatches its follow-ups from
+  read with the CURRENT bill of materials on every date, so a changed combo is queued with `bom_desde` = today (ART):
+  a bill of materials has no history, its change is effective today and never re-costs an earlier sale (owner
+  L0212-gbp-18) (`encolar_combos`). Its recompute stores nothing (S11), so the drain dispatches its follow-ups from
   `bom_desde` (`drenar`). A combo queued by anything else (a brand bonus, a list cost row, the daily pass) carries no
   `bom_desde` and dispatches nothing: its components' own changes already reach it (`lote.combos_con`).
 
@@ -464,23 +464,9 @@ def encolar_vigentes(db: Session) -> int:
 LOCK_TIMEOUT_COMBOS = "5s"
 
 _ENCOLAR_COMBOS_SQL = text("""
-    WITH RECURSIVE pares (combo, componente, nivel) AS (
-        SELECT v.combo, v.componente, 1 FROM unnest(CAST(:c AS integer[]), CAST(:k AS integer[])) AS v(combo, componente)
-        UNION
-        SELECT cc.combo_item_id, cc.componente_item_id, 1 FROM combo_componentes cc
-        WHERE cc.combo_item_id = ANY(CAST(:c AS integer[]))
-        UNION
-        SELECT p.combo, cc.componente_item_id, p.nivel + 1 FROM pares p
-        JOIN combo_componentes cc ON cc.combo_item_id = p.componente
-        WHERE p.nivel < :niveles
-    ),
-    desdes AS (
-        SELECT p.combo, COALESCE(min(s.fecha), CAST(:inicio AS date)) AS bom_desde
-        FROM pares p LEFT JOIN costo_si_pasos s ON s.item_id = p.componente
-        GROUP BY p.combo
-    ),
-    encolados AS (
-        INSERT INTO costo_si_dirty (item_id, desde, bom_desde) SELECT combo, NULL, bom_desde FROM desdes
+    WITH encolados AS (
+        INSERT INTO costo_si_dirty (item_id, desde, bom_desde)
+        SELECT DISTINCT combo, CAST(NULL AS date), CAST(:hoy AS date) FROM unnest(CAST(:c AS integer[])) AS v(combo)
         ON CONFLICT (item_id) DO UPDATE
         SET bom_desde = LEAST(COALESCE(costo_si_dirty.bom_desde, EXCLUDED.bom_desde), EXCLUDED.bom_desde),
             enqueued_at = now(), attempts = 0, last_error = NULL
@@ -492,23 +478,18 @@ _ENCOLAR_COMBOS_SQL = text("""
 
 def encolar_combos(db: Session, pares: Iterable[Tuple[int, int]]) -> int:
     """Queues every combo of `pares` (`(combo, component)`: the rows a bill-of-materials change wrote, removed ones
-    included) with `bom_desde`: the first date any of its components has a costo SI step, counting the removed ones,
-    the ones it has now and their nested components (`lote.MAX_NIVELES`), so both the old and the new sum are covered.
-    Without any step, `fuentes.INICIO_SIN_SELL_IN`, where every costo SI starts (L21). One row per combo, the earliest
-    date wins; an already queued row keeps its `desde`. Waits at most `LOCK_TIMEOUT_COMBOS` for a row the drain holds,
-    then raises (the caller rolls back and retries). Wakes the drain. Does not commit; returns the combos queued."""
-    from app.services.costo_si import fuentes, lote
+    included) with `bom_desde` = today (ART): a bill of materials has no history, so its change is effective today and
+    only re-costs the combo's sales from today on; a sale before it keeps the cost of the day it was sold (owner
+    L0212-gbp-18: "lo que puede pasar es que si hoy cambia el costo me recalcules una venta de ayer"). One row per
+    combo, the earliest date wins; an already queued row keeps its `desde`. Waits at most `LOCK_TIMEOUT_COMBOS` for a
+    row the drain holds, then raises (the caller rolls back and retries). Wakes the drain. Does not commit; returns the
+    combos queued."""
+    from app.services.costo_si import fuentes  # costo SI reads the combos package: import at call
 
-    filas = sorted({(int(c), int(k)) for c, k in pares})
-    if not filas:
+    combos = sorted({int(c) for c, _ in pares})
+    if not combos:
         return 0
-    combos, componentes = zip(*filas)
-    params = {
-        "c": list(combos),
-        "k": list(componentes),
-        "niveles": lote.MAX_NIVELES,
-        "inicio": fuentes.INICIO_SIN_SELL_IN,
-    }
+    params = {"c": combos, "hoy": datetime.now(fuentes.ZONA).date()}
     previo = db.execute(text("SHOW lock_timeout")).scalar()
     db.execute(text("SELECT set_config('lock_timeout', :t, true)"), {"t": LOCK_TIMEOUT_COMBOS})
     encolados = db.execute(_ENCOLAR_COMBOS_SQL, params).scalar() or 0

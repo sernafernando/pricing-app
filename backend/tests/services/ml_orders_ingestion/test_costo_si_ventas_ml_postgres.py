@@ -588,3 +588,37 @@ def test_the_callback_module_registers_itself_on_import() -> None:
     despues._cargar()
     assert despues._CALLBACKS["ml_ventas"] is ml_ventas.encolar
     assert costeo_service.FUENTE_COSTO_SI_PUB == "costo_si_pub"
+
+
+# --- C: only a change effective on/before the sale date (owner L0212-gbp-18), never by cents ---------------------
+
+
+def test_a_costo_si_change_effective_after_the_sale_never_refreezes_it(engine: Engine) -> None:
+    """A step effective 10-25 (later than the 10-20 sale): neither its follow-up from 10-25 nor the daily full pass
+    rewrites the sale; a sale from 10-25 on takes it."""
+    _mundo(engine)
+    venta = _vender(engine, A, _art(2026, 10, 20, 10))
+    antes = _fila(engine, venta)
+    _paso(engine, A, 2, date(2026, 10, 25), "30.00000")
+    nueva = _vender(engine, A, _art(2026, 10, 26, 10))
+
+    assert _recongelar(engine, A, date(2026, 10, 25)) == 0
+    assert _recongelar(engine, A, None) == 0
+
+    assert _fila(engine, venta) == antes
+    assert _fila(engine, nueva)[4] == D("36000.0000")
+    assert w.rows(engine, "SELECT 1 FROM ml_order_item_costos_backups") == []
+
+
+def test_a_recompute_landing_on_the_same_costo_si_by_cents_refreezes_nothing(engine: Engine) -> None:
+    """handoffs/costo-ml-cambios-post-rollout.md: 22.7531 -> 22.7527 USD at the same rate re-froze rows by cents every
+    morning. Within 0.01 % of the frozen cost in the cost currency, at the same rate, the row stays: no backup."""
+    _mundo(engine)
+    venta = _vender(engine, A, _art(2026, 10, 20, 10))
+    antes = _fila(engine, venta)
+    w.run(engine, "UPDATE costo_si_pasos SET promedio_usd = 22.7566 WHERE item_id = :i AND orden = 1", i=A)
+
+    assert _recongelar(engine, A, None) == 0
+
+    assert _fila(engine, venta) == antes
+    assert w.rows(engine, "SELECT 1 FROM ml_order_item_costos_backups") == []
