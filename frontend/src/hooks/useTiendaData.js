@@ -17,6 +17,8 @@ import { withSelectedBrands } from '../utils/brandOptions';
  * @param {boolean} params.puedeVerWebTarjeta - Permiso `tienda.ver_web_tarjeta`.
  *   Cuando es false no se pide `markup_web_tarjeta`: la columna no se renderiza,
  *   así que el request no tendría consumidor.
+ * @param {boolean} [params.esperarLista] The listing and its stats wait (the new view is deciding its remembered
+ *   preset, tienda-a-pubml S8): the first request already carries the preset's filters instead of going out twice.
  */
 export function useTiendaData({
   construirFiltrosParams,
@@ -27,6 +29,7 @@ export function useTiendaData({
   filters,
   showToast,
   puedeVerWebTarjeta,
+  esperarLista = false,
 }) {
   // === ESTADO: Productos y carga principal ===
   const [productos, setProductos] = useState([]);
@@ -194,10 +197,21 @@ export function useTiendaData({
 
   // === useEffects DE CARGA ===
 
+  // While `esperarLista` holds (the new view is still deciding its remembered preset), a load that would go out is
+  // only noted; when the wait ends, one load goes out with the filters as they are then. A wait that held back
+  // nothing loads nothing.
+  const productosRetenidos = useRef(false);
+  const statsRetenidas = useRef(false);
+
   // Cargar productos cuando cambian filtros/paginación/ordenamiento
   // Not before the link's filters are in state: that first request would be the unfiltered list.
   useEffect(() => {
     if (!filters.filtrosInicializados) return;
+    if (esperarLista) {
+      productosRetenidos.current = true;
+      return;
+    }
+    productosRetenidos.current = false;
     cargarProductos();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -217,6 +231,11 @@ export function useTiendaData({
   // Cargar stats cuando cambian filtros
   useEffect(() => {
     if (!filters.filtrosInicializados) return;
+    if (esperarLista) {
+      statsRetenidas.current = true;
+      return;
+    }
+    statsRetenidas.current = false;
     cargarStats();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -232,6 +251,20 @@ export function useTiendaData({
     filters.pmsSeleccionados, filters.filtroMLA, filters.filtroEstadoMLA,
     filters.filtroNuevos,
   ]);
+
+  // The wait is over: the loads it held back go out once, already with the preset's filters.
+  useEffect(() => {
+    if (esperarLista) return;
+    if (productosRetenidos.current) {
+      productosRetenidos.current = false;
+      cargarProductos();
+    }
+    if (statsRetenidas.current) {
+      statsRetenidas.current = false;
+      cargarStats();
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [esperarLista]);
 
   // Cargar marcas/subcats por PM
   useEffect(() => {

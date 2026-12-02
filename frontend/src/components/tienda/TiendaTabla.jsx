@@ -7,6 +7,7 @@
  *
  * Everything here lives only while the new view is on: the old table asks for no layout and no presets.
  */
+import { useEffect } from 'react';
 import { Rows4 } from 'lucide-react';
 import { ColumnPicker, TableShell } from '../kit';
 import PresetMenu from '../publicacionesMl/presets/PresetMenu';
@@ -54,20 +55,25 @@ function tonoDeFila(producto) {
  * @param {Record<string, string>} props.presetParams The page's filter params of the URL (`useTiendaFilters`).
  * @param {(params: Record<string, string>) => void} props.aplicarPresetParams Sets the page's filters from them.
  * @param {boolean} props.puedeCompartirPresets `tienda.presets_compartidos`: saving a shared preset is offered.
+ * @param {(pendiente: boolean) => void} [props.onPresetPendiente] Told while the remembered preset may still set the
+ *   page's filters: the page holds its listing until then, so it asks for the rows once.
  */
 export default function TiendaTabla({
-  productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets,
+  productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets, onPresetPendiente,
 }) {
   const layoutStore = useLayoutStore(TIENDA_VISTA);
   const presets = usePresets(TIENDA_VISTA);
   // The remembered preset gives its filters unless the link brought some ("gana el link", like Publicaciones ML).
-  usePresetEntry({
+  const { pending: presetPendiente } = usePresetEntry({
     vista: TIENDA_VISTA,
     store: layoutStore,
     presets,
     hasListParams: Object.keys(presetParams).length > 0,
     applyPresetParams: aplicarPresetParams,
   });
+  useEffect(() => {
+    onPresetPendiente?.(presetPendiente);
+  }, [presetPendiente, onPresetPendiente]);
   const { dense, toggleDense } = useRowDensity(DENSITY_KEY);
 
   const columns = buildTiendaColumns({ ...ctx, productos });
