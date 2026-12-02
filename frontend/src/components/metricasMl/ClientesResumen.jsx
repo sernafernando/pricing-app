@@ -77,7 +77,18 @@ function columnas({ costo, conIva, desde }) {
   const numero = (key, header, render, sortValue) => ({ key, header, sortable: true, align: 'right', fit: true, render, sortValue });
   const dato = (key, header, render = (row) => texto(row[key])) => ({ key, header, sortable: true, fit: true, render });
   return [
-    { key: 'nombre', header: 'Cliente', sortable: true, width: 130, render: (row) => row.nombre },
+    {
+      key: 'nombre',
+      header: 'Cliente',
+      sortable: true,
+      width: 125,
+      // One line: a long name is cut, the whole of it in the tooltip.
+      render: (row) => (
+        <span className={styles.nombre} title={row.nombre}>
+          {row.nombre}
+        </span>
+      ),
+    },
     dato('vendedores', 'Vendedor', (row) => <Vendedores row={row} />),
     numero('unidades', 'Unidades', (row) => formatUnits(row.unidades)),
     numero('venta', `Venta ${ivaTexto(conIva)}`, (row) => money(row[ventaKey(conIva)]), (row) => row[ventaKey(conIva)]),
@@ -86,7 +97,18 @@ function columnas({ costo, conIva, desde }) {
     dato('ultima_compra', 'Última compra', (row) => fecha(row.ultima_compra)),
     numero('dias_sin_comprar', 'Sin comprar', (row) => <SinComprar row={row} />),
     dato('atrasado', 'Atrasado', (row) => (row.atrasado ? <strong className={styles.late}>Sí</strong> : '—')),
-    numero('variacion_pct', 'Variación', (row) => formatDeltaPct(row.variacion_pct)),
+    {
+      ...numero('variacion_pct', 'Variación', (row) => formatDeltaPct(row.variacion_pct)),
+      // A customer with nothing in the previous period (or a period before the first loaded data) has no change.
+      header: desde ? (
+        <span className={styles.hint} title={`Contra el período anterior. Hay datos desde ${fecha(desde)}`}>
+          Variación
+        </span>
+      ) : (
+        'Variación'
+      ),
+      label: 'Variación',
+    },
     dato('cuit', 'CUIT'),
     dato('condicion_iva', 'Condición IVA'),
     dato('razon_social', 'Razón social'),

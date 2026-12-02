@@ -98,10 +98,14 @@ describe('ClientesResumen', () => {
       expect(header(name)).toBeNull();
     }
     const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
+    // A long name stays on one line, cut, the whole name in its tooltip.
+    expect(within(a).getByTitle('CLIENTE A')).toHaveTextContent('CLIENTE A');
     // Several salespeople: the first and how many more, every one in the tooltip.
     expect(within(a).getByTitle('Vendedor Dos, Vendedora Uno')).toHaveTextContent('Vendedor Dos +1');
     expect(within(a).getByText('20/09/2026')).toBeInTheDocument();
     expect(within(a).getByText('▲ +200,0%')).toBeInTheDocument();
+    // Without data in the previous period a customer has no change: the header says since when there is data.
+    expect(within(header('Variación')).getByTitle('Contra el período anterior. Hay datos desde 20/08/2026')).toBeInTheDocument();
     const b = screen.getByRole('cell', { name: 'CLIENTE B' }).closest('tr');
     // Late for its rhythm: Sin comprar says so (its own Atrasado column is in the picker).
     expect(within(b).getByTitle('Atrasado: suele comprar cada 2 días')).toHaveTextContent('27 d');

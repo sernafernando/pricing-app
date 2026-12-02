@@ -103,3 +103,10 @@
   color: var(--cf-text-primary);
   overflow-wrap: anywhere;
 }
+
+.nombre {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
