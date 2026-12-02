@@ -13,6 +13,7 @@ import httpx
 
 LIDS_PAGE = 500
 CONTACTS_PAGE = 500
+MAX_PAGES = 200  # 100,000 rows per listing: far above a phone's contacts; a server ignoring `offset` stops here
 
 
 class WahaError(Exception):
@@ -52,8 +53,15 @@ class WahaClient:
         raise WahaError(what, kind="InvalidJSON")
 
     def messages_page(self, session: str, *, since: Optional[int], limit: int, offset: int) -> list[dict[str, Any]]:
-        """One page of every chat's messages, media not downloaded; `since` = epoch seconds (inclusive)."""
-        params: dict[str, Any] = {"limit": limit, "offset": offset, "downloadMedia": "false"}
+        """One page of every chat's messages, oldest first, media not downloaded; `since` = epoch seconds (inclusive)."""
+        # oldest first (WAHA's default is newest first): new messages land after the offset a resumed pass holds
+        params: dict[str, Any] = {
+            "limit": limit,
+            "offset": offset,
+            "downloadMedia": "false",
+            "sortBy": "timestamp",
+            "sortOrder": "asc",
+        }
         if since is not None:
             params["filter.timestamp.gte"] = since
         return self._get("messages", f"/api/{quote(session)}/chats/all/messages", params) or []
@@ -62,7 +70,7 @@ class WahaClient:
         """WhatsApp's hidden ids (`…@lid`) to phone digits, every mapping the session knows."""
         out: dict[str, str] = {}
         offset = 0
-        while True:
+        for _ in range(MAX_PAGES):
             page = self._get("lids", f"/api/{quote(session)}/lids", {"limit": LIDS_PAGE, "offset": offset}) or []
             for row in page:
                 if row.get("lid") and row.get("pn"):
@@ -70,13 +78,14 @@ class WahaClient:
             if len(page) < LIDS_PAGE:
                 return out
             offset += len(page)
+        raise WahaError("lids", kind="TooManyPages")
 
     def contacts(self, session: str) -> dict[str, str]:
         """Each contact's id (`…@lid` or `…@c.us`) to its name: the one the seller saved, else the contact's WhatsApp
         profile name. Contacts with neither are left out."""
         out: dict[str, str] = {}
         offset = 0
-        while True:
+        for _ in range(MAX_PAGES):
             params = {"session": session, "limit": CONTACTS_PAGE, "offset": offset}
             page = self._get("contacts", "/api/contacts/all", params) or []
             for row in page:
@@ -86,3 +95,4 @@ class WahaClient:
             if len(page) < CONTACTS_PAGE:
                 return out
             offset += len(page)
+        raise WahaError("contacts", kind="TooManyPages")

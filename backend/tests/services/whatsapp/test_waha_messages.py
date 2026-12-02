@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from app.services.whatsapp.messages import map_message, unresolved_lids
-from app.services.whatsapp.waha_client import WahaClient, WahaError
+from app.services.whatsapp.waha_client import MAX_PAGES, WahaClient, WahaError
 from tests.services.whatsapp import waha_payloads as p
 
 LID_TO_PHONE = {p.CUSTOMER_LID: p.CUSTOMER_PHONE}
@@ -94,6 +94,8 @@ class TestWahaClient:
             "limit": "1000",
             "offset": "2000",
             "downloadMedia": "false",
+            "sortBy": "timestamp",
+            "sortOrder": "asc",
             "filter.timestamp.gte": "1796000000",
         }
         assert req.headers["X-Api-Key"] == "secret-key-123"
@@ -137,6 +139,21 @@ class TestWahaClient:
         assert contacts[p.CUSTOMER_LID] == p.CUSTOMER_PUSHNAME
         assert contacts[f"{p.OTHER_PHONE}@c.us"] == p.SAVED_NAME
         assert p.UNMAPPED_LID not in contacts
+
+    @pytest.mark.parametrize("call", ["lids", "contacts"])
+    def test_a_listing_that_never_ends_stops_at_the_page_cap(self, call: str) -> None:
+        """A server that ignores `offset` (always a full page) must not loop forever."""
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            row = {"lid": "1@lid", "pn": "5491100000001@c.us"} if call == "lids" else {"id": "1@lid", "name": "x"}
+            return httpx.Response(200, json=[row] * 500)
+
+        with pytest.raises(WahaError) as err:
+            getattr(_client(handler), call)("Ventas_General")
+        assert str(err.value) == f"WAHA {call}: TooManyPages"
+        assert len(calls) == MAX_PAGES
 
     def test_close_releases_the_connection_pool(self) -> None:
         client = _client(lambda r: httpx.Response(200, json=[]))
