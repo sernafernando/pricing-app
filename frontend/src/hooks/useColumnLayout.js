@@ -81,17 +81,37 @@ function withLegacy(vista, columns) {
   return seeded?.widths ? seeded : layout;
 }
 
-const NOT_LOADED = { columns: null, presetId: null, loaded: false };
+const NOT_LOADED = { columns: null, presetId: null, opciones: {}, loaded: false };
 
 /**
- * `{ loaded, columns, presetId, save(columns, presetId, { immediate, persist }) }` of `vista`. `save` shows at once
- * and is written after `SAVE_DELAY_MS` (right away with `immediate`; never with `persist: false`); a save still
- * waiting goes to its own view when the view changes or the page closes. A failed load or save is no error on
- * screen: the view shows its defaults, or the choice lasts until the reload.
+ * A view's display choices that are not columns (metricas-fuera-iva: Métricas' "Con IVA"), as the server keeps them
+ * inside the layout (`columns.opciones`). Only booleans; anything else is dropped.
+ */
+function readOpciones(raw) {
+  const opciones = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return Object.fromEntries(Object.entries(opciones).filter(([, value]) => typeof value === 'boolean'));
+}
+
+/** The layout as the server takes it: the columns plus the options, which need columns to travel with (the view's
+ * defaults when none were saved). Without options, exactly the columns. */
+function withOpciones(columns, opciones) {
+  if (Object.keys(opciones).length === 0) return columns;
+  return { ...(columns ?? { visibility: {}, order: [] }), opciones };
+}
+
+/**
+ * `{ loaded, columns, presetId, save(columns, presetId, { immediate, persist }), opciones, saveOpciones(opciones) }` of
+ * `vista`. `save` shows at once and is written after `SAVE_DELAY_MS` (right away with `immediate`; never with
+ * `persist: false`); a save still waiting goes to its own view when the view changes or the page closes. `opciones`
+ * (display choices that are not columns) ride along with every save, so a column change or "Restablecer" keeps them;
+ * `saveOpciones` shows and writes them right away. A failed load or save is no error on screen: the view shows its
+ * defaults, or the choice lasts until the reload.
  */
 export function useLayoutStore(vista) {
   const [state, setState] = useState({ vista: null, ...NOT_LOADED });
   const pending = useRef(null);
+  // What the saves read: the options shown right now (a save never waits for a render to know them).
+  const opcionesRef = useRef({});
 
   const flush = useCallback(() => {
     const waiting = pending.current;
@@ -103,6 +123,8 @@ export function useLayoutStore(vista) {
 
   useEffect(() => {
     let cancelled = false;
+    // Another view's options never travel with this one's saves.
+    opcionesRef.current = {};
     mlPublicationsPresetsAPI
       .getLayout(vista)
       .then((data) => {
@@ -110,16 +132,20 @@ export function useLayoutStore(vista) {
         const presetId = Number.isInteger(data?.preset_activo_id) ? data.preset_activo_id : null;
         const server = sanitizeLayout(data?.columns);
         const columns = withLegacy(vista, server);
-        setState({ vista, columns, presetId, loaded: true });
+        const opciones = readOpciones(data?.columns?.opciones);
+        opcionesRef.current = opciones;
+        setState({ vista, columns, presetId, opciones, loaded: true });
         if (columns?.widths && !server?.widths) {
           mlPublicationsPresetsAPI
-            .saveLayout(vista, { columns, preset_activo_id: presetId })
+            .saveLayout(vista, { columns: withOpciones(columns, opciones), preset_activo_id: presetId })
             .then(() => markLegacyWidthsMoved(vista))
             .catch(() => {});
         }
       })
       .catch(() => {
-        if (!cancelled) setState({ vista, columns: withLegacy(vista, null), presetId: null, loaded: true });
+        if (cancelled) return;
+        opcionesRef.current = {};
+        setState({ vista, columns: withLegacy(vista, null), presetId: null, opciones: {}, loaded: true });
       });
     return () => {
       cancelled = true;
@@ -129,19 +155,36 @@ export function useLayoutStore(vista) {
 
   const save = useCallback(
     (columns, presetId, { immediate = false, persist = true } = {}) => {
-      setState({ vista, columns, presetId, loaded: true });
+      const opciones = opcionesRef.current;
+      setState({ vista, columns, presetId, opciones, loaded: true });
       if (!persist) return;
       if (pending.current) clearTimeout(pending.current.timer);
-      pending.current = { vista, body: { columns, preset_activo_id: presetId }, timer: setTimeout(flush, SAVE_DELAY_MS) };
+      pending.current = {
+        vista,
+        body: { columns: withOpciones(columns, opciones), preset_activo_id: presetId },
+        timer: setTimeout(flush, SAVE_DELAY_MS),
+      };
       if (immediate) flush();
     },
     [vista, flush],
   );
 
   const current = state.vista === vista ? state : NOT_LOADED;
-  const { loaded, columns, presetId } = current;
+  const { loaded, columns, presetId, opciones } = current;
+
+  const saveOpciones = useCallback(
+    (next) => {
+      opcionesRef.current = readOpciones({ ...opcionesRef.current, ...next });
+      save(columns, presetId, { immediate: true });
+    },
+    [save, columns, presetId],
+  );
+
   // Stable while nothing changes, so what is read over it can be memoized.
-  return useMemo(() => ({ vista, loaded, columns, presetId, save }), [vista, loaded, columns, presetId, save]);
+  return useMemo(
+    () => ({ vista, loaded, columns, presetId, save, opciones, saveOpciones }),
+    [vista, loaded, columns, presetId, save, opciones, saveOpciones],
+  );
 }
 
 /**

@@ -1,6 +1,7 @@
 import { chainHeader } from '../../utils/metricasMlLevels';
 import { TP_MARKUP_HINT } from '../../utils/metricasMlTp';
 import { COSTO_LABELS } from '../../utils/metricasMlCanal';
+import { ivaLabel } from '../../utils/metricasMlIva';
 
 // The picker's dimensions live with the levels, shared with Publicaciones ML.
 export { DIMENSION_OPTIONS } from '../../utils/metricasMlLevels';
@@ -67,6 +68,8 @@ export function buildBoardColumns({
   costosTp = false,
   canal = 'ml',
   costo = 'costo_d',
+  // Por fuera: whether its Facturado shows the Venta with VAT (metricas-fuera-iva; default without).
+  conIva = false,
 }) {
   const showTp = tpOn || tpSolo;
   const markupHeader = tpSolo ? 'Markup TP' : 'Markup act.';
@@ -87,7 +90,7 @@ export function buildBoardColumns({
     { id: 'markup_delta', group: 'markup', header: 'vs anterior' },
     { id: 'markup_trend', group: 'markup', header: 'Tendencia 90D' },
     { id: 'markup_range', group: 'markup', header: 'Mín / Máx 90D' },
-    { id: 'gross', group: 'resultado', header: `Facturado ${periodLabel}` },
+    { id: 'gross', group: 'resultado', header: canal === 'fuera' ? `Facturado ${periodLabel} ${ivaLabel(conIva)}` : `Facturado ${periodLabel}` },
     ...(tpSolo ? [] : [{ id: 'total_gauss', group: 'resultado', header: 'Total Gauss' }]),
     // Por fuera only: the cost Total Gauss subtracts, named after the cost selector (mockup 2). Todo keeps mockup 1's
     // Facturado + Total Gauss, so the Rotación columns stay on screen.

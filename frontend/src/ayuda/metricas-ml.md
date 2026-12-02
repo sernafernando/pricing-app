@@ -22,6 +22,7 @@ Con **Por fuera** o **Todo** aparecen:
 
 - **Costo por fuera**: **Costo D** (por defecto, Precio Costo × 1,065) o **Costo** (el Precio Costo del PDF). Cambia el costo, el Total Gauss y el markup de las ventas por fuera. ML usa su costo de siempre.
 - **Empresa** y **Vendedor**: filtran las ventas por fuera. En **Todo** no filtran las de ML.
+- **Con IVA** (solo en **Por fuera**): por defecto **Facturado** (tarjeta, ticket promedio y columna), **Ventas por día** y las líneas sin producto se ven **sin IVA**; con el botón prendido, con IVA. Queda guardado para tu usuario. Total Gauss, costos y markup son siempre sin IVA y no cambian. **Todo** muestra el Facturado de siempre (el de ML no tiene versión sin IVA).
 - La alerta **Sin producto**: las líneas del PDF cuyo artículo no está en el catálogo. Suman a la venta, pero no tienen marca, PM ni markup.
 
 Con **Por fuera** se ocultan Tienda ML, Publicación, Publicidad, Costos TP, Por tipo de envío y Agrupar por Publicación, porque no existen fuera de Mercado Libre. En **Todo** siguen a la vista y filtran solo las ventas de ML.
