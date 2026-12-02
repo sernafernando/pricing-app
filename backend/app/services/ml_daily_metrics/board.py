@@ -723,6 +723,21 @@ class Kpis:
 
 
 @dataclass
+class VendedorResumen:
+    """One row of "Resumen por vendedor" (`Board.fuera_por_vendedor`); `vendedor` None = the total of them all."""
+
+    vendedor: Optional[str]
+    operaciones: int
+    unidades: Decimal
+    clientes: int
+    consumidor_final_operaciones: int
+    ventas_sin_iva: Decimal
+    ventas_con_iva: Decimal
+    costo: Decimal
+    total_gauss: Decimal
+
+
+@dataclass
 class FueraKpis:
     """The "Por fuera" KPI block (vpf-metricas-canal-fe C3, `Board.fuera_kpis`): over the fuera lines of the period
     of the rows the board keeps."""
@@ -3075,6 +3090,49 @@ class Board:
             self.fuera_scope, sqlite=self.sqlite, ranges=[day_bounds(f.date_from, f.date_to)]
         )
         return {vendedor: int(n) for vendedor, n in self.db.execute(query)}
+
+    def fuera_por_vendedor(self) -> Tuple[List[VendedorResumen], VendedorResumen]:
+        """ "Resumen por vendedor" (vpf-vendedores-multi L1/L2): the fuera lines of the period of the rows the board
+        keeps, by salesperson, and their total, where a document and a customer count ONCE (a customer who bought from
+        two salespeople is one customer overall). Two statements."""
+        f = self.f
+        joined, fp = self._members("", narrow=True)
+        lines = fuera.fuera_vendedor_lines(
+            self.fuera_scope, sqlite=self.sqlite, ranges=[day_bounds(f.date_from, f.date_to)]
+        ).subquery("fuera_vendedor_lines")
+        kept = (
+            select(*lines.c)
+            .select_from(joined)
+            .join(lines, and_(lines.c.product == fp.c.product, lines.c.mla == fp.c.mla))
+            .subquery("fuera_vendedor_kept")
+        )
+        columns = (
+            func.count(func.distinct(kept.c.operacion_id)).label("operaciones"),
+            func.coalesce(func.sum(kept.c.qty), 0).label("unidades"),
+            func.count(func.distinct(kept.c.cliente)).label("clientes"),
+            func.count(func.distinct(case((kept.c.consumidor_final, kept.c.operacion_id)))).label("cf"),
+            *(
+                func.coalesce(func.sum(kept.c[name]), 0).label(name)
+                for name in ("venta_sin_iva", "gross", "costo", "margin")
+            ),
+        )
+
+        def shaped(vendedor: Optional[str], r: Any) -> VendedorResumen:
+            return VendedorResumen(
+                vendedor=vendedor,
+                operaciones=int(r.operaciones),
+                unidades=Decimal(str(r.unidades)),
+                clientes=int(r.clientes),
+                consumidor_final_operaciones=int(r.cf),
+                ventas_sin_iva=cents(r.venta_sin_iva),
+                ventas_con_iva=cents(r.gross),
+                costo=cents(r.costo),
+                total_gauss=cents(r.margin),
+            )
+
+        rows = self.db.execute(select(kept.c.vendedor, *columns).group_by(kept.c.vendedor).order_by(kept.c.vendedor))
+        total = self.db.execute(select(*columns)).one()
+        return [shaped(r.vendedor, r) for r in rows], shaped(None, total)
 
     def fuera_kpis(self) -> FueraKpis:
         """The "Por fuera" KPI block (C3 `kpis.fuera`) over the fuera lines of the period of the rows the board keeps:
