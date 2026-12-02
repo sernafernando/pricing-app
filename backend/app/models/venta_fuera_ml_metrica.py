@@ -86,6 +86,10 @@ class VentaFueraMLMetrica(Base):
     es_combo = Column(Boolean, default=False)
     combo_group_id = Column(BigInteger, index=True)
 
+    # Post-write guard (live-GBP study §8.3): set when the document's rows do not add up to its GBP lines; readers
+    # leave the row out. Cleared when the document adds up again.
+    agregado_no_cuadra_at = Column(DateTime(timezone=True), nullable=True)
+
     # Auditoría
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
