@@ -28,6 +28,17 @@ En la tabla nueva, arriba a la derecha:
 
 El teclado funciona en las dos tablas, con las mismas teclas: **Enter** activa la navegación, las flechas mueven la celda activa, **Enter** o **Espacio** editan, **0** a **7** ponen un color, **R**/**W**/**O** cambian rebate, web transferencia y out of cards, y **Shift+↑/↓** suma filas a la selección. En la tabla nueva las flechas recorren las columnas de precio que ves, en el orden en que las tenés. **?** muestra todos los atajos.
 
+En la tabla nueva, un clic en un producto (en el código, la descripción, la marca, el stock o un costo; un clic en un precio lo edita) abre su **panel** al costado, como en Publicaciones ML. Tiene estas pestañas:
+
+- **Precios** (la primera): cada precio con todo su detalle, el que **Filas finas** esconde: Precio Clásica con su c/ SO y el bloque de Rebate (precio, markup, c/ SO, En cards / Out of Cards), Sugerido, Gremio (en pesos y en dólares), Web Transf., Web Tarjeta (si tenés permiso) y las cuotas 3, 6, 9 y 12. Se editan igual que en la tabla y con los mismos permisos.
+- **Producto**: código, descripción, marca, categoría, subcategoría, PM (el de su marca y categoría), estado, color (lo podés cambiar acá) y Costo / Costo SI.
+- **Stock y compras**: el stock y las últimas compras (si tenés permiso para verlas).
+- **Historial**: los cambios del producto, los mismos de **Ver historial de cambios**.
+- **Acciones**: los botones que en la tabla de siempre están en la columna **Acciones** (información, detalle de pricing, historial, configuración de cuotas, color y banlist), cada uno con su permiso. La tabla nueva no tiene esa columna.
+- **Publicaciones ML**: las publicaciones del producto en Mercado Libre, solo para ver (si tenés permiso para la información de Mercado Libre). Muestra lo que el sistema tiene guardado (estado, lista, precio y catálogo), sin consultar a Mercado Libre, así abre al instante.
+
+Con el teclado, en la navegación, **P** abre o cierra el panel de la fila marcada; con el panel abierto, **↑** y **↓** pasan al producto anterior o siguiente (en la misma pestaña). La **X** o **Esc** cierran el panel (si está abierto el **Historial de Cambios** encima, **Esc** cierra primero ese historial); en el celular el panel ocupa toda la pantalla y **‹ Tienda** vuelve a la lista.
+
 Las columnas, los anchos y el último preset se guardan en tu usuario (los ves igual desde otra computadora); **Filas finas**, en este navegador.
 
 ## Filtros y columnas

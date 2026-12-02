@@ -9,7 +9,6 @@ import {
 import { SugeridoCell } from './SugeridoCell';
 import { GremioCell } from './GremioCell';
 import { WebTransfCell } from './WebTransfCell';
-import { AccionesCell } from './AccionesCell';
 
 const CUOTAS = ['3', '6', '9', '12'];
 
@@ -112,7 +111,5 @@ export function buildTiendaColumns(ctx) {
     ...(puedeVerWebTarjeta ? [price('web_tarjeta', 'Web Tarjeta', 'Web', (p) => <WebTarjetaCell p={p} ctx={ctx} />, 110)] : []),
     // Off by default (TiendaTabla's picker defaults): the picker turns them on.
     ...CUOTAS.map((n) => price(`precio_${n}_cuotas`, `${n} Cuotas`, 'Cuotas', (p) => <CuotaCell p={p} ctx={ctx} cuotas={n} />, 120)),
-    // Temporary: these buttons move to the row's panel (P6).
-    { key: 'acciones', header: 'Acciones', width: 230, render: (p) => <AccionesCell p={p} ctx={ctx} /> },
   ];
 }

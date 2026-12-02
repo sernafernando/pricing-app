@@ -21,6 +21,14 @@ function seguirFilaEnVistaNueva(producto, rowIndex) {
   if (alto) scroller.scrollTop = Math.max(0, rowIndex * alto - scroller.clientHeight / 2);
 }
 
+/** Focus on nothing, or on the new table (a row or a cell control that is not a text field). */
+function focoEnTablaONada() {
+  const activo = document.activeElement;
+  if (!activo || activo === document.body) return true;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activo.tagName) || activo.isContentEditable) return false;
+  return Boolean(activo.closest('.tienda-tabla-nueva [data-table-shell-scroller]'));
+}
+
 /**
  * Custom hook para manejar TODA la navegación por teclado y atajos en la vista Tienda.
  * Incluye: clipboard shortcuts (Ctrl+F1/F2/F3), navegación por celdas, colores rápidos,
@@ -210,10 +218,21 @@ export function useTiendaKeyboard({
       // ESC: Salir de edición o modo navegación
       if (e.key === 'Escape') {
         e.preventDefault();
+        // The history modal is on top of everything (the panel too): Esc closes it alone.
+        if (ui.auditoriaVisible) {
+          ui.setAuditoriaVisible(false);
+          return;
+        }
         if (editandoPrecio || editandoRebate || editandoWebTransf) {
           setEditandoPrecio(null);
           setEditandoRebate(null);
           setEditandoWebTransf(null);
+          return;
+        }
+        // The new view's row panel closes first (a dialog over it keeps its own Esc); the navigation stays. This is the
+        // panel's only Esc: the layout under it gets no `onClose` (TiendaTabla), so listener order never matters.
+        if (ui.panelAbierto && !document.querySelector('.modal-overlay, .modal-overlay-tesla')) {
+          ui.cerrarPanel();
           return;
         }
         setCeldaActiva(null);
@@ -367,6 +386,17 @@ export function useTiendaKeyboard({
         return;
       }
 
+      // With the row panel open and no navigation, ↑/↓ step it to the previous / next row (from the table or from
+      // nowhere: inside the panel or a field the arrows are theirs).
+      if (
+        ui.panelAbierto && !modoNavegacion && (e.key === 'ArrowDown' || e.key === 'ArrowUp')
+        && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && focoEnTablaONada()
+      ) {
+        e.preventDefault();
+        ui.moverPanel(e.key === 'ArrowDown' ? 1 : -1);
+        return;
+      }
+
       // Enter: Activar modo navegación en la tabla
       if (e.key === 'Enter' && !modoNavegacion && productos.length > 0) {
         e.preventDefault();
@@ -498,6 +528,14 @@ export function useTiendaKeyboard({
           return;
         }
 
+        // P (new view): open the active row's panel, or close it.
+        if (e.key === 'p' && vistaNueva && ui.abrirPanel && !enModoEdicion && !e.ctrlKey && !e.altKey && !e.metaKey) {
+          e.preventDefault();
+          if (ui.panelAbierto) ui.cerrarPanel();
+          else if (productos[rowIndex]) ui.abrirPanel(productos[rowIndex]);
+          return;
+        }
+
         // R: Toggle rebate
         if (e.key === 'r' && !editandoPrecio && !editandoWebTransf && puedeEditar) {
           e.preventDefault();
@@ -543,6 +581,8 @@ export function useTiendaKeyboard({
       ui.setPanelFiltroActivo, ui.setColorDropdownAbierto, ui.setProductoInfo, ui.setMostrarModalInfo,
       ui.setMostrarFiltrosAvanzados, ui.setVistaModoCuotas, ui.setRecalcularCuotasAuto,
       ui.setVistaModoPrecioGremioUSD, ui.setMostrarExportModal, ui.setMostrarCalcularWebModal,
+      ui.panelAbierto, ui.abrirPanel, ui.cerrarPanel, ui.moverPanel,
+      ui.auditoriaVisible, ui.setAuditoriaVisible,
       // Permisos
       permissions.puedeEditar, permissions.puedeMarcarColor,
       permissions.puedeEditarWebTransf, permissions.puedeCalcularWebMasivo,

@@ -9,7 +9,7 @@
  */
 import { useEffect } from 'react';
 import { Rows4 } from 'lucide-react';
-import { ColumnPicker, TableShell } from '../kit';
+import { ColumnPicker, SplitPanelLayout, TableShell } from '../kit';
 import PresetMenu from '../publicacionesMl/presets/PresetMenu';
 import usePresets from '../publicacionesMl/presets/usePresets';
 import usePresetEntry from '../publicacionesMl/presets/usePresetEntry';
@@ -46,6 +46,15 @@ function tonoDeFila(producto) {
 }
 
 /**
+ * A click on a row opens its panel, except on a price cell: there the click is the price's (its inline editor, as in
+ * today's table). Any other cell (code, description, brand, stock, costs) or the keyboard's `P` opens the panel.
+ */
+function abrirFila(producto, event, onAbrirFila) {
+  if (event?.type === 'click' && event.target.closest?.('.tienda-nav-cell')) return;
+  onAbrirFila(producto);
+}
+
+/**
  * @param {object} props
  * @param {Array<object>} props.productos
  * @param {boolean} props.loading The page is asking for the rows: the tools stay, the table waits.
@@ -59,10 +68,17 @@ function tonoDeFila(producto) {
  *   `useTiendaKeyboard` knows them), in the order shown; called again when the picker changes them.
  * @param {(pendiente: boolean) => void} [props.onPresetPendiente] Told while the remembered preset may still set the
  *   page's filters: the page holds its listing until then, so it asks for the rows once.
+ * @param {import('react').ReactNode} [props.panel] The open row's panel (`TiendaPanel`), beside the table; none: closed.
+ * @param {string|number} [props.filaPanel] The open row's `item_id`, marked as selected.
+ * @param {(producto: object) => void} [props.onAbrirFila] A click on a row opens its panel.
+ *
+ * The layout gets no `onClose`: Esc on the panel belongs to Tienda's keyboard hook alone (`useTiendaKeyboard`), which
+ * knows the cell editors, the navigation and the page's modals. Two window listeners closing it would make one key's
+ * effect depend on which one was registered last.
  */
 export default function TiendaTabla({
   productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets,
-  onColumnasNavegables, onPresetPendiente,
+  onColumnasNavegables, onPresetPendiente, panel = null, filaPanel, onAbrirFila,
 }) {
   const layoutStore = useLayoutStore(TIENDA_VISTA);
   const presets = usePresets(TIENDA_VISTA);
@@ -114,24 +130,34 @@ export default function TiendaTabla({
           Filas finas
         </button>
       </div>
-      {loading ? (
-        <div className="loading">Cargando...</div>
-      ) : (
-        <TableShell
-          columns={shown}
-          rows={productos}
-          getRowKey={(p) => p.item_id}
-          sort={sortDeOrden(ordenColumnas)}
-          onSort={onOrdenar}
-          getRowTone={tonoDeFila}
-          virtualizeFrom={VIRTUALIZE_FROM}
-          columnWidths={columnLayout.widths}
-          onColumnResize={columnLayout.resize}
-          density={dense ? 'dense' : 'normal'}
-          ariaLabel="Productos de Tienda"
-          emptyMessage="No hay productos para mostrar"
-        />
-      )}
+      <SplitPanelLayout
+        open={Boolean(panel)}
+        panel={panel}
+        width="lg"
+        resizeKey="tienda"
+        ariaLabel="Detalle del producto"
+      >
+        {loading ? (
+          <div className="loading">Cargando...</div>
+        ) : (
+          <TableShell
+            columns={shown}
+            rows={productos}
+            getRowKey={(p) => p.item_id}
+            sort={sortDeOrden(ordenColumnas)}
+            onSort={onOrdenar}
+            getRowTone={tonoDeFila}
+            onRowClick={onAbrirFila ? (p, event) => abrirFila(p, event, onAbrirFila) : undefined}
+            selectedKey={filaPanel ?? undefined}
+            virtualizeFrom={VIRTUALIZE_FROM}
+            columnWidths={columnLayout.widths}
+            onColumnResize={columnLayout.resize}
+            density={dense ? 'dense' : 'normal'}
+            ariaLabel="Productos de Tienda"
+            emptyMessage="No hay productos para mostrar"
+          />
+        )}
+      </SplitPanelLayout>
     </div>
   );
 }

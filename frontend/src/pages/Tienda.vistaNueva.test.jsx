@@ -190,10 +190,12 @@ describe('Tienda new table', () => {
     expect(within(codigo).getByRole('checkbox', { name: 'Seleccionar todos' })).toBeInTheDocument();
     for (const columna of [
       'Descripción', 'Marca', 'Stock', 'Costo', 'Costo SI', 'Precio Clásica', 'Precio Sugerido',
-      'Precio Gremio ARS', 'Web Transf.', 'Web Tarjeta', 'Acciones',
+      'Precio Gremio ARS', 'Web Transf.', 'Web Tarjeta',
     ]) {
       expect(within(tabla).getByRole('columnheader', { name: columna })).toBeInTheDocument();
     }
+    // Its buttons live in the row panel (S11): Tienda.desplegable.test.jsx.
+    expect(within(tabla).queryByRole('columnheader', { name: 'Acciones' })).not.toBeInTheDocument();
     expect(within(tabla).queryByRole('columnheader', { name: '3 Cuotas' })).not.toBeInTheDocument();
   });
 
