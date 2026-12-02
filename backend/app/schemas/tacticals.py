@@ -30,7 +30,7 @@ TcModo = Literal["al_cobro", "fijo", "dia_venta"]
 # `sell_in_factura_pendiente`: an invoice total still waiting for its invoice (`TacticalFacturaPendiente`).
 Origen = Literal["sell_out_campana", "sell_in_bono", "sell_in_compra", "sell_in_factura_pendiente"]
 EstadoFiltro = Literal["vigentes", "vencidos", "anulados", "pendientes_aprobacion"]
-TipoTienda = Literal["oficial", "fuera", "tienda_nube"]
+TipoTienda = Literal["oficial", "ml", "fuera", "tienda_nube"]
 MedioCobro = Literal["nota_credito", "fondo_distribuidor", "otro"]
 CobranzaFiltro = Literal["cobrados", "pendientes"]
 ContieneFiltro = Literal["productos", "marca", "categoria", "factura"]  # a kind of line (SISO S1)

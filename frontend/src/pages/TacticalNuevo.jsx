@@ -159,7 +159,7 @@ export default function TacticalNuevo() {
   const contadores = contadoresDelTope({
     alcancePorTienda,
     todasTiendas: form.todasTiendas !== false,
-    seleccionKeys: form.tiendaKeys ?? [],
+    seleccionKeys: form.tiendaKeys ?? ALCANCE_INICIAL.tiendaKeys,
     grupos: gruposTiendas,
     tiendasActivas: tiendasOficialesActivas.length,
     topeCompartido: Boolean(form.topeCompartido),

@@ -147,3 +147,37 @@ def test_asignar_shared_cap_one_pool_across_stores() -> None:
     )
 
     assert [(c.venta_ref, c.unidades) for c in salida[1]] == [(1, 1)]
+
+
+# Owner (2026-12-02): the picker is "ml, web, por fuera, y luego ml tiene el filtro de tienda dentro". An `ml` row is
+# every ML sale, with or without an official store, without reaching the channels it does not list.
+_SOLO_ML = Scope(todas_tiendas=False, tope_compartido=False, oficiales=frozenset(), canales=frozenset({"ml"}))
+
+
+def test_an_ml_row_reaches_every_ml_sale_and_no_unlisted_channel() -> None:
+    assert alcanza(_SOLO_ML, "ml", 57997) is True
+    assert alcanza(_SOLO_ML, "ml", None) is True
+    assert alcanza(_SOLO_ML, "fuera", None) is False
+    assert alcanza(_SOLO_ML, "tn", None) is False
+
+
+def test_an_ml_row_with_tienda_nube_reaches_both_and_not_outside_sales() -> None:
+    scope = Scope(
+        todas_tiendas=False, tope_compartido=False, oficiales=frozenset(), canales=frozenset({"ml", "tienda_nube"})
+    )
+    assert (alcanza(scope, "ml", None), alcanza(scope, "tn", None), alcanza(scope, "fuera", None)) == (
+        True,
+        True,
+        False,
+    )
+
+
+def test_an_ml_row_counts_each_active_store_and_the_sales_without_one() -> None:
+    assert contadores(_SOLO_ML, {57997, 2645}) == {("oficial", 57997), ("oficial", 2645), ("sin_tienda", None)}
+
+
+def test_scope_desde_tactical_reads_an_ml_row() -> None:
+    tactical = SimpleNamespace(
+        todas_tiendas=False, tope_compartido=False, tiendas=[SimpleNamespace(tipo="ml", store_id=None)]
+    )
+    assert scope_desde_tactical(tactical) == _SOLO_ML
