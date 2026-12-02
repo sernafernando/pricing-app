@@ -171,6 +171,7 @@ def calcular_metricas_locales(db: Session, from_date: date, to_date: date):
         LEFT JOIN tb_sale_order_header tsoh
             ON tsoh.comp_id = tmlod.comp_id
             AND tsoh.mlo_id = tmlod.mlo_id
+            AND tsoh.soh_borrado_en_gbp_at IS NULL
 
         LEFT JOIN tb_item ti
             ON ti.comp_id = tmlod.comp_id

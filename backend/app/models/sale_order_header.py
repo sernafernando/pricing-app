@@ -121,5 +121,18 @@ class SaleOrderHeader(Base):
     override_num_bultos = Column(Integer)  # Número de bultos para etiquetas
     override_tipo_domicilio = Column(String(50))  # Particular, Comercial, Sucursal
 
+    # Set by sync_archived_orders when GBP's 180-day answer stopped holding this order; NULL = GBP returns it.
+    # Never deleted (GBP purges old data for space); readers treat a flagged order and its lines as gone.
+    soh_borrado_en_gbp_at = Column(DateTime)
+
     def __repr__(self):
         return f"<SaleOrderHeader(soh_id={self.soh_id}, comp_id={self.comp_id}, mlo_id={self.mlo_id})>"
+
+
+def presente_en_gbp():
+    """SQL condition: the order is not flagged as gone from GBP (`soh_borrado_en_gbp_at IS NULL`).
+
+    Readers that list, sum or look up orders add it exactly where the row used to be missing after
+    `sync_archived_orders` deleted it. Raw SQL writes the same condition inline (`<alias>.soh_borrado_en_gbp_at IS NULL`;
+    in the ON clause of a LEFT JOIN)."""
+    return SaleOrderHeader.soh_borrado_en_gbp_at.is_(None)

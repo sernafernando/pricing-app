@@ -152,8 +152,9 @@ export default function CalcularWebModal({ onClose, onSuccess, filtrosActivos, s
       } else if (aplicarFiltros) {
         body.filtros = {
           search: filtrosActivos.search || null,
-          con_stock: filtrosActivos.con_stock || null,
-          con_precio: filtrosActivos.con_precio || null,
+          // `??`, not `||`: false is "Sin stock" / "Sin precio", null is no filter.
+          con_stock: filtrosActivos.con_stock ?? null,
+          con_precio: filtrosActivos.con_precio ?? null,
           marcas: filtrosActivos.marcas?.length > 0 ? filtrosActivos.marcas.join(',') : null,
           subcategorias: filtrosActivos.subcategorias?.length > 0 ? filtrosActivos.subcategorias.join(',') : null
         };
@@ -181,6 +182,8 @@ export default function CalcularWebModal({ onClose, onSuccess, filtrosActivos, s
         // Sin equipo_id el backend resuelve la capa global y `colores` filtraría
         // sobre otra capa que la vista (ver resolver_layer_activo en el backend).
         if (filtrosActivos.equipoActivoId) body.filtros.equipo_id = filtrosActivos.equipoActivoId;
+        // 'tienda': the backend applies the Tienda list's own filters, so the run covers exactly what it shows.
+        if (filtrosActivos.vista) body.filtros.vista = filtrosActivos.vista;
         if (filtrosActivos.pmsSeleccionados?.length > 0) body.filtros.pms = filtrosActivos.pmsSeleccionados.join(',');
         if (filtrosActivos.audit_usuarios?.length > 0) body.filtros.audit_usuarios = filtrosActivos.audit_usuarios.join(',');
         if (filtrosActivos.audit_tipos_accion?.length > 0) body.filtros.audit_tipos_accion = filtrosActivos.audit_tipos_accion.join(',');

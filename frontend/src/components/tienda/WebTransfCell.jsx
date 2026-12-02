@@ -18,11 +18,13 @@ function tiendaNubeDetalle(p) {
 
 /** "Filas finas": the Web Transf. price and its live markup; "(+x%)", 🔒, 📌, Tienda Nube and c/ SO in the tooltip. */
 function WebTransfFina({ p, ctx }) {
-  const { iniciarEdicionWebTransf } = ctx;
-  const onClick = () => iniciarEdicionWebTransf(p);
+  const { iniciarEdicionWebTransf, puedeEditarWebTransf } = ctx;
+  // Same gate as the normal cell: without the save's permission the dense value is read only.
+  const onClick = puedeEditarWebTransf ? () => iniciarEdicionWebTransf(p) : undefined;
+  const editable = Boolean(puedeEditarWebTransf);
   if (!p.participa_web_transferencia) {
     return (
-      <CeldaFina editable onClick={onClick} detalle={['No participa', ...tiendaNubeDetalle(p)]}>
+      <CeldaFina editable={editable} onClick={onClick} detalle={['No participa', ...tiendaNubeDetalle(p)]}>
         <span className="text-muted">-</span>
       </CeldaFina>
     );
@@ -30,7 +32,7 @@ function WebTransfFina({ p, ctx }) {
   return (
     <CeldaFina
       markup={p.markup_web_real || null}
-      editable
+      editable={editable}
       onClick={onClick}
       detalle={[
         `(+${p.porcentaje_markup_web}%)`,
@@ -49,6 +51,9 @@ function WebTransfFina({ p, ctx }) {
 export function WebTransfCell({ p, ctx }) {
   const {
     porcentajeTarjetaTn, editandoWebTransf, setEditandoWebTransf, webTransfTemp, setWebTransfTemp, guardarWebTransf, iniciarEdicionWebTransf, densa,
+    // Without `productos.toggle_web_transferencia` the price is read only (same gate as the W shortcut): exactly
+    // what the save (PATCH /productos/{id}/web-transferencia) checks.
+    puedeEditarWebTransf,
   } = ctx;
   if (densa && editandoWebTransf !== p.item_id) return <WebTransfFina p={p} ctx={ctx} />;
   return (
@@ -156,7 +161,7 @@ export function WebTransfCell({ p, ctx }) {
           </div>
         </div>
       ) : (
-        <div className="web-transf-info" onClick={() => iniciarEdicionWebTransf(p)}>
+        <div className="web-transf-info" onClick={puedeEditarWebTransf ? () => iniciarEdicionWebTransf(p) : undefined}>
           {p.participa_web_transferencia ? (
             <div>
               <div className="web-transf-markup" style={{ color: getMarkupColor(p.markup_web_real) }}>

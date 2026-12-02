@@ -785,6 +785,33 @@
 
 /* ── Flex Badge (tabla) ──────────────────────────────────────────────── */
 
+/* Order checks from /pedidos-local: being edited in GBP, lines above the order total */
+.checkBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-base);
+  font-size: 10px;
+  font-weight: var(--font-semibold);
+  margin-top: 3px;
+  line-height: 1;
+  width: fit-content;
+}
+
+.checkBadgeEditing {
+  background: var(--tone-info-bg);
+  color: var(--tone-info-fg);
+  border-color: var(--tone-info-border);
+}
+
+.checkBadgeMismatch {
+  background: var(--tone-warning-bg);
+  color: var(--tone-warning-fg);
+  border-color: var(--tone-warning-border);
+}
+
 .flexBadge {
   display: inline-flex;
   align-items: center;

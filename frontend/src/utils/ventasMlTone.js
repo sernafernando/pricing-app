@@ -4,7 +4,7 @@
  * "is this good or bad" decisions live in one small, tested place.
  *
  * MARKUP THRESHOLDS -- not invented here. The rentabilidad dashboards
- * (`TabRentabilidad.jsx` and siblings, `getMarkupColor`) already paint
+ * (`TabRentabilidadFuera.jsx` and siblings, `getMarkupColor`) already paint
  * markup red below 0, orange below 3, yellow below 6 and green from 6 up.
  * This screen uses the same cut points with orange+yellow collapsed into one
  * amber "low" tone, so a sale reads the same colour here as its product does

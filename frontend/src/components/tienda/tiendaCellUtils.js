@@ -24,6 +24,14 @@ export const COLORES_DISPONIBLES = [
   { id: null, nombre: 'Sin color', color: null, colorTexto: null },
 ];
 
+/** A marked row's tone (the new table's row and the phone's card), from the same theme tokens as `row-color-*`. */
+export function tonoDeFila(producto) {
+  const color = producto.color_marcado_tienda
+    ? COLORES_DISPONIBLES.find((c) => c.id === producto.color_marcado_tienda)
+    : null;
+  return color ? { background: color.color, text: color.colorTexto, label: color.nombre } : null;
+}
+
 /**
  * The "c/ SO" line of a price as text, for a "Filas finas" tooltip: the same wording and scale `SellInOutLine` shows
  * (`c/ SO: 25,25 %`, or "pendiente" without rate/base); null when that line shows nothing.

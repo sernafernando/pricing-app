@@ -75,3 +75,33 @@ describe('CalcularWebModal with itemIds', () => {
     expect(screen.getByRole('button', { name: /calcular/i })).toBeDisabled();
   });
 });
+
+describe('CalcularWebModal with the list filters', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  async function calcularFiltrados(filtrosActivos) {
+    renderModal({ filtrosActivos });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /calcular/i }));
+    const message = await screen.findByText(/para los productos FILTRADOS/);
+    await user.click(within(message.closest('.modal-tesla')).getByRole('button', { name: 'Confirmar' }));
+    return api.post.mock.calls[0][1].filtros;
+  }
+
+  it('keeps "Sin stock" and "Sin precio" as false: null would mean every product', async () => {
+    const filtros = await calcularFiltrados({ con_stock: false, con_precio: false });
+    expect(filtros.con_stock).toBe(false);
+    expect(filtros.con_precio).toBe(false);
+  });
+
+  it('leaves both out when the list has neither', async () => {
+    const filtros = await calcularFiltrados({ con_stock: null, con_precio: null });
+    expect(filtros.con_stock).toBeNull();
+    expect(filtros.con_precio).toBeNull();
+  });
+
+  it('sends no vista unless the page names one (Productos keeps its own filters)', async () => {
+    const filtros = await calcularFiltrados({ con_stock: true });
+    expect(filtros).not.toHaveProperty('vista');
+  });
+});

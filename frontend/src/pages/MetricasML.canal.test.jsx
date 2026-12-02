@@ -116,7 +116,21 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
     await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
     expect(boardCalls()[0][1].params).not.toHaveProperty('canal');
     expect(canalGroup()).toBeNull();
-    expect(await screen.findByRole('heading', { name: 'Métricas ML' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Métricas' })).toBeInTheDocument();
+  });
+
+  // One page (vpf-pdf-metricas L26 A): the heading never names a channel; the subtitle names the chosen view.
+  it.each([
+    ['?canal=ml', 'Mercado Libre'],
+    ['?canal=fuera', 'Por fuera'],
+    ['?canal=todo', 'Todo'],
+  ])('on %s the heading is "Métricas" and the subtitle names the view (%s)', async (search, vista) => {
+    await renderAt(search);
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    const heading = await screen.findByRole('heading', { level: 1 });
+    expect(heading).toHaveTextContent(/^Métricas$/);
+    expect(heading.nextElementSibling).toHaveTextContent(new RegExp(`^${vista}:`));
   });
 
   it('without either permission the page says so and asks nothing', async () => {
@@ -137,6 +151,102 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
       'true',
     );
     expect(screen.getByRole('heading', { name: 'Métricas' })).toBeInTheDocument();
+  });
+
+  // vpf-pdf-metricas L26 (A): /dashboard-metricas-ml redirects to /metricas-ml?canal=ml.
+  it('?canal=ml (the old ML dashboard redirect) opens ML for a viewer of both, with ML chosen in the selector', async () => {
+    await renderAt('?canal=ml');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(boardCalls()[0][1].params).not.toHaveProperty('canal');
+    const group = await screen.findByRole('group', { name: 'Canal' });
+    expect(within(group).getByRole('button', { name: 'ML' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('a viewer with only the old dashboard permission (ventas_ml.ver_dashboard) lands on the ML board', async () => {
+    perms.granted = ['ventas_ml.ver_dashboard'];
+    await renderAt('?canal=ml');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params).not.toHaveProperty('canal');
+    expect(canalGroup()).toBeNull();
+    expect(screen.queryByText(/No tenés permiso/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Métricas' })).toBeInTheDocument();
+  });
+
+  it('the old pair ver_dashboard + ver_ganancia sees the base margin but not the TP, ads, sell out nor falling-markup controls', async () => {
+    perms.granted = ['ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'];
+    await renderAt();
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect((await screen.findAllByText('Total Gauss')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Costos TP')).not.toBeInTheDocument();
+    expect(screen.queryByText('Restar Ads de publicaciones')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Markup cayendo/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Total c/ SO')).not.toBeInTheDocument();
+    for (const [, config] of boardCalls()) {
+      expect(config.params).not.toHaveProperty('costos_tp');
+      expect(config.params).not.toHaveProperty('restar_publicidad');
+    }
+  });
+
+  // A shared link sorted by a margin figure: the backend answers 403 to margin sorts for the old pair, so the board
+  // never asks one and still renders.
+  it.each(['markup', 'markup_delta', 'total_gauss'])('the old pair opening a link sorted by %s asks no margin sort and renders', async (key) => {
+    perms.granted = ['ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'];
+    await renderAt(`?orden=${key}&dir=desc`);
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params.sort).not.toBe(key);
+    expect((await screen.findAllByText('Total Gauss')).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No tenés permiso|Error al cargar/)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Métricas$/);
+  });
+
+  it('the same link keeps its margin sort for a viewer with the profit view (the link is read)', async () => {
+    perms.granted = ['ml_metricas.ver', 'ml_metricas.ver_ganancia'];
+    await renderAt('?orden=markup&dir=desc');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(boardCalls()[0][1].params.sort).toBe('markup');
+  });
+
+  it('the old pair is not offered the TP, sell out nor ads KPIs in "Indicadores"', async () => {
+    perms.granted = ['ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'];
+    await renderAt();
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    await screen.findAllByText('Total Gauss');
+    await userEvent.click(screen.getByRole('button', { name: /Indicadores/ }));
+    // The picker's options are checkboxes named after their card.
+    expect(screen.getByRole('checkbox', { name: 'Markup promedio' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Total Gauss' })).toBeInTheDocument();
+    for (const name of ['Total TP', 'Sell out', 'Publicidad (ML Ads)']) {
+      expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it.each(['?canal=ml', '?canal=todo'])('a PDF-only viewer on %s lands on Por fuera and cannot pick ML', async (search) => {
+    perms.granted = ['ventas_fuera.ver_metricas_pdf', 'ventas_fuera.ver_ganancia'];
+    await renderAt(search);
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params).toMatchObject({ canal: 'fuera' });
+    expect(canalGroup()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'ML' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Todo' })).not.toBeInTheDocument();
+    await waitFor(() => expect(location()).toBe('?canal=fuera'));
+  });
+
+  it('an ML-only viewer on ?canal=todo stays on ML and is offered neither Por fuera nor Todo', async () => {
+    perms.granted = ['ml_metricas.ver', 'ml_metricas.ver_ganancia'];
+    await renderAt('?canal=todo');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params).not.toHaveProperty('canal');
+    expect(canalGroup()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Por fuera' })).not.toBeInTheDocument();
+    await waitFor(() => expect(location()).toBe(''));
   });
 
   it('choosing Todo asks canal=todo with Costo D and writes it in the URL', async () => {
