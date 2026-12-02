@@ -142,7 +142,11 @@ def test_no_margin_anywhere(conn, db, monkeypatch, canal, perms) -> None:
     )
     text_csv = c.get(f"{URL}/export", params={"canal": canal}).text.lstrip("﻿")
     rows = list(csv.reader(io.StringIO(text_csv), delimiter=";"))
-    assert rows[0] == ml_hidden_header
+    # Same columns as ML without margin; only the Por fuera amount header names its VAT basis (sin IVA by default).
+    expected_header = [
+        "Facturado sin IVA" if canal == "fuera" and col == "Facturado" else col for col in ml_hidden_header
+    ]
+    assert rows[0] == expected_header
     board = c.get(URL, params={"canal": canal}).json()
     k = board["kpis"]
     assert board["can_see_margin"] is False
