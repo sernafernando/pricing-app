@@ -110,6 +110,10 @@ class PedidoDetallado(BaseModel):
     total_items: int = 0
     items: List[ItemPedidoDetalle] = []
 
+    # Checks (filled by /pedidos-local): a live line is being edited in GBP; Σ live qty·price above soh_total
+    en_edicion: bool = False
+    lineas_superan_total: bool = False
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -268,6 +272,7 @@ def obtener_pedidos(
             .filter(
                 and_(
                     SaleOrderDetail.soh_id == pedido.soh_id,
+                    SaleOrderDetail.sod_superseded_at.is_(None),  # lines GBP replaced on re-save
                     func.coalesce(SaleOrderDetail.item_id, SaleOrderDetail.sod_item_id_origin).notin_(
                         [2953, 2954]
                     ),  # Excluir descuentos
@@ -347,11 +352,12 @@ def obtener_estadisticas(db: Session = Depends(get_db), current_user: Usuario = 
     total_items = (
         db.query(func.count(SaleOrderDetail.item_id))
         .filter(
+            SaleOrderDetail.sod_superseded_at.is_(None),
             SaleOrderDetail.soh_id.in_(
                 db.query(SaleOrderHeader.soh_id).filter(
                     and_(SaleOrderHeader.export_id == 80, SaleOrderHeader.export_activo == True)
                 )
-            )
+            ),
         )
         .scalar()
         or 0
@@ -645,6 +651,7 @@ def generar_etiqueta_zpl(
         .filter(
             and_(
                 SaleOrderDetail.soh_id == pedido.soh_id,
+                SaleOrderDetail.sod_superseded_at.is_(None),
                 func.coalesce(SaleOrderDetail.item_id, SaleOrderDetail.sod_item_id_origin).notin_([2953, 2954]),
             )
         )

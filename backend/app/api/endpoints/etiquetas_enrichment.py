@@ -247,6 +247,7 @@ def generar_etiqueta_manual_zpl(
                 and_(
                     SaleOrderDetail.soh_id == etiqueta.manual_soh_id,
                     SaleOrderDetail.bra_id == etiqueta.manual_bra_id,
+                    SaleOrderDetail.sod_superseded_at.is_(None),  # lines GBP replaced on re-save
                     func.coalesce(
                         SaleOrderDetail.item_id,
                         SaleOrderDetail.sod_item_id_origin,

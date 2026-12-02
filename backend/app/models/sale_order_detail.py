@@ -106,5 +106,10 @@ class SaleOrderDetail(Base):
     sod_auxtmpvalue = Column(Numeric(18, 6))
     sod_itemdiscount2 = Column(Numeric(18, 6))
 
+    # Set by the sync when GBP's full read of this order (returned in that run) no longer holds the line: replaced by a
+    # re-save or removed on edit. NULL = live.
+    # Readers of sod_qty sum only live lines. Rows are never deleted (app/services/sale_orders/superseded.py).
+    sod_superseded_at = Column(DateTime)
+
     def __repr__(self):
         return f"<SaleOrderDetail(soh_id={self.soh_id}, sod_id={self.sod_id}, item_id={self.item_id})>"

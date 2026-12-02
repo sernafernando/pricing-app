@@ -600,8 +600,12 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
         # 3. Excluir pedidos SIN items o que SOLO tienen items 2953/2954 (envíos/servicios)
 
         # 3.1. Pedidos que tienen items (al menos 1)
+        # Only live lines: lines GBP replaced on re-save (sod_superseded_at) do not count
         pedidos_con_items = (
-            db.query(SaleOrderDetail.soh_id).filter(SaleOrderDetail.soh_id.in_(soh_ids_filtrados)).distinct().all()
+            db.query(SaleOrderDetail.soh_id)
+            .filter(SaleOrderDetail.soh_id.in_(soh_ids_filtrados), SaleOrderDetail.sod_superseded_at.is_(None))
+            .distinct()
+            .all()
         )
         soh_ids_con_items = set([p.soh_id for p in pedidos_con_items])
 
@@ -612,7 +616,7 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
         # 3.3. Pedidos que SOLO tienen items 2953/2954 (servicios)
         pedidos_solo_servicio = (
             db.query(SaleOrderDetail.soh_id)
-            .filter(SaleOrderDetail.soh_id.in_(soh_ids_con_items))
+            .filter(SaleOrderDetail.soh_id.in_(soh_ids_con_items), SaleOrderDetail.sod_superseded_at.is_(None))
             .group_by(SaleOrderDetail.soh_id)
             .having(
                 func.count(SaleOrderDetail.item_id)
@@ -796,7 +800,11 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
 def obtener_items_pedido(soh_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     """Obtiene los items/productos de un pedido específico"""
 
-    items = db.query(SaleOrderDetail).filter(SaleOrderDetail.soh_id == soh_id).all()
+    items = (
+        db.query(SaleOrderDetail)
+        .filter(SaleOrderDetail.soh_id == soh_id, SaleOrderDetail.sod_superseded_at.is_(None))
+        .all()
+    )
 
     result = []
     for item in items:

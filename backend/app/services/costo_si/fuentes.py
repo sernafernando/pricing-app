@@ -942,7 +942,8 @@ _FISICO_ULTIMO_SQL = text("""
 """)
 
 # Units of sale orders generated at :t and not invoiced yet at :t (T1 §1.1). Orders to the Full transfer customer
-# do not count. The order mirror keeps stale duplicate lines: one quantity (the max) per order.
+# do not count. Lines the sync flagged as superseded (GBP re-saved the order) are skipped; the max per order stays
+# until the superseded backfill ran in production (stale lines not flagged yet), then it can become a sum.
 _PENDIENTE_SQL = text("""
     SELECT
       (SELECT COALESCE(sum(it.it_qty), 0)
@@ -957,7 +958,7 @@ _PENDIENTE_SQL = text("""
          FROM tb_sale_order_detail d
          JOIN tb_sale_order_header h ON h.bra_id = d.bra_id AND h.soh_id = d.soh_id
          WHERE d.item_id = :i AND d.stor_id = :d AND h.soh_statusof IS NULL AND h.soh_cd <= :t
-           AND h.cust_id IS DISTINCT FROM :full
+           AND h.cust_id IS DISTINCT FROM :full AND d.sod_superseded_at IS NULL
          GROUP BY d.bra_id, d.soh_id) abiertos)
     + (SELECT COALESCE(sum(q), 0) FROM (
          SELECT dh.bra_id, dh.soh_id, max(dh.sod_qty) AS q, min(hh.soh_cd) AS creado, max(hh.sohh_cd) AS cerrado

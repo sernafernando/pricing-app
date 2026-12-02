@@ -6,7 +6,7 @@ SIN necesidad de llamar al gbp-parser.
 
 from fastapi import APIRouter, Body, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, or_, func
+from sqlalchemy import and_, case, or_, func, tuple_
 from pydantic import BaseModel, ConfigDict
 from typing import Dict, List, Optional
 from datetime import UTC, datetime, timedelta
@@ -26,6 +26,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
 from app.models.transporte import Transporte
 from app.api.endpoints.pedidos_export_simple import PedidoDetallado, ItemPedidoDetalle
+from app.services.sale_orders.superseded import lines_exceed_total
 from app.services.tienda_nube_order_client import TiendaNubeOrderClient
 
 import logging
@@ -213,6 +214,31 @@ async def obtener_pedidos_local(
     # En caso de que JOINs produzcan filas duplicadas por datos inconsistentes
     pedidos = []
     seen_pedidos: set[tuple[int, int, int]] = set()
+
+    # Checks over every live line of the page's orders, in one query (shipping/service items included: soh_total
+    # includes them):
+    # - en_edicion: GBP marks the lines of an order being edited (sod_isEditing);
+    # - lineas_superan_total: Σ qty·price above the order total (which includes IVA) means stale lines.
+    claves = list({(p.comp_id, p.bra_id, p.soh_id) for p, *_ in resultados})
+    chequeos: dict[tuple[int, int, int], tuple] = {}
+    if claves:
+        for comp_id, bra_id, soh_id, lineas_total, editando in (
+            db.query(
+                SaleOrderDetail.comp_id,
+                SaleOrderDetail.bra_id,
+                SaleOrderDetail.soh_id,
+                func.sum(SaleOrderDetail.sod_qty * SaleOrderDetail.sod_price),
+                func.max(case((SaleOrderDetail.sod_isediting.is_(True), 1), else_=0)),
+            )
+            .filter(
+                tuple_(SaleOrderDetail.comp_id, SaleOrderDetail.bra_id, SaleOrderDetail.soh_id).in_(claves),
+                SaleOrderDetail.sod_superseded_at.is_(None),
+            )
+            .group_by(SaleOrderDetail.comp_id, SaleOrderDetail.bra_id, SaleOrderDetail.soh_id)
+            .all()
+        ):
+            chequeos[(comp_id, bra_id, soh_id)] = (lineas_total, editando)
+
     for (
         pedido,
         nombre_cliente,
@@ -251,6 +277,7 @@ async def obtener_pedidos_local(
                     SaleOrderDetail.comp_id == pedido.comp_id,
                     SaleOrderDetail.soh_id == pedido.soh_id,
                     SaleOrderDetail.bra_id == pedido.bra_id,
+                    SaleOrderDetail.sod_superseded_at.is_(None),  # lines GBP replaced on re-save
                     or_(
                         func.coalesce(SaleOrderDetail.item_id, SaleOrderDetail.sod_item_id_origin).is_(None),
                         func.coalesce(SaleOrderDetail.item_id, SaleOrderDetail.sod_item_id_origin).notin_(
@@ -273,6 +300,8 @@ async def obtener_pedidos_local(
         # Excluir pedidos sin items (después de filtrar 2953/2954)
         if total_items == 0:
             continue
+
+        lineas_total, editando = chequeos.get(pedido_key, (None, 0))
 
         # Parsear datos de TiendaNube desde JSON si existe
         tn_data = {}
@@ -426,6 +455,9 @@ async def obtener_pedidos_local(
             # Items
             "total_items": total_items,
             "items": items,
+            # Checks
+            "en_edicion": bool(editando),
+            "lineas_superan_total": lines_exceed_total(lineas_total, pedido.soh_total),
         }
 
         pedidos.append(PedidoDetallado(**pedido_dict))
@@ -638,10 +670,11 @@ def obtener_estadisticas_local(
             and_(SaleOrderDetail.soh_id == SaleOrderHeader.soh_id, SaleOrderDetail.bra_id == SaleOrderHeader.bra_id),
         )
         .filter(
+            SaleOrderDetail.sod_superseded_at.is_(None),
             or_(
                 func.coalesce(SaleOrderDetail.item_id, SaleOrderDetail.sod_item_id_origin).is_(None),
                 func.coalesce(SaleOrderDetail.item_id, SaleOrderDetail.sod_item_id_origin).notin_(EXCLUDED_ITEM_IDS),
-            )
+            ),
         )
     )
     if base_filter:
