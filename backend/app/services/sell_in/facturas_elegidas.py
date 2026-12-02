@@ -91,13 +91,8 @@ def _sumar(a: Optional[Facturado], b: Facturado) -> Facturado:
     )
 
 
-def _mas_viejas_primero(db: Session, pedido_id: int, cts: Iterable[int]) -> list[int]:
+def _mas_viejas_primero(fechas: Mapping[int, Optional[date]], cts: Iterable[int]) -> list[int]:
     """These invoices of an operation, oldest first: by invoice date (undated last), then by id."""
-    fechas = dict(
-        db.query(PedidoCompraFactura.ct_transaction_id, PedidoCompraFactura.fecha_factura).filter(
-            PedidoCompraFactura.pedido_id == pedido_id
-        )
-    )
     return sorted(cts, key=lambda ct: (fechas.get(ct) is None, fechas.get(ct) or date.min, ct))
 
 
@@ -106,32 +101,56 @@ def facturado_elegido(db: Session, pedido_id: int, elegidas: Collection[int]) ->
     notes the rule gives them; the items with less than one unit left out, a negative amount clamped at 0 (like the
     aggregate)."""
     elegidas = frozenset(int(ct) for ct in elegidas)
+    return facturado_elegidos(db, [(pedido_id, elegidas)])[(pedido_id, elegidas)]
+
+
+def facturado_elegidos(
+    db: Session, picks: Iterable[tuple[int, Collection[int]]]
+) -> dict[tuple[int, frozenset[int]], dict[int, Facturado]]:
+    """`facturado_elegido` of several (operation, pick) pairs in two reads whatever their number (a page of tacticals,
+    sell in factura items PR-B), keyed by `(pedido_id, frozenset(pick))`."""
+    pares = {(int(p), frozenset(int(ct) for ct in cts)) for p, cts in picks}
+    if not pares:
+        return {}
+    pedidos = sorted({p for p, _ in pares})
     t = PedidoCompraLineaFacturadaCt
-    por_factura: dict[int, dict[int, Facturado]] = defaultdict(dict)
-    nc_del_pedido: dict[int, Facturado] = {}
-    for ct, item_id, cantidad, importe, moneda in db.query(
-        t.ct_transaction_id, t.item_id, t.cantidad, t.importe_neto, t.moneda
-    ).filter(t.pedido_id == pedido_id):
+    por_factura: dict[int, dict[int, dict[int, Facturado]]] = defaultdict(lambda: defaultdict(dict))
+    nc_del_pedido: dict[int, dict[int, Facturado]] = defaultdict(dict)
+    for pid, ct, item_id, cantidad, importe, moneda in db.query(
+        t.pedido_id, t.ct_transaction_id, t.item_id, t.cantidad, t.importe_neto, t.moneda
+    ).filter(t.pedido_id.in_(pedidos)):
         fila = Facturado(int(cantidad), Decimal(importe) if importe is not None else None, moneda)
         if ct is None:
-            nc_del_pedido[int(item_id)] = fila
+            nc_del_pedido[int(pid)][int(item_id)] = fila
         else:
-            por_factura[int(ct)][int(item_id)] = fila
-    por_item: dict[int, Facturado] = {}
-    for ct in elegidas:
-        for item_id, fila in por_factura.get(ct, {}).items():
-            por_item[item_id] = _sumar(por_item.get(item_id), fila)
-    if nc_del_pedido:
-        facturas = [(ct, por_factura[ct]) for ct in _mas_viejas_primero(db, pedido_id, por_factura)]
-        for item_id, parte in nc_del_pedido_para_eleccion(nc_del_pedido, facturas, elegidas).items():
-            por_item[item_id] = _sumar(por_item.get(item_id), parte)
-    return {
-        item_id: Facturado(
-            f.cantidad, max(f.importe_neto, Decimal("0")) if f.importe_neto is not None else None, f.moneda
-        )
-        for item_id, f in sorted(por_item.items())
-        if f.cantidad >= 1
-    }
+            por_factura[int(pid)][int(ct)][int(item_id)] = fila
+    fechas: dict[int, dict[int, Optional[date]]] = defaultdict(dict)
+    con_nc = sorted(nc_del_pedido)
+    if con_nc:
+        for pid, ct, fecha in db.query(
+            PedidoCompraFactura.pedido_id, PedidoCompraFactura.ct_transaction_id, PedidoCompraFactura.fecha_factura
+        ).filter(PedidoCompraFactura.pedido_id.in_(con_nc)):
+            fechas[int(pid)][int(ct)] = fecha
+    salida: dict[tuple[int, frozenset[int]], dict[int, Facturado]] = {}
+    for pedido_id, elegidas in pares:
+        facturas_de = por_factura.get(pedido_id, {})
+        por_item: dict[int, Facturado] = {}
+        for ct in elegidas:
+            for item_id, fila in facturas_de.get(ct, {}).items():
+                por_item[item_id] = _sumar(por_item.get(item_id), fila)
+        if nc_del_pedido.get(pedido_id):
+            orden = _mas_viejas_primero(fechas.get(pedido_id, {}), facturas_de)
+            facturas = [(ct, facturas_de[ct]) for ct in orden]
+            for item_id, parte in nc_del_pedido_para_eleccion(nc_del_pedido[pedido_id], facturas, elegidas).items():
+                por_item[item_id] = _sumar(por_item.get(item_id), parte)
+        salida[(pedido_id, elegidas)] = {
+            item_id: Facturado(
+                f.cantidad, max(f.importe_neto, Decimal("0")) if f.importe_neto is not None else None, f.moneda
+            )
+            for item_id, f in sorted(por_item.items())
+            if f.cantidad >= 1
+        }
+    return salida
 
 
 def de_lineas(db: Session, lineas: Iterable[Linea]) -> dict[Linea, frozenset[int]]:

@@ -22,6 +22,9 @@ lowers the cost of THAT purchase's units only. The math lives in
   permission, no Compras permission needed) searches them for the panel's
   picker (`app.services.sell_in.operaciones`); `GET /operaciones/{id}/productos`
   (same permission) lists one operation's products for the picker's popover.
+- `GET /operaciones/{id}/facturado` (`sell_in.ver`) lists one operation's invoiced lines (or, before its invoice, its
+  OC lines) for the items grid of a tactical's invoice line (sell in factura items), `facturas` narrowing it to some
+  invoices and `bono_id` flagging the items missing from that bonus's list (`app.services.sell_in.facturado`).
 - `GET /resumen` takes the same filters and returns exact aggregates over every
   matching purchase (bucket counts, amount per currency, units covered).
 - Business-rule errors are a 422 with one readable Spanish message; an unknown
@@ -63,7 +66,9 @@ from app.schemas.sell_in import (
     SellInPreviewOut,
 )
 from app.services.permisos_service import verificar_permiso
+from app.schemas.sell_in_compras import SellInFacturadoOut
 from app.services.sell_in import anular_masivo, aprobacion
+from app.services.sell_in import facturado as facturado_service
 from app.services.sell_in import compras as service
 from app.services.sell_in import operaciones as operaciones_service
 from app.services.sell_in import prefill as prefill_service
@@ -235,6 +240,26 @@ def productos_operacion(
     if items is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"La operación {pedido_id} no existe")
     return {"items": items}
+
+
+@router.get("/operaciones/{pedido_id}/facturado", response_model=SellInFacturadoOut)
+def facturado_operacion(
+    pedido_id: int,
+    facturas: list[int] = Query(default_factory=list, max_length=PEDIDOS_MAX, description="CT ids of picked invoices"),
+    bono_id: Optional[int] = Query(None, description="An invoice bonus of this operation: flags unlisted items"),
+    _user: Usuario = Depends(requiere_ver),
+    db: Session = Depends(get_db),
+) -> dict:
+    """One operation's invoiced lines (item, category, units, unit price, net without IVA, currency) for the items
+    grid of a tactical's invoice line; its OC lines (ordered units) while nothing is invoiced. With `bono_id`, an
+    invoiced item missing from that bonus's item list is flagged "Ítem nuevo sin cargar". Writes nothing."""
+    try:
+        salida = facturado_service.facturado_operacion(db, pedido_id, facturas, bono_id)
+    except facturado_service.BonoAjeno as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if salida is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"La operación {pedido_id} no existe")
+    return salida
 
 
 @router.get("/{compra_id}", response_model=SellInCompraOut)

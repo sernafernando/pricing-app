@@ -257,3 +257,65 @@ class TestEdicion:
         cuerpo = bonos_crud.entrada_guardada(db, db.get(SellInBonoMarca, bono.id)).model_dump(exclude_unset=True)
         bonos_crud.editar_bono(db, bono.id, SellInBonoIn(**{**cuerpo, "porcentaje": Decimal("6")}), USUARIO)
         assert _sql(engine, "SELECT item_id, sin_descuento FROM sell_in_bono_items") == [(2964, True)]
+
+
+class TestItemsSinCargar:
+    """S5 (L3 "SI d. opción 2."): each invoice line counts its "Ítem nuevo sin cargar" (invoiced on its operation, or
+    its picked invoices, with no row in its list), so the tactical shows how many wait for a value; the read of many
+    tacticals stays a fixed number of queries (sell in factura items PR-B: `items_sin_cargar` batched)."""
+
+    A, B = 701, 702
+
+    def _operacion(self, engine: Engine) -> int:
+        """Invoice A: 2964 x10 and 2270 x5; invoice B: 950 x4."""
+        pedido = bw.pedido(engine, {2964: 10, 2270: 5, 950: 4}, date(2026, 10, 10))
+        with engine.begin() as conn:
+            for ct, fecha in ((self.A, date(2026, 10, 1)), (self.B, date(2026, 10, 5))):
+                conn.execute(
+                    text(
+                        "INSERT INTO pedido_compra_facturas (pedido_id, ct_transaction_id, fecha_factura, created_at) "
+                        "VALUES (:p, :c, :f, now())"
+                    ),
+                    {"p": pedido, "c": ct, "f": fecha},
+                )
+            for ct, item_id, cantidad in ((self.A, 2964, 10), (self.A, 2270, 5), (self.B, 950, 4)):
+                conn.execute(
+                    text(
+                        "INSERT INTO pedido_compra_lineas_facturadas_ct (pedido_id, ct_transaction_id, item_id, cantidad) "
+                        "VALUES (:p, :c, :i, :q)"
+                    ),
+                    {"p": pedido, "c": ct, "i": item_id, "q": cantidad},
+                )
+        return pedido
+
+    def _crear(self, db, engine, **cambios):
+        linea = _linea(self._operacion(engine), grupos=[], items=[{"item_id": 2964, "porcentaje": "8"}], **cambios)
+        return service.crear(db, _tactical("sell_in", [linea], fecha_desde=None, fecha_hasta=None), USUARIO)
+
+    def test_each_invoice_line_counts_its_items_without_a_row(self, db, engine) -> None:
+        todas = self._crear(db, engine)
+        solo_a = self._crear(db, engine, facturas_ct=[self.A])
+        sin_lista = service.crear(
+            db, _tactical("sell_in", [_linea(self._operacion(engine), grupos=[], items=[])]), USUARIO
+        )
+
+        [[uno], [dos], [tres]] = [t["lineas"] for t in service.serializar(db, [todas, solo_a, sin_lista])]
+
+        assert (uno["items_sin_cargar"], dos["items_sin_cargar"], tres["items_sin_cargar"]) == (2, 1, 0)
+
+    def test_reading_more_tacticals_does_not_read_the_invoices_more_times(self, db, engine) -> None:
+        from sqlalchemy import event
+
+        tacticals = [self._crear(db, engine, facturas_ct=[self.A]) for _ in range(3)]
+
+        def _contar(lote) -> int:
+            sentencias: list[str] = []
+            registrar = lambda *args: sentencias.append(args[2])  # noqa: E731
+            event.listen(engine, "before_cursor_execute", registrar)
+            try:
+                service.serializar(db, lote)
+            finally:
+                event.remove(engine, "before_cursor_execute", registrar)
+            return sum(1 for s in sentencias if "pedido_compra_lineas_facturadas_ct" in s)
+
+        assert _contar(tacticals) == _contar(tacticals[:1])
