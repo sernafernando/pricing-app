@@ -60,7 +60,9 @@ STUBS = [
     "CREATE TABLE IF NOT EXISTS v_facturas_compra_vigentes (ct_transaction BIGINT PRIMARY KEY, clasificacion TEXT, "
     "ct_docnumber TEXT)",
 ]  # usuarios / proveedores / pedidos_compra + offsets_ganancia
-BUDGET = 6  # statements of a page's batch with a USD campaign (TestNoData); +1 the costo SI overrides read
+# statements of a page's batch with a USD campaign (TestNoData); +1 the costo SI overrides read; +1 the page's bill of
+# materials (a pack shows its components' sell out, owner 2026-12-02 "d.")
+BUDGET = 7
 
 
 def _install(engine: Engine) -> None:
@@ -548,3 +550,50 @@ class TestMontoTotalEstimate:
         _recompute_sell_out(engine, cid)
 
         assert _payload(engine).sell_out.monto_unit == 450.0
+
+
+PACK = 999999101  # a pack: 5 routers, or 1 router and 2 switches (`_pack`)
+
+
+def _pack(engine: Engine, partes) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO productos_erp (item_id, codigo, descripcion, marca, categoria, iva, costo, moneda_costo) "
+                "VALUES (:i, 'PACK', 'Pack', 'TP-LINK', 'Routers', 21, 250000, 'ARS') ON CONFLICT (item_id) DO NOTHING"
+            ),
+            {"i": PACK},
+        )
+        for componente, cantidad in partes:
+            conn.execute(
+                text("INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (:c, :p, :q)"),
+                {"c": PACK, "p": componente, "q": cantidad},
+            )
+
+
+class TestPacks:
+    """Owner (2026-12-02, "d. deben mostrar el so total."): a pack or combo shows the sell out of its components, each
+    unit's credit times its quantity in the pack, as a sale of the pack credits them (`alcance._de_componentes`)."""
+
+    def test_a_pack_of_five_shows_five_times_the_unit_sell_out(self, engine):
+        _pack(engine, [(ROUTER, 5)])
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        cid = so.campana(engine, [gid], monto_unit="10.00")
+
+        sell_out = _payload(engine, PACK).sell_out
+
+        assert (sell_out.monto_unit, sell_out.campana_ids) == (50.0, [cid])
+
+    def test_a_combo_adds_up_each_component_by_its_quantity(self, engine):
+        _pack(engine, [(ROUTER, 1), (SWITCH, 2)])
+        a = so.campana(engine, [so.grupo(engine, [{"item_id": ROUTER}])], monto_unit="10.00")
+        b = so.campana(engine, [so.grupo(engine, [{"item_id": SWITCH}])], monto_unit="20.00")
+
+        sell_out = _payload(engine, PACK).sell_out
+
+        assert (sell_out.monto_unit, sell_out.campana_ids) == (50.0, [a, b])
+
+    def test_a_pack_whose_components_have_no_sell_out_has_none(self, engine):
+        _pack(engine, [(ROUTER, 5)])
+
+        assert _payload(engine, PACK) is None

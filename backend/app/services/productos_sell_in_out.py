@@ -52,8 +52,11 @@ from typing import Dict, Hashable, Iterable, List, Mapping, Optional, Sequence, 
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
+from app.models.producto import ProductoERP
 from app.models.sell_out import SellOutCampana, SellOutCampanaItem, SellOutConsumo
 from app.schemas.sell_in_out_producto import SellInOutProducto, SellOutProducto, TopeSellOut
+from app.services.combos.componentes import componentes_de
+from app.services.combos.pcs import sin_pcs
 from app.services.costo_si import lote as costo_si_lote, overrides_vigentes, so
 from app.services.pricing_calculator import convertir_a_pesos, moneda_de
 from app.services.sell_in.bonos import tasas_bna_por_fecha
@@ -169,6 +172,17 @@ class SellInOutBatch:
     costos: Dict[int, costo_si_lote.Costo] = field(
         default_factory=dict
     )  # item_id -> its current costo SI (`lote.actuales`)
+    combos: Dict[int, Dict[int, Decimal]] = field(default_factory=dict)  # pack -> {component: units in one pack}
+    ivas: Dict[int, Optional[Decimal]] = field(default_factory=dict)  # a pack's components' VAT rates
+
+    def _costo_pesos(self, item_id: int, tipo_cambio: Optional[float]) -> Optional[float]:
+        resuelto = self.costos.get(item_id)
+        if resuelto is None:
+            return None
+        # the caller's rate when it gives one (the rest of its screen converts at it), else the batch's latest
+        en_pesos = costo_si_lote.en_pesos(resuelto.costo, resuelto.moneda, tipo_cambio) if tipo_cambio else None
+        en_pesos = en_pesos if en_pesos is not None else resuelto.costo_ars
+        return None if en_pesos is None else float(en_pesos)
 
     def markups(self, producto, *, precio_lista_ml=None, tipo_cambio: Optional[float] = None) -> SellInOutMarkups:
         """`producto` is a `ProductoERP`; `tipo_cambio` the USD rate its cost converts at, as `PppMarkups`. The cost
@@ -176,21 +190,55 @@ class SellInOutBatch:
         product's own cost (a product outside the batch)."""
         moneda = moneda_de(producto.moneda_costo)
         costo = None
-        resuelto = self.costos.get(producto.item_id)
-        if resuelto is not None:
-            # the caller's rate when it gives one (the rest of its screen converts at it), else the batch's latest
-            en_pesos = costo_si_lote.en_pesos(resuelto.costo, resuelto.moneda, tipo_cambio) if tipo_cambio else None
-            en_pesos = en_pesos if en_pesos is not None else resuelto.costo_ars
-            costo = None if en_pesos is None else float(en_pesos)
+        if producto.item_id in self.costos:
+            costo = self._costo_pesos(producto.item_id, tipo_cambio)
         elif producto.costo is not None and (moneda == "ARS" or tipo_cambio):
             costo = float(convertir_a_pesos(producto.costo, moneda, tipo_cambio))
         iva = Decimal(str(producto.iva)) if producto.iva is not None else None
         neto = None
         if precio_lista_ml and iva is not None:
             neto = Decimal(str(precio_lista_ml)) / (1 + iva / 100)
+        partes = self.combos.get(producto.item_id)
+        if partes:
+            return SellInOutMarkups(self._sell_out_pack(partes, neto, tipo_cambio), costo)
         base = {"costo": None if costo is None else Decimal(str(costo)), "precio_neto": neto}
         sell_out = self._sell_out(producto.item_id, self.campanas.get(producto.item_id, []), iva, base)
         return SellInOutMarkups(sell_out, costo)
+
+    def _sell_out_pack(
+        self, partes: Dict[int, Decimal], neto: Optional[Decimal], tipo_cambio: Optional[float]
+    ) -> Optional[SellOutProducto]:
+        """A pack's sell out (owner 2026-12-02, "d. deben mostrar el so total."): each component's next-unit credit
+        times its units in the pack, as a sale of the pack credits its components (`alcance._de_componentes`); the
+        pack's own campaigns never credit. A percentage of price base is the component's share of the pack's net,
+        by cost times quantity like `combos.ventas.Parte.peso` (equal per unit when a cost is unknown)."""
+        costos = {c: self._costo_pesos(c, tipo_cambio) for c in partes}
+        conocidos = all(v is not None and v > 0 for v in costos.values())
+        pesos = {c: Decimal(str(costos[c])) * q if conocidos else q for c, q in partes.items()}
+        suma = sum(pesos.values())
+        total: Optional[Decimal] = Decimal(0)
+        campana_ids: List[int] = []
+        topes: Dict[int, TopeSellOut] = {}
+        for componente, cantidad in sorted(partes.items()):
+            precio = None if neto is None or not suma else neto * pesos[componente] / suma / cantidad
+            costo = costos[componente]
+            base = {"costo": None if costo is None else Decimal(str(costo)), "precio_neto": precio}
+            suyo = self._sell_out(componente, self.campanas.get(componente, []), self.ivas.get(componente), base)
+            if suyo is None:
+                continue
+            campana_ids += [c for c in suyo.campana_ids if c not in campana_ids]
+            topes.update({t.campana_id: t for t in suyo.topes})
+            total = (
+                None if total is None or suyo.monto_unit is None else total + Decimal(str(suyo.monto_unit)) * cantidad
+            )
+        if not campana_ids:
+            return None
+        campana_ids.sort()  # id order, as a product's own campaigns
+        return SellOutProducto(
+            monto_unit=None if total is None else float(cents(total)),
+            campana_ids=campana_ids,
+            topes=[topes[c] for c in campana_ids if c in topes],
+        )
 
     def _sell_out(
         self, item_id: int, campanas: List[_Campana], iva: Optional[Decimal], base: dict
@@ -305,7 +353,9 @@ def resolver_sell_in_out_por_contexto(
 ) -> Dict[Hashable, SellInOutBatch]:
     """`resolver_sell_in_out_batch` for several store contexts at once (one per key, e.g. each official store of a
     Publicaciones page): the database is read ONCE for every key, and only the scope and cap rules run per key."""
-    ids = sorted({int(i) for i in item_ids if i is not None})
+    pagina = sorted({int(i) for i in item_ids if i is not None})
+    combos = _packs(db, pagina)
+    ids = sorted(set(pagina).union(*combos.values()))  # a pack's sell out is its components' (`_sell_out_pack`)
     con_scope = any(c is not None for c in contextos_por_clave.values())
     por_item = _sin_excluidas(db, alcance.campanas_por_item(db, {(i, hoy) for i in ids}), hoy)
     cids = sorted(set().union(*por_item.values())) if por_item else []
@@ -346,7 +396,30 @@ def resolver_sell_in_out_por_contexto(
         costos = costo_si_lote.actuales(db, ids)  # the one cost of every markup here (D1, S13)
     else:
         costos = {i: costos[i] for i in ids if i in costos}  # the caller's read (`markups` converts at its rate)
-    return {clave: SellInOutBatch(hoy, campanas_por_clave[clave], bna, costos) for clave in contextos_por_clave}
+        faltan = sorted(set(ids) - set(pagina) - set(costos))  # a pack's components outside the caller's page
+        if faltan:
+            costos.update(costo_si_lote.actuales(db, faltan))
+    ivas: Dict[int, Optional[Decimal]] = {}
+    if combos:
+        componentes = sorted(set().union(*combos.values()))
+        ivas = {
+            i: None if iva is None else Decimal(str(iva))
+            for i, iva in db.query(ProductoERP.item_id, ProductoERP.iva).filter(ProductoERP.item_id.in_(componentes))
+        }
+    return {
+        clave: SellInOutBatch(hoy, campanas_por_clave[clave], bna, costos, combos, ivas)
+        for clave in contextos_por_clave
+    }
+
+
+def _packs(db: Session, item_ids: List[int]) -> Dict[int, Dict[int, Decimal]]:
+    """`{pack: {component: units}}` for the packs and combos among `item_ids`, by the bill of materials the sell out
+    engine splits a sale with (`combos.ventas.partes_de_combos`): its parts, a PC being its own product. One read, a
+    second only when the page has a pack."""
+    if not item_ids:
+        return {}
+    composicion = componentes_de(db, item_ids)
+    return sin_pcs(db, composicion) if composicion else {}
 
 
 def _montos_totales(db: Session, campana_ids: List[int]) -> Dict[int, _MontoTotal]:
