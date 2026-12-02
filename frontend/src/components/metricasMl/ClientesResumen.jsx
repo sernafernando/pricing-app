@@ -260,8 +260,10 @@ function Compras({ row, params, conIva }) {
               <tr key={`${compra.operacion_id}-${index}`} className={index === 0 ? styles.compraInicio : undefined}>
                 {index === 0 && (
                   <>
-                    <td rowSpan={compra.lineas.length}>{fecha(compra.fecha)}</td>
-                    <td rowSpan={compra.lineas.length}>
+                    <td rowSpan={compra.lineas.length} className={styles.nowrap}>
+                      {fecha(compra.fecha)}
+                    </td>
+                    <td rowSpan={compra.lineas.length} className={styles.nowrap}>
                       {compra.documento}
                       {compra.devolucion && <span className={styles.devolucion}>Devolución</span>}
                     </td>
