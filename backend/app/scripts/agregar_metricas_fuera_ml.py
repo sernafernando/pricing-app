@@ -153,11 +153,9 @@ def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         tit.it_price * tit.it_qty as monto_total,
 
         -- Costo SI en pesos (costo_si.lote), con Costo D (x 1.065) encima
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * 1.065 as costo_unitario,
         {
-        costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup")
-    } * 1.065 as costo_unitario,
-        {
-        costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup")
+        costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")
     } * 1.065 * tit.it_qty as costo_total,
 
         -- Moneda del costo SI (owner L18) y cotización del día

@@ -49,16 +49,13 @@ def tipo_cambio_en(fecha: str) -> str:
     return f"(SELECT t.costo_si_tipo_cambio FROM ({lote.sql_tipo_cambio(fecha)}) t)"
 
 
-def _desglosado(item: str, comp: str, ct: str, grupo: Optional[str] = None, *, en_grupo: bool = False) -> str:
+def _desglosado(item: str, comp: str, ct: str) -> str:
     """Owner L19: the combo `item` comes broken down: EVERY one of its components is another line of the same
     transaction that is costed too (one loose unit of a component is not a breakdown; quantities are not compared),
     outside an association block (`it_isassociation` with `it_order` past 1): a block's components are another combo's.
 
-    `grupo` is ignored and `en_grupo` must stay false: the per-group sum keyed on `it_isassociationgroup` is gone (a
-    Boolean, so it summed every grouped line of the document as one group; live-GBP study §8). Both remain only for
-    callers outside the slice that fixed it, until they drop them."""
-    if en_grupo:
-        raise ValueError("no association group sum: a combo row is costed by ventas_fuera_gbp.lineas")
+    There is no per-group sum: `it_isassociationgroup` is a Boolean, so a sum keyed on it took every grouped line of
+    the document as one group (live-GBP study §8). A combo row is costed by `ventas_fuera_gbp.lineas`."""
     otra = GBP_ITEM.format(t="d")
     alcance = (
         "NOT (COALESCE(d.it_isassociation, false) = true AND COALESCE(d.it_order, 1) <> 1"
@@ -79,8 +76,8 @@ def _desglosado(item: str, comp: str, ct: str, grupo: Optional[str] = None, *, e
     )"""
 
 
-def costo_unitario_ars(alias: str, item: str, comp: str, ct: str, grupo: Optional[str] = None) -> str:
-    """The line's own unit cost in pesos WITHOUT Costo D (module docstring). `grupo` is ignored (see `_desglosado`)."""
+def costo_unitario_ars(alias: str, item: str, comp: str, ct: str) -> str:
+    """The line's own unit cost in pesos WITHOUT Costo D (module docstring)."""
     desglosado = _desglosado(item, comp, ct)
     return f"(CASE WHEN {item} IS NULL THEN 0 WHEN {desglosado} THEN 0 ELSE {alias}.costo_si_ars END)"
 
