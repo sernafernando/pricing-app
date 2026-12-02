@@ -34,3 +34,6 @@ El costo sale del costo SI del producto en el día de la venta (si no tiene, del
 
 **¿Por qué veo un aviso de productos sin costo?**
 Hay productos vendidos en Tienda Nube que no tienen costo cargado; conviene revisarlos.
+
+**¿Cómo se muestra un combo?**
+Como una sola fila, con el producto combo, la cantidad de combos y el precio del combo. Su costo es la suma del costo SI de sus componentes. Antes, algunos comprobantes con líneas en $0 mostraban el total del comprobante repetido en cada una de esas líneas. Ahora cada línea muestra solo su propio importe.
