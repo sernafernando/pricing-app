@@ -154,9 +154,10 @@ def reconcile_phone(
             db.commit()
         if len(page) < page_size:
             break
-    names = client.contacts(session)  # after the pass, so the chats it just created get their name too
+    # after the pass, so the chats it just created get their name too; a run already out of time leaves it to the next
+    names = None if should_stop() else client.contacts(session)
     with session_factory() as db:
-        named = refresh_contact_names(db, phone_id, names)
+        named = 0 if names is None else refresh_contact_names(db, phone_id, names)
         phone = db.get(WhatsappPhone, phone_id)
         phone.reconciled_until = _latest(phone.reconciled_until, newest)
         phone.pass_offset = phone.pass_newest = None

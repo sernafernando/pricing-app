@@ -237,5 +237,15 @@ def test_a_cut_pass_reads_no_contacts(sessions) -> None:
     assert [c for c in waha.calls if c[0] == "contacts"] == []
 
 
+def test_a_pass_that_ends_past_the_deadline_skips_the_contacts_but_still_moves_the_cursor(sessions) -> None:
+    """The last page used up the run: the contact names wait for the next run instead of overrunning the deadline."""
+    waha = FakeWaha(HISTORY)
+    stops = iter([False, True])
+    result = _run(sessions, waha, page_size=1000, should_stop=lambda: next(stops))
+    assert result == {"inserted": 4, "pages": 1, "complete": True, "named": 0}
+    assert [c for c in waha.calls if c[0] == "contacts"] == []
+    assert _phone(sessions).reconciled_until == datetime.fromtimestamp(1796200180, UTC)
+
+
 def test_overlap_is_ten_minutes() -> None:
     assert OVERLAP == timedelta(minutes=10)
