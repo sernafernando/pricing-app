@@ -164,7 +164,18 @@ describe('what stops a save, first thing only', () => {
     [{}, [{ ...lista, topeMonto: '1,500,000' }], 'Hay 1 línea con un tope que no es un número. Corregila o borrá el tope.'],
     [{}, [{ ...lista, topeUnidades: '1,5' }], 'Hay 1 línea con un tope de unidades que no es entero. Corregila.'],
     [{}, [{ ...lista, modo: 'monto_total', monto: '1200' }], 'Hay 1 línea sin reparto del monto total. Completala o eliminala.'],
+    [
+      { todasTiendas: false, tiendaKeys: ['ml', 'tienda_nube'] },
+      [lista],
+      'Mercado Libre está tildado sin ninguna tienda: tildá Todas las tiendas oficiales o al menos una tienda.',
+    ],
   ])('%j with %#', (cambios, lineas, mensaje) => expect(problemaDe({ ...FORM, ...cambios }, lineas)).toBe(mensaje));
+
+  it('Mercado Libre with no store stops only a sell out: sell in picks no stores', () => {
+    const sinTienda = { todasTiendas: false, tiendaKeys: ['ml', 'tienda_nube'] };
+    expect(problemaDe({ ...FORM, ...sinTienda, tipo: 'sell_in' }, [lista])).toBeNull();
+    expect(problemaDe({ ...FORM, todasTiendas: false, tiendaKeys: ['ml', '57997'] }, [lista])).toBeNull();
+  });
 
   it('a stored sell in total over products in USD needs a fixed rate, as the backend says (S4)', () => {
     // A stored lump sum an edit loaded: a new one is stopped before (T5 PR A, tacticalRenovar.test.js).

@@ -116,6 +116,17 @@ describe('previewTope', () => {
     );
   });
 
+  it('Mercado Libre ticked with no store shows in the cap box, never dropped', () => {
+    const sinTienda = { todasTiendas: false, seleccionKeys: ['ml', 'tienda_nube'], grupos: GRUPOS };
+    expect(previewTope({ ...sinTienda, topeCompartido: true }).filas).toEqual([
+      { label: 'Mercado Libre (ninguna tienda elegida) + Tienda Nube', valor: 'tope de la línea, en total' },
+    ]);
+    expect(previewTope({ ...sinTienda, topeCompartido: false, ejemploTope: 100 }).filas).toEqual([
+      { label: 'Mercado Libre (ninguna tienda elegida)', valor: 'elegí una tienda' },
+      { label: 'Tienda Nube', valor: '100 u.' },
+    ]);
+  });
+
   it('with nothing chosen, keeps the title of the mode and asks for a store', () => {
     const preview = previewTope({ todasTiendas: false, seleccionKeys: [], grupos: GRUPOS, topeCompartido: false, ejemploTope: 100 });
     expect(preview).toEqual({

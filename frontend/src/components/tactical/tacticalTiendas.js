@@ -47,6 +47,11 @@ const todoMl = (todasTiendas, seleccionKeys) => todasTiendas && conMl(seleccionK
 // The official stores picked inside Mercado Libre.
 const tiendasDe = (todasTiendas, seleccionKeys) =>
   conMl(seleccionKeys) && !todasTiendas ? seleccionKeys.filter(esTienda) : [];
+// Mercado Libre ticked with neither "Todas las tiendas oficiales" nor a store: it would reach no ML sale, so it is
+// shown in the cap box and stops the save instead of being silently dropped.
+export const mlSinTienda = (todasTiendas, seleccionKeys) =>
+  conMl(seleccionKeys) && !todasTiendas && tiendasDe(todasTiendas, seleccionKeys).length === 0;
+const ML_SIN_TIENDA = 'Mercado Libre (ninguna tienda elegida)';
 
 /**
  * Payload `todas_tiendas` and `tiendas[]` for POST /tacticals from the picker. Every box with every store is stored as
@@ -183,6 +188,7 @@ function previewDeUnTope({ todasTiendas, seleccionKeys, grupos, tiendasActivas, 
   const todas = todoMl(todasTiendas, seleccionKeys);
   const tiendas = tiendasDe(todasTiendas, seleccionKeys);
   if (todas) labels.push('Todas las tiendas oficiales');
+  if (mlSinTienda(todasTiendas, seleccionKeys)) labels.push(ML_SIN_TIENDA);
   for (const key of tiendas) {
     const grupo = grupos.find((g) => g.value === key);
     labels.push(grupo ? grupo.label : `Tienda ${key}`);
@@ -212,6 +218,7 @@ function previewDeUnTope({ todasTiendas, seleccionKeys, grupos, tiendasActivas, 
       const label = grupo ? grupo.label : `Tienda ${key}`;
       filas.push(ids.length > 1 ? { label: `${label} (${ids.length} tiendas)`, valor: cadaUna } : { label, valor: uno });
     }
+    if (mlSinTienda(todasTiendas, seleccionKeys)) filas.push({ label: ML_SIN_TIENDA, valor: 'elegí una tienda' });
   }
   for (const key of canalesDe(seleccionKeys)) filas.push({ label: nombreCanal(key), valor: uno });
   return {

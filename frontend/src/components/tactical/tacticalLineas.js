@@ -11,7 +11,7 @@
  * amount is split among the line's products (`REPARTOS`, '' until chosen).
  */
 
-import { ALCANCE_INICIAL, ALCANCE_POR_TIENDA, alcanceDelContrato } from './tacticalTiendas';
+import { ALCANCE_INICIAL, ALCANCE_POR_TIENDA, alcanceDelContrato, mlSinTienda } from './tacticalTiendas';
 
 let siguienteId = 0;
 
@@ -242,6 +242,9 @@ export function problemaDe(form, lineas) {
   }
   if (form.moneda === 'USD' && form.tcModo === 'fijo' && !(numeroDe(form.tipoCambio) > 0)) {
     return 'Completá el tipo de cambio fijo.';
+  }
+  if (form.tipo === 'sell_out' && mlSinTienda(form.todasTiendas !== false, form.tiendaKeys ?? ALCANCE_INICIAL.tiendaKeys)) {
+    return 'Mercado Libre está tildado sin ninguna tienda: tildá Todas las tiendas oficiales o al menos una tienda.';
   }
   if (!lineas.length) return 'Agregá al menos una línea antes de crear el tactical.';
   const faltan = (falta, que) => {
