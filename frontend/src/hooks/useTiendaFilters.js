@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useDebounce } from './useDebounce';
 
 /**
  * Custom hook para manejar TODOS los filtros de la vista Tienda
@@ -10,7 +11,12 @@ export function useTiendaFilters() {
   const [filtrosInicializados, setFiltrosInicializados] = useState(false);
 
   // Filtros básicos
-  const [searchInput, setSearchInput] = useState('');
+  // The search starts from the link's value, so its debounced value is ready on the first render and the first
+  // request already filters (handoffs/tienda-a-pubml-plan.md §1.8: "el producto aparece y después vuelve el
+  // listado completo").
+  const [searchInput, setSearchInput] = useState(() => searchParams.get('search') || '');
+  // Requests use the debounced term only: the box changes on every key, the list follows once typing stops.
+  const debouncedSearch = useDebounce(searchInput, 500);
   const [filtroStock, setFiltroStock] = useState("todos");
   const [filtroPrecio, setFiltroPrecio] = useState("todos");
   
@@ -205,7 +211,7 @@ export function useTiendaFilters() {
     
     const params = {};
     
-    if (searchInput) params.search = searchInput;
+    if (debouncedSearch) params.search = debouncedSearch;
     if (filtroStock === 'con_stock') params.con_stock = true;
     if (filtroStock === 'sin_stock') params.con_stock = false;
     if (filtroPrecio === 'con_precio') params.con_precio = true;
@@ -258,6 +264,7 @@ export function useTiendaFilters() {
   return {
     // Estados
     searchInput,
+    debouncedSearch,
     filtroStock,
     filtroPrecio,
     marcasSeleccionadas,
