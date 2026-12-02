@@ -1,0 +1,189 @@
+/**
+ * Ventas por fuera's "Clientes" view (vpf-vendedores-multi PR2, Daniela D1): one row per customer from
+ * `/ml-metricas/board/clientes` under the page's own filters, read-only. Default columns and the rest in a column
+ * picker; Venta, ticket and the totals follow the page's "Con IVA" switch; cost, Total Gauss and markup only when the
+ * backend sends them; a row opens the customer's detail.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import api from '../../services/api';
+import ClientesResumen from './ClientesResumen';
+
+vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }));
+
+const cliente = (codigo, nombre, extra) => ({
+  cliente: `c:${codigo}`,
+  nombre,
+  codigo,
+  vendedores: ['Vendedora Uno'],
+  unidades: 2,
+  compras: 2,
+  devoluciones_unidades: 0,
+  devoluciones_importe: 0,
+  ventas_sin_iva: 1000,
+  ventas_con_iva: 1210,
+  ticket_promedio: 500,
+  variacion_pct: null,
+  primera_compra: '2026-08-20',
+  ultima_compra: '2026-09-20',
+  dias_sin_comprar: 10,
+  frecuencia_dias: 15.5,
+  atrasado: false,
+  condicion_venta: '01-Contado',
+  condiciones_venta: ['01-Contado'],
+  top_marcas: ['MarcaUno'],
+  top_rubros: ['Cat'],
+  cuit: null,
+  condicion_iva: null,
+  razon_social: null,
+  localidad: null,
+  provincia: null,
+  telefono: null,
+  email: null,
+  lista_precios: null,
+  ...extra,
+});
+const RESPUESTA = {
+  rows: [
+    cliente('100', 'CLIENTE A', {
+      vendedores: ['Vendedor Dos', 'Vendedora Uno'],
+      ventas_sin_iva: 3000,
+      ventas_con_iva: 3420,
+      ticket_promedio: 1500,
+      variacion_pct: 200,
+      devoluciones_unidades: 1,
+      devoluciones_importe: 2000,
+      condicion_venta: '06-Tienda Nube',
+      condiciones_venta: ['06-Tienda Nube', '01-Contado'],
+      top_marcas: ['MarcaDos', 'MarcaUno'],
+      cuit: '20000000001',
+      telefono: '0000-0000',
+      email: 'cliente.a@example.com',
+      lista_precios: 'Lista 3',
+      costo: 2449.5,
+      total_gauss: 550.5,
+      markup_pct: 22.5,
+    }),
+    cliente('200', 'CLIENTE B', { dias_sin_comprar: 27, frecuencia_dias: 2, atrasado: true, costo: 800, total_gauss: 200, markup_pct: 25 }),
+  ],
+  datos_desde: '2026-08-20',
+  consumidor_final_operaciones: 3,
+};
+const PARAMS = { canal: 'fuera', costo: 'costo_d', vendedores: 'Vendedora Uno' };
+
+const header = (name) => screen.queryByRole('columnheader', { name: new RegExp(`^${name}`) });
+const firstCells = () =>
+  screen
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) => within(row).getAllByRole('cell')[0].textContent);
+
+beforeEach(() => {
+  api.get.mockReset();
+  api.get.mockResolvedValue({ data: RESPUESTA });
+});
+
+describe('ClientesResumen', () => {
+  it("asks the customers with the page's filters, shows the default columns and the totals without VAT", async () => {
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    expect(await screen.findByRole('table', { name: 'Clientes' })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes', { params: PARAMS });
+    // Sorted by Venta, highest first.
+    expect(firstCells()).toEqual(['CLIENTE A', 'CLIENTE B']);
+    for (const name of ['Cliente', 'Vendedor', 'Unidades', 'Venta sin IVA', 'Compras', 'Ticket promedio', 'Última compra', 'Días sin comprar', 'Atrasado', 'Variación']) {
+      expect(header(name)).toBeInTheDocument();
+    }
+    for (const name of ['CUIT', 'Teléfono', 'Email', 'Lista de precios', 'Condición de venta', 'Primera compra', 'Devoluciones', 'Total Gauss']) {
+      expect(header(name)).toBeNull();
+    }
+    const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
+    expect(within(a).getByText('Vendedor Dos, Vendedora Uno')).toBeInTheDocument();
+    expect(within(a).getByText('20/09/2026')).toBeInTheDocument();
+    expect(within(a).getByText('▲ +200,0%')).toBeInTheDocument();
+    const b = screen.getByRole('cell', { name: 'CLIENTE B' }).closest('tr');
+    expect(within(b).getByText('Sí')).toBeInTheDocument();
+
+    const totales = screen.getByRole('region', { name: 'Totales de clientes' });
+    expect(within(totales).getByText('2 clientes')).toBeInTheDocument();
+    expect(within(totales).getByText('$ 4.000,00')).toBeInTheDocument();
+    expect(within(totales).getByText(/Venta sin IVA/)).toBeInTheDocument();
+    expect(within(totales).getByText(/3 comprobantes a consumidor final/)).toBeInTheDocument();
+  });
+
+  it("follows the page's Con IVA switch: Venta, ticket and the totals with VAT", async () => {
+    render(<ClientesResumen params={PARAMS} costo="costo_d" conIva />);
+    await screen.findByRole('table', { name: 'Clientes' });
+    expect(header('Venta con IVA')).toBeInTheDocument();
+    expect(header('Venta sin IVA')).toBeNull();
+    const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
+    expect(within(a).getByText('$ 3.420,00')).toBeInTheDocument();
+    // The ticket with VAT: 3420 over 2 purchases.
+    expect(within(a).getByText('$ 1.710,00')).toBeInTheDocument();
+    const totales = screen.getByRole('region', { name: 'Totales de clientes' });
+    expect(within(totales).getByText('$ 4.630,00')).toBeInTheDocument();
+    expect(within(totales).getByText(/Venta con IVA/)).toBeInTheDocument();
+  });
+
+  it('the column picker shows the other columns; first purchase and returns say since when there is data', async () => {
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    await screen.findByRole('table', { name: 'Clientes' });
+    await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
+    for (const name of ['CUIT', 'Condición de venta', 'Primera compra', 'Devoluciones', 'Teléfono', 'Lista de precios']) {
+      await userEvent.click(screen.getByRole('checkbox', { name }));
+    }
+    expect(header('CUIT')).toBeInTheDocument();
+    const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
+    expect(within(a).getByText('20000000001')).toBeInTheDocument();
+    expect(within(a).getByText('Lista 3')).toBeInTheDocument();
+    // The last purchase's condition, the mix (newest first) in its tooltip.
+    expect(within(a).getByTitle('Condiciones: 06-Tienda Nube, 01-Contado')).toHaveTextContent('06-Tienda Nube');
+    expect(within(a).getByText('1 u. · $ 2.000,00')).toBeInTheDocument();
+    expect(within(header('Primera compra')).getByTitle('Desde 20/08/2026, el primer dato cargado')).toBeInTheDocument();
+    expect(within(header('Devoluciones')).getByTitle('Desde 20/08/2026, el primer dato cargado')).toBeInTheDocument();
+  });
+
+  it('cost, Total Gauss and markup are offered only when the backend sends them', async () => {
+    const { unmount } = render(<ClientesResumen params={PARAMS} costo="costo" />);
+    await screen.findByRole('table', { name: 'Clientes' });
+    await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Costo (Costo)' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Total Gauss' }));
+    expect(header('Total Gauss')).toBeInTheDocument();
+    expect(header('Costo \\(Costo\\)')).toBeInTheDocument();
+    unmount();
+
+    api.get.mockResolvedValue({
+      // eslint-disable-next-line no-unused-vars -- dropping the profit keys, as the backend does without the permission
+      data: { ...RESPUESTA, rows: RESPUESTA.rows.map(({ costo, total_gauss, markup_pct, ...row }) => row) },
+    });
+    render(<ClientesResumen params={PARAMS} costo="costo" />);
+    await screen.findByRole('table', { name: 'Clientes' });
+    await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
+    expect(screen.getByRole('checkbox', { name: 'CUIT' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Total Gauss' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Markup' })).toBeNull();
+  });
+
+  it("a row opens the customer's detail: what, how much and when", async () => {
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    await userEvent.click(await screen.findByRole('cell', { name: 'CLIENTE A' }));
+    const detalle = screen.getByRole('region', { name: 'Cliente CLIENTE A' });
+    expect(within(detalle).getByText('MarcaDos, MarcaUno')).toBeInTheDocument();
+    expect(within(detalle).getByText('$ 3.000,00')).toBeInTheDocument();
+    expect(within(detalle).getByText('20/08/2026')).toBeInTheDocument();
+    expect(within(detalle).getByText('cada 15,5 días')).toBeInTheDocument();
+    expect(within(detalle).getByText('cliente.a@example.com')).toBeInTheDocument();
+    await userEvent.click(within(detalle).getByRole('button', { name: 'Cerrar' }));
+    expect(screen.queryByRole('region', { name: 'Cliente CLIENTE A' })).toBeNull();
+  });
+
+  it('says when it could not load, and when there is nothing in the period', async () => {
+    api.get.mockRejectedValueOnce(new Error('boom'));
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar la vista de clientes');
+    api.get.mockResolvedValueOnce({ data: { rows: [], datos_desde: null, consumidor_final_operaciones: 0 } });
+    render(<ClientesResumen params={{ ...PARAMS, marcas: 'Nada' }} costo="costo_d" />);
+    expect(await screen.findByText('Sin clientes con ventas por fuera en el período')).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,105 @@
+.vista {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.message {
+  margin: var(--space-4, 16px) 0;
+  color: var(--cf-text-secondary);
+}
+
+.barra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+}
+
+.totales {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2, 8px) var(--space-4, 16px);
+  color: var(--cf-text-primary);
+}
+
+.secondary {
+  color: var(--cf-text-tertiary);
+  font-size: var(--font-xs, 12px);
+}
+
+/* The column picker opens towards the page, not past its right edge. */
+.dropdown {
+  left: auto;
+  right: 0;
+  min-width: 240px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+/* A value with more behind it (its tooltip): dotted like the board's hints. */
+.hint {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
+.late {
+  color: var(--tone-danger-fg);
+}
+
+.detalle {
+  border: 1px solid var(--ventas-divider);
+  border-radius: 8px;
+  background: var(--cf-bg-card);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+}
+
+.detalleHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.detalleHeader h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--cf-text-primary);
+}
+
+.cerrar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--cf-text-tertiary);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+}
+
+.cerrar:hover {
+  color: var(--cf-text-primary);
+}
+
+.datos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-2, 8px) var(--space-4, 16px);
+  margin: var(--space-3, 12px) 0 0;
+}
+
+.dato dt {
+  font-size: var(--font-xs, 12px);
+  color: var(--cf-text-tertiary);
+}
+
+.dato dd {
+  margin: 2px 0 0;
+  color: var(--cf-text-primary);
+  overflow-wrap: anywhere;
+}

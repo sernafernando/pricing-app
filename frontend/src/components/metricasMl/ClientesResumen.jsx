@@ -1,0 +1,266 @@
+import { useEffect, useRef, useState } from 'react';
+import { Columns3, X } from 'lucide-react';
+import api from '../../services/api';
+import TableShell from '../kit/TableShell';
+import { formatMoney } from '../../utils/formatMoney';
+import { formatDeltaPct, formatPct, formatUnits } from '../../utils/metricasMlFormat';
+import { formatDateOnly } from '../../utils/dateUtils';
+import { COSTO_LABELS } from '../../utils/metricasMlCanal';
+import listStyles from '../shared/ProductFiltersPanel.module.css';
+import styles from './ClientesResumen.module.css';
+
+const URL = '/ml-metricas/board/clientes';
+const INT_FORMAT = new Intl.NumberFormat('es-AR');
+const DAYS_FORMAT = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
+const DATE = { day: '2-digit', month: '2-digit', year: 'numeric' };
+
+const money = (value) => formatMoney(value) ?? '—';
+const fecha = (iso) => (iso ? formatDateOnly(iso, DATE) : '—');
+const texto = (value) => value || '—';
+const lista = (values) => (values?.length ? values.join(', ') : '—');
+
+// The Venta the page's "Con IVA" switch shows (metricas-fuera-iva: without VAT by default).
+const ventaKey = (conIva) => (conIva ? 'ventas_con_iva' : 'ventas_sin_iva');
+const ivaTexto = (conIva) => (conIva ? 'con IVA' : 'sin IVA');
+// The backend's ticket is without VAT; with VAT it is the Venta with VAT over the purchases.
+const ticket = (row, conIva) => (conIva ? (row.compras ? row.ventas_con_iva / row.compras : null) : row.ticket_promedio);
+
+// Shown until the user picks others (owner-accepted plan): the rest wait in the column picker.
+const DEFAULT_VISIBLE = ['vendedores', 'unidades', 'venta', 'compras', 'ticket', 'ultima_compra', 'dias_sin_comprar', 'atrasado', 'variacion_pct'];
+const PROFIT = ['costo', 'total_gauss', 'markup_pct'];
+
+function Desde({ label, desde }) {
+  if (!desde) return label;
+  return (
+    <span className={styles.hint} title={`Desde ${fecha(desde)}, el primer dato cargado`}>
+      {label}
+    </span>
+  );
+}
+
+function Condicion({ row }) {
+  if (!row.condicion_venta) return '—';
+  return (
+    <span className={styles.hint} title={`Condiciones: ${row.condiciones_venta.join(', ')}`}>
+      {row.condicion_venta}
+    </span>
+  );
+}
+
+/** Every column of the view; the first (Cliente) is always shown and pinned. */
+function columnas({ costo, conIva, desde }) {
+  const numero = (key, header, render, sortValue) => ({ key, header, sortable: true, align: 'right', fit: true, render, sortValue });
+  const dato = (key, header, render = (row) => texto(row[key])) => ({ key, header, sortable: true, render });
+  return [
+    { key: 'nombre', header: 'Cliente', sortable: true, width: 200, render: (row) => row.nombre },
+    dato('vendedores', 'Vendedor', (row) => lista(row.vendedores)),
+    numero('unidades', 'Unidades', (row) => formatUnits(row.unidades)),
+    numero('venta', `Venta ${ivaTexto(conIva)}`, (row) => money(row[ventaKey(conIva)]), (row) => row[ventaKey(conIva)]),
+    numero('compras', 'Compras', (row) => INT_FORMAT.format(row.compras)),
+    numero('ticket', 'Ticket promedio', (row) => money(ticket(row, conIva)), (row) => ticket(row, conIva)),
+    dato('ultima_compra', 'Última compra', (row) => fecha(row.ultima_compra)),
+    numero('dias_sin_comprar', 'Días sin comprar', (row) => (row.dias_sin_comprar == null ? '—' : INT_FORMAT.format(row.dias_sin_comprar))),
+    dato('atrasado', 'Atrasado', (row) => (row.atrasado ? <strong className={styles.late}>Sí</strong> : '—')),
+    numero('variacion_pct', 'Variación', (row) => formatDeltaPct(row.variacion_pct)),
+    dato('cuit', 'CUIT'),
+    dato('condicion_iva', 'Condición IVA'),
+    dato('razon_social', 'Razón social'),
+    dato('localidad', 'Localidad'),
+    dato('provincia', 'Provincia'),
+    dato('telefono', 'Teléfono'),
+    dato('email', 'Email'),
+    dato('lista_precios', 'Lista de precios'),
+    dato('condicion_venta', 'Condición de venta', (row) => <Condicion row={row} />),
+    numero('frecuencia_dias', 'Frecuencia (días)', (row) => (row.frecuencia_dias == null ? '—' : DAYS_FORMAT.format(row.frecuencia_dias))),
+    dato('top_marcas', 'Top marcas', (row) => lista(row.top_marcas)),
+    dato('top_rubros', 'Top rubros', (row) => lista(row.top_rubros)),
+    {
+      ...numero('devoluciones', 'Devoluciones', (row) =>
+        row.devoluciones_unidades ? `${formatUnits(row.devoluciones_unidades)} u. · ${money(row.devoluciones_importe)}` : '—',
+      (row) => row.devoluciones_importe),
+      header: <Desde label="Devoluciones" desde={desde} />,
+      label: 'Devoluciones',
+    },
+    { ...dato('primera_compra', 'Primera compra', (row) => fecha(row.primera_compra)), header: <Desde label="Primera compra" desde={desde} />, label: 'Primera compra' },
+    numero('costo', `Costo (${COSTO_LABELS[costo] ?? costo})`, (row) => money(row.costo)),
+    numero('total_gauss', 'Total Gauss', (row) => money(row.total_gauss)),
+    numero('markup_pct', 'Markup', (row) => formatPct(row.markup_pct)),
+  ];
+}
+
+const etiqueta = (column) => column.label ?? column.header;
+
+function ordenar(rows, sort, columns) {
+  const column = columns.find((c) => c.key === sort.key);
+  const value = column?.sortValue ?? ((row) => row[sort.key]);
+  const factor = sort.dir === 'asc' ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    let x = value(a);
+    let y = value(b);
+    if (Array.isArray(x)) x = x.join(', ');
+    if (Array.isArray(y)) y = y.join(', ');
+    if (typeof x === 'string' || typeof y === 'string') return factor * String(x ?? '').localeCompare(String(y ?? ''), 'es');
+    return factor * ((x ?? -Infinity) - (y ?? -Infinity));
+  });
+}
+
+/** The "Columnas" button: a checklist of every column but Cliente. */
+function Selector({ columns, visibles, onToggle }) {
+  const [abierto, setAbierto] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!abierto) return undefined;
+    const fuera = (event) => {
+      if (ref.current && !ref.current.contains(event.target)) setAbierto(false);
+    };
+    const escape = (event) => event.key === 'Escape' && setAbierto(false);
+    document.addEventListener('mousedown', fuera);
+    window.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('mousedown', fuera);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [abierto]);
+  return (
+    <div className={listStyles.panel} ref={ref}>
+      <button type="button" className={listStyles.filterButton} aria-expanded={abierto} onClick={() => setAbierto((open) => !open)}>
+        <Columns3 size={14} aria-hidden="true" /> Columnas
+      </button>
+      {abierto && (
+        <div className={`${listStyles.dropdown} ${styles.dropdown}`}>
+          <div className={listStyles.content}>
+            {columns.map((column) => (
+              <label key={column.key} className={listStyles.item}>
+                <input type="checkbox" checked={visibles.includes(column.key)} onChange={() => onToggle(column.key)} />
+                <span>{etiqueta(column)}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Dato({ label, children }) {
+  return (
+    <div className={styles.dato}>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+/** A customer's detail (Daniela D1): what it bought, how much and when, and its data from GBP. */
+function Detalle({ row, conIva, onClose }) {
+  return (
+    <section className={styles.detalle} aria-label={`Cliente ${row.nombre}`}>
+      <header className={styles.detalleHeader}>
+        <h3>{row.nombre}</h3>
+        <button type="button" className={styles.cerrar} aria-label="Cerrar" title="Cerrar" onClick={onClose}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </header>
+      <dl className={styles.datos}>
+        <Dato label="Qué compra">{lista(row.top_marcas)}</Dato>
+        <Dato label="Rubros">{lista(row.top_rubros)}</Dato>
+        <Dato label={`Venta ${ivaTexto(conIva)}`}>{money(row[ventaKey(conIva)])}</Dato>
+        <Dato label="Unidades">{formatUnits(row.unidades)}</Dato>
+        <Dato label="Compras">{INT_FORMAT.format(row.compras)}</Dato>
+        <Dato label="Ticket promedio">{money(ticket(row, conIva))}</Dato>
+        <Dato label="Primera compra">{fecha(row.primera_compra)}</Dato>
+        <Dato label="Última compra">{fecha(row.ultima_compra)}</Dato>
+        <Dato label="Ritmo">{row.frecuencia_dias == null ? '—' : `cada ${DAYS_FORMAT.format(row.frecuencia_dias)} días`}</Dato>
+        <Dato label="Condición de venta">{lista(row.condiciones_venta)}</Dato>
+        <Dato label="Vendedor">{lista(row.vendedores)}</Dato>
+        <Dato label="CUIT">{texto(row.cuit)}</Dato>
+        <Dato label="Condición IVA">{texto(row.condicion_iva)}</Dato>
+        <Dato label="Localidad">{[row.localidad, row.provincia].filter(Boolean).join(', ') || '—'}</Dato>
+        <Dato label="Teléfono">{texto(row.telefono)}</Dato>
+        <Dato label="Email">{texto(row.email)}</Dato>
+        <Dato label="Lista de precios">{texto(row.lista_precios)}</Dato>
+      </dl>
+    </section>
+  );
+}
+
+/**
+ * Ventas por fuera's "Clientes" view (vpf-vendedores-multi PR2, Daniela D1), read-only: one row per customer of the
+ * fuera lines the page keeps (`params` = the board's own filters, `GET /ml-metricas/board/clientes`); consumidor final
+ * is no customer and is only counted in the totals. Venta, the ticket and the totals follow the page's "Con IVA"
+ * switch (`conIva`); cost, Total Gauss and markup are offered only when the backend sends them (the por fuera profit
+ * view), on the page's cost basis (`costo`). A row opens the customer's detail.
+ */
+export default function ClientesResumen({ params, costo, conIva = false }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(false);
+  const [sort, setSort] = useState({ key: 'venta', dir: 'desc' });
+  const [visibles, setVisibles] = useState(DEFAULT_VISIBLE);
+  const [abierto, setAbierto] = useState(null);
+
+  useEffect(() => {
+    let vigente = true;
+    setError(false);
+    api
+      .get(URL, { params })
+      .then(({ data: body }) => vigente && setData(body))
+      .catch(() => vigente && setError(true));
+    return () => {
+      vigente = false;
+    };
+  }, [params]);
+
+  if (error) {
+    return (
+      <p role="alert" className={styles.message}>
+        No se pudo cargar la vista de clientes. Probá de nuevo en un rato.
+      </p>
+    );
+  }
+  if (!data) return <p className={styles.message}>Cargando clientes…</p>;
+
+  const conGanancia = data.rows.some((row) => row.costo !== undefined && row.costo !== null);
+  const todas = columnas({ costo, conIva, desde: data.datos_desde }).filter((c) => conGanancia || !PROFIT.includes(c.key));
+  const [cliente, ...resto] = todas;
+  const shown = [cliente, ...resto.filter((c) => visibles.includes(c.key))];
+  const rows = ordenar(
+    data.rows.map((row) => ({ ...row, key: row.cliente })),
+    sort,
+    todas,
+  );
+  const detalle = abierto && rows.find((row) => row.key === abierto);
+  const venta = data.rows.reduce((sum, row) => sum + (row[ventaKey(conIva)] ?? 0), 0);
+  const unidades = data.rows.reduce((sum, row) => sum + (row.unidades ?? 0), 0);
+  const cf = data.consumidor_final_operaciones;
+  const toggle = (key) => setVisibles((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  const onSort = (key) =>
+    setSort((prev) => ({ key, dir: prev.key === key ? (prev.dir === 'desc' ? 'asc' : 'desc') : typeof data.rows[0]?.[key] === 'string' ? 'asc' : 'desc' }));
+
+  return (
+    <div className={styles.vista} data-clientes>
+      <div className={styles.barra}>
+        <section className={styles.totales} aria-label="Totales de clientes">
+          <strong>{`${INT_FORMAT.format(data.rows.length)} clientes`}</strong>
+          <span>
+            {`Venta ${ivaTexto(conIva)}: `}
+            <strong>{money(venta)}</strong>
+          </span>
+          <span>{`${formatUnits(unidades)} unidades`}</span>
+          {cf > 0 && <span className={styles.secondary}>{`Además ${INT_FORMAT.format(cf)} comprobantes a consumidor final (no son clientes)`}</span>}
+        </section>
+        <Selector columns={resto} visibles={visibles} onToggle={toggle} />
+      </div>
+      {detalle && <Detalle row={detalle} conIva={conIva} onClose={() => setAbierto(null)} />}
+      <TableShell
+        columns={shown}
+        rows={rows}
+        getRowKey={(row) => row.key}
+        sort={sort}
+        onSort={onSort}
+        onRowClick={(row) => setAbierto((prev) => (prev === row.key ? null : row.key))}
+        ariaLabel="Clientes"
+        emptyMessage="Sin clientes con ventas por fuera en el período"
+      />
+    </div>
+  );
+}

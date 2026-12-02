@@ -123,12 +123,14 @@ export function defaultView(today = businessToday()) {
     costo: DEFAULT_COSTO,
     empresas: [],
     vendedores: [],
-    // Por fuera's "Resumen por vendedor" ('vendedores') instead of the board's rows; '' = the rows.
+    // Por fuera's "Resumen por vendedor" ('vendedores') or "Clientes" ('clientes') instead of the board's rows; '' = the rows.
     resumen: '',
   };
 }
 
 export const RESUMEN_VENDEDORES = 'vendedores';
+export const RESUMEN_CLIENTES = 'clientes';
+const RESUMENES = [RESUMEN_VENDEDORES, RESUMEN_CLIENTES];
 
 const csv = (params, key) => (params.get(key) || '').split(',').filter(Boolean);
 
@@ -157,7 +159,7 @@ export function readMetricasUrl(params, { sortKeys, today = businessToday(), can
   if (COSTOS.includes(params.get('costo'))) view.costo = params.get('costo');
   view.empresas = csv(params, 'empresas');
   view.vendedores = csv(params, 'vendedores');
-  if (params.get('resumen') === RESUMEN_VENDEDORES) view.resumen = RESUMEN_VENDEDORES;
+  if (RESUMENES.includes(params.get('resumen'))) view.resumen = params.get('resumen');
   const range = readRange(params, today);
   if (range) view.range = range;
   if (COMPARE.has(params.get('comparar'))) view.compararCon = params.get('comparar');
