@@ -126,6 +126,18 @@ describe('Calcular Web Transf. uses the list\'s filters', () => {
     expect(body.filtros).not.toHaveProperty('con_web_transf');
     expect(body.filtros).not.toHaveProperty('tiendanube_sin_descuento');
   });
+
+  it('sends Sin stock, Sin precio and Sin Web Transf. as false, never as "no filter"', async () => {
+    await renderTienda({ url: '/?stock=sin_stock&precio=sin_precio&webtransf=sin_web_transf' });
+    const body = await calcular();
+    expect(body.filtros).toMatchObject({ con_stock: false, con_precio: false, con_web_transf: false });
+  });
+
+  it("tells the backend these are Tienda's products (vista=tienda), so it applies the Tienda list's filters", async () => {
+    await renderTienda({ url: '/?search=tp-link' });
+    const body = await calcular();
+    expect(body.filtros).toMatchObject({ vista: 'tienda', search: 'tp-link' });
+  });
 });
 
 describe('Exportar uses the list\'s Web Transf. filter', () => {
@@ -154,5 +166,13 @@ describe('Exportar uses the list\'s Web Transf. filter', () => {
     const url = await exportarVistaActual();
     expect(url).toContain('con_stock=true');
     expect(url).not.toContain('con_web_transf');
+  });
+
+  it("sends Sin stock and Sin Web Transf. as false, with vista=tienda (the Tienda list's filters)", async () => {
+    await renderTienda({ url: '/?stock=sin_stock&webtransf=sin_web_transf' });
+    const url = await exportarVistaActual();
+    expect(url).toContain('con_stock=false');
+    expect(url).toContain('con_web_transf=false');
+    expect(url).toContain('vista=tienda');
   });
 });

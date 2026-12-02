@@ -1798,6 +1798,8 @@ export default function Tienda() {
             cargarStats();
           }}
           filtrosActivos={{
+            // The backend applies the Tienda list's own filters: the run covers exactly what the list shows.
+            vista: 'tienda',
             search: debouncedSearch,
             con_stock: filtroStock === 'con_stock' ? true : filtroStock === 'sin_stock' ? false : null,
             con_precio: filtroPrecio === 'con_precio' ? true : filtroPrecio === 'sin_precio' ? false : null,

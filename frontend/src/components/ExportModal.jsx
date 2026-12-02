@@ -386,7 +386,9 @@ export default function ExportModal({
    * Asks one export: the GET with its query string or, with `resolverProductos`, the same route by POST with the
    * resolved products as `item_ids` (a long list does not fit a URL).
    */
-  const pedirExport = async (path, params) => {
+  const pedirExport = async (path, rawParams) => {
+    // From Tienda the backend applies the Tienda list's own filters, so the export holds what the list shows.
+    const params = esTienda ? `${rawParams}&vista=tienda` : rawParams;
     if (!resolverProductos) return api.get(`${path}?${params}`, { responseType: 'blob' });
     const itemIds = await resolverConjunto();
     return api.post(`${path}?${params}`, { item_ids: itemIds }, { responseType: 'blob' });
