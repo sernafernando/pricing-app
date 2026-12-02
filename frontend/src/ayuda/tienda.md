@@ -46,6 +46,8 @@ Con el teclado, en la navegación, **P** abre o cierra el panel de la fila marca
 
 Las columnas, los anchos y el último preset se guardan en tu usuario (los ves igual desde otra computadora); **Filas finas**, en este navegador.
 
+En el **celular**, la vista nueva muestra una **tarjeta por producto** en lugar de la tabla: código, marca, stock, la descripción y los precios principales (Clásica, Sugerido, Gremio y Web Transf., los que tengas prendidos en **Columnas** desde la computadora), cada uno con su importe y su markup, como en **Filas finas**. La tarjeta toma el color de la fila. Tocá una tarjeta para abrir su panel en toda la pantalla (empieza en **Precios**, donde se ve el detalle y se edita); **‹ Tienda** vuelve a la lista. Arriba quedan los indicadores (deslizalos de costado), el buscador y el botón **Filtros**, que abre una hoja con los mismos filtros y acciones de la barra (Stock, Precio, Marcas, Avanzados, Limpiar, Exportar, …); el número al lado de **Filtros** dice cuántos tenés puestos. La paginación es la misma de siempre. En el celular no se seleccionan filas.
+
 ## Filtros y columnas
 
 Una marca sin ningún producto en stock no aparece en el filtro de marca, salvo que esté en **Admin → Marcas sin stock**. Si ya la tenías elegida, el filtro sigue funcionando y la marca se ve tildada.

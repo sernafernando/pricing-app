@@ -36,7 +36,10 @@ import { SwitchChip } from '../components/kit';
 import TiendaKpiStrip from '../components/tienda/TiendaKpiStrip';
 import { kpisTienda } from '../components/tienda/tiendaKpis';
 import toolbarStyles from '../components/tienda/TiendaToolbar.module.css';
-import { Keyboard } from 'lucide-react';
+import { Keyboard, SlidersHorizontal } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import useIsPhone from '../hooks/useIsPhone';
+import PhoneSheet from '../components/publicacionesMl/mobile/PhoneSheet';
 
 const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
 const SIN_COLUMNAS = [];
@@ -190,6 +193,15 @@ export default function Tienda() {
   const [columnasVistaNueva, setColumnasVistaNueva] = useState(SIN_COLUMNAS);
   // The new view's toolbar spot where TiendaTabla puts its preset / Columnas / Filas finas (S10).
   const [herramientasTabla, setHerramientasTabla] = useState(null);
+  // The new view on a phone (S13): cards, and the filters and actions in a bottom sheet. The old view is untouched.
+  const telefono = useIsPhone() && vistaNueva;
+  const [hojaFiltros, setHojaFiltros] = useState(false);
+  // Where the sheet hosts the filters' own panels (Marcas, Avanzados, ...), so they open in it and not behind it.
+  const [panelesEnHoja, setPanelesEnHoja] = useState(null);
+  const panelesDeFiltro = (paneles) => {
+    if (!telefono) return paneles;
+    return panelesEnHoja && createPortal(paneles, panelesEnHoja);
+  };
 
   // === SELECTION HOOK: multi-select, batch paint ===
   const {
@@ -551,6 +563,8 @@ export default function Tienda() {
 
   // The toolbar's controls (S10): the old view lays them out as always, the new one on one toolbar.
   const kpis = kpisTienda(stats, { limpiar: limpiarTodosFiltros, aplicar: aplicarFiltroStat });
+  // The phone's "Filtros" badge: the filters set in the URL, the search apart (it is on the bar).
+  const filtrosActivos = Object.keys(presetParams).filter((key) => key !== 'search').length;
   const buscador = (size) => (
     <SearchInput
       value={searchInput}
@@ -725,7 +739,38 @@ export default function Tienda() {
         <SetupMarkups />
       ) : (
         <>
-      {vistaNueva ? (
+      {telefono ? (
+        <>
+          <TiendaKpiStrip kpis={kpis} />
+          {/* A phone (S13): the search and "Filtros"; the filters and actions open in a bottom sheet. */}
+          <section className={toolbarStyles.toolbar} aria-label="Filtros y acciones">
+            <div className={toolbarStyles.buscar}>{buscador('sm')}</div>
+            <button
+              type="button"
+              className={`btn-tesla outline-subtle-primary sm ${toolbarStyles.botonFiltros}`}
+              onClick={() => setHojaFiltros(true)}
+            >
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              Filtros
+              {filtrosActivos > 0 && <span className="filter-badge">{filtrosActivos}</span>}
+            </button>
+          </section>
+          <PhoneSheet
+            open={hojaFiltros}
+            title="Filtros y acciones"
+            onClose={() => setHojaFiltros(false)}
+            footer={(
+              <button type="button" className={`btn-tesla primary ${toolbarStyles.hojaVer}`} onClick={() => setHojaFiltros(false)}>
+                Ver {totalProductos.toLocaleString('es-AR')} productos
+              </button>
+            )}
+          >
+            <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Filtros">{controlesFiltros}</div>
+            <div ref={setPanelesEnHoja} className={toolbarStyles.hojaPaneles} />
+            <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Acciones">{controlesAcciones}</div>
+          </PhoneSheet>
+        </>
+      ) : vistaNueva ? (
         <>
           <TiendaKpiStrip kpis={kpis} />
           <section className={toolbarStyles.toolbar} aria-label="Filtros y acciones">
@@ -795,6 +840,9 @@ export default function Tienda() {
         </>
       )}
 
+      {/* The filters' own panels: in place, or inside the phone's filter sheet (S13). */}
+      {panelesDeFiltro(
+      <>
       {/* Panel compartido de filtros */}
       {panelFiltroActivo && (
           <div className="advanced-filters-panel">
@@ -1450,6 +1498,8 @@ export default function Tienda() {
           </div>
         </div>
       )}
+      </>,
+      )}
 
       <div className={vistaNueva ? `results-info ${toolbarStyles.resultados}` : 'results-info'}>
         <div>
@@ -1527,6 +1577,7 @@ export default function Tienda() {
             onColumnasNavegables={setColumnasVistaNueva}
             onPresetPendiente={setPresetPendiente}
             herramientasEn={herramientasTabla}
+            telefono={telefono}
           />
         )}
         {loading ? (
