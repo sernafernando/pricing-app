@@ -1,4 +1,6 @@
 // Shared by today's Tienda table and the new one (TiendaTabla): moved from pages/Tienda.jsx unchanged.
+import { PPP_RATIO_KEYS } from '../../hooks/useProductosOffsets';
+import { formatNumero } from '../sellIn/sellInFormat';
 
 // The list cost in its own currency, as Productos writes it (CostoCell).
 export const formatCostoLista = (monto, moneda) => `${moneda} $${monto?.toFixed(2)}`;
@@ -21,3 +23,16 @@ export const COLORES_DISPONIBLES = [
   { id: 'gris', nombre: 'Inactivo', color: 'var(--product-inactive-bg)', colorTexto: 'var(--product-inactive-text)' },
   { id: null, nombre: 'Sin color', color: null, colorTexto: null },
 ];
+
+/**
+ * The "c/ SO" line of a price as text, for a "Filas finas" tooltip: the same wording and scale `SellInOutLine` shows
+ * (`c/ SO: 25,25 %`, or "pendiente" without rate/base); null when that line shows nothing.
+ */
+export function sellOutTexto(sellInOut, markupKey) {
+  const sellOut = sellInOut?.sell_out ?? null;
+  if (!sellOut) return null;
+  if (sellOut.monto_unit === null || sellOut.monto_unit === undefined) return 'c/ SO: pendiente';
+  const valor = sellInOut.markups_sell_in_out?.[markupKey];
+  if (valor === null || valor === undefined) return null;
+  return `c/ SO: ${formatNumero(PPP_RATIO_KEYS.has(markupKey) ? valor * 100 : valor)} %`;
+}

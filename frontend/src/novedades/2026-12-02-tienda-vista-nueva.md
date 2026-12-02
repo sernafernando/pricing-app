@@ -9,7 +9,7 @@ En **Tienda** podés probar una tabla nueva, con el mismo formato que **Publicac
 ## Cómo se usa
 
 1. Abrí **Tienda** y tocá **Probar vista nueva**, arriba de la tabla, al lado de **Mostrar**.
-2. La tabla cambia: las columnas quedan agrupadas en **Producto**, **Costos**, **Mercado Libre**, **Lista** y **Web**. Con **📊 Cuotas** se suma el grupo **Cuotas**.
+2. La tabla cambia: las columnas quedan agrupadas en **Producto**, **Costos**, **Mercado Libre**, **Lista** y **Web**. Las de **Cuotas** se prenden desde **Columnas**.
 3. Clic en un encabezado ordena; **Shift+clic** suma otra columna al orden.
 4. Para volver a la tabla de siempre, tocá de nuevo **Probar vista nueva**.
 

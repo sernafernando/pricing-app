@@ -1,14 +1,34 @@
 /**
- * The new Tienda table ("Probar vista nueva", tienda-a-pubml S7): the kit's TableShell with Tienda's columns in
- * groups, the page's server sort (Shift+click adds a column), its selection and its row colors. The page keeps
- * every other piece (stats, filters, pagination, selection bar, modals) and feeds this table the same state.
+ * The new Tienda table ("Probar vista nueva", tienda-a-pubml S7/S8): the kit's TableShell with Tienda's columns in
+ * groups, the page's server sort (Shift+click adds a column), its selection and its row colors. Above it, the view's
+ * own tools, the way Métricas ML mounts them: presets (vista `tienda`), the column picker (shown columns, order and
+ * widths saved per user on the server) and "Filas finas". The page keeps every other piece (stats, filters,
+ * pagination, selection bar, modals) and feeds this table the same state; a preset sets the page's own filters.
+ *
+ * Everything here lives only while the new view is on: the old table asks for no layout and no presets.
  */
-import { TableShell } from '../kit';
-import { buildTiendaColumns } from './tiendaColumns';
+import { useEffect } from 'react';
+import { Rows4 } from 'lucide-react';
+import { ColumnPicker, TableShell } from '../kit';
+import PresetMenu from '../publicacionesMl/presets/PresetMenu';
+import usePresets from '../publicacionesMl/presets/usePresets';
+import usePresetEntry from '../publicacionesMl/presets/usePresetEntry';
+import { layoutView, useLayoutStore } from '../../hooks/useColumnLayout';
+import useRowDensity from '../../hooks/useRowDensity';
+import { normalizeTiendaPresetParams } from '../../hooks/useTiendaFilters';
+import { buildTiendaColumns, columnasNavegablesDe } from './tiendaColumns';
 import { COLORES_DISPONIBLES } from './tiendaCellUtils';
+import styles from './TiendaTabla.module.css';
 
 // Long pages ("Todos") render only the rows in view.
 const VIRTUALIZE_FROM = 200;
+// The view's layout and presets on the server (`ml_publications_presets`, P1).
+const TIENDA_VISTA = 'tienda';
+const DENSITY_KEY = 'tienda.densidad';
+// The same subtle buttons as the page's toolbar (Exportar, Calcular Web Transf.).
+const TOOL_BUTTON = 'btn-tesla outline-subtle-primary sm';
+// The column picker's defaults ("Predeterminado"): the instalments are listed but off until the user turns them on.
+const CUOTAS_OCULTAS = Object.fromEntries(['3', '6', '9', '12'].map((n) => [`precio_${n}_cuotas`, false]));
 
 /** The page's `[{columna, direccion}]` as TableShell's sort: the first column leads, `keys` numbers them all. */
 function sortDeOrden(ordenColumnas) {
@@ -28,25 +48,90 @@ function tonoDeFila(producto) {
 /**
  * @param {object} props
  * @param {Array<object>} props.productos
+ * @param {boolean} props.loading The page is asking for the rows: the tools stay, the table waits.
  * @param {Array<{columna: string, direccion: 'asc'|'desc'}>} props.ordenColumnas
  * @param {(columna: string, event: import('react').MouseEvent) => void} props.onOrdenar The page's ordering handler.
  * @param {object} props.ctx See `buildTiendaColumns`.
+ * @param {Record<string, string>} props.presetParams The page's filter params of the URL (`useTiendaFilters`).
+ * @param {(params: Record<string, string>) => void} props.aplicarPresetParams Sets the page's filters from them.
+ * @param {boolean} props.puedeCompartirPresets `tienda.presets_compartidos`: saving a shared preset is offered.
+ * @param {(columnas: string[]) => void} [props.onColumnasNavegables] The keyboard's price columns (names as
+ *   `useTiendaKeyboard` knows them), in the order shown; called again when the picker changes them.
+ * @param {(pendiente: boolean) => void} [props.onPresetPendiente] Told while the remembered preset may still set the
+ *   page's filters: the page holds its listing until then, so it asks for the rows once.
  */
-export default function TiendaTabla({ productos, ordenColumnas, onOrdenar, ctx }) {
-  const columns = buildTiendaColumns({ ...ctx, productos });
+export default function TiendaTabla({
+  productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets,
+  onColumnasNavegables, onPresetPendiente,
+}) {
+  const layoutStore = useLayoutStore(TIENDA_VISTA);
+  const presets = usePresets(TIENDA_VISTA);
+  // The remembered preset gives its filters unless the link brought some ("gana el link", like Publicaciones ML).
+  const { pending: presetPendiente } = usePresetEntry({
+    vista: TIENDA_VISTA,
+    store: layoutStore,
+    presets,
+    hasListParams: Object.keys(presetParams).length > 0,
+    applyPresetParams: aplicarPresetParams,
+  });
+  useEffect(() => {
+    onPresetPendiente?.(presetPendiente);
+  }, [presetPendiente, onPresetPendiente]);
+  const { dense, toggleDense } = useRowDensity(DENSITY_KEY);
+
+  const columns = buildTiendaColumns({ ...ctx, productos, densa: dense });
+  // "Predeterminado": today's Normal columns; the instalments are listed but off.
+  const columnLayout = layoutView(layoutStore, columns, CUOTAS_OCULTAS);
+  const shown = columnLayout.arrange(columns);
+
+  // The keyboard walks the price columns as shown: the page hears of them whenever the picker changes them.
+  const navegables = columnasNavegablesDe(shown);
+  const navegablesKey = navegables.join(',');
+  useEffect(() => {
+    onColumnasNavegables?.(navegablesKey ? navegablesKey.split(',') : []);
+  }, [navegablesKey, onColumnasNavegables]);
+
   return (
     <div className="tienda-tabla-nueva">
-      <TableShell
-        columns={columns}
-        rows={productos}
-        getRowKey={(p) => p.item_id}
-        sort={sortDeOrden(ordenColumnas)}
-        onSort={onOrdenar}
-        getRowTone={tonoDeFila}
-        virtualizeFrom={VIRTUALIZE_FROM}
-        ariaLabel="Productos de Tienda"
-        emptyMessage="No hay productos para mostrar"
-      />
+      <div className={styles.toolbar} role="toolbar" aria-label="Herramientas de la tabla">
+        <PresetMenu
+          presets={presets}
+          view={columnLayout}
+          presetParams={presetParams}
+          applyPresetParams={aplicarPresetParams}
+          normalizeParams={normalizeTiendaPresetParams}
+          canShare={puedeCompartirPresets}
+          buttonClassName={TOOL_BUTTON}
+        />
+        <ColumnPicker
+          table={columnLayout.pickerTable}
+          onReorder={columnLayout.reorder}
+          onReset={columnLayout.reset}
+          buttonClassName={TOOL_BUTTON}
+        />
+        <button type="button" className={TOOL_BUTTON} aria-pressed={dense} onClick={toggleDense}>
+          <Rows4 size={14} aria-hidden="true" />
+          Filas finas
+        </button>
+      </div>
+      {loading ? (
+        <div className="loading">Cargando...</div>
+      ) : (
+        <TableShell
+          columns={shown}
+          rows={productos}
+          getRowKey={(p) => p.item_id}
+          sort={sortDeOrden(ordenColumnas)}
+          onSort={onOrdenar}
+          getRowTone={tonoDeFila}
+          virtualizeFrom={VIRTUALIZE_FROM}
+          columnWidths={columnLayout.widths}
+          onColumnResize={columnLayout.resize}
+          density={dense ? 'dense' : 'normal'}
+          ariaLabel="Productos de Tienda"
+          emptyMessage="No hay productos para mostrar"
+        />
+      )}
     </div>
   );
 }

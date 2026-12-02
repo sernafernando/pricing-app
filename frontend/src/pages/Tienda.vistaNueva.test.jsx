@@ -94,6 +94,19 @@ async function encenderVistaNueva() {
   return tablaNueva();
 }
 
+// The instalments are off by default in the new view (S8): the column picker turns the four on.
+async function mostrarCuotas() {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Columnas/ }));
+  });
+  const picker = within(screen.getByRole('group', { name: 'Elegir columnas visibles' }));
+  for (const n of [3, 6, 9, 12]) {
+    await act(async () => {
+      fireEvent.click(picker.getByRole('checkbox', { name: `${n} Cuotas` }));
+    });
+  }
+}
+
 beforeEach(() => {
   localStorage.clear();
   permisos.denegados = new Set();
@@ -172,8 +185,9 @@ describe('Tienda new table', () => {
     for (const grupo of ['Producto', 'Costos', 'Mercado Libre', 'Lista', 'Web']) {
       expect(within(tabla).getByRole('columnheader', { name: grupo })).toBeInTheDocument();
     }
-    // The pinned Código header also holds the select-all box, whose label joins its name.
-    expect(within(tabla).getByRole('columnheader', { name: 'Seleccionar todos Código' })).toBeInTheDocument();
+    // The pinned Código header also holds the select-all box (a resizable header is named by its title alone).
+    const codigo = within(tabla).getByRole('columnheader', { name: 'Código' });
+    expect(within(codigo).getByRole('checkbox', { name: 'Seleccionar todos' })).toBeInTheDocument();
     for (const columna of [
       'Descripción', 'Marca', 'Stock', 'Costo', 'Costo SI', 'Precio Clásica', 'Precio Sugerido',
       'Precio Gremio ARS', 'Web Transf.', 'Web Tarjeta', 'Acciones',
@@ -183,11 +197,9 @@ describe('Tienda new table', () => {
     expect(within(tabla).queryByRole('columnheader', { name: '3 Cuotas' })).not.toBeInTheDocument();
   });
 
-  it('adds the Cuotas group when the page is on the Cuotas view', async () => {
+  it('adds the Cuotas group when the column picker turns the instalments on', async () => {
     await renderTienda();
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Normal' }));
-    });
+    await mostrarCuotas();
     const tabla = tablaNueva();
 
     expect(within(tabla).getByRole('columnheader', { name: 'Cuotas' })).toBeInTheDocument();
@@ -256,9 +268,7 @@ describe('Tienda new table', () => {
 
   it('saves an instalment edited in the new table through the same endpoint', async () => {
     await renderTienda();
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Normal' }));
-    });
+    await mostrarCuotas();
     const fila = within(tablaNueva()).getByText(PRODUCTO.descripcion).closest('tr');
 
     await act(async () => {

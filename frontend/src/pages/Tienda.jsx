@@ -33,6 +33,7 @@ import TiendaTabla from '../components/tienda/TiendaTabla';
 import { SwitchChip } from '../components/kit';
 
 const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
+const SIN_COLUMNAS = [];
 
 export default function Tienda() {
   const { tienePermiso } = usePermisos();
@@ -70,12 +71,39 @@ export default function Tienda() {
     filtrosAuditoria, setFiltrosAuditoria,
     construirFiltrosParams,
     limpiarTodosFiltros,
+    presetParams, aplicarParams,
   } = filters;
 
   // Pagination & sorting (local to component, drives data loading)
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [ordenColumnas, setOrdenColumnas] = useState([]);
+  // A preset of the new view sets the page's own filters (no second filter state) and starts from the first page,
+  // like any filter change.
+  const aplicarPresetParams = (params) => {
+    aplicarParams(params);
+    setPage(1);
+  };
+
+  // "Probar vista nueva": per viewer, off unless this browser turned it on. Storage may be blocked: never fatal.
+  const [vistaNueva, setVistaNueva] = useState(() => {
+    try {
+      return localStorage.getItem(VISTA_NUEVA_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const cambiarVistaNueva = (on) => {
+    setVistaNueva(on);
+    try {
+      localStorage.setItem(VISTA_NUEVA_KEY, on ? '1' : '0');
+    } catch {
+      // Not remembered in this browser; the switch still works for this visit.
+    }
+  };
+  // The new view decides its remembered preset on entry ("gana el link"): until then the list and its stats wait,
+  // so the first request already carries the preset's filters. TiendaTabla reports it; the old view never waits.
+  const [presetPendiente, setPresetPendiente] = useState(vistaNueva);
 
   // Toast notification
   const { toast, showToast, hideToast } = useToast();
@@ -98,6 +126,7 @@ export default function Tienda() {
     filters,
     showToast,
     puedeVerWebTarjeta,
+    esperarLista: vistaNueva && presetPendiente,
   });
 
 
@@ -150,22 +179,9 @@ export default function Tienda() {
     return saved === null ? true : JSON.parse(saved);
   });
   const [vistaModoPrecioGremioUSD, setVistaModoPrecioGremioUSD] = useState(false);
-  // "Probar vista nueva": per viewer, off unless this browser turned it on. Storage may be blocked: never fatal.
-  const [vistaNueva, setVistaNueva] = useState(() => {
-    try {
-      return localStorage.getItem(VISTA_NUEVA_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const cambiarVistaNueva = (on) => {
-    setVistaNueva(on);
-    try {
-      localStorage.setItem(VISTA_NUEVA_KEY, on ? '1' : '0');
-    } catch {
-      // Not remembered in this browser; the switch still works for this visit.
-    }
-  };
+  // The new table's price columns as shown (picker order, hidden ones out): what its keyboard walks. TiendaTabla
+  // reports them; until it does, nothing is navigable.
+  const [columnasVistaNueva, setColumnasVistaNueva] = useState(SIN_COLUMNAS);
 
   // === SELECTION HOOK: multi-select, batch paint ===
   const {
@@ -211,6 +227,7 @@ export default function Tienda() {
     celdaActiva, setCeldaActiva,
     modoNavegacion,
     mostrarShortcutsHelp, setMostrarShortcutsHelp,
+    columnasEditables,
   } = useTiendaKeyboard({
     pricing: {
       editandoPrecio, setEditandoPrecio,
@@ -234,6 +251,8 @@ export default function Tienda() {
       mostrarModalConfig, mostrarModalInfo,
       setProductoInfo, setMostrarModalInfo,
       colorDropdownAbierto, setColorDropdownAbierto,
+      // The new table's columns replace the fixed Normal/Cuotas maps; null keeps today's table as it is.
+      columnasNavegables: vistaNueva ? columnasVistaNueva : null,
     },
     // `puedeVerWebTarjeta` también acá: decide si la columna Web Tarjeta es
     // navegable, en sintonía con el guard del <th>/<td> más abajo.
@@ -740,7 +759,8 @@ export default function Tienda() {
           {/* Separador visual */}
           <div className="filter-separator"></div>
 
-          {/* Toggle Vista Cuotas */}
+          {/* Toggle Vista Cuotas: only the old table; in the new one the column picker chooses the columns. */}
+          {!vistaNueva && (
           <button
             className="filter-button"
             onClick={() => {
@@ -754,6 +774,7 @@ export default function Tienda() {
           >
             {vistaModoCuotas ? '📊 Cuotas' : 'Normal'}
           </button>
+          )}
 
           {/* Toggle Precio Gremio ARS/USD */}
           <button
@@ -1494,24 +1515,35 @@ export default function Tienda() {
         </div>
       </div>
 
-      {/* The new table brings its own scroller (TableShell): its wrapper must not scroll too. */}
+      {/* The new table brings its own scroller (TableShell): its wrapper must not scroll too. It stays mounted while
+          the rows load (it shows its own "Cargando..."), so its saved columns and presets are asked once. */}
       <div className={vistaNueva ? 'tienda-tabla-nueva-container' : 'table-container-tesla'}>
+        {vistaNueva && (
+          <TiendaTabla
+            productos={productosOrdenados}
+            loading={loading}
+            ordenColumnas={ordenColumnas}
+            onOrdenar={handleOrdenar}
+            ctx={{
+              ...cellCtx,
+              productosSeleccionados, seleccionarTodos, toggleSeleccion,
+              puedeVerWebTarjeta,
+              navegacion: modoNavegacion && celdaActiva
+                ? { itemId: productos[celdaActiva.rowIndex]?.item_id, columna: columnasEditables[celdaActiva.colIndex] }
+                : null,
+            }}
+            presetParams={presetParams}
+            aplicarPresetParams={aplicarPresetParams}
+            puedeCompartirPresets={tienePermiso('tienda.presets_compartidos')}
+            onColumnasNavegables={setColumnasVistaNueva}
+            onPresetPendiente={setPresetPendiente}
+          />
+        )}
         {loading ? (
-          <div className="loading">Cargando...</div>
+          !vistaNueva && <div className="loading">Cargando...</div>
         ) : (
           <>
-            {vistaNueva ? (
-              <TiendaTabla
-                productos={productosOrdenados}
-                ordenColumnas={ordenColumnas}
-                onOrdenar={handleOrdenar}
-                ctx={{
-                  ...cellCtx,
-                  productosSeleccionados, seleccionarTodos, toggleSeleccion,
-                  puedeVerWebTarjeta, vistaModoCuotas,
-                }}
-              />
-            ) : (
+            {!vistaNueva && (
             <table className="table-tesla striped">
               <thead className="table-tesla-head">
                 <tr>
@@ -2039,15 +2071,13 @@ export default function Tienda() {
                 </div>
                 <div className="shortcut-item">
                   <kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd>
-                  <span>Navegar por celdas (una a la vez)</span>
+                  <span>
+                    Navegar por las celdas de precio (en la vista nueva, las columnas que se ven, en su orden)
+                  </span>
                 </div>
                 <div className="shortcut-item">
-                  <kbd>Shift</kbd> + <kbd>↑</kbd>
-                  <span>Ir al inicio de la tabla</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>Shift</kbd> + <kbd>↓</kbd>
-                  <span>Ir al final de la tabla</span>
+                  <kbd>Shift</kbd> + <kbd>↑</kbd> <kbd>↓</kbd>
+                  <span>Extender la selección a la fila de arriba o de abajo</span>
                 </div>
                 <div className="shortcut-item">
                   <kbd>Re Pág</kbd> (PageUp)
@@ -2135,7 +2165,7 @@ export default function Tienda() {
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>C</kbd>
-                  <span>Toggle filtro Colores</span>
+                  <span>Toggle filtros avanzados</span>
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>A</kbd>
@@ -2148,34 +2178,10 @@ export default function Tienda() {
               </div>
 
               <div className="shortcuts-section">
-                <h3>🔍 Operadores de Búsqueda</h3>
-                <div className="shortcut-item">
-                  <kbd>ean:123456</kbd>
-                  <span>Búsqueda exacta por EAN</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>codigo:ABC123</kbd>
-                  <span>Búsqueda exacta por código</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>marca:Samsung</kbd>
-                  <span>Búsqueda exacta por marca</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>desc:texto</kbd>
-                  <span>Búsqueda en descripción (contiene)</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>*123</kbd>
-                  <span>Termina en "123" (en cualquier campo)</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>123*</kbd>
-                  <span>Comienza con "123" (en cualquier campo)</span>
-                </div>
+                <h3>🔍 Búsqueda</h3>
                 <div className="shortcut-item">
                   <kbd>texto</kbd>
-                  <span>Búsqueda normal (contiene en desc, marca o código)</span>
+                  <span>Busca el texto en el código, descripción o marca del producto</span>
                 </div>
               </div>
 
@@ -2191,7 +2197,11 @@ export default function Tienda() {
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>V</kbd>
-                  <span>Toggle Vista Normal / Vista Cuotas</span>
+                  <span>Toggle Vista Normal / Vista Cuotas (tabla de siempre; en la vista nueva, con Columnas)</span>
+                </div>
+                <div className="shortcut-item">
+                  <kbd>Alt</kbd> + <kbd>D</kbd>
+                  <span>Toggle Precio Gremio ARS / USD</span>
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>R</kbd>
