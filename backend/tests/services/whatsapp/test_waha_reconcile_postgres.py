@@ -151,6 +151,25 @@ def test_an_older_ack_never_lowers_the_stored_one(sessions) -> None:
     assert [r[1] for r in _rows(sessions)] == [3]
 
 
+def _xmin(session, waha_suffix: str) -> str:
+    with session() as db:
+        return db.execute(
+            text("SELECT xmin::text FROM whatsapp_messages WHERE waha_id LIKE :w"), {"w": f"%_{waha_suffix}"}
+        ).scalar_one()
+
+
+def test_a_re_read_message_whose_ack_did_not_rise_is_not_rewritten(sessions) -> None:
+    """Every overlap re-read and resumed page would otherwise rewrite each stored row (a dead tuple per row)."""
+    _run(sessions, FakeWaha([p.message("A2", ts=1796200060, from_me=True, ack=2)]))
+    before = _xmin(sessions, "A2")
+    _run(sessions, FakeWaha([p.message("A2", ts=1796200060, from_me=True, ack=2)]))
+    _run(sessions, FakeWaha([p.message("A2", ts=1796200060, from_me=True, ack=None)]))
+    assert _xmin(sessions, "A2") == before
+    _run(sessions, FakeWaha([p.message("A2", ts=1796200060, from_me=True, ack=3)]))
+    assert _xmin(sessions, "A2") != before
+    assert [r[1] for r in _rows(sessions)] == [3]
+
+
 def test_the_same_message_twice_in_one_page_is_stored_once(sessions) -> None:
     assert _run(sessions, FakeWaha([HISTORY[0], HISTORY[0]]))["inserted"] == 1
 

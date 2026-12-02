@@ -97,8 +97,12 @@ def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage]) -> i
         for m in unique.values()
     ]
     stmt = insert(WhatsappMessage).values(rows)
+    stored, new = WhatsappMessage.ack, stmt.excluded.ack
     stmt = stmt.on_conflict_do_update(
-        index_elements=["waha_id"], set_={"ack": func.greatest(WhatsappMessage.ack, stmt.excluded.ack)}
+        index_elements=["waha_id"],
+        set_={"ack": func.greatest(stored, new)},
+        # only when the ack rose: a re-read (overlap, resumed page) rewrites nothing, so it leaves no dead tuple
+        where=new.is_not(None) & (stored.is_(None) | (new > stored)),
     ).returning(literal_column("xmax = 0"))
     return sum(1 for (inserted,) in db.execute(stmt) if inserted)
 
