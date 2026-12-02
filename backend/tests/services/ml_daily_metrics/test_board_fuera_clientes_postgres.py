@@ -19,9 +19,11 @@ import pytest
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
 
+from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.commercial_transaction import CommercialTransaction
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
+from app.models.tb_salesman import TBSalesman
 from app.models.tb_state import TBState
 from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa: F401 -- fixtures
     NO_FUERA,
@@ -52,13 +54,29 @@ SEPTIEMBRE = {"canal": "fuera", "date_from": "2026-09-01", "date_to": "2026-09-3
 @pytest.fixture(scope="module", autouse=True)
 def mirror_tables(fuera_engine):
     """Our GBP mirror (customers and documents), when the board's minimal schema lacks it."""
-    tables = [TBCustomer.__table__, TBFiscalClass.__table__, TBState.__table__, CommercialTransaction.__table__]
+    # Our own customer data on top of it (PR3) references the users table: a stand-in when the schema lacks it.
+    usuarios = not sa_inspect(fuera_engine).has_table("usuarios")
+    if usuarios:
+        with fuera_engine.begin() as conn:
+            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
+    tables = [
+        TBCustomer.__table__,
+        TBFiscalClass.__table__,
+        TBState.__table__,
+        CommercialTransaction.__table__,
+        TBSalesman.__table__,
+        ClienteContacto.__table__,
+        ClienteVendedor.__table__,
+    ]
     created = [t for t in tables if not sa_inspect(fuera_engine).has_table(t.name)]
     for table in created:
         table.create(fuera_engine)
     yield
     for table in reversed(created):
         table.drop(fuera_engine, checkfirst=True)
+    if usuarios:
+        with fuera_engine.begin() as conn:
+            conn.execute(text("DROP TABLE usuarios"))
 
 
 def _mirror(db) -> None:
@@ -168,6 +186,16 @@ class TestClientes:
 
     def test_customer_data_from_our_gbp_mirror(self, client, db):
         _seed(db)
+        # Another company's customer with the same code is not this one.
+        db.execute(
+            text(
+                "INSERT INTO tb_customer (comp_id, cust_id, cust_name, cust_name1, cust_taxnumber, cust_phone1) "
+                "VALUES (2, 100, 'OTRA EMPRESA', 'OTRA SA', '30000000009', '9999-9999')"
+            )
+        )
+        db.execute(text("INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES (2, 10, 'De otra empresa')"))
+        db.execute(text("UPDATE tb_customer SET sm_id = 10 WHERE comp_id = 1 AND cust_id = 100"))
+        db.execute(text("INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES (1, 10, 'Vendedor ML')"))
         rows = _by_code(_get(client, CLIENTES, **SEPTIEMBRE))
         a = rows["100"]
         assert (a["cuit"], a["condicion_iva"], a["razon_social"]) == (
@@ -177,8 +205,47 @@ class TestClientes:
         )
         assert (a["localidad"], a["provincia"]) == ("Ciudad Ejemplo", "Provincia Ejemplo")
         assert (a["telefono"], a["email"], a["lista_precios"]) == ("0000-0000", "cliente.a@example.com", "Lista 3")
+        assert [t["valor"] for t in a["telefonos"]] == ["0000-0000"]
+        assert a["vendedor_cliente"]["gbp_nombre"] == "Vendedor ML"
         b = rows["200"]  # not in the mirror
         assert b["cuit"] is None and b["condicion_iva"] is None and b["telefono"] is None and b["lista_precios"] is None
+
+    def test_effective_contacts_and_vendedor_gbp_first_then_ours(self, client, db):
+        """PR3: GBP's values win and come first; ours that differ are listed after them (one equal to GBP's is not
+        repeated); without a GBP value ours is the one shown. The vendedor assigned in Pricing over GBP's generic one,
+        both sent."""
+        _seed(db)
+        db.execute(
+            text(
+                "INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES (1, 10, 'Vendedor ML'), (1, 5, 'Vendedora Uno')"
+            )
+        )
+        db.execute(text("UPDATE tb_customer SET sm_id = 10, cust_email = NULL WHERE cust_id = 100"))
+        db.execute(
+            text(
+                "INSERT INTO clientes_contactos (cust_id, tipo, valor, valor_normalizado, fuente) VALUES "
+                "(100, 'telefono', '11 2345-6789', '1123456789', 'manual'), "
+                "(100, 'telefono', '+54 0000-0000', '00000000', 'whatsapp'), "
+                "(100, 'email', 'compras@example.com', 'compras@example.com', 'manual')"
+            )
+        )
+        db.execute(text("INSERT INTO cliente_vendedor (cust_id, sm_id) VALUES (100, 5)"))
+        rows = _by_code(_get(client, CLIENTES, **SEPTIEMBRE))
+        a = rows["100"]
+        assert a["telefono"] == "0000-0000"
+        assert [(t["valor"], t["fuente"]) for t in a["telefonos"]] == [("0000-0000", "gbp"), ("11 2345-6789", "manual")]
+        assert a["email"] == "compras@example.com"
+        assert [(e["valor"], e["fuente"]) for e in a["emails"]] == [("compras@example.com", "manual")]
+        assert a["vendedor_cliente"] == {
+            "sm_id": 5,
+            "nombre": "Vendedora Uno",
+            "fuente": "pricing",
+            "gbp_sm_id": 10,
+            "gbp_nombre": "Vendedor ML",
+            "asignable": True,
+        }
+        b = rows["200"]  # not in the mirror: nothing to show or edit
+        assert b["telefonos"] == [] and b["emails"] == [] and b["vendedor_cliente"] is None
 
     def test_profit_on_the_board_cost_basis_only_with_the_profit_view(self, conn, db, monkeypatch, client):
         _seed(db)

@@ -1,17 +1,20 @@
 """vpf-vendedores-multi PR3 (owner L7, WAHA L10/L14): a customer's contact data and vendedor kept in Pricing, never
-in GBP. `POST/DELETE /api/clientes/{cust_id}/contactos` (`clientes.editar_contacto`). GBP's values win and come first; ours differing are listed after them. Every change is audited. Invented data."""
+in GBP. `POST/DELETE /api/clientes/{cust_id}/contactos` (`clientes.editar_contacto`) and
+`PUT /api/clientes/{cust_id}/vendedor` (`clientes.asignar_vendedor`, only when GBP's vendedor is generic or empty).
+GBP's values win and come first; ours differing are listed after them. Every change is audited. Invented data."""
 
 from __future__ import annotations
 
 import pytest
 
 from app.models.auditoria import Auditoria, TipoAccion
-from app.models.cliente_contacto import ClienteContacto
+from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
 
 GENERICO, PERSONA, OTRA, SIN = 100, 200, 300, 400
 URL = "/api/clientes/{}/contactos"
+VEND = "/api/clientes/{}/vendedor"
 
 
 @pytest.fixture()
@@ -184,3 +187,124 @@ class TestContactos:
     def test_unknown_customer(self, client, auth_headers, mundo, editar):
         body = {"tipo": "telefono", "valor": "11 2345-6789"}
         assert client.post(URL.format(999), json=body, headers=auth_headers).status_code == 404
+
+
+class TestVendedor:
+    def test_assigns_over_a_generic_gbp_vendedor_both_shown(
+        self, client, db, auth_headers, mundo, asignar, active_user
+    ):
+        r = client.put(VEND.format(GENERICO), json={"sm_id": 5}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["vendedor"] == {
+            "sm_id": 5,
+            "nombre": "Vendedora Uno",
+            "fuente": "pricing",
+            "gbp_sm_id": 10,
+            "gbp_nombre": "Vendedor ML",
+            "asignable": True,
+        }
+        assert db.get(ClienteVendedor, GENERICO).asignado_por == active_user.id
+        r = client.put(VEND.format(GENERICO), json={"sm_id": 6}, headers=auth_headers)
+        assert r.json()["vendedor"]["nombre"] == "Vendedor Dos"
+        cambios = _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO)
+        assert [(a.valores_anteriores, a.valores_nuevos) for a in cambios] == [
+            (None, {"sm_id": 5, "vendedor": "Vendedora Uno"}),
+            ({"sm_id": 5, "vendedor": "Vendedora Uno"}, {"sm_id": 6, "vendedor": "Vendedor Dos"}),
+        ]
+        assert all(a.item_id == GENERICO and a.usuario_id == active_user.id for a in cambios)
+        assert db.get(TBCustomer, (1, GENERICO)).sm_id == 10
+
+    def test_assigns_to_a_customer_without_one_and_removes_it(self, client, db, auth_headers, mundo, asignar):
+        client.put(VEND.format(SIN), json={"sm_id": 5}, headers=auth_headers)
+        r = client.put(VEND.format(SIN), json={"sm_id": None}, headers=auth_headers)
+        assert r.json()["vendedor"] == {
+            "sm_id": None,
+            "nombre": None,
+            "fuente": None,
+            "gbp_sm_id": None,
+            "gbp_nombre": None,
+            "asignable": True,
+        }
+        assert db.get(ClienteVendedor, SIN) is None
+        ultimo = _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO)[-1]
+        assert (ultimo.valores_anteriores, ultimo.valores_nuevos) == ({"sm_id": 5, "vendedor": "Vendedora Uno"}, None)
+
+    def test_a_stale_assignment_can_be_removed_once_gbp_has_a_person(self, client, db, auth_headers, mundo, asignar):
+        """Assigned over a generic one, then GBP got a real vendedor: GBP's wins, and ours can still be cleared."""
+        db.add(ClienteVendedor(cust_id=PERSONA, sm_id=6))
+        db.flush()
+        assert client.put(VEND.format(PERSONA), json={"sm_id": 5}, headers=auth_headers).status_code == 409
+        r = client.put(VEND.format(PERSONA), json={"sm_id": None}, headers=auth_headers)
+        assert r.status_code == 200
+        assert r.json()["vendedor"]["fuente"] == "gbp"
+        assert db.get(ClienteVendedor, PERSONA) is None
+        assert len(_auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO)) == 1
+
+    def test_a_real_gbp_vendedor_is_not_overridden(self, client, db, auth_headers, mundo, asignar):
+        r = client.put(VEND.format(PERSONA), json={"sm_id": 6}, headers=auth_headers)
+        assert r.status_code == 409
+        assert db.get(ClienteVendedor, PERSONA) is None
+        assert _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO) == []
+
+    @pytest.mark.parametrize("sm_id", [22, 7, 8, 999])
+    def test_only_an_enabled_person(self, client, auth_headers, mundo, asignar, sm_id):
+        assert client.put(VEND.format(GENERICO), json={"sm_id": sm_id}, headers=auth_headers).status_code == 422
+
+    def test_lists_exactly_who_can_be_assigned(self, client, auth_headers, mundo, asignar):
+        """Company 1's enabled people (disabled unknown counts as enabled), never the generic placeholders, by name."""
+        r = client.get("/api/clientes/asignacion/vendedores", headers=auth_headers)
+        assert r.status_code == 200
+        assert r.json() == [
+            {"sm_id": 9, "nombre": "Alguien Sin Marca"},
+            {"sm_id": 6, "nombre": "Vendedor Dos"},
+            {"sm_id": 5, "nombre": "Vendedora Uno"},
+        ]
+        # Each one listed is accepted.
+        for v in r.json():
+            assert (
+                client.put(VEND.format(GENERICO), json={"sm_id": v["sm_id"]}, headers=auth_headers).status_code == 200
+            )
+
+    def test_a_concurrent_first_assignment_is_a_conflict_not_a_crash(
+        self, client, db, auth_headers, mundo, asignar, monkeypatch
+    ):
+        """Two users assigning a customer that has no row yet: the second insert hits the primary key."""
+        db.add(ClienteVendedor(cust_id=GENERICO, sm_id=6))
+        db.flush()
+        monkeypatch.setattr(db, "get", lambda model, key: None)
+        r = client.put(VEND.format(GENERICO), json={"sm_id": 5}, headers=auth_headers)
+        assert r.status_code == 409
+        assert _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO) == []
+
+    def test_a_concurrent_removal_is_a_conflict_not_a_crash(
+        self, client, db, auth_headers, mundo, asignar, monkeypatch
+    ):
+        """Read the assignment, another user removes it, then this removal: nothing left to remove, 409, no audit."""
+        monkeypatch.setattr(db, "get", lambda model, key: ClienteVendedor(cust_id=GENERICO, sm_id=6))
+        r = client.put(VEND.format(GENERICO), json={"sm_id": None}, headers=auth_headers)
+        assert r.status_code == 409
+        assert _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO) == []
+
+    def test_a_concurrent_reassignment_is_a_conflict_not_a_crash(
+        self, client, db, auth_headers, mundo, asignar, monkeypatch
+    ):
+        """Read assignment 5, another user reassigns it to 9, then this one to 6: 409, the other's 9 stays, no audit."""
+        db.add(ClienteVendedor(cust_id=GENERICO, sm_id=9))
+        db.flush()
+        monkeypatch.setattr(db, "get", lambda model, key: ClienteVendedor(cust_id=GENERICO, sm_id=5))
+        r = client.put(VEND.format(GENERICO), json={"sm_id": 6}, headers=auth_headers)
+        monkeypatch.undo()
+        assert r.status_code == 409
+        db.expire_all()
+        assert db.get(ClienteVendedor, GENERICO).sm_id == 9
+        assert _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO) == []
+
+    def test_removing_what_is_already_gone_changes_nothing(self, client, db, auth_headers, mundo, asignar):
+        r = client.put(VEND.format(GENERICO), json={"sm_id": None}, headers=auth_headers)
+        assert r.status_code == 200
+        assert _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO) == []
+
+    def test_needs_its_permission(self, client, db, auth_headers, mundo, editar):
+        assert client.get("/api/clientes/asignacion/vendedores", headers=auth_headers).status_code == 403
+        assert client.put(VEND.format(GENERICO), json={"sm_id": 5}, headers=auth_headers).status_code == 403
+        assert db.get(ClienteVendedor, GENERICO) is None
