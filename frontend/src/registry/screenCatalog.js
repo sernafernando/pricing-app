@@ -13,7 +13,7 @@
  *   - fullViewPermisos: for a 'data' screen whose bypass is NOT pm_scope's
  *     is_full_view (the ranking bypasses with consultas.ver_ranking only).
  *   - vistas: sidebar items that open this screen with a query, e.g.
- *     "Ventas por Fuera" = /metricas-ml?canal=fuera ({ label, query }).
+ *     "X" = /page?tab=x ({ label, query }).
  *
  * Labels and sections mirror Sidebar.jsx `menuSections`; routes outside the
  * sidebar live under "Otras". `screenCatalog.test.js` reads App.jsx and
@@ -76,12 +76,12 @@ export const SCREENS = [
   // Ventas por fuera (ODD vpf-metricas-canal-fe S5): ML metrics or the PDF sales open it; the page gates each canal.
   {
     path: '/metricas-ml',
-    label: 'Métricas ML',
+    // One menu entry for ML and the ventas por fuera (vpf-pdf-metricas L26 A).
+    label: 'Métricas',
     section: 'Reportes',
-    permisos: ['ml_metricas.ver', 'ventas_fuera.ver_metricas_pdf'],
+    permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf'],
     scope: 'data',
-    vistas: [{ label: 'Ventas por Fuera', query: 'canal=fuera' }],
-    nota: 'Con ventas_fuera.ver_metricas_pdf solo, abre fijo en Por fuera.',
+    nota: 'Con ventas_fuera.ver_metricas_pdf solo, abre fijo en Por fuera. ventas_ml.ver_dashboard abre el canal ML.',
   },
   // The PDF sales per document with their lines and manual fixes (ODD vpf-operaciones S2/S3); fixes need subir_pdf.
   {
@@ -110,7 +110,14 @@ export const SCREENS = [
     nota: 'Subir PDF pide ventas_fuera.subir_pdf.',
   },
   // dashboard_ml.py, ventas_ml.py operaciones and /rentabilidad (TabRentabilidad) -> pm_scope.
-  { path: '/dashboard-metricas-ml', label: 'Métricas ML (anterior)', section: 'Reportes', permisos: ['ventas_ml.ver_dashboard'], scope: 'data' },
+  // Now a redirect to /metricas-ml?canal=ml (vpf-pdf-metricas L26 A), out of the menu; its permission still opens it.
+  {
+    path: '/dashboard-metricas-ml',
+    label: 'Métricas ML (anterior, abre Métricas)',
+    section: OTRAS,
+    permisos: ['ventas_ml.ver_dashboard'],
+    scope: 'data',
+  },
   // ML Ads: ml_ads router GET /ml-ads/campaigns (Aportes tab) and GET /ml-ads/display (Display tab); costs need ver_ganancia.
   { path: '/ml-ads-aportes', label: 'ML Ads', section: 'Reportes', permisos: ['ml_metricas.ver'], scope: 'permiso' },
   { path: '/ml-ventas-listado', label: 'Ventas ML', section: 'Reportes', permisos: ['ml_ops.ver'], scope: 'permiso' },
@@ -217,7 +224,9 @@ export const PERMISOS_ADICIONALES = {
     rma: ['/rma'],
     ml_ops: ['/ml-publicaciones'],
     ml_metricas: ['/metricas-ml'],
-    // Opens Métricas ML, Operaciones por Fuera, Cargas de PDF and Vendedores excluidos; ver_ganancia acts on the board.
+    // Opens the board (canal=ml) and the old dashboard's URL, which redirects there (vpf-pdf-metricas L26 A).
+    ventas_ml: ['/metricas-ml'],
+    // Opens Métricas (canal fuera), Operaciones por Fuera, Cargas de PDF and Vendedores excluidos; ver_ganancia acts on the board.
     ventas_fuera: ['/metricas-ml'],
     produccion: ['/produccion'],
     rrhh: ['/rrhh/empleados'],

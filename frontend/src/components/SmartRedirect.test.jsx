@@ -62,6 +62,14 @@ describe('SmartRedirect — Publicaciones ML', () => {
   });
 });
 
+describe('SmartRedirect — Métricas ML (vpf-pdf-metricas L26 A)', () => {
+  it('lands a ventas_ml.ver_dashboard user on the board ML view, not the redirected old dashboard URL', () => {
+    permisos = new Set(['ventas_ml.ver_dashboard']);
+    renderAt();
+    expect(screen.getByText('EN /metricas-ml?canal=ml')).toBeInTheDocument();
+  });
+});
+
 describe('SmartRedirect — Ventas por fuera (ODD vpf-metricas-canal-fe S4)', () => {
   it('lands a ventas_fuera.ver_metricas_pdf user on the board with canal=fuera', () => {
     permisos = new Set(['ventas_fuera.ver_metricas_pdf']);

@@ -227,7 +227,7 @@ export default function MetricasPhone({
     <div className={styles.page}>
       <header className={styles.header}>
         <div className={styles.titleRow}>
-          <h1 className={styles.title}>Métricas ML</h1>
+          <h1 className={styles.title}>Métricas</h1>
           {freshness && <span className={styles.freshness}>act. {freshness}</span>}
           <ActionsMenu actions={actions} />
         </div>

@@ -1,8 +1,7 @@
 /**
- * ODD `vpf-metricas-canal-fe` S4/C4: "Ventas por Fuera" opens /metricas-ml?canal=fuera with
- * `ventas_fuera.ver_metricas_pdf`, and "Cargas de PDF" opens the upload history with either PDF permission.
- * The sidebar marks one item active: a query-string item ("Ventas por Fuera") when the URL carries its query,
- * the plain one ("Métricas ML") otherwise.
+ * ODD `vpf-metricas-canal-fe` S4/C4 and vpf-pdf-metricas L26 (A): the ventas por fuera board is the "Métricas" entry
+ * (Sidebar.metricasMl.test.jsx); "Operaciones por Fuera", "Ventas por Fuera (anterior)" and "Cargas de PDF" keep their
+ * own entries and permissions.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen } from '@testing-library/react';
@@ -33,19 +32,14 @@ async function openReportes(codigos, entry = '/') {
   const user = userEvent.setup();
   renderWithRouter(<Sidebar />, { initialEntries: [entry] });
   // The section opens by itself when one of its items is active.
-  if (!screen.queryByRole('link', { name: /^Tienda Nube/ }) && !screen.queryByRole('link', { name: /Ventas por Fuera|Cargas de PDF/ })) {
+  if (!screen.queryByRole('link', { name: /^Tienda Nube/ }) && !screen.queryByRole('link', { name: /Métricas|Ventas por Fuera|Cargas de PDF/ })) {
     await user.click(screen.getByText('Reportes'));
   }
 }
 
 const tokens = (link) => new Set(link.className.split(/\s+/).filter(Boolean));
 
-describe('Sidebar — Ventas por Fuera opens the board with canal=fuera', () => {
-  it('links /metricas-ml?canal=fuera with ventas_fuera.ver_metricas_pdf', async () => {
-    await openReportes(['ventas_fuera.ver_metricas_pdf']);
-    expect(screen.getByRole('link', { name: 'Ventas por Fuera' })).toHaveAttribute('href', '/metricas-ml?canal=fuera');
-  });
-
+describe('Sidebar — the ventas por fuera entries besides Métricas', () => {
   it('lists the restored old dashboard as "Ventas por Fuera (anterior)" for ver_dashboard only (vpf-operaciones S4)', async () => {
     await openReportes(['ventas_fuera.ver_dashboard', 'ventas_tn.ver_dashboard']);
     expect(screen.queryByRole('link', { name: 'Ventas por Fuera' })).not.toBeInTheDocument();
@@ -60,7 +54,7 @@ describe('Sidebar — Ventas por Fuera opens the board with canal=fuera', () => 
   it('lists "Operaciones por Fuera" on /ventas-fuera-listado for ver_metricas_pdf (vpf-operaciones S2)', async () => {
     await openReportes(['ventas_fuera.ver_metricas_pdf']);
     expect(screen.getByRole('link', { name: 'Operaciones por Fuera' })).toHaveAttribute('href', '/ventas-fuera-listado');
-    expect(screen.getByRole('link', { name: 'Ventas por Fuera' })).toHaveAttribute('href', '/metricas-ml?canal=fuera');
+    expect(screen.getByRole('link', { name: 'Métricas' })).toHaveAttribute('href', '/metricas-ml');
   });
 
   it('hides "Operaciones por Fuera" without ver_metricas_pdf', async () => {
@@ -75,26 +69,8 @@ describe('Sidebar — Ventas por Fuera opens the board with canal=fuera', () => 
   });
 });
 
-describe('Sidebar — active item with a query string', () => {
+describe('Sidebar — active item', () => {
   const ALL = ['ml_metricas.ver', 'ventas_fuera.ver_metricas_pdf', 'ventas_fuera.subir_pdf', 'ventas_tn.ver_dashboard'];
-
-  it('marks Ventas por Fuera, not Métricas ML, on /metricas-ml?canal=fuera', async () => {
-    await openReportes(ALL, '/metricas-ml?canal=fuera&vendedores=Ana');
-    const fuera = tokens(screen.getByRole('link', { name: 'Ventas por Fuera' }));
-    const ml = tokens(screen.getByRole('link', { name: /^Métricas ML\s*Nuevo$/ }));
-    const tn = tokens(screen.getByRole('link', { name: 'Tienda Nube' }));
-    expect(ml).toEqual(tn);
-    expect(fuera.size).toBeGreaterThan(tn.size);
-  });
-
-  it('keeps Métricas ML active on /metricas-ml with any other query (previous behavior)', async () => {
-    await openReportes(ALL, '/metricas-ml?canal=todo&periodo=7d');
-    const fuera = tokens(screen.getByRole('link', { name: 'Ventas por Fuera' }));
-    const ml = tokens(screen.getByRole('link', { name: /^Métricas ML\s*Nuevo$/ }));
-    const tn = tokens(screen.getByRole('link', { name: 'Tienda Nube' }));
-    expect(fuera).toEqual(tn);
-    expect(ml.size).toBeGreaterThan(tn.size);
-  });
 
   it('marks Cargas de PDF on its own path', async () => {
     await openReportes(ALL, '/metricas-ml/cargas');
