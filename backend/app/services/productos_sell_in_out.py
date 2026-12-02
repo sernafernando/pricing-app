@@ -219,12 +219,13 @@ class SellInOutBatch:
         total: Optional[Decimal] = Decimal(0)
         campana_ids: List[int] = []
         topes: Dict[int, TopeSellOut] = {}
+        tomado: Dict[int, Tuple[int, Decimal]] = {}  # what each campaign already gave this pack's earlier components
         for componente, cantidad in sorted(partes.items()):
             precio = None if neto is None or not suma else neto * pesos[componente] / suma / cantidad
             costo = costos[componente]
             base = {"costo": None if costo is None else Decimal(str(costo)), "precio_neto": precio}
             suyo = self._sell_out(
-                componente, self.campanas.get(componente, []), self.ivas.get(componente), base, int(cantidad)
+                componente, self.campanas.get(componente, []), self.ivas.get(componente), base, int(cantidad), tomado
             )
             if suyo is None:
                 continue
@@ -241,10 +242,19 @@ class SellInOutBatch:
         )
 
     def _sell_out(
-        self, item_id: int, campanas: List[_Campana], iva: Optional[Decimal], base: dict, unidades: int = 1
+        self,
+        item_id: int,
+        campanas: List[_Campana],
+        iva: Optional[Decimal],
+        base: dict,
+        unidades: int = 1,
+        tomado: Optional[Dict[int, Tuple[int, Decimal]]] = None,
     ) -> Optional[SellOutProducto]:
         """The credit of the next `unidades` units sold together (one; a pack's quantity of a component), each campaign
-        crediting no more units than its unit cap has left and no more money than its money cap has left."""
+        crediting no more units than its unit cap has left and no more money than its money cap has left. `tomado`:
+        the units and money a pack's earlier components already took from each campaign, updated here, so components
+        in one capped campaign share its room as the allocator would."""
+        tomado = {} if tomado is None else tomado
         tomadas: List[SellOutCampana] = []
         topes: List[TopeSellOut] = []
         total: Optional[Decimal] = Decimal(0)
@@ -269,8 +279,12 @@ class SellInOutBatch:
                 total = None
                 continue
             unitario, tasa = credito
-            n = unidades if c.tope_unidades is None else max(min(unidades, c.tope_unidades - x.vendidas), 0)
-            monto = cents(unitario) * n if x.monto_libre is None else min(cents(unitario) * n, x.monto_libre)
+            ya_u, ya_m = tomado.get(c.id, (0, Decimal(0)))
+            n = unidades if c.tope_unidades is None else max(min(unidades, c.tope_unidades - x.vendidas - ya_u), 0)
+            monto = cents(unitario) * n
+            if x.monto_libre is not None:
+                monto = max(min(monto, x.monto_libre - ya_m), Decimal(0))
+            tomado[c.id] = (ya_u + n, ya_m + monto)
             total += monto if c.moneda == "ARS" else cents(monto * tasa)
         if not tomadas:
             return None

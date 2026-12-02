@@ -607,3 +607,20 @@ class TestPacks:
         _recompute_sell_out(engine, cid)
 
         assert _payload(engine, PACK).sell_out.monto_unit == 20.0
+
+    def test_components_in_the_same_capped_campaign_share_its_room(self, engine):
+        # 2 units left, 1 router and 2 switches in that campaign: the pack credits 2 units, not 3.
+        _pack(engine, [(ROUTER, 1), (SWITCH, 2)])
+        gid = so.grupo(engine, [{"item_id": ROUTER}, {"item_id": SWITCH}])
+        cid = so.campana(engine, [gid], monto_unit="10.00", tope_unidades=3)
+        si.venta(engine, "fuera", ROUTER, 1, D(2026, 11, 5))
+        _recompute_sell_out(engine, cid)
+
+        assert _payload(engine, PACK).sell_out.monto_unit == 20.0
+
+    def test_components_in_the_same_money_capped_campaign_share_what_is_left(self, engine):
+        _pack(engine, [(ROUTER, 1), (SWITCH, 2)])
+        gid = so.grupo(engine, [{"item_id": ROUTER}, {"item_id": SWITCH}])
+        so.campana(engine, [gid], monto_unit="10.00", tope_monto="25.00")
+
+        assert _payload(engine, PACK).sell_out.monto_unit == 25.0
