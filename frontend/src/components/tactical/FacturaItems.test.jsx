@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import TacticalLinea from './TacticalLinea';
-import { cuerpoDe, nuevaLinea } from './tacticalLineas';
+import { cuerpoDe, nuevaLinea, problemaDe } from './tacticalLineas';
 import { listaDeGuardada } from './facturaItems';
 import api from '../../services/api';
 
@@ -249,6 +249,49 @@ describe('FacturaItems — the items of an invoice line', () => {
 
     // USD 0,50 x 200 units x 1450 ARS per USD
     expect(within(filaDe('T544')).getByText('145.000,00')).toBeInTheDocument();
+  });
+
+  it('without a rate an amount that needs converting reads "sin tipo de cambio", never 0, and saving is not refused', async () => {
+    const user = userEvent.setup();
+    const sinTasa = {
+      ...FACTURADO,
+      moneda: 'ARS',
+      tipo_cambio: null,
+      items: FACTURADO.items.map((i) => ({ ...i, moneda: 'ARS' })),
+    };
+    api.get.mockImplementation(() => Promise.resolve({ data: sinTasa }));
+    render(<Holder />);
+    await grilla();
+
+    await tildar(user, 'T544');
+    await ponerValor(user, '0,50', 'por unidad');
+    await tildar(user, 'T544', 'USB');
+    await agruparComo(user, 'Cables', '100', 'monto total', 'iguales');
+
+    // The % items still compute (no conversion); the USD amounts cannot until the operation has a rate.
+    expect(within(filaDe('L3350')).getByText('672,00')).toBeInTheDocument();
+    expect(within(filaDe('T544')).getByText('sin tipo de cambio')).toBeInTheDocument();
+    expect(within(filaDe('USB')).getByText('sin tipo de cambio')).toBeInTheDocument();
+    expect(within(filaDe('T544')).queryByText('0,00')).not.toBeInTheDocument();
+    expect(within(pie()).getByText('Sin tipo de cambio: se calcula cuando la operación lo tenga')).toBeInTheDocument();
+    // Same as the worker, which computes it once the rate exists: the save goes through.
+    expect(problemaDe(FORM, [ultima]) ?? '').not.toMatch(/tipo de cambio|ítems/);
+  });
+
+  it('an invoiced item without its net reads "sin neto" under a %, never 0, and saving is not refused', async () => {
+    const sinNeto = {
+      ...FACTURADO,
+      items: FACTURADO.items.map((i) => (i.codigo === 'USB' ? { ...i, neto: null } : i)),
+    };
+    api.get.mockImplementation(() => Promise.resolve({ data: sinNeto }));
+    render(<Holder />);
+    await grilla();
+
+    expect(within(filaDe('USB')).getByText('sin neto')).toBeInTheDocument();
+    expect(within(filaDe('L3350')).getByText('672,00')).toBeInTheDocument();
+    expect(within(pie()).getByText('Sin neto: se calcula cuando la factura lo tenga')).toBeInTheDocument();
+    expect(within(pie()).queryByText(/% del neto/)).not.toBeInTheDocument();
+    expect(problemaDe(FORM, [ultima]) ?? '').not.toMatch(/neto|ítems/);
   });
 
   it('sends the list as the contract groups and items, every grid row written once there is one', async () => {

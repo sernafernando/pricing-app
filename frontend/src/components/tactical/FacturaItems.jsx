@@ -26,6 +26,8 @@ import {
   sinDescuento,
   textoValor,
   usarLinea,
+  SIN_NETO,
+  SIN_TIPO_DE_CAMBIO,
 } from './facturaItems';
 import Seg from './Seg';
 import styles from './FacturaItems.module.css';
@@ -36,6 +38,13 @@ const UNIDADES_GRUPO = [
   { value: 'monto_total', label: 'monto total' },
 ];
 const UNIDADES_ITEM = UNIDADES_GRUPO.slice(0, 2);
+
+/** A preview amount that cannot be computed yet ('sin tipo de cambio' / 'sin neto'), shown as such, never as 0. */
+const pendiente = (m) => typeof m === 'string';
+const FALTA = {
+  [SIN_TIPO_DE_CAMBIO]: 'Sin tipo de cambio: se calcula cuando la operación lo tenga',
+  [SIN_NETO]: 'Sin neto: se calcula cuando la factura lo tenga',
+};
 const etiquetaReparto = (valor) => repartosFactura().find((r) => r.value === valor)?.label;
 
 /** The operation's lines for the grid, read again when its invoice pick changes. */
@@ -245,7 +254,7 @@ export default function FacturaItems({ operacion, linea, moneda, onCambiar }) {
             onValor={(valor) => onCambiar(cambiarValorItem(lista, f.item_id, valor))}
           />
         </td>
-        <td className={styles.num}>{monto ? decimal(monto) : '—'}</td>
+        <td className={styles.num}>{pendiente(monto) ? monto : monto ? decimal(monto) : '—'}</td>
       </tr>
     );
   };
@@ -359,7 +368,7 @@ export default function FacturaItems({ operacion, linea, moneda, onCambiar }) {
                     </span>
                   </td>
                   <td className={`${styles.num} ${styles.fuerte}`}>
-                    {vista ? dinero2(vista.moneda, vista.porGrupo[g.nombre] ?? 0) : '—'}
+                    {!vista ? '—' : pendiente(vista.porGrupo[g.nombre]) ? vista.porGrupo[g.nombre] : dinero2(vista.moneda, vista.porGrupo[g.nombre] ?? 0)}
                   </td>
                 </tr>,
                 ...(plegado ? [] : miembros.map(filaDeItem)),
@@ -371,9 +380,11 @@ export default function FacturaItems({ operacion, linea, moneda, onCambiar }) {
             <tr>
               <td colSpan={6}>Total sell in de la factura (neto sin IVA)</td>
               <td colSpan={2} className={`${styles.num} ${styles.fuerte}`}>
-                {vista
-                  ? `${dinero2(vista.moneda, vista.total)}${vista.porcentaje != null ? ` · ${decimal(vista.porcentaje)} % del neto` : ''}`
-                  : 'Se calcula cuando ingrese la factura'}
+                {!vista
+                  ? 'Se calcula cuando ingrese la factura'
+                  : vista.falta
+                    ? FALTA[vista.falta]
+                    : `${dinero2(vista.moneda, vista.total)}${vista.porcentaje != null ? ` · ${decimal(vista.porcentaje)} % del neto` : ''}`}
               </td>
             </tr>
           </tfoot>

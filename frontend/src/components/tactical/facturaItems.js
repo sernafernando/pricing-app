@@ -178,9 +178,13 @@ function convertir(monto, de, a, tc) {
 export function repartir(total, filas, criterio, moneda, tasaBna) {
   const pesos = filas.map((f) => {
     if (criterio === 'unidades') return f.cantidad;
-    if (criterio === 'costo') return Math.max(0, convertir(Number(f.costo ?? 0), f.moneda_costo, moneda, tasaBna) ?? 0);
+    if (criterio === 'costo') {
+      const costo = convertir(Number(f.costo ?? 0), f.moneda_costo, moneda, tasaBna);
+      return costo == null ? null : Math.max(0, costo);
+    }
     return 1;
   });
+  if (pesos.includes(null)) return null;
   const suma = pesos.reduce((a, b) => a + b, 0);
   if (!(suma > 0)) return Object.fromEntries(filas.map((f) => [f.item_id, 0]));
   const montos = pesos.map((p) => redondear((total * p) / suma));
@@ -199,8 +203,16 @@ export function repartir(total, filas, criterio, moneda, tasaBna) {
  * and convert at the operation's rate, `tc`); "Sin descuento" and "sin cargar" items get nothing; the line's caps
  * (units, then money in the tactical's currency) bound the % and per-unit items in grid order, never a group's total.
  *
- * Returns `{ porItem, porGrupo, total, porcentaje, moneda }`, or null while nothing is invoiced.
+ * What cannot be computed is never shown as 0 (#2431 verify A1): an amount that needs the operation's rate (or a
+ * cost split the BNA rate) without it reads `SIN_TIPO_DE_CAMBIO`, a % of an item without its net `SIN_NETO`, and the
+ * total is then left out (`falta` names why). The save is not refused for it: the worker computes it once they exist.
+ *
+ * Returns `{ porItem, porGrupo, total, porcentaje, moneda, falta }`, or null while nothing is invoiced.
  */
+export const SIN_TIPO_DE_CAMBIO = 'sin tipo de cambio';
+export const SIN_NETO = 'sin neto';
+const pendiente = (m) => typeof m === 'string';
+
 export function previsualizar({ datos, lista, linea, moneda }) {
   if (!datos?.facturado || !datos.items.length) return null;
   const monedaFactura = datos.moneda;
@@ -212,6 +224,8 @@ export function previsualizar({ datos, lista, linea, moneda }) {
   let restanUnidades = numeroDe(linea.topeUnidades);
   const topeMonto = numeroDe(linea.topeMonto);
   let restaMonto = topeMonto != null ? convertir(topeMonto, moneda, monedaFactura, tc) : null;
+  // A money cap that cannot convert bounds nothing we can show: the capped items wait for the rate.
+  const topeSinTasa = topeMonto != null && restaMonto == null;
 
   const pagar = (fila, tipo, valor) => {
     if (valor == null) return 0;
@@ -221,10 +235,12 @@ export function previsualizar({ datos, lista, linea, moneda }) {
       restanUnidades -= unidades;
     }
     const parte = fila.cantidad ? unidades / fila.cantidad : 0;
+    if (tipo === 'porcentaje' && fila.neto == null) return SIN_NETO;
     let monto =
       tipo === 'porcentaje'
-        ? (Number(fila.neto ?? 0) * valor * parte) / 100
-        : convertir(valor * unidades, moneda, monedaFactura, tc) ?? 0;
+        ? (Number(fila.neto) * valor * parte) / 100
+        : convertir(valor * unidades, moneda, monedaFactura, tc);
+    if (monto == null || topeSinTasa) return SIN_TIPO_DE_CAMBIO;
     if (restaMonto != null) {
       monto = Math.max(0, Math.min(monto, restaMonto));
       restaMonto -= monto;
@@ -256,17 +272,26 @@ export function previsualizar({ datos, lista, linea, moneda }) {
       ? Object.fromEntries(filas.map((f) => [f.item_id, Number(lista.items[f.item_id].cuota)]))
       : repartir(total, filas, grupo.reparto || 'iguales', moneda, Number(datos.tasa_bna));
     filas.forEach((f) => {
-      porItem[f.item_id] = redondear(convertir(partes[f.item_id], moneda, monedaFactura, tc) ?? 0);
+      const monto = partes ? convertir(partes[f.item_id], moneda, monedaFactura, tc) : null;
+      porItem[f.item_id] = monto == null ? SIN_TIPO_DE_CAMBIO : redondear(monto);
     });
   });
   const porGrupo = {};
   datos.items.forEach((fila) => {
     const estado = estadoDe(lista, fila, true);
-    if (estado.tipo === 'grupo') porGrupo[estado.grupo] = redondear((porGrupo[estado.grupo] ?? 0) + (porItem[fila.item_id] ?? 0));
+    if (estado.tipo !== 'grupo') return;
+    const antes = porGrupo[estado.grupo] ?? 0;
+    const monto = porItem[fila.item_id];
+    porGrupo[estado.grupo] = pendiente(antes) ? antes : pendiente(monto) ? monto : redondear(antes + (monto ?? 0));
   });
-  const total = redondear(Object.values(porItem).reduce((a, m) => a + (m ?? 0), 0));
+  const montos = Object.values(porItem);
+  // The rate first: it is the one that usually arrives later and fixes most of them.
+  const falta = [SIN_TIPO_DE_CAMBIO, SIN_NETO].find((razon) => montos.includes(razon)) ?? null;
+  const total = falta ? null : redondear(montos.reduce((a, m) => a + (m ?? 0), 0));
+  const sinNeto = datos.items.some((f) => f.neto == null);
   const neto = datos.items.reduce((a, f) => a + Number(f.neto ?? 0), 0);
-  return { porItem, porGrupo, total, porcentaje: neto > 0 ? (total * 100) / neto : null, moneda: monedaFactura };
+  const porcentaje = total != null && !sinNeto && neto > 0 ? (total * 100) / neto : null;
+  return { porItem, porGrupo, total, porcentaje, moneda: monedaFactura, falta };
 }
 
 /** "9.600,00" */
