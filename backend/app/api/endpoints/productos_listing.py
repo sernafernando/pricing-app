@@ -2183,12 +2183,17 @@ def listar_productos_tienda(
         ppp_t = PppMarkups(_ppp_source_t, moneda_costo=producto_erp.moneda_costo, tipo_cambio=tipo_cambio_usd_t)
 
         # Best current offer and rebate: the computation shared with the
-        # Productos listing and the product detail.
+        # Productos listing and the product detail, over costo SI like the rest
+        # of Tienda (owner L4); unknown costo SI = no markup, never 0.
         pubs = pubs_by_item_t.get(producto_erp.item_id, [])
-        oferta = calcular_mejor_oferta(ctx_t, producto_erp, pubs, ofertas_by_mla_t, grupo_id, _resolve_envio_t)
+        oferta = calcular_mejor_oferta(
+            ctx_t, producto_erp, pubs, ofertas_by_mla_t, grupo_id, _resolve_envio_t, costo_ars=costo_si_ars
+        )
         if oferta.limpio is not None:
             ppp_t.record(PPP_KEY_MEJOR_OFERTA, oferta.limpio, percent=False)
-        rebate = calcular_rebate(ctx_t, producto_erp, producto_pricing, grupo_id, _resolve_envio_t)
+        rebate = calcular_rebate(
+            ctx_t, producto_erp, producto_pricing, grupo_id, _resolve_envio_t, costo_ars=costo_si_ars
+        )
         precio_rebate = rebate.precio
         markup_rebate = rebate.markup
         # The nets of the ML prices (Clásica, Rebate, instalments), for their "c/ SO" line (`CLAVES_ML`).
