@@ -214,6 +214,7 @@ def get_base_ventas_query(grupo_by: str, filtros_extra: str = "", vendedores_exc
         COUNT(*) FILTER (WHERE costo_total IS NULL OR costo_total = 0) as ventas_sin_costo
     FROM ventas_fuera_ml_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND agregado_no_cuadra_at IS NULL
         AND {where_not_null}
         {filtros_extra}
     GROUP BY {group_by}
@@ -600,6 +601,7 @@ def obtener_rentabilidad_fuera(
             SUM(costo_total * signo) FILTER (WHERE costo_total <> 0) as costo
         FROM ventas_fuera_ml_metricas
         WHERE fecha_venta >= :periodo_inicio AND fecha_venta < :periodo_fin
+            AND agregado_no_cuadra_at IS NULL
             {filtro_sql_extra}
         """
 
@@ -907,6 +909,7 @@ def buscar_productos_fuera(
         categoria
     FROM ventas_fuera_ml_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND agregado_no_cuadra_at IS NULL
         AND (codigo ILIKE :search OR descripcion ILIKE :search)
         {filtros_extra}
     LIMIT 50

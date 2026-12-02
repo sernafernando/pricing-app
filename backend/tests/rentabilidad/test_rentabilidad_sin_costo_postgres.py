@@ -20,7 +20,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateTable
 
-from app.api.endpoints.rentabilidad_fuera import obtener_rentabilidad_fuera
+from app.api.endpoints.rentabilidad_fuera import buscar_productos_fuera, obtener_rentabilidad_fuera
 from app.api.endpoints.rentabilidad_tienda_nube import obtener_rentabilidad_tienda_nube
 from app.models.offset_ganancia import OffsetGanancia
 from app.models.offset_grupo_consumo import OffsetGrupoConsumo
@@ -307,3 +307,23 @@ def test_a_negative_cost_is_a_known_cost_not_sin_costo(db: Session, tabla: str, 
     assert card.ventas_sin_costo == 0
     assert card.costo_total == 300.0
     assert card.monto_venta == 500.0
+
+
+def test_fuera_rows_flagged_as_not_adding_up_are_left_out(db: Session) -> None:
+    """S6 (odd/tasks/metricas-fuera-combo-una-linea.md): a document whose written rows do not add up to its GBP lines
+    is flagged (`agregado_no_cuadra_at`); its rows do not count in Rentabilidad nor show in the product search."""
+    before = _figures(_card(_fuera(db), "ACME"))
+    db.execute(
+        text(
+            "INSERT INTO ventas_fuera_ml_metricas (it_transaction, fecha_venta, item_id, codigo, descripcion, marca, "
+            "categoria, cantidad, signo, monto_total, costo_total, agregado_no_cuadra_at) VALUES (900, "
+            "'2026-01-15 12:00:00', 1900, 'NOCUADRA', 'Producto', 'ACME', 'Cat', 1, 1, 99999, 1, '2026-12-02 10:00:00')"
+        )
+    )
+    db.commit()
+
+    assert _figures(_card(_fuera(db), "ACME")) == before
+    found = buscar_productos_fuera(
+        q="NOCUADRA", fecha_desde=DESDE, fecha_hasta=HASTA, sucursal=None, vendedor=None, db=db, current_user=_user()
+    )
+    assert found == []
