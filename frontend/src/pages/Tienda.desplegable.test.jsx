@@ -69,9 +69,26 @@ const PRIMERO = {
 };
 const SEGUNDO = { ...PRIMERO, item_id: 2, codigo: 'SKU-DOS', descripcion: 'Producto dos', sell_in_out: null };
 
+// The stored (lite) shape: no live `precio_ml`/`catalog_product_id`, the persisted `precios` and the DB catalog status.
 const PUBLICACIONES = {
   publicaciones_ml: [
-    { mla: 'MLA123456', lista_nombre: 'Clásica', precio_ml: 90000, publication_status: 'active', catalog_product_id: null },
+    {
+      mla: 'MLA123456',
+      lista_nombre: 'Clásica',
+      pricelist_id: 4,
+      precio_ml: null,
+      precios: [{ pricelist_id: 4, precio: 90000 }],
+      publication_status: 'active',
+    },
+    {
+      mla: 'MLA654321',
+      lista_nombre: '3 cuotas',
+      pricelist_id: 17,
+      precio_ml: null,
+      precios: [],
+      publication_status: 'active',
+      catalog_status: 'winning',
+    },
   ],
 };
 const HISTORIAL = [
@@ -99,6 +116,8 @@ beforeEach(() => {
   });
   productosAPI.getProductoMercadolibre.mockReset();
   productosAPI.getProductoMercadolibre.mockResolvedValue({ data: PUBLICACIONES });
+  productosAPI.getProductoMercadolibreLite.mockReset();
+  productosAPI.getProductoMercadolibreLite.mockResolvedValue({ data: PUBLICACIONES });
   // The purchases block (ProductPurchases) reads the product detail; the global stub has no `detalle`.
   productosAPI.detalle = vi.fn().mockResolvedValue({ data: { ultimas_compras: [] } });
   api.get.mockReset();
@@ -338,7 +357,13 @@ describe('Tienda new view: row panel', () => {
     await pestaña('Publicaciones ML');
 
     await waitFor(() => expect(within(cuerpo()).getByRole('link', { name: 'MLA123456' })).toBeInTheDocument());
-    expect(productosAPI.getProductoMercadolibre).toHaveBeenCalledWith(1);
+    // Stored data only: the lite read (no live ML / webhook call), never the live one.
+    expect(productosAPI.getProductoMercadolibreLite).toHaveBeenCalledWith(1);
+    expect(productosAPI.getProductoMercadolibre).not.toHaveBeenCalled();
+    // The price is the persisted one of the publication's list; the catalog comes from the stored status.
+    const [clasica, cuotas] = within(cuerpo()).getAllByRole('listitem');
+    expect(clasica).toHaveTextContent('Clásica · $90.000,00 · Tradicional');
+    expect(cuotas).toHaveTextContent('3 cuotas · Sin precio · Catálogo (Ganando)');
     expect(within(cuerpo()).queryAllByRole('button')).toHaveLength(0);
     expect(within(cuerpo()).queryAllByRole('textbox')).toHaveLength(0);
     expect(within(cuerpo()).queryAllByRole('checkbox')).toHaveLength(0);

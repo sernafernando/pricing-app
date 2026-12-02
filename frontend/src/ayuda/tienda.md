@@ -35,7 +35,7 @@ En la tabla nueva, un clic en un producto (en el código, la descripción, la ma
 - **Stock y compras**: el stock y las últimas compras (si tenés permiso para verlas).
 - **Historial**: los cambios del producto, los mismos de **Ver historial de cambios**.
 - **Acciones**: los botones que en la tabla de siempre están en la columna **Acciones** (información, detalle de pricing, historial, configuración de cuotas, color y banlist), cada uno con su permiso. La tabla nueva no tiene esa columna.
-- **Publicaciones ML**: las publicaciones del producto en Mercado Libre, solo para ver (si tenés permiso para la información de Mercado Libre).
+- **Publicaciones ML**: las publicaciones del producto en Mercado Libre, solo para ver (si tenés permiso para la información de Mercado Libre). Muestra lo que el sistema tiene guardado (estado, lista, precio y catálogo), sin consultar a Mercado Libre, así abre al instante.
 
 Con el teclado, en la navegación, **P** abre o cierra el panel de la fila marcada; con el panel abierto, **↑** y **↓** pasan al producto anterior o siguiente (en la misma pestaña). La **X** o **Esc** cierran el panel; en el celular el panel ocupa toda la pantalla y **‹ Tienda** vuelve a la lista.
 

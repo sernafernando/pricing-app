@@ -2,7 +2,8 @@
  * The bodies of the new view's row panel tabs (`TiendaPanel`). Every price and action renders the same component the
  * tables render (`TiendaCells`, `SugeridoCell`, `AccionesCell`, ...) with the page's cell context, so an edit here
  * goes through the same `useTiendaPricing` function, endpoint and permission as in the table. The reads (history,
- * purchases, ML publications) are the endpoints today's modals already use; nothing here is new on the server.
+ * purchases) are the endpoints today's modals already use; the ML publications are that endpoint's stored (lite) read,
+ * never the live Mercado Libre one.
  */
 import { useEffect, useState } from 'react';
 import api, { productosAPI } from '../../services/api';
@@ -191,7 +192,18 @@ export function AccionesTab({ p, ctx }) {
   return <AccionesCell p={p} ctx={ctx} etiquetas />;
 }
 
-const leerPublicaciones = (itemId) => productosAPI.getProductoMercadolibre(itemId);
+// Stored data only (`lite`): the live read asks Mercado Libre (ml-webhook) on every open, which is slow, rate limited
+// and impossible on a read-only database. Lite reads only the stored tables (publications, persisted prices, catalog
+// and publication status); the backend pins that it never calls ml-webhook (test_productos_mercadolibre_lite.py).
+const leerPublicaciones = (itemId) => productosAPI.getProductoMercadolibreLite(itemId);
+
+/** The persisted price of the publication's own list (lite has no live `precio_ml`). */
+function precioGuardado(pub) {
+  const precios = pub.precios ?? [];
+  const propio = precios.find((pr) => pr.pricelist_id === pub.pricelist_id) ?? precios[0];
+  return propio?.precio ?? null;
+}
+
 const PESOS = (valor) => `$${valor.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
 const CATALOGO = {
   winning: 'Ganando',
@@ -199,7 +211,31 @@ const CATALOGO = {
   competing: 'Perdiendo',
 };
 
-/** Publicaciones ML: the product's publications, as Productos' info modal lists them. Read only: links, no actions. */
+/** One stored publication: its link, status, list, persisted price and catalog status. */
+function Publicacion({ pub }) {
+  const precio = precioGuardado(pub);
+  return (
+    <li className={styles.publicacion}>
+      <div className={styles.publicacionCabeza}>
+        <a
+          href={`https://articulo.mercadolibre.com.ar/${pub.mla?.replace(/^(MLA)(\d+)$/, '$1-$2')}`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {pub.mla}
+        </a>
+        <PublicationStatusPill status={pub.publication_status} subStatus={pub.publication_sub_status} />
+      </div>
+      <div className={styles.secundario}>
+        {pub.lista_nombre || 'Sin lista'} · {precio ? PESOS(precio) : 'Sin precio'} ·{' '}
+        {/* The stored catalog status (`v_ml_catalog_status_latest`) only exists for catalog publications. */}
+        {pub.catalog_status ? `Catálogo${CATALOGO[pub.catalog_status] ? ` (${CATALOGO[pub.catalog_status]})` : ''}` : 'Tradicional'}
+      </div>
+    </li>
+  );
+}
+
+/** Publicaciones ML: the product's stored publications, from the DB (lite). Read only: links, no actions. */
 export function PublicacionesTab({ p }) {
   const lectura = useLectura(leerPublicaciones, p.item_id);
   const publicaciones = lectura.data?.publicaciones_ml ?? [];
@@ -213,24 +249,7 @@ export function PublicacionesTab({ p }) {
         <p className={styles.nota}>No hay publicaciones en Mercado Libre.</p>
       ) : (
         <ul className={styles.publicaciones}>
-          {publicaciones.map((pub, index) => (
-            <li key={pub.mla ?? index} className={styles.publicacion}>
-              <div className={styles.publicacionCabeza}>
-                <a
-                  href={`https://articulo.mercadolibre.com.ar/${pub.mla?.replace(/^(MLA)(\d+)$/, '$1-$2')}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {pub.mla}
-                </a>
-                <PublicationStatusPill status={pub.publication_status} subStatus={pub.publication_sub_status} />
-              </div>
-              <div className={styles.secundario}>
-                {pub.lista_nombre || 'Sin lista'} · {pub.precio_ml ? PESOS(pub.precio_ml) : 'Sin precio'} ·{' '}
-                {pub.catalog_product_id ? `Catálogo${CATALOGO[pub.catalog_status] ? ` (${CATALOGO[pub.catalog_status]})` : ''}` : 'Tradicional'}
-              </div>
-            </li>
-          ))}
+          {publicaciones.map((pub, index) => <Publicacion key={pub.mla ?? index} pub={pub} />)}
         </ul>
       )}
     </Estado>
