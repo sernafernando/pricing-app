@@ -44,9 +44,15 @@ function Desde({ label, desde }) {
 function Vendedores({ row }) {
   const [primero, ...otros] = row.vendedores ?? [];
   if (!primero) return '—';
-  if (!otros.length) return primero;
+  if (!otros.length) {
+    return (
+      <span className={styles.nombre} title={primero}>
+        {primero}
+      </span>
+    );
+  }
   return (
-    <span className={styles.hint} title={row.vendedores.join(', ')}>
+    <span className={`${styles.hint} ${styles.nombre}`} title={row.vendedores.join(', ')}>
       {`${primero} +${otros.length}`}
     </span>
   );
@@ -81,7 +87,7 @@ function columnas({ costo, conIva, desde }) {
       key: 'nombre',
       header: 'Cliente',
       sortable: true,
-      width: 125,
+      width: 200,
       // One line: a long name is cut, the whole of it in the tooltip.
       render: (row) => (
         <span className={styles.nombre} title={row.nombre}>
@@ -89,7 +95,7 @@ function columnas({ costo, conIva, desde }) {
         </span>
       ),
     },
-    dato('vendedores', 'Vendedor', (row) => <Vendedores row={row} />),
+    { key: 'vendedores', header: 'Vendedor', sortable: true, width: 135, render: (row) => <Vendedores row={row} /> },
     numero('unidades', 'Unidades', (row) => formatUnits(row.unidades)),
     numero('venta', `Venta ${ivaTexto(conIva)}`, (row) => money(row[ventaKey(conIva)]), (row) => row[ventaKey(conIva)]),
     numero('compras', 'Compras', (row) => INT_FORMAT.format(row.compras)),

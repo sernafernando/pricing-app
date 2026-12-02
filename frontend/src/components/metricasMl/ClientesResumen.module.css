@@ -110,3 +110,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Cliente is the key column: the figures give it room with a tighter inline padding and header tracking (this table
+   only), so the default columns fit a 1440 screen with Cliente at 200 px. */
+.vista :global([data-table-shell-scroller]) th,
+.vista :global([data-table-shell-scroller]) td {
+  padding-left: var(--space-2, 8px);
+  padding-right: var(--space-2, 8px);
+}
+
+.vista :global([data-table-shell-scroller]) th {
+  letter-spacing: 0.02em;
+}

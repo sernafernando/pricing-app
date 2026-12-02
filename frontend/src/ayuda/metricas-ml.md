@@ -30,7 +30,7 @@ Con **Por fuera** o **Todo** aparecen:
   - **Columnas** suma las demás: **Atrasado**, CUIT, condición IVA, razón social, localidad, provincia, teléfono, email y lista de precios (de los datos del cliente en GBP), **Condición de venta** (la de su última compra; al pasar el mouse, todas las que usó), **Frecuencia**, top marcas y rubros, **Devoluciones**, **Primera compra** y, con el permiso de ganancia de ventas por fuera, **Costo**, **Total Gauss** y **Markup**.
   - **Primera compra**, **Frecuencia**, **Sin comprar** y **Atrasado** miran toda la historia cargada, no solo el período: al pasar el mouse por **Primera compra** o **Devoluciones** dice desde qué fecha hay datos. Un cliente está **atrasado** cuando pasaron más días sin comprar que su frecuencia habitual: **Sin comprar** se ve en rojo y al pasar el mouse dice cada cuántos días suele comprar.
   - **Variación** compara la venta del cliente con el período anterior de igual largo; si el cliente no compró en ese período (o el período anterior es previo al primer dato cargado) se ve **—**. Al pasar el mouse por el título dice desde qué fecha hay datos.
-  - El nombre del cliente se corta para que entre en una línea: al pasar el mouse se ve completo.
+  - El nombre del cliente y el vendedor se cortan para que entren en una línea: al pasar el mouse se ven completos.
   - Tocá un cliente para ver su ficha: qué compra, cuánto, cuándo y sus datos. Los comprobantes a **consumidor final** no son clientes: se cuentan aparte en los totales.
 - La alerta **Sin producto**: las líneas del PDF cuyo artículo no está en el catálogo. Suman a la venta, pero no tienen marca, PM ni markup.
 
