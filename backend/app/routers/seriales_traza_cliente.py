@@ -238,6 +238,7 @@ QUERY_LINEAS_PEDIDO = text("""
     WHERE sod.soh_id = :soh_id
         AND sod.comp_id = :comp_id
         AND sod.bra_id = :bra_id
+        AND sod.sod_superseded_at IS NULL  -- lines GBP replaced on re-save
     ORDER BY sod.sod_id ASC
 """)
 
