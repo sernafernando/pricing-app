@@ -142,6 +142,8 @@ def _documents() -> Any:
             OP.c.fecha,
             OP.c.empresa,
             OP.c.vendedor,
+            OP.c.cliente,
+            OP.c.cliente_codigo,
             LN.c.codigo,
             LN.c.articulo,
             LN.c.cantidad,
@@ -339,6 +341,54 @@ def fuera_vendedor_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[R
     return query.where(d.c.empresa.in_(scope.empresas)) if scope.empresas else query
 
 
+# GBP's generic customer: a document to it is a sale, never a customer of the salesperson (vpf-vendedores-multi L2,
+# orchestrator's call). Matched on the normalized name.
+CONSUMIDOR_FINAL = "CONSUMIDOR FINAL"
+
+
+def consumidor_final(d: Any) -> Any:
+    """Whether a document of `_documents()` is to GBP's generic customer (`CONSUMIDOR_FINAL`)."""
+    return func.upper(func.trim(d.c.cliente)).like(f"{CONSUMIDOR_FINAL}%")
+
+
+def cliente_key(d: Any) -> Any:
+    """THE one key that tells a fuera document's customer apart (vpf-vendedores-multi L2): GBP's customer code
+    (`cliente_codigo`, from the sales report), else the normalized name (a document loaded without its report), NULL for
+    `consumidor_final`. Prod (2026-12-02): every name has at most one code, while a code may carry a renamed customer,
+    so the code wins. Switch this ONE function to GBP's cust id when the live loader brings it."""
+    return case(
+        (consumidor_final(d), cast(null(), String)),
+        (d.c.cliente_codigo.isnot(None), literal("c:") + d.c.cliente_codigo),
+        else_=literal("n:") + func.upper(func.trim(d.c.cliente)),
+    )
+
+
+def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Any:
+    """The fuera sold lines of `ranges` with what "Resumen por vendedor" reads (vpf-vendedores-multi L1/L2): the pair
+    (`product`, `mla`) to keep only the board's rows, the salesperson, the document and its customer (`cliente_key`,
+    `consumidor_final`), the units, the Venta without VAT (`precio`) and with it (as the board's), and the cost and
+    Total Gauss on the board's cost basis through the board's own helper (`_cost`: Costo D SI by default, owner L8), by
+    the board's rule (ARS lines with a cost only), so the summary's total is the board's."""
+    d = _documents()
+    ars = d.c.moneda == "ARS"
+    cost = _cost(d, scope.costo)
+    counted = and_(ars, d.c.precio_costo != 0)
+    query = select(
+        d.c.product.label("product"),
+        literal(FUERA_MLA).label("mla"),
+        d.c.vendedor,
+        d.c.operacion_id,
+        cliente_key(d).label("cliente"),
+        consumidor_final(d).label("consumidor_final"),
+        d.c.cantidad.label("qty"),
+        case((ars, d.c.precio), else_=0).label("venta_sin_iva"),
+        case((ars, d.c.gross_vat), else_=0).label("gross"),
+        case((counted, cost), else_=0).label("costo"),
+        case((counted, d.c.precio - cost), else_=0).label("margin"),
+    ).where(_in_ranges(_group_date(d.c.fecha, sqlite), ranges))
+    return _narrowed(query, d, scope, None)
+
+
 def ultimo_pdf(scope: FueraScope) -> Any:
     """`created_at`, `empresa`, `vendedor` of the newest upload that brought a detailed report (of the filtered
     companies): how fresh the fuera figures are."""
@@ -357,7 +407,11 @@ __all__ = [
     "COSTOS",
     "COSTO_D_FACTOR",
     "FUERA_MLA",
+    "CONSUMIDOR_FINAL",
     "FueraScope",
+    "cliente_key",
+    "consumidor_final",
+    "fuera_vendedor_lines",
     "fuera_empresa_documentos",
     "fuera_vendedor_documentos",
     "fuera_kpi_lines",

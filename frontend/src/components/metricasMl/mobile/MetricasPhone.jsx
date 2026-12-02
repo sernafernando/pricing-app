@@ -210,6 +210,8 @@ export default function MetricasPhone({
   onLoadMore,
   loadingMore,
   moreError,
+  viewSwitch,
+  summary,
 }) {
   const [rangeOpen, setRangeOpen] = useState(range.filtro === 'custom');
   const now = new Date();
@@ -316,6 +318,14 @@ export default function MetricasPhone({
 
       <KpiGrid kpis={kpis} canSeeMargin={canSeeMargin} tpSolo={tpSolo} noun={nounTitle} isVisible={kpiVisible} grossLabel={grossLabel} />
 
+      {viewSwitch && <div className={styles.viewSwitch}>{viewSwitch}</div>}
+
+      {/* Por fuera's "Resumen por vendedor" takes the list's place (its own scroller, the first column pinned). */}
+      {summary ? (
+        <section className={styles.list} aria-label="Resumen por vendedor">
+          {summary}
+        </section>
+      ) : (
       <section className={styles.list} aria-label={nounTitle} aria-busy={loading}>
         <div className={styles.listHead}>
           <h2 className={styles.listTitle}>{nounTitle}</h2>
@@ -349,6 +359,7 @@ export default function MetricasPhone({
           </button>
         )}
       </section>
+      )}
 
       {filterSheet}
     </div>
