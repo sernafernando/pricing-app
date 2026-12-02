@@ -160,6 +160,6 @@ def test_every_route_gated_by_canal_also_validates_canal() -> None:
 
     rutas = [r for r in router.routes if isinstance(r, APIRoute)]
     con_gate = [r.path for r in rutas if require_ver in _dependencias(r.dependant)]
-    # board, export, envios, group-nodes, publications, vendedores (vpf-vendedores-multi).
-    assert len(con_gate) == 6, con_gate
+    # board, export, envios, group-nodes, publications, vendedores and clientes (vpf-vendedores-multi).
+    assert len(con_gate) == 7, con_gate
     assert [r.path for r in rutas if r.path in con_gate and board_filter not in _dependencias(r.dependant)] == []
