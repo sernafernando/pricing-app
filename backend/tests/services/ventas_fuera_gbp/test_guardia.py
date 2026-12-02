@@ -44,3 +44,12 @@ def test_a_document_with_no_rows_written_counts_as_zero() -> None:
 
 def test_six_cents_off_is_reported() -> None:
     assert descuadres({1: Decimal("1.00")}, {1: Decimal("1.06")}) == [Descuadre(1, Decimal("1.00"), Decimal("1.06"))]
+
+
+def test_each_written_row_adds_half_a_cent_of_rounding_to_the_tolerance() -> None:
+    """Rows are stored rounded to 2 decimals and the lines keep 4: 30 rows each 0.004 off add up to 0.12 and the
+    document is still right; a real gap stays reported."""
+    assert descuadres({1: Decimal("100.0000")}, {1: Decimal("100.12")}, filas={1: 30}) == []
+    assert descuadres({1: Decimal("100.0000")}, {1: Decimal("100.21")}, filas={1: 30}) == [
+        Descuadre(1, Decimal("100.0000"), Decimal("100.21"))
+    ]

@@ -380,6 +380,7 @@ def get_ventas_tienda_nube(
         {"from_date": from_date, "to_date": to_date + " 23:59:59"},
     )
     rows = filas_listado(result.mappings(), limit, offset)
+    result.close()  # the page may end before the streamed rows do
 
     # Parsear filtros múltiples
     sucursales_list = [s.strip() for s in sucursal.split(",") if s.strip()] if sucursal else []

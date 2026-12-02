@@ -596,6 +596,7 @@ def get_ventas_fuera_ml(
         {"from_date": from_date, "to_date": to_date + " 23:59:59"},
     )
     rows = filas_listado(result.mappings(), limit, offset)
+    result.close()  # the page may end before the streamed rows do
 
     # Filtrar en Python si se especificaron filtros adicionales
     ventas = []
