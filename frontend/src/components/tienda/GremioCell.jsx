@@ -1,6 +1,6 @@
 import SellInOutLine from '../SellInOutLine';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
-import { DollarSign, BarChart3, Check, X, RotateCcw } from 'lucide-react';
+import { DollarSign, BarChart3, Check, X, RotateCcw, Pencil } from 'lucide-react';
 import { sellOutTexto } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
 
@@ -36,7 +36,7 @@ function GremioFina({ p, ctx }) {
       ]}
     >
       {monto(p.precio_gremio_sin_iva)}
-      {p.tiene_override_gremio && <span className="manual-badge" aria-label="Precio manual">✏️</span>}
+      {p.tiene_override_gremio && <span className="manual-badge" aria-label="Precio manual" title="Precio manual"><Pencil size={12} aria-hidden="true" /></span>}
     </CeldaFina>
   );
 }
@@ -223,7 +223,7 @@ export function GremioCell({ p, ctx }) {
                 ) : (
                   <>$ {p.precio_gremio_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
                 )}
-                {p.tiene_override_gremio && <span className="manual-badge" title="Precio manual">✏️</span>}
+                {p.tiene_override_gremio && <span className="manual-badge" aria-label="Precio manual" title="Precio manual"><Pencil size={12} aria-hidden="true" /></span>}
               </div>
               <div className="gremio-price-iva">
                 {vistaModoPrecioGremioUSD && dolarVenta ? (

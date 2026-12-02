@@ -249,8 +249,9 @@ RECORDED_ROWS = json.loads(
 # products' list cost and the date of the page's USD rate). Costo SI T5 PR B3c dropped two of those sell in / sell out
 # statements: the payload no longer reads the sell in (`get_costing().vigentes` and the cost bonuses), which is inside
 # costo SI. Plus one for the packs on the page (owner 2026-12-02, "d."): the bill of materials of the page's products
-# (`productos_sell_in_out._packs`).
-RECORDED_STATEMENTS = 31
+# (`productos_sell_in_out._packs`). The banlist (#2438) dropped two: the banned item ids and EANs are no longer read
+# up front, the list excludes them with a NOT EXISTS inside its own query (`producto_banlist_filtro`).
+RECORDED_STATEMENTS = 29
 
 
 def _snapshot() -> dict:
