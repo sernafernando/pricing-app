@@ -2511,8 +2511,11 @@ def listar_productos_tienda(
         rebate = calcular_rebate(ctx_t, producto_erp, producto_pricing, grupo_id, _resolve_envio_t)
         precio_rebate = rebate.precio
         markup_rebate = rebate.markup
+        # The nets of the ML prices (Clásica, Rebate, instalments), for their "c/ SO" line (`CLAVES_ML`).
+        limpios_ml_t: dict[str, float] = {}
         if rebate.limpio is not None:
             ppp_t.record(PPP_KEY_REBATE, rebate.limpio)
+            limpios_ml_t[PPP_KEY_REBATE] = rebate.limpio
 
         # PPP companion for the clásica (list-cost) markup (T2.6, reopened).
         # Same rationale as the listing block above.
@@ -2536,6 +2539,7 @@ def listar_productos_tienda(
                     constantes=constantes_t,
                 )
                 ppp_t.record(PPP_KEY_CLASICA, limpio_clasica_t)
+                limpios_ml_t[PPP_KEY_CLASICA] = limpio_clasica_t
 
         # Out of cards with a priced rebate: the rebate is the best offer.
         mejor = mejor_oferta_out_of_cards(oferta, rebate, producto_pricing)
@@ -2621,6 +2625,7 @@ def listar_productos_tienda(
                             )
                             mc = calcular_markup(lim, cc) * 100
                             ppp_t.record(ppp_key_cuota_clasica(nombre), lim)
+                            limpios_ml_t[ppp_key_cuota_clasica(nombre)] = lim
                             if nombre == "3":
                                 markup_3_cuotas = mc
                             elif nombre == "6":
@@ -2668,6 +2673,15 @@ def listar_productos_tienda(
                 if precio_sugerido_sin_iva and precio_sugerido_con_iva
                 else None,
                 CLAVE_WEB_TRANSF: PrecioTienda(precio_web_t, limpio_web_t) if precio_web_t else None,
+                # Every ML price takes the list price as its percentage base, as Productos does.
+                **(
+                    {
+                        clave: PrecioTienda(float(producto_pricing.precio_lista_ml), limpio)
+                        for clave, limpio in limpios_ml_t.items()
+                    }
+                    if producto_pricing and producto_pricing.precio_lista_ml
+                    else {}
+                ),
             },
             tipo_cambio=tipo_cambio_usd_t,
             iva=iva_producto,

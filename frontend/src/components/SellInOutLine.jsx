@@ -1,9 +1,32 @@
-import { formatPppMonto } from '../hooks/useProductosOffsets';
+import { PPP_RATIO_KEYS } from '../hooks/useProductosOffsets';
+import { formatEntero, formatMonto, formatNumero } from './sellIn/sellInFormat';
 
 const PENDIENTE = 'pendiente';
 
-function ars(monto) {
-  return `ARS $${monto.toFixed(2)}`;
+/** The markup c/ SO in es-AR (`25,25 %`), on the PPP markups' scale (a ratio key is x100). */
+function markupTexto(value, markupKey) {
+  if (value === null || value === undefined) return null;
+  return `${formatNumero(PPP_RATIO_KEYS.has(markupKey) ? value * 100 : value)} %`;
+}
+
+const montoTope = (monto, moneda) => `${moneda} ${formatNumero(monto)}`;
+
+/**
+ * Where a capped campaign stands (backend `TopeSellOut`, owner 2026-12-02 "c."): the units sold against a unit cap,
+ * else what is left of a money cap. Several capped campaigns are named by id.
+ */
+function topeTexto(tope, conId) {
+  const id = conId ? `#${tope.campana_id} ` : '';
+  if (tope.tope_unidades !== null && tope.tope_unidades !== undefined) {
+    return {
+      texto: `${id}vendidas ${formatEntero(tope.vendidas)} / tope ${formatEntero(tope.tope_unidades)}`,
+      title: `Campaña #${tope.campana_id}: quedan ${formatEntero(Math.max(tope.tope_unidades - tope.vendidas, 0))} u con sell out`,
+    };
+  }
+  return {
+    texto: `${id}quedan ${montoTope(tope.monto_restante ?? 0, tope.moneda)} de ${montoTope(tope.tope_monto, tope.moneda)}`,
+    title: `Campaña #${tope.campana_id}: ${formatEntero(tope.vendidas)} u vendidas con sell out`,
+  };
 }
 
 function sellOutTitle(sellOut) {
@@ -11,7 +34,7 @@ function sellOutTitle(sellOut) {
     return 'Monto de sell out pendiente: falta el tipo de cambio o la base de la campaña';
   }
   const campanas = (sellOut.campana_ids ?? []).map((id) => `#${id}`).join(', ');
-  return `Sell out por unidad: ${ars(sellOut.monto_unit)} · Campañas: ${campanas}`;
+  return `Sell out por unidad: ${formatMonto(sellOut.monto_unit, 'ARS')} · Campañas: ${campanas}`;
 }
 
 /**
@@ -34,14 +57,23 @@ export default function SellInOutLine({ sellInOut, markupKey }) {
   if (!sellOut) return null;
 
   const sinMonto = sellOut.monto_unit === null || sellOut.monto_unit === undefined;
-  const valor = sinMonto ? null : formatPppMonto(sellInOut.markups_sell_in_out?.[markupKey], markupKey);
+  const valor = sinMonto ? null : markupTexto(sellInOut.markups_sell_in_out?.[markupKey], markupKey);
   if (valor === null && !sinMonto) return null;
+  const topes = sellOut.topes ?? [];
 
   return (
     <div className="sell-in-out-line">
       <span className="sell-in-out-line__item" title={sellOutTitle(sellOut)}>
         {`c/ SO: ${valor ?? PENDIENTE}`}
       </span>
+      {topes.map((tope) => {
+        const { texto, title } = topeTexto(tope, topes.length > 1);
+        return (
+          <span key={tope.campana_id} className="sell-in-out-line__item sell-in-out-line__tope" title={title}>
+            {texto}
+          </span>
+        );
+      })}
     </div>
   );
 }

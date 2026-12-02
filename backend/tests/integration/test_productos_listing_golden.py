@@ -309,8 +309,9 @@ class TestProductosListingGolden:
 # page's products, read once by `resolver_costos_envio_batch` (never once per product). The page's costs are read
 # once by `lote.actuales` (never once per product), for the live markups over costo SI (Costo SI T3, S13) and the
 # costo SI column (T3 PR 2); here its SQLite stand-in (`costo_si_lista`) issues two for it: the products' list cost
-# and the date of the page's USD rate.
-EXPECTED_DEFAULT_STATEMENTS = 22
+# and the date of the page's USD rate. The packs on the page (owner 2026-12-02, "d.": a pack shows its components'
+# sell out) add one: the bill of materials of the page's products (`productos_sell_in_out._packs`).
+EXPECTED_DEFAULT_STATEMENTS = 23
 
 
 class TestProductosListingStatementCount:
