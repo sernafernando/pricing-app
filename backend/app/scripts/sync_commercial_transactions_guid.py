@@ -28,7 +28,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 import httpx
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, inspect, text
+from sqlalchemy import and_, text
 from app.core.database import SessionLocal
 from app.models.commercial_transaction import CommercialTransaction
 import logging
@@ -181,8 +181,14 @@ def _dias_cubiertos(fecha_desde: datetime, fecha_hasta: datetime) -> list[date]:
 
 def _tiene_flag(db: Session) -> bool:
     """False before the migration (a dry-run in prod): every local document then counts as not flagged."""
-    columnas = inspect(db.get_bind()).get_columns(CommercialTransaction.__tablename__)
-    return any(c["name"] == "borrado_en_gbp_at" for c in columnas)
+    # Through the session, so a dry-run asks inside its READ ONLY transaction
+    fila = db.execute(
+        text(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()"
+            " AND table_name = 'tb_commercial_transactions' AND column_name = 'borrado_en_gbp_at'"
+        )
+    ).first()
+    return fila is not None
 
 
 def decidir_borrados_en_gbp(
