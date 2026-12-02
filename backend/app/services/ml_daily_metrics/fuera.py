@@ -32,6 +32,7 @@ from typing import Any, List, Optional, Tuple
 
 from sqlalchemy import (
     BigInteger,
+    Date,
     DateTime,
     Integer,
     Numeric,
@@ -48,6 +49,7 @@ from sqlalchemy import (
 )
 
 from app.core.constants import BUSINESS_TIMEZONE
+from app.models.commercial_transaction import CommercialTransaction
 from app.models.producto import ProductoERP
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.services.ml_daily_metrics.sales import BUSINESS_TZ, NO_PRODUCT, Range, _in_ranges
@@ -330,6 +332,47 @@ def fuera_vendedor_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[R
 
 # GBP's generic customer: a document to it is a sale, never a customer of the salesperson (vpf-vendedores-multi L2,
 # orchestrator's call). Matched on the normalized name.
+# GBP's sale condition ("Cond. venta") by its id, `st_id` on the document header (tb_commercial_transactions.st_id).
+# No GBP script returns the names yet: this is THE one place that names them (study §12; 1:1 with the PDF's text on
+# every loaded operation). An id not here reads "Cond. <id>" until it is named.
+CONDICIONES_VENTA = {
+    1: "01-Contado",
+    19: "02-Contado C",
+    22: "04-Mercado Pago",
+    26: "06-Tienda Nube",
+    27: "CHEQUE 30 D",
+}
+
+
+def condicion_venta_label(st_id: int) -> str:
+    return CONDICIONES_VENTA.get(st_id, f"Cond. {st_id}")
+
+
+def operacion_condicion(*, sqlite: bool) -> Any:
+    """Each fuera operation's GBP sale condition id (`st_id`): its document in our GBP mirror, by point of sale,
+    number and date (unique for every loaded operation, study §12). An operation with no mirrored document has none."""
+    CT = CommercialTransaction.__table__
+    ct_day = func.date(CT.c.ct_date) if sqlite else cast(CT.c.ct_date, Date)
+    return (
+        select(OP.c.id.label("operacion_id"), func.max(CT.c.st_id).label("st_id"))
+        .select_from(
+            OP.join(
+                CT,
+                and_(
+                    CT.c.ct_pointofsale == OP.c.punto_venta,
+                    func.ltrim(CT.c.ct_docnumber, "0") == cast(OP.c.numero, String),
+                    ct_day == OP.c.fecha,
+                ),
+            )
+        )
+        .where(CT.c.st_id.isnot(None))
+        .group_by(OP.c.id)
+        .subquery("fuera_operacion_condicion")
+    )
+
+
+# GBP's credit note: its units and amounts are negative (a return).
+NOTA_CREDITO = "Nc"
 CONSUMIDOR_FINAL = "CONSUMIDOR FINAL"
 
 
@@ -355,8 +398,11 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
     (`product`, `mla`) to keep only the board's rows, the salesperson, the document and its customer (`cliente_key`,
     `consumidor_final`), the units, the Venta without VAT (`precio`) and with it (as the board's), and the cost and
     Total Gauss on the board's cost basis through the board's own helper (`_cost`: Costo D SI by default, owner L8), by
-    the board's rule (ARS lines with a cost only), so the summary's total is the board's."""
+    the board's rule (ARS lines with a cost only), so the summary's total is the board's. The "Clientes" view (PR2,
+    L4-L6, L9) reads the same lines plus the document's type (`Nc` = a return: negative units and amounts), the
+    customer's printed name and GBP code and the document's business moment."""
     d = _documents()
+    group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
     cost = _cost(d, scope.costo)
     counted = and_(ars, d.c.precio_costo != 0)
@@ -372,7 +418,11 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
         case((ars, d.c.gross_vat), else_=0).label("gross"),
         case((counted, cost), else_=0).label("costo"),
         case((counted, d.c.precio - cost), else_=0).label("margin"),
-    ).where(_in_ranges(_group_date(d.c.fecha, sqlite), ranges))
+        d.c.tipo,
+        d.c.cliente.label("cliente_nombre"),
+        d.c.cliente_codigo,
+        group_date.label("momento"),
+    ).where(_in_ranges(group_date, ranges))
     return _narrowed(query, d, scope, None)
 
 
@@ -395,6 +445,10 @@ __all__ = [
     "COSTO_D_FACTOR",
     "FUERA_MLA",
     "CONSUMIDOR_FINAL",
+    "NOTA_CREDITO",
+    "CONDICIONES_VENTA",
+    "condicion_venta_label",
+    "operacion_condicion",
     "FueraScope",
     "cliente_key",
     "consumidor_final",

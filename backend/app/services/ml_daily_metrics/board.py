@@ -723,6 +723,34 @@ class Kpis:
 
 
 @dataclass
+class ClienteResumen:
+    """One customer of the "Clientes" view (`Board.fuera_por_cliente`, PR2 L4-L6, L9). Period figures of the fuera lines
+    the board keeps; history (first/last purchase, rhythm) over every loaded document of those rows; `prev_ventas` the
+    previous period's Venta without VAT; `condiciones` GBP's sale conditions (`st_id`, named by
+    `fuera.condicion_venta_label`) of its purchases in the period, newest first."""
+
+    cliente: str
+    nombre: str
+    codigo: Optional[str]
+    vendedores: List[str]
+    unidades: Decimal
+    compras: int
+    devoluciones_unidades: Decimal
+    devoluciones_importe: Decimal
+    ventas_sin_iva: Decimal
+    ventas_con_iva: Decimal
+    costo: Decimal
+    total_gauss: Decimal
+    prev_ventas: Decimal
+    primera_compra: Optional[date]
+    ultima_compra: Optional[date]
+    compras_historicas: int
+    condiciones: List[str]
+    top_marcas: List[str]
+    top_rubros: List[str]
+
+
+@dataclass
 class VendedorResumen:
     """One row of "Resumen por vendedor" (`Board.fuera_por_vendedor`); `vendedor` None = the total of them all."""
 
@@ -3133,6 +3161,158 @@ class Board:
         rows = self.db.execute(select(kept.c.vendedor, *columns).group_by(kept.c.vendedor).order_by(kept.c.vendedor))
         total = self.db.execute(select(*columns)).one()
         return [shaped(r.vendedor, r) for r in rows], shaped(None, total)
+
+    def _fuera_kept_lines(self, joined: Any, fp: Any, ranges: List[Any], name: str) -> Any:
+        """The fuera lines of `ranges` of the rows the board keeps (`joined`/`fp`: `_members("", narrow=True)`)."""
+        lines = fuera.fuera_vendedor_lines(self.fuera_scope, sqlite=self.sqlite, ranges=ranges).subquery(
+            f"{name}_lines"
+        )
+        return (
+            select(*lines.c)
+            .select_from(joined)
+            .join(lines, and_(lines.c.product == fp.c.product, lines.c.mla == fp.c.mla))
+            .subquery(name)
+        )
+
+    def fuera_por_cliente(self) -> Tuple[List[ClienteResumen], Optional[date], int]:
+        """The "Clientes" view of Ventas por fuera (vpf-vendedores-multi PR2, Daniela D1; L5, L6, L9): one row per
+        customer (`fuera.cliente_key`; consumidor final is none and is counted apart) of the fuera lines of the period
+        of the rows the board keeps. Returns (credit notes, `Nc`) are negative, so the units and amounts are net of
+        them; a purchase is a document that is not a credit note. History -- first and last purchase, purchases -- is
+        over every loaded document of the same rows (product filters included), whatever the period. Also returns the
+        first loaded document's day (the history's "desde") and the consumidor final documents of the period."""
+        f = self.f
+        joined, fp = self._members("", narrow=True)
+        period = self._fuera_kept_lines(joined, fp, [day_bounds(f.date_from, f.date_to)], "fuera_clientes_kept")
+        compra = period.c.tipo != fuera.NOTA_CREDITO
+        nc = period.c.tipo == fuera.NOTA_CREDITO
+        customer = period.c.cliente.isnot(None)
+        totals = self.db.execute(
+            select(
+                period.c.cliente,
+                func.max(period.c.cliente_nombre).label("nombre"),
+                func.max(period.c.cliente_codigo).label("codigo"),
+                func.coalesce(func.sum(period.c.qty), 0).label("unidades"),
+                func.count(func.distinct(case((compra, period.c.operacion_id)))).label("compras"),
+                func.coalesce(func.sum(case((nc, -period.c.qty), else_=0)), 0).label("dev_unidades"),
+                func.coalesce(func.sum(case((nc, -period.c.venta_sin_iva), else_=0)), 0).label("dev_importe"),
+                *(
+                    func.coalesce(func.sum(period.c[name]), 0).label(name)
+                    for name in ("venta_sin_iva", "gross", "costo", "margin")
+                ),
+            )
+            .where(customer)
+            .group_by(period.c.cliente)
+        ).all()
+        cf = self.db.execute(
+            select(func.count(func.distinct(period.c.operacion_id))).where(period.c.consumidor_final)
+        ).scalar()
+        if not totals:
+            return [], self._fuera_desde(), int(cf or 0)
+
+        vendedores: Dict[str, List[str]] = {}
+        for r in self.db.execute(
+            select(period.c.cliente, period.c.vendedor).where(customer).distinct().order_by(period.c.vendedor)
+        ):
+            if r.vendedor:
+                vendedores.setdefault(r.cliente, []).append(r.vendedor)
+
+        # GBP's sale condition of each purchase (`st_id` on its mirrored document, owner/gbs: not the PDF's text, so it
+        # survives the switch to live GBP), newest first.
+        cond = fuera.operacion_condicion(sqlite=self.sqlite)
+        condiciones: Dict[str, List[str]] = {}
+        for r in self.db.execute(
+            select(period.c.cliente, cond.c.st_id, func.max(period.c.momento).label("ultimo"))
+            .join(cond, cond.c.operacion_id == period.c.operacion_id)
+            .where(customer, compra)
+            .group_by(period.c.cliente, cond.c.st_id)
+            .order_by(period.c.cliente, func.max(period.c.momento).desc(), cond.c.st_id)
+        ):
+            condiciones.setdefault(r.cliente, []).append(fuera.condicion_venta_label(r.st_id))
+
+        P = ProductoERP.__table__.alias("fuera_cliente_producto")
+
+        def top(column: Any) -> Dict[str, List[str]]:
+            ranked: Dict[str, List[str]] = {}
+            amount = func.sum(period.c.venta_sin_iva)
+            for r in self.db.execute(
+                select(period.c.cliente, column.label("nombre"), amount.label("venta"))
+                .join(P, P.c.item_id == period.c.product)
+                .where(customer, column.isnot(None))
+                .group_by(period.c.cliente, column)
+                .having(amount > 0)
+                .order_by(period.c.cliente, amount.desc(), column)
+            ):
+                names = ranked.setdefault(r.cliente, [])
+                if len(names) < 3:
+                    names.append(r.nombre)
+            return ranked
+
+        marcas, rubros = top(P.c.marca), top(P.c.categoria)
+
+        previous = self._fuera_kept_lines(joined, fp, [day_bounds(self.prev_from, self.prev_to)], "fuera_clientes_prev")
+        prev = dict(
+            self.db.execute(
+                select(previous.c.cliente, func.coalesce(func.sum(previous.c.venta_sin_iva), 0))
+                .where(previous.c.cliente.isnot(None))
+                .group_by(previous.c.cliente)
+            ).all()
+        )
+        # Every loaded document: the first one is older than any business day the board reads.
+        history = self._fuera_kept_lines(
+            joined, fp, [day_bounds(date(2000, 1, 1), date(2999, 12, 31))], "fuera_clientes_hist"
+        )
+        bought = and_(history.c.tipo != fuera.NOTA_CREDITO, history.c.cliente.isnot(None))
+        historia = {
+            r.cliente: r
+            for r in self.db.execute(
+                select(
+                    history.c.cliente,
+                    func.min(history.c.momento).label("primera"),
+                    func.max(history.c.momento).label("ultima"),
+                    func.count(func.distinct(history.c.operacion_id)).label("compras"),
+                )
+                .where(bought)
+                .group_by(history.c.cliente)
+            )
+        }
+
+        def day(moment: Any) -> Optional[date]:
+            if moment is None:
+                return None
+            return moment.date() if isinstance(moment, datetime) else date.fromisoformat(str(moment)[:10])
+
+        rows = []
+        for r in totals:
+            h = historia.get(r.cliente)
+            rows.append(
+                ClienteResumen(
+                    cliente=r.cliente,
+                    nombre=(r.nombre or "").strip(),
+                    codigo=r.codigo,
+                    vendedores=vendedores.get(r.cliente, []),
+                    unidades=Decimal(str(r.unidades)),
+                    compras=int(r.compras),
+                    devoluciones_unidades=Decimal(str(r.dev_unidades)),
+                    devoluciones_importe=cents(r.dev_importe),
+                    ventas_sin_iva=cents(r.venta_sin_iva),
+                    ventas_con_iva=cents(r.gross),
+                    costo=cents(r.costo),
+                    total_gauss=cents(r.margin),
+                    prev_ventas=cents(prev.get(r.cliente, 0)),
+                    primera_compra=day(h.primera) if h else None,
+                    ultima_compra=day(h.ultima) if h else None,
+                    compras_historicas=int(h.compras) if h else 0,
+                    condiciones=condiciones.get(r.cliente, []),
+                    top_marcas=marcas.get(r.cliente, []),
+                    top_rubros=rubros.get(r.cliente, []),
+                )
+            )
+        return rows, self._fuera_desde(), int(cf or 0)
+
+    def _fuera_desde(self) -> Optional[date]:
+        """The business day of the first loaded fuera document: where the customers' history starts."""
+        return self.db.execute(select(func.min(fuera.VentaFueraOperacion.__table__.c.fecha))).scalar()
 
     def fuera_kpis(self) -> FueraKpis:
         """The "Por fuera" KPI block (C3 `kpis.fuera`) over the fuera lines of the period of the rows the board keeps:
