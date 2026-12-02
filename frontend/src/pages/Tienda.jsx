@@ -94,8 +94,8 @@ export default function Tienda() {
     setPage(1);
   };
 
-  // "Vista nueva": the new table is the default; per viewer, off only when this browser turned it off ('0'), to keep
-  // the previous table for a few days. Storage may be blocked: never fatal, and the new table shows.
+  // "Vista nueva": the new table is the default; per viewer, off only when this browser turned it off ('0'): each
+  // viewer chooses the new or the previous table (owner L5: the previous one stays). Storage may be blocked: never fatal, and the new table shows.
   const [vistaNueva, setVistaNueva] = useState(() => {
     try {
       return localStorage.getItem(VISTA_NUEVA_KEY) !== '0';
@@ -732,7 +732,7 @@ export default function Tienda() {
           setHojaFiltros(false);
           cambiarVistaNueva(on);
         }}
-        title="La tabla nueva es la de siempre ahora; apagala para volver a la anterior por unos días"
+        title="Prendida: la tabla nueva. Apagada: la tabla anterior. Tu navegador se acuerda de la elección"
         className="tienda-vista-nueva-switch"
       />
 

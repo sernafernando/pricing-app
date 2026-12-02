@@ -1,10 +1,10 @@
-# Tienda: la tabla nueva es la de siempre
+# Tienda abre con la tabla nueva
 
 Área: Tienda
 
 ## Resumen ejecutivo
 
-**Tienda** abre con la tabla nueva, la que se probaba con **Probar vista nueva**: las columnas agrupadas como en **Publicaciones ML**, el panel del producto, **Columnas**, **Preset**, **Filas finas** y las tarjetas en el celular. El interruptor ahora se llama **Vista nueva** y viene prendido; apagalo si necesitás volver a la tabla anterior por unos días.
+**Tienda** abre con la tabla nueva, la que se probaba con **Probar vista nueva**: las columnas agrupadas como en **Publicaciones ML**, el panel del producto, **Columnas**, **Preset**, **Filas finas** y las tarjetas en el celular. El interruptor ahora se llama **Vista nueva** y viene prendido; apagalo si preferís la tabla anterior.
 
 ## Cómo se usa
 
@@ -15,4 +15,4 @@
 ## A tener en cuenta
 
 - Si ya habías apagado **Probar vista nueva**, seguís viendo la tabla anterior hasta que prendas **Vista nueva**.
-- La tabla anterior queda solo por unos días; después se saca.
+- Podés cambiar entre la tabla nueva y la anterior cuando quieras.
