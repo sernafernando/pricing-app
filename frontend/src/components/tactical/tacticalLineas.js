@@ -11,6 +11,7 @@
  * amount is split among the line's products (`REPARTOS`, '' until chosen).
  */
 
+import { listaConProblema, listaDelContrato } from './facturaItems';
 import { ALCANCE_INICIAL, ALCANCE_POR_TIENDA, alcanceDelContrato, mlSinTienda } from './tacticalTiendas';
 
 let siguienteId = 0;
@@ -24,6 +25,12 @@ export const REPARTOS = [
   { value: 'unidades', label: 'Según unidades vendidas' },
   { value: 'costo', label: 'Proporcional al costo' },
 ];
+
+/**
+ * An invoice line paid by % or per unit shows its items grid (sell in factura items): a value per item or group, the
+ * line's value being "Resto de la factura". A whole-invoice total keeps today's path and has no grid.
+ */
+export const conGrilla = (linea) => linea.alcance === 'factura' && linea.modo !== 'monto_total';
 
 /** A total amount split among the line's products: any scope but an invoice (whose split is what was invoiced). */
 export const repartePorCriterio = (linea) => linea.modo === 'monto_total' && linea.alcance !== 'factura';
@@ -272,6 +279,7 @@ export function problemaDe(form, lineas) {
       ' o elegí tipo de cambio fijo',
     ) ||
     mal((l) => l.modo === 'porcentaje' && numeroDe(l.monto) > 100, 'un porcentaje mayor a 100', '') ||
+    mal((l) => conGrilla(l) && l.facturas.some((f) => listaConProblema(f.lista)), 'ítems o grupos sin un valor válido', '') ||
     mal((l) => ilegible(l.topeUnidades) || ilegible(l.topeMonto), 'un tope que no es un número', ' o borrá el tope') ||
     mal((l) => numeroDe(l.topeUnidades) != null && !Number.isInteger(numeroDe(l.topeUnidades)), 'un tope de unidades que no es entero', '') ||
     null
@@ -316,6 +324,8 @@ function lineasDelContrato(linea) {
     pedido_compra_id: f.id,
     ...(f.facturasCt?.length ? { facturas_ct: [...f.facturasCt] } : {}),
     ...comun,
+    // Its item list (sell in factura items): always both fields on a line with the grid, `[]` clearing it.
+    ...(conGrilla(linea) ? listaDelContrato(f.lista) : {}),
   }));
 }
 

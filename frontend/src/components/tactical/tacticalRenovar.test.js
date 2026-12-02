@@ -150,11 +150,14 @@ describe('edicionDe (S8)', () => {
     expect(lineas.map((l) => l.facturas)).toEqual([[], []]);
   });
 
+  // An invoice line without an item list (sell in factura items), loaded from its bonus (31).
+  const SIN_LISTA = { lista: { grupos: [], items: {} }, bonoId: 31 };
+
   it("keeps each invoice line's invoice, and Renovar still leaves it out", () => {
     const factura = { ...TACTICAL_REBATE.lineas[0], alcance: 'factura', pedido_compra_id: 5001, pedido_numero: 'OC-77' };
     const tactical = { ...TACTICAL_REBATE, lineas: [factura] };
 
-    expect(edicionDe(tactical).lineas[0].facturas).toEqual([{ id: 5001, numero: 'OC-77' }]);
+    expect(edicionDe(tactical).lineas[0].facturas).toEqual([{ id: 5001, numero: 'OC-77', ...SIN_LISTA }]);
     expect(renovacionDe(tactical).lineas[0].facturas).toEqual([]);
   });
 
@@ -171,6 +174,7 @@ describe('edicionDe (S8)', () => {
     const elegida = {
       id: 5001,
       numero: 'OC-77',
+      ...SIN_LISTA,
       facturasCt: [70002],
       facturasElegidas: [{ ct_transaction_id: 70002, numero: 'A-0001-124' }],
     };
@@ -181,6 +185,41 @@ describe('edicionDe (S8)', () => {
       { ct_transaction_id: 70002, numero: 'A-0001-124', fecha_factura: '2026-11-05' },
     ];
     expect(conFacturas(lineas, [{ id: 5001, numero: 'OC-77', facturas }])[0].facturas).toEqual([{ ...elegida, facturas }]);
+  });
+
+  it("keeps an invoice line's item list and its bonus, with each group's fixed shares (sell in factura items)", () => {
+    const factura = {
+      ...TACTICAL_REBATE.lineas[0],
+      alcance: 'factura',
+      modo_monto: 'porcentaje',
+      pedido_compra_id: 5001,
+      pedido_numero: 'OC-77',
+      grupos: [{ nombre: 'Básicas', tipo: 'monto_total', valor: '500.00', reparto_criterio: 'iguales' }],
+      items: [
+        { item_id: 4498, grupo: 'Básicas', cuota: '250.00', porcentaje: null, monto_unit: null, sin_descuento: false },
+        { item_id: 4509, porcentaje: '8.0000', monto_unit: null, grupo: null, sin_descuento: false },
+        { item_id: 4601, porcentaje: null, monto_unit: '0.50', grupo: null, sin_descuento: false },
+        { item_id: 4700, porcentaje: null, monto_unit: null, grupo: null, sin_descuento: true },
+        { item_id: 4800, porcentaje: null, monto_unit: null, grupo: null, sin_descuento: false },
+      ],
+      items_sin_cargar: 1,
+    };
+    const tactical = { ...TACTICAL_REBATE, lineas: [factura] };
+
+    const [operacion] = edicionDe(tactical).lineas[0].facturas;
+
+    expect(operacion.bonoId).toBe(31);
+    expect(operacion.lista).toEqual({
+      grupos: [{ nombre: 'Básicas', tipo: 'monto_total', valor: '500', reparto: 'iguales' }],
+      items: {
+        4498: { tipo: 'grupo', grupo: 'Básicas', cuota: '250.00' },
+        4509: { tipo: 'porcentaje', valor: '8' },
+        4601: { tipo: 'por_unidad', valor: '0,5' },
+        4700: { tipo: 'sin' },
+        4800: { tipo: 'linea' },
+      },
+    });
+    expect(renovacionDe(tactical).lineas[0].facturas).toEqual([]);
   });
 
   it('fills an invoice with what the Compras search found, by id', () => {

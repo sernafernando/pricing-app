@@ -89,6 +89,7 @@ from app.schemas.tacticals import (
 from app.services.costo_si import generado
 from app.services.sell_in import aprobacion, bono_queue, bonos, bonos_crud, compras, facturas_elegidas
 from app.services.sell_in.compras import contiene
+from app.services.sell_in.bonos import items_sin_cargar, items_sin_porcentaje
 from app.services.sell_out import alcance as sell_out_alcance, campanas, tienda_scope
 
 logger = logging.getLogger(__name__)
@@ -2208,6 +2209,10 @@ def _lineas_bonos(db: Session, ids: list[int]) -> list[dict]:
         if pids
         else set()
     )
+    # Q4 (owner L3 "opción 2"): each invoice line's invoiced items with no row in its list, "Ítem nuevo sin cargar".
+    sin_cargar = items_sin_cargar(db, [b.id for b in bonos if b.alcance == "factura"])
+    # Items a % purchase kept an amount for but left without a % for costo SI (#2424 verify advisory): to review too.
+    sin_porcentaje = items_sin_porcentaje(db, [b.id for b in bonos])
     salida = []
     for bono, fila in zip(bonos, bonos_crud.serializar(db, bonos)):
         moneda, usado, montos = _usado_de_bono(bono, fila)
@@ -2241,6 +2246,8 @@ def _lineas_bonos(db: Session, ids: list[int]) -> list[dict]:
                 "esperando_factura": bono.alcance == "factura" and bono.pedido_id in sin_factura,
                 "grupos": fila["grupos"],
                 "items": fila["items"],
+                "items_sin_cargar": len(sin_cargar.get(bono.id, [])),
+                "items_sin_porcentaje": len(sin_porcentaje.get(bono.id, [])),
             }
         )
     return salida
@@ -2400,6 +2407,8 @@ def serializar(db: Session, tacticals: Iterable[Tactical]) -> list[dict]:
         linea.setdefault("esperando_factura", False)
         linea.setdefault("grupos", [])  # an invoice line's item list (sell in factura items)
         linea.setdefault("items", [])
+        linea.setdefault("items_sin_cargar", 0)
+        linea.setdefault("items_sin_porcentaje", 0)
         # One amount per currency it used (sell in incident S1); every child but a cost bonus uses one.
         linea.setdefault("montos_usados", [{"moneda": linea["moneda"], "monto": linea["monto_usado"]}])
         de_tactical[linea.pop("tactical_id")].append(linea)
