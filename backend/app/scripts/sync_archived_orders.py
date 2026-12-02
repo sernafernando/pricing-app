@@ -1,20 +1,21 @@
 """
-Script para archivar pedidos que ya no existen en el ERP.
+Flags the orders GBP no longer returns (`tb_sale_order_header.soh_borrado_en_gbp_at`). NEVER deletes.
 
-LÓGICA:
-La fuente de verdad es el ERP (GBP). Un pedido se archiva SOLO cuando
-el ERP ya no lo devuelve en el sync. Esto se detecta comparando los
-soh_ids que tenemos en tb_sale_order_header contra los que devuelve
-el endpoint scriptSaleOrderHeader del gbp-parser.
+LOGIC:
+GBP is the source of truth for which orders are open. Every local order created in the last N days (default 180) is
+compared with the (comp_id, bra_id, soh_id) set `scriptSaleOrderHeader fromDate/toDate` returns for that window:
 
-Pedidos que están en nuestra DB pero NO en el ERP → se mueven a history
-(insert en history si no existe, delete de header).
+- a local order GBP did not return gets `soh_borrado_en_gbp_at = now` (if not flagged yet);
+- a flagged order GBP returns again is un-flagged (the 5-minute header sync also clears it when it upserts the order);
+- if GBP's answer is empty or not a list, nothing is flagged nor un-flagged.
 
-NUNCA se borra un pedido de header solo porque existe en history.
-El ERP puede tener un pedido activo Y a la vez tener registros de
-history (facturaciones parciales, notas de crédito, etc.).
+The order and its lines stay in the mirror: GBP purges old data for space, so "not returned" must never empty our copy
+(owner, handoffs/pedidos-doblados-tarea.md L3 and L5 b). Readers treat a flagged order, and its lines, as gone.
 
-USO:
+Orders older than the window are never compared. An order that exists in history may still be open: it is never
+flagged only because history has it.
+
+USAGE:
     python -m app.scripts.sync_archived_orders [--dry-run] [--days 180]
 """
 
@@ -30,7 +31,9 @@ sys.path.insert(0, str(backend_dir))
 
 import logging
 
-from sqlalchemy import and_, text
+from typing import Optional
+
+from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.models.sale_order_header import SaleOrderHeader
@@ -76,22 +79,22 @@ def fetch_erp_soh_ids(days: int = 180) -> set[tuple[int, int, int]]:
     return erp_ids
 
 
-def archive_missing_orders(dry_run: bool = True, days: int = 180) -> dict:
+def archive_missing_orders(dry_run: bool = True, days: int = 180, db: Optional[Session] = None) -> dict:
     """
-    Archiva pedidos que están en nuestra DB pero no en el ERP.
+    Flags the local orders GBP no longer returns and un-flags those it returns again.
 
-    1. Trae todos los soh_ids del ERP (últimos N días)
-    2. Compara con los que tenemos en tb_sale_order_header
-    3. Los que NO están en el ERP → insert en history (si no existe) + delete de header
+    1. Reads every (comp_id, bra_id, soh_id) GBP returns for the last `days` days.
+    2. Compares with the local orders created in that window.
+    3. Missing from GBP -> `soh_borrado_en_gbp_at = now`; flagged and returned again -> NULL. Never deletes.
     """
     erp_ids = fetch_erp_soh_ids(days)
     if not erp_ids:
-        logger.warning("No se obtuvieron IDs del ERP, abortando por seguridad")
-        return {"archivados": 0, "error": "Sin datos del ERP"}
+        logger.warning("No se obtuvieron IDs del ERP, abortando por seguridad (nada marcado)")
+        return {"archivados": 0, "desmarcados": 0, "error": "Sin datos del ERP"}
 
-    db = SessionLocal()
+    own_session = db is None
+    db = db or SessionLocal()
     try:
-        # Obtener pedidos locales en el rango de fecha comparable
         fecha_limite = datetime.combine(date.today() - timedelta(days=days), datetime.min.time())
         locales = (
             db.query(
@@ -100,84 +103,60 @@ def archive_missing_orders(dry_run: bool = True, days: int = 180) -> dict:
                 SaleOrderHeader.soh_id,
                 SaleOrderHeader.ssos_id,
                 SaleOrderHeader.soh_cd,
+                SaleOrderHeader.soh_borrado_en_gbp_at,
             )
-            .filter(
-                # Solo comparar pedidos dentro del rango de fecha del sync
-                # Pedidos más viejos que el rango no se tocan
-                SaleOrderHeader.soh_cd >= fecha_limite,
-            )
+            # Older orders than the window are never compared
+            .filter(SaleOrderHeader.soh_cd >= fecha_limite)
             .all()
         )
+        presentes = {(r.comp_id, r.bra_id, r.soh_id) for r in locales if r.soh_borrado_en_gbp_at is None}
+        marcados = {(r.comp_id, r.bra_id, r.soh_id) for r in locales if r.soh_borrado_en_gbp_at is not None}
+        logger.info(f"DB local tiene {len(locales)} pedidos en el rango de {days} dias ({len(marcados)} ya marcados)")
 
-        local_ids = {(r.comp_id, r.bra_id, r.soh_id) for r in locales}
-        logger.info(f"DB local tiene {len(local_ids)} pedidos en el rango de {days} dias")
+        a_marcar = sorted(presentes - erp_ids)
+        a_desmarcar = sorted(marcados & erp_ids)
+        logger.info(f"Pedidos a marcar (en DB pero no en ERP): {len(a_marcar)}")
+        logger.info(f"Pedidos a desmarcar (marcados que el ERP volvio a devolver): {len(a_desmarcar)}")
 
-        # Los que están en local pero NO en el ERP → archivar
-        a_archivar = local_ids - erp_ids
-        logger.info(f"Pedidos a archivar (en DB pero no en ERP): {len(a_archivar)}")
-
-        if not a_archivar:
-            logger.info("No hay pedidos para archivar")
-            return {"archivados": 0}
-
-        # Mostrar ejemplos
-        ejemplos = list(a_archivar)[:10]
-        logger.info("Ejemplos:")
-        for comp_id, bra_id, soh_id in ejemplos:
-            local_row = next(
-                (r for r in locales if r.comp_id == comp_id and r.bra_id == bra_id and r.soh_id == soh_id), None
-            )
-            estado = local_row.ssos_id if local_row else "?"
-            fecha = str(local_row.soh_cd)[:10] if local_row and local_row.soh_cd else "NULL"
-            logger.info(f"  comp={comp_id} bra={bra_id} soh={soh_id} estado={estado} fecha={fecha}")
+        por_clave = {(r.comp_id, r.bra_id, r.soh_id): r for r in locales}
+        for comp_id, bra_id, soh_id in a_marcar[:10]:
+            row = por_clave[(comp_id, bra_id, soh_id)]
+            fecha = str(row.soh_cd)[:10] if row.soh_cd else "NULL"
+            logger.info(f"  comp={comp_id} bra={bra_id} soh={soh_id} estado={row.ssos_id} fecha={fecha}")
 
         if dry_run:
-            logger.info(f"[DRY RUN] Se archivarian {len(a_archivar)} pedidos")
-            return {"archivados": len(a_archivar), "dry_run": True}
+            logger.info(f"[DRY RUN] Se marcarian {len(a_marcar)} y desmarcarian {len(a_desmarcar)} pedidos")
+            return {"archivados": len(a_marcar), "desmarcados": len(a_desmarcar), "dry_run": True}
 
-        # Ejecutar archivado
-        archivados = 0
-        for comp_id, bra_id, soh_id in a_archivar:
-            try:
-                # Delete de header (el history ya se sincroniza por separado)
-                db.execute(
-                    text("""
-                        DELETE FROM tb_sale_order_header
-                        WHERE comp_id = :comp_id AND bra_id = :bra_id AND soh_id = :soh_id
-                    """),
-                    {"comp_id": comp_id, "bra_id": bra_id, "soh_id": soh_id},
-                )
-                # Delete de detail
-                db.execute(
-                    text("""
-                        DELETE FROM tb_sale_order_detail
-                        WHERE comp_id = :comp_id AND bra_id = :bra_id AND soh_id = :soh_id
-                    """),
-                    {"comp_id": comp_id, "bra_id": bra_id, "soh_id": soh_id},
-                )
-                archivados += 1
-
-                if archivados % 100 == 0:
-                    db.commit()
-
-            except Exception as e:
-                logger.warning(f"Error archivando {comp_id}/{bra_id}/{soh_id}: {e}")
-                continue
-
+        ahora = datetime.now()
+        for comp_id, bra_id, soh_id in a_marcar:
+            _set_flag(db, comp_id, bra_id, soh_id, ahora)
+        for comp_id, bra_id, soh_id in a_desmarcar:
+            _set_flag(db, comp_id, bra_id, soh_id, None)
         db.commit()
-        logger.info(f"Archivados: {archivados} pedidos")
-        return {"archivados": archivados}
+        logger.info(f"Marcados: {len(a_marcar)}, desmarcados: {len(a_desmarcar)} pedidos (ninguno borrado)")
+        return {"archivados": len(a_marcar), "desmarcados": len(a_desmarcar)}
 
     except Exception as e:
         logger.error(f"Error: {e}", exc_info=True)
         db.rollback()
-        return {"archivados": 0, "error": str(e)}
+        return {"archivados": 0, "desmarcados": 0, "error": str(e)}
     finally:
-        db.close()
+        if own_session:
+            db.close()
+
+
+def _set_flag(db: Session, comp_id: int, bra_id: int, soh_id: int, value: Optional[datetime]) -> None:
+    """Sets or clears `soh_borrado_en_gbp_at` of one order. Its lines are not touched."""
+    db.query(SaleOrderHeader).filter(
+        SaleOrderHeader.comp_id == comp_id,
+        SaleOrderHeader.bra_id == bra_id,
+        SaleOrderHeader.soh_id == soh_id,
+    ).update({SaleOrderHeader.soh_borrado_en_gbp_at: value}, synchronize_session=False)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Archivar pedidos que no existen en el ERP")
+    parser = argparse.ArgumentParser(description="Marcar (nunca borrar) pedidos que el ERP ya no devuelve")
     parser.add_argument("--dry-run", action="store_true", default=False, help="Solo mostrar que se haria")
     parser.add_argument("--days", type=int, default=180, help="Rango de dias a comparar (default: 180)")
     args = parser.parse_args()
