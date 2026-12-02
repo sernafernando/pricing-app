@@ -21,7 +21,8 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.services.costo_si import fuentes
-from app.services.sell_in import bonos
+from app.models.sell_in import SellInBonoMarca
+from app.services.sell_in import bonos, bonos_crud
 from tests.services.sell_in import _bono_world as b
 
 D = date
@@ -106,6 +107,13 @@ def _item(engine: Engine, bono: int, item_id: int, **valor) -> None:
         )
 
 
+def _fijar(engine: Engine, bono: int, forzar: frozenset[int] = frozenset()) -> None:
+    """What saving the list does to an `iguales` / `costo` group total: its fixed shares on the item rows."""
+    with sessionmaker(bind=engine)() as db:
+        bonos_crud.fijar_cuotas(db, db.get(SellInBonoMarca, bono), forzar)
+        db.commit()
+
+
 def _porcentajes(engine: Engine, bono: int, pedido: int) -> dict:
     """`{item_id: sell_in_compra_items.porcentaje}` of the generated purchase."""
     with engine.connect() as conn:
@@ -167,6 +175,43 @@ class TestPorItem:
             [Decimal("7.0000")],
         )
 
+    @pytest.mark.parametrize(
+        "monto_unit,neto",
+        [("300.00", "100.00"), ("3.00", "0.00")],  # 300 / 20 = 1500 % (does not fit); an invoice price of 0
+        ids=["1000_or_more", "no_cost"],
+    )
+    def test_an_amount_line_of_a_percentage_purchase_with_no_derivable_percentage_never_takes_the_header_one(
+        self, engine: Engine, monto_unit: str, neto: str
+    ) -> None:
+        """#2424 verify advisory: it keeps its amount, stores 0 % (costo SI takes nothing off its cost instead of the
+        header's 7 %) and is reported by `items_sin_porcentaje`."""
+        pedido = _operacion(engine)
+        b.set_importe(engine, pedido, 2270, neto, "USD")
+        bono = _bono(engine, pedido, "porcentaje", "7")
+        _item(engine, bono, 2964)
+        _item(engine, bono, 2270, monto_unit=monto_unit)
+
+        _reconciliar(engine, bono_ids=[bono])
+
+        assert dict((i, m) for i, _, m in b.items_de(engine, bono, pedido))[2270] == Decimal(monto_unit) * 5
+        assert _porcentajes(engine, bono, pedido) == {2270: Decimal("0.0000"), 2964: Decimal("7.0000")}
+        assert _costo_si(engine, 2270) == [Decimal("0.0000")]
+        with sessionmaker(bind=engine)() as db:
+            assert bonos.items_sin_porcentaje(db, [bono]) == {bono: [2270]}
+
+    def test_an_amount_purchase_keeps_deriving_its_percentage_as_before(self, engine: Engine) -> None:
+        """A per-unit bonus's purchase (header `monto`): an underivable line stays NULL and costo SI derives it as
+        today (it skips a line with no cost)."""
+        pedido = _operacion(engine)
+        b.set_importe(engine, pedido, 2270, "0.00", "USD")
+        bono = _bono(engine, pedido, "por_unidad", "3.00")
+
+        _reconciliar(engine, bono_ids=[bono])
+
+        assert _porcentajes(engine, bono, pedido)[2270] is None
+        with sessionmaker(bind=engine)() as db:
+            assert bonos.items_sin_porcentaje(db, [bono]) == {}
+
     def test_a_group_percentage_applies_to_its_ticked_items_and_the_rest_takes_the_line(self, engine: Engine) -> None:
         """S2 (L2 Q1 "tildando productos de la factura"): group "Teclados" at 5 % over 2964 and 950; 2270 keeps the
         line's 2.00 USD per unit."""
@@ -221,12 +266,70 @@ class TestPorItem:
         _item(engine, bono, 2964, grupo_id=grupo)
         _item(engine, bono, 950, grupo_id=grupo)
         _item(engine, bono, 2270, sin_descuento=True)
+        _fijar(engine, bono)
 
         _reconciliar(engine, bono_ids=[bono])
 
         lineas = b.items_de(engine, bono, pedido)
         assert lineas == [(i, FACTURA[i][0], Decimal(m)) for i, m in sorted(esperado.items())]
         assert sum(m for _, _, m in lineas) == Decimal("90.00")
+
+    def test_a_costo_group_total_keeps_its_shares_when_the_operation_is_reconciled_again(self, engine: Engine) -> None:
+        """Today's rule (`bonos_crud._asignar`): `iguales` / `costo` shares are fixed when saved, never with today's
+        costs on a later reconcile (verifier B1)."""
+        pedido = _operacion(engine)
+        bono = _bono(engine, pedido, "porcentaje", "7")
+        grupo = _grupo(engine, bono, "Fijo", "monto_total", "90.00", "costo")
+        _item(engine, bono, 2964, grupo_id=grupo)
+        _item(engine, bono, 950, grupo_id=grupo)
+        _fijar(engine, bono)
+        _reconciliar(engine, bono_ids=[bono])
+        antes = b.items_de(engine, bono, pedido)
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE productos_erp SET costo = 30.00 WHERE item_id = 950"))
+            _fijar(engine, bono)  # a save that does not touch the group keeps its shares
+            _reconciliar(engine, pedido_ids=[pedido])
+
+            assert (
+                b.items_de(engine, bono, pedido)
+                == antes
+                == [
+                    (950, 4, Decimal("17.33")),
+                    (2964, 10, Decimal("72.67")),
+                ]
+            )
+        finally:
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE productos_erp SET costo = 9.90 WHERE item_id = 950"))
+
+    def test_a_changed_group_takes_new_shares_when_saved(self, engine: Engine) -> None:
+        pedido = _operacion(engine)
+        bono = _bono(engine, pedido, "porcentaje", "7")
+        grupo = _grupo(engine, bono, "Fijo", "monto_total", "90.00", "costo")
+        _item(engine, bono, 2964, grupo_id=grupo)
+        _item(engine, bono, 950, grupo_id=grupo)
+        _fijar(engine, bono)
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE sell_in_bono_grupos SET reparto_criterio = 'iguales' WHERE id = :g"), {"g": grupo}
+            )
+
+        _fijar(engine, bono, frozenset({grupo}))
+        _reconciliar(engine, bono_ids=[bono])
+
+        assert b.items_de(engine, bono, pedido) == [(950, 4, Decimal("45.00")), (2964, 10, Decimal("45.00"))]
+
+    def test_a_fixed_share_group_without_its_shares_fails_the_pair_instead_of_guessing(self, engine: Engine) -> None:
+        pedido = _operacion(engine)
+        bono = _bono(engine, pedido, "porcentaje", "7")
+        grupo = _grupo(engine, bono, "Fijo", "monto_total", "90.00", "iguales")
+        _item(engine, bono, 2964, grupo_id=grupo)
+
+        result = _reconciliar(engine, bono_ids=[bono])
+
+        assert "partes" in next(iter(result.fallidas.values()))
+        assert b.items_de(engine, bono, pedido) == []
 
     def test_a_later_invoice_with_a_listed_group_item_splits_the_same_total_again(self, engine: Engine) -> None:
         """Design §3: more units of the group's items re-split its shares and the total stays."""
@@ -305,6 +408,7 @@ class TestTopes:
         _item(engine, bono, 950, grupo_id=grupo)
         _item(engine, bono, 2270)
         _item(engine, bono, 2964)
+        _fijar(engine, bono)
 
         _reconciliar(engine, bono_ids=[bono])
 

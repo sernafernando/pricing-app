@@ -173,6 +173,36 @@ class TestEdicion:
 
         assert _sql(engine, f"SELECT estado FROM tacticals WHERE id = {tactical.id}") == [("activo",)]
 
+    def test_an_edit_that_leaves_the_list_out_keeps_it_and_the_tactical_approved(self, db, engine) -> None:
+        # Today's UI (before PR-B) sends no `grupos` / `items`: a full edit must not wipe the stored list.
+        tactical = self._aprobado(db, engine)
+        pedido = service.serializar(db, [tactical])[0]["lineas"][0]["pedido_compra_id"]
+        sin_lista = {k: v for k, v in _linea(pedido).items() if k not in ("grupos", "items")}
+
+        service.reemplazar(db, tactical.id, _tactical("sell_in", [sin_lista]), USUARIO, hoy=HOY)
+
+        assert _sql(
+            engine,
+            "SELECT g.nombre, g.tipo, g.monto_total, g.reparto_criterio FROM sell_in_bono_grupos g "
+            "JOIN sell_in_bonos_marca b ON b.id = g.bono_id AND b.estado <> 'anulada'",
+        ) == [("Teclados", "monto_total", Decimal("90.00"), "unidades")]
+        assert _sql(
+            engine,
+            "SELECT i.item_id, i.porcentaje, g.nombre, i.sin_descuento FROM sell_in_bono_items i "
+            "JOIN sell_in_bonos_marca b ON b.id = i.bono_id AND b.estado <> 'anulada' "
+            "LEFT JOIN sell_in_bono_grupos g ON g.id = i.grupo_id ORDER BY i.item_id",
+        ) == [(2270, Decimal("8.0000"), None, False), (2964, None, "Teclados", False)]
+        assert _sql(engine, f"SELECT estado FROM tacticals WHERE id = {tactical.id}") == [("activo",)]
+
+    def test_an_explicit_empty_list_clears_it(self, db, engine) -> None:
+        tactical = self._aprobado(db, engine)
+
+        self._reemplazar(db, tactical, grupos=[], items=[])
+
+        [linea] = service.serializar(db, [tactical])[0]["lineas"]
+        assert (linea["grupos"], linea["items"]) == ([], [])
+        assert _sql(engine, f"SELECT estado FROM tacticals WHERE id = {tactical.id}") == [("pendiente",)]
+
     def test_editing_the_bonus_audits_its_groups_and_items_before_and_after(self, db, engine) -> None:
         pedido = _pedido(engine)
         bono = bonos_crud.crear_bono(

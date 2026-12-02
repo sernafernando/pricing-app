@@ -234,6 +234,7 @@ class _ItemLista:
     monto_unit: Optional[Decimal] = None
     grupo_id: Optional[int] = None
     sin_descuento: bool = False
+    cuota: Optional[Decimal] = None  # its fixed share of an `iguales` / `costo` group total (`bonos_crud.fijar_cuotas`)
 
 
 @dataclass(frozen=True)
@@ -488,43 +489,40 @@ def _valores(
 
 
 def _repartidor(db: Session) -> Repartir:
-    """Splits a group's total among the group's reached lines like a multi-product total (owner L2 Q3, design §3):
-    `iguales` / `costo` by `sell_out.criterio.cuotas_fijas` (costs in the bonus's currency at the latest BNA rate,
-    read once per call), `unidades` by invoiced units (`split.split('por_unidad')`). A split that cannot be made (no
-    cost loaded, no rate) is a `SellInError`: the pair fails and is left as it was."""
-    # Lazy: `sell_out.criterio` reaches `sell_out.asignacion`, which imports this module.
-    from app.services.sell_out import criterio as criterio_reparto  # noqa: PLC0415
-
-    tasa: List[Optional[Decimal]] = []
+    """Splits a `unidades` group total among the group's reached lines by invoiced units (`split.split('por_unidad')`,
+    owner L2 Q3, design §3): the units are facts of the invoice, so a later invoice re-splits the same total. An
+    `iguales` / `costo` total is not split here: its shares were fixed when the list was saved (`_cuotas_guardadas`).
+    A split that cannot be made is a `SellInError`: the pair fails and is left as it was."""
 
     def repartir(bono: SellInBonoMarca, grupo: _Grupo, lineas: List[_Linea]) -> Dict[int, Decimal]:
-        total = Decimal(grupo.monto_total)
+        orden = [Line(linea.item_id, linea.cantidad, Decimal(0)) for linea in sorted(lineas)]
         try:
-            if grupo.reparto_criterio == criterio_reparto.UNIDADES:
-                orden = [Line(linea.item_id, linea.cantidad, Decimal(0)) for linea in sorted(lineas)]
-                return {ln.item_id: m for ln, m in zip(orden, split("por_unidad", total, orden))}
-            if grupo.reparto_criterio == criterio_reparto.COSTO and not tasa:
-                tasa.append(criterio_reparto.tasa_bna(db))
-            return criterio_reparto.cuotas_fijas(
-                db,
-                sorted(linea.item_id for linea in lineas),
-                total,
-                grupo.reparto_criterio,
-                bono.moneda,
-                tasa[0] if tasa else None,
-                criterio_reparto.Textos(
-                    sin_alcance=f"el grupo {grupo.nombre} no tiene ítems facturados: no hay entre quiénes repartir",
-                    sin_costo=f"ningún ítem del grupo {grupo.nombre} tiene costo cargado: no se puede repartir por costo",
-                    sin_tasa=(
-                        f"no hay tipo de cambio para pasar los costos del grupo {grupo.nombre}: no se puede repartir "
-                        "por costo"
-                    ),
-                ),
-            )
-        except (criterio_reparto.CriterioError, SellInSplitError) as exc:
+            return {ln.item_id: m for ln, m in zip(orden, split("por_unidad", Decimal(grupo.monto_total), orden))}
+        except SellInSplitError as exc:
             raise SellInError(f"Bono {bono.id}, grupo {grupo.nombre}: {exc}") from exc
 
     return repartir
+
+
+# Group totals whose shares are fixed when the list is saved (`bonos_crud.fijar_cuotas`), like today's total over
+# several products: never split again by the reconcile with later costs or rates (verifier B1).
+CUOTAS_GUARDADAS = ("iguales", "costo")
+
+
+def _cuotas_guardadas(
+    bono: SellInBonoMarca, grupo: _Grupo, lineas: List[_Linea], lista: Optional[_Lista]
+) -> Dict[int, Decimal]:
+    """The stored fixed share of each reached member. A member with none (a list written around the save step) fails
+    the pair, never a share guessed from today's costs."""
+    partes = {}
+    for linea in lineas:
+        fila = lista.items.get(linea.item_id) if lista is not None else None
+        if fila is None or fila.cuota is None:
+            raise SellInError(
+                f"Bono {bono.id}, grupo {grupo.nombre}: sus partes fijas no están guardadas; volvé a guardar la lista"
+            )
+        partes[linea.item_id] = Decimal(fila.cuota)
+    return partes
 
 
 _ETIQUETAS = {"categoria": "Bono de categoría", "modelos": "Bono de modelos", "factura": "Bono de factura"}
@@ -594,7 +592,12 @@ def _deseada(
     fijas = set()
     for de_grupo in por_grupo.values():
         grupo = valores[de_grupo[0].item_id].grupo
-        for item_id, monto in repartir(bono, grupo, de_grupo).items():
+        partes = (
+            _cuotas_guardadas(bono, grupo, de_grupo, lista)
+            if grupo.reparto_criterio in CUOTAS_GUARDADAS
+            else repartir(bono, grupo, de_grupo)
+        )
+        for item_id, monto in partes.items():
             montos[item_id] = monto
             fijas.add(item_id)
     # A share that rounds to nothing pays nothing; with no line left the bonus does not apply.
@@ -625,17 +628,23 @@ def _deseada(
     )
 
 
-def _porcentaje_linea(propio: Optional[Decimal], cantidad: int, monto: Decimal, costo_base_unit) -> Optional[Decimal]:
+def _porcentaje_linea(
+    propio: Optional[Decimal], cantidad: int, monto: Decimal, costo_base_unit, de_porcentaje: bool = False
+) -> Optional[Decimal]:
     """A written line's `porcentaje`: its own % (a % line), else costo SI's formula for an amount, `monto / (cantidad
     x costo_base_unit) x 100` over the values as stored (the cost at NUMERIC(18, 6)), at costo SI's quantum, so the
-    stored % reads exactly what costo SI derived before. None when it cannot be derived (no cost) or does not fit."""
+    stored % reads exactly what costo SI derived before. When it cannot be derived (no cost) or does not fit: None on
+    an amount purchase (costo SI derives it as before), but 0 on a % purchase (`de_porcentaje`), whose NULL line costo
+    SI would read at the header's % (#2424 verify advisory): its amount stays, costo SI takes nothing off its cost,
+    and `items_sin_porcentaje` reports it. Never a silent header %."""
     if propio is not None:
         return Decimal(propio).quantize(CUATRO)
+    sin_derivar = Decimal("0.0000") if de_porcentaje else None
     base = Decimal(str(costo_base_unit)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
     if not cantidad or not base:
-        return None
+        return sin_derivar
     porcentaje = (Decimal(monto) / (Decimal(cantidad) * base) * 100).quantize(CUATRO)
-    return porcentaje if porcentaje < PORCENTAJE_MAX else None
+    return porcentaje if porcentaje < PORCENTAJE_MAX else sin_derivar
 
 
 def _propio(modelos: Mapping[int, Optional[Decimal]], linea: _Linea, del_bono) -> Decimal:
@@ -884,11 +893,11 @@ def _modelos_y_listas(
     modelos: Dict[int, Dict[int, Optional[Decimal]]] = defaultdict(dict)
     filas: Dict[int, Dict[int, _ItemLista]] = defaultdict(dict)
     i = SellInBonoItem
-    for bid, item_id, monto_unit, porcentaje, grupo_id, sin_descuento in db.query(
-        i.bono_id, i.item_id, i.monto_unit, i.porcentaje, i.grupo_id, i.sin_descuento
+    for bid, item_id, monto_unit, porcentaje, grupo_id, sin_descuento, cuota in db.query(
+        i.bono_id, i.item_id, i.monto_unit, i.porcentaje, i.grupo_id, i.sin_descuento, i.cuota
     ).filter(i.bono_id.in_(list(bonos) or [-1])):
         if bonos[bid].alcance == "factura":
-            filas[bid][item_id] = _ItemLista(porcentaje, monto_unit, grupo_id, bool(sin_descuento))
+            filas[bid][item_id] = _ItemLista(porcentaje, monto_unit, grupo_id, bool(sin_descuento), cuota)
         else:
             modelos[bid][item_id] = porcentaje if bonos[bid].tipo == "porcentaje" else monto_unit
     grupos: Dict[int, Dict[int, _Grupo]] = defaultdict(dict)
@@ -905,6 +914,28 @@ def _modelos_y_listas(
                 fila.reparto_criterio,
             )
     return modelos, {bid: _Lista(items, grupos.get(bid, {})) for bid, items in filas.items()}
+
+
+def items_sin_porcentaje(db: Session, bono_ids: Iterable[int]) -> Dict[int, List[int]]:
+    """Per bonus, the items of its active % purchases that keep an amount but got no % for costo SI (0 %: no cost, or
+    a % of 1000 or more, `_porcentaje_linea`), by item id: flagged for review like "Ítem nuevo sin cargar". A bonus
+    with none is not in the result. Computed from the stored purchases, never stored apart."""
+    salida: Dict[int, List[int]] = defaultdict(list)
+    for bono_id, item_id in (
+        db.query(SellInCompra.bono_id, SellInCompraItem.item_id)
+        .join(SellInCompraItem, SellInCompraItem.compra_id == SellInCompra.id)
+        .filter(
+            SellInCompra.bono_id.in_(list(bono_ids) or [-1]),
+            SellInCompra.estado == "activa",
+            SellInCompra.tipo == "porcentaje",
+            SellInCompraItem.porcentaje == 0,
+            SellInCompraItem.monto_asignado > 0,
+        )
+        .order_by(SellInCompra.bono_id, SellInCompraItem.item_id)
+        .distinct()
+    ):
+        salida[bono_id].append(item_id)
+    return dict(salida)
 
 
 def items_sin_cargar(db: Session, bono_ids: Iterable[int]) -> Dict[int, List[int]]:
@@ -1341,7 +1372,9 @@ def _crear(db: Session, bono: SellInBonoMarca, pedido_id: int, deseada: _Deseada
                 cantidad=cantidad,
                 costo_base_unit=costo,
                 monto_asignado=monto,
-                porcentaje=_porcentaje_linea(deseada.porcentajes.get(item_id), cantidad, monto, costo),
+                porcentaje=_porcentaje_linea(
+                    deseada.porcentajes.get(item_id), cantidad, monto, costo, compra.tipo == "porcentaje"
+                ),
             )
         )
     db.add_all(items)
@@ -1372,7 +1405,9 @@ def _actualizar(
         if item_id not in costos:
             costos[item_id] = _costo(por_item[item_id], compra.moneda, compra.tipo_cambio)
     porcentajes = {
-        item_id: _porcentaje_linea(deseada.porcentajes.get(item_id), cantidad, monto, costos[item_id])
+        item_id: _porcentaje_linea(
+            deseada.porcentajes.get(item_id), cantidad, monto, costos[item_id], deseada.cabecera["tipo"] == "porcentaje"
+        )
         for item_id, (cantidad, monto) in deseada.lineas.items()
     }
     antes_porcentajes = {i.item_id: (Decimal(i.porcentaje) if i.porcentaje is not None else None) for i in actuales}

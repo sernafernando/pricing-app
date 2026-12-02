@@ -12,6 +12,10 @@ invoice line's purchase lowers the costo SI of those invoices. The plan reports 
 (their consumptions) so it is not counted twice.
 
 Refused (nothing written) when a line is not a single-model % cost bonus or a model is not on operation 317's invoice.
+The plan lists under `sin_cargar` any invoiced item that has no cost bonus: it would be off the list (no discount, Q4).
+
+Run it (and `sell_in_factura_items_l3350`) only after PR-B is deployed: before it, the tactical form neither shows nor
+edits an item list (a full edit from it keeps the stored list, #2424, but nobody can see or change it there).
 
 Dry run is the DEFAULT. Run from `backend/` with `-m`:
     venv/bin/python -m app.scripts.sell_in_factura_items_corcisa --usuario-id 1
@@ -136,6 +140,8 @@ def plan(db: Session, tactical_id: int = TACTICAL, pedido_id: int = PEDIDO) -> d
         "pedido_id": pedido_id,
         "valor_linea": valor,
         "bonos_a_anular": sorted(h["id"] for h in hijos),
+        # Invoiced items with no cost bonus: off the list, so they would get no discount (Q4). Review before applying.
+        "sin_cargar": sorted(set(facturado) - set(porcentajes)),
         "items": items,
         "monto_esperado_total": sum((f["monto_esperado"] or Decimal("0")) for f in items),
         "generado_por_los_bonos_de_costo": generado,

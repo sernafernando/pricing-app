@@ -12,7 +12,8 @@ porque ahora hay facturas que aplican distintos descuentos dentro de la misma fa
   `monto_total` (exactly the column of its `tipo`, the header's ranges) and, for a total, its split criterion.
 - `sell_in_bono_items` is also an invoice bonus's item list: `grupo_id` (a group of the SAME bonus: composite FK on
   `(grupo_id, bono_id)`, deleted with it) and `sin_descuento` (NOT NULL DEFAULT false, no rewrite); the one-value
-  CHECK widens to "at most one of `monto_unit`, `porcentaje`, `grupo_id`, `sin_descuento`".
+  CHECK widens to "at most one of `monto_unit`, `porcentaje`, `grupo_id`, `sin_descuento`"; `cuota` (a group
+  member's fixed share of an `iguales` / `costo` group total, written at save).
 - `sell_in_compra_items.porcentaje` (new, nullable): the item's effective % of its invoiced net, written by the
   `sell_in.bono` worker; costo SI reads it first. NULL (every existing row) keeps today's reading.
 - `trg_sell_in_bono_grupos_change`: a group's change queues its bonus like an item change does
@@ -70,15 +71,22 @@ UN_VALOR = (
     "+ (CASE WHEN grupo_id IS NULL THEN 0 ELSE 1 END) + (CASE WHEN sin_descuento THEN 1 ELSE 0 END) <= 1"
 )
 
+# A member's fixed share of an `iguales` / `costo` group total, written when the list is saved (today's rule for a
+# total over several products, `bonos_crud._asignar`): never recomputed with later costs by the reconcile.
+CUOTA = "cuota IS NULL OR (grupo_id IS NOT NULL AND cuota >= 0)"
+
 ALTER_ITEMS = f"""
 ALTER TABLE sell_in_bono_items
   ADD COLUMN IF NOT EXISTS grupo_id BIGINT,
   ADD COLUMN IF NOT EXISTS sin_descuento BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS cuota NUMERIC(18, 2),
   DROP CONSTRAINT IF EXISTS fk_sell_in_bono_items_grupo,
   ADD CONSTRAINT fk_sell_in_bono_items_grupo FOREIGN KEY (grupo_id, bono_id)
     REFERENCES sell_in_bono_grupos (id, bono_id) ON DELETE CASCADE,
   DROP CONSTRAINT IF EXISTS ck_sell_in_bono_items_un_valor,
-  ADD CONSTRAINT ck_sell_in_bono_items_un_valor CHECK ({UN_VALOR})
+  ADD CONSTRAINT ck_sell_in_bono_items_un_valor CHECK ({UN_VALOR}),
+  DROP CONSTRAINT IF EXISTS ck_sell_in_bono_items_cuota,
+  ADD CONSTRAINT ck_sell_in_bono_items_cuota CHECK ({CUOTA})
 """
 
 INDEX_ITEMS = "CREATE INDEX IF NOT EXISTS ix_sell_in_bono_items_grupo_id ON sell_in_bono_items (grupo_id)"
@@ -114,6 +122,8 @@ DOWNGRADE = [
 ALTER TABLE sell_in_bono_items
   DROP CONSTRAINT IF EXISTS ck_sell_in_bono_items_un_valor,
   DROP CONSTRAINT IF EXISTS fk_sell_in_bono_items_grupo,
+  DROP CONSTRAINT IF EXISTS ck_sell_in_bono_items_cuota,
+  DROP COLUMN IF EXISTS cuota,
   DROP COLUMN IF EXISTS sin_descuento,
   DROP COLUMN IF EXISTS grupo_id,
   ADD CONSTRAINT ck_sell_in_bono_items_un_valor CHECK (monto_unit IS NULL OR porcentaje IS NULL)

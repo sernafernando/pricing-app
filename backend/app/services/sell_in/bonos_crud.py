@@ -448,7 +448,7 @@ def _modelos(db: Session, bono_ids: list[int]) -> dict[int, list[tuple[int, Opti
 
 def _listas(db: Session, bono_ids: list[int]) -> dict[int, tuple[list[dict], list[dict]]]:
     """Each invoice bonus's item list as `(grupos, items)`: groups by name `{nombre, tipo, valor, reparto_criterio}`,
-    items by id `{item_id, porcentaje, monto_unit, grupo, sin_descuento}`. Only bonuses with rows."""
+    items by id `{item_id, porcentaje, monto_unit, grupo, sin_descuento, cuota}`. Only bonuses with rows."""
     if not bono_ids:
         return {}
     grupos: dict[int, dict[int, SellInBonoGrupo]] = {}
@@ -483,6 +483,7 @@ def _listas(db: Session, bono_ids: list[int]) -> dict[int, tuple[list[dict], lis
                 "monto_unit": fila.monto_unit,
                 "grupo": de_bono[fila.grupo_id].nombre if fila.grupo_id is not None else None,
                 "sin_descuento": bool(fila.sin_descuento),
+                "cuota": fila.cuota,  # its fixed share of an `iguales` / `costo` group total (`fijar_cuotas`)
             }
         )
     return salida
@@ -622,6 +623,7 @@ def _guardar_lista(db: Session, bono: SellInBonoMarca, lista: Optional[Lista], e
                 db.expunge(actuales.pop(item_id))
             db.delete(grupos.pop(nombre))
     db.flush()
+    cambiados: set[str] = set()  # groups whose value or criterion changed (new ones too): their shares are redone
     for nombre, valido in lista.grupos.items():
         fila = grupos.get(nombre)
         if fila is None:
@@ -630,7 +632,9 @@ def _guardar_lista(db: Session, bono: SellInBonoMarca, lista: Optional[Lista], e
         valores = (valido.tipo, valido.porcentaje, valido.monto_unit, valido.monto_total, valido.reparto_criterio)
         if (fila.tipo, fila.porcentaje, fila.monto_unit, fila.monto_total, fila.reparto_criterio) != valores:
             fila.tipo, fila.porcentaje, fila.monto_unit, fila.monto_total, fila.reparto_criterio = valores
+            cambiados.add(nombre)
     db.flush()
+    forzar = frozenset(grupos[nombre].id for nombre in cambiados)
     for item_id, item in actuales.items():
         if item_id not in lista.items:
             db.delete(item)
@@ -649,6 +653,51 @@ def _guardar_lista(db: Session, bono: SellInBonoMarca, lista: Optional[Lista], e
         elif (item.porcentaje, item.monto_unit, item.grupo_id, bool(item.sin_descuento)) == valores:
             continue
         item.porcentaje, item.monto_unit, item.grupo_id, item.sin_descuento = valores
+        item.cuota = None  # a member that moved takes its share again (`fijar_cuotas`)
+    db.flush()
+    fijar_cuotas(db, bono, forzar)
+
+
+def fijar_cuotas(db: Session, bono: SellInBonoMarca, forzar: frozenset[int] = frozenset()) -> None:
+    """Each `iguales` / `costo` group total's fixed shares over its listed members, written on their rows: what a
+    total over several products does today (`_asignar`, owner L2 Q3 "Igual que ahora"), so the reconcile never splits
+    it again with later costs or rates (verifier B1). Redone for a group in `forzar` (its total or criterion changed)
+    or whose members changed (one with no share, or shares that no longer add up to its total); kept otherwise. A
+    member of any other group has none. A split that cannot be made (no cost loaded, no rate) refuses the save."""
+    grupos = {g.id: g for g in db.query(SellInBonoGrupo).filter(SellInBonoGrupo.bono_id == bono.id)}
+    miembros: dict[int, list[SellInBonoItem]] = {}
+    for item in db.query(SellInBonoItem).filter(SellInBonoItem.bono_id == bono.id, SellInBonoItem.grupo_id.isnot(None)):
+        miembros.setdefault(item.grupo_id, []).append(item)
+    tasa: Optional[Decimal] = None
+    for grupo_id, grupo in sorted(grupos.items()):
+        filas = miembros.get(grupo_id, [])
+        if grupo.tipo != MONTO_TOTAL or grupo.reparto_criterio not in criterio_reparto.FIJOS:
+            for fila in filas:
+                fila.cuota = None
+            continue
+        cuotas = [fila.cuota for fila in filas]
+        if grupo_id not in forzar and filas and None not in cuotas and sum(cuotas) == Decimal(grupo.monto_total):
+            continue
+        if grupo.reparto_criterio == criterio_reparto.COSTO and tasa is None:
+            tasa = criterio_reparto.tasa_bna(db)
+        try:
+            nuevas = criterio_reparto.cuotas_fijas(
+                db,
+                sorted(fila.item_id for fila in filas),
+                Decimal(grupo.monto_total),
+                grupo.reparto_criterio,
+                bono.moneda,
+                tasa,
+                criterio_reparto.Textos(
+                    sin_alcance=f"El grupo {grupo.nombre} no tiene ítems: no hay entre quiénes repartir",
+                    sin_costo=f"Ningún ítem del grupo {grupo.nombre} tiene costo cargado: no se puede repartir por costo",
+                    sin_tasa=f"No hay tipo de cambio para pasar los costos del grupo {grupo.nombre}: no se puede repartir",
+                ),
+            )
+        except criterio_reparto.CriterioError as exc:
+            raise SellInBonoError(str(exc)) from exc
+        for fila in filas:
+            fila.cuota = nuevas.get(fila.item_id, Decimal("0"))
     db.flush()
 
 

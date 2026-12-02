@@ -159,6 +159,7 @@ class SellInBonoItemFacturaOut(BaseModel):
     monto_unit: Optional[Decimal] = None
     grupo: Optional[str] = None
     sin_descuento: bool = False
+    cuota: Optional[Decimal] = None  # its fixed share of an `iguales` / `costo` group total, set when saved
 
 
 class SellInBonoRepartoOut(BaseModel):

@@ -44,7 +44,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable, Optional
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import Select, Subquery, and_, case, exists, func, literal, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Query, Session, selectinload
@@ -69,7 +69,13 @@ from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.models.usuario import Usuario
 from app.models.tactical import Tactical, TacticalCobranza, TacticalFacturaPendiente, TacticalMarca, TacticalTienda
 from app.schemas.sell_in import SellInCompraCreate, SellInLineaIn
-from app.schemas.sell_in_bonos import BASE_COSTO_VENTA, BASE_FACTURA, SellInBonoIn
+from app.schemas.sell_in_bonos import (
+    BASE_COSTO_VENTA,
+    BASE_FACTURA,
+    SellInBonoGrupoIn,
+    SellInBonoIn,
+    SellInBonoItemFacturaIn,
+)
 from app.schemas.sell_out import SellOutCampanaIn
 from app.schemas.tacticals import (
     HIJOS_MAX,
@@ -1321,6 +1327,7 @@ def reemplazar(
             if data.fecha_hasta < hoy:
                 raise TacticalError(f"La fecha hasta no puede ser anterior a hoy ({_fecha(hoy)})")
         hijos = serializar(db, [tactical])[0]["lineas"]
+        data = _con_listas_guardadas(data, hijos)  # before the children are voided
         dinero = _dinero(db, tactical)
         antes = {**_cabecera(tactical), "tactical_id": tactical.id, "lineas": _definicion_de(hijos)}
         conservadas = _conservables(tactical, data, hijos)
@@ -1377,6 +1384,42 @@ def _texto_lista(filas: list[dict]) -> list[dict]:
         {k: (str(v) if isinstance(v, Decimal) else v) for k, v in fila.items() if k not in ("codigo", "descripcion")}
         for fila in filas
     ]
+
+
+def _con_listas_guardadas(data: TacticalIn, hijos: list[dict]) -> TacticalIn:
+    """The definition with each invoice line that leaves `grupos` and `items` out taking the stored item list of the
+    active invoice bonus over the same operation (sell in factura items): a full edit creates the bonus again, and a
+    body without the fields (the form before it shows the list) must not wipe it. An explicit `[]` clears it."""
+    if data.tipo != "sell_in":
+        return data
+    guardadas = [
+        h
+        for h in hijos
+        if h["origen"] == "sell_in_bono"
+        and h["estado"] in aprobacion.VIVAS
+        and h["alcance"] == "factura"
+        and h["items"]
+    ]
+    lineas = []
+    for linea in data.lineas:
+        omitida = not {"grupos", "items"} & linea.model_fields_set
+        if omitida and linea.alcance == "factura" and linea.modo_monto != "monto_total":
+            vieja = next((h for h in guardadas if h["pedido_compra_id"] == linea.pedido_compra_id), None)
+            if vieja is not None:
+                guardadas.remove(vieja)
+                linea = linea.model_copy(
+                    update={
+                        "grupos": [_solo(SellInBonoGrupoIn, g) for g in vieja["grupos"]],
+                        "items": [_solo(SellInBonoItemFacturaIn, i) for i in vieja["items"]],
+                    }
+                )
+        lineas.append(linea)
+    return data.model_copy(update={"lineas": lineas})
+
+
+def _solo(esquema: type[BaseModel], fila: dict) -> BaseModel:
+    """A stored row as its input schema, without the read-only text it is served with (code, description)."""
+    return esquema(**{k: v for k, v in fila.items() if k in esquema.model_fields})
 
 
 def _heredadas(tactical: Tactical, data: TacticalIn, hijos: list[dict]) -> frozenset[int]:

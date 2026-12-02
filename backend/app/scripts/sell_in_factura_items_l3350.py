@@ -10,6 +10,9 @@ page saves it): audited, its tactical back to "pendiente de aprobación", its pu
 
 Refused (nothing written) when a bonus is not an active % invoice bonus, or its invoice has no single L3350 item.
 
+Run it only after PR-B is deployed: before it, the tactical form neither shows nor edits an item list (a full edit
+from it keeps the stored list, #2424, but nobody can see or change the L3350's 8 % there).
+
 Dry run is the DEFAULT. Run from `backend/` with `-m`:
     venv/bin/python -m app.scripts.sell_in_factura_items_l3350 --usuario-id 1
     venv/bin/python -m app.scripts.sell_in_factura_items_l3350 --usuario-id 1 --apply --confirmado

@@ -183,6 +183,18 @@ class TestCorcisa:
         assert len(salida["bonos_a_anular"]) == 3
         assert salida["resultado_simulado"]["estado"] == "pendiente"
 
+    def test_the_plan_reports_invoiced_items_the_list_would_leave_without_discount(self, db, engine) -> None:
+        """#2424 verify advisory: an invoiced item with no cost bonus is off the list, so it would get nothing (Q4)."""
+        pedido = bw.pedido(engine, {2964: 10, 950: 4}, date(2026, 11, 11), moneda="ARS")
+        for item_id, neto in ((2964, "400000.00"), (950, "40000.00")):
+            bw.set_importe(engine, pedido, item_id, neto, "ARS")
+        lineas = [{"alcance": "productos", "item_ids": [2964], "modo_monto": "porcentaje", "valor": "5"}]
+        tactical = service.crear(db, _tactical("sell_in", lineas), USUARIO)
+
+        salida = corcisa.run(engine, usuario_id=USUARIO, apply=False, tactical_id=tactical.id, pedido_id=pedido)
+
+        assert salida["sin_cargar"] == [950]
+
     def test_apply_then_rollback_round_trips_through_the_tactical_full_edit(self, db, engine, tmp_path: Path) -> None:
         tactical, pedido = self._tactical(db, engine)
 

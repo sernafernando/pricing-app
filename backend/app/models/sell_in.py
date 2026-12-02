@@ -215,6 +215,7 @@ class SellInBonoItem(Base):
             "+ (CASE WHEN grupo_id IS NULL THEN 0 ELSE 1 END) + (CASE WHEN sin_descuento THEN 1 ELSE 0 END) <= 1",
             name="ck_sell_in_bono_items_un_valor",
         ),
+        CheckConstraint("cuota IS NULL OR (grupo_id IS NOT NULL AND cuota >= 0)", name="ck_sell_in_bono_items_cuota"),
         ForeignKeyConstraint(
             ["grupo_id", "bono_id"],
             ["sell_in_bono_grupos.id", "sell_in_bono_grupos.bono_id"],
@@ -230,6 +231,9 @@ class SellInBonoItem(Base):
     porcentaje = Column(Numeric(7, 4), nullable=True)  # like SellInBonoMarca.porcentaje
     grupo_id = Column(BigInteger, nullable=True, index=True)  # an invoice bonus's group (`SellInBonoGrupo`)
     sin_descuento = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    # A member's fixed share of an `iguales` / `costo` group total, in the bonus's currency, written when the list is
+    # saved (`bonos_crud.fijar_cuotas`, today's rule for a total over several products): the reconcile reads it.
+    cuota = Column(Numeric(18, 2), nullable=True)
 
 
 class SellInBonoReparto(Base):
