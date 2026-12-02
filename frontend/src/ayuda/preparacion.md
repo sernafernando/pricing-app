@@ -16,6 +16,11 @@ En **Preparación** ves tarjetas con estadísticas (items distintos, unidades to
 
 Los botones **Actualizar** y **Sincronizar ERP** recargan los datos. **🚫 Banlist** abre la lista de productos baneados. **+ Pre-armado** agrega un pre-armado manual.
 
+En **Pedidos Pendientes** cada pedido puede mostrar dos avisos:
+
+- **En edición**: el pedido se está editando en GBP; las cantidades pueden estar duplicadas hasta que se guarde.
+- **Revisar cantidades**: la suma de las líneas supera el total del pedido en GBP. Revisá el pedido en GBP antes de prepararlo.
+
 Las pestañas **Envíos Flex** y **Pistoleado** piden identificación del operador con PIN.
 
 La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o llega un envío de MercadoLibre: como mucho una vez cada 5 segundos, aunque lleguen muchos cambios juntos. Si la pestaña del navegador está oculta, no se actualiza hasta que volvés a ella.
@@ -45,6 +50,9 @@ Cada pestaña pide un permiso propio.
 
 **¿Qué pide PIN?**
 Las pestañas Envíos Flex y Pistoleado piden que el operador se identifique con PIN.
+
+**Un pedido mostraba el doble de unidades (por ejemplo 4 + 4 en vez de 4), ¿por qué?**
+Cuando un pedido se vuelve a grabar en GBP, GBP crea las líneas de nuevo. Antes la app mostraba las líneas viejas junto a las nuevas. Ahora las viejas quedan marcadas como reemplazadas (no se borran) y no se suman.
 
 **Asigné una logística masiva por error, ¿cómo la vuelvo atrás?**
 En Envíos Flex, **Masivas**, buscá la asignación y hacé clic en **Deshacer**. Las etiquetas que alguien cambió después de esa asignación no se tocan: se informan aparte. Necesitás el mismo permiso que para asignar logística.
