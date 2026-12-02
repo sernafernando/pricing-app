@@ -2,6 +2,57 @@ import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useDebounce } from './useDebounce';
 
+// The URL params of Tienda's filters: what a link carries and what a preset of the new view keeps (vista `tienda`).
+export const TIENDA_PRESET_PARAMS = [
+  'search', 'stock', 'precio', 'marcas', 'subcats', 'pms', 'rebate', 'oferta', 'webtransf', 'tiendanube',
+  'mkclasica', 'mkrebate', 'mkoferta', 'mkwebtransf', 'outofcards', 'mla', 'estado_mla', 'nuevos', 'colores',
+  'audit_usuarios', 'audit_tipos', 'audit_desde', 'audit_hasta',
+];
+
+/** Tienda's filter params of a URL (`URLSearchParams`) or a saved preset (object): set ones only, as strings. */
+export function normalizeTiendaPresetParams(source) {
+  const get = source instanceof URLSearchParams ? (key) => source.get(key) : (key) => source?.[key];
+  const params = {};
+  for (const key of TIENDA_PRESET_PARAMS) {
+    const value = get(key);
+    if ((typeof value === 'string' || typeof value === 'number') && String(value) !== '') params[key] = String(value);
+  }
+  return params;
+}
+
+const lista = (value) => (value ? value.split(',').map((v) => v.trim()).filter(Boolean) : []);
+
+/** Every filter's state from `get(param)` (a link's or a preset's): a missing param is the filter's default. */
+function filtrosDeParams(get) {
+  return {
+    searchInput: get('search') || '',
+    filtroStock: get('stock') || 'todos',
+    filtroPrecio: get('precio') || 'todos',
+    marcasSeleccionadas: lista(get('marcas')),
+    subcategoriasSeleccionadas: lista(get('subcats')),
+    pmsSeleccionados: lista(get('pms')),
+    filtroRebate: get('rebate') || null,
+    filtroOferta: get('oferta') || null,
+    filtroWebTransf: get('webtransf') || null,
+    filtroTiendaNube: get('tiendanube') || null,
+    filtroMarkupClasica: get('mkclasica') || null,
+    filtroMarkupRebate: get('mkrebate') || null,
+    filtroMarkupOferta: get('mkoferta') || null,
+    filtroMarkupWebTransf: get('mkwebtransf') || null,
+    filtroOutOfCards: get('outofcards') || null,
+    filtroMLA: get('mla') || null,
+    filtroEstadoMLA: get('estado_mla') || null,
+    filtroNuevos: get('nuevos') || null,
+    coloresSeleccionados: lista(get('colores')),
+    filtrosAuditoria: {
+      usuarios: lista(get('audit_usuarios')),
+      tipos_accion: lista(get('audit_tipos')),
+      fecha_desde: get('audit_desde') || '',
+      fecha_hasta: get('audit_hasta') || '',
+    },
+  };
+}
+
 /**
  * Custom hook para manejar TODOS los filtros de la vista Tienda
  * Consolida 25+ useState de filtros en un solo hook reutilizable
@@ -87,59 +138,37 @@ export function useTiendaFilters() {
     filtrosAuditoria
   ]);
 
-  const loadFiltersFromURL = () => {
-    const search = searchParams.get('search');
-    const stock = searchParams.get('stock');
-    const precio = searchParams.get('precio');
-    const marcas = searchParams.get('marcas');
-    const subcats = searchParams.get('subcats');
-    const pms = searchParams.get('pms');
-    const rebate = searchParams.get('rebate');
-    const oferta = searchParams.get('oferta');
-    const webtransf = searchParams.get('webtransf');
-    const tiendanube = searchParams.get('tiendanube');
-    const mkclasica = searchParams.get('mkclasica');
-    const mkrebate = searchParams.get('mkrebate');
-    const mkoferta = searchParams.get('mkoferta');
-    const mkwebtransf = searchParams.get('mkwebtransf');
-    const outofcards = searchParams.get('outofcards');
-    const mla = searchParams.get('mla');
-    const estado_mla = searchParams.get('estado_mla');
-    const nuevos = searchParams.get('nuevos');
-    const colores = searchParams.get('colores');
-    const auditUsuarios = searchParams.get('audit_usuarios');
-    const auditTipos = searchParams.get('audit_tipos');
-    const auditDesde = searchParams.get('audit_desde');
-    const auditHasta = searchParams.get('audit_hasta');
+  // Every filter at once from a link's (or a preset's) params; a missing one goes back to its default.
+  const setFiltros = (f) => {
+    setSearchInput(f.searchInput);
+    setFiltroStock(f.filtroStock);
+    setFiltroPrecio(f.filtroPrecio);
+    setMarcasSeleccionadas(f.marcasSeleccionadas);
+    setSubcategoriasSeleccionadas(f.subcategoriasSeleccionadas);
+    setPmsSeleccionados(f.pmsSeleccionados);
+    setFiltroRebate(f.filtroRebate);
+    setFiltroOferta(f.filtroOferta);
+    setFiltroWebTransf(f.filtroWebTransf);
+    setFiltroTiendaNube(f.filtroTiendaNube);
+    setFiltroMarkupClasica(f.filtroMarkupClasica);
+    setFiltroMarkupRebate(f.filtroMarkupRebate);
+    setFiltroMarkupOferta(f.filtroMarkupOferta);
+    setFiltroMarkupWebTransf(f.filtroMarkupWebTransf);
+    setFiltroOutOfCards(f.filtroOutOfCards);
+    setFiltroMLA(f.filtroMLA);
+    setFiltroEstadoMLA(f.filtroEstadoMLA);
+    setFiltroNuevos(f.filtroNuevos);
+    setColoresSeleccionados(f.coloresSeleccionados);
+    setFiltrosAuditoria(f.filtrosAuditoria);
+  };
 
-    if (search) setSearchInput(search);
-    if (stock) setFiltroStock(stock);
-    if (precio) setFiltroPrecio(precio);
-    if (marcas) setMarcasSeleccionadas(marcas.split(',').map(m => m.trim()).filter(Boolean));
-    if (subcats) setSubcategoriasSeleccionadas(subcats.split(',').map(s => s.trim()).filter(Boolean));
-    if (pms) setPmsSeleccionados(pms.split(',').map(p => p.trim()).filter(Boolean));
-    if (rebate) setFiltroRebate(rebate);
-    if (oferta) setFiltroOferta(oferta);
-    if (webtransf) setFiltroWebTransf(webtransf);
-    if (tiendanube) setFiltroTiendaNube(tiendanube);
-    if (mkclasica) setFiltroMarkupClasica(mkclasica);
-    if (mkrebate) setFiltroMarkupRebate(mkrebate);
-    if (mkoferta) setFiltroMarkupOferta(mkoferta);
-    if (mkwebtransf) setFiltroMarkupWebTransf(mkwebtransf);
-    if (outofcards) setFiltroOutOfCards(outofcards);
-    if (mla) setFiltroMLA(mla);
-    if (estado_mla) setFiltroEstadoMLA(estado_mla);
-    if (nuevos) setFiltroNuevos(nuevos);
-    if (colores) setColoresSeleccionados(colores.split(',').map(c => c.trim()).filter(Boolean));
+  // State starts at the defaults, so setting them all is the same as setting only the link's.
+  const loadFiltersFromURL = () => setFiltros(filtrosDeParams((key) => searchParams.get(key)));
 
-    if (auditUsuarios || auditTipos || auditDesde || auditHasta) {
-      setFiltrosAuditoria({
-        usuarios: auditUsuarios ? auditUsuarios.split(',').map(u => u.trim()).filter(Boolean) : [],
-        tipos_accion: auditTipos ? auditTipos.split(',').map(t => t.trim()).filter(Boolean) : [],
-        fecha_desde: auditDesde || '',
-        fecha_hasta: auditHasta || ''
-      });
-    }
+  // A preset's params (`TIENDA_PRESET_PARAMS`) become the page's filters; the URL then follows them.
+  const aplicarParams = (params) => {
+    const propios = normalizeTiendaPresetParams(params);
+    setFiltros(filtrosDeParams((key) => propios[key] ?? null));
   };
 
   const syncFiltersToURL = () => {
@@ -310,6 +339,9 @@ export function useTiendaFilters() {
     
     // Helpers
     construirFiltrosParams,
-    limpiarTodosFiltros
+    limpiarTodosFiltros,
+    // Presets of the new view: the link's filter params and the setter of them all.
+    presetParams: normalizeTiendaPresetParams(searchParams),
+    aplicarParams,
   };
 }

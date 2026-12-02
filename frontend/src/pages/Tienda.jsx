@@ -70,12 +70,19 @@ export default function Tienda() {
     filtrosAuditoria, setFiltrosAuditoria,
     construirFiltrosParams,
     limpiarTodosFiltros,
+    presetParams, aplicarParams,
   } = filters;
 
   // Pagination & sorting (local to component, drives data loading)
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [ordenColumnas, setOrdenColumnas] = useState([]);
+  // A preset of the new view sets the page's own filters (no second filter state) and starts from the first page,
+  // like any filter change.
+  const aplicarPresetParams = (params) => {
+    aplicarParams(params);
+    setPage(1);
+  };
 
   // Toast notification
   const { toast, showToast, hideToast } = useToast();
@@ -740,7 +747,8 @@ export default function Tienda() {
           {/* Separador visual */}
           <div className="filter-separator"></div>
 
-          {/* Toggle Vista Cuotas */}
+          {/* Toggle Vista Cuotas: only the old table; in the new one the column picker chooses the columns. */}
+          {!vistaNueva && (
           <button
             className="filter-button"
             onClick={() => {
@@ -754,6 +762,7 @@ export default function Tienda() {
           >
             {vistaModoCuotas ? '📊 Cuotas' : 'Normal'}
           </button>
+          )}
 
           {/* Toggle Precio Gremio ARS/USD */}
           <button
@@ -1494,24 +1503,30 @@ export default function Tienda() {
         </div>
       </div>
 
-      {/* The new table brings its own scroller (TableShell): its wrapper must not scroll too. */}
+      {/* The new table brings its own scroller (TableShell): its wrapper must not scroll too. It stays mounted while
+          the rows load (it shows its own "Cargando..."), so its saved columns and presets are asked once. */}
       <div className={vistaNueva ? 'tienda-tabla-nueva-container' : 'table-container-tesla'}>
+        {vistaNueva && (
+          <TiendaTabla
+            productos={productosOrdenados}
+            loading={loading}
+            ordenColumnas={ordenColumnas}
+            onOrdenar={handleOrdenar}
+            ctx={{
+              ...cellCtx,
+              productosSeleccionados, seleccionarTodos, toggleSeleccion,
+              puedeVerWebTarjeta,
+            }}
+            presetParams={presetParams}
+            aplicarPresetParams={aplicarPresetParams}
+            puedeCompartirPresets={tienePermiso('tienda.presets_compartidos')}
+          />
+        )}
         {loading ? (
-          <div className="loading">Cargando...</div>
+          !vistaNueva && <div className="loading">Cargando...</div>
         ) : (
           <>
-            {vistaNueva ? (
-              <TiendaTabla
-                productos={productosOrdenados}
-                ordenColumnas={ordenColumnas}
-                onOrdenar={handleOrdenar}
-                ctx={{
-                  ...cellCtx,
-                  productosSeleccionados, seleccionarTodos, toggleSeleccion,
-                  puedeVerWebTarjeta, vistaModoCuotas,
-                }}
-              />
-            ) : (
+            {!vistaNueva && (
             <table className="table-tesla striped">
               <thead className="table-tesla-head">
                 <tr>

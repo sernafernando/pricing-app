@@ -18,7 +18,15 @@ La lista se actualiza cuando terminás de escribir en el buscador y siempre mues
 
 La tabla se ordena haciendo clic en los encabezados. Cada fila muestra el producto y sus precios; los precios se pueden editar en línea.
 
-**Probar vista nueva** (arriba de la tabla, al lado de **Mostrar**) cambia la tabla por la nueva, en prueba: las mismas columnas agrupadas (Producto, Costos, Mercado Libre, Lista, Web y, con **📊 Cuotas**, Cuotas), el código y la casilla de selección fijos a la izquierda y el encabezado siempre visible. Ordena igual (Shift+clic suma otra columna), edita igual y respeta los colores de las filas. Las tarjetas, los filtros, la paginación y la barra de selección son los mismos. Tu navegador se acuerda de la elección; apagalo para volver a la tabla de siempre.
+**Probar vista nueva** (arriba de la tabla, al lado de **Mostrar**) cambia la tabla por la nueva, en prueba: las mismas columnas agrupadas (Producto, Costos, Mercado Libre, Lista, Web y Cuotas), el código y la casilla de selección fijos a la izquierda y el encabezado siempre visible. Ordena igual (Shift+clic suma otra columna), edita igual y respeta los colores de las filas. Las tarjetas, los filtros, la paginación y la barra de selección son los mismos. Tu navegador se acuerda de la elección; apagalo para volver a la tabla de siempre.
+
+En la tabla nueva, arriba a la derecha:
+
+- **Columnas** elige qué columnas ves y en qué orden (arrastrá un grupo o una columna dentro de su grupo); **Restablecer** vuelve a las de siempre. Las de **Cuotas** (3, 6, 9 y 12) arrancan apagadas: prendelas acá. El botón **Normal / 📊 Cuotas** es solo de la tabla de siempre. Para cambiar el ancho de una columna, arrastrá el borde de su encabezado (doble clic lo devuelve a su ancho).
+- **Preset** guarda las columnas, sus anchos y los filtros que tenés puestos con un nombre, para volver a ellos con un clic. **Predeterminado** son las columnas de siempre sin filtros. Los presets son tuyos; quien tiene permiso también puede guardarlos **compartidos**, para todos.
+- **Filas finas** achica las filas para ver más productos a la vez.
+
+Las columnas, los anchos y el último preset se guardan en tu usuario (los ves igual desde otra computadora); **Filas finas**, en este navegador.
 
 ## Filtros y columnas
 

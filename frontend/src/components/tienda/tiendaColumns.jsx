@@ -16,12 +16,13 @@ const CUOTAS = ['3', '6', '9', '12'];
 /**
  * @param {object} ctx The page's cell context (see `Tienda.jsx` `cellCtx`) plus the table's own inputs:
  *   `productos`, `productosSeleccionados`, `seleccionarTodos`, `toggleSeleccion` (useTiendaSelection),
- *   `puedeVerWebTarjeta`, `vistaModoCuotas` and `vistaModoPrecioGremioUSD`.
+ *   `puedeVerWebTarjeta` and `vistaModoPrecioGremioUSD`. Every column is returned; the column picker
+ *   (`layoutView`) decides which show, in which order and how wide. Keys are stable: saved layouts use them.
  */
 export function buildTiendaColumns(ctx) {
   const {
     productos, productosSeleccionados, seleccionarTodos, toggleSeleccion,
-    puedeVerWebTarjeta, vistaModoCuotas, vistaModoPrecioGremioUSD,
+    puedeVerWebTarjeta, vistaModoPrecioGremioUSD,
   } = ctx;
 
   const price = (key, header, group, render, width = 160) => ({ key, header, group, width, sortable: true, render });
@@ -70,12 +71,10 @@ export function buildTiendaColumns(ctx) {
     price('precio_sugerido', 'Precio Sugerido', 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
     price('precio_gremio', `Precio Gremio ${vistaModoPrecioGremioUSD ? 'USD' : 'ARS'}`, 'Lista', (p) => <GremioCell p={p} ctx={ctx} />, 160),
     price('web_transf', 'Web Transf.', 'Web', (p) => <WebTransfCell p={p} ctx={ctx} />, 160),
-    // Same gate as today's table: without the permission the column does not exist.
+    // Same gate as today's table: without the permission the column does not exist (nor is it in the picker).
     ...(puedeVerWebTarjeta ? [price('web_tarjeta', 'Web Tarjeta', 'Web', (p) => <WebTarjetaCell p={p} ctx={ctx} />, 110)] : []),
-    // The page's Normal/Cuotas toggle adds the instalments until the column picker (P4) replaces it.
-    ...(vistaModoCuotas
-      ? CUOTAS.map((n) => price(`precio_${n}_cuotas`, `${n} Cuotas`, 'Cuotas', (p) => <CuotaCell p={p} ctx={ctx} cuotas={n} />, 120))
-      : []),
+    // Off by default (TiendaTabla's picker defaults): the picker turns them on.
+    ...CUOTAS.map((n) => price(`precio_${n}_cuotas`, `${n} Cuotas`, 'Cuotas', (p) => <CuotaCell p={p} ctx={ctx} cuotas={n} />, 120)),
     // Temporary: these buttons move to the row's panel (P6).
     { key: 'acciones', header: 'Acciones', width: 230, render: (p) => <AccionesCell p={p} ctx={ctx} /> },
   ];
