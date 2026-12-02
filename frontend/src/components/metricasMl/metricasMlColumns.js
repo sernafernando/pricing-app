@@ -90,7 +90,7 @@ export function buildBoardColumns({
     { id: 'markup_delta', group: 'markup', header: 'vs anterior' },
     { id: 'markup_trend', group: 'markup', header: 'Tendencia 90D' },
     { id: 'markup_range', group: 'markup', header: 'Mín / Máx 90D' },
-    { id: 'gross', group: 'resultado', header: canal === 'fuera' ? `Facturado ${periodLabel} ${ivaLabel(conIva)}` : `Facturado ${periodLabel}` },
+    { id: 'gross', group: 'resultado', header: canal === 'fuera' && conIva !== null ? `Facturado ${periodLabel} ${ivaLabel(conIva)}` : `Facturado ${periodLabel}` },
     ...(tpSolo ? [] : [{ id: 'total_gauss', group: 'resultado', header: 'Total Gauss' }]),
     // Por fuera only: the cost Total Gauss subtracts, named after the cost selector (mockup 2). Todo keeps mockup 1's
     // Facturado + Total Gauss, so the Rotación columns stay on screen.

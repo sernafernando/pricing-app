@@ -246,3 +246,53 @@ class TestCreditNotes:
         assert body["kpis"]["sin_iva"]["gross"]["series"][10] == -1000.0
         lines = _csv(client, canal="fuera")
         assert _column(lines, "Facturado sin IVA")["Monitor Ejemplo 24"] == "1000,00"
+
+
+class TestGroupSorts:
+    """Review advisory on #2432 (R3-group-sort-net-untested): Por fuera asks sort=gross_sin_iva by default, also for
+    the "Agrupado" view and for the nodes it opens. Monitor (MarcaUno) sells more con IVA, Libro (MarcaDos) more sin
+    IVA; both sit in subcategoría 1 of "Cat"."""
+
+    @staticmethod
+    def _seed_sorts(db) -> None:
+        _products(db)
+        _doc(db, date(2026, 9, 10), "1270.50", [_monitor("1050", "800")])
+        _doc(db, date(2026, 9, 11), "1215.50", [_libro("1100", "900")])
+
+    @pytest.mark.parametrize(
+        ("sort", "sort_dir", "expected"),
+        [
+            ("gross_sin_iva", "desc", ["MarcaDos", "MarcaUno"]),
+            ("gross_sin_iva", "asc", ["MarcaUno", "MarcaDos"]),
+            ("gross", "desc", ["MarcaUno", "MarcaDos"]),
+        ],
+    )
+    def test_the_group_view_sorts_by_the_venta_without_vat(self, client, db, sort, sort_dir, expected):
+        self._seed_sorts(db)
+
+        body = _get(client, canal="fuera", group_by="group", dimension="marca", sort=sort, sort_dir=sort_dir)
+
+        assert [row["title"] for row in body["rows"]] == expected
+
+    @pytest.mark.parametrize(
+        ("sort", "sort_dir", "expected"),
+        [
+            ("gross_sin_iva", "desc", ["Libro Ejemplo", "Monitor Ejemplo 24"]),
+            ("gross_sin_iva", "asc", ["Monitor Ejemplo 24", "Libro Ejemplo"]),
+            ("gross", "desc", ["Monitor Ejemplo 24", "Libro Ejemplo"]),
+        ],
+    )
+    def test_the_nodes_it_opens_sort_by_the_venta_without_vat(self, client, db, sort, sort_dir, expected):
+        self._seed_sorts(db)
+
+        body = _get(
+            client,
+            f"{URL}/group-nodes",
+            canal="fuera",
+            dimension="subcategoria",
+            path=json.dumps(["1|CAT"]),
+            sort=sort,
+            sort_dir=sort_dir,
+        )
+
+        assert [row["title"] for row in body["rows"]] == expected

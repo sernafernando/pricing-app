@@ -605,10 +605,13 @@ export default function MetricasML() {
       });
   }, []);
 
+  // Por fuera's first board waits for the saved VAT choice (its sort and figures depend on it), so a saved Con IVA
+  // never goes out sorted without VAT and flashes; a failed load counts as loaded (sin IVA). Other canals never wait.
+  const esperaIva = ivaAplica(canal) && !layoutStore.loaded;
   useEffect(() => {
-    if (presetEntry.pending) return;
+    if (presetEntry.pending || esperaIva) return;
     cargar();
-  }, [cargar, presetEntry.pending]);
+  }, [cargar, presetEntry.pending, esperaIva]);
 
   // Opens or closes a row and loads what it opens into: a product's
   // publications, or the level below a node of the "Agrupado" tree. `path` is
@@ -754,8 +757,9 @@ export default function MetricasML() {
   const periodLabel = PERIOD_LABELS[range.filtro] || 'período';
   const shownDimension = tpSolo ? TP_SOLO_DIMENSION : dimension;
   const columnDefs = useMemo(
-    () => buildBoardColumns({ canSeeMargin, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva }),
-    [canSeeMargin, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva],
+    // `null` while Por fuera's VAT choice is unknown: the header names neither until the layout answers.
+    () => buildBoardColumns({ canSeeMargin, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva: esperaIva ? null : conIva }),
+    [canSeeMargin, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva],
   );
   // The saved layout over the board's columns: the picker lists them by header group and moves them like Publicaciones
   // ML's (L75): a group as a block, a column only inside its group, so the header groups keep their columns together.

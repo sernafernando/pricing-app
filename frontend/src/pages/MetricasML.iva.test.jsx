@@ -5,7 +5,7 @@
  * Gauss, costs and markup never change, and ML / Todo (no Venta without VAT) have no button.
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
 import MetricasML from './MetricasML';
@@ -137,6 +137,66 @@ describe('Por fuera: the Con IVA button', () => {
 
     await waitFor(() => expect(ivaSwitch()).toHaveAttribute('aria-checked', 'true'));
     expect(kpiValue('Facturado')).toBe(formatSignedMoney(kpis.gross.value));
+  });
+});
+
+describe('Por fuera waits for the saved VAT choice before its first board', () => {
+  // Review advisory on #2432 (R3-initial-sort-before-layout): with Con IVA saved, the first board went out sorted
+  // without VAT and rendered sin IVA, then a second one flashed the view once the layout answered.
+  const layoutLater = () => {
+    let answer;
+    const pending = new Promise((resolve) => { answer = resolve; });
+    api.get.mockImplementation((url, config) => {
+      if (url === '/ml-metricas/board') return Promise.resolve({ data: answerFor(config?.params) });
+      if (url === LAYOUT_URL) return pending;
+      return Promise.resolve({ data: {} });
+    });
+    return answer;
+  };
+  const tick = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  it('a saved Con IVA: exactly one board request, sorted with VAT, and never a sin IVA render', async () => {
+    const answerLayout = layoutLater();
+    await renderAt('?canal=fuera');
+    await tick();
+
+    expect(boardCalls()).toHaveLength(0);
+    expect(screen.queryByText(/sin IVA/)).not.toBeInTheDocument();
+
+    await act(async () => answerLayout({ data: { columns: { visibility: {}, order: [], opciones: { con_iva: true } }, preset_activo_id: null } }));
+    await screen.findByText(NOTEBOOK.title);
+    await tick();
+
+    expect(boardCalls().map(([, config]) => config.params.sort)).toEqual(['gross']);
+    expect(within(kpiCard('Facturado')).getByText('con IVA · sin recargo cheque')).toBeInTheDocument();
+    expect(screen.queryByText(/sin IVA ·/)).not.toBeInTheDocument();
+  });
+
+  it('a failed layout load falls back to sin IVA', async () => {
+    api.get.mockImplementation((url, config) => {
+      if (url === '/ml-metricas/board') return Promise.resolve({ data: answerFor(config?.params) });
+      if (url === LAYOUT_URL) return Promise.reject(new Error('offline'));
+      return Promise.resolve({ data: {} });
+    });
+    await openFuera();
+
+    expect(boardCalls().map(([, config]) => config.params.sort)).toEqual(['gross_sin_iva']);
+    expect(within(kpiCard('Facturado')).getByText('sin IVA · sin recargo cheque')).toBeInTheDocument();
+  });
+
+  it('ML never waits for the layout, nor asks again once it answers', async () => {
+    const answerLayout = layoutLater();
+    // A link with the board's params skips the remembered-preset wait (usePresetEntry): only the VAT choice could hold it.
+    await renderAt('?canal=ml');
+    await tick();
+
+    // The board is asked while the layout is still pending (the table shows once its columns are known, as before).
+    expect(boardCalls()).toHaveLength(1);
+
+    await act(async () => answerLayout({ data: { columns: { visibility: {}, order: [], opciones: { con_iva: true } }, preset_activo_id: null } }));
+    await tick();
+
+    expect(boardCalls()).toHaveLength(1);
   });
 });
 
