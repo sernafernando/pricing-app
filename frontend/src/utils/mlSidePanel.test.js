@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { buildMlSaleUrl, buildMlItemUrl, isMlPanelAvailable, openInMlPanel } from './mlSidePanel';
+import { buildMlSaleUrl, buildMlItemUrl, buildMlCatalogSellersUrl, isMlPanelAvailable, openInMlPanel } from './mlSidePanel';
 
 afterEach(() => {
   delete document.documentElement.dataset.mlPanel;
@@ -84,5 +84,17 @@ describe('buildMlItemUrl', () => {
     expect(buildMlItemUrl('https://evilmercadolibre.com.ar/MLA-1')).toBeNull();
     expect(buildMlItemUrl('javascript:alert(1)')).toBeNull();
     expect(buildMlItemUrl('not a url')).toBeNull();
+  });
+});
+
+describe('buildMlCatalogSellersUrl', () => {
+  it("is the catalog product's sellers list, without a slug", () => {
+    expect(buildMlCatalogSellersUrl('MLA61813247')).toBe('https://www.mercadolibre.com.ar/p/MLA61813247/s');
+  });
+
+  it('is null for anything that is not a catalog id', () => {
+    for (const id of [null, undefined, '', 'MLA', 'mla123', 'MLA1/../x', 'MLA1?x=1', 123]) {
+      expect(buildMlCatalogSellersUrl(id)).toBeNull();
+    }
   });
 });
