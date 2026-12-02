@@ -285,6 +285,8 @@ export default function Tienda() {
       columnasNavegables: vistaNueva ? columnasVistaNueva : null,
       // The new view's row panel: P opens it, Esc closes it, the arrows step it to the previous / next row.
       panelAbierto, abrirPanel, cerrarPanel, moverPanel,
+      // The history modal ("📋 Historial de Cambios"): Esc closes it before anything under it.
+      auditoriaVisible, setAuditoriaVisible,
     },
     // `puedeVerWebTarjeta` también acá: decide si la columna Web Tarjeta es
     // navegable, en sintonía con el guard del <th>/<td> más abajo.
@@ -1568,7 +1570,6 @@ export default function Tienda() {
             )}
             filaPanel={productoPanel?.item_id}
             onAbrirFila={abrirPanel}
-            onCerrarPanel={cerrarPanel}
             ctx={{
               ...(productoPanel && edicionEnPanel ? sinEdicionDe(cellCtx, productoPanel.item_id) : cellCtx),
               productosSeleccionados, seleccionarTodos, toggleSeleccion,

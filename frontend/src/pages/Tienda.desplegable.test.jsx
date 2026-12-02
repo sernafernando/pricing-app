@@ -444,6 +444,67 @@ describe('Tienda new view: row panel', () => {
     expect(tabla().querySelector('[data-celda-activa]')).not.toBeNull();
   });
 
+  // Risk 6: Tienda's keyboard hook and the kit's panel both listen to keydown on window. The panel has one owner of
+  // Esc (Tienda's hook), so the order the listeners were registered in never changes what one key does.
+  describe('one owner for Esc and the arrows', () => {
+    const TERCERO = { ...PRIMERO, item_id: 3, codigo: 'SKU-TRES', descripcion: 'Producto tres', sell_in_out: null };
+    const titulo = () => within(panel()).getByRole('heading', { level: 2 }).textContent;
+    const historialModal = () => screen.queryByText('📋 Historial de Cambios');
+
+    it('Esc with the history modal open over the panel closes only the modal; the next Esc closes the panel', async () => {
+      await renderTienda();
+      await abrir();
+      await pestaña('Acciones');
+      await act(async () => {
+        fireEvent.click(within(cuerpo()).getByRole('button', { name: 'Ver historial de cambios' }));
+      });
+      await waitFor(() => expect(historialModal()).toBeInTheDocument());
+
+      await tecla('Escape');
+      expect(historialModal()).not.toBeInTheDocument();
+      expect(panel()).toBeInTheDocument();
+
+      await tecla('Escape');
+      expect(panel()).not.toBeInTheDocument();
+    });
+
+    it('Esc with the panel open closes the panel once, whichever listener was registered last', async () => {
+      await renderTienda();
+      await tecla('Enter');
+      await tecla('p');
+      // A key that re-creates Tienda's handler after the panel's listener was added (the other registration order).
+      await tecla('ArrowRight');
+      expect(panel()).toBeInTheDocument();
+
+      await tecla('Escape');
+      expect(panel()).not.toBeInTheDocument();
+      // The navigation stays: the same Esc did not also leave it.
+      expect(tabla().querySelector('[data-celda-activa]')).not.toBeNull();
+
+      await tecla('Escape');
+      expect(tabla().querySelector('[data-celda-activa]')).toBeNull();
+    });
+
+    it('one ↓ / ↑ with the panel open moves exactly one row, with and without navigation', async () => {
+      productosAPI.listarTienda.mockResolvedValue({ data: { productos: [PRIMERO, SEGUNDO, TERCERO], total: 3 } });
+      await renderTienda();
+      await abrir();
+
+      await tecla('ArrowDown');
+      expect(titulo()).toBe(SEGUNDO.descripcion);
+      await tecla('ArrowUp');
+      expect(titulo()).toBe(PRIMERO.descripcion);
+
+      await tecla('Enter');
+      await tecla('ArrowDown');
+      expect(titulo()).toBe(SEGUNDO.descripcion);
+      await tecla('ArrowDown');
+      expect(titulo()).toBe(TERCERO.descripcion);
+      await tecla('ArrowUp');
+      expect(titulo()).toBe(SEGUNDO.descripcion);
+    });
+  });
+
   it('the new table has no Acciones column; today\'s table keeps it', async () => {
     await renderTienda();
     expect(within(tabla()).queryByRole('columnheader', { name: 'Acciones' })).not.toBeInTheDocument();

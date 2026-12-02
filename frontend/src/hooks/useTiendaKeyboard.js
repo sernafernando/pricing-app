@@ -218,13 +218,19 @@ export function useTiendaKeyboard({
       // ESC: Salir de edición o modo navegación
       if (e.key === 'Escape') {
         e.preventDefault();
+        // The history modal is on top of everything (the panel too): Esc closes it alone.
+        if (ui.auditoriaVisible) {
+          ui.setAuditoriaVisible(false);
+          return;
+        }
         if (editandoPrecio || editandoRebate || editandoWebTransf) {
           setEditandoPrecio(null);
           setEditandoRebate(null);
           setEditandoWebTransf(null);
           return;
         }
-        // The new view's row panel closes first (a dialog over it keeps its own Esc); the navigation stays.
+        // The new view's row panel closes first (a dialog over it keeps its own Esc); the navigation stays. This is the
+        // panel's only Esc: the layout under it gets no `onClose` (TiendaTabla), so listener order never matters.
         if (ui.panelAbierto && !document.querySelector('.modal-overlay, .modal-overlay-tesla')) {
           ui.cerrarPanel();
           return;
@@ -576,6 +582,7 @@ export function useTiendaKeyboard({
       ui.setMostrarFiltrosAvanzados, ui.setVistaModoCuotas, ui.setRecalcularCuotasAuto,
       ui.setVistaModoPrecioGremioUSD, ui.setMostrarExportModal, ui.setMostrarCalcularWebModal,
       ui.panelAbierto, ui.abrirPanel, ui.cerrarPanel, ui.moverPanel,
+      ui.auditoriaVisible, ui.setAuditoriaVisible,
       // Permisos
       permissions.puedeEditar, permissions.puedeMarcarColor,
       permissions.puedeEditarWebTransf, permissions.puedeCalcularWebMasivo,
