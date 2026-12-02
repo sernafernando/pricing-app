@@ -74,6 +74,22 @@ function nombreSubcategoria(subcategorias, id) {
   return null;
 }
 
+const leerDetalle = (itemId) => productosAPI.detalle(itemId);
+
+/**
+ * The PM of the product's brand and category, from the product detail (`producto.pm`, shown with
+ * `productos.ver_info_basica`; the listing row has no PM). "Sin PM" when nobody has the pair.
+ */
+function CampoPm({ itemId }) {
+  const lectura = useLectura(leerDetalle, itemId);
+  const producto = lectura.data?.producto;
+  let valor = null;
+  if (lectura.status === 'loading') valor = '…';
+  // Without that permission the detail hides the whole block (`codigo` too): "—", not a "Sin PM" that is not true.
+  else if (producto?.codigo) valor = producto.pm ?? 'Sin PM';
+  return <Field label="PM">{valor}</Field>;
+}
+
 /** Producto: the product sheet, its color (same endpoint as the table) and its costs (Ventas sees them too). */
 export function ProductoTab({ p, ctx, subcategorias }) {
   const { puedeMarcarColor, cambiarColorProducto } = ctx;
@@ -87,6 +103,7 @@ export function ProductoTab({ p, ctx, subcategorias }) {
           <Field label="Marca">{p.marca}</Field>
           <Field label="Categoría">{p.categoria}</Field>
           <Field label="Subcategoría">{nombreSubcategoria(subcategorias, p.subcategoria_id)}</Field>
+          <CampoPm itemId={p.item_id} />
           <Field label="Estado">
             {p.precio_lista_ml ? 'Con precio' : 'Sin precio'}
             {p.necesita_revision ? ' · Necesita revisión' : ''}

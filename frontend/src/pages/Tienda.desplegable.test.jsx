@@ -275,6 +275,36 @@ describe('Tienda new view: row panel', () => {
     expect(producto).toHaveTextContent('OK');
   });
 
+  it('Producto shows the PM of the product from its detail', async () => {
+    productosAPI.detalle.mockResolvedValue({ data: { producto: { codigo: 'SKU-UNO', pm: 'Juan PM' }, ultimas_compras: [] } });
+    await renderTienda();
+    await abrir();
+    await pestaña('Producto');
+
+    await waitFor(() => expect(cuerpo()).toHaveTextContent('PMJuan PM'));
+    expect(productosAPI.detalle).toHaveBeenCalledWith(1);
+  });
+
+  it('Producto says "Sin PM" when the product has none', async () => {
+    productosAPI.detalle.mockResolvedValue({ data: { producto: { codigo: 'SKU-UNO', pm: null }, ultimas_compras: [] } });
+    await renderTienda();
+    await abrir();
+    await pestaña('Producto');
+
+    await waitFor(() => expect(cuerpo()).toHaveTextContent('PMSin PM'));
+  });
+
+  it('Producto shows "—" for the PM when the detail hides the product block (no basic info permission)', async () => {
+    productosAPI.detalle.mockResolvedValue({ data: { producto: { item_id: 1, codigo: null, pm: null }, ultimas_compras: [] } });
+    await renderTienda();
+    await abrir();
+    await pestaña('Producto');
+
+    await waitFor(() => expect(productosAPI.detalle).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(cuerpo()).toHaveTextContent('PM—'));
+    expect(cuerpo()).not.toHaveTextContent('Sin PM');
+  });
+
   it('Producto paints the color through the same color endpoint', async () => {
     await renderTienda();
     await abrir();

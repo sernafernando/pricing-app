@@ -124,6 +124,7 @@ def obtener_detalle_producto(
                 "categoria": producto.categoria,
                 "subcategoria_id": producto.subcategoria_id,
                 "stock": producto.stock,
+                "pm": _pm_del_producto(db, producto),
             }
         )
         pricing_out.update(
@@ -192,6 +193,27 @@ def obtener_detalle_producto(
     }
 
 
+def _pm_del_producto(db: Session, producto: ProductoERP) -> Optional[str]:
+    """The name of the PM assigned to the product's (marca, categoria) pair in `marcas_pm`, or None.
+
+    Matched case-insensitively, exactly like the listings' PM filter (`pms` in productos_listing.py), so the
+    PM shown for a product is the one whose filter finds it. Read only."""
+    from app.models.marca_pm import MarcaPM
+
+    if not producto.marca or not producto.categoria:
+        return None
+    fila = (
+        db.query(Usuario.nombre)
+        .join(MarcaPM, MarcaPM.usuario_id == Usuario.id)
+        .filter(
+            func.upper(MarcaPM.marca) == producto.marca.upper(),
+            func.upper(MarcaPM.categoria) == producto.categoria.upper(),
+        )
+        .first()
+    )
+    return fila.nombre if fila else None
+
+
 _DETALLE_PRODUCTO_FIELDS = (
     "item_id",
     "codigo",
@@ -200,6 +222,7 @@ _DETALLE_PRODUCTO_FIELDS = (
     "categoria",
     "subcategoria_id",
     "stock",
+    "pm",
     "moneda_costo",
     "costo",
     "costo_ars",

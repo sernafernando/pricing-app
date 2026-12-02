@@ -31,7 +31,7 @@ El teclado funciona en las dos tablas, con las mismas teclas: **Enter** activa l
 En la tabla nueva, un clic en un producto (en el código, la descripción, la marca, el stock o un costo; un clic en un precio lo edita) abre su **panel** al costado, como en Publicaciones ML. Tiene estas pestañas:
 
 - **Precios** (la primera): cada precio con todo su detalle, el que **Filas finas** esconde: Precio Clásica con su c/ SO y el bloque de Rebate (precio, markup, c/ SO, En cards / Out of Cards), Sugerido, Gremio (en pesos y en dólares), Web Transf., Web Tarjeta (si tenés permiso) y las cuotas 3, 6, 9 y 12. Se editan igual que en la tabla y con los mismos permisos.
-- **Producto**: código, descripción, marca, categoría, subcategoría, estado, color (lo podés cambiar acá) y Costo / Costo SI.
+- **Producto**: código, descripción, marca, categoría, subcategoría, PM (el de su marca y categoría), estado, color (lo podés cambiar acá) y Costo / Costo SI.
 - **Stock y compras**: el stock y las últimas compras (si tenés permiso para verlas).
 - **Historial**: los cambios del producto, los mismos de **Ver historial de cambios**.
 - **Acciones**: los botones que en la tabla de siempre están en la columna **Acciones** (información, detalle de pricing, historial, configuración de cuotas, color y banlist), cada uno con su permiso. La tabla nueva no tiene esa columna.
