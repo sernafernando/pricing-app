@@ -1,0 +1,198 @@
+"""Live-GBP study §8, slice 1 (S7): `reparar_combos_metricas_fuera` rewrites the stored por fuera metrics of past
+documents (e.g. a $0 line stored at the document's price) from the one-row-per-combo rule. The 5-minute aggregator
+only upserts what it produces; this one-off script also removes rows the rule no longer produces.
+
+Dry-run by default (prints per document before vs after and totals, writes nothing); `--apply` first backs up every
+row it will change or remove into `ventas_fuera_ml_metricas_backup_combos_<YYYYMMDDHHMM>`; `--rollback <table>`
+puts those rows back. Invented data.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Iterator
+
+import pytest
+from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.scripts import agregar_metricas_fuera_ml as cron_fuera
+from app.scripts import reparar_combos_metricas_fuera as reparar
+from tests.scripts.test_agregar_metricas_fuera_combos_postgres import (
+    DESDE,
+    HASTA,
+    _combo_gbp,
+    _fila_vieja,
+    _venta,
+)
+from tests.scripts.test_metricas_fuera_tn_costo_si_postgres import COMBO, MOUSE, NB, STUBS, TABLAS, _mundo, _run
+from tests.services.sell._schema import throwaway_schema
+
+pytestmark = pytest.mark.postgres
+
+OCTUBRE = (date(2026, 10, 1), date(2026, 10, 31))
+AHORA = datetime(2026, 12, 2, 15, 30)
+BACKUP = "ventas_fuera_ml_metricas_backup_combos_202612021530"
+TABLA = "SELECT * FROM ventas_fuera_ml_metricas ORDER BY id"
+
+
+@pytest.fixture(scope="module")
+def engine() -> Iterator[Engine]:
+    with throwaway_schema("vf_reparar", TABLAS, STUBS) as engine:
+        yield engine
+
+
+@pytest.fixture
+def db(engine: Engine) -> Iterator[Session]:
+    _mundo(engine)
+    with sessionmaker(bind=engine, autoflush=False)() as session:
+        yield session
+    with engine.begin() as conn:
+        for (tabla,) in conn.execute(
+            text(
+                "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename LIKE '%backup_combos%'"
+            )
+        ):
+            conn.execute(text(f"DROP TABLE {tabla}"))
+        conn.execute(
+            text(
+                "TRUNCATE tb_item_transactions, tb_commercial_transactions, tb_item, productos_erp, tipo_cambio,"
+                " tb_item_cost_list_history, costo_si_pasos, combo_componentes, ventas_fuera_ml_metricas,"
+                " tb_cur_exch_history, tb_item_transaction_details, tb_salesman, tb_document_file"
+            )
+        )
+
+
+@pytest.fixture
+def mundo(engine: Engine, db: Session) -> dict:
+    """Three documents stored by the aggregator, then two of them left as the old aggregator would have:
+    `inflado` (prod ct 810317: the free mouse stored at the notebook's price) and `combo` (a stale extra row)."""
+    _run(engine, "INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES (1, 50, 'Vendedor Uno')")
+    _run(engine, "INSERT INTO tb_document_file (comp_id, bra_id, df_id, df_desc) VALUES (1, 1, 1, 'Fc A')")
+    inflado, (nb, mouse) = _venta(engine, [{"item": NB, "precio": "3000000"}, {"item": MOUSE, "precio": "0"}])
+    combo, (cabecera, *_) = _venta(engine, _combo_gbp(COMBO, [(NB, "1", "30000"), (MOUSE, "2", "0")]))
+    sano, _ = _venta(engine, [{"item": NB, "precio": "1000"}])
+    cron_fuera.agregar(db, DESDE, HASTA)
+    _run(engine, "UPDATE ventas_fuera_ml_metricas SET monto_total = 3000000 WHERE it_transaction = :i", i=mouse)
+    vieja = _fila_vieja(engine, combo, "0")
+    _run(engine, "UPDATE ventas_fuera_ml_metricas SET cliente = 'CLIENTE PRIVADO'")
+    return {"inflado": inflado, "combo": combo, "sano": sano, "mouse": mouse, "vieja": vieja, "cabecera": cabecera}
+
+
+def _tabla(db: Session) -> list[tuple]:
+    db.rollback()
+    return [tuple(r) for r in db.execute(text(TABLA))]
+
+
+def _backups(db: Session) -> list[str]:
+    return [
+        r[0]
+        for r in db.execute(
+            text(
+                "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename LIKE '%backup_combos%'"
+            )
+        )
+    ]
+
+
+def test_the_defaults_are_a_dry_run_from_2025_to_today() -> None:
+    args = reparar.parse_args([])
+
+    assert (args.desde, args.hasta, args.apply, args.rollback) == (date(2025, 1, 1), date.today(), False, None)
+
+
+def test_the_plan_lists_each_document_that_changes_before_and_after(mundo: dict, db: Session) -> None:
+    plan = reparar.planificar(db, *OCTUBRE)
+
+    docs = {d.ct_transaction: d for d in plan.documentos}
+    assert set(docs) == {mundo["inflado"], mundo["combo"]}
+    inflado = docs[mundo["inflado"]]
+    assert (inflado.antes.filas, inflado.antes.monto) == (2, Decimal("6000000.00"))
+    assert (inflado.despues.filas, inflado.despues.monto) == (2, Decimal("3000000"))
+    assert inflado.antes.costo == inflado.despues.costo
+    combo = docs[mundo["combo"]]
+    assert (combo.antes.filas, combo.despues.filas) == (2, 1)
+    assert (combo.antes.monto, combo.despues.monto) == (Decimal("30000.00"), Decimal("30000"))
+    assert combo.antes.costo - combo.despues.costo == Decimal("1")  # the stale row's cost
+    assert (combo.doc, combo.vendedor) == ("Fc A A-0001", "Vendedor Uno")
+    assert (plan.total_antes.monto - plan.total_despues.monto) == Decimal("3000000")
+
+
+def test_the_dry_run_prints_the_plan_and_writes_nothing(
+    mundo: dict, db: Session, capsys: pytest.CaptureFixture
+) -> None:
+    antes = _tabla(db)
+
+    reparar.main(["--desde", "2026-10-01", "--hasta", "2026-10-31"], sesion=lambda: db)
+
+    salida = capsys.readouterr().out
+    assert _tabla(db) == antes
+    assert _backups(db) == []
+    assert f"ct {mundo['inflado']}" in salida and f"ct {mundo['combo']}" in salida
+    assert f"ct {mundo['sano']}" not in salida
+    assert "antes 2 filas $6,000,000.00" in salida and "después 2 filas $3,000,000.00" in salida
+    assert "Documentos que cambian: 2" in salida
+    assert "Total antes" in salida and "Total después" in salida
+    assert "DRY-RUN" in salida
+    assert "CLIENTE PRIVADO" not in salida
+
+
+def test_apply_backs_up_the_rows_it_changes_or_removes_then_rewrites_those_documents(
+    mundo: dict, engine: Engine, db: Session
+) -> None:
+    antes = _tabla(db)
+    sano_antes = [r for r in antes if r[2] == mundo["sano"]]
+    gbp = "SELECT count(*), sum(it_qty * it_price) FROM tb_item_transactions"
+    gbp_antes = db.execute(text(gbp)).one()
+
+    tabla = reparar.aplicar(db, reparar.planificar(db, *OCTUBRE), AHORA)
+
+    assert tabla == BACKUP
+    respaldo = db.execute(text(f"SELECT it_transaction, monto_total FROM {BACKUP} ORDER BY it_transaction")).all()
+    assert {r.it_transaction for r in respaldo} == {
+        r[1] for r in antes if r[2] in (mundo["inflado"], mundo["combo"])
+    }  # every row of the documents it rewrites, before the change
+    filas = {
+        r.it_transaction: r.monto_total
+        for r in db.execute(
+            text("SELECT it_transaction, monto_total FROM ventas_fuera_ml_metricas WHERE ct_transaction = ANY(:c)"),
+            {"c": [mundo["inflado"], mundo["combo"]]},
+        )
+    }
+    assert filas[mundo["mouse"]] == Decimal("0.00")
+    assert mundo["vieja"] not in filas and filas[mundo["cabecera"]] == Decimal("30000.00")
+    assert [r for r in _tabla(db) if r[2] == mundo["sano"]] == sano_antes  # untouched
+    assert db.execute(text(gbp)).one() == gbp_antes  # GBP copies never written or deleted
+
+
+def test_apply_then_rollback_puts_every_row_back(mundo: dict, db: Session) -> None:
+    antes = _tabla(db)
+    tabla = reparar.aplicar(db, reparar.planificar(db, *OCTUBRE), AHORA)
+    assert _tabla(db) != antes
+
+    restaurados = reparar.revertir(db, tabla)
+
+    assert restaurados == 2
+    assert _tabla(db) == antes
+
+
+def test_rollback_refuses_a_table_that_is_not_a_backup_of_this_script(mundo: dict, db: Session) -> None:
+    antes = _tabla(db)
+
+    with pytest.raises(ValueError, match="not a backup"):
+        reparar.revertir(db, "ventas_fuera_ml_metricas")
+
+    assert _tabla(db) == antes
+
+
+def test_a_plan_with_nothing_to_change_applies_nothing(engine: Engine, db: Session) -> None:
+    _venta(engine, [{"item": NB, "precio": "1000"}])
+    cron_fuera.agregar(db, DESDE, HASTA)
+    antes = _tabla(db)
+
+    plan = reparar.planificar(db, *OCTUBRE)
+
+    assert plan.documentos == []
+    assert reparar.aplicar(db, plan, AHORA) is None
+    assert (_tabla(db), _backups(db)) == (antes, [])

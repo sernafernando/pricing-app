@@ -262,6 +262,69 @@ def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
     return filas_ventas_fuera_ml(db, obtener_lineas_fuera_ml(db, from_date, to_date, transacciones))
 
 
+def datos_fila(row, fecha_calculo: date) -> dict:
+    """The `ventas_fuera_ml_metricas` columns of one row (`obtener_ventas_fuera_ml`): IVA, ganancia and markup."""
+    # Calcular valores derivados
+    monto_total = float(row.monto_total or 0)
+    # None = unknown cost (no costo SI / list cost or no USD rate, interface §7): stored NULL, with no
+    # ganancia or markup, never as 0 (logged by obtener_ventas_fuera_ml)
+    costo_total = None if row.costo_total is None else float(row.costo_total)
+    iva_porcentaje = float(row.iva_porcentaje or 21)
+    signo = row.signo
+
+    monto_iva = monto_total * (iva_porcentaje / 100)
+    monto_con_iva = monto_total * (1 + iva_porcentaje / 100)
+    ganancia = None if costo_total is None else monto_total - costo_total
+
+    # Markup = (monto / costo) - 1 (solo si hay costo)
+    markup_porcentaje = None
+    if costo_total is not None and costo_total > 0:
+        markup_porcentaje = ((monto_total / costo_total) - 1) * 100
+        # Limitar a rango válido
+        if markup_porcentaje > 99999999.99:
+            markup_porcentaje = 99999999.99
+        elif markup_porcentaje < -99999999.99:
+            markup_porcentaje = -99999999.99
+
+    return {
+        "it_transaction": row.it_transaction,
+        "ct_transaction": row.ct_transaction,
+        "item_id": row.item_id,
+        "codigo": row.codigo,
+        "descripcion": row.descripcion[:500] if row.descripcion else None,
+        "marca": row.marca,
+        "categoria": row.categoria,
+        "subcategoria": row.subcategoria,
+        "bra_id": row.bra_id,
+        "sucursal": row.sucursal,
+        "sm_id": row.sm_id,
+        "vendedor": row.vendedor,
+        "cust_id": row.cust_id,
+        "cliente": row.cliente,
+        "df_id": row.df_id,
+        "tipo_comprobante": row.tipo_comprobante,
+        "numero_comprobante": row.numero_comprobante,
+        "fecha_venta": row.fecha_venta,
+        "fecha_calculo": fecha_calculo,
+        "sd_id": row.sd_id,
+        "signo": signo,
+        "cantidad": Decimal(str(row.cantidad or 0)),
+        "monto_unitario": Decimal(str(row.monto_unitario or 0)),
+        "monto_total": Decimal(str(monto_total)),
+        "iva_porcentaje": Decimal(str(iva_porcentaje)),
+        "monto_iva": Decimal(str(monto_iva)),
+        "monto_con_iva": Decimal(str(monto_con_iva)),
+        "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
+        "costo_total": None if costo_total is None else Decimal(str(costo_total)),
+        "moneda_costo": row.moneda_costo,
+        "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
+        "ganancia": None if ganancia is None else Decimal(str(ganancia)),
+        "markup_porcentaje": Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None,
+        "es_combo": bool(row.es_combo),
+        "combo_group_id": row.combo_group_id,
+    }
+
+
 def process_and_insert(db: Session, rows):
     """Procesa los registros y los inserta en ventas_fuera_ml_metricas"""
 
@@ -307,65 +370,7 @@ def process_and_insert(db: Session, rows):
             # Buscar en el mapa (O(1) lookup, no query a DB)
             existente = existing_map.get(row.it_transaction)
 
-            # Calcular valores derivados
-            monto_total = float(row.monto_total or 0)
-            # None = unknown cost (no costo SI / list cost or no USD rate, interface §7): stored NULL, with no
-            # ganancia or markup, never as 0 (logged by obtener_ventas_fuera_ml)
-            costo_total = None if row.costo_total is None else float(row.costo_total)
-            iva_porcentaje = float(row.iva_porcentaje or 21)
-            signo = row.signo
-
-            monto_iva = monto_total * (iva_porcentaje / 100)
-            monto_con_iva = monto_total * (1 + iva_porcentaje / 100)
-            ganancia = None if costo_total is None else monto_total - costo_total
-
-            # Markup = (monto / costo) - 1 (solo si hay costo)
-            markup_porcentaje = None
-            if costo_total is not None and costo_total > 0:
-                markup_porcentaje = ((monto_total / costo_total) - 1) * 100
-                # Limitar a rango válido
-                if markup_porcentaje > 99999999.99:
-                    markup_porcentaje = 99999999.99
-                elif markup_porcentaje < -99999999.99:
-                    markup_porcentaje = -99999999.99
-
-            data = {
-                "it_transaction": row.it_transaction,
-                "ct_transaction": row.ct_transaction,
-                "item_id": row.item_id,
-                "codigo": row.codigo,
-                "descripcion": row.descripcion[:500] if row.descripcion else None,
-                "marca": row.marca,
-                "categoria": row.categoria,
-                "subcategoria": row.subcategoria,
-                "bra_id": row.bra_id,
-                "sucursal": row.sucursal,
-                "sm_id": row.sm_id,
-                "vendedor": row.vendedor,
-                "cust_id": row.cust_id,
-                "cliente": row.cliente,
-                "df_id": row.df_id,
-                "tipo_comprobante": row.tipo_comprobante,
-                "numero_comprobante": row.numero_comprobante,
-                "fecha_venta": row.fecha_venta,
-                "fecha_calculo": fecha_calculo,
-                "sd_id": row.sd_id,
-                "signo": signo,
-                "cantidad": Decimal(str(row.cantidad or 0)),
-                "monto_unitario": Decimal(str(row.monto_unitario or 0)),
-                "monto_total": Decimal(str(monto_total)),
-                "iva_porcentaje": Decimal(str(iva_porcentaje)),
-                "monto_iva": Decimal(str(monto_iva)),
-                "monto_con_iva": Decimal(str(monto_con_iva)),
-                "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
-                "costo_total": None if costo_total is None else Decimal(str(costo_total)),
-                "moneda_costo": row.moneda_costo,
-                "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
-                "ganancia": None if ganancia is None else Decimal(str(ganancia)),
-                "markup_porcentaje": Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None,
-                "es_combo": bool(row.es_combo),
-                "combo_group_id": row.combo_group_id,
-            }
+            data = datos_fila(row, fecha_calculo)
 
             if existente:
                 for key, value in data.items():
