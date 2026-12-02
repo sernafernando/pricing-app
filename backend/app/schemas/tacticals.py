@@ -13,6 +13,13 @@ from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.sell_in_bonos import (
+    GRUPOS_MAX,
+    SellInBonoGrupoIn,
+    SellInBonoGrupoOut,
+    SellInBonoItemFacturaIn,
+    SellInBonoItemFacturaOut,
+)
 from app.schemas.sell_out import RepartoCriterio
 
 TipoTactical = Literal["sell_in", "sell_out"]
@@ -78,6 +85,11 @@ class TacticalLineaIn(BaseModel):
     # refused elsewhere, an invoice line included: how its total is split among the line's products
     # (`app.services.sell_out.criterio`).
     reparto_criterio: Optional[RepartoCriterio] = None
+    # An invoice line's item list (sell in factura items, design §3), saved into its bonus: groups with their own value
+    # and items with their own value, a group (by name) or `sin_descuento`. Empty: the whole invoice at `valor`. Only
+    # on a sell in % or per-unit invoice line (checked by the service).
+    grupos: list[SellInBonoGrupoIn] = Field(default_factory=list, max_length=GRUPOS_MAX)
+    items: list[SellInBonoItemFacturaIn] = Field(default_factory=list, max_length=ITEMS_MAX)
 
 
 class TacticalIn(BaseModel):
@@ -196,6 +208,9 @@ class TacticalLineaOut(BaseModel):
     # An invoice line's pick (S5): None = every invoice of its operation ("Todas"); otherwise the picked invoices.
     facturas_ct: Optional[list[int]] = None
     facturas_elegidas: Optional[list[TacticalFacturaElegidaOut]] = None
+    # An invoice line's item list (sell in factura items); empty on every other line and on an invoice line without one.
+    grupos: list[SellInBonoGrupoOut] = Field(default_factory=list)
+    items: list[SellInBonoItemFacturaOut] = Field(default_factory=list)
 
 
 # Only the detail of the chosen `medio` may come (tactical cobranza S1, S2): one Spanish message per field.

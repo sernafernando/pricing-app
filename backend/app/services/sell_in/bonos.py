@@ -15,6 +15,21 @@ A model of a models bonus may carry its own `monto_unit` or `porcentaje`
 (`sell_in_bono_items`, T23a: legacy grouped offsets), which replaces the
 bonus's for that model; the others take the bonus's.
 
+An invoice bonus may carry an item list (sell in factura items, design §3: `sell_in_bono_items` +
+`sell_in_bono_grupos`). With no rows it reaches its whole invoice with its own value, as before. With rows it reaches
+ONLY its listed items (Q4, owner L3 "opción 2": an invoiced item with no row gets nothing, no cap, no costo SI, and is
+reported by `items_sin_cargar` as "Ítem nuevo sin cargar"), each paid by its own kind, whatever the bonus's `tipo`:
+its own % or amount per unit, its group's % or amount per unit, its share of its group's total (split among the
+group's invoiced items by the group's criterion, `sell_out.criterio`: `iguales` / `costo` fixed shares, costs at the
+latest BNA rate; `unidades` = invoiced units; a later invoice with more units re-splits the same total), or the
+bonus's value (a row with no value); a `sin_descuento` row is left out. A group's total uses no cap (the total is its
+cap) and is not cut by an earlier non-acumulable bonus; every other line does both.
+
+Every line written carries its effective % of the invoiced net (`sell_in_compra_items.porcentaje`): its own % for a %
+line, else `monto_asignado / (cantidad x costo_base_unit) x 100` (costo SI's own formula for an amount), which costo
+SI reads first (`costo_si.fuentes.sell_ins_compras`): a purchase mixing kinds, and a models bonus's own % per model,
+reach the cost item by item.
+
 It is applied by itself (owner: "los pedidos se tienen que aplicar solos a esa
 marca"): `reconciliar` keeps ONE sell-in purchase per (bonus,
 operation) in step with the rules below. The full reconcile script runs it
@@ -109,7 +124,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable, Collection, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set, Tuple
@@ -121,7 +136,14 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_linea_facturada import PedidoCompraLineaFacturada
 from app.models.producto import ProductoERP
-from app.models.sell_in import SellInBonoItem, SellInBonoMarca, SellInCompra, SellInCompraItem, SellInCompraPedido
+from app.models.sell_in import (
+    SellInBonoGrupo,
+    SellInBonoItem,
+    SellInBonoMarca,
+    SellInCompra,
+    SellInCompraItem,
+    SellInCompraPedido,
+)
 from app.models.tactical import Tactical
 from app.models.tipo_cambio import TipoCambio
 from app.schemas.sell_in_bonos import BASE_FACTURA
@@ -129,7 +151,7 @@ from app.services.costo_si import fuentes as costo_si_fuentes
 from app.services.costo_si.overrides_vigentes import OverrideVigente, vigente_en
 from app.services.sell_in import facturas_elegidas
 from app.services.sell_in.compras import SellInError, audit, costo_en_moneda, moneda
-from app.services.sell_in.split import CENT
+from app.services.sell_in.split import CENT, Line, SellInSplitError, split
 from app.services.sell_out import tope
 
 # First key of the two-key advisory lock; the second is the bonus id. Distinct from costing's 0x5E11.
@@ -143,6 +165,9 @@ LOCK_SQL = text(
 )
 
 Par = Tuple[int, int]  # (bono_id, pedido_id)
+PORCENTAJE, POR_UNIDAD, GRUPO_TOTAL = "porcentaje", "por_unidad", "grupo_total"
+CUATRO = Decimal("0.0001")  # sell_in_compra_items.porcentaje, and costo SI's quantum
+PORCENTAJE_MAX = Decimal("1000")  # NUMERIC(7, 4): a derived % at or above it is not stored (NULL: costo SI derives it)
 
 
 @dataclass
@@ -178,10 +203,62 @@ class _Linea(NamedTuple):
 
 @dataclass(frozen=True)
 class _Deseada:
-    """What a pair's purchase must be: header values and `{item_id: (cantidad, monto_asignado)}`."""
+    """What a pair's purchase must be: header values and `{item_id: (cantidad, monto_asignado)}`. `porcentajes`: the
+    own % of each % line (a line not in it derives its % from its amount, `_porcentaje_linea`); `fijas`: the lines
+    that are a share of a group's total (no cap, not cut by an earlier exclusive bonus, `_aplicar_topes`)."""
 
     cabecera: dict
     lineas: Dict[int, Tuple[int, Decimal]]
+    porcentajes: Mapping[int, Decimal] = field(default_factory=dict)
+    fijas: frozenset = frozenset()
+
+
+@dataclass(frozen=True)
+class _Grupo:
+    """A group of an invoice bonus (`SellInBonoGrupo`)."""
+
+    id: int
+    nombre: str
+    tipo: str
+    porcentaje: Optional[Decimal]
+    monto_unit: Optional[Decimal]
+    monto_total: Optional[Decimal]
+    reparto_criterio: Optional[str]
+
+
+@dataclass(frozen=True)
+class _ItemLista:
+    """A row of an invoice bonus's item list: at most one of these is set; none takes the bonus's value."""
+
+    porcentaje: Optional[Decimal] = None
+    monto_unit: Optional[Decimal] = None
+    grupo_id: Optional[int] = None
+    sin_descuento: bool = False
+
+
+@dataclass(frozen=True)
+class _Lista:
+    """An invoice bonus's item list (only bonuses with rows have one)."""
+
+    items: Mapping[int, _ItemLista]
+    grupos: Mapping[int, _Grupo]
+
+    def alcanzados(self) -> Set[int]:
+        """The listed items it pays: every row but a `sin_descuento` one."""
+        return {i for i, fila in self.items.items() if not fila.sin_descuento}
+
+
+@dataclass(frozen=True)
+class _Valor:
+    """How one reached line is paid: `porcentaje` / `por_unidad` with `valor`, or `grupo_total` with `grupo`."""
+
+    tipo: str
+    valor: Optional[Decimal] = None
+    grupo: Optional[_Grupo] = None
+
+
+# Splits a group's total among its reached lines: `{item_id: share}` in the bonus's currency (`_repartidor`).
+Repartir = Callable[[SellInBonoMarca, _Grupo, List[_Linea]], Dict[int, Decimal]]
 
 
 def _bloquear(db: Session, bono_ids: Iterable[int]) -> None:
@@ -319,15 +396,24 @@ def tasas_bna_por_fecha(db: Session, fechas: Set[date]) -> Dict[date, Optional[D
     return tasas
 
 
-def _alcanzadas(bono: SellInBonoMarca, pedido: _Pedido, lineas: List[_Linea], modelos: Collection[int]) -> List[_Linea]:
+def _alcanzadas(
+    bono: SellInBonoMarca,
+    pedido: _Pedido,
+    lineas: List[_Linea],
+    modelos: Collection[int],
+    lista: Optional[Collection[int]] = None,
+) -> List[_Linea]:
     """The operation's lines the bonus reaches. No duplicate or non-positive units: the snapshot has
-    UNIQUE(pedido_id, item_id) and CHECK(cantidad > 0)."""
+    UNIQUE(pedido_id, item_id) and CHECK(cantidad > 0). `lista`: the items an invoice bonus's item list pays (Q4:
+    only those); None: it has no list and reaches its whole invoice."""
     if bono.alcance == "categoria":
         return [linea for linea in lineas if linea.categoria == bono.categoria]
     if bono.alcance == "modelos":
         return [linea for linea in lineas if linea.item_id in modelos]
     if bono.alcance == "factura":
-        return list(lineas) if bono.pedido_id == pedido.id else []
+        if bono.pedido_id != pedido.id:
+            return []
+        return list(lineas) if lista is None else [linea for linea in lineas if linea.item_id in lista]
     return [
         linea
         for linea in lineas
@@ -355,16 +441,90 @@ def _monto_porcentaje(
     return monto.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def _moneda_compra(bono: SellInBonoMarca, lineas: List[_Linea]) -> str:
+def _moneda_compra(bono: SellInBonoMarca, lineas: List[_Linea], valores: Mapping[int, _Valor]) -> str:
     """The generated purchase's currency. A % has no currency of its own (owner L38: units x invoice unit price x %,
-    in the invoice's currency; sell in incident 2026-11-24 S3): a % bonus's purchase is in the currency its reached
-    lines were invoiced in. It keeps the bonus's currency when those lines are invoiced in more than one (each
-    converted at the pair's rate), when the bonus has a money cap (`tope_monto` is in the bonus's currency) and for
-    an amount per unit, which is in the bonus's currency."""
+    in the invoice's currency; sell in incident 2026-11-24 S3): a purchase whose every line is a % is in the currency
+    its reached lines were invoiced in. It keeps the bonus's currency when those lines are invoiced in more than one
+    (each converted at the pair's rate), when the bonus has a money cap (`tope_monto` is in the bonus's currency) and
+    when some line is an amount per unit or a group's total, which are in the bonus's currency."""
     monedas = {linea.moneda for linea in lineas}
-    if bono.tipo != "porcentaje" or bono.tope_monto is not None or len(monedas) != 1 or None in monedas:
+    todo_porcentaje = all(valores[linea.item_id].tipo == PORCENTAJE for linea in lineas)
+    if not todo_porcentaje or bono.tope_monto is not None or len(monedas) != 1 or None in monedas:
         return bono.moneda
     return monedas.pop()
+
+
+def _valores(
+    bono: SellInBonoMarca,
+    propias: List[_Linea],
+    modelos: Mapping[int, Optional[Decimal]],
+    lista: Optional[_Lista],
+) -> Dict[int, _Valor]:
+    """How each reached line is paid. Without an item list: the bonus's kind with the model's own value or the
+    bonus's (today's rule). With one (an invoice bonus): the row's own value of either kind, else its group's, else
+    the bonus's."""
+    del_bono = PORCENTAJE if bono.tipo == "porcentaje" else POR_UNIDAD
+    valor_bono = bono.porcentaje if bono.tipo == "porcentaje" else bono.monto_unit
+    valores: Dict[int, _Valor] = {}
+    for linea in propias:
+        fila = lista.items.get(linea.item_id) if lista is not None else None
+        if fila is None:
+            valores[linea.item_id] = _Valor(del_bono, _propio(modelos, linea, valor_bono))
+        elif fila.porcentaje is not None:
+            valores[linea.item_id] = _Valor(PORCENTAJE, Decimal(fila.porcentaje))
+        elif fila.monto_unit is not None:
+            valores[linea.item_id] = _Valor(POR_UNIDAD, Decimal(fila.monto_unit))
+        elif fila.grupo_id is not None:
+            grupo = lista.grupos[fila.grupo_id]
+            if grupo.tipo == "monto_total":
+                valores[linea.item_id] = _Valor(GRUPO_TOTAL, grupo=grupo)
+            elif grupo.tipo == "porcentaje":
+                valores[linea.item_id] = _Valor(PORCENTAJE, Decimal(grupo.porcentaje))
+            else:
+                valores[linea.item_id] = _Valor(POR_UNIDAD, Decimal(grupo.monto_unit))
+        else:
+            valores[linea.item_id] = _Valor(del_bono, Decimal(valor_bono))
+    return valores
+
+
+def _repartidor(db: Session) -> Repartir:
+    """Splits a group's total among the group's reached lines like a multi-product total (owner L2 Q3, design §3):
+    `iguales` / `costo` by `sell_out.criterio.cuotas_fijas` (costs in the bonus's currency at the latest BNA rate,
+    read once per call), `unidades` by invoiced units (`split.split('por_unidad')`). A split that cannot be made (no
+    cost loaded, no rate) is a `SellInError`: the pair fails and is left as it was."""
+    # Lazy: `sell_out.criterio` reaches `sell_out.asignacion`, which imports this module.
+    from app.services.sell_out import criterio as criterio_reparto  # noqa: PLC0415
+
+    tasa: List[Optional[Decimal]] = []
+
+    def repartir(bono: SellInBonoMarca, grupo: _Grupo, lineas: List[_Linea]) -> Dict[int, Decimal]:
+        total = Decimal(grupo.monto_total)
+        try:
+            if grupo.reparto_criterio == criterio_reparto.UNIDADES:
+                orden = [Line(linea.item_id, linea.cantidad, Decimal(0)) for linea in sorted(lineas)]
+                return {ln.item_id: m for ln, m in zip(orden, split("por_unidad", total, orden))}
+            if grupo.reparto_criterio == criterio_reparto.COSTO and not tasa:
+                tasa.append(criterio_reparto.tasa_bna(db))
+            return criterio_reparto.cuotas_fijas(
+                db,
+                sorted(linea.item_id for linea in lineas),
+                total,
+                grupo.reparto_criterio,
+                bono.moneda,
+                tasa[0] if tasa else None,
+                criterio_reparto.Textos(
+                    sin_alcance=f"el grupo {grupo.nombre} no tiene ítems facturados: no hay entre quiénes repartir",
+                    sin_costo=f"ningún ítem del grupo {grupo.nombre} tiene costo cargado: no se puede repartir por costo",
+                    sin_tasa=(
+                        f"no hay tipo de cambio para pasar los costos del grupo {grupo.nombre}: no se puede repartir "
+                        "por costo"
+                    ),
+                ),
+            )
+        except (criterio_reparto.CriterioError, SellInSplitError) as exc:
+            raise SellInError(f"Bono {bono.id}, grupo {grupo.nombre}: {exc}") from exc
+
+    return repartir
 
 
 _ETIQUETAS = {"categoria": "Bono de categoría", "modelos": "Bono de modelos", "factura": "Bono de factura"}
@@ -389,12 +549,16 @@ def _deseada(
     lineas: List[_Linea],
     tasas_bna: Dict[date, Optional[Decimal]],
     modelos: Mapping[int, Optional[Decimal]],
+    lista: Optional[_Lista] = None,
+    repartir: Optional[Repartir] = None,
 ) -> Optional[_Deseada]:
     """The purchase the pair must have, or None when the bonus does not apply to it. Raises `SellInError`
     when it applies but an amount cannot be computed: a USD purchase or a currency conversion with no
-    rate, or a % line whose invoiced net mixes currencies. `tasas_bna` holds the BNA rate per invoice date
-    for the whole call; `modelos` the item ids of a models bonus, each with its own value of the bonus's kind
-    (`monto_unit` or `porcentaje`; None: the bonus's), which replaces the bonus's for that item."""
+    rate, a % line whose invoiced net mixes currencies, or a group total that cannot be split. `tasas_bna` holds the
+    BNA rate per invoice date for the whole call; `modelos` the item ids of a models bonus, each with its own value of
+    the bonus's kind (`monto_unit` or `porcentaje`; None: the bonus's), which replaces the bonus's for that item;
+    `lista` an invoice bonus's item list (None: it has none, its whole invoice with its value); `repartir` splits a
+    group's total (required when the list has one)."""
     if bono.estado != "activa" or bono.base != BASE_FACTURA or pedido is None or pedido.estado in ESTADOS_EXCLUIDOS:
         return None
     fecha = pedido.fecha_factura
@@ -403,36 +567,42 @@ def _deseada(
     # An invoice bonus follows its own invoice whatever its date (`_seguir_factura`); the others need it in range.
     if bono.alcance != "factura" and not (bono.fecha_desde <= fecha <= bono.fecha_hasta):
         return None
-    propias = _alcanzadas(bono, pedido, lineas, modelos)
+    propias = _alcanzadas(bono, pedido, lineas, modelos, lista.alcanzados() if lista is not None else None)
     if not propias:
         return None
+    valores = _valores(bono, propias, modelos, lista)
     tasa = pedido.tipo_cambio
     if tasa is None:
         tasa = tasas_bna.get(fecha)
-    moneda_compra = _moneda_compra(bono, propias)
+    moneda_compra = _moneda_compra(bono, propias, valores)
     if moneda_compra == "USD" and tasa is None:
         raise SellInError(
             f"El pedido {pedido.id} no tiene tipo de cambio y no hay cotización del dólar al {fecha.isoformat()}"
         )
-    if bono.tipo == "porcentaje":
-        montos = {
-            linea.item_id: _monto_porcentaje(
-                moneda_compra, pedido, linea, tasa, _propio(modelos, linea, bono.porcentaje)
-            )
-            for linea in propias
-        }
-        # A share that rounds to nothing pays nothing; with no line left the bonus does not apply.
-        detalle = {linea.item_id: (linea.cantidad, montos[linea.item_id]) for linea in propias if montos[linea.item_id]}
-        if not detalle:
-            return None
-    else:
-        detalle = {
-            linea.item_id: (
-                linea.cantidad,
-                (_propio(modelos, linea, bono.monto_unit) * linea.cantidad).quantize(CENT),
-            )
-            for linea in propias
-        }
+    montos: Dict[int, Decimal] = {}
+    porcentajes: Dict[int, Decimal] = {}
+    por_grupo: Dict[int, List[_Linea]] = defaultdict(list)
+    for linea in propias:
+        valor = valores[linea.item_id]
+        if valor.tipo == PORCENTAJE:
+            montos[linea.item_id] = _monto_porcentaje(moneda_compra, pedido, linea, tasa, valor.valor)
+            porcentajes[linea.item_id] = valor.valor.quantize(CUATRO)
+        elif valor.tipo == POR_UNIDAD:
+            montos[linea.item_id] = (valor.valor * linea.cantidad).quantize(CENT)
+        else:
+            por_grupo[valor.grupo.id].append(linea)
+    fijas = set()
+    for de_grupo in por_grupo.values():
+        grupo = valores[de_grupo[0].item_id].grupo
+        for item_id, monto in repartir(bono, grupo, de_grupo).items():
+            montos[item_id] = monto
+            fijas.add(item_id)
+    # A share that rounds to nothing pays nothing; with no line left the bonus does not apply.
+    detalle = {linea.item_id: (linea.cantidad, montos[linea.item_id]) for linea in propias if montos.get(linea.item_id)}
+    if not detalle:
+        return None
+    # A purchase whose lines are all of the bonus's kind keeps today's header; one mixing kinds gives each line's amount.
+    mezcla = any(v.tipo != (PORCENTAJE if bono.tipo == "porcentaje" else POR_UNIDAD) for v in valores.values())
     cabecera = {
         "estado": "activa",
         "proveedor_id": pedido.proveedor_id,
@@ -443,11 +613,29 @@ def _deseada(
         # A % bonus is stored like a % sell in loaded by hand (T3g): each line's amount is given.
         "tipo": "porcentaje" if bono.tipo == "porcentaje" else "monto",
         "porcentaje": Decimal(bono.porcentaje) if bono.tipo == "porcentaje" else None,
-        "formula": "manual" if bono.tipo == "porcentaje" else "por_unidad",
+        "formula": "manual" if bono.tipo == "porcentaje" or mezcla else "por_unidad",
         "descripcion": _descripcion(bono),
         "usuario_id": bono.usuario_id,
     }
-    return _Deseada(cabecera, detalle)
+    return _Deseada(
+        cabecera,
+        detalle,
+        {i: p for i, p in porcentajes.items() if i in detalle},
+        frozenset(i for i in fijas if i in detalle),
+    )
+
+
+def _porcentaje_linea(propio: Optional[Decimal], cantidad: int, monto: Decimal, costo_base_unit) -> Optional[Decimal]:
+    """A written line's `porcentaje`: its own % (a % line), else costo SI's formula for an amount, `monto / (cantidad
+    x costo_base_unit) x 100` over the values as stored (the cost at NUMERIC(18, 6)), at costo SI's quantum, so the
+    stored % reads exactly what costo SI derived before. None when it cannot be derived (no cost) or does not fit."""
+    if propio is not None:
+        return Decimal(propio).quantize(CUATRO)
+    base = Decimal(str(costo_base_unit)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    if not cantidad or not base:
+        return None
+    porcentaje = (Decimal(monto) / (Decimal(cantidad) * base) * 100).quantize(CUATRO)
+    return porcentaje if porcentaje < PORCENTAJE_MAX else None
 
 
 def _propio(modelos: Mapping[int, Optional[Decimal]], linea: _Linea, del_bono) -> Decimal:
@@ -500,14 +688,22 @@ def _audit_cambio(db: Session, compra: SellInCompra, antes: dict, despues: dict)
     )
 
 
-def _foto(compra: SellInCompra, lineas: Dict[int, Tuple[int, Decimal]]) -> dict:
+def _foto(
+    compra: SellInCompra, lineas: Dict[int, Tuple[int, Decimal]], porcentajes: Mapping[int, Optional[Decimal]]
+) -> dict:
     return {
         "compra_id": compra.id,
         "bono_id": compra.bono_id,
         "pedido_id": compra.bono_pedido_id,
         **{k: getattr(compra, k) for k in _CABECERA},
         "lineas": [[item, cant, str(monto)] for item, (cant, monto) in sorted(lineas.items())],
+        # Each line's stored % (sell in factura items); None: costo SI derives it from the purchase.
+        "porcentajes": [[item, _texto(porcentajes.get(item))] for item in sorted(lineas)],
     }
+
+
+def _texto(valor: Optional[Decimal]) -> Optional[str]:
+    return str(valor) if valor is not None else None
 
 
 _CABECERA = (
@@ -602,12 +798,8 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
     def lineas_del_par(par: Par) -> List[_Linea]:
         return de_eleccion[par] if par in de_eleccion else lineas.get(par[1], [])
 
-    # Each model with its own value of its bonus's kind (None: the bonus's).
-    modelos: Dict[int, Dict[int, Optional[Decimal]]] = defaultdict(dict)
-    for bid, item_id, monto_unit, porcentaje in db.query(
-        SellInBonoItem.bono_id, SellInBonoItem.item_id, SellInBonoItem.monto_unit, SellInBonoItem.porcentaje
-    ).filter(SellInBonoItem.bono_id.in_(list(bonos) or [-1])):
-        modelos[bid][item_id] = porcentaje if bonos[bid].tipo == "porcentaje" else monto_unit
+    modelos, listas = _modelos_y_listas(db, bonos)
+    repartir = _repartidor(db)
     existentes: Dict[Par, SellInCompra] = {
         (c.bono_id, c.bono_pedido_id): c
         for c in db.query(SellInCompra).filter(
@@ -642,7 +834,13 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
         bono_id, pedido_id = par
         try:
             deseadas[par] = _deseada(
-                bonos[bono_id], pedidos.get(pedido_id), lineas_del_par(par), tasas_bna, modelos[bono_id]
+                bonos[bono_id],
+                pedidos.get(pedido_id),
+                lineas_del_par(par),
+                tasas_bna,
+                modelos[bono_id],
+                listas.get(bono_id),
+                repartir,
             )
         except SellInError as exc:
             result.fallidas[par] = str(exc)
@@ -675,6 +873,82 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
     db.flush()
     # T5 PR A: no FIFO allocation any more (costo SI replaced the lots, S14); costo SI's triggers queue the products.
     return result
+
+
+def _modelos_y_listas(
+    db: Session, bonos: Mapping[int, SellInBonoMarca]
+) -> Tuple[Dict[int, Dict[int, Optional[Decimal]]], Dict[int, _Lista]]:
+    """What `_deseada` reads besides the bonus: each models bonus's models with their own value of the bonus's kind
+    (None: the bonus's), and each invoice bonus's item list with its groups (only a bonus with rows has one). Two
+    queries."""
+    modelos: Dict[int, Dict[int, Optional[Decimal]]] = defaultdict(dict)
+    filas: Dict[int, Dict[int, _ItemLista]] = defaultdict(dict)
+    i = SellInBonoItem
+    for bid, item_id, monto_unit, porcentaje, grupo_id, sin_descuento in db.query(
+        i.bono_id, i.item_id, i.monto_unit, i.porcentaje, i.grupo_id, i.sin_descuento
+    ).filter(i.bono_id.in_(list(bonos) or [-1])):
+        if bonos[bid].alcance == "factura":
+            filas[bid][item_id] = _ItemLista(porcentaje, monto_unit, grupo_id, bool(sin_descuento))
+        else:
+            modelos[bid][item_id] = porcentaje if bonos[bid].tipo == "porcentaje" else monto_unit
+    grupos: Dict[int, Dict[int, _Grupo]] = defaultdict(dict)
+    if filas:
+        g = SellInBonoGrupo
+        for fila in db.query(g).filter(g.bono_id.in_(list(filas))):
+            grupos[fila.bono_id][fila.id] = _Grupo(
+                fila.id,
+                fila.nombre,
+                fila.tipo,
+                fila.porcentaje,
+                fila.monto_unit,
+                fila.monto_total,
+                fila.reparto_criterio,
+            )
+    return modelos, {bid: _Lista(items, grupos.get(bid, {})) for bid, items in filas.items()}
+
+
+def items_sin_cargar(db: Session, bono_ids: Iterable[int]) -> Dict[int, List[int]]:
+    """Q4 (owner L3, "Ítem nuevo sin cargar"): per invoice bonus with an item list, the items invoiced on its
+    operation (its tactical line's picked invoices when it picks some) that have no row in the list, by item id. Those
+    get nothing until someone loads them. Computed, never stored. A bonus with no list (it reaches its whole invoice),
+    or not an invoice bonus, has none (not in the result). Reads like the reconcile: lines with no product are never
+    read."""
+    bonos = {
+        b.id: b
+        for b in db.query(SellInBonoMarca).filter(
+            SellInBonoMarca.id.in_(list(bono_ids) or [-1]),
+            SellInBonoMarca.alcance == "factura",
+            SellInBonoMarca.pedido_id.isnot(None),
+        )
+    }
+    listados: Dict[int, Set[int]] = defaultdict(set)
+    for bid, item_id in db.query(SellInBonoItem.bono_id, SellInBonoItem.item_id).filter(
+        SellInBonoItem.bono_id.in_(list(bonos) or [-1])
+    ):
+        listados[bid].add(item_id)
+    if not listados:
+        return {}
+    elegidas = facturas_elegidas.de_lineas(
+        db, [(bonos[bid].tactical_id, bonos[bid].tactical_linea) for bid in listados]
+    )
+    pedidos = {bonos[bid].pedido_id for bid in listados}
+    facturados: Dict[int, Set[int]] = defaultdict(set)
+    for pid, item_id in (
+        db.query(PedidoCompraLineaFacturada.pedido_id, PedidoCompraLineaFacturada.item_id)
+        .join(ProductoERP, ProductoERP.item_id == PedidoCompraLineaFacturada.item_id)
+        .filter(PedidoCompraLineaFacturada.pedido_id.in_(pedidos))
+    ):
+        facturados[pid].add(item_id)
+    salida: Dict[int, List[int]] = {}
+    for bid in sorted(listados):
+        bono = bonos[bid]
+        clave = (bono.tactical_id, bono.tactical_linea)
+        if clave in elegidas:
+            items = {ln.item_id for ln in _lineas_elegidas(db, bono.pedido_id, elegidas[clave])}
+        else:
+            items = facturados.get(bono.pedido_id, set())
+        salida[bid] = sorted(items - listados[bid])
+    return salida
 
 
 def bonos_que_alcanzan(db: Session, item_id: int) -> List[SellInBonoMarca]:
@@ -720,12 +994,20 @@ def bonos_que_alcanzan(db: Session, item_id: int) -> List[SellInBonoMarca]:
     elegidas = facturas_elegidas.de_lineas(
         db, [(b.tactical_id, b.tactical_linea) for b in bonos.values() if b.alcance == "factura"]
     )
-    modelos = {
-        bid
-        for (bid,) in db.query(SellInBonoItem.bono_id).filter(
+    filas = {
+        bid: bool(sin_descuento)
+        for bid, sin_descuento in db.query(SellInBonoItem.bono_id, SellInBonoItem.sin_descuento).filter(
             SellInBonoItem.bono_id.in_(list(bonos)), SellInBonoItem.item_id == item_id
         )
     }
+    modelos = {bid for bid in filas if bonos[bid].alcance != "factura"}
+    # An invoice bonus with an item list reaches the product only through a row that pays (Q4).
+    de_factura = [bid for bid, b in bonos.items() if b.alcance == "factura"]
+    con_lista = (
+        {bid for (bid,) in db.query(SellInBonoItem.bono_id).filter(SellInBonoItem.bono_id.in_(de_factura)).distinct()}
+        if de_factura
+        else set()
+    )
     alcanzan: Dict[int, SellInBonoMarca] = {}
     for bono, pid, fecha in pares:
         if bono.id in alcanzan:
@@ -736,7 +1018,8 @@ def bonos_que_alcanzan(db: Session, item_id: int) -> List[SellInBonoMarca]:
         else:
             lineas = [agregado[pid]] if pid in agregado else []
         pedido = _Pedido(pid, 0, "", None, fecha)
-        if _alcanzadas(bono, pedido, lineas, {item_id} if bono.id in modelos else ()):
+        lista = ({item_id} if filas.get(bono.id) is False else set()) if bono.id in con_lista else None
+        if _alcanzadas(bono, pedido, lineas, {item_id} if bono.id in modelos else (), lista):
             alcanzan[bono.id] = bono
     return [alcanzan[bid] for bid in sorted(alcanzan)]
 
@@ -879,6 +1162,8 @@ def _aplicar_topes(
                     "las unidades que le deja quedan sin definir"
                 )
         con_tope = bono.tope_unidades is not None or bono.tope_monto is not None
+        # A group's total takes no part (sell in factura items: "the total is its cap"): set aside, put back after.
+        apartadas = _apartar_fijas(bono_id, por_bono[bono_id], deseadas)
         # Only applying pairs have a date to sort by; the others desire nothing whatever the cap.
         vigentes = sorted(
             (pedidos[pid] for pid in por_bono[bono_id] if deseadas.get((bono_id, pid)) is not None), key=_orden
@@ -911,8 +1196,45 @@ def _aplicar_topes(
                 for pedido in vigentes
                 for item_id, (cantidad, _) in deseadas[(bono_id, pedido.id)].lineas.items()
             }
+        else:
+            tenidas[bono_id] = _topear(bono, vigentes, deseadas, ocupado)
+        _devolver_fijas(bono_id, apartadas, deseadas, fallidas, tenidas[bono_id])
+
+
+def _apartar_fijas(bono_id: int, pedido_ids: List[int], deseadas: Dict[Par, Optional[_Deseada]]) -> Dict[int, _Deseada]:
+    """Takes the group-total lines (`_Deseada.fijas`) out of the bonus's desired purchases, in place, so the cap and
+    the exclusive bonuses' cut never see them; returns each operation's full desired purchase to put them back."""
+    apartadas: Dict[int, _Deseada] = {}
+    for pid in pedido_ids:
+        deseada = deseadas.get((bono_id, pid))
+        if deseada is None or not deseada.fijas:
             continue
-        tenidas[bono_id] = _topear(bono, vigentes, deseadas, ocupado)
+        apartadas[pid] = deseada
+        resto = {i: v for i, v in deseada.lineas.items() if i not in deseada.fijas}
+        deseadas[(bono_id, pid)] = replace(deseada, lineas=resto) if resto else None
+    return apartadas
+
+
+def _devolver_fijas(
+    bono_id: int,
+    apartadas: Mapping[int, _Deseada],
+    deseadas: Dict[Par, Optional[_Deseada]],
+    fallidas: Mapping[Par, str],
+    tenidas: Dict[Tuple[int, int], List[int]],
+) -> None:
+    """Puts the group-total lines `_apartar_fijas` set aside back, whole, with what the cap left of the others (a
+    pair that failed stays failed); they hold all their units against a later exclusive bonus."""
+    for pid, completa in apartadas.items():
+        par = (bono_id, pid)
+        if par in fallidas:
+            continue
+        actual = deseadas.get(par)
+        fijas = {i: completa.lineas[i] for i in completa.fijas}
+        lineas = {**(actual.lineas if actual is not None else {}), **fijas}
+        cabecera = {**completa.cabecera, "monto_total": sum((m for _, m in lineas.values()), Decimal("0"))}
+        deseadas[par] = replace(completa, cabecera=cabecera, lineas=lineas)
+        for item_id, (cantidad, _) in fijas.items():
+            tenidas[(pid, item_id)] = list(range(cantidad))
 
 
 def _sin_fuera(
@@ -926,7 +1248,7 @@ def _sin_fuera(
         deseada = deseadas[par]
         lineas = {i: v for i, v in deseada.lineas.items() if not fuera(bono, i, pedido.fecha_factura)}
         if len(lineas) != len(deseada.lineas):
-            deseadas[par] = _Deseada(deseada.cabecera, lineas) if lineas else None
+            deseadas[par] = replace(deseada, lineas=lineas) if lineas else None
         if lineas:
             quedan.append(pedido)
     return quedan
@@ -987,7 +1309,7 @@ def _topear(
             continue
         anterior = deseadas[par]
         cabecera = {**anterior.cabecera, "monto_total": sum((m for _, m in detalle.values()), Decimal("0"))}
-        deseadas[par] = _Deseada(cabecera, detalle)
+        deseadas[par] = replace(anterior, cabecera=cabecera, lineas=detalle)
     return {origen[ref]: libres[origen[ref]][:n] for (_, ref, _), n in por_linea.items()}
 
 
@@ -1009,16 +1331,19 @@ def _crear(db: Session, bono: SellInBonoMarca, pedido_id: int, deseada: _Deseada
     db.flush()
     db.add(SellInCompraPedido(compra_id=compra.id, pedido_compra_id=pedido_id))
     por_item = {linea.item_id: linea for linea in lineas}
-    items = [
-        SellInCompraItem(
-            compra_id=compra.id,
-            item_id=item_id,
-            cantidad=cantidad,
-            costo_base_unit=_costo(por_item[item_id], compra.moneda, compra.tipo_cambio),
-            monto_asignado=monto,
+    items = []
+    for item_id, (cantidad, monto) in sorted(deseada.lineas.items()):
+        costo = _costo(por_item[item_id], compra.moneda, compra.tipo_cambio)
+        items.append(
+            SellInCompraItem(
+                compra_id=compra.id,
+                item_id=item_id,
+                cantidad=cantidad,
+                costo_base_unit=costo,
+                monto_asignado=monto,
+                porcentaje=_porcentaje_linea(deseada.porcentajes.get(item_id), cantidad, monto, costo),
+            )
         )
-        for item_id, (cantidad, monto) in sorted(deseada.lineas.items())
-    ]
     db.add_all(items)
     db.flush()
     audit(db, compra, items, TipoAccion.SELL_IN_COMPRA_CREADA, compra.usuario_id)
@@ -1027,25 +1352,45 @@ def _crear(db: Session, bono: SellInBonoMarca, pedido_id: int, deseada: _Deseada
 def _actualizar(
     db: Session, compra: SellInCompra, actuales: List[SellInCompraItem], deseada: _Deseada, lineas: List[_Linea]
 ) -> Set[int]:
-    """Updates the purchase in place when it differs; returns the products touched (empty: nothing changed)."""
+    """Updates the purchase in place when it differs (header, units, amounts or a line's %); returns the products
+    touched (empty: nothing changed)."""
     antes_lineas = _lineas_de(actuales)
+    por_item = {linea.item_id: linea for linea in lineas}
+    # The cost each desired line keeps or takes: a changed line with an invoice price takes it; a line that stays
+    # keeps its stored cost (fixing stored rows is a reviewed data fix, never a side effect of a reconcile), and so
+    # does one with no invoice price (the product's cost stays frozen).
+    costos: Dict[int, object] = {}
+    for item in actuales:
+        if item.item_id in deseada.lineas:
+            cambia = antes_lineas[item.item_id] != deseada.lineas[item.item_id]
+            costos[item.item_id] = (
+                _costo(por_item[item.item_id], compra.moneda, compra.tipo_cambio)
+                if cambia and _precio_factura(por_item[item.item_id])
+                else item.costo_base_unit
+            )
+    for item_id in deseada.lineas:
+        if item_id not in costos:
+            costos[item_id] = _costo(por_item[item_id], compra.moneda, compra.tipo_cambio)
+    porcentajes = {
+        item_id: _porcentaje_linea(deseada.porcentajes.get(item_id), cantidad, monto, costos[item_id])
+        for item_id, (cantidad, monto) in deseada.lineas.items()
+    }
+    antes_porcentajes = {i.item_id: (Decimal(i.porcentaje) if i.porcentaje is not None else None) for i in actuales}
     cabecera_igual = all(getattr(compra, k) == v for k, v in deseada.cabecera.items())
-    if cabecera_igual and antes_lineas == deseada.lineas:
+    if cabecera_igual and antes_lineas == deseada.lineas and antes_porcentajes == porcentajes:
         return set()
-    antes = _foto(compra, antes_lineas)
+    antes = _foto(compra, antes_lineas, antes_porcentajes)
     for k, v in deseada.cabecera.items():
         setattr(compra, k, v)
-    por_item = {linea.item_id: linea for linea in lineas}
     for item in actuales:
         if item.item_id not in deseada.lineas:
             db.delete(item)
-        elif antes_lineas[item.item_id] != deseada.lineas[item.item_id]:
-            # A changed line with an invoice price takes it; a line that stays keeps its stored cost (fixing stored
-            # rows is a reviewed data fix, never a side effect of a reconcile), and so does one with no invoice
-            # price (the product's cost stays frozen).
+            continue
+        if antes_lineas[item.item_id] != deseada.lineas[item.item_id]:
             item.cantidad, item.monto_asignado = deseada.lineas[item.item_id]
-            if _precio_factura(por_item[item.item_id]):
-                item.costo_base_unit = _costo(por_item[item.item_id], compra.moneda, compra.tipo_cambio)
+            item.costo_base_unit = costos[item.item_id]
+        if antes_porcentajes[item.item_id] != porcentajes[item.item_id]:
+            item.porcentaje = porcentajes[item.item_id]
     for item_id, (cantidad, monto) in sorted(deseada.lineas.items()):
         if item_id not in antes_lineas:
             db.add(
@@ -1053,10 +1398,11 @@ def _actualizar(
                     compra_id=compra.id,
                     item_id=item_id,
                     cantidad=cantidad,
-                    costo_base_unit=_costo(por_item[item_id], compra.moneda, compra.tipo_cambio),
+                    costo_base_unit=costos[item_id],
                     monto_asignado=monto,
+                    porcentaje=porcentajes[item_id],
                 )
             )
     db.flush()
-    _audit_cambio(db, compra, antes, _foto(compra, deseada.lineas))
+    _audit_cambio(db, compra, antes, _foto(compra, deseada.lineas, porcentajes))
     return set(antes_lineas) | set(deseada.lineas)

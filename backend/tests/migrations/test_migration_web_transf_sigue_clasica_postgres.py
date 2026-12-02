@@ -86,7 +86,8 @@ def test_revises_the_main_head_and_is_the_only_head() -> None:
     module = _module()
     assert (module.revision, module.down_revision) == (_REVISION, "20261201_costo_si_dirty_bom_desde")
     script = ScriptDirectory.from_config(Config(os.path.join(_BACKEND, "alembic.ini")))
-    assert script.get_heads() == [_REVISION]
+    # Not `get_heads() == [this]`: later revisions (20261202_sell_in_factura_items) chain on top.
+    assert len(script.get_heads()) == 1
 
 
 @pytest.mark.postgres
