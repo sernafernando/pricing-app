@@ -15,7 +15,7 @@ import json
 from app.core.database import get_db, get_async_db
 from app.api.deps import get_current_user
 from app.models.usuario import Usuario
-from app.models.sale_order_header import SaleOrderHeader
+from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_detail import SaleOrderDetail
 from app.models.sale_order_times import SaleOrderTimes
 from app.models.tb_customer import TBCustomer
@@ -124,7 +124,7 @@ async def obtener_pedidos_local(
 
     # FILTRO POR FECHA: Solo pedidos de los últimos N días (desde las 00:00:00 del día inicial)
     fecha_limite = datetime.combine(datetime.now(UTC).date() - timedelta(days=dias_atras), datetime.min.time())
-    query = query.filter(SaleOrderHeader.soh_cd >= fecha_limite)
+    query = query.filter(SaleOrderHeader.soh_cd >= fecha_limite, presente_en_gbp())
 
     # Filtro por estado ERP (opcional)
     if ssos_id is not None:
@@ -475,6 +475,7 @@ def obtener_usuarios_disponibles_local(
     # Filtros base (misma lógica que /pedidos-local)
     query = query.filter(
         SaleOrderHeader.soh_cd >= fecha_limite,
+        presente_en_gbp(),
         SaleOrderHeader.user_id.isnot(None),
     )
     if ssos_id is not None:
@@ -511,6 +512,7 @@ def obtener_provincias_disponibles_local(
 
     query = db.query(provincia_efectiva).filter(
         SaleOrderHeader.soh_cd >= fecha_limite,
+        presente_en_gbp(),
         provincia_efectiva.isnot(None),
         provincia_efectiva != "",
     )
@@ -642,7 +644,7 @@ def obtener_estadisticas_local(
     fecha_limite = datetime.combine(datetime.now(UTC).date() - timedelta(days=dias_atras), datetime.min.time())
 
     # Base query
-    base_filter = [~subquery_cerrados.exists(), SaleOrderHeader.soh_cd >= fecha_limite]
+    base_filter = [~subquery_cerrados.exists(), SaleOrderHeader.soh_cd >= fecha_limite, presente_en_gbp()]
     if ssos_id is not None:
         base_filter.append(SaleOrderHeader.ssos_id == ssos_id)
 

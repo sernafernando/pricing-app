@@ -19,8 +19,8 @@ from fastapi.responses import Response
 from app.core.database import get_db, get_async_db
 from app.api.deps import get_current_user
 from app.models.usuario import Usuario
-from app.models.sale_order_header import SaleOrderHeader
-from app.models.sale_order_detail import SaleOrderDetail
+from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
+from app.models.sale_order_detail import SaleOrderDetail, de_pedido_presente
 from app.models.tb_customer import TBCustomer
 from app.models.tb_item import TBItem
 from app.models.tb_user import TBUser
@@ -158,7 +158,7 @@ def obtener_pedidos(
             and_(SaleOrderHeader.cust_id == TBCustomer.cust_id, SaleOrderHeader.comp_id == TBCustomer.comp_id),
         )
         .outerjoin(TBUser, SaleOrderHeader.user_id == TBUser.user_id)
-        .filter(SaleOrderHeader.export_id == 80)
+        .filter(SaleOrderHeader.export_id == 80, presente_en_gbp())
     )
 
     # Filtros
@@ -272,6 +272,7 @@ def obtener_pedidos(
             .filter(
                 and_(
                     SaleOrderDetail.soh_id == pedido.soh_id,
+                    de_pedido_presente(),
                     SaleOrderDetail.sod_superseded_at.is_(None),  # lines GBP replaced on re-save
                     func.coalesce(SaleOrderDetail.item_id, SaleOrderDetail.sod_item_id_origin).notin_(
                         [2953, 2954]
@@ -343,7 +344,7 @@ def obtener_estadisticas(db: Session = Depends(get_db), current_user: Usuario = 
     """Estadísticas de pedidos desde tb_sale_order_header"""
 
     base_query = db.query(SaleOrderHeader).filter(
-        and_(SaleOrderHeader.export_id == 80, SaleOrderHeader.export_activo == True)
+        and_(SaleOrderHeader.export_id == 80, SaleOrderHeader.export_activo == True, presente_en_gbp())
     )
 
     total_pedidos = base_query.count()
@@ -353,9 +354,10 @@ def obtener_estadisticas(db: Session = Depends(get_db), current_user: Usuario = 
         db.query(func.count(SaleOrderDetail.item_id))
         .filter(
             SaleOrderDetail.sod_superseded_at.is_(None),
+            de_pedido_presente(),
             SaleOrderDetail.soh_id.in_(
                 db.query(SaleOrderHeader.soh_id).filter(
-                    and_(SaleOrderHeader.export_id == 80, SaleOrderHeader.export_activo == True)
+                    and_(SaleOrderHeader.export_id == 80, SaleOrderHeader.export_activo == True, presente_en_gbp())
                 )
             ),
         )
@@ -387,7 +389,7 @@ def obtener_estadisticas(db: Session = Depends(get_db), current_user: Usuario = 
 
     ultima_sync = (
         db.query(func.max(SaleOrderHeader.soh_lastupdate))
-        .filter(and_(SaleOrderHeader.export_id == 80, SaleOrderHeader.export_activo == True))
+        .filter(and_(SaleOrderHeader.export_id == 80, SaleOrderHeader.export_activo == True, presente_en_gbp()))
         .scalar()
     )
 
@@ -415,6 +417,7 @@ def obtener_usuarios_disponibles(db: Session = Depends(get_db), current_user: Us
             and_(
                 SaleOrderHeader.export_id == 80,
                 SaleOrderHeader.export_activo == True,
+                presente_en_gbp(),
                 SaleOrderHeader.user_id.isnot(None),
             )
         )
@@ -443,6 +446,7 @@ def obtener_provincias_disponibles(db: Session = Depends(get_db), current_user: 
             and_(
                 SaleOrderHeader.export_id == 80,
                 SaleOrderHeader.export_activo == True,
+                presente_en_gbp(),
                 provincia_efectiva.isnot(None),
                 provincia_efectiva != "",
             )
@@ -467,7 +471,7 @@ def actualizar_bultos_domicilio(
     Actualiza número de bultos y tipo de domicilio para un pedido.
     Se guarda en override para usar en etiquetas.
     """
-    pedido = db.query(SaleOrderHeader).filter(SaleOrderHeader.soh_id == soh_id).first()
+    pedido = db.query(SaleOrderHeader).filter(SaleOrderHeader.soh_id == soh_id, presente_en_gbp()).first()
 
     if not pedido:
         raise HTTPException(404, f"Pedido {soh_id} no encontrado")
@@ -514,7 +518,7 @@ def actualizar_direccion_envio(
     deben usar los datos reales de TN/ERP cuando estén disponibles.
     """
     # Buscar el pedido
-    pedido = db.query(SaleOrderHeader).filter(SaleOrderHeader.soh_id == soh_id).first()
+    pedido = db.query(SaleOrderHeader).filter(SaleOrderHeader.soh_id == soh_id, presente_en_gbp()).first()
 
     if not pedido:
         raise HTTPException(404, f"Pedido {soh_id} no encontrado")
@@ -549,7 +553,7 @@ def eliminar_override_direccion(
     """
     Elimina el override de dirección de envío, volviendo a los datos originales.
     """
-    pedido = db.query(SaleOrderHeader).filter(SaleOrderHeader.soh_id == soh_id).first()
+    pedido = db.query(SaleOrderHeader).filter(SaleOrderHeader.soh_id == soh_id, presente_en_gbp()).first()
 
     if not pedido:
         raise HTTPException(404, f"Pedido {soh_id} no encontrado")
@@ -635,7 +639,7 @@ def generar_etiqueta_zpl(
                 SaleOrderHeader.bra_id == TiendaNubeOrder.bra_id,
             ),
         )
-        .filter(SaleOrderHeader.soh_id == soh_id)
+        .filter(SaleOrderHeader.soh_id == soh_id, presente_en_gbp())
         .first()
     )
 
@@ -651,6 +655,7 @@ def generar_etiqueta_zpl(
         .filter(
             and_(
                 SaleOrderDetail.soh_id == pedido.soh_id,
+                de_pedido_presente(),
                 SaleOrderDetail.sod_superseded_at.is_(None),
                 func.coalesce(SaleOrderDetail.item_id, SaleOrderDetail.sod_item_id_origin).notin_([2953, 2954]),
             )
