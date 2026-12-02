@@ -962,7 +962,7 @@ export default function MetricasML() {
           counts={facets?.vendedor_documentos}
           value={vendedores}
           variant={esFuera ? 'chips' : 'select'}
-          onChange={withReset((value) => setVendedores(value ? [value] : []))}
+          onChange={withReset(setVendedores)}
         />
       </div>
     </>

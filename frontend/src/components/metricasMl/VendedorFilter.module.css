@@ -17,3 +17,8 @@
 .compact {
   min-width: 0;
 }
+
+/* The checklist opens over the board's filters, at least as wide as its longest names. */
+.dropdown {
+  min-width: 260px;
+}

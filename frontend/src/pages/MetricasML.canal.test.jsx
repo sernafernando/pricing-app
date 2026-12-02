@@ -182,7 +182,7 @@ describe('MetricasML canal: the controls of each channel (README table)', () => 
     expect(screen.getByText('Solo resta en ventas ML.')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Por tipo de envío' })).getByText('· solo ventas ML')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Costo por fuera' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Vendedor')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Vendedor: / })).toBeInTheDocument();
   });
 
   it('ML shows no Costo, Empresa, Vendedor nor Canal column (as today)', async () => {
@@ -191,7 +191,7 @@ describe('MetricasML canal: the controls of each channel (README table)', () => 
 
     expect(screen.queryByRole('group', { name: 'Costo por fuera' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Empresa' })).toBeNull();
-    expect(screen.queryByLabelText('Vendedor')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Vendedor: / })).toBeNull();
     expect(screen.queryByRole('columnheader', { name: 'Canal' })).toBeNull();
     expect(screen.getByText('Tienda:')).toBeInTheDocument();
   });
@@ -218,25 +218,34 @@ describe('MetricasML canal: the controls of each channel (README table)', () => 
     expect(location()).toContain('empresas=Empresa+Norte');
   });
 
-  it('the Vendedor filter asks for one salesperson', async () => {
+  it('the Vendedor filter ticks one or several salespeople', async () => {
     await renderAt('?canal=todo');
-    const select = await screen.findByLabelText('Vendedor');
+    await userEvent.click(await screen.findByRole('button', { name: 'Vendedor: Todos los vendedores' }));
 
-    await userEvent.selectOptions(select, 'Vendedor Dos');
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Vendedor Dos/ }));
 
     await waitFor(() => expect(lastBoardParams()).toMatchObject({ canal: 'todo', vendedores: 'Vendedor Dos' }));
     expect(location()).toContain('vendedores=Vendedor+Dos');
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Vendedora Uno/ }));
+    await waitFor(() => expect(lastBoardParams()).toMatchObject({ vendedores: 'Vendedor Dos,Vendedora Uno' }));
   });
 });
 
 describe('MetricasML canal: C5 additions', () => {
-  it('Por fuera shows the salespeople with most documents as chips and filters by one', async () => {
+  it('Por fuera shows the salespeople with most documents as chips and filters by one or several', async () => {
     await renderAt('?canal=fuera');
     const group = await screen.findByRole('group', { name: 'Vendedores' });
 
     await userEvent.click(within(group).getByRole('button', { name: 'Vendedora Uno · 96' }));
 
     await waitFor(() => expect(lastBoardParams()).toMatchObject({ canal: 'fuera', vendedores: 'Vendedora Uno' }));
+    const segundo = within(group)
+      .getAllByRole('button')
+      .find((b) => b.getAttribute('aria-pressed') === 'false' && b.textContent !== 'Todos');
+    await userEvent.click(segundo);
+    const nombre = segundo.textContent.split(' · ')[0];
+    await waitFor(() => expect(lastBoardParams()).toMatchObject({ vendedores: `Vendedora Uno,${nombre}` }));
+    expect(location()).toContain('vendedores=Vendedora+Uno%2C');
   });
 
   it('Por fuera shows "Costo (Costo D)" from rows[].costo, and its label follows the cost selector', async () => {
