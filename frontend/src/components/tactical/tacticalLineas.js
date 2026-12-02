@@ -11,7 +11,7 @@
  * amount is split among the line's products (`REPARTOS`, '' until chosen).
  */
 
-import { ALCANCE_POR_TIENDA, tiendasDelContrato } from './tacticalTiendas';
+import { ALCANCE_INICIAL, ALCANCE_POR_TIENDA, alcanceDelContrato, mlSinTienda } from './tacticalTiendas';
 
 let siguienteId = 0;
 
@@ -243,6 +243,9 @@ export function problemaDe(form, lineas) {
   if (form.moneda === 'USD' && form.tcModo === 'fijo' && !(numeroDe(form.tipoCambio) > 0)) {
     return 'Completá el tipo de cambio fijo.';
   }
+  if (form.tipo === 'sell_out' && mlSinTienda(form.todasTiendas !== false, form.tiendaKeys ?? ALCANCE_INICIAL.tiendaKeys)) {
+    return 'Mercado Libre está tildado sin ninguna tienda: tildá Todas las tiendas oficiales o al menos una tienda.';
+  }
   if (!lineas.length) return 'Agregá al menos una línea antes de crear el tactical.';
   const faltan = (falta, que) => {
     const n = lineas.filter(falta).length;
@@ -339,9 +342,8 @@ export function cuerpoDe(form, lineas, gruposTiendas = [], alcancePorTienda = AL
     acumulable: form.acumulable,
     ...(alcancePorTienda
       ? {
-          todas_tiendas: form.todasTiendas !== false,
+          ...alcanceDelContrato(form.todasTiendas !== false, form.tiendaKeys ?? ALCANCE_INICIAL.tiendaKeys, gruposTiendas),
           tope_compartido: Boolean(form.topeCompartido),
-          tiendas: tiendasDelContrato(form.todasTiendas !== false, form.tiendaKeys ?? [], gruposTiendas),
         }
       : {}),
     nota: form.nota.trim() || null,

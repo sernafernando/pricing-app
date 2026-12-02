@@ -228,6 +228,9 @@ function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, 
  * @param {(key: string, width: number|null) => void} [props.onColumnResize] A grip moved (null: back to default).
  * @param {() => void} [props.onEndReached] A virtualized table calls it when its last rows come into view, once per
  *   `rows` (`useVirtualRows`): a page that loads its list in parts asks the next one.
+ * @param {'normal'|'dense'} [props.density] "Filas finas": `dense` gives thin rows (`useRowDensity`). Only spacing
+ *   changes; colors stay the theme's tokens. Unset, the table carries no density mark, so a page that marks a box
+ *   around it (Publicaciones ML's `tableDensity`) keeps deciding.
  */
 export default function TableShell({
   columns,
@@ -247,6 +250,7 @@ export default function TableShell({
   onEndReached,
   columnWidths,
   onColumnResize,
+  density,
 }) {
   const hasGroups = columns.some((column) => column.group);
   const scrollerStyle = offset ? { '--table-shell-offset': offset } : undefined;
@@ -330,7 +334,7 @@ export default function TableShell({
   };
 
   return (
-    <div ref={scrollerRef} className={styles.scroller} style={scrollerStyle} data-table-shell-scroller>
+    <div ref={scrollerRef} className={styles.scroller} style={scrollerStyle} data-table-shell-scroller data-density={density}>
       <table ref={tableRef} className={styles.table} style={tableStyle} aria-label={ariaLabel} data-virtual={virtual ? '' : undefined}>
         <colgroup>
           {columns.map((column, index) => (

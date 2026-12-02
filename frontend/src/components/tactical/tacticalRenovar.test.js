@@ -25,7 +25,7 @@ describe('renovacionDe', () => {
       acumulable: true,
       todasTiendas: true,
       topeCompartido: false,
-      tiendaKeys: [],
+      tiendaKeys: ['ml', 'tienda_nube', 'fuera'],
       nota: 'Acuerdo por mail',
     });
   });

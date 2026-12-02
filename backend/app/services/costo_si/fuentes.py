@@ -747,9 +747,10 @@ _TC_FECHAS_SQL = text("""
 """)
 
 # The product's active Compras sell ins with the Compras operations each one covers (its own and its linked ones), and
-# for one an invoice-based line generated, that line and its stored Alcance (what an override excludes it by).
+# for one an invoice-based line generated, that line and its stored Alcance (what an override excludes it by). The
+# item's own % (`sell_in_compra_items.porcentaje`, written by the bonus worker, sell in factura items) comes along.
 _SELL_IN_COMPRAS_SQL = text("""
-    SELECT c.id, c.tipo, c.porcentaje, ci.cantidad, ci.costo_base_unit, ci.monto_asignado,
+    SELECT c.id, c.tipo, c.porcentaje, ci.cantidad, ci.costo_base_unit, ci.monto_asignado, ci.porcentaje,
            array_remove(array_append(array_agg(cp.pedido_compra_id), c.bono_pedido_id), NULL) AS pedidos,
            b.id AS bono_id, b.alcance
     FROM sell_in_compras c
@@ -833,12 +834,16 @@ def tipo_cambio_de(
 
 
 def sell_ins_compras(db: Session, item_id: int) -> List[SellInCompras]:
-    """The product's active Compras sell ins as % of the net, with the operations they cover (one query)."""
+    """The product's active Compras sell ins as % of the net, with the operations they cover (one query). The item's
+    own % first (sell in factura items: a purchase mixing kinds, or a models bonus's own % per model, G1); without one,
+    the purchase's % for a % purchase, else its amount over the item's cost."""
     out: List[SellInCompras] = []
-    for cid, tipo, pct, cantidad, base, monto, pedidos, bono_id, alcance in db.execute(
+    for cid, tipo, pct, cantidad, base, monto, pct_item, pedidos, bono_id, alcance in db.execute(
         _SELL_IN_COMPRAS_SQL, {"i": item_id}
     ):
-        if tipo == "porcentaje" and pct is not None:
+        if pct_item is not None:
+            porcentaje = Decimal(pct_item)
+        elif tipo == "porcentaje" and pct is not None:
             porcentaje = Decimal(pct)
         elif cantidad and base:
             porcentaje = Decimal(monto) / (Decimal(cantidad) * Decimal(base)) * 100

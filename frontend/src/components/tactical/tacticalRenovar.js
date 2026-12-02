@@ -12,7 +12,7 @@
  */
 import { montosDeLinea } from '../tacticals/tacticalsFormat';
 import { alcanceDeLinea, nuevaLinea } from './tacticalLineas';
-import { seleccionDesdeDetalle } from './tacticalTiendas';
+import { alcanceDesdeDetalle } from './tacticalTiendas';
 
 /** A decimal from the API ("220.00", "3.5") as the screen types it ("220", "3,5"); empty when null. */
 const texto = (valor) => (valor == null ? '' : String(Number(valor)).replace('.', ','));
@@ -72,9 +72,8 @@ function valoresDe(tactical, gruposTiendas, conservar) {
       tipoCambio: texto(tactical.tipo_cambio),
       incluyeIva: tactical.incluye_iva,
       acumulable: tactical.acumulable,
-      todasTiendas: tactical.todas_tiendas !== false,
+      ...alcanceDesdeDetalle(tactical, gruposTiendas),
       topeCompartido: Boolean(tactical.tope_compartido),
-      tiendaKeys: seleccionDesdeDetalle(tactical, gruposTiendas),
       nota: tactical.nota ?? '',
     },
     lineas: [...porLinea.values()].map((hijos) => lineaDe(hijos, conservar, tactical.tipo)),

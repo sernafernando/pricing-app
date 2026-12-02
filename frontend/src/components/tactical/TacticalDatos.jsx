@@ -7,9 +7,10 @@
  * `form` holds the fields as typed; `onChange(cambios)` merges the changed ones; `onTipo(tipo)` switches the type.
  * `gruposTiendas` are clave-collapsed official stores (`tiendasActivas`: how many are active); `ejemploTope` and `topesLineas` (every line's cap) drive the live cap preview.
  */
+import { Fragment } from 'react';
 import { X } from 'lucide-react';
 import Seg from './Seg';
-import { ALCANCE_POR_TIENDA, CANALES_TACTICAL, esCanal, previewTope } from './tacticalTiendas';
+import { ALCANCE_INICIAL, ALCANCE_POR_TIENDA, CANALES_PICKER, ML, esCanal, previewTope } from './tacticalTiendas';
 import styles from './TacticalDatos.module.css';
 
 const TIPOS = [
@@ -39,7 +40,8 @@ export default function TacticalDatos({
   const usd = form.moneda === 'USD';
   const marcasElegidas = form.marcas ?? [];
   const todasTiendas = form.todasTiendas !== false;
-  const tiendaKeys = form.tiendaKeys ?? [];
+  const tiendaKeys = form.tiendaKeys ?? ALCANCE_INICIAL.tiendaKeys;
+  const conMl = tiendaKeys.includes(ML);
   const topeCompartido = Boolean(form.topeCompartido);
   const preview = previewTope({
     todasTiendas,
@@ -253,54 +255,52 @@ export default function TacticalDatos({
               <span className={styles.lbl} id="tactical-tiendas-label">
                 Tiendas donde aplica
               </span>
+              {/* Owner (2026-12-02): "ml, web, por fuera, y luego ml tiene el filtro de tienda dentro". */}
               <div className={styles.checks} role="group" aria-labelledby="tactical-tiendas-label">
-                <label className={styles.check}>
-                  <input
-                    type="checkbox"
-                    checked={todasTiendas}
-                    onChange={(e) =>
-                      onChange({
-                        todasTiendas: e.target.checked,
-                        tiendaKeys: e.target.checked
-                          ? tiendaKeys.filter((k) => CANALES_TACTICAL.some((c) => c.value === k))
-                          : tiendaKeys,
-                      })
-                    }
-                  />
-                  <span>Todas las tiendas oficiales</span>
-                </label>
-                {!todasTiendas &&
-                  gruposTiendas.map((g) => (
-                    <label key={g.value} className={styles.check}>
+                {CANALES_PICKER.map((c) => (
+                  <Fragment key={c.value}>
+                    <label className={styles.check}>
                       <input
                         type="checkbox"
-                        checked={tiendaKeys.includes(g.value)}
-                        onChange={() => toggleKey(g.value)}
+                        checked={tiendaKeys.includes(c.value)}
+                        onChange={() => toggleKey(c.value)}
                       />
-                      <span>{g.label}</span>
+                      <span>{c.label}</span>
                     </label>
-                  ))}
-                {!todasTiendas &&
-                  tiendaKeys
-                    .filter((k) => !esCanal(k) && !gruposTiendas.some((g) => g.value === k))
-                    .map((k) => (
-                      // A renewed store no group covers any more: shown so it can be kept or unticked, never dropped.
-                      <label key={k} className={styles.check}>
-                        <input type="checkbox" checked onChange={() => toggleKey(k)} />
-                        <span>{`Tienda ${k}`}</span>
-                      </label>
-                    ))}
-                {/* With every store the channels are already in (S2): they show only to narrow, as the stores do. */}
-                {!todasTiendas &&
-                  CANALES_TACTICAL.map((c) => (
-                  <label key={c.value} className={styles.check}>
-                    <input
-                      type="checkbox"
-                      checked={tiendaKeys.includes(c.value)}
-                      onChange={() => toggleKey(c.value)}
-                    />
-                    <span>{c.label}</span>
-                  </label>
+                    {c.value === ML && conMl && (
+                      <div className={styles.subChecks}>
+                        <label className={styles.check}>
+                          <input
+                            type="checkbox"
+                            checked={todasTiendas}
+                            onChange={(e) => onChange({ todasTiendas: e.target.checked })}
+                          />
+                          <span>Todas las tiendas oficiales</span>
+                        </label>
+                        {!todasTiendas &&
+                          gruposTiendas.map((g) => (
+                            <label key={g.value} className={styles.check}>
+                              <input
+                                type="checkbox"
+                                checked={tiendaKeys.includes(g.value)}
+                                onChange={() => toggleKey(g.value)}
+                              />
+                              <span>{g.label}</span>
+                            </label>
+                          ))}
+                        {!todasTiendas &&
+                          tiendaKeys
+                            .filter((k) => k !== ML && !esCanal(k) && !gruposTiendas.some((g) => g.value === k))
+                            .map((k) => (
+                              // A renewed store no group covers any more: shown so it can be kept or unticked.
+                              <label key={k} className={styles.check}>
+                                <input type="checkbox" checked onChange={() => toggleKey(k)} />
+                                <span>{`Tienda ${k}`}</span>
+                              </label>
+                            ))}
+                      </div>
+                    )}
+                  </Fragment>
                 ))}
               </div>
               <label className={`${styles.check} ${styles.topeToggle}`}>

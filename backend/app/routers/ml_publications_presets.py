@@ -1,4 +1,5 @@
-"""Router: Publicaciones ML and Métricas ML column layouts and presets (S2 storage, S3, S4; Métricas: L60/L61).
+"""Router: Publicaciones ML, Métricas ML and Tienda column layouts and presets (S2 storage, S3, S4; Métricas: L60/L61;
+Tienda: handoffs/tienda-a-pubml-plan.md P1).
 
 - `GET /ml-publications/layouts/{vista}`: the caller's layout of that view, `{columns, preset_activo_id}`; nulls
   when nothing is saved, and a remembered preset the caller can no longer see reads as null.
@@ -6,7 +7,8 @@
   of the same view the caller can see (404 otherwise). "Restablecer" = `{columns: null, preset_activo_id: null}`.
 - `GET /ml-publications/presets?vista=X`: the caller's personal presets plus every shared one of that view, shared
   first, then by name. `editable` = own personal, or shared and the caller has the view's shared presets' permission
-  (`ml_publicaciones.presets_compartidos`, or `ml_metricas.presets_compartidos` for `metricas`).
+  (`ml_publicaciones.presets_compartidos`, `ml_metricas.presets_compartidos` for `metricas`,
+  `tienda.presets_compartidos` for `tienda`).
 - `POST /ml-publications/presets` (201), `PUT /ml-publications/presets/{id}`, `DELETE /ml-publications/presets/{id}`
   (204). Another user's personal preset does not exist for the caller (404); a shared one is written only with
   the view's shared presets' permission (403). A name already used in that view by the same owner (personal) or by
@@ -14,7 +16,7 @@
   Deleting a preset nulls the layouts remembering it.
 
 Access to each view is its screen's: `PERMISOS_PUBLICACIONES_ML` for the Publicaciones ML views, `ml_metricas.ver` or
-`ventas_fuera.ver_metricas_pdf` for `metricas` (403); the `auditoria` view also needs
+`ventas_fuera.ver_metricas_pdf` for `metricas`, `productos.ver_tienda` for `tienda` (403); the `auditoria` view also needs
 `ml_publicaciones.ver_auditoria_stock`. Payloads are validated by `app.schemas.ml_publicaciones_presets`
 (422, nothing stored) and kept opaquely: the backend never interprets the saved filters.
 """
@@ -55,8 +57,21 @@ VISTA_METRICAS = "metricas"
 PERMISOS_METRICAS_ML = ["ml_metricas.ver", "ventas_fuera.ver_metricas_pdf"]
 PERMISO_PRESETS_COMPARTIDOS_METRICAS = "ml_metricas.presets_compartidos"
 
-# Every endpoint needs one of the two screens; each view then needs its own (`_check_vista`).
-screen_user = require_algun_permiso([*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML])
+# Tienda's product table (`/tienda`), opened with its route's permission.
+VISTA_TIENDA = "tienda"
+PERMISOS_TIENDA = ["productos.ver_tienda"]
+PERMISO_PRESETS_COMPARTIDOS_TIENDA = "tienda.presets_compartidos"
+
+# Each screen's views: the permissions that open them and the one that writes their shared presets. A view not
+# listed here is a Publicaciones ML one.
+_PANTALLAS = {
+    VISTA_METRICAS: (PERMISOS_METRICAS_ML, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
+    VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
+}
+_PUBLICACIONES_ML = (PERMISOS_PUBLICACIONES_ML, PERMISO_PRESETS_COMPARTIDOS)
+
+# Every endpoint needs one of the screens; each view then needs its own (`_check_vista`).
+screen_user = require_algun_permiso([*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML, *PERMISOS_TIENDA])
 
 
 def _tiene(db: Session, user: Usuario, codigo: str) -> bool:
@@ -70,9 +85,9 @@ def _forbidden(codigos: list[str]) -> Exception:
 
 
 def _check_vista(db: Session, user: Usuario, vista: str) -> None:
-    """A view, its layout and its presets need its screen: Métricas ML's for `metricas`, Publicaciones ML's for the
-    others; the Auditoría view also needs its own permission."""
-    screen = PERMISOS_METRICAS_ML if vista == VISTA_METRICAS else PERMISOS_PUBLICACIONES_ML
+    """A view, its layout and its presets need its screen: Métricas ML's for `metricas`, Tienda's for `tienda`,
+    Publicaciones ML's for the others; the Auditoría view also needs its own permission."""
+    screen = _PANTALLAS.get(vista, _PUBLICACIONES_ML)[0]
     if not PermisosService(db).tiene_algun_permiso(user, screen):
         raise _forbidden(screen)
     if vista == VISTA_AUDITORIA and not _tiene(db, user, PERMISO_AUDITORIA_STOCK):
@@ -81,7 +96,7 @@ def _check_vista(db: Session, user: Usuario, vista: str) -> None:
 
 def _permiso_compartidos(vista: str) -> str:
     """The permission that writes the shared presets of `vista`: each screen has its own."""
-    return PERMISO_PRESETS_COMPARTIDOS_METRICAS if vista == VISTA_METRICAS else PERMISO_PRESETS_COMPARTIDOS
+    return _PANTALLAS.get(vista, _PUBLICACIONES_ML)[1]
 
 
 def _check_compartidos(db: Session, user: Usuario, vista: str) -> None:
