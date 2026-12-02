@@ -32,13 +32,15 @@ def misma_cifra(guardado: Optional[Decimal], nuevo: Optional[Decimal]) -> bool:
 
 def mismo_costo(existente: Any, nuevo: Mapping[str, Any]) -> bool:
     """The stored row `existente` already holds the cost `nuevo` (the `CAMPOS_COSTO` a cron would write): same currency,
-    same rate (4 decimals, as stored) and the same unit cost up to the drift tolerance."""
+    same rate (4 decimals, as stored), and the same unit AND total cost up to the drift tolerance (a quantity change at
+    the same unit cost is a new total, never drift)."""
     if existente is None:
         return False
     return (
         existente.moneda_costo == nuevo["moneda_costo"]
         and _tc(existente.cotizacion_dolar) == _tc(nuevo["cotizacion_dolar"])
         and misma_cifra(existente.costo_unitario, nuevo["costo_unitario"])
+        and misma_cifra(existente.costo_total, nuevo["costo_total"])
     )
 
 

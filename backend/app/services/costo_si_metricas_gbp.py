@@ -109,7 +109,10 @@ WHERE m.id = v.id"""
 
 def _sql(tabla: str):
     ganancia, markup = _FORMULAS[tabla]
-    misma_cifra = deriva.sql_misma_cifra("m.costo_unitario", "n.unitario")
+    misma_cifra = (
+        f"{deriva.sql_misma_cifra('m.costo_unitario', 'n.unitario')}"
+        f" AND {deriva.sql_misma_cifra('m.costo_total', 'n.total')}"
+    )
     return text(_RECOSTEO.format(tabla=tabla, ganancia=ganancia, markup=markup, misma_cifra=misma_cifra)).bindparams(
         bindparam("its", type_=ARRAY(BigInteger)),
         bindparam("unitarios", type_=ARRAY(Numeric)),

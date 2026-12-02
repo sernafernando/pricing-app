@@ -949,3 +949,25 @@ def test_rule_a_bom_edited_after_the_sale_leaves_the_combo_sale(engine: Engine, 
     _guardar(db, cron)
 
     assert _costos_guardados(db, cron, venta) == previa
+
+
+@pytest.mark.parametrize("paso", ["cron", "seguimiento"])
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_quantity_change_at_the_same_unit_cost_rewrites_the_total(
+    engine: Engine, db: Session, cron, df_id, paso
+) -> None:
+    """The drift guard compares the whole cost, not only the unit one: the same unit cost on a line whose quantity
+    changed (1 -> 2) is a new total, written by the cron rerun and by the costo SI follow-up alike."""
+    (venta,) = _venta(engine, df_id, [{"item": NB, "precio": "30000"}])
+    _guardar(db, cron)
+    assert _fila(db, cron, venta).costo_total == NB_ARS * D
+    _run(engine, "UPDATE tb_item_transactions SET it_qty = 2 WHERE it_transaction = :t", t=venta)
+
+    if paso == "cron":
+        _guardar(db, cron)
+    else:
+        _recostear(db, cron, desde=date(2026, 10, 1))
+
+    fila = _fila(db, cron, venta)
+    assert fila.costo_total == 2 * NB_ARS * D
+    assert fila.costo_unitario * 2 == fila.costo_total
