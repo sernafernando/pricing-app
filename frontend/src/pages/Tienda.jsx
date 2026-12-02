@@ -224,11 +224,16 @@ export default function Tienda() {
   //  porque useTiendaData lo consume antes de este punto.)
   const puedeEditarPrecioGremioManual = tienePermiso('tienda.editar_precio_gremio_manual');
   const puedeEditarMarkupSugerido = tienePermiso('productos.gestionar_markups_tienda');
-  const puedeEditarWebTransf = tienePermiso('tienda.editar_precio_web_transf');
+  // The Web Transf. editor (click and W) opens with exactly what its save checks
+  // (PATCH /productos/{id}/web-transferencia: `productos.toggle_web_transferencia`).
+  const puedeEditarWebTransf = tienePermiso('productos.toggle_web_transferencia');
   const puedeMarcarColor = tienePermiso('productos.marcar_color');
   const puedeMarcarColorLote = tienePermiso('productos.marcar_color_lote');
   const puedeCalcularWebMasivo = tienePermiso('productos.calcular_web_masivo');
-  const puedeEditar = tienePermiso('tienda.editar_precio_gremio') || puedeEditarWebTransf || tienePermiso('productos.editar_precio_cuotas');
+  const puedeEditar =
+    tienePermiso('tienda.editar_precio_gremio') ||
+    tienePermiso('tienda.editar_precio_web_transf') ||
+    tienePermiso('productos.editar_precio_cuotas');
 
   // === ROW PANEL (new view, S11): the open row, its tab, and which side of the screen an edit started on ===
   const [panelItemId, setPanelItemId] = useState(null);
@@ -535,7 +540,7 @@ export default function Tienda() {
   // What the product cells read and call (components/tienda): the same state and `useTiendaPricing` functions for
   // every table that renders them.
   const cellCtx = {
-    puedeEditar, puedeMarcarColor, puedeEditarMarkupSugerido, puedeEditarPrecioGremioManual, user,
+    puedeEditar, puedeMarcarColor, puedeEditarMarkupSugerido, puedeEditarPrecioGremioManual, puedeEditarWebTransf, user,
     editandoMarkupSugerido, setEditandoMarkupSugerido, markupSugeridoTemp, setMarkupSugeridoTemp,
     iniciarEdicionMarkupSugerido, guardarMarkupSugerido,
     editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp,
@@ -1762,6 +1767,8 @@ export default function Tienda() {
             cargarStats();
           }}
           filtrosActivos={{
+            // The backend applies the Tienda list's own filters: the run covers exactly what the list shows.
+            vista: 'tienda',
             search: debouncedSearch,
             con_stock: filtroStock === 'con_stock' ? true : filtroStock === 'sin_stock' ? false : null,
             con_precio: filtroPrecio === 'con_precio' ? true : filtroPrecio === 'sin_precio' ? false : null,
@@ -1770,7 +1777,10 @@ export default function Tienda() {
             pmsSeleccionados,
             filtroRebate,
             filtroOferta,
-            filtroWebTransfFiltro,
+            // The modals read `filtroWebTransf` and `filtroTiendaNube`: under any other name they work over more
+            // products than the list shows.
+            filtroWebTransf: filtroWebTransfFiltro,
+            filtroTiendaNube,
             filtroMarkupClasica,
             filtroMarkupRebate,
             filtroMarkupOferta,
@@ -1801,7 +1811,7 @@ export default function Tienda() {
             pmsSeleccionados,
             filtroRebate,
             filtroOferta,
-            filtroWebTransfFiltro,
+            filtroWebTransf: filtroWebTransfFiltro,
             filtroTiendaNube,
             filtroMarkupClasica,
             filtroMarkupRebate,
