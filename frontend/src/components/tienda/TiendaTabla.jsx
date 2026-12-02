@@ -8,6 +8,7 @@
  * Everything here lives only while the new view is on: the old table asks for no layout and no presets.
  */
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Rows4 } from 'lucide-react';
 import { ColumnPicker, SplitPanelLayout, TableShell } from '../kit';
 import PresetMenu from '../publicacionesMl/presets/PresetMenu';
@@ -71,6 +72,8 @@ function abrirFila(producto, event, onAbrirFila) {
  * @param {import('react').ReactNode} [props.panel] The open row's panel (`TiendaPanel`), beside the table; none: closed.
  * @param {string|number} [props.filaPanel] The open row's `item_id`, marked as selected.
  * @param {(producto: object) => void} [props.onAbrirFila] A click on a row opens its panel.
+ * @param {HTMLElement|null} [props.herramientasEn] Where the page wants the tools (its toolbar, S10): they render
+ *   there through a portal; `null` while that place is not mounted yet; left out, they sit right above the table.
  *
  * The layout gets no `onClose`: Esc on the panel belongs to Tienda's keyboard hook alone (`useTiendaKeyboard`), which
  * knows the cell editors, the navigation and the page's modals. Two window listeners closing it would make one key's
@@ -78,7 +81,7 @@ function abrirFila(producto, event, onAbrirFila) {
  */
 export default function TiendaTabla({
   productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets,
-  onColumnasNavegables, onPresetPendiente, panel = null, filaPanel, onAbrirFila,
+  onColumnasNavegables, onPresetPendiente, panel = null, filaPanel, onAbrirFila, herramientasEn,
 }) {
   const layoutStore = useLayoutStore(TIENDA_VISTA);
   const presets = usePresets(TIENDA_VISTA);
@@ -107,8 +110,7 @@ export default function TiendaTabla({
     onColumnasNavegables?.(navegablesKey ? navegablesKey.split(',') : []);
   }, [navegablesKey, onColumnasNavegables]);
 
-  return (
-    <div className="tienda-tabla-nueva">
+  const herramientas = (
       <div className={styles.toolbar} role="toolbar" aria-label="Herramientas de la tabla">
         <PresetMenu
           presets={presets}
@@ -130,6 +132,11 @@ export default function TiendaTabla({
           Filas finas
         </button>
       </div>
+  );
+
+  return (
+    <div className="tienda-tabla-nueva">
+      {herramientasEn === undefined ? herramientas : herramientasEn && createPortal(herramientas, herramientasEn)}
       <SplitPanelLayout
         open={Boolean(panel)}
         panel={panel}
