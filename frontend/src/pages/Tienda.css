@@ -1942,3 +1942,47 @@
   border-bottom: 1px dashed var(--border-secondary);
 }
 
+
+/* ============================================
+   VISTA NUEVA ("Probar vista nueva", TiendaTabla)
+   ============================================ */
+
+/* TableShell owns the scroller: the wrapper only spaces it. */
+.tienda-tabla-nueva-container {
+  position: relative;
+  margin-bottom: 16px;
+}
+
+.results-info .tienda-vista-nueva-switch {
+  margin-left: auto;
+  margin-right: 16px;
+}
+
+/* The selection checkbox sits with the code in the pinned first column. */
+.tienda-tabla-nueva .tienda-tabla-codigo {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.tienda-tabla-nueva .tienda-tabla-check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+/* The color menu of Acciones opens over the rows below: its cell does not clip it and stacks above them. */
+.tienda-tabla-nueva td[data-column="acciones"] {
+  overflow: visible;
+}
+
+.tienda-tabla-nueva td[data-column="acciones"]:has(.color-dropdown) {
+  position: relative;
+  z-index: 3;
+}
+
+.tienda-tabla-nueva th .tienda-tabla-check {
+  margin-right: 8px;
+  vertical-align: middle;
+}
