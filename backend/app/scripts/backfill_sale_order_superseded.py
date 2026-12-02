@@ -13,10 +13,10 @@ set), sequential and rate-limited.
 
 - Dry-run (default) prints per order `bra/soh: lines, would_mark, already_marked, lineas_superan_total before->after`
   and the totals. It writes nothing.
-- `--apply` first copies the current flag and edit-tracking columns of every row it will touch (the lines it flags
+- `--apply` first copies the current flag, edit-tracking and sod_item_id_origin columns of every row it will touch (the lines it flags
   and the lines GBP returned) into `tb_sale_order_detail_superseded_backup_<YYYYMMDDHHMM>`, then writes one
   transaction per batch of orders.
-- `--rollback <table>` puts those four columns back from that backup. The backup table is kept.
+- `--rollback <table>` puts those five columns back from that backup. The backup table is kept.
 - Never deletes a row. An order whose read fails or returns no line of it (GBP purged it) is skipped untouched.
 
 NOT run in production as part of this change (pedidos-doblados S7): the owner decides when.
@@ -191,7 +191,7 @@ def _backup(db: Session, plans: Sequence[OrderPlan]) -> str:
         text(
             f"CREATE TABLE {table} (comp_id INTEGER NOT NULL, bra_id INTEGER NOT NULL, soh_id BIGINT NOT NULL, "
             "sod_id BIGINT NOT NULL, sod_superseded_at TIMESTAMP, sod_isediting BOOLEAN, sod_insertdate TIMESTAMP, "
-            "sod_lastupdate TIMESTAMP, PRIMARY KEY (comp_id, bra_id, soh_id, sod_id))"
+            "sod_lastupdate TIMESTAMP, sod_item_id_origin INTEGER, PRIMARY KEY (comp_id, bra_id, soh_id, sod_id))"
         )
     )
     touched = _touched(plans)
@@ -207,6 +207,7 @@ def _backup(db: Session, plans: Sequence[OrderPlan]) -> str:
                 SaleOrderDetail.sod_isediting,
                 SaleOrderDetail.sod_insertdate,
                 SaleOrderDetail.sod_lastupdate,
+                SaleOrderDetail.sod_item_id_origin,
             )
             .filter(
                 tuple_(
@@ -219,7 +220,7 @@ def _backup(db: Session, plans: Sequence[OrderPlan]) -> str:
             db.execute(
                 text(
                     f"INSERT INTO {table} VALUES (:comp_id, :bra_id, :soh_id, :sod_id, :sod_superseded_at, "
-                    ":sod_isediting, :sod_insertdate, :sod_lastupdate)"
+                    ":sod_isediting, :sod_insertdate, :sod_lastupdate, :sod_item_id_origin)"
                 ),
                 [dict(r._mapping) for r in rows],
             )
@@ -240,11 +241,12 @@ def _apply(db: Session, plans: Sequence[OrderPlan]) -> int:
 
 
 def rollback(db: Session, table: str) -> int:
-    """Put the flag and edit-tracking columns back from a backup table. Returns the rows restored."""
+    """Put the flag, edit-tracking and sod_item_id_origin columns back from a backup table. Returns the rows restored."""
     restored = db.execute(
         text(
             f"UPDATE tb_sale_order_detail d SET sod_superseded_at = b.sod_superseded_at, "
-            "sod_isediting = b.sod_isediting, sod_insertdate = b.sod_insertdate, sod_lastupdate = b.sod_lastupdate "
+            "sod_isediting = b.sod_isediting, sod_insertdate = b.sod_insertdate, sod_lastupdate = b.sod_lastupdate, "
+            "sod_item_id_origin = b.sod_item_id_origin "
             f"FROM {table} b WHERE d.comp_id = b.comp_id AND d.bra_id = b.bra_id AND d.soh_id = b.soh_id "
             "AND d.sod_id = b.sod_id"
         )

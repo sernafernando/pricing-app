@@ -30,14 +30,14 @@ SHAPE = [(11, 10), (12, 10), (13, 10), (14, 5), (15, 5)]
 OLD_FLAG = datetime(2026, 11, 1, 9, 0)
 
 
-def rec(soh_id, sod_id, item_id, qty, priority, editing=False, bra=BRA):
+def rec(soh_id, sod_id, item_id, qty, priority, editing=False, bra=BRA, origin=None):
     return {
         "comp_id": COMP,
         "bra_id": bra,
         "soh_id": soh_id,
         "sod_id": sod_id,
         "item_id": item_id,
-        "sod_item_id_origin": None,
+        "sod_item_id_origin": origin,
         "sod_qty": qty,
         "sod_price": 100,
         "sod_priority": priority,
@@ -47,7 +47,8 @@ def rec(soh_id, sod_id, item_id, qty, priority, editing=False, bra=BRA):
     }
 
 
-NEW = [rec(RESAVED, 110 + n, item, qty, n) for n, (item, qty) in enumerate(SHAPE, start=1)]
+# origin differs from the stored NULL, so a rollback must put sod_item_id_origin back too
+NEW = [rec(RESAVED, 110 + n, item, qty, n, origin=900 + n) for n, (item, qty) in enumerate(SHAPE, start=1)]
 GBP = {
     (BRA, RESAVED): NEW,
     (BRA, CLEAN): [rec(CLEAN, 201, 11, 2, 1), rec(CLEAN, 202, 12, 3, 2)],
@@ -125,7 +126,8 @@ def snapshot(engine) -> list[tuple]:
             tuple(r)
             for r in conn.execute(
                 text(
-                    "SELECT bra_id, soh_id, sod_id, sod_superseded_at, sod_isediting, sod_insertdate, sod_lastupdate "
+                    "SELECT bra_id, soh_id, sod_id, sod_superseded_at, sod_isediting, sod_insertdate, sod_lastupdate, "
+                    "sod_item_id_origin "
                     "FROM tb_sale_order_detail ORDER BY bra_id, soh_id, sod_id"
                 )
             )
