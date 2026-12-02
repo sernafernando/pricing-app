@@ -1,6 +1,7 @@
 """One-off backfill: flag the order lines GBP superseded before the sync learned to (sod_superseded_at).
 
-GBP re-saves an edited order with new line ids; the mirror kept both generations, so Preparación summed them. The
+GBP re-saves an edited order with new line ids (and drops the lines removed on edit); the mirror kept the old lines,
+so Preparación summed them. The
 sync now flags old lines as it goes (app/services/sale_orders/superseded.py); this script applies the same rule to the
 open orders already in the mirror: one `scriptSaleOrderDetail` read per order (`sohID` + `braID`, the full live line
 set), sequential and rate-limited.
@@ -51,15 +52,12 @@ from app.models.sale_order_detail import SaleOrderDetail
 from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.scripts.sync_sale_orders_all import fetch_order_detail, parse_dt
 from app.services.sale_orders.superseded import (
-    Line,
     OrderKey,
-    effective_item,
-    line_from_record,
     lines_exceed_total,
     lines_of_order,
     mark,
     refresh_returned,
-    superseded_by,
+    missing_from,
 )
 
 BACKUP_PREFIX = "tb_sale_order_detail_superseded_backup_"
@@ -109,9 +107,6 @@ def _plan(db: Session, key: OrderKey, soh_total, records: list[dict]) -> OrderPl
     rows = (
         db.query(
             SaleOrderDetail.sod_id,
-            SaleOrderDetail.item_id,
-            SaleOrderDetail.sod_item_id_origin,
-            SaleOrderDetail.sod_priority,
             SaleOrderDetail.sod_qty,
             SaleOrderDetail.sod_price,
             SaleOrderDetail.sod_superseded_at,
@@ -120,10 +115,7 @@ def _plan(db: Session, key: OrderKey, soh_total, records: list[dict]) -> OrderPl
         .all()
     )
     live = [r for r in rows if r.sod_superseded_at is None]
-    would_mark = superseded_by(
-        [Line(r.sod_id, effective_item(r.item_id, r.sod_item_id_origin), r.sod_priority) for r in live],
-        [line_from_record(r) for r in records],
-    )
+    would_mark = missing_from([r.sod_id for r in live], (int(r["sod_id"]) for r in records))
 
     def total(lines) -> Decimal:
         return sum((Decimal(str(r.sod_qty or 0)) * Decimal(str(r.sod_price or 0)) for r in lines), Decimal(0))
@@ -140,20 +132,23 @@ def _plan(db: Session, key: OrderKey, soh_total, records: list[dict]) -> OrderPl
 
 
 async def build_plans(db: Session, orders, sleep: float) -> list[OrderPlan]:
-    plans = []
+    """Read every order from GBP first, with no transaction open (the order list only read: its transaction ends
+    here), then plan each order against the local lines."""
+    db.rollback()
+    fetched: list[tuple[OrderKey, object, Optional[list[dict]], Optional[str]]] = []
     for n, (key, soh_total) in enumerate(orders):
         if n and sleep:
             await asyncio.sleep(sleep)
         try:
             records = lines_of_order(await fetch_order_detail(key[1], key[2]), key)
         except Exception as exc:  # noqa: BLE001 - any failure of the read means "do not touch this order"
-            plans.append(OrderPlan(key, skipped=f"read failed: {type(exc).__name__}"))
+            fetched.append((key, soh_total, None, f"read failed: {type(exc).__name__}"))
             continue
-        if not records:
-            plans.append(OrderPlan(key, skipped="read returned no line of the order"))
-            continue
-        plans.append(_plan(db, key, soh_total, records))
-    return plans
+        fetched.append((key, soh_total, records, None if records else "read returned no line of the order"))
+    return [
+        OrderPlan(key, skipped=skipped) if skipped else _plan(db, key, soh_total, records)
+        for key, soh_total, records, skipped in fetched
+    ]
 
 
 def _print(plans: Sequence[OrderPlan], applying: bool) -> None:

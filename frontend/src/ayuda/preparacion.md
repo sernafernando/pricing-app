@@ -52,7 +52,7 @@ Cada pestaña pide un permiso propio.
 Las pestañas Envíos Flex y Pistoleado piden que el operador se identifique con PIN.
 
 **Un pedido mostraba el doble de unidades (por ejemplo 4 + 4 en vez de 4), ¿por qué?**
-Cuando un pedido se vuelve a grabar en GBP, GBP crea las líneas de nuevo. Antes la app mostraba las líneas viejas junto a las nuevas. Ahora las viejas quedan marcadas como reemplazadas (no se borran) y no se suman.
+Cuando un pedido se vuelve a grabar en GBP, GBP crea las líneas de nuevo. Antes la app mostraba las líneas viejas junto a las nuevas. Ahora, cuando GBP devuelve el pedido, las líneas que ya no están en GBP (reemplazadas al regrabar o quitadas al editar) quedan marcadas (no se borran) y no se muestran ni se suman.
 
 **Asigné una logística masiva por error, ¿cómo la vuelvo atrás?**
 En Envíos Flex, **Masivas**, buscá la asignación y hacé clic en **Deshacer**. Las etiquetas que alguien cambió después de esa asignación no se tocan: se informan aparte. Necesitás el mismo permiso que para asignar logística.

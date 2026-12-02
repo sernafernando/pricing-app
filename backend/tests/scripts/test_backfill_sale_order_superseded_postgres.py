@@ -216,3 +216,30 @@ def test_bra_and_soh_limit_the_orders_read(engine, world, capsys):
     world.calls.clear()
     assert backfill.main(["--limit", "2", "--sleep", "0"]) == 0
     assert len(world.calls) == 2
+
+
+def test_line_removed_on_edit_is_marked_by_the_backfill(engine, world, monkeypatch):
+    """Owner L5 (rule 3): GBP's full read of the order (non-empty) no longer holds a line -> the backfill marks it."""
+    removed_on_edit = 880006
+    Session = sessionmaker(bind=engine)
+    with Session() as db:
+        db.add(SaleOrderHeader(comp_id=COMP, bra_id=BRA, soh_id=removed_on_edit, soh_total=Decimal("500"), ssos_id=20))
+        for sod_id, item in ((1, 11), (2, 12)):
+            db.add(
+                SaleOrderDetail(
+                    comp_id=COMP,
+                    bra_id=BRA,
+                    soh_id=removed_on_edit,
+                    sod_id=sod_id,
+                    item_id=item,
+                    sod_qty=1,
+                    sod_price=100,
+                    sod_priority=sod_id,
+                )
+            )
+        db.commit()
+    monkeypatch.setitem(GBP, (BRA, removed_on_edit), [rec(removed_on_edit, 1, 11, 1, 1)])
+
+    assert backfill.main(["--apply", "--bra", str(BRA), "--soh", str(removed_on_edit), "--sleep", "0"]) == 0
+
+    assert flagged(engine, removed_on_edit) == {2}
