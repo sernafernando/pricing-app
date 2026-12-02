@@ -4,7 +4,9 @@ A campaign without `tactical_id` stays global (pre-scope behaviour). With a tact
 `todas_tiendas` credits every sale of every channel: every ML sale with or without an official store, Por fuera,
 Tienda Nube and any channel added later (owner 2026-11-10: "Si es Todas las tiendas oficiales es todas las ventas de
 ese producto"); it is stored as that flag, never as a list of today's channels, so its channel rows do not matter.
-A narrowed tactical credits its listed official stores and `fuera` / `tienda_nube` only when those rows are listed.
+A narrowed tactical credits its listed official stores and `fuera` / `tienda_nube` only when those rows are listed;
+an `ml` row credits every ML sale, with or without an official store, and no channel it does not list (owner
+2026-12-02: "ml, web, por fuera, y luego ml tiene el filtro de tienda dentro").
 A tactical that predates the scope got todas, both rows and a shared cap from migration `20261107_tacticals_tiendas`. `tope_compartido` is independent: False means
 each target gets its own run of `tope.asignar` with the same cap numbers.
 """
@@ -34,7 +36,7 @@ class Scope:
     todas_tiendas: bool
     tope_compartido: bool
     oficiales: FrozenSet[int]
-    canales: FrozenSet[str]  # 'fuera' | 'tienda_nube'
+    canales: FrozenSet[str]  # 'ml' (every ML sale) | 'fuera' | 'tienda_nube'
 
 
 class _DeTactical(Protocol):
@@ -67,7 +69,7 @@ def scope_desde_tactical(tactical: Tactical) -> Scope:
     oficiales = frozenset(
         int(fila.store_id) for fila in tactical.tiendas if fila.tipo == "oficial" and fila.store_id is not None
     )
-    canales = frozenset(fila.tipo for fila in tactical.tiendas if fila.tipo in ("fuera", "tienda_nube"))
+    canales = frozenset(fila.tipo for fila in tactical.tiendas if fila.tipo in ("ml", "fuera", "tienda_nube"))
     return Scope(
         todas_tiendas=bool(tactical.todas_tiendas),
         tope_compartido=bool(tactical.tope_compartido),
@@ -81,7 +83,7 @@ def alcanza(scope: Optional[Scope], canal: str, store_id: Optional[int]) -> bool
     if scope is None or scope.todas_tiendas:
         return True  # every sale: every ML sale, an official store or not, and every channel
     if canal == "ml":
-        return store_id is not None and store_id in scope.oficiales
+        return "ml" in scope.canales or (store_id is not None and store_id in scope.oficiales)
     tipo = _CANAL_A_TIPO.get(canal)
     if tipo is None:
         return False
@@ -120,9 +122,10 @@ def tiendas_activas(db: Session) -> Set[int]:
 def contadores(scope: Scope, activas: Set[int]) -> Set[TargetKey]:
     """The cap counters a per-store scope has before any sale: each listed store (with every store, each active one
     plus the ML sales without one, and each channel) and each listed channel. A counter that already credited a sale counts too."""
-    keys: Set[TargetKey] = {(tipo, None) for tipo in scope.canales}
-    if scope.todas_tiendas:
+    keys: Set[TargetKey] = {(tipo, None) for tipo in scope.canales if tipo != "ml"}
+    if scope.todas_tiendas or "ml" in scope.canales:
         keys |= {("oficial", s) for s in activas} | {("sin_tienda", None)}
+    if scope.todas_tiendas:
         keys |= {(tipo, None) for tipo in _CANAL_A_TIPO.values()}
     else:
         keys |= {("oficial", s) for s in scope.oficiales}

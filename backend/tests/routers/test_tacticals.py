@@ -233,6 +233,31 @@ def test_store_scope_rules(client, productos, sell_out, db) -> None:
     assert "999" in _message(resp)
 
 
+def test_create_with_every_ml_sale_and_tienda_nube_but_not_outside_sales(client, productos, sell_out) -> None:
+    # Owner (2026-12-02): "ml, web, por fuera, y luego ml tiene el filtro de tienda dentro".
+    body = _body(todas_tiendas=False, tiendas=[{"tipo": "ml"}, {"tipo": "tienda_nube"}])
+
+    resp = client.post(BASE, json=body, headers=sell_out)
+
+    assert resp.status_code == 201, resp.text
+    creado = resp.json()
+    assert creado["tiendas"] == [{"tipo": "ml", "store_id": None}, {"tipo": "tienda_nube", "store_id": None}]
+    assert client.get(f"{BASE}/{creado['id']}", headers=sell_out).json()["tiendas"] == creado["tiendas"]
+
+
+def test_every_ml_sale_and_some_official_stores_at_once_is_refused(client, productos, sell_out, db) -> None:
+    from app.models.ml_tienda_oficial import MlTiendaOficial
+
+    db.add(MlTiendaOficial(store_id=57997, nombre="GaussOnline", clave="gauss", orden=1, activa=True))
+    db.flush()
+    body = _body(todas_tiendas=False, tiendas=[{"tipo": "ml"}, {"tipo": "oficial", "store_id": 57997}])
+
+    resp = client.post(BASE, json=body, headers=sell_out)
+
+    assert resp.status_code == 422
+    assert _message(resp) == "Con todas las tiendas de Mercado Libre no se listan tiendas oficiales sueltas"
+
+
 def test_a_busy_create_is_a_409_and_stores_nothing(client, productos, sell_out, monkeypatch, db) -> None:
     from app.models.tactical import Tactical
     from app.services.sell_out import campanas

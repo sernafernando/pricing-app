@@ -218,6 +218,8 @@ def _validar_tiendas(db: Session, data: TacticalIn) -> None:
         raise TacticalError("Con todas las tiendas no se listan tiendas oficiales sueltas")
     if not data.todas_tiendas and not oficiales and not canales:
         raise TacticalError("Elegí al menos una tienda oficial, Por fuera o Tienda Nube (o todas)")
+    if oficiales and any(t.tipo == "ml" for t in canales):
+        raise TacticalError("Con todas las tiendas de Mercado Libre no se listan tiendas oficiales sueltas")
     vistos_store: set[int] = set()
     vistos_canal: set[str] = set()
     for fila in data.tiendas:
