@@ -28,14 +28,12 @@ from typing import Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
+from types import SimpleNamespace
+
 from app.core.database import SessionLocal
 from app.services import ventas_gbp_costo_si as costo_si_gbp
+from app.services.ventas_fuera_gbp.lineas import FilaVenta, filas_de_lineas
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
-
-# A group line's product: GBP may leave `item_id` NULL and send it in `it_item_id_origin` (prod ct 938097), so the
-# group's cost reads the same coalesced item as every other join of the query; with `tit.item_id` each such line
-# counted as "a line without a product" (0) and the group was stored at cost 0.
-_ITEM_GRUPO = costo_si_gbp.GBP_ITEM.format(t="tit")
 
 
 # Constantes de filtrado (igual que en ventas_fuera_ml.py)
@@ -100,12 +98,10 @@ def get_vendedores_excluidos_str(db: Session) -> str:
     return ",".join(map(str, sorted(todos_excluidos)))
 
 
-def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Optional[list[int]] = None):
-    """
-    Obtiene todas las ventas fuera de ML con métricas ya calculadas.
-
-    `transacciones`: only these GBP transactions (`ct_transaction`), for the costo SI follow-up
-    (`costo_si.despues.metricas_fuera_tn`) that re-costs the stored rows of one product.
+def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Optional[list[int]] = None) -> list:
+    """The eligible GBP lines of por fuera documents (every filter of the metrics: df, sd, customer, salesperson,
+    excluded items, "envío" lines), one per `it_transaction` (the JOINs may fan out), each with its own amounts and
+    costo SI. `transacciones`: only these GBP transactions (`ct_transaction`).
     """
     vendedores_excluidos_str = get_vendedores_excluidos_str(db)
     vendedores_excluidos = [int(x) for x in vendedores_excluidos_str.split(",")]
@@ -113,41 +109,6 @@ def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
     item = costo_si_gbp.GBP_ITEM.format(t="tit")
     filtro = " AND tct.ct_transaction = ANY(:cts)" if transacciones is not None else ""
     query = text(f"""
-    WITH combo_precios AS (
-        -- Precio total del combo por transacción
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            tit.ct_transaction,
-            SUM(tit.it_price * tit.it_qty) AS precio_combo
-        FROM tb_item_transactions tit
-        INNER JOIN tb_commercial_transactions tct
-            ON tct.comp_id = tit.comp_id AND tct.ct_transaction = tit.ct_transaction
-        WHERE tit.it_isassociationgroup IS NOT NULL
-          AND tit.it_price IS NOT NULL AND tit.it_price > 0
-          AND tct.ct_date BETWEEN :from_date AND :to_date{filtro}
-        GROUP BY tit.it_isassociationgroup, tit.ct_transaction
-    ),
-    combo_costos AS (
-        -- Costo total del combo por transacción (con multiplicador 1.065)
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            tit.ct_transaction,
-            {
-        costo_si_gbp.suma_grupo(
-            costo_si_gbp.costo_unitario_ars(
-                "csc", _ITEM_GRUPO, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup", en_grupo=True
-            )
-            + " * 1.065 * tit.it_qty"
-        )
-    } AS costo_combo
-        FROM tb_item_transactions tit
-        INNER JOIN tb_commercial_transactions tct
-            ON tct.comp_id = tit.comp_id AND tct.ct_transaction = tit.ct_transaction
-        {costo_si_gbp.join("csc", _ITEM_GRUPO, "tct.ct_date::date")}
-        WHERE tit.it_isassociationgroup IS NOT NULL
-          AND tct.ct_date BETWEEN :from_date AND :to_date{filtro}
-        GROUP BY tit.it_isassociationgroup, tit.ct_transaction
-    )
     SELECT
         tit.it_transaction,
         tit.ct_transaction,
@@ -180,38 +141,22 @@ def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         -- IVA: Primero tb_tax_name, fallback productos_erp
         COALESCE(ttn.tax_percentage, pe.iva, 21.0) as iva_porcentaje,
 
-        -- Es combo?
-        CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN true ELSE false END as es_combo,
-        tit.it_isassociationgroup as combo_group_id,
+        -- How the line becomes a row (`ventas_fuera_gbp.lineas`): its own amounts and cost; a combo folds its block
+        tit.it_order,
+        tit.it_price,
+        COALESCE(tit.it_isassociationgroup, false) as en_grupo,
+        tit.it_priceofcost,
+        EXISTS (SELECT 1 FROM combo_componentes cc WHERE cc.combo_item_id = {item}) as es_item_combo,
+        tit.it_price as monto_unitario,
+        tit.it_price * tit.it_qty as monto_total,
 
-        -- Monto unitario (para combos usa precio_combo)
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN cp.precio_combo / NULLIF(tit.it_qty, 0)
-            ELSE tit.it_price
-        END as monto_unitario,
-
-        -- Monto total
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN cp.precio_combo
-            ELSE tit.it_price * tit.it_qty
-        END as monto_total,
-
-        -- Costo unitario: costo SI en pesos (costo_si.lote), con Costo D (x 1.065) encima
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN
-                {costo_si_gbp.costo_grupo("ccb")} / NULLIF(tit.it_qty, 0)
-            ELSE {
+        -- Costo SI en pesos (costo_si.lote), con Costo D (x 1.065) encima
+        {
         costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup")
-    } * 1.065
-        END as costo_unitario,
-
-        -- Costo total (con multiplicador 1.065)
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN {costo_si_gbp.costo_grupo("ccb")}
-            ELSE {
+    } * 1.065 as costo_unitario,
+        {
         costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup")
-    } * 1.065 * tit.it_qty
-        END as costo_total,
+    } * 1.065 * tit.it_qty as costo_total,
 
         -- Moneda del costo SI (owner L18) y cotización del día
         COALESCE(cs.costo_si_moneda, 'ARS') as moneda_costo,
@@ -235,8 +180,6 @@ def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
     LEFT JOIN tb_document_file tdf ON tdf.comp_id = tct.comp_id AND tdf.bra_id = tct.bra_id AND tdf.df_id = tct.df_id
     LEFT JOIN tb_item_taxes titx ON titx.comp_id = tit.comp_id AND titx.item_id = COALESCE(tit.item_id, tit.it_item_id_origin, tit.item_idfrompreinvoice)
     LEFT JOIN tb_tax_name ttn ON ttn.comp_id = tit.comp_id AND ttn.tax_id = titx.tax_id
-    LEFT JOIN combo_precios cp ON cp.group_id = tit.it_isassociationgroup AND cp.ct_transaction = tit.ct_transaction
-    LEFT JOIN combo_costos ccb ON ccb.group_id = tit.it_isassociationgroup AND ccb.ct_transaction = tit.ct_transaction
     {costo_si_gbp.join("cs", item, "tct.ct_date::date")}
     LEFT JOIN LATERAL (
         -- TC: the costo SI reader's own rate rule (one rate per row: the cost and cotizacion_dolar)
@@ -258,12 +201,6 @@ def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
                 ELSE COALESCE(ti.item_desc, '')
             END ILIKE '%envio%'
         )
-        -- Excluir componentes de combos (solo mostrar el item principal)
-        AND NOT (
-            COALESCE(tit.it_isassociation, false) = true
-            AND COALESCE(tit.it_order, 1) <> 1
-            AND tit.it_isassociationgroup IS NOT NULL
-        )
     ORDER BY tct.ct_date, tit.it_transaction
     """)
 
@@ -281,10 +218,46 @@ def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         },
     )
 
-    filas = result.fetchall()
-    costo_si_gbp.avisar_combos_parciales(db, filas, origen="ventas_fuera_ml")
+    vistas: set[int] = set()
+    lineas = []
+    for linea in result.fetchall():
+        if linea.it_transaction not in vistas:
+            vistas.add(linea.it_transaction)
+            lineas.append(linea)
+    return lineas
+
+
+def _fila(fila: FilaVenta) -> SimpleNamespace:
+    """A row to write: the describing line's columns with the row's amounts, cost and combo marks."""
+    return SimpleNamespace(
+        **{
+            **fila.linea._mapping,
+            "monto_total": fila.monto_total,
+            "monto_unitario": fila.monto_unitario,
+            "costo_total": fila.costo_total,
+            "costo_unitario": fila.costo_unitario,
+            "es_combo": fila.es_combo,
+            "combo_group_id": fila.linea.it_transaction if fila.es_combo else None,
+        }
+    )
+
+
+def filas_ventas_fuera_ml(db: Session, lineas: list) -> list[SimpleNamespace]:
+    """The rows of `lineas` (`ventas_fuera_gbp.lineas`): a combo is one row at the combo price, every other line its
+    own row; unknown costs and partly broken-down combos are logged."""
+    filas = [_fila(f) for f in filas_de_lineas(lineas)]
+    costo_si_gbp.avisar_combos_parciales(db, lineas, origen="ventas_fuera_ml")
     costo_si_gbp.avisar_costos_desconocidos(filas, origen="ventas_fuera_ml")
     return filas
+
+
+def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Optional[list[int]] = None):
+    """The rows the metrics store for the por fuera documents of the period (one per `it_transaction`).
+
+    `transacciones`: only these GBP transactions (`ct_transaction`), for the costo SI follow-up
+    (`costo_si.despues.metricas_fuera_tn`) that re-costs the stored rows of one product.
+    """
+    return filas_ventas_fuera_ml(db, obtener_lineas_fuera_ml(db, from_date, to_date, transacciones))
 
 
 def process_and_insert(db: Session, rows):
@@ -388,8 +361,8 @@ def process_and_insert(db: Session, rows):
                 "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
                 "ganancia": None if ganancia is None else Decimal(str(ganancia)),
                 "markup_porcentaje": Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None,
-                "es_combo": bool(row.es_combo) if row.es_combo is not None else False,
-                "combo_group_id": int(row.combo_group_id) if row.combo_group_id else None,
+                "es_combo": bool(row.es_combo),
+                "combo_group_id": row.combo_group_id,
             }
 
             if existente:
@@ -417,6 +390,10 @@ def process_and_insert(db: Session, rows):
     db.commit()
 
     return total_insertados, total_actualizados, total_errores
+
+
+def agregar(db: Session, from_date, to_date):
+    return process_and_insert(db, obtener_ventas_fuera_ml(db, from_date, to_date))
 
 
 def main():

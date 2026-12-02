@@ -722,11 +722,11 @@ def test_despues_recosts_only_the_product_lines_of_a_shared_invoice(engine: Engi
     assert otro not in {p["it_transaction"] for p in pasos}
 
 
-@pytest.mark.parametrize("cron,df_id", CANALES)
+@pytest.mark.parametrize("cron,df_id", [pytest.param(cron_tn, DF_TN, id="tienda_nube")])
 def test_despues_recosts_a_price_0_ungrouped_line_of_an_invoice_holding_the_product(
     engine: Engine, db: Session, cron, df_id
 ) -> None:
-    """The crons cost a price-0 line outside any GBP group as the sum of the invoice's ungrouped lines
+    """The Tienda Nube cron costs a price-0 line outside any GBP group as the sum of the invoice's ungrouped lines
     (`combo_costos` of `it_isassociationgroup = false`): it moves with the product's cost too."""
     _, cero = _venta(engine, df_id, [{"item": NB, "precio": "30000"}, {"item": MOUSE, "precio": "0"}], dia=DESPUES)
     _guardar(db, cron)
@@ -738,6 +738,19 @@ def test_despues_recosts_a_price_0_ungrouped_line_of_an_invoice_holding_the_prod
     nuevo = _cron(db, cron)[cero][1].quantize(Decimal("0.01"))
     assert nuevo != antes
     assert _fila(db, cron, cero).costo_total == nuevo
+
+
+def test_despues_a_price_0_ungrouped_fuera_line_keeps_its_own_cost(engine: Engine, db: Session) -> None:
+    """Live-GBP study §8: a por fuera $0 line outside any combo is its own row at its own costo SI (the free mouse
+    of a notebook sale), so a new cost of the notebook does not move it."""
+    cron, df_id = cron_fuera, DF_FUERA
+    _, cero = _venta(engine, df_id, [{"item": NB, "precio": "30000"}, {"item": MOUSE, "precio": "0"}], dia=DESPUES)
+    _guardar(db, cron)
+    _paso(engine, NB, "20", "USD", fecha="2026-10-04", orden=1)
+
+    _recostear(db, cron)
+
+    assert _fila(db, cron, cero).costo_total == (MOUSE_ARS * D).quantize(Decimal("0.01"))
 
 
 @pytest.mark.parametrize("cron,df_id", CANALES)
