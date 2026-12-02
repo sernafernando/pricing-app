@@ -86,6 +86,7 @@ class TestOneRowPerMla:
             sub_status=["out_of_stock"],
             listing_type_id="gold_pro",
             catalog_listing=True,
+            catalog_product_id="MLA61813247",
             logistic_type="fulfillment",
             official_store_id=2645,
             brand="TP-Link",
@@ -98,6 +99,7 @@ class TestOneRowPerMla:
         assert row["title"] == "Router" and row["thumbnail"] == "http://t/1.jpg" and row["permalink"] == "http://p/1"
         assert row["status"] == "active" and row["sub_status"] == ["out_of_stock"]
         assert row["listing_type_id"] == "gold_pro" and row["catalog_listing"] is True
+        assert row["catalog_product_id"] == "MLA61813247"
         assert row["logistic_type"] == "fulfillment" and row["is_full"] is True
         assert row["official_store_id"] == 2645 and row["ml_brand"] == "TP-Link"
         assert (row["family_id"], row["family_name"], row["user_product_id"]) == (7, "Archer", "MLAU1")

@@ -34,6 +34,15 @@ export function buildMlItemUrl(permalink) {
   return url.protocol === 'https:' && hostOk ? permalink : null;
 }
 
+/**
+ * The sellers list of an ML catalog product (`/p/{CATALOG_ID}/s`; no slug needed), only for a well-formed catalog id
+ * (`MLA` and digits): anything else is not handed to the side panel.
+ */
+export function buildMlCatalogSellersUrl(catalogProductId) {
+  if (typeof catalogProductId !== 'string' || !/^MLA\d+$/.test(catalogProductId)) return null;
+  return `https://www.${ML_HOST}/p/${catalogProductId}/s`;
+}
+
 export function isMlPanelAvailable() {
   return document.documentElement.dataset.mlPanel === '1';
 }

@@ -39,6 +39,19 @@ describe('sellInAPI', () => {
     expect(api.get).toHaveBeenCalledWith('/sell-in/compras/operaciones/16/productos');
   });
 
+  it("reads one operation's invoiced lines with the picked invoices and the line's bonus", () => {
+    sellInAPI.facturado(16, { facturas: [501, 502], bonoId: 9 });
+    expect(api.get).toHaveBeenCalledWith('/sell-in/compras/operaciones/16/facturado', {
+      params: { facturas: [501, 502], bono_id: 9 },
+      paramsSerializer: { indexes: null },
+    });
+    sellInAPI.facturado(17);
+    expect(api.get).toHaveBeenCalledWith('/sell-in/compras/operaciones/17/facturado', {
+      params: {},
+      paramsSerializer: { indexes: null },
+    });
+  });
+
   it('voids without a reason as an empty one', () => {
     sellInAPI.anular(5, '  ');
     expect(api.post).toHaveBeenCalledWith('/sell-in/compras/5/anular', { motivo: null });
