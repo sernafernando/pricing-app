@@ -3,7 +3,6 @@ TDD RED→GREEN — cron scripts use resolver_costos_envio_batch instead of raw 
 
 Scripts tested:
   - app.scripts.recalcular_markups_pricing  (main function)
-  - app.scripts.calcular_markups_rebate_oferta (calcular_markups function)
 
 Strategy: source-inspection tests. The scripts are not designed as importable modules
 with testable helper functions (they contain top-level __main__ guards and side-effectful
@@ -19,6 +18,8 @@ from __future__ import annotations
 
 import importlib
 import inspect
+
+import pytest
 
 
 def _load_script_source(dotted_name: str) -> str:
@@ -44,18 +45,9 @@ class TestRecalcularMarkupsPricingScriptUsesResolver:
         )
 
 
-class TestCalcularMarkupsRebateOfertaScriptUsesResolver:
-    """calcular_markups_rebate_oferta.py must use the batch resolver."""
-
-    def test_imports_resolver_costos_envio_batch(self):
-        import app.scripts.calcular_markups_rebate_oferta as mod
-
-        assert hasattr(mod, "resolver_costos_envio_batch"), (
-            "resolver_costos_envio_batch must be imported in calcular_markups_rebate_oferta"
-        )
-
-    def test_envio_real_by_item_in_source(self):
-        src = _load_script_source("app.scripts.calcular_markups_rebate_oferta")
-        assert "envio_real_by_item" in src, (
-            "envio_real_by_item not found in calcular_markups_rebate_oferta — batch resolver not used"
-        )
+def test_no_script_rewrites_stored_rebate_offer_markups_over_list_cost():
+    """The manual `calcular_markups_rebate_oferta` script priced the stored markup_rebate / markup_oferta over the ERP
+    list cost and overwrote what Publicaciones ML sorts by. `recalcular_markups_guardados` writes the same columns over
+    costo SI, so the script is gone (#2443)."""
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("app.scripts.calcular_markups_rebate_oferta")
