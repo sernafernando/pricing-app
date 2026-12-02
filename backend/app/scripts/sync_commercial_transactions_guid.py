@@ -192,7 +192,7 @@ def _tiene_flag(db: Session) -> bool:
 
 
 def decidir_borrados_en_gbp(
-    db: Session, data: list[dict], fecha_desde: datetime, fecha_hasta: datetime
+    db: Session, data: list[dict], fecha_desde: datetime, fecha_hasta: datetime, ultimo_devuelto: int | None = None
 ) -> list[DiaBorrados]:
     """Per day of the run, the local sale documents GBP's answer `data` no longer holds. Reads only.
 
@@ -202,6 +202,9 @@ def decidir_borrados_en_gbp(
       incremental sync inserted after GBP answered is not judged;
     - if more than `TOPE_BORRADOS_POR_DIA` of a day's sale documents would be flagged, nothing is flagged that day;
     - a flagged document GBP returned again goes to `desmarcar`.
+
+    `ultimo_devuelto`: the newest `ct_transaction` GBP returned, when `data` is only part of the answer (the dry-run
+    reads one day at a time); default: the newest in `data`.
     """
     devueltos: set[int] = set()
     dias_con_filas: set[date] = set()
@@ -215,7 +218,7 @@ def decidir_borrados_en_gbp(
     dias = [d for d in _dias_cubiertos(fecha_desde, fecha_hasta) if d in dias_con_filas]
     if not dias or not devueltos:
         return []
-    ultimo_devuelto = max(devueltos)
+    ultimo_devuelto = ultimo_devuelto or max(devueltos)
 
     flag = "borrado_en_gbp_at" if _tiene_flag(db) else "NULL::timestamp"
     filas = db.execute(
@@ -272,23 +275,33 @@ def marcar_borrados_en_gbp(db: Session, data: list[dict], fecha_desde: datetime,
 
 
 async def simular_borrados_en_gbp(db: Session, desde: date, hasta: date) -> list[DiaBorrados]:
-    """Dry-run of the flag: reads GBP one day at a time from `desde` to `hasta` and decides like a run covering that
-    day. Never writes: every transaction is `READ ONLY` and rolled back. A failed day is logged and skipped."""
-    resultado = []
+    """Dry-run of the flag: reads GBP one day at a time from `desde` to `hasta`, then decides each day like a run
+    covering it whose window ends at `hasta` (the newest document returned in the whole range bounds what is judged,
+    as today's newest does in a real run). Never writes: every transaction is `READ ONLY` and rolled back. A day GBP
+    failed to answer is logged and skipped."""
+    respuestas: list[tuple[datetime, datetime, list[dict]]] = []
     dia = desde
     while dia <= hasta:
         inicio = datetime.combine(dia, datetime.min.time())
         fin = datetime.combine(dia, datetime.max.time()).replace(microsecond=0)
         try:
             data = await _leer_gbp(inicio, fin)
-            db.rollback()
-            db.execute(text("SET TRANSACTION READ ONLY"))
-            resultado.extend(decidir_borrados_en_gbp(db, data, inicio, fin))
+            # only what the decision reads, so a long range stays small in memory
+            respuestas.append((inicio, fin, [{k: r.get(k) for k in ("ct_transaction", "ct_date")} for r in data]))
         except httpx.HTTPError as e:
             logger.error("[borrado_en_gbp] %s: GBP fallo, dia omitido: %s", dia.isoformat(), e)
+        dia += timedelta(days=1)
+    devueltos = [parse_int(r["ct_transaction"]) or 0 for _, _, data in respuestas for r in data]
+    ultimo_devuelto = max(devueltos, default=None)
+
+    resultado = []
+    for inicio, fin, data in respuestas:
+        try:
+            db.rollback()
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            resultado.extend(decidir_borrados_en_gbp(db, data, inicio, fin, ultimo_devuelto=ultimo_devuelto))
         finally:
             db.rollback()
-        dia += timedelta(days=1)
     return resultado
 
 

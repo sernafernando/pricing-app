@@ -270,3 +270,19 @@ def test_the_dry_run_lists_what_it_would_flag_per_day_and_writes_nothing(engine,
     ]
     assert [p["fromDate"] for p in pedidos] == ["2026-11-10 00:00:00", "2026-11-11 00:00:00"]
     assert flags(engine)[borrado] is False and flags(engine)[8501] is True
+
+
+def test_the_dry_run_judges_the_last_document_of_a_day_by_the_newest_one_of_the_whole_range(engine, db, monkeypatch):
+    """Like a real run, whose window ends today: a deleted document numbered after every one GBP still returns for
+    its own day is judged when GBP returns a newer document on a later day of the range."""
+    *vivos, ultimo = _dia_con_seis(engine, 8601)
+    siguiente = _dia_con_seis(engine, 8701, D11)
+    monkeypatch.setattr(
+        sync.httpx,
+        "AsyncClient",
+        _fake_gbp([gbp(ct, D10) for ct in vivos] + [gbp(ct, D11) for ct in siguiente], []),
+    )
+
+    dias = asyncio.run(sync.simular_borrados_en_gbp(db, date(2026, 11, 10), date(2026, 11, 11)))
+
+    assert [(d.dia, d.marcar) for d in dias] == [(date(2026, 11, 10), [ultimo]), (date(2026, 11, 11), [])]
