@@ -14,7 +14,7 @@ import {
 
 describe('markupTone', () => {
   // Same cut points the rentabilidad dashboards already use
-  // (`TabRentabilidad.jsx` getMarkupColor: <0 red, <3 orange, <6 yellow,
+  // (`TabRentabilidadFuera.jsx` getMarkupColor: <0 red, <3 orange, <6 yellow,
   // else green), with orange+yellow collapsed into one "low" amber.
   it('is negative below zero', () => {
     expect(markupTone(-0.1)).toBe('negative');

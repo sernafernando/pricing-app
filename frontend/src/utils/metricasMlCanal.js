@@ -25,10 +25,18 @@ export const ROW_CANAL_LABELS = { ml: 'ML', fuera: 'Por fuera', ambos: 'ML + fue
 
 const VER_ML = 'ml_metricas.ver';
 const VER_FUERA = 'ventas_fuera.ver_metricas_pdf';
+// The old ML dashboard's permissions (vpf-pdf-metricas L26 A): /dashboard-metricas-ml redirects to canal=ml, so its
+// viewers keep ML metrics, and with its own "ganancia" too they keep what it showed: the base margin (Total Gauss and
+// markup), never the rest of the profit view. The backend applies the same rule (`_margen_base`).
+const VER_DASHBOARD = 'ventas_ml.ver_dashboard';
+const GANANCIA_DASHBOARD = 'ventas_ml.ver_ganancia';
+
+/** Whether the viewer may read the ML channel: `ml_metricas.ver` or the old dashboard's `ventas_ml.ver_dashboard`. */
+export const puedeVerMl = (tienePermiso) => tienePermiso(VER_ML) || tienePermiso(VER_DASHBOARD);
 
 /** The channels a viewer may use, in the selector's order (S5): `tplink.solo` keeps ML only (403 elsewhere). */
 export function canalesPermitidos(tienePermiso, { tpSolo = false } = {}) {
-  const ml = tienePermiso(VER_ML);
+  const ml = puedeVerMl(tienePermiso);
   const fuera = !tpSolo && tienePermiso(VER_FUERA);
   return [ml && 'ml', fuera && 'fuera', ml && fuera && 'todo'].filter(Boolean);
 }
@@ -39,13 +47,22 @@ export function canalInicial(requested, permitidos) {
   return permitidos[0] ?? DEFAULT_CANAL;
 }
 
-/** Total Gauss, markup and cost figures of a channel (S6): each side needs its own profit permission. */
+/** The profit view of a channel (S6): each side needs its own profit permission. */
 export function margenPermitido(canal, tienePermiso) {
   const ml = tienePermiso('ml_metricas.ver_ganancia');
   const fuera = tienePermiso('ventas_fuera.ver_ganancia');
   if (canal === 'fuera') return fuera;
   if (canal === 'todo') return ml && fuera;
   return ml;
+}
+
+/**
+ * Total Gauss and markup of a channel: the profit view, or -- canal=ml only -- the old dashboard's pair
+ * `ventas_ml.ver_dashboard` + `ventas_ml.ver_ganancia` (no TP costs, ads, sell out nor margin sorts).
+ */
+export function margenBasePermitido(canal, tienePermiso) {
+  if (margenPermitido(canal, tienePermiso)) return true;
+  return canal === 'ml' && tienePermiso(VER_DASHBOARD) && tienePermiso(GANANCIA_DASHBOARD);
 }
 
 const capitalize = (text) => (text ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : '');
