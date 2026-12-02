@@ -1,0 +1,162 @@
+# ruff: noqa: F811 -- the imported pytest fixtures are test parameters
+"""metricas-fuera-iva (B): the Por fuera board also answers its Venta WITHOUT VAT, so the screen can show it by default.
+
+Owner, verbatim: "métricas por fuera, debe verse por default los precios sin IVA y con un botón ponerlos con IVA, pero
+la vista default debe verse sin IVA." The sin IVA Venta of a fuera line is its `precio` (the PDF's line total without
+VAT): additive fields next to the con IVA ones, which keep their meaning -- `rows[].gross_sin_iva` and `kpis.sin_iva`
+(`gross` with its delta and daily series, `ticket`, `sin_producto_monto`). Only with canal=fuera: ML has no sin IVA
+Venta, so canal=todo and canal=ml answer as before. Total Gauss, costs and markup never change (always sin IVA).
+
+Same seeded schema and helpers as `test_board_canal_postgres` (every document, product and amount INVENTED; "today"
+is 2026-09-30, the default period 2026-09-01..30)."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+
+import pytest
+
+from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa: F401 -- fixtures
+    CABLE,
+    MONITOR,
+    URL,
+    Ln,
+    _doc,
+    _env,
+    _get,
+    _libro,
+    _ml_sale,
+    _monitor,
+    _products,
+    _rows,
+    client,
+    conn,
+    db,
+    fuera_engine,
+)
+
+pytestmark = pytest.mark.postgres
+
+
+def _seed(db) -> None:
+    """Monitor (21%): 2 x 1000 on 09-10; Libro (10.5%): 2000 on 09-12; a cable without product (derived 21%) and a
+    freight whose derived rate is no legal AR rate (its con IVA Venta unknown) on 09-12; the comparison period (August)
+    sells one Monitor at 500."""
+    _products(db)
+    _doc(db, date(2026, 9, 10), "2420", [_monitor("2000", "1600", cantidad="2")])
+    _doc(db, date(2026, 9, 12), "2210", [_libro("2000", "1500")])
+    _doc(db, date(2026, 9, 12), "363", [Ln("300", "150", codigo=CABLE, articulo="Cable Ejemplo")])
+    _doc(db, date(2026, 9, 12), "1000", [Ln("700", "0", articulo="Flete Ejemplo")])
+    _doc(db, date(2026, 8, 20), "605", [_monitor("500", "400")])
+
+
+class TestRows:
+    def test_each_row_carries_its_venta_without_vat_next_to_the_one_with_vat(self, client, db):
+        _seed(db)
+
+        rows = _rows(_get(client, canal="fuera"))
+
+        assert {title: (row["gross"], row["gross_sin_iva"]) for title, row in rows.items()} == {
+            "Monitor Ejemplo 24": (2420.0, 2000.0),
+            "Libro Ejemplo": (2210.0, 2000.0),
+            "Cable Ejemplo": (363.0, 300.0),
+            # Its con IVA Venta is unknown (no legal rate to derive): the sin IVA one is known, it is the precio.
+            "Flete Ejemplo": (0.0, 700.0),
+        }
+
+    def test_total_gauss_costs_and_markup_are_the_same_figures_as_before(self, client, db):
+        """Calculations stay without VAT: the new field changes none of them (Monitor: 2000 - 1600 x 1.065)."""
+        _seed(db)
+
+        monitor = _rows(_get(client, canal="fuera"))["Monitor Ejemplo 24"]
+
+        assert (monitor["total_gauss"], monitor["markup_pct"], monitor["costo"]) == (296.0, 17.4, 1704.0)
+
+    def test_sort_by_the_venta_without_vat(self, client, db):
+        """sort=gross_sin_iva orders by the figure the column shows by default: Monitor (21%) sells more con IVA than
+        Libro (10.5%), Libro more sin IVA."""
+        _products(db)
+        _doc(db, date(2026, 9, 10), "1270.50", [_monitor("1050", "800")])
+        _doc(db, date(2026, 9, 11), "1215.50", [_libro("1100", "900")])
+
+        by_gross = [r["title"] for r in _get(client, canal="fuera", sort="gross", sort_dir="desc")["rows"]]
+        by_net = [r["title"] for r in _get(client, canal="fuera", sort="gross_sin_iva", sort_dir="desc")["rows"]]
+
+        assert by_gross == ["Monitor Ejemplo 24", "Libro Ejemplo"]
+        assert by_net == ["Libro Ejemplo", "Monitor Ejemplo 24"]
+        asc = [r["title"] for r in _get(client, canal="fuera", sort="gross_sin_iva", sort_dir="asc")["rows"]]
+        assert asc == ["Monitor Ejemplo 24", "Libro Ejemplo"]
+
+    def test_the_group_view_and_its_nodes_sum_the_venta_without_vat(self, client, db):
+        _seed(db)
+
+        grouped = _get(client, canal="fuera", group_by="group", dimension="marca")
+        nodes = _get(client, f"{URL}/group-nodes", canal="fuera", dimension="marca", path=json.dumps(["MARCAUNO"]))
+
+        by_brand = {row["title"]: row["gross_sin_iva"] for row in grouped["rows"]}
+        assert by_brand["MarcaUno"] == 2000.0
+        assert by_brand["MarcaDos"] == 2000.0
+        assert [(row["title"], row["gross_sin_iva"]) for row in nodes["rows"]] == [("Cat", 2000.0)]
+
+
+class TestKpis:
+    def test_the_strip_answers_facturado_and_ticket_without_vat(self, client, db):
+        """kpis.sin_iva.gross: 2000 + 2000 + 300 + 700 = 5000 against 500 in August (+900%); 4 documents -> ticket
+        1250. The con IVA KPI keeps its figure: 2420 + 2210 + 363 (the freight's is unknown)."""
+        _seed(db)
+
+        kpis = _get(client, canal="fuera")["kpis"]
+
+        assert kpis["gross"]["value"] == 4993.0
+        assert kpis["sin_iva"]["gross"]["value"] == 5000.0
+        assert kpis["sin_iva"]["gross"]["delta_pct"] == 900.0
+        assert kpis["sin_iva"]["ticket"]["value"] == 1250.0
+        assert kpis["total_gauss"]["value"] == 296.0 + 2000 - 1597.5 + 300 - 159.75
+
+    def test_the_daily_series_without_vat(self, client, db):
+        """The chart's series: one entry per day from date_from, like `kpis.gross.series`."""
+        _seed(db)
+
+        kpis = _get(client, canal="fuera")["kpis"]
+
+        series = kpis["sin_iva"]["gross"]["series"]
+        assert len(series) == len(kpis["gross"]["series"]) == 30
+        assert (series[9], series[11]) == (2000.0, 3000.0)
+        assert sum(series) == 5000.0
+        assert kpis["gross"]["series"][11] == 2573.0
+
+    def test_the_sin_producto_lines_amount_without_vat(self, client, db):
+        _seed(db)
+
+        kpis = _get(client, canal="fuera")["kpis"]
+
+        assert kpis["fuera"]["sin_producto"] == {"lineas": 2, "monto": 363.0}
+        assert kpis["sin_iva"]["sin_producto_monto"] == 1000.0
+
+    def test_filters_narrow_the_figures_without_vat_like_the_others(self, client, db):
+        _seed(db)
+
+        kpis = _get(client, canal="fuera", marcas="MarcaDos")["kpis"]
+
+        assert kpis["sin_iva"]["gross"]["value"] == 2000.0
+        assert kpis["sin_iva"]["sin_producto_monto"] == 0.0
+
+
+class TestOtherChannels:
+    def test_todo_answers_no_figure_without_vat(self, client, db):
+        """ML has no Venta without VAT: canal=todo keeps the figures it had, with no sin IVA field."""
+        _seed(db)
+        _ml_sale(db, MONITOR, "MLA9001", date(2026, 9, 5))
+
+        body = _get(client, canal="todo")
+
+        assert "sin_iva" not in body["kpis"]
+        assert all("gross_sin_iva" not in row for row in body["rows"])
+
+    def test_sort_by_the_venta_without_vat_is_422_outside_por_fuera(self, client, db):
+        for canal in ("ml", "todo"):
+            resp = client.get(URL, params={"canal": canal, "sort": "gross_sin_iva"})
+
+            assert resp.status_code == 422, canal
+            assert "gross_sin_iva" in resp.text

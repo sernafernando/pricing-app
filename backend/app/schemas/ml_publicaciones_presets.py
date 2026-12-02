@@ -7,6 +7,9 @@ leaves it out, and it is left out of what is stored and returned too, so those r
 are the page's URL search params as strings (at most 80, values up to 2000 chars), never the navigation ones
 (`vista`, `pagina`, `sel`, `tab`, `prod`); the backend stores them opaquely. A serialized payload over 32 KB is
 refused. Every violation is a 422 before anything is written.
+
+`opciones` (optional, metricas-fuera-iva) holds the view's display choices that are not columns: today only
+`con_iva` (Métricas' Por fuera "Con IVA" button). Like `widths`, a layout without it stores and returns no such key.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
+    StrictBool,
     StrictInt,
     StringConstraints,
     field_validator,
@@ -48,6 +52,15 @@ def _serialized_size(value: dict) -> int:
     return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
 
+class LayoutOpciones(BaseModel):
+    """A view's display choices kept with its layout: `con_iva` = Por fuera shows its Venta with VAT (default: without,
+    owner: "la vista default debe verse sin IVA")."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    con_iva: Optional[StrictBool] = None
+
+
 class ColumnLayout(BaseModel):
     """Which columns are shown, in what order and how wide (keys the frontend's column ids; a column without a
     width takes its default one)."""
@@ -57,6 +70,7 @@ class ColumnLayout(BaseModel):
     visibility: dict[Key, bool] = Field(max_length=MAX_COLUMN_ENTRIES)
     order: list[Key] = Field(max_length=MAX_COLUMN_ENTRIES)
     widths: Optional[dict[Key, Width]] = Field(default=None, max_length=MAX_COLUMN_ENTRIES)
+    opciones: Optional[LayoutOpciones] = None
 
     @field_validator("order")
     @classmethod
@@ -68,8 +82,9 @@ class ColumnLayout(BaseModel):
     @model_serializer(mode="wrap")
     def _without_absent_widths(self, handler: SerializerFunctionWrapHandler) -> dict:
         data = handler(self)
-        if data.get("widths") is None:
-            data.pop("widths", None)
+        for optional in ("widths", "opciones"):
+            if data.get(optional) is None:
+                data.pop(optional, None)
         return data
 
     @model_validator(mode="after")

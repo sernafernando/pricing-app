@@ -62,9 +62,11 @@ from app.services.ml_daily_metrics.kpi_strip import (
     BoardKpisWithAds,
     BoardPeriod,
     KpiMoney,
+    KpiSinIva,
     KpiAgeing,  # noqa: F401 -- part of this router's public surface (its tests import it from here)
     SellInOutFigures,
     build_board_kpis,
+    build_sin_iva_kpis,
     round_money,
     round_pp,
     sell_in_out_of,
@@ -320,6 +322,8 @@ class BoardFueraKpis(BoardKpisWithAds):
     gross: KpiMoneyPorCanal
     fuera: KpiFuera
     por_canal: Optional[KpiPorCanal] = None
+    # canal=fuera only (metricas-fuera-iva): the Venta-based figures without VAT, the screen's default.
+    sin_iva: Optional[KpiSinIva] = None
 
 
 class BoardFueraFacets(BoardFacets):
@@ -338,6 +342,8 @@ class BoardFueraRow(BoardRow):
 
     canal: str
     costo: Optional[float]
+    # canal=fuera only (metricas-fuera-iva): the row's Venta without VAT (the PDF lines' `precio`).
+    gross_sin_iva: Optional[float] = None
 
 
 class BoardFueraResponse(BoardResponse):
@@ -470,7 +476,7 @@ def board_filter(
         description="off | mla | todo: nada, sólo la publicidad de las MLA, o además la que ninguna publicación "
         "posee (Display, Brand Ads) en los totales de la vista sin filtros (requiere ml_metricas.ver_ganancia)",
     ),
-    sort: str = Query(default="gross", description=" | ".join(board.SORTS)),
+    sort: str = Query(default="gross", description=" | ".join(board.SORTS + board.FUERA_SORTS)),
     sort_dir: str = Query(default="desc", description="asc | desc"),
     canal: str = Query(
         default="ml",
@@ -498,7 +504,10 @@ def board_filter(
         raise HTTPException(status_code=422, detail=f"dimension inválida: {dimension!r}")
     if comparar_con not in board.COMPARE:
         raise HTTPException(status_code=422, detail=f"comparar_con inválido: {comparar_con!r}")
-    if sort not in board.SORTS:
+    if sort in board.FUERA_SORTS and canal != "fuera":
+        # Only the PDF lines have a Venta without VAT (metricas-fuera-iva).
+        raise HTTPException(status_code=422, detail=f"sort={sort} requiere canal=fuera")
+    if sort not in board.SORTS + board.FUERA_SORTS:
         raise HTTPException(status_code=422, detail=f"sort inválido: {sort!r}")
     if sort_dir not in ("asc", "desc"):
         raise HTTPException(status_code=422, detail=f"sort_dir inválido: {sort_dir!r}")
@@ -882,6 +891,8 @@ def build_board_response(
     body = response.model_dump()
     body["kpis"]["venta_desconocida_lineas"] = unknown
     body["kpis"]["fuera"] = _kpi_fuera(kpis_fuera, can_see_margin)
+    if kpis.gross_net is not None:
+        body["kpis"]["sin_iva"] = build_sin_iva_kpis(kpis, kpis_fuera.sin_producto_monto_net).model_dump()
     if split is not None:
         sums, series = split
         body["kpis"]["por_canal"] = {name: _kpi_canal(sums[name], can_see_margin) for name in ("ml", "fuera")}
@@ -904,6 +915,9 @@ def _fuera_row(item: dict, row: board.Row, can_see_margin: bool, *, group_view: 
     of its lines (the chosen `costo` for the fuera ones, the ML cost for the ML ones); null without the profit view
     (S6) and for a row without product."""
     item["canal"] = row.canal
+    if row.gross_net is not None:
+        # canal=fuera only: the Venta without VAT next to `gross` (metricas-fuera-iva).
+        item["gross_sin_iva"] = round_money(row.gross_net)
     sin_producto = not group_view and row.product_item_id < 0
     item["costo"] = round_money(row.costo) if can_see_margin and not sin_producto else None
 
