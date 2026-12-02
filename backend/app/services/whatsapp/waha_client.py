@@ -1,0 +1,67 @@
+"""Read-only WAHA client: GET only, never sends, marks read or changes a session.
+
+The API key travels in the `X-Api-Key` header only. Errors carry the status code (or the exception type) and nothing
+else: no URL, no body, no chained exception, so neither the key nor a customer's data can reach a log.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+from urllib.parse import quote
+
+import httpx
+
+LIDS_PAGE = 500
+
+
+class WahaError(Exception):
+    """A WAHA call failed: `what` names the call, `status` the HTTP code (None for a network error)."""
+
+    def __init__(self, what: str, *, status: Optional[int] = None, kind: Optional[str] = None) -> None:
+        self.what = what
+        self.status = status
+        super().__init__(f"WAHA {what}: HTTP {status}" if status is not None else f"WAHA {what}: {kind}")
+
+
+class WahaClient:
+    def __init__(
+        self, base_url: str, api_key: str, *, transport: Optional[httpx.BaseTransport] = None, timeout: float = 60.0
+    ) -> None:
+        self._http = httpx.Client(
+            base_url=base_url.rstrip("/"),
+            headers={"X-Api-Key": api_key, "Accept": "application/json"},
+            transport=transport,
+            timeout=timeout,
+        )
+
+    def close(self) -> None:
+        self._http.close()
+
+    def _get(self, what: str, path: str, params: dict[str, Any]) -> Any:
+        try:
+            response = self._http.get(path, params=params)
+        except httpx.HTTPError as exc:
+            raise WahaError(what, kind=type(exc).__name__) from None
+        if response.status_code != 200:
+            raise WahaError(what, status=response.status_code) from None
+        return response.json()
+
+    def messages_page(self, session: str, *, since: Optional[int], limit: int, offset: int) -> list[dict[str, Any]]:
+        """One page of every chat's messages, media not downloaded; `since` = epoch seconds (inclusive)."""
+        params: dict[str, Any] = {"limit": limit, "offset": offset, "downloadMedia": "false"}
+        if since is not None:
+            params["filter.timestamp.gte"] = since
+        return self._get("messages", f"/api/{quote(session)}/chats/all/messages", params) or []
+
+    def lids(self, session: str) -> dict[str, str]:
+        """WhatsApp's hidden ids (`…@lid`) to phone digits, every mapping the session knows."""
+        out: dict[str, str] = {}
+        offset = 0
+        while True:
+            page = self._get("lids", f"/api/{quote(session)}/lids", {"limit": LIDS_PAGE, "offset": offset}) or []
+            for row in page:
+                if row.get("lid") and row.get("pn"):
+                    out[row["lid"]] = row["pn"].split("@")[0]
+            if len(page) < LIDS_PAGE:
+                return out
+            offset += len(page)

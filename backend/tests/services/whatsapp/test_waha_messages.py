@@ -1,0 +1,136 @@
+"""Mapping a WAHA message to the row we store, and the read-only WAHA client."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from app.services.whatsapp.messages import map_message, unresolved_lids
+from app.services.whatsapp.waha_client import WahaClient, WahaError
+from tests.services.whatsapp import waha_payloads as p
+
+LID_TO_PHONE = {p.CUSTOMER_LID: p.CUSTOMER_PHONE}
+
+
+class TestMapMessage:
+    def test_inbound_text_on_a_lid_chat_is_keyed_by_the_customer_phone(self) -> None:
+        m = map_message(p.message("3EB0A1", ts=1796200000, text_len=12), LID_TO_PHONE)
+        assert m.waha_id == f"false_{p.CUSTOMER_LID}_3EB0A1"
+        assert (m.chat_key, m.peer_phone, m.chat_jid, m.is_group) == (
+            p.CUSTOMER_PHONE,
+            p.CUSTOMER_PHONE,
+            p.CUSTOMER_LID,
+            False,
+        )
+        assert (m.from_me, m.kind, m.body, m.ack, m.sender_jid) == (False, "conversation", "x" * 12, None, None)
+        assert m.ts == datetime.fromtimestamp(1796200000, UTC)
+        assert (m.has_media, m.media_mimetype, m.media_size, m.reply_to_waha_id) == (False, None, None, None)
+
+    def test_outbound_keeps_its_ack(self) -> None:
+        m = map_message(p.message("3EB0A2", from_me=True, ack=3), LID_TO_PHONE)
+        assert (m.from_me, m.ack) == (True, 3)
+
+    def test_media_keeps_metadata_only(self) -> None:
+        raw = p.message("3EB0A3", kind="imageMessage", mimetype="image/jpeg", file_length=129050, text_len=0)
+        m = map_message(raw, LID_TO_PHONE)
+        assert (m.kind, m.has_media, m.media_mimetype, m.media_size, m.body) == (
+            "imageMessage",
+            True,
+            "image/jpeg",
+            129050,
+            None,
+        )
+
+    def test_reply_points_to_the_quoted_message(self) -> None:
+        m = map_message(p.message("3EB0A4", kind="extendedTextMessage", reply_to="3EB0A1"), LID_TO_PHONE)
+        assert m.reply_to_waha_id == "3EB0A1"
+
+    def test_group_message_is_keyed_by_the_group_with_its_sender(self) -> None:
+        m = map_message(p.message("3EB0A5", chat=p.GROUP, participant=p.GROUP_MEMBER_LID), LID_TO_PHONE)
+        assert (m.chat_key, m.peer_phone, m.is_group, m.sender_jid) == (p.GROUP, None, True, p.GROUP_MEMBER_LID)
+
+    def test_a_lid_without_mapping_keeps_the_lid_as_key(self) -> None:
+        m = map_message(p.message("3EB0A6", chat=p.UNMAPPED_LID), LID_TO_PHONE)
+        assert (m.chat_key, m.peer_phone) == (p.UNMAPPED_LID, None)
+
+    def test_a_phone_jid_chat_needs_no_mapping(self) -> None:
+        m = map_message(p.message("3EB0A7", chat=f"{p.CUSTOMER_PHONE}@s.whatsapp.net"), {})
+        assert (m.chat_key, m.peer_phone) == (p.CUSTOMER_PHONE, p.CUSTOMER_PHONE)
+
+    def test_without_id_timestamp_or_chat_it_is_skipped(self) -> None:
+        for broken in ({**p.message("A"), "id": None}, {**p.message("B"), "timestamp": None}, {"id": "x"}):
+            assert map_message(broken, LID_TO_PHONE) is None
+
+    def test_unresolved_lids_lists_only_unknown_lid_chats(self) -> None:
+        page = [p.message("1"), p.message("2", chat=p.UNMAPPED_LID), p.message("3", chat=p.GROUP)]
+        assert unresolved_lids(page, LID_TO_PHONE) == {p.UNMAPPED_LID}
+
+
+def _client(handler) -> WahaClient:
+    return WahaClient("https://waha.test", "secret-key-123", transport=httpx.MockTransport(handler))
+
+
+class TestWahaClient:
+    def test_messages_page_is_a_get_with_the_key_in_the_header_only(self) -> None:
+        seen = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json=[p.message("1")])
+
+        page = _client(handler).messages_page("Ventas_General", since=1796000000, limit=1000, offset=2000)
+        assert len(page) == 1
+        req = seen[0]
+        assert req.method == "GET"
+        assert req.url.path == "/api/Ventas_General/chats/all/messages"
+        assert dict(req.url.params) == {
+            "limit": "1000",
+            "offset": "2000",
+            "downloadMedia": "false",
+            "filter.timestamp.gte": "1796000000",
+        }
+        assert req.headers["X-Api-Key"] == "secret-key-123"
+        assert "secret-key-123" not in str(req.url)
+
+    def test_first_page_without_since_has_no_timestamp_filter(self) -> None:
+        seen = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json=[])
+
+        _client(handler).messages_page("Ventas_General", since=None, limit=1000, offset=0)
+        assert "filter.timestamp.gte" not in dict(seen[0].url.params)
+
+    def test_lids_pages_until_a_short_page(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            offset = int(request.url.params["offset"])
+            full = [{"lid": f"{i}@lid", "pn": f"54911{i:08d}@c.us"} for i in range(offset, offset + 500)]
+            return httpx.Response(200, json=full if offset == 0 else p.LIDS)
+
+        lids = _client(handler).lids("Ventas_General")
+        assert len(lids) == 501
+        assert lids[p.CUSTOMER_LID] == p.CUSTOMER_PHONE
+
+    def test_close_releases_the_connection_pool(self) -> None:
+        client = _client(lambda r: httpx.Response(200, json=[]))
+        client.close()
+        assert client._http.is_closed
+
+    @pytest.mark.parametrize("status", [401, 500])
+    def test_an_http_error_says_only_the_status(self, status: int) -> None:
+        with pytest.raises(WahaError) as err:
+            _client(lambda r: httpx.Response(status, text="secret-key-123 echoed")).lids("Ventas_General")
+        assert str(err.value) == f"WAHA lids: HTTP {status}"
+        assert err.value.__cause__ is None
+
+    def test_a_network_error_says_only_its_type(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError(f"cannot reach {request.url} with secret-key-123")
+
+        with pytest.raises(WahaError) as err:
+            _client(handler).messages_page("Ventas_General", since=None, limit=10, offset=0)
+        assert str(err.value) == "WAHA messages: ConnectError"
+        assert err.value.__cause__ is None
