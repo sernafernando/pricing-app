@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { buildMlCatalogSellersUrl, isMlPanelAvailable, openInMlPanel } from '../../utils/mlSidePanel';
 
 const ROW = 'tr[data-clickable][data-row-key]';
 // An editable price of a row (PriceEditCell's button), in the order the columns show.
@@ -38,6 +39,8 @@ const FILTER_KEYS = {
 // The search inside a product filter dropdown (`ProductFiltersPanel`'s `data-filter-search`).
 const FILTER_SEARCH = '[data-filter-search]';
 const NO_ROW = 'Posicionate sobre una publicación (flecha abajo) para usar este atajo';
+const NO_EXTENSION =
+  'Alt+K abre el catálogo en el panel lateral: instalá la extensión ML Side Panel (o recargá la página)';
 
 function copyAction(event) {
   if (!event.ctrlKey) return null;
@@ -176,6 +179,9 @@ function moveFocus(event) {
  *   presence ones (Productos' Avanzados) (`onOpenFilter(name)`), as in Productos.
  * - r / w / o flip the focused row's product rebate, web transfer and "fuera de tarjetas" (`onToggleRow(key, 'rebate' |
  *   'web' | 'tarjetas')`), as in Productos.
+ * - Alt+K opens the focused publication's catalog sellers list (`/p/{CATALOG_ID}/s`, its `catalog_product_id`) in the
+ *   ML side panel extension (utils/mlSidePanel's `ml-open`); a toast says why when there is no row, no catalog or no
+ *   extension.
  * - Alt+V steps to the next mode of Productos' price columns (`onCycleMode()`: Normal, Cuotas, PVP), and Alt+R flips
  *   Productos' "Auto-recalcular" cuotas (`onToggleAutoRecalc()`), as in Productos.
  * - Shift+Up / Shift+Down move like the arrows and check the row moved to (`onExtendRow(key)`), as in Productos.
@@ -246,6 +252,33 @@ export default function usePublicacionesMLKeyboard({
         .writeText(text(codigo))
         .then(() => toast?.(`${label}: ${codigo}`))
         .catch(() => toast?.('No se pudo copiar al portapapeles', 'error'));
+    };
+
+    // Alt+K: the focused publication's catalog sellers list in the extension's side panel. The extension opens its panel
+    // from this keydown's user activation (content script -> background `sidePanel.open`), so a page without the
+    // extension gets a toast, never a new tab.
+    const openCatalog = () => {
+      const { findRow: find, showToast: toast } = props.current;
+      const key = focusedRow()?.dataset.rowKey;
+      if (key === undefined) {
+        toast?.(NO_ROW, 'error');
+        return;
+      }
+      const row = find?.(key);
+      if (!row) {
+        toast?.('Alt+K funciona en la vista Publicaciones', 'error');
+        return;
+      }
+      if (!isMlPanelAvailable()) {
+        toast?.(NO_EXTENSION, 'error');
+        return;
+      }
+      const url = buildMlCatalogSellersUrl(row.catalog_product_id);
+      if (!url) {
+        toast?.('La publicación no pertenece a un catálogo de Mercado Libre', 'error');
+        return;
+      }
+      openInMlPanel(url);
     };
 
     const handleKeyDown = (event) => {
@@ -333,6 +366,12 @@ export default function usePublicacionesMLKeyboard({
       if (event.altKey && !event.ctrlKey && !event.metaKey && FILTER_KEYS[event.code] && openFilter) {
         event.preventDefault();
         openFilter(FILTER_KEYS[event.code]);
+        return;
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === 'KeyK') {
+        event.preventDefault();
+        // A held key repeats: each repeat would reload the panel.
+        if (!event.repeat) openCatalog();
         return;
       }
       if (event.altKey && !event.ctrlKey && !event.metaKey && event.code === 'KeyR' && toggleAutoRecalc) {

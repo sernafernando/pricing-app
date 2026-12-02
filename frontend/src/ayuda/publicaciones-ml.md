@@ -195,6 +195,7 @@ Con el permiso **Ver mejores ofertas de todos los PMs** (`alertas.ver_mejores_of
 - **Mayús + clic**: abre las promociones de la publicación en el panel de vendedores.
 - Con el teclado, sobre la fila marcada: **Ctrl + Enter** abre la publicación en Mercado Libre, **Alt + Enter** o **Alt + Espacio** la abre en el panel de vendedores y **Mayús + Enter** o **Mayús + Espacio** abre sus promociones en el panel de vendedores. También figuran en la ayuda de atajos (**?**), en el grupo **Lista**.
 - Los tres atajos funcionan en cualquier parte de la fila (o con la fila marcada, desde el teclado) y abren en el panel lateral de Mercado Libre si tenés instalada la extensión; si no, en una pestaña nueva.
+- **Alt + K**, con la fila marcada: abre la lista de vendedores del catálogo de esa publicación (la página `/p/MLA…/s` de Mercado Libre) en el panel lateral de la extensión. Necesita la extensión instalada (no abre pestaña nueva): si falta, si la publicación no es de un catálogo o si no hay fila marcada, un aviso explica por qué. También figura en la ayuda de atajos (**?**), en el grupo **Lista**.
 
 ## Preguntas frecuentes
 

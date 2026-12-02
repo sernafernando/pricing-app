@@ -16,6 +16,7 @@ const ROWS = Array.from({ length: 15 }, (_, index) => ({
   item_id: `MLA${index + 1}`,
   titulo: `Publicación ${index + 1}`,
   link: { codigo: index === 1 ? null : `COD-${index + 1}` },
+  catalog_product_id: index === 0 ? 'MLA61813247' : null,
 }));
 const COLUMNS = [{ key: 'titulo', label: 'Título', render: (row) => row.titulo }];
 
@@ -733,5 +734,84 @@ describe('price cells, as in Productos: ←/→ across the prices, Home/End, Ent
     expect(row(1)).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(row(1)).not.toHaveFocus();
+  });
+});
+
+describe("Alt+K: the focused publication's catalog sellers list (/p/{CATALOG_ID}/s) in the ML side panel extension", () => {
+  // The extension's content script marks <html> and relays `ml-open` messages to the side panel (utils/mlSidePanel).
+  const withExtension = () => {
+    document.documentElement.dataset.mlPanel = '1';
+    return () => delete document.documentElement.dataset.mlPanel;
+  };
+  const panelOpens = () =>
+    vi.mocked(window.postMessage).mock.calls.filter(([message]) => message?.type === 'ml-open');
+
+  it('opens the catalog sellers page of the focused publication in the side panel', async () => {
+    const cleanup = withExtension();
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+    const showToast = vi.fn();
+    const user = userEvent.setup();
+    render(<Harness showToast={showToast} />);
+    await user.keyboard('{ArrowDown}{Alt>}k{/Alt}');
+    expect(panelOpens()).toEqual([
+      [{ type: 'ml-open', url: 'https://www.mercadolibre.com.ar/p/MLA61813247/s' }, window.location.origin],
+    ]);
+    expect(showToast).not.toHaveBeenCalled();
+    post.mockRestore();
+    cleanup();
+  });
+
+  it('says why it cannot: no focused row, a row outside the Publicaciones view, no catalog, no extension', async () => {
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const showToast = vi.fn();
+    const user = userEvent.setup();
+    const { unmount } = render(<Harness showToast={showToast} />);
+    await user.keyboard('{Alt>}k{/Alt}');
+    expect(showToast).toHaveBeenLastCalledWith('Posicionate sobre una publicación (flecha abajo) para usar este atajo', 'error');
+    // The first row has a catalog, but the extension is not there: nothing opens, not even a new tab.
+    await user.keyboard('{ArrowDown}{Alt>}k{/Alt}');
+    expect(showToast).toHaveBeenLastCalledWith(
+      'Alt+K abre el catálogo en el panel lateral: instalá la extensión ML Side Panel (o recargá la página)',
+      'error',
+    );
+    const cleanup = withExtension();
+    await user.keyboard('{ArrowDown}{Alt>}k{/Alt}');
+    expect(showToast).toHaveBeenLastCalledWith('La publicación no pertenece a un catálogo de Mercado Libre', 'error');
+    unmount();
+    render(<Harness showToast={showToast} rows={[]} />);
+    await user.keyboard('{ArrowDown}{Alt>}k{/Alt}');
+    expect(showToast).toHaveBeenLastCalledWith('Alt+K funciona en la vista Publicaciones', 'error');
+    expect(panelOpens()).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+    post.mockRestore();
+    open.mockRestore();
+    cleanup();
+  });
+
+  it('by the key, not the character a Mac types (Alt+K is ˚), and not while typing in a field', () => {
+    const cleanup = withExtension();
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+    render(<Harness />);
+    fireEvent.keyDown(screen.getByLabelText('Buscar'), { key: '˚', code: 'KeyK', altKey: true });
+    expect(panelOpens()).toEqual([]);
+    row(1).focus();
+    fireEvent.keyDown(row(1), { key: '˚', code: 'KeyK', altKey: true });
+    expect(panelOpens()).toHaveLength(1);
+    post.mockRestore();
+    cleanup();
+  });
+
+  it('leaves Ctrl+K to the bulk Calcular Web Transf., as before', async () => {
+    const cleanup = withExtension();
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+    const onBulkAction = vi.fn();
+    const user = userEvent.setup();
+    render(<Harness onBulkAction={onBulkAction} />);
+    await user.keyboard('{ArrowDown}{Control>}k{/Control}');
+    expect(onBulkAction).toHaveBeenCalledWith('web');
+    expect(panelOpens()).toEqual([]);
+    post.mockRestore();
+    cleanup();
   });
 });
