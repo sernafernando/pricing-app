@@ -559,6 +559,37 @@ describe('Editar (SISO S8)', () => {
     ]);
   });
 
+  it('an invoice line with items to review says how many, and saving sends its item list (sell in factura items)', async () => {
+    const user = userEvent.setup();
+    const factura = {
+      ...TACTICAL_REBATE.lineas[0],
+      alcance: 'factura',
+      marca: null,
+      modo_monto: 'porcentaje',
+      valor: '7',
+      pedido_compra_id: 9002,
+      pedido_numero: 'OC 12346',
+      grupos: [],
+      items: [{ item_id: 4509, porcentaje: '8', monto_unit: null, grupo: null, sin_descuento: false }],
+      items_sin_cargar: 2,
+      items_sin_porcentaje: 1,
+    };
+    conDetalle({ ...TACTICAL_REBATE, lineas: [factura] });
+    api.put.mockResolvedValue({ data: TACTICAL_REBATE });
+    renderAt('/sell-in/tactical/nuevo?tipo=sell_in&editar=1');
+
+    expect(await screen.findByText(
+      'Hay ítems para revisar en las facturas de este tactical: 2 ítems nuevos sin cargar, 1 sin % para costo SI.',
+    )).toBeInTheDocument();
+    await user.click(guardar());
+    await user.click(within(screen.getByRole('dialog', { name: '¿Guardar los cambios?' })).getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(api.put.mock.calls[0][1].lineas).toEqual([
+      expect.objectContaining({ alcance: 'factura', pedido_compra_id: 9002, grupos: [], items: [{ item_id: 4509, porcentaje: 8 }] }),
+    ]);
+  });
+
   it('a sell out loaded by mistake is saved as sell in, warning that the set al_cobro rate is discarded', async () => {
     const user = userEvent.setup();
     conDetalle({ ...TACTICAL_BPS, lineas: TACTICAL_BPS.lineas.map((l) => ({ ...l, tc_al_cobro: '1450.000000' })) });

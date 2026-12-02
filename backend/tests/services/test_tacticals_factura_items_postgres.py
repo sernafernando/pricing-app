@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.models.sell_in import SellInBonoMarca
 from app.schemas.sell_in_bonos import SellInBonoIn
 from app.services import tacticals as service
-from app.services.sell_in import bonos_crud
+from app.services.sell_in import bonos, bonos_crud
 from tests.services.sell._schema import throwaway_schema
 from tests.services.sell_in import _bono_world as bw
 from tests.services.test_tacticals_postgres import STUBS, TABLES, USUARIO, _install, _sql, _tactical
@@ -94,6 +94,22 @@ class TestCargaYLectura:
             (2270, None, Decimal("8.0000")),
             (2964, "Teclados", None),
         ]
+
+    def test_a_fixed_share_group_total_saves_its_shares_and_audits_them(self, db, engine) -> None:
+        """An `iguales` group total stores each member's share when saved; the audit row stays JSON (PR-B found a 500:
+        the stored share is a Decimal)."""
+        pedido = _pedido(engine)
+        grupos = [{"nombre": "Teclados", "tipo": "monto_total", "valor": "90", "reparto_criterio": "iguales"}]
+        items = [{"item_id": 2964, "grupo": "Teclados"}, {"item_id": 2270, "grupo": "Teclados"}]
+
+        service.crear(db, _tactical("sell_in", [_linea(pedido, grupos=grupos, items=items)]), USUARIO)
+
+        assert _sql(engine, "SELECT item_id, cuota FROM sell_in_bono_items ORDER BY item_id") == [
+            (2270, Decimal("45.00")),
+            (2964, Decimal("45.00")),
+        ]
+        [(nuevos,)] = _sql(engine, "SELECT valores_nuevos FROM auditoria WHERE tipo_accion = 'SELL_IN_BONO_CREADO'")
+        assert sorted(i["cuota"] for i in nuevos["items"]) == ["45.00", "45.00"]
 
     def test_every_other_line_reads_an_empty_list(self, db, engine) -> None:
         pedido = _pedido(engine)
@@ -241,3 +257,82 @@ class TestEdicion:
         cuerpo = bonos_crud.entrada_guardada(db, db.get(SellInBonoMarca, bono.id)).model_dump(exclude_unset=True)
         bonos_crud.editar_bono(db, bono.id, SellInBonoIn(**{**cuerpo, "porcentaje": Decimal("6")}), USUARIO)
         assert _sql(engine, "SELECT item_id, sin_descuento FROM sell_in_bono_items") == [(2964, True)]
+
+
+class TestItemsSinCargar:
+    """S5 (L3 "SI d. opción 2."): each invoice line counts its "Ítem nuevo sin cargar" (invoiced on its operation, or
+    its picked invoices, with no row in its list), so the tactical shows how many wait for a value; the read of many
+    tacticals stays a fixed number of queries (sell in factura items PR-B: `items_sin_cargar` batched)."""
+
+    A, B = 701, 702
+
+    def _operacion(self, engine: Engine) -> int:
+        """Invoice A: 2964 x10 and 2270 x5; invoice B: 950 x4."""
+        pedido = bw.pedido(engine, {2964: 10, 2270: 5, 950: 4}, date(2026, 10, 10))
+        with engine.begin() as conn:
+            for ct, fecha in ((self.A, date(2026, 10, 1)), (self.B, date(2026, 10, 5))):
+                conn.execute(
+                    text(
+                        "INSERT INTO pedido_compra_facturas (pedido_id, ct_transaction_id, fecha_factura, created_at) "
+                        "VALUES (:p, :c, :f, now())"
+                    ),
+                    {"p": pedido, "c": ct, "f": fecha},
+                )
+            for ct, item_id, cantidad in ((self.A, 2964, 10), (self.A, 2270, 5), (self.B, 950, 4)):
+                conn.execute(
+                    text(
+                        "INSERT INTO pedido_compra_lineas_facturadas_ct (pedido_id, ct_transaction_id, item_id, cantidad) "
+                        "VALUES (:p, :c, :i, :q)"
+                    ),
+                    {"p": pedido, "c": ct, "i": item_id, "q": cantidad},
+                )
+        return pedido
+
+    def _crear(self, db, engine, **cambios):
+        linea = _linea(self._operacion(engine), grupos=[], items=[{"item_id": 2964, "porcentaje": "8"}], **cambios)
+        return service.crear(db, _tactical("sell_in", [linea], fecha_desde=None, fecha_hasta=None), USUARIO)
+
+    def test_each_invoice_line_counts_its_items_without_a_row(self, db, engine) -> None:
+        todas = self._crear(db, engine)
+        solo_a = self._crear(db, engine, facturas_ct=[self.A])
+        sin_lista = service.crear(
+            db, _tactical("sell_in", [_linea(self._operacion(engine), grupos=[], items=[])]), USUARIO
+        )
+
+        [[uno], [dos], [tres]] = [t["lineas"] for t in service.serializar(db, [todas, solo_a, sin_lista])]
+
+        assert (uno["items_sin_cargar"], dos["items_sin_cargar"], tres["items_sin_cargar"]) == (2, 1, 0)
+
+    def test_each_invoice_line_counts_its_items_left_without_a_costo_si_percentage(self, db, engine) -> None:
+        """#2424 verify advisory: an amount line of a % purchase with no invoice price gets 0 % for costo SI and is
+        counted for review with the items "sin cargar"."""
+        pedido = bw.pedido(engine, {2964: 10, 2270: 5}, date(2026, 10, 10))
+        bw.set_importe(engine, pedido, 2964, "400.00", "USD")
+        bw.set_importe(engine, pedido, 2270, "0.00", "USD")
+        linea = _linea(pedido, grupos=[], items=[{"item_id": 2964}, {"item_id": 2270, "monto_unit": "3"}])
+        tactical = service.crear(db, _tactical("sell_in", [linea], fecha_desde=None, fecha_hasta=None), USUARIO)
+        tactical = service.aprobar(db, tactical.id, APROBADOR)  # a pending bonus applies nothing
+        db.commit()
+        bonos.reconciliar(db, bono_ids=[b.id for b in db.query(SellInBonoMarca)])
+        db.commit()
+
+        [linea] = service.serializar(db, [tactical])[0]["lineas"]
+
+        assert (linea["items_sin_cargar"], linea["items_sin_porcentaje"]) == (0, 1)
+
+    def test_reading_more_tacticals_does_not_read_the_invoices_more_times(self, db, engine) -> None:
+        from sqlalchemy import event
+
+        tacticals = [self._crear(db, engine, facturas_ct=[self.A]) for _ in range(3)]
+
+        def _contar(lote) -> int:
+            sentencias: list[str] = []
+            registrar = lambda *args: sentencias.append(args[2])  # noqa: E731
+            event.listen(engine, "before_cursor_execute", registrar)
+            try:
+                service.serializar(db, lote)
+            finally:
+                event.remove(engine, "before_cursor_execute", registrar)
+            return sum(1 for s in sentencias if "pedido_compra_lineas_facturadas_ct" in s)
+
+        assert _contar(tacticals) == _contar(tacticals[:1])
