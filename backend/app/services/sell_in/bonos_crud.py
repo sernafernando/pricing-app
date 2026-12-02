@@ -506,7 +506,10 @@ def _valores(db: Session, bono: SellInBonoMarca) -> dict:
         **valores,
         # An invoice bonus's item list (sell in factura items): before/after on every edit's audit row.
         "grupos": [{**g, "valor": _str(g["valor"])} for g in grupos],
-        "items": [{**i, "porcentaje": _str(i["porcentaje"]), "monto_unit": _str(i["monto_unit"])} for i in items],
+        "items": [
+            {**i, "porcentaje": _str(i["porcentaje"]), "monto_unit": _str(i["monto_unit"]), "cuota": _str(i["cuota"])}
+            for i in items
+        ],
         "modelos": [item_id for item_id, _, _ in modelos],
         "valores_modelos": [
             {"item_id": item_id, "monto_unit": _str(monto), "porcentaje": _str(porcentaje)}
