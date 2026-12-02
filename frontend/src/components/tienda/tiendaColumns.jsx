@@ -1,0 +1,82 @@
+/**
+ * The new Tienda table's columns (TableShell definitions). Every cell renders the same content component today's
+ * table renders (`TiendaCells`, `SugeridoCell`, ...), so both tables show and edit a row the same way. Column keys
+ * are the server sort keys (`orden_campos`), so a header click sorts through the page's own ordering handler.
+ */
+import {
+  DescripcionCell, CostoListaCell, CostoSiListaCell, ClasicaCell, WebTarjetaCell, CuotaCell,
+} from './TiendaCells';
+import { SugeridoCell } from './SugeridoCell';
+import { GremioCell } from './GremioCell';
+import { WebTransfCell } from './WebTransfCell';
+import { AccionesCell } from './AccionesCell';
+
+const CUOTAS = ['3', '6', '9', '12'];
+
+/**
+ * @param {object} ctx The page's cell context (see `Tienda.jsx` `cellCtx`) plus the table's own inputs:
+ *   `productos`, `productosSeleccionados`, `seleccionarTodos`, `toggleSeleccion` (useTiendaSelection),
+ *   `puedeVerWebTarjeta`, `vistaModoCuotas` and `vistaModoPrecioGremioUSD`.
+ */
+export function buildTiendaColumns(ctx) {
+  const {
+    productos, productosSeleccionados, seleccionarTodos, toggleSeleccion,
+    puedeVerWebTarjeta, vistaModoCuotas, vistaModoPrecioGremioUSD,
+  } = ctx;
+
+  const price = (key, header, group, render, width = 160) => ({ key, header, group, width, sortable: true, render });
+
+  // TableShell pins only its first column: the selection lives in the Código cell, pinned with it.
+  const codigo = {
+    key: 'codigo',
+    header: 'Código',
+    group: 'Producto',
+    // As wide as its longest code (packs end in "X5"): a code is never cut.
+    width: 150,
+    fit: true,
+    sortable: true,
+    headerControl: (
+      <input
+        type="checkbox"
+        aria-label="Seleccionar todos"
+        checked={productosSeleccionados.size === productos.length && productos.length > 0}
+        onChange={seleccionarTodos}
+        className="cursor-pointer tienda-tabla-check"
+      />
+    ),
+    render: (p) => (
+      <span className="tienda-tabla-codigo">
+        <input
+          type="checkbox"
+          aria-label={`Seleccionar ${p.codigo}`}
+          checked={productosSeleccionados.has(p.item_id)}
+          onChange={(e) => toggleSeleccion(p.item_id, e.shiftKey)}
+          onClick={(e) => e.stopPropagation()}
+          className="cursor-pointer tienda-tabla-check"
+        />
+        {p.codigo}
+      </span>
+    ),
+  };
+
+  return [
+    codigo,
+    { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} /> },
+    { key: 'marca', header: 'Marca', group: 'Producto', width: 100, sortable: true, render: (p) => p.marca },
+    { key: 'stock', header: 'Stock', group: 'Producto', width: 70, align: 'right', sortable: true, render: (p) => p.stock },
+    price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110),
+    price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
+    price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} />, 140),
+    price('precio_sugerido', 'Precio Sugerido', 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
+    price('precio_gremio', `Precio Gremio ${vistaModoPrecioGremioUSD ? 'USD' : 'ARS'}`, 'Lista', (p) => <GremioCell p={p} ctx={ctx} />, 160),
+    price('web_transf', 'Web Transf.', 'Web', (p) => <WebTransfCell p={p} ctx={ctx} />, 160),
+    // Same gate as today's table: without the permission the column does not exist.
+    ...(puedeVerWebTarjeta ? [price('web_tarjeta', 'Web Tarjeta', 'Web', (p) => <WebTarjetaCell p={p} ctx={ctx} />, 110)] : []),
+    // The page's Normal/Cuotas toggle adds the instalments until the column picker (P4) replaces it.
+    ...(vistaModoCuotas
+      ? CUOTAS.map((n) => price(`precio_${n}_cuotas`, `${n} Cuotas`, 'Cuotas', (p) => <CuotaCell p={p} ctx={ctx} cuotas={n} />, 120))
+      : []),
+    // Temporary: these buttons move to the row's panel (P6).
+    { key: 'acciones', header: 'Acciones', width: 230, render: (p) => <AccionesCell p={p} ctx={ctx} /> },
+  ];
+}
