@@ -37,6 +37,7 @@ describe('ShortcutsHelp', () => {
       'Ctrl+Enter',
       'Alt+Enter o Alt+Espacio',
       'Shift+Enter o Shift+Espacio',
+      'Alt+K',
       'Esc',
     ]);
     expect(termsOf('Precios de la fila')).toEqual(['→ o ←', 'Espacio', 'Tab o Shift+Tab', 'Esc']);
@@ -52,6 +53,11 @@ describe('ShortcutsHelp', () => {
     render(<ShortcutsHelp onClose={() => {}} />);
     expect(keysOf('Auditoría')).toEqual(['Alt+A']);
     expect(keysOf('Presencia (los Avanzados de Productos)')).toEqual(['Alt+C', 'Alt+F']);
+  });
+
+  it("lists Alt+K, the focused publication's catalog sellers in the side panel", () => {
+    render(<ShortcutsHelp onClose={() => {}} />);
+    expect(keysOf('Abrir los vendedores de su catálogo en el panel lateral (extensión)')).toEqual(['Alt+K']);
   });
 
   it("lists Productos' Ctrl+I, the focused row's product information", () => {

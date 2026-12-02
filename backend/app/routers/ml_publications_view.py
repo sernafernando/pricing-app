@@ -339,6 +339,8 @@ class ItemRowOut(BaseModel):
     # clasica | clasica_cofinanciada | cuotas_3 | cuotas_6 | cuotas_9 | cuotas_12, else ML's raw listing type
     listing_kind: Optional[str] = None
     catalog_listing: Optional[bool] = None
+    # ML's catalog product (MLA…) the listing belongs to; Alt+K opens its sellers list (/p/{id}/s) in the side panel
+    catalog_product_id: Optional[str] = None
     logistic_type: Optional[str] = None
     is_full: bool
     official_store_id: Optional[int] = None
