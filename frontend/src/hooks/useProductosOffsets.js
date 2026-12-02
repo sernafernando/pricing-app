@@ -23,7 +23,7 @@ export function getMarkupColor(markup) {
  * one today — see `costo_ppp_service.py`. Centralised here so callers never
  * need to know which keys need the `* 100` conversion.
  */
-const PPP_RATIO_KEYS = new Set(['mejor_oferta']);
+export const PPP_RATIO_KEYS = new Set(['mejor_oferta']);
 
 /**
  * Formats a PPP markup percent for display. `markupKey` selects whether the

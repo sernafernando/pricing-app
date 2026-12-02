@@ -1193,7 +1193,7 @@ describe('CS-13: sell in / sell out companion lines', () => {
     await waitFor(() => expect(screen.getByText('Producto Test')).toBeInTheDocument());
     expect(screen.getByText('USD $10.00').textContent).toBe('USD $10.00'); // the cost alone, one line (S10b)
     expect(screen.queryByText(/c\/ sell in/)).not.toBeInTheDocument(); // no cost nor markup c/ sell in
-    expect(screen.getByText('c/ SO: 25.25%')).toBeInTheDocument();
+    expect(screen.getByText('c/ SO: 25,25 %')).toBeInTheDocument();
   });
 
   it('a priced product without a cost reads "—" for its markup, never a figure, and no offset markup (§7, FE3)', async () => {

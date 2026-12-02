@@ -29,7 +29,7 @@ describe('SellInOutLine — sell out markup companion line (D1: markups over cos
           markupKey="clasica"
         />
       );
-      expect(screen.getByText('c/ SO: 25.25%')).toBeTruthy();
+      expect(screen.getByText('c/ SO: 25,25 %')).toBeTruthy();
       expect(screen.queryByText(/c\/ sell in/)).toBeNull();
       expect(screen.queryByText(/20\.50%/)).toBeNull();
       expect(screen.queryByText(/99\.00%/)).toBeNull();
@@ -47,7 +47,7 @@ describe('SellInOutLine — sell out markup companion line (D1: markups over cos
           markupKey="pvp_cuota_6"
         />
       );
-      expect(screen.getByText('c/ SO: 12.00%')).toBeTruthy();
+      expect(screen.getByText('c/ SO: 12,00 %')).toBeTruthy();
       expect(screen.queryByText(/c\/ sell/)).toBeNull();
     });
 
@@ -63,7 +63,7 @@ describe('SellInOutLine — sell out markup companion line (D1: markups over cos
           markupKey="mejor_oferta"
         />
       );
-      expect(screen.getByText('c/ SO: 35.50%')).toBeTruthy();
+      expect(screen.getByText('c/ SO: 35,50 %')).toBeTruthy();
       expect(screen.queryByText(/30\.00%/)).toBeNull();
     });
 
@@ -98,8 +98,8 @@ describe('SellInOutLine — sell out markup companion line (D1: markups over cos
           markupKey="clasica"
         />
       );
-      expect(screen.getByText('c/ SO: 12.00%').getAttribute('title')).toBe(
-        'Sell out por unidad: ARS $40.00 · Campañas: #3, #5'
+      expect(screen.getByText('c/ SO: 12,00 %').getAttribute('title')).toBe(
+        'Sell out por unidad: $ 40,00 · Campañas: #3, #5'
       );
     });
 
@@ -140,7 +140,7 @@ describe('SellInOutLine — sell out markup companion line (D1: markups over cos
           markupKey="clasica"
         />
       );
-      expect(screen.getByText('c/ SO: 14.00%')).toBeTruthy();
+      expect(screen.getByText('c/ SO: 14,00 %')).toBeTruthy();
       expect(screen.queryByText(/pendiente/)).toBeNull();
     });
 
@@ -188,6 +188,12 @@ describe('SellInOutLine — cap of a campaign', () => {
 
     expect(screen.getByText('#244 vendidas 60 / tope 62')).toBeInTheDocument();
     expect(screen.getByText('#250 vendidas 1 / tope 10')).toBeInTheDocument();
+  });
+
+  it('writes the units in es-AR', () => {
+    render(<SellInOutLine sellInOut={conTopes([tope({ tope_unidades: 1500, vendidas: 1200 })])} markupKey="gremio" />);
+
+    expect(screen.getByText('vendidas 1.200 / tope 1.500')).toHaveAttribute('title', 'Campaña #244: quedan 300 u con sell out');
   });
 
   it('adds nothing for an uncapped campaign', () => {
