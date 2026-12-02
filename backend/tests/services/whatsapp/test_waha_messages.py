@@ -59,6 +59,11 @@ class TestMapMessage:
         m = map_message(p.message("3EB0A7", chat=f"{p.CUSTOMER_PHONE}@s.whatsapp.net"), {})
         assert (m.chat_key, m.peer_phone) == (p.CUSTOMER_PHONE, p.CUSTOMER_PHONE)
 
+    @pytest.mark.parametrize("jid", ["120363000000000555@newsletter", "status@broadcast", "1234567890@broadcast"])
+    def test_a_channel_or_broadcast_chat_is_never_taken_as_a_phone(self, jid: str) -> None:
+        m = map_message(p.message("3EB0A9", chat=jid), {})
+        assert (m.chat_key, m.peer_phone, m.is_group) == (jid, None, False)
+
     def test_without_id_timestamp_or_chat_it_is_skipped(self) -> None:
         for broken in ({**p.message("A"), "id": None}, {**p.message("B"), "timestamp": None}, {"id": "x"}):
             assert map_message(broken, LID_TO_PHONE) is None
