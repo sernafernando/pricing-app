@@ -1,12 +1,52 @@
 import SellInOutLine from '../SellInOutLine';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { DollarSign, BarChart3, Check, X, RotateCcw } from 'lucide-react';
+import { sellOutTexto } from './tiendaCellUtils';
+import { CeldaFina } from './CeldaFina';
+
+/** "Filas finas": the price without IVA (ARS or USD) and its markup; c/IVA and c/ SO in the tooltip. */
+function GremioFina({ p, ctx }) {
+  const { puedeEditarPrecioGremioManual, iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta } = ctx;
+  const enUsd = vistaModoPrecioGremioUSD && dolarVenta;
+  const monto = (valor) => (enUsd
+    ? `U$S ${(valor / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    : `$ ${valor?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  const onClick = (e) => puedeEditarPrecioGremioManual && iniciarEdicionPrecioGremio(p, e);
+  if (!p.precio_gremio_sin_iva) {
+    return (
+      <CeldaFina
+        editable={puedeEditarPrecioGremioManual}
+        onClick={onClick}
+        detalle={[p.markup_gremio != null ? 'Sin costo en pesos: no se calcula' : 'Sin markup']}
+      >
+        <span className="text-muted">—</span>
+      </CeldaFina>
+    );
+  }
+  return (
+    <CeldaFina
+      markup={p.markup_gremio}
+      decimales={1}
+      editable={puedeEditarPrecioGremioManual}
+      onClick={onClick}
+      detalle={[
+        `${monto(p.precio_gremio_con_iva)} c/IVA`,
+        sellOutTexto(tiendaSellInOutDe(p.sell_in_out, 'gremio'), 'gremio'),
+        p.tiene_override_gremio && 'Precio manual',
+      ]}
+    >
+      {monto(p.precio_gremio_sin_iva)}
+      {p.tiene_override_gremio && <span className="manual-badge" aria-label="Precio manual">✏️</span>}
+    </CeldaFina>
+  );
+}
 
 /** Precio Gremio (ARS/USD): override mark, markup, c/ SO, and the edit by price or, with Ctrl+click, by markup. */
 export function GremioCell({ p, ctx }) {
   const {
-    puedeEditarPrecioGremioManual, editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp, guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, variosPorcentaje, iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta,
+    puedeEditarPrecioGremioManual, editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp, guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, variosPorcentaje, iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta, densa,
   } = ctx;
+  if (densa && !(editandoPrecioGremio === p.item_id && puedeEditarPrecioGremioManual)) return <GremioFina p={p} ctx={ctx} />;
   return (
     <>
       {editandoPrecioGremio === p.item_id  && puedeEditarPrecioGremioManual ? (

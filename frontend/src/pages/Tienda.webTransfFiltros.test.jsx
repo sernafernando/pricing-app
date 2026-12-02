@@ -109,6 +109,27 @@ describe('Web Transf. editor permission', () => {
     await click(precioWebNueva());
     expect(editorAbierto()).toBeNull();
   });
+
+  // "Filas finas" (merged from main) renders a dense cell with its own click: same gate.
+  const precioWebFina = () => document.querySelector('[data-column="web_transf"] .tienda-celda-fina');
+
+  it('with Filas finas on, the dense value is read only without the permission', async () => {
+    permisos.denegados = new Set(['productos.toggle_web_transferencia']);
+    localStorage.setItem('tienda.densidad', 'true');
+    await renderTienda({ vistaNueva: true });
+    await waitFor(() => expect(precioWebFina()).toBeTruthy());
+    expect(precioWebFina()).not.toHaveClass('editable-field');
+    await click(precioWebFina());
+    expect(editorAbierto()).toBeNull();
+  });
+
+  it('with Filas finas on and the permission, the dense value still opens the editor', async () => {
+    localStorage.setItem('tienda.densidad', 'true');
+    await renderTienda({ vistaNueva: true });
+    await waitFor(() => expect(precioWebFina()).toBeTruthy());
+    await click(precioWebFina());
+    expect(editorAbierto()).not.toBeNull();
+  });
 });
 
 describe('Calcular Web Transf. uses the list\'s filters', () => {

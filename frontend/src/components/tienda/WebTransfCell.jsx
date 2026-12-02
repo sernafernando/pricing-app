@@ -2,16 +2,60 @@ import PrecioTransfHint from '../PrecioTransfHint';
 import SellInOutLine from '../SellInOutLine';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { Pin } from 'lucide-react';
-import { getMarkupColor } from './tiendaCellUtils';
+import { getMarkupColor, sellOutTexto } from './tiendaCellUtils';
+import { CeldaFina } from './CeldaFina';
+
+/** The Tienda Nube prices of a row as tooltip lines ("Filas finas"). */
+function tiendaNubeDetalle(p) {
+  if (p.tn_has_promotion && p.tn_promotional_price) {
+    return [
+      `Tienda Nube: $${p.tn_promotional_price.toLocaleString('es-AR')} (promo)`,
+      p.tn_price && `Tienda Nube sin promo: $${p.tn_price.toLocaleString('es-AR')}`,
+    ];
+  }
+  return [p.tn_price && `Tienda Nube: $${p.tn_price.toLocaleString('es-AR')}`];
+}
+
+/** "Filas finas": the Web Transf. price and its live markup; "(+x%)", 🔒, 📌, Tienda Nube and c/ SO in the tooltip. */
+function WebTransfFina({ p, ctx }) {
+  const { iniciarEdicionWebTransf, puedeEditarWebTransf } = ctx;
+  // Same gate as the normal cell: without the save's permission the dense value is read only.
+  const onClick = puedeEditarWebTransf ? () => iniciarEdicionWebTransf(p) : undefined;
+  const editable = Boolean(puedeEditarWebTransf);
+  if (!p.participa_web_transferencia) {
+    return (
+      <CeldaFina editable={editable} onClick={onClick} detalle={['No participa', ...tiendaNubeDetalle(p)]}>
+        <span className="text-muted">-</span>
+      </CeldaFina>
+    );
+  }
+  return (
+    <CeldaFina
+      markup={p.markup_web_real || null}
+      editable={editable}
+      onClick={onClick}
+      detalle={[
+        `(+${p.porcentaje_markup_web}%)`,
+        p.preservar_porcentaje_web && '🔒 Porcentaje preservado en cambios masivos',
+        p.web_transf_sigue_clasica === false && 'Precio fijo: no sigue a la clásica',
+        ...tiendaNubeDetalle(p),
+        sellOutTexto(tiendaSellInOutDe(p.sell_in_out, 'web_transf'), 'web_transf'),
+      ]}
+    >
+      {p.precio_web_transferencia ? `$${p.precio_web_transferencia.toLocaleString('es-AR')}` : '-'}
+    </CeldaFina>
+  );
+}
 
 /** Web Transf.: the Tienda Nube price, live markup, 🔒, 📌, c/ SO and its editor (participa / % / 🔒 / Auto). */
 export function WebTransfCell({ p, ctx }) {
   const {
-    porcentajeTarjetaTn, editandoWebTransf, setEditandoWebTransf, webTransfTemp, setWebTransfTemp, guardarWebTransf, iniciarEdicionWebTransf,
+    porcentajeTarjetaTn, editandoWebTransf, setEditandoWebTransf, webTransfTemp, setWebTransfTemp, guardarWebTransf, iniciarEdicionWebTransf, densa,
     // Without `productos.toggle_web_transferencia` the price is read only (same gate as the W shortcut): exactly
     // what the save (PATCH /productos/{id}/web-transferencia) checks.
     puedeEditarWebTransf,
   } = ctx;
+  if (densa && editandoWebTransf !== p.item_id) return <WebTransfFina p={p} ctx={ctx} />;
   return (
     <>
       <div>

@@ -9,22 +9,59 @@ import {
 import { SugeridoCell } from './SugeridoCell';
 import { GremioCell } from './GremioCell';
 import { WebTransfCell } from './WebTransfCell';
-import { AccionesCell } from './AccionesCell';
 
 const CUOTAS = ['3', '6', '9', '12'];
 
 /**
+ * The price columns the keyboard walks (useTiendaKeyboard), by column key, with the name the keyboard edit starter
+ * (`useTiendaPricing.iniciarEdicionDesdeTeclado`) knows each one by. Costo and Costo SI are not navigable, like today.
+ */
+export const COLUMNAS_NAVEGABLES = {
+  precio_clasica: 'precio_clasica',
+  precio_sugerido: 'precio_sugerido',
+  precio_gremio: 'precio_gremio',
+  web_transf: 'precio_web_transf',
+  web_tarjeta: 'web_tarjeta',
+  ...Object.fromEntries(CUOTAS.map((n) => [`precio_${n}_cuotas`, `cuotas_${n}`])),
+};
+
+/** The keyboard's columns for the table's shown columns (picker order, hidden ones left out). */
+export function columnasNavegablesDe(columnasVisibles) {
+  return columnasVisibles.map((c) => COLUMNAS_NAVEGABLES[c.key]).filter(Boolean);
+}
+
+/**
  * @param {object} ctx The page's cell context (see `Tienda.jsx` `cellCtx`) plus the table's own inputs:
  *   `productos`, `productosSeleccionados`, `seleccionarTodos`, `toggleSeleccion` (useTiendaSelection),
- *   `puedeVerWebTarjeta`, `vistaModoCuotas` and `vistaModoPrecioGremioUSD`.
+ *   `puedeVerWebTarjeta`, `vistaModoPrecioGremioUSD`, `navegacion` (the keyboard's active cell,
+ *   `{itemId, columna}` or null) and `densa` ("Filas finas": each cell shows one line, its other lines in a
+ *   tooltip). Every column is returned; the column picker
+ *   (`layoutView`) decides which show, in which order and how wide. Keys are stable: saved layouts use them.
  */
 export function buildTiendaColumns(ctx) {
   const {
     productos, productosSeleccionados, seleccionarTodos, toggleSeleccion,
-    puedeVerWebTarjeta, vistaModoCuotas, vistaModoPrecioGremioUSD,
+    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, navegacion, densa,
   } = ctx;
 
-  const price = (key, header, group, render, width = 160) => ({ key, header, group, width, sortable: true, render });
+  // A navigable cell carries its keyboard column, and the active one says so (Tienda.css paints its cell and row).
+  // The wrapper is always there (`display: contents`), so moving the active cell never remounts a cell's content.
+  // "Filas finas" cells hold one inline line, so there the wrapper is a span; normal cells stack block lines.
+  const Marcador = densa ? 'span' : 'div';
+  const navegable = (key, render) => (p) => (
+    <Marcador
+      className="tienda-nav-cell"
+      data-nav-col={COLUMNAS_NAVEGABLES[key]}
+      data-celda-activa={
+        navegacion && navegacion.itemId === p.item_id && navegacion.columna === COLUMNAS_NAVEGABLES[key] ? '' : undefined
+      }
+    >
+      {render(p)}
+    </Marcador>
+  );
+  const price = (key, header, group, render, width = 160) => ({
+    key, header, group, width, sortable: true, render: COLUMNAS_NAVEGABLES[key] ? navegable(key, render) : render,
+  });
 
   // TableShell pins only its first column: the selection lives in the Código cell, pinned with it.
   const codigo = {
@@ -61,22 +98,18 @@ export function buildTiendaColumns(ctx) {
 
   return [
     codigo,
-    { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} /> },
+    { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} ctx={ctx} /> },
     { key: 'marca', header: 'Marca', group: 'Producto', width: 100, sortable: true, render: (p) => p.marca },
     { key: 'stock', header: 'Stock', group: 'Producto', width: 70, align: 'right', sortable: true, render: (p) => p.stock },
     price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110),
     price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
-    price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} />, 140),
+    price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} ctx={ctx} />, 140),
     price('precio_sugerido', 'Precio Sugerido', 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
     price('precio_gremio', `Precio Gremio ${vistaModoPrecioGremioUSD ? 'USD' : 'ARS'}`, 'Lista', (p) => <GremioCell p={p} ctx={ctx} />, 160),
     price('web_transf', 'Web Transf.', 'Web', (p) => <WebTransfCell p={p} ctx={ctx} />, 160),
-    // Same gate as today's table: without the permission the column does not exist.
+    // Same gate as today's table: without the permission the column does not exist (nor is it in the picker).
     ...(puedeVerWebTarjeta ? [price('web_tarjeta', 'Web Tarjeta', 'Web', (p) => <WebTarjetaCell p={p} ctx={ctx} />, 110)] : []),
-    // The page's Normal/Cuotas toggle adds the instalments until the column picker (P4) replaces it.
-    ...(vistaModoCuotas
-      ? CUOTAS.map((n) => price(`precio_${n}_cuotas`, `${n} Cuotas`, 'Cuotas', (p) => <CuotaCell p={p} ctx={ctx} cuotas={n} />, 120))
-      : []),
-    // Temporary: these buttons move to the row's panel (P6).
-    { key: 'acciones', header: 'Acciones', width: 230, render: (p) => <AccionesCell p={p} ctx={ctx} /> },
+    // Off by default (TiendaTabla's picker defaults): the picker turns them on.
+    ...CUOTAS.map((n) => price(`precio_${n}_cuotas`, `${n} Cuotas`, 'Cuotas', (p) => <CuotaCell p={p} ctx={ctx} cuotas={n} />, 120)),
   ];
 }

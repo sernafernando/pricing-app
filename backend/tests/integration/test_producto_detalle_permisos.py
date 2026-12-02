@@ -2,7 +2,7 @@
 GET /productos/{id}/detalle gates each block of fields by the same permission
 the product info modal uses to show it:
 
-- productos.ver_info_basica   -> identity fields + who/when last modified
+- productos.ver_info_basica   -> identity fields + who/when last modified + the PM of its (marca, categoria)
 - productos.ver_info_pricing  -> costs, exchange rate, shipping, prices, markups
 - productos.ver_info_compras  -> ultimas_compras
 
@@ -20,6 +20,7 @@ import pytest
 
 from app.models.commercial_transaction import CommercialTransaction
 from app.models.item_transaction import ItemTransaction
+from app.models.marca_pm import MarcaPM
 from app.models.permiso import Permiso, UsuarioPermisoOverride
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tb_supplier import TBSupplier
@@ -247,6 +248,41 @@ def test_user_override_revokes_a_block_the_role_has(client, db, active_user, gra
     _assert_pricing(data, False)
     _assert_basic(data, True)
     _assert_compras(data, True)
+
+
+def _asignar_pm(db, usuario, marca="MARCA", categoria="categoria") -> None:
+    """The PM assignment of the product's (marca, categoria) pair, cased unlike the product (the PM filter ignores case)."""
+    db.add(MarcaPM(marca=marca, categoria=categoria, usuario_id=usuario.id))
+    db.commit()
+
+
+def test_basica_sees_the_pm_of_the_products_brand_and_category(
+    client, db, active_user, admin_user, rol_ventas, grant_permiso, producto
+):
+    grant_permiso(rol_ventas, BASICA)
+    _asignar_pm(db, admin_user)
+
+    data = _get(client, active_user)
+
+    assert data["producto"]["pm"] == "Admin User"
+
+
+def test_pm_is_none_when_the_pair_has_no_pm(client, db, active_user, admin_user, rol_ventas, grant_permiso, producto):
+    grant_permiso(rol_ventas, BASICA)
+    _asignar_pm(db, admin_user, categoria="Otra categoria")
+
+    data = _get(client, active_user)
+
+    assert data["producto"]["pm"] is None
+
+
+def test_pm_is_hidden_without_basica(client, db, active_user, admin_user, rol_ventas, grant_permiso, producto):
+    grant_permiso(rol_ventas, PRICING)
+    _asignar_pm(db, admin_user)
+
+    data = _get(client, active_user)
+
+    assert data["producto"]["pm"] is None
 
 
 def test_unknown_product_still_404(client, active_user):
