@@ -4,8 +4,8 @@ and its mirror copy must stop counting next to the real one.
 
 - the metric crons (`agregar_metricas_fuera_ml`, `agregar_metricas_tienda_nube`) do not read it;
 - the live listings (`GET /ventas-fuera-ml`, `GET /ventas-tienda-nube`) do not list it;
-- the rows the fuera cron already wrote for it stay in `ventas_fuera_ml_metricas` (never rewritten nor deleted) and the
-  old Ventas por fuera endpoints hide them.
+- the rows the crons already wrote for it stay in `ventas_fuera_ml_metricas` / `ventas_tienda_nube_metricas` (never
+  rewritten nor deleted) and the old Ventas por fuera and the Tienda Nube endpoints hide them.
 
 Same world as the costo SI tests of these readers (`test_metricas_fuera_tn_costo_si_postgres`). Invented data.
 """
@@ -20,7 +20,9 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.endpoints import ventas_fuera_ml as ep_fuera
+from app.api.endpoints import ventas_tienda_nube as ep_tn
 from app.scripts import agregar_metricas_fuera_ml as cron_fuera
+from app.scripts import agregar_metricas_tienda_nube as cron_tn
 from tests.scripts import test_metricas_fuera_tn_costo_si_postgres as base
 from tests.services.sell._schema import throwaway_schema
 
@@ -108,3 +110,38 @@ def test_the_old_endpoints_hide_the_rows_already_written_for_a_flagged_document(
     # the stored rows are never rewritten nor deleted: un-flagging shows them again
     with db.get_bind().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM ventas_fuera_ml_metricas")).scalar() == 2
+
+
+def test_the_tienda_nube_endpoints_hide_the_rows_already_written_for_a_flagged_document(engine, db) -> None:
+    vivo = _documento(engine, base.DF_TN, base.NB, "1")
+    borrado = _documento(engine, base.DF_TN, base.MOUSE, "2")
+    cron_tn.process_and_insert(
+        db, cron_tn.obtener_ventas_tienda_nube(db, f"{base.DESDE} 00:00:00", f"{base.HASTA} 23:59:59")
+    )
+    # this world seeds no tb_category: give both rows one, the por-categoria screens skip rows without it
+    base._run(engine, "UPDATE ventas_tienda_nube_metricas SET categoria = 'Notebooks', subcategoria = 'Gamer'")
+    _marcar(engine, borrado)
+    periodo = {"from_date": base.DESDE, "to_date": base.HASTA}
+    sucursal = {**periodo, "sucursal": None, "vendedor": None}
+    filtros = {**sucursal, "marca": None, "solo_sin_costo": False, "search": None}
+
+    operaciones = ep_tn.get_operaciones_tn_desde_metricas(**filtros, limit=100, offset=0, db=db, current_user={})
+    total = ep_tn.get_operaciones_tn_count(**filtros, db=db, current_user={})
+    stats = ep_tn.get_ventas_tienda_nube_stats(**sucursal, db=db, current_user={})
+    marcas = ep_tn.get_ventas_tienda_nube_por_marca(**sucursal, limit=50, db=db, current_user={})
+    top = ep_tn.get_top_productos_tienda_nube(**sucursal, limit=20, orden="unidades", db=db, current_user={})
+    categorias = ep_tn.get_ventas_tienda_nube_por_categoria(**periodo, limit=50, db=db, current_user={})
+    subcategorias = ep_tn.get_ventas_tienda_nube_por_subcategoria(
+        **periodo, categoria=None, limit=50, db=db, current_user={}
+    )
+
+    assert [o["id_operacion"] for o in operaciones] == [vivo]
+    assert total == {"total": 1}
+    assert (stats["total_ventas"], stats["total_unidades"]) == (1, 1.0)
+    assert [m["total_ventas"] for m in marcas] == [1]
+    assert [p["item_id"] for p in top] == [base.NB]
+    assert [c["total_ventas"] for c in categorias] == [1]
+    assert [c["total_ventas"] for c in subcategorias] == [1]
+    # the stored rows are never rewritten nor deleted: un-flagging shows them again
+    with db.get_bind().connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM ventas_tienda_nube_metricas")).scalar() == 2

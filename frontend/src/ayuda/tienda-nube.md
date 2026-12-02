@@ -32,5 +32,8 @@ El costo sale del costo SI del producto en el día de la venta (si no tiene, del
 
 ## Preguntas frecuentes
 
+**Un comprobante que se borró o se rehizo en GBP, ¿sigue contando?**
+No. Cuando en GBP se borra un comprobante (por ejemplo, una factura que se rehizo), nuestra copia queda guardada pero marcada como **borrada en GBP**: deja de aparecer en las operaciones, los totales, las vistas por marca, categoría, subcategoría y productos, y en Rentabilidad Tienda Nube (tarjetas, filtros y búsqueda de productos). Nunca se borra nada: si el comprobante vuelve a aparecer en GBP, se desmarca solo y vuelve a contar.
+
 **¿Por qué veo un aviso de productos sin costo?**
 Hay productos vendidos en Tienda Nube que no tienen costo cargado; conviene revisarlos.
