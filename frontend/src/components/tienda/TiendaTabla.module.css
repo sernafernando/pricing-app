@@ -1,0 +1,16 @@
+/* The new view's own tools (presets, columns, "Filas finas"), right-aligned above the table. */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-sm, 8px);
+  margin-bottom: var(--spacing-sm, 8px);
+}
+
+/* "Filas finas" on reads as pressed, like Métricas ML's. */
+.toolbar :global(.btn-tesla)[aria-pressed='true'] {
+  color: var(--cf-accent-blue);
+  background: var(--cf-accent-blue-light);
+  border-color: var(--cf-accent-blue);
+}
