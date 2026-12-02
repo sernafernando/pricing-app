@@ -10,6 +10,7 @@ import listStyles from '../shared/ProductFiltersPanel.module.css';
 import styles from './ClientesResumen.module.css';
 
 const URL = '/ml-metricas/board/clientes';
+const COMPRAS_URL = '/ml-metricas/board/clientes/compras';
 const INT_FORMAT = new Intl.NumberFormat('es-AR');
 const DAYS_FORMAT = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
 const DATE = { day: '2-digit', month: '2-digit', year: 'numeric' };
@@ -22,6 +23,8 @@ const lista = (values) => (values?.length ? values.join(', ') : '—');
 // The Venta the page's "Con IVA" switch shows (metricas-fuera-iva: without VAT by default).
 const ventaKey = (conIva) => (conIva ? 'ventas_con_iva' : 'ventas_sin_iva');
 const ivaTexto = (conIva) => (conIva ? 'con IVA' : 'sin IVA');
+// The returns' amount the switch shows.
+const devolucion = (row, conIva) => (conIva ? row.devoluciones_importe_con_iva : row.devoluciones_importe);
 // The backend's ticket is without VAT; with VAT it is the Venta with VAT over the purchases.
 const ticket = (row, conIva) => (conIva ? (row.compras ? row.ventas_con_iva / row.compras : null) : row.ticket_promedio);
 
@@ -129,8 +132,8 @@ function columnas({ costo, conIva, desde }) {
     dato('top_rubros', 'Top rubros', (row) => lista(row.top_rubros)),
     {
       ...numero('devoluciones', 'Devoluciones', (row) =>
-        row.devoluciones_unidades ? `${formatUnits(row.devoluciones_unidades)} u. · ${money(row.devoluciones_importe)}` : '—',
-      (row) => row.devoluciones_importe),
+        row.devoluciones_unidades ? `${formatUnits(row.devoluciones_unidades)} u. · ${money(devolucion(row, conIva))}` : '—',
+      (row) => devolucion(row, conIva)),
       header: <Desde label="Devoluciones" desde={desde} />,
       label: 'Devoluciones',
     },
@@ -204,8 +207,82 @@ function Dato({ label, children }) {
   );
 }
 
+/**
+ * A customer's purchases of the period (Daniela D1: what it bought, how much and when), asked with the page's own
+ * filters: one row per product of each document, newest first; the amount follows the "Con IVA" switch. A credit note
+ * is a return (negative).
+ */
+function Compras({ row, params, conIva }) {
+  const [compras, setCompras] = useState(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let vigente = true;
+    setCompras(null);
+    setError(false);
+    api
+      .get(COMPRAS_URL, { params: { ...params, cliente: row.cliente } })
+      .then(({ data }) => vigente && setCompras(data.compras))
+      .catch(() => vigente && setError(true));
+    return () => {
+      vigente = false;
+    };
+  }, [params, row.cliente]);
+  const importe = conIva ? 'importe_con_iva' : 'importe_sin_iva';
+
+  if (error) {
+    return (
+      <p role="alert" className={styles.message}>
+        No se pudieron cargar las compras del cliente.
+      </p>
+    );
+  }
+  if (!compras) return <p className={styles.message}>Cargando compras…</p>;
+  if (!compras.length) return <p className={styles.message}>Sin compras en el período.</p>;
+  return (
+    <div className={styles.comprasScroll}>
+      <table className={styles.compras} aria-label={`Compras de ${row.nombre}`}>
+        <thead>
+          <tr>
+            <th scope="col">Fecha</th>
+            <th scope="col">Documento</th>
+            <th scope="col">Vendedor</th>
+            <th scope="col">Producto</th>
+            <th scope="col">Marca</th>
+            <th scope="col" className={styles.num}>
+              Unidades
+            </th>
+            <th scope="col" className={styles.num}>{`Importe ${ivaTexto(conIva)}`}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {compras.flatMap((compra) =>
+            compra.lineas.map((linea, index) => (
+              <tr key={`${compra.operacion_id}-${index}`} className={index === 0 ? styles.compraInicio : undefined}>
+                {index === 0 && (
+                  <>
+                    <td rowSpan={compra.lineas.length}>{fecha(compra.fecha)}</td>
+                    <td rowSpan={compra.lineas.length}>
+                      {compra.documento}
+                      {compra.devolucion && <span className={styles.devolucion}>Devolución</span>}
+                    </td>
+                    <td rowSpan={compra.lineas.length}>{texto(compra.vendedor)}</td>
+                  </>
+                )}
+                <td>{texto(linea.articulo)}</td>
+                <td>{texto(linea.marca)}</td>
+                <td className={styles.num}>{formatUnits(linea.unidades)}</td>
+                <td className={styles.num}>{money(linea[importe])}</td>
+              </tr>
+            )),
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /** A customer's detail (Daniela D1): what it bought, how much and when, and its data from GBP. */
-function Detalle({ row, conIva, onClose }) {
+function Detalle({ row, params, conIva, onClose }) {
   return (
     <section className={styles.detalle} aria-label={`Cliente ${row.nombre}`}>
       <header className={styles.detalleHeader}>
@@ -233,6 +310,8 @@ function Detalle({ row, conIva, onClose }) {
         <Dato label="Email">{texto(row.email)}</Dato>
         <Dato label="Lista de precios">{texto(row.lista_precios)}</Dato>
       </dl>
+      <h4 className={styles.comprasTitulo}>Compras del período</h4>
+      <Compras row={row} params={params} conIva={conIva} />
     </section>
   );
 }
@@ -303,7 +382,7 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
         </section>
         <Selector columns={resto} visibles={visibles} onToggle={toggle} />
       </div>
-      {detalle && <Detalle row={detalle} conIva={conIva} onClose={() => setAbierto(null)} />}
+      {detalle && <Detalle row={detalle} params={params} conIva={conIva} onClose={() => setAbierto(null)} />}
       <TableShell
         columns={shown}
         rows={rows}

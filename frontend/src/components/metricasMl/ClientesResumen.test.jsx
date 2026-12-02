@@ -54,6 +54,7 @@ const RESPUESTA = {
       variacion_pct: 200,
       devoluciones_unidades: 1,
       devoluciones_importe: 2000,
+      devoluciones_importe_con_iva: 2210,
       condicion_venta: '06-Tienda Nube',
       condiciones_venta: ['06-Tienda Nube', '01-Contado'],
       top_marcas: ['MarcaDos', 'MarcaUno'],
@@ -79,9 +80,39 @@ const firstCells = () =>
     .slice(1)
     .map((row) => within(row).getAllByRole('cell')[0].textContent);
 
+const linea = (articulo, marca, unidades, sin, con) => ({ articulo, marca, unidades, importe_sin_iva: sin, importe_con_iva: con });
+const COMPRAS = {
+  compras: [
+    {
+      operacion_id: 3,
+      fecha: '2026-09-22',
+      documento: 'Nc A 0009-00070004',
+      devolucion: true,
+      vendedor: 'Vendedor Dos',
+      unidades: -1,
+      importe_sin_iva: -2000,
+      importe_con_iva: -2210,
+      lineas: [linea('LIBRO EJEMPLO', 'MarcaDos', -1, -2000, -2210)],
+    },
+    {
+      operacion_id: 2,
+      fecha: '2026-09-20',
+      documento: 'Fc A 0009-00070003',
+      devolucion: false,
+      vendedor: 'Vendedor Dos',
+      unidades: 2,
+      importe_sin_iva: 4000,
+      importe_con_iva: 4420,
+      lineas: [linea('LIBRO EJEMPLO', 'MarcaDos', 2, 4000, 4420)],
+    },
+  ],
+};
+
 beforeEach(() => {
   api.get.mockReset();
-  api.get.mockResolvedValue({ data: RESPUESTA });
+  api.get.mockImplementation((url) =>
+    Promise.resolve({ data: url === '/ml-metricas/board/clientes/compras' ? COMPRAS : RESPUESTA }),
+  );
 });
 
 describe('ClientesResumen', () => {
@@ -124,6 +155,10 @@ describe('ClientesResumen', () => {
     expect(header('Venta sin IVA')).toBeNull();
     const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
     expect(within(a).getByText('$ 3.420,00')).toBeInTheDocument();
+    // Returns follow the switch too.
+    await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Devoluciones' }));
+    expect(within(a).getByText('1 u. · $ 2.210,00')).toBeInTheDocument();
     // The ticket with VAT: 3420 over 2 purchases.
     expect(within(a).getByText('$ 1.710,00')).toBeInTheDocument();
     const totales = screen.getByRole('region', { name: 'Totales de clientes' });
@@ -160,6 +195,7 @@ describe('ClientesResumen', () => {
     expect(header('Costo \\(Costo\\)')).toBeInTheDocument();
     unmount();
 
+    api.get.mockReset();
     api.get.mockResolvedValue({
       // eslint-disable-next-line no-unused-vars -- dropping the profit keys, as the backend does without the permission
       data: { ...RESPUESTA, rows: RESPUESTA.rows.map(({ costo, total_gauss, markup_pct, ...row }) => row) },
@@ -172,17 +208,36 @@ describe('ClientesResumen', () => {
     expect(screen.queryByRole('checkbox', { name: 'Markup' })).toBeNull();
   });
 
-  it("a row opens the customer's detail: what, how much and when", async () => {
+  it("a row opens the customer's detail: each purchase of the period, what, how much and when", async () => {
     render(<ClientesResumen params={PARAMS} costo="costo_d" />);
     await userEvent.click(await screen.findByRole('cell', { name: 'CLIENTE A' }));
     const detalle = screen.getByRole('region', { name: 'Cliente CLIENTE A' });
+    // Asked with the page's filters and the customer.
+    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes/compras', { params: { ...PARAMS, cliente: 'c:100' } });
+    // The top brands and categories stay above the purchases.
     expect(within(detalle).getByText('MarcaDos, MarcaUno')).toBeInTheDocument();
-    expect(within(detalle).getByText('$ 3.000,00')).toBeInTheDocument();
-    expect(within(detalle).getByText('20/08/2026')).toBeInTheDocument();
     expect(within(detalle).getByText('cada 15,5 días')).toBeInTheDocument();
     expect(within(detalle).getByText('cliente.a@example.com')).toBeInTheDocument();
+    const compras = await within(detalle).findByRole('table', { name: 'Compras de CLIENTE A' });
+    const filas = within(compras).getAllByRole('row').slice(1);
+    expect(filas.map((fila) => within(fila).getAllByRole('cell')[0].textContent)).toEqual(['22/09/2026', '20/09/2026']);
+    expect(within(filas[0]).getByText('Nc A 0009-00070004')).toBeInTheDocument();
+    expect(within(filas[0]).getByText('Devolución')).toBeInTheDocument();
+    expect(within(filas[1]).getByText('LIBRO EJEMPLO')).toBeInTheDocument();
+    expect(within(filas[1]).getByText('MarcaDos')).toBeInTheDocument();
+    expect(within(filas[1]).getByText('$ 4.000,00')).toBeInTheDocument();
+    expect(within(compras).getByRole('columnheader', { name: 'Importe sin IVA' })).toBeInTheDocument();
     await userEvent.click(within(detalle).getByRole('button', { name: 'Cerrar' }));
     expect(screen.queryByRole('region', { name: 'Cliente CLIENTE A' })).toBeNull();
+  });
+
+  it("the purchases follow the page's Con IVA switch", async () => {
+    render(<ClientesResumen params={PARAMS} costo="costo_d" conIva />);
+    await userEvent.click(await screen.findByRole('cell', { name: 'CLIENTE A' }));
+    const compras = await screen.findByRole('table', { name: 'Compras de CLIENTE A' });
+    expect(within(compras).getByRole('columnheader', { name: 'Importe con IVA' })).toBeInTheDocument();
+    expect(within(compras).getByText('$ 4.420,00')).toBeInTheDocument();
+    expect(within(compras).getByText('$ -2.210,00')).toBeInTheDocument();
   });
 
   it('says when it could not load, and when there is nothing in the period', async () => {

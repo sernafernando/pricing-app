@@ -122,3 +122,53 @@
 .vista :global([data-table-shell-scroller]) th {
   letter-spacing: 0.02em;
 }
+
+.comprasTitulo {
+  margin: var(--space-4, 16px) 0 var(--space-2, 8px);
+  font-size: var(--font-sm, 14px);
+  color: var(--cf-text-primary);
+}
+
+.comprasScroll {
+  max-height: 360px;
+  overflow: auto;
+}
+
+.compras {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-sm, 14px);
+  color: var(--cf-text-primary);
+}
+
+.compras th {
+  position: sticky;
+  top: 0;
+  background: var(--cf-bg-card);
+  text-align: left;
+  font-size: var(--font-xs, 12px);
+  font-weight: 600;
+  color: var(--cf-text-tertiary);
+  padding: var(--space-1, 4px) var(--space-2, 8px);
+  border-bottom: 1px solid var(--ventas-divider);
+}
+
+.compras td {
+  padding: var(--space-1, 4px) var(--space-2, 8px);
+  vertical-align: top;
+}
+
+.compraInicio td {
+  border-top: 1px solid var(--ventas-divider);
+}
+
+.compras .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.devolucion {
+  margin-left: var(--space-2, 8px);
+  font-size: var(--font-xs, 12px);
+  color: var(--tone-danger-fg);
+}
