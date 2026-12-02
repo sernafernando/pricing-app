@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Columns3, X } from 'lucide-react';
 import api from '../../services/api';
 import TableShell from '../kit/TableShell';
+import ClienteContacto from './ClienteContacto';
 import { formatMoney } from '../../utils/formatMoney';
 import { formatDeltaPct, formatPct, formatUnits } from '../../utils/metricasMlFormat';
 import { formatDateOnly } from '../../utils/dateUtils';
@@ -123,8 +124,15 @@ function columnas({ costo, conIva, desde }) {
     dato('razon_social', 'Razón social'),
     dato('localidad', 'Localidad'),
     dato('provincia', 'Provincia'),
-    dato('telefono', 'Teléfono'),
-    dato('email', 'Email'),
+    dato('telefono', 'Teléfono', (row) => <Varios valor={row.telefono} todos={row.telefonos} />),
+    dato('email', 'Email', (row) => <Varios valor={row.email} todos={row.emails} />),
+    {
+      // The customer's vendedor (GBP's person, else the one assigned in Pricing), not the salespeople of its documents.
+      ...dato('vendedor_cliente', 'Vendedor del cliente', (row) =>
+        texto(row.vendedor_cliente?.nombre ?? (row.vendedor_cliente ? 'Sin asignar' : null)),
+      ),
+      sortValue: (row) => row.vendedor_cliente?.nombre ?? '',
+    },
     dato('lista_precios', 'Lista de precios'),
     dato('condicion_venta', 'Condición de venta', (row) => <Condicion row={row} />),
     numero('frecuencia_dias', 'Frecuencia (días)', (row) => (row.frecuencia_dias == null ? '—' : DAYS_FORMAT.format(row.frecuencia_dias))),
@@ -195,6 +203,17 @@ function Selector({ columns, visibles, onToggle }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** The effective phone or email (GBP's first) and, when there are more, how many with all of them in the tooltip. */
+function Varios({ valor, todos = [] }) {
+  if (!valor) return '—';
+  if (todos.length < 2) return valor;
+  return (
+    <span className={styles.hint} title={todos.map((c) => c.valor).join(' · ')}>
+      {`${valor} +${todos.length - 1}`}
+    </span>
   );
 }
 
@@ -284,7 +303,7 @@ function Compras({ row, params, conIva }) {
 }
 
 /** A customer's detail (Daniela D1): what it bought, how much and when, and its data from GBP. */
-function Detalle({ row, params, conIva, onClose }) {
+function Detalle({ row, params, conIva, onClose, onContacto }) {
   return (
     <section className={styles.detalle} aria-label={`Cliente ${row.nombre}`}>
       <header className={styles.detalleHeader}>
@@ -304,14 +323,14 @@ function Detalle({ row, params, conIva, onClose }) {
         <Dato label="Última compra">{fecha(row.ultima_compra)}</Dato>
         <Dato label="Ritmo">{row.frecuencia_dias == null ? '—' : `cada ${DAYS_FORMAT.format(row.frecuencia_dias)} días`}</Dato>
         <Dato label="Condición de venta">{lista(row.condiciones_venta)}</Dato>
-        <Dato label="Vendedor">{lista(row.vendedores)}</Dato>
+        <Dato label="Vendedor de sus compras">{lista(row.vendedores)}</Dato>
         <Dato label="CUIT">{texto(row.cuit)}</Dato>
         <Dato label="Condición IVA">{texto(row.condicion_iva)}</Dato>
         <Dato label="Localidad">{[row.localidad, row.provincia].filter(Boolean).join(', ') || '—'}</Dato>
-        <Dato label="Teléfono">{texto(row.telefono)}</Dato>
-        <Dato label="Email">{texto(row.email)}</Dato>
         <Dato label="Lista de precios">{texto(row.lista_precios)}</Dato>
       </dl>
+      {/* Keyed by customer: its form and any refusal message never carry over to another customer. */}
+      <ClienteContacto key={row.cliente} row={row} onChange={onContacto} />
       <h4 className={styles.comprasTitulo}>Compras del período</h4>
       <Compras row={row} params={params} conIva={conIva} />
     </section>
@@ -366,6 +385,23 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
   const venta = data.rows.reduce((sum, row) => sum + (row[ventaKey(conIva)] ?? 0), 0);
   const unidades = data.rows.reduce((sum, row) => sum + (row.unidades ?? 0), 0);
   const cf = data.consumidor_final_operaciones;
+  // A contact or vendedor saved in the detail: the row takes the customer's effective data the backend answered.
+  const contacto = (key, datos) =>
+    setData((prev) => ({
+      ...prev,
+      rows: prev.rows.map((row) =>
+        row.cliente === key
+          ? {
+              ...row,
+              telefonos: datos.telefonos,
+              emails: datos.emails,
+              vendedor_cliente: datos.vendedor,
+              telefono: datos.telefonos[0]?.valor ?? null,
+              email: datos.emails[0]?.valor ?? null,
+            }
+          : row,
+      ),
+    }));
   const toggle = (key) => setVisibles((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   const onSort = (key) =>
     setSort((prev) => ({ key, dir: prev.key === key ? (prev.dir === 'desc' ? 'asc' : 'desc') : typeof data.rows[0]?.[key] === 'string' ? 'asc' : 'desc' }));
@@ -384,7 +420,15 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
         </section>
         <Selector columns={resto} visibles={visibles} onToggle={toggle} />
       </div>
-      {detalle && <Detalle row={detalle} params={params} conIva={conIva} onClose={() => setAbierto(null)} />}
+      {detalle && (
+        <Detalle
+          row={detalle}
+          params={params}
+          conIva={conIva}
+          onClose={() => setAbierto(null)}
+          onContacto={(datos) => contacto(detalle.cliente, datos)}
+        />
+      )}
       <TableShell
         columns={shown}
         rows={rows}

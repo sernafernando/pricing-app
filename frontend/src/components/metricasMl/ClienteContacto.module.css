@@ -1,0 +1,101 @@
+.contacto {
+  margin-top: var(--space-3, 12px);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--ventas-divider);
+}
+
+.grupos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-3, 12px) var(--space-4, 16px);
+}
+
+.grupo h5 {
+  margin: 0 0 var(--space-1, 4px);
+  font-size: var(--font-xs, 12px);
+  font-weight: 400;
+  color: var(--cf-text-tertiary);
+}
+
+.lista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lista li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  color: var(--cf-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fuente {
+  font-size: var(--font-xs, 12px);
+  color: var(--cf-text-tertiary);
+  border: 1px solid var(--ventas-divider);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.quitar {
+  display: inline-flex;
+  border: none;
+  background: transparent;
+  color: var(--cf-text-tertiary);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+}
+
+.quitar:hover {
+  color: var(--tone-danger-fg);
+}
+
+.vacio {
+  margin: 0;
+  color: var(--cf-text-secondary);
+}
+
+.vendedor {
+  margin: 0;
+  color: var(--cf-text-primary);
+}
+
+.origen {
+  margin: 2px 0 var(--space-1, 4px);
+  font-size: var(--font-xs, 12px);
+  color: var(--cf-text-tertiary);
+}
+
+.control {
+  font: inherit;
+  font-size: var(--font-sm, 14px);
+  color: var(--cf-text-primary);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--ventas-divider);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.agregar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-3, 12px);
+}
+
+.nota {
+  font-size: var(--font-xs, 12px);
+  color: var(--cf-text-tertiary);
+}
+
+.error {
+  margin: var(--space-2, 8px) 0 0;
+  color: var(--tone-danger-fg);
+}
