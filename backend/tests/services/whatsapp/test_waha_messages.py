@@ -114,6 +114,25 @@ class TestWahaClient:
         assert len(lids) == 501
         assert lids[p.CUSTOMER_LID] == p.CUSTOMER_PHONE
 
+    def test_contacts_is_a_get_paged_until_a_short_page_preferring_the_saved_name(self) -> None:
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            offset = int(request.url.params["offset"])
+            full = [{"id": f"54922{i:08d}@c.us", "name": "", "pushname": f"P{i}"} for i in range(offset, offset + 500)]
+            return httpx.Response(200, json=full if offset == 0 else p.CONTACTS)
+
+        contacts = _client(handler).contacts("Ventas_General")
+
+        assert [r.method for r in seen] == ["GET", "GET"]
+        assert [r.url.path for r in seen] == ["/api/contacts/all", "/api/contacts/all"]
+        assert dict(seen[1].url.params) == {"session": "Ventas_General", "limit": "500", "offset": "500"}
+        assert len(contacts) == 502  # 500 + the two named ones; the nameless contact is left out
+        assert contacts[p.CUSTOMER_LID] == p.CUSTOMER_PUSHNAME
+        assert contacts[f"{p.OTHER_PHONE}@c.us"] == p.SAVED_NAME
+        assert p.UNMAPPED_LID not in contacts
+
     def test_close_releases_the_connection_pool(self) -> None:
         client = _client(lambda r: httpx.Response(200, json=[]))
         client.close()

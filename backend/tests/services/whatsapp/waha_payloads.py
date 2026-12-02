@@ -16,6 +16,16 @@ GROUP = "120363000000000201@g.us"
 GROUP_MEMBER_LID = "100000000000073@lid"
 
 LIDS = [{"lid": CUSTOMER_LID, "pn": f"{CUSTOMER_PHONE}@c.us"}]
+# /api/contacts/all rows as WAHA (GOWS) returns them: id (`@lid` or `@c.us`), name (saved by the seller) and pushname
+# (the contact's WhatsApp profile name); an absent one comes as "". Names invented.
+CUSTOMER_PUSHNAME = "Cliente Uno"
+SAVED_NAME = "Distribuidora Ejemplo"
+OTHER_PHONE = "5491100000456"
+CONTACTS = [
+    {"id": CUSTOMER_LID, "name": "", "pushname": CUSTOMER_PUSHNAME},
+    {"id": f"{OTHER_PHONE}@c.us", "name": SAVED_NAME, "pushname": "Perfil Ejemplo"},
+    {"id": UNMAPPED_LID, "name": "", "pushname": ""},
+]
 
 
 def message(

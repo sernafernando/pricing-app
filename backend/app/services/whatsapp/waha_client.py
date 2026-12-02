@@ -12,6 +12,7 @@ from urllib.parse import quote
 import httpx
 
 LIDS_PAGE = 500
+CONTACTS_PAGE = 500
 
 
 class WahaError(Exception):
@@ -63,5 +64,21 @@ class WahaClient:
                 if row.get("lid") and row.get("pn"):
                     out[row["lid"]] = row["pn"].split("@")[0]
             if len(page) < LIDS_PAGE:
+                return out
+            offset += len(page)
+
+    def contacts(self, session: str) -> dict[str, str]:
+        """Each contact's id (`…@lid` or `…@c.us`) to its name: the one the seller saved, else the contact's WhatsApp
+        profile name. Contacts with neither are left out."""
+        out: dict[str, str] = {}
+        offset = 0
+        while True:
+            params = {"session": session, "limit": CONTACTS_PAGE, "offset": offset}
+            page = self._get("contacts", "/api/contacts/all", params) or []
+            for row in page:
+                name = (row.get("name") or row.get("pushname") or "").strip()
+                if row.get("id") and name:
+                    out[row["id"]] = name
+            if len(page) < CONTACTS_PAGE:
                 return out
             offset += len(page)
