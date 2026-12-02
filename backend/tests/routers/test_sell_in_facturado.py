@@ -26,7 +26,7 @@ from app.models.pedido_compra_oc import PedidoCompraOc
 from app.models.producto import ProductoERP, TipoMoneda
 from app.models.proveedor import Proveedor
 from app.models.purchase_order_detail import PurchaseOrderDetail
-from app.models.sell_in import SellInBonoItem, SellInBonoMarca
+from app.models.sell_in import SellInBonoItem, SellInBonoMarca, SellInCompra, SellInCompraItem
 from app.models.tipo_cambio import TipoCambio
 
 BASE = "/api/sell-in/compras/operaciones"
@@ -266,6 +266,59 @@ def test_with_bono_id_an_invoiced_item_missing_from_its_list_is_flagged(
 
     assert flags == {4509: False, 4601: True}
     assert legado == {4509: False, 4601: False}  # no list: it reaches its whole invoice
+
+
+def test_with_bono_id_an_item_its_percentage_purchase_left_without_a_costo_si_percentage_is_flagged(
+    client, lector, productos, pedido, db, admin_user
+):
+    """#2424 verify advisory: an amount line of a % purchase that got 0 % for costo SI (no cost, or 1000 % or more)
+    keeps its amount and is flagged for review, like "Ítem nuevo sin cargar"."""
+    _facturada(db, pedido, 4509, 40, "9600.00")
+    _facturada(db, pedido, 4601, 200, "0.00")
+    bono = _bono(db, pedido, admin_user, [4509, 4601])
+    compra = SellInCompra(
+        fecha_compra=date(2026, 11, 11),
+        moneda="USD",
+        monto_total=Decimal("772.00"),
+        tipo="porcentaje",
+        porcentaje=Decimal("7"),
+        tipo_cambio=Decimal("1450"),
+        formula="manual",
+        estado="activa",
+        usuario_id=admin_user.id,
+        origen="bono_marca",
+        bono_id=bono.id,
+        bono_pedido_id=pedido.id,
+    )
+    db.add(compra)
+    db.flush()
+    db.add_all(
+        [
+            SellInCompraItem(
+                compra_id=compra.id,
+                item_id=4509,
+                cantidad=40,
+                costo_base_unit=Decimal("240"),
+                monto_asignado=Decimal("672.00"),
+                porcentaje=Decimal("7"),
+            ),
+            SellInCompraItem(
+                compra_id=compra.id,
+                item_id=4601,
+                cantidad=200,
+                costo_base_unit=Decimal("0"),
+                monto_asignado=Decimal("100.00"),
+                porcentaje=Decimal("0"),
+            ),
+        ]
+    )
+    db.flush()
+
+    items = _get(client, lector, pedido.id, bono_id=bono.id).json()["items"]
+    sin_bono = _get(client, lector, pedido.id).json()["items"]
+
+    assert {i["item_id"]: i["sin_porcentaje"] for i in items} == {4509: False, 4601: True}
+    assert [i["sin_porcentaje"] for i in sin_bono] == [False, False]
 
 
 def test_oc_lines_are_never_flagged(client, lector, productos, pedido, db, admin_user):

@@ -213,6 +213,8 @@ class TacticalLineaOut(BaseModel):
     items: list[SellInBonoItemFacturaOut] = Field(default_factory=list)
     # How many items its invoices brought that have no row in its list (Q4, "Ítem nuevo sin cargar"); 0 without a list.
     items_sin_cargar: int = 0
+    # How many items its % purchase kept an amount for but left without a % for costo SI ("Sin % para costo SI").
+    items_sin_porcentaje: int = 0
 
 
 # Only the detail of the chosen `medio` may come (tactical cobranza S1, S2): one Spanish message per field.

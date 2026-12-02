@@ -8,7 +8,8 @@ items, design §3 UI flow step 2).
   values ahead; they have no price nor net.
 - With a bonus (`bono_id`, an invoice bonus of this operation): an invoiced item missing from its item list is flagged
   "Ítem nuevo sin cargar" (Q4, owner L3 "opción 2"; the same rule as `bonos.items_sin_cargar`). A bonus with no list
-  reaches its whole invoice, so it flags nothing.
+  reaches its whole invoice, so it flags nothing. With it too, an item its % purchase kept an amount for but left
+  without a % for costo SI is flagged "Sin % para costo SI" (`bonos.items_sin_porcentaje`, #2424 verify advisory).
 - `tipo_cambio`: the rate the engine converts a per-unit amount or a group total at (the operation's own rate, else
   the BNA rate of its invoice date, `bonos._deseada`); `tasa_bna` the latest one, at which a "costo" split converts
   costs (`sell_out.criterio`).
@@ -28,7 +29,7 @@ from app.models.pedido_compra_linea_facturada import PedidoCompraLineaFacturada
 from app.models.producto import ProductoERP
 from app.models.sell_in import SellInBonoItem, SellInBonoMarca
 from app.services.sell_in import facturas_elegidas
-from app.services.sell_in.bonos import tasas_bna_por_fecha
+from app.services.sell_in.bonos import items_sin_porcentaje, tasas_bna_por_fecha
 from app.services.sell_in.prefill import _lineas as lineas_oc
 from app.services.sell_out.criterio import tasa_bna
 
@@ -50,11 +51,13 @@ def facturado_operacion(
     if pedido is None:
         return None
     listados: Optional[set[int]] = None
+    sin_porcentaje: set[int] = set()
     if bono_id is not None:
         bono = db.get(SellInBonoMarca, bono_id)
         if bono is None or bono.alcance != "factura" or bono.pedido_id != pedido_id:
             raise BonoAjeno(f"El bono {bono_id} no es de la operación {pedido_id}")
         listados = {i for (i,) in db.query(SellInBonoItem.item_id).filter(SellInBonoItem.bono_id == bono_id)}
+        sin_porcentaje = set(items_sin_porcentaje(db, [bono_id]).get(bono_id, []))
 
     if facturas:
         filas = [
@@ -102,6 +105,7 @@ def facturado_operacion(
                 "costo": Decimal(str(producto.costo)) if producto.costo is not None else None,
                 "moneda_costo": _moneda(producto.moneda_costo),
                 "sin_cargar": bool(facturado and listados and item_id not in listados),
+                "sin_porcentaje": item_id in sin_porcentaje,
             }
         )
 

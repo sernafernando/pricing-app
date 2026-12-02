@@ -27,6 +27,8 @@ class SellInFacturadoItemOut(BaseModel):
     moneda_costo: Optional[Moneda]
     # Q4 (owner L3 "opción 2"): an invoiced item missing from the asked bonus's item list ("Ítem nuevo sin cargar").
     sin_cargar: bool = False
+    # That bonus's % purchase kept the item's amount but got no % for costo SI (no cost, or 1000 % or more): to review.
+    sin_porcentaje: bool = False
 
 
 class SellInFacturadoOut(BaseModel):

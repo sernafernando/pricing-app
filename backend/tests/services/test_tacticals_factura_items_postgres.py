@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.models.sell_in import SellInBonoMarca
 from app.schemas.sell_in_bonos import SellInBonoIn
 from app.services import tacticals as service
-from app.services.sell_in import bonos_crud
+from app.services.sell_in import bonos, bonos_crud
 from tests.services.sell._schema import throwaway_schema
 from tests.services.sell_in import _bono_world as bw
 from tests.services.test_tacticals_postgres import STUBS, TABLES, USUARIO, _install, _sql, _tactical
@@ -302,6 +302,23 @@ class TestItemsSinCargar:
         [[uno], [dos], [tres]] = [t["lineas"] for t in service.serializar(db, [todas, solo_a, sin_lista])]
 
         assert (uno["items_sin_cargar"], dos["items_sin_cargar"], tres["items_sin_cargar"]) == (2, 1, 0)
+
+    def test_each_invoice_line_counts_its_items_left_without_a_costo_si_percentage(self, db, engine) -> None:
+        """#2424 verify advisory: an amount line of a % purchase with no invoice price gets 0 % for costo SI and is
+        counted for review with the items "sin cargar"."""
+        pedido = bw.pedido(engine, {2964: 10, 2270: 5}, date(2026, 10, 10))
+        bw.set_importe(engine, pedido, 2964, "400.00", "USD")
+        bw.set_importe(engine, pedido, 2270, "0.00", "USD")
+        linea = _linea(pedido, grupos=[], items=[{"item_id": 2964}, {"item_id": 2270, "monto_unit": "3"}])
+        tactical = service.crear(db, _tactical("sell_in", [linea], fecha_desde=None, fecha_hasta=None), USUARIO)
+        tactical = service.aprobar(db, tactical.id, APROBADOR)  # a pending bonus applies nothing
+        db.commit()
+        bonos.reconciliar(db, bono_ids=[b.id for b in db.query(SellInBonoMarca)])
+        db.commit()
+
+        [linea] = service.serializar(db, [tactical])[0]["lineas"]
+
+        assert (linea["items_sin_cargar"], linea["items_sin_porcentaje"]) == (0, 1)
 
     def test_reading_more_tacticals_does_not_read_the_invoices_more_times(self, db, engine) -> None:
         from sqlalchemy import event
