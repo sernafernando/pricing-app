@@ -26,6 +26,8 @@ En la tabla nueva, arriba a la derecha:
 - **Preset** guarda las columnas, sus anchos y los filtros que tenés puestos con un nombre, para volver a ellos con un clic. **Predeterminado** son las columnas de siempre sin filtros. Los presets son tuyos; quien tiene permiso también puede guardarlos **compartidos**, para todos.
 - **Filas finas** achica las filas para ver más productos a la vez.
 
+El teclado funciona en las dos tablas, con las mismas teclas: **Enter** activa la navegación, las flechas mueven la celda activa, **Enter** o **Espacio** editan, **0** a **7** ponen un color, **R**/**W**/**O** cambian rebate, web transferencia y out of cards, y **Shift+↑/↓** suma filas a la selección. En la tabla nueva las flechas recorren las columnas de precio que ves, en el orden en que las tenés. **?** muestra todos los atajos.
+
 Las columnas, los anchos y el último preset se guardan en tu usuario (los ves igual desde otra computadora); **Filas finas**, en este navegador.
 
 ## Filtros y columnas

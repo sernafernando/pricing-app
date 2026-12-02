@@ -1986,3 +1986,33 @@
   margin-right: 8px;
   vertical-align: middle;
 }
+
+/* Keyboard navigation (useTiendaKeyboard): the same ring as today's `.keyboard-cell-active` / `.keyboard-row-active`.
+   The price cells carry a layout-less marker (tiendaColumns); the cell and the row read it with :has(). The row ring
+   is drawn on its cells (top and bottom edges), so the pinned Código cell shows it too. */
+.tienda-tabla-nueva .tienda-nav-cell {
+  display: contents;
+}
+
+.tienda-tabla-nueva tr:has(.tienda-nav-cell[data-celda-activa]) > td {
+  box-shadow: inset 0 3px 0 0 var(--brand-primary), inset 0 -3px 0 0 var(--brand-primary);
+}
+
+.tienda-tabla-nueva td:has(> .tienda-nav-cell[data-celda-activa]) {
+  box-shadow: inset 0 0 0 3px var(--brand-primary);
+  background: var(--cf-accent-blue-light);
+  animation: pulse-cell 1.5s ease-in-out infinite;
+}
+
+/* Scrolled into view clear of the sticky header and the pinned Código column. */
+.tienda-tabla-nueva td:has(> .tienda-nav-cell) {
+  scroll-margin: 72px 0 0 180px;
+}
+
+[data-brand="tplink"] .tienda-tabla-nueva tr:has(.tienda-nav-cell[data-celda-activa]) > td {
+  box-shadow: inset 0 3px 0 0 var(--brand-focus-ring), inset 0 -3px 0 0 var(--brand-focus-ring);
+}
+
+[data-brand="tplink"] .tienda-tabla-nueva td:has(> .tienda-nav-cell[data-celda-activa]) {
+  box-shadow: inset 0 0 0 3px var(--brand-focus-ring);
+}

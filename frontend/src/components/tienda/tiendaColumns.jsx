@@ -14,18 +14,52 @@ import { AccionesCell } from './AccionesCell';
 const CUOTAS = ['3', '6', '9', '12'];
 
 /**
+ * The price columns the keyboard walks (useTiendaKeyboard), by column key, with the name the keyboard edit starter
+ * (`useTiendaPricing.iniciarEdicionDesdeTeclado`) knows each one by. Costo and Costo SI are not navigable, like today.
+ */
+export const COLUMNAS_NAVEGABLES = {
+  precio_clasica: 'precio_clasica',
+  precio_sugerido: 'precio_sugerido',
+  precio_gremio: 'precio_gremio',
+  web_transf: 'precio_web_transf',
+  web_tarjeta: 'web_tarjeta',
+  ...Object.fromEntries(CUOTAS.map((n) => [`precio_${n}_cuotas`, `cuotas_${n}`])),
+};
+
+/** The keyboard's columns for the table's shown columns (picker order, hidden ones left out). */
+export function columnasNavegablesDe(columnasVisibles) {
+  return columnasVisibles.map((c) => COLUMNAS_NAVEGABLES[c.key]).filter(Boolean);
+}
+
+/**
  * @param {object} ctx The page's cell context (see `Tienda.jsx` `cellCtx`) plus the table's own inputs:
  *   `productos`, `productosSeleccionados`, `seleccionarTodos`, `toggleSeleccion` (useTiendaSelection),
- *   `puedeVerWebTarjeta` and `vistaModoPrecioGremioUSD`. Every column is returned; the column picker
+ *   `puedeVerWebTarjeta`, `vistaModoPrecioGremioUSD` and `navegacion` (the keyboard's active cell,
+ *   `{itemId, columna}` or null). Every column is returned; the column picker
  *   (`layoutView`) decides which show, in which order and how wide. Keys are stable: saved layouts use them.
  */
 export function buildTiendaColumns(ctx) {
   const {
     productos, productosSeleccionados, seleccionarTodos, toggleSeleccion,
-    puedeVerWebTarjeta, vistaModoPrecioGremioUSD,
+    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, navegacion,
   } = ctx;
 
-  const price = (key, header, group, render, width = 160) => ({ key, header, group, width, sortable: true, render });
+  // A navigable cell carries its keyboard column, and the active one says so (Tienda.css paints its cell and row).
+  // The wrapper is always there (`display: contents`), so moving the active cell never remounts a cell's content.
+  const navegable = (key, render) => (p) => (
+    <div
+      className="tienda-nav-cell"
+      data-nav-col={COLUMNAS_NAVEGABLES[key]}
+      data-celda-activa={
+        navegacion && navegacion.itemId === p.item_id && navegacion.columna === COLUMNAS_NAVEGABLES[key] ? '' : undefined
+      }
+    >
+      {render(p)}
+    </div>
+  );
+  const price = (key, header, group, render, width = 160) => ({
+    key, header, group, width, sortable: true, render: COLUMNAS_NAVEGABLES[key] ? navegable(key, render) : render,
+  });
 
   // TableShell pins only its first column: the selection lives in the Código cell, pinned with it.
   const codigo = {
