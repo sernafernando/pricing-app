@@ -10,8 +10,8 @@ import { BOARD_RESPONSE } from '../../test/visual/metricasMlFixtures';
 import { FUERA_BOARD_RESPONSE, TODO_BOARD_RESPONSE } from '../../test/visual/metricasMlCanalFixtures';
 
 const cardOf = (label) => screen.getByText(label, { selector: 'span' }).closest('div[class*="card"]');
-const strip = (kpis, { canal, costo = 'costo_d', canSeeMargin = true } = {}) =>
-  render(<MetricasKpiStrip kpis={kpis} canSeeMargin={canSeeMargin} groupBy="product" canal={canal} costo={costo} />);
+const strip = (kpis, { canal, costo = 'costo_d', canSeeMargin = true, conIva } = {}) =>
+  render(<MetricasKpiStrip kpis={kpis} canSeeMargin={canSeeMargin} groupBy="product" canal={canal} costo={costo} conIva={conIva} />);
 const splitLine = (card, label) => within(card).getByText(label, { selector: '[data-split] > span:first-child' }).parentElement;
 
 describe('MetricasKpiStrip with canal=todo', () => {
@@ -51,8 +51,18 @@ describe('MetricasKpiStrip with canal=fuera', () => {
     expect(units.getByText('96 Fc A · 48 Fc B · 6 Nc A · 2 Nd A')).toBeInTheDocument();
   });
 
-  it('says the Venta carries VAT (S10), never "sin IVA", and leaves the cheque surcharge out', () => {
+  // metricas-fuera-iva supersedes L17 for Por fuera: "la vista default debe verse sin IVA" (the page puts the chosen
+  // figures in `kpis`, `ivaView`); the strip's words say which one it shows.
+  it('says the Venta is without VAT by default and leaves the cheque surcharge out', () => {
     strip(FUERA_BOARD_RESPONSE.kpis, { canal: 'fuera' });
+
+    const gross = within(cardOf('Facturado'));
+    expect(gross.getByText('sin IVA · sin recargo cheque')).toBeInTheDocument();
+    expect(screen.queryByText(/con IVA/)).not.toBeInTheDocument();
+  });
+
+  it('with "Con IVA" says the Venta carries VAT, never "sin IVA"', () => {
+    strip(FUERA_BOARD_RESPONSE.kpis, { canal: 'fuera', conIva: true });
 
     const gross = within(cardOf('Facturado'));
     expect(gross.getByText('$ 148.520.300,50')).toBeInTheDocument();
@@ -88,7 +98,7 @@ describe('MetricasKpiStrip with canal=fuera', () => {
     strip(FUERA_BOARD_RESPONSE.kpis, { canal: 'fuera' });
 
     expect(within(cardOf('Productos con ventas')).getByText(/líneas sin producto/).parentElement).toHaveTextContent(
-      '+ 12 líneas sin producto: $ 6.120.400,10',
+      '+ 12 líneas sin producto (sin IVA): $ 6.120.400,10',
     );
   });
 
