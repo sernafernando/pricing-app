@@ -33,6 +33,7 @@ from types import SimpleNamespace
 
 from app.core.database import SessionLocal
 from app.services import ventas_gbp_costo_si as costo_si_gbp
+from app.services.costo_si import deriva
 from app.services.ventas_fuera_gbp.guardia import Descuadre, verificar_documentos
 from app.services.ventas_fuera_gbp.lineas import fila_a_escribir, filas_de_lineas, monto_por_documento
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
@@ -357,6 +358,17 @@ def process_and_insert(db: Session, rows):
             existente = existing_map.get(row.it_transaction)
 
             data = datos_fila(row, fecha_calculo)
+            # Owner L0212-gbp-18: a sale is re-costed only by a real change of the cost in force on its date; the
+            # cents drift of a recomputed costo SI (same currency and rate) keeps the stored cost
+            mismo_costo = deriva.mismo_costo(existente, {campo: data[campo] for campo in deriva.CAMPOS_COSTO})
+            if mismo_costo:
+                data.update({campo: getattr(existente, campo) for campo in deriva.CAMPOS_COSTO})
+                costo_total = None if data["costo_total"] is None else float(data["costo_total"])
+                data["ganancia"], data["markup_porcentaje"] = ganancia_y_markup(float(data["monto_total"]), costo_total)
+
+            if mismo_costo and data["monto_total"] == existente.monto_total:
+                # the same sale at the same cost: its ganancia and markup stay as stored (no rounding churn)
+                data["ganancia"], data["markup_porcentaje"] = existente.ganancia, existente.markup_porcentaje
 
             if existente:
                 for key, value in data.items():

@@ -1,5 +1,6 @@
 import { Calendar } from 'lucide-react';
 import { formatMoney } from '../../utils/formatMoney';
+import { ivaLabel } from '../../utils/metricasMlIva';
 import styles from './VentasPorDiaChart.module.css';
 
 const DIAS = 14;
@@ -55,7 +56,7 @@ function ApiladoPorCanal({ period, porCanal }) {
 
 /** canal=fuera: every day of the period (a month at most) in millions, the highest and lowest day marked; a day
  * without sales has no bar nor amount (mockup 2). */
-function PorFuera({ period, montos, vendedor }) {
+function PorFuera({ period, montos, vendedor, iva }) {
   const inicio = Math.max(0, montos.length - DIAS_FUERA);
   const dias = montos.slice(inicio).map((monto, i) => ({
     fecha: fechaCorta(period.date_from, inicio + i),
@@ -66,7 +67,7 @@ function PorFuera({ period, montos, vendedor }) {
   const max = Math.max(0, ...conVentas);
   const min = Math.min(...conVentas);
   const hayExtremos = conVentas.length > 1 && max !== min;
-  const subtitulo = [`Últimos ${dias.length} días del período`, vendedor, 'millones'].filter(Boolean).join(' · ');
+  const subtitulo = [`Últimos ${dias.length} días del período`, vendedor, `millones ${iva}`].filter(Boolean).join(' · ');
   return (
     <Marco subtitulo={subtitulo} leyenda={hayExtremos ? 'extremos' : null}>
       {dias.map((d) => {
@@ -132,12 +133,13 @@ function Marco({ subtitulo, leyenda, children }) {
  * `canal` (vpf-metricas-canal-fe): `todo` stacks ML and Por fuera (`kpis.gross.series_por_canal`), `fuera` shows
  * the whole period in millions; ML is the chart it always was.
  */
-export default function VentasPorDiaChart({ period, kpis, canal = 'ml', vendedor = null }) {
+export default function VentasPorDiaChart({ period, kpis, canal = 'ml', vendedor = null, conIva = false }) {
   const montos = kpis?.gross?.series ?? [];
   if (!period?.date_from || montos.length === 0) return null;
   const porCanal = kpis?.gross?.series_por_canal;
   if (canal === 'todo' && porCanal) return <ApiladoPorCanal period={period} porCanal={porCanal} />;
-  if (canal === 'fuera') return <PorFuera period={period} montos={montos} vendedor={vendedor} />;
+  // Por fuera: the series the page chose (`ivaView`), without VAT by default (metricas-fuera-iva).
+  if (canal === 'fuera') return <PorFuera period={period} montos={montos} vendedor={vendedor} iva={ivaLabel(conIva)} />;
   const operaciones = kpis?.operations?.series;
   const inicio = Math.max(0, montos.length - DIAS);
   const dias = montos.slice(inicio).map((monto, i) => ({
