@@ -57,7 +57,7 @@ describe('ShortcutsHelp', () => {
 
   it("lists Alt+K, the focused publication's catalog sellers in the side panel", () => {
     render(<ShortcutsHelp onClose={() => {}} />);
-    expect(keysOf('Abrir los vendedores de su catálogo en el panel lateral (extensión)')).toEqual(['Alt+K']);
+    expect(keysOf('Vendedores de su catálogo en el panel')).toEqual(['Alt+K']);
   });
 
   it("lists Productos' Ctrl+I, the focused row's product information", () => {

@@ -17,7 +17,7 @@ const GROUPS = [
       { keys: ['Ctrl+Enter'], what: 'Abrir la publicación en Mercado Libre' },
       { keys: ['Alt+Enter', 'Alt+Espacio'], what: 'Abrir la publicación en el panel de vendedores' },
       { keys: ['Shift+Enter', 'Shift+Espacio'], what: 'Abrir sus promociones en el panel de vendedores' },
-      { keys: ['Alt+K'], what: 'Abrir los vendedores de su catálogo en el panel lateral (extensión)' },
+      { keys: ['Alt+K'], what: 'Vendedores de su catálogo en el panel' },
       { keys: ['Esc'], what: 'Salir del modo navegación' },
     ],
   },
