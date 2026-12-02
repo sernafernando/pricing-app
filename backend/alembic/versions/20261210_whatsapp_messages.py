@@ -40,6 +40,7 @@ def upgrade() -> None:
         sa.Column("chat_key", sa.String(100), nullable=False),
         sa.Column("jid", sa.String(100), nullable=False),
         sa.Column("peer_phone", sa.String(20), nullable=True),
+        sa.Column("contact_name", sa.String(255), nullable=True),
         sa.Column("is_group", sa.Boolean(), nullable=False),
         sa.Column("last_message_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_inbound_at", sa.DateTime(timezone=True), nullable=True),
