@@ -7,10 +7,14 @@ Este script implementa el enfoque GUID para tb_commercial_transactions:
 3. Si GUID existe → UPDATE
 4. Si GUID no existe → INSERT
 5. Detecta AMBOS: inserts Y updates
+6. Marca `borrado_en_gbp_at` (NUNCA borra) en los comprobantes de venta que GBP dejó de devolver; ver
+   `marcar_borrados_en_gbp`. Un comprobante que GBP vuelve a devolver queda desmarcado en el UPDATE.
 
 Ejecutar:
     python -m app.scripts.sync_commercial_transactions_guid
     python -m app.scripts.sync_commercial_transactions_guid --days 30
+    # Read-only: what the flag would set/clear per day, GBP read one day at a time, nothing written
+    python -m app.scripts.sync_commercial_transactions_guid --dry-run --from-date 2025-11-01 --to-date 2026-12-02
 """
 
 import sys
@@ -19,11 +23,12 @@ from pathlib import Path
 backend_dir = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_dir))
 
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from typing import Any
 import httpx
 from sqlalchemy.orm import Session
-from sqlalchemy import and_
+from sqlalchemy import and_, inspect, text
 from app.core.database import SessionLocal
 from app.models.commercial_transaction import CommercialTransaction
 import logging
@@ -34,6 +39,13 @@ logger = logging.getLogger(__name__)
 
 # URL del gbp-parser
 WORKER_URL = "http://localhost:8002/api/gbp-parser"
+
+# The sale documents the ventas readers count (Fc/Nd +1, Nc -1: `SD_VENTAS + SD_DEVOLUCIONES` of ventas_fuera_ml.py):
+# the only ones judged by absence. Receipts, purchases and the rest are never flagged.
+SD_COMPROBANTES_VENTA = (1, 4, 21, 56, 3, 6, 23, 66)
+
+# Study §7.8 guard: a run that would flag more than this share of a day's sale documents flags nothing that day.
+TOPE_BORRADOS_POR_DIA = 0.20
 
 
 def parse_datetime(value: Any) -> datetime | None:
@@ -126,6 +138,204 @@ def _notificar_admin_catalogo_vacio(db: Session, *, mensaje: str) -> None:
     )
 
 
+async def _leer_gbp(fecha_desde: datetime, fecha_hasta: datetime) -> list[dict]:
+    """`scriptCommercial` for [fecha_desde, fecha_hasta] through the gbp-parser. An empty answer is `[]`."""
+    async with httpx.AsyncClient(timeout=300.0) as client:  # 5 min timeout
+        response = await client.get(
+            WORKER_URL,
+            params={
+                "strScriptLabel": "scriptCommercial",
+                "fromDate": fecha_desde.strftime("%Y-%m-%d %H:%M:%S"),
+                "toDate": fecha_hasta.strftime("%Y-%m-%d %H:%M:%S"),
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+    if not isinstance(data, list) or len(data) == 0:
+        return []
+    if len(data) == 1 and "Column1" in data[0]:
+        return []
+    return data
+
+
+@dataclass
+class DiaBorrados:
+    """What the flag does to one day: `marcar` gets `borrado_en_gbp_at`, `desmarcar` gets it cleared."""
+
+    dia: date
+    locales: int
+    marcar: list[int] = field(default_factory=list)
+    desmarcar: list[int] = field(default_factory=list)
+    bloqueado: bool = False
+
+
+def _dias_cubiertos(fecha_desde: datetime, fecha_hasta: datetime) -> list[date]:
+    """The days wholly inside [fecha_desde, fecha_hasta]: a day cut by the window is not judged."""
+    dia = fecha_desde.date() if fecha_desde.time() == datetime.min.time() else fecha_desde.date() + timedelta(days=1)
+    dias = []
+    while datetime.combine(dia, datetime.max.time()).replace(microsecond=0) <= fecha_hasta:
+        dias.append(dia)
+        dia += timedelta(days=1)
+    return dias
+
+
+def _tiene_flag(db: Session) -> bool:
+    """False before the migration (a dry-run in prod): every local document then counts as not flagged."""
+    columnas = inspect(db.get_bind()).get_columns(CommercialTransaction.__tablename__)
+    return any(c["name"] == "borrado_en_gbp_at" for c in columnas)
+
+
+def decidir_borrados_en_gbp(
+    db: Session, data: list[dict], fecha_desde: datetime, fecha_hasta: datetime
+) -> list[DiaBorrados]:
+    """Per day of the run, the local sale documents GBP's answer `data` no longer holds. Reads only.
+
+    Study §7.2/§7.8 (owner: "si empezamos a borrar cosas que no devuelve vamos a vaciar por error nuestras copias"):
+    - only days wholly inside the run's window, and only a day GBP answered with at least one row in `data`;
+    - only sale documents (`SD_COMPROBANTES_VENTA`) not newer than the newest one GBP returned: a header the
+      incremental sync inserted after GBP answered is not judged;
+    - if more than `TOPE_BORRADOS_POR_DIA` of a day's sale documents would be flagged, nothing is flagged that day;
+    - a flagged document GBP returned again goes to `desmarcar`.
+    """
+    devueltos: set[int] = set()
+    dias_con_filas: set[date] = set()
+    for record in data:
+        ct = parse_int(record.get("ct_transaction"))
+        fecha = parse_datetime(record.get("ct_date"))
+        if ct:
+            devueltos.add(ct)
+        if fecha:
+            dias_con_filas.add(fecha.date())
+    dias = [d for d in _dias_cubiertos(fecha_desde, fecha_hasta) if d in dias_con_filas]
+    if not dias or not devueltos:
+        return []
+    ultimo_devuelto = max(devueltos)
+
+    flag = "borrado_en_gbp_at" if _tiene_flag(db) else "NULL::timestamp"
+    filas = db.execute(
+        text(
+            f"SELECT ct_transaction, ct_date::date AS dia, {flag} AS flag FROM tb_commercial_transactions"
+            " WHERE ct_date >= :desde AND ct_date < :hasta AND sd_id = ANY(:sd)"
+        ),
+        {"desde": min(dias), "hasta": max(dias) + timedelta(days=1), "sd": list(SD_COMPROBANTES_VENTA)},
+    ).all()
+
+    resultado = []
+    for dia in dias:
+        del_dia = [f for f in filas if f.dia == dia]
+        decision = DiaBorrados(dia=dia, locales=len(del_dia))
+        decision.marcar = sorted(
+            f.ct_transaction
+            for f in del_dia
+            if f.flag is None and f.ct_transaction not in devueltos and f.ct_transaction <= ultimo_devuelto
+        )
+        decision.desmarcar = sorted(
+            f.ct_transaction for f in del_dia if f.flag is not None and f.ct_transaction in devueltos
+        )
+        if len(decision.marcar) > TOPE_BORRADOS_POR_DIA * len(del_dia):
+            logger.warning(
+                "[borrado_en_gbp] %s: GBP no devuelve %d/%d comprobantes de venta (> %d%%): no se marca nada ese dia",
+                dia.isoformat(),
+                len(decision.marcar),
+                len(del_dia),
+                int(TOPE_BORRADOS_POR_DIA * 100),
+            )
+            decision.bloqueado = True
+            decision.marcar = []
+        resultado.append(decision)
+    return resultado
+
+
+def marcar_borrados_en_gbp(db: Session, data: list[dict], fecha_desde: datetime, fecha_hasta: datetime) -> int:
+    """Sets `borrado_en_gbp_at` on what `decidir_borrados_en_gbp` decided and commits. NEVER deletes a row.
+
+    Clearing happens in the sync's UPDATE of every document GBP returns (any day), this only covers the window."""
+    ahora = datetime.now()
+    marcados = 0
+    for decision in decidir_borrados_en_gbp(db, data, fecha_desde, fecha_hasta):
+        for cts, valor in ((decision.marcar, ahora), (decision.desmarcar, None)):
+            if cts:
+                db.query(CommercialTransaction).filter(CommercialTransaction.ct_transaction.in_(cts)).update(
+                    {CommercialTransaction.borrado_en_gbp_at: valor}, synchronize_session=False
+                )
+        if decision.marcar:
+            logger.info("[borrado_en_gbp] %s: marcados %s", decision.dia.isoformat(), decision.marcar)
+        marcados += len(decision.marcar)
+    db.commit()
+    return marcados
+
+
+async def simular_borrados_en_gbp(db: Session, desde: date, hasta: date) -> list[DiaBorrados]:
+    """Dry-run of the flag: reads GBP one day at a time from `desde` to `hasta` and decides like a run covering that
+    day. Never writes: every transaction is `READ ONLY` and rolled back. A failed day is logged and skipped."""
+    resultado = []
+    dia = desde
+    while dia <= hasta:
+        inicio = datetime.combine(dia, datetime.min.time())
+        fin = datetime.combine(dia, datetime.max.time()).replace(microsecond=0)
+        try:
+            data = await _leer_gbp(inicio, fin)
+            db.rollback()
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            resultado.extend(decidir_borrados_en_gbp(db, data, inicio, fin))
+        except httpx.HTTPError as e:
+            logger.error("[borrado_en_gbp] %s: GBP fallo, dia omitido: %s", dia.isoformat(), e)
+        finally:
+            db.rollback()
+        dia += timedelta(days=1)
+    return resultado
+
+
+def imprimir_simulacion(db: Session, dias: list[DiaBorrados]) -> None:
+    """Prints the dry-run: one TSV line per document it would flag (`MARCAR`) or clear (`DESMARCAR`), one per day the
+    guard blocked (`BLOQUEADO`), and the totals. Reads only. No customer names."""
+    cts = sorted({ct for d in dias for ct in d.marcar + d.desmarcar})
+    detalle = {}
+    if cts:
+        db.rollback()
+        db.execute(text("SET TRANSACTION READ ONLY"))
+        detalle = {
+            r.ct_transaction: r
+            for r in db.execute(
+                text(
+                    "SELECT tct.ct_transaction, tct.ct_date, tct.df_id, tct.sd_id, tct.ct_kindof, tct.ct_pointofsale,"
+                    " tct.ct_docnumber, tct.sm_id, tct.ct_total, tct.ct_iscancelled,"
+                    " (SELECT count(*) FROM tb_item_transactions tit WHERE tit.ct_transaction = tct.ct_transaction)"
+                    " AS lineas,"
+                    " (SELECT sum(m.monto_total * m.signo) FROM ventas_fuera_ml_metricas m"
+                    " WHERE m.ct_transaction = tct.ct_transaction) AS metricas_fuera,"
+                    " (SELECT sum(t.monto_total * t.signo) FROM ventas_tienda_nube_metricas t"
+                    " WHERE t.ct_transaction = tct.ct_transaction) AS metricas_tn"
+                    " FROM tb_commercial_transactions tct WHERE tct.ct_transaction = ANY(:cts)"
+                ),
+                {"cts": cts},
+            )
+        }
+        db.rollback()
+    print(
+        "accion\tct\tfecha\tdf_id\tsd_id\tletra\tpto_venta\tnumero\tsm_id\tct_total\tct_iscancelled\tlineas"
+        "\tmetricas_fuera\tmetricas_tn"
+    )
+    for d in dias:
+        if d.bloqueado:
+            print(f"BLOQUEADO\t\t{d.dia.isoformat()}\t\t\t\t\t\t\t\t\t{d.locales}")
+        for accion, lista in (("MARCAR", d.marcar), ("DESMARCAR", d.desmarcar)):
+            for ct in lista:
+                r = detalle.get(ct)
+                campos = (
+                    [r.ct_date, r.df_id, r.sd_id, r.ct_kindof, r.ct_pointofsale, r.ct_docnumber, r.sm_id, r.ct_total]
+                    + [r.ct_iscancelled, r.lineas, r.metricas_fuera, r.metricas_tn]
+                    if r
+                    else []
+                )
+                print("\t".join([accion, str(ct)] + ["" if c is None else str(c) for c in campos]))
+    marcar = sum(len(d.marcar) for d in dias)
+    print(
+        f"TOTAL\tdias={len(dias)}\tmarcar={marcar}\tdesmarcar={sum(len(d.desmarcar) for d in dias)}"
+        f"\tbloqueados={sum(d.bloqueado for d in dias)}"
+    )
+
+
 async def sync_commercial_transactions_guid(
     db: Session, days: int = 30, fecha_desde: datetime = None, fecha_hasta: datetime = None
 ) -> dict[str, int | str]:
@@ -162,20 +372,10 @@ async def sync_commercial_transactions_guid(
         logger.info(f"🏢 Commercial Transactions: {fecha_desde_str} hasta {fecha_hasta_str}")
 
         # 2. Consultar ERP
-        async with httpx.AsyncClient(timeout=300.0) as client:  # 5 min timeout
-            response = await client.get(
-                WORKER_URL,
-                params={"strScriptLabel": "scriptCommercial", "fromDate": fecha_desde_str, "toDate": fecha_hasta_str},
-            )
-            response.raise_for_status()
-            data = response.json()
+        data = await _leer_gbp(fecha_desde, fecha_hasta)
 
-        # 3. Validar respuesta
-        if not isinstance(data, list) or len(data) == 0:
-            logger.info("✓ (sin datos)")
-            return {"nuevos": 0, "actualizados": 0}
-
-        if len(data) == 1 and "Column1" in data[0]:
+        # 3. Validar respuesta (vacía: nada que sincronizar ni marcar)
+        if not data:
             logger.info("✓ (sin transacciones en el período)")
             return {"nuevos": 0, "actualizados": 0}
 
@@ -289,6 +489,8 @@ async def sync_commercial_transactions_guid(
                     for key, value in datos.items():
                         if key != "ct_transaction":  # No cambiar PK
                             setattr(existente, key, value)
+                    # GBP returns it: it is not gone (any day, even outside the flagging window)
+                    existente.borrado_en_gbp_at = None
                     actualizados += 1
                 else:
                     # 8. INSERT - Crear nuevo
@@ -314,6 +516,14 @@ async def sync_commercial_transactions_guid(
         # 10. Commit final
         db.commit()
         logger.info(f"✓ ({nuevos} nuevos, {actualizados} actualizados, {errores} errores)")
+
+        # 11. Sale documents GBP stopped returning: flagged, never deleted (study §7.2, §7.8). Own scope after the
+        # sync's commit: a failure here rolls back only the flags and never breaks the sync.
+        try:
+            marcar_borrados_en_gbp(db, data, fecha_desde, fecha_hasta)
+        except Exception as borrado_exc:  # noqa: BLE001 — nunca tumbar el sync
+            db.rollback()
+            logger.error("[borrado_en_gbp] Marcado falló — el sync sigue OK: %s", borrado_exc, exc_info=True)
 
         # ──────────────────────────────────────────────────────────────
         # Hook módulo Compras (F3): matching pedido ↔ factura ERP.
@@ -439,8 +649,31 @@ if __name__ == "__main__":
     parser.add_argument(
         "--chunk-days", type=int, default=None, help="Dividir en chunks de N días para no saturar memoria"
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Solo lectura: lista por dia que marcaria/desmarcaria borrado_en_gbp_at (requiere --from-date/--to-date)",
+    )
 
     args = parser.parse_args()
+
+    if args.dry_run:
+        if not (args.from_date and args.to_date):
+            parser.error("--dry-run requiere --from-date y --to-date")
+        db = SessionLocal()
+        try:
+            dias = asyncio.run(
+                simular_borrados_en_gbp(
+                    db,
+                    datetime.strptime(args.from_date, "%Y-%m-%d").date(),
+                    datetime.strptime(args.to_date, "%Y-%m-%d").date(),
+                )
+            )
+            imprimir_simulacion(db, dias)
+        finally:
+            db.rollback()
+            db.close()
+        sys.exit(0)
 
     # Validar parámetros
     if args.from_date and args.to_date:
