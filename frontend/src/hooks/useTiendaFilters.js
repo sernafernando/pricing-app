@@ -67,7 +67,13 @@ export function useTiendaFilters() {
   // listado completo").
   const [searchInput, setSearchInput] = useState(() => searchParams.get('search') || '');
   // Requests use the debounced term only: the box changes on every key, the list follows once typing stops.
-  const debouncedSearch = useDebounce(searchInput, 500);
+  const searchTipeado = useDebounce(searchInput, 500);
+  // A preset's search is not typed: it goes into the requests at once, never as a second request 500 ms later.
+  const [searchAplicado, setSearchAplicado] = useState(null);
+  const debouncedSearch = searchAplicado !== null && searchInput === searchAplicado ? searchAplicado : searchTipeado;
+  useEffect(() => {
+    if (searchAplicado !== null && searchTipeado === searchAplicado) setSearchAplicado(null);
+  }, [searchTipeado, searchAplicado]);
   const [filtroStock, setFiltroStock] = useState("todos");
   const [filtroPrecio, setFiltroPrecio] = useState("todos");
   
@@ -168,7 +174,9 @@ export function useTiendaFilters() {
   // A preset's params (`TIENDA_PRESET_PARAMS`) become the page's filters; the URL then follows them.
   const aplicarParams = (params) => {
     const propios = normalizeTiendaPresetParams(params);
-    setFiltros(filtrosDeParams((key) => propios[key] ?? null));
+    const filtros = filtrosDeParams((key) => propios[key] ?? null);
+    setFiltros(filtros);
+    setSearchAplicado(filtros.searchInput);
   };
 
   const syncFiltersToURL = () => {

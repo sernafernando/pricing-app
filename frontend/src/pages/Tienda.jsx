@@ -85,6 +85,26 @@ export default function Tienda() {
     setPage(1);
   };
 
+  // "Probar vista nueva": per viewer, off unless this browser turned it on. Storage may be blocked: never fatal.
+  const [vistaNueva, setVistaNueva] = useState(() => {
+    try {
+      return localStorage.getItem(VISTA_NUEVA_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const cambiarVistaNueva = (on) => {
+    setVistaNueva(on);
+    try {
+      localStorage.setItem(VISTA_NUEVA_KEY, on ? '1' : '0');
+    } catch {
+      // Not remembered in this browser; the switch still works for this visit.
+    }
+  };
+  // The new view decides its remembered preset on entry ("gana el link"): until then the list and its stats wait,
+  // so the first request already carries the preset's filters. TiendaTabla reports it; the old view never waits.
+  const [presetPendiente, setPresetPendiente] = useState(vistaNueva);
+
   // Toast notification
   const { toast, showToast, hideToast } = useToast();
 
@@ -106,6 +126,7 @@ export default function Tienda() {
     filters,
     showToast,
     puedeVerWebTarjeta,
+    esperarLista: vistaNueva && presetPendiente,
   });
 
 
@@ -158,25 +179,9 @@ export default function Tienda() {
     return saved === null ? true : JSON.parse(saved);
   });
   const [vistaModoPrecioGremioUSD, setVistaModoPrecioGremioUSD] = useState(false);
-  // "Probar vista nueva": per viewer, off unless this browser turned it on. Storage may be blocked: never fatal.
-  const [vistaNueva, setVistaNueva] = useState(() => {
-    try {
-      return localStorage.getItem(VISTA_NUEVA_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
   // The new table's price columns as shown (picker order, hidden ones out): what its keyboard walks. TiendaTabla
   // reports them; until it does, nothing is navigable.
   const [columnasVistaNueva, setColumnasVistaNueva] = useState(SIN_COLUMNAS);
-  const cambiarVistaNueva = (on) => {
-    setVistaNueva(on);
-    try {
-      localStorage.setItem(VISTA_NUEVA_KEY, on ? '1' : '0');
-    } catch {
-      // Not remembered in this browser; the switch still works for this visit.
-    }
-  };
 
   // === SELECTION HOOK: multi-select, batch paint ===
   const {
@@ -1531,6 +1536,7 @@ export default function Tienda() {
             aplicarPresetParams={aplicarPresetParams}
             puedeCompartirPresets={tienePermiso('tienda.presets_compartidos')}
             onColumnasNavegables={setColumnasVistaNueva}
+            onPresetPendiente={setPresetPendiente}
           />
         )}
         {loading ? (

@@ -271,6 +271,71 @@ describe('Tienda new view: presets', () => {
   });
 });
 
+describe('Tienda entry: one listing request', () => {
+  // Past the search debounce (500 ms): a late second request would show up here.
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+  const listCalls = () => productosAPI.listarTienda.mock.calls.map(([params]) => params);
+  const statsCalls = () => productosAPI.statsDinamicos.mock.calls.map(([params]) => params);
+
+  beforeEach(() => {
+    productosAPI.statsDinamicos.mockClear();
+  });
+
+  it('a remembered preset with filters: one request, already with its filters', async () => {
+    savedLayout = { columns: null, preset_activo_id: 7 };
+    presets = [preset({ payload: { columns: { visibility: {}, order: [] }, params: { stock: 'con_stock', search: 'mouse' } } })];
+    await renderTienda();
+    await settle();
+
+    expect(listCalls()).toHaveLength(1);
+    expect(listCalls()[0]).toMatchObject({ con_stock: true, search: 'mouse' });
+    expect(statsCalls()).toHaveLength(1);
+    expect(statsCalls()[0]).toMatchObject({ con_stock: true, search: 'mouse' });
+  });
+
+  it('no remembered preset: one request', async () => {
+    await renderTienda();
+    await settle();
+
+    expect(listCalls()).toHaveLength(1);
+    expect(listCalls()[0].con_stock).toBeUndefined();
+    expect(statsCalls()).toHaveLength(1);
+  });
+
+  it('a link with filters and a remembered preset: one request, with the link\'s filters', async () => {
+    savedLayout = { columns: null, preset_activo_id: 7 };
+    presets = [preset({ payload: { columns: { visibility: {}, order: [] }, params: { precio: 'sin_precio' } } })];
+    await renderTienda(['/?stock=con_stock']);
+    await settle();
+
+    expect(listCalls()).toHaveLength(1);
+    expect(listCalls()[0]).toMatchObject({ con_stock: true });
+    expect(listCalls()[0].con_precio).toBeUndefined();
+  });
+
+  it('the old view: one request, as always', async () => {
+    localStorage.setItem('tienda.vistaNueva', '0');
+    savedLayout = { columns: null, preset_activo_id: 7 };
+    presets = [preset({ payload: { columns: { visibility: {}, order: [] }, params: { stock: 'con_stock' } } })];
+    await renderTienda();
+    await settle();
+
+    expect(listCalls()).toHaveLength(1);
+    expect(listCalls()[0].con_stock).toBeUndefined();
+  });
+
+  it('turning the new view on without a remembered preset asks for no second list', async () => {
+    localStorage.setItem('tienda.vistaNueva', '0');
+    await renderTienda();
+    await settle();
+    await userEvent.click(screen.getByRole('switch', { name: /Probar vista nueva/ }));
+    await screen.findByRole('table', { name: 'Productos de Tienda' });
+    await settle();
+
+    expect(listCalls()).toHaveLength(1);
+  });
+});
+
 describe('Tienda new view: filas finas and the toolbar', () => {
   it('"Filas finas" turns the thin rows on and off, remembered per viewer', async () => {
     await renderTienda();

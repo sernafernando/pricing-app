@@ -57,24 +57,29 @@ function tonoDeFila(producto) {
  * @param {boolean} props.puedeCompartirPresets `tienda.presets_compartidos`: saving a shared preset is offered.
  * @param {(columnas: string[]) => void} [props.onColumnasNavegables] The keyboard's price columns (names as
  *   `useTiendaKeyboard` knows them), in the order shown; called again when the picker changes them.
+ * @param {(pendiente: boolean) => void} [props.onPresetPendiente] Told while the remembered preset may still set the
+ *   page's filters: the page holds its listing until then, so it asks for the rows once.
  */
 export default function TiendaTabla({
   productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets,
-  onColumnasNavegables,
+  onColumnasNavegables, onPresetPendiente,
 }) {
   const layoutStore = useLayoutStore(TIENDA_VISTA);
   const presets = usePresets(TIENDA_VISTA);
   // The remembered preset gives its filters unless the link brought some ("gana el link", like Publicaciones ML).
-  usePresetEntry({
+  const { pending: presetPendiente } = usePresetEntry({
     vista: TIENDA_VISTA,
     store: layoutStore,
     presets,
     hasListParams: Object.keys(presetParams).length > 0,
     applyPresetParams: aplicarPresetParams,
   });
+  useEffect(() => {
+    onPresetPendiente?.(presetPendiente);
+  }, [presetPendiente, onPresetPendiente]);
   const { dense, toggleDense } = useRowDensity(DENSITY_KEY);
 
-  const columns = buildTiendaColumns({ ...ctx, productos });
+  const columns = buildTiendaColumns({ ...ctx, productos, densa: dense });
   // "Predeterminado": today's Normal columns; the instalments are listed but off.
   const columnLayout = layoutView(layoutStore, columns, CUOTAS_OCULTAS);
   const shown = columnLayout.arrange(columns);

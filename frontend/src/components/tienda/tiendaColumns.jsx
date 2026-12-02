@@ -34,20 +34,23 @@ export function columnasNavegablesDe(columnasVisibles) {
 /**
  * @param {object} ctx The page's cell context (see `Tienda.jsx` `cellCtx`) plus the table's own inputs:
  *   `productos`, `productosSeleccionados`, `seleccionarTodos`, `toggleSeleccion` (useTiendaSelection),
- *   `puedeVerWebTarjeta`, `vistaModoPrecioGremioUSD` and `navegacion` (the keyboard's active cell,
- *   `{itemId, columna}` or null). Every column is returned; the column picker
+ *   `puedeVerWebTarjeta`, `vistaModoPrecioGremioUSD`, `navegacion` (the keyboard's active cell,
+ *   `{itemId, columna}` or null) and `densa` ("Filas finas": each cell shows one line, its other lines in a
+ *   tooltip). Every column is returned; the column picker
  *   (`layoutView`) decides which show, in which order and how wide. Keys are stable: saved layouts use them.
  */
 export function buildTiendaColumns(ctx) {
   const {
     productos, productosSeleccionados, seleccionarTodos, toggleSeleccion,
-    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, navegacion,
+    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, navegacion, densa,
   } = ctx;
 
   // A navigable cell carries its keyboard column, and the active one says so (Tienda.css paints its cell and row).
   // The wrapper is always there (`display: contents`), so moving the active cell never remounts a cell's content.
+  // "Filas finas" cells hold one inline line, so there the wrapper is a span; normal cells stack block lines.
+  const Marcador = densa ? 'span' : 'div';
   const navegable = (key, render) => (p) => (
-    <div
+    <Marcador
       className="tienda-nav-cell"
       data-nav-col={COLUMNAS_NAVEGABLES[key]}
       data-celda-activa={
@@ -55,7 +58,7 @@ export function buildTiendaColumns(ctx) {
       }
     >
       {render(p)}
-    </div>
+    </Marcador>
   );
   const price = (key, header, group, render, width = 160) => ({
     key, header, group, width, sortable: true, render: COLUMNAS_NAVEGABLES[key] ? navegable(key, render) : render,
@@ -96,12 +99,12 @@ export function buildTiendaColumns(ctx) {
 
   return [
     codigo,
-    { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} /> },
+    { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} ctx={ctx} /> },
     { key: 'marca', header: 'Marca', group: 'Producto', width: 100, sortable: true, render: (p) => p.marca },
     { key: 'stock', header: 'Stock', group: 'Producto', width: 70, align: 'right', sortable: true, render: (p) => p.stock },
     price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110),
     price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
-    price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} />, 140),
+    price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} ctx={ctx} />, 140),
     price('precio_sugerido', 'Precio Sugerido', 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
     price('precio_gremio', `Precio Gremio ${vistaModoPrecioGremioUSD ? 'USD' : 'ARS'}`, 'Lista', (p) => <GremioCell p={p} ctx={ctx} />, 160),
     price('web_transf', 'Web Transf.', 'Web', (p) => <WebTransfCell p={p} ctx={ctx} />, 160),

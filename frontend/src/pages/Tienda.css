@@ -2016,3 +2016,44 @@
 [data-brand="tplink"] .tienda-tabla-nueva td:has(> .tienda-nav-cell[data-celda-activa]) {
   box-shadow: inset 0 0 0 3px var(--brand-focus-ring);
 }
+
+/* "Filas finas" (CeldaFina): one text line per row, like the old compact table. A cell shows its main value and
+   its markup; the rest is in its tooltip. A text that does not fit ends in "…". */
+.tienda-tabla-nueva [data-density='dense'] td:not([data-column="acciones"]) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tienda-tabla-nueva .tienda-celda-fina {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tienda-tabla-nueva .tienda-celda-fina.editable-field {
+  cursor: pointer;
+}
+
+.tienda-tabla-nueva .tienda-celda-fina__markup {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tienda-tabla-nueva [data-density='dense'] .table-actions-group {
+  flex-wrap: nowrap;
+}
+
+/* The Acciones buttons (until they move to the row's panel) no taller than a text line. */
+.tienda-tabla-nueva [data-density='dense'] td[data-column="acciones"] .btn-tesla.sm {
+  height: 22px;
+  width: 22px;
+}
+
+/* An open inline editor gets its room back: the row grows only while editing. */
+.tienda-tabla-nueva [data-density='dense'] td:has(.inline-edit, .web-transf-edit, .markup-sugerido-edit-input) {
+  white-space: normal;
+  overflow: visible;
+}

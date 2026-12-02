@@ -1,13 +1,44 @@
 import SellInOutLine from '../SellInOutLine';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { costoSiArs } from '../../utils/tiendaGremio';
-import { getMarkupColor } from './tiendaCellUtils';
+import { getMarkupColor, sellOutTexto } from './tiendaCellUtils';
+import { CeldaFina } from './CeldaFina';
+
+/** "Filas finas": the price without IVA and its total markup; c/IVA, the "(+x%)" and c/ SO in the tooltip. */
+function SugeridoFina({ p, ctx }) {
+  const { puedeEditarMarkupSugerido, iniciarEdicionMarkupSugerido } = ctx;
+  if (!p.precio_sugerido_sin_iva) {
+    return (
+      <CeldaFina detalle={[costoSiArs(p) == null ? 'Sin costo en pesos: no se calcula' : 'Sin config']}>
+        <span className="text-muted">—</span>
+      </CeldaFina>
+    );
+  }
+  const individual = p.markup_sugerido_valor !== null && p.markup_sugerido_valor !== undefined;
+  return (
+    <CeldaFina
+      markup={p.markup_sugerido_total}
+      decimales={1}
+      editable={puedeEditarMarkupSugerido}
+      onClick={puedeEditarMarkupSugerido ? () => iniciarEdicionMarkupSugerido(p) : undefined}
+      detalle={[
+        `$ ${p.precio_sugerido_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} c/IVA`,
+        individual && `Markup sugerido: +${p.markup_sugerido_valor}%${p.markup_sugerido_origen === 'producto' ? ' (individual)' : ''}`,
+        sellOutTexto(tiendaSellInOutDe(p.sell_in_out, 'sugerido'), 'sugerido'),
+        puedeEditarMarkupSugerido && (individual ? 'Clic para editar markup sugerido' : 'Clic para agregar markup sugerido individual'),
+      ]}
+    >
+      $ {p.precio_sugerido_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+    </CeldaFina>
+  );
+}
 
 /** Precio Sugerido: without/with IVA, total markup, the inline "(+x%)" markup edit and c/ SO. */
 export function SugeridoCell({ p, ctx }) {
   const {
-    puedeEditarMarkupSugerido, editandoMarkupSugerido, setEditandoMarkupSugerido, markupSugeridoTemp, setMarkupSugeridoTemp, iniciarEdicionMarkupSugerido, guardarMarkupSugerido,
+    puedeEditarMarkupSugerido, editandoMarkupSugerido, setEditandoMarkupSugerido, markupSugeridoTemp, setMarkupSugeridoTemp, iniciarEdicionMarkupSugerido, guardarMarkupSugerido, densa,
   } = ctx;
+  if (densa && editandoMarkupSugerido !== p.item_id) return <SugeridoFina p={p} ctx={ctx} />;
   return (
     <>
       {p.precio_sugerido_sin_iva ? (
