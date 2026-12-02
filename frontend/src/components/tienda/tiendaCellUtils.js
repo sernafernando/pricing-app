@@ -36,3 +36,19 @@ export function sellOutTexto(sellInOut, markupKey) {
   if (valor === null || valor === undefined) return null;
   return `c/ SO: ${formatNumero(PPP_RATIO_KEYS.has(markupKey) ? valor * 100 : valor)} %`;
 }
+
+/**
+ * The cell context with no editor open on product `itemId`. The new view shows a product's prices twice (its row
+ * and its panel) over the same `useTiendaPricing` edit state: the side that did not start the edit gets this, so
+ * one editor opens, where the operator clicked, and keeps the focus.
+ */
+export function sinEdicionDe(ctx, itemId) {
+  const otro = (editando) => (editando === itemId ? null : editando);
+  return {
+    ...ctx,
+    editandoMarkupSugerido: otro(ctx.editandoMarkupSugerido),
+    editandoPrecioGremio: otro(ctx.editandoPrecioGremio),
+    editandoWebTransf: otro(ctx.editandoWebTransf),
+    editandoCuota: ctx.editandoCuota?.item_id === itemId ? null : ctx.editandoCuota,
+  };
+}

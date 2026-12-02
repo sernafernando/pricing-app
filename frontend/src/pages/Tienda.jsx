@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import PricingModalTesla from '../components/PricingModalTesla';
 import { useToast } from '../hooks/useToast';
 import Toast from '../components/Toast';
@@ -28,8 +28,10 @@ import { SugeridoCell } from '../components/tienda/SugeridoCell';
 import { GremioCell } from '../components/tienda/GremioCell';
 import { WebTransfCell } from '../components/tienda/WebTransfCell';
 import { AccionesCell } from '../components/tienda/AccionesCell';
-import { COLORES_DISPONIBLES } from '../components/tienda/tiendaCellUtils';
+import { COLORES_DISPONIBLES, sinEdicionDe } from '../components/tienda/tiendaCellUtils';
 import TiendaTabla from '../components/tienda/TiendaTabla';
+import TiendaPanel from '../components/tienda/TiendaPanel';
+import { HistorialCambios } from '../components/tienda/HistorialCambios';
 import { SwitchChip } from '../components/kit';
 
 const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
@@ -222,6 +224,34 @@ export default function Tienda() {
   const puedeCalcularWebMasivo = tienePermiso('productos.calcular_web_masivo');
   const puedeEditar = tienePermiso('tienda.editar_precio_gremio') || puedeEditarWebTransf || tienePermiso('productos.editar_precio_cuotas');
 
+  // === ROW PANEL (new view, S11): the open row, its tab, and which side of the screen an edit started on ===
+  const [panelItemId, setPanelItemId] = useState(null);
+  const [panelTab, setPanelTab] = useState('precios');
+  // The row and the panel show the same prices over one edit state: only the side clicked shows the editor.
+  const [edicionEnPanel, setEdicionEnPanel] = useState(false);
+  const productoPanel = vistaNueva && panelItemId !== null
+    ? productos.find((p) => p.item_id === panelItemId) ?? null
+    : null;
+  const panelAbierto = Boolean(productoPanel);
+  const abrirPanel = useCallback((producto) => setPanelItemId(producto.item_id), []);
+  const cerrarPanel = useCallback(() => setPanelItemId(null), []);
+  // The previous / next row of the page, keeping the tab; at either end it stays.
+  const moverPanel = useCallback((paso) => {
+    setPanelItemId((actual) => {
+      const index = productos.findIndex((p) => p.item_id === actual);
+      return productos[index + paso]?.item_id ?? actual;
+    });
+  }, [productos]);
+  // A row that leaves the list (a filter, another page) closes its panel rather than reopening it if it comes back.
+  useEffect(() => {
+    if (panelItemId !== null && !loading && !productos.some((p) => p.item_id === panelItemId)) setPanelItemId(null);
+  }, [panelItemId, loading, productos]);
+  // An edit started from the keyboard is the table's.
+  const iniciarEdicionDesdeTecladoEnTabla = useCallback((producto, columna) => {
+    setEdicionEnPanel(false);
+    return iniciarEdicionDesdeTeclado(producto, columna);
+  }, [iniciarEdicionDesdeTeclado]);
+
   // === KEYBOARD HOOK: navigation, shortcuts, clipboard ===
   const {
     celdaActiva, setCeldaActiva,
@@ -234,7 +264,7 @@ export default function Tienda() {
       editandoRebate, setEditandoRebate,
       editandoWebTransf, setEditandoWebTransf,
       editandoCuota,
-      iniciarEdicionDesdeTeclado,
+      iniciarEdicionDesdeTeclado: iniciarEdicionDesdeTecladoEnTabla,
       cambiarColorRapido,
       toggleRebateRapido, toggleWebTransfRapido, toggleOutOfCardsRapido,
     },
@@ -253,12 +283,20 @@ export default function Tienda() {
       colorDropdownAbierto, setColorDropdownAbierto,
       // The new table's columns replace the fixed Normal/Cuotas maps; null keeps today's table as it is.
       columnasNavegables: vistaNueva ? columnasVistaNueva : null,
+      // The new view's row panel: P opens it, Esc closes it, the arrows step it to the previous / next row.
+      panelAbierto, abrirPanel, cerrarPanel, moverPanel,
     },
     // `puedeVerWebTarjeta` también acá: decide si la columna Web Tarjeta es
     // navegable, en sintonía con el guard del <th>/<td> más abajo.
     permissions: { puedeEditar, puedeMarcarColor, puedeEditarWebTransf, puedeCalcularWebMasivo, puedeVerWebTarjeta },
     showToast,
   });
+
+  // While the panel is open, it follows the keyboard's active row.
+  const filaActivaId = modoNavegacion && celdaActiva ? productos[celdaActiva.rowIndex]?.item_id ?? null : null;
+  useEffect(() => {
+    if (filaActivaId !== null) setPanelItemId((actual) => (actual === null ? null : filaActivaId));
+  }, [filaActivaId]);
 
   // Auto-focus en inputs de búsqueda cuando se abren los paneles de filtro
   useEffect(() => {
@@ -344,21 +382,6 @@ export default function Tienda() {
     return matchBusqueda;
   });
 
-  const formatearFechaGMT3 = (fechaString) => {
-    const fecha = new Date(fechaString + 'Z'); // Forzar que se interprete como UTC
-    // Convertir a GMT-3 (Argentina)
-    const opciones = {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-      timeZone: 'America/Argentina/Buenos_Aires'
-    };
-    return fecha.toLocaleString('es-AR', opciones);
-  };
 
   const abrirModalBan = (producto) => {
     // Obtener palabras de la descripción (filtrar palabras de más de 3 caracteres)
@@ -1517,15 +1540,37 @@ export default function Tienda() {
 
       {/* The new table brings its own scroller (TableShell): its wrapper must not scroll too. It stays mounted while
           the rows load (it shows its own "Cargando..."), so its saved columns and presets are asked once. */}
-      <div className={vistaNueva ? 'tienda-tabla-nueva-container' : 'table-container-tesla'}>
+      <div
+        className={vistaNueva ? 'tienda-tabla-nueva-container' : 'table-container-tesla'}
+        onClickCapture={vistaNueva ? (e) => {
+          // Which side an edit starts on: a click in the panel, or on a price cell of the table.
+          if (e.target.closest?.('[data-split-panel]')) setEdicionEnPanel(true);
+          else if (e.target.closest?.('.tienda-nav-cell')) setEdicionEnPanel(false);
+        } : undefined}
+      >
         {vistaNueva && (
           <TiendaTabla
             productos={productosOrdenados}
             loading={loading}
             ordenColumnas={ordenColumnas}
             onOrdenar={handleOrdenar}
+            panel={productoPanel && (
+              <TiendaPanel
+                producto={productoPanel}
+                ctx={edicionEnPanel ? cellCtx : sinEdicionDe(cellCtx, productoPanel.item_id)}
+                tab={panelTab}
+                onTabChange={setPanelTab}
+                onClose={cerrarPanel}
+                puedeVerWebTarjeta={puedeVerWebTarjeta}
+                puedeVerPublicaciones={tienePermiso('productos.ver_info_mercadolibre')}
+                subcategorias={subcategorias}
+              />
+            )}
+            filaPanel={productoPanel?.item_id}
+            onAbrirFila={abrirPanel}
+            onCerrarPanel={cerrarPanel}
             ctx={{
-              ...cellCtx,
+              ...(productoPanel && edicionEnPanel ? sinEdicionDe(cellCtx, productoPanel.item_id) : cellCtx),
               productosSeleccionados, seleccionarTodos, toggleSeleccion,
               puedeVerWebTarjeta,
               navegacion: modoNavegacion && celdaActiva
@@ -1710,65 +1755,7 @@ export default function Tienda() {
                     </button>
                   </div>
 
-                  {auditoriaData.length === 0 ? (
-                    <p className="text-muted">No hay cambios registrados</p>
-                  ) : (
-                    <table className="table">
-                      <thead className="table-head">
-                        <tr>
-                          <th>Fecha</th>
-                          <th>Usuario</th>
-                          <th>Tipo de Cambio</th>
-                          <th>Valores Anteriores</th>
-                          <th>Valores Nuevos</th>
-                        </tr>
-                      </thead>
-                      <tbody className="table-tesla-body">
-                        {auditoriaData.map(item => {
-                          const formatearTipoAccion = (tipo) => {
-                            const tipos = {
-                              'modificar_precio_clasica': '💰 Precio Clásica',
-                              'modificar_precio_web': '🌐 Precio Web',
-                              'activar_rebate': '✅ Activar Rebate',
-                              'desactivar_rebate': '❌ Desactivar Rebate',
-                              'modificar_porcentaje_rebate': '📊 % Rebate',
-                              'marcar_out_of_cards': '🚫 Out of Cards ON',
-                              'desmarcar_out_of_cards': '✅ Out of Cards OFF',
-                              'activar_web_transferencia': '✅ Web Transf. ON',
-                              'desactivar_web_transferencia': '❌ Web Transf. OFF',
-                              'modificacion_masiva': '📦 Modificación Masiva'
-                            };
-                            return tipos[tipo] || tipo;
-                          };
-
-                          const formatearValores = (valores) => {
-                            if (!valores) return '-';
-                            return Object.entries(valores).map(([key, value]) => (
-                              <div key={key}>
-                                <strong>{key}:</strong> {typeof value === 'number' ? value.toFixed(2) : String(value)}
-                              </div>
-                            ));
-                          };
-
-                          return (
-                            <tr key={item.id}>
-                              <td>{formatearFechaGMT3(item.fecha_cambio)}</td>
-                              <td>
-                                <div>
-                                  <strong>{item.usuario_nombre}</strong>
-                                  <br />
-                                  <small className="text-muted">{item.usuario_email}</small>
-                                </div>
-                              </td>
-                              <td>{formatearTipoAccion(item.tipo_accion)}</td>
-                              <td className="text-09em">{formatearValores(item.valores_anteriores)}</td>
-                              <td className="text-09em">{formatearValores(item.valores_nuevos)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  )}
+                  <HistorialCambios datos={auditoriaData} />
                 </div>
               </div>
             )}
@@ -2108,6 +2095,24 @@ export default function Tienda() {
                   <span>Salir de edición (mantiene navegación)</span>
                 </div>
               </div>
+
+              {vistaNueva && (
+                <div className="shortcuts-section">
+                  <h3>Panel del producto (vista nueva)</h3>
+                  <div className="shortcut-item">
+                    <kbd>P</kbd>
+                    <span>Abrir o cerrar el panel de la fila activa (también con un clic en la fila)</span>
+                  </div>
+                  <div className="shortcut-item">
+                    <kbd>↑</kbd> <kbd>↓</kbd>
+                    <span>Con el panel abierto: producto anterior o siguiente</span>
+                  </div>
+                  <div className="shortcut-item">
+                    <kbd>Esc</kbd>
+                    <span>Cerrar el panel (mantiene navegación)</span>
+                  </div>
+                </div>
+              )}
 
               <div className="shortcuts-section">
                 <h3>Acciones Rápidas (en fila activa)</h3>
