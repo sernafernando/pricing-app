@@ -18,7 +18,8 @@ import { layoutView, useLayoutStore } from '../../hooks/useColumnLayout';
 import useRowDensity from '../../hooks/useRowDensity';
 import { normalizeTiendaPresetParams } from '../../hooks/useTiendaFilters';
 import { buildTiendaColumns, columnasNavegablesDe } from './tiendaColumns';
-import { COLORES_DISPONIBLES } from './tiendaCellUtils';
+import { tonoDeFila } from './tiendaCellUtils';
+import TiendaTarjetas from './TiendaTarjetas';
 import styles from './TiendaTabla.module.css';
 
 // Long pages ("Todos") render only the rows in view.
@@ -36,14 +37,6 @@ function sortDeOrden(ordenColumnas) {
   if (!ordenColumnas?.length) return undefined;
   const keys = ordenColumnas.map((o) => ({ key: o.columna, dir: o.direccion }));
   return { ...keys[0], keys };
-}
-
-/** A marked row's tone, from the same theme tokens the `row-color-*` classes paint with. */
-function tonoDeFila(producto) {
-  const color = producto.color_marcado_tienda
-    ? COLORES_DISPONIBLES.find((c) => c.id === producto.color_marcado_tienda)
-    : null;
-  return color ? { background: color.color, text: color.colorTexto, label: color.nombre } : null;
 }
 
 /**
@@ -74,6 +67,9 @@ function abrirFila(producto, event, onAbrirFila) {
  * @param {(producto: object) => void} [props.onAbrirFila] A click on a row opens its panel.
  * @param {HTMLElement|null} [props.herramientasEn] Where the page wants the tools (its toolbar, S10): they render
  *   there through a portal; `null` while that place is not mounted yet; left out, they sit right above the table.
+ * @param {boolean} [props.telefono] A phone (S13): simple cards (`TiendaTarjetas`) instead of the table; the panel
+ *   takes the whole screen (SplitPanelLayout). Presets still set the page's filters; the picker's shown columns
+ *   decide which prices a card shows.
  *
  * The layout gets no `onClose`: Esc on the panel belongs to Tienda's keyboard hook alone (`useTiendaKeyboard`), which
  * knows the cell editors, the navigation and the page's modals. Two window listeners closing it would make one key's
@@ -81,7 +77,7 @@ function abrirFila(producto, event, onAbrirFila) {
  */
 export default function TiendaTabla({
   productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets,
-  onColumnasNavegables, onPresetPendiente, panel = null, filaPanel, onAbrirFila, herramientasEn,
+  onColumnasNavegables, onPresetPendiente, panel = null, filaPanel, onAbrirFila, herramientasEn, telefono = false,
 }) {
   const layoutStore = useLayoutStore(TIENDA_VISTA);
   const presets = usePresets(TIENDA_VISTA);
@@ -144,9 +140,17 @@ export default function TiendaTabla({
         resizeKey="tienda"
         ariaLabel="Detalle del producto"
       >
-        {loading ? (
-          <div className="loading">Cargando...</div>
-        ) : (
+        {loading && <div className="loading">Cargando...</div>}
+        {!loading && telefono && (
+          <TiendaTarjetas
+            productos={productos}
+            ctx={ctx}
+            visibles={new Set(shown.map((c) => c.key))}
+            filaPanel={filaPanel}
+            onAbrirFila={onAbrirFila}
+          />
+        )}
+        {!loading && !telefono && (
           <TableShell
             columns={shown}
             rows={productos}

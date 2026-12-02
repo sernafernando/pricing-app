@@ -17,6 +17,7 @@ import { originalAmount } from '../../utils/metricasMlAds';
 import { TP_MARKUP_HINT, tpCellState, tpIncompleteTitle } from '../../utils/metricasMlTp';
 import { sellOutEstimatedTitle, sellOutPendingTitle } from '../../utils/metricasMlSell';
 import { COSTO_LABELS, formatPorTipo } from '../../utils/metricasMlCanal';
+import { ivaLabel } from '../../utils/metricasMlIva';
 import { metricasKpiOptions, nounOf } from './metricasKpiOptions';
 import styles from './MetricasKpiStrip.module.css';
 
@@ -191,8 +192,9 @@ function SellInOutCard({ sell }) {
  * `isVisible(id)` leaves out the cards the viewer hid; with none left there is no row at all. */
 /**
  * `canal` (vpf-metricas-canal-fe): `todo` splits units, gross, Total Gauss and markup into ML and Por fuera
- * (`kpis.por_canal`); `fuera` reads the PDF's documents, the Venta with VAT (S10), the other cost (`costo` is the
- * chosen one) and the sin producto lines (`kpis.fuera`). Neither draws the daily sparklines (approved mockups).
+ * (`kpis.por_canal`); `fuera` reads the PDF's documents, the Venta, the other cost (`costo` is the chosen one) and
+ * the sin producto lines (`kpis.fuera`). Neither draws the daily sparklines (approved mockups). Por fuera's Venta
+ * figures are the ones `conIva` says (the page puts them in `kpis`, `ivaView`): its words follow it.
  */
 export default function MetricasKpiStrip({
   kpis,
@@ -203,6 +205,7 @@ export default function MetricasKpiStrip({
   isVisible = () => true,
   canal = 'ml',
   costo = 'costo_d',
+  conIva = false,
 }) {
   if (!kpis) return <div className={styles.cards} aria-busy={loading} />;
   const noun = nounOf(groupBy);
@@ -271,8 +274,8 @@ export default function MetricasKpiStrip({
             ]}
           />
         )}
-        {/* The Venta of the PDF carries VAT, like ML's (L17 / S10); the cheque surcharge never enters it. */}
-        {fuera && <span className={styles.subtitle}>con IVA · sin recargo cheque</span>}
+        {/* Without VAT by default, with it on "Con IVA" (metricas-fuera-iva); the cheque surcharge never enters it. */}
+        {fuera && <span className={styles.subtitle}>{ivaLabel(conIva)} · sin recargo cheque</span>}
         {ticket && !porCanal && (
           // Same line layout as "C/ SO": label, then the amount kept whole on one line.
           <span className={`${styles.subtitle} ${styles.sellLine}`}>
@@ -374,7 +377,7 @@ export default function MetricasKpiStrip({
           {activePct !== null && <span className={styles.note}>{formatPct(activePct)} activo</span>}
         </div>
         {sinProducto?.lineas > 0 && (
-          <FigureLine label={`+ ${formatUnits(sinProducto.lineas)} líneas sin producto:`}>{formatSignedMoney(sinProducto.monto)}</FigureLine>
+          <FigureLine label={`+ ${formatUnits(sinProducto.lineas)} líneas sin producto (${ivaLabel(conIva)}):`}>{formatSignedMoney(sinProducto.monto)}</FigureLine>
         )}
         <div className={styles.bar} aria-hidden="true">
           <span className={styles.barFill} style={{ width: `${activePct ?? 0}%` }} />

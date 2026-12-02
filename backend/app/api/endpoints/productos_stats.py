@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func, and_, select, tuple_
+from app.services.producto_banlist_filtro import excluir_baneados
+from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from typing import Optional
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
@@ -425,31 +427,8 @@ def obtener_stats_dinamicos(
     else:
         markup_web = ProductoPricing.markup_web_real
 
-    # EXCLUIR PRODUCTOS BANEADOS (consistente con /productos)
-    from app.models.producto_banlist import ProductoBanlist
-
-    productos_baneados_item_ids = (
-        db.query(ProductoBanlist.item_id)
-        .filter(ProductoBanlist.activo == True, ProductoBanlist.item_id.isnot(None))
-        .all()
-    )
-
-    productos_baneados_eans = (
-        db.query(ProductoBanlist.ean).filter(ProductoBanlist.activo == True, ProductoBanlist.ean.isnot(None)).all()
-    )
-
-    filtros_ban = []
-
-    if productos_baneados_item_ids:
-        banned_ids = [pid[0] for pid in productos_baneados_item_ids]
-        filtros_ban.append(ProductoERP.item_id.in_(banned_ids))
-
-    if productos_baneados_eans:
-        banned_eans = [ean[0] for ean in productos_baneados_eans]
-        filtros_ban.append(and_(ProductoERP.ean.in_(banned_eans), ProductoERP.ean.isnot(None), ProductoERP.ean != ""))
-
-    if filtros_ban:
-        query = query.filter(~or_(*filtros_ban))
+    # EXCLUIR PRODUCTOS BANEADOS (the list's own exclusion, app.services.producto_banlist_filtro)
+    query = excluir_baneados(query)
 
     # FILTRADO POR AUDITORÍA
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
@@ -585,36 +564,8 @@ def obtener_stats_dinamicos(
                 )
             )
 
-    # Filtros de Tienda Nube
-    if tn_con_descuento or tn_sin_descuento or tn_no_publicado:
-        from app.models.tienda_nube_producto import TiendaNubeProducto
-
-        if tn_con_descuento:
-            query = query.join(
-                TiendaNubeProducto,
-                and_(
-                    ProductoERP.item_id == TiendaNubeProducto.item_id,
-                    TiendaNubeProducto.activo == True,
-                    TiendaNubeProducto.promotional_price.isnot(None),
-                    TiendaNubeProducto.promotional_price > 0,
-                ),
-            )
-        elif tn_sin_descuento:
-            query = query.join(
-                TiendaNubeProducto,
-                and_(
-                    ProductoERP.item_id == TiendaNubeProducto.item_id,
-                    TiendaNubeProducto.activo == True,
-                    or_(TiendaNubeProducto.promotional_price.is_(None), TiendaNubeProducto.promotional_price == 0),
-                ),
-            )
-        elif tn_no_publicado:
-            from sqlalchemy.sql import exists
-
-            subquery = exists().where(
-                and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-            )
-            query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+    # Filtros de Tienda Nube (shared with stats, calcular-web-masivo and the exports)
+    query = aplicar_filtro_tienda_nube(query, tn_con_descuento, tn_sin_descuento, tn_no_publicado)
 
     # Filtros de markup
     if markup_clasica_positivo is not None:

@@ -310,8 +310,9 @@ class TestProductosListingGolden:
 # once by `lote.actuales` (never once per product), for the live markups over costo SI (Costo SI T3, S13) and the
 # costo SI column (T3 PR 2); here its SQLite stand-in (`costo_si_lista`) issues two for it: the products' list cost
 # and the date of the page's USD rate. The packs on the page (owner 2026-12-02, "d.": a pack shows its components'
-# sell out) add one: the bill of materials of the page's products (`productos_sell_in_out._packs`).
-EXPECTED_DEFAULT_STATEMENTS = 23
+# sell out) add one: the bill of materials of the page's products (`productos_sell_in_out._packs`). The banlist (#2438)
+# drops two: the banned item ids and EANs are no longer read up front, a NOT EXISTS in the main query excludes them.
+EXPECTED_DEFAULT_STATEMENTS = 21
 
 
 class TestProductosListingStatementCount:

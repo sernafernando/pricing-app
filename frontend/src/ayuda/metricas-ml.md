@@ -1,8 +1,8 @@
 # Métricas ML
 
 Área: Reportes
-Ruta: Reportes → Métricas ML
-Permiso: Pedile a un administrador acceso a Métricas ML (ml_metricas.ver; ver ganancias pide ml_metricas.ver_ganancia). Las ventas por fuera piden ventas_fuera.ver_metricas_pdf (su ganancia, ventas_fuera.ver_ganancia).
+Ruta: Reportes → Métricas (el selector **Canal** elige ML, Por fuera o Todo). La dirección vieja `/dashboard-metricas-ml` abre esta pantalla en el canal ML.
+Permiso: Pedile a un administrador acceso a Métricas ML (ml_metricas.ver; ver ganancias pide ml_metricas.ver_ganancia). Quien tenía el tablero anterior de ML (ventas_ml.ver_dashboard) también ve el canal ML, con ganancias si además tenía ventas_ml.ver_ganancia. Las ventas por fuera piden ventas_fuera.ver_metricas_pdf (su ganancia, ventas_fuera.ver_ganancia). La entrada **Métricas** se ve con cualquiera de ellos; Todo pide el canal ML y el de por fuera.
 
 ## Para qué sirve
 
@@ -22,7 +22,8 @@ Con **Por fuera** o **Todo** aparecen:
 
 - **Costo por fuera**: **Costo D** (por defecto, Precio Costo × 1,065) o **Costo** (el Precio Costo del PDF). Cambia el costo, el Total Gauss y el markup de las ventas por fuera. ML usa su costo de siempre.
 - **Empresa** y **Vendedor**: filtran las ventas por fuera. En **Todo** no filtran las de ML. En **Vendedor** podés elegir varios: en **Por fuera** cada botón suma o saca a su vendedor (**Todos** vuelve a todos) y **Otro** abre una lista con búsqueda para tildar los demás; en **Todo** el botón **Vendedor** abre esa misma lista.
-- **Vista** (solo en **Por fuera**): **Detalle** muestra la tabla de productos de siempre; **Por vendedor** muestra el **Resumen por vendedor**: una fila por vendedor con los mismos filtros de la página (período, empresa, vendedores, producto, alertas): **Operaciones**, **Unidades**, **Clientes**, **Venta sin IVA**, **Venta con IVA** y, con el permiso de ganancia de ventas por fuera, **Costo**, **Total Gauss** y **Markup** sobre el costo elegido en **Costo por fuera** (Costo D por defecto). Tocá el título de una columna para ordenar. La última fila, **Total**, da los mismos totales que las tarjetas de arriba.
+- **Con IVA** (solo en **Por fuera**): por defecto **Facturado** (tarjeta, ticket promedio y columna), **Ventas por día** y las líneas sin producto se ven **sin IVA**; con el botón prendido, con IVA. Queda guardado para tu usuario. **Exportar CSV** y **Exportar a Sheets** siguen al botón: la columna dice **Facturado sin IVA** o **Facturado con IVA**. Total Gauss, costos y markup son siempre sin IVA y no cambian. **Todo** no tiene el botón y muestra el Facturado de ML con IVA, como siempre (ML no tiene un Facturado sin IVA).
+- **Vista** (solo en **Por fuera**): **Detalle** muestra la tabla de productos de siempre; **Por vendedor** muestra el **Resumen por vendedor**: una fila por vendedor con los mismos filtros de la página (período, empresa, vendedores, producto, alertas): **Operaciones**, **Unidades**, **Clientes**, **Venta** (sin o con IVA, según el botón **Con IVA**) y, con el permiso de ganancia de ventas por fuera, **Costo**, **Total Gauss** y **Markup** sobre el costo elegido en **Costo por fuera** (Costo D por defecto). Tocá el título de una columna para ordenar. La última fila, **Total**, da los mismos totales que las tarjetas de arriba.
   - **Clientes** cuenta clientes distintos: un cliente que le compró a dos vendedores suma 1 en cada vendedor y 1 en el **Total** (por eso el total puede ser menor que la suma). El cliente se reconoce por su código de cliente de GBP (o por su nombre si el comprobante no lo trae). Los comprobantes a **consumidor final** no cuentan como clientes: si hay, el número aparece subrayado y al pasar el mouse dice cuántos son.
 - La alerta **Sin producto**: las líneas del PDF cuyo artículo no está en el catálogo. Suman a la venta, pero no tienen marca, PM ni markup.
 

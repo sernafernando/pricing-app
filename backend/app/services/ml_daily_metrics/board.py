@@ -217,6 +217,9 @@ SORTS = (
     "total_tp",
     *SELL_SORTS,
 )
+# The sorts only canal=fuera has (metricas-fuera-iva): the Venta without VAT. Apart from `SORTS`, which every
+# canal takes; the router answers 422 for these on any other canal.
+FUERA_SORTS = ("gross_sin_iva",)
 MARGIN_SORTS = ("total_gauss", "markup", "markup_delta", "ads_cost", "total_tp", *SELL_SORTS)
 SERIES_DAYS = 90
 WINDOWS = (("3d", 3), ("7d", 7), ("15d", 15), ("30d", 30))
@@ -648,6 +651,8 @@ class Row:
     series_markup: List[Optional[float]] = field(default_factory=list)
     # canal=fuera|todo only (`canal_of`): where the row's sales come from, "ml", "fuera" or "ambos".
     canal: Optional[str] = None
+    # canal=fuera only (`Board.net`): the Venta without VAT (the PDF lines' `precio`); None elsewhere.
+    gross_net: Optional[Decimal] = None
 
     @property
     def markup(self) -> Optional[Decimal]:
@@ -698,6 +703,10 @@ class Kpis:
     # Packs or lone orders with a sold line in the period / the comparison period, and per day (`Board._operations`).
     operations: int = 0
     prev_operations: int = 0
+    # canal=fuera only (`Board.net`): the Venta without VAT, its comparison period and its daily series.
+    gross_net: Optional[Decimal] = None
+    prev_gross_net: Optional[Decimal] = None
+    series_gross_net: Optional[List[Decimal]] = None
     series_operations: List[int] = field(default_factory=list)
     # Only with the toggle ON.
     ads: Optional["AdsKpis"] = None
@@ -776,6 +785,8 @@ class FueraKpis:
     recargo_cheque: Decimal
     sin_producto_lineas: int
     sin_producto_monto: Decimal
+    # The same lines' Venta without VAT (metricas-fuera-iva).
+    sin_producto_monto_net: Decimal
     otro_costo: str
     otro_margin: Decimal
     otro_costo_total: Decimal
@@ -981,6 +992,9 @@ class Board:
         self.fuera_scope = fuera.FueraScope(costo=f.costo, empresas=f.empresas, vendedores=f.vendedores)
         # The row alerts this board computes: ML's, plus "sin producto" when it reads fuera lines.
         self.alert_names = ALERTS if self.canal == "ml" else ALERTS_FUERA
+        # The Venta without VAT next to the one with it (metricas-fuera-iva): only por fuera alone has it (ML's Venta
+        # has no such figure, so canal=todo never mixes them).
+        self.net = self.canal == "fuera"
         # Whether this request subtracts the ads (the router already refused
         # the toggle without `ml_metricas.ver_ganancia`). OFF changes nothing. The ads are ML's: por fuera alone
         # has none to subtract.
@@ -1237,7 +1251,7 @@ class Board:
         # kept ones. The LIVE derivation is never narrowed by MLA: it computes those shares and that rule, so it
         # needs every member of each group, and only the touched (whole) groups bound it. Pinned by
         # `test_row_metrics_postgres.TestAPackPartlyInsideTheMlaSet`.
-        lines = self._read_lines(self._ranges(), tp=self.tp, keyed=self.sell)
+        lines = self._read_lines(self._ranges(), tp=self.tp, keyed=self.sell, net=self.net)
         markup = [func.sum(lines.c.mtg).label("mtg"), func.sum(lines.c.mcosto).label("mcosto")]
         source, sell = lines, []
         if self.sell:
@@ -1251,6 +1265,7 @@ class Board:
                 lines.c.day,
                 func.sum(lines.c.qty).label("units"),
                 func.sum(lines.c.gross).label("gross"),
+                *([func.sum(lines.c.gross_net).label("gross_net")] if self.net else []),
                 func.sum(lines.c.tg).label("tg"),
                 *markup,
                 *sell,
@@ -1260,13 +1275,16 @@ class Board:
             lines.c.mla,
         ).group_by(lines.c.product, lines.c.mla, lines.c.day)
 
-    def _read_lines(self, ranges: List[Any], *, tp: bool = False, keyed: bool = False, ml_only: bool = False) -> Any:
+    def _read_lines(
+        self, ranges: List[Any], *, tp: bool = False, keyed: bool = False, ml_only: bool = False, net: bool = False
+    ) -> Any:
         """The sold lines of `ranges` from the request's line source, bounded as `_lines_source` explains: the ML
         ones, the fuera ones (`fuera.fuera_lines`, same columns) or both (`BoardFilter.canal`). `ml_only`: the ML
-        lines whatever the canal (what only an ML sale has, e.g. its shipping)."""
+        lines whatever the canal (what only an ML sale has, e.g. its shipping). `net` (canal=fuera only): also the
+        Venta without VAT (`gross_net`)."""
         canal = "ml" if ml_only else self.canal
         if canal == "fuera":
-            return self._fuera_lines(ranges, tp=tp, keyed=keyed).subquery("lines")
+            return self._fuera_lines(ranges, tp=tp, keyed=keyed, net=net).subquery("lines")
         pushdown = self.use_lines and self.mla_set is not None
         ml = lines_source(
             sqlite=self.sqlite,
@@ -1282,9 +1300,15 @@ class Board:
         # "todo": each line with its own rule (S3), the money summed afterwards like any other line.
         return union_all(select(*ml.c), self._fuera_lines(ranges, tp=tp, keyed=keyed)).subquery("lines")
 
-    def _fuera_lines(self, ranges: List[Any], *, tp: bool, keyed: bool) -> Any:
+    def _fuera_lines(self, ranges: List[Any], *, tp: bool, keyed: bool, net: bool = False) -> Any:
         return fuera.fuera_lines(
-            self.fuera_scope, sqlite=self.sqlite, ranges=ranges, product=self.product_item_id, keyed=keyed, tp=tp
+            self.fuera_scope,
+            sqlite=self.sqlite,
+            ranges=ranges,
+            product=self.product_item_id,
+            keyed=keyed,
+            tp=tp,
+            net=net,
         )
 
     def _publications_count(self, mla: Any) -> Any:
@@ -1412,6 +1436,11 @@ class Board:
             *(total(L.c.units, start, f.date_to).label(f"w{name}") for name, start in self.window_from.items()),
             func.coalesce(func.sum(L.c.u24), 0).label("u24"),
         ]
+        if self.net:
+            cols += [
+                total(L.c.gross_net, f.date_from, f.date_to).label("gross_net"),
+                total(L.c.gross_net, self.prev_from, self.prev_to).label("prev_gross_net"),
+            ]
         if self.tp:
             in_period = L.c.day.between(self._day(f.date_from), self._day(f.date_to))
             cols += [
@@ -2040,6 +2069,7 @@ class Board:
                         *(("ads_cost", "ads_cost_api") if self.ads else ()),
                         *(grouping.TP_SUM_COLUMNS if self.tp else ()),
                         *(grouping.SELL_SUM_COLUMNS if self.sell else ()),
+                        *(grouping.NET_SUM_COLUMNS if self.net else ()),
                     )
                 ),
                 func.max(fp.c.last_day).label("last_day"),
@@ -2218,7 +2248,11 @@ class Board:
             "sell_out": rows.c.sell_out_sort if self.sell else None,
             "total_gauss_sell": rows.c.total_gauss_sell if self.sell else None,
             "markup_sell": rows.c.markup_sell if self.sell and not self.tp else None,
+            "gross_sin_iva": rows.c.gross_net if self.net else None,
         }
+        if self.f.sort == "gross_sin_iva" and not self.net:
+            # The router answers 422 first; never a silent fallback to another order.
+            raise ValueError("sort=gross_sin_iva needs canal=fuera: only the PDF lines have a Venta without VAT")
         if self.f.sort == "ads_cost" and not self.ads:
             # No ads column with the toggle OFF: every row ties and the unique key orders them. Never a constant
             # term: Postgres reads `ORDER BY 0` as a column position and rejects `ORDER BY NULL`.
@@ -2409,6 +2443,7 @@ class Board:
                 stock=int(r["stock"]) if r["stock"] is not None else None,
                 flags={name for name in self.alert_names if r[f"a_{name}"]},
                 canal=self._canal_of(r),
+                gross_net=cents(r["gross_net"]) if self.net else None,
             )
             out.append(row)
         self._decorate(out, with_series=with_series, with_details=with_details)
@@ -2671,6 +2706,7 @@ class Board:
             publications_count=int(r["pubs"] or 0),
             units=int(r["units"] or 0),
             gross=cents(r["gross"]),
+            gross_net=cents(r["gross_net"]) if self.net else None,
             tg=cents(r["tg"]),
             mtg=cents(r["mtg"]),
             costo=cents(r["costo"]),
@@ -2868,6 +2904,10 @@ class Board:
                         func.coalesce(func.sum(rows.c[name]), 0).label(name)
                         for name in (grouping.SELL_SUM_COLUMNS if self.sell else ())
                     ),
+                    *(
+                        func.coalesce(func.sum(rows.c[name]), 0).label(name)
+                        for name in (grouping.NET_SUM_COLUMNS if self.net else ())
+                    ),
                     func.count().label("rows"),
                     func.coalesce(func.sum(case((rows.c.units > 0, 1), else_=0)), 0).label("with_sales"),
                     func.avg(self._days_since(rows.c.ref_day)).label("ageing_avg"),
@@ -2890,6 +2930,7 @@ class Board:
                 L.c.day,
                 func.sum(L.c.units).label("units"),
                 func.sum(L.c.gross).label("gross"),
+                *([func.sum(L.c.gross_net).label("gross_net")] if self.net else []),
                 func.sum(L.c.tg).label("tg"),
                 func.sum(L.c.mtg).label("mtg"),
                 func.sum(L.c.mcosto).label("costo"),
@@ -2902,11 +2943,14 @@ class Board:
         s_units, s_gross = [0] * days, [Decimal("0")] * days
         s_tg, s_costo = [Decimal("0")] * days, [Decimal("0")] * days
         s_mtg = [Decimal("0")] * days
+        s_net = [Decimal("0")] * days if self.net else None
         for s in self.db.execute(series).mappings():
             i = (as_date(s["day"]) - self.f.date_from).days
             s_units[i] = int(s["units"] or 0)
             # Each point is money like any other: rounded to the cent.
             s_gross[i] = cents(s["gross"])
+            if s_net is not None:
+                s_net[i] = cents(s["gross_net"])
             s_tg[i] = cents(s["tg"])
             s_mtg[i] = cents(s["mtg"])
             s_costo[i] = cents(s["costo"])
@@ -2947,6 +2991,9 @@ class Board:
             prev_operations=prev_operations,
             series_operations=s_operations,
             ads=ads,
+            gross_net=dec(totals["gross_net"]) if self.net else None,
+            prev_gross_net=dec(totals["prev_gross_net"]) if self.net else None,
+            series_gross_net=s_net,
             **self._tp_of(totals),
             **self._sell_of(totals, self.remanente()),
         )
@@ -3347,6 +3394,9 @@ class Board:
                 select(
                     func.coalesce(func.sum(case((kept.c.sin_producto, 1), else_=0)), 0).label("sin_lineas"),
                     func.coalesce(func.sum(case((kept.c.sin_producto, kept.c.gross), else_=0)), 0).label("sin_monto"),
+                    func.coalesce(func.sum(case((kept.c.sin_producto, kept.c.gross_net), else_=0)), 0).label(
+                        "sin_monto_net"
+                    ),
                     func.coalesce(func.sum(kept.c.otro_margin), 0).label("margin"),
                     func.coalesce(func.sum(kept.c.otro_mcosto), 0).label("costo"),
                 )
@@ -3361,6 +3411,7 @@ class Board:
             recargo_cheque=cents(sum((Decimal(str(r or 0)) for *_, r in por_tipo), Decimal(0))),
             sin_producto_lineas=int(sums["sin_lineas"]),
             sin_producto_monto=cents(sums["sin_monto"]),
+            sin_producto_monto_net=cents(sums["sin_monto_net"]),
             otro_costo=fuera.otro_costo(f.costo),
             otro_margin=cents(sums["margin"]),
             otro_costo_total=cents(sums["costo"]),

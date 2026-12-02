@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, func, and_, select, tuple_
+from sqlalchemy import or_, func, select, tuple_
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
@@ -10,6 +10,9 @@ from app.models.auditoria_precio import AuditoriaPrecio
 from app.api.deps import get_current_user, require_permiso
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import SIN_COSTO_ERROR, markup_sobre_costo, pct
+from app.services.producto_banlist_filtro import excluir_baneados
+from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
+from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.web_transferencia import MOTIVO_MASIVO, MOTIVO_N, SIN_COSTO, bloquear_filas, recalcular_precios_web
 import logging
 
@@ -305,9 +308,20 @@ def calcular_web_masivo(
     if request.item_ids is not None:  # an explicit write set (Publicaciones ML): exactly these, `filtros` is None
         rechazar_fuera_de_catalogo(db, request.item_ids)
         query = query.filter(ProductoERP.item_id.in_(request.item_ids))
+    else:  # the list hides banned products: a filtered run must not rewrite them
+        query = excluir_baneados(query)
 
-    # Aplicar filtros si existen
-    if request.filtros:
+    if request.item_ids is None and (request.filtros or {}).get("vista") == VISTA_TIENDA:
+        # From Tienda: exactly the products the Tienda list shows, through the list's own filters (#2438).
+        query = filtrar_como_tienda(
+            query,
+            db,
+            current_user,
+            FiltrosTienda.desde_parametros(request.filtros),
+            coerce_equipo_id(request.filtros),
+        )
+    # Aplicar filtros si existen (the Productos page's)
+    elif request.filtros:
         if request.filtros.get("search"):
             search_term = f"%{request.filtros['search']}%"
             query = query.filter((ProductoERP.descripcion.ilike(search_term)) | (ProductoERP.codigo.ilike(search_term)))
@@ -352,26 +366,13 @@ def calcular_web_masivo(
                     | (ProductoPricing.participa_web_transferencia.is_(None))
                 )
 
-        # Filtros de Tienda Nube
-        if request.filtros.get("tiendanube_con_descuento"):
-            query = query.filter(
-                ProductoPricing.descuento_tiendanube.isnot(None), ProductoPricing.descuento_tiendanube > 0
-            )
-
-        if request.filtros.get("tiendanube_sin_descuento"):
-            query = query.filter(
-                (ProductoPricing.descuento_tiendanube.is_(None)) | (ProductoPricing.descuento_tiendanube == 0)
-            )
-
-        if request.filtros.get("tiendanube_no_publicado"):
-            # Productos con stock pero NO en Tienda Nube
-            from app.models.tienda_nube_producto import TiendaNubeProducto
-            from sqlalchemy.sql import exists
-
-            subquery = exists().where(
-                and_(TiendaNubeProducto.item_id == ProductoERP.item_id, TiendaNubeProducto.activo == True)
-            )
-            query = query.filter(and_(ProductoERP.stock > 0, ~subquery))
+        # Filtros de Tienda Nube: the Tienda list's own predicate (tienda_nube_productos)
+        query = aplicar_filtro_tienda_nube(
+            query,
+            request.filtros.get("tiendanube_con_descuento"),
+            request.filtros.get("tiendanube_sin_descuento"),
+            request.filtros.get("tiendanube_no_publicado"),
+        )
 
         # Filtros de Markup
         if request.filtros.get("markup_clasica_positivo") is not None:

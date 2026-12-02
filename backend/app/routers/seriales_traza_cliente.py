@@ -210,6 +210,7 @@ QUERY_PEDIDOS_CLIENTE = text("""
     LEFT JOIN tb_sale_order_status ssos
         ON soh.ssos_id = ssos.ssos_id
     WHERE soh.cust_id = :cust_id
+        AND soh.soh_borrado_en_gbp_at IS NULL
         AND soh.soh_id NOT IN (
             SELECT sot.soh_id
             FROM tb_sale_order_times sot
@@ -238,6 +239,7 @@ QUERY_LINEAS_PEDIDO = text("""
     WHERE sod.soh_id = :soh_id
         AND sod.comp_id = :comp_id
         AND sod.bra_id = :bra_id
+        AND sod.sod_superseded_at IS NULL  -- lines GBP replaced on re-save
     ORDER BY sod.sod_id ASC
 """)
 

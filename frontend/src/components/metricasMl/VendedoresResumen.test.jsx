@@ -51,10 +51,24 @@ describe('VendedoresResumen', () => {
     expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/vendedores', { params: PARAMS });
     expect(rowsText()).toEqual(['Vendedora Uno', 'Vendedor Dos', 'Total']);
     const total = screen.getAllByRole('row').at(-1);
-    expect(within(total).getByText('$ 8.445,00')).toBeInTheDocument();
-    for (const header of ['Operaciones', 'Unidades', 'Clientes', 'Venta sin IVA', 'Venta con IVA', 'Costo (Costo D)', 'Total Gauss', 'Markup']) {
+    expect(within(total).getByText('$ 7.500,00')).toBeInTheDocument();
+    for (const header of ['Operaciones', 'Unidades', 'Clientes', 'Venta sin IVA', 'Costo (Costo D)', 'Total Gauss', 'Markup']) {
       expect(screen.getByRole('columnheader', { name: new RegExp(`^${header.replace(/[()]/g, '\\$&')}`) })).toBeInTheDocument();
     }
+  });
+
+  it("shows the Venta of the page's Con IVA switch: without VAT by default, with VAT while on", async () => {
+    const { unmount } = render(<VendedoresResumen params={PARAMS} costo="costo_d" />);
+    await screen.findByRole('cell', { name: 'Vendedora Uno' });
+    expect(screen.getByRole('columnheader', { name: /^Venta sin IVA/ })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /^Venta con IVA/ })).not.toBeInTheDocument();
+    expect(within(screen.getAllByRole('row').at(-1)).getByText('$ 7.500,00')).toBeInTheDocument();
+    unmount();
+    render(<VendedoresResumen params={PARAMS} costo="costo_d" conIva />);
+    await screen.findByRole('cell', { name: 'Vendedora Uno' });
+    expect(screen.getByRole('columnheader', { name: /^Venta con IVA/ })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /^Venta sin IVA/ })).not.toBeInTheDocument();
+    expect(within(screen.getAllByRole('row').at(-1)).getByText('$ 8.445,00')).toBeInTheDocument();
   });
 
   it('sorts by any column, the total always last', async () => {

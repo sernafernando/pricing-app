@@ -431,6 +431,30 @@ def test_principal_is_available_stock_not_physical(engine: Engine) -> None:
         assert fuentes.principal_disponible(db, P, t) == 100 - 7 - 5
 
 
+def test_principal_skips_order_lines_gbp_superseded(engine: Engine) -> None:
+    """pedidos-doblados S3: a line the sync flagged as superseded (GBP re-saved the order with a new line, qty 9 -> 4)
+    is not pending stock; the order's live line is."""
+    w.producto(engine, P)
+    t = datetime(2026, 10, 10)
+    w.run(
+        engine,
+        "INSERT INTO tb_sale_order_header (comp_id, bra_id, soh_id, soh_cd, soh_statusof, cust_id) VALUES "
+        "(1, 1, 45, :c, NULL, 10)",
+        c=datetime(2026, 10, 9),
+    )
+    w.run(
+        engine,
+        "INSERT INTO tb_sale_order_detail (comp_id, bra_id, soh_id, sod_id, item_id, sod_qty, stor_id,"
+        " sod_superseded_at) VALUES (1, 1, 45, 1, :i, 9, 1, :flag), (1, 1, 45, 2, :i, 4, 1, NULL)",
+        i=P,
+        flag=datetime(2026, 10, 9, 12),
+    )
+    w.movimiento(engine, P, datetime(2026, 10, 1), 0, previo=100)
+
+    with sessionmaker(bind=engine)() as db:
+        assert fuentes.principal_disponible(db, P, t) == 100 - 4
+
+
 def test_full_is_walked_back_from_our_own_ml_stock_sales_and_shipments(engine: Engine) -> None:
     """S3 (owner L8, L11: "tenemos tanto el stock actual de full como las ventas de full de los últimos días"): Full
     today 30 at ML; Full sales after the instant add back (4 on 10-15; a cancelled one and a sale shipped from our own

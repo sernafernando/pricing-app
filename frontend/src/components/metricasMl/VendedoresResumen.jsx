@@ -23,7 +23,11 @@ function Clientes({ row }) {
   );
 }
 
-function columnas(costo, conGanancia) {
+// The Venta the page's "Con IVA" switch shows (metricas-fuera-iva: without VAT by default).
+const ventaKey = (conIva) => (conIva ? 'ventas_con_iva' : 'ventas_sin_iva');
+
+function columnas(costo, conGanancia, conIva) {
+  const venta = ventaKey(conIva);
   const numero = (key, header, render) => ({ key, header, sortable: true, align: 'right', fit: true, render });
   return [
     {
@@ -36,8 +40,7 @@ function columnas(costo, conGanancia) {
     numero('operaciones', 'Operaciones', (row) => INT_FORMAT.format(row.operaciones)),
     numero('unidades', 'Unidades', (row) => formatUnits(row.unidades)),
     numero('clientes', 'Clientes', (row) => <Clientes row={row} />),
-    numero('ventas_sin_iva', 'Venta sin IVA', (row) => money(row.ventas_sin_iva)),
-    numero('ventas_con_iva', 'Venta con IVA', (row) => money(row.ventas_con_iva)),
+    numero(venta, conIva ? 'Venta con IVA' : 'Venta sin IVA', (row) => money(row[venta])),
     ...(conGanancia
       ? [
           numero('costo', `Costo (${COSTO_LABELS[costo] ?? costo})`, (row) => money(row.costo)),
@@ -62,12 +65,18 @@ function ordenar(rows, sort) {
  * Ventas por fuera's "Resumen por vendedor" (vpf-vendedores-multi L1/L2): one row per salesperson of the fuera lines
  * the page keeps (`params` = the board's own filters, `GET /ml-metricas/board/vendedores`), sortable by any column,
  * with the total (the board's totals; customers counted once) as its last row. Cost, Total Gauss and markup are on the
- * page's cost basis (`costo`), shown only when the backend sends them (the por fuera profit view).
+ * page's cost basis (`costo`), shown only when the backend sends them (the por fuera profit view). Venta follows the
+ * page's "Con IVA" switch (`conIva`): without VAT by default.
  */
-export default function VendedoresResumen({ params, costo }) {
+export default function VendedoresResumen({ params, costo, conIva = false }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
-  const [sort, setSort] = useState({ key: 'ventas_con_iva', dir: 'desc' });
+  const [sort, setSort] = useState(() => ({ key: ventaKey(conIva), dir: 'desc' }));
+
+  // The switch moves the Venta column: a sort on the one it hid follows to the one it shows.
+  useEffect(() => {
+    setSort((prev) => (prev.key === ventaKey(!conIva) ? { ...prev, key: ventaKey(conIva) } : prev));
+  }, [conIva]);
 
   useEffect(() => {
     let vigente = true;
@@ -101,7 +110,7 @@ export default function VendedoresResumen({ params, costo }) {
 
   return (
     <TableShell
-      columns={columnas(costo, conGanancia)}
+      columns={columnas(costo, conGanancia, conIva)}
       rows={rows}
       getRowKey={(row) => row.key}
       sort={sort}

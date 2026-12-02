@@ -124,14 +124,14 @@ function Kpi({ label, value, valueTone, note, noteTone }) {
 }
 
 /** The six KPI cards of the design, from the same `kpis` as the desktop strip (and the same hidden ones). */
-function KpiGrid({ kpis, canSeeMargin, tpSolo, noun, isVisible }) {
+function KpiGrid({ kpis, canSeeMargin, tpSolo, noun, isVisible, grossLabel }) {
   if (!kpis) return null;
   const { units, gross, total_gauss: tg, markup, rows_with_sales: withSales, ageing } = kpis;
   const tp = kpis.total_tp ?? null;
   const delta = (value, format) => ({ note: format(value), noteTone: DELTA_TONES[deltaTone(value)] });
   const cards = [
     isVisible('units') && <Kpi key="units" label="Unidades vendidas" value={formatUnits(units.value)} {...delta(units.delta_pct, formatDeltaPct)} />,
-    isVisible('gross') && <Kpi key="gross" label="Facturado bruto" value={formatCompactMoney(gross.value)} {...delta(gross.delta_pct, formatDeltaPct)} />,
+    isVisible('gross') && <Kpi key="gross" label={grossLabel} value={formatCompactMoney(gross.value)} {...delta(gross.delta_pct, formatDeltaPct)} />,
     canSeeMargin && !tpSolo && tg && isVisible('total_gauss') && (
       <Kpi key="tg" label="Total Gauss" value={formatCompactMoney(tg.value)} valueTone={tg.value < 0 ? 'negative' : null} {...delta(tg.delta_pct, formatDeltaPct)} />
     ),
@@ -191,6 +191,8 @@ export default function MetricasPhone({
   onSortChange,
   actions,
   kpis,
+  // Por fuera names its Venta with or without VAT (metricas-fuera-iva); ML keeps "Facturado bruto".
+  grossLabel = 'Facturado bruto',
   kpiVisible,
   canSeeMargin,
   tpOn,
@@ -229,7 +231,7 @@ export default function MetricasPhone({
     <div className={styles.page}>
       <header className={styles.header}>
         <div className={styles.titleRow}>
-          <h1 className={styles.title}>Métricas ML</h1>
+          <h1 className={styles.title}>Métricas</h1>
           {freshness && <span className={styles.freshness}>act. {freshness}</span>}
           <ActionsMenu actions={actions} />
         </div>
@@ -314,7 +316,7 @@ export default function MetricasPhone({
 
       {banners}
 
-      <KpiGrid kpis={kpis} canSeeMargin={canSeeMargin} tpSolo={tpSolo} noun={nounTitle} isVisible={kpiVisible} />
+      <KpiGrid kpis={kpis} canSeeMargin={canSeeMargin} tpSolo={tpSolo} noun={nounTitle} isVisible={kpiVisible} grossLabel={grossLabel} />
 
       {viewSwitch && <div className={styles.viewSwitch}>{viewSwitch}</div>}
 

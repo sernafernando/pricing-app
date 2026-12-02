@@ -40,6 +40,7 @@ QUERY_PACK_ID_BY_ORDER = text("""
     INNER JOIN tb_mercadolibre_orders_header mlo
         ON soh.mlo_id = mlo.mlo_id
     WHERE soh.soh_mlid = :order_id
+        AND soh.soh_borrado_en_gbp_at IS NULL
     LIMIT 1
 """)
 

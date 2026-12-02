@@ -25,7 +25,8 @@ export default function SmartRedirect() {
     // Publicaciones ML is the default landing; /productos stays reachable by URL only.
     { path: '/ml-publicaciones', permiso: 'productos.ver,ml_ops.ver' },
     { path: '/tienda', permiso: 'productos.ver_tienda' },
-    { path: '/dashboard-metricas-ml', permiso: 'ventas_ml.ver_dashboard' },
+    // The old ML dashboard now redirects to the board's ML view (vpf-pdf-metricas L26 A): land there directly.
+    { path: '/metricas-ml?canal=ml', permiso: 'ventas_ml.ver_dashboard' },
     // The old Ventas por fuera dashboard is now the board's canal=fuera view (ODD vpf-metricas-canal-fe S4).
     { path: '/metricas-ml?canal=fuera', permiso: 'ventas_fuera.ver_metricas_pdf' },
     // The restored old dashboard (ODD vpf-operaciones S4).

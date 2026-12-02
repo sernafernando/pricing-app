@@ -20,7 +20,7 @@ from app.models.usuario import Usuario
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
-from app.models.sale_order_header import SaleOrderHeader
+from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.sale_order_status import SaleOrderStatus
 from app.services.permisos_service import verificar_permiso
@@ -165,6 +165,7 @@ def _serializar_con_breakdown(db: Session, colectas: List[Colecta]) -> List[Cole
             MercadoLibreOrderShipping.mlshippingid.isnot(None),
             MercadoLibreOrderShipping.mlo_id.isnot(None),
             SaleOrderHeader.mlo_id.isnot(None),
+            presente_en_gbp(),
             MercadoLibreOrderShipping.mlshippingid.in_(target_ids),
         )
         .subquery()
