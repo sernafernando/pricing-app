@@ -342,7 +342,7 @@ def get_ventas_tienda_nube_query():
             END ILIKE '%envio%'
         )
 
-    ORDER BY tct.ct_date DESC, tit.it_transaction
+    ORDER BY tct.ct_date DESC, tct.ct_transaction, tit.it_transaction
     """
 
 
@@ -375,7 +375,9 @@ def get_ventas_tienda_nube(
 
     # One row per GBP line; the shared rule folds a combo into one row and pages by rows (`ventas_fuera_gbp.listado`)
     result = db.execute(
-        text(get_ventas_tienda_nube_query()), {"from_date": from_date, "to_date": to_date + " 23:59:59"}
+        # streamed: filas_listado stops reading once the page is full
+        text(get_ventas_tienda_nube_query()).execution_options(stream_results=True, yield_per=500),
+        {"from_date": from_date, "to_date": to_date + " 23:59:59"},
     )
     rows = filas_listado(result.mappings(), limit, offset)
 

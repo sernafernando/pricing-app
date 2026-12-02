@@ -15,7 +15,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, Iterable, Mapping
 
-from app.services.ventas_fuera_gbp.lineas import FilaVenta, filas_de_lineas
+from app.services.ventas_fuera_gbp.lineas import FilaVenta, filas_de_documento
 
 # The rule's own columns: they are not listing columns.
 _COLUMNAS_REGLA = (
@@ -55,15 +55,25 @@ def _fila(fila: FilaVenta) -> dict:
 
 
 def filas_listado(lineas: Iterable[Mapping[str, Any]], limit: int, offset: int) -> list[dict]:
-    """The listing's rows of `lineas` (in the SQL's order: newest document first), one line per `it_transaction` (the
-    JOINs may fan out), paged by rows: a combo's components are never rows, so they never fill a page."""
+    """The listing's rows `offset .. offset + limit` of `lineas`, paged by rows: a combo's components are never rows,
+    so they never fill a page. One line per `it_transaction` (the JOINs may fan out).
+
+    `lineas` must come document by document, newest document first (the listings' SQL orders by date, document and
+    line). They are read lazily, and reading stops at the first line of the document after the page is full, so a
+    page never materializes the whole period."""
+    hasta = offset + limit
+    filas: list[FilaVenta] = []
     vistas: set[int] = set()
-    unicas = []
+    documento: list[SimpleNamespace] = []
     for linea in lineas:
+        if documento and linea["ct_transaction"] != documento[0].ct_transaction:
+            filas.extend(filas_de_documento(documento))
+            documento = []
+            if len(filas) >= hasta:
+                break
         if linea["id_operacion"] not in vistas:
             vistas.add(linea["id_operacion"])
-            unicas.append(SimpleNamespace(**linea))
-    filas = filas_de_lineas(unicas)
-    filas.sort(key=lambda f: f.linea.it_transaction)
-    filas.sort(key=lambda f: f.linea.fecha, reverse=True)
-    return [_fila(f) for f in filas[offset : offset + limit]]
+            documento.append(SimpleNamespace(**linea))
+    if documento:
+        filas.extend(filas_de_documento(documento))
+    return [_fila(f) for f in filas[offset:hasta]]
