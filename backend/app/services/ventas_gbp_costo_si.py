@@ -8,11 +8,12 @@ One SQL piece for the four raw queries that used to carry their own list-cost LA
 - `join(alias, item, fecha)`: `LEFT JOIN LATERAL` of `costo_si.lote.sql_en_fecha`, the cost in force on the sale date
   in the product's currency (owner L18) at that date's rate, list cost when there is no costo SI (interface Q1), a
   combo = its components x quantity (S11; a PC too, L22);
-- `costo_unitario_ars(alias, item, comp, ct, grupo)`: that cost in pesos, NULL when unknown (no costo SI or list
+- `costo_unitario_ars(alias, item, comp, ct)`: that cost in pesos, NULL when unknown (no costo SI or list
   cost, or no USD rate: interface §7, never 0), 0 for a line without a product (as before), and 0 for a combo whose breakdown the same sale brings (owner L19: "claro si el combo trae el
   desglose no tomarlo, si no lo trae sí"): every one of its components is another line of the same transaction that
   is costed too (`_desglosado`), a PC included (L22: "las pcs son la suma de sus componentes el costo");
-- `suma_grupo(costo)` / `costo_grupo(alias)`: an association group's cost, NULL when any of its lines is unknown;
+  a combo's row (its own line plus its components) costs its components' sum through the shared rule
+  (`ventas_fuera_gbp.lineas`), never through a group keyed on `it_isassociationgroup` (a Boolean, not a group id);
 - `tipo_cambio_en(fecha)`: the reader's USD rate on that date, the one the crons store as `cotizacion_dolar`;
 - `avisar_costos_desconocidos(filas, origen)`: logs a row whose cost is unknown (stored NULL);
 - `avisar_combos_parciales(db, filas, origen)`: logs a combo sold with only part of its breakdown (group id =
@@ -48,21 +49,21 @@ def tipo_cambio_en(fecha: str) -> str:
     return f"(SELECT t.costo_si_tipo_cambio FROM ({lote.sql_tipo_cambio(fecha)}) t)"
 
 
-def _desglosado(item: str, comp: str, ct: str, grupo: str, *, en_grupo: bool) -> str:
+def _desglosado(item: str, comp: str, ct: str, grupo: Optional[str] = None, *, en_grupo: bool = False) -> str:
     """Owner L19: the combo `item` comes broken down: EVERY one of its components is another line of the same
-    transaction that is costed too (one loose unit of a component is not a breakdown; quantities are not compared).
-    `en_grupo` (the sum of an association group): any line of the transaction on the same side of
-    `it_isassociationgroup` (a Boolean, so the same side, not one specific group: the grouping the queries already
-    use). Otherwise (a listing row): a line of the same transaction that is a row itself, i.e. not a component hidden
-    under its group's principal line (the queries' "Excluir componentes de combos" rule)."""
-    otra = GBP_ITEM.format(t="d")
+    transaction that is costed too (one loose unit of a component is not a breakdown; quantities are not compared),
+    outside an association block (`it_isassociation` with `it_order` past 1): a block's components are another combo's.
+
+    `grupo` is ignored and `en_grupo` must stay false: the per-group sum keyed on `it_isassociationgroup` is gone (a
+    Boolean, so it summed every grouped line of the document as one group; live-GBP study §8). Both remain only for
+    callers outside the slice that fixed it, until they drop them."""
     if en_grupo:
-        alcance = f"d.it_isassociationgroup IS NOT DISTINCT FROM {grupo}"
-    else:
-        alcance = (
-            "NOT (COALESCE(d.it_isassociation, false) = true AND COALESCE(d.it_order, 1) <> 1"
-            " AND d.it_isassociationgroup IS NOT NULL)"
-        )
+        raise ValueError("no association group sum: a combo row is costed by ventas_fuera_gbp.lineas")
+    otra = GBP_ITEM.format(t="d")
+    alcance = (
+        "NOT (COALESCE(d.it_isassociation, false) = true AND COALESCE(d.it_order, 1) <> 1"
+        " AND d.it_isassociationgroup IS NOT NULL)"
+    )
     return f"""(
         EXISTS (SELECT 1 FROM combo_componentes cc WHERE cc.combo_item_id = {item} AND cc.cantidad > 0)
         AND NOT EXISTS (
@@ -78,23 +79,10 @@ def _desglosado(item: str, comp: str, ct: str, grupo: str, *, en_grupo: bool) ->
     )"""
 
 
-def costo_unitario_ars(alias: str, item: str, comp: str, ct: str, grupo: str, *, en_grupo: bool = False) -> str:
-    """The line's unit cost in pesos WITHOUT Costo D (module docstring); `en_grupo` for the sum of an association
-    group, else for a listing row (see `_desglosado`)."""
-    desglosado = _desglosado(item, comp, ct, grupo, en_grupo=en_grupo)
+def costo_unitario_ars(alias: str, item: str, comp: str, ct: str, grupo: Optional[str] = None) -> str:
+    """The line's own unit cost in pesos WITHOUT Costo D (module docstring). `grupo` is ignored (see `_desglosado`)."""
+    desglosado = _desglosado(item, comp, ct)
     return f"(CASE WHEN {item} IS NULL THEN 0 WHEN {desglosado} THEN 0 ELSE {alias}.costo_si_ars END)"
-
-
-def suma_grupo(costo: str) -> str:
-    """The cost of an association group (an aggregate over its lines): their sum, or NULL (unknown) when any line's
-    cost is unknown; never a partial sum that passes an unknown line as 0 (interface §7)."""
-    return f"(CASE WHEN bool_and(({costo}) IS NOT NULL) THEN SUM({costo}) END)"
-
-
-def costo_grupo(alias: str) -> str:
-    """The group cost a principal line (price 0) takes: 0 when its transaction has no group row (as before), the
-    group's cost otherwise, NULL when that cost is unknown."""
-    return f"(CASE WHEN {alias}.ct_transaction IS NULL THEN 0 ELSE {alias}.costo_combo END)"
 
 
 def avisar_combos_parciales(db: Session, filas: Iterable[Any], *, origen: str) -> None:

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.services import ventas_gbp_costo_si as costo_si_gbp
+from app.services.ventas_fuera_gbp.listado import filas_listado
 
 router = APIRouter()
 
@@ -222,9 +223,7 @@ def get_ventas_fuera_ml_query(vendedores_excluidos_str: str):
 
     Lógica clave:
     - PlusOrMinus calculado desde sd_id: +1 para ventas (1,4,21,56), -1 para NC (3,6,23,66)
-    - Maneja combos/asociaciones con it_isassociationgroup
-    - Calcula precio de venta del grupo (suma de componentes) para combos
-    - Excluye componentes individuales de combos (solo muestra el combo principal)
+    - One row per eligible GBP line: `ventas_fuera_gbp.listado` folds a combo into its own line (shared rule)
     - Excluye items con descripción 'Envio'
     """
     return f"""
@@ -242,57 +241,15 @@ def get_ventas_fuera_ml_query(vendedores_excluidos_str: str):
             tct.ct_date,
             tct.bra_id,
             -- Costo SI en pesos de la fecha de venta (costo_si.lote), con Costo D (x 1.065) encima
-            {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup")}
-            * 1.065 AS costo_unitario,
-            -- The same line inside its group's sum (owner L19: a combo broken down in the group costs 0)
-            {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup", en_grupo=True)}
-            * 1.065 AS costo_unitario_grupo
+            {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction")}
+            * 1.065 AS costo_unitario
         FROM tb_item_transactions tit
         LEFT JOIN tb_commercial_transactions tct ON tct.ct_transaction = tit.ct_transaction
         {costo_si_gbp.join("cs", _GBP_ITEM, "tct.ct_date::date")}
         WHERE tct.ct_date BETWEEN :from_date AND :to_date
           AND tct.sd_id IN ({SD_IDS_STR})
-    ),
-    CTE_QtyDivisor AS (
-        -- Divisor de cantidad para combos (cuántas unidades del combo se vendieron)
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            COALESCE(
-                NULLIF(
-                    (SELECT tit2.it_qty FROM tb_item_transactions tit2
-                     WHERE tit2.item_id IS NULL AND tit2.it_isassociationgroup = tit.it_isassociationgroup
-                     LIMIT 1),
-                    0
-                ),
-                1
-            ) AS qtydivisor
-        FROM tb_item_transactions tit
-        WHERE tit.it_isassociationgroup IS NOT NULL
-        GROUP BY tit.it_isassociationgroup
-    ),
-    precio_venta AS (
-        -- Precio total del grupo/combo (suma de precios de componentes) POR TRANSACCION
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            tit.ct_transaction,
-            SUM(tit.it_price * tit.it_qty) AS precio_venta
-        FROM tb_item_transactions tit
-        WHERE tit.it_isassociationgroup IS NOT NULL
-          AND tit.it_price IS NOT NULL
-        GROUP BY tit.it_isassociationgroup, tit.ct_transaction
-    ),
-    costo_combo AS (
-        -- Costo total del combo (suma de costos de componentes) POR TRANSACCION
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            tit.ct_transaction,
-            {costo_si_gbp.suma_grupo("cc.costo_unitario_grupo * tit.it_qty")} AS costo_combo
-        FROM tb_item_transactions tit
-        LEFT JOIN CostoCalculado cc ON cc.it_transaction = tit.it_transaction
-        WHERE tit.it_isassociationgroup IS NOT NULL
-        GROUP BY tit.it_isassociationgroup, tit.ct_transaction
     )
-    SELECT DISTINCT
+    SELECT
         tit.it_transaction as id_operacion,
         tb.bra_desc as sucursal,
         tc.cust_name as cliente,
@@ -313,77 +270,30 @@ def get_ventas_fuera_ml_query(vendedores_excluidos_str: str):
         ti.item_code as codigo_item,
         COALESCE(ti.item_desc, titd.itm_desc) as descripcion,
 
-        -- Cantidad ajustada por PlusOrMinus (basado en sd_id)
-        tit.it_qty * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as cantidad,
-
-        -- Precio unitario sin IVA (solo usa precio_venta del grupo si el item NO tiene precio propio)
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price
-        END * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as precio_unitario_sin_iva,
-
-        COALESCE(ttn.tax_percentage, 21.0) as iva_porcentaje,
         tct.ct_acurrencyexchange as cambio_al_momento,
-
-        -- Precio final sin IVA
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price * tit.it_qty
-        END * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as precio_final_sin_iva,
-
-        -- Monto IVA
-        (CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price * tit.it_qty
-        END * COALESCE(ttn.tax_percentage, 21.0) / 100) * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as monto_iva,
-
-        -- Precio final con IVA
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price * tit.it_qty
-        END * (1 + COALESCE(ttn.tax_percentage, 21.0) / 100) * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as precio_final_con_iva,
-
         tsm.sm_name as vendedor,
-
-        -- Costo en pesos sin IVA (solo usa costo_combo si el item NO tiene precio propio, es decir, es un combo)
+        COALESCE(ttn.tax_percentage, 21.0) as iva_porcentaje,
         CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN {costo_si_gbp.costo_grupo("ccb")}
-            ELSE cc.costo_unitario * tit.it_qty
-        END * CASE
             WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
             WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
             ELSE 1
-        END as costo_pesos_sin_iva,
+        END as signo,
 
-        -- Markup: (precio_venta / costo) - 1 (sin comisión porque es fuera de ML)
-        CASE
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN NULL  -- No calcular markup para devoluciones
-            WHEN (CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN {costo_si_gbp.costo_grupo("ccb")} ELSE cc.costo_unitario * tit.it_qty END) = 0 THEN NULL
-            ELSE (
-                CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta ELSE tit.it_price * tit.it_qty END
-                / CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN ccb.costo_combo ELSE cc.costo_unitario * tit.it_qty END
-            ) - 1
-        END as markup
+        -- The line as the shared rule reads it (`ventas_fuera_gbp.lineas`): its own amounts and cost; the rows
+        -- (a combo folded into its own line) are built by `ventas_fuera_gbp.listado`
+        tit.it_transaction,
+        tit.ct_transaction,
+        tit.it_order,
+        {_GBP_ITEM} as item_id,
+        tit.it_qty as cantidad,
+        tit.it_price,
+        tit.it_price as monto_unitario,
+        tit.it_price * tit.it_qty as monto_total,
+        COALESCE(tit.it_isassociationgroup, false) as en_grupo,
+        tit.it_priceofcost,
+        EXISTS (SELECT 1 FROM combo_componentes ccx WHERE ccx.combo_item_id = {_GBP_ITEM}) as es_item_combo,
+        cc.costo_unitario,
+        cc.costo_unitario * tit.it_qty as costo_total
 
     FROM tb_item_transactions tit
 
@@ -448,16 +358,8 @@ def get_ventas_fuera_ml_query(vendedores_excluidos_str: str):
         AND titd.bra_id = tit.bra_id
         AND titd.it_transaction = tit.it_transaction
 
-    LEFT JOIN precio_venta pv
-        ON pv.group_id = tit.it_isassociationgroup
-        AND pv.ct_transaction = tit.ct_transaction
-
     LEFT JOIN CostoCalculado cc
         ON cc.it_transaction = tit.it_transaction
-
-    LEFT JOIN costo_combo ccb
-        ON ccb.group_id = tit.it_isassociationgroup
-        AND ccb.ct_transaction = tit.ct_transaction
 
     WHERE tct.ct_date BETWEEN :from_date AND :to_date
         AND tct.df_id IN ({DF_IDS_STR})
@@ -473,12 +375,6 @@ def get_ventas_fuera_ml_query(vendedores_excluidos_str: str):
                 THEN COALESCE(titd.itm_desc, '')
                 ELSE COALESCE(ti.item_desc, '')
             END ILIKE '%envio%'
-        )
-        -- Excluir componentes individuales de combos (solo mostrar el combo principal)
-        AND NOT (
-            COALESCE(tit.it_isassociation, false) = true
-            AND COALESCE(tit.it_order, 1) <> 1
-            AND tit.it_isassociationgroup IS NOT NULL
         )
 
     ORDER BY tct.ct_date DESC, tit.it_transaction
@@ -693,22 +589,13 @@ def get_ventas_fuera_ml(
 
     query_str = get_ventas_fuera_ml_query(vendedores_excluidos)
 
-    # Agregar LIMIT y OFFSET (parametrizado para evitar SQLi)
-    query_str += "\nLIMIT :limit OFFSET :offset"
-
-    # Ejecutar query
-    result = db.execute(
-        text(query_str), {"from_date": from_date, "to_date": to_date + " 23:59:59", "limit": limit, "offset": offset}
-    )
-
-    rows = result.fetchall()
-    columns = result.keys()
+    # One row per GBP line; the shared rule folds a combo into one row and pages by rows (`ventas_fuera_gbp.listado`)
+    result = db.execute(text(query_str), {"from_date": from_date, "to_date": to_date + " 23:59:59"})
+    rows = filas_listado(result.mappings(), limit, offset)
 
     # Filtrar en Python si se especificaron filtros adicionales
     ventas = []
-    for row in rows:
-        row_dict = dict(zip(columns, row))
-
+    for row_dict in rows:
         # Aplicar filtros opcionales
         if sucursal and row_dict.get("sucursal") != sucursal:
             continue
