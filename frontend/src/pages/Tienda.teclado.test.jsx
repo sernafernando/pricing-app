@@ -218,6 +218,27 @@ describe('Tienda new view: keyboard edits through the same endpoints', () => {
     expect(api.patch).toHaveBeenCalledWith('/markups-tienda/productos/1/markup-sugerido', { markup_sugerido: 7 });
   });
 
+  it('with "Filas finas" on, the arrows reach a dense price cell and Enter opens its editor', async () => {
+    localStorage.setItem('tienda.densidad', 'true');
+    api.patch.mockResolvedValue({ data: { ...PRIMERO, markup_sugerido_valor: 7 } });
+    await renderTienda();
+    await tecla('Enter');
+    await tecla('ArrowRight');
+
+    expect(celdaActiva()).toEqual({ fila: '1', columna: 'precio_sugerido' });
+    const activa = tabla().querySelector('[data-celda-activa]');
+    expect(activa.querySelector('.tienda-celda-fina')).not.toBeNull();
+    await tecla('Enter');
+
+    const input = fila(PRIMERO).querySelector('[data-column="precio_sugerido"] .markup-sugerido-edit-input');
+    expect(input).not.toBeNull();
+    fireEvent.change(input, { target: { value: '7' } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(api.patch).toHaveBeenCalledWith('/markups-tienda/productos/1/markup-sugerido', { markup_sugerido: 7 });
+  });
+
   it('Space on Web Transf. opens its editor', async () => {
     await renderTienda();
     await tecla('Enter');
