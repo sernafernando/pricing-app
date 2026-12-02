@@ -85,6 +85,30 @@ describe('opciones', () => {
     expect(result.current.opciones).toEqual({ con_iva: true });
   });
 
+  it('a Con IVA click before the layout loads never overwrites the saved columns', async () => {
+    // Verifier probe on #2432: a click before the GET answered PUT the default columns and no preset, wiping both.
+    let resolve;
+    mlPublicationsPresetsAPI.getLayout.mockReturnValue(new Promise((r) => { resolve = r; }));
+    const { result } = setup();
+
+    act(() => result.current.saveOpciones({ con_iva: true }));
+
+    expect(result.current.opciones).toEqual({ con_iva: true });
+    for (const [, body] of mlPublicationsPresetsAPI.saveLayout.mock.calls) {
+      expect(body.columns?.order ?? ['x']).not.toEqual([]);
+    }
+
+    await act(async () => resolve({ columns: { visibility: { gross: true }, order: ['gross'] }, preset_activo_id: 3 }));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+
+    expect(mlPublicationsPresetsAPI.saveLayout.mock.calls).toEqual([
+      ['metricas', { columns: { visibility: { gross: true }, order: ['gross'], opciones: { con_iva: true } }, preset_activo_id: 3 }],
+    ]);
+    expect(result.current.columns).toEqual({ visibility: { gross: true }, order: ['gross'] });
+    expect(result.current.presetId).toBe(3);
+    expect(result.current.opciones).toEqual({ con_iva: true });
+  });
+
   it('without options the bodies are what they always were', async () => {
     const { result } = setup();
     await waitFor(() => expect(result.current.loaded).toBe(true));

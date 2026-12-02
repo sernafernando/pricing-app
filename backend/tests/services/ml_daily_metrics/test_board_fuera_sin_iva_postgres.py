@@ -228,3 +228,21 @@ class TestExport:
             lines = _csv(client, canal="todo", **flag)
 
             assert _column(lines, "Facturado")["Monitor Ejemplo 24"] == "2420,00", flag
+
+
+class TestCreditNotes:
+    """Verifier regression probe on #2432: a credit note's (negative) precio subtracts from the Venta without VAT, in
+    the row, the strip, its day of the series and the CSV."""
+
+    def test_a_credit_note_subtracts_its_precio_from_the_venta_without_vat(self, client, db):
+        _products(db)
+        _doc(db, date(2026, 9, 10), "2420", [_monitor("2000", "1600", cantidad="2")])
+        _doc(db, date(2026, 9, 11), "-1210", [_monitor("-1000", "-800", cantidad="-1")], tipo="Nc")
+
+        body = _get(client, canal="fuera")
+
+        assert _rows(body)["Monitor Ejemplo 24"]["gross_sin_iva"] == 1000.0
+        assert body["kpis"]["sin_iva"]["gross"]["value"] == 1000.0
+        assert body["kpis"]["sin_iva"]["gross"]["series"][10] == -1000.0
+        lines = _csv(client, canal="fuera")
+        assert _column(lines, "Facturado sin IVA")["Monitor Ejemplo 24"] == "1000,00"

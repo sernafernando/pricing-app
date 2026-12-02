@@ -140,6 +140,27 @@ describe('Por fuera: the Con IVA button', () => {
   });
 });
 
+describe('Por fuera: the unknown Venta chip', () => {
+  // Verifier advisory on #2432: those lines' Venta is unknown WITH VAT only; their Venta without VAT is known and
+  // counted, so the chip says nothing true in the default view.
+  it('is hidden without VAT, where their Venta is known, and shows with VAT', async () => {
+    const user = userEvent.setup();
+    const withUnknown = { ...FUERA_BOARD_RESPONSE, kpis: { ...kpis, venta_desconocida_lineas: 3 } };
+    api.get.mockImplementation((url) => {
+      if (url === '/ml-metricas/board') return Promise.resolve({ data: withUnknown });
+      if (url === LAYOUT_URL) return Promise.resolve({ data: savedLayout });
+      return Promise.resolve({ data: {} });
+    });
+    await openFuera();
+
+    expect(screen.queryByText(/líneas por fuera sin venta conocida/)).not.toBeInTheDocument();
+
+    await user.click(ivaSwitch());
+
+    expect(await screen.findByText('3 líneas por fuera sin venta conocida')).toBeInTheDocument();
+  });
+});
+
 describe('Por fuera: the CSV follows the screen', () => {
   // Orchestrator decision on #2432: "The CSV must match the screen. The Por fuera export is sin IVA by default and
   // con IVA when the user's 'Con IVA' switch is on."

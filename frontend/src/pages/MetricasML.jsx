@@ -1323,7 +1323,8 @@ export default function MetricasML() {
                 Recargo cheque fuera de la venta: {formatSignedMoney(recargoCheque)}
               </span>
             )}
-            {ventaDesconocida > 0 && (
+            {/* Unknown WITH VAT only: in the default sin IVA view of Por fuera their Venta is known and counted. */}
+            {ventaDesconocida > 0 && !sinIva && (
               <span className={styles.alertChip} data-tone="neutral" role="note" title="Sin una alícuota de IVA conocida, su venta con IVA no suma al Facturado">
                 <AlertTriangle size={12} aria-hidden="true" />
                 {ventaDesconocida === 1

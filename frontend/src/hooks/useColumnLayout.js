@@ -112,6 +112,9 @@ export function useLayoutStore(vista) {
   const pending = useRef(null);
   // What the saves read: the options shown right now (a save never waits for a render to know them).
   const opcionesRef = useRef({});
+  // Until the GET answers, the saved layout is unknown: an option chosen meanwhile waits here and is merged into it.
+  const loadedRef = useRef(false);
+  const earlyOpciones = useRef(null);
 
   const flush = useCallback(() => {
     const waiting = pending.current;
@@ -125,6 +128,8 @@ export function useLayoutStore(vista) {
     let cancelled = false;
     // Another view's options never travel with this one's saves.
     opcionesRef.current = {};
+    loadedRef.current = false;
+    earlyOpciones.current = null;
     mlPublicationsPresetsAPI
       .getLayout(vista)
       .then((data) => {
@@ -132,9 +137,17 @@ export function useLayoutStore(vista) {
         const presetId = Number.isInteger(data?.preset_activo_id) ? data.preset_activo_id : null;
         const server = sanitizeLayout(data?.columns);
         const columns = withLegacy(vista, server);
-        const opciones = readOpciones(data?.columns?.opciones);
+        const early = earlyOpciones.current;
+        earlyOpciones.current = null;
+        const opciones = readOpciones({ ...data?.columns?.opciones, ...early });
         opcionesRef.current = opciones;
+        loadedRef.current = true;
         setState({ vista, columns, presetId, opciones, loaded: true });
+        if (early && !(columns?.widths && !server?.widths)) {
+          mlPublicationsPresetsAPI
+            .saveLayout(vista, { columns: withOpciones(columns, opciones), preset_activo_id: presetId })
+            .catch(() => {});
+        }
         if (columns?.widths && !server?.widths) {
           mlPublicationsPresetsAPI
             .saveLayout(vista, { columns: withOpciones(columns, opciones), preset_activo_id: presetId })
@@ -144,8 +157,12 @@ export function useLayoutStore(vista) {
       })
       .catch(() => {
         if (cancelled) return;
-        opcionesRef.current = {};
-        setState({ vista, columns: withLegacy(vista, null), presetId: null, opciones: {}, loaded: true });
+        // The saved layout is unknown: an early option is shown but never written over it.
+        const opciones = earlyOpciones.current ?? {};
+        earlyOpciones.current = null;
+        opcionesRef.current = opciones;
+        loadedRef.current = true;
+        setState({ vista, columns: withLegacy(vista, null), presetId: null, opciones, loaded: true });
       });
     return () => {
       cancelled = true;
@@ -175,9 +192,15 @@ export function useLayoutStore(vista) {
   const saveOpciones = useCallback(
     (next) => {
       opcionesRef.current = readOpciones({ ...opcionesRef.current, ...next });
+      if (!loadedRef.current) {
+        // Before the layout loads, saving would write the default columns and no preset over the user's own.
+        earlyOpciones.current = opcionesRef.current;
+        setState({ vista, ...NOT_LOADED, opciones: opcionesRef.current });
+        return;
+      }
       save(columns, presetId, { immediate: true });
     },
-    [save, columns, presetId],
+    [vista, save, columns, presetId],
   );
 
   // Stable while nothing changes, so what is read over it can be memoized.
