@@ -48,7 +48,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.models.sale_order_detail import SaleOrderDetail
-from app.models.sale_order_header import SaleOrderHeader
+from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.scripts.sync_sale_orders_all import fetch_order_detail, parse_dt
 from app.services.sale_orders.superseded import (
     Line,
@@ -82,7 +82,9 @@ class OrderPlan:
 
 def _orders(db: Session, bra: Optional[int], soh: Optional[int], limit: Optional[int]) -> list[tuple[OrderKey, object]]:
     """Open orders (header rows) with at least one local line, and their soh_total."""
-    query = db.query(SaleOrderHeader.comp_id, SaleOrderHeader.bra_id, SaleOrderHeader.soh_id, SaleOrderHeader.soh_total)
+    query = db.query(
+        SaleOrderHeader.comp_id, SaleOrderHeader.bra_id, SaleOrderHeader.soh_id, SaleOrderHeader.soh_total
+    ).filter(presente_en_gbp())
     if bra is not None:
         query = query.filter(SaleOrderHeader.bra_id == bra)
     if soh is not None:
