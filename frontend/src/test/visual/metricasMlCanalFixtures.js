@@ -48,6 +48,11 @@ const fueraRow = (key, fields) => ({
   ...fields,
 });
 
+// metricas-fuera-iva: canal=fuera also answers each Venta without VAT (`gross_sin_iva`, `kpis.sin_iva`); canal=todo
+// never does. Every product here at 21%.
+const sinIva = (amount) => Math.round((amount / 1.21) * 100) / 100;
+const withSinIva = (row) => ({ ...row, gross_sin_iva: sinIva(row.gross) });
+
 const SIN_PRODUCTO_ROW = fueraRow(-501, {
   title: 'PC armada de prueba R5 16GB (Manual)',
   sku: null,
@@ -70,7 +75,7 @@ const SIN_PRODUCTO_ROW = fueraRow(-501, {
   alerts: ['sin_producto'],
 });
 
-export const FUERA_ROWS = [
+const FUERA_ROWS_CON_IVA = [
   fueraRow(7101, {
     title: 'Notebook de prueba 15" R7 16GB',
     sku: '7790000000011',
@@ -125,6 +130,14 @@ export const FUERA_ROWS = [
   }),
 ];
 
+export const FUERA_ROWS = FUERA_ROWS_CON_IVA.map(withSinIva);
+
+export const FUERA_SIN_IVA = {
+  gross: { value: sinIva(148520300.5), delta_pct: 3.9, series: FUERA_DAYS.map(sinIva) },
+  ticket: { value: sinIva(977107.24), delta_pct: 1.0, series: FUERA_DAYS.map(sinIva) },
+  sin_producto_monto: sinIva(6120400.1),
+};
+
 export const FUERA_BOARD_RESPONSE = {
   ...BOARD_RESPONSE,
   period: PERIOD,
@@ -141,6 +154,7 @@ export const FUERA_BOARD_RESPONSE = {
     ...OTHER_KPIS,
     venta_desconocida_lineas: 0,
     fuera: FUERA_EXTRAS,
+    sin_iva: FUERA_SIN_IVA,
   },
   facets: {
     ...BOARD_RESPONSE.facets,
@@ -160,10 +174,10 @@ const ML_GROSS = 84920450;
 const ML_MARGIN = 14120900.1;
 
 export const TODO_ROWS = [
-  { ...FUERA_ROWS[0], canal: 'ambos', units: 41, gross: 31880400, total_gauss: 4812900, costo: 27067500 },
+  { ...FUERA_ROWS_CON_IVA[0], canal: 'ambos', units: 41, gross: 31880400, total_gauss: 4812900, costo: 27067500 },
   { ...BOARD_ROWS[0], canal: 'ml', costo: 160181992.06 },
-  { ...FUERA_ROWS[1], canal: 'fuera' },
-  { ...FUERA_ROWS[3], canal: 'ambos', units: 318, gross: 8210500, total_gauss: 1453000, costo: 6757500 },
+  { ...FUERA_ROWS_CON_IVA[1], canal: 'fuera' },
+  { ...FUERA_ROWS_CON_IVA[3], canal: 'ambos', units: 318, gross: 8210500, total_gauss: 1453000, costo: 6757500 },
   { ...SIN_PRODUCTO_ROW, canal: 'fuera' },
 ];
 

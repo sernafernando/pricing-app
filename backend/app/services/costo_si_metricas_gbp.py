@@ -12,7 +12,8 @@ the legacy ML metrics of T3 PR 8, `metricas_ml_legacy`):
 1. the new cost of those sales comes from the cron's own query (`obtener_*` restricted to their transactions), so
    combos, association groups, L19 breakdowns, Costo D, product currency, the sale date's rate and an unknown cost
    (NULL, never 0, interface §7, logged by the query) follow exactly the cron's rule;
-2. then ONE set-based statement per table: the rows whose cost, currency or rate differ from what is stored have their
+2. then ONE set-based statement per table: the rows whose cost, currency or rate differ from what is stored (beyond the
+   cents drift of a recomputed costo SI, `costo_si.deriva`, owner L0212-gbp-18) have their
    previous values backed up first in `costo_si_backups` (motivo = the table name), then their cost, currency, rate,
    ganancia and markup are rewritten with the cron's formulas; the sale itself (amounts, commission) is untouched
    (D4).
@@ -32,7 +33,7 @@ from sqlalchemy.orm import Session
 from app.scripts import agregar_metricas_fuera_ml as cron_fuera
 from app.scripts import agregar_metricas_tienda_nube as cron_tn
 from app.services import ventas_gbp_costo_si as costo_si_gbp
-from app.services.costo_si import lote
+from app.services.costo_si import deriva, lote
 
 FUERA, TN = "ventas_fuera_ml_metricas", "ventas_tienda_nube_metricas"
 _HASTA_SIEMPRE = datetime(9999, 12, 31, 23, 59, 59)
@@ -81,10 +82,14 @@ v AS (
            m.markup_porcentaje AS markup_viejo, n.unitario, n.total, n.moneda, NULLIF(n.tc, 0) AS tc
     FROM {tabla} m
     JOIN n ON n.it = m.it_transaction
-    WHERE m.costo_unitario IS DISTINCT FROM round(n.unitario, 6)
-       OR m.costo_total IS DISTINCT FROM round(n.total, 2)
-       OR m.moneda_costo IS DISTINCT FROM n.moneda
-       OR m.cotizacion_dolar IS DISTINCT FROM round(NULLIF(n.tc, 0), 4)
+    WHERE (m.costo_unitario IS DISTINCT FROM round(n.unitario, 6)
+           OR m.costo_total IS DISTINCT FROM round(n.total, 2)
+           OR m.moneda_costo IS DISTINCT FROM n.moneda
+           OR m.cotizacion_dolar IS DISTINCT FROM round(NULLIF(n.tc, 0), 4))
+      -- the cents drift of a recomputed costo SI is not a change (owner L0212-gbp-18, `costo_si.deriva`)
+      AND NOT (m.moneda_costo IS NOT DISTINCT FROM n.moneda
+               AND m.cotizacion_dolar IS NOT DISTINCT FROM round(NULLIF(n.tc, 0), 4)
+               AND {misma_cifra})
 ),
 bk AS (
     INSERT INTO costo_si_backups (item_id, desde, motivo, pasos)
@@ -104,7 +109,11 @@ WHERE m.id = v.id"""
 
 def _sql(tabla: str):
     ganancia, markup = _FORMULAS[tabla]
-    return text(_RECOSTEO.format(tabla=tabla, ganancia=ganancia, markup=markup)).bindparams(
+    misma_cifra = (
+        f"{deriva.sql_misma_cifra('m.costo_unitario', 'n.unitario')}"
+        f" AND {deriva.sql_misma_cifra('m.costo_total', 'n.total')}"
+    )
+    return text(_RECOSTEO.format(tabla=tabla, ganancia=ganancia, markup=markup, misma_cifra=misma_cifra)).bindparams(
         bindparam("its", type_=ARRAY(BigInteger)),
         bindparam("unitarios", type_=ARRAY(Numeric)),
         bindparam("totales", type_=ARRAY(Numeric)),
