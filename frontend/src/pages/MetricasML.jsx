@@ -859,7 +859,7 @@ export default function MetricasML() {
       onChange={setResumen}
     />
   );
-  const resumenVendedores = porVendedor && <VendedoresResumen params={filterParams} costo={costo} />;
+  const resumenVendedores = porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} />;
   const groupControl = (
     <SegmentedControl
       label="Agrupar por"
