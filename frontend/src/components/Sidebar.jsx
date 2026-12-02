@@ -8,8 +8,8 @@ import styles from './Sidebar.module.css';
 
 /**
  * The path of the item to mark active; SidebarSection compares `item.path` with it. An item may carry a query
- * ("Ventas por Fuera" is `/metricas-ml?canal=fuera`): among the items on the current pathname whose query the URL
- * carries, the most specific wins; with none, the plain pathname (the previous behavior).
+ * (e.g. `/page?tab=x`): among the items on the current pathname whose query the URL carries, the most specific wins;
+ * with none, the plain pathname (the previous behavior).
  */
 function rutaActiva(paths, { pathname, search }) {
   const actuales = new URLSearchParams(search);
@@ -158,17 +158,14 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       defaultOpen: false,
       items: [
         { label: 'Ranking productos', path: '/consultas/ranking', permiso: 'consultas.ver_ranking,consultas.ver_mi_ranking', multiple: true },
-        // ODD metricas-ml-tablero (2026-10-01): the new board took the plain
-        // name; the old dashboard keeps its URL, relabelled.
-        { label: 'Métricas ML', path: '/metricas-ml', permiso: 'ml_metricas.ver', badge: 'Nuevo' },
-        { label: 'Métricas ML (anterior)', path: '/dashboard-metricas-ml', permiso: 'ventas_ml.ver_dashboard' },
+        // ODD vpf-pdf-metricas L26 (A): ML and the ventas por fuera are views of ONE board, so one entry; the page
+        // offers the channels each viewer may use (a PDF-only one gets Por fuera). /dashboard-metricas-ml redirects here.
+        { label: 'Métricas', path: '/metricas-ml', permiso: 'ml_metricas.ver,ventas_fuera.ver_metricas_pdf', multiple: true },
         // The route opens with ml_metricas.ver (screen catalog), but the menu lists it only for ver_ganancia: without it
         // the page shows nothing but a notice.
         { label: 'ML Ads', path: '/ml-ads-aportes', permiso: 'ml_metricas.ver_ganancia', badge: 'Nuevo' },
         { label: 'Ventas ML', path: '/ml-ventas-listado', permiso: 'ml_ops.ver' },
         { label: 'Dashboard TP-Link', path: '/dashboard-tplink', permiso: 'dashboard_tplink.ver' },
-        // ODD vpf-metricas-canal-fe (S4): the old Ventas por fuera dashboard is now this view of the board.
-        { label: 'Ventas por Fuera', path: '/metricas-ml?canal=fuera', permiso: 'ventas_fuera.ver_metricas_pdf' },
         { label: 'Operaciones por Fuera', path: '/ventas-fuera-listado', permiso: 'ventas_fuera.ver_metricas_pdf' },
         { label: 'Ventas por Fuera (anterior)', path: '/dashboard-ventas-fuera', permiso: 'ventas_fuera.ver_dashboard' },
         { label: 'Cargas de PDF', path: '/metricas-ml/cargas', permiso: 'ventas_fuera.subir_pdf,ventas_fuera.ver_metricas_pdf', multiple: true },

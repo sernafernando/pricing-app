@@ -33,7 +33,6 @@ const MisSubPMs = lazy(() => import('./pages/MisSubPMs'));
 const GestionAlertas = lazy(() => import('./pages/GestionAlertas'));
 const Banlist = lazy(() => import('./pages/Banlist'));
 const ItemsSinMLA = lazy(() => import('./pages/ItemsSinMLA'));
-const DashboardMetricasML = lazy(() => import('./pages/DashboardMetricasML'));
 const DashboardTPLink = lazy(() => import('./pages/DashboardTPLink'));
 const CargasPdf = lazy(() => import('./pages/CargasPdf'));
 const VendedoresExcluidos = lazy(() => import('./pages/VendedoresExcluidos'));
@@ -107,6 +106,11 @@ function PrivateRoute({ children }) {
   return isAuthenticated ? children : <Navigate to="/login" />;
 }
 
+// The old ML dashboard is now the board's ML view (vpf-pdf-metricas L26). Its params (?tab=...) mean nothing there.
+function DashboardMetricasMlRedirect() {
+  return <Navigate to="/metricas-ml?canal=ml" replace />;
+}
+
 // --- uniform wrap: ErrorBoundary outside Suspense (matches DocumentDesigner's shape) ---
 const routeFallback = (
   <div style={{ padding: '2rem', color: 'var(--cf-text-secondary)' }}>Cargando...</div>
@@ -146,7 +150,9 @@ const protectedRoutes = [
   { path: '/mis-sub-pms', component: MisSubPMs },
   { path: '/gestion/alertas', component: GestionAlertas, permiso: 'alertas.gestionar' },
   { path: '/mla-banlist', component: Banlist, permiso: 'admin.gestionar_mla_banlist' },
-  { path: '/dashboard-metricas-ml', component: DashboardMetricasML, permiso: 'ventas_ml.ver_dashboard' },
+  // ODD vpf-pdf-metricas L26 (A): the old ML dashboard's URL opens the board's ML view. Its permission stays (screen
+  // catalog, SmartRedirect); /metricas-ml then gates the channel as always.
+  { path: '/dashboard-metricas-ml', component: DashboardMetricasMlRedirect, permiso: 'ventas_ml.ver_dashboard' },
   // ODD vpf-metricas-canal-fe (S5): ML metrics or the PDF ventas por fuera; the page gates each canal.
   { path: '/metricas-ml', component: MetricasML, permisos: ['ml_metricas.ver', 'ventas_fuera.ver_metricas_pdf'] },
   { path: '/metricas-ml/cargas', component: CargasPdf, permisos: ['ventas_fuera.subir_pdf', 'ventas_fuera.ver_metricas_pdf'] },

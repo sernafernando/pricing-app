@@ -135,6 +135,39 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
     expect(screen.getByRole('heading', { name: 'Métricas' })).toBeInTheDocument();
   });
 
+  // vpf-pdf-metricas L26 (A): /dashboard-metricas-ml redirects to /metricas-ml?canal=ml.
+  it('?canal=ml (the old ML dashboard redirect) opens ML for a viewer of both, with ML chosen in the selector', async () => {
+    await renderAt('?canal=ml');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(boardCalls()[0][1].params).not.toHaveProperty('canal');
+    const group = await screen.findByRole('group', { name: 'Canal' });
+    expect(within(group).getByRole('button', { name: 'ML' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each(['?canal=ml', '?canal=todo'])('a PDF-only viewer on %s lands on Por fuera and cannot pick ML', async (search) => {
+    perms.granted = ['ventas_fuera.ver_metricas_pdf', 'ventas_fuera.ver_ganancia'];
+    await renderAt(search);
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params).toMatchObject({ canal: 'fuera' });
+    expect(canalGroup()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'ML' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Todo' })).not.toBeInTheDocument();
+    await waitFor(() => expect(location()).toBe('?canal=fuera'));
+  });
+
+  it('an ML-only viewer on ?canal=todo stays on ML and is offered neither Por fuera nor Todo', async () => {
+    perms.granted = ['ml_metricas.ver', 'ml_metricas.ver_ganancia'];
+    await renderAt('?canal=todo');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params).not.toHaveProperty('canal');
+    expect(canalGroup()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Por fuera' })).not.toBeInTheDocument();
+    await waitFor(() => expect(location()).toBe(''));
+  });
+
   it('choosing Todo asks canal=todo with Costo D and writes it in the URL', async () => {
     await renderAt();
     const group = await screen.findByRole('group', { name: 'Canal' });

@@ -30,8 +30,9 @@ export default function Navbar() {
   const puedeGestionarTurbo = tienePermiso('ordenes.gestionar_turbo_routing');
   const puedeVerTienda = tienePermiso('productos.ver_tienda');
   const puedeVerPreciosListas = tienePermiso('productos.ver');
-  const puedeVerMetricasML = tienePermiso('ventas_ml.ver_dashboard');
   const puedeVerVentasFuera = tienePermiso('ventas_fuera.ver_metricas_pdf');
+  // ODD vpf-pdf-metricas L26 (A): ML and the ventas por fuera are views of ONE board, /metricas-ml (L23 gating).
+  const puedeVerMetricas = tienePermiso('ml_metricas.ver') || puedeVerVentasFuera;
   const puedeVerVentasFueraAnterior = tienePermiso('ventas_fuera.ver_dashboard');
   const puedeVerTiendaNube = tienePermiso('ventas_tn.ver_dashboard');
   const puedeVerCalculos = tienePermiso('reportes.ver_calculadora');
@@ -52,7 +53,7 @@ export default function Navbar() {
     }
   }, [user]);
 
-  // A path may carry a query (Ventas por fuera = /metricas-ml?canal=fuera): it matches when the URL carries it too.
+  // A path may carry a query (e.g. /page?tab=x): it matches when the URL carries it too.
   const matches = (path) => {
     const [base, query = ''] = path.split('?');
     if (location.pathname !== base) return false;
@@ -94,7 +95,7 @@ export default function Navbar() {
             <img src={logo} alt="Logo" className={styles.logo} />
           </a>
           {facturadoHoy !== null ? (
-            <Link to="/dashboard-metricas-ml" className={styles.facturadoHoy} title="Facturado ML hoy - Click para ver métricas">
+            <Link to="/metricas-ml?canal=ml" className={styles.facturadoHoy} title="Facturado ML hoy - Click para ver métricas">
               <span className={styles.facturadoLabel}>Hoy ML:</span>
               <span className={styles.facturadoMonto}>
                 <span className={styles.facturadoIcon}>$</span>
@@ -218,14 +219,14 @@ export default function Navbar() {
           )}
 
           {/* Dropdown Reportes (solo si tiene algún permiso de reportes) */}
-          {(puedeVerMetricasML || puedeVerVentasFuera || puedeVerVentasFueraAnterior || puedeVerTiendaNube || puedeVerCalculos || puedeVerHistorial) && (
+          {(puedeVerMetricas || puedeVerVentasFuera || puedeVerVentasFueraAnterior || puedeVerTiendaNube || puedeVerCalculos || puedeVerHistorial) && (
             <div
               className={styles.dropdown}
               onMouseEnter={() => setDropdownOpen('reportes')}
               onMouseLeave={() => setDropdownOpen(null)}
             >
               <div
-                className={`${styles.link} ${styles.dropdownTrigger} ${isDropdownActive(['/dashboard-metricas-ml', '/metricas-ml?canal=fuera', '/ventas-fuera-listado', '/dashboard-ventas-fuera', '/dashboard-tienda-nube', '/calculos', '/ultimos-cambios']) ? styles.active : ''}`}
+                className={`${styles.link} ${styles.dropdownTrigger} ${isDropdownActive(['/metricas-ml', '/ventas-fuera-listado', '/dashboard-ventas-fuera', '/dashboard-tienda-nube', '/calculos', '/ultimos-cambios']) ? styles.active : ''}`}
                 onClick={() => setDropdownOpen(dropdownOpen === 'reportes' ? null : 'reportes')}
               >
                 Reportes ▾
@@ -235,22 +236,13 @@ export default function Navbar() {
                   className={styles.dropdownMenu}
                   onMouseEnter={() => setDropdownOpen('reportes')}
                 >
-                  {puedeVerMetricasML && (
+                  {puedeVerMetricas && (
                     <Link
-                      to="/dashboard-metricas-ml"
-                      className={`${styles.dropdownItem} ${isActive('/dashboard-metricas-ml') ? styles.activeDropdown : ''}`}
+                      to="/metricas-ml"
+                      className={`${styles.dropdownItem} ${isActive('/metricas-ml') ? styles.activeDropdown : ''}`}
                       onClick={() => setDropdownOpen(null)}
                     >
-                      Métricas ML
-                    </Link>
-                  )}
-                  {puedeVerVentasFuera && (
-                    <Link
-                      to="/metricas-ml?canal=fuera"
-                      className={`${styles.dropdownItem} ${isActive('/metricas-ml?canal=fuera') ? styles.activeDropdown : ''}`}
-                      onClick={() => setDropdownOpen(null)}
-                    >
-                      Ventas por Fuera
+                      Métricas
                     </Link>
                   )}
                   {puedeVerVentasFuera && (
@@ -425,23 +417,13 @@ export default function Navbar() {
             </Link>
           )}
 
-          {puedeVerMetricasML && (
+          {puedeVerMetricas && (
             <Link
-              to="/dashboard-metricas-ml"
-              className={`${styles.mobileLink} ${isActive('/dashboard-metricas-ml') ? styles.active : ''}`}
+              to="/metricas-ml"
+              className={`${styles.mobileLink} ${isActive('/metricas-ml') ? styles.active : ''}`}
               onClick={handleLinkClick}
             >
-              Métricas ML
-            </Link>
-          )}
-
-          {puedeVerVentasFuera && (
-            <Link
-              to="/metricas-ml?canal=fuera"
-              className={`${styles.mobileLink} ${isActive('/metricas-ml?canal=fuera') ? styles.active : ''}`}
-              onClick={handleLinkClick}
-            >
-              Ventas por Fuera
+              Métricas
             </Link>
           )}
 

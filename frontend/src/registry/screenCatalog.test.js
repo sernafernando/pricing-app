@@ -173,12 +173,11 @@ describe('screen catalog vs Sidebar.jsx menuSections', () => {
   });
 });
 
-describe('sidebar items with a query string (a view of a screen, e.g. Ventas por Fuera)', () => {
+describe('sidebar items with a query string (a view of a screen)', () => {
   const sidebarItems = parseSidebar(sidebarSource);
   const vistas = sidebarItems.filter((i) => i.path.includes('?'));
 
   it('are listed as a `vistas` entry of their screen, under the same section', () => {
-    expect(vistas.map((v) => v.path)).toContain('/metricas-ml?canal=fuera');
     for (const item of vistas) {
       const [path, query] = item.path.split('?');
       const screen = byPath.get(path);
@@ -200,6 +199,21 @@ describe('sidebar items with a query string (a view of a screen, e.g. Ventas por
 
 describe('Ventas por fuera screens (ODD vpf-metricas-canal-fe S4/S5/C4)', () => {
   const donde = (codigo) => pantallasDeAdicional(codigo, SCREENS, PERMISOS_ADICIONALES);
+
+  it('lists the board once as "Métricas", with no Ventas por Fuera view (vpf-pdf-metricas L26 A)', () => {
+    expect(byPath.get('/metricas-ml')).toMatchObject({ label: 'Métricas', section: 'Reportes', scope: 'data' });
+    expect(byPath.get('/metricas-ml').vistas).toBeUndefined();
+    expect(SCREENS.filter((s) => s.section === 'Reportes').map((s) => s.label)).not.toContain('Ventas por Fuera');
+  });
+
+  it('keeps /dashboard-metricas-ml (now a redirect to the ML view) outside the menu, with its permission', () => {
+    expect(byPath.get('/dashboard-metricas-ml')).toMatchObject({
+      label: 'Métricas ML (anterior, abre Métricas)',
+      section: 'Otras',
+      permisos: ['ventas_ml.ver_dashboard'],
+      scope: 'data',
+    });
+  });
 
   it('opens Métricas ML with either permission and lists the PDF loads and the excluded-salespeople admin', () => {
     expect(byPath.get('/metricas-ml').permisos).toEqual(['ml_metricas.ver', 'ventas_fuera.ver_metricas_pdf']);

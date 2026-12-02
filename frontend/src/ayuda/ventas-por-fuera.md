@@ -1,7 +1,7 @@
 # Ventas por Fuera
 
 Área: Reportes
-Ruta: Reportes → Ventas por Fuera (abre Métricas con el canal **Por fuera**), Reportes → Operaciones por Fuera y Reportes → Cargas de PDF
+Ruta: Reportes → Métricas (canal **Por fuera**), Reportes → Operaciones por Fuera y Reportes → Cargas de PDF
 Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver la ganancia pide ventas_fuera.ver_ganancia; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf).
 
 ## Para qué sirve
@@ -12,7 +12,7 @@ Las ventas por fuera se ven en la misma pantalla que las de Mercado Libre: **Mé
 
 ## Cómo se usa
 
-1. Entrá a **Reportes → Ventas por Fuera**: se abre **Métricas** con el canal **Por fuera** elegido.
+1. Entrá a **Reportes → Métricas** y elegí el canal **Por fuera** (si solo tenés acceso a ventas por fuera, ya abre ahí).
 2. Elegí el período, la **Empresa** y el **Vendedor**.
 3. Con **Costo por fuera** elegís el costo del markup y del Total Gauss: **Costo D** (el de siempre: Precio Costo × 1,065) o **Costo** (el Precio Costo sin el 6,5%).
 4. Para cargar ventas nuevas usá **Subir PDF de ventas** (ver abajo).
