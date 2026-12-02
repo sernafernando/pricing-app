@@ -33,6 +33,7 @@ import TiendaTabla from '../components/tienda/TiendaTabla';
 import { SwitchChip } from '../components/kit';
 
 const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
+const SIN_COLUMNAS = [];
 
 export default function Tienda() {
   const { tienePermiso } = usePermisos();
@@ -178,6 +179,9 @@ export default function Tienda() {
     return saved === null ? true : JSON.parse(saved);
   });
   const [vistaModoPrecioGremioUSD, setVistaModoPrecioGremioUSD] = useState(false);
+  // The new table's price columns as shown (picker order, hidden ones out): what its keyboard walks. TiendaTabla
+  // reports them; until it does, nothing is navigable.
+  const [columnasVistaNueva, setColumnasVistaNueva] = useState(SIN_COLUMNAS);
 
   // === SELECTION HOOK: multi-select, batch paint ===
   const {
@@ -223,6 +227,7 @@ export default function Tienda() {
     celdaActiva, setCeldaActiva,
     modoNavegacion,
     mostrarShortcutsHelp, setMostrarShortcutsHelp,
+    columnasEditables,
   } = useTiendaKeyboard({
     pricing: {
       editandoPrecio, setEditandoPrecio,
@@ -246,6 +251,8 @@ export default function Tienda() {
       mostrarModalConfig, mostrarModalInfo,
       setProductoInfo, setMostrarModalInfo,
       colorDropdownAbierto, setColorDropdownAbierto,
+      // The new table's columns replace the fixed Normal/Cuotas maps; null keeps today's table as it is.
+      columnasNavegables: vistaNueva ? columnasVistaNueva : null,
     },
     // `puedeVerWebTarjeta` también acá: decide si la columna Web Tarjeta es
     // navegable, en sintonía con el guard del <th>/<td> más abajo.
@@ -1521,10 +1528,14 @@ export default function Tienda() {
               ...cellCtx,
               productosSeleccionados, seleccionarTodos, toggleSeleccion,
               puedeVerWebTarjeta,
+              navegacion: modoNavegacion && celdaActiva
+                ? { itemId: productos[celdaActiva.rowIndex]?.item_id, columna: columnasEditables[celdaActiva.colIndex] }
+                : null,
             }}
             presetParams={presetParams}
             aplicarPresetParams={aplicarPresetParams}
             puedeCompartirPresets={tienePermiso('tienda.presets_compartidos')}
+            onColumnasNavegables={setColumnasVistaNueva}
             onPresetPendiente={setPresetPendiente}
           />
         )}
@@ -2060,15 +2071,13 @@ export default function Tienda() {
                 </div>
                 <div className="shortcut-item">
                   <kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd>
-                  <span>Navegar por celdas (una a la vez)</span>
+                  <span>
+                    Navegar por las celdas de precio (en la vista nueva, las columnas que se ven, en su orden)
+                  </span>
                 </div>
                 <div className="shortcut-item">
-                  <kbd>Shift</kbd> + <kbd>↑</kbd>
-                  <span>Ir al inicio de la tabla</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>Shift</kbd> + <kbd>↓</kbd>
-                  <span>Ir al final de la tabla</span>
+                  <kbd>Shift</kbd> + <kbd>↑</kbd> <kbd>↓</kbd>
+                  <span>Extender la selección a la fila de arriba o de abajo</span>
                 </div>
                 <div className="shortcut-item">
                   <kbd>Re Pág</kbd> (PageUp)
@@ -2156,7 +2165,7 @@ export default function Tienda() {
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>C</kbd>
-                  <span>Toggle filtro Colores</span>
+                  <span>Toggle filtros avanzados</span>
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>A</kbd>
@@ -2169,34 +2178,10 @@ export default function Tienda() {
               </div>
 
               <div className="shortcuts-section">
-                <h3>🔍 Operadores de Búsqueda</h3>
-                <div className="shortcut-item">
-                  <kbd>ean:123456</kbd>
-                  <span>Búsqueda exacta por EAN</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>codigo:ABC123</kbd>
-                  <span>Búsqueda exacta por código</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>marca:Samsung</kbd>
-                  <span>Búsqueda exacta por marca</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>desc:texto</kbd>
-                  <span>Búsqueda en descripción (contiene)</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>*123</kbd>
-                  <span>Termina en "123" (en cualquier campo)</span>
-                </div>
-                <div className="shortcut-item">
-                  <kbd>123*</kbd>
-                  <span>Comienza con "123" (en cualquier campo)</span>
-                </div>
+                <h3>🔍 Búsqueda</h3>
                 <div className="shortcut-item">
                   <kbd>texto</kbd>
-                  <span>Búsqueda normal (contiene en desc, marca o código)</span>
+                  <span>Busca el texto en el código, descripción o marca del producto</span>
                 </div>
               </div>
 
@@ -2212,7 +2197,11 @@ export default function Tienda() {
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>V</kbd>
-                  <span>Toggle Vista Normal / Vista Cuotas</span>
+                  <span>Toggle Vista Normal / Vista Cuotas (tabla de siempre; en la vista nueva, con Columnas)</span>
+                </div>
+                <div className="shortcut-item">
+                  <kbd>Alt</kbd> + <kbd>D</kbd>
+                  <span>Toggle Precio Gremio ARS / USD</span>
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>R</kbd>

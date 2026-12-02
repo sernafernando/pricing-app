@@ -16,7 +16,7 @@ import usePresetEntry from '../publicacionesMl/presets/usePresetEntry';
 import { layoutView, useLayoutStore } from '../../hooks/useColumnLayout';
 import useRowDensity from '../../hooks/useRowDensity';
 import { normalizeTiendaPresetParams } from '../../hooks/useTiendaFilters';
-import { buildTiendaColumns } from './tiendaColumns';
+import { buildTiendaColumns, columnasNavegablesDe } from './tiendaColumns';
 import { COLORES_DISPONIBLES } from './tiendaCellUtils';
 import styles from './TiendaTabla.module.css';
 
@@ -55,11 +55,14 @@ function tonoDeFila(producto) {
  * @param {Record<string, string>} props.presetParams The page's filter params of the URL (`useTiendaFilters`).
  * @param {(params: Record<string, string>) => void} props.aplicarPresetParams Sets the page's filters from them.
  * @param {boolean} props.puedeCompartirPresets `tienda.presets_compartidos`: saving a shared preset is offered.
+ * @param {(columnas: string[]) => void} [props.onColumnasNavegables] The keyboard's price columns (names as
+ *   `useTiendaKeyboard` knows them), in the order shown; called again when the picker changes them.
  * @param {(pendiente: boolean) => void} [props.onPresetPendiente] Told while the remembered preset may still set the
  *   page's filters: the page holds its listing until then, so it asks for the rows once.
  */
 export default function TiendaTabla({
-  productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets, onPresetPendiente,
+  productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets,
+  onColumnasNavegables, onPresetPendiente,
 }) {
   const layoutStore = useLayoutStore(TIENDA_VISTA);
   const presets = usePresets(TIENDA_VISTA);
@@ -79,6 +82,14 @@ export default function TiendaTabla({
   const columns = buildTiendaColumns({ ...ctx, productos, densa: dense });
   // "Predeterminado": today's Normal columns; the instalments are listed but off.
   const columnLayout = layoutView(layoutStore, columns, CUOTAS_OCULTAS);
+  const shown = columnLayout.arrange(columns);
+
+  // The keyboard walks the price columns as shown: the page hears of them whenever the picker changes them.
+  const navegables = columnasNavegablesDe(shown);
+  const navegablesKey = navegables.join(',');
+  useEffect(() => {
+    onColumnasNavegables?.(navegablesKey ? navegablesKey.split(',') : []);
+  }, [navegablesKey, onColumnasNavegables]);
 
   return (
     <div className="tienda-tabla-nueva">
@@ -107,7 +118,7 @@ export default function TiendaTabla({
         <div className="loading">Cargando...</div>
       ) : (
         <TableShell
-          columns={columnLayout.arrange(columns)}
+          columns={shown}
           rows={productos}
           getRowKey={(p) => p.item_id}
           sort={sortDeOrden(ordenColumnas)}
