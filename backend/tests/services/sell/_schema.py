@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import Engine, Table, create_engine, text
 
 from app.models.costo_si import CostoSiOverride
+from app.models.sell_in import SellInBonoGrupo
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
@@ -59,6 +60,11 @@ def throwaway_schema(
     if {"costo_si_pasos", "sell_out_consumos"} & set(unicas):
         unicas.setdefault(CostoSiOverride.__table__.name, CostoSiOverride.__table__)
     tables = list(unicas.values())
+    # An invoice bonus's item rows name their group (sell in factura items: composite FK to `sell_in_bono_grupos`), so
+    # a world with the items gets the (empty) groups table right before them.
+    nombres = [t.name for t in tables]
+    if "sell_in_bono_items" in nombres and "sell_in_bono_grupos" not in nombres:
+        tables.insert(nombres.index("sell_in_bono_items"), SellInBonoGrupo.__table__)
     _restore_pristine_pg_types(tables)
     schema = f"{prefix}_{uuid.uuid4().hex[:8]}"
     admin = create_engine(POSTGRES_TEST_URL, isolation_level="AUTOCOMMIT")

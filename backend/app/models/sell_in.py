@@ -25,6 +25,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -149,12 +150,57 @@ class SellInBonoMarca(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
 
+class SellInBonoGrupo(Base):
+    """A named group of an invoice bonus's items with its own value (sell in factura items, design §3): a %
+    (`porcentaje`), an amount per invoiced unit (`monto_unit`, in the bonus's currency) or a total (`monto_total`, in
+    the bonus's currency) split among the group's invoiced items by `reparto_criterio` (sell out's criteria; 'unidades'
+    = invoiced units). Its items are the `SellInBonoItem` rows that name it."""
+
+    __tablename__ = "sell_in_bono_grupos"
+    __table_args__ = (
+        UniqueConstraint("bono_id", "nombre", name="uq_sell_in_bono_grupos_bono_nombre"),
+        # The target of the items' composite FK: an item's group belongs to the item's own bonus.
+        UniqueConstraint("id", "bono_id", name="uq_sell_in_bono_grupos_id_bono"),
+        CheckConstraint("tipo IN ('porcentaje', 'por_unidad', 'monto_total')", name="ck_sell_in_bono_grupos_tipo"),
+        CheckConstraint(
+            "(tipo = 'porcentaje' AND porcentaje IS NOT NULL AND porcentaje > 0 AND porcentaje <= 100 "
+            "AND monto_unit IS NULL AND monto_total IS NULL) "
+            "OR (tipo = 'por_unidad' AND monto_unit IS NOT NULL AND monto_unit > 0 "
+            "AND porcentaje IS NULL AND monto_total IS NULL) "
+            "OR (tipo = 'monto_total' AND monto_total IS NOT NULL AND monto_total > 0 "
+            "AND porcentaje IS NULL AND monto_unit IS NULL)",
+            name="ck_sell_in_bono_grupos_valor_segun_tipo",
+        ),
+        CheckConstraint(
+            "(tipo = 'monto_total' AND reparto_criterio IS NOT NULL "
+            "AND reparto_criterio IN ('iguales', 'unidades', 'costo')) "
+            "OR (tipo <> 'monto_total' AND reparto_criterio IS NULL)",
+            name="ck_sell_in_bono_grupos_reparto",
+        ),
+    )
+
+    id = Column(BigInteger, primary_key=True)
+    bono_id = Column(BigInteger, ForeignKey("sell_in_bonos_marca.id", ondelete="CASCADE"), nullable=False)
+    nombre = Column(String(60), nullable=False)
+    tipo = Column(String(16), nullable=False)
+    porcentaje = Column(Numeric(7, 4), nullable=True)
+    monto_unit = Column(Numeric(18, 2), nullable=True)
+    monto_total = Column(Numeric(18, 2), nullable=True)
+    reparto_criterio = Column(String(16), nullable=True)
+
+
 class SellInBonoItem(Base):
-    """A model (`item_id`) reached by a 'modelos' bonus. No FK to `productos_erp`: the ERP may hold an item
-    the catalog sync has not brought yet (like `pedido_compra_lineas_facturadas`).
+    """A model (`item_id`) reached by a 'modelos' bonus, or an item of an invoice bonus's list. No FK to
+    `productos_erp`: the ERP may hold an item the catalog sync has not brought yet (like
+    `pedido_compra_lineas_facturadas`).
 
     A model may carry its own value (T23a, legacy grouped offsets): `monto_unit` on a 'por_unidad' bonus or
-    `porcentaje` on a 'porcentaje' one replaces the bonus's for that model; NULL takes the bonus's."""
+    `porcentaje` on a 'porcentaje' one replaces the bonus's for that model; NULL takes the bonus's.
+
+    On an invoice bonus (sell in factura items) the rows ARE its item list: an invoiced item with no row gets nothing
+    (Q4: "Ítem nuevo sin cargar"); a bonus with no rows reaches its whole invoice, as before. Each row is at most one
+    of: its own `porcentaje` or `monto_unit` (either kind, whatever the bonus's), a member of a group (`grupo_id`), or
+    `sin_descuento`; none of them takes the bonus's value."""
 
     __tablename__ = "sell_in_bono_items"
     __table_args__ = (
@@ -164,7 +210,18 @@ class SellInBonoItem(Base):
             "porcentaje IS NULL OR (porcentaje > 0 AND porcentaje <= 100)",
             name="ck_sell_in_bono_items_porcentaje_rango",
         ),
-        CheckConstraint("monto_unit IS NULL OR porcentaje IS NULL", name="ck_sell_in_bono_items_un_valor"),
+        CheckConstraint(
+            "(CASE WHEN monto_unit IS NULL THEN 0 ELSE 1 END) + (CASE WHEN porcentaje IS NULL THEN 0 ELSE 1 END) "
+            "+ (CASE WHEN grupo_id IS NULL THEN 0 ELSE 1 END) + (CASE WHEN sin_descuento THEN 1 ELSE 0 END) <= 1",
+            name="ck_sell_in_bono_items_un_valor",
+        ),
+        CheckConstraint("cuota IS NULL OR (grupo_id IS NOT NULL AND cuota >= 0)", name="ck_sell_in_bono_items_cuota"),
+        ForeignKeyConstraint(
+            ["grupo_id", "bono_id"],
+            ["sell_in_bono_grupos.id", "sell_in_bono_grupos.bono_id"],
+            ondelete="CASCADE",
+            name="fk_sell_in_bono_items_grupo",
+        ),
     )
 
     id = Column(BigInteger, primary_key=True)
@@ -172,6 +229,11 @@ class SellInBonoItem(Base):
     item_id = Column(Integer, nullable=False, index=True)
     monto_unit = Column(Numeric(18, 2), nullable=True)  # like SellInBonoMarca.monto_unit
     porcentaje = Column(Numeric(7, 4), nullable=True)  # like SellInBonoMarca.porcentaje
+    grupo_id = Column(BigInteger, nullable=True, index=True)  # an invoice bonus's group (`SellInBonoGrupo`)
+    sin_descuento = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    # A member's fixed share of an `iguales` / `costo` group total, in the bonus's currency, written when the list is
+    # saved (`bonos_crud.fijar_cuotas`, today's rule for a total over several products): the reconcile reads it.
+    cuota = Column(Numeric(18, 2), nullable=True)
 
 
 class SellInBonoReparto(Base):
@@ -308,6 +370,7 @@ class SellInCompraItem(Base):
         CheckConstraint("cantidad > 0", name="ck_sell_in_compra_items_cantidad_positiva"),
         CheckConstraint("monto_asignado >= 0", name="ck_sell_in_compra_items_monto_no_negativo"),
         CheckConstraint("costo_base_unit >= 0", name="ck_sell_in_compra_items_costo_no_negativo"),
+        CheckConstraint("porcentaje IS NULL OR porcentaje >= 0", name="ck_sell_in_compra_items_porcentaje"),
     )
 
     id = Column(BigInteger, primary_key=True)
@@ -317,6 +380,11 @@ class SellInCompraItem(Base):
     # Plain unit cost frozen when the purchase is loaded, in the purchase currency.
     costo_base_unit = Column(Numeric(18, 6), nullable=False)
     monto_asignado = Column(Numeric(18, 2), nullable=False)
+    # The item's effective % of its invoiced net, written by the `sell_in.bono` worker on every line it generates (sell
+    # in factura items): its own % for a % item, else `monto_asignado / (cantidad x costo_base_unit) x 100`. Costo SI
+    # reads it first (`costo_si.fuentes.sell_ins_compras`); NULL (manual purchases, rows written before) keeps the
+    # purchase-level reading.
+    porcentaje = Column(Numeric(7, 4), nullable=True)
 
 
 class SellInConsumo(Base):

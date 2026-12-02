@@ -6,7 +6,8 @@ kind, and its models), so the parity check covers the tables as they are now
 (`20261115_sell_in_bono_queue_alcance` only replaces the queue's triggers), and `20261227_sell_in_modos_producto`
 (a product's dated cost modes, and the manual consumptions that point at one), and `20261105_tacticals`
 (`tactical_id`, and a cost bonus may be per unit), and `20261108_sell_in_bono_monto_total` (a cost bonus over a
-split total, its shares in `sell_in_bono_repartos`).
+split total, its shares in `sell_in_bono_repartos`), and `20261202_sell_in_factura_items` (an invoice bonus's groups
+and item list, a purchase line's own %).
 
 Runs the migration inside a throwaway schema of the Postgres test DB, next to
 bare stand-ins of the tables it references (usuarios, proveedores,
@@ -54,6 +55,7 @@ _MIGRATIONS = [
         "20261120_tactical_sell_in_usd",  # a tactical's cost bonus in USD, its rows' USD amount and rate
         "20261122_tacticals_aprobacion",  # the 'pendiente' state of the lines (tacticals approval)
         "20261125_sell_in_bono_usd_anulado",  # a voided USD cost bonus may be detached from its tactical
+        "20261202_sell_in_factura_items",  # an invoice bonus's groups and item list, a purchase line's own %
     )
 ]
 TABLES = {"sell_in_compras", "sell_in_compra_items", "sell_in_consumos", "sell_in_modos_producto"}
@@ -63,6 +65,7 @@ BONO_TABLES = {
     "sell_in_bono_items",
     "sell_in_bono_consumos",
     "sell_in_bono_repartos",
+    "sell_in_bono_grupos",
 }
 
 _STUBS = [

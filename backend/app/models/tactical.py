@@ -43,8 +43,11 @@ TC_MODO = (
     "(tc_modo = 'fijo' AND tipo_cambio IS NOT NULL) OR "
     "(tc_modo IN ('dia_venta', 'al_cobro') AND tipo_cambio IS NULL)))"
 )
-TIENDA_TIPO = "tipo IN ('oficial', 'fuera', 'tienda_nube')"
-TIENDA_STORE = "(tipo = 'oficial' AND store_id IS NOT NULL) OR (tipo IN ('fuera', 'tienda_nube') AND store_id IS NULL)"
+# `ml` (migration `20261202_tactical_tiendas_ml`): every ML sale, with or without an official store.
+TIENDA_TIPO = "tipo IN ('oficial', 'ml', 'fuera', 'tienda_nube')"
+TIENDA_STORE = (
+    "(tipo = 'oficial' AND store_id IS NOT NULL) OR (tipo IN ('ml', 'fuera', 'tienda_nube') AND store_id IS NULL)"
+)
 
 
 class Tactical(Base):
@@ -106,7 +109,8 @@ class Tactical(Base):
 class TacticalTienda(Base):
     """One store or synthetic channel a tactical applies to when `todas_tiendas` is false (or channels with todas).
 
-    `oficial` rows carry `store_id` → `ml_tiendas_oficiales`. `fuera` / `tienda_nube` never carry a store_id.
+    `oficial` rows carry `store_id` → `ml_tiendas_oficiales`. `ml` (every ML sale, any official store or none),
+    `fuera` and `tienda_nube` never carry a store_id.
     When `todas_tiendas` is true, no `oficial` rows are stored; channel rows may still be present.
     """
 
@@ -131,8 +135,8 @@ class TacticalTienda(Base):
             "tactical_id",
             "tipo",
             unique=True,
-            postgresql_where=text("tipo IN ('fuera', 'tienda_nube')"),
-            sqlite_where=text("tipo IN ('fuera', 'tienda_nube')"),
+            postgresql_where=text("tipo IN ('ml', 'fuera', 'tienda_nube')"),
+            sqlite_where=text("tipo IN ('ml', 'fuera', 'tienda_nube')"),
         ),
     )
 

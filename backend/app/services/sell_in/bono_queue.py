@@ -10,8 +10,9 @@ exists (and a key is only queued when some active bonus can care about it):
   range, estado, author) while it is or was active (a void is queued: what it
   generated must be voided; so is an invoice bonus whose operation was deleted,
   since its `pedido_id` goes NULL);
-- `sell_in_bono_items` (a models bonus's models, T3e): any INSERT, DELETE or
-  UPDATE queues its bonus while it is active;
+- `sell_in_bono_items` (a models bonus's models, T3e, or an invoice bonus's
+  item list) and `sell_in_bono_grupos` (an invoice bonus's groups,
+  `GRUPOS_SQL`): any INSERT, DELETE or UPDATE queues its bonus while it is active;
 - `pedidos_compra`: an UPDATE of `fecha_factura`, `estado`, `tipo_cambio` or
   `proveedor_id` that changes it, and an INSERT or DELETE, queue the operation
   when its old or new invoice date falls in an active bonus's range, or it
@@ -425,6 +426,18 @@ FOR EACH ROW WHEN (
     IS DISTINCT FROM (NEW.pedido_id, NEW.ct_transaction_id, NEW.item_id, NEW.cantidad, NEW.importe_neto, NEW.moneda)
 )
 EXECUTE FUNCTION sell_in_bono_enqueue_linea()
+""",
+]
+
+# An invoice bonus's groups (sell in factura items, `sell_in_bono_grupos`): a group's value, unit or criterion changes
+# what its items pay without touching their rows, so a group's change queues its bonus like an item's does (same
+# function, it reads `bono_id`). Installed by `20261202_sell_in_factura_items`; kept apart from `UPGRADE_SQL`, whose
+# frozen-copy chain is the aggregate queue's.
+GRUPOS_SQL: List[str] = [
+    """
+CREATE TRIGGER trg_sell_in_bono_grupos_change
+AFTER INSERT OR UPDATE OR DELETE ON sell_in_bono_grupos
+FOR EACH ROW EXECUTE FUNCTION sell_in_bono_enqueue_bono_item()
 """,
 ]
 

@@ -24,6 +24,9 @@ def bonos_schema(prefix: str, tablas: Sequence[str], stubs: Sequence[str]) -> It
     with admin.connect() as conn:
         conn.execute(text(f"CREATE SCHEMA {schema}"))
     eng = create_engine(POSTGRES_TEST_URL, connect_args={"options": f"-csearch_path={schema}"})
+    # An invoice bonus's item rows name their group (sell in factura items): the items need the groups table.
+    if "sell_in_bono_items" in tablas and "sell_in_bono_grupos" not in tablas:
+        tablas = [*tablas, "sell_in_bono_grupos"]
     tables = [Base.metadata.tables[nombre] for nombre in tablas]
     found = {column: column.type for table in tables for column in table.columns}
     try:
