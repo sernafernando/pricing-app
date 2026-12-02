@@ -192,6 +192,70 @@
   padding: 0;
 }
 
+/* --- Phone (S13): the search and "Filtros" on the bar, the rest in the bottom sheet --- */
+
+/* The KPI strip as one row that scrolls sideways (the page itself never does). */
+@media (max-width: 768px) {
+  .kpis {
+    display: flex;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .kpi {
+    flex: 0 0 auto;
+  }
+
+  .kpiItems {
+    flex-wrap: nowrap;
+  }
+}
+
+.toolbar .buscar:has(+ .botonFiltros) {
+  flex: 1 1 0;
+  max-width: none;
+  min-width: 0;
+}
+
+.toolbar.toolbar .botonFiltros {
+  flex: 0 0 auto;
+  height: 36px;
+}
+
+/* The sheet's groups: the page's own controls, wrapped, each at a finger's height. */
+.hojaGrupo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hojaGrupo :global(.filter-button),
+.hojaGrupo :global(.btn-tesla.sm),
+.hojaGrupo :global(.filter-select-compact) {
+  min-height: 44px;
+}
+
+.hojaGrupo :global(.filter-separator) {
+  display: none;
+}
+
+/* A filter's own panel (Marcas, Avanzados, ...) inside the sheet: no room for the page's margins. */
+.hojaPaneles:empty {
+  display: none;
+}
+
+.hojaPaneles :global(.advanced-filters-panel) {
+  margin: 0;
+  max-width: 100%;
+}
+
+.hojaVer {
+  width: 100%;
+  min-height: 48px;
+}
+
 /* "Mostrando…", the switch and Mostrar: one quiet line under the toolbar. */
 .resultados {
   display: flex;

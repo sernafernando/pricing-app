@@ -36,7 +36,10 @@ import { SwitchChip } from '../components/kit';
 import TiendaKpiStrip from '../components/tienda/TiendaKpiStrip';
 import { kpisTienda } from '../components/tienda/tiendaKpis';
 import toolbarStyles from '../components/tienda/TiendaToolbar.module.css';
-import { Keyboard } from 'lucide-react';
+import { Keyboard, Package, Settings, SlidersHorizontal } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import useIsPhone from '../hooks/useIsPhone';
+import PhoneSheet from '../components/publicacionesMl/mobile/PhoneSheet';
 
 const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
 const SIN_COLUMNAS = [];
@@ -190,6 +193,15 @@ export default function Tienda() {
   const [columnasVistaNueva, setColumnasVistaNueva] = useState(SIN_COLUMNAS);
   // The new view's toolbar spot where TiendaTabla puts its preset / Columnas / Filas finas (S10).
   const [herramientasTabla, setHerramientasTabla] = useState(null);
+  // The new view on a phone (S13): cards, and the filters and actions in a bottom sheet. The old view is untouched.
+  const telefono = useIsPhone() && vistaNueva;
+  const [hojaFiltros, setHojaFiltros] = useState(false);
+  // Where the sheet hosts the filters' own panels (Marcas, Avanzados, ...), so they open in it and not behind it.
+  const [panelesEnHoja, setPanelesEnHoja] = useState(null);
+  const panelesDeFiltro = (paneles) => {
+    if (!telefono) return paneles;
+    return panelesEnHoja && createPortal(paneles, panelesEnHoja);
+  };
 
   // === SELECTION HOOK: multi-select, batch paint ===
   const {
@@ -556,6 +568,8 @@ export default function Tienda() {
 
   // The toolbar's controls (S10): the old view lays them out as always, the new one on one toolbar.
   const kpis = kpisTienda(stats, { limpiar: limpiarTodosFiltros, aplicar: aplicarFiltroStat });
+  // The phone's "Filtros" badge: the filters set in the URL, the search apart (it is on the bar).
+  const filtrosActivos = Object.keys(presetParams).filter((key) => key !== 'search').length;
   const buscador = (size) => (
     <SearchInput
       value={searchInput}
@@ -706,22 +720,59 @@ export default function Tienda() {
     </>
   );
 
+  // "Probar vista nueva" and the page size: beside "Mostrando…", or in the phone's filter sheet.
+  const vistaYMostrar = (
+    <>
+      <SwitchChip
+        label="Probar vista nueva"
+        checked={vistaNueva}
+        onChange={(on) => {
+          // Turned off from the phone's sheet: the sheet goes with the new view, and is closed if it comes back.
+          setHojaFiltros(false);
+          cambiarVistaNueva(on);
+        }}
+        title="Muestra los productos en la tabla nueva (en prueba); apagalo para volver a la de siempre"
+        className="tienda-vista-nueva-switch"
+      />
+
+      <div className="page-size-selector">
+        <span>Mostrar:</span>
+        <select
+          aria-label="Mostrar"
+          value={pageSize}
+          onChange={(e) => {
+            setPageSize(Number(e.target.value));
+            setPage(1);
+          }}
+        >
+          <option value={50}>50</option>
+          <option value={100}>100</option>
+          <option value={200}>200</option>
+          <option value={500}>500</option>
+          <option value={9999}>Todos</option>
+        </select>
+      </div>
+    </>
+  );
+
   return (
     <div className="productos-container">
       {/* Tabs de navegación */}
       <div className="tabs-container">
         <button
-          className={`tab-button ${tabActivo === 'productos' ? 'tab-active' : ''}`}
+          className={`tab-button tienda-tab ${tabActivo === 'productos' ? 'tab-active' : ''}`}
           onClick={() => setTabActivo('productos')}
         >
-          📦 Productos
+          <Package size={16} aria-hidden="true" />
+          Productos
         </button>
         {puedeGestionarMarkups && (
           <button
-            className={`tab-button ${tabActivo === 'setup-markups' ? 'tab-active' : ''}`}
+            className={`tab-button tienda-tab ${tabActivo === 'setup-markups' ? 'tab-active' : ''}`}
             onClick={() => setTabActivo('setup-markups')}
           >
-            ⚙️ Setup Markups
+            <Settings size={16} aria-hidden="true" />
+            Setup Markups
           </button>
         )}
       </div>
@@ -730,7 +781,39 @@ export default function Tienda() {
         <SetupMarkups />
       ) : (
         <>
-      {vistaNueva ? (
+      {telefono ? (
+        <>
+          <TiendaKpiStrip kpis={kpis} />
+          {/* A phone (S13): the search and "Filtros"; the filters and actions open in a bottom sheet. */}
+          <section className={toolbarStyles.toolbar} aria-label="Filtros y acciones">
+            <div className={toolbarStyles.buscar}>{buscador('sm')}</div>
+            <button
+              type="button"
+              className={`btn-tesla outline-subtle-primary sm ${toolbarStyles.botonFiltros}`}
+              onClick={() => setHojaFiltros(true)}
+            >
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              Filtros
+              {filtrosActivos > 0 && <span className="filter-badge">{filtrosActivos}</span>}
+            </button>
+          </section>
+          <PhoneSheet
+            open={hojaFiltros}
+            title="Filtros y acciones"
+            onClose={() => setHojaFiltros(false)}
+            footer={(
+              <button type="button" className={`btn-tesla primary ${toolbarStyles.hojaVer}`} onClick={() => setHojaFiltros(false)}>
+                Ver {totalProductos.toLocaleString('es-AR')} productos
+              </button>
+            )}
+          >
+            <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Filtros">{controlesFiltros}</div>
+            <div ref={setPanelesEnHoja} className={toolbarStyles.hojaPaneles} />
+            <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Acciones">{controlesAcciones}</div>
+            <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Vista">{vistaYMostrar}</div>
+          </PhoneSheet>
+        </>
+      ) : vistaNueva ? (
         <>
           <TiendaKpiStrip kpis={kpis} />
           <section className={toolbarStyles.toolbar} aria-label="Filtros y acciones">
@@ -800,6 +883,9 @@ export default function Tienda() {
         </>
       )}
 
+      {/* The filters' own panels: in place, or inside the phone's filter sheet (S13). */}
+      {panelesDeFiltro(
+      <>
       {/* Panel compartido de filtros */}
       {panelFiltroActivo && (
           <div className="advanced-filters-panel">
@@ -1455,6 +1541,8 @@ export default function Tienda() {
           </div>
         </div>
       )}
+      </>,
+      )}
 
       <div className={vistaNueva ? `results-info ${toolbarStyles.resultados}` : 'results-info'}>
         <div>
@@ -1462,30 +1550,8 @@ export default function Tienda() {
           {debouncedSearch && ` (filtrado por "${debouncedSearch}")`}
         </div>
 
-        <SwitchChip
-          label="Probar vista nueva"
-          checked={vistaNueva}
-          onChange={cambiarVistaNueva}
-          title="Muestra los productos en la tabla nueva (en prueba); apagalo para volver a la de siempre"
-          className="tienda-vista-nueva-switch"
-        />
-
-        <div className="page-size-selector">
-          <span>Mostrar:</span>
-          <select
-            value={pageSize}
-            onChange={(e) => {
-              setPageSize(Number(e.target.value));
-              setPage(1);
-            }}
-          >
-            <option value={50}>50</option>
-            <option value={100}>100</option>
-            <option value={200}>200</option>
-            <option value={500}>500</option>
-            <option value={9999}>Todos</option>
-          </select>
-        </div>
+        {/* On a phone they live in the filter sheet (S13): the cards start right under "Mostrando". */}
+        {!telefono && vistaYMostrar}
       </div>
 
       {/* The new table brings its own scroller (TableShell): its wrapper must not scroll too. It stays mounted while
@@ -1532,6 +1598,7 @@ export default function Tienda() {
             onColumnasNavegables={setColumnasVistaNueva}
             onPresetPendiente={setPresetPendiente}
             herramientasEn={herramientasTabla}
+            telefono={telefono}
           />
         )}
         {loading ? (
