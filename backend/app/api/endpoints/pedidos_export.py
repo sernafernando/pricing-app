@@ -14,8 +14,8 @@ import logging
 
 from app.core.database import get_db, get_async_db
 from app.api.deps import get_current_user
-from app.models.sale_order_header import SaleOrderHeader
-from app.models.sale_order_detail import SaleOrderDetail
+from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
+from app.models.sale_order_detail import SaleOrderDetail, de_pedido_presente
 from app.models.export_87_snapshot import Export87Snapshot
 from app.services.tienda_nube_order_client import TiendaNubeOrderClient
 
@@ -129,7 +129,7 @@ def obtener_pedidos_por_export(
     Por defecto solo muestra activos, usar solo_activos=false para ver archivados.
     """
     # Query principal
-    query = db.query(SaleOrderHeader).filter(SaleOrderHeader.export_id == export_id)
+    query = db.query(SaleOrderHeader).filter(SaleOrderHeader.export_id == export_id, presente_en_gbp())
 
     # Filtrar por activos/archivados
     if solo_activos:
@@ -204,18 +204,30 @@ def obtener_estadisticas_export(
 
     # Total de pedidos
     total_pedidos = (
-        db.query(func.count(SaleOrderHeader.soh_id)).filter(SaleOrderHeader.export_id == export_id).scalar() or 0
+        db.query(func.count(SaleOrderHeader.soh_id))
+        .filter(SaleOrderHeader.export_id == export_id, presente_en_gbp())
+        .scalar()
+        or 0
     )
 
     # Total de bultos
     total_bultos = (
-        db.query(func.sum(SaleOrderHeader.soh_packagesqty)).filter(SaleOrderHeader.export_id == export_id).scalar() or 0
+        db.query(func.sum(SaleOrderHeader.soh_packagesqty))
+        .filter(SaleOrderHeader.export_id == export_id, presente_en_gbp())
+        .scalar()
+        or 0
     )
 
     # Pendientes de etiqueta (sin codigo_envio_interno)
     pendientes_etiqueta = (
         db.query(func.count(SaleOrderHeader.soh_id))
-        .filter(and_(SaleOrderHeader.export_id == export_id, SaleOrderHeader.codigo_envio_interno.is_(None)))
+        .filter(
+            and_(
+                SaleOrderHeader.export_id == export_id,
+                presente_en_gbp(),
+                SaleOrderHeader.codigo_envio_interno.is_(None),
+            )
+        )
         .scalar()
         or 0
     )
@@ -223,7 +235,7 @@ def obtener_estadisticas_export(
     # Con ML
     con_ml = (
         db.query(func.count(SaleOrderHeader.soh_id))
-        .filter(and_(SaleOrderHeader.export_id == export_id, SaleOrderHeader.mlo_id.isnot(None)))
+        .filter(and_(SaleOrderHeader.export_id == export_id, presente_en_gbp(), SaleOrderHeader.mlo_id.isnot(None)))
         .scalar()
         or 0
     )
@@ -231,14 +243,18 @@ def obtener_estadisticas_export(
     # Con TiendaNube
     con_tiendanube = (
         db.query(func.count(SaleOrderHeader.soh_id))
-        .filter(and_(SaleOrderHeader.export_id == export_id, SaleOrderHeader.ws_internalid.isnot(None)))
+        .filter(
+            and_(SaleOrderHeader.export_id == export_id, presente_en_gbp(), SaleOrderHeader.ws_internalid.isnot(None))
+        )
         .scalar()
         or 0
     )
 
     # Última actualización
     ultima_actualizacion = (
-        db.query(func.max(SaleOrderHeader.soh_lastupdate)).filter(SaleOrderHeader.export_id == export_id).scalar()
+        db.query(func.max(SaleOrderHeader.soh_lastupdate))
+        .filter(SaleOrderHeader.export_id == export_id, presente_en_gbp())
+        .scalar()
     )
 
     return EstadisticasExportResponse(
@@ -257,7 +273,7 @@ def asignar_codigo_envio(
 ):
     """Asigna un código de envío interno a un pedido (para QR en etiqueta)"""
 
-    pedido = db.query(SaleOrderHeader).filter(SaleOrderHeader.soh_id == soh_id).first()
+    pedido = db.query(SaleOrderHeader).filter(SaleOrderHeader.soh_id == soh_id, presente_en_gbp()).first()
 
     if not pedido:
         raise HTTPException(404, "Pedido no encontrado")
@@ -265,7 +281,9 @@ def asignar_codigo_envio(
     # Verificar que el código no esté en uso
     existe = (
         db.query(SaleOrderHeader)
-        .filter(and_(SaleOrderHeader.codigo_envio_interno == codigo, SaleOrderHeader.soh_id != soh_id))
+        .filter(
+            and_(SaleOrderHeader.codigo_envio_interno == codigo, SaleOrderHeader.soh_id != soh_id, presente_en_gbp())
+        )
         .first()
     )
 
@@ -292,7 +310,7 @@ def obtener_todos_pedidos_export(
     """
     Obtiene todos los pedidos de exportación con filtros opcionales.
     """
-    query = db.query(SaleOrderHeader)
+    query = db.query(SaleOrderHeader).filter(presente_en_gbp())
 
     # Filtros
     if export_id:
@@ -496,6 +514,7 @@ async def enriquecer_pedidos_tiendanube(db: Session, soh_ids: set):
         .filter(
             and_(
                 SaleOrderHeader.soh_id.in_(soh_ids),
+                presente_en_gbp(),
                 SaleOrderHeader.user_id == 50021,
                 SaleOrderHeader.ws_internalid.isnot(None),
                 SaleOrderHeader.tiendanube_number.is_(None),  # No enriquecido
@@ -592,7 +611,11 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
 
         # 2. NO aplicar filtros adicionales: Export 87 ya viene filtrado del ERP con ssos_id=20
         # Solo verificamos que los pedidos existan en nuestra DB
-        pedidos_filtrados = db.query(SaleOrderHeader.soh_id).filter(SaleOrderHeader.soh_id.in_(soh_ids_actuales)).all()
+        pedidos_filtrados = (
+            db.query(SaleOrderHeader.soh_id)
+            .filter(SaleOrderHeader.soh_id.in_(soh_ids_actuales), presente_en_gbp())
+            .all()
+        )
 
         soh_ids_filtrados = set([p.soh_id for p in pedidos_filtrados])
         logger.info(f"Pedidos que existen en DB (sin filtro ssos_id): {len(soh_ids_filtrados)}")
@@ -603,7 +626,11 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
         # Only live lines: lines GBP replaced on re-save (sod_superseded_at) do not count
         pedidos_con_items = (
             db.query(SaleOrderDetail.soh_id)
-            .filter(SaleOrderDetail.soh_id.in_(soh_ids_filtrados), SaleOrderDetail.sod_superseded_at.is_(None))
+            .filter(
+                SaleOrderDetail.soh_id.in_(soh_ids_filtrados),
+                SaleOrderDetail.sod_superseded_at.is_(None),
+                de_pedido_presente(),
+            )
             .distinct()
             .all()
         )
@@ -616,7 +643,11 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
         # 3.3. Pedidos que SOLO tienen items 2953/2954 (servicios)
         pedidos_solo_servicio = (
             db.query(SaleOrderDetail.soh_id)
-            .filter(SaleOrderDetail.soh_id.in_(soh_ids_con_items), SaleOrderDetail.sod_superseded_at.is_(None))
+            .filter(
+                SaleOrderDetail.soh_id.in_(soh_ids_con_items),
+                SaleOrderDetail.sod_superseded_at.is_(None),
+                de_pedido_presente(),
+            )
             .group_by(SaleOrderDetail.soh_id)
             .having(
                 func.count(SaleOrderDetail.item_id)
@@ -689,6 +720,7 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
             .filter(
                 and_(
                     SaleOrderHeader.soh_id.in_(soh_ids_validos),
+                    presente_en_gbp(),
                     SaleOrderHeader.user_id != 50001,  # Excluir ML
                     or_(SaleOrderHeader.codigo_envio_interno.is_(None), SaleOrderHeader.codigo_envio_interno == ""),
                 )
@@ -736,6 +768,7 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
             .filter(
                 and_(
                     SaleOrderHeader.soh_id.in_(soh_ids_validos),
+                    presente_en_gbp(),
                     SaleOrderHeader.user_id == 50021,
                     SaleOrderHeader.ws_internalid.is_(None),
                     SaleOrderHeader.soh_internalannotation.isnot(None),
@@ -770,6 +803,7 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
                 .filter(
                     and_(
                         SaleOrderHeader.soh_id.in_(soh_ids_validos),
+                        presente_en_gbp(),
                         SaleOrderHeader.user_id == 50021,
                         SaleOrderHeader.tiendanube_number.isnot(None),
                     )
@@ -802,7 +836,7 @@ def obtener_items_pedido(soh_id: int, db: Session = Depends(get_db), current_use
 
     items = (
         db.query(SaleOrderDetail)
-        .filter(SaleOrderDetail.soh_id == soh_id, SaleOrderDetail.sod_superseded_at.is_(None))
+        .filter(SaleOrderDetail.soh_id == soh_id, SaleOrderDetail.sod_superseded_at.is_(None), de_pedido_presente())
         .all()
     )
 
@@ -825,18 +859,21 @@ def obtener_items_pedido(soh_id: int, db: Session = Depends(get_db), current_use
 def estadisticas_sincronizacion(db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     """Obtiene estadísticas de la última sincronización del export 80"""
 
-    total_export_80 = db.query(func.count(SaleOrderHeader.soh_id)).filter(SaleOrderHeader.export_id == 80).scalar() or 0
+    total_export_80 = (
+        db.query(func.count(SaleOrderHeader.soh_id)).filter(SaleOrderHeader.export_id == 80, presente_en_gbp()).scalar()
+        or 0
+    )
 
     activos = (
         db.query(func.count(SaleOrderHeader.soh_id))
-        .filter(and_(SaleOrderHeader.export_id == 80, SaleOrderHeader.export_activo == True))
+        .filter(and_(SaleOrderHeader.export_id == 80, presente_en_gbp(), SaleOrderHeader.export_activo == True))
         .scalar()
         or 0
     )
 
     archivados = (
         db.query(func.count(SaleOrderHeader.soh_id))
-        .filter(and_(SaleOrderHeader.export_id == 80, SaleOrderHeader.export_activo == False))
+        .filter(and_(SaleOrderHeader.export_id == 80, presente_en_gbp(), SaleOrderHeader.export_activo == False))
         .scalar()
         or 0
     )

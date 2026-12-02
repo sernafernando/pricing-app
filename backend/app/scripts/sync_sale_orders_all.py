@@ -155,6 +155,8 @@ async def sync_sale_order_header(db: Session, days: int = 7):
                     "tiendanube_number": record.get("tiendaNube_number"),
                     # Campo de ML shipping — necesario para cruzar estado ERP en envíos flex
                     "mlshippingid": record.get("MLShippingID"),
+                    # GBP returned the order: it is not gone (clears the sync_archived_orders flag)
+                    "soh_borrado_en_gbp_at": None,
                 }
 
                 if existente:

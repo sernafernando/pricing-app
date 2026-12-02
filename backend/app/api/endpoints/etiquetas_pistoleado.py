@@ -22,7 +22,7 @@ from app.models.usuario import Usuario
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
 from app.models.codigo_postal_cordon import CodigoPostalCordon
-from app.models.sale_order_header import SaleOrderHeader
+from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_status import SaleOrderStatus
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.operador import Operador
@@ -278,7 +278,7 @@ def pistolear_etiqueta(
     if ml_shipping and ml_shipping.mlo_id:
         soh_row = (
             db.query(SaleOrderHeader.ssos_id)
-            .filter(SaleOrderHeader.mlo_id == ml_shipping.mlo_id)
+            .filter(SaleOrderHeader.mlo_id == ml_shipping.mlo_id, presente_en_gbp())
             .order_by(desc(SaleOrderHeader.soh_cd))
             .first()
         )
@@ -400,6 +400,7 @@ def stats_pistoleado(
                 EtiquetaEnvio.fecha_envio == fecha_filtro,
                 EtiquetaEnvio.pistoleado_at.isnot(None),
                 SaleOrderHeader.ssos_id == ssos_preparacion.ssos_id,
+                presente_en_gbp(),
             )
         )
         if logistica_id is not None:
