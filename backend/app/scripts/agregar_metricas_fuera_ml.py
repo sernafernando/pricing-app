@@ -262,6 +262,19 @@ def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
     return filas_ventas_fuera_ml(db, obtener_lineas_fuera_ml(db, from_date, to_date, transacciones))
 
 
+def ganancia_y_markup(monto_total: float, costo_total: Optional[float]) -> tuple[Optional[Decimal], Optional[Decimal]]:
+    """Stored ganancia and markup of a row: none without a known cost; markup only for a positive cost
+    (Markup = (monto / costo) - 1), limited to the column's range."""
+    if costo_total is None:
+        return None, None
+    ganancia = Decimal(str(monto_total - costo_total))
+    if costo_total <= 0:
+        return ganancia, None
+    markup = ((monto_total / costo_total) - 1) * 100
+    markup = max(min(markup, 99999999.99), -99999999.99)
+    return ganancia, Decimal(str(markup))
+
+
 def datos_fila(row, fecha_calculo: date) -> dict:
     """The `ventas_fuera_ml_metricas` columns of one row (`obtener_ventas_fuera_ml`): IVA, ganancia and markup."""
     # Calcular valores derivados
@@ -274,17 +287,7 @@ def datos_fila(row, fecha_calculo: date) -> dict:
 
     monto_iva = monto_total * (iva_porcentaje / 100)
     monto_con_iva = monto_total * (1 + iva_porcentaje / 100)
-    ganancia = None if costo_total is None else monto_total - costo_total
-
-    # Markup = (monto / costo) - 1 (solo si hay costo)
-    markup_porcentaje = None
-    if costo_total is not None and costo_total > 0:
-        markup_porcentaje = ((monto_total / costo_total) - 1) * 100
-        # Limitar a rango válido
-        if markup_porcentaje > 99999999.99:
-            markup_porcentaje = 99999999.99
-        elif markup_porcentaje < -99999999.99:
-            markup_porcentaje = -99999999.99
+    ganancia, markup_porcentaje = ganancia_y_markup(monto_total, costo_total)
 
     return {
         "it_transaction": row.it_transaction,
@@ -318,8 +321,8 @@ def datos_fila(row, fecha_calculo: date) -> dict:
         "costo_total": None if costo_total is None else Decimal(str(costo_total)),
         "moneda_costo": row.moneda_costo,
         "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
-        "ganancia": None if ganancia is None else Decimal(str(ganancia)),
-        "markup_porcentaje": Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None,
+        "ganancia": ganancia,
+        "markup_porcentaje": markup_porcentaje,
         "es_combo": bool(row.es_combo),
         "combo_group_id": row.combo_group_id,
     }

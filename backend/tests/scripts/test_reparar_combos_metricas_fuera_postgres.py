@@ -298,3 +298,29 @@ def test_a_combo_row_rewritten_whose_costo_si_is_unknown_keeps_its_stored_cost(e
         ),
         {"c": ct},
     ).all() == [(PC_SIN, Decimal("30000.00"), Decimal("777.00"), Decimal("777.00"), Decimal("29223.00"))]
+
+
+def test_a_rewritten_row_that_keeps_its_stored_cost_gets_ganancia_and_markup_from_its_new_amount(
+    engine: Engine, db: Session
+) -> None:
+    """Verifier B1: the row keeps its known stored cost, but ganancia and markup follow the new amount (the Ventas
+    por Fuera stats sum the stored ganancia)."""
+    _, (cabecera, *_) = _venta(engine, _combo_gbp(PC_SIN, [(NB, "1", "30000"), (SIN_ERP, "1", "0")]))
+    cron_fuera.agregar(db, DESDE, HASTA)
+    _run(
+        engine,
+        "UPDATE ventas_fuera_ml_metricas SET monto_total = 60000, costo_total = 777, costo_unitario = 777,"
+        " ganancia = 59223, markup_porcentaje = 7622.01 WHERE it_transaction = :i",
+        i=cabecera,
+    )
+
+    reparar.aplicar(db, reparar.planificar(db, *OCTUBRE), AHORA)
+    db.rollback()
+
+    assert db.execute(
+        text(
+            "SELECT monto_total, costo_total, ganancia, markup_porcentaje FROM ventas_fuera_ml_metricas"
+            " WHERE it_transaction = :i"
+        ),
+        {"i": cabecera},
+    ).one() == (Decimal("30000.00"), Decimal("777.00"), Decimal("29223.00"), Decimal("3761.00"))

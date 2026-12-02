@@ -55,8 +55,6 @@ _CAMPOS_DE_COSTO = (
     "costo_total",
     "moneda_costo",
     "cotizacion_dolar",
-    "ganancia",
-    "markup_porcentaje",
 )
 DESDE_DEFAULT = date(2025, 1, 1)
 LOTE = 200
@@ -231,6 +229,10 @@ def aplicar(db: Session, plan: Plan, ahora: datetime, lote: int = LOTE) -> Optio
                 if datos["costo_total"] is None and existente is not None and existente.costo_total is not None:
                     for clave in _CAMPOS_DE_COSTO:  # an unknown costo SI never replaces a known stored cost
                         datos.pop(clave)
+                    # ganancia and markup follow the new amount with the kept cost
+                    datos["ganancia"], datos["markup_porcentaje"] = cron.ganancia_y_markup(
+                        float(datos["monto_total"]), float(existente.costo_total)
+                    )
                 if existente is None:
                     db.add(VentaFueraMLMetrica(**datos))
                 else:
@@ -248,7 +250,7 @@ def aplicar(db: Session, plan: Plan, ahora: datetime, lote: int = LOTE) -> Optio
 def revertir(db: Session, tabla: str) -> int:
     """Replace the current rows of the backed-up documents by the backup's rows, in one transaction. Returns how many
     documents were restored."""
-    if not _BACKUP.match(tabla):
+    if not _BACKUP.fullmatch(tabla):
         raise ValueError(f"{tabla} is not a backup of this script ({PREFIJO_BACKUP}<YYYYMMDDHHMM>)")
     db.rollback()
     columnas = [
