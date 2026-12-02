@@ -79,31 +79,33 @@ class Resumen:
         return Resumen(self.filas + otro.filas, self.monto + otro.monto, self.costo + otro.costo)
 
 
-def costo_a_escribir(
-    nuevo: Optional[Decimal], guardado: Optional[Decimal], item_id: Optional[int]
-) -> Optional[Decimal]:
-    """The cost a rewritten row gets: costo SI today (`nuevo`), or, when it is unknown, the stored cost if it is a
-    known one. A stored 0 is not: unknown stays NULL ("sin costo"), never 0 (owner). A row without a product (a note
-    or free-text line) never keeps a stored cost: the old aggregator copied the priced lines' cost onto it (prod ct
-    659109 / 679379), so keeping it would count that cost twice; it is "sin costo" (orchestrator, 2026-12-02)."""
-    if nuevo is not None:
-        return nuevo
-    if item_id is None:
-        return None
-    return guardado if guardado else None
+def costo_a_escribir(nuevo: Optional[Decimal], guardado: Optional[Decimal]) -> Optional[Decimal]:
+    """The cost a rewritten row gets. A sale's cost is a snapshot written once, never recomputed (owner L0212-gbp-13/14):
+    a stored non-zero cost is kept as it is; only a stored NULL or 0 (0 is the old bug: unknown) is filled, with costo
+    SI on the sale date (`nuevo`), and stays NULL ("sin costo") when that is unknown, never 0."""
+    if guardado:
+        return guardado
+    return nuevo
 
 
-MOTIVO_CONSERVA = "costo SI desconocido: se conserva el guardado"
+def _motivo(guardado: Optional[Decimal], escrito: Optional[Decimal]) -> str:
+    if escrito is None:
+        return "0 es desconocido: sin costo"
+    return "sin costo -> costo SI"
 
 
-def _motivo(guardado: Optional[Decimal], nuevo: Optional[Decimal], escrito: Optional[Decimal]) -> str:
-    if nuevo is None:
-        if escrito is not None:
-            return MOTIVO_CONSERVA
-        return "0 es desconocido: sin costo" if not guardado else "linea sin producto: sin costo"
-    if not guardado:
-        return "sin costo -> costo SI"
-    return "costo SI distinto del guardado"
+MOTIVO_NOTA = "fila sin producto con costo guardado: puede ser copia del costo de otra fila"
+MOTIVO_PLEGADA = "costo guardado conservado en una fila reescrita: puede cubrir lineas que ahora tienen fila propia"
+
+
+@dataclass(frozen=True)
+class PosibleDoble:
+    """A rewritten row that keeps its stored non-zero cost although that cost may also be counted elsewhere in the
+    document. Listed for the owner, never changed by the repair."""
+
+    it_transaction: int
+    costo: Decimal
+    motivo: str
 
 
 @dataclass(frozen=True)
@@ -138,6 +140,7 @@ class DocumentoPlan:
     ]  # it_transactions of the rows it keeps as stored (same amount; a combo, same item): every other row is removed
     esperado: Decimal  # Σ own qty x price of its eligible lines (post-write guard)
     costos: list[CambioCosto] = field(default_factory=list)
+    dobles: list[PosibleDoble] = field(default_factory=list)  # listed for the owner, not changed
 
 
 @dataclass
@@ -192,14 +195,23 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
             continue
         despues = {it: antes[it] for it in conserva}
         costos = []
+        conservadas = []
         for it, (monto, costo, fila) in reglas.items():
             if it in despues:
                 continue
             guardado = antes[it][1] if it in antes else None
-            escrito = costo_a_escribir(costo, guardado, fila.item_id)
+            escrito = costo_a_escribir(costo, guardado)
             despues[it] = (monto, escrito)
-            if it in antes and (costo != guardado or escrito != costo):
-                costos.append(CambioCosto(it, guardado, escrito, _motivo(guardado, costo, escrito)))
+            if it in antes and escrito != guardado:
+                costos.append(CambioCosto(it, guardado, escrito, _motivo(guardado, escrito)))
+            elif guardado:
+                conservadas.append((it, guardado, fila.item_id))
+        nuevas_con_costo = any(it not in antes and despues[it][1] for it in reglas)
+        dobles = [
+            PosibleDoble(it, guardado, MOTIVO_NOTA if item_id is None else MOTIVO_PLEGADA)
+            for it, guardado, item_id in conservadas
+            if item_id is None or nuevas_con_costo
+        ]
         primera = next(iter(reglas.values()))[2]
         plan.documentos.append(
             DocumentoPlan(
@@ -212,6 +224,7 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
                 conserva=conserva,
                 esperado=esperado[ct],
                 costos=costos,
+                dobles=dobles,
             )
         )
     return plan
@@ -236,10 +249,13 @@ def imprimir_plan(plan: Plan, modo: str) -> None:
         print(f"    después {_texto(d.despues)}")
         for c in d.costos:
             print(f"    costo it {c.it_transaction}: {_costo(c.antes)} -> {_costo(c.despues)} ({c.motivo})")
+        for p in d.dobles:
+            print(f"    doble? it {p.it_transaction}: {_costo(p.costo)} ({p.motivo})")
     antes, despues = plan.total_antes, plan.total_despues
     print("-" * 60)
     print(f"Documentos que cambian: {len(plan.documentos)}")
     print(f"Filas con costo revisado: {sum(len(d.costos) for d in plan.documentos)}")
+    print(f"Documentos con posible doble conteo (no se cambian): {sum(1 for d in plan.documentos if d.dobles)}")
     print(f"Total antes:   {_texto(antes)}")
     print(f"Total después: {_texto(despues)}")
     print(f"Diferencia: monto ${despues.monto - antes.monto:,.2f}, costo ${despues.costo - antes.costo:,.2f}")
@@ -277,12 +293,8 @@ def aplicar(db: Session, plan: Plan, ahora: datetime, lote: int = LOTE) -> Optio
             for fila in filas:
                 datos = cron.datos_fila(fila, hoy)
                 existente = existentes.get(fila.it_transaction)
-                if (
-                    datos["costo_total"] is None
-                    and existente is not None
-                    and costo_a_escribir(None, existente.costo_total, datos["item_id"])
-                ):
-                    for clave in _CAMPOS_DE_COSTO:  # an unknown costo SI never replaces a known stored cost
+                if existente is not None and existente.costo_total:
+                    for clave in _CAMPOS_DE_COSTO:  # a stored non-zero cost is a snapshot: never rewritten
                         datos.pop(clave)
                     # ganancia and markup follow the new amount with the kept cost
                     datos["ganancia"], datos["markup_porcentaje"] = cron.ganancia_y_markup(

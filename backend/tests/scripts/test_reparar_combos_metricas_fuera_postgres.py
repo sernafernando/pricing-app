@@ -356,20 +356,46 @@ def test_a_rewritten_row_whose_cost_is_unknown_and_stored_zero_becomes_sin_costo
     assert filas[nb] == nb_antes
 
 
-def test_a_rewritten_note_row_without_a_product_is_sin_costo_so_its_copied_cost_is_not_counted_twice(
+def test_a_rewritten_row_never_replaces_a_non_zero_stored_cost_even_when_costo_si_differs(
     engine: Engine, db: Session
 ) -> None:
-    """Prod ct 659109 / 679379: the old aggregator stored the note line (no product) at the document's amount with a
-    copy of the priced line's cost. That cost is not the note's: the row becomes "sin costo" (NULL, never 0), so the
-    document's cost is the priced line's cost once (orchestrator decision, 2026-12-02)."""
+    """Owner L0212-gbp-13/14: a sale's cost is a snapshot written once. The repair only fills a stored NULL or 0 with
+    costo SI on the sale date; a stored non-zero cost is never rewritten (prod: the 9 'costo SI distinto' rows)."""
+    ct, (cabecera, *_) = _venta(engine, _combo_gbp(COMBO, [(NB, "1", "30000"), (MOUSE, "2", "0")]))
+    cron_fuera.agregar(db, DESDE, HASTA)
+    _run(
+        engine,
+        "UPDATE ventas_fuera_ml_metricas SET item_id = NULL, costo_total = 777, costo_unitario = 777, ganancia = 29223"
+        " WHERE it_transaction = :i",
+        i=cabecera,
+    )
+
+    plan = reparar.planificar(db, *OCTUBRE)
+    reparar.aplicar(db, plan, AHORA)
+
+    ((doc),) = plan.documentos
+    assert (doc.antes.costo, doc.despues.costo, doc.costos) == (Decimal("777.00"), Decimal("777.00"), [])
+    assert db.execute(
+        text("SELECT item_id, costo_total, costo_unitario FROM ventas_fuera_ml_metricas WHERE ct_transaction = :c"),
+        {"c": ct},
+    ).all() == [(COMBO, Decimal("777.00"), Decimal("777.00"))]
+
+
+def test_a_note_row_keeps_its_copied_cost_and_the_document_is_listed_as_a_possible_double_count(
+    engine: Engine, db: Session
+) -> None:
+    """Prod ct 659109 / 679379: the old aggregator stored the note line (no product) with a copy of the priced line's
+    cost. Dropping it would be a rewrite too, so it is kept as stored (L0212-gbp-14), and the document is listed apart
+    as a possible double count for the owner, unchanged."""
     ct, nb, nota = _nota_inflada(engine, db, "6000")
 
     plan = reparar.planificar(db, *OCTUBRE)
     reparar.aplicar(db, plan, AHORA)
 
     ((doc),) = plan.documentos
-    assert doc.despues.costo == doc.antes.costo - Decimal("6000")
-    assert _costos(db, ct)[nota] == (Decimal("0.00"), None, None, None, None)
+    assert doc.despues.costo == doc.antes.costo
+    assert doc.dobles == [reparar.PosibleDoble(nota, Decimal("6000.00"), reparar.MOTIVO_NOTA)]
+    assert _costos(db, ct)[nota][1] == Decimal("6000.00")
 
 
 def test_the_dry_run_lists_each_row_whose_cost_the_repair_writes_with_old_new_and_reason(
@@ -393,10 +419,12 @@ def test_the_dry_run_lists_each_row_whose_cost_the_repair_writes_with_old_new_an
 
     salida = capsys.readouterr().out
     assert f"costo it {nota0}: $0.00 -> sin costo (0 es desconocido: sin costo)" in salida
-    assert f"costo it {nota1}: $6,000.00 -> sin costo (linea sin producto: sin costo)" in salida
+    assert f"costo it {nota1}:" not in salida
+    assert f"doble? it {nota1}: $6,000.00 ({reparar.MOTIVO_NOTA})" in salida
     (combo,) = [ln for ln in salida.splitlines() if f"costo it {cabecera}:" in ln]
     assert combo.startswith(f"    costo it {cabecera}: $0.00 -> $") and combo.endswith("(sin costo -> costo SI)")
-    assert "Filas con costo revisado: 3" in salida
+    assert "Filas con costo revisado: 2" in salida
+    assert "Documentos con posible doble conteo (no se cambian): 1" in salida
 
 
 def test_a_rewritten_row_that_keeps_its_stored_cost_gets_ganancia_and_markup_from_its_new_amount(
