@@ -1,0 +1,77 @@
+import SellInOutLine from '../SellInOutLine';
+import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
+import { costoSiArs } from '../../utils/tiendaGremio';
+import { getMarkupColor } from './tiendaCellUtils';
+
+/** Precio Sugerido: without/with IVA, total markup, the inline "(+x%)" markup edit and c/ SO. */
+export function SugeridoCell({ p, ctx }) {
+  const {
+    puedeEditarMarkupSugerido, editandoMarkupSugerido, setEditandoMarkupSugerido, markupSugeridoTemp, setMarkupSugeridoTemp, iniciarEdicionMarkupSugerido, guardarMarkupSugerido,
+  } = ctx;
+  return (
+    <>
+      {p.precio_sugerido_sin_iva ? (
+        <div className="gremio-info">
+          <div className="gremio-price">
+            $ {p.precio_sugerido_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </div>
+          <div className="gremio-price-iva">
+            $ {p.precio_sugerido_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            <span className="iva-label"> c/IVA</span>
+          </div>
+          {p.markup_sugerido_total !== null && p.markup_sugerido_total !== undefined && (
+            <div className="gremio-markup" style={{ color: getMarkupColor(p.markup_sugerido_total) }}>
+              {p.markup_sugerido_total.toFixed(1)}%
+              {editandoMarkupSugerido === p.item_id && puedeEditarMarkupSugerido ? (
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="markup-sugerido-edit-input"
+                  value={markupSugeridoTemp}
+                  onChange={(e) => setMarkupSugeridoTemp(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') guardarMarkupSugerido(p.item_id);
+                    if (e.key === 'Escape') setEditandoMarkupSugerido(null);
+                  }}
+                  onBlur={() => setEditandoMarkupSugerido(null)}
+                  autoFocus
+                />
+              ) : (p.markup_sugerido_valor !== null && p.markup_sugerido_valor !== undefined) ? (
+                <span
+                  className="info-text-11"
+                  onClick={puedeEditarMarkupSugerido ? () => iniciarEdicionMarkupSugerido(p) : undefined}
+                  style={{ cursor: puedeEditarMarkupSugerido ? 'pointer' : 'default' }}
+                  title={puedeEditarMarkupSugerido ? 'Clic para editar markup sugerido' : undefined}
+                >
+                  {' '}(+{p.markup_sugerido_valor}%)
+                  {p.markup_sugerido_origen === 'producto' && (
+                    <span
+                      className="markup-sugerido-origen-indicator"
+                      title="Markup individual (producto)"
+                      aria-label="Markup individual"
+                      role="img"
+                    />
+                  )}
+                </span>
+              ) : puedeEditarMarkupSugerido ? (
+                <span
+                  className="info-text-11 markup-sugerido-add"
+                  onClick={() => iniciarEdicionMarkupSugerido(p)}
+                  style={{ cursor: 'pointer' }}
+                  title="Agregar markup sugerido individual"
+                >
+                  {' '}(+)
+                </span>
+              ) : null}
+            </div>
+          )}
+          <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'sugerido')} markupKey="sugerido" />
+        </div>
+      ) : (
+        <div className="text-muted">
+          {costoSiArs(p) == null ? 'Sin costo en pesos: no se calcula' : 'Sin config'}
+        </div>
+      )}
+    </>
+  );
+}
