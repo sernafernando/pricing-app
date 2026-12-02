@@ -223,8 +223,8 @@ def test_generation_with_renumbered_priority_is_marked(db, monkeypatch):
     assert flagged(db) == {401}
 
 
-def test_null_item_lines_need_the_same_priority(db, monkeypatch):
-    """A text line (no item) is superseded only by a newer NULL-item line of the same priority."""
+def test_text_lines_missing_from_the_full_order_are_marked(db, monkeypatch):
+    """Text lines (no item) GBP no longer holds for a returned order are marked, whatever their priority."""
     old_text, other_text = rec(501, None, 1, 7), rec(502, None, 1, 8)
     new_text = rec(511, None, 1, 7)
     seed(db, old_text, other_text, new_text)
@@ -232,7 +232,45 @@ def test_null_item_lines_need_the_same_priority(db, monkeypatch):
 
     run(db, monkeypatch, gbp)
 
-    assert flagged(db) == {501}
+    assert flagged(db) == {501, 502}
+
+
+def test_line_removed_on_edit_is_marked_when_gbp_returned_the_whole_order(db, monkeypatch):
+    """Owner L5 (rule 3): an item removed from the order in GBP. The order is in this run's answer and the full
+    per-order read (non-empty) no longer holds that line, so it is marked; nothing is deleted."""
+    kept, removed = rec(601, 60, 2, 1), rec(602, 61, 3, 2)
+    seed(db, kept, removed)
+    gbp = FakeGBP([kept], {(BRA, ORDER): [kept]})
+
+    run(db, monkeypatch, gbp)
+
+    assert flagged(db) == {602}
+    assert set(lines(db)) == {601, 602}
+    assert gbp.order_reads() == [(BRA, ORDER)]
+
+
+def test_removed_line_of_an_order_gbp_did_not_return_is_untouched(db, monkeypatch):
+    """Rule 3 never acts on absence alone: an order missing from GBP's answer is neither read nor marked."""
+    kept, removed = rec(601, 60, 2, 1), rec(602, 61, 3, 2)
+    seed(db, kept, removed)
+    gbp = FakeGBP([rec(900, 11, 1, 1, soh_id=880099)], {(BRA, ORDER): [kept]})
+
+    run(db, monkeypatch, gbp)
+
+    assert flagged(db) == set()
+    assert (BRA, ORDER) not in gbp.order_reads()
+
+
+@pytest.mark.parametrize("full_read", [[], RuntimeError("gbp down")])
+def test_removed_line_with_an_empty_or_failed_full_read_is_untouched(db, monkeypatch, full_read):
+    """Rule 3 needs a non-empty full read of the order: an empty or failed one marks nothing."""
+    kept, removed = rec(601, 60, 2, 1), rec(602, 61, 3, 2)
+    seed(db, kept, removed)
+    gbp = FakeGBP([kept], {(BRA, ORDER): full_read})
+
+    run(db, monkeypatch, gbp)
+
+    assert flagged(db) == set()
 
 
 def test_editing_order_with_both_generations_returned_marks_nothing(db, monkeypatch):

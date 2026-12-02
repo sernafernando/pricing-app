@@ -6,15 +6,14 @@ summed them ("10 routers y salía 20"). This module flags the old lines with `so
 row (owner: "gbp borra datos viejos ... si empezamos a borrar cosas que no devuelve vamos a vaciar por error nuestras
 copias").
 
-The rule, scoped to ONE order that GBP returned:
+The rule, scoped to ONE order that GBP returned in this run:
 
-- a local line L is a candidate when its `sod_id` is not in GBP's answer for that order, it is not flagged yet, and
-  the answer holds a line N with a higher `sod_id` of the same effective item (`coalesce(item_id,
-  sod_item_id_origin)`); when L's effective item is NULL (combo parent, text line), N must also have a NULL effective
-  item and the same `sod_priority`;
-- an incremental answer may hold only part of an order's lines, so a candidate is confirmed against ONE per-order
-  read (the full current line set) and the rule runs again on it. If that read fails or holds no line of the order,
-  nothing is marked;
+- a local line L is a candidate when it is not flagged yet and its `sod_id` is not in GBP's answer for that order;
+- an incremental answer may hold only part of an order's lines, so candidates are confirmed against ONE per-order
+  read (the full current line set). Every unflagged local line missing from that full, non-empty read is flagged:
+  an older generation of a re-saved line, a line whose priority was renumbered, or a line removed on edit (owner:
+  "a nivel visual no tienen que mostrarse las dos"). If the read fails or holds no line of the order, nothing is
+  marked;
 - a line GBP returns again is un-flagged (the upsert writes `sod_superseded_at = NULL`).
 
 An order GBP did not return is never touched: not returned can mean "purged by GBP for space".
@@ -96,25 +95,12 @@ def group_by_order(records: Iterable[Mapping[str, Any]]) -> dict[OrderKey, list[
     return orders
 
 
-def superseded_by(local: Iterable[Line], returned: Sequence[Line]) -> list[int]:
-    """The `sod_id`s of the unflagged local lines that GBP's answer for the same order supersedes.
+def missing_from(local: Iterable[Line], returned: Sequence[Line]) -> list[int]:
+    """The `sod_id`s of the unflagged local lines that are not in GBP's answer for the same order.
 
-    `local` holds only lines not flagged yet; `returned` is GBP's answer for that order (all of it or part of it)."""
+    Against an incremental answer this only finds candidates; against the full per-order read it is the rule."""
     returned_ids = {n.sod_id for n in returned}
-    out = []
-    for line in local:
-        if line.sod_id in returned_ids:
-            continue
-        for newer in returned:
-            if newer.sod_id <= line.sod_id:
-                continue
-            if line.item is not None and newer.item == line.item:
-                out.append(line.sod_id)
-                break
-            if line.item is None and newer.item is None and newer.priority == line.priority:
-                out.append(line.sod_id)
-                break
-    return sorted(out)
+    return sorted(line.sod_id for line in local if line.sod_id not in returned_ids)
 
 
 def detail_tracking_values(record: Mapping[str, Any], parse_dt: Callable[[Optional[str]], Optional[datetime]]) -> dict:
@@ -210,15 +196,15 @@ async def mark_superseded_lines(
 ) -> list[OrderOutcome]:
     """Apply the rule to every order with a line in `returned_records` (an incremental GBP answer, already upserted).
 
-    An order with candidates gets ONE `fetch_order(bra_id, soh_id)` read; the rule runs again against it and only
-    the lines still candidates are flagged. A failed read (exception or None) or one without lines of the order flags
+    An order with candidates (local lines missing from the answer) gets ONE `fetch_order(bra_id, soh_id)` read;
+    every unflagged local line missing from that full read is flagged. A failed read (exception or None) or one without lines of the order flags
     nothing for that order. Orders absent from `returned_records` are never read nor touched."""
     now = now or datetime.now()
     answer = group_by_order(returned_records)
     local = live_local_lines(db, list(answer))
     outcomes = []
     for key, returned in answer.items():
-        if not superseded_by(local[key], returned):
+        if not missing_from(local[key], returned):
             continue
         outcome = OrderOutcome(key)
         outcomes.append(outcome)
@@ -233,7 +219,7 @@ async def mark_superseded_lines(
             logger.warning("superseded: order %s per-order read returned no line; nothing marked", key)
             continue
         refresh_returned(db, key, full, parse_dt)
-        confirmed = superseded_by(live_local_lines(db, [key])[key], [line_from_record(r) for r in full])
+        confirmed = missing_from(live_local_lines(db, [key])[key], [line_from_record(r) for r in full])
         mark(db, key, confirmed, now)
         outcome.marked = confirmed
     return outcomes

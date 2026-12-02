@@ -1,6 +1,7 @@
 """One-off backfill: flag the order lines GBP superseded before the sync learned to (sod_superseded_at).
 
-GBP re-saves an edited order with new line ids; the mirror kept both generations, so Preparación summed them. The
+GBP re-saves an edited order with new line ids (and drops the lines removed on edit); the mirror kept the old lines,
+so Preparación summed them. The
 sync now flags old lines as it goes (app/services/sale_orders/superseded.py); this script applies the same rule to the
 open orders already in the mirror: one `scriptSaleOrderDetail` read per order (`sohID` + `braID`, the full live line
 set), sequential and rate-limited.
@@ -59,7 +60,7 @@ from app.services.sale_orders.superseded import (
     lines_of_order,
     mark,
     refresh_returned,
-    superseded_by,
+    missing_from,
 )
 
 BACKUP_PREFIX = "tb_sale_order_detail_superseded_backup_"
@@ -118,7 +119,7 @@ def _plan(db: Session, key: OrderKey, soh_total, records: list[dict]) -> OrderPl
         .all()
     )
     live = [r for r in rows if r.sod_superseded_at is None]
-    would_mark = superseded_by(
+    would_mark = missing_from(
         [Line(r.sod_id, effective_item(r.item_id, r.sod_item_id_origin), r.sod_priority) for r in live],
         [line_from_record(r) for r in records],
     )
