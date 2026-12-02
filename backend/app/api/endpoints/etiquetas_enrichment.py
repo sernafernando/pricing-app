@@ -29,7 +29,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
 from app.models.transporte import Transporte
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
-from app.models.sale_order_detail import SaleOrderDetail
+from app.models.sale_order_detail import SaleOrderDetail, de_pedido_presente
 from app.models.tb_item import TBItem
 from app.services.etiqueta_enrichment_service import (
     re_enriquecer_desde_db,
@@ -247,6 +247,8 @@ def generar_etiqueta_manual_zpl(
                 and_(
                     SaleOrderDetail.soh_id == etiqueta.manual_soh_id,
                     SaleOrderDetail.bra_id == etiqueta.manual_bra_id,
+                    SaleOrderDetail.sod_superseded_at.is_(None),  # lines GBP replaced on re-save
+                    de_pedido_presente(),  # lines of an order GBP no longer returns
                     func.coalesce(
                         SaleOrderDetail.item_id,
                         SaleOrderDetail.sod_item_id_origin,
