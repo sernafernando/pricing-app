@@ -1,10 +1,16 @@
-/* "Ítems de la factura" under an invoice line (sell in factura items, mock sell-in-factura-items-mock.png). It spans
-   every column of its line's grid row. */
+/* "Ítems de la factura" under an invoice line (sell in factura items, mock sell-in-factura-items-mock.png). It sits in
+   its line's grid row, which is as wide as the line's columns (min-width 1358px), but it takes only the visible width of
+   the lines' scroll box (`100cqw`, TacticalNuevo.module.css `.linesScroll`) and stays in view while the lines scroll
+   sideways: at 1440px its Descuento and Sell in columns were cut off past the card. */
 
 .items {
   grid-column: 1 / -1;
+  position: sticky;
+  left: 0;
+  justify-self: start;
+  width: calc(100cqw - 44px - 32px); /* its left margin and the row's 16px side paddings */
   margin: 2px 0 4px 44px;
-  overflow: hidden;
+  overflow-x: auto; /* a narrower view scrolls the grid inside its own box */
   font-size: var(--font-sm);
   background: var(--cf-bg-card);
   border: 1px solid var(--cf-border-default);
@@ -13,6 +19,10 @@
 
 .aviso {
   grid-column: 1 / -1;
+  position: sticky;
+  left: 0;
+  justify-self: start;
+  max-width: calc(100cqw - 44px - 32px);
   margin-left: 44px;
   font-size: var(--font-xs);
   color: var(--cf-text-tertiary);
