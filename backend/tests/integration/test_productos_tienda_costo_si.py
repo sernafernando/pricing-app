@@ -223,7 +223,11 @@ def _excel(client, auth_headers, path: str, col_precio: int) -> dict:
     [("exportar-lista-gremio", 7, "precio_gremio"), ("exportar-lista-sugerido", 10, "precio_sugerido")],
     ids=["gremio", "sugerido"],
 )
-def test_the_exports_price_over_costo_si_like_the_listing(client, auth_headers, calculado, path, col_precio, campo):
+def test_the_exports_price_over_costo_si_like_the_listing(
+    client, auth_headers, calculado, grant_permiso, rol_ventas, path, col_precio, campo
+):
+    # Each list checks its own export permission (VENTAS holds both in production).
+    grant_permiso(rol_ventas, f"tienda.exportar_lista_{campo.removeprefix('precio_')}")
     listado = _listar(client, auth_headers)
     excel = _excel(client, auth_headers, path, col_precio)
 
