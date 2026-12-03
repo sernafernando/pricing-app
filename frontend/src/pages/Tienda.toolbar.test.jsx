@@ -85,7 +85,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 async function renderTienda({ vistaNueva = true, url = '/' } = {}) {
-  if (vistaNueva) localStorage.setItem('tienda.vistaNueva', '1');
+  localStorage.setItem('tienda.vistaNueva', vistaNueva ? '1' : '0');
   await act(async () => {
     render(
       <MemoryRouter initialEntries={[url]}>
@@ -119,7 +119,7 @@ describe('Tienda toolbar in the new view', () => {
     expect(bar.queryByRole('button', { name: /^(Normal|📊 Cuotas)$/ })).not.toBeInTheDocument();
     // The old big cards are gone; the switch and Mostrar stay.
     expect(document.querySelector('.stats-grid')).toBeNull();
-    expect(screen.getByRole('switch', { name: 'Probar vista nueva' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Vista nueva' })).toBeInTheDocument();
     expect(screen.getByText(/Mostrando 1 de 1 productos/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Setup Markups/ })).toBeInTheDocument();
   });

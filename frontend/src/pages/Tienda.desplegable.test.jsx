@@ -527,7 +527,7 @@ describe('Tienda new view: row panel', () => {
     expect(picker.queryByRole('checkbox', { name: 'Acciones' })).not.toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('switch', { name: 'Probar vista nueva' }));
+      fireEvent.click(screen.getByRole('switch', { name: 'Vista nueva' }));
     });
     const vieja = document.querySelector('table.table-tesla');
     expect(within(vieja).getByRole('columnheader', { name: 'Acciones' })).toBeInTheDocument();

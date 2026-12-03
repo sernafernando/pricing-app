@@ -88,7 +88,7 @@ const tablaNueva = () => screen.queryByRole('table', { name: 'Productos de Tiend
 
 async function encenderVistaNueva() {
   await act(async () => {
-    fireEvent.click(screen.getByRole('switch', { name: 'Probar vista nueva' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Vista nueva' }));
   });
   await waitFor(() => expect(tablaNueva()).toBeInTheDocument());
   return tablaNueva();
@@ -113,16 +113,40 @@ beforeEach(() => {
   setupApiMocks();
 });
 
-describe('Tienda "Probar vista nueva" switch', () => {
-  it('is off by default and shows today\'s table', async () => {
+const vistaNuevaSwitch = () => screen.getByRole('switch', { name: 'Vista nueva' });
+
+describe('Tienda "Vista nueva" switch', () => {
+  it('is on by default and shows the new table', async () => {
     await renderTienda();
 
-    expect(screen.getByRole('switch', { name: 'Probar vista nueva' })).toHaveAttribute('aria-checked', 'false');
+    expect(tablaNueva()).toBeInTheDocument();
+    expect(document.querySelector('table.table-tesla')).toBeNull();
+    expect(vistaNuevaSwitch()).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('keeps the previous table for a browser that turned it off', async () => {
+    localStorage.setItem(STORAGE_KEY, '0');
+    await renderTienda();
+
+    expect(tablaNueva()).not.toBeInTheDocument();
+    expect(document.querySelector('table.table-tesla')).not.toBeNull();
+    expect(vistaNuevaSwitch()).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('turning it off stores the choice and shows the previous table', async () => {
+    await renderTienda();
+
+    await act(async () => {
+      fireEvent.click(vistaNuevaSwitch());
+    });
+
+    expect(localStorage.getItem(STORAGE_KEY)).toBe('0');
     expect(tablaNueva()).not.toBeInTheDocument();
     expect(document.querySelector('table.table-tesla')).not.toBeNull();
   });
 
   it('swaps only the table for the new one, keeping the page around it', async () => {
+    localStorage.setItem(STORAGE_KEY, '0');
     await renderTienda();
     const tabla = await encenderVistaNueva();
 
@@ -134,6 +158,7 @@ describe('Tienda "Probar vista nueva" switch', () => {
   });
 
   it('is remembered for the viewer across visits', async () => {
+    localStorage.setItem(STORAGE_KEY, '0');
     await renderTienda();
     await encenderVistaNueva();
     expect(localStorage.getItem(STORAGE_KEY)).toBe('1');
@@ -141,16 +166,16 @@ describe('Tienda "Probar vista nueva" switch', () => {
     cleanup();
     await renderTienda();
     expect(tablaNueva()).toBeInTheDocument();
-    expect(screen.getByRole('switch', { name: 'Probar vista nueva' })).toHaveAttribute('aria-checked', 'true');
+    expect(vistaNuevaSwitch()).toHaveAttribute('aria-checked', 'true');
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('switch', { name: 'Probar vista nueva' }));
+      fireEvent.click(screen.getByRole('switch', { name: 'Vista nueva' }));
     });
     expect(tablaNueva()).not.toBeInTheDocument();
     expect(localStorage.getItem(STORAGE_KEY)).toBe('0');
   });
 
-  it('still renders when the browser storage throws', async () => {
+  it('shows the new table when the browser storage throws', async () => {
     // Only this switch's key throws: other page preferences are outside this change.
     const realGet = localStorage.getItem;
     const realSet = localStorage.setItem;
@@ -164,8 +189,7 @@ describe('Tienda "Probar vista nueva" switch', () => {
     });
     try {
       await renderTienda();
-      expect(tablaNueva()).not.toBeInTheDocument();
-      await encenderVistaNueva();
+      expect(tablaNueva()).toBeInTheDocument();
     } finally {
       getItem.mockRestore();
       setItem.mockRestore();

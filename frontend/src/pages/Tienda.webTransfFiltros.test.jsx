@@ -63,7 +63,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 async function renderTienda({ vistaNueva = false, url = '/' } = {}) {
-  if (vistaNueva) localStorage.setItem('tienda.vistaNueva', '1');
+  localStorage.setItem('tienda.vistaNueva', vistaNueva ? '1' : '0');
   await act(async () => {
     render(
       <MemoryRouter initialEntries={[url]}>

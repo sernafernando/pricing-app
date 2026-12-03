@@ -64,6 +64,8 @@ function setupApiMocks(productos) {
 }
 
 async function renderFila(producto) {
+  // The previous table, which a browser keeps by turning "Vista nueva" off.
+  localStorage.setItem('tienda.vistaNueva', '0');
   setupApiMocks([producto]);
   await act(async () => {
     renderWithRouter(<Tienda />);

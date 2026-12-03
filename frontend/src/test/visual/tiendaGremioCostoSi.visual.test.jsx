@@ -89,6 +89,8 @@ const PRODUCTOS = [
 ];
 
 beforeEach(() => {
+  // The previous table, which a browser keeps by turning "Vista nueva" off.
+  localStorage.setItem('tienda.vistaNueva', '0');
   vi.spyOn(api, 'get').mockImplementation((url) => {
     if (url === '/productos/tienda') return Promise.resolve({ data: { productos: PRODUCTOS, total: PRODUCTOS.length } });
     if (url === '/pricing-constants/actual') return Promise.resolve({ data: { varios_porcentaje: 6.5 } });

@@ -328,7 +328,7 @@ describe('Tienda entry: one listing request', () => {
     localStorage.setItem('tienda.vistaNueva', '0');
     await renderTienda();
     await settle();
-    await userEvent.click(screen.getByRole('switch', { name: /Probar vista nueva/ }));
+    await userEvent.click(screen.getByRole('switch', { name: /Vista nueva/ }));
     await screen.findByRole('table', { name: 'Productos de Tienda' });
     await settle();
 
