@@ -16,6 +16,7 @@ from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.schemas.cliente_contacto import datos_out
 from app.schemas.whatsapp_vinculos import (
+    ClienteBuscadoOut,
     EstadoIn,
     InternoEditar,
     InternoIn,
@@ -61,6 +62,21 @@ def buscar_numeros(
     `q` with letters searches the WhatsApp contact name (accents ignored); otherwise its digits, Argentine prefixes
     dropped."""
     return [numero_out(n) for n in servicio.buscar_numeros(db, q, limit)]
+
+
+@router.get("/clientes", response_model=List[ClienteBuscadoOut])
+def buscar_clientes(
+    q: str = Query(..., min_length=2, max_length=100, description="DNI, CUIT, nombre, dirección o código del cliente"),
+    limit: int = Query(10, ge=1, le=50),
+    _: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> List[ClienteBuscadoOut]:
+    """Linker B's customer search, with the Clientes list search (`clientes_busqueda`). It lives here so linking needs
+    only `whatsapp.vincular` and answers only what the picker shows; `/api/clientes` keeps its own access."""
+    return [
+        ClienteBuscadoOut.model_validate(c, from_attributes=True)
+        for c in servicio.buscar_clientes(db, q.strip(), limit)
+    ]
 
 
 @router.get("/numeros-para-vincular", response_model=NumerosListaOut)

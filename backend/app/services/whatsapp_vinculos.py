@@ -25,9 +25,11 @@ from sqlalchemy import and_, case, exists, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.auditoria import Auditoria, TipoAccion
+from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappNumeroInterno, WhatsappPhone
 from app.services import cliente_contacto
-from app.services.cliente_contacto import ContactoError
+from app.services.cliente_contacto import COMP_ID, ContactoError
+from app.services.clientes_busqueda import condicion_busqueda
 
 ESTADOS = ("pendiente", "prospecto", "no_cliente", "interno")  # linker B's tabs
 ESTADOS_ELEGIBLES = ("pendiente", "prospecto", "no_cliente")  # what a user sets by hand
@@ -321,3 +323,15 @@ def cambiar_estado(db: Session, chat_id: int, estado: str, nota: Optional[str], 
         despues["nota"] = nota
     _auditar(db, usuario_id, chat.id, {"estado": chat.link_status, "cust_id": None}, despues)
     db.commit()
+
+
+def buscar_clientes(db: Session, q: str, limit: int) -> list[TBCustomer]:
+    """Linker B: the company's customers matching `q` with the Clientes list search (any field), by name."""
+    return list(
+        db.scalars(
+            select(TBCustomer)
+            .where(TBCustomer.comp_id == COMP_ID, condicion_busqueda(q))
+            .order_by(TBCustomer.cust_name, TBCustomer.cust_id)
+            .limit(limit)
+        )
+    )

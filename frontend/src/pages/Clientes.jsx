@@ -315,7 +315,7 @@ export default function Clientes() {
         <SearchInput
           value={searchInput}
           onChange={(val) => updateFilters({ search: val, page: 1 })}
-          placeholder="Buscar por nombre, CUIT, email, ciudad o N° cliente..."
+          placeholder="Buscar por nombre, CUIT/DNI, dirección, email, ciudad o N° cliente..."
           className={styles.searchBox}
         />
 

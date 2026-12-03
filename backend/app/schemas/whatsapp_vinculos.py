@@ -42,6 +42,16 @@ class NumerosListaOut(BaseModel):
     conteos: Dict[str, int]
 
 
+class ClienteBuscadoOut(BaseModel):
+    """One customer found by linker B: only what the picker shows."""
+
+    cust_id: int
+    cust_name: Optional[str]
+    cust_taxnumber: Optional[str]
+    cust_address: Optional[str]
+    cust_city: Optional[str]
+
+
 class VincularIn(BaseModel):
     cust_id: int = Field(..., ge=1)
 
