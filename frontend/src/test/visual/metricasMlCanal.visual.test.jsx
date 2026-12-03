@@ -171,7 +171,10 @@ describe('Métricas canal (visual)', () => {
       expect(document.querySelector('[role="group"][aria-label="Vendedores"]')).toBeNull();
       const vendedor = document.querySelector('button[data-filter="vendedores"]');
       expect(vendedor.getAttribute('aria-label')).toBe('Vendedor: Todos los vendedores');
-      expect(wrapped([vendedor])).toEqual([]);
+      // Same box as the Marca button it is built on: its label on one line, not taller.
+      const marca = document.querySelector('button[data-filter="marcas"]');
+      expect(vendedor.getBoundingClientRect().height).toBe(marca.getBoundingClientRect().height);
+      expect(vendedor.getClientRects()).toHaveLength(1);
       expect(vendedor.closest('div[class*="filterBand"]').getClientRects()).toHaveLength(1);
       screen.unmount();
     });
