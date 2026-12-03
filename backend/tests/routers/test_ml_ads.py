@@ -8,11 +8,14 @@ which is also where the ads tables are read from (the `client` fixture's `get_db
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado as M
+from app.models.ml_order_discounts import MlOrderDiscountLine
+from app.models.ml_payments import MlPaymentOps
 from app.routers import ml_ads
 from app.services.ml_ads import mapper, store
 from tests.routers.test_ml_publications_links import grant
@@ -26,6 +29,7 @@ GANANCIA = "ml_metricas.ver_ganancia"
 BIG, SMALL = "MLA1150587086", "MLA3505349772"  # captured MLAs with cost on DAY
 ORGANIC_ONLY, CLICKS_ONLY = "MLA1417727981", "MLA1824116594"  # captured MLAs with activity but no cost
 RANGE = {"date_from": DAY.isoformat(), "date_to": DAY.isoformat()}
+READ_PATHS = ("by-mla", "by-product", "account-level", "display", "cupones")
 
 
 @pytest.fixture()
@@ -34,19 +38,28 @@ def reader(db, rol_admin, admin_auth_headers):
     return admin_auth_headers
 
 
+def window(path: str, start: date | str = DAY, end: date | str = DAY) -> dict:
+    """Cupones uses `desde`/`hasta`; the Ads cost reads use `date_from`/`date_to`."""
+    a = start.isoformat() if isinstance(start, date) else start
+    b = end.isoformat() if isinstance(end, date) else end
+    if path == "cupones":
+        return {"desde": a, "hasta": b}
+    return {"date_from": a, "date_to": b}
+
+
 def get(client, headers, path, **params):
-    return client.get(f"{BASE}/{path}", headers=headers, params={**RANGE, **params})
+    return client.get(f"{BASE}/{path}", headers=headers, params={**window(path), **params})
 
 
 class TestPermission:
     def test_the_permission_is_the_profit_one(self) -> None:
         assert ml_ads.PERMISO_GANANCIA == GANANCIA
 
-    @pytest.mark.parametrize("path", ["by-mla", "by-product", "account-level", "display"])
+    @pytest.mark.parametrize("path", READ_PATHS)
     def test_authentication_is_required(self, client, path) -> None:
-        assert client.get(f"{BASE}/{path}", params=RANGE).status_code in (401, 403)
+        assert client.get(f"{BASE}/{path}", params=window(path)).status_code in (401, 403)
 
-    @pytest.mark.parametrize("path", ["by-mla", "by-product", "account-level", "display"])
+    @pytest.mark.parametrize("path", READ_PATHS)
     def test_without_ver_ganancia_it_is_403_and_names_the_permission(self, client, db, auth_headers, path) -> None:
         response = get(client, auth_headers, path)
         assert response.status_code == 403
@@ -58,17 +71,17 @@ class TestPermission:
 
 
 class TestValidation:
-    @pytest.mark.parametrize("path", ["by-mla", "by-product", "account-level", "display"])
+    @pytest.mark.parametrize("path", READ_PATHS)
     def test_an_inverted_range_is_422(self, client, reader, path) -> None:
-        response = get(client, reader, path, date_from="2026-10-06", date_to="2026-10-05")
+        response = get(client, reader, path, **window(path, "2026-10-06", "2026-10-05"))
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "VALIDATION_ERROR"
 
-    @pytest.mark.parametrize("path", ["by-mla", "by-product", "account-level", "display"])
+    @pytest.mark.parametrize("path", READ_PATHS)
     def test_a_range_over_366_days_is_422_and_366_days_is_fine(self, client, reader, path) -> None:
         start = date(2026, 1, 1)
-        over = get(client, reader, path, date_from=start.isoformat(), date_to=(start + timedelta(days=366)).isoformat())
-        ok = get(client, reader, path, date_from=start.isoformat(), date_to=(start + timedelta(days=365)).isoformat())
+        over = get(client, reader, path, **window(path, start, start + timedelta(days=366)))
+        ok = get(client, reader, path, **window(path, start, start + timedelta(days=365)))
         assert (over.status_code, ok.status_code) == (422, 200)
 
     def test_a_missing_or_malformed_date_is_422(self, client, reader) -> None:
@@ -384,3 +397,45 @@ class TestDisplayContributions:
         listed = get(client, manager, "campaigns", date_from="2026-10-01", date_to="2026-10-31").json()
         [pads] = [c for c in listed["campaigns"] if c["campaign_id"] == self.MIX]
         assert (pads["contributions"], pads["contribution"]) == ([], 0.0)
+
+
+class TestCupones:
+    """Cupones tab: coupon spend report over accreditation days (`GET /ml-ads/cupones`)."""
+
+    def test_groups_coupon_lines_of_sales_in_the_range(self, client, db, reader) -> None:
+        db.add(
+            MlPaymentOps(
+                payment_id=11,
+                order_id=1,
+                status="approved",
+                date_approved=datetime(DAY.year, DAY.month, DAY.day, 12, 0, tzinfo=timezone.utc),
+            )
+        )
+        db.add(
+            MlOrderDiscountLine(
+                order_id=1,
+                detail_index=0,
+                item_index=0,
+                type="coupon",
+                coupon_id=100,
+                campaign_id=100,
+                item_id="MLA1",
+                quantity=2,
+                amount_seller=Decimal("15.50"),
+                amount_total=Decimal("20.00"),
+            )
+        )
+        db.commit()
+        body = get(client, reader, "cupones", agrupar="cupon").json()
+        assert (body["desde"], body["hasta"], body["agrupar"]) == (DAY.isoformat(), DAY.isoformat(), "cupon")
+        assert (body["amount_seller"], body["amount_total"], body["ventas"], body["unidades"]) == (15.5, 20.0, 1, 2)
+        assert body["grupos"] == [
+            {
+                "key": "100",
+                "label": "Cupón #100",
+                "amount_seller": 15.5,
+                "amount_total": 20.0,
+                "ventas": 1,
+                "unidades": 2,
+            }
+        ]
