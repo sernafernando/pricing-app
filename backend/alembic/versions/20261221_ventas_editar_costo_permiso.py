@@ -20,7 +20,8 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261221_ventas_editar_costo_permiso"
-# Parent is #2456 (not on main yet); merge order #2452 -> #2448 -> #2450 -> #2456 -> #2458.
+# Parent 20261211_clientes_contacto_vendedor is #2456's (not on main yet); merge order #2452 -> #2448 -> #2450 ->
+# #2456 -> #2458.
 down_revision: Union[str, None] = "20261211_clientes_contacto_vendedor"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

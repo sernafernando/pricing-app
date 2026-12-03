@@ -9,7 +9,7 @@ El costo de una venta es la foto del día en que se vendió. Desde ahora, cargar
 ## Cómo se usa
 
 1. Si necesitás corregir costos, pedile a un administrador el permiso **Editar costo manual de ventas por fuera y Tienda Nube**.
-2. En **Operaciones por Fuera**, abrí un comprobante. En cada línea vas a ver **Costo**. En las líneas con costo manual también vas a ver **Producto**, **Quitar corrección** y **Confirmar**.
+2. En **Operaciones por Fuera**, abrí un comprobante: cada línea muestra **Costo** y **Producto**, y las corregidas también **Quitar corrección** (y **Confirmar** si están para revisar).
 3. En **Ventas por Fuera (anterior)**, tocá el costo de una operación o el lápiz de la fila para editarlo.
 4. En **Tienda Nube**, en **Detalle de Operaciones**, tocá el costo de una operación para editarlo.
 5. Sin el permiso, el costo se ve pero no se puede tocar. En Operaciones por Fuera, en las líneas sin costo manual, podés seguir asignando el producto con **Producto**.
