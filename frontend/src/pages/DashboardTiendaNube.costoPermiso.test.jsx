@@ -73,7 +73,7 @@ async function abrirCosto(codigos) {
     </MemoryRouter>,
   );
   await screen.findByText('NOTEBOOK EJEMPLO 15');
-  await user.click(screen.getByText((_, el) => el?.textContent?.replace(/ /g, ' ') === '$ 860.000' && el.children.length === 0));
+  await user.click(screen.getByText((_, el) => el?.textContent?.replace(/\u00a0/g, ' ') === '$ 860.000' && el.children.length === 0));
 }
 
 describe('Tienda Nube operations: manual cost needs ventas.editar_costo', () => {
