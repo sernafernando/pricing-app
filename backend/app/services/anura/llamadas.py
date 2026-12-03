@@ -1,0 +1,157 @@
+"""Store Anura's call history in Pricing (anura-etapa1 S1, S2, S4).
+
+Each run of the `anura.llamadas` handler:
+1. re-reads the recent window, from `SOLAPE` before the end of the last one up to now (a call's CDR appears when it
+   ends, dated when it was dialed), and
+2. walks the backfill back one Buenos Aires day at a time, at most `BACKFILL_DIAS_POR_PASADA` days per run, until
+   `BACKFILL_DIAS_VACIOS` empty days in a row mark the start of Anura's history; then it is never read again.
+
+Every call is upserted by Anura's `id`, so re-reading a window never duplicates. Only what the customer panel shows is
+kept: no names, no price; a recording only as the `grabada` flag.
+"""
+
+from __future__ import annotations
+
+from contextlib import AbstractContextManager
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, Callable, Iterable, Optional, Protocol
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.models.anura import AnuraLlamada, AnuraSyncEstado
+from app.services import telefonos
+
+ART = ZoneInfo("America/Argentina/Buenos_Aires")
+SOLAPE = timedelta(hours=3)
+PRIMERA_VENTANA = timedelta(days=1)
+BACKFILL_DIAS_POR_PASADA = 30
+BACKFILL_DIAS_VACIOS = 90
+ESTADOS_ATENDIDA = {"ANSWERED", "ANSWER"}
+
+SessionFactory = Callable[[], AbstractContextManager[Session]]
+
+
+class Client(Protocol):
+    def cdrs(self, desde: datetime, hasta: datetime) -> list[dict[str, Any]]: ...
+
+
+def atendida(estado: Optional[str], segundos_facturados: Optional[int]) -> bool:
+    """Whether a call was answered: Anura's answered status, or any billed second."""
+    return (estado or "").strip().upper() in ESTADOS_ATENDIDA or (segundos_facturados or 0) > 0
+
+
+def _fecha(valor: Any) -> Optional[datetime]:
+    if isinstance(valor, (int, float)):
+        return datetime.fromtimestamp(valor / 1000 if valor > 1e11 else valor, tz=UTC)
+    if not isinstance(valor, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(valor.strip().replace(" ", "T", 1))
+    except ValueError:
+        return None
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=ART)).astimezone(UTC)
+
+
+def _texto(valor: Any, largo: int) -> Optional[str]:
+    limpio = str(valor).strip() if valor is not None else ""
+    return limpio[:largo] or None
+
+
+def _entero(valor: Any) -> int:
+    try:
+        return max(int(valor or 0), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def fila(cdr: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """The stored columns of one CDR, or None when it has no id or no readable dial time."""
+    fecha = _fecha(cdr.get("dialTime"))
+    if cdr.get("id") is None or fecha is None:
+        return None
+    direccion = (_texto(cdr.get("direction"), 16) or "").upper()
+    externo = {"IN": cdr.get("calling"), "OUT": cdr.get("called")}.get(direccion)
+    cuenta = cdr.get("account") if isinstance(cdr.get("account"), dict) else {}
+    return {
+        "anura_id": int(cdr["id"]),
+        "fecha": fecha,
+        "direccion": direccion,
+        "numero_externo": telefonos.externo(externo) if isinstance(externo, str) else None,
+        "estado": _texto(cdr.get("status"), 40),
+        "ultima_accion": _texto(cdr.get("lastAction"), 40),
+        "duracion_seg": _entero(cdr.get("duration")),
+        "segundos_facturados": _entero(cdr.get("billSeconds")),
+        "cuenta_id": int(cuenta["id"]) if str(cuenta.get("id", "")).isdigit() else None,
+        "cuenta_nombre": _texto(cuenta.get("name"), 120),
+        "grabada": bool(cdr.get("wasRecorded")),
+    }
+
+
+def guardar(db: Session, cdrs: Iterable[dict[str, Any]]) -> int:
+    """Upsert the calls by Anura's id (the latest read wins); returns how many were new. Does not commit."""
+    filas = {f["anura_id"]: f for f in map(fila, cdrs) if f}
+    if not filas:
+        return 0
+    stmt = insert(AnuraLlamada).values(list(filas.values()))
+    columnas = [c for c in next(iter(filas.values())) if c != "anura_id"]
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["anura_id"], set_={c: stmt.excluded[c] for c in columnas}
+    ).returning(text("xmax = 0"))
+    return sum(1 for (nueva,) in db.execute(stmt) if nueva)
+
+
+def _local(momento: datetime) -> datetime:
+    """A moment as Anura's naive Buenos Aires wall time, to the minute."""
+    return momento.astimezone(ART).replace(tzinfo=None, second=0, microsecond=0)
+
+
+def _estado(db: Session) -> AnuraSyncEstado:
+    estado = db.get(AnuraSyncEstado, 1, with_for_update=True)
+    if estado is None:
+        estado = AnuraSyncEstado(id=1, backfill_vacios=0)
+        db.add(estado)
+        db.flush()
+    return estado
+
+
+def sincronizar(
+    session_factory: SessionFactory, client: Client, *, now: datetime, should_stop: Callable[[], bool]
+) -> dict[str, Any]:
+    """One run: the recent window, then backfill days until the pass limit, a stop request or the history's start.
+    Each window commits with its progress, so a stopped run keeps what it read."""
+    with session_factory() as db:
+        estado = _estado(db)
+        desde = (estado.reconciliado_hasta or now - PRIMERA_VENTANA) - SOLAPE
+        nuevas = guardar(db, client.cdrs(_local(desde), _local(now)))
+        estado.reconciliado_hasta = now
+        estado.actualizado_at = now
+        db.commit()
+
+    for _ in range(BACKFILL_DIAS_POR_PASADA):
+        if should_stop():
+            break
+        with session_factory() as db:
+            estado = _estado(db)
+            if estado.backfill_completo_at is not None:
+                db.rollback()
+                break
+            dia: date = (estado.backfill_hasta or now.astimezone(ART).date()) - timedelta(days=1)
+            cdrs = client.cdrs(datetime.combine(dia, time.min), datetime.combine(dia + timedelta(days=1), time.min))
+            nuevas += guardar(db, cdrs)
+            estado.backfill_hasta = dia
+            estado.backfill_vacios = 0 if cdrs else estado.backfill_vacios + 1
+            if estado.backfill_vacios >= BACKFILL_DIAS_VACIOS:
+                estado.backfill_completo_at = now
+            estado.actualizado_at = now
+            db.commit()
+
+    with session_factory() as db:
+        estado = db.get(AnuraSyncEstado, 1)
+        return {
+            "nuevas": nuevas,
+            "backfill_hasta": estado.backfill_hasta.isoformat() if estado.backfill_hasta else None,
+            "backfill_completo": estado.backfill_completo_at is not None,
+        }

@@ -306,6 +306,9 @@ from app.models.ml_order_discounts import MlOrderDiscountLine, MlOrderDiscounts,
 from app.models.mcp_oauth import McpConnection, McpOAuthRequest, McpToken, McpToolCall
 from app.models.mcp_write import McpWriteAction, McpWritePlan
 
+# Anura call history (anura-etapa1); registered for the same reason.
+from app.models.anura import AnuraLlamada, AnuraSyncEstado
+
 __all__ = [
     "ProductoERP",
     "ProductoPricing",
@@ -618,4 +621,6 @@ __all__ = [
     "McpWritePlan",
     "WebTransferenciaCambio",
     "WebTransferenciaEstado",
+    "AnuraLlamada",
+    "AnuraSyncEstado",
 ]

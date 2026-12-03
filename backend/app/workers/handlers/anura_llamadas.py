@@ -1,0 +1,103 @@
+"""`anura.llamadas`: every 5 min, read Anura's call history and store it in Pricing (anura-etapa1 S1, S5).
+
+No cron: a schedule-only handler on the main worker (`pricing-worker.service` / `REGISTRY`), in its own thread so a
+slow Anura never delays `order_metrics.drain`. The first runs are the backfill (`app.services.anura.llamadas`).
+Read-only toward Anura. Unset `ANURA_CLIENT_ID` / `ANURA_CLIENT_PASSWORD` / `ANURA_REFRESH_TOKEN` = nothing runs.
+
+Token (S5): the access token is cached in this handler across runs. When Anura refuses the offline token, the handler
+logs it and alerts the owner ONCE, then stops polling until the worker restarts (with a new `ANURA_REFRESH_TOKEN`); it
+never requests a new offline token. A network error or a failed call is only retried on the next run. Errors are
+reported by status code or exception type: never a token, a number or a name.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, time, timedelta
+from typing import Any, Callable, Optional
+
+from app.core import database
+from app.core.config import settings
+from app.services.anura.client import AnuraClient, AnuraError, AnuraTokenError, AnuraTokens
+from app.services.anura.llamadas import SessionFactory, sincronizar
+from app.services.wabot_client import send_to_owner
+from app.workers.context import JobResult, WorkerContext
+
+logger = logging.getLogger(__name__)
+
+HANDLER_NAME = "anura.llamadas"
+ALERTA_TOKEN = (
+    "Pricing: Anura rechazó el token de acceso (ANURA_REFRESH_TOKEN). La lectura de llamadas quedó detenida. "
+    "Hay que cargar un token nuevo en el .env del backend y reiniciar el worker."
+)
+
+
+def _configured() -> bool:
+    return bool(settings.ANURA_CLIENT_ID and settings.ANURA_CLIENT_PASSWORD and settings.ANURA_REFRESH_TOKEN)
+
+
+class AnuraLlamadasHandler:
+    name = HANDLER_NAME
+    channels: tuple[str, ...] = ()
+    interval: Optional[timedelta] = timedelta(minutes=5)
+    run_at_local: Optional[time] = None
+    own_thread = True
+    deadline_seconds = 240
+
+    def __init__(
+        self,
+        *,
+        client_factory: Optional[Callable[[AnuraTokens], Any]] = None,
+        session_factory: Optional[SessionFactory] = None,
+        now: Optional[Callable[[], datetime]] = None,
+    ) -> None:
+        self._client_factory = client_factory or (lambda tokens: AnuraClient(settings.ANURA_API_URL, tokens))
+        self._session_factory = session_factory or (lambda: database.get_background_db())
+        self._now = now or (lambda: datetime.now(UTC))
+        self._tokens: Optional[AnuraTokens] = None
+        self._token_rechazado = False
+
+    def _token_source(self) -> AnuraTokens:
+        if self._tokens is None:
+            self._tokens = AnuraTokens(
+                settings.ANURA_TOKEN_URL,
+                client_id=settings.ANURA_CLIENT_ID,
+                client_password=settings.ANURA_CLIENT_PASSWORD,
+                refresh_token=settings.ANURA_REFRESH_TOKEN,
+            )
+        return self._tokens
+
+    def run(self, ctx: WorkerContext) -> JobResult:
+        if not _configured():
+            return JobResult(success=True, detail={"skipped": "anura_not_configured"})
+        if self._token_rechazado:
+            return JobResult(success=True, detail={"skipped": "anura_token_refused"})
+        client = self._client_factory(self._token_source())
+        try:
+            return self._run(ctx, client)
+        finally:
+            close = getattr(client, "close", None)
+            if close:
+                close()
+
+    def _run(self, ctx: WorkerContext, client: Any) -> JobResult:
+        def should_stop() -> bool:
+            return ctx.stop_requested() or self._now() >= ctx.deadline
+
+        try:
+            detail = sincronizar(self._session_factory, client, now=self._now(), should_stop=should_stop)
+        except AnuraTokenError as exc:
+            self._token_rechazado = True
+            logger.error("%s: %s; polling stopped until the worker restarts", HANDLER_NAME, exc)
+            logger.info("%s: owner alert %s", HANDLER_NAME, send_to_owner(ALERTA_TOKEN))
+            return JobResult(success=False, detail={"error": str(exc)}, error=str(exc))
+        except AnuraError as exc:
+            logger.warning("%s: %s", HANDLER_NAME, exc)
+            return JobResult(success=False, detail={"error": str(exc)}, error=str(exc))
+        except Exception as exc:  # noqa: BLE001 -- the type only, never the text (it may hold a number or a name)
+            logger.warning("%s: %s", HANDLER_NAME, type(exc).__name__)
+            return JobResult(success=False, detail={"error": type(exc).__name__}, error=type(exc).__name__)
+        return JobResult(success=True, detail=detail)
+
+
+sync = AnuraLlamadasHandler()
