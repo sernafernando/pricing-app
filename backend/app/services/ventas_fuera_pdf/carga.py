@@ -480,6 +480,8 @@ def _cruzar(
             db.execute(
                 select(VentaFueraOperacion).where(
                     VentaFueraOperacion.empresa == alcance.empresa,
+                    # The summary controls the PDF's operations; a live GBP one is never written (slice 3).
+                    VentaFueraOperacion.origen == ORIGEN_PDF,
                     tuple_(
                         VentaFueraOperacion.tipo,
                         VentaFueraOperacion.letra,

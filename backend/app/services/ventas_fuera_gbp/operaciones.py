@@ -549,7 +549,10 @@ def _escribir(db: Session, plan: Plan, desde: date, hasta: date) -> tuple[Result
         ct: op for ct, op in existentes.por_ct.items() if op.origen == ORIGEN_GBP and desde <= op.fecha <= hasta
     }
     escritas: dict[tuple, list[VentaFueraOperacionLinea]] = {}
-    vigentes: set[int] = set()
+    # An operation whose document a key clash left out stays as it is (also on a retry, when it is no longer OK).
+    vigentes: set[int] = {
+        d.ct_transaction for d in plan.documentos if d.estado == CLAVE_DUPLICADA and d.ct_transaction in guardadas
+    }
     for doc in plan.ok:
         op = existentes.por_ct.get(doc.ct_transaction)
         ocupada = existentes.por_clave.get(doc.clave)

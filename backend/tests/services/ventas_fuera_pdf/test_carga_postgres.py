@@ -518,3 +518,17 @@ def test_a_pdf_of_a_company_gbp_does_not_load_live_still_loads(
 
     assert len([op for op in _ops(db) if op.origen == "pdf"]) == len(detallada.documentos)
     assert not any("en vivo desde GBP" in aviso for aviso in resultado.avisos)
+
+
+def test_the_summary_never_writes_on_a_live_gbp_operation(db: Session, detallada, resumen) -> None:
+    """GGA: the summary's control fields (customer, condition, summary amount, cheque surcharge) are a PDF's, never
+    written on a GBP operation with the same document."""
+    primero = detallada.documentos[0]
+    assert primero.clave in {doc.clave for doc in resumen.documentos}
+    tomado = _gbp(db, primero)
+
+    _cargar(db, detallada, resumen)
+
+    db.expire_all()
+    op = db.get(VentaFueraOperacion, tomado)
+    assert (op.cliente, op.importe_resumen, op.recargo_financiero) == ("Cliente GBP", None, 0)

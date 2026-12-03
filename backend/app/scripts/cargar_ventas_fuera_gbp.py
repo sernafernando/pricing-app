@@ -79,7 +79,8 @@ def _mes(fecha: date) -> str:
 
 
 def comparar(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> Comparacion:
-    """The board's por fuera figures (every stored operation of the range) against the plan's (Costo D on the cost)."""
+    """The board's por fuera figures (every stored operation of the range of the company GBP loads) against the
+    plan's (Costo D on the cost)."""
     comparacion = Comparacion()
     for fecha, vendedor, op_id, recargo, unidades, venta, costo, total_gauss in db.execute(
         select(
@@ -95,7 +96,7 @@ def comparar(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> C
             ),
         )
         .select_from(OP.outerjoin(LN, LN.c.operacion_id == OP.c.id))
-        .where(OP.c.fecha.between(desde, hasta))
+        .where(OP.c.empresa == operaciones.EMPRESA_GBP, OP.c.fecha.between(desde, hasta))
         .group_by(OP.c.fecha, OP.c.vendedor, OP.c.id, OP.c.recargo_financiero)
     ):
         cifras = comparacion.tablero[(_mes(fecha), vendedor)]

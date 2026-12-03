@@ -11,6 +11,7 @@ costo SI and combos are the world of `test_metricas_fuera_tn_costo_si_postgres`.
 from __future__ import annotations
 
 import itertools
+from types import SimpleNamespace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Iterator, Optional
@@ -545,10 +546,11 @@ def test_a_gbp_document_renumbered_onto_a_pdf_one_takes_it_over_instead_of_faili
 
 
 def test_a_gbp_document_renumbered_onto_another_gbp_one_outside_the_window_is_skipped(
-    engine: Engine, db: Session
+    engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """GGA 4: the new number belongs to another GBP operation the run does not see (older date): the document is
-    left out as CLAVE_DUPLICADA, both operations stay and the run goes on."""
+    left out as CLAVE_DUPLICADA, both operations stay (also when the write is retried because another document does
+    not add up) and the run goes on."""
     otro_dia = DIA + timedelta(days=2)
     viejo, _ = _doc(engine, [{"item": NB}], numero=7001)
     movido, _ = _doc(engine, [{"item": NB}], numero=7000, dia=otro_dia)
@@ -563,11 +565,22 @@ def test_a_gbp_document_renumbered_onto_another_gbp_one_outside_the_window_is_sk
     )
 
     plan = vivo.planificar(db, otro_dia.date(), otro_dia.date())
+    # GGA: a retry (another document does not add up) must keep protecting the renumbered one's operation.
+    real = vivo.descuadres
+    monkeypatch.setattr(
+        vivo,
+        "descuadres",
+        lambda esperado, escrito, filas: [
+            *real(esperado, escrito, filas),
+            *([SimpleNamespace(ct_transaction=sigue, escrito=1, esperado=2)] if sigue in escrito else []),
+        ],
+    )
     vivo.aplicar(db, plan, otro_dia.date(), otro_dia.date())
     db.commit()
 
-    assert {d.ct_transaction: d.estado for d in plan.documentos}[movido] == vivo.CLAVE_DUPLICADA
-    assert (_op(db, viejo).numero, _op(db, movido).numero, _op(db, sigue).lineas[0].cantidad) == (7001, 7000, 2)
+    estados = {d.ct_transaction: d.estado for d in plan.documentos}
+    assert (estados[movido], estados[sigue]) == (vivo.CLAVE_DUPLICADA, vivo.NO_CUADRA_AGREGADO)
+    assert (_op(db, viejo).numero, _op(db, movido).numero, _op(db, sigue)) == (7001, 7000, None)
 
 
 def test_writing_more_documents_runs_no_more_reads(engine: Engine, db: Session) -> None:
@@ -619,8 +632,6 @@ def test_a_pdf_operation_is_only_let_go_when_its_gbp_one_adds_up(
 ) -> None:
     """GGA (fail closed): the GBP operation that takes over a PDF one does not pass the post-write check: neither is
     lost, the PDF operation stays and the document is left out as NO_CUADRA_AGREGADO; the other documents load."""
-    from types import SimpleNamespace
-
     malo, _ = _doc(engine, [{"item": NB}], numero=9100)
     bueno, _ = _doc(engine, [{"item": NB}], numero=9101)
     _pdf_op(engine, 9100)
