@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from app.core.database import get_db
@@ -38,8 +39,8 @@ def obtener_auditoria_producto(
 ) -> list[dict]:
     """A product's audit history, newest first: the old Productos "Historial de Cambios" and the "Auditoría" tab of
     the Publicaciones ML and Tienda panels (handoffs/auditoria-pestana-tarea.md). Without `limit` every row, as it
-    always answered; with it one page from `offset`. `mla` keeps the rows whose new values name that publication
-    (PxQ, ML links, shipping choice): the audit table has no publication column."""
+    always answered; with it one page from `offset`. `mla` keeps the rows whose values before or after name that
+    publication (PxQ, ML links, shipping choice): the audit table has no publication column."""
 
     consulta = (
         db.query(Auditoria)
@@ -48,7 +49,13 @@ def obtener_auditoria_producto(
         .order_by(Auditoria.fecha.desc(), Auditoria.id.desc())
     )
     if mla:
-        consulta = consulta.filter(Auditoria.valores_nuevos["mla"].as_string() == mla)
+        # Before or after: a shipping choice that stops following a publication names it only before.
+        consulta = consulta.filter(
+            or_(
+                Auditoria.valores_nuevos["mla"].as_string() == mla,
+                Auditoria.valores_anteriores["mla"].as_string() == mla,
+            )
+        )
     if offset:
         consulta = consulta.offset(offset)
     if limit is not None:

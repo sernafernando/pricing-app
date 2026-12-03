@@ -159,13 +159,17 @@ export default function ProductChangesTab({ productItemId, mla }) {
 
   const restart = (cambios = {}) => {
     setFeed({ status: 'loading', entries: [], more: false, error: null });
+    setKind('');
     setPage(0);
     setAttempt((n) => n + 1);
     if ('solo' in cambios) setSoloPublicacion(cambios.solo);
   };
+  // After a failed page, the same page again (`attempt`), never the next one: no page is skipped.
   const loadMore = () => {
+    const retry = feed.moreError;
     setFeed((prev) => ({ ...prev, loadingMore: true, moreError: false }));
-    setPage((n) => n + 1);
+    if (retry) setAttempt((n) => n + 1);
+    else setPage((n) => n + 1);
   };
 
   const chip = mla && (
@@ -203,7 +207,9 @@ export default function ProductChangesTab({ productItemId, mla }) {
     );
   }
   const kinds = [...new Set(feed.entries.map((e) => e.tipo_accion))];
-  const shown = kind ? feed.entries.filter((e) => e.tipo_accion === kind) : feed.entries;
+  // A kind no loaded row has any more filters nothing (never an empty list without its select).
+  const activeKind = kinds.includes(kind) ? kind : '';
+  const shown = activeKind ? feed.entries.filter((e) => e.tipo_accion === activeKind) : feed.entries;
   return (
     <>
       {chip}
@@ -216,7 +222,7 @@ export default function ProductChangesTab({ productItemId, mla }) {
           {kinds.length > 1 && (
             <label className={styles.kindFilter}>
               Tipo de cambio
-              <select value={kind} onChange={(e) => setKind(e.target.value)} className={styles.kindSelect}>
+              <select value={activeKind} onChange={(e) => setKind(e.target.value)} className={styles.kindSelect}>
                 <option value="">Todos</option>
                 {kinds.map((k) => (
                   <option key={k} value={k}>

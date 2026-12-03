@@ -16,13 +16,15 @@ INICIO = datetime(2026, 12, 1, 12, 0, 0)
 
 @pytest.fixture()
 def filas(db, admin_user):
-    """Five rows of product 4509 (oldest first) and one of another product."""
+    """Six rows of product 4509 (oldest first) and one of another product."""
     datos = [
         (TipoAccion.MODIFICAR_PRECIO_CLASICA, {"precio": 100}, {"precio": 110}, None),
         (TipoAccion.PXQ_PRECIO_PUBLICADO, None, {"mla": "MLA111", "precio": 120}, None),
         (TipoAccion.ML_VINCULO_MANUAL, None, {"mla": "MLA222"}, "vinculado a mano"),
         (TipoAccion.MODIFICACION_MASIVA, {"markup": 10}, {"markup": 12}, "ajuste masivo"),
         (TipoAccion.PXQ_PRECIO_PUBLICADO, None, {"mla": "MLA111", "precio": 130}, None),
+        # Shipping that stops following MLA111: it names it only before the change.
+        (TipoAccion.ENVIO_PRODUCTO_ELECCION, {"modo": "mla", "mla": "MLA111"}, {"modo": "max", "mla": None}, None),
     ]
     rows = []
     for i, (tipo, antes, despues, comentario) in enumerate(datos):
@@ -62,12 +64,12 @@ def test_without_paging_every_row_of_the_product_newest_first_as_before(client, 
 
     assert resp.status_code == 200
     body = resp.json()
-    assert [r["valores_nuevos"] for r in body] == [f.valores_nuevos for f in reversed(filas[:5])]
+    assert [r["valores_nuevos"] for r in body] == [f.valores_nuevos for f in reversed(filas[:6])]
     primera = body[0]
     assert primera["usuario_nombre"] == admin_user.nombre
     assert primera["usuario_email"] == admin_user.email
     assert primera["item_id"] == 4509
-    assert primera["tipo_accion"] == "pxq_precio_publicado"
+    assert primera["tipo_accion"] == "envio_producto_eleccion"
 
 
 def test_limit_and_offset_page_it_newest_first(client, admin_auth_headers, filas):
@@ -75,16 +77,17 @@ def test_limit_and_offset_page_it_newest_first(client, admin_auth_headers, filas
     segunda = client.get(URL.format(4509), headers=admin_auth_headers, params={"limit": 2, "offset": 2})
     ultima = client.get(URL.format(4509), headers=admin_auth_headers, params={"limit": 2, "offset": 4})
 
-    assert _tipos(primera) == ["pxq_precio_publicado", "modificacion_masiva"]
-    assert _tipos(segunda) == ["ml_vinculo_manual", "pxq_precio_publicado"]
-    assert _tipos(ultima) == ["modificar_precio_clasica"]
+    assert _tipos(primera) == ["envio_producto_eleccion", "pxq_precio_publicado"]
+    assert _tipos(segunda) == ["modificacion_masiva", "ml_vinculo_manual"]
+    assert _tipos(ultima) == ["pxq_precio_publicado", "modificar_precio_clasica"]
 
 
-def test_mla_keeps_only_the_rows_naming_that_publication(client, admin_auth_headers, filas):
+def test_mla_keeps_only_the_rows_naming_that_publication_before_or_after(client, admin_auth_headers, filas):
     resp = client.get(URL.format(4509), headers=admin_auth_headers, params={"mla": "MLA111"})
 
     assert resp.status_code == 200
-    assert [r["valores_nuevos"]["precio"] for r in resp.json()] == [130, 120]
+    assert _tipos(resp) == ["envio_producto_eleccion", "pxq_precio_publicado", "pxq_precio_publicado"]
+    assert [r["valores_nuevos"].get("precio") for r in resp.json()] == [None, 130, 120]
 
 
 def test_a_bulk_row_says_so_and_how_many_products_it_reached(client, admin_auth_headers, filas):

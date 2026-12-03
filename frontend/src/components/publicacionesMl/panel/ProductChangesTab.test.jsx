@@ -192,6 +192,40 @@ describe('paging, filters and scope (auditoria-pestana S1-S4)', () => {
     expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE, offset: 0 });
   });
 
+  it('a failed "Ver más" retries the same page, never skipping one', async () => {
+    productosAPI.auditoria
+      .mockResolvedValueOnce({ data: page(1, PAGE_SIZE) })
+      .mockRejectedValueOnce(httpError(500))
+      .mockResolvedValueOnce({ data: page(PAGE_SIZE + 1, 2) });
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findAllByRole('article');
+
+    await user.click(screen.getByRole('button', { name: 'Ver más' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar la auditoría.');
+    await user.click(screen.getByRole('button', { name: 'Ver más' }));
+
+    expect(await screen.findAllByRole('article')).toHaveLength(PAGE_SIZE + 2);
+    const offsets = productosAPI.auditoria.mock.calls.map(([, params]) => params.offset);
+    expect(offsets).toEqual([0, PAGE_SIZE, PAGE_SIZE]);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('changing the scope clears the kind filter, so the new rows are never hidden behind it', async () => {
+    productosAPI.auditoria
+      .mockResolvedValueOnce({ data: [entry({ id: 2, tipo_accion: 'activar_rebate' }), entry({ id: 1 })] })
+      .mockResolvedValueOnce({ data: [entry({ id: 3, tipo_accion: 'pxq_precio_publicado' })] });
+    const user = userEvent.setup();
+    render(<ProductChangesTab productItemId={4101} mla="MLA123" />);
+    await screen.findAllByRole('article');
+    await user.selectOptions(screen.getByLabelText('Tipo de cambio'), 'activar_rebate');
+
+    await user.click(screen.getByRole('button', { name: 'Solo esta publicación' }));
+
+    const cards = await screen.findAllByRole('article');
+    expect(cards.map((card) => card.querySelector('h4').textContent)).toEqual(['Precio PxQ publicado']);
+  });
+
   it('a product without a publication has no scope chips', async () => {
     renderTab();
     await screen.findByRole('article');
