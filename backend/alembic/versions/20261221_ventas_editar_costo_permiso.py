@@ -6,8 +6,10 @@ Create Date: 2026-12-03
 
 Typing, replacing or removing a manual sale cost of a venta por fuera (Métricas por fuera and the PDF lines' fixes)
 or of a Tienda Nube sale needs this permission: one neutral `ventas.` code for both channels. Every change is
-audited in `auditoria` (owner rule L0212-gbp-14, handoffs/vpf-pdf-metricas-tarea.md). Granted to ADMIN only, same
-pattern as `20261114_ml_ads_contributions_permiso`. Seed only, no DDL: the audit reuses `auditoria` (VARCHAR
+audited in `auditoria` (owner rule L0212-gbp-14, handoffs/vpf-pdf-metricas-tarea.md). Granted to ADMIN (same
+pattern as `20261114_ml_ads_contributions_permiso`) and, by owner decision, to the two users who edited these costs in
+the last 90 days (dmendoza, nacho) as user-level overrides, not through their roles: a missing user is skipped and an
+override an admin already set for them is kept. Seed only, no DDL: the audit reuses `auditoria` (VARCHAR
 `tipo_accion`).
 
 A new code on purpose: the legacy `ventas_fuera.editar_costos` (create_permisos_system) is enforced nowhere, and its
@@ -51,6 +53,17 @@ _INSERT_ROL_PERMISO = sa.text("""
     ON CONFLICT DO NOTHING
 """)
 
+# Owner decision on #2458: "Solo a dmendoza y nacho" (users, not their GERENTE / PRICING roles).
+USUARIOS = ("dmendoza", "nacho")
+
+_INSERT_USUARIO_PERMISO = sa.text("""
+    INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido, motivo, created_at)
+    SELECT u.id, p.id, true, :motivo, NOW() FROM usuarios u CROSS JOIN permisos p
+    WHERE u.username = :username AND p.codigo = :codigo
+    ON CONFLICT (usuario_id, permiso_id) DO NOTHING
+""")
+_MOTIVO = f"Migración {revision}: editaron costos manuales en los últimos 90 días (decisión del dueño)"
+
 _DELETES = [
     "DELETE FROM roles_permisos_base WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)",
     "DELETE FROM usuarios_permisos_override WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)",
@@ -62,6 +75,8 @@ def upgrade() -> None:
     conn = op.get_bind()
     conn.execute(_INSERT_PERMISO, PERMISO)
     conn.execute(_INSERT_ROL_PERMISO, {"codigo": PERMISO["codigo"]})
+    for username in USUARIOS:
+        conn.execute(_INSERT_USUARIO_PERMISO, {"username": username, "codigo": PERMISO["codigo"], "motivo": _MOTIVO})
 
 
 def downgrade() -> None:

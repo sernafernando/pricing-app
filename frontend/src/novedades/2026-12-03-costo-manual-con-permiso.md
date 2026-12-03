@@ -4,7 +4,7 @@
 
 ## Resumen ejecutivo
 
-El costo de una venta es la foto del día en que se vendió. Desde ahora, cargarlo, cambiarlo o quitarlo a mano pide el permiso **Editar costo manual de ventas por fuera y Tienda Nube** (`ventas.editar_costo`). De entrada solo lo tienen los administradores. Cada cambio queda registrado en la auditoría: quién lo hizo, cuándo, en qué comprobante o línea, el costo anterior, el nuevo y el motivo, si lo cargaron. Quien no tiene el permiso sigue viendo el costo, pero sin los botones para editarlo.
+El costo de una venta es la foto del día en que se vendió. Desde ahora, cargarlo, cambiarlo o quitarlo a mano pide el permiso **Editar costo manual de ventas por fuera y Tienda Nube** (`ventas.editar_costo`). De entrada lo tienen los administradores y quienes ya cargaban costos a mano; a cualquier otra persona se lo da un administrador. Cada cambio queda registrado en la auditoría: quién lo hizo, cuándo, en qué comprobante o línea, el costo anterior, el nuevo y el motivo, si lo cargaron. Quien no tiene el permiso sigue viendo el costo, pero sin los botones para editarlo.
 
 ## Cómo se usa
 
