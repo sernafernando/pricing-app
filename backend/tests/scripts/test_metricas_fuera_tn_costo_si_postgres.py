@@ -11,7 +11,7 @@ no item, price 0) plus its component lines; a standalone line has `it_isassociat
 from __future__ import annotations
 
 import itertools
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Iterator, Optional
 
@@ -52,7 +52,7 @@ from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.scripts import agregar_metricas_fuera_ml as cron_fuera
 from app.scripts import agregar_metricas_tienda_nube as cron_tn
 from app.services.combos import historial as bom_historial
-from app.services.costo_si import despues
+from app.services.costo_si import despues, lote
 from app.services import costo_si_metricas_gbp as metricas_fuera_tn
 from tests.services.sell._schema import throwaway_schema
 
@@ -1033,3 +1033,43 @@ def test_bom_history_dates_every_edit_and_keeps_the_last_of_the_day(
         (MOUSE, Decimal("2.0000"), None, hoy),
         (MOUSE, Decimal("7.0000"), hoy, None),
     ]
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_rule_a_combo_first_written_today_still_costs_an_earlier_sale_with_its_parts(
+    engine: Engine, db: Session, bom_con_historia, cron, df_id
+) -> None:
+    """A combo `combos.sync` writes for the first time today (created in the ERP late yesterday, or new with older
+    sales) has no version in force before today: its first version counts since always, so yesterday's sale is still
+    a combo costed with its parts, not with the combo's own list cost."""
+    _run(engine, "DELETE FROM combo_componentes_historial WHERE combo_item_id = :c", c=COMBO)
+    _run(engine, "CREATE TABLE bom_copia AS SELECT * FROM combo_componentes WHERE combo_item_id = :c", c=COMBO)
+    _run(engine, "DELETE FROM combo_componentes WHERE combo_item_id = :c", c=COMBO)
+    _run(engine, "INSERT INTO combo_componentes SELECT * FROM bom_copia")
+    _run(engine, "DROP TABLE bom_copia")
+    with engine.connect() as conn:  # never in `db`: an open read would block the fixture's DROP TRIGGER
+        assert conn.execute(
+            text("SELECT bool_and(desde = current_date) FROM combo_componentes_historial WHERE combo_item_id = :c"),
+            {"c": COMBO},
+        ).scalar()
+    (venta,) = _venta(engine, df_id, [{"item": COMBO}])
+
+    _guardar(db, cron)
+
+    assert _fila(db, cron, venta).costo_total == COMBO_ARS * D
+
+
+def test_sum_of_components_follows_the_bill_of_materials_in_force_on_the_date(
+    engine: Engine, db: Session, bom_con_historia
+) -> None:
+    """`sql_suma_componentes` with a date reads the version in force that day (the ML re-freeze labels and selects
+    with it): a combo whose bill of materials was removed today was still a combo yesterday, and is none now."""
+    _run(engine, "DELETE FROM combo_componentes WHERE combo_item_id = :c", c=COMBO)
+    ayer = f"DATE '{date.today() - timedelta(days=1)}'"
+
+    def es_suma(fecha) -> bool:
+        with engine.connect() as conn:  # never in `db`: an open read would block the fixture's DROP TRIGGER
+            return conn.execute(text(f"SELECT {lote.sql_suma_componentes(str(COMBO), fecha)}")).scalar()
+
+    assert es_suma(ayer) is True
+    assert es_suma(None) is False

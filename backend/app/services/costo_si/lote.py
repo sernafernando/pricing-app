@@ -110,12 +110,19 @@ def _bom(fecha: Optional[str]) -> str:
     """The bill of materials in force on the SQL date `fecha` (None = the current one), as a relation (combo_item_id,
     componente_item_id, cantidad): the `combo_componentes_historial` version in force that day, so a bill of materials
     edited today never re-costs an earlier sale (owner L0212-gbp-18, `combos.historial`). A combo with no history at
-    all (a database without the history trigger) is read from `combo_componentes`."""
+    all (a database without the history trigger) is read from `combo_componentes`. A combo whose history has no
+    version since always (first written by `combos.sync` after the backfill: created in the ERP late the day before,
+    or new with older sales) takes its first version as in force since always, so an earlier sale stays a combo."""
     if fecha is None:
         return BOM_ACTUAL
     return f"""(
         SELECT csi_bh.combo_item_id, csi_bh.componente_item_id, csi_bh.cantidad FROM combo_componentes_historial csi_bh
-        WHERE (csi_bh.desde IS NULL OR csi_bh.desde <= ({fecha})) AND (csi_bh.hasta IS NULL OR csi_bh.hasta > ({fecha}))
+        LEFT JOIN (
+            SELECT csi_bf.combo_item_id, min(csi_bf.desde) AS primera FROM combo_componentes_historial csi_bf
+            GROUP BY csi_bf.combo_item_id HAVING bool_and(csi_bf.desde IS NOT NULL)
+        ) csi_bp ON csi_bp.combo_item_id = csi_bh.combo_item_id
+        WHERE (csi_bh.desde IS NULL OR csi_bh.desde <= ({fecha}) OR csi_bh.desde = csi_bp.primera)
+          AND (csi_bh.hasta IS NULL OR csi_bh.hasta > ({fecha}))
         UNION ALL
         SELECT csi_bc.combo_item_id, csi_bc.componente_item_id, csi_bc.cantidad FROM combo_componentes csi_bc
         WHERE NOT EXISTS (SELECT 1 FROM combo_componentes_historial csi_bn WHERE csi_bn.combo_item_id = csi_bc.combo_item_id)
@@ -127,10 +134,11 @@ def _es_combo(item: str, bom: str = BOM_ACTUAL) -> str:
     return f"(EXISTS (SELECT 1 FROM {bom} csi_x WHERE csi_x.combo_item_id = {item}))"
 
 
-def sql_suma_componentes(item: str) -> str:
+def sql_suma_componentes(item: str, fecha: Optional[str] = None) -> str:
     """SQL predicate: the reader costs `item` as the sum of its components (a combo or a PC with a bill of materials,
-    L22), whatever its source label ('lista' or costo SI)."""
-    return _es_combo(item)
+    L22), whatever its source label ('lista' or costo SI), with the bill of materials in force on the SQL date `fecha`
+    (`_bom`; None = the current one)."""
+    return _es_combo(item, _bom(fecha))
 
 
 # The levels a bill of materials is followed down (L22 nested: "recurse (L22 applies to the inner PC too)"). Deeper,
