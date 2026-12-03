@@ -641,10 +641,10 @@ def guardar_override(
     audited with the optional `motivo`."""
     cambios = body.model_dump(include=body.model_fields_set - {"recordar_mapeo", "motivo"})
     try:
-        if "costo_unitario" in cambios:
+        # Always read (and lock) the fix's row first: the old cost the audit records is the one replaced.
+        costo_guardado = overrides_svc.costo_manual_de(db, linea_id)
+        if "costo_unitario" in cambios or costo_guardado is not None:
             costo_manual.exigir_permiso(db, usuario)
-        else:
-            _exigir_si_costo_manual(db, usuario, linea_id)
         linea = overrides_svc.guardar(db, linea_id, cambios, body.recordar_mapeo, usuario.id, body.motivo)
     except overrides_svc.LineaNoEncontrada as exc:
         raise api_error(404, ErrorCode.NOT_FOUND, "La línea no existe") from exc

@@ -2,7 +2,7 @@
 
 Área: Reportes
 Ruta: Reportes → Tienda Nube
-Permiso: Pedile a un administrador acceso al tablero de Tienda Nube (ventas_tn.ver_dashboard).
+Permiso: Pedile a un administrador acceso al tablero de Tienda Nube (ventas_tn.ver_dashboard). Cargar o cambiar a mano el costo de una operación pide además ventas.editar_costo (de entrada solo los administradores); sin ese permiso el costo se ve pero no se puede editar. Cada cambio de costo manual queda en la auditoría: quién, cuándo, la operación, el costo anterior y el nuevo.
 
 ## Para qué sirve
 
