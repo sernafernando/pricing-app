@@ -118,6 +118,7 @@ def pdf_a_retirar(db: Session, plan: operaciones.Plan, desde: date, hasta: date)
     tomadas = {(operaciones.EMPRESA_GBP, *d.clave) for d in plan.documentos}
     pdf = db.scalars(
         select(VentaFueraOperacion).where(
+            VentaFueraOperacion.empresa == operaciones.EMPRESA_GBP,
             VentaFueraOperacion.origen == ORIGEN_PDF,
             VentaFueraOperacion.fecha.between(max(desde, VIVO_DESDE), hasta),
         )
@@ -130,12 +131,11 @@ def overrides_en_juego(db: Session, plan: operaciones.Plan) -> int:
     claves = [d.clave for d in plan.ok]
     if not claves:
         return 0
-    return sum(
-        1
-        for o in db.scalars(
-            select(VentaFueraLineaOverride).where(VentaFueraLineaOverride.empresa == operaciones.EMPRESA_GBP)
+    return db.scalar(
+        select(func.count()).where(
+            OV.c.empresa == operaciones.EMPRESA_GBP,
+            tuple_(OV.c.tipo, OV.c.letra, OV.c.punto_venta, OV.c.numero).in_(claves),
         )
-        if (o.tipo, o.letra, o.punto_venta, o.numero) in set(claves)
     )
 
 
@@ -181,7 +181,15 @@ def imprimir(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> N
 def _respaldo(db: Session, desde: date, hasta: date) -> dict[str, Any]:
     """The PDF operations of the range, their lines and the manual fixes of their documents (the load may move a fix
     onto its GBP line, `operaciones._llevar_overrides`)."""
-    ops = db.execute(select(OP).where(OP.c.origen == ORIGEN_PDF, OP.c.fecha.between(desde, hasta))).mappings().all()
+    ops = (
+        db.execute(
+            select(OP).where(
+                OP.c.empresa == operaciones.EMPRESA_GBP, OP.c.origen == ORIGEN_PDF, OP.c.fecha.between(desde, hasta)
+            )
+        )
+        .mappings()
+        .all()
+    )
     ids = [op["id"] for op in ops]
     lineas = db.execute(select(LN).where(LN.c.operacion_id.in_(ids))).mappings().all() if ids else []
     claves = {(op["empresa"], op["tipo"], op["letra"], op["punto_venta"], op["numero"]) for op in ops}

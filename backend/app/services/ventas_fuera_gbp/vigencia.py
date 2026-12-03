@@ -11,5 +11,7 @@ from __future__ import annotations
 from datetime import date
 
 ORIGEN_GBP, ORIGEN_PDF = "gbp", "pdf"
+# The only company GBP loads live (comp_id 1); another company's PDF loads as always.
+EMPRESA_GBP = "GRUPO GAUSS SRL"
 # Owner L0212-gbp-9 e: the live data starts in October 2026 (backfill from 2026-10-01).
 VIVO_DESDE = date(2026, 10, 1)

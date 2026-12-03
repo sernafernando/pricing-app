@@ -45,7 +45,7 @@ from app.scripts import agregar_metricas_fuera_ml as cron_fuera
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 from app.services.ventas_fuera_gbp.guardia import descuadres
 from app.services.ventas_fuera_gbp.lineas import filas_de_documento
-from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP
+from app.services.ventas_fuera_gbp.vigencia import EMPRESA_GBP, ORIGEN_GBP
 from app.services.ventas_fuera_pdf.costo_erp import costos_unitarios
 from app.services.ventas_fuera_pdf.overrides import APLICADO, aplicar_en_carga
 from app.services.ventas_fuera_pdf.resolucion import ORIGEN_CODIGO, resolver
@@ -53,7 +53,6 @@ from app.services.ventas_fuera_pdf.resolucion import ORIGEN_CODIGO, resolver
 logger = logging.getLogger(__name__)
 
 # The company of GBP comp_id 1, as the PDF operations store it.
-EMPRESA_GBP = "GRUPO GAUSS SRL"
 # GBP `st_id` -> the PDF's "Cond. venta" (study §12: one-to-one over the 336 November PDF operations). Names as the PDF
 # prints them (cut at 12 characters) until the owner confirms the full ones.
 CONDICIONES_VENTA = {1: "01-Contado", 19: "02-Contado C", 22: "04-Mercado P", 26: "06-Tienda Nu", 27: "CHEQUE 30 D"}

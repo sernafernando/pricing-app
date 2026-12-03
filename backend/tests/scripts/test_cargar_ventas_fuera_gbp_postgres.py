@@ -178,3 +178,11 @@ def test_a_pdf_operation_of_a_document_left_out_by_a_check_is_not_retired(engine
 
     assert [d.estado for d in plan.documentos] == [vivo.NO_CUADRA]
     assert script.pdf_a_retirar(db, plan, DESDE, HASTA) == []
+
+
+def test_a_pdf_operation_of_another_company_is_never_retired(engine: Engine, db: Session) -> None:
+    """GGA: GBP loads live only GRUPO GAUSS SRL (comp 1); another company's PDF operations stay."""
+    _pdf_tn(engine)
+    _run(engine, "UPDATE ventas_fuera_operaciones SET empresa = 'OTRA EMPRESA SA'")
+
+    assert script.pdf_a_retirar(db, vivo.planificar(db, DESDE, HASTA), DESDE, HASTA) == []

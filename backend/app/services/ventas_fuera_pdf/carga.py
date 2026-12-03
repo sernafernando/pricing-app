@@ -44,7 +44,7 @@ from app.models.venta_fuera_pdf import (
     VentaFueraPdfCarga,
     VentaFueraPdfResumenDocumento,
 )
-from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, ORIGEN_PDF, VIVO_DESDE
+from app.services.ventas_fuera_gbp.vigencia import EMPRESA_GBP, ORIGEN_GBP, ORIGEN_PDF, VIVO_DESDE
 from app.services.ventas_fuera_pdf.costo_erp import combos_desglosados, costos_unitarios, precio_costo
 from app.services.ventas_fuera_pdf.overrides import aplicar_en_carga
 from app.services.ventas_fuera_pdf.parser import (
@@ -212,13 +212,22 @@ def _crear_operaciones(
         ).in_(claves),
     )
     # A live GBP operation is never replaced by a PDF (live-GBP slice 3, owner L0212-gbp-9 d: the PDF "queda para
-    # control"), and the PDF's copy of a document GBP already holds is not created. Once GBP loads live, the PDF only
+    # control"), and the PDF's copy of a document GBP already holds is not created. Once GBP loads live (only
+    # EMPRESA_GBP), that company's PDF only
     # controls the dates from VIVO_DESDE on: it neither creates nor replaces operations of those dates (a document the
     # por fuera scope leaves out, such as VENDEDOR TN or the ML series, never comes back through the PDF).
-    en_vivo = db.scalar(
-        select(VentaFueraOperacion.id)
-        .where(VentaFueraOperacion.origen == ORIGEN_GBP, VentaFueraOperacion.fecha >= VIVO_DESDE)
-        .limit(1)
+    en_vivo = (
+        db.scalar(
+            select(VentaFueraOperacion.id)
+            .where(
+                VentaFueraOperacion.empresa == EMPRESA_GBP,
+                VentaFueraOperacion.origen == ORIGEN_GBP,
+                VentaFueraOperacion.fecha >= VIVO_DESDE,
+            )
+            .limit(1)
+        )
+        if detallada.empresa == EMPRESA_GBP
+        else None
     )
     reemplazo = and_(
         VentaFueraOperacion.origen == ORIGEN_PDF,

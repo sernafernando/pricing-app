@@ -502,3 +502,19 @@ def test_once_gbp_loads_live_the_pdf_only_controls_the_live_dates(
         db.get(VentaFueraPdfCarga, resultado.carga_id).documentos,
         db.get(VentaFueraPdfCarga, resultado.carga_id).lineas,
     ) == (0, 0)
+
+
+def test_a_pdf_of_a_company_gbp_does_not_load_live_still_loads(
+    db: Session, detallada, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GGA: only the company GBP loads live turns its PDF into control; another company's PDF loads as always."""
+    from app.services.ventas_fuera_pdf import carga
+
+    monkeypatch.setattr(carga, "VIVO_DESDE", min(doc.fecha for doc in detallada.documentos))
+    monkeypatch.setattr(carga, "EMPRESA_GBP", "OTRA EMPRESA SA")
+    _gbp(db, detallada.documentos[0], numero=99999999)
+
+    resultado = _cargar(db, detallada)
+
+    assert len([op for op in _ops(db) if op.origen == "pdf"]) == len(detallada.documentos)
+    assert not any("en vivo desde GBP" in aviso for aviso in resultado.avisos)
