@@ -56,6 +56,7 @@ beforeEach(() => {
   api.get.mockImplementation((url, config) => {
     if (url === '/ml-metricas/board') return Promise.resolve({ data: answerFor(config?.params) });
     if (url === '/ml-metricas/board/vendedores') return Promise.resolve({ data: RESUMEN_VENDEDORES });
+    if (url === '/ml-metricas/board/clientes') return Promise.resolve({ data: CLIENTES });
     if (url === '/usuarios/pms') return Promise.resolve({ data: [] });
     return Promise.resolve({ data: {} });
   });
@@ -67,6 +68,8 @@ afterAll(resetTiendasOficiales);
 
 const RESUMEN_FILA = { operaciones: 1, unidades: 1, clientes: 1, consumidor_final_operaciones: 0, ventas_sin_iva: 100, ventas_con_iva: 121, costo: 50, total_gauss: 50, markup_pct: 100 };
 const RESUMEN_VENDEDORES = { rows: [{ ...RESUMEN_FILA, vendedor: 'Vendedora Uno' }], total: { ...RESUMEN_FILA, vendedor: null } };
+const CLIENTES = { rows: [], datos_desde: null, consumidor_final_operaciones: 0 };
+const clientesCalls = () => api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board/clientes');
 const resumenCalls = () => api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board/vendedores');
 const boardCalls = () => api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board');
 const lastBoardParams = () => boardCalls().at(-1)[1].params;
@@ -511,5 +514,29 @@ describe('MetricasML canal: Resumen por vendedor (vpf-vendedores-multi L1)', () 
     await screen.findByRole('group', { name: 'Canal' });
     expect(screen.queryByRole('group', { name: 'Vista' })).toBeNull();
     expect(screen.queryByRole('table', { name: 'Resumen por vendedor' })).toBeNull();
+  });
+});
+
+describe('MetricasML canal: Clientes (vpf-vendedores-multi PR2)', () => {
+  it('Por fuera shows one row per customer under the same filters, kept in the URL', async () => {
+    await renderAt('?canal=fuera&vendedores=Vendedora+Uno');
+    const vista = await screen.findByRole('group', { name: 'Vista' });
+    await userEvent.click(within(vista).getByRole('button', { name: 'Clientes' }));
+    expect(await screen.findByRole('table', { name: 'Clientes' })).toBeInTheDocument();
+    expect(clientesCalls().at(-1)[1].params).toMatchObject({ canal: 'fuera', vendedores: 'Vendedora Uno' });
+    expect(screen.queryByRole('region', { name: /^Tablero de/ })).toBeNull();
+    expect(location()).toContain('resumen=clientes');
+    await userEvent.click(within(vista).getByRole('button', { name: 'Detalle' }));
+    expect(screen.queryByRole('table', { name: 'Clientes' })).toBeNull();
+    expect(location()).not.toContain('resumen=');
+  });
+
+  it("a salesperson's row of Resumen por vendedor opens its customers", async () => {
+    await renderAt('?canal=fuera&resumen=vendedores');
+    await userEvent.click(await screen.findByRole('cell', { name: 'Vendedora Uno' }));
+    expect(await screen.findByRole('table', { name: 'Clientes' })).toBeInTheDocument();
+    expect(clientesCalls().at(-1)[1].params).toMatchObject({ vendedores: 'Vendedora Uno' });
+    expect(location()).toContain('resumen=clientes');
+    expect(location()).toContain('vendedores=Vendedora+Uno');
   });
 });

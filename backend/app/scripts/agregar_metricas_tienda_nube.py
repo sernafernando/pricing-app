@@ -36,6 +36,7 @@ from app.services.costo_si import deriva
 from app.services.ventas_fuera_gbp.lineas import fila_a_escribir, filas_de_lineas
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.models.pricing_constants import PricingConstants
+from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 
 # Constantes de filtrado para Tienda Nube
 SD_VENTAS = [1, 4, 21, 56]
@@ -79,6 +80,7 @@ def obtener_lineas_tienda_nube(db: Session, from_date, to_date, transacciones: O
     """
     item = costo_si_gbp.GBP_ITEM.format(t="tit")
     filtro = " AND tct.ct_transaction = ANY(:cts)" if transacciones is not None else ""
+    filtro += " AND " + documento_presente("tct")  # a document gone from GBP is not aggregated (study §7.2)
     query = text(f"""
     SELECT
         tit.it_transaction,

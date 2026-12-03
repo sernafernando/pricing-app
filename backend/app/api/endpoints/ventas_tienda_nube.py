@@ -16,6 +16,7 @@ from app.api.deps import get_current_user
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.ventas_fuera_gbp.listado import filas_listado
 from app.models.pricing_constants import PricingConstants
+from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
 
 router = APIRouter()
 
@@ -330,6 +331,7 @@ def get_ventas_tienda_nube_query():
 
     WHERE tct.ct_date BETWEEN :from_date AND :to_date
         AND tct.df_id IN ({DF_IDS_STR})
+        AND {documento_presente("tct")}
         AND (tit.item_id NOT IN ({ITEMS_EXCLUIDOS_STR}) OR tit.item_id IS NULL)
         AND COALESCE(tct.cust_id, tct.ws_cust_id) NOT IN ({CLIENTES_EXCLUIDOS_STR})
         AND tct.sd_id IN ({SD_IDS_STR})
@@ -473,6 +475,7 @@ def get_ventas_tienda_nube_stats(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN ganancia * signo ELSE 0 END), 0) as ganancia_con_costo
     FROM ventas_tienda_nube_metricas
     {where_clause}
+    AND {metrica_presente("ventas_tienda_nube_metricas")}
     GROUP BY GROUPING SETS (
         (),
         (sucursal),
@@ -535,10 +538,11 @@ def get_ventas_tienda_nube_stats(
     monto_limpio_total = monto_con_costo - comision_con_costo
 
     # Obtener listas completas de sucursales y vendedores disponibles (sin filtro)
-    sucursales_disponibles_query = """
+    sucursales_disponibles_query = f"""
     SELECT DISTINCT sucursal
     FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_tienda_nube_metricas")}
         AND sucursal IS NOT NULL
     ORDER BY sucursal
     """
@@ -549,10 +553,11 @@ def get_ventas_tienda_nube_stats(
         ).fetchall()
     ]
 
-    vendedores_disponibles_query = """
+    vendedores_disponibles_query = f"""
     SELECT DISTINCT vendedor
     FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_tienda_nube_metricas")}
         AND vendedor IS NOT NULL
     ORDER BY vendedor
     """
@@ -625,7 +630,7 @@ def get_operaciones_tn_desde_metricas(
         )""")
         params["search"] = f"%{search}%"
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join([*where_clauses, metrica_presente("m")])  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT
@@ -737,7 +742,7 @@ def get_operaciones_tn_count(
         )""")
         params["search"] = f"%{search}%"
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join([*where_clauses, metrica_presente("m")])  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT COUNT(*) as total
@@ -797,6 +802,7 @@ def get_ventas_tienda_nube_por_marca(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN ganancia * signo ELSE 0 END), 0) as ganancia_con_costo
     FROM ventas_tienda_nube_metricas
     {where_clause}
+    AND {metrica_presente("ventas_tienda_nube_metricas")}
     GROUP BY marca
     ORDER BY monto_con_costo DESC
     LIMIT :limit
@@ -874,6 +880,7 @@ def get_top_productos_tienda_nube(
         COUNT(*) as cantidad_operaciones
     FROM ventas_tienda_nube_metricas
     {where_clause}
+    AND {metrica_presente("ventas_tienda_nube_metricas")}
     GROUP BY item_id, codigo, descripcion, marca
     ORDER BY {order_column} DESC
     LIMIT :limit
@@ -907,7 +914,7 @@ def get_ventas_tienda_nube_por_categoria(
     Obtiene ventas de Tienda Nube agrupadas por categoría.
     Usa la tabla de métricas pre-calculadas para mayor performance.
     """
-    query = """
+    query = f"""
     SELECT
         categoria,
         COUNT(*) as total_ventas,
@@ -917,6 +924,7 @@ def get_ventas_tienda_nube_por_categoria(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN ganancia * signo ELSE 0 END), 0) as ganancia_con_costo
     FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+      AND {metrica_presente("ventas_tienda_nube_metricas")}
       AND categoria IS NOT NULL
     GROUP BY categoria
     ORDER BY monto_con_costo DESC
@@ -963,7 +971,9 @@ def get_ventas_tienda_nube_por_subcategoria(
         where_clauses.append("categoria = :categoria")
         params["categoria"] = categoria
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join(
+        [*where_clauses, metrica_presente("ventas_tienda_nube_metricas")]
+    )  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT
@@ -1233,9 +1243,10 @@ def get_metodos_pago_tn(
     from app.models.metodo_pago_tn import MetodoPagoTN
 
     # Obtener it_transactions del período desde la tabla de métricas
-    metricas_query = """
+    metricas_query = f"""
     SELECT it_transaction FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_tienda_nube_metricas")}
     """
     metricas_result = db.execute(
         text(metricas_query), {"from_date": from_date, "to_date": to_date + " 23:59:59"}
@@ -1438,10 +1449,11 @@ def get_overrides_tn(
     from app.models.venta_override import VentaTiendaNubeOverride
 
     # Primero obtener los it_transaction del período
-    query = text("""
+    query = text(f"""
         SELECT DISTINCT it_transaction
         FROM ventas_tienda_nube_metricas
         WHERE fecha_venta >= :from_date AND fecha_venta <= :to_date
+            AND {metrica_presente("ventas_tienda_nube_metricas")}
     """)
 
     result = db.execute(query, {"from_date": from_date, "to_date": to_date}).fetchall()

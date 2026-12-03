@@ -35,18 +35,23 @@ import json
 import logging
 import io
 from dataclasses import replace
+from decimal import Decimal
 from datetime import date, datetime, timedelta
-from typing import Annotated, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
+from typing import Annotated, Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import and_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.exceptions import api_error
 from app.core.database import get_background_db, get_db
+from app.models.tb_customer import TBCustomer
+from app.models.tb_fiscal_class import TBFiscalClass
+from app.models.tb_state import TBState
 from app.models.usuario import Usuario
 from app.schemas.costo_si import CostoSiPayload
 from app.services.costo_si import columna, lote
@@ -417,6 +422,78 @@ class VendedorResumenRow(BaseModel):
 class VendedoresResumenResponse(BaseModel):
     rows: List[VendedorResumenRow]
     total: VendedorResumenRow
+
+
+class ClienteRow(BaseModel):
+    """One customer of the "Clientes" view (vpf-vendedores-multi PR2). `costo`, `total_gauss` and `markup_pct` (the
+    board's `costo` basis, Costo D SI by default) are only present with the por fuera profit view. The customer data
+    comes from our GBP mirror (tb_customer), null when the customer is not in it."""
+
+    cliente: str
+    nombre: str
+    codigo: Optional[str] = None
+    vendedores: List[str]
+    unidades: float
+    compras: int
+    devoluciones_unidades: float
+    devoluciones_importe: float
+    devoluciones_importe_con_iva: float
+    ventas_sin_iva: float
+    ventas_con_iva: float
+    ticket_promedio: Optional[float] = None
+    variacion_pct: Optional[float] = None
+    primera_compra: Optional[date] = None
+    ultima_compra: Optional[date] = None
+    dias_sin_comprar: Optional[int] = None
+    frecuencia_dias: Optional[float] = None
+    atrasado: bool = False
+    condicion_venta: Optional[str] = None
+    condiciones_venta: List[str] = []
+    top_marcas: List[str] = []
+    top_rubros: List[str] = []
+    cuit: Optional[str] = None
+    condicion_iva: Optional[str] = None
+    razon_social: Optional[str] = None
+    localidad: Optional[str] = None
+    provincia: Optional[str] = None
+    telefono: Optional[str] = None
+    email: Optional[str] = None
+    lista_precios: Optional[str] = None
+    costo: Optional[float] = None
+    total_gauss: Optional[float] = None
+    markup_pct: Optional[float] = None
+
+
+class ClientesResponse(BaseModel):
+    rows: List[ClienteRow]
+    # The first loaded fuera document: first purchase and returns count from here.
+    datos_desde: Optional[date] = None
+    consumidor_final_operaciones: int
+
+
+class CompraLineaRow(BaseModel):
+    articulo: str
+    marca: Optional[str] = None
+    unidades: float
+    importe_sin_iva: float
+    importe_con_iva: float
+
+
+class CompraRow(BaseModel):
+    operacion_id: int
+    fecha: Optional[date] = None
+    # Type, letter, point of sale and number, as GBP prints it: "Fc A 0009-00070001".
+    documento: str
+    devolucion: bool
+    vendedor: Optional[str] = None
+    unidades: float
+    importe_sin_iva: float
+    importe_con_iva: float
+    lineas: List[CompraLineaRow]
+
+
+class ComprasClienteResponse(BaseModel):
+    compras: List[CompraRow]
 
 
 class GroupNodesResponse(BaseModel):
@@ -1191,6 +1268,175 @@ def get_board_vendedores(
         rows, total = b.fuera_por_vendedor()
     return VendedoresResumenResponse(
         rows=[_vendedor_row(r, can_see_margin) for r in rows], total=_vendedor_row(total, can_see_margin)
+    )
+
+
+def _ficha_clientes(db: Session, codigos: List[Optional[str]]) -> Dict[int, Any]:
+    """Our GBP mirror's data of the customers whose code is a GBP `cust_id`: CUIT, IVA condition (tb_fiscal_class),
+    razón social, city, province (tb_state), phone, email, price list."""
+    ids = sorted({int(c) for c in codigos if c and c.strip().isdigit()})
+    if not ids:
+        return {}
+    C, FC, ST = TBCustomer.__table__, TBFiscalClass.__table__, TBState.__table__
+    rows = db.execute(
+        select(
+            C.c.cust_id,
+            C.c.cust_taxnumber,
+            FC.c.fc_desc,
+            C.c.cust_name1,
+            C.c.cust_city,
+            ST.c.state_desc,
+            C.c.cust_phone1,
+            C.c.cust_cellphone,
+            C.c.cust_email,
+            C.c.prli_id,
+        )
+        .select_from(
+            C.outerjoin(FC, FC.c.fc_id == C.c.fc_id).outerjoin(
+                ST, and_(ST.c.state_id == C.c.state_id, ST.c.country_id == C.c.country_id)
+            )
+        )
+        .where(C.c.cust_id.in_(ids))
+    )
+    return {r.cust_id: r for r in rows}
+
+
+def _texto(value: Optional[str]) -> Optional[str]:
+    return value.strip() or None if value else None
+
+
+def _cliente_row(r: board.ClienteResumen, ficha: Optional[Any], today: date, can_see_margin: bool) -> ClienteRow:
+    frecuencia = None
+    if r.primera_compra and r.ultima_compra and r.compras_historicas >= 2:
+        frecuencia = round((r.ultima_compra - r.primera_compra).days / (r.compras_historicas - 1), 1)
+    dias = (today - r.ultima_compra).days if r.ultima_compra else None
+    variacion = (r.ventas_sin_iva - r.prev_ventas) / r.prev_ventas * 100 if r.prev_ventas > 0 else None
+    row = ClienteRow(
+        cliente=r.cliente,
+        nombre=r.nombre,
+        codigo=r.codigo,
+        vendedores=r.vendedores,
+        unidades=float(r.unidades),
+        compras=r.compras,
+        devoluciones_unidades=float(r.devoluciones_unidades),
+        devoluciones_importe=round_money(r.devoluciones_importe),
+        devoluciones_importe_con_iva=round_money(r.devoluciones_importe_con_iva),
+        ventas_sin_iva=round_money(r.ventas_sin_iva),
+        ventas_con_iva=round_money(r.ventas_con_iva),
+        ticket_promedio=round_money(r.ventas_sin_iva / r.compras) if r.compras else None,
+        variacion_pct=round_pp(variacion) if variacion is not None else None,
+        primera_compra=r.primera_compra,
+        ultima_compra=r.ultima_compra,
+        dias_sin_comprar=dias,
+        frecuencia_dias=frecuencia,
+        atrasado=frecuencia is not None and dias is not None and dias > frecuencia,
+        condicion_venta=r.condiciones[0] if r.condiciones else None,
+        condiciones_venta=r.condiciones,
+        top_marcas=r.top_marcas,
+        top_rubros=r.top_rubros,
+        cuit=_texto(ficha.cust_taxnumber) if ficha else None,
+        condicion_iva=_texto(ficha.fc_desc) if ficha else None,
+        razon_social=_texto(ficha.cust_name1) if ficha else None,
+        localidad=_texto(ficha.cust_city) if ficha else None,
+        provincia=_texto(ficha.state_desc) if ficha else None,
+        telefono=(_texto(ficha.cust_phone1) or _texto(ficha.cust_cellphone)) if ficha else None,
+        email=_texto(ficha.cust_email) if ficha else None,
+        lista_precios=f"Lista {ficha.prli_id}" if ficha and ficha.prli_id is not None else None,
+    )
+    if can_see_margin:
+        markup = board.markup_of(r.total_gauss, r.costo)
+        row.costo = round_money(r.costo)
+        row.total_gauss = round_money(r.total_gauss)
+        row.markup_pct = round_pp(markup) if markup is not None else None
+    return row
+
+
+@router.get("/board/clientes", response_model=ClientesResponse, response_model_exclude_unset=True)
+def get_board_clientes(
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> ClientesResponse:
+    """The "Clientes" view of Ventas por fuera (vpf-vendedores-multi PR2, Daniela D1; L5, L6, L9), read-only: one row
+    per customer of the fuera lines the board keeps under the same filters and permissions -- units net of returns,
+    Venta sin and con IVA, purchases, returns, average ticket, change vs the previous period, top brands and
+    categories, GBP's "Cond. venta" of its last purchase --, its history over every loaded document (first and last
+    purchase, days between purchases, days since the last one, late for its rhythm), and its data from our GBP mirror
+    (CUIT, IVA condition, razón social, city, province, phone, email, price list). Cost, Total Gauss and markup on the
+    board's `costo` basis are sent ONLY with the por fuera profit view (`ventas_fuera.ver_ganancia`): without it the
+    keys are absent. Consumidor final is no customer: its documents are counted apart. Por fuera only: 422 with
+    canal=ml."""
+    if f.canal == "ml":
+        raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    can_see_margin = _can_see_margin(db, current_user, "fuera")
+    f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        rows, desde, cf = b.fuera_por_cliente()
+    fichas = _ficha_clientes(db, [r.codigo for r in rows])
+    today = board.today_business()
+
+    def ficha(codigo: Optional[str]) -> Optional[Any]:
+        return fichas.get(int(codigo)) if codigo and codigo.strip().isdigit() else None
+
+    return ClientesResponse(
+        rows=[_cliente_row(r, ficha(r.codigo), today, can_see_margin) for r in rows],
+        datos_desde=desde,
+        consumidor_final_operaciones=cf,
+    )
+
+
+@router.get("/board/clientes/compras", response_model=ComprasClienteResponse)
+def get_board_cliente_compras(
+    cliente: str = Query(
+        ..., min_length=3, max_length=200, description="The customer's key from /board/clientes (`cliente`: c:<code>)"
+    ),
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> ComprasClienteResponse:
+    """A customer's purchases of the "Clientes" view (Daniela D1: what it bought, how much and when), read-only: its
+    documents of the period among the fuera lines the board keeps under the same filters and permissions, newest
+    first, each with its products (article, brand, units, Venta without and with VAT). A credit note is a return, its
+    figures negative. No cost or margin. Por fuera only: 422 with canal=ml."""
+    if f.canal == "ml":
+        raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        compras = b.fuera_compras_cliente(cliente)
+
+    def total(compra: board.CompraCliente, name: str) -> float:
+        return round_money(sum((getattr(line, name) for line in compra.lineas), Decimal("0")))
+
+    return ComprasClienteResponse(
+        compras=[
+            CompraRow(
+                operacion_id=c.operacion_id,
+                fecha=c.fecha,
+                documento=c.documento,
+                devolucion=c.devolucion,
+                vendedor=c.vendedor,
+                unidades=float(sum((line.unidades for line in c.lineas), Decimal("0"))),
+                importe_sin_iva=total(c, "importe_sin_iva"),
+                importe_con_iva=total(c, "importe_con_iva"),
+                lineas=[
+                    CompraLineaRow(
+                        articulo=line.articulo,
+                        marca=line.marca,
+                        unidades=float(line.unidades),
+                        importe_sin_iva=round_money(line.importe_sin_iva),
+                        importe_con_iva=round_money(line.importe_con_iva),
+                    )
+                    for line in c.lineas
+                ],
+            )
+            for c in compras
+        ]
     )
 
 

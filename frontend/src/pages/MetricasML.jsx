@@ -39,6 +39,7 @@ import MetricasEnviosPanel from '../components/metricasMl/MetricasEnviosPanel';
 import BoardTable, { BOARD_SORT_KEYS } from '../components/metricasMl/BoardTable';
 import VendedorFilter from '../components/metricasMl/VendedorFilter';
 import VendedoresResumen from '../components/metricasMl/VendedoresResumen';
+import ClientesResumen from '../components/metricasMl/ClientesResumen';
 import SubirPdfModal from '../components/ventasFueraPdf/SubirPdfModal';
 import { appendPage } from '../utils/appendPage';
 import { PAGE_SIZE_OPTIONS } from './ventasMlTableHelpers';
@@ -68,6 +69,7 @@ import {
   readMetricasUrl,
   sortOnGroupChange,
   writeMetricasUrl,
+  RESUMEN_CLIENTES,
   RESUMEN_VENDEDORES,
 } from '../utils/metricasMlUrl';
 import { nodeId } from '../utils/metricasMlLevels';
@@ -144,11 +146,13 @@ const PERIOD_LABELS = {
   mesActual: 'mes',
   '3m': '3M',
 };
-// Por fuera's views: the board's rows, or "Resumen por vendedor".
+// Por fuera's views: the board's rows, "Resumen por vendedor" or "Clientes".
 const VISTA_OPTIONS = [
   { value: '', label: 'Detalle' },
   { value: RESUMEN_VENDEDORES, label: 'Por vendedor' },
+  { value: RESUMEN_CLIENTES, label: 'Clientes' },
 ];
+const VISTA_NOMBRES = { [RESUMEN_VENDEDORES]: 'Resumen por vendedor', [RESUMEN_CLIENTES]: 'Clientes' };
 const GROUP_OPTIONS = [
   { value: 'product', label: 'Producto' },
   { value: 'publication', label: 'Publicación' },
@@ -849,17 +853,26 @@ export default function MetricasML() {
 
   // The filter controls, built once: the desktop bands and the phone's filter sheet show these same elements, so
   // both screens filter exactly alike.
-  // Por fuera only: the board's rows or one row per salesperson under the same filters (vpf-vendedores-multi L1).
-  const porVendedor = esFuera && resumen === RESUMEN_VENDEDORES;
+  // Por fuera only: the board's rows, one row per salesperson (vpf-vendedores-multi L1) or one per customer (PR2),
+  // under the same filters.
+  const vista = esFuera && VISTA_NOMBRES[resumen] ? resumen : '';
+  const porVendedor = vista === RESUMEN_VENDEDORES;
   const vistaControl = esFuera && (
     <SegmentedControl
       label="Vista"
       options={VISTA_OPTIONS}
-      value={porVendedor ? RESUMEN_VENDEDORES : ''}
+      value={vista}
       onChange={setResumen}
     />
   );
-  const resumenVendedores = porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} />;
+  // A salesperson's row opens its customers.
+  const verClientes = (vendedor) => {
+    withReset(setVendedores)([vendedor]);
+    setResumen(RESUMEN_CLIENTES);
+  };
+  const resumenVendedores =
+    (porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} onVendedor={verClientes} />) ||
+    (vista === RESUMEN_CLIENTES && <ClientesResumen params={filterParams} costo={costo} conIva={conIva} />);
   const groupControl = (
     <SegmentedControl
       label="Agrupar por"
@@ -1408,9 +1421,9 @@ export default function MetricasML() {
 
       {vistaControl && <div className={styles.vistaBar}>{vistaControl}</div>}
 
-      {porVendedor && <section className={styles.tableCard} aria-label="Resumen por vendedor">{resumenVendedores}</section>}
+      {vista && <section className={styles.tableCard} aria-label={VISTA_NOMBRES[vista]}>{resumenVendedores}</section>}
 
-      {!porVendedor && (
+      {!vista && (
       <section className={styles.tableCard} aria-label={`Tablero de ${noun}`} aria-busy={loading}>
         <div ref={tableScrollerRef} className={styles.tableScroll} data-table-scroll>
           <BoardTable

@@ -66,9 +66,10 @@ function ordenar(rows, sort) {
  * the page keeps (`params` = the board's own filters, `GET /ml-metricas/board/vendedores`), sortable by any column,
  * with the total (the board's totals; customers counted once) as its last row. Cost, Total Gauss and markup are on the
  * page's cost basis (`costo`), shown only when the backend sends them (the por fuera profit view). Venta follows the
- * page's "Con IVA" switch (`conIva`): without VAT by default.
+ * page's "Con IVA" switch (`conIva`): without VAT by default. A salesperson's row calls `onVendedor(name)` (the page
+ * opens its customers).
  */
-export default function VendedoresResumen({ params, costo, conIva = false }) {
+export default function VendedoresResumen({ params, costo, conIva = false, onVendedor }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
   const [sort, setSort] = useState(() => ({ key: ventaKey(conIva), dir: 'desc' }));
@@ -115,6 +116,7 @@ export default function VendedoresResumen({ params, costo, conIva = false }) {
       getRowKey={(row) => row.key}
       sort={sort}
       onSort={onSort}
+      onRowClick={onVendedor && ((row) => row.key !== TOTAL && onVendedor(row.vendedor))}
       ariaLabel="Resumen por vendedor"
       emptyMessage="Sin ventas por fuera en el período"
     />
