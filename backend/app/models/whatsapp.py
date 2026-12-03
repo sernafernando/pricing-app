@@ -5,6 +5,7 @@ from __future__ import annotations
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -57,10 +59,30 @@ class WhatsappChat(Base):
     last_inbound_at = Column(DateTime(timezone=True), nullable=True)
     last_outbound_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # The GBP customer (company 1) it is linked to, how and by whom (PR3, owner L13).
+    cust_id = Column(Integer, nullable=True, index=True)
+    link_source = Column(String(10), nullable=True)  # phone | cuit | dni | manual
+    linked_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    linked_at = Column(DateTime(timezone=True), nullable=True)
+    # pendiente | vinculado | prospecto | no_cliente; `interno` is derived from WhatsappNumeroInterno (owner L15, L18).
+    link_status = Column(String(16), nullable=False, server_default="pendiente", index=True)
+    link_status_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    link_status_at = Column(DateTime(timezone=True), nullable=True)
+    link_status_note = Column(String(200), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("phone_id", "chat_key", name="uq_whatsapp_chats_phone_key"),
         Index("ix_whatsapp_chats_peer_phone", "peer_phone"),
+        CheckConstraint(
+            "link_status IN ('pendiente', 'vinculado', 'prospecto', 'no_cliente')", name="ck_whatsapp_chats_link_status"
+        ),
+        CheckConstraint(
+            "link_source IS NULL OR link_source IN ('phone', 'cuit', 'dni', 'manual')",
+            name="ck_whatsapp_chats_link_source",
+        ),
+        CheckConstraint(
+            "(link_status = 'vinculado') = (cust_id IS NOT NULL)", name="ck_whatsapp_chats_vinculado_cliente"
+        ),
     )
 
 
@@ -92,3 +114,18 @@ class WhatsappMessage(Base):
         Index("ix_whatsapp_messages_chat_ts", "chat_id", "ts"),
         Index("ix_whatsapp_messages_phone_ts", "phone_id", "ts"),
     )
+
+
+class WhatsappNumeroInterno(Base):
+    """A phone of our own staff or areas (owner L18/L19): its chats are `interno`, never linked to a customer nor
+    counted in customer metrics. Edited from Pricing (`whatsapp.config`); seeded from a local file, never from git."""
+
+    __tablename__ = "whatsapp_numeros_internos"
+
+    id = Column(Integer, primary_key=True)
+    # WhatsApp's full digits (549 + area code + number): a chat is internal when its peer_phone is exactly this.
+    phone = Column(String(20), nullable=False, unique=True)
+    label = Column(String(100), nullable=False)
+    active = Column(Boolean, nullable=False, default=True, server_default=true())
+    created_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

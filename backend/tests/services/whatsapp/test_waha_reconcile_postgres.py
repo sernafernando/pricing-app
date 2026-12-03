@@ -34,6 +34,8 @@ def sessions():
         conn.execute(text(f"CREATE SCHEMA {schema}"))
     eng = create_engine(POSTGRES_TEST_URL, connect_args={"options": f"-csearch_path={schema}"})
     _restore_pristine_pg_types(TABLES)
+    with eng.begin() as conn:  # the chat's linked_by / link_status_by point at a user (20261213_whatsapp_vinculos)
+        conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
     WhatsappPhone.metadata.create_all(eng, tables=TABLES)
     factory = sessionmaker(bind=eng)
 

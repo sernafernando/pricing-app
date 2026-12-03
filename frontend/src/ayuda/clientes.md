@@ -14,7 +14,7 @@ Esta pantalla no oculta botones según permisos: quien tiene acceso ve todas las
 
 Al entrar ves el título **Clientes** y, si hay resultados, un contador con el total de clientes.
 
-1. Buscá por nombre, CUIT, email, ciudad o número de cliente en el buscador Buscar por nombre, CUIT, email, ciudad o N° cliente....
+1. Buscá por nombre, CUIT o DNI (con o sin puntos, guiones o espacios; un DNI también encuentra el CUIT que lo contiene), dirección, email, ciudad o número de cliente en el buscador Buscar por nombre, CUIT/DNI, dirección, email, ciudad o N° cliente.... El **Exportar** a Excel usa la misma búsqueda.
 2. Afiná con los filtros de **Provincia**, Cond. Fiscal, **Sucursal** y **Vendedor**.
 3. Si necesitás más opciones, abrí **Avanzados**.
 4. Hacé clic sobre el nombre de un cliente para abrir su ficha completa.

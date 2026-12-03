@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
+import VincularWhatsapp from './VincularWhatsapp';
 import styles from './ClienteContacto.module.css';
 
 const FUENTES = { gbp: 'GBP', manual: 'Manual', whatsapp: 'WhatsApp' };
@@ -97,8 +98,8 @@ function Vendedor({ cust, vendedor, puedeAsignar, guardar, guardando }) {
  * A customer's phones, emails and vendedor in the Clientes detail (vpf-vendedores-multi PR3). GBP's values come first
  * and win; ours (typed here or from a WhatsApp chat) are kept in Pricing, never in GBP, and listed after them with
  * their source. Adding/removing ours needs `clientes.editar_contacto`; the vendedor can be assigned
- * (`clientes.asignar_vendedor`) only when GBP's is generic or empty. Each write answers the customer's effective data,
- * handed to `onChange`.
+ * (`clientes.asignar_vendedor`) only when GBP's is generic or empty. With `whatsapp.vincular`, a WhatsApp chat number
+ * is linked from here too (linker A). Each write answers the customer's effective data, handed to `onChange`.
  */
 export default function ClienteContacto({ row, onChange }) {
   const { tienePermiso } = usePermisos();
@@ -166,6 +167,7 @@ export default function ClienteContacto({ row, onChange }) {
           {error}
         </p>
       )}
+      {tienePermiso('whatsapp.vincular') && <VincularWhatsapp cust={cust} onChange={onChange} />}
     </div>
   );
 }

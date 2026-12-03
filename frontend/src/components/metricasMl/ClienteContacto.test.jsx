@@ -146,4 +146,20 @@ describe('ClienteContacto', () => {
     expect(screen.getByText('Sin datos de GBP para este cliente')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Agregar' })).toBeNull();
   });
+
+  it('offers the WhatsApp linker only with whatsapp.vincular, and takes its answer', async () => {
+    const { unmount } = render(<ClienteContacto row={ROW} onChange={vi.fn()} />);
+    expect(screen.queryByRole('searchbox', { name: 'Buscar número o nombre de WhatsApp' })).toBeNull();
+    unmount();
+    perms.granted = ['whatsapp.vincular'];
+    const datos = { telefonos: [...ROW.telefonos, { id: 9, valor: '+5491100000001', fuente: 'whatsapp' }], emails: ROW.emails, vendedor: generico };
+    api.get.mockResolvedValue({ data: [{ chat_id: 1, telefono: '5491100000001', nombre: 'José', telefono_whatsapp: 'Ventas', estado: 'pendiente' }] });
+    api.post.mockResolvedValue({ data: { numero: {}, cliente: datos } });
+    const onChange = vi.fn();
+    render(<ClienteContacto row={ROW} onChange={onChange} />);
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar número o nombre de WhatsApp' }), 'jose');
+    await userEvent.click(await screen.findByRole('button', { name: 'Vincular +5491100000001' }));
+    expect(api.post).toHaveBeenCalledWith('/whatsapp/chats/1/vincular', { cust_id: 100 });
+    expect(onChange).toHaveBeenCalledWith(datos);
+  });
 });

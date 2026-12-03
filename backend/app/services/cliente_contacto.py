@@ -26,6 +26,7 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
+from app.services.telefonos import normalizar as normalizar_telefono
 
 COMP_ID = 1
 # GBP's placeholder vendedores (owner L14: "Vendedor ML", "Vendedor Web", "VENDEDOR TN"): a customer with one of
@@ -74,15 +75,11 @@ class DatosCliente:
 
 
 def normalizar(tipo: str, valor: str) -> str:
-    """The comparable form of a value: an email lowercased; a phone's digits with the country/trunk prefixes dropped
-    (`549`/`54` + 10 digits, `0` + 10 digits), as the WhatsApp linking compares them."""
+    """The comparable form of a value: an email lowercased; a phone as the Anura calls and the WhatsApp chats compare
+    it (`services.telefonos`: country/trunk prefixes and an old `15` dropped)."""
     if tipo == "email":
         return valor.strip().lower()
-    digits = re.sub(r"\D", "", valor)
-    for prefix in ("549", "54", "0"):
-        if digits.startswith(prefix) and len(digits) == len(prefix) + 10:
-            return digits[len(prefix) :]
-    return digits
+    return normalizar_telefono(valor)
 
 
 def texto(value: Optional[str]) -> Optional[str]:
@@ -196,7 +193,8 @@ def vendedores_asignables(db: Session) -> List[Tuple[int, str]]:
     return sorted(((r.sm_id, texto(r.sm_name) or f"Vendedor {r.sm_id}") for r in rows), key=lambda v: v[1].lower())
 
 
-def _cliente(db: Session, cust_id: int) -> TBCustomer:
+def cliente_existente(db: Session, cust_id: int) -> TBCustomer:
+    """The GBP customer (company 1), else ContactoError 404."""
     cliente = db.scalar(select(TBCustomer).where(TBCustomer.comp_id == COMP_ID, TBCustomer.cust_id == cust_id))
     if cliente is None:
         raise ContactoError("Cliente no encontrado", status=404)
@@ -218,10 +216,10 @@ def _auditar(
 
 
 def agregar_contacto(
-    db: Session, cust_id: int, tipo: str, valor: str, usuario_id: int, fuente: str = "manual"
+    db: Session, cust_id: int, tipo: str, valor: str, usuario_id: int, fuente: str = "manual", commit: bool = True
 ) -> ClienteContacto:
     """Add a phone or email to a GBP customer (ours; GBP untouched). Refused when invalid or already there (GBP's or
-    ours, normalized). Audited. Commits."""
+    ours, normalized). Audited. Commits, unless `commit` is False (a caller's larger change, e.g. a WhatsApp link)."""
     if tipo not in TIPOS:
         raise ContactoError("Tipo de contacto inválido")
     if fuente not in FUENTES:
@@ -232,7 +230,7 @@ def agregar_contacto(
         raise ContactoError("El email no es válido")
     if tipo == "telefono" and len(clave) < 8:
         raise ContactoError("El teléfono necesita al menos 8 dígitos")
-    _cliente(db, cust_id)
+    cliente_existente(db, cust_id)
     datos = datos_clientes(db, [cust_id])[cust_id]
     existentes = datos.telefonos if tipo == "telefono" else datos.emails
     if any(normalizar(tipo, c.valor) == clave for c in existentes):
@@ -255,13 +253,14 @@ def agregar_contacto(
         None,
         {"contacto_id": contacto.id, "tipo": tipo, "valor": valor, "fuente": fuente},
     )
-    db.commit()
+    if commit:
+        db.commit()
     return contacto
 
 
 def borrar_contacto(db: Session, cust_id: int, contacto_id: int, usuario_id: int) -> None:
     """Remove one of our contacts of the customer (kept as removed). GBP's cannot be removed here. Audited. Commits."""
-    _cliente(db, cust_id)
+    cliente_existente(db, cust_id)
     contacto = db.scalar(
         select(ClienteContacto).where(
             ClienteContacto.id == contacto_id,
@@ -295,7 +294,7 @@ def asignar_vendedor(db: Session, cust_id: int, sm_id: Optional[int], usuario_id
     """Assign (or with None, remove) the Pricing vendedor of a customer whose GBP vendedor is generic or empty. The
     vendedor must be an enabled person (not a generic placeholder). Removing is always allowed, so an assignment left
     from when GBP's was generic can be cleared. Audited with the previous one. Commits."""
-    cliente = _cliente(db, cust_id)
+    cliente = cliente_existente(db, cust_id)
     # A real GBP vendedor wins; an assignment left from when GBP's was generic can still be removed.
     if sm_id is not None and cliente.sm_id and cliente.sm_id not in VENDEDORES_GENERICOS:
         raise ContactoError("El cliente ya tiene vendedor en GBP: se cambia en GBP", status=409)

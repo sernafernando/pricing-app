@@ -21,6 +21,7 @@ from app.models.tb_state import TBState
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_branch import TBBranch
 from app.models.tb_salesman import TBSalesman
+from app.services.clientes_busqueda import condicion_busqueda
 
 
 router = APIRouter(prefix="/clientes", tags=["Clientes"])
@@ -137,7 +138,10 @@ def obtener_campos_disponibles(current_user: Usuario = Depends(get_current_user)
 def listar_clientes(
     page: int = Query(1, ge=1, description="Número de página"),
     page_size: int = Query(50, ge=1, le=1000, description="Cantidad de registros por página"),
-    search: Optional[str] = Query(None, description="Buscar por nombre, CUIT, email o ciudad"),
+    search: Optional[str] = Query(
+        None,
+        description="Buscar por nombre, razón social, CUIT/DNI (con o sin puntos), email, ciudad, dirección o código",
+    ),
     state_id: Optional[int] = Query(None, description="Filtrar por provincia"),
     fc_id: Optional[int] = Query(None, description="Filtrar por condición fiscal"),
     bra_id: Optional[int] = Query(None, description="Filtrar por sucursal"),
@@ -197,14 +201,7 @@ def listar_clientes(
 
     # Aplicar filtros
     if search:
-        search_filter = or_(
-            TBCustomer.cust_name.ilike(f"%{search}%"),
-            TBCustomer.cust_name1.ilike(f"%{search}%"),
-            TBCustomer.cust_taxnumber.ilike(f"%{search}%"),
-            TBCustomer.cust_email.ilike(f"%{search}%"),
-            TBCustomer.cust_city.ilike(f"%{search}%"),
-        )
-        query = query.filter(search_filter)
+        query = query.filter(condicion_busqueda(search))
 
     if state_id is not None:
         query = query.filter(TBCustomer.state_id == state_id)
@@ -438,14 +435,7 @@ def exportar_clientes(
 
     # Aplicar los mismos filtros que en listar_clientes
     if export_request.search:
-        search_filter = or_(
-            TBCustomer.cust_name.ilike(f"%{export_request.search}%"),
-            TBCustomer.cust_name1.ilike(f"%{export_request.search}%"),
-            TBCustomer.cust_taxnumber.ilike(f"%{export_request.search}%"),
-            TBCustomer.cust_email.ilike(f"%{export_request.search}%"),
-            TBCustomer.cust_city.ilike(f"%{export_request.search}%"),
-        )
-        query = query.filter(search_filter)
+        query = query.filter(condicion_busqueda(export_request.search))
 
     if export_request.state_id is not None:
         query = query.filter(TBCustomer.state_id == export_request.state_id)

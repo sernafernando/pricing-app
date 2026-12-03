@@ -236,7 +236,7 @@ from app.models.costo_si import (
 )
 from app.models.ml_costo_si import MlCostoSiDirty, MlOrderItemCostoBackup
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
-from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappNumeroInterno, WhatsappPhone
 from app.models.sell_in import (
     SellInBonoConsumo,
     SellInBonoDirty,
@@ -629,6 +629,7 @@ __all__ = [
     "WebTransferenciaEstado",
     "WhatsappChat",
     "WhatsappMessage",
+    "WhatsappNumeroInterno",
     "WhatsappPhone",
     "AnuraCredencial",
     "AnuraLlamada",

@@ -95,6 +95,11 @@ class TipoAccion(str, enum.Enum):
     CLIENTE_CONTACTO_AGREGADO = "cliente_contacto_agregado"
     CLIENTE_CONTACTO_BORRADO = "cliente_contacto_borrado"
     CLIENTE_VENDEDOR_ASIGNADO = "cliente_vendedor_asignado"
+    # WhatsApp (WAHA stage 1 PR3): item_id = the chat id or the internal number id
+    WHATSAPP_CHAT_ESTADO = "whatsapp_chat_estado"
+    WHATSAPP_INTERNO_AGREGADO = "whatsapp_interno_agregado"
+    WHATSAPP_INTERNO_EDITADO = "whatsapp_interno_editado"
+    WHATSAPP_INTERNO_BORRADO = "whatsapp_interno_borrado"
 
 
 class Auditoria(Base):

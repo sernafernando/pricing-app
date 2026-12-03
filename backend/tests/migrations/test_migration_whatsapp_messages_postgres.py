@@ -96,12 +96,28 @@ def test_it_chains_on_the_previous_head_of_its_merge_order() -> None:
     )
 
 
+# Columns a later migration adds to these tables (20261213_whatsapp_vinculos: a chat's customer link and state).
+_ADDED_LATER = {
+    "whatsapp_chats": {
+        "cust_id",
+        "link_source",
+        "linked_by",
+        "linked_at",
+        "link_status",
+        "link_status_by",
+        "link_status_at",
+        "link_status_note",
+    }
+}
+
+
 def test_upgrade_creates_the_three_tables_matching_the_models(engine) -> None:
     _run(engine, "upgrade")
     assert set(_MODELS) <= _tables(engine)
     for table, model in _MODELS.items():
         db_columns = {c["name"]: c for c in inspect(engine).get_columns(table)}
-        model_columns = {c.name: c for c in model.__table__.columns}
+        later = _ADDED_LATER.get(table, set())
+        model_columns = {c.name: c for c in model.__table__.columns if c.name not in later}
         assert set(db_columns) == set(model_columns), table
         for name, column in model_columns.items():
             assert db_columns[name]["nullable"] == (column.nullable and not column.primary_key), f"{table}.{name}"
