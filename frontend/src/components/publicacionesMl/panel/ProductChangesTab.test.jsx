@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import ProductChangesTab from './ProductChangesTab';
+import ProductChangesTab, { PAGE_SIZE } from './ProductChangesTab';
 import { productosAPI } from '../../../services/api';
 
 vi.mock('../../../services/api', () => ({
@@ -45,7 +45,7 @@ describe('each change', () => {
     renderTab();
     const card = await screen.findByRole('article');
 
-    expect(productosAPI.auditoria).toHaveBeenCalledWith(4101);
+    expect(productosAPI.auditoria).toHaveBeenCalledWith(4101, { limit: PAGE_SIZE, offset: 0 });
     expect(card).toHaveTextContent('Precio Clásica');
     expect(card).toHaveTextContent('Ana Pérez');
     expect(card).toHaveTextContent('ana@example.com');
@@ -116,7 +116,7 @@ describe('the tab', () => {
     productosAPI.auditoria.mockRejectedValueOnce(httpError(500));
     const user = userEvent.setup();
     renderTab();
-    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar el historial de cambios.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar la auditoría.');
     await user.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByRole('article')).toBeInTheDocument();
     expect(productosAPI.auditoria).toHaveBeenCalledTimes(2);
@@ -125,6 +125,76 @@ describe('the tab', () => {
   it('a 403 names the permission', async () => {
     productosAPI.auditoria.mockRejectedValue(httpError(403));
     renderTab();
-    expect(await screen.findByRole('alert')).toHaveTextContent('No tenés permiso para ver el historial de cambios.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No tenés permiso para ver la auditoría.');
+  });
+});
+
+describe('paging, filters and scope (auditoria-pestana S1-S4)', () => {
+  const page = (from, n) => Array.from({ length: n }, (_, i) => entry({ id: from + i }));
+
+  it('a full page offers "Ver más", which brings the next page after the loaded ones', async () => {
+    productosAPI.auditoria
+      .mockResolvedValueOnce({ data: page(1, PAGE_SIZE) })
+      .mockResolvedValueOnce({ data: page(PAGE_SIZE + 1, 3) });
+    const user = userEvent.setup();
+    renderTab();
+    expect(await screen.findAllByRole('article')).toHaveLength(PAGE_SIZE);
+
+    await user.click(screen.getByRole('button', { name: 'Ver más' }));
+
+    expect(await screen.findAllByRole('article')).toHaveLength(PAGE_SIZE + 3);
+    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE, offset: PAGE_SIZE });
+    expect(screen.queryByRole('button', { name: 'Ver más' })).not.toBeInTheDocument();
+  });
+
+  it('a short page has no "Ver más"', async () => {
+    renderTab();
+    await screen.findByRole('article');
+    expect(screen.queryByRole('button', { name: 'Ver más' })).not.toBeInTheDocument();
+  });
+
+  it('the kind filter narrows the loaded changes to one kind of change', async () => {
+    productosAPI.auditoria.mockResolvedValue({
+      data: [entry({ id: 2, tipo_accion: 'activar_rebate' }), entry({ id: 1 })],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findAllByRole('article');
+
+    await user.selectOptions(screen.getByLabelText('Tipo de cambio'), 'activar_rebate');
+
+    const cards = screen.getAllByRole('article');
+    expect(cards.map((card) => card.querySelector('h4').textContent)).toEqual(['Activar rebate']);
+  });
+
+  it('a bulk change says so and how many products it reached', async () => {
+    productosAPI.auditoria.mockResolvedValue({
+      data: [entry({ tipo_accion: 'modificacion_masiva', es_masivo: true, productos_afectados: 1250 })],
+    });
+    renderTab();
+    expect(await screen.findByRole('article')).toHaveTextContent('Masivo (1.250 productos)');
+  });
+
+  it('in a publication, "Solo esta publicación" asks for the rows naming it, and back to the whole product', async () => {
+    const user = userEvent.setup();
+    render(<ProductChangesTab productItemId={4101} mla="MLA123" />);
+    await screen.findByRole('article');
+    expect(screen.getByRole('button', { name: 'Todo el producto' })).toHaveAttribute('aria-pressed', 'true');
+    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE, offset: 0 });
+
+    await user.click(screen.getByRole('button', { name: 'Solo esta publicación' }));
+    await screen.findByRole('article');
+    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE, offset: 0, mla: 'MLA123' });
+    expect(screen.getByRole('button', { name: 'Solo esta publicación' })).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Todo el producto' }));
+    await screen.findByRole('article');
+    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE, offset: 0 });
+  });
+
+  it('a product without a publication has no scope chips', async () => {
+    renderTab();
+    await screen.findByRole('article');
+    expect(screen.queryByRole('button', { name: 'Solo esta publicación' })).not.toBeInTheDocument();
   });
 });

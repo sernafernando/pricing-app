@@ -6,7 +6,7 @@
  * never the live Mercado Libre one.
  */
 import { useEffect, useState } from 'react';
-import api, { productosAPI } from '../../services/api';
+import { productosAPI } from '../../services/api';
 import { Field, Fields, Section } from '../publicacionesMl/panel/PanelParts';
 import ProductPurchases from '../publicacionesMl/panel/ProductPurchases';
 import PublicationStatusPill from '../publicacionesMl/PublicationStatusPill';
@@ -17,7 +17,7 @@ import { SugeridoCell } from './SugeridoCell';
 import { GremioCell } from './GremioCell';
 import { WebTransfCell } from './WebTransfCell';
 import { AccionesCell } from './AccionesCell';
-import { HistorialCambios } from './HistorialCambios';
+import ProductChangesTab from '../publicacionesMl/panel/ProductChangesTab';
 import { COLORES_DISPONIBLES } from './tiendaCellUtils';
 import styles from './TiendaPanel.module.css';
 
@@ -190,18 +190,12 @@ function Estado({ lectura, cargando, error, children }) {
   return children;
 }
 
-const leerHistorial = (itemId) => api.get(`/productos/${itemId}/auditoria`);
-
-/** Historial: the change history the Acciones history button shows, in the panel. */
+/**
+ * Auditoría (auditoria-pestana S2): the product's audit, the same log the Acciones history button and the old Productos
+ * "Historial de Cambios" show, paged, loaded when the tab opens. The Publicaciones ML panels show it too.
+ */
 export function HistorialTab({ p }) {
-  const lectura = useLectura(leerHistorial, p.item_id);
-  return (
-    <Estado lectura={lectura} cargando="Cargando historial…" error="No se pudo cargar el historial.">
-      <div className={styles.historial}>
-        <HistorialCambios datos={Array.isArray(lectura.data) ? lectura.data : []} />
-      </div>
-    </Estado>
-  );
+  return <ProductChangesTab key={p.item_id} productItemId={p.item_id} />;
 }
 
 /** Acciones: today's Acciones column buttons, same handlers and permissions, with their names. */
