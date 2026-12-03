@@ -419,6 +419,7 @@ class TestCupones:
                 type="coupon",
                 coupon_id=100,
                 campaign_id=100,
+                meli_campaign="C-MLA-100",
                 item_id="MLA1",
                 quantity=2,
                 amount_seller=Decimal("15.50"),
@@ -431,8 +432,8 @@ class TestCupones:
         assert (body["amount_seller"], body["amount_total"], body["ventas"], body["unidades"]) == (15.5, 20.0, 1, 2)
         assert body["grupos"] == [
             {
-                "key": "100",
-                "label": "Cupón #100",
+                "key": "C-MLA-100",
+                "label": "C-MLA-100",
                 "amount_seller": 15.5,
                 "amount_total": 20.0,
                 "ventas": 1,

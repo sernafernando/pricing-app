@@ -15,9 +15,11 @@ writes are the brand contributions the team loads.
   without activity reads zero; one never fetched is absent). Each campaign and the totals also carry `contribution`
   (what the Display brand contributions cover of the range: the campaign's own plus its share of whole-account ones)
   and `net` (`cost - contribution`).
-- `GET /ml-ads/cupones`: the Cupones tab — coupon discount lines (`type=coupon`) whose sale day falls in
-  `[desde, hasta]`, grouped by `agrupar` (`cupon`|`tienda`|`mla`|`campania`), summing `amount_seller`,
-  `amount_total`, distinct sales and units. Report only; does not change Métricas.
+- `GET /ml-ads/cupones`: the Cupones tab — coupon discount lines (`type=coupon`) whose Buenos Aires
+  accreditation day falls in `[desde, hasta]`, grouped by `agrupar` (`cupon` = `meli_campaign`|
+  `tienda` = current official store of the MLA|`mla`|`campania`), summing `amount_seller`,
+  `amount_total`, distinct sales and units once per `(order_id, item_index)`. Report only; does not change
+  Métricas.
 - `GET /ml-ads/campaigns`: every catalogued Product Ads campaign with its Product Ads brand contributions, its cost in
   the range (ml-ads-brand-contribution S8) and what those contributions cover of it (ml-ads-contribution-redesign S6).
   `GET /ml-ads/contributions/preview` answers what a contribution would cover, taking the create body as its query.
