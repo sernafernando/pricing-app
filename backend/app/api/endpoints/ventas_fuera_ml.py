@@ -8,10 +8,11 @@ from sqlalchemy import text
 from typing import List, Optional
 from datetime import datetime
 from decimal import Decimal
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from app.core.database import get_db
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
 from app.api.deps import get_current_user
+from app.services import ventas_costo_manual as costo_manual
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.ventas_fuera_gbp.listado import filas_listado
 
@@ -918,21 +919,71 @@ def get_top_productos_fuera_ml(
 # ============================================================================
 
 
+# A manual cost is above zero (an unknown cost is NULL, never 0) and finite; `motivo` is the optional reason the audit
+# row keeps (`auditoria.comentario`).
+_COSTO_MANUAL = Field(gt=0, allow_inf_nan=False)
+_MOTIVO = Field(None, max_length=costo_manual.MOTIVO_MAX)
+
+
 class ActualizarCostoRequest(BaseModel):
     """Request para actualizar el costo de una operación"""
 
-    costo_unitario: float
+    costo_unitario: float = _COSTO_MANUAL
+    motivo: Optional[str] = _MOTIVO
 
 
 class ActualizarMetricaRequest(BaseModel):
     """Request para actualizar campos de una métrica"""
 
-    costo_unitario: Optional[float] = None
+    costo_unitario: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
     marca: Optional[str] = None
     categoria: Optional[str] = None
     subcategoria: Optional[str] = None
     descripcion: Optional[str] = None
     codigo: Optional[str] = None
+    motivo: Optional[str] = _MOTIVO
+
+
+def _venta_metrica(metrica) -> dict:
+    return {
+        "origen": "metrica",
+        "metrica_id": metrica.id,
+        "it_transaction": metrica.it_transaction,
+        "tipo_comprobante": metrica.tipo_comprobante,
+        "numero_comprobante": metrica.numero_comprobante,
+    }
+
+
+def _aplicar_costo_metrica(db: Session, metrica, costo: float, usuario_id: int, motivo: Optional[str]) -> None:
+    """Set a manual unit cost on a metric row and recompute costo_total, ganancia and markup; the audit row goes in
+    the same transaction (ventas.editar_costo, owner L0212-gbp-14). No commit."""
+    antes = {
+        "costo_unitario": costo_manual.monto(metrica.costo_unitario),
+        "costo_total": costo_manual.monto(metrica.costo_total),
+    }
+    costo_unitario = Decimal(str(costo))
+    cantidad = metrica.cantidad or Decimal("1")
+    monto_total = metrica.monto_total or Decimal("0")
+    costo_total = costo_unitario * cantidad
+    ganancia = monto_total - costo_total
+    markup_porcentaje = None
+    if costo_total > 0:
+        markup_porcentaje = ((monto_total / costo_total) - 1) * 100
+
+    metrica.costo_unitario = costo_unitario
+    metrica.costo_total = costo_total
+    metrica.ganancia = ganancia
+    metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
+    metrica.moneda_costo = "ARS"  # Costo manual siempre en ARS
+    costo_manual.auditar(
+        db,
+        usuario_id=usuario_id,
+        venta=_venta_metrica(metrica),
+        item_id=metrica.item_id,
+        antes=antes,
+        despues={"costo_unitario": costo_manual.monto(costo_unitario), "costo_total": costo_manual.monto(costo_total)},
+        motivo=motivo,
+    )
 
 
 @router.put("/ventas-fuera-ml/metricas/{metrica_id}/costo")
@@ -945,8 +996,11 @@ def actualizar_costo_operacion(
     """
     Actualiza el costo unitario de una operación en la tabla de métricas.
     Recalcula automáticamente: costo_total, ganancia, markup_porcentaje.
+    Requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
+
+    costo_manual.exigir_permiso(db, current_user)
 
     # Buscar la métrica
     metrica = db.query(VentaFueraMLMetrica).filter(VentaFueraMLMetrica.id == metrica_id).first()
@@ -956,29 +1010,7 @@ def actualizar_costo_operacion(
 
         raise HTTPException(status_code=404, detail="Operación no encontrada")
 
-    # Actualizar costo unitario
-    costo_unitario = Decimal(str(request.costo_unitario))
-    cantidad = metrica.cantidad or Decimal("1")
-    monto_total = metrica.monto_total or Decimal("0")
-
-    # Calcular costo total
-    costo_total = costo_unitario * cantidad
-
-    # Calcular ganancia
-    ganancia = monto_total - costo_total
-
-    # Calcular markup
-    markup_porcentaje = None
-    if costo_total > 0:
-        markup_porcentaje = ((monto_total / costo_total) - 1) * 100
-
-    # Actualizar campos
-    metrica.costo_unitario = costo_unitario
-    metrica.costo_total = costo_total
-    metrica.ganancia = ganancia
-    metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
-    metrica.moneda_costo = "ARS"  # Costo manual siempre en ARS
-
+    _aplicar_costo_metrica(db, metrica, request.costo_unitario, current_user.id, request.motivo)
     db.commit()
     db.refresh(metrica)
 
@@ -1002,10 +1034,14 @@ def actualizar_metrica(
     """
     Actualiza campos de una métrica de venta por fuera de ML.
     Permite actualizar: costo_unitario, marca, categoria, subcategoria, descripcion, codigo.
-    Si se actualiza el costo, recalcula automáticamente: costo_total, ganancia, markup_porcentaje.
+    Si se actualiza el costo, recalcula automáticamente: costo_total, ganancia, markup_porcentaje; el costo requiere
+    `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
     from fastapi import HTTPException
+
+    if request.costo_unitario is not None:
+        costo_manual.exigir_permiso(db, current_user)
 
     metrica = db.query(VentaFueraMLMetrica).filter(VentaFueraMLMetrica.id == metrica_id).first()
 
@@ -1037,22 +1073,7 @@ def actualizar_metrica(
 
     # Actualizar costo y recalcular
     if request.costo_unitario is not None:
-        costo_unitario = Decimal(str(request.costo_unitario))
-        cantidad = metrica.cantidad or Decimal("1")
-        monto_total = metrica.monto_total or Decimal("0")
-
-        costo_total = costo_unitario * cantidad
-        ganancia = monto_total - costo_total
-
-        markup_porcentaje = None
-        if costo_total > 0:
-            markup_porcentaje = ((monto_total / costo_total) - 1) * 100
-
-        metrica.costo_unitario = costo_unitario
-        metrica.costo_total = costo_total
-        metrica.ganancia = ganancia
-        metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
-        metrica.moneda_costo = "ARS"
+        _aplicar_costo_metrica(db, metrica, request.costo_unitario, current_user.id, request.motivo)
         campos_actualizados.append("costo_unitario")
 
     if not campos_actualizados:
@@ -1130,7 +1151,33 @@ class VentaFueraOverrideRequest(BaseModel):
     cliente: Optional[str] = None
     cantidad: Optional[Decimal] = None
     precio_unitario: Optional[Decimal] = None
-    costo_unitario: Optional[Decimal] = None
+    costo_unitario: Optional[Decimal] = Field(None, gt=0, allow_inf_nan=False)
+    motivo: Optional[str] = _MOTIVO
+
+
+def _auditar_override(
+    db: Session,
+    usuario_id: int,
+    it_transaction: int,
+    antes: Optional[Decimal],
+    despues: Optional[Decimal],
+    motivo: Optional[str],
+) -> None:
+    """The audit row of a manual cost set on / removed from a sale's override (no commit)."""
+    from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
+
+    item_id = (
+        db.query(VentaFueraMLMetrica.item_id).filter(VentaFueraMLMetrica.it_transaction == it_transaction).scalar()
+    )
+    costo_manual.auditar(
+        db,
+        usuario_id=usuario_id,
+        venta={"origen": "override", "it_transaction": it_transaction},
+        item_id=item_id,
+        antes={"costo_unitario": costo_manual.monto(antes)},
+        despues={"costo_unitario": costo_manual.monto(despues)},
+        motivo=motivo,
+    )
 
 
 class VentaFueraOverrideResponse(BaseModel):
@@ -1200,11 +1247,22 @@ def set_override_fuera_ml(
     """
     Guarda o actualiza el override de datos para una venta fuera ML.
     Usa UPSERT para manejar concurrencia cuando se hacen múltiples llamadas simultáneas.
+    Un costo requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from sqlalchemy.dialects.postgresql import insert
     from app.models.venta_override import VentaFueraMLOverride
 
     usuario_id = current_user.id if hasattr(current_user, "id") else None
+    costo_anterior = None
+    if request.costo_unitario is not None:
+        costo_manual.exigir_permiso(db, current_user)
+        # The row lock keeps the old cost the audit records right under concurrent saves of the same sale.
+        costo_anterior = (
+            db.query(VentaFueraMLOverride.costo_unitario)
+            .filter(VentaFueraMLOverride.it_transaction == request.it_transaction)
+            .with_for_update()
+            .scalar()
+        )
 
     # Helper para limpiar strings vacíos
     def clean_str(val):
@@ -1247,6 +1305,10 @@ def set_override_fuera_ml(
     stmt = stmt.on_conflict_do_update(index_elements=["it_transaction"], set_=valores_update)
 
     db.execute(stmt)
+    if request.costo_unitario is not None:
+        _auditar_override(
+            db, usuario_id, request.it_transaction, costo_anterior, request.costo_unitario, request.motivo
+        )
     db.commit()
 
     return {"success": True, "it_transaction": request.it_transaction}
@@ -1254,17 +1316,29 @@ def set_override_fuera_ml(
 
 @router.delete("/ventas-fuera-ml/override/{it_transaction}")
 def delete_override_fuera_ml(
-    it_transaction: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
+    it_transaction: int,
+    motivo: Optional[str] = Query(None, max_length=costo_manual.MOTIVO_MAX),
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
 ):
-    """Elimina un override de venta fuera ML."""
+    """Elimina un override de venta fuera ML. Si tenía un costo manual, requiere `ventas.editar_costo` y deja una
+    fila en `auditoria` en la misma transacción."""
     from app.models.venta_override import VentaFueraMLOverride
     from fastapi import HTTPException
 
-    override = db.query(VentaFueraMLOverride).filter(VentaFueraMLOverride.it_transaction == it_transaction).first()
+    override = (
+        db.query(VentaFueraMLOverride)
+        .filter(VentaFueraMLOverride.it_transaction == it_transaction)
+        .with_for_update()
+        .first()
+    )
 
     if not override:
         raise HTTPException(status_code=404, detail="Override no encontrado")
 
+    if override.costo_unitario is not None:
+        costo_manual.exigir_permiso(db, current_user)
+        _auditar_override(db, current_user.id, it_transaction, override.costo_unitario, None, motivo)
     db.delete(override)
     db.commit()
 

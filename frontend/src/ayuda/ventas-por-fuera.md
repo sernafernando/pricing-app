@@ -2,7 +2,7 @@
 
 Área: Reportes
 Ruta: Reportes → Métricas (canal **Por fuera**), Reportes → Operaciones por Fuera y Reportes → Cargas de PDF
-Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver la ganancia pide ventas_fuera.ver_ganancia; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf).
+Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver la ganancia pide ventas_fuera.ver_ganancia; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf; cargar, cambiar o quitar un costo a mano pide además ventas.editar_costo).
 
 ## Para qué sirve
 
@@ -98,6 +98,8 @@ Con el permiso ventas_fuera.subir_pdf, cada línea tiene sus botones:
 - **Producto**: buscá el producto real y tocá **Asignar**. Si la línea no tiene costo manual, toma el costo SI de ese producto. Con **Recordar para próximas cargas** tildado, las próximas cargas con el mismo código (o el mismo artículo, si no tiene código) toman ese producto solas.
 - **Quitar corrección**: la línea vuelve al producto que encuentra el sistema y al costo SI de ese producto.
 - **Confirmar**: aparece en las líneas marcadas **Revisar** (ver abajo) y vuelve a aplicar la corrección.
+
+El costo de una venta es la foto del día en que se vendió, así que cargarlo, cambiarlo o quitarlo a mano pide además el permiso **ventas.editar_costo** (de entrada lo tienen los administradores y quienes ya cargaban costos a mano). Sin ese permiso no ves el botón **Costo**, y en las líneas con costo manual tampoco ves **Producto**, **Quitar corrección** ni **Confirmar** (guardar cualquier cambio en esa corrección vuelve a aplicar su costo). En las líneas sin costo manual, **Producto** sigue disponible. Cada cambio de costo manual queda en la auditoría: quién, cuándo, el comprobante y la línea, el costo anterior y el nuevo, y el motivo si lo cargaron. Lo mismo vale en **Ventas por Fuera (anterior)** y para el costo de las ventas de Tienda Nube: sin el permiso, el costo se ve pero no se puede editar.
 
 Las líneas corregidas se ven con la marca **Manual**. Al guardar, la lista se actualiza y también las métricas, los offsets y el sell in / sell out de esa línea.
 

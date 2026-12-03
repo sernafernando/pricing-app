@@ -8,6 +8,9 @@ natural key + `renglon`).
   product (`costo_erp`, sell-in-costo-si T3 PR 9), also after a product is assigned, remembered or the fix removed;
   `precio_costo_pdf` keeps the PDF's only as a reference. T4's trigger on the lines queues the line for offsets and
   sell in / sell out; metrics read the lines, so they follow.
+- A manual cost (typed, replaced, removed or re-applied by `confirmar`) needs `ventas.editar_costo` (the router
+  checks it) and leaves an `auditoria` row in the same commit (`_auditar_costo`, owner L0212-gbp-14: "manual edit
+  (permission-gated, logged) is the only way to change a stored cost"). A product-only fix stays on subir_pdf.
 - Owner L2: "hay que hacerle que se persista la data si cargan de nuevo un pdf que sobreescriba la venta". A
   re-upload re-applies each fix whose line snapshot (codigo, articulo, cantidad, precio) is unchanged ('aplicado');
   a changed (or missing) line keeps the PDF's values and the fix is kept with estado 'revisar', never dropped nor
@@ -30,6 +33,7 @@ from app.models.venta_fuera_pdf import (
     VentaFueraOperacion,
     VentaFueraOperacionLinea,
 )
+from app.services import ventas_costo_manual as costo_manual
 from app.services.ventas_fuera_pdf.costo_erp import (
     combos_desglosados,
     costos_unitarios,
@@ -227,13 +231,49 @@ def _clave(linea: VentaFueraOperacionLinea) -> dict:
     }
 
 
-def override_de(db: Session, linea: VentaFueraOperacionLinea) -> Optional[VentaFueraLineaOverride]:
+def override_de(
+    db: Session, linea: VentaFueraOperacionLinea, bloquear: bool = False
+) -> Optional[VentaFueraLineaOverride]:
+    """The line's fix; `bloquear` locks its row (FOR UPDATE) until the caller's commit."""
     clave = _clave(linea)
-    return db.execute(
-        select(VentaFueraLineaOverride).where(
-            and_(*(getattr(VentaFueraLineaOverride, k) == v for k, v in clave.items()))
-        )
-    ).scalar_one_or_none()
+    consulta = select(VentaFueraLineaOverride).where(
+        and_(*(getattr(VentaFueraLineaOverride, k) == v for k, v in clave.items()))
+    )
+    if bloquear:
+        consulta = consulta.with_for_update()
+    return db.execute(consulta).scalar_one_or_none()
+
+
+def costo_manual_de(db: Session, linea_id: int) -> Optional[Decimal]:
+    """The manual unit cost the line's fix holds (None without a fix or without a cost), with the fix's row locked
+    until the caller's commit: a permission check on it holds for the write that follows. LineaNoEncontrada without
+    the line."""
+    override = override_de(db, _linea(db, linea_id), bloquear=True)
+    return override.costo_unitario if override is not None else None
+
+
+def _foto_costo(linea: VentaFueraOperacionLinea, override: Optional[VentaFueraLineaOverride]) -> dict:
+    return {
+        "costo_unitario": costo_manual.monto(override.costo_unitario if override is not None else None),
+        "precio_costo": costo_manual.monto(linea.precio_costo),
+    }
+
+
+def _auditar_costo(
+    db: Session, linea: VentaFueraOperacionLinea, antes: dict, despues: dict, usuario_id: int, motivo: Optional[str]
+) -> None:
+    """The audit row of a change that involves a manual cost (before or after); nothing for a product-only fix."""
+    if antes["costo_unitario"] is None and despues["costo_unitario"] is None:
+        return
+    costo_manual.auditar(
+        db,
+        usuario_id=usuario_id,
+        venta={"origen": "linea_pdf", "linea_id": linea.id, **_clave(linea)},
+        item_id=linea.item_id,
+        antes=antes,
+        despues=despues,
+        motivo=motivo,
+    )
 
 
 def _resolucion(db: Session, linea: VentaFueraOperacionLinea) -> Optional[Resolucion]:
@@ -245,11 +285,13 @@ def guardar(
     linea_id: int,
     cambios: dict,
     recordar_mapeo: bool,
-    usuario_id: Optional[int],
+    usuario_id: int,
+    motivo: Optional[str] = None,
 ) -> VentaFueraOperacionLinea:
     """Create or change the fix of a line (only the fields in `cambios`: `costo_unitario`, `item_id`; None clears
     one), snapshot the line as it is now and apply it. `recordar_mapeo` also remembers the product for the line's
-    code (or article) and gives it to the other lines of that key still without product. Commits."""
+    code (or article) and gives it to the other lines of that key still without product. A manual cost change is
+    audited (`motivo`, optional) in the same commit. Commits."""
     linea = _linea(db, linea_id)
     costo = cambios.get("costo_unitario")
     if costo is not None and Decimal(str(costo)) <= 0:
@@ -258,6 +300,7 @@ def guardar(
     if item_id is not None and not item_existe(db, item_id):
         raise OverrideInvalido(f"El producto {item_id} no existe")
     override = override_de(db, linea)
+    antes = _foto_costo(linea, override)
     if override is None:
         override = VentaFueraLineaOverride(**_clave(linea))
         db.add(override)
@@ -270,6 +313,7 @@ def guardar(
     override.usuario_id = usuario_id
     _tomar_snapshot(override, linea)
     aplicar(db, linea, override, _resolucion(db, linea))
+    _auditar_costo(db, linea, antes, _foto_costo(linea, override), usuario_id, motivo)
     if recordar_mapeo:
         _recordar(db, linea, override.item_id, usuario_id)
     db.commit()
@@ -337,27 +381,33 @@ def _recordar(db: Session, linea: VentaFueraOperacionLinea, item_id: int, usuari
             otra.precio_costo = _costo_erp(db, otra, costos, desglosados)
 
 
-def quitar(db: Session, linea_id: int) -> VentaFueraOperacionLinea:
-    """Delete the fix: the line goes back to the automatic product and its costo SI cost. Commits."""
+def quitar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str] = None) -> VentaFueraOperacionLinea:
+    """Delete the fix: the line goes back to the automatic product and its costo SI cost. Removing a manual cost is
+    audited in the same commit. Commits."""
     linea = _linea(db, linea_id)
     override = override_de(db, linea)
     if override is None:
         raise OverrideNoEncontrado(linea_id)
+    antes = _foto_costo(linea, override)
     db.execute(delete(VentaFueraLineaOverride).where(VentaFueraLineaOverride.id == override.id))
     _automatico(linea, _resolucion(db, linea))
     linea.precio_costo = _costo_erp(db, linea)
     linea.override_estado = None
+    _auditar_costo(db, linea, antes, _foto_costo(linea, None), usuario_id, motivo)
     db.commit()
     return linea
 
 
-def confirmar(db: Session, linea_id: int) -> VentaFueraOperacionLinea:
-    """A fix flagged 'revisar': take the current line as its snapshot and apply it. Commits."""
+def confirmar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str] = None) -> VentaFueraOperacionLinea:
+    """A fix flagged 'revisar': take the current line as its snapshot and apply it. A manual cost it puts back on the
+    line is audited in the same commit. Commits."""
     linea = _linea(db, linea_id)
     override = override_de(db, linea)
     if override is None:
         raise OverrideNoEncontrado(linea_id)
+    antes = _foto_costo(linea, override)
     _tomar_snapshot(override, linea)
     aplicar(db, linea, override, _resolucion(db, linea))
+    _auditar_costo(db, linea, antes, _foto_costo(linea, override), usuario_id, motivo)
     db.commit()
     return linea

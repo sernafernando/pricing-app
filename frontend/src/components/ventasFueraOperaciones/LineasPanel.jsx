@@ -8,6 +8,9 @@ import styles from './LineasPanel.module.css';
 
 const enRevision = (linea) => linea.override_estado === 'revisar' || linea.override?.estado === 'revisar';
 const conCorreccion = (linea) => Boolean(linea.override);
+// A fix holding a manual cost: changing (saving re-applies the cost), removing or confirming it changes the sale's
+// cost (ventas.editar_costo).
+const conCostoManual = (linea) => linea.override?.costo_unitario != null;
 
 function Articulo({ linea, children }) {
   const causa = CAUSAS_SIN_PRODUCTO[linea.sin_producto_causa];
@@ -40,25 +43,30 @@ function Articulo({ linea, children }) {
   );
 }
 
-function Acciones({ linea, onCosto, onProducto, onQuitar, onConfirmar, ocupado }) {
+function Acciones({ linea, puedeEditarCosto, onCosto, onProducto, onQuitar, onConfirmar, ocupado }) {
   const n = linea.renglon;
+  const tocaCosto = puedeEditarCosto || !conCostoManual(linea);
   return (
     <div className={styles.acciones}>
-      <button type="button" className={styles.accion} onClick={() => onCosto(linea)} aria-label={`Editar costo de la línea ${n}`} disabled={ocupado}>
-        <Pencil size={13} aria-hidden="true" />
-        Costo
-      </button>
-      <button type="button" className={styles.accion} onClick={() => onProducto(linea)} aria-label={`Asignar producto de la línea ${n}`} disabled={ocupado}>
-        <Package size={13} aria-hidden="true" />
-        Producto
-      </button>
-      {enRevision(linea) && (
+      {puedeEditarCosto && (
+        <button type="button" className={styles.accion} onClick={() => onCosto(linea)} aria-label={`Editar costo de la línea ${n}`} disabled={ocupado}>
+          <Pencil size={13} aria-hidden="true" />
+          Costo
+        </button>
+      )}
+      {tocaCosto && (
+        <button type="button" className={styles.accion} onClick={() => onProducto(linea)} aria-label={`Asignar producto de la línea ${n}`} disabled={ocupado}>
+          <Package size={13} aria-hidden="true" />
+          Producto
+        </button>
+      )}
+      {enRevision(linea) && tocaCosto && (
         <button type="button" className={styles.accion} onClick={() => onConfirmar(linea)} aria-label={`Confirmar corrección de la línea ${n}`} disabled={ocupado}>
           <Check size={13} aria-hidden="true" />
           Confirmar
         </button>
       )}
-      {conCorreccion(linea) && (
+      {conCorreccion(linea) && tocaCosto && (
         <button type="button" className={styles.accion} onClick={() => onQuitar(linea)} aria-label={`Quitar corrección de la línea ${n}`} disabled={ocupado}>
           <Undo2 size={13} aria-hidden="true" />
           Quitar corrección
@@ -70,13 +78,16 @@ function Acciones({ linea, onCosto, onProducto, onQuitar, onConfirmar, ocupado }
 
 /**
  * The lines of one PDF document (drill-down of Operaciones por Fuera): product or article with its flags (Sin
- * producto and why, Manual, Revisar), quantities and money, and with `puedeCorregir` the fixes of each line.
+ * producto and why, Manual, Revisar), quantities and money, and with `puedeCorregir` the fixes of each line. A manual
+ * cost (typing it, or removing / confirming a fix that holds one) also needs `puedeEditarCosto`
+ * (ventas.editar_costo).
  */
 export default function LineasPanel({
   operacion,
   conGanancia,
   costoLabel,
   puedeCorregir,
+  puedeEditarCosto = false,
   error,
   ocupado,
   onClose,
@@ -96,7 +107,7 @@ export default function LineasPanel({
       render: (l) => (
         <Articulo linea={l}>
           {puedeCorregir && (
-            <Acciones linea={l} onCosto={onCosto} onProducto={onProducto} onQuitar={onQuitar} onConfirmar={onConfirmar} ocupado={ocupado} />
+            <Acciones linea={l} puedeEditarCosto={puedeEditarCosto} onCosto={onCosto} onProducto={onProducto} onQuitar={onQuitar} onConfirmar={onConfirmar} ocupado={ocupado} />
           )}
         </Articulo>
       ),

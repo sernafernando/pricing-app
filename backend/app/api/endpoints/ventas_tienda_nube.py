@@ -10,9 +10,10 @@ from sqlalchemy import text, and_, or_
 from typing import List, Optional
 from datetime import datetime, date
 from decimal import Decimal
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from app.core.database import get_db
 from app.api.deps import get_current_user
+from app.services import ventas_costo_manual as costo_manual
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.ventas_fuera_gbp.listado import filas_listado
 from app.models.pricing_constants import PricingConstants
@@ -1014,21 +1015,71 @@ def get_ventas_tienda_nube_por_subcategoria(
 # ============================================================================
 
 
+# A manual cost is above zero (an unknown cost is NULL, never 0) and finite; `motivo` is the optional reason the audit
+# row keeps (`auditoria.comentario`). Owner L0212-gbp-14 covers TN like por fuera: `ventas.editar_costo` + audit.
+_MOTIVO = Field(None, max_length=costo_manual.MOTIVO_MAX)
+
+
 class ActualizarCostoTNRequest(BaseModel):
     """Request para actualizar el costo de una operación de TN"""
 
-    costo_unitario: float
+    costo_unitario: float = Field(gt=0, allow_inf_nan=False)
+    motivo: Optional[str] = _MOTIVO
 
 
 class ActualizarMetricaTNRequest(BaseModel):
     """Request para actualizar campos de una métrica de TN"""
 
-    costo_unitario: Optional[float] = None
+    costo_unitario: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
     marca: Optional[str] = None
     categoria: Optional[str] = None
     subcategoria: Optional[str] = None
     descripcion: Optional[str] = None
     codigo: Optional[str] = None
+    motivo: Optional[str] = _MOTIVO
+
+
+def _aplicar_costo_metrica_tn(db: Session, metrica, costo: float, usuario_id: int, motivo: Optional[str]) -> None:
+    """Set a manual unit cost on a TN metric row and recompute costo_total, ganancia (minus the commission) and
+    markup; the audit row goes in the same transaction (ventas.editar_costo). No commit."""
+    antes = {
+        "costo_unitario": costo_manual.monto(metrica.costo_unitario),
+        "costo_total": costo_manual.monto(metrica.costo_total),
+    }
+    costo_unitario = Decimal(str(costo))
+    cantidad = metrica.cantidad or Decimal("1")
+    monto_total = metrica.monto_total or Decimal("0")
+    comision_monto = metrica.comision_monto or Decimal("0")
+
+    costo_total = costo_unitario * cantidad
+    # Ganancia = monto - costo - comisión
+    ganancia = monto_total - costo_total - comision_monto
+    # Markup = (monto / (costo + comisión)) - 1
+    markup_porcentaje = None
+    base_costo = costo_total + comision_monto
+    if base_costo > 0:
+        markup_porcentaje = ((monto_total / base_costo) - 1) * 100
+
+    metrica.costo_unitario = costo_unitario
+    metrica.costo_total = costo_total
+    metrica.ganancia = ganancia
+    metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
+    metrica.moneda_costo = "ARS"
+    costo_manual.auditar(
+        db,
+        usuario_id=usuario_id,
+        venta={
+            "origen": "tn_metrica",
+            "metrica_id": metrica.id,
+            "it_transaction": metrica.it_transaction,
+            "tipo_comprobante": metrica.tipo_comprobante,
+            "numero_comprobante": metrica.numero_comprobante,
+        },
+        item_id=metrica.item_id,
+        antes=antes,
+        despues={"costo_unitario": costo_manual.monto(costo_unitario), "costo_total": costo_manual.monto(costo_total)},
+        motivo=motivo,
+    )
 
 
 @router.put("/ventas-tienda-nube/metricas/{metrica_id}/costo")
@@ -1041,40 +1092,19 @@ def actualizar_costo_operacion_tn(
     """
     Actualiza el costo unitario de una operación de Tienda Nube.
     Recalcula automáticamente: costo_total, ganancia, markup_porcentaje.
+    Requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
     from fastapi import HTTPException
+
+    costo_manual.exigir_permiso(db, current_user)
 
     metrica = db.query(VentaTiendaNubeMetrica).filter(VentaTiendaNubeMetrica.id == metrica_id).first()
 
     if not metrica:
         raise HTTPException(status_code=404, detail="Operación no encontrada")
 
-    # Actualizar costo unitario
-    costo_unitario = Decimal(str(request.costo_unitario))
-    cantidad = metrica.cantidad or Decimal("1")
-    monto_total = metrica.monto_total or Decimal("0")
-    comision_monto = metrica.comision_monto or Decimal("0")
-
-    # Calcular costo total
-    costo_total = costo_unitario * cantidad
-
-    # Ganancia = monto - costo - comisión
-    ganancia = monto_total - costo_total - comision_monto
-
-    # Markup = (monto / (costo + comisión)) - 1
-    markup_porcentaje = None
-    base_costo = costo_total + comision_monto
-    if base_costo > 0:
-        markup_porcentaje = ((monto_total / base_costo) - 1) * 100
-
-    # Actualizar campos
-    metrica.costo_unitario = costo_unitario
-    metrica.costo_total = costo_total
-    metrica.ganancia = ganancia
-    metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
-    metrica.moneda_costo = "ARS"
-
+    _aplicar_costo_metrica_tn(db, metrica, request.costo_unitario, current_user.id, request.motivo)
     db.commit()
     db.refresh(metrica)
 
@@ -1098,10 +1128,14 @@ def actualizar_metrica_tn(
     """
     Actualiza campos de una métrica de venta de Tienda Nube.
     Permite actualizar: costo_unitario, marca, categoria, subcategoria, descripcion, codigo.
-    Si se actualiza el costo, recalcula automáticamente: costo_total, ganancia, markup_porcentaje.
+    Si se actualiza el costo, recalcula automáticamente: costo_total, ganancia, markup_porcentaje; el costo requiere
+    `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
     from fastapi import HTTPException
+
+    if request.costo_unitario is not None:
+        costo_manual.exigir_permiso(db, current_user)
 
     metrica = db.query(VentaTiendaNubeMetrica).filter(VentaTiendaNubeMetrica.id == metrica_id).first()
 
@@ -1133,24 +1167,7 @@ def actualizar_metrica_tn(
 
     # Actualizar costo y recalcular
     if request.costo_unitario is not None:
-        costo_unitario = Decimal(str(request.costo_unitario))
-        cantidad = metrica.cantidad or Decimal("1")
-        monto_total = metrica.monto_total or Decimal("0")
-        comision_monto = metrica.comision_monto or Decimal("0")
-
-        costo_total = costo_unitario * cantidad
-        ganancia = monto_total - costo_total - comision_monto
-
-        markup_porcentaje = None
-        base_costo = costo_total + comision_monto
-        if base_costo > 0:
-            markup_porcentaje = ((monto_total / base_costo) - 1) * 100
-
-        metrica.costo_unitario = costo_unitario
-        metrica.costo_total = costo_total
-        metrica.ganancia = ganancia
-        metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
-        metrica.moneda_costo = "ARS"
+        _aplicar_costo_metrica_tn(db, metrica, request.costo_unitario, current_user.id, request.motivo)
         campos_actualizados.append("costo_unitario")
 
     if not campos_actualizados:
@@ -1371,7 +1388,35 @@ class VentaOverrideRequest(BaseModel):
     cliente: Optional[str] = None
     cantidad: Optional[Decimal] = None
     precio_unitario: Optional[Decimal] = None
-    costo_unitario: Optional[Decimal] = None
+    costo_unitario: Optional[Decimal] = Field(None, gt=0, allow_inf_nan=False)
+    motivo: Optional[str] = _MOTIVO
+
+
+def _auditar_override_tn(
+    db: Session,
+    usuario_id: int,
+    it_transaction: int,
+    antes: Optional[Decimal],
+    despues: Optional[Decimal],
+    motivo: Optional[str],
+) -> None:
+    """The audit row of a manual cost set on / removed from a TN sale's override (no commit)."""
+    from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
+
+    item_id = (
+        db.query(VentaTiendaNubeMetrica.item_id)
+        .filter(VentaTiendaNubeMetrica.it_transaction == it_transaction)
+        .scalar()
+    )
+    costo_manual.auditar(
+        db,
+        usuario_id=usuario_id,
+        venta={"origen": "tn_override", "it_transaction": it_transaction},
+        item_id=item_id,
+        antes={"costo_unitario": costo_manual.monto(antes)},
+        despues={"costo_unitario": costo_manual.monto(despues)},
+        motivo=motivo,
+    )
 
 
 class VentaOverrideResponse(BaseModel):
@@ -1490,11 +1535,22 @@ def set_override_tn(
     """
     Guarda o actualiza el override de datos para una venta TN.
     Usa UPSERT para manejar concurrencia cuando se hacen múltiples llamadas simultáneas.
+    Un costo requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from sqlalchemy.dialects.postgresql import insert
     from app.models.venta_override import VentaTiendaNubeOverride
 
     usuario_id = current_user.id if hasattr(current_user, "id") else None
+    costo_anterior = None
+    if request.costo_unitario is not None:
+        costo_manual.exigir_permiso(db, current_user)
+        # The row lock keeps the old cost the audit records right under concurrent saves of the same sale.
+        costo_anterior = (
+            db.query(VentaTiendaNubeOverride.costo_unitario)
+            .filter(VentaTiendaNubeOverride.it_transaction == request.it_transaction)
+            .with_for_update()
+            .scalar()
+        )
 
     # Helper para limpiar strings vacíos
     def clean_str(val):
@@ -1537,6 +1593,10 @@ def set_override_tn(
     stmt = stmt.on_conflict_do_update(index_elements=["it_transaction"], set_=valores_update)
 
     db.execute(stmt)
+    if request.costo_unitario is not None:
+        _auditar_override_tn(
+            db, usuario_id, request.it_transaction, costo_anterior, request.costo_unitario, request.motivo
+        )
     db.commit()
 
     return {"success": True, "it_transaction": request.it_transaction}
@@ -1544,19 +1604,29 @@ def set_override_tn(
 
 @router.delete("/ventas-tienda-nube/override/{it_transaction}")
 def delete_override_tn(
-    it_transaction: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
+    it_transaction: int,
+    motivo: Optional[str] = Query(None, max_length=costo_manual.MOTIVO_MAX),
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
 ):
-    """Elimina un override de venta TN."""
+    """Elimina un override de venta TN. Si tenía un costo manual, requiere `ventas.editar_costo` y deja una fila en
+    `auditoria` en la misma transacción."""
     from app.models.venta_override import VentaTiendaNubeOverride
     from fastapi import HTTPException
 
     override = (
-        db.query(VentaTiendaNubeOverride).filter(VentaTiendaNubeOverride.it_transaction == it_transaction).first()
+        db.query(VentaTiendaNubeOverride)
+        .filter(VentaTiendaNubeOverride.it_transaction == it_transaction)
+        .with_for_update()
+        .first()
     )
 
     if not override:
         raise HTTPException(status_code=404, detail="Override no encontrado")
 
+    if override.costo_unitario is not None:
+        costo_manual.exigir_permiso(db, current_user)
+        _auditar_override_tn(db, current_user.id, it_transaction, override.costo_unitario, None, motivo)
     db.delete(override)
     db.commit()
 

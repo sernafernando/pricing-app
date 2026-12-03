@@ -6,6 +6,8 @@
  * With `ventas_fuera.subir_pdf` each line can be fixed: the cost through the old ModalEditarCosto (same behaviour,
  * saved as the line override), the product (optionally remembered for next uploads), remove the fix, or confirm a
  * fix that a re-upload flagged for review. Fixes are stored apart from the PDF rows, so they survive re-uploads.
+ * A manual cost (typing it, or removing / confirming a fix that holds one) also needs `ventas.editar_costo`: the
+ * backend audits every change.
  *
  * Total Gauss and markup come null without `ventas_fuera.ver_ganancia`: then their columns and cards are hidden.
  * So does the sell out (sell-out-ventas-fuera): each document and line shows what the allocator credited to it and
@@ -17,6 +19,7 @@ import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import DateRangeFilter from '../components/DateRangeFilter';
 import ModalEditarCosto from '../components/ModalEditarCosto';
+import { PERMISO_EDITAR_COSTO } from '../constants/permisosVentas';
 import { FacetChips, Pagination, SegmentedControl, SplitPanelLayout, StatusPill, SwitchChip, TableShell } from '../components/kit';
 import { formatPct } from '../components/kit/kpiFormat';
 import { comprobante, dinero, entero, fecha, mensajeError } from '../components/ventasFueraPdf/formato';
@@ -138,6 +141,8 @@ function ResumenSinProducto({ resumen }) {
 export default function VentasFueraOperaciones() {
   const { tienePermiso } = usePermisos();
   const puedeCorregir = tienePermiso('ventas_fuera.subir_pdf');
+  // A manual cost on top of subir_pdf: permission-gated and audited (owner L0212-gbp-14).
+  const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO);
 
   const [rango, setRango] = useState(() => ({ ...currentMonthRange(), filtro: 'mesActual' }));
   const [filtros, setFiltros] = useState({ empresa: '', vendedor: '', q: '', tipo: '', sinProducto: false, revisar: false, costo: 'costo_d', sort: 'fecha_desc' });
@@ -257,6 +262,7 @@ export default function VentasFueraOperaciones() {
       conGanancia={conGanancia}
       costoLabel={costoLabel}
       puedeCorregir={puedeCorregir}
+      puedeEditarCosto={puedeEditarCosto}
       error={errorPanel}
       ocupado={ocupado}
       onClose={() => setSeleccionId(null)}
@@ -274,7 +280,7 @@ export default function VentasFueraOperaciones() {
           <h1>Operaciones por Fuera</h1>
           <p className={styles.description}>
             Ventas cargadas desde los PDF de GBP, comprobante por comprobante. Tocá uno para ver sus líneas
-            {puedeCorregir ? ' y corregir el costo o el producto.' : '.'}
+            {puedeCorregir ? (puedeEditarCosto ? ' y corregir el costo o el producto.' : ' y corregir el producto.') : '.'}
           </p>
         </div>
       </header>

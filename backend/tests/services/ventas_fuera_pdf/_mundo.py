@@ -11,6 +11,7 @@ from typing import Optional, Sequence
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
+from app.models.auditoria import Auditoria
 from app.models.combo_componente import ComboComponente
 from app.models.costo_si import CostoSiPaso
 from app.models.cur_exch_history import CurExchHistory
@@ -62,6 +63,8 @@ TABLAS = [
     # The sell out each line shows in the list (`listado`, sell-out-ventas-fuera): what the allocator credited.
     SellOutCampana.__table__,
     SellOutConsumo.__table__,
+    # A manual cost writes its audit row (ventas.editar_costo, owner L0212-gbp-14).
+    Auditoria.__table__,
 ]
 STUBS = [
     "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre VARCHAR(255) NOT NULL)",
@@ -75,7 +78,7 @@ TRUNCATE = (
     "TRUNCATE ventas_fuera_pdf_resumen_documentos, ventas_fuera_pdf_alcances, ventas_fuera_operacion_lineas, "
     "ventas_fuera_operaciones, ventas_fuera_pdf_cargas, ventas_fuera_linea_overrides, ventas_fuera_codigo_mapeos, "
     "productos_erp, tb_item, marcas_pm, vendedores_excluidos, tb_item_cost_list_history, tipo_cambio, "
-    "tb_cur_exch_history, costo_si_pasos, combo_componentes"
+    "tb_cur_exch_history, costo_si_pasos, combo_componentes, auditoria"
 )
 
 
