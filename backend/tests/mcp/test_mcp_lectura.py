@@ -325,3 +325,38 @@ def test_compras_pedidos_answers_like_the_screen(mcp_client, mcp_user, rol_admin
     data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "compras_pedidos"}))
 
     assert data == pantalla.json()
+
+
+# ---------------------------------------------------------------- Productos y precios (slice 3)
+
+PRODUCTOS = (
+    "/api/productos",
+    "/api/productos-propios",
+    "/api/precios",
+    "/api/calculos",
+    "/api/producto-specs",
+    "/api/pxq",
+)
+
+
+def test_productos_is_decided_except_audit_and_deferred_neighbours():
+    productos = [p for p in GETS if p.startswith(PRODUCTOS)]
+    pendientes = sorted(p for p in productos if _pendiente(p))
+    assert pendientes == ["/api/productos/{producto_id}/auditoria"]
+    sueltas = {p for p in productos if not _pendiente(p)} - {e.path for e in lectura.LECTURA.values()} - _curadas()
+    assert sueltas <= set(tools.EXCLUDED_ROUTES)
+
+
+def test_product_prices_drop_costs_like_the_curated_tools():
+    con_costos = {e.path for e in lectura.LECTURA.values() if e.strip_costs}
+    assert {"/api/productos", "/api/productos/{item_id}", "/api/productos/tienda", "/api/calculos"} <= con_costos
+
+
+def test_a_products_reader_does_not_see_admin_product_screens(mcp_client, mcp_user, rol_admin, grant_permiso):
+    grant_permiso(rol_admin, "productos.ver")
+    conn = connect(mcp_client, mcp_user)
+
+    listadas = {f["endpoint"] for f in _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {}))["endpoints"]}
+
+    assert "productos" in listadas and "producto_specs" in listadas
+    assert not {"productos_pricing_constants", "productos_markups_tienda_config", "productos_mla_banlist"} & listadas

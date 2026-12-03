@@ -34,6 +34,18 @@ MAX_STRING_CHARS = 4_000
 PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones")
 
 EXCLUDED_ROUTES: dict[str, str] = {
+    "/api/calculos/exportar/excel": "xlsx file; same rows as productos_calculos",
+    "/api/precios/historial/{item_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/precios/variantes-envio": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/exportar-clasica": "file export (ExportModal); same data as the productos query",
+    "/api/exportar-lista-gremio": "file export (ExportModal); same data as the productos query",
+    "/api/exportar-lista-sugerido": "file export (ExportModal); same data as the productos query",
+    "/api/exportar-lista-web-transferencia": "file export (ExportModal); same data as the productos query",
+    "/api/exportar-vista-actual": "file export (ExportModal); same data as the productos query",
+    "/api/exportar-web-transferencia": "file export (ExportModal); same data as the productos query",
+    "/api/producto-categorias/{categoria_id}/sugerencia-tn": "calls the external embedder service on each request",
+    "/api/producto-categorias/subcategorias/{subcategoria_id}/sugerencia-tn": "calls the external embedder service on each request",
+    "/api/pxq/{item_id}/markup": "may call the ml-webhook proxy and store a shipping refresh (not read-only)",
     "/api/administracion/compras/adjuntos/{adjunto_id}/descargar": (
         "file download of an attachment; its metadata is read with the adjuntos lists of pricing_consultar"
     ),

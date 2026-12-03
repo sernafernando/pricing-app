@@ -171,6 +171,324 @@ LECTURA: dict[str, Entrada] = {
 }
 
 
+# Productos y precios (handoffs/mcp-pricing-inventario.md Appendix A; screen permissions from App.jsx and tabs).
+LECTURA.update(
+    {
+        "productos_calculos": Entrada(
+            "/api/calculos", "Productos y precios", "Listar Calculos", ("reportes.ver_calculadora",), strip_costs=True
+        ),
+        "productos_calculos_item": Entrada(
+            "/api/calculos/{calculo_id}",
+            "Productos y precios",
+            "Obtener Calculo",
+            ("reportes.ver_calculadora",),
+            strip_costs=True,
+        ),
+        "productos_config_operaciones_actividad": Entrada(
+            "/api/config-operaciones/actividad",
+            "Productos y precios",
+            "Listar actividad de operadores",
+            ("envios_flex.config",),
+        ),
+        "productos_config_operaciones_costos": Entrada(
+            "/api/config-operaciones/costos",
+            "Productos y precios",
+            "Listar costos vigentes por logística × cordón",
+            ("envios_flex.config",),
+        ),
+        "productos_config_operaciones_costos_historial": Entrada(
+            "/api/config-operaciones/costos/historial",
+            "Productos y precios",
+            "Historial de costos de envío",
+            ("envios_flex.config",),
+        ),
+        "productos_config_operaciones_lluvia_offset": Entrada(
+            "/api/config-operaciones/lluvia-offset",
+            "Productos y precios",
+            "Obtener configuración de offset por lluvia",
+            ("envios_flex.config",),
+        ),
+        "productos_config_operaciones_operadores": Entrada(
+            "/api/config-operaciones/operadores", "Productos y precios", "Listar operadores", ("envios_flex.config",)
+        ),
+        "productos_config_operaciones_tabs": Entrada(
+            "/api/config-operaciones/tabs", "Productos y precios", "Listar config de tabs", ("envios_flex.config",)
+        ),
+        "productos_impuestos_venta": Entrada(
+            "/api/impuestos-venta", "Productos y precios", "Listar Impuestos Venta", ("ml_ops.ver",)
+        ),
+        "productos_varios_venta_pct": Entrada(
+            "/api/varios-venta-pct", "Productos y precios", "Listar Varios Venta Pct", ("ml_ops.ver",)
+        ),
+        "productos_varios_venta_pct_actual": Entrada(
+            "/api/varios-venta-pct/actual", "Productos y precios", "Obtener Varios Venta Pct Actual", ("ml_ops.ver",)
+        ),
+        "productos_pricing_constants": Entrada(
+            "/api/pricing-constants", "Productos y precios", "Listar Pricing Constants", ("admin.ver_panel",)
+        ),
+        "productos_pricing_constants_actual": Entrada(
+            "/api/pricing-constants/actual",
+            "Productos y precios",
+            "Obtener Pricing Constants Actual",
+            ("admin.ver_panel", "ventas_fuera.ver_dashboard", "ventas_fuera.ver_metricas_pdf"),
+        ),
+        "productos_items_sin_mla_anomalias_vinculadas": Entrada(
+            "/api/items-sin-mla/anomalias-vinculadas",
+            "Productos y precios",
+            "Get Anomalias Vinculadas",
+            ("admin.ver_anomalias_vinculadas",),
+        ),
+        "productos_items_sin_mla_comparacion_baneados": Entrada(
+            "/api/items-sin-mla/comparacion-baneados",
+            "Productos y precios",
+            "Get Comparacion Baneados",
+            ("admin.gestionar_comparacion_banlist",),
+        ),
+        "productos_items_sin_mla_comparacion_listas": Entrada(
+            "/api/items-sin-mla/comparacion-listas",
+            "Productos y precios",
+            "Get Comparacion Listas",
+            ("admin.ver_comparacion_listas_ml",),
+        ),
+        "productos_items_sin_mla_items_baneados": Entrada(
+            "/api/items-sin-mla/items-baneados",
+            "Productos y precios",
+            "Get Items Baneados",
+            ("admin.gestionar_items_sin_mla_banlist",),
+        ),
+        "productos_items_sin_mla_items_sin_mla": Entrada(
+            "/api/items-sin-mla/items-sin-mla", "Productos y precios", "Get Items Sin Mla", ("admin.ver_items_sin_mla",)
+        ),
+        "productos_items_sin_mla_listas_precios": Entrada(
+            "/api/items-sin-mla/listas-precios",
+            "Productos y precios",
+            "Get Listas Precios",
+            ("admin.ver_items_sin_mla",),
+        ),
+        "productos_items_sin_mla_marcas": Entrada(
+            "/api/items-sin-mla/marcas", "Productos y precios", "Get Marcas Sin Mla", ("admin.ver_items_sin_mla",)
+        ),
+        "productos_items_sin_mla_tiendas_oficiales": Entrada(
+            "/api/items-sin-mla/tiendas-oficiales",
+            "Productos y precios",
+            "Get Tiendas Oficiales",
+            ("admin.ver_items_sin_mla",),
+        ),
+        "productos_marcas_pm": Entrada(
+            "/api/marcas-pm", "Productos y precios", "Listar Marcas Pm", ("admin.gestionar_pms",)
+        ),
+        "productos_marcas_pm_categorias_disponibles": Entrada(
+            "/api/marcas-pm/categorias-disponibles",
+            "Productos y precios",
+            "Categorias Disponibles Por Marca",
+            ("admin.gestionar_pms",),
+        ),
+        "productos_pms_marcas": Entrada(
+            "/api/pms/marcas",
+            "Productos y precios",
+            "Obtener Marcas Por Pms",
+            ("productos.ver", "productos.ver_tienda"),
+        ),
+        "productos_pms_subcategorias": Entrada(
+            "/api/pms/subcategorias",
+            "Productos y precios",
+            "Obtener Subcategorias Por Pms",
+            ("productos.ver", "productos.ver_tienda"),
+        ),
+        "productos_markups_tienda_brands": Entrada(
+            "/api/markups-tienda/brands",
+            "Productos y precios",
+            "Listar Brands Con Markups",
+            ("productos.gestionar_markups_tienda",),
+        ),
+        "productos_markups_tienda_config": Entrada(
+            "/api/markups-tienda/config",
+            "Productos y precios",
+            "Obtener Config Tienda",
+            ("productos.gestionar_markups_tienda",),
+        ),
+        "productos_markups_tienda_config_item": Entrada(
+            "/api/markups-tienda/config/{clave}",
+            "Productos y precios",
+            "Obtener Config Valor",
+            ("productos.gestionar_markups_tienda",),
+        ),
+        "productos_markups_tienda_productos": Entrada(
+            "/api/markups-tienda/productos",
+            "Productos y precios",
+            "Listar Productos Con Markup",
+            ("productos.gestionar_markups_tienda",),
+        ),
+        "productos_markups_tienda_stats": Entrada(
+            "/api/markups-tienda/stats",
+            "Productos y precios",
+            "Obtener Estadisticas Markups",
+            ("productos.gestionar_markups_tienda",),
+        ),
+        "productos_mla_banlist": Entrada(
+            "/api/mla-banlist", "Productos y precios", "Listar Banlist", ("admin.gestionar_mla_banlist",)
+        ),
+        "productos_mla_banlist_check": Entrada(
+            "/api/mla-banlist/check/{mla}",
+            "Productos y precios",
+            "Verificar Mla Baneado",
+            ("admin.gestionar_mla_banlist",),
+        ),
+        "producto_banlist": Entrada(
+            "/api/producto-banlist", "Productos y precios", "Listar Banlist", ("admin.gestionar_mla_banlist",)
+        ),
+        "productos_buscar_productos_erp": Entrada(
+            "/api/buscar-productos-erp",
+            "Productos y precios",
+            "Buscar Productos Erp",
+            ("productos.gestionar_markups_tienda", "ventas_fuera.ver_dashboard", "ventas_fuera.ver_metricas_pdf"),
+            strip_costs=True,
+        ),
+        "productos_tipo_cambio_hoy": Entrada(
+            "/api/tipo-cambio-hoy", "Productos y precios", "Obtener Tipo Cambio", ("productos.ver",)
+        ),
+        "productos_precios_calcular_markup": Entrada(
+            "/api/precios/calcular-markup",
+            "Productos y precios",
+            "Calcular Markup Get",
+            ("productos.ver", "ml_ops.ver"),
+            strip_costs=True,
+        ),
+        "productos_produccion_banlist": Entrada(
+            "/api/produccion-banlist", "Productos y precios", "Obtener Banlist", ("ordenes.ver_preparacion",)
+        ),
+        "productos_produccion_prearmado": Entrada(
+            "/api/produccion-prearmado", "Productos y precios", "Obtener Prearmados", ("ordenes.ver_preparacion",)
+        ),
+        "productos": Entrada(
+            "/api/productos",
+            "Productos y precios",
+            "Listar Productos",
+            ("productos.ver", "ml_ops.ver"),
+            strip_costs=True,
+        ),
+        "productos_tienda": Entrada(
+            "/api/productos/tienda",
+            "Productos y precios",
+            "Listar Productos Tienda",
+            ("productos.ver_tienda",),
+            strip_costs=True,
+        ),
+        "productos_item": Entrada(
+            "/api/productos/{item_id}", "Productos y precios", "Obtener Producto", ("productos.ver",), strip_costs=True
+        ),
+        "productos_pricing_stored": Entrada(
+            "/api/productos/{item_id}/pricing-stored",
+            "Productos y precios",
+            "Obtener Precio Stored",
+            ("reportes.ver_notificaciones",),
+            strip_costs=True,
+        ),
+        "productos_ofertas_vigentes": Entrada(
+            "/api/productos/{item_id}/ofertas-vigentes",
+            "Productos y precios",
+            "Obtener Ofertas Vigentes",
+            ("productos.ver",),
+        ),
+        "productos_mercadolibre": Entrada(
+            "/api/productos/{item_id}/mercadolibre",
+            "Productos y precios",
+            "Obtener Datos Ml Producto",
+            ("productos.ver", "ml_ops.ver"),
+        ),
+        "productos_mercadolibre_tree": Entrada(
+            "/api/productos/{item_id}/mercadolibre/tree",
+            "Productos y precios",
+            "Obtener Arbol Ml Producto",
+            ("productos.ver", "ml_ops.ver"),
+        ),
+        "productos_costo_si_override": Entrada(
+            "/api/productos/{item_id}/costo-si-override",
+            "Productos y precios",
+            "Leer",
+            ("productos.ver",),
+            strip_costs=True,
+        ),
+        "productos_categorias": Entrada(
+            "/api/categorias",
+            "Productos y precios",
+            "Listar Categorias",
+            ("productos.ver", "ml_ops.ver", "productos.ver_tienda"),
+        ),
+        "productos_marcas": Entrada(
+            "/api/marcas",
+            "Productos y precios",
+            "Listar Marcas",
+            ("productos.ver", "ml_ops.ver", "productos.ver_tienda"),
+        ),
+        "productos_subcategorias": Entrada(
+            "/api/subcategorias",
+            "Productos y precios",
+            "Listar Subcategorias",
+            ("productos.ver", "ml_ops.ver", "productos.ver_tienda"),
+        ),
+        "productos_stats": Entrada("/api/stats", "Productos y precios", "Obtener Estadisticas", ("admin.sincronizar",)),
+        "productos_stats_dinamicos": Entrada(
+            "/api/stats-dinamicos",
+            "Productos y precios",
+            "Obtener Stats Dinamicos",
+            ("productos.ver", "productos.ver_tienda"),
+        ),
+        "productos_marcas_visibles": Entrada(
+            "/api/marcas-visibles", "Productos y precios", "Listar Marcas Visibles", ("admin.ver_panel",)
+        ),
+        "productos_tiendas_oficiales": Entrada(
+            "/api/tiendas-oficiales",
+            "Productos y precios",
+            "Listar Tiendas Oficiales",
+            ("admin.ver_panel", "productos.ver", "ml_ops.ver"),
+        ),
+        "productos_ml_item_overrides": Entrada(
+            "/api/ml-item-overrides/{item_id}", "Productos y precios", "Get Override", ("productos.ver", "ml_ops.ver")
+        ),
+        "producto_categorias": Entrada("/api/producto-categorias", "Productos y precios", "Listar", ("productos.ver",)),
+        "producto_categorias_tn_categorias": Entrada(
+            "/api/producto-categorias/tn-categorias", "Productos y precios", "Listar Tn", ("productos.ver",)
+        ),
+        "producto_marcas": Entrada("/api/producto-marcas", "Productos y precios", "Listar", ("productos.ver",)),
+        "producto_specs": Entrada("/api/producto-specs", "Productos y precios", "Listar", ("productos.ver",)),
+        "producto_specs_campos": Entrada(
+            "/api/producto-specs/campos", "Productos y precios", "Listar Campos", ("productos.ver",)
+        ),
+        "producto_specs_item": Entrada(
+            "/api/producto-specs/{item_id}", "Productos y precios", "Leer", ("productos.ver",)
+        ),
+        "producto_specs_marcas": Entrada(
+            "/api/producto-specs/marcas", "Productos y precios", "Listar Marcas", ("productos.ver",)
+        ),
+        "producto_specs_valores": Entrada(
+            "/api/producto-specs/valores/{campo}", "Productos y precios", "Listar Valores", ("productos.ver",)
+        ),
+        "producto_tn_vinculos": Entrada(
+            "/api/producto-tn-vinculos/{item_id}", "Productos y precios", "Leer", ("productos.ver",)
+        ),
+        "producto_tn_vinculos_candidatos": Entrada(
+            "/api/producto-tn-vinculos/{item_id}/candidatos", "Productos y precios", "Candidatos", ("productos.ver",)
+        ),
+        "productos_propios_maestro": Entrada(
+            "/api/productos-propios/maestro", "Productos y precios", "Listar Maestro", ("productos.ver",)
+        ),
+        "productos_propios_maestro_item": Entrada(
+            "/api/productos-propios/{item_id}/maestro", "Productos y precios", "Get Maestro", ("productos.ver",)
+        ),
+        "productos_propios": Entrada(
+            "/api/productos-propios/{item_id}",
+            "Productos y precios",
+            "Get Producto Propio",
+            ("productos.ver", "ml_ops.ver"),
+        ),
+        "productos_pxq_live": Entrada(
+            "/api/pxq/{item_id}/live", "Productos y precios", "Obtener Estado Live Pxq", ("pxq.ver",)
+        ),
+    }
+)
+
+
 @dataclass
 class LecturaTool(tools.BuiltTool):
     # One built tool per entry (its OpenAPI parameters); empty for the catalog tool.
