@@ -66,6 +66,11 @@ def test_entries_are_real_gets_with_the_permission_of_their_screen():
         assert entrada.modulo.strip() and entrada.descripcion.strip(), clave
 
 
+def test_a_permission_code_is_module_dot_action_digits_allowed():
+    assert all(lectura.CODIGO.match(c) for c in ("administracion.ver_proveedores", "rrhh2.ver_v2"))
+    assert not any(lectura.CODIGO.match(c) for c in ("ver", "a.b.c", "Admin.ver", "a .b"))
+
+
 def test_each_entry_takes_exactly_its_endpoint_parameters():
     built = lectura.build(OPENAPI)[lectura.CONSULTAR]
     for clave, entrada in lectura.LECTURA.items():

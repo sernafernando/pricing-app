@@ -34,7 +34,7 @@ CATALOGO = "pricing_catalogo"
 CONSULTAR = "pricing_consultar"
 NAMES = frozenset({CATALOGO, CONSULTAR})
 PERMISO_VER_COSTOS = "productos.ver_costos"
-CODIGO = re.compile(r"^[a-z_]+\.[a-z_]+$")
+CODIGO = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 
 @dataclass(frozen=True)
