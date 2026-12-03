@@ -85,9 +85,11 @@ def _cuenta_nombre(cuenta: dict[str, Any], account: Any, interno: Any) -> Option
 
 
 def fila(cdr: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """The stored columns of one CDR, or None when it has no id or no readable dial time."""
+    """The stored columns of one CDR, or None when it has no positive integer id or no readable dial time (skipped:
+    the recent window is re-read every run, so one malformed record must not fail them all)."""
     fecha = _fecha(cdr.get("dialTime"))
-    if cdr.get("id") is None or fecha is None:
+    anura_id = str(cdr.get("id", "")).strip()
+    if not anura_id.isdigit() or int(anura_id) == 0 or fecha is None:
         return None
     direccion = (_texto(cdr.get("direction"), 16) or "").upper()
     externo = {"IN": cdr.get("calling"), "OUT": cdr.get("called")}.get(direccion)
@@ -95,7 +97,7 @@ def fila(cdr: dict[str, Any]) -> Optional[dict[str, Any]]:
     account = cdr.get("account")
     cuenta = account if isinstance(account, dict) else {}
     return {
-        "anura_id": int(cdr["id"]),
+        "anura_id": int(anura_id),
         "fecha": fecha,
         "direccion": direccion,
         "numero_externo": telefonos.externo(externo) if isinstance(externo, str) else None,

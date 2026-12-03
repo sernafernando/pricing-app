@@ -103,6 +103,9 @@ def test_a_call_without_id_or_dial_time_is_skipped() -> None:
     assert llamadas.fila(cdr(None)) is None
     assert llamadas.fila(cdr(1, dialTime=None)) is None
     assert llamadas.fila(cdr(1, dialTime="ayer")) is None
+    # A malformed id is skipped too: the recent window is re-read every run, so raising would fail every run.
+    assert llamadas.fila(cdr("abc")) is None
+    assert llamadas.fila(cdr(-3)) is None
 
 
 @pytest.mark.parametrize(

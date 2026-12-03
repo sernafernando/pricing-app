@@ -2,7 +2,7 @@
 
 A call belongs to a customer when its outside number is one of the customer's phones, normalized like the WhatsApp
 linking: GBP's `cust_phone1` / `cust_cellphone` (multi-number fields split) and our own contacts (#2456) when that
-table exists. A 10-digit phone matches exactly; any other length by its last 8 digits. The last contact combines the
+table exists. A phone matches only on its exact normalized digits, never a suffix. The last contact combines the
 calls and the WhatsApp chats with the same phones."""
 
 from __future__ import annotations

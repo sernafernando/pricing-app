@@ -18,10 +18,10 @@ import logging
 from datetime import UTC, datetime, time, timedelta
 from typing import Any, Callable, Optional
 
-from app.core import database
-from app.core.config import settings
 import httpx
 
+from app.core import database
+from app.core.config import settings
 from app.services.anura import credencial
 from app.services.anura.client import AnuraClient, AnuraError, AnuraTokenError, AnuraTokens
 from app.services.anura.llamadas import SessionFactory, sincronizar
