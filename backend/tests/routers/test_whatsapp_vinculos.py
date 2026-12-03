@@ -127,10 +127,13 @@ class TestLinkerA:
         [
             ("11 0000-0002", ["viejo"]),  # digits, local format: prefix 549 / 0 / 54 dropped
             ("+54 9 11 0000-0003", ["prospecto"]),
+            ("11 15 0000-0002", ["viejo"]),  # an old mobile with the 15, normalized like the Anura calls
             ("0000000", ["nuevo", "sugerido", "volvio", "prospecto", "viejo"]),
             ("jose", ["nuevo"]),  # by name, accents folded, case-insensitive
             ("GÓMEZ", ["viejo"]),
             ("gauss", ["sugerido"]),
+            ("jo_e", []),  # `_` and `%` are literal, never a LIKE wildcard
+            ("jos%", []),
         ],
     )
     def test_searches_digits_or_the_whatsapp_name(self, client, auth_headers, chats, vincular, q, esperado):

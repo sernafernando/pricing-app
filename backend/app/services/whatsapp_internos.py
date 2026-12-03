@@ -15,17 +15,19 @@ from sqlalchemy.orm import Session
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.whatsapp import WhatsappNumeroInterno
 from app.services import whatsapp_vinculos
-from app.services.cliente_contacto import ContactoError, normalizar
+from app.services import telefonos
+from app.services.cliente_contacto import ContactoError
 
 I = WhatsappNumeroInterno
 ETIQUETA_POR_DEFECTO = "Interno"
 
 
 def telefono(valor: str) -> str:
-    """WhatsApp's full digits of an Argentine phone (549 + its 10 digits with area code), else ContactoError 422."""
-    nacional = normalizar("telefono", valor or "")
-    if len(nacional) != 10:
-        raise ContactoError("Escribí el número con su característica y sin el 15: 11 2345-6789 o +54 9 11 2345-6789")
+    """WhatsApp's full digits of an Argentine phone (549 + its 10 digits with area code), else ContactoError 422. The
+    digits are normalized like the Anura calls (`services.telefonos`), so an old mobile written with the 15 is kept."""
+    nacional = telefonos.normalizar(valor)
+    if len(nacional) != telefonos.NACIONAL:
+        raise ContactoError("Escribí el número con su característica: 11 2345-6789 o +54 9 11 2345-6789")
     return f"549{nacional}"
 
 

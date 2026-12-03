@@ -29,6 +29,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappNumeroInterno, WhatsappPhone
 from app.services import cliente_contacto
 from app.services.cliente_contacto import COMP_ID, ContactoError
+from app.services import telefonos
 from app.services.clientes_busqueda import condicion_busqueda
 
 ESTADOS = ("pendiente", "prospecto", "no_cliente", "interno")  # linker B's tabs
@@ -104,13 +105,15 @@ def _base(estado, volvio, etiqueta, sugerido):
 
 def _busqueda(q: Optional[str]):
     """A query with letters matches the WhatsApp contact name (accents folded); otherwise its digits match the
-    number, with the Argentine prefixes dropped (`11 2345-6789` finds 5491123456789). None = no filter."""
+    number, normalized like the Anura calls (`services.telefonos`: prefixes and an old `15` dropped, so `11 2345-6789`
+    and `11 15 2345-6789` find 5491123456789). `%` and `_` are literal. None = no filter."""
     q = (q or "").strip()
     if not q:
         return None
     if re.search(r"[^\W\d_]", q):
-        return _fold_sql(C.contact_name).like(f"%{_fold(q)}%")
-    digitos = cliente_contacto.normalizar("telefono", q)
+        literal = re.sub(r"([\\%_])", r"\\\1", _fold(q))
+        return _fold_sql(C.contact_name).like(f"%{literal}%", escape="\\")
+    digitos = telefonos.normalizar(q)
     return C.peer_phone.like(f"%{digitos}%") if digitos else None
 
 

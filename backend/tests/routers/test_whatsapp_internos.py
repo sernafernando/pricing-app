@@ -88,7 +88,6 @@ def test_adds_lists_edits_and_removes_audited(client, db, auth_headers, config, 
     [
         ({"telefono": "123", "etiqueta": "Corto"}, 422),
         ({"telefono": "0000-0001", "etiqueta": "Sin característica"}, 422),
-        ({"telefono": "11 15 0000 0001", "etiqueta": "Con 15"}, 422),
         ({"telefono": "5491100000001", "etiqueta": ""}, 422),
         ({"telefono": "11 0000-0001", "etiqueta": "Repetido"}, 409),
     ],
@@ -172,3 +171,10 @@ def test_a_concurrent_reactivation_is_a_conflict(client, db, auth_headers, confi
     db.refresh(fila)
     assert fila.label == "Del otro"
     assert _auditorias(db, TipoAccion.WHATSAPP_INTERNO_AGREGADO) == []
+
+
+def test_an_old_mobile_with_the_15_is_stored_without_it(client, db, auth_headers, config):
+    """The same normalization as the Anura calls (`services.telefonos`): area + 15 + number becomes its 549 form."""
+    r = client.post(URL, json={"telefono": "011 15 0000-0001", "etiqueta": "Con 15"}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    assert db.get(WhatsappNumeroInterno, r.json()["id"]).phone == "5491100000001"

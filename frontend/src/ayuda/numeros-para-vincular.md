@@ -25,7 +25,7 @@ Para cada número:
 
 El buscador de arriba filtra la pestaña por número o por nombre de WhatsApp.
 
-En la pestaña **Internos**, con el permiso de números internos, abajo está la **Lista de números internos**: agregá un teléfono con su característica y sin el 15 (por ejemplo 11 2345-6789) y su etiqueta (persona o área). Un chat es interno solo si su número es exactamente ese, cambiá la etiqueta y tocá **Guardar**, o tocá **Quitar**. Al quitar un número, sus chats vuelven a su estado anterior.
+En la pestaña **Internos**, con el permiso de números internos, abajo está la **Lista de números internos**: agregá un teléfono con su característica (por ejemplo 11 2345-6789; si lo escribís con el 15, se guarda sin él) y su etiqueta (persona o área). Un chat es interno solo si su número es exactamente ese, cambiá la etiqueta y tocá **Guardar**, o tocá **Quitar**. Al quitar un número, sus chats vuelven a su estado anterior.
 
 Cada cambio queda auditado: quién, cuándo, estado anterior y nuevo.
 
