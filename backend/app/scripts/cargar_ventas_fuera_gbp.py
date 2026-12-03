@@ -222,10 +222,13 @@ def _json(valor: Any) -> Any:
 
 def aplicar(db: Session, desde: date, hasta: date, backup_dir: Path) -> Path:
     """Backup, load and retire in one transaction (committed here). Returns the backup file."""
+    plan = operaciones.planificar(db, desde, hasta)
+    sin_clave = [d.ct_transaction for d in plan.documentos if d.estado == operaciones.SIN_CLAVE]
+    if sin_clave:  # fail closed: its PDF operation cannot be matched and would be retired as out of scope
+        raise SystemExit(f"{len(sin_clave)} document(s) SIN_CLAVE (ct {sin_clave[:20]}): fix them in GBP first.")
     backup_dir.mkdir(parents=True, exist_ok=True)
     archivo = backup_dir / f"ventas_fuera_pdf_{datetime.now():%Y%m%d_%H%M%S}.json"
     archivo.write_text(json.dumps(_respaldo(db, desde, hasta), default=_json))
-    plan = operaciones.planificar(db, desde, hasta)
     retirar = pdf_a_retirar(db, plan, desde, hasta)
     resultado = operaciones.aplicar(db, plan, desde, hasta)
     for op in retirar:

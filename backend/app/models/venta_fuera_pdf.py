@@ -231,8 +231,8 @@ class VentaFueraOperacionLinea(Base):
     # (`VentaFueraLineaOverride.costo_unitario`); this keeps what the PDF said (migration
     # 20261120_vpf_operaciones_overrides; NULL only on rows loaded before it and not backfilled).
     precio_costo_pdf = Column(MONTO, nullable=True)
-    # How `item_id` was found: 'codigo' | 'prefijo' | 'mapeo' | 'manual' (`app.services.ventas_fuera_pdf.resolucion`; a GBP line's own item counts as 'codigo');
-    # NULL = sin producto.
+    # How `item_id` was found: 'codigo' | 'prefijo' | 'mapeo' | 'manual' (`app.services.ventas_fuera_pdf.resolucion`;
+    # a GBP line's own item counts as 'codigo'); NULL = sin producto.
     item_origen = Column(String(20), nullable=True)
     # The manual fix of this line: NULL (none), 'aplicado' (applied) or 'revisar' (the PDF line changed since it was
     # made: not applied, waiting for review).

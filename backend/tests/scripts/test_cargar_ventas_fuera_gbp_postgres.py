@@ -186,3 +186,16 @@ def test_a_pdf_operation_of_another_company_is_never_retired(engine: Engine, db:
     _run(engine, "UPDATE ventas_fuera_operaciones SET empresa = 'OTRA EMPRESA SA'")
 
     assert script.pdf_a_retirar(db, vivo.planificar(db, DESDE, HASTA), DESDE, HASTA) == []
+
+
+def test_apply_refuses_while_a_document_has_no_key(engine: Engine, db: Session, tmp_path: Path) -> None:
+    """GGA (fail closed): a document with no key cannot be matched with its PDF operation, which would be retired as
+    out of scope; nothing is written until it is fixed in GBP."""
+    _doc(engine, [{"item": NB}])
+    _run(engine, "UPDATE tb_commercial_transactions SET ct_kindof = NULL")
+    _pdf_tn(engine)
+
+    with pytest.raises(SystemExit, match="SIN_CLAVE"):
+        script.aplicar(db, DESDE, HASTA, tmp_path)
+
+    assert _origenes(db) == [("pdf", "VENDEDOR TN")]

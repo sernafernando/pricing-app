@@ -28,6 +28,7 @@ from app.models.venta_fuera_pdf import (
     VentaFueraPdfCarga,
 )
 from app.services.ventas_fuera_gbp import operaciones as vivo
+from app.workers.context import WorkerContext
 from tests.scripts.test_metricas_fuera_tn_costo_si_postgres import (
     COMBO,
     MOUSE,
@@ -392,7 +393,7 @@ def test_a_possible_double_invoice_is_only_a_warning(engine: Engine, db: Session
     assert plan.posibles_dobles == [(a, b)]
 
 
-def _ctx():
+def _ctx() -> WorkerContext:
     from datetime import UTC, timedelta
 
     from app.workers.context import WorkerContext
@@ -580,7 +581,8 @@ def test_a_gbp_document_renumbered_onto_another_gbp_one_outside_the_window_is_sk
 
     estados = {d.ct_transaction: d.estado for d in plan.documentos}
     assert (estados[movido], estados[sigue]) == (vivo.CLAVE_DUPLICADA, vivo.NO_CUADRA_AGREGADO)
-    assert (_op(db, viejo).numero, _op(db, movido).numero, _op(db, sigue)) == (7001, 7000, None)
+    # The one that does not add up keeps its last good version (quantity 1), fail closed.
+    assert (_op(db, viejo).numero, _op(db, movido).numero, _op(db, sigue).lineas[0].cantidad) == (7001, 7000, 1)
 
 
 def test_writing_more_documents_runs_no_more_reads(engine: Engine, db: Session) -> None:
@@ -654,3 +656,29 @@ def test_a_pdf_operation_is_only_let_go_when_its_gbp_one_adds_up(
         ("pdf", 9100),
     ]
     assert _op(db, bueno) is not None
+
+
+def test_only_a_cheque_document_splits_a_surcharge_off_the_line_price(engine: Engine, db: Session) -> None:
+    """GGA (measured in prod: from October only CHEQUE 30 D lines have it_pricewithoothers below it_price, 1-4 %;
+    older Contado lines had 21-33 % that is no surcharge): a non-cheque document keeps its line price whole, and a
+    zero it_pricewithoothers never empties a sale."""
+    contado, _ = _doc(engine, [{"item": NB, "precio": "121000", "sin_recargo": "100000"}], st=1)
+    cero, _ = _doc(engine, [{"item": NB, "precio": "104000", "sin_recargo": "0"}], st=27)
+
+    _cargar(db)
+
+    assert (_op(db, contado).total_lineas, _op(db, contado).recargo_financiero) == (Decimal("121000"), 0)
+    assert (_op(db, cero).total_lineas, _op(db, cero).recargo_financiero) == (Decimal("104000"), 0)
+
+
+def test_a_loaded_document_a_check_later_leaves_out_keeps_its_last_good_operation(engine: Engine, db: Session) -> None:
+    """GGA (fail closed): once GBP took a document over, a later failed check (here NO_CUADRA) does not make the sale
+    vanish: its last good operation stays until the document adds up again."""
+    ct, _ = _doc(engine, [{"item": NB, "precio": "30000"}])
+    _cargar(db)
+    _run(engine, "UPDATE tb_commercial_transactions SET ct_subtotal = 1 WHERE ct_transaction = :ct", ct=ct)
+
+    plan = _cargar(db)
+
+    assert {d.ct_transaction: d.estado for d in plan.documentos}[ct] == vivo.NO_CUADRA
+    assert _op(db, ct).total_lineas == Decimal("30000")

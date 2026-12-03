@@ -56,6 +56,9 @@ logger = logging.getLogger(__name__)
 # GBP `st_id` -> the PDF's "Cond. venta" (study §12: one-to-one over the 336 November PDF operations). Names as the PDF
 # prints them (cut at 12 characters) until the owner confirms the full ones.
 CONDICIONES_VENTA = {1: "01-Contado", 19: "02-Contado C", 22: "04-Mercado P", 26: "06-Tienda Nu", 27: "CHEQUE 30 D"}
+# Only a cheque document carries a surcharge inside its line price (measured in prod: from October 2026 only these
+# lines have it_pricewithoothers below it_price, by 1-4 %; older Contado lines differ by 21-33 %, no surcharge).
+ST_CHEQUE = 27
 
 OK = "ok"
 SIN_CLAVE = "sin_clave"  # no Fc/Nc/Nd type or number to key it by
@@ -219,13 +222,14 @@ def _armar_lineas(doc: DocumentoGbp, lineas: list[Any], costos: dict) -> None:
     signo = Decimal(-1) if lineas[0].signo < 0 else Decimal(1)
     recargo = CERO
     ventas = []
+    es_cheque = doc.condicion_venta == CONDICIONES_VENTA[ST_CHEQUE]
     for ln in lineas:
         cantidad, precio = _dinero(ln.cantidad), _dinero(ln.it_price)
         if ln.item_id is None and _RECARGO.match(ln.descripcion or ""):
             recargo += cantidad * precio
             continue
         sin_recargo = precio if ln.precio_sin_recargo is None else Decimal(ln.precio_sin_recargo)
-        unitario = sin_recargo if sin_recargo < precio else precio
+        unitario = sin_recargo if es_cheque and CERO < sin_recargo < precio else precio
         recargo += cantidad * (precio - unitario)
         costo_u = None if ln.item_id is None else costos.get((ln.item_id, doc.fecha))
         ventas.append(
@@ -443,7 +447,9 @@ def _articulo(texto: Optional[str]) -> str:
     return " ".join(re.sub(r"\(manual\)", " ", texto or "", flags=re.IGNORECASE).split()).upper()
 
 
-def _linea_gbp_de(pdf: VentaFueraOperacionLinea, lineas: list[VentaFueraOperacionLinea]):
+def _linea_gbp_de(
+    pdf: VentaFueraOperacionLinea, lineas: list[VentaFueraOperacionLinea]
+) -> Optional[VentaFueraOperacionLinea]:
     """The GBP line of the same sold thing as a PDF line: same quantity and, in this order, the first rule that leaves
     exactly ONE line: same product; same code; same article (the PDF cuts long names, so one may start the other); for
     a PDF line with no code, the only GBP line typed by hand. None when no rule is unique."""
@@ -522,11 +528,12 @@ def aplicar(db: Session, plan: Plan, desde: date, hasta: date) -> Resultado:
 
     A document whose key a PDF operation holds takes it over (its manual fixes follow their line), on creation and
     when GBP renumbers a loaded document alike. A key another GBP operation holds (a GBP document the run does not
-    see) leaves the document out as CLAVE_DUPLICADA and both operations as they are.
+    see) leaves the document out as CLAVE_DUPLICADA and both operations as they are. Any document a check leaves out
+    keeps the operation it had (its last good version).
 
     The write runs in a savepoint and is checked (study §8.3, `_descuadrados`) before it stays: when a written document
-    does not add up, the savepoint is rolled back, the document is left out as NO_CUADRA_AGREGADO and the plan is
-    written again. So a PDF operation is only let go when its GBP one passes the check (fail closed)."""
+    does not add up, the savepoint is rolled back, the document is left out as NO_CUADRA_AGREGADO (keeping what it had)
+    and the plan is written again. So a PDF operation is only let go when its GBP one passes the check (fail closed)."""
     for _ in range(len(plan.ok) + 1):
         punto = db.begin_nested()
         resultado, vigentes = _escribir(db, plan, desde, hasta)
@@ -549,10 +556,9 @@ def _escribir(db: Session, plan: Plan, desde: date, hasta: date) -> tuple[Result
         ct: op for ct, op in existentes.por_ct.items() if op.origen == ORIGEN_GBP and desde <= op.fecha <= hasta
     }
     escritas: dict[tuple, list[VentaFueraOperacionLinea]] = {}
-    # An operation whose document a key clash left out stays as it is (also on a retry, when it is no longer OK).
-    vigentes: set[int] = {
-        d.ct_transaction for d in plan.documentos if d.estado == CLAVE_DUPLICADA and d.ct_transaction in guardadas
-    }
+    # Fail closed: an operation whose document a check left out (a key clash, it does not add up, also on a retry)
+    # keeps its last good version; only a document gone from the scope or from GBP loses it.
+    vigentes: set[int] = {d.ct_transaction for d in plan.documentos if d.estado != OK and d.ct_transaction in guardadas}
     for doc in plan.ok:
         op = existentes.por_ct.get(doc.ct_transaction)
         ocupada = existentes.por_clave.get(doc.clave)
