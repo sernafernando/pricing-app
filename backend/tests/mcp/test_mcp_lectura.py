@@ -1,0 +1,236 @@
+"""Generic MCP read access (handoffs/mcp-pricing-inventario.md §3, option C): `pricing_catalogo` lists the allowlisted
+GET endpoints the connected user can open, `pricing_consultar` runs one of them.
+
+What this pins:
+1. App-wide parity: every GET under /api is a curated tool, an allowlist entry, excluded with a reason, or in a module
+   still pending its slice. A new module's endpoint fails here until someone decides.
+2. Never weaker than the screen: each entry names the permission that opens its screen (`permiso_ui`); without it the
+   call is denied BEFORE the app is called, and with it the endpoint still applies its own check as the user.
+3. Only allowlisted endpoints, with exactly their OpenAPI parameters, GET only, costs dropped like the curated tools.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from app.main import app
+from app.mcp import lectura, tools
+from app.models.mcp_oauth import McpToolCall
+from tests.mcp.conftest import call_tool, connect, tool_text
+
+OPENAPI = app.openapi()
+GETS = {path for path, ops in OPENAPI["paths"].items() if "get" in ops and path.startswith("/api/")}
+PROVEEDORES = "/api/administracion/proveedores"
+PROVEEDOR = "/api/administracion/proveedores/{proveedor_id}"
+
+
+def _curadas() -> set[str]:
+    return {s.path for s in tools.all_specs()} | {p for s in tools.all_specs() for p in s.companions.values()}
+
+
+def _pendiente(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in lectura.PENDIENTES)
+
+
+# ---------------------------------------------------------------- 1. parity and allowlist consistency
+
+
+def test_every_api_get_is_a_tool_an_entry_excluded_or_in_a_pending_module():
+    decididas = _curadas() | set(tools.EXCLUDED_ROUTES) | {e.path for e in lectura.LECTURA.values()}
+    faltan = sorted(p for p in GETS if p not in decididas and not _pendiente(p))
+    assert faltan == [], (
+        "GET endpoints the MCP has not decided on: add each to lectura.LECTURA (with its screen permission), to "
+        "tools.EXCLUDED_ROUTES with a reason, or, only for a whole new module, its prefix to lectura.PENDIENTES: "
+        f"{faltan}"
+    )
+
+
+def test_pending_modules_are_real_prefixes_outside_the_curated_screens():
+    assert list(lectura.PENDIENTES) == sorted(set(lectura.PENDIENTES)), "sorted, no repeats"
+    for prefijo in lectura.PENDIENTES:
+        assert any(p == prefijo or p.startswith(prefijo + "/") for p in GETS), f"no GET under {prefijo}: remove it"
+        assert not prefijo.startswith(tools.PARITY_PREFIXES), f"{prefijo} is under a curated parity prefix"
+
+
+def test_entries_are_real_gets_with_the_permission_of_their_screen():
+    curadas = _curadas()
+    for clave, entrada in lectura.LECTURA.items():
+        assert entrada.path in GETS, f"{clave}: no GET {entrada.path}"
+        assert entrada.path not in tools.EXCLUDED_ROUTES and entrada.path not in curadas, clave
+        assert not _pendiente(entrada.path), f"{clave}: its module is still in PENDIENTES"
+        assert entrada.permiso_ui and all(lectura.CODIGO.match(c) for c in entrada.permiso_ui), clave
+        assert "mcp.conectar" not in entrada.permiso_ui, f"{clave}: every MCP user has mcp.conectar"
+        assert entrada.modulo.strip() and entrada.descripcion.strip(), clave
+
+
+def test_each_entry_takes_exactly_its_endpoint_parameters():
+    built = lectura.build(OPENAPI)[lectura.CONSULTAR]
+    for clave, entrada in lectura.LECTURA.items():
+        params = {
+            p["name"]
+            for p in tools.operation(OPENAPI, entrada.path).get("parameters", [])
+            if p["in"] in ("path", "query")
+        }
+        assert set(built.lectores[clave].input_schema["properties"]) == params, clave
+
+
+def test_the_generic_reader_has_no_write_path():
+    fuente = Path(lectura.__file__).read_text()
+    assert "send_write" not in fuente and "WRITE_ROUTES" not in fuente and "write" not in lectura.__dict__
+
+
+# ---------------------------------------------------------------- 2-3. the tools, on stand-in entries
+
+
+@pytest.fixture()
+def entradas(monkeypatch):
+    """Stand-in allowlist (set before the app starts: the MCP catalog is built at startup)."""
+    fake = {
+        "proveedores": lectura.Entrada(PROVEEDORES, "Compras", "Suppliers list", ("administracion.ver_proveedores",)),
+        "proveedor": lectura.Entrada(PROVEEDOR, "Compras", "One supplier", ("administracion.ver_proveedores",)),
+        "proveedores_abierta": lectura.Entrada(
+            PROVEEDORES, "Pruebas", "Suppliers list behind a screen permission the user has", ("pruebas.ver",)
+        ),
+        "proveedores_costos": lectura.Entrada(
+            PROVEEDORES, "Pruebas", "Strips costs", ("pruebas.ver",), strip_costs=True
+        ),
+    }
+    monkeypatch.setattr(lectura, "LECTURA", fake)
+    return fake
+
+
+@pytest.fixture()
+def recorder(monkeypatch):
+    from app.mcp import loopback
+
+    calls: list[dict] = []
+    state = {"payload": {"items": []}}
+
+    async def fake_send(path: str, params: dict, headers: dict) -> tuple[int, bytes]:
+        calls.append({"path": path, "params": params})
+        return 200, json.dumps(state["payload"]).encode()
+
+    monkeypatch.setattr(loopback, "send_request", fake_send)
+    return calls, state
+
+
+def _json(result: dict):
+    assert result["isError"] is False, tool_text(result)
+    return json.loads(tool_text(result))
+
+
+def test_both_tools_are_listed_read_only(entradas, mcp_client, mcp_user):
+    from tests.mcp.conftest import rpc
+
+    conn = connect(mcp_client, mcp_user)
+    listed = {t["name"]: t for t in rpc(mcp_client, conn.headers, "tools/list").json()["result"]["tools"]}
+    for name in lectura.NAMES:
+        assert listed[name]["annotations"]["readOnlyHint"] is True
+    assert set(listed[lectura.CONSULTAR]["inputSchema"]["properties"]["endpoint"]["enum"]) == set(entradas)
+
+
+def test_the_catalog_lists_only_what_the_user_can_open(entradas, mcp_client, mcp_user, rol_admin, grant_permiso):
+    grant_permiso(rol_admin, "pruebas.ver")
+    conn = connect(mcp_client, mcp_user)
+
+    data = _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {}))
+
+    assert [f["endpoint"] for f in data["endpoints"]] == ["proveedores_abierta", "proveedores_costos"]
+    fila = data["endpoints"][0]
+    assert (fila["modulo"], fila["descripcion"]) == (
+        "Pruebas",
+        "Suppliers list behind a screen permission the user has",
+    )
+    assert fila["parametros"]["additionalProperties"] is False
+    assert _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {"modulo": "Compras"}))["endpoints"] == []
+    buscado = _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {"buscar": "STRIPS"}))
+    assert [f["endpoint"] for f in buscado["endpoints"]] == ["proveedores_costos"]
+
+
+def test_without_the_screen_permission_it_is_denied_before_the_app(entradas, recorder, mcp_client, mcp_user, db):
+    calls, _ = recorder
+    conn = connect(mcp_client, mcp_user)
+
+    result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "proveedores"})
+
+    assert result["isError"] is True
+    assert "Sin permiso" in tool_text(result) and "administracion.ver_proveedores" in tool_text(result)
+    assert calls == []
+    log = db.query(McpToolCall).one()
+    assert (log.tool, log.status, log.usuario_id) == (lectura.CONSULTAR, "denied", mcp_user.id)
+    assert log.args_summary["endpoint"] == "proveedores"
+
+
+def test_the_endpoint_still_applies_its_own_check_as_the_user(entradas, mcp_client, mcp_user, rol_admin, grant_permiso):
+    # The screen permission of the entry is held, the endpoint's own (administracion.ver_proveedores) is not.
+    grant_permiso(rol_admin, "pruebas.ver")
+    conn = connect(mcp_client, mcp_user)
+
+    result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "proveedores_abierta"})
+
+    assert result["isError"] is True and "Sin permiso" in tool_text(result)
+
+
+def test_with_both_permissions_the_real_endpoint_answers(entradas, mcp_client, mcp_user, rol_admin, grant_permiso):
+    grant_permiso(rol_admin, "administracion.ver_proveedores")
+    conn = connect(mcp_client, mcp_user)
+
+    data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "proveedores"}))
+
+    assert isinstance(data, (list, dict))
+
+
+def test_only_allowlisted_endpoints_with_their_own_parameters(
+    entradas, recorder, mcp_client, mcp_user, rol_admin, grant_permiso
+):
+    calls, _ = recorder
+    grant_permiso(rol_admin, "administracion.ver_proveedores")
+    conn = connect(mcp_client, mcp_user)
+
+    for arguments in (
+        {"endpoint": "/api/administracion/proveedores"},  # a path, not an allowlist key
+        {"endpoint": "proveedores", "argumentos": {"no_existe": 1}},
+        {"endpoint": "proveedor", "argumentos": {}},  # its path parameter is required
+        {"endpoint": "proveedor", "argumentos": {"proveedor_id": "../compras"}},
+    ):
+        result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, arguments)
+        assert result["isError"] is True and "inválid" in tool_text(result), arguments
+    assert calls == []
+
+    _json(
+        call_tool(
+            mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "proveedor", "argumentos": {"proveedor_id": 7}}
+        )
+    )
+    assert calls == [{"path": "/api/administracion/proveedores/7", "params": {}}]
+
+
+def test_costs_are_dropped_without_the_cost_permission(
+    entradas, recorder, mcp_client, mcp_user, rol_admin, grant_permiso
+):
+    _, state = recorder
+    state["payload"] = {"items": [{"nombre": "A", "costo": 10, "costo_usd": 2, "precio": 20}]}
+    grant_permiso(rol_admin, "pruebas.ver")
+    conn = connect(mcp_client, mcp_user)
+
+    oculto = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "proveedores_costos"}))
+    assert oculto == {"items": [{"nombre": "A", "precio": 20}]}
+    abierto = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "proveedores_abierta"}))
+    assert abierto["items"][0]["costo"] == 10  # an entry without strip_costs returns the endpoint as is
+
+    grant_permiso(rol_admin, "productos.ver_costos")
+    visible = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "proveedores_costos"}))
+    assert visible["items"][0]["costo"] == 10
+
+
+# ---------------------------------------------------------------- the real allowlist: denied without its screen
+
+
+def test_every_real_entry_is_denied_without_its_screen_permission(mcp_client, mcp_user):
+    conn = connect(mcp_client, mcp_user)  # mcp.conectar only
+    for clave in lectura.LECTURA:
+        result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": {}})
+        assert result["isError"] is True and "Sin permiso" in tool_text(result), clave
