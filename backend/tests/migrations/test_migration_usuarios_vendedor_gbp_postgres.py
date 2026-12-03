@@ -79,12 +79,13 @@ def engine() -> Iterator[Engine]:
         yield eng
 
 
-def test_the_revision_chains_on_ventas_fuera_operaciones_gbp_and_is_the_single_head() -> None:
+def test_the_revision_chains_on_ventas_fuera_operaciones_gbp_and_is_an_ancestor_of_the_single_head() -> None:
     config = Config(os.path.join(_BACKEND_ROOT, "alembic.ini"))
     config.set_main_option("script_location", os.path.join(_BACKEND_ROOT, "alembic"))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_revision(_REVISION).down_revision == "20261222_ventas_fuera_operaciones_gbp"
-    assert scripts.get_heads() == [_REVISION]
+    [head] = scripts.get_heads()  # a later migration may sit on top (#2462); a stale parent would leave two heads
+    assert _REVISION in {r.revision for r in scripts.walk_revisions(base="base", head=head)}
 
 
 def test_upgrade_adds_a_nullable_vendedor_and_grants_the_permission_to_admin(engine: Engine) -> None:
