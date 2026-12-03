@@ -1,0 +1,72 @@
+{
+  "manifest_version": 3,
+  "name": "ML Side Panel (experiment)",
+  "version": "0.8.3",
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "https://*.mercadolibre.com.ar/*",
+    "https://*.mercadolibre.com/*",
+    "https://pricing.gaussonline.com.ar/*",
+    "http://localhost:5173/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "action": {
+    "default_title": "Open ML panel"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://pricing.gaussonline.com.ar/*",
+        "http://localhost:5173/*"
+      ],
+      "js": [
+        "content.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://*.mercadolibre.com.ar/*",
+        "https://*.mercadolibre.com/*"
+      ],
+      "js": [
+        "catalog.js",
+        "sellers.js",
+        "ml-frame.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_start"
+    }
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "frame",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
+  "commands": {
+    "toggle-ml-panel": {
+      "suggested_key": {
+        "default": "Alt+M"
+      },
+      "description": "Toggle the ML side panel"
+    },
+    "open-catalog-competition": {
+      "suggested_key": {
+        "default": "Alt+Shift+M"
+      },
+      "description": "Show the catalog competition (/p/{CATALOG_ID}/s) for the current product in the side panel"
+    }
+  }
+}
