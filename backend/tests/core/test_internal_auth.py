@@ -1,7 +1,7 @@
 """The internal service token on the app's own loopback calls (crons, workers, API -> /api/gbp-parser).
 
-Every internal caller (about 90 modules) posts to `settings.GBP_PARSER_URL` (http://localhost:8002/...) with a plain
-httpx client. `app.core.internal_auth` adds `X-Internal-Token` to exactly those requests: the app's loopback host and
+Every internal caller (about 110 modules) posts to `settings.GBP_PARSER_URL` (http://localhost:8002/...) with a plain
+httpx or requests client. `app.core.internal_auth` adds `X-Internal-Token` to exactly those requests: the app's loopback host and
 port, never anywhere else, and only when the token is configured.
 """
 
@@ -113,3 +113,43 @@ def test_a_cron_style_call_passes_the_real_dependency(secret: str, db, monkeypat
         fastapi_app.dependency_overrides.clear()
     assert response.status_code == 200
     assert response.json() == {"ok": True}
+
+
+class _CaptureAdapter:
+    """requests transport adapter stand-in: records the prepared request."""
+
+    def __init__(self) -> None:
+        self.seen = []
+
+    def send(self, request, **kwargs):
+        import requests
+
+        self.seen.append(request)
+        response = requests.Response()
+        response.status_code = 200
+        response.request = request
+        response._content = b"{}"
+        return response
+
+    def close(self) -> None:
+        pass
+
+
+def _requests_headers(url: str):
+    import requests
+
+    adapter = _CaptureAdapter()
+    with requests.Session() as session:
+        session.get_adapter = lambda url: adapter  # type: ignore[method-assign]
+        session.post(url, json={})
+    return adapter.seen[0].headers
+
+
+def test_requests_callers_carry_the_token(secret: str):
+    """22 callers (prearmado, sync_branches, sync_precios_ml...) use `requests`, not httpx."""
+    assert _requests_headers("http://localhost:8002/api/gbp-parser")[internal_auth.INTERNAL_TOKEN_HEADER] == SECRET
+
+
+@pytest.mark.parametrize("url", ["https://api.mercadolibre.com/items", "http://localhost:8003/api/gbp-parser"])
+def test_requests_never_leave_the_app_loopback(secret: str, url: str):
+    assert internal_auth.INTERNAL_TOKEN_HEADER not in _requests_headers(url)

@@ -1735,16 +1735,21 @@ anónimo pasa solo si:
 - llega directo a uvicorn (sin `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via` ni ningún `CF-*`), y
 - trae `X-Internal-Token` igual a `INTERNAL_SERVICE_TOKEN`.
 
-Los llamadores no cambian: `app/core/internal_auth.py` agrega el header a todo pedido httpx al host y puerto de
-`GBP_PARSER_URL` (loopback), en cada proceso que importa `app`.
+Los llamadores no cambian: `app/core/internal_auth.py` agrega el header a todo pedido `httpx` o `requests` al host
+y puerto de `GBP_PARSER_URL` (loopback), en cada proceso que importa `app`. Quien llame a la API de otra forma (curl,
+`urllib`, un script que no importa `app`) tiene que mandar el header él mismo, o un JWT.
 
 **Antes del deploy** (si no, todos los syncs reciben 401):
 
 1. Generar un valor largo al azar (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`) y agregarlo como
    `INTERNAL_SERVICE_TOKEN=` en `/srv/apps/pricing-app/backend/.env`. No imprimir el `.env`.
 2. Deploy y reinicio de `pricing-api`, `pricing-worker` y `pricing-worker-ml` (los crons leen el `.env` en cada corrida).
-3. Verificar: un cron de `/etc/cron.d/pricing-app` en su próxima corrida no loguea 401; desde afuera,
-   `curl -s -o /dev/null -w '%{http_code}' -X POST https://<host>/api/sync` da 401.
+3. Verificar a los 10 minutos (los crons de `/etc/cron.d/pricing-app` y `pricing-app-faltantes` corren cada 4 a 15
+   minutos, y llaman directo a uvicorn, así que no aparecen en el log de nginx):
+   - `journalctl -u pricing-api --since '-10 min' --no-pager | grep -c 'gbp-parser.* 401'` da 0;
+   - `journalctl -u pricing-api --since '-10 min' --no-pager | grep -c 'gbp-parser.* 200'` da más que 0;
+   - desde afuera, `curl -s -o /dev/null -w '%{http_code}' -X POST https://<host>/api/sync` da 401.
+   Si aparecen 401 de gbp-parser: falta la variable en el `.env` o un servicio no se reinició.
 
 Rotar: cambiar el valor en el `.env` y reiniciar los tres servicios. Sin la variable no hay acceso anónimo (falla
 cerrado).
