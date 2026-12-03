@@ -58,6 +58,7 @@ QUERY_PEDIDOS = text("""
     LEFT JOIN tb_sale_order_status ssos
         ON soh.ssos_id = ssos.ssos_id
     WHERE UPPER(s.is_serial) = UPPER(:serial)
+        AND soh.soh_borrado_en_gbp_at IS NULL
     ORDER BY soh.soh_cd ASC NULLS LAST
 """)
 
@@ -136,6 +137,7 @@ QUERY_PEDIDOS_VIA_CUSTID_SOH = text("""
     LEFT JOIN tb_sale_order_status ssos
         ON soh.ssos_id = ssos.ssos_id
     WHERE soh.cust_id = :cust_id
+        AND soh.soh_borrado_en_gbp_at IS NULL
     ORDER BY soh.soh_cd DESC
     LIMIT 5
 """)

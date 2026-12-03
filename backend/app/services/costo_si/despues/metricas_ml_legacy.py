@@ -17,7 +17,9 @@ runs inline as ONE set-based statement (no queue, no cron, no migration), in the
    approved offsets (`estado = 'activa'`, tacticals approval S10): a pending one applies to nothing, so its
    consumptions are not re-priced with its pending values.
 
-A second call with nothing changed matches no row: it writes nothing, no backup either.
+Only a real move of the cost in force on the sale date re-costs a row (`CAMBIA_SQL`): a recompute that lands on the
+same costo SI by cents writes nothing. A second call with nothing changed matches no row: it writes nothing, no backup
+either.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from sqlalchemy import Integer, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
-from app.services.costo_si import lote
+from app.services.costo_si import deriva, lote
 from app.services.costo_si.despues import registrar
 from app.services.ml_ventas_metricas_costo import sin_costo
 
@@ -36,6 +38,17 @@ MOTIVO = "ml_ventas_metricas"
 
 # markup_porcentaje is NUMERIC(10, 2): the calculator clamps it to this range
 _MARKUP_MAX = "99999999.99"
+
+# A stored cost is rewritten only when the cost in force on the sale date really moved (owner L0212-gbp-18; the daily
+# recompute landing on the same costo SI by cents must not churn the rows, handoffs/costo-ml-cambios-post-rollout.md):
+# it differs, and the unit or the total cost is beyond `deriva.TOLERANCIA` of the stored one (`costo_si.deriva`, the
+# rule every writer shares; unknown <-> known always moves). Over `m` = ml_ventas_metricas and `cs` = the reader on the
+# sale date. `costo_si.impacto` predicts with it.
+CAMBIA_SQL = f"""(
+        m.costo_unitario_sin_iva IS DISTINCT FROM round(cs.costo_si_ars, 6)
+        AND NOT ({deriva.sql_misma_cifra("m.costo_unitario_sin_iva", "round(cs.costo_si_ars, 6)")}
+                 AND {deriva.sql_misma_cifra("m.costo_total_sin_iva", "cs.costo_si_ars * m.cantidad")})
+    )"""
 
 _CONSUMOS = """
     SELECT '{tabla}' AS tabla, c.id, c.{clave} AS clave, c.monto_offset_aplicado AS ars_viejo,
@@ -68,7 +81,7 @@ WITH v AS (
     LEFT JOIN LATERAL ({lote.sql_en_fecha("m.item_id", "m.fecha_venta::date")}) cs ON true
     WHERE m.item_id = ANY(:items)
       AND m.fecha_venta::date >= :desde
-      AND m.costo_unitario_sin_iva IS DISTINCT FROM round(cs.costo_si_ars, 6)
+      AND {CAMBIA_SQL}
 ),
 cv AS (
     {_CONSUMOS.format(tabla="offset_grupo_consumo", clave="grupo_id")}

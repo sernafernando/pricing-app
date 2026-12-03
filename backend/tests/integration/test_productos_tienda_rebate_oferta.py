@@ -280,3 +280,50 @@ class TestTiendaRebateOfertaCharacterization:
         with query_counter() as counter:
             _tienda(client, auth_headers)
         assert counter.total == _snapshot()["statements"]
+
+
+# Owner L4 (handoffs/tienda-a-pubml-tarea.md): the rebate and best-offer markups are over costo SI, the same cost the
+# rest of Tienda (and the Productos listing) uses, never the ERP list cost. The SQLite stand-in's costo SI equals the
+# list cost, so here costo SI is the list cost doubled, and item 4 has none.
+SIN_COSTO_SI = 4
+
+
+def _costo_si_distinto_de_lista(real):
+    def costos(costos_si):
+        return {
+            item_id: None if item_id == SIN_COSTO_SI or costo is None else costo * 2
+            for item_id, costo in real(costos_si).items()
+        }
+
+    return costos
+
+
+class TestTiendaRebateOfertaSobreCostoSi:
+    def _filas(self, client, auth_headers) -> dict:
+        from app.services import pricing_calculator
+
+        with patch.object(
+            pricing_calculator, "costos_ars_de", _costo_si_distinto_de_lista(pricing_calculator.costos_ars_de)
+        ):
+            return _rebate_oferta(_tienda(client, auth_headers))
+
+    def test_rebate_markup_is_over_costo_si(self, client, auth_headers, seeded) -> None:
+        filas = self._filas(client, auth_headers)
+        for item_id in ("2", "3", "5", str(OUT_OF_CARDS_ITEM)):
+            sobre_lista = RECORDED_ROWS[item_id]["markup_rebate"]
+            # Same net, twice the cost: (1 + m) / 2 - 1.
+            assert filas[item_id]["markup_rebate"] == pytest.approx(((1 + sobre_lista / 100) / 2 - 1) * 100)
+
+    def test_best_offer_markup_is_over_costo_si(self, client, auth_headers, seeded) -> None:
+        filas = self._filas(client, auth_headers)
+        sobre_lista = RECORDED_ROWS["1"]["mejor_oferta_markup"]
+        assert filas["1"]["mejor_oferta_markup"] == pytest.approx((1 + sobre_lista) / 2 - 1)
+        # Out of cards: the best offer is the rebate, over costo SI too.
+        fuera = filas[str(OUT_OF_CARDS_ITEM)]
+        assert fuera["mejor_oferta_markup"] == pytest.approx(fuera["markup_rebate"] / 100)
+
+    def test_no_costo_si_means_no_markup_never_zero(self, client, auth_headers, seeded) -> None:
+        fila = self._filas(client, auth_headers)[str(SIN_COSTO_SI)]
+        assert RECORDED_ROWS[str(SIN_COSTO_SI)]["markup_rebate"] is not None
+        assert fila["precio_rebate"] == RECORDED_ROWS[str(SIN_COSTO_SI)]["precio_rebate"]
+        assert fila["markup_rebate"] is None

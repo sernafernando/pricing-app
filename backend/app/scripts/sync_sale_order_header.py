@@ -187,6 +187,8 @@ def sync_sale_order_header(db: Session, data: list):
                 "soh_isemailenvied": record.get("soh_iseMailEnvied"),
                 "soh_deliverylabel": record.get("soh_deliveryLabel"),
                 "ct_transaction_preinvoice": record.get("ct_transaction_preInvoice"),
+                # GBP returned the order: it is present again (as sync_sale_orders_all does).
+                "soh_borrado_en_gbp_at": None,
             }
 
             if existente:

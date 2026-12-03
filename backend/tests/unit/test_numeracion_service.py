@@ -36,6 +36,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app.core.database import Base
+from tests.conftest import _patch_pg_types_for_sqlite
 from app.models.empresa import Empresa  # noqa: F401 — registrar en metadata
 from app.models.numeracion_contador import NumeracionContador  # noqa: F401
 from app.services.numeracion_service import (
@@ -283,6 +284,9 @@ class TestConcurrencia:
                 cursor.execute("PRAGMA foreign_keys=ON")
                 cursor.close()
 
+            # Patch right here, not only through the session `engine` fixture: a Postgres world earlier in this
+            # worker may have put the real types back (e.g. `costo_si_overrides` ARRAY) and left them.
+            _patch_pg_types_for_sqlite()
             Base.metadata.create_all(bind=engine)
             Session = sessionmaker(bind=engine)
 

@@ -20,6 +20,7 @@ from app.models.pricing_constants import PricingConstants
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
 from app.services.marcas_visibles import filter_visible_brands
+from app.services.ventas_fuera_gbp.borrado_en_gbp import metrica_presente
 from app.services.offset_resumen_service import (
     fetch_resumenes_grupo,
     fetch_resumenes_individuales,
@@ -123,8 +124,11 @@ class RentabilidadResponse(BaseModel):
 
 
 def get_ventas_tienda_nube_base_query():
-    """Query base para obtener ventas de Tienda Nube desde tabla de métricas pre-calculadas"""
-    return """
+    """Query base para obtener ventas de Tienda Nube desde tabla de métricas pre-calculadas.
+
+    Leaves out the rows of a GBP document flagged as gone from GBP (`borrado_en_gbp_at`, live-GBP study §7.2): every
+    card, offset, filter option and product search of Rentabilidad Tienda Nube reads through this query."""
+    return f"""
     SELECT
         it_transaction as id_operacion,
         item_id,
@@ -144,6 +148,7 @@ def get_ventas_tienda_nube_base_query():
         COALESCE(costo_total <> 0, false) as con_costo
     FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_tienda_nube_metricas")}
     """
 
 

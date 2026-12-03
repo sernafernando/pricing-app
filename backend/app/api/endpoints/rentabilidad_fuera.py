@@ -18,6 +18,7 @@ from app.models.offset_grupo_filtro import OffsetGrupoFiltro
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
 from app.services.marcas_visibles import filter_visible_brands
+from app.services.ventas_fuera_gbp.borrado_en_gbp import metrica_presente
 from app.services.offset_resumen_service import (
     fetch_resumenes_grupo,
     fetch_resumenes_individuales,
@@ -214,8 +215,10 @@ def get_base_ventas_query(grupo_by: str, filtros_extra: str = "", vendedores_exc
         COUNT(*) FILTER (WHERE costo_total IS NULL OR costo_total = 0) as ventas_sin_costo
     FROM ventas_fuera_ml_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND agregado_no_cuadra_at IS NULL
         AND {where_not_null}
         {filtros_extra}
+        AND {metrica_presente("ventas_fuera_ml_metricas")}
     GROUP BY {group_by}
     ORDER BY monto_venta DESC
     """
@@ -600,7 +603,9 @@ def obtener_rentabilidad_fuera(
             SUM(costo_total * signo) FILTER (WHERE costo_total <> 0) as costo
         FROM ventas_fuera_ml_metricas
         WHERE fecha_venta >= :periodo_inicio AND fecha_venta < :periodo_fin
+            AND agregado_no_cuadra_at IS NULL
             {filtro_sql_extra}
+            AND {metrica_presente("ventas_fuera_ml_metricas")}
         """
 
         params = {"periodo_inicio": periodo_inicio.date().isoformat(), "periodo_fin": fecha_hasta_dt.date().isoformat()}
@@ -907,8 +912,10 @@ def buscar_productos_fuera(
         categoria
     FROM ventas_fuera_ml_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND agregado_no_cuadra_at IS NULL
         AND (codigo ILIKE :search OR descripcion ILIKE :search)
         {filtros_extra}
+        AND {metrica_presente("ventas_fuera_ml_metricas")}
     LIMIT 50
     """
 
@@ -949,8 +956,10 @@ def obtener_filtros_disponibles_fuera(
 
     params = {"from_date": fecha_desde.isoformat(), "to_date": (fecha_hasta + timedelta(days=1)).isoformat()}
 
-    base_where = "WHERE fecha_venta BETWEEN :from_date AND :to_date"
+    base_where = "WHERE fecha_venta BETWEEN :from_date AND :to_date AND agregado_no_cuadra_at IS NULL"
     filtros_extra = ""
+    # A document gone from GBP (study §7.2) offers no filter value
+    base_where += " AND " + metrica_presente("ventas_fuera_ml_metricas")
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]

@@ -10,11 +10,14 @@ from sqlalchemy import text, and_, or_
 from typing import List, Optional
 from datetime import datetime, date
 from decimal import Decimal
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from app.core.database import get_db
 from app.api.deps import get_current_user
+from app.services import ventas_costo_manual as costo_manual
 from app.services import ventas_gbp_costo_si as costo_si_gbp
+from app.services.ventas_fuera_gbp.listado import filas_listado
 from app.models.pricing_constants import PricingConstants
+from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
 
 router = APIRouter()
 
@@ -206,55 +209,16 @@ def get_ventas_tienda_nube_query():
             tct.ct_date,
             tct.bra_id,
             -- Costo SI en pesos de la fecha de venta (costo_si.lote), con Costo D (x 1.065) encima
-            {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup")}
-            * 1.065 AS costo_unitario,
-            -- The same line inside its group's sum (owner L19: a combo broken down in the group costs 0)
-            {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup", en_grupo=True)}
-            * 1.065 AS costo_unitario_grupo
+            {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction")}
+            * 1.065 AS costo_unitario
         FROM tb_item_transactions tit
         LEFT JOIN tb_commercial_transactions tct ON tct.ct_transaction = tit.ct_transaction
         {costo_si_gbp.join("cs", _GBP_ITEM, "tct.ct_date::date")}
         WHERE tct.ct_date BETWEEN :from_date AND :to_date
           AND tct.sd_id IN ({SD_IDS_STR})
           AND tct.df_id IN ({DF_IDS_STR})
-    ),
-    CTE_QtyDivisor AS (
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            COALESCE(
-                NULLIF(
-                    (SELECT tit2.it_qty FROM tb_item_transactions tit2
-                     WHERE tit2.item_id IS NULL AND tit2.it_isassociationgroup = tit.it_isassociationgroup
-                     LIMIT 1),
-                    0
-                ),
-                1
-            ) AS qtydivisor
-        FROM tb_item_transactions tit
-        WHERE tit.it_isassociationgroup IS NOT NULL
-        GROUP BY tit.it_isassociationgroup
-    ),
-    precio_venta AS (
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            tit.ct_transaction,
-            SUM(tit.it_price * tit.it_qty) AS precio_venta
-        FROM tb_item_transactions tit
-        WHERE tit.it_isassociationgroup IS NOT NULL
-          AND tit.it_price IS NOT NULL
-        GROUP BY tit.it_isassociationgroup, tit.ct_transaction
-    ),
-    costo_combo AS (
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            tit.ct_transaction,
-            {costo_si_gbp.suma_grupo("cc.costo_unitario_grupo * tit.it_qty")} AS costo_combo
-        FROM tb_item_transactions tit
-        LEFT JOIN CostoCalculado cc ON cc.it_transaction = tit.it_transaction
-        WHERE tit.it_isassociationgroup IS NOT NULL
-        GROUP BY tit.it_isassociationgroup, tit.ct_transaction
     )
-    SELECT DISTINCT
+    SELECT
         tit.it_transaction as id_operacion,
         tb.bra_desc as sucursal,
         tc.cust_name as cliente,
@@ -275,72 +239,30 @@ def get_ventas_tienda_nube_query():
         ti.item_code as codigo_item,
         COALESCE(ti.item_desc, titd.itm_desc) as descripcion,
 
-        tit.it_qty * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as cantidad,
-
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price
-        END * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as precio_unitario_sin_iva,
-
-        COALESCE(ttn.tax_percentage, 21.0) as iva_porcentaje,
         tct.ct_acurrencyexchange as cambio_al_momento,
-
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price * tit.it_qty
-        END * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as precio_final_sin_iva,
-
-        (CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price * tit.it_qty
-        END * COALESCE(ttn.tax_percentage, 21.0) / 100) * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as monto_iva,
-
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price * tit.it_qty
-        END * (1 + COALESCE(ttn.tax_percentage, 21.0) / 100) * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as precio_final_con_iva,
-
         tsm.sm_name as vendedor,
-
+        COALESCE(ttn.tax_percentage, 21.0) as iva_porcentaje,
         CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN {costo_si_gbp.costo_grupo("ccb")}
-            ELSE cc.costo_unitario * tit.it_qty
-        END * CASE
             WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
             WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
             ELSE 1
-        END as costo_pesos_sin_iva,
+        END as signo,
 
-        CASE
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN NULL  -- No calcular markup para devoluciones
-            WHEN (CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN {costo_si_gbp.costo_grupo("ccb")} ELSE cc.costo_unitario * tit.it_qty END) = 0 THEN NULL
-            ELSE (
-                CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta ELSE tit.it_price * tit.it_qty END
-                / CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN ccb.costo_combo ELSE cc.costo_unitario * tit.it_qty END
-            ) - 1
-        END as markup,
-
-        ti.item_id,
+        -- The line as the shared rule reads it (`ventas_fuera_gbp.lineas`): its own amounts and cost; the rows
+        -- (a combo folded into its own line) are built by `ventas_fuera_gbp.listado`
+        tit.it_transaction,
+        tit.ct_transaction,
+        tit.it_order,
+        {_GBP_ITEM} as item_id,
+        tit.it_qty as cantidad,
+        tit.it_price,
+        tit.it_price as monto_unitario,
+        tit.it_price * tit.it_qty as monto_total,
+        COALESCE(tit.it_isassociationgroup, false) as en_grupo,
+        tit.it_priceofcost,
+        EXISTS (SELECT 1 FROM combo_componentes ccx WHERE ccx.combo_item_id = {_GBP_ITEM}) as es_item_combo,
+        cc.costo_unitario,
+        cc.costo_unitario * tit.it_qty as costo_total,
         tsc.subcat_id
 
     FROM tb_item_transactions tit
@@ -405,19 +327,12 @@ def get_ventas_tienda_nube_query():
         AND titd.bra_id = tit.bra_id
         AND titd.it_transaction = tit.it_transaction
 
-    LEFT JOIN precio_venta pv
-        ON pv.group_id = tit.it_isassociationgroup
-        AND pv.ct_transaction = tit.ct_transaction
-
     LEFT JOIN CostoCalculado cc
         ON cc.it_transaction = tit.it_transaction
 
-    LEFT JOIN costo_combo ccb
-        ON ccb.group_id = tit.it_isassociationgroup
-        AND ccb.ct_transaction = tit.ct_transaction
-
     WHERE tct.ct_date BETWEEN :from_date AND :to_date
         AND tct.df_id IN ({DF_IDS_STR})
+        AND {documento_presente("tct")}
         AND (tit.item_id NOT IN ({ITEMS_EXCLUIDOS_STR}) OR tit.item_id IS NULL)
         AND COALESCE(tct.cust_id, tct.ws_cust_id) NOT IN ({CLIENTES_EXCLUIDOS_STR})
         AND tct.sd_id IN ({SD_IDS_STR})
@@ -429,13 +344,8 @@ def get_ventas_tienda_nube_query():
                 ELSE COALESCE(ti.item_desc, '')
             END ILIKE '%envio%'
         )
-        AND NOT (
-            COALESCE(tit.it_isassociation, false) = true
-            AND COALESCE(tit.it_order, 1) <> 1
-            AND tit.it_isassociationgroup IS NOT NULL
-        )
 
-    ORDER BY tct.ct_date DESC, tit.it_transaction
+    ORDER BY tct.ct_date DESC, tct.ct_transaction, tit.it_transaction
     """
 
 
@@ -466,24 +376,21 @@ def get_ventas_tienda_nube(
     fecha_desde = datetime.strptime(from_date, "%Y-%m-%d").date()
     comision_tn_pct = get_comision_tienda_nube(db, fecha_desde)
 
-    query_str = get_ventas_tienda_nube_query()
-    query_str += "\nLIMIT :limit OFFSET :offset"
-
+    # One row per GBP line; the shared rule folds a combo into one row and pages by rows (`ventas_fuera_gbp.listado`)
     result = db.execute(
-        text(query_str), {"from_date": from_date, "to_date": to_date + " 23:59:59", "limit": limit, "offset": offset}
+        # streamed: filas_listado stops reading once the page is full
+        text(get_ventas_tienda_nube_query()).execution_options(stream_results=True, yield_per=500),
+        {"from_date": from_date, "to_date": to_date + " 23:59:59"},
     )
-
-    rows = result.fetchall()
-    columns = result.keys()
+    rows = filas_listado(result.mappings(), limit, offset)
+    result.close()  # the page may end before the streamed rows do
 
     # Parsear filtros múltiples
     sucursales_list = [s.strip() for s in sucursal.split(",") if s.strip()] if sucursal else []
     vendedores_list = [v.strip() for v in vendedor.split(",") if v.strip()] if vendedor else []
 
     ventas = []
-    for row in rows:
-        row_dict = dict(zip(columns, row))
-
+    for row_dict in rows:
         # Aplicar filtros opcionales (con lógica OR para múltiples valores)
         if sucursales_list and row_dict.get("sucursal") not in sucursales_list:
             continue
@@ -569,6 +476,7 @@ def get_ventas_tienda_nube_stats(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN ganancia * signo ELSE 0 END), 0) as ganancia_con_costo
     FROM ventas_tienda_nube_metricas
     {where_clause}
+    AND {metrica_presente("ventas_tienda_nube_metricas")}
     GROUP BY GROUPING SETS (
         (),
         (sucursal),
@@ -631,10 +539,11 @@ def get_ventas_tienda_nube_stats(
     monto_limpio_total = monto_con_costo - comision_con_costo
 
     # Obtener listas completas de sucursales y vendedores disponibles (sin filtro)
-    sucursales_disponibles_query = """
+    sucursales_disponibles_query = f"""
     SELECT DISTINCT sucursal
     FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_tienda_nube_metricas")}
         AND sucursal IS NOT NULL
     ORDER BY sucursal
     """
@@ -645,10 +554,11 @@ def get_ventas_tienda_nube_stats(
         ).fetchall()
     ]
 
-    vendedores_disponibles_query = """
+    vendedores_disponibles_query = f"""
     SELECT DISTINCT vendedor
     FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_tienda_nube_metricas")}
         AND vendedor IS NOT NULL
     ORDER BY vendedor
     """
@@ -721,7 +631,7 @@ def get_operaciones_tn_desde_metricas(
         )""")
         params["search"] = f"%{search}%"
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join([*where_clauses, metrica_presente("m")])  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT
@@ -833,7 +743,7 @@ def get_operaciones_tn_count(
         )""")
         params["search"] = f"%{search}%"
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join([*where_clauses, metrica_presente("m")])  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT COUNT(*) as total
@@ -893,6 +803,7 @@ def get_ventas_tienda_nube_por_marca(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN ganancia * signo ELSE 0 END), 0) as ganancia_con_costo
     FROM ventas_tienda_nube_metricas
     {where_clause}
+    AND {metrica_presente("ventas_tienda_nube_metricas")}
     GROUP BY marca
     ORDER BY monto_con_costo DESC
     LIMIT :limit
@@ -970,6 +881,7 @@ def get_top_productos_tienda_nube(
         COUNT(*) as cantidad_operaciones
     FROM ventas_tienda_nube_metricas
     {where_clause}
+    AND {metrica_presente("ventas_tienda_nube_metricas")}
     GROUP BY item_id, codigo, descripcion, marca
     ORDER BY {order_column} DESC
     LIMIT :limit
@@ -1003,7 +915,7 @@ def get_ventas_tienda_nube_por_categoria(
     Obtiene ventas de Tienda Nube agrupadas por categoría.
     Usa la tabla de métricas pre-calculadas para mayor performance.
     """
-    query = """
+    query = f"""
     SELECT
         categoria,
         COUNT(*) as total_ventas,
@@ -1013,6 +925,7 @@ def get_ventas_tienda_nube_por_categoria(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN ganancia * signo ELSE 0 END), 0) as ganancia_con_costo
     FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+      AND {metrica_presente("ventas_tienda_nube_metricas")}
       AND categoria IS NOT NULL
     GROUP BY categoria
     ORDER BY monto_con_costo DESC
@@ -1059,7 +972,9 @@ def get_ventas_tienda_nube_por_subcategoria(
         where_clauses.append("categoria = :categoria")
         params["categoria"] = categoria
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join(
+        [*where_clauses, metrica_presente("ventas_tienda_nube_metricas")]
+    )  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT
@@ -1100,21 +1015,71 @@ def get_ventas_tienda_nube_por_subcategoria(
 # ============================================================================
 
 
+# A manual cost is above zero (an unknown cost is NULL, never 0) and finite; `motivo` is the optional reason the audit
+# row keeps (`auditoria.comentario`). Owner L0212-gbp-14 covers TN like por fuera: `ventas.editar_costo` + audit.
+_MOTIVO = Field(None, max_length=costo_manual.MOTIVO_MAX)
+
+
 class ActualizarCostoTNRequest(BaseModel):
     """Request para actualizar el costo de una operación de TN"""
 
-    costo_unitario: float
+    costo_unitario: float = Field(gt=0, allow_inf_nan=False)
+    motivo: Optional[str] = _MOTIVO
 
 
 class ActualizarMetricaTNRequest(BaseModel):
     """Request para actualizar campos de una métrica de TN"""
 
-    costo_unitario: Optional[float] = None
+    costo_unitario: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
     marca: Optional[str] = None
     categoria: Optional[str] = None
     subcategoria: Optional[str] = None
     descripcion: Optional[str] = None
     codigo: Optional[str] = None
+    motivo: Optional[str] = _MOTIVO
+
+
+def _aplicar_costo_metrica_tn(db: Session, metrica, costo: float, usuario_id: int, motivo: Optional[str]) -> None:
+    """Set a manual unit cost on a TN metric row and recompute costo_total, ganancia (minus the commission) and
+    markup; the audit row goes in the same transaction (ventas.editar_costo). No commit."""
+    antes = {
+        "costo_unitario": costo_manual.monto(metrica.costo_unitario),
+        "costo_total": costo_manual.monto(metrica.costo_total),
+    }
+    costo_unitario = Decimal(str(costo))
+    cantidad = metrica.cantidad or Decimal("1")
+    monto_total = metrica.monto_total or Decimal("0")
+    comision_monto = metrica.comision_monto or Decimal("0")
+
+    costo_total = costo_unitario * cantidad
+    # Ganancia = monto - costo - comisión
+    ganancia = monto_total - costo_total - comision_monto
+    # Markup = (monto / (costo + comisión)) - 1
+    markup_porcentaje = None
+    base_costo = costo_total + comision_monto
+    if base_costo > 0:
+        markup_porcentaje = ((monto_total / base_costo) - 1) * 100
+
+    metrica.costo_unitario = costo_unitario
+    metrica.costo_total = costo_total
+    metrica.ganancia = ganancia
+    metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
+    metrica.moneda_costo = "ARS"
+    costo_manual.auditar(
+        db,
+        usuario_id=usuario_id,
+        venta={
+            "origen": "tn_metrica",
+            "metrica_id": metrica.id,
+            "it_transaction": metrica.it_transaction,
+            "tipo_comprobante": metrica.tipo_comprobante,
+            "numero_comprobante": metrica.numero_comprobante,
+        },
+        item_id=metrica.item_id,
+        antes=antes,
+        despues={"costo_unitario": costo_manual.monto(costo_unitario), "costo_total": costo_manual.monto(costo_total)},
+        motivo=motivo,
+    )
 
 
 @router.put("/ventas-tienda-nube/metricas/{metrica_id}/costo")
@@ -1127,40 +1092,19 @@ def actualizar_costo_operacion_tn(
     """
     Actualiza el costo unitario de una operación de Tienda Nube.
     Recalcula automáticamente: costo_total, ganancia, markup_porcentaje.
+    Requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
     from fastapi import HTTPException
+
+    costo_manual.exigir_permiso(db, current_user)
 
     metrica = db.query(VentaTiendaNubeMetrica).filter(VentaTiendaNubeMetrica.id == metrica_id).first()
 
     if not metrica:
         raise HTTPException(status_code=404, detail="Operación no encontrada")
 
-    # Actualizar costo unitario
-    costo_unitario = Decimal(str(request.costo_unitario))
-    cantidad = metrica.cantidad or Decimal("1")
-    monto_total = metrica.monto_total or Decimal("0")
-    comision_monto = metrica.comision_monto or Decimal("0")
-
-    # Calcular costo total
-    costo_total = costo_unitario * cantidad
-
-    # Ganancia = monto - costo - comisión
-    ganancia = monto_total - costo_total - comision_monto
-
-    # Markup = (monto / (costo + comisión)) - 1
-    markup_porcentaje = None
-    base_costo = costo_total + comision_monto
-    if base_costo > 0:
-        markup_porcentaje = ((monto_total / base_costo) - 1) * 100
-
-    # Actualizar campos
-    metrica.costo_unitario = costo_unitario
-    metrica.costo_total = costo_total
-    metrica.ganancia = ganancia
-    metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
-    metrica.moneda_costo = "ARS"
-
+    _aplicar_costo_metrica_tn(db, metrica, request.costo_unitario, current_user.id, request.motivo)
     db.commit()
     db.refresh(metrica)
 
@@ -1184,10 +1128,14 @@ def actualizar_metrica_tn(
     """
     Actualiza campos de una métrica de venta de Tienda Nube.
     Permite actualizar: costo_unitario, marca, categoria, subcategoria, descripcion, codigo.
-    Si se actualiza el costo, recalcula automáticamente: costo_total, ganancia, markup_porcentaje.
+    Si se actualiza el costo, recalcula automáticamente: costo_total, ganancia, markup_porcentaje; el costo requiere
+    `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
     from fastapi import HTTPException
+
+    if request.costo_unitario is not None:
+        costo_manual.exigir_permiso(db, current_user)
 
     metrica = db.query(VentaTiendaNubeMetrica).filter(VentaTiendaNubeMetrica.id == metrica_id).first()
 
@@ -1219,24 +1167,7 @@ def actualizar_metrica_tn(
 
     # Actualizar costo y recalcular
     if request.costo_unitario is not None:
-        costo_unitario = Decimal(str(request.costo_unitario))
-        cantidad = metrica.cantidad or Decimal("1")
-        monto_total = metrica.monto_total or Decimal("0")
-        comision_monto = metrica.comision_monto or Decimal("0")
-
-        costo_total = costo_unitario * cantidad
-        ganancia = monto_total - costo_total - comision_monto
-
-        markup_porcentaje = None
-        base_costo = costo_total + comision_monto
-        if base_costo > 0:
-            markup_porcentaje = ((monto_total / base_costo) - 1) * 100
-
-        metrica.costo_unitario = costo_unitario
-        metrica.costo_total = costo_total
-        metrica.ganancia = ganancia
-        metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
-        metrica.moneda_costo = "ARS"
+        _aplicar_costo_metrica_tn(db, metrica, request.costo_unitario, current_user.id, request.motivo)
         campos_actualizados.append("costo_unitario")
 
     if not campos_actualizados:
@@ -1329,9 +1260,10 @@ def get_metodos_pago_tn(
     from app.models.metodo_pago_tn import MetodoPagoTN
 
     # Obtener it_transactions del período desde la tabla de métricas
-    metricas_query = """
+    metricas_query = f"""
     SELECT it_transaction FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_tienda_nube_metricas")}
     """
     metricas_result = db.execute(
         text(metricas_query), {"from_date": from_date, "to_date": to_date + " 23:59:59"}
@@ -1456,7 +1388,35 @@ class VentaOverrideRequest(BaseModel):
     cliente: Optional[str] = None
     cantidad: Optional[Decimal] = None
     precio_unitario: Optional[Decimal] = None
-    costo_unitario: Optional[Decimal] = None
+    costo_unitario: Optional[Decimal] = Field(None, gt=0, allow_inf_nan=False)
+    motivo: Optional[str] = _MOTIVO
+
+
+def _auditar_override_tn(
+    db: Session,
+    usuario_id: int,
+    it_transaction: int,
+    antes: Optional[Decimal],
+    despues: Optional[Decimal],
+    motivo: Optional[str],
+) -> None:
+    """The audit row of a manual cost set on / removed from a TN sale's override (no commit)."""
+    from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
+
+    item_id = (
+        db.query(VentaTiendaNubeMetrica.item_id)
+        .filter(VentaTiendaNubeMetrica.it_transaction == it_transaction)
+        .scalar()
+    )
+    costo_manual.auditar(
+        db,
+        usuario_id=usuario_id,
+        venta={"origen": "tn_override", "it_transaction": it_transaction},
+        item_id=item_id,
+        antes={"costo_unitario": costo_manual.monto(antes)},
+        despues={"costo_unitario": costo_manual.monto(despues)},
+        motivo=motivo,
+    )
 
 
 class VentaOverrideResponse(BaseModel):
@@ -1534,10 +1494,11 @@ def get_overrides_tn(
     from app.models.venta_override import VentaTiendaNubeOverride
 
     # Primero obtener los it_transaction del período
-    query = text("""
+    query = text(f"""
         SELECT DISTINCT it_transaction
         FROM ventas_tienda_nube_metricas
         WHERE fecha_venta >= :from_date AND fecha_venta <= :to_date
+            AND {metrica_presente("ventas_tienda_nube_metricas")}
     """)
 
     result = db.execute(query, {"from_date": from_date, "to_date": to_date}).fetchall()
@@ -1574,11 +1535,22 @@ def set_override_tn(
     """
     Guarda o actualiza el override de datos para una venta TN.
     Usa UPSERT para manejar concurrencia cuando se hacen múltiples llamadas simultáneas.
+    Un costo requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from sqlalchemy.dialects.postgresql import insert
     from app.models.venta_override import VentaTiendaNubeOverride
 
     usuario_id = current_user.id if hasattr(current_user, "id") else None
+    costo_anterior = None
+    if request.costo_unitario is not None:
+        costo_manual.exigir_permiso(db, current_user)
+        # The row lock keeps the old cost the audit records right under concurrent saves of the same sale.
+        costo_anterior = (
+            db.query(VentaTiendaNubeOverride.costo_unitario)
+            .filter(VentaTiendaNubeOverride.it_transaction == request.it_transaction)
+            .with_for_update()
+            .scalar()
+        )
 
     # Helper para limpiar strings vacíos
     def clean_str(val):
@@ -1621,6 +1593,10 @@ def set_override_tn(
     stmt = stmt.on_conflict_do_update(index_elements=["it_transaction"], set_=valores_update)
 
     db.execute(stmt)
+    if request.costo_unitario is not None:
+        _auditar_override_tn(
+            db, usuario_id, request.it_transaction, costo_anterior, request.costo_unitario, request.motivo
+        )
     db.commit()
 
     return {"success": True, "it_transaction": request.it_transaction}
@@ -1628,19 +1604,29 @@ def set_override_tn(
 
 @router.delete("/ventas-tienda-nube/override/{it_transaction}")
 def delete_override_tn(
-    it_transaction: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
+    it_transaction: int,
+    motivo: Optional[str] = Query(None, max_length=costo_manual.MOTIVO_MAX),
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
 ):
-    """Elimina un override de venta TN."""
+    """Elimina un override de venta TN. Si tenía un costo manual, requiere `ventas.editar_costo` y deja una fila en
+    `auditoria` en la misma transacción."""
     from app.models.venta_override import VentaTiendaNubeOverride
     from fastapi import HTTPException
 
     override = (
-        db.query(VentaTiendaNubeOverride).filter(VentaTiendaNubeOverride.it_transaction == it_transaction).first()
+        db.query(VentaTiendaNubeOverride)
+        .filter(VentaTiendaNubeOverride.it_transaction == it_transaction)
+        .with_for_update()
+        .first()
     )
 
     if not override:
         raise HTTPException(status_code=404, detail="Override no encontrado")
 
+    if override.costo_unitario is not None:
+        costo_manual.exigir_permiso(db, current_user)
+        _auditar_override_tn(db, current_user.id, it_transaction, override.costo_unitario, None, motivo)
     db.delete(override)
     db.commit()
 

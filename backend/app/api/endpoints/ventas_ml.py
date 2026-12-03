@@ -730,6 +730,7 @@ def fetch_operaciones_con_metricas(
         LEFT JOIN tb_sale_order_header tsoh
             ON tsoh.comp_id = tmlod.comp_id
             AND tsoh.mlo_id = tmlod.mlo_id
+            AND tsoh.soh_borrado_en_gbp_at IS NULL
 
         LEFT JOIN tb_item ti
             ON ti.comp_id = tmlod.comp_id
@@ -1146,7 +1147,7 @@ def exportar_operaciones(
         LEFT JOIN tb_mercadolibre_orders_header tmloh
             ON tmloh.comp_id = tmlod.comp_id AND tmloh.mlo_id = tmlod.mlo_id
         LEFT JOIN tb_sale_order_header tsoh
-            ON tsoh.comp_id = tmlod.comp_id AND tsoh.mlo_id = tmlod.mlo_id
+            ON tsoh.comp_id = tmlod.comp_id AND tsoh.mlo_id = tmlod.mlo_id AND tsoh.soh_borrado_en_gbp_at IS NULL
         LEFT JOIN tb_item ti
             ON ti.comp_id = tmlod.comp_id AND ti.item_id = tmlod.item_id
         LEFT JOIN productos_erp pe

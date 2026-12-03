@@ -961,6 +961,22 @@ export default function TabPedidosExport() {
                           {getUserLabel(pedido)}
                         </div>
                       )}
+                      {pedido.en_edicion && (
+                        <div
+                          className={`${styles.checkBadge} ${styles.checkBadgeEditing}`}
+                          title="El pedido se está editando en GBP; las cantidades pueden estar duplicadas hasta que se guarde."
+                        >
+                          <Pencil size={11} /> En edición
+                        </div>
+                      )}
+                      {pedido.lineas_superan_total && (
+                        <div
+                          className={`${styles.checkBadge} ${styles.checkBadgeMismatch}`}
+                          title="La suma de las líneas supera el total del pedido en GBP."
+                        >
+                          <AlertTriangle size={11} /> Revisar cantidades
+                        </div>
+                      )}
                       {enviosFlex[pedido.soh_id] && (() => {
                         const envio = enviosFlex[pedido.soh_id][0];
                         const status = getFlexStatusDisplay(envio.estado);

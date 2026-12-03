@@ -1,8 +1,8 @@
 # Ventas por Fuera
 
 Área: Reportes
-Ruta: Reportes → Ventas por Fuera (abre Métricas con el canal **Por fuera**), Reportes → Operaciones por Fuera y Reportes → Cargas de PDF
-Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver la ganancia pide ventas_fuera.ver_ganancia; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf).
+Ruta: Reportes → Métricas (canal **Por fuera**), Reportes → Operaciones por Fuera y Reportes → Cargas de PDF
+Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver la ganancia pide ventas_fuera.ver_ganancia; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf; cargar, cambiar o quitar un costo a mano pide además ventas.editar_costo).
 
 ## Para qué sirve
 
@@ -12,7 +12,7 @@ Las ventas por fuera se ven en la misma pantalla que las de Mercado Libre: **Mé
 
 ## Cómo se usa
 
-1. Entrá a **Reportes → Ventas por Fuera**: se abre **Métricas** con el canal **Por fuera** elegido.
+1. Entrá a **Reportes → Métricas** y elegí el canal **Por fuera** (si solo tenés acceso a ventas por fuera, ya abre ahí).
 2. Elegí el período, la **Empresa** y el **Vendedor**.
 3. Con **Costo por fuera** elegís el costo del markup y del Total Gauss: **Costo D** (el de siempre: Precio Costo × 1,065) o **Costo** (el Precio Costo sin el 6,5%).
 4. Para cargar ventas nuevas usá **Subir PDF de ventas** (ver abajo).
@@ -99,6 +99,8 @@ Con el permiso ventas_fuera.subir_pdf, cada línea tiene sus botones:
 - **Quitar corrección**: la línea vuelve al producto que encuentra el sistema y al costo SI de ese producto.
 - **Confirmar**: aparece en las líneas marcadas **Revisar** (ver abajo) y vuelve a aplicar la corrección.
 
+El costo de una venta es la foto del día en que se vendió, así que cargarlo, cambiarlo o quitarlo a mano pide además el permiso **ventas.editar_costo** (de entrada lo tienen los administradores y quienes ya cargaban costos a mano). Sin ese permiso no ves el botón **Costo**, y en las líneas con costo manual tampoco ves **Producto**, **Quitar corrección** ni **Confirmar** (guardar cualquier cambio en esa corrección vuelve a aplicar su costo). En las líneas sin costo manual, **Producto** sigue disponible. Cada cambio de costo manual queda en la auditoría: quién, cuándo, el comprobante y la línea, el costo anterior y el nuevo, y el motivo si lo cargaron. Lo mismo vale en **Ventas por Fuera (anterior)** y para el costo de las ventas de Tienda Nube: sin el permiso, el costo se ve pero no se puede editar.
+
 Las líneas corregidas se ven con la marca **Manual**. Al guardar, la lista se actualiza y también las métricas, los offsets y el sell in / sell out de esa línea.
 
 ### Las correcciones no se pierden al subir el PDF de nuevo
@@ -121,6 +123,9 @@ Ahí también se ve qué falta subir: para cada empresa, vendedor y rango, si fa
 **¿Dónde quedó la pantalla vieja de Ventas por Fuera?**
 Volvió por un tiempo como **Reportes → Ventas por Fuera (anterior)** (`/dashboard-ventas-fuera`, pide ventas_fuera.ver_dashboard), con sus pestañas, la edición de costos y las correcciones de producto. Sus datos siguen saliendo del sync de GBP, no de los PDF, y no tiene columnas de sell in / sell out (siempre quedaban vacías; el sell in ya está dentro del costo SI). La lista de operaciones de los PDF ahora está en **Reportes → Operaciones por Fuera**. En su pestaña **Rentabilidad**, las ventas de productos sin costo conocido suman al monto vendido pero no al costo, la ganancia ni el markup; cada tarjeta (y el total) avisa cuántas son con «N ventas sin costo». Si ninguna venta de la tarjeta tiene costo, Costo, Ganancia y Markup dicen «Sin costo» en lugar de $0.
 
+**Un comprobante que se borró o se rehizo en GBP, ¿sigue contando?**
+No. Cuando en GBP se borra un comprobante (por ejemplo, una factura A que se rehizo como B), nuestra copia queda guardada pero marcada como **borrada en GBP**: deja de contar en Ventas por Fuera (anterior), su Rentabilidad, la búsqueda de productos y los filtros, y tampoco aparece en Tienda Nube. Nunca se borra nada: si el comprobante vuelve a aparecer en GBP, se desmarca solo y vuelve a contar. La marca se pone en la sincronización con GBP de los últimos 7, 30 y 90 días, solo para días en los que GBP devolvió comprobantes; si en un mismo día faltaran más del 20 % de los comprobantes, no se marca nada ese día.
+
 **¿Por qué no veo el Total Gauss ni el markup?**
 Piden el permiso ventas_fuera.ver_ganancia (y en **Todo**, también ml_metricas.ver_ganancia).
 
@@ -135,3 +140,9 @@ Resta: descuenta sus unidades y su monto del offset del grupo, también cuando e
 
 **¿Por qué no veo los botones para corregir una línea?**
 Piden el permiso ventas_fuera.subir_pdf.
+
+**¿Cómo se muestra un combo?**
+Como una sola fila, con el producto combo, la cantidad de combos y el precio del combo. Su costo es la suma del costo SI de sus componentes. Antes, algunos comprobantes con líneas en $0 (regalos, líneas de texto) mostraban el total del comprobante repetido en cada una de esas líneas. Ahora cada línea muestra solo su propio importe.
+
+**¿Por qué un comprobante no aparece en las métricas?**
+Después de calcular las métricas, el sistema controla que las filas de cada comprobante sumen lo mismo que sus líneas en GBP. Si no cuadran, el comprobante queda marcado y no se cuenta en las métricas, la rentabilidad, la búsqueda de productos ni en los filtros, para no mostrar un total equivocado. El comprobante se informa al terminar el cálculo y vuelve a aparecer solo cuando cuadra.

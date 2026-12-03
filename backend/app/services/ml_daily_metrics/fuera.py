@@ -21,6 +21,9 @@ Rules (owner, vpf-metricas-canal S2-S12):
   units only (S9).
 - VENTA (gross) carries VAT like the ML Venta: `gross_with_vat` (S11). The cheque surcharge (`recargo_financiero`)
   never enters it (parent S12).
+- VENTA SIN IVA (`gross_net`, metricas-fuera-iva): the line's `precio` (the PDF's total without VAT), ARS lines only
+  like `gross`; known even where the con IVA Venta is not. Owner: "métricas por fuera, debe verse por default los
+  precios sin IVA y con un botón ponerlos con IVA". ML has no such figure, so only canal=fuera reads it.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from typing import Any, List, Optional, Tuple
 
 from sqlalchemy import (
     BigInteger,
+    Date,
     DateTime,
     Integer,
     Numeric,
@@ -48,6 +52,7 @@ from sqlalchemy import (
 )
 
 from app.core.constants import BUSINESS_TIMEZONE
+from app.models.commercial_transaction import CommercialTransaction
 from app.models.producto import ProductoERP
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.services.ml_daily_metrics.sales import BUSINESS_TZ, NO_PRODUCT, Range, _in_ranges
@@ -139,6 +144,8 @@ def _documents() -> Any:
             OP.c.fecha,
             OP.c.empresa,
             OP.c.vendedor,
+            OP.c.cliente,
+            OP.c.cliente_codigo,
             LN.c.codigo,
             LN.c.articulo,
             LN.c.cantidad,
@@ -196,11 +203,13 @@ def fuera_lines(
     product: Optional[int] = None,
     keyed: bool = False,
     tp: bool = False,
+    net: bool = False,
 ) -> Any:
     """The fuera sold lines of `ranges` as a SELECT with `sales.lines_source`'s columns, in its order: `keyed` adds
     `item_row_id` (the PDF line id: the `venta_ref` its sell out rows carry under canal 'fuera', diagnosis 4c),
     `order_id` (NULL: no ML order) and `group_key` (the document); `tp` adds
-    the TP shares (NULL: never a TP-store sale)."""
+    the TP shares (NULL: never a TP-store sale); `net` adds `gross_net` LAST (the Venta without VAT: canal=fuera
+    only, never in the UNION with the ML lines)."""
     d = _documents()
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
@@ -230,10 +239,16 @@ def fuera_lines(
         margin.label("mtg"),
         case((counted, cost), else_=0).label("mcosto"),
         *([unknown.label("tg_tp"), unknown.label("mtg_tp"), unknown.label("mcosto_tp")] if tp else []),
+        *([_gross_net(d)] if net else []),
     )
     if ranges is not None:
         query = query.where(_in_ranges(group_date, ranges))
     return _narrowed(query, d, scope, product)
+
+
+def _gross_net(d: Any) -> Any:
+    """A line's Venta without VAT: its `precio`, ARS lines only (like `gross`)."""
+    return case((d.c.moneda == "ARS", d.c.precio), else_=0).label("gross_net")
 
 
 def fuera_last_sales(scope: FueraScope, *, sqlite: bool, product: Optional[int] = None) -> Any:
@@ -278,7 +293,8 @@ def otro_costo(costo: str) -> str:
 def fuera_kpi_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Any:
     """The fuera sold lines of `ranges` with what the "Por fuera" KPI block reads (vpf-metricas-canal-fe C3): the
     document (`operacion_id`, `tipo`, `letra`, its cheque surcharge `recargo_financiero`), the pair (`product`, `mla`)
-    to keep only the board's rows, `sin_producto`, the line's Venta with VAT (`gross`, as the board's) and its Total
+    to keep only the board's rows, `sin_producto`, the line's Venta with VAT (`gross`, as the board's) and without it
+    (`gross_net`), and its Total
     Gauss and cost on the OTHER cost basis (`otro_costo`): `otro_margin` / `otro_mcosto`, by the board's rule (ARS
     lines with a cost only)."""
     d = _documents()
@@ -294,6 +310,7 @@ def fuera_kpi_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> 
         literal(FUERA_MLA).label("mla"),
         d.c.sin_producto,
         case((ars, d.c.gross_vat), else_=0).label("gross"),
+        _gross_net(d),
         case((counted, d.c.precio - cost), else_=0).label("otro_margin"),
         case((counted, cost), else_=0).label("otro_mcosto"),
     ).where(_in_ranges(_group_date(d.c.fecha, sqlite), ranges))
@@ -326,6 +343,106 @@ def fuera_vendedor_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[R
     return query.where(d.c.empresa.in_(scope.empresas)) if scope.empresas else query
 
 
+# GBP's sale condition ("Cond. venta") by its id, `st_id` on the document header (tb_commercial_transactions.st_id).
+# No GBP script returns the names yet: this is THE one place that names them (study §12; 1:1 with the PDF's text on
+# every loaded operation). An id not here reads "Cond. <id>" until it is named.
+CONDICIONES_VENTA = {
+    1: "01-Contado",
+    19: "02-Contado C",
+    22: "04-Mercado Pago",
+    26: "06-Tienda Nube",
+    27: "CHEQUE 30 D",
+}
+
+
+def condicion_venta_label(st_id: int) -> str:
+    return CONDICIONES_VENTA.get(st_id, f"Cond. {st_id}")
+
+
+def operacion_condicion(*, sqlite: bool) -> Any:
+    """Each fuera operation's GBP sale condition id (`st_id`): its document in our GBP mirror, by point of sale,
+    number and date (unique for every loaded operation, study §12). An operation with no mirrored document has none."""
+    CT = CommercialTransaction.__table__
+    ct_day = func.date(CT.c.ct_date) if sqlite else cast(CT.c.ct_date, Date)
+    return (
+        select(OP.c.id.label("operacion_id"), func.max(CT.c.st_id).label("st_id"))
+        .select_from(
+            OP.join(
+                CT,
+                and_(
+                    CT.c.ct_pointofsale == OP.c.punto_venta,
+                    func.ltrim(CT.c.ct_docnumber, "0") == cast(OP.c.numero, String),
+                    ct_day == OP.c.fecha,
+                ),
+            )
+        )
+        # Only GBP documents from the first loaded fuera date on: `ct_date` is indexed, the join keys are expressions
+        # (prod 2026-12-02: 0.53 s over 652,905 documents without it).
+        .where(CT.c.st_id.isnot(None), CT.c.ct_date >= select(func.min(OP.c.fecha)).scalar_subquery())
+        .group_by(OP.c.id)
+        .subquery("fuera_operacion_condicion")
+    )
+
+
+# GBP's credit note: its units and amounts are negative (a return).
+NOTA_CREDITO = "Nc"
+# GBP's generic customer: a document to it is a sale, never a customer of the salesperson (vpf-vendedores-multi L2,
+# orchestrator's call). Matched on the normalized name.
+CONSUMIDOR_FINAL = "CONSUMIDOR FINAL"
+
+
+def consumidor_final(d: Any) -> Any:
+    """Whether a document of `_documents()` is to GBP's generic customer (`CONSUMIDOR_FINAL`)."""
+    return func.upper(func.trim(d.c.cliente)).like(f"{CONSUMIDOR_FINAL}%")
+
+
+def cliente_key(d: Any) -> Any:
+    """THE one key that tells a fuera document's customer apart (vpf-vendedores-multi L2): GBP's customer code
+    (`cliente_codigo`, from the sales report), else the normalized name (a document loaded without its report), NULL for
+    `consumidor_final`. Prod (2026-12-02): every name has at most one code, while a code may carry a renamed customer,
+    so the code wins. Switch this ONE function to GBP's cust id when the live loader brings it."""
+    return case(
+        (consumidor_final(d), cast(null(), String)),
+        (d.c.cliente_codigo.isnot(None), literal("c:") + d.c.cliente_codigo),
+        else_=literal("n:") + func.upper(func.trim(d.c.cliente)),
+    )
+
+
+def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Any:
+    """The fuera sold lines of `ranges` with what "Resumen por vendedor" reads (vpf-vendedores-multi L1/L2): the pair
+    (`product`, `mla`) to keep only the board's rows, the salesperson, the document and its customer (`cliente_key`,
+    `consumidor_final`), the units, the Venta without VAT (`precio`) and with it (as the board's), and the cost and
+    Total Gauss on the board's cost basis through the board's own helper (`_cost`: Costo D SI by default, owner L8), by
+    the board's rule (ARS lines with a cost only), so the summary's total is the board's. The "Clientes" view (PR2,
+    L4-L6, L9) reads the same lines plus the document's type (`Nc` = a return: negative units and amounts), the
+    customer's printed name and GBP code, the document's business moment and the line's printed article (a customer's
+    purchases, D1)."""
+    d = _documents()
+    group_date = _group_date(d.c.fecha, sqlite)
+    ars = d.c.moneda == "ARS"
+    cost = _cost(d, scope.costo)
+    counted = and_(ars, d.c.precio_costo != 0)
+    query = select(
+        d.c.product.label("product"),
+        literal(FUERA_MLA).label("mla"),
+        d.c.vendedor,
+        d.c.operacion_id,
+        cliente_key(d).label("cliente"),
+        consumidor_final(d).label("consumidor_final"),
+        d.c.cantidad.label("qty"),
+        case((ars, d.c.precio), else_=0).label("venta_sin_iva"),
+        case((ars, d.c.gross_vat), else_=0).label("gross"),
+        case((counted, cost), else_=0).label("costo"),
+        case((counted, d.c.precio - cost), else_=0).label("margin"),
+        d.c.tipo,
+        d.c.cliente.label("cliente_nombre"),
+        d.c.cliente_codigo,
+        group_date.label("momento"),
+        d.c.articulo,
+    ).where(_in_ranges(group_date, ranges))
+    return _narrowed(query, d, scope, None)
+
+
 def ultimo_pdf(scope: FueraScope) -> Any:
     """`created_at`, `empresa`, `vendedor` of the newest upload that brought a detailed report (of the filtered
     companies): how fresh the fuera figures are."""
@@ -344,7 +461,15 @@ __all__ = [
     "COSTOS",
     "COSTO_D_FACTOR",
     "FUERA_MLA",
+    "CONSUMIDOR_FINAL",
+    "NOTA_CREDITO",
+    "CONDICIONES_VENTA",
+    "condicion_venta_label",
+    "operacion_condicion",
     "FueraScope",
+    "cliente_key",
+    "consumidor_final",
+    "fuera_vendedor_lines",
     "fuera_empresa_documentos",
     "fuera_vendedor_documentos",
     "fuera_kpi_lines",

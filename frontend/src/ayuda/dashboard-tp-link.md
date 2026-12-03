@@ -24,7 +24,7 @@ Si no tenés permiso para ver la ganancia, las tarjetas y columnas de ganancia y
 
 Filtros: fecha, categorías.
 
-Columnas de operaciones: similares a las de Métricas ML (anterior).
+Columnas de operaciones: similares a las de las operaciones de Mercado Libre que se ven en **Reportes → Métricas** (canal ML).
 
 ## Botones y acciones
 

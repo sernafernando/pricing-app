@@ -42,6 +42,7 @@ from app.services.ventas_fuera_pdf.carga import (
     listar_operaciones,
     productos_por_codigo,
 )
+from app.services import ventas_costo_manual as costo_manual
 from app.services.permisos_service import PermisosService
 from app.services.ventas_fuera_pdf import listado as listado_svc
 from app.services.ventas_fuera_pdf import overrides as overrides_svc
@@ -553,9 +554,12 @@ class SinProductoCausa(BaseModel):
 class OverrideRequest(BaseModel):
     """Only the fields sent change; null clears one. `costo_unitario`: ARS per unit as ModalEditarCosto sends it."""
 
-    costo_unitario: Optional[float] = None
+    costo_unitario: Optional[float] = Field(None, allow_inf_nan=False)
     item_id: Optional[int] = None
     recordar_mapeo: bool = Field(False, description="Recordar el producto para las próximas cargas de ese código")
+    motivo: Optional[str] = Field(
+        None, max_length=costo_manual.MOTIVO_MAX, description="Motivo opcional del costo manual (auditoría)"
+    )
 
 
 def _ver_ganancia(db: Session, usuario: Usuario) -> bool:
@@ -632,10 +636,16 @@ def guardar_override(
     ModalEditarCosto (the line's Costo D becomes exactly that cost x cantidad). The fix is stored apart and survives
     re-uploads of the PDF (L2). `recordar_mapeo` remembers the product for the line's code (or article text) and
     gives it to the other lines of that key without product and to the next uploads. Offsets and sell in / sell out
-    of the line are recomputed (queued by the line's trigger)."""
-    cambios = body.model_dump(include=body.model_fields_set - {"recordar_mapeo"})
+    of the line are recomputed (queued by the line's trigger). A cost (typed or cleared), or any change of a fix that
+    already holds a manual cost (saving re-applies that cost, like confirmar), also needs `ventas.editar_costo` and is
+    audited with the optional `motivo`."""
+    cambios = body.model_dump(include=body.model_fields_set - {"recordar_mapeo", "motivo"})
     try:
-        linea = overrides_svc.guardar(db, linea_id, cambios, body.recordar_mapeo, usuario.id)
+        # Always read (and lock) the fix's row first: the old cost the audit records is the one replaced.
+        costo_guardado = overrides_svc.costo_manual_de(db, linea_id)
+        if "costo_unitario" in cambios or costo_guardado is not None:
+            costo_manual.exigir_permiso(db, usuario)
+        linea = overrides_svc.guardar(db, linea_id, cambios, body.recordar_mapeo, usuario.id, body.motivo)
     except overrides_svc.LineaNoEncontrada as exc:
         raise api_error(404, ErrorCode.NOT_FOUND, "La línea no existe") from exc
     except overrides_svc.OverrideInvalido as exc:
@@ -644,15 +654,26 @@ def guardar_override(
     return _respuesta_linea(db, usuario, linea)
 
 
+def _exigir_si_costo_manual(db: Session, usuario: Usuario, linea_id: int) -> None:
+    """Changing, removing or re-applying a fix that holds a manual cost changes the sale's cost:
+    `ventas.editar_costo`. The fix's row stays locked until the write commits, so the cost checked is the one
+    changed."""
+    if overrides_svc.costo_manual_de(db, linea_id) is not None:
+        costo_manual.exigir_permiso(db, usuario)
+
+
 @router.delete("/lineas/{linea_id}/override", response_model=LineaListadoResponse)
 def quitar_override(
     linea_id: int,
+    motivo: Optional[str] = Query(None, max_length=costo_manual.MOTIVO_MAX),
     usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
     db: Session = Depends(get_db),
 ) -> LineaListadoResponse:
-    """Remove the fix: the line goes back to its automatic product and that product's ERP cost."""
+    """Remove the fix: the line goes back to its automatic product and that product's ERP cost. A fix holding a manual
+    cost also needs `ventas.editar_costo` and its removal is audited."""
     try:
-        linea = overrides_svc.quitar(db, linea_id)
+        _exigir_si_costo_manual(db, usuario, linea_id)
+        linea = overrides_svc.quitar(db, linea_id, usuario.id, motivo)
     except overrides_svc.LineaNoEncontrada as exc:
         raise api_error(404, ErrorCode.NOT_FOUND, "La línea no existe") from exc
     except overrides_svc.OverrideNoEncontrado as exc:
@@ -663,13 +684,15 @@ def quitar_override(
 @router.post("/lineas/{linea_id}/override/confirmar", response_model=LineaListadoResponse)
 def confirmar_override(
     linea_id: int,
+    motivo: Optional[str] = Query(None, max_length=costo_manual.MOTIVO_MAX),
     usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
     db: Session = Depends(get_db),
 ) -> LineaListadoResponse:
     """A fix flagged 'revisar' (the PDF line changed on a re-upload): keep it for the line as it is now and apply
-    it."""
+    it. A fix holding a manual cost also needs `ventas.editar_costo` and is audited."""
     try:
-        linea = overrides_svc.confirmar(db, linea_id)
+        _exigir_si_costo_manual(db, usuario, linea_id)
+        linea = overrides_svc.confirmar(db, linea_id, usuario.id, motivo)
     except overrides_svc.LineaNoEncontrada as exc:
         raise api_error(404, ErrorCode.NOT_FOUND, "La línea no existe") from exc
     except overrides_svc.OverrideNoEncontrado as exc:
