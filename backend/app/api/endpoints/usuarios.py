@@ -111,9 +111,10 @@ def vincular_vendedor(
     db: Session = Depends(get_db),
 ) -> UsuarioResponse:
     """Link a Pricing user to one GBP vendedor (`sm_id`), or unlink it with null (usuario-vendedor S1). Audited; GBP
-    is never written. 404 unknown user, 422 a vendedor that is not a company 1 enabled person."""
+    is never written. 404 unknown user, 403 a SUPERADMIN changed by someone who is not one, 422 a vendedor that is not
+    a company 1 enabled person."""
     try:
-        usuario = usuario_vendedor.vincular(db, usuario_id, datos.sm_id, current_user.id)
+        usuario = usuario_vendedor.vincular(db, usuario_id, datos.sm_id, current_user)
     except usuario_vendedor.VinculoError as error:
         raise HTTPException(error.status, str(error)) from error
     return UsuarioResponse.model_validate(usuario)

@@ -37,12 +37,15 @@ def nombres(db: Session, sm_ids: Iterable[Optional[int]]) -> Dict[int, str]:
     return {r.sm_id: cliente_contacto.texto(r.sm_name) or f"Vendedor {r.sm_id}" for r in rows}
 
 
-def vincular(db: Session, usuario_id: int, sm_id: Optional[int], actor_id: int) -> Usuario:
-    """Link the user to the vendedor `sm_id` (None unlinks). 404 for an unknown user, 422 for a vendedor that is not a
-    company 1 enabled person. The same vendedor again changes nothing. Audited with the previous one. Commits."""
+def vincular(db: Session, usuario_id: int, sm_id: Optional[int], actor: Usuario) -> Usuario:
+    """Link the user to the vendedor `sm_id` (None unlinks). 404 for an unknown user, 403 for a SUPERADMIN changed by
+    someone who is not one (as every other user edit), 422 for a vendedor that is not a company 1 enabled person. The
+    same vendedor again changes nothing. Audited with the previous one. Commits."""
     usuario = db.get(Usuario, usuario_id)
     if usuario is None:
         raise VinculoError("Usuario no encontrado", status=404)
+    if usuario.rol_codigo == "SUPERADMIN" and actor.rol_codigo != "SUPERADMIN":
+        raise VinculoError("No puedes modificar un superadministrador", status=403)
     if sm_id is not None and sm_id not in dict(cliente_contacto.vendedores_asignables(db)):
         raise VinculoError("Vendedor inexistente, deshabilitado o genérico")
     anterior = usuario.sm_id
@@ -52,7 +55,7 @@ def vincular(db: Session, usuario_id: int, sm_id: Optional[int], actor_id: int) 
     db.add(
         Auditoria(
             item_id=usuario_id,
-            usuario_id=actor_id,
+            usuario_id=actor.id,
             tipo_accion=TipoAccion.USUARIO_VENDEDOR_VINCULADO,
             valores_anteriores={"sm_id": anterior},
             valores_nuevos={"sm_id": sm_id},

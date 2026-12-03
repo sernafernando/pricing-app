@@ -8,6 +8,7 @@ import pytest
 
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.tb_salesman import TBSalesman
+from tests.conftest import make_access_token
 
 PERMISO = "usuarios.vincular_vendedor"
 VEND = "/api/usuarios/{}/vendedor"
@@ -91,6 +92,20 @@ class TestVincular:
         db.refresh(active_user)
         assert active_user.sm_id is None
         assert _auditorias(db) == []
+
+    def test_only_a_superadmin_changes_a_superadmin_s_vendedor(
+        self, client, db, admin_auth_headers, rma_superadmin_user, vendedores, vincular
+    ):
+        r = client.put(VEND.format(rma_superadmin_user.id), json={"sm_id": 5}, headers=admin_auth_headers)
+        assert r.status_code == 403
+        db.refresh(rma_superadmin_user)
+        assert rma_superadmin_user.sm_id is None
+        assert _auditorias(db) == []
+        token = make_access_token(rma_superadmin_user)
+        propio = client.put(
+            VEND.format(rma_superadmin_user.id), json={"sm_id": 5}, headers={"Authorization": f"Bearer {token}"}
+        )
+        assert propio.status_code == 200
 
     def test_an_unknown_user_is_404(self, client, admin_auth_headers, vendedores, vincular):
         assert client.put(VEND.format(99999), json={"sm_id": 5}, headers=admin_auth_headers).status_code == 404
