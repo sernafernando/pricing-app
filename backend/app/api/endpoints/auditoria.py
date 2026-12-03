@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from app.core.database import get_db
 from app.api.deps import get_current_user
@@ -21,18 +21,39 @@ class AuditoriaResponse(BaseModel):
     valores_nuevos: Optional[dict]
     fecha_cambio: datetime
     comentario: Optional[str] = None
+    es_masivo: bool = False
+    productos_afectados: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
 @router.get("/productos/{producto_id}/auditoria", response_model=List[AuditoriaResponse])
 def obtener_auditoria_producto(
-    producto_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
-):
-    """Obtiene el historial de cambios de un producto"""
+    producto_id: int,
+    limit: Optional[int] = Query(None, ge=1, le=500, description="Rows per page (the panel tab); none: every row"),
+    offset: int = Query(0, ge=0),
+    mla: Optional[str] = Query(None, max_length=30, description="Only the rows naming this publication"),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> list[dict]:
+    """A product's audit history, newest first: the old Productos "Historial de Cambios" and the "Auditoría" tab of
+    the Publicaciones ML and Tienda panels (handoffs/auditoria-pestana-tarea.md). Without `limit` every row, as it
+    always answered; with it one page from `offset`. `mla` keeps the rows whose new values name that publication
+    (PxQ, ML links, shipping choice): the audit table has no publication column."""
 
-    # Buscar auditorías de este producto en la tabla general
-    auditorias = db.query(Auditoria).filter(Auditoria.item_id == producto_id).order_by(Auditoria.fecha.desc()).all()
+    consulta = (
+        db.query(Auditoria)
+        .options(joinedload(Auditoria.usuario))
+        .filter(Auditoria.item_id == producto_id)
+        .order_by(Auditoria.fecha.desc(), Auditoria.id.desc())
+    )
+    if mla:
+        consulta = consulta.filter(Auditoria.valores_nuevos["mla"].as_string() == mla)
+    if offset:
+        consulta = consulta.offset(offset)
+    if limit is not None:
+        consulta = consulta.limit(limit)
+    auditorias = consulta.all()
 
     resultado = []
     for aud in auditorias:
@@ -47,6 +68,8 @@ def obtener_auditoria_producto(
                 "valores_nuevos": aud.valores_nuevos,
                 "fecha_cambio": aud.fecha,
                 "comentario": aud.comentario,
+                "es_masivo": bool(aud.es_masivo),
+                "productos_afectados": aud.productos_afectados,
             }
         )
 
