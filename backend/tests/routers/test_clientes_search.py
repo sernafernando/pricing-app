@@ -69,6 +69,13 @@ def test_finds_by_any_customer_field(client, auth_headers, clientes, search, esp
     assert _codigos(client, auth_headers, search) == esperado
 
 
+def test_unicode_digits_are_text_not_a_code(client, auth_headers, clientes):
+    """'²' passes str.isdigit() but is not a customer code: no int() on it, no 500."""
+    for q in ("²²", "١٢٣"):
+        r = client.get(URL, params={"search": q}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+
+
 def test_the_export_filters_like_the_list(client, auth_headers, clientes):
     from io import BytesIO
 

@@ -317,6 +317,11 @@ class TestEstado:
         r = client.put(ESTADO.format(chat.id), json={"estado": "no_cliente"}, headers=auth_headers)
         assert r.status_code == 200
         assert r.json()["volvio_a_escribir"] is False
+        # The audit keeps the state the user saw (pending again), not the stored one.
+        assert _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO)[-1].valores_anteriores == {
+            "estado": "pendiente",
+            "cust_id": None,
+        }
 
     def test_back_to_pending(self, client, db, auth_headers, chats, vincular):
         r = client.put(ESTADO.format(chats["descartado"].id), json={"estado": "pendiente"}, headers=auth_headers)
@@ -354,3 +359,64 @@ class TestEstado:
         db.refresh(chat)
         assert chat.link_status == "prospecto"
         assert _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO) == []
+
+
+class TestAcceso:
+    """Every endpoint is gated in the backend; the Internos tab is reachable with `whatsapp.config` alone."""
+
+    def test_the_other_endpoints_need_whatsapp_vincular(self, client, auth_headers, chats):
+        assert client.get(LISTA, headers=auth_headers).status_code == 403
+        assert client.delete(VINCULO.format(chats["vinculado"].id), headers=auth_headers).status_code == 403
+        r = client.put(ESTADO.format(chats["nuevo"].id), json={"estado": "prospecto"}, headers=auth_headers)
+        assert r.status_code == 403
+
+    def test_whatsapp_config_alone_reaches_only_the_internos_tab(
+        self, client, auth_headers, chats, rol_ventas, grant_permiso
+    ):
+        grant_permiso(rol_ventas, "whatsapp.config")
+        r = client.get(LISTA, params={"estado": "interno"}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert _ids(r.json()["items"]) == [chats["interno"].id, chats["sugerido"].id]
+        assert client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).status_code == 403
+        assert client.get(LISTA, headers=auth_headers).status_code == 403
+        assert client.get(NUMEROS, headers=auth_headers).status_code == 403
+
+
+class TestInternoExacto:
+    def test_an_internal_number_matches_only_the_same_full_digits(self, client, db, auth_headers, chats, vincular):
+        """Never by suffix: an entry with fewer digits does not catch chats of other area codes."""
+        db.add(WhatsappNumeroInterno(phone="00000001", label="Corto"))
+        db.add(WhatsappNumeroInterno(phone="1100000002", label="Sin país"))
+        db.flush()
+        items = client.get(NUMEROS, headers=auth_headers).json()
+        assert {chats["nuevo"].id, chats["viejo"].id} <= set(_ids(items))
+
+
+class TestInternoExactoAlEscribir:
+    """Linking and state changes use the same exact match as the lists: a shorter entry does not block them."""
+
+    @pytest.fixture()
+    def cortos(self, db):
+        db.add(WhatsappNumeroInterno(phone="00000001", label="Corto"))
+        db.add(WhatsappNumeroInterno(phone="1100000002", label="Sin país"))
+        db.flush()
+
+    def test_links(self, client, auth_headers, chats, vincular, cortos):
+        r = client.post(VINCULAR.format(chats["nuevo"].id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+
+    def test_changes_state(self, client, auth_headers, chats, vincular, cortos):
+        r = client.put(ESTADO.format(chats["viejo"].id), json={"estado": "prospecto"}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+
+
+def test_a_number_that_is_not_a_phone_contact_still_links(client, db, auth_headers, chats, vincular):
+    """A short peer number cannot be kept as a contact (422 there): the link is done, no contact is added."""
+    corto = chats["nuevo"]
+    corto.peer_phone = "1234567"
+    db.flush()
+    r = client.post(VINCULAR.format(corto.id), json={"cust_id": CLIENTE}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    db.refresh(corto)
+    assert (corto.link_status, corto.cust_id) == ("vinculado", CLIENTE)
+    assert db.query(ClienteContacto).count() == 0

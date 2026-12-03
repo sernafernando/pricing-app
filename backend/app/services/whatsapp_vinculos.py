@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-from sqlalchemy import and_, case, exists, func, literal, or_, select, update
+from sqlalchemy import and_, case, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.auditoria import Auditoria, TipoAccion
@@ -69,8 +69,8 @@ def _fold(texto: str) -> str:
 
 
 def _interno():
-    """The active internal number matching a chat (compared by its comparable digits, a suffix of `peer_phone`)."""
-    return and_(I.active.is_(True), C.peer_phone.like(literal("%") + I.phone))
+    """The active internal number of a chat: exactly its full digits (country + area + number), never a suffix."""
+    return and_(I.active.is_(True), I.phone == C.peer_phone)
 
 
 def _columnas():
@@ -148,7 +148,8 @@ def listar_numeros(
     db: Session, estado_pedido: str, q: Optional[str], limit: int, offset: int
 ) -> tuple[List[Numero], int, Dict[str, int]]:
     """Linker B: one tab per state (the Internos tab also lists the "¿interno?" name suggestions), its total and the
-    count of every tab, each one exactly what its tab lists (a suggestion counts in Pendientes and in Internos)."""
+    count of every tab, each one what its tab lists without the search (a suggestion counts in Pendientes and in
+    Internos)."""
     estado, volvio, etiqueta, sugerido = _columnas()
     base = _base(estado, volvio, etiqueta, sugerido)
     tab_interno = or_(estado == "interno", sugerido)
@@ -188,11 +189,8 @@ def chat_individual(db: Session, chat_id: int) -> WhatsappChat:
 
 
 def _es_interno(db: Session, chat: WhatsappChat) -> bool:
-    return bool(
-        db.scalar(
-            select(I.id).where(I.active.is_(True), literal(chat.peer_phone).like(literal("%") + I.phone)).limit(1)
-        )
-    )
+    """The same exact match as `_interno()` (the lists), for the writes."""
+    return bool(db.scalar(select(I.id).where(I.active.is_(True), I.phone == chat.peer_phone).limit(1)))
 
 
 def _volvio(chat: WhatsappChat) -> bool:
@@ -263,7 +261,8 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> None:
             db, cust_id, "telefono", f"+{chat.peer_phone}", usuario_id, fuente="whatsapp", commit=False
         )
     except ContactoError as error:
-        if error.status != 409:  # the customer already has it: nothing to add
+        # 409: the customer already has it; 422: not a phone a contact can keep (too short). The link stands.
+        if error.status not in (409, 422):
             raise
     _auditar(db, usuario_id, chat.id, antes, {"estado": "vinculado", "cust_id": cust_id})
     db.commit()
@@ -305,8 +304,11 @@ def cambiar_estado(db: Session, chat_id: int, estado: str, nota: Optional[str], 
         raise ContactoError("Es un número interno: se quita desde Internos", status=409)
     if chat.link_status == "vinculado":
         raise ContactoError("El chat está vinculado: desvinculalo primero", status=409)
-    if chat.link_status == estado and not _volvio(chat):
+    volvio = _volvio(chat)
+    if chat.link_status == estado and not volvio:
         raise ContactoError("El chat ya está en ese estado", status=409)
+    # The state the user saw: a discarded chat that wrote again is pending.
+    antes = {"estado": "pendiente" if volvio else chat.link_status, "cust_id": None}
     nota = (nota or "").strip() or None
     _cambiar(
         db,
@@ -321,7 +323,7 @@ def cambiar_estado(db: Session, chat_id: int, estado: str, nota: Optional[str], 
     despues = {"estado": estado, "cust_id": None}
     if nota:
         despues["nota"] = nota
-    _auditar(db, usuario_id, chat.id, {"estado": chat.link_status, "cust_id": None}, despues)
+    _auditar(db, usuario_id, chat.id, antes, despues)
     db.commit()
 
 

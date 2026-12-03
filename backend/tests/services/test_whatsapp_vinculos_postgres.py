@@ -92,7 +92,7 @@ def test_states_linkers_and_link_on_postgres(db):
     )
     interno = _chat(db, phone, "5491100000003", "Depósito", 3)
     sugerido = _chat(db, phone, "5491100000004", "Ana de Gauss", 4)
-    db.add(WhatsappNumeroInterno(phone="1100000003", label="Depósito"))
+    db.add(WhatsappNumeroInterno(phone="5491100000003", label="Depósito"))
     db.commit()
 
     assert [n.chat_id for n in wv.buscar_numeros(db, None)] == [nuevo.id, volvio.id, sugerido.id]

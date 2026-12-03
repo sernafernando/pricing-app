@@ -1,8 +1,8 @@
 """Link WhatsApp chat numbers to GBP customers and keep each chat's state (WAHA stage 1 PR3; owner L13, L15, L17,
 L19). Linker A searches the unlinked numbers from a customer; linker B ("Números para vincular") lists them per state
-and the customer is found through `GET /api/clientes?search=`. Permission `whatsapp.vincular`; every change audited.
-The internal numbers list (our staff and areas, owner L18/L19) is edited with `whatsapp.config`. Read-only toward
-WhatsApp."""
+and the customer is found through `GET /api/whatsapp/clientes` (same search as the Clientes list, without widening
+access to it). Permission `whatsapp.vincular`; every change audited. The internal numbers list (our staff and areas,
+owner L18/L19) is edited with `whatsapp.config`, which alone also reaches the Internos tab. Read-only toward WhatsApp."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_permiso
+from app.api.deps import require_algun_permiso, require_permiso
+from app.core.exceptions import ErrorCode, api_error
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.schemas.cliente_contacto import datos_out
@@ -32,6 +33,7 @@ from app.schemas.whatsapp_vinculos import (
 )
 from app.services import cliente_contacto, whatsapp_internos
 from app.services import whatsapp_vinculos as servicio
+from app.services.permisos_service import verificar_permiso
 from app.services.cliente_contacto import ContactoError
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
@@ -85,12 +87,18 @@ def listar_numeros(
     q: Optional[str] = Query(None, max_length=100),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    _: Usuario = Depends(require_permiso(PERMISO)),
+    usuario: Usuario = Depends(require_algun_permiso([PERMISO, PERMISO_CONFIG])),
     db: Session = Depends(get_db),
 ) -> NumerosListaOut:
     """Linker B: the chat numbers of one tab (Pendientes, Prospectos, Descartados, Internos), newest first, with the
-    count of every tab. The Internos tab also lists the names offered as "¿interno?"."""
+    count of every tab. The Internos tab also lists the names offered as "¿interno?". With `whatsapp.config` alone
+    only the Internos tab (and only its count) is answered."""
+    solo_internos = not verificar_permiso(db, usuario, PERMISO)
+    if solo_internos and estado != "interno":
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Requiere permiso: {PERMISO}")
     items, total, conteos = servicio.listar_numeros(db, estado, q, limit, offset)
+    if solo_internos:
+        conteos = {"interno": conteos["interno"]}
     return NumerosListaOut(items=[numero_out(n, NumeroListaOut) for n in items], total=total, conteos=conteos)
 
 

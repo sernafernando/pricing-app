@@ -84,6 +84,13 @@ def test_answers_only_what_the_linker_shows(client, auth_headers, clientes, vinc
     ]
 
 
+def test_unicode_digits_are_text_not_a_code(client, auth_headers, clientes, vincular):
+    """'²' passes str.isdigit() but is not a customer code: no int() on it, no 500."""
+    for q in ("²²", "١٢٣"):
+        r = client.get(URL, params={"q": q}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+
+
 def test_short_or_too_many(client, auth_headers, clientes, vincular):
     assert client.get(URL, params={"q": "p"}, headers=auth_headers).status_code == 422
     assert client.get(URL, params={"q": "perez", "limit": 51}, headers=auth_headers).status_code == 422

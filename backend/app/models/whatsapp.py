@@ -123,7 +123,7 @@ class WhatsappNumeroInterno(Base):
     __tablename__ = "whatsapp_numeros_internos"
 
     id = Column(Integer, primary_key=True)
-    # Its comparable digits (Argentine prefixes dropped): a chat is internal when its peer_phone ends with them.
+    # WhatsApp's full digits (549 + area code + number): a chat is internal when its peer_phone is exactly this.
     phone = Column(String(20), nullable=False, unique=True)
     label = Column(String(100), nullable=False)
     active = Column(Boolean, nullable=False, default=True, server_default=true())

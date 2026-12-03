@@ -1,6 +1,6 @@
 """The internal numbers list (WAHA stage 1 PR3; owner L18, L19): phones of our own staff and areas. A chat whose number
-ends with one of them is `interno` (see `whatsapp_vinculos`): never linked to a customer, never in customer metrics.
-Kept as comparable digits (Argentine prefixes dropped, as `cliente_contacto.normalizar`). Removing one deactivates its
+is exactly one of them is `interno` (see `whatsapp_vinculos`): never linked to a customer, never in customer metrics.
+Kept as WhatsApp's full digits (549 + area code + number, as a chat's `peer_phone`). Removing one deactivates its
 row, so its chats return to their own state and adding it again reuses the row. Every change from Pricing is audited
 in `auditoria` (`item_id` = the row id). The numbers are seeded from a local file, never from git."""
 
@@ -22,11 +22,11 @@ ETIQUETA_POR_DEFECTO = "Interno"
 
 
 def telefono(valor: str) -> str:
-    """The comparable digits of a phone, else ContactoError 422."""
-    digitos = normalizar("telefono", valor or "")
-    if len(digitos) < 8:
-        raise ContactoError("El teléfono necesita al menos 8 dígitos")
-    return digitos
+    """WhatsApp's full digits of an Argentine phone (549 + its 10 digits with area code), else ContactoError 422."""
+    nacional = normalizar("telefono", valor or "")
+    if len(nacional) != 10:
+        raise ContactoError("Escribí el número con su característica y sin el 15: 11 2345-6789 o +54 9 11 2345-6789")
+    return f"549{nacional}"
 
 
 def _etiqueta(valor: Optional[str]) -> str:
@@ -54,14 +54,24 @@ def alta(db: Session, digitos: str, etiqueta: str, usuario_id: Optional[int]) ->
     fila = db.scalar(select(I).where(I.phone == digitos))
     if fila is not None and fila.active:
         return None
+    if fila is not None:
+        # Only if still inactive: another user reactivating it meanwhile is "already there".
+        reactivada = db.execute(
+            update(I)
+            .where(I.id == fila.id, I.active.is_(False))
+            .values(active=True, label=etiqueta, created_by=usuario_id)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        if reactivada == 0:
+            return None
+        fila = db.get(I, fila.id)
+        db.refresh(fila)
+        return fila
     try:
         # A savepoint: a race undoes only this insert, never earlier work of the session.
         with db.begin_nested():
-            if fila is None:
-                fila = I(phone=digitos, label=etiqueta, created_by=usuario_id)
-                db.add(fila)
-            else:
-                fila.active, fila.label, fila.created_by = True, etiqueta, usuario_id
+            fila = I(phone=digitos, label=etiqueta, created_by=usuario_id)
+            db.add(fila)
     except IntegrityError:
         return None
     return fila
@@ -69,7 +79,11 @@ def alta(db: Session, digitos: str, etiqueta: str, usuario_id: Optional[int]) ->
 
 def agregar(db: Session, valor: str, etiqueta: Optional[str], usuario_id: int) -> I:
     """Add a number to the list (409 when it is there). Audited. Commits."""
-    digitos, etiqueta = telefono(valor), _etiqueta(etiqueta)
+    return _agregar(db, telefono(valor), etiqueta, usuario_id)
+
+
+def _agregar(db: Session, digitos: str, etiqueta: Optional[str], usuario_id: int) -> I:
+    etiqueta = _etiqueta(etiqueta)
     fila = alta(db, digitos, etiqueta, usuario_id)
     if fila is None:
         raise ContactoError("Ese número ya es interno", status=409)
@@ -81,9 +95,12 @@ def agregar(db: Session, valor: str, etiqueta: Optional[str], usuario_id: int) -
 
 
 def marcar_chat(db: Session, chat_id: int, etiqueta: Optional[str], usuario_id: int) -> I:
-    """ "Marcar como interno": add the chat's number, labelled with its WhatsApp contact name unless one is given."""
+    """ "Marcar como interno": add the chat's own number (its exact digits, so it matches this chat), labelled with its
+    WhatsApp contact name unless one is given."""
     chat = whatsapp_vinculos.chat_individual(db, chat_id)
-    return agregar(db, chat.peer_phone, etiqueta or chat.contact_name or ETIQUETA_POR_DEFECTO, usuario_id)
+    if chat.link_status == "vinculado":
+        raise ContactoError("El chat está vinculado a un cliente: desvinculalo primero", status=409)
+    return _agregar(db, chat.peer_phone, etiqueta or chat.contact_name or ETIQUETA_POR_DEFECTO, usuario_id)
 
 
 def _activa(db: Session, interno_id: int) -> I:

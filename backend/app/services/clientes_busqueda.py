@@ -26,13 +26,14 @@ def condicion_busqueda(search: str):
             TBCustomer.cust_address,
         )
     ]
-    digitos = re.sub(r"\D", "", texto)
-    if len(digitos) >= 7 and not re.search(r"[^\d\s.\-/]", texto):
+    # ASCII digits only: "²" or other Unicode digits are text, never a code nor a CUIT.
+    digitos = re.sub(r"[^0-9]", "", texto)
+    if len(digitos) >= 7 and not re.search(r"[^0-9\s.\-/]", texto):
         solo_digitos = TBCustomer.cust_taxnumber
         for separador in ("-", ".", " ", "/"):
             solo_digitos = func.replace(solo_digitos, separador, "")
         condiciones.append(solo_digitos.like(f"%{digitos}%"))
     # A customer code fits the int4 column; longer digits (a CUIT) only match the text fields.
-    if texto.isdigit() and int(texto) < 2**31:
+    if re.fullmatch(r"[0-9]+", texto) and int(texto) < 2**31:
         condiciones.append(TBCustomer.cust_id == int(texto))
     return or_(*condiciones)
