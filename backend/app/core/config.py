@@ -307,7 +307,7 @@ class Settings(BaseSettings):
 
     # Anura call history (app/services/anura). The app NEVER requests the offline token (Anura disables the API when
     # client_credentials is requested repeatedly): ANURA_REFRESH_TOKEN is that offline token, obtained once by hand.
-    # Unset ANURA_REFRESH_TOKEN / ANURA_CLIENT_ID / ANURA_CLIENT_PASSWORD = the `anura.calls` handler does nothing.
+    # Unset ANURA_REFRESH_TOKEN / ANURA_CLIENT_ID / ANURA_CLIENT_PASSWORD = the `anura.llamadas` handler does nothing.
     ANURA_CLIENT_ID: Optional[str] = None
     ANURA_CLIENT_PASSWORD: Optional[str] = None
     ANURA_REFRESH_TOKEN: Optional[str] = None

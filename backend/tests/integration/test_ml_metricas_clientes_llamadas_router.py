@@ -42,6 +42,17 @@ def test_without_the_clientes_view_permission_is_403(client, admin_auth_headers)
 
 
 @pytest.mark.usefixtures("cliente_con_llamada")
+@pytest.mark.parametrize("params", [{"cliente": "c:100"}, {"canal": "ml", "cliente": "c:100"}])
+def test_the_ml_permission_alone_never_reads_calls(client, admin_auth_headers, db, rol_admin, params):
+    # The Clientes view is por fuera only: without canal (defaults to ml) or with canal=ml, a user holding only
+    # ml_metricas.ver must not read any customer's calls.
+    _grant(db, rol_admin, "ml_metricas.ver")
+    resp = client.get(URL, params=params, headers=admin_auth_headers)
+    assert resp.status_code == 422
+    assert "llamadas" not in resp.json()
+
+
+@pytest.mark.usefixtures("cliente_con_llamada")
 def test_the_calls_and_last_contact_of_a_customer(client, admin_auth_headers, db, rol_admin, monkeypatch):
     _grant(db, rol_admin, FUERA)
     monkeypatch.setattr(ml_metricas, "_hoy_contacto", lambda: datetime(2026, 12, 5).date())
