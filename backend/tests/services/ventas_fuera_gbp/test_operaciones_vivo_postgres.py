@@ -97,7 +97,7 @@ def sesion(engine: Engine) -> Iterator[Session]:
                 "TRUNCATE ventas_fuera_operacion_lineas, ventas_fuera_operaciones, ventas_fuera_linea_overrides, ventas_fuera_codigo_mapeos,"
                 " ventas_fuera_gbp_respaldos, ventas_fuera_pdf_cargas, tb_item_transactions, tb_commercial_transactions, tb_item, productos_erp,"
                 " tipo_cambio, tb_item_cost_list_history, costo_si_pasos, combo_componentes, tb_document_file,"
-                " tb_salesman, tb_customer, vendedores_excluidos, tb_item_transaction_details, tb_cur_exch_history"
+                " tb_salesman, tb_customer, vendedores_excluidos, tb_item_transaction_details, tb_cur_exch_history RESTART IDENTITY"
             )
         )
 
@@ -499,7 +499,12 @@ def test_a_manual_cost_on_a_hand_typed_pdf_line_follows_the_gbp_line_of_the_same
     assert (linea.precio_costo, linea.override_estado) == (Decimal("3000.00"), "aplicado")
 
 
-def _pdf_op(engine: Engine, numero: int, *, op_id: int = 1, renglon_override: Optional[int] = None) -> None:
+# PDF operations get explicit ids far from the serial sequence the GBP operations take (the sequence is not reset
+# between tests, so a small explicit id clashes with a GBP operation depending on the test order).
+PDF_ID = 900_001
+
+
+def _pdf_op(engine: Engine, numero: int, *, op_id: int = PDF_ID, renglon_override: Optional[int] = None) -> None:
     """A PDF operation of Fc A 3-`numero` (one line, renglon 1), optionally with a manual cost on that line."""
     _run(
         engine,
@@ -607,7 +612,7 @@ def test_writing_more_documents_runs_no_more_reads(engine: Engine, db: Session) 
 
     def leer(dia: datetime, n: int) -> int:
         for i in range(n):
-            _pdf_op(engine, 8000 + 10 * dia.day + i, op_id=100 + 10 * dia.day + i)
+            _pdf_op(engine, 8000 + 10 * dia.day + i, op_id=PDF_ID + 100 + 10 * dia.day + i)
             _doc(engine, [{"item": NB}], numero=8000 + 10 * dia.day + i, dia=dia)
         plan = vivo.planificar(db, dia.date(), dia.date())
         lecturas.clear()
@@ -704,7 +709,7 @@ def test_without_a_completed_backfill_a_pdf_operation_is_never_taken_over(engine
     movido, _ = _doc(engine, [{"item": NB}], numero=9202)
     _pdf_op(engine, 9200)
     _cargar(db, tomar_pdf=False)
-    _pdf_op(engine, 9203, op_id=2)
+    _pdf_op(engine, 9203, op_id=PDF_ID + 1)
     _renumerar(engine, movido, 9203)
 
     plan = _cargar(db, tomar_pdf=False)
@@ -721,7 +726,7 @@ def test_without_a_completed_backfill_a_pdf_operation_is_never_taken_over(engine
         ("pdf", 9200, None),
         ("pdf", 9203, None),
     ]
-    assert [ln.precio_costo for ln in db.get(VentaFueraOperacion, 1).lineas] == [Decimal("0.00")]
+    assert [ln.precio_costo for ln in db.get(VentaFueraOperacion, PDF_ID).lineas] == [Decimal("0.00")]
 
 
 def test_the_worker_takes_over_a_pdf_operation_only_after_a_completed_backfill(
@@ -743,7 +748,7 @@ def test_the_worker_takes_over_a_pdf_operation_only_after_a_completed_backfill(
     )
 
     assert handler.run(_ctx()).detail["en_pdf"] == 1
-    assert _op(db, ct) is None and db.get(VentaFueraOperacion, 1) is not None
+    assert _op(db, ct) is None and db.get(VentaFueraOperacion, PDF_ID) is not None
 
     _run(
         engine,
@@ -753,7 +758,7 @@ def test_the_worker_takes_over_a_pdf_operation_only_after_a_completed_backfill(
     handler.run(_ctx())
 
     db.expire_all()
-    assert _op(db, ct) is not None and db.get(VentaFueraOperacion, 1) is None
+    assert _op(db, ct) is not None and db.get(VentaFueraOperacion, PDF_ID) is None
 
 
 def test_a_manual_cost_moved_by_a_renumbering_is_applied_even_when_the_lines_did_not_change(
