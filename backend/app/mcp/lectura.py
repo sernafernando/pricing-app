@@ -62,7 +62,9 @@ def codigos() -> frozenset[str]:
     return frozenset(c for e in LECTURA.values() for c in e.permiso_ui) | {PERMISO_VER_COSTOS}
 
 
-def _tool(name: str, title: str, description: str, schema: dict[str, Any], lectores: dict[str, tools.BuiltTool]):
+def _tool(
+    name: str, title: str, description: str, schema: dict[str, Any], lectores: dict[str, tools.BuiltTool]
+) -> LecturaTool:
     return LecturaTool(
         spec=tools.ToolSpec(name, "", title, description),
         input_schema=schema,
