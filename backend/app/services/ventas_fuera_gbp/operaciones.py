@@ -40,7 +40,12 @@ from sqlalchemy import and_, func, or_, select, text, tuple_
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.commercial_transaction import CommercialTransaction
-from app.models.venta_fuera_pdf import VentaFueraLineaOverride, VentaFueraOperacion, VentaFueraOperacionLinea
+from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
+    VentaFueraLineaOverride,
+    VentaFueraOperacion,
+    VentaFueraOperacionLinea,
+)
 from app.scripts import agregar_metricas_fuera_ml as cron_fuera
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 from app.services.ventas_fuera_gbp.guardia import descuadres
@@ -67,6 +72,8 @@ SIN_LINEAS = "sin_lineas"
 NO_CUADRA = "no_cuadra"
 SIN_VENTA = "sin_venta"  # every line is a non-sale (envío, surcharge, excluded item)
 NO_CUADRA_AGREGADO = "no_cuadra_agregado"
+# A PDF operation holds its key and no completed backfill allows taking it over (`tomar_pdf`): the PDF one stays.
+EN_PDF = "en_pdf"
 
 TOLERANCIA_MINIMA = Decimal("1")
 TOLERANCIA_POR_LINEA = Decimal("0.005")
@@ -523,20 +530,41 @@ def _existentes(db: Session, plan: Plan, desde: date, hasta: date) -> _Existente
     )
 
 
-def aplicar(db: Session, plan: Plan, desde: date, hasta: date) -> Resultado:
+def tomar_pdf_habilitado(db: Session) -> bool:
+    """Whether the live load may take over PDF operations: only once the backfill `--aplicar` has stored its backup
+    (`ventas_fuera_gbp_respaldos`) and nobody restored it. Before that a PDF operation is never deleted by the load."""
+    return db.scalar(
+        select(
+            select(VentaFueraGbpRespaldo.id)
+            .where(VentaFueraGbpRespaldo.aplicado_at.isnot(None), VentaFueraGbpRespaldo.restaurado_at.is_(None))
+            .exists()
+        )
+    )
+
+
+def bloquear(db: Session) -> None:
+    """The lock a PDF upload of GRUPO GAUSS takes (`ventas_fuera_pdf.carga`): the live load, the backfill and an upload
+    never write the same company's operations at once. Held until the transaction ends."""
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:clave))"), {"clave": f"ventas_fuera_pdf:{EMPRESA_GBP}"})
+
+
+def aplicar(db: Session, plan: Plan, desde: date, hasta: date, *, tomar_pdf: bool = False) -> Resultado:
     """Write `plan` (documents dated `desde`..`hasta`): create, update or remove the GBP operations. Not committed.
 
-    A document whose key a PDF operation holds takes it over (its manual fixes follow their line), on creation and
-    when GBP renumbers a loaded document alike. A key another GBP operation holds (a GBP document the run does not
+    With `tomar_pdf` (the backfill, or the worker after a completed backfill: `tomar_pdf_habilitado`) a document whose
+    key a PDF operation holds takes it over (its manual fixes follow their line and are applied), on creation and when
+    GBP renumbers a loaded document alike. Without it the document is left out as EN_PDF and the PDF operation stays
+    untouched (a loaded document keeps its GBP operation as it was). A key another GBP operation holds (a GBP document the run does not
     see) leaves the document out as CLAVE_DUPLICADA and both operations as they are. Any document a check leaves out
     keeps the operation it had (its last good version).
 
     The write runs in a savepoint and is checked (study §8.3, `_descuadrados`) before it stays: when a written document
     does not add up, the savepoint is rolled back, the document is left out as NO_CUADRA_AGREGADO (keeping what it had)
     and the plan is written again. So a PDF operation is only let go when its GBP one passes the check (fail closed)."""
+    bloquear(db)
     for _ in range(len(plan.ok) + 1):
         punto = db.begin_nested()
-        resultado, vigentes = _escribir(db, plan, desde, hasta)
+        resultado, vigentes = _escribir(db, plan, desde, hasta, tomar_pdf)
         malos = _descuadrados(db, plan, vigentes)
         if not malos:
             punto.commit()
@@ -548,7 +576,7 @@ def aplicar(db: Session, plan: Plan, desde: date, hasta: date) -> Resultado:
     return resultado
 
 
-def _escribir(db: Session, plan: Plan, desde: date, hasta: date) -> tuple[Resultado, set[int]]:
+def _escribir(db: Session, plan: Plan, desde: date, hasta: date, tomar_pdf: bool) -> tuple[Resultado, set[int]]:
     """One write of the plan's OK documents (see `aplicar`); flushed, not checked."""
     resultado = Resultado()
     existentes = _existentes(db, plan, desde, hasta)
@@ -572,6 +600,11 @@ def _escribir(db: Session, plan: Plan, desde: date, hasta: date) -> tuple[Result
             if op is not None:
                 vigentes.add(doc.ct_transaction)
             continue
+        if ocupada is not None and ocupada is not op and not tomar_pdf:
+            doc.estado = EN_PDF
+            if op is not None:
+                vigentes.add(doc.ct_transaction)
+            continue
         if op is None:
             op = VentaFueraOperacion(origen=ORIGEN_GBP, ct_transaction=doc.ct_transaction, carga_id=None)
             op.lineas = [_nueva_linea(ln) for ln in doc.lineas]
@@ -584,6 +617,7 @@ def _escribir(db: Session, plan: Plan, desde: date, hasta: date) -> tuple[Result
             db.delete(ocupada)
             db.flush()
             existentes.por_clave.pop(doc.clave)
+            escritas[doc.clave] = op.lineas  # the fixes it brought are applied now, not when a line changes
         if not nueva and existentes.por_clave.get(_clave(op)) is op:  # GBP may have renumbered it
             existentes.por_clave.pop(_clave(op))
         cambio_cabecera = _cabecera(op, doc)

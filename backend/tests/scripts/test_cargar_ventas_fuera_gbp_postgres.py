@@ -1,19 +1,20 @@
 """Backfill of the live ventas por fuera (`app/scripts/cargar_ventas_fuera_gbp.py`, live-GBP slice 3, owner
 L0212-gbp-9 e). Dry-run by default: nothing is written. `--aplicar` backs up the PDF operations of the range, loads the
-GBP documents and retires the PDF operations GBP does not hold (owner a: VENDEDOR TN is not por fuera);
-`--restaurar` undoes it. Invented data, the world of `test_operaciones_vivo_postgres`."""
+GBP documents and retires the PDF operations GBP does not hold (owner a: VENDEDOR TN is not por fuera), with the
+live load off; `--restaurar` undoes it from the backup table. Invented data, the world of `test_operaciones_vivo_postgres`."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
-from pathlib import Path
 from typing import Iterator
 
 import pytest
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from app.models.venta_fuera_pdf import VentaFueraLineaOverride, VentaFueraOperacion
+from app.core.config import settings
+from app.models.venta_fuera_pdf import VentaFueraGbpRespaldo, VentaFueraLineaOverride, VentaFueraOperacion
 from app.scripts import cargar_ventas_fuera_gbp as script
 from app.services.ventas_fuera_gbp import operaciones as vivo
 from tests.services.sell._schema import throwaway_schema
@@ -42,6 +43,11 @@ def engine() -> Iterator[Engine]:
 @pytest.fixture
 def db(engine: Engine) -> Iterator[Session]:
     yield from sesion(engine)
+
+
+@pytest.fixture
+def vivo_apagado(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", False)
 
 
 def _pdf_tn(engine: Engine) -> None:
@@ -90,47 +96,67 @@ def test_the_dry_run_compares_with_the_board_and_writes_nothing(engine: Engine, 
     assert _origenes(db) == [("pdf", "VENDEDOR TN")]
 
 
-def test_apply_backs_up_loads_and_retires_and_restore_undoes_it(
-    engine: Engine, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_apply_backs_up_in_a_table_loads_and_retires_and_restore_undoes_it(
+    engine: Engine, db: Session, vivo_apagado: None
 ) -> None:
-    from app.core.config import settings
-
+    """Verify FAIL-1: the backup is a row of `ventas_fuera_gbp_respaldos` written in the apply's own transaction (it
+    is also the marker that lets the worker take over PDF operations); `--restaurar` finds it with no file, removes
+    every GBP operation from the backup's start (also the ones the worker loaded after it) and marks it restored."""
     _pdf_tn(engine)
     _doc(engine, [{"item": NB}])
-    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", False)
 
-    respaldo = script.aplicar(db, DESDE, HASTA, tmp_path)
+    respaldo_id = script.aplicar(db, DESDE, HASTA)
 
     assert _origenes(db) == [("gbp", "Carla Ejemplo Vendedora")]
-    assert '"vendedor": "VENDEDOR TN"' in respaldo.read_text()
+    respaldo = db.get(VentaFueraGbpRespaldo, respaldo_id)
+    assert respaldo.aplicado_at is not None and respaldo.restaurado_at is None
+    assert [op["vendedor"] for op in respaldo.datos["operaciones"]] == ["VENDEDOR TN"]
+    _doc(engine, [{"item": NB}], dia=datetime(2026, 11, 3, 9))
+    vivo.aplicar(db, vivo.planificar(db, HASTA, HASTA.replace(month=11, day=5)), HASTA, HASTA.replace(month=11, day=5))
+    db.commit()
 
-    script.restaurar(db, respaldo)
+    script.restaurar(db)
 
     assert _origenes(db) == [("pdf", "VENDEDOR TN")]
     db.expire_all()
     (op,) = db.scalars(select(VentaFueraOperacion)).all()
     assert (op.id, [ln.id for ln in op.lineas], op.lineas[0].precio_costo) == (500, [900], Decimal("400.00"))
+    assert db.get(VentaFueraGbpRespaldo, respaldo_id).restaurado_at is not None
+    with pytest.raises(SystemExit, match="no applied backup"):
+        script.restaurar(db)
 
 
-def test_restore_refuses_while_the_live_load_is_on(engine: Engine, db: Session, tmp_path: Path) -> None:
-    """GGA 2: the worker would load the GBP operations again within 5 minutes and undo the rollback."""
+def test_apply_refuses_while_the_live_load_is_on(engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify FAIL-1: the worker and the apply must not write the same documents at once; turn the flag off first."""
+    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", True)
     _pdf_tn(engine)
-    respaldo = script.aplicar(db, DESDE, HASTA, tmp_path)
+    _doc(engine, [{"item": NB}])
 
     with pytest.raises(SystemExit, match="VENTAS_FUERA_GBP_VIVO_ENABLED"):
-        script.restaurar(db, respaldo)
+        script.aplicar(db, DESDE, HASTA)
+
+    assert _origenes(db) == [("pdf", "VENDEDOR TN")]
+    assert db.scalars(select(VentaFueraGbpRespaldo)).all() == []
+
+
+def test_restore_refuses_while_the_live_load_is_on(
+    engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GGA 2: the worker would load the GBP operations again within 5 minutes and undo the rollback."""
+    _pdf_tn(engine)
+    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", False)
+    script.aplicar(db, DESDE, HASTA)
+    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", True)
+
+    with pytest.raises(SystemExit, match="VENTAS_FUERA_GBP_VIVO_ENABLED"):
+        script.restaurar(db)
 
     assert _origenes(db) == []
 
 
-def test_restore_puts_back_the_manual_fixes_the_load_moved(
-    engine: Engine, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_restore_puts_back_the_manual_fixes_the_load_moved(engine: Engine, db: Session, vivo_apagado: None) -> None:
     """GGA 3: the load moves a PDF operation's manual fix onto its GBP line; the backup keeps the fix as it was and
     the rollback puts it back."""
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", False)
     _doc(engine, [{"item": MOUSE, "precio": "9000"}, {"item": NB}], numero=4500)
     _run(
         engine,
@@ -156,11 +182,11 @@ def test_restore_puts_back_the_manual_fixes_the_load_moved(
         " 1000, 'Notebook', 1, 100000, 'aplicado')",
     )
 
-    respaldo = script.aplicar(db, DESDE, HASTA, tmp_path)
+    script.aplicar(db, DESDE, HASTA)
     db.expire_all()
     assert db.get(VentaFueraLineaOverride, 40).renglon == 2
 
-    script.restaurar(db, respaldo)
+    script.restaurar(db)
 
     db.expire_all()
     override = db.get(VentaFueraLineaOverride, 40)
@@ -188,7 +214,7 @@ def test_a_pdf_operation_of_another_company_is_never_retired(engine: Engine, db:
     assert script.pdf_a_retirar(db, vivo.planificar(db, DESDE, HASTA), DESDE, HASTA) == []
 
 
-def test_apply_refuses_while_a_document_has_no_key(engine: Engine, db: Session, tmp_path: Path) -> None:
+def test_apply_refuses_while_a_document_has_no_key(engine: Engine, db: Session, vivo_apagado: None) -> None:
     """GGA (fail closed): a document with no key cannot be matched with its PDF operation, which would be retired as
     out of scope; nothing is written until it is fixed in GBP."""
     _doc(engine, [{"item": NB}])
@@ -196,6 +222,6 @@ def test_apply_refuses_while_a_document_has_no_key(engine: Engine, db: Session, 
     _pdf_tn(engine)
 
     with pytest.raises(SystemExit, match="SIN_CLAVE"):
-        script.aplicar(db, DESDE, HASTA, tmp_path)
+        script.aplicar(db, DESDE, HASTA)
 
     assert _origenes(db) == [("pdf", "VENDEDOR TN")]

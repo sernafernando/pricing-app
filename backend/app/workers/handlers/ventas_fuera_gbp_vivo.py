@@ -7,14 +7,16 @@ transaction: readers never see a half-written document. Older dates are loaded b
 `app/scripts/cargar_ventas_fuera_gbp.py` (backfill). A document flagged as gone from GBP loses its operation whatever
 its date.
 
-Gated by `VENTAS_FUERA_GBP_VIVO_ENABLED` (default ON): off only to roll the backfill back, else the next run would
-load the GBP operations again.
+Gated by `VENTAS_FUERA_GBP_VIVO_ENABLED`, born OFF: the owner turns it on after the backfill `--aplicar` (which
+refuses to run while it is on), and turns it off to roll the backfill back. Belt and braces: even on, a run takes over
+(deletes) a PDF operation only after a completed `--aplicar` (`operaciones.tomar_pdf_habilitado`); before that the
+documents a PDF operation holds are left out as EN_PDF.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import date, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Callable
 
 from app.core.config import settings
@@ -27,6 +29,8 @@ logger = logging.getLogger(__name__)
 
 # The guid sync re-reads GBP headers of the last 7 days every 10 minutes; the line sync is insert-only.
 VENTANA_DIAS = 7
+# Under this much time left before `ctx.deadline`, a run is not worth starting (a week of documents takes seconds).
+MIN_SEGUNDOS = 5
 
 
 class VentasFueraGbpVivoHandler:
@@ -45,11 +49,13 @@ class VentasFueraGbpVivoHandler:
             # Not a success on purpose (as `ml_publications.disabled_outcome`, not imported: the sales worker must not
             # load the ML handlers): it stays due and runs on the next pass once turned back on.
             return JobResult(success=False, detail={"disabled": True})
+        if (ctx.deadline - datetime.now(UTC)).total_seconds() < MIN_SEGUNDOS:
+            return JobResult(success=True, detail={"skipped": "deadline"})
         hasta = self._hoy()
         desde = max(VIVO_DESDE, hasta - timedelta(days=VENTANA_DIAS))
         with get_background_db() as db:
             plan = operaciones.planificar(db, desde, hasta)
-            resultado = operaciones.aplicar(db, plan, desde, hasta)
+            resultado = operaciones.aplicar(db, plan, desde, hasta, tomar_pdf=operaciones.tomar_pdf_habilitado(db))
         detail = {
             "desde": desde.isoformat(),
             "hasta": hasta.isoformat(),
@@ -57,6 +63,7 @@ class VentasFueraGbpVivoHandler:
             "actualizadas": resultado.actualizadas,
             "quitadas": resultado.quitadas,
             "excluidos": len(plan.excluidos),
+            "en_pdf": sum(d.estado == operaciones.EN_PDF for d in plan.documentos),
             "posibles_dobles": len(plan.posibles_dobles),
         }
         if resultado.creadas or resultado.actualizadas or resultado.quitadas:

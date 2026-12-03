@@ -1,6 +1,6 @@
 """Migration `20261222_ventas_fuera_operaciones_gbp` (odd/tasks/metricas-fuera-gbp-en-vivo.md T1): every existing
 operation stays a PDF one ('pdf'), a GBP operation needs no upload (`carga_id` nullable) and its GBP keys are unique,
-and the downgrade restores the previous schema.
+the backfill's backups get their table (`ventas_fuera_gbp_respaldos`), and the downgrade restores the previous schema.
 
 Runs the migration on a throwaway schema with bare stand-ins of the two tables. The chain test needs
 `20261213_whatsapp_vinculos` (PR #2459) in the tree. Invented data.
@@ -86,6 +86,12 @@ def test_upgrade_keeps_every_operation_a_pdf_one_and_makes_gbp_keys_unique(engin
     assert ops["origen"] == ("character varying", "NO")
     assert (ops["ct_transaction"], ops["carga_id"]) == (("bigint", "YES"), ("integer", "YES"))
     assert _columns(engine, "ventas_fuera_operacion_lineas")["it_transaction"] == ("bigint", "YES")
+    respaldos = _columns(engine, "ventas_fuera_gbp_respaldos")
+    assert (respaldos["datos"], respaldos["aplicado_at"][1], respaldos["restaurado_at"][1]) == (
+        ("jsonb", "NO"),
+        "YES",
+        "YES",
+    )
     with engine.begin() as conn:
         assert conn.execute(text("SELECT origen FROM ventas_fuera_operaciones ORDER BY id")).scalars().all() == [
             "pdf",
@@ -109,5 +115,6 @@ def test_downgrade_restores_the_previous_schema_without_the_gbp_operations(engin
     _step(engine, "downgrade")
 
     assert (_columns(engine, "ventas_fuera_operaciones"), _columns(engine, "ventas_fuera_operacion_lineas")) == antes
+    assert _columns(engine, "ventas_fuera_gbp_respaldos") == {}
     with engine.connect() as conn:
         assert conn.execute(text("SELECT numero FROM ventas_fuera_operaciones ORDER BY id")).scalars().all() == [10, 11]

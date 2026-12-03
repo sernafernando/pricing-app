@@ -11,7 +11,12 @@ Live-GBP study §10 slice 3: the por fuera operations are filled from the GBP mi
 - `origen`: 'pdf' (every existing row, the default) or 'gbp';
 - `ct_transaction` (GBP header) on the operation and `it_transaction` (GBP line) on the line, unique when set: the
   loader updates the same rows on every run instead of recreating them;
-- `carga_id` becomes nullable: a GBP operation comes from no upload.
+- `carga_id` becomes nullable: a GBP operation comes from no upload;
+- `ventas_fuera_gbp_respaldos` (new): the backup the backfill `--aplicar` stores of the PDF operations it replaces.
+  An applied, unrestored backup is also the marker that lets the live load take over a PDF operation.
+
+RUN `app/scripts/cargar_ventas_fuera_gbp.py --restaurar` BEFORE ANY DOWNGRADE: the downgrade deletes the GBP operations
+and drops the backups, so the PDF operations the backfill retired could no longer come back.
 
 The tables are small (hundreds of rows): plain ALTERs and index builds inside the migration transaction, with a short
 `lock_timeout` so a busy table makes the upgrade fail fast instead of queueing writers.
@@ -21,6 +26,7 @@ from typing import Sequence, Union
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 revision: str = "20261222_ventas_fuera_operaciones_gbp"
 down_revision: Union[str, None] = "20261213_whatsapp_vinculos"
@@ -29,6 +35,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 OPERACIONES = "ventas_fuera_operaciones"
 LINEAS = "ventas_fuera_operacion_lineas"
+RESPALDOS = "ventas_fuera_gbp_respaldos"
 
 
 def upgrade() -> None:
@@ -51,10 +58,21 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("it_transaction IS NOT NULL"),
     )
+    op.create_table(
+        RESPALDOS,
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("desde", sa.Date(), nullable=False),
+        sa.Column("hasta", sa.Date(), nullable=False),
+        sa.Column("datos", postgresql.JSONB(), nullable=False),
+        sa.Column("creado_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column("aplicado_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("restaurado_at", sa.DateTime(timezone=True), nullable=True),
+    )
 
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
+    op.drop_table(RESPALDOS)
     # A GBP operation has no upload: it cannot survive the NOT NULL carga_id of the previous schema.
     op.execute(f"DELETE FROM {OPERACIONES} WHERE origen = 'gbp'")
     op.drop_index("uq_ventas_fuera_operacion_lineas_it", table_name=LINEAS)

@@ -21,6 +21,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func, text
 
@@ -304,3 +305,20 @@ class VentaFueraCodigoMapeo(Base):
     usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class VentaFueraGbpRespaldo(Base):
+    """A backup `app/scripts/cargar_ventas_fuera_gbp.py --aplicar` stores before loading GBP over the PDF operations:
+    the PDF operations of the range, their lines and the manual fixes of their documents (`datos`), written in the
+    apply's own transaction. An applied backup nobody restored is also the marker that lets the live load take over a
+    PDF operation (`operaciones.tomar_pdf_habilitado`); `--restaurar` puts it back and sets `restaurado_at`."""
+
+    __tablename__ = "ventas_fuera_gbp_respaldos"
+
+    id = Column(Integer, primary_key=True)
+    desde = Column(Date, nullable=False)
+    hasta = Column(Date, nullable=False)
+    datos = Column(JSONB, nullable=False)
+    creado_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    aplicado_at = Column(DateTime(timezone=True), nullable=True)
+    restaurado_at = Column(DateTime(timezone=True), nullable=True)

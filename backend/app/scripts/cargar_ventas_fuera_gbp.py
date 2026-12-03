@@ -6,15 +6,20 @@ the possible double invoices, the PDF operations it would retire and the manual 
 
     python app/scripts/cargar_ventas_fuera_gbp.py                       # dry-run, 2026-10-01 .. today
     python app/scripts/cargar_ventas_fuera_gbp.py --hasta 2026-11-30    # dry-run, a range
-    python app/scripts/cargar_ventas_fuera_gbp.py --aplicar --backup-dir /srv/backups   # owner OK only
-    python app/scripts/cargar_ventas_fuera_gbp.py --restaurar /srv/backups/ventas_fuera_pdf_<ts>.json  # rollback
+    python app/scripts/cargar_ventas_fuera_gbp.py --aplicar             # owner OK only, live load OFF
+    python app/scripts/cargar_ventas_fuera_gbp.py --restaurar           # rollback of the last --aplicar
 
-`--aplicar` (prod only with the owner's OK): first writes a JSON backup of the PDF operations dated in the range
-(with their lines), then loads the GBP documents (`operaciones.aplicar`) and retires the PDF operations of the range
-that GBP did not take over (documents outside the por fuera scope: VENDEDOR TN, the ML series, owner a), all in one
-transaction. The GBP mirror is never touched (L0212-gbp-8). Rollback: set VENTAS_FUERA_GBP_VIVO_ENABLED=false and
-restart the worker, then `--restaurar <backup>` removes the GBP operations of the backup's range and puts the PDF ones
-and their manual fixes back with their ids.
+`--aplicar` (prod only with the owner's OK, with VENTAS_FUERA_GBP_VIVO_ENABLED off: it refuses otherwise, so it never
+races the worker): stores a backup of the PDF operations dated in the range (their lines and the manual fixes of their
+documents) as a row of `ventas_fuera_gbp_respaldos`, loads the GBP documents (`operaciones.aplicar`) and retires the PDF
+operations of the range GBP does not hold (documents outside the por fuera scope: VENDEDOR TN, the ML series, owner a),
+all in ONE transaction. The GBP mirror is never touched (L0212-gbp-8). That backup row is also the marker that lets
+the worker take over PDF operations once the owner turns the flag on.
+
+Rollback: set VENTAS_FUERA_GBP_VIVO_ENABLED=false and restart the worker, then `--restaurar` (the last applied backup,
+or `--respaldo <id>`) removes every GBP operation from the backup's start date and puts the PDF ones and their manual
+fixes back with their ids. RUN IT BEFORE ANY DOWNGRADE of `20261222_ventas_fuera_operaciones_gbp`: the downgrade
+deletes the GBP operations and drops the backups.
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ import json
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional
@@ -37,6 +42,7 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 from app.core.config import settings  # noqa: E402
 from app.models.venta_fuera_pdf import (  # noqa: E402
+    VentaFueraGbpRespaldo,
     VentaFueraLineaOverride,
     VentaFueraOperacion,
     VentaFueraOperacionLinea,
@@ -220,23 +226,37 @@ def _json(valor: Any) -> Any:
     raise TypeError(type(valor))
 
 
-def aplicar(db: Session, desde: date, hasta: date, backup_dir: Path) -> Path:
-    """Backup, load and retire in one transaction (committed here). Returns the backup file."""
+def _vivo_apagado(accion: str) -> None:
+    if settings.VENTAS_FUERA_GBP_VIVO_ENABLED:
+        raise SystemExit(
+            f"The live load is on: set VENTAS_FUERA_GBP_VIVO_ENABLED=false and restart the worker before {accion}."
+        )
+
+
+def aplicar(db: Session, desde: date, hasta: date) -> int:
+    """Backup (a `ventas_fuera_gbp_respaldos` row), load and retire in one transaction (committed here). Refused while
+    the live load is on: the worker would write the same documents. Returns the backup's id."""
+    _vivo_apagado("applying")
+    operaciones.bloquear(db)
     plan = operaciones.planificar(db, desde, hasta)
     sin_clave = [d.ct_transaction for d in plan.documentos if d.estado == operaciones.SIN_CLAVE]
     if sin_clave:  # fail closed: its PDF operation cannot be matched and would be retired as out of scope
         raise SystemExit(f"{len(sin_clave)} document(s) SIN_CLAVE (ct {sin_clave[:20]}): fix them in GBP first.")
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    archivo = backup_dir / f"ventas_fuera_pdf_{datetime.now():%Y%m%d_%H%M%S}.json"
-    archivo.write_text(json.dumps(_respaldo(db, desde, hasta), default=_json))
+    respaldo = VentaFueraGbpRespaldo(
+        desde=desde,
+        hasta=hasta,
+        datos=json.loads(json.dumps(_respaldo(db, desde, hasta), default=_json)),
+        aplicado_at=datetime.now(UTC),
+    )
+    db.add(respaldo)
     retirar = pdf_a_retirar(db, plan, desde, hasta)
-    resultado = operaciones.aplicar(db, plan, desde, hasta)
+    resultado = operaciones.aplicar(db, plan, desde, hasta, tomar_pdf=True)
     for op in retirar:
         db.delete(op)
     db.commit()
-    print(f"Backup: {archivo}")
+    print(f"Backup: ventas_fuera_gbp_respaldos id {respaldo.id}")
     print(f"GBP operations: {resultado}; PDF operations retired: {len(retirar)}; excluded: {len(plan.excluidos)}")
-    return archivo
+    return respaldo.id
 
 
 def _filas(tabla: Table, filas: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -253,17 +273,25 @@ def _filas(tabla: Table, filas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{k: valor(k, v) for k, v in fila.items()} for fila in filas]
 
 
-def restaurar(db: Session, archivo: Path) -> None:
-    """Rollback of `aplicar`: the GBP operations of the backup's range go, the backed-up PDF ones and the manual fixes
-    of their documents come back as they were. Refused while the live load is on: its next run (5 minutes) would load
-    the GBP operations again. Set VENTAS_FUERA_GBP_VIVO_ENABLED=false and restart the worker first."""
-    if settings.VENTAS_FUERA_GBP_VIVO_ENABLED:
-        raise SystemExit(
-            "The live load is on: set VENTAS_FUERA_GBP_VIVO_ENABLED=false and restart the worker before restoring."
-        )
-    datos = json.loads(archivo.read_text())
-    desde, hasta = date.fromisoformat(datos["desde"]), date.fromisoformat(datos["hasta"])
-    db.execute(delete(OP).where(OP.c.origen == ORIGEN_GBP, OP.c.fecha.between(desde, hasta)))
+def restaurar(db: Session, respaldo_id: Optional[int] = None) -> None:
+    """Rollback of `aplicar` from its backup row (the last applied one unless `respaldo_id`): every GBP operation from
+    the backup's start date goes (also the ones the worker loaded after it), the backed-up PDF ones and the manual
+    fixes of their documents come back as they were, and the backup is marked restored (the worker no longer takes
+    over PDF operations). Refused while the live load is on: its next run (5 minutes) would load the GBP operations
+    again."""
+    _vivo_apagado("restoring")
+    operaciones.bloquear(db)
+    consulta = select(VentaFueraGbpRespaldo).where(
+        VentaFueraGbpRespaldo.aplicado_at.isnot(None), VentaFueraGbpRespaldo.restaurado_at.is_(None)
+    )
+    if respaldo_id is not None:
+        consulta = consulta.where(VentaFueraGbpRespaldo.id == respaldo_id)
+    respaldo = db.scalars(consulta.order_by(VentaFueraGbpRespaldo.id.desc()).limit(1)).first()
+    if respaldo is None:
+        raise SystemExit("There is no applied backup to restore (ventas_fuera_gbp_respaldos).")
+    datos = respaldo.datos
+    desde, hasta = respaldo.desde, respaldo.hasta
+    db.execute(delete(OP).where(OP.c.origen == ORIGEN_GBP, OP.c.fecha >= desde))
     ids = [op["id"] for op in datos["operaciones"]]
     db.execute(delete(OP).where(OP.c.id.in_(ids)))
     overrides = datos.get("overrides", [])
@@ -274,10 +302,11 @@ def restaurar(db: Session, archivo: Path) -> None:
         db.execute(
             text(f"SELECT setval(pg_get_serial_sequence('{tabla.name}', 'id'), (SELECT max(id) FROM {tabla.name}))")
         )
+    respaldo.restaurado_at = datetime.now(UTC)
     db.commit()
     print(
         f"Restored {len(ids)} PDF operations and {len(overrides)} manual fixes of {desde}..{hasta};"
-        " GBP operations of that range removed."
+        f" GBP operations from {desde} removed; backup {respaldo.id} marked restored."
     )
 
 
@@ -286,8 +315,8 @@ def main() -> None:
     parser.add_argument("--desde", type=date.fromisoformat, default=VIVO_DESDE)
     parser.add_argument("--hasta", type=date.fromisoformat, default=date.today())
     parser.add_argument("--aplicar", action="store_true", help="write (owner OK only); default is a dry-run")
-    parser.add_argument("--backup-dir", type=Path, default=Path("backups"))
-    parser.add_argument("--restaurar", type=Path, default=None, help="rollback from a backup file")
+    parser.add_argument("--restaurar", action="store_true", help="rollback of the last --aplicar (its backup row)")
+    parser.add_argument("--respaldo", type=int, default=None, help="with --restaurar: that backup id, not the last")
     args = parser.parse_args()
     desde = max(args.desde, VIVO_DESDE)
 
@@ -299,9 +328,9 @@ def main() -> None:
     db = SessionLocal()
     try:
         if args.restaurar:
-            restaurar(db, args.restaurar)
+            restaurar(db, args.respaldo)
         elif args.aplicar:
-            aplicar(db, desde, args.hasta, args.backup_dir)
+            aplicar(db, desde, args.hasta)
         else:
             db.execute(text("SET TRANSACTION READ ONLY"))
             print(f"DRY-RUN ventas por fuera from GBP, {desde} .. {args.hasta} (nothing is written)\n")

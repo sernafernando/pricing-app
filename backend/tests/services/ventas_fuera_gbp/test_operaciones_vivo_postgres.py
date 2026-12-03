@@ -11,8 +11,8 @@ costo SI and combos are the world of `test_metricas_fuera_tn_costo_si_postgres`.
 from __future__ import annotations
 
 import itertools
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
-from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Iterator, Optional
 
@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.venta_fuera_pdf import (
     VentaFueraCodigoMapeo,
+    VentaFueraGbpRespaldo,
     VentaFueraLineaOverride,
     VentaFueraOperacion,
     VentaFueraOperacionLinea,
@@ -61,6 +62,7 @@ TABLAS_VIVO = [
     VentaFueraOperacionLinea.__table__,
     VentaFueraLineaOverride.__table__,
     VentaFueraCodigoMapeo.__table__,
+    VentaFueraGbpRespaldo.__table__,
 ]
 
 
@@ -93,7 +95,7 @@ def sesion(engine: Engine) -> Iterator[Session]:
         conn.execute(
             text(
                 "TRUNCATE ventas_fuera_operacion_lineas, ventas_fuera_operaciones, ventas_fuera_linea_overrides, ventas_fuera_codigo_mapeos,"
-                " ventas_fuera_pdf_cargas, tb_item_transactions, tb_commercial_transactions, tb_item, productos_erp,"
+                " ventas_fuera_gbp_respaldos, ventas_fuera_pdf_cargas, tb_item_transactions, tb_commercial_transactions, tb_item, productos_erp,"
                 " tipo_cambio, tb_item_cost_list_history, costo_si_pasos, combo_componentes, tb_document_file,"
                 " tb_salesman, tb_customer, vendedores_excluidos, tb_item_transaction_details, tb_cur_exch_history"
             )
@@ -169,9 +171,10 @@ def _doc(
     return ct, ids
 
 
-def _cargar(db: Session) -> vivo.Plan:
+def _cargar(db: Session, *, tomar_pdf: bool = True) -> vivo.Plan:
+    """A load as after a completed backfill (`tomar_pdf`): it may take over the PDF operations."""
     plan = vivo.planificar(db, DESDE, HASTA)
-    vivo.aplicar(db, plan, DESDE, HASTA)
+    vivo.aplicar(db, plan, DESDE, HASTA, tomar_pdf=tomar_pdf)
     db.commit()
     return plan
 
@@ -394,10 +397,6 @@ def test_a_possible_double_invoice_is_only_a_warning(engine: Engine, db: Session
 
 
 def _ctx() -> WorkerContext:
-    from datetime import UTC, timedelta
-
-    from app.workers.context import WorkerContext
-
     return WorkerContext(deadline=datetime.now(UTC) + timedelta(seconds=60), worker_name="w")
 
 
@@ -405,10 +404,12 @@ def test_the_worker_loads_the_last_days_and_never_before_the_live_start(
     engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The existing worker (REGISTRY, every 5 minutes), no cron: the window is the last 7 days, cut at VIVO_DESDE."""
+    from app.core.config import settings
     from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
     from app.workers.registry import REGISTRY
 
     monkeypatch.setattr("app.core.database.SessionLocal", sessionmaker(bind=engine, autoflush=False))
+    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", True)
     dentro, _ = _doc(engine, [{"item": NB}], dia=datetime(2026, 10, 2, 9))
     antes_del_vivo, _ = _doc(engine, [{"item": NB}], dia=datetime(2026, 9, 30, 9))
     viejo, _ = _doc(engine, [{"item": NB}], dia=datetime(2026, 10, 2, 9))
@@ -521,6 +522,15 @@ def _pdf_op(engine: Engine, numero: int, *, op_id: int = 1, renglon_override: Op
         i=op_id,
         nb=NB,
     )
+    if renglon_override is not None:
+        _run(
+            engine,
+            "INSERT INTO ventas_fuera_linea_overrides (empresa, tipo, letra, punto_venta, numero, renglon,"
+            " costo_unitario, articulo, cantidad, precio, estado) VALUES ('GRUPO GAUSS SRL', 'Fc', 'A', 3, :n, :r,"
+            " 1000, 'Notebook', 1, 100000, 'aplicado')",
+            n=numero,
+            r=renglon_override,
+        )
 
 
 def _renumerar(engine: Engine, ct: int, numero: int) -> None:
@@ -615,11 +625,12 @@ def test_writing_more_documents_runs_no_more_reads(engine: Engine, db: Session) 
 def test_the_worker_does_nothing_while_its_flag_is_off(
     engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """GGA 2: `VENTAS_FUERA_GBP_VIVO_ENABLED` off (on by default) stops the live load, so a backfill rollback holds."""
-    from app.core.config import settings
+    """GGA 2 + verify FAIL-1: `VENTAS_FUERA_GBP_VIVO_ENABLED` is born OFF (turned on only after `--aplicar`, with the
+    owner's OK) and while off the live load writes nothing, so a backfill rollback holds."""
+    from app.core.config import Settings, settings
     from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
 
-    assert settings.VENTAS_FUERA_GBP_VIVO_ENABLED is True
+    assert Settings.model_fields["VENTAS_FUERA_GBP_VIVO_ENABLED"].default is False
     monkeypatch.setattr("app.core.database.SessionLocal", sessionmaker(bind=engine, autoflush=False))
     monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", False)
     ct, _ = _doc(engine, [{"item": NB}], dia=datetime(2026, 10, 8, 9))
@@ -682,3 +693,98 @@ def test_a_loaded_document_a_check_later_leaves_out_keeps_its_last_good_operatio
 
     assert {d.ct_transaction: d.estado for d in plan.documentos}[ct] == vivo.NO_CUADRA
     assert _op(db, ct).total_lineas == Decimal("30000")
+
+
+def test_without_a_completed_backfill_a_pdf_operation_is_never_taken_over(engine: Engine, db: Session) -> None:
+    """Verify FAIL-1 (belt and braces): until `--aplicar` has backed the PDF operations up, a GBP document whose key a
+    PDF operation holds is left out as EN_PDF (the PDF one stays as it is, lines and cost) and a loaded document GBP
+    renumbers onto a PDF key keeps its GBP operation; the other documents load."""
+    tomado, _ = _doc(engine, [{"item": NB}], numero=9200)
+    libre, _ = _doc(engine, [{"item": NB}], numero=9201)
+    movido, _ = _doc(engine, [{"item": NB}], numero=9202)
+    _pdf_op(engine, 9200)
+    _cargar(db, tomar_pdf=False)
+    _pdf_op(engine, 9203, op_id=2)
+    _renumerar(engine, movido, 9203)
+
+    plan = _cargar(db, tomar_pdf=False)
+
+    db.expire_all()
+    assert {d.ct_transaction: d.estado for d in plan.documentos} == {
+        tomado: vivo.EN_PDF,
+        libre: vivo.OK,
+        movido: vivo.EN_PDF,
+    }
+    assert sorted((op.origen, op.numero, op.ct_transaction) for op in db.scalars(select(VentaFueraOperacion))) == [
+        ("gbp", 9201, libre),
+        ("gbp", 9202, movido),
+        ("pdf", 9200, None),
+        ("pdf", 9203, None),
+    ]
+    assert [ln.precio_costo for ln in db.get(VentaFueraOperacion, 1).lineas] == [Decimal("0.00")]
+
+
+def test_the_worker_takes_over_a_pdf_operation_only_after_a_completed_backfill(
+    engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify FAIL-1: the marker is a backup `--aplicar` stored and nobody restored; a restored one does not count."""
+    from app.core.config import settings
+    from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
+
+    monkeypatch.setattr("app.core.database.SessionLocal", sessionmaker(bind=engine, autoflush=False))
+    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", True)
+    ct, _ = _doc(engine, [{"item": NB}], numero=9300, dia=datetime(2026, 10, 8, 9))
+    _pdf_op(engine, 9300)
+    handler = VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 9))
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at, restaurado_at)"
+        " VALUES ('2026-10-01', '2026-10-09', '{}', now(), now())",
+    )
+
+    assert handler.run(_ctx()).detail["en_pdf"] == 1
+    assert _op(db, ct) is None and db.get(VentaFueraOperacion, 1) is not None
+
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at) VALUES ('2026-10-01', '2026-10-09',"
+        " '{}', now())",
+    )
+    handler.run(_ctx())
+
+    db.expire_all()
+    assert _op(db, ct) is not None and db.get(VentaFueraOperacion, 1) is None
+
+
+def test_a_manual_cost_moved_by_a_renumbering_is_applied_even_when_the_lines_did_not_change(
+    engine: Engine, db: Session
+) -> None:
+    """GGA (#2460 round 6): GBP renumbers a loaded document onto a PDF operation with a cost typed by hand; the fix
+    follows its line and is applied at once, not when the line changes some day."""
+    ct, _ = _doc(engine, [{"item": NB}], numero=9400)
+    _cargar(db)
+    _pdf_op(engine, 9401, renglon_override=1)
+    _renumerar(engine, ct, 9401)
+
+    _cargar(db)
+
+    db.expire_all()
+    (linea,) = _op(db, ct).lineas
+    assert (linea.precio_costo, linea.override_estado) == (Decimal("1000.00"), "aplicado")
+
+
+def test_the_worker_skips_a_run_with_no_time_left_before_its_deadline(
+    engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GGA (#2460 round 6): the worker Protocol asks a handler to respect `ctx.deadline`."""
+    from app.core.config import settings
+    from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
+
+    monkeypatch.setattr("app.core.database.SessionLocal", sessionmaker(bind=engine, autoflush=False))
+    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", True)
+    ct, _ = _doc(engine, [{"item": NB}], dia=datetime(2026, 10, 8, 9))
+    casi = WorkerContext(deadline=datetime.now(UTC) + timedelta(seconds=1), worker_name="w")
+
+    resultado = VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 9)).run(casi)
+
+    assert (resultado.success, resultado.detail) == (True, {"skipped": "deadline"}) and _op(db, ct) is None
