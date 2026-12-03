@@ -3,19 +3,23 @@
  * WhatsApp with the days since, and each call (date and time, incoming or outgoing, answered, duration, internal
  * account, recorded). Read from `/ml-metricas/board/clientes/llamadas`.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import api from '../../services/api';
 import ClienteLlamadas from './ClienteLlamadas';
 
 vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }));
+const perms = vi.hoisted(() => ({ granted: [] }));
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
+}));
 
 const URL = '/ml-metricas/board/clientes/llamadas';
 
 const RESPUESTA = {
   llamadas: [
-    { fecha: '2026-12-02T13:05:00Z', entrante: true, atendida: true, duracion_seg: 125, cuenta: 'Interno 201', grabada: true },
-    { fecha: '2026-12-01T19:30:00Z', entrante: false, atendida: false, duracion_seg: 0, cuenta: null, grabada: false },
+    { anura_id: 7, fecha: '2026-12-02T13:05:00Z', entrante: true, atendida: true, duracion_seg: 125, cuenta: 'Interno 201', grabada: true },
+    { anura_id: 6, fecha: '2026-12-01T19:30:00Z', entrante: false, atendida: false, duracion_seg: 0, cuenta: null, grabada: false },
   ],
   ultimo_contacto: '2026-12-02T13:05:00Z',
   ultimo_contacto_canal: 'llamada',
@@ -24,6 +28,11 @@ const RESPUESTA = {
 
 beforeEach(() => {
   vi.mocked(api.get).mockReset();
+  perms.granted = [];
+});
+
+afterEach(() => {
+  vi.restoreAllMocks(); // the window.URL spies of the recording tests
 });
 
 describe('ClienteLlamadas', () => {
@@ -70,6 +79,50 @@ describe('ClienteLlamadas', () => {
     });
     render(<ClienteLlamadas cliente="c:100" nombre="Cliente Uno" canal="fuera" />);
     expect(await screen.findByText('Sin contacto registrado')).toBeInTheDocument();
+  });
+
+  it('offers no play button without clientes.escuchar_llamadas', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: RESPUESTA });
+    render(<ClienteLlamadas cliente="c:100" nombre="Cliente Uno" canal="fuera" />);
+    await screen.findByRole('table', { name: 'Llamadas de Cliente Uno' });
+    expect(screen.queryByRole('button', { name: /Escuchar/ })).not.toBeInTheDocument();
+  });
+
+  it('plays a recorded call through Pricing and frees the audio when it closes', async () => {
+    perms.granted = ['clientes.escuchar_llamadas'];
+    const blob = new Blob(['ID3'], { type: 'audio/mpeg' });
+    const crear = vi.spyOn(window.URL, 'createObjectURL').mockReturnValue('blob:grabacion-7');
+    const liberar = vi.spyOn(window.URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.mocked(api.get).mockResolvedValueOnce({ data: RESPUESTA }).mockResolvedValueOnce({ data: blob });
+    const { unmount } = render(<ClienteLlamadas cliente="c:100" nombre="Cliente Uno" canal="fuera" />);
+
+    const tabla = await screen.findByRole('table', { name: 'Llamadas de Cliente Uno' });
+    const [grabada, sinGrabar] = within(tabla).getAllByRole('row').slice(1);
+    expect(within(sinGrabar).queryByRole('button')).not.toBeInTheDocument();
+    fireEvent.click(within(grabada).getByRole('button', { name: 'Escuchar la grabación del 02/12/2026 10:05' }));
+
+    const audio = await screen.findByLabelText('Grabación del 02/12/2026 10:05');
+    expect(audio.tagName).toBe('AUDIO');
+    expect(audio).toHaveAttribute('src', 'blob:grabacion-7');
+    expect(api.get).toHaveBeenLastCalledWith(`${URL}/7/grabacion`, {
+      params: { canal: 'fuera', cliente: 'c:100' },
+      responseType: 'blob',
+    });
+    expect(crear).toHaveBeenCalledWith(blob);
+
+    unmount();
+    expect(liberar).toHaveBeenCalledWith('blob:grabacion-7');
+  });
+
+  it('says when a recording could not be played', async () => {
+    perms.granted = ['clientes.escuchar_llamadas'];
+    vi.mocked(api.get).mockResolvedValueOnce({ data: RESPUESTA }).mockRejectedValueOnce(new Error('502'));
+    render(<ClienteLlamadas cliente="c:100" nombre="Cliente Uno" canal="fuera" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Escuchar la grabación/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo reproducir la grabación.');
+    expect(screen.getByRole('table', { name: 'Llamadas de Cliente Uno' })).toBeInTheDocument();
   });
 
   it('says when the calls could not be loaded', async () => {

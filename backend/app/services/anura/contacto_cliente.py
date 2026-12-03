@@ -104,6 +104,25 @@ def _mas_reciente(*candidatos: Tuple[Optional[datetime], str]) -> Tuple[Optional
     return max(presentes, key=lambda c: c[0]) if presentes else (None, None)
 
 
+def llamada_grabada(db: Session, cust_id: int, anura_id: int) -> bool:
+    """Whether `anura_id` is a recorded call of this customer: linked by its phones exactly like `contacto`, so only
+    one of the customer's own calls can be played (anura stage 2, S7). Any of them, also one older than the
+    `LIMITE_LLAMADAS` the panel lists."""
+    numeros = telefonos_cliente(db, cust_id)
+    if not numeros:
+        return False
+    return (
+        db.scalar(
+            select(AnuraLlamada.anura_id).where(
+                AnuraLlamada.anura_id == anura_id,
+                AnuraLlamada.grabada.is_(True),
+                AnuraLlamada.numero_externo.in_(numeros),
+            )
+        )
+        is not None
+    )
+
+
 def contacto(db: Session, cust_id: int, *, hoy: date) -> ContactoCliente:
     """The customer's calls (newest first, at most `LIMITE_LLAMADAS`) and its last contact by call or WhatsApp."""
     numeros = telefonos_cliente(db, cust_id)

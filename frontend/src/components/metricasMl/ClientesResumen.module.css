@@ -192,3 +192,39 @@
 .compras .nowrap {
   white-space: nowrap;
 }
+
+/* Play a recorded call (anura stage 2): an icon button in the "Grabada" cell, the player above the table. */
+.reproducir {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--space-2, 8px);
+  border: none;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+
+.reproducir:hover,
+.reproducir[aria-pressed='true'] {
+  color: var(--cf-text-primary);
+}
+
+.reproducir:focus-visible {
+  outline: 2px solid var(--cf-focus-ring, currentColor);
+  outline-offset: 1px;
+}
+
+.reproducir:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.audio {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  margin: var(--space-2, 8px) 0;
+}

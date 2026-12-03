@@ -94,6 +94,9 @@ class TipoAccion(str, enum.Enum):
     # Pricing-side customer data (vpf-vendedores-multi PR3): `item_id` is the GBP cust_id.
     CLIENTE_CONTACTO_AGREGADO = "cliente_contacto_agregado"
     CLIENTE_CONTACTO_BORRADO = "cliente_contacto_borrado"
+    # An Anura call recording played from the customer panel (anura stage 2 S8): `item_id` is the GBP cust_id and
+    # `valores_nuevos` holds the call id and the customer key. Same VARCHAR(50) column: no DDL.
+    LLAMADA_ESCUCHADA = "llamada_escuchada"
     CLIENTE_VENDEDOR_ASIGNADO = "cliente_vendedor_asignado"
     # WhatsApp (WAHA stage 1 PR3): item_id = the chat id or the internal number id
     WHATSAPP_CHAT_ESTADO = "whatsapp_chat_estado"

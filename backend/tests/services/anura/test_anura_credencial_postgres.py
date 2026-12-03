@@ -16,7 +16,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraCredencial
-from app.services.anura import credencial
+from app.services.anura import acceso, credencial
 from app.workers.handlers import anura_llamadas as module
 from app.workers.handlers.anura_llamadas import AnuraLlamadasHandler
 from tests.services.sell._schema import throwaway_schema
@@ -78,6 +78,24 @@ def test_a_rotated_refresh_token_is_persisted_and_used_after_a_restart(pg: Engin
         row = db.get(AnuraCredencial, 1)
         assert (row.refresh_token, row.origen_env) == ("rotated-2", credencial.huella(ENV))
     assert not any(secret in caplog.text for secret in (ENV, "rotated-1", "rotated-2"))
+
+
+@pytest.mark.postgres
+def test_a_token_rotated_by_the_web_process_is_used_by_the_worker_next_refresh(pg: Engine, monkeypatch) -> None:
+    # Stage 2: the web process (recordings) and the worker share the refresh token through anura_credencial.
+    sent: list[str] = []
+    transport = _rotating_sso(sent, ["worker-1", "web-1", "worker-2"])
+    worker = _handler(pg, monkeypatch, transport)._token_source()
+    web = acceso.construir_tokens(lambda: Session(pg), transport=transport, config=module.settings)
+    worker.access_token()
+    web.access_token()  # starts from worker-1 and rotates it to web-1
+    worker.invalidate()
+
+    worker.access_token()
+
+    assert sent == [ENV, "worker-1", "web-1"]
+    with Session(pg) as db:
+        assert credencial.refresh_vigente(db, ENV) == "worker-2"
 
 
 @pytest.mark.postgres

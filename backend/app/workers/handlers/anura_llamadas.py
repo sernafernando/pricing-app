@@ -23,7 +23,7 @@ import httpx
 
 from app.core import database
 from app.core.config import settings
-from app.services.anura import credencial
+from app.services.anura import acceso
 from app.services.anura.client import AnuraClient, AnuraError, AnuraRateLimitError, AnuraTokenError, AnuraTokens
 from app.services.anura.llamadas import SessionFactory, sincronizar
 from app.services.wabot_client import send_to_owner
@@ -73,31 +73,12 @@ class AnuraLlamadasHandler:
         self._limitado_corridas = 0
 
     def _token_source(self) -> AnuraTokens:
-        """The token client, built once per process from the stored rotated refresh token (or the `.env` one)."""
+        """The token client, built once per process (`acceso`): every refresh starts from the stored token."""
         if self._tokens is None:
-            env_token = settings.ANURA_REFRESH_TOKEN
-            with self._session_factory() as db:
-                refresh = credencial.refresh_vigente(db, env_token)
-            self._tokens = AnuraTokens(
-                settings.ANURA_TOKEN_URL,
-                client_id=settings.ANURA_CLIENT_ID,
-                client_password=settings.ANURA_CLIENT_PASSWORD,
-                refresh_token=refresh,
-                transport=self._token_transport,
-                on_rotate=lambda nuevo: self._guardar_rotado(env_token, nuevo),
+            self._tokens = acceso.construir_tokens(
+                self._session_factory, transport=self._token_transport, origen=HANDLER_NAME, config=settings
             )
         return self._tokens
-
-    def _guardar_rotado(self, env_token: str, nuevo: str) -> None:
-        """Persist a rotated refresh token. A failed write keeps it in memory for this process and logs the error
-        type only (never the token): the next restart would start from the previous one."""
-        try:
-            with self._session_factory() as db:
-                credencial.guardar_rotado(db, env_token, nuevo)
-        except Exception as exc:  # noqa: BLE001 -- the type only, never the text
-            logger.warning("%s: rotated refresh token not stored (%s)", HANDLER_NAME, type(exc).__name__)
-            return
-        logger.info("%s: rotated refresh token stored", HANDLER_NAME)
 
     def run(self, ctx: WorkerContext) -> JobResult:
         if not _configured():
