@@ -1,0 +1,123 @@
+"""`services.whatsapp_bandeja.listar_chats` on Postgres (WAHA bandeja B1): the effective vendedor (customer's GBP or
+Pricing vendedor, else the phone's owner), the last message through a correlated subquery, "sin responder" and the
+filter counts, on the real engine. The router tests cover the rules on SQLite. Invented numbers and names."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Iterator
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.models.cliente_contacto import ClienteVendedor
+from app.models.tb_customer import TBCustomer
+from app.models.tb_salesman import TBSalesman
+from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappNumeroInterno, WhatsappPhone
+from app.services import whatsapp_bandeja as wb
+from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
+
+pytestmark = pytest.mark.postgres
+
+_TABLES = [
+    TBCustomer.__table__,
+    TBSalesman.__table__,
+    ClienteVendedor.__table__,
+    WhatsappPhone.__table__,
+    WhatsappChat.__table__,
+    WhatsappMessage.__table__,
+    WhatsappNumeroInterno.__table__,
+]
+AHORA = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+H = timedelta(hours=1)
+
+
+@pytest.fixture()
+def db() -> Iterator[Session]:
+    if not _postgres_reachable():
+        pytest.skip(f"PostgreSQL not reachable at {POSTGRES_TEST_URL}")
+    _restore_pristine_pg_types(_TABLES)
+    schema = f"wa_band_{uuid.uuid4().hex[:8]}"
+    admin = create_engine(POSTGRES_TEST_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f"CREATE SCHEMA {schema}"))
+    engine = create_engine(POSTGRES_TEST_URL, connect_args={"options": f"-csearch_path={schema}"})
+    session = None
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
+            for table in _TABLES:
+                table.create(bind=conn)
+        session = sessionmaker(bind=engine)()
+        yield session
+    finally:
+        if session is not None:
+            session.close()
+        engine.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        admin.dispose()
+
+
+def test_inbox_list_on_postgres(db):
+    db.add_all(
+        [
+            TBSalesman(comp_id=1, sm_id=30, sm_name="ANA VENTAS"),
+            TBSalesman(comp_id=1, sm_id=31, sm_name="BETO VENTAS"),
+            TBCustomer(comp_id=1, cust_id=100, cust_name="CLIENTE UNO", sm_id=30),
+            TBCustomer(comp_id=1, cust_id=200, cust_name="CLIENTE DOS", sm_id=10),
+            ClienteVendedor(cust_id=200, sm_id=31),
+            WhatsappNumeroInterno(phone="5491100000005", label="Depósito"),
+        ]
+    )
+    general = WhatsappPhone(session="Ventas_Prueba", label="Ventas general")
+    beto = WhatsappPhone(session="Beto_Prueba", label="Beto", sm_id=31)
+    db.add_all([general, beto])
+    db.flush()
+
+    def chat(phone, peer, entrada, salida=None, **extra):
+        c = WhatsappChat(
+            phone_id=phone.id,
+            chat_key=peer,
+            jid=f"{peer}@c.us",
+            peer_phone=peer,
+            is_group=False,
+            last_message_at=AHORA - min(entrada, salida or entrada),
+            last_inbound_at=AHORA - entrada,
+            last_outbound_at=AHORA - salida if salida else None,
+            **extra,
+        )
+        db.add(c)
+        db.flush()
+        return c
+
+    uno = chat(general, "5491100000001", 2 * H, link_status="vinculado", cust_id=100)
+    dos = chat(general, "5491100000002", 3 * H, salida=H, link_status="vinculado", cust_id=200)
+    pend = chat(beto, "5491100000003", H / 2)
+    interno = chat(general, "5491100000005", 4 * H)
+    for key, c, hace, de_mi, body in (("a", uno, 3 * H, True, "viejo"), ("b", uno, 2 * H, False, "último")):
+        db.add(
+            WhatsappMessage(waha_id=key, phone_id=c.phone_id, chat_id=c.id, ts=AHORA - hace, from_me=de_mi, body=body)
+        )
+    db.commit()
+
+    items, total, conteos, lineas = wb.listar_chats(
+        db, phone_id=None, filtro=None, q=None, sm_usuario=31, limit=50, offset=0, ahora=AHORA
+    )
+    assert [i.chat_id for i in items] == [pend.id, dos.id, uno.id, interno.id]
+    assert total == 4
+    assert conteos == {"todos": 4, "mios": 2, "sin_responder": 1, "por_vincular": 1, "internos": 1}
+    assert [x.linea for x in lineas] == ["Ventas general", "Beto"]
+    por_id = {i.chat_id: i for i in items}
+    assert (por_id[uno.id].vendedor.fuente, por_id[uno.id].vendedor.nombre) == ("gbp", "ANA VENTAS")
+    assert (por_id[dos.id].vendedor.fuente, por_id[dos.id].vendedor.nombre) == ("pricing", "BETO VENTAS")
+    assert (por_id[pend.id].vendedor.fuente, por_id[pend.id].vendedor.sm_id) == ("telefono", 31)
+    assert por_id[uno.id].ultimo.texto == "último" and por_id[uno.id].sin_responder_desde == AHORA - 2 * H
+    assert por_id[pend.id].ultimo is None
+
+    mios, _, _, _ = wb.listar_chats(
+        db, phone_id=None, filtro="mios", q="dos", sm_usuario=31, limit=50, offset=0, ahora=AHORA
+    )
+    assert [i.chat_id for i in mios] == [dos.id]  # the linked customer's name, within "míos"
