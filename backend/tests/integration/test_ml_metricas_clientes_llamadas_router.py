@@ -74,6 +74,7 @@ def test_the_calls_and_last_contact_of_a_customer(client, admin_auth_headers, db
     body = resp.json()
     assert body["llamadas"] == [
         {
+            "anura_id": 1,
             "fecha": "2026-12-02T13:00:00Z",
             "entrante": False,
             "atendida": True,

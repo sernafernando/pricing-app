@@ -36,26 +36,30 @@ import logging
 import io
 from dataclasses import replace
 from decimal import Decimal
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import Path as FastapiPath
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import and_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.core.exceptions import api_error
 from app.core.database import get_background_db, get_db
+from app.models.auditoria import Auditoria, TipoAccion
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
 from app.models.usuario import Usuario
 from app.schemas.cliente_contacto import ContactoOut, VendedorClienteOut, datos_out
 from app.schemas.costo_si import CostoSiPayload
+from app.services.anura import acceso as anura_acceso
 from app.services.anura import contacto_cliente
+from app.services.anura.client import AnuraError, abrir_audio
 from app.services.costo_si import columna, lote
 from app.services.ml_sales_query.params import parse_csv_ids, parse_csv_stores, parse_csv_strings
 from app.services.ml_daily_metrics import board, fuera, groups
@@ -507,6 +511,7 @@ class ComprasClienteResponse(BaseModel):
 class LlamadaClienteRow(BaseModel):
     """One Anura call of the customer (anura-etapa1 S3): never its number or a name."""
 
+    anura_id: int  # the call id the play button sends (stage 2): not a number or a name
     fecha: datetime
     entrante: bool
     atendida: bool
@@ -1531,18 +1536,14 @@ def get_board_cliente_llamadas(
     permission alone never reads a customer's calls. The period filters do not apply: contact is the whole history.
     PM visibility as in /board/clientes/compras (`_viewer`): a PM with a brand scope sees the calls only of a customer
     that bought something in that scope (any date); otherwise the answer is empty, as its purchases would be."""
-    if f.canal == "ml":
-        raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
-    codigo = cliente[2:] if cliente.startswith("c:") else ""
-    if not codigo.strip().isdigit():
+    cust_id = _cliente_visible(db, f, current_user, tp_solo, cliente)
+    if cust_id is None:
         return LlamadasClienteResponse(llamadas=[])
-    _, scope_pairs = _viewer(db, current_user, _tp_solo_of(tp_solo, db, current_user), f.canal)
-    if scope_pairs is not None and not _cliente_en_alcance(db, f, scope_pairs, cliente):
-        return LlamadasClienteResponse(llamadas=[])
-    datos = contacto_cliente.contacto(db, int(codigo), hoy=_hoy_contacto())
+    datos = contacto_cliente.contacto(db, cust_id, hoy=_hoy_contacto())
     return LlamadasClienteResponse(
         llamadas=[
             LlamadaClienteRow(
+                anura_id=c.anura_id,
                 fecha=c.fecha,
                 entrante=c.entrante,
                 atendida=c.atendida,
@@ -1555,6 +1556,79 @@ def get_board_cliente_llamadas(
         ultimo_contacto=datos.ultimo_contacto,
         ultimo_contacto_canal=datos.ultimo_contacto_canal,
         dias_sin_contacto=datos.dias_sin_contacto,
+    )
+
+
+def _cliente_visible(db: Session, f: board.BoardFilter, user: Usuario, tp_solo: TpSolo, cliente: str) -> Optional[int]:
+    """The GBP cust_id of `cliente` when the caller may see its calls, else None: 422 on canal=ml (the Clientes view
+    is por fuera only), None for a customer without a GBP code or, for a scoped PM, one that never bought in its
+    scope (`_viewer`, as /board/clientes/compras)."""
+    if f.canal == "ml":
+        raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
+    codigo = cliente[2:] if cliente.startswith("c:") else ""
+    if not codigo.strip().isdigit():
+        return None
+    _, scope_pairs = _viewer(db, user, _tp_solo_of(tp_solo, db, user), f.canal)
+    if scope_pairs is not None and not _cliente_en_alcance(db, f, scope_pairs, cliente):
+        return None
+    return int(codigo)
+
+
+PERMISO_ESCUCHAR_LLAMADAS = "clientes.escuchar_llamadas"
+
+
+@router.get(
+    "/board/clientes/llamadas/{anura_id}/grabacion",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"audio/mpeg": {}}, "description": "The recording's audio, streamed"}},
+)
+def get_board_cliente_llamada_grabacion(
+    anura_id: int = FastapiPath(..., ge=1, description="The call's Anura id (`anura_id` of /board/clientes/llamadas)"),
+    cliente: str = Query(..., min_length=3, max_length=200, description="The customer's key (`cliente`: c:<code>)"),
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    _escuchar: Usuario = Depends(require_permiso(PERMISO_ESCUCHAR_LLAMADAS)),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> StreamingResponse:
+    """Play a recorded call from the customer detail of the Clientes view (anura stage 2, S7-S9). Same gates and PM
+    scope as /board/clientes/llamadas, plus `clientes.escuchar_llamadas` (ADMIN only by seed). The call must be a
+    recorded one of that customer (linked by its phones), else 404. Pricing asks Anura for the recording's
+    short-lived URL and streams the audio through (GET only, nothing stored, `Cache-Control: no-store`); the URL never
+    reaches the answer or a log. Every play is audited (who, when, call, customer) before the audio starts. 404 when
+    Anura has no recording, 502 when Anura fails, 503 when Anura is not configured."""
+    cust_id = _cliente_visible(db, f, current_user, tp_solo, cliente)
+    if cust_id is None or not contacto_cliente.llamada_grabada(db, cust_id, anura_id):
+        raise HTTPException(status_code=404, detail="Grabación no encontrada")
+    if not anura_acceso.configurado():
+        raise HTTPException(status_code=503, detail="Anura no está configurado")
+    anura = anura_acceso.cliente_web()
+    try:
+        grabacion = anura.grabacion(anura_id)
+        audio = abrir_audio(grabacion) if grabacion is not None else None
+    except AnuraError as exc:  # its text is the call and the status or exception type: never the URL
+        logger.warning("anura recording of call %s: %s", anura_id, exc)
+        raise HTTPException(status_code=502, detail="Anura no devolvió la grabación") from None
+    finally:
+        anura.close()
+    if audio is None:
+        raise HTTPException(status_code=404, detail="Grabación no encontrada")
+    try:
+        db.add(
+            Auditoria(
+                item_id=cust_id,
+                usuario_id=current_user.id,
+                tipo_accion=TipoAccion.LLAMADA_ESCUCHADA,
+                valores_nuevos={"anura_id": anura_id, "cliente": cliente},
+                fecha=datetime.now(UTC).replace(tzinfo=None),  # naive UTC, like the column's default
+            )
+        )
+        db.commit()
+    except Exception:
+        audio.close()
+        raise
+    return StreamingResponse(
+        audio.chunks(), media_type=audio.mime, headers={"Cache-Control": "no-store", "Content-Disposition": "inline"}
     )
 
 
