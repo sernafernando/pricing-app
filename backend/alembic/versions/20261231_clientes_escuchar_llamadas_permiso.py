@@ -1,14 +1,14 @@
 """clientes.escuchar_llamadas: listen to an Anura call recording from the customer panel
 
-Revision ID: 20261222_clientes_escuchar_llamadas_permiso
-Revises: 20261212_anura_llamadas (#2457)
+Revision ID: 20261231_clientes_escuchar_llamadas_permiso
+Revises: 20261230_usuarios_vendedor_gbp (#2461)
 Create Date: 2026-12-03
 
 Anura stage 2 (handoffs/anura-etapa1-tarea.md S8): playing a recorded call needs this NEW permission, granted to
 ADMIN only (security call of the spec: no user grants). Every play is audited in `auditoria` (VARCHAR `tipo_accion`,
 no DDL). Seed only, same pattern as `20261211_clientes_contacto_vendedor` (category `clientes`, which it added).
 
-Merge order: #2457 (anura_llamadas) -> this one.
+Merge order: #2459 (whatsapp_vinculos) -> #2460 (ventas_fuera_operaciones_gbp) -> #2461 (usuarios_vendedor_gbp) -> this one.
 """
 
 from typing import Sequence, Union
@@ -16,8 +16,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20261222_clientes_escuchar_llamadas_permiso"
-down_revision: Union[str, None] = "20261212_anura_llamadas"
+revision: str = "20261231_clientes_escuchar_llamadas_permiso"
+down_revision: Union[str, None] = "20261230_usuarios_vendedor_gbp"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

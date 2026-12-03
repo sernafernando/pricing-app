@@ -12,7 +12,7 @@ from sqlalchemy import text
 from tests.services.ml_ads.test_account_level_migration import _script_directory
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
-REVISION = "20261222_clientes_escuchar_llamadas_permiso"
+REVISION = "20261231_clientes_escuchar_llamadas_permiso"
 CODIGO = "clientes.escuchar_llamadas"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 _STUBS = [
@@ -40,9 +40,11 @@ def _build(eng) -> None:
     run_migration(eng, "upgrade", _PATH)
 
 
-def test_chains_after_the_calls_migration_and_is_an_ancestor_of_the_single_head() -> None:
+def test_chains_after_the_gbp_vendedor_migration_and_is_an_ancestor_of_the_single_head() -> None:
     script = _script_directory()
-    assert script.get_revision(REVISION).down_revision == "20261212_anura_llamadas"
+    assert (
+        script.get_revision(REVISION).down_revision == "20261230_usuarios_vendedor_gbp"
+    )  # #2461, head of the chain at merge time
     [head] = script.get_heads()  # a later migration may sit on top; a stale parent would leave two heads
     assert REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 
