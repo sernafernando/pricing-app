@@ -14,7 +14,7 @@ every other reader goes through `combos.componentes`, which keeps the positive
 rows only.
 """
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Index, Integer, Numeric
+from sqlalchemy import CheckConstraint, Column, Date, DateTime, Index, Integer, Numeric
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -39,3 +39,19 @@ class ComboComponente(Base):
             f"<ComboComponente(combo={self.combo_item_id}, componente={self.componente_item_id}, "
             f"cantidad={self.cantidad})>"
         )
+
+
+class ComboComponenteHistorial(Base):
+    """One version of a (combo, component) pair of `combo_componentes`, in force from `desde` (NULL = since always) to
+    the day before `hasta` (NULL = still in force). Written only by the trigger on `combo_componentes`
+    (`app.services.combos.historial`); the dated costo SI reader sums a combo with the version in force on the date."""
+
+    __tablename__ = "combo_componentes_historial"
+    __table_args__ = (Index("ix_combo_componentes_historial_combo", "combo_item_id", "componente_item_id"),)
+
+    id = Column(Integer, primary_key=True)
+    combo_item_id = Column(Integer, nullable=False)
+    componente_item_id = Column(Integer, nullable=False)
+    cantidad = Column(Numeric(18, 4), nullable=False)
+    desde = Column(Date)
+    hasta = Column(Date)

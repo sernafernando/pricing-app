@@ -6,6 +6,31 @@ const ids = (options) =>
     (column) => column.id,
   );
 
+describe('buildBoardColumns: the base margin of the old ML dashboard pair (vpf-pdf-metricas L26 A)', () => {
+  const idsOf = (cols) => cols.map((col) => col.id);
+  const base = buildBoardColumns({ canSeeMargin: true, margenCompleto: false, periodLabel: '30D', groupBy: 'product' });
+
+  it('shows Total Gauss and the markup columns, never as a sort', () => {
+    for (const id of ['total_gauss', 'markup', 'markup_delta', 'markup_trend', 'markup_range']) {
+      const col = base.find((c) => c.id === id);
+      expect(col, id).toBeDefined();
+      expect(col.sortable, id).toBe(false);
+    }
+  });
+
+  it('drops the profit columns the old dashboard never had (cost, costo SI, sell out)', () => {
+    for (const id of ['costo', 'costo_si', 'sell_out', 'total_gauss_sell', 'markup_sell', 'total_tp', 'ads_cost']) {
+      expect(idsOf(base), id).not.toContain(id);
+    }
+  });
+
+  it('keeps the full profit view as it was when margenCompleto is not given', () => {
+    const full = buildBoardColumns({ canSeeMargin: true, periodLabel: '30D', groupBy: 'product' });
+    expect(idsOf(full)).toContain('sell_out');
+    expect(full.find((c) => c.id === 'markup').sortable).toBeUndefined();
+  });
+});
+
 describe('buildBoardColumns: ads column', () => {
   it('has no ads column with the toggle off', () => {
     expect(ids({ adsOn: false })).not.toContain('ads_cost');

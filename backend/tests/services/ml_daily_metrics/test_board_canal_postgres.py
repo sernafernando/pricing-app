@@ -172,6 +172,8 @@ def _doc(
     recargo: str = "0",
     empresa: str = EMPRESA,
     vendedor: str = VENDEDOR,
+    cliente: str = "CLIENTE EJEMPLO",
+    cliente_codigo: Optional[str] = None,
 ) -> None:
     carga = VentaFueraPdfCarga(
         empresa=empresa, vendedor=None, desde=fecha, hasta=fecha, documentos=1, reemplazados=0, avisos=[]
@@ -182,7 +184,8 @@ def _doc(
         carga_id=carga.id,
         empresa=empresa,
         vendedor=vendedor,
-        cliente="CLIENTE EJEMPLO",
+        cliente=cliente,
+        cliente_codigo=cliente_codigo,
         tipo=tipo,
         letra="A",
         punto_venta=9,
@@ -554,7 +557,7 @@ class TestSharedReaders:
 
         nodes = _get(client, canal="fuera", group_by="group", dimension="marca")
         leaves = _get(client, f"{URL}/group-nodes", canal="fuera", dimension="marca", path=json.dumps(["MARCAUNO"]))
-        resp = client.get(f"{URL}/export", params={"canal": "fuera"})
+        resp = client.get(f"{URL}/export", params={"canal": "fuera", "con_iva": "true"})
 
         assert sorted(r["gross"] for r in nodes["rows"]) == [331.5, 1210.0]
         # The brand's node opens into its categories: the monitor's one carries its fuera sale alone.
@@ -562,7 +565,7 @@ class TestSharedReaders:
         assert resp.status_code == 200, resp.text
         lines = list(csv.reader(io.StringIO(resp.text.lstrip("﻿")), delimiter=";"))
         by_title = {line[0]: line for line in lines[1:]}
-        assert by_title["Cable"][lines[0].index("Facturado")] == "331,50"
+        assert by_title["Cable"][lines[0].index("Facturado con IVA")] == "331,50"
 
 
 class TestUnknownVenta:

@@ -4,15 +4,16 @@ on (owner L15: "se tienen que recalcular todos los costos posteriores"; sell-in-
 
 The metrics crons only re-read their window; this callback re-costs the stored rows (`ventas_fuera_ml_metricas`,
 `ventas_tienda_nube_metricas`) of GBP sales dated on or after the first changed date whose line is the product or a
-combo that contains it (`lote.combos_con`, S11), belongs to a GBP group holding one, or is a price-0 ungrouped line
-of an invoice holding one (the crons cost it as the sum of the invoice's ungrouped lines), with no window. Other products
+combo that contains it (`lote.combos_con`, S11), or is a combo's own line on an invoice whose association lines hold
+one (the combo row costs its components, `ventas_fuera_gbp.lineas`), with no window. Other products
 of the same invoice keep their stored cost (a manual one included). It runs inline in the recompute's transaction (like
 the legacy ML metrics of T3 PR 8, `metricas_ml_legacy`):
 
 1. the new cost of those sales comes from the cron's own query (`obtener_*` restricted to their transactions), so
-   combos, association groups, L19 breakdowns, Costo D, product currency, the sale date's rate and an unknown cost
+   combos (one row each), L19 breakdowns, Costo D, product currency, the sale date's rate and an unknown cost
    (NULL, never 0, interface §7, logged by the query) follow exactly the cron's rule;
-2. then ONE set-based statement per table: the rows whose cost, currency or rate differ from what is stored have their
+2. then ONE set-based statement per table: the rows whose cost, currency or rate differ from what is stored (beyond the
+   cents drift of a recomputed costo SI, `costo_si.deriva`, owner L0212-gbp-18) have their
    previous values backed up first in `costo_si_backups` (motivo = the table name), then their cost, currency, rate,
    ganancia and markup are rewritten with the cron's formulas; the sale itself (amounts, commission) is untouched
    (D4).
@@ -32,7 +33,7 @@ from sqlalchemy.orm import Session
 from app.scripts import agregar_metricas_fuera_ml as cron_fuera
 from app.scripts import agregar_metricas_tienda_nube as cron_tn
 from app.services import ventas_gbp_costo_si as costo_si_gbp
-from app.services.costo_si import lote
+from app.services.costo_si import deriva, lote
 
 FUERA, TN = "ventas_fuera_ml_metricas", "ventas_tienda_nube_metricas"
 _HASTA_SIEMPRE = datetime(9999, 12, 31, 23, 59, 59)
@@ -54,21 +55,21 @@ _FORMULAS = {
     ),
 }
 
-# The stored lines whose cost depends on the product: its own lines (or a combo of it); every line of a GBP group
-# holding one; and a price-0 line outside any group of an invoice holding one, since the crons cost it as the sum of
-# the invoice's ungrouped lines. The crons' group key is (`ct_transaction`, `it_isassociationgroup`): `combo_costos`
-# for true and for false alike, read by every price-0 line. Other products of the same invoice keep their stored
-# cost, a manual one included.
+# The stored lines whose cost depends on the product: its own lines (or a combo of it), and every stored association
+# line of an invoice whose association lines hold one: a combo's row is its own line and costs its components' sum
+# (`ventas_fuera_gbp.lineas`). `it_isassociationgroup` is a Boolean, not a group id, so this picks every combo row of
+# such an invoice, a superset: the cron's query re-costs them and only a row whose cost changed is written. Every
+# other line is its own row at its own cost (a $0 line outside any combo included), so other products of the same
+# invoice keep their stored cost, a manual one included.
 _LINEAS = """
 SELECT m.ct_transaction, m.it_transaction FROM {tabla} m
 JOIN tb_item_transactions tit ON tit.it_transaction = m.it_transaction
 WHERE m.fecha_venta >= :desde
   AND ({item} = ANY(:items)
-       OR (tit.it_isassociationgroup IS NOT NULL
-           AND (tit.it_isassociationgroup OR tit.it_price IS NULL OR tit.it_price = 0)
+       OR (COALESCE(tit.it_isassociationgroup, false)
            AND EXISTS (SELECT 1 FROM tb_item_transactions g
                        WHERE g.ct_transaction = tit.ct_transaction
-                         AND g.it_isassociationgroup = tit.it_isassociationgroup
+                         AND COALESCE(g.it_isassociationgroup, false)
                          AND {item_g} = ANY(:items))))"""
 
 _RECOSTEO = """
@@ -81,10 +82,14 @@ v AS (
            m.markup_porcentaje AS markup_viejo, n.unitario, n.total, n.moneda, NULLIF(n.tc, 0) AS tc
     FROM {tabla} m
     JOIN n ON n.it = m.it_transaction
-    WHERE m.costo_unitario IS DISTINCT FROM round(n.unitario, 6)
-       OR m.costo_total IS DISTINCT FROM round(n.total, 2)
-       OR m.moneda_costo IS DISTINCT FROM n.moneda
-       OR m.cotizacion_dolar IS DISTINCT FROM round(NULLIF(n.tc, 0), 4)
+    WHERE (m.costo_unitario IS DISTINCT FROM round(n.unitario, 6)
+           OR m.costo_total IS DISTINCT FROM round(n.total, 2)
+           OR m.moneda_costo IS DISTINCT FROM n.moneda
+           OR m.cotizacion_dolar IS DISTINCT FROM round(NULLIF(n.tc, 0), 4))
+      -- the cents drift of a recomputed costo SI is not a change (owner L0212-gbp-18, `costo_si.deriva`)
+      AND NOT (m.moneda_costo IS NOT DISTINCT FROM n.moneda
+               AND m.cotizacion_dolar IS NOT DISTINCT FROM round(NULLIF(n.tc, 0), 4)
+               AND {misma_cifra})
 ),
 bk AS (
     INSERT INTO costo_si_backups (item_id, desde, motivo, pasos)
@@ -104,7 +109,11 @@ WHERE m.id = v.id"""
 
 def _sql(tabla: str):
     ganancia, markup = _FORMULAS[tabla]
-    return text(_RECOSTEO.format(tabla=tabla, ganancia=ganancia, markup=markup)).bindparams(
+    misma_cifra = (
+        f"{deriva.sql_misma_cifra('m.costo_unitario', 'n.unitario')}"
+        f" AND {deriva.sql_misma_cifra('m.costo_total', 'n.total')}"
+    )
+    return text(_RECOSTEO.format(tabla=tabla, ganancia=ganancia, markup=markup, misma_cifra=misma_cifra)).bindparams(
         bindparam("its", type_=ARRAY(BigInteger)),
         bindparam("unitarios", type_=ARRAY(Numeric)),
         bindparam("totales", type_=ARRAY(Numeric)),

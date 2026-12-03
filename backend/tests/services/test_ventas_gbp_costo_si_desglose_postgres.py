@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session
 
+from app.models.combo_componente import ComboComponenteHistorial
 from app.services.ventas_fuera_pdf.costo_erp import combos_desglosados
 from app.services.ventas_gbp_costo_si import _desglosado
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
@@ -23,7 +24,7 @@ VARIANTE, BASE, DISCO, DESCUENTO, CT = 10, 1, 2, 3, 77
 
 @pytest.fixture()
 def engine() -> Iterator[Engine]:
-    """A throwaway schema with only the two tables the fragment reads."""
+    """A throwaway schema with only the tables the fragment reads."""
     if not _postgres_reachable():
         pytest.skip(f"PostgreSQL not reachable at {POSTGRES_TEST_URL}")
     schema = f"gbp_desglose_{uuid.uuid4().hex[:8]}"
@@ -32,6 +33,8 @@ def engine() -> Iterator[Engine]:
         conn.execute(text(f"CREATE SCHEMA {schema}"))
     engine = create_engine(POSTGRES_TEST_URL, connect_args={"options": f"-csearch_path={schema}"})
     with engine.begin() as conn:
+        # The dated bill of materials (#2452): empty, so every combo reads today's pairs.
+        ComboComponenteHistorial.__table__.create(bind=conn)
         conn.execute(
             text("CREATE TABLE combo_componentes (combo_item_id int, componente_item_id int, cantidad numeric(18,4))")
         )
@@ -66,7 +69,7 @@ def _venta(engine: Engine, *items: int) -> None:
 
 def _gbp(engine: Engine) -> bool:
     with Session(engine) as db:
-        return db.execute(text(f"SELECT {_desglosado(str(VARIANTE), '1', str(CT), 'NULL', en_grupo=False)}")).scalar()
+        return db.execute(text(f"SELECT {_desglosado(str(VARIANTE), '1', str(CT))}")).scalar()
 
 
 def test_a_variant_with_its_parts_but_no_discount_line_is_broken_down_like_the_pdf_rule(engine: Engine) -> None:

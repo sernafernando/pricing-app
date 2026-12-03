@@ -28,16 +28,15 @@ from typing import Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import text, and_, or_
 
+from types import SimpleNamespace
+
 from app.core.database import SessionLocal
 from app.services import ventas_gbp_costo_si as costo_si_gbp
+from app.services.costo_si import deriva
+from app.services.ventas_fuera_gbp.lineas import fila_a_escribir, filas_de_lineas
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.models.pricing_constants import PricingConstants
-
-# A group line's product: GBP may leave `item_id` NULL and send it in `it_item_id_origin` (prod ct 938097), so the
-# group's cost reads the same coalesced item as every other join of the query; with `tit.item_id` each such line
-# counted as "a line without a product" (0) and the group was stored at cost 0.
-_ITEM_GRUPO = costo_si_gbp.GBP_ITEM.format(t="tit")
-
+from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 
 # Constantes de filtrado para Tienda Nube
 SD_VENTAS = [1, 4, 21, 56]
@@ -74,53 +73,15 @@ def get_comision_tienda_nube(db: Session, fecha: date = None) -> float:
     return 1.0  # Default 1%
 
 
-def obtener_ventas_tienda_nube(db: Session, from_date, to_date, transacciones: Optional[list[int]] = None):
-    """
-    Obtiene todas las ventas de Tienda Nube con métricas ya calculadas.
-
-    `transacciones`: only these GBP transactions (`ct_transaction`), for the costo SI follow-up
-    (`costo_si.despues.metricas_fuera_tn`) that re-costs the stored rows of one product.
+def obtener_lineas_tienda_nube(db: Session, from_date, to_date, transacciones: Optional[list[int]] = None) -> list:
+    """The eligible GBP lines of Tienda Nube documents (every filter of the metrics: df, sd, customer, excluded items,
+    "envío" lines), one per `it_transaction` (the JOINs may fan out), each with its own amounts and costo SI.
+    `transacciones`: only these GBP transactions (`ct_transaction`).
     """
     item = costo_si_gbp.GBP_ITEM.format(t="tit")
     filtro = " AND tct.ct_transaction = ANY(:cts)" if transacciones is not None else ""
+    filtro += " AND " + documento_presente("tct")  # a document gone from GBP is not aggregated (study §7.2)
     query = text(f"""
-    WITH combo_precios AS (
-        -- Precio total del combo por transacción
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            tit.ct_transaction,
-            SUM(tit.it_price * tit.it_qty) AS precio_combo
-        FROM tb_item_transactions tit
-        INNER JOIN tb_commercial_transactions tct
-            ON tct.comp_id = tit.comp_id AND tct.ct_transaction = tit.ct_transaction
-        WHERE tit.it_isassociationgroup IS NOT NULL
-          AND tit.it_price IS NOT NULL AND tit.it_price > 0
-          AND tct.ct_date BETWEEN :from_date AND :to_date{filtro}
-          AND tct.df_id = ANY(:df_ids)
-        GROUP BY tit.it_isassociationgroup, tit.ct_transaction
-    ),
-    combo_costos AS (
-        -- Costo total del combo por transacción (con multiplicador 1.065)
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            tit.ct_transaction,
-            {
-        costo_si_gbp.suma_grupo(
-            costo_si_gbp.costo_unitario_ars(
-                "csc", _ITEM_GRUPO, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup", en_grupo=True
-            )
-            + " * 1.065 * tit.it_qty"
-        )
-    } AS costo_combo
-        FROM tb_item_transactions tit
-        INNER JOIN tb_commercial_transactions tct
-            ON tct.comp_id = tit.comp_id AND tct.ct_transaction = tit.ct_transaction
-        {costo_si_gbp.join("csc", _ITEM_GRUPO, "tct.ct_date::date")}
-        WHERE tit.it_isassociationgroup IS NOT NULL
-          AND tct.ct_date BETWEEN :from_date AND :to_date{filtro}
-          AND tct.df_id = ANY(:df_ids)
-        GROUP BY tit.it_isassociationgroup, tit.ct_transaction
-    )
     SELECT
         tit.it_transaction,
         tit.ct_transaction,
@@ -154,38 +115,19 @@ def obtener_ventas_tienda_nube(db: Session, from_date, to_date, transacciones: O
         -- IVA: Primero tb_tax_name, fallback productos_erp
         COALESCE(ttn.tax_percentage, pe.iva, 21.0) as iva_porcentaje,
 
-        -- Es combo?
-        CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN true ELSE false END as es_combo,
-        tit.it_isassociationgroup as combo_group_id,
+        -- How the line becomes a row (`ventas_fuera_gbp.lineas`): its own amounts and cost; a combo folds its block
+        tit.it_order,
+        tit.it_price,
+        COALESCE(tit.it_isassociationgroup, false) as en_grupo,
+        tit.it_priceofcost,
+        EXISTS (SELECT 1 FROM combo_componentes cc WHERE cc.combo_item_id = {item}) as es_item_combo,
+        tit.it_price as monto_unitario,
+        tit.it_price * tit.it_qty as monto_total,
 
-        -- Monto unitario (para combos usa precio_combo)
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN cp.precio_combo / NULLIF(tit.it_qty, 0)
-            ELSE tit.it_price
-        END as monto_unitario,
-
-        -- Monto total
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN cp.precio_combo
-            ELSE tit.it_price * tit.it_qty
-        END as monto_total,
-
-        -- Costo unitario: costo SI en pesos (costo_si.lote), con Costo D (x 1.065) encima
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN
-                {costo_si_gbp.costo_grupo("ccb")} / NULLIF(tit.it_qty, 0)
-            ELSE {
-        costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup")
-    } * 1.065
-        END as costo_unitario,
-
-        -- Costo total (con multiplicador 1.065)
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN {costo_si_gbp.costo_grupo("ccb")}
-            ELSE {
-        costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup")
-    } * 1.065 * tit.it_qty
-        END as costo_total,
+        -- Costo SI en pesos (costo_si.lote), con Costo D (x 1.065) encima
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * 1.065 as costo_unitario,
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * 1.065 * tit.it_qty
+            as costo_total,
 
         -- Moneda del costo SI (owner L18) y cotización del día
         COALESCE(cs.costo_si_moneda, 'ARS') as moneda_costo,
@@ -209,8 +151,6 @@ def obtener_ventas_tienda_nube(db: Session, from_date, to_date, transacciones: O
     LEFT JOIN tb_document_file tdf ON tdf.comp_id = tct.comp_id AND tdf.bra_id = tct.bra_id AND tdf.df_id = tct.df_id
     LEFT JOIN tb_item_taxes titx ON titx.comp_id = tit.comp_id AND titx.item_id = COALESCE(tit.item_id, tit.it_item_id_origin, tit.item_idfrompreinvoice)
     LEFT JOIN tb_tax_name ttn ON ttn.comp_id = tit.comp_id AND ttn.tax_id = titx.tax_id
-    LEFT JOIN combo_precios cp ON cp.group_id = tit.it_isassociationgroup AND cp.ct_transaction = tit.ct_transaction
-    LEFT JOIN combo_costos ccb ON ccb.group_id = tit.it_isassociationgroup AND ccb.ct_transaction = tit.ct_transaction
     {costo_si_gbp.join("cs", item, "tct.ct_date::date")}
     LEFT JOIN LATERAL (
         -- TC: the costo SI reader's own rate rule (one rate per row: the cost and cotizacion_dolar)
@@ -231,12 +171,6 @@ def obtener_ventas_tienda_nube(db: Session, from_date, to_date, transacciones: O
                 ELSE COALESCE(ti.item_desc, '')
             END ILIKE '%envio%'
         )
-        -- Excluir componentes de combos
-        AND NOT (
-            COALESCE(tit.it_isassociation, false) = true
-            AND COALESCE(tit.it_order, 1) <> 1
-            AND tit.it_isassociationgroup IS NOT NULL
-        )
     ORDER BY tct.ct_date, tit.it_transaction
     """)
 
@@ -253,8 +187,26 @@ def obtener_ventas_tienda_nube(db: Session, from_date, to_date, transacciones: O
         },
     )
 
-    filas = result.fetchall()
-    costo_si_gbp.avisar_combos_parciales(db, filas, origen="ventas_tienda_nube")
+    vistas: set[int] = set()
+    lineas = []
+    for linea in result.fetchall():
+        if linea.it_transaction not in vistas:
+            vistas.add(linea.it_transaction)
+            lineas.append(linea)
+    return lineas
+
+
+def obtener_ventas_tienda_nube(db: Session, from_date, to_date, transacciones: Optional[list[int]] = None):
+    """The rows the metrics store for the Tienda Nube documents of the period (`ventas_fuera_gbp.lineas`, the rule of
+    the por fuera metrics): a combo is one row at the combo price, every other line its own row at its own amount;
+    unknown costs and partly broken-down combos are logged.
+
+    `transacciones`: only these GBP transactions (`ct_transaction`), for the costo SI follow-up
+    (`costo_si.despues.metricas_fuera_tn`) that re-costs the stored rows of one product.
+    """
+    lineas = obtener_lineas_tienda_nube(db, from_date, to_date, transacciones)
+    filas = [fila_a_escribir(f) for f in filas_de_lineas(lineas)]
+    costo_si_gbp.avisar_combos_parciales(db, lineas, origen="ventas_tienda_nube")
     costo_si_gbp.avisar_costos_desconocidos(filas, origen="ventas_tienda_nube")
     return filas
 
@@ -301,9 +253,15 @@ def process_and_insert(db: Session, rows):
     total_errores = 0
     fecha_calculo = date.today()
 
-    # Obtener comisión de TN (usamos la vigente hoy, pero idealmente debería ser por fecha de venta)
-    comision_tn_pct = get_comision_tienda_nube(db, fecha_calculo)
-    print(f"  Comision TN: {comision_tn_pct}%")
+    # The Tienda Nube commission in force on each sale's date, never today's (owner L0212-gbp-18: a change effective
+    # today never re-costs an earlier sale); one read per date
+    comisiones: dict[date, float] = {}
+
+    def comision_en(fecha_venta) -> float:
+        dia = fecha_venta.date() if isinstance(fecha_venta, datetime) else fecha_venta
+        if dia not in comisiones:
+            comisiones[dia] = get_comision_tienda_nube(db, dia)
+        return comisiones[dia]
 
     for row in rows_deduplicated:
         try:
@@ -314,14 +272,26 @@ def process_and_insert(db: Session, rows):
             monto_total = float(row.monto_total or 0)
             # None = unknown cost (no costo SI / list cost or no USD rate, interface §7): stored NULL, with no
             # ganancia or markup, never as 0 (logged by obtener_ventas_tienda_nube)
-            costo_total = None if row.costo_total is None else float(row.costo_total)
+            costo = {
+                "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
+                "costo_total": None if row.costo_total is None else Decimal(str(float(row.costo_total))),
+                "moneda_costo": row.moneda_costo,
+                "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
+            }
+            # Owner L0212-gbp-18: a sale is re-costed only by a real change of the cost in force on its date; the
+            # cents drift of a recomputed costo SI (same currency and rate) keeps the stored cost
+            mismo_costo = deriva.mismo_costo(existente, costo)
+            if mismo_costo:
+                costo = {campo: getattr(existente, campo) for campo in deriva.CAMPOS_COSTO}
+            costo_total = None if costo["costo_total"] is None else float(costo["costo_total"])
             iva_porcentaje = float(row.iva_porcentaje or 21)
             signo = row.signo
 
             monto_iva = monto_total * (iva_porcentaje / 100)
             monto_con_iva = monto_total * (1 + iva_porcentaje / 100)
 
-            # Calcular comisión de Tienda Nube
+            # Calcular comisión de Tienda Nube (la vigente en la fecha de la venta)
+            comision_tn_pct = comision_en(row.fecha_venta)
             comision_monto = monto_total * (comision_tn_pct / 100)
 
             # Ganancia = monto - costo - comisión
@@ -366,10 +336,7 @@ def process_and_insert(db: Session, rows):
                 "iva_porcentaje": Decimal(str(iva_porcentaje)),
                 "monto_iva": Decimal(str(monto_iva)),
                 "monto_con_iva": Decimal(str(monto_con_iva)),
-                "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
-                "costo_total": None if costo_total is None else Decimal(str(costo_total)),
-                "moneda_costo": row.moneda_costo,
-                "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
+                **costo,
                 "comision_porcentaje": Decimal(str(comision_tn_pct)),
                 "comision_monto": Decimal(str(comision_monto)),
                 "ganancia": None if ganancia is None else Decimal(str(ganancia)),
@@ -377,6 +344,14 @@ def process_and_insert(db: Session, rows):
                 "es_combo": bool(row.es_combo) if row.es_combo is not None else False,
                 "combo_group_id": int(row.combo_group_id) if row.combo_group_id else None,
             }
+
+            if (
+                mismo_costo
+                and data["monto_total"] == existente.monto_total
+                and data["comision_monto"] == existente.comision_monto
+            ):
+                # the same sale at the same cost: its ganancia and markup stay as stored (no rounding churn)
+                data["ganancia"], data["markup_porcentaje"] = existente.ganancia, existente.markup_porcentaje
 
             if existente:
                 for key, value in data.items():
