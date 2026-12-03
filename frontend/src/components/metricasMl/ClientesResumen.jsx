@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Columns3, X } from 'lucide-react';
 import api from '../../services/api';
 import TableShell from '../kit/TableShell';
+import ClienteLlamadas from './ClienteLlamadas';
 import { formatMoney } from '../../utils/formatMoney';
 import { formatDeltaPct, formatPct, formatUnits } from '../../utils/metricasMlFormat';
 import { formatDateOnly } from '../../utils/dateUtils';
@@ -283,7 +284,8 @@ function Compras({ row, params, conIva }) {
   );
 }
 
-/** A customer's detail (Daniela D1): what it bought, how much and when, and its data from GBP. */
+/** A customer's detail (Daniela D1): what it bought, how much and when, its data from GBP, and its calls and last
+ * contact (anura-etapa1, Daniela D4b). */
 function Detalle({ row, params, conIva, onClose }) {
   return (
     <section className={styles.detalle} aria-label={`Cliente ${row.nombre}`}>
@@ -314,6 +316,8 @@ function Detalle({ row, params, conIva, onClose }) {
       </dl>
       <h4 className={styles.comprasTitulo}>Compras del período</h4>
       <Compras row={row} params={params} conIva={conIva} />
+      <h4 className={styles.comprasTitulo}>Llamadas y último contacto</h4>
+      <ClienteLlamadas cliente={row.cliente} nombre={row.nombre} canal={params?.canal} />
     </section>
   );
 }

@@ -108,11 +108,15 @@ const COMPRAS = {
   ],
 };
 
+const LLAMADAS = { llamadas: [], ultimo_contacto: null, ultimo_contacto_canal: null, dias_sin_contacto: null };
+
 beforeEach(() => {
   api.get.mockReset();
-  api.get.mockImplementation((url) =>
-    Promise.resolve({ data: url === '/ml-metricas/board/clientes/compras' ? COMPRAS : RESPUESTA }),
-  );
+  api.get.mockImplementation((url) => {
+    if (url === '/ml-metricas/board/clientes/compras') return Promise.resolve({ data: COMPRAS });
+    if (url === '/ml-metricas/board/clientes/llamadas') return Promise.resolve({ data: LLAMADAS });
+    return Promise.resolve({ data: RESPUESTA });
+  });
 });
 
 describe('ClientesResumen', () => {
@@ -214,6 +218,9 @@ describe('ClientesResumen', () => {
     const detalle = screen.getByRole('region', { name: 'Cliente CLIENTE A' });
     // Asked with the page's filters and the customer.
     expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes/compras', { params: { ...PARAMS, cliente: 'c:100' } });
+    // Its calls and last contact (anura-etapa1): the whole history, only the view's canal.
+    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes/llamadas', { params: { canal: 'fuera', cliente: 'c:100' } });
+    expect(await within(detalle).findByText('Sin contacto registrado')).toBeInTheDocument();
     // The top brands and categories stay above the purchases.
     expect(within(detalle).getByText('MarcaDos, MarcaUno')).toBeInTheDocument();
     expect(within(detalle).getByText('cada 15,5 días')).toBeInTheDocument();
