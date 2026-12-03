@@ -62,7 +62,7 @@ class AnuraTokens:
         transport: Optional[httpx.BaseTransport] = None,
         now: Optional[Callable[[], datetime]] = None,
         timeout: float = 20.0,
-        on_rotate: Optional[Callable[[str], None]] = None,
+        on_rotate: Optional[Callable[[str], Optional[bool]]] = None,  # True when it stored the rotated token
         refresh_vigente: Optional[Callable[[], str]] = None,
     ) -> None:
         self._url = token_url
@@ -120,8 +120,8 @@ class AnuraTokens:
         if refresh and refresh != self._refresh:
             # Keycloak rotated the refresh token: the next refresh sends the new one, and the caller persists it.
             self._refresh = refresh
-            if self._on_rotate:
-                self._on_rotate(refresh)
+            if self._on_rotate and self._on_rotate(refresh):
+                self._leido = refresh  # stored: the store now holds it, so it is the stored token last seen
         return token
 
 

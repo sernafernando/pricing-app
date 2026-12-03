@@ -190,6 +190,47 @@ def test_a_rotation_whose_write_failed_is_not_undone_by_the_stale_stored_token()
     assert sent == ["R1", "R2"]
 
 
+def test_after_a_stored_rotation_a_later_failed_write_still_keeps_the_newest_token() -> None:
+    # GGA on #2462: R1 -> R2 stored fine; the next read of the store fails, and R2 -> R3 is not stored (the store
+    # holds R2). The refresh after that must send R3, not adopt the stored R2 as if another process had rotated it.
+    sent: list[str] = []
+    stored = ["R1"]
+    answers = ["R2", "R3", "R3"]
+    lecturas = iter(["R1", None, "R2"])  # None: that read fails
+
+    def vigente() -> str:
+        valor = next(lecturas)
+        if valor is None:
+            raise RuntimeError("db down")
+        return valor
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(parse_qs(request.content.decode())["refresh_token"][0])
+        return httpx.Response(200, json={"access_token": "a", "expires_in": 1, "refresh_token": answers.pop(0)})
+
+    def guardar(nuevo: str) -> bool:
+        if nuevo == "R3":
+            return False  # this write failed
+        stored[0] = nuevo
+        return True
+
+    tokens = AnuraTokens(
+        "https://sso.test/token",
+        client_id="pricing",
+        client_password="client-password-secret",
+        refresh_token="R1",
+        transport=httpx.MockTransport(handler),
+        now=lambda: datetime(2026, 12, 3, tzinfo=UTC),
+        on_rotate=guardar,
+        refresh_vigente=vigente,
+    )
+
+    for _ in range(3):
+        tokens.access_token()
+
+    assert sent == ["R1", "R2", "R3"]
+
+
 def test_a_failed_read_of_the_stored_token_keeps_the_one_in_memory() -> None:
     sent: list[str] = []
 

@@ -45,15 +45,16 @@ def construir_tokens(
         with session_factory() as db:
             return credencial.refresh_vigente(db, env_token)
 
-    def guardar(nuevo: str) -> None:
+    def guardar(nuevo: str) -> bool:
         # A failed write keeps the token in memory for this process and logs the error type only (never the token).
         try:
             with session_factory() as db:
                 credencial.guardar_rotado(db, env_token, nuevo)
         except Exception as exc:  # noqa: BLE001 -- the type only, never the text
             logger.warning("%s: rotated refresh token not stored (%s)", origen, type(exc).__name__)
-            return
+            return False
         logger.info("%s: rotated refresh token stored", origen)
+        return True
 
     return AnuraTokens(
         config.ANURA_TOKEN_URL,

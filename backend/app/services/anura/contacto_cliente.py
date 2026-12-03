@@ -106,7 +106,8 @@ def _mas_reciente(*candidatos: Tuple[Optional[datetime], str]) -> Tuple[Optional
 
 def llamada_grabada(db: Session, cust_id: int, anura_id: int) -> bool:
     """Whether `anura_id` is a recorded call of this customer: linked by its phones exactly like `contacto`, so only
-    a call the customer's panel lists can be played (anura stage 2, S7)."""
+    one of the customer's own calls can be played (anura stage 2, S7). Any of them, also one older than the
+    `LIMITE_LLAMADAS` the panel lists."""
     numeros = telefonos_cliente(db, cust_id)
     if not numeros:
         return False
