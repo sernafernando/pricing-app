@@ -1468,17 +1468,18 @@ def get_board_cliente_llamadas(
     cliente: str = Query(
         ..., min_length=3, max_length=200, description="The customer's key from /board/clientes (`cliente`: c:<code>)"
     ),
-    canal: str = Query(default="ml", description="The view's canal: fuera or todo (the Clientes view is por fuera)"),
+    f: board.BoardFilter = Depends(board_filter_tp),
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
 ) -> LlamadasClienteResponse:
     """A customer's Anura calls and last contact for the customer detail of the "Clientes" view (anura-etapa1 S3, S6;
-    Daniela D4b), behind the same permission as that view: its calls, newest first (date, incoming or outgoing,
+    Daniela D4b), behind the same gates as that view (`board_filter_tp`: canal validated, `_fuera_gate` 403s
+    `tplink.solo` and a user without the fuera permission): its calls, newest first (date, incoming or outgoing,
     answered, duration, the internal account, recorded), and the last contact by call or WhatsApp with the days since.
     Calls are linked by the customer's phones (GBP's and ours). A customer without a GBP code has none. No number or
     name is returned. Por fuera only, like /board/clientes/compras: 422 without canal or with canal=ml, so the ML
-    permission alone never reads a customer's calls."""
-    if canal not in ("fuera", "todo"):
+    permission alone never reads a customer's calls. The period filters do not apply: contact is the whole history."""
+    if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
     codigo = cliente[2:] if cliente.startswith("c:") else ""
     if not codigo.strip().isdigit():

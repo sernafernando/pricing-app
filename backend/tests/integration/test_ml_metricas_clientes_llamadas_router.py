@@ -53,6 +53,17 @@ def test_the_ml_permission_alone_never_reads_calls(client, admin_auth_headers, d
 
 
 @pytest.mark.usefixtures("cliente_con_llamada")
+@pytest.mark.parametrize("canal", ["fuera", "todo"])
+def test_tplink_solo_never_reads_calls(client, admin_auth_headers, db, rol_admin, canal):
+    # Like the Clientes view: tplink.solo is 403 on por fuera even with the fuera permission.
+    _grant(db, rol_admin, FUERA, "ml_metricas.ver", "tplink.solo")
+    db.commit()
+    resp = client.get(URL, params={"canal": canal, "cliente": "c:100"}, headers=admin_auth_headers)
+    assert resp.status_code == 403
+    assert "tplink.solo" in resp.text
+
+
+@pytest.mark.usefixtures("cliente_con_llamada")
 def test_the_calls_and_last_contact_of_a_customer(client, admin_auth_headers, db, rol_admin, monkeypatch):
     _grant(db, rol_admin, FUERA)
     monkeypatch.setattr(ml_metricas, "_hoy_contacto", lambda: datetime(2026, 12, 5).date())
