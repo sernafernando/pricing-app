@@ -400,3 +400,28 @@ def test_no_entry_makes_a_live_external_call(recorder, mcp_client, mcp_user, rol
     forzado = {"endpoint": "productos_mercadolibre", "argumentos": {"item_id": 7, "lite": False}}
     result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, forzado)
     assert result["isError"] is True and "inválid" in tool_text(result) and len(calls) == 1
+
+
+# ---------------------------------------------------------------- Ventas / Métricas (slice 4)
+
+SOLO_UI = (
+    "/api/ventas-fuera-ml",
+    "/api/ventas-tienda-nube",
+    "/api/rentabilidad-fuera",
+    "/api/rentabilidad-tienda-nube",
+)
+
+
+def test_sales_screens_that_hide_ganancia_only_in_the_ui_stay_pending():
+    # Their endpoints return ganancia to every caller; the UI masks it (ventas_fuera/ventas_tn.ver_ganancia).
+    assert set(SOLO_UI) <= set(lectura.PENDIENTES)
+    assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith(SOLO_UI)]
+
+
+def test_ventas_y_metricas_entries_are_gated_by_their_dashboard():
+    tplink = [e for e in lectura.LECTURA.values() if e.path.startswith("/api/dashboard-tplink/")]
+    assert len(tplink) == 8 and all(e.permiso_ui == ("dashboard_tplink.ver",) for e in tplink)
+    assert lectura.LECTURA["ventas_fuera_pdf_operaciones_listado"].strip_costs
+    assert not [
+        p for p in GETS if p.startswith(("/api/dashboard-tplink", "/api/tienda-nube-reconcile")) and _pendiente(p)
+    ]

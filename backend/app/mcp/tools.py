@@ -35,6 +35,9 @@ PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones
 
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/pxq/{item_id}/live": "live call to the ml-webhook proxy on every request (inventario §3.1 rule 3)",
+    "/api/rentabilidad": "no screen reads it any more (TabRentabilidad was removed; Métricas ML is the curated metricas_* tools)",
+    "/api/rentabilidad/filtros": "no screen reads it any more (TabRentabilidad was removed; Métricas ML is the curated metricas_* tools)",
+    "/api/rentabilidad/buscar-productos": "no screen reads it any more (TabRentabilidad was removed; Métricas ML is the curated metricas_* tools)",
     "/api/calculos/exportar/excel": "xlsx file; same rows as productos_calculos",
     "/api/precios/historial/{item_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/precios/variantes-envio": "no screen reads it (screen parity: the MCP reads what the app shows)",
