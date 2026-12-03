@@ -300,7 +300,7 @@ def abrir_audio(
     marca = _SIN_URL.set(True)
     try:
         response = http.send(http.build_request("GET", grabacion.url), stream=True)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL is not an HTTPError, and its text holds the URL
         kind = type(exc).__name__
     finally:
         _SIN_URL.reset(marca)

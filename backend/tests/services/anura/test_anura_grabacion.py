@@ -114,6 +114,14 @@ def test_a_failed_audio_fetch_reports_the_status_only(caplog) -> None:
     assert not any(secret in caplog.text for secret in SECRETOS)
 
 
+def test_a_malformed_url_is_an_anura_error_without_the_url() -> None:
+    # httpx.InvalidURL is not an httpx.HTTPError: uncaught it would be a 500 whose traceback holds the signed URL.
+    with pytest.raises(AnuraError) as raised:
+        abrir_audio(Grabacion(url="https://[::1/call-777.mp3?X-Amz-Signature=sig-secret-123", mime="audio/mpeg"))
+    assert str(raised.value) == "Anura audio: InvalidURL"
+    assert raised.value.__cause__ is None and raised.value.__context__ is None
+
+
 def test_a_redirect_is_never_followed() -> None:
     # Only the https URL Anura gave is fetched: a redirect (to http or anywhere else) is an error, not followed.
     requests: list[httpx.Request] = []
