@@ -16,7 +16,8 @@ const motivo = (error) => {
   const data = error?.response?.data;
   return data?.error?.message || data?.detail || 'No se pudo guardar. Probá de nuevo.';
 };
-const fecha = (iso) => (iso ? new Date(iso).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+const FECHA = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' });
+const fecha = (iso) => (iso ? FECHA.format(new Date(iso)) : '—');
 const nombreCliente = (c) => `${c.cust_id} ${c.cust_name ?? ''}`.trim();
 
 /**

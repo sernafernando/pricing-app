@@ -26,6 +26,7 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
+from app.services.telefonos import normalizar as normalizar_telefono
 
 COMP_ID = 1
 # GBP's placeholder vendedores (owner L14: "Vendedor ML", "Vendedor Web", "VENDEDOR TN"): a customer with one of
@@ -74,15 +75,11 @@ class DatosCliente:
 
 
 def normalizar(tipo: str, valor: str) -> str:
-    """The comparable form of a value: an email lowercased; a phone's digits with the country/trunk prefixes dropped
-    (`549`/`54` + 10 digits, `0` + 10 digits), as the WhatsApp linking compares them."""
+    """The comparable form of a value: an email lowercased; a phone as the Anura calls and the WhatsApp chats compare
+    it (`services.telefonos`: country/trunk prefixes and an old `15` dropped)."""
     if tipo == "email":
         return valor.strip().lower()
-    digits = re.sub(r"\D", "", valor)
-    for prefix in ("549", "54", "0"):
-        if digits.startswith(prefix) and len(digits) == len(prefix) + 10:
-            return digits[len(prefix) :]
-    return digits
+    return normalizar_telefono(valor)
 
 
 def texto(value: Optional[str]) -> Optional[str]:

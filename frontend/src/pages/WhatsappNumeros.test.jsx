@@ -86,6 +86,18 @@ describe('WhatsappNumeros', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('+5491100000001 vinculado a 202 PEREZ JUAN');
   });
 
+  it('shows the last message time in Buenos Aires whatever the browser zone', async () => {
+    vi.stubEnv('TZ', 'UTC');
+    try {
+      render(<WhatsappNumeros />);
+      const tabla = await screen.findByRole('table', { name: 'Números' });
+      expect((await within(tabla).findAllByText(/^3\/12\/26, 9:00/)).length).toBeGreaterThan(0);
+      expect(within(tabla).queryByText(/12:00/)).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('marks a prospect, discards and sends back to pending', async () => {
     api.put.mockResolvedValue({ data: {} });
     render(<WhatsappNumeros />);

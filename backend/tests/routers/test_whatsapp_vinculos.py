@@ -219,6 +219,15 @@ class TestVincular:
         assert r.status_code == 200
         assert db.query(ClienteContacto).count() == 0
 
+    def test_an_old_15_mobile_in_gbp_is_the_same_phone(self, client, db, auth_headers, chats, vincular):
+        """gga on #2459: GBP's `011 15 4000-0001` and the chat 5491140000001 are one phone (`services.telefonos`)."""
+        db.get(TBCustomer, (1, CLIENTE)).cust_phone1 = "011 15 4000-0001"
+        chats["viejo"].peer_phone = "5491140000001"
+        db.flush()
+        r = client.post(VINCULAR.format(chats["viejo"].id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        assert r.status_code == 200
+        assert db.query(ClienteContacto).count() == 0
+
     @pytest.mark.parametrize(
         "chat, cust_id, status",
         [
