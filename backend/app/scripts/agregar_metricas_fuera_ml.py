@@ -149,6 +149,7 @@ def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         -- How the line becomes a row (`ventas_fuera_gbp.lineas`): its own amounts and cost; a combo folds its block
         tit.it_order,
         tit.it_price,
+        tit.it_pricewithoothers as precio_sin_recargo,  -- the price without the cheque surcharge (live loader)
         COALESCE(tit.it_isassociationgroup, false) as en_grupo,
         tit.it_priceofcost,
         EXISTS (SELECT 1 FROM combo_componentes cc WHERE cc.combo_item_id = {item}) as es_item_combo,

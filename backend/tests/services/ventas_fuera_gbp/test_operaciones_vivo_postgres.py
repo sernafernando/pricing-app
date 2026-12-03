@@ -1,0 +1,383 @@
+"""Live-GBP study §10 slice 3: the live loader turns the por fuera GBP documents into operations (origen 'gbp') of
+`ventas_fuera_operaciones` / `_lineas`, the tables Métricas, Clientes, offsets and sell in / sell out read.
+
+Owner rules pinned here (handoffs/vpf-pdf-metricas-tarea.md): VENDEDOR TN and the ML series are not por fuera
+(L0212-gbp-9 a, the old por fuera filter), a combo is ONE line at the combo price (f), the cheque surcharge is not a
+sale (c), a sale's cost is the costo SI of its date and is never rewritten later (L0212-gbp-18), a document flagged as
+gone from GBP is never counted and the mirror is never touched (L0212-gbp-8, #2447). Invented data; the products,
+costo SI and combos are the world of `test_metricas_fuera_tn_costo_si_postgres`.
+"""
+
+from __future__ import annotations
+
+import itertools
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Iterator, Optional
+
+import pytest
+from sqlalchemy import Engine, select, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.models.venta_fuera_pdf import (
+    VentaFueraLineaOverride,
+    VentaFueraOperacion,
+    VentaFueraOperacionLinea,
+    VentaFueraPdfCarga,
+)
+from app.services.ventas_fuera_gbp import operaciones as vivo
+from tests.scripts.test_metricas_fuera_tn_costo_si_postgres import (
+    COMBO,
+    MOUSE,
+    MOUSE_ARS,
+    NB,
+    NB_ARS,
+    SIN_ERP,
+    STUBS,
+    TABLAS,
+    _mundo,
+    _paso,
+    _producto,
+    _run,
+)
+from tests.services.sell._schema import throwaway_schema
+
+pytestmark = pytest.mark.postgres
+
+DIA = datetime(2026, 10, 5, 11, 30)
+DESDE, HASTA = date(2026, 10, 1), date(2026, 10, 31)
+DF_FC_A, DF_NC_A, DF_ML = 109, 115, 129
+VENDEDOR, CLIENTE = 50, 500
+_ids = itertools.count(7_000_001)
+_numeros = itertools.count(1001)
+
+TABLAS_VIVO = [
+    *TABLAS,
+    VentaFueraPdfCarga.__table__,
+    VentaFueraOperacion.__table__,
+    VentaFueraOperacionLinea.__table__,
+    VentaFueraLineaOverride.__table__,
+]
+
+
+@pytest.fixture(scope="module")
+def engine() -> Iterator[Engine]:
+    with throwaway_schema("vf_vivo", TABLAS_VIVO, STUBS) as engine:
+        yield engine
+
+
+@pytest.fixture
+def db(engine: Engine) -> Iterator[Session]:
+    _mundo(engine)
+    _run(
+        engine,
+        "INSERT INTO tb_document_file (comp_id, bra_id, df_id, df_desc) VALUES"
+        f" (1, 1, {DF_FC_A}, '21.Fc A 00003 Grupo Gauss /anticipada'), (1, 1, {DF_NC_A}, '21.Nc A 0003 Grupo Gauss'),"
+        f" (1, 1, {DF_ML}, '21.Fc A 00003 Grupo Gauss mercadolibre'), (1, 1, 65, '02Fc A 0002 Gauss')",
+    )
+    _run(engine, f"INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES (1, {VENDEDOR}, 'Carla Ejemplo Vendedora')")
+    _run(engine, f"INSERT INTO tb_customer (comp_id, cust_id, cust_name) VALUES (1, {CLIENTE}, 'Cliente Ejemplo SA')")
+    with sessionmaker(bind=engine, autoflush=False)() as session:
+        yield session
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "TRUNCATE ventas_fuera_operacion_lineas, ventas_fuera_operaciones, ventas_fuera_linea_overrides,"
+                " ventas_fuera_pdf_cargas, tb_item_transactions, tb_commercial_transactions, tb_item, productos_erp,"
+                " tipo_cambio, tb_item_cost_list_history, costo_si_pasos, combo_componentes, tb_document_file,"
+                " tb_salesman, tb_customer, vendedores_excluidos, tb_item_transaction_details, tb_cur_exch_history"
+            )
+        )
+
+
+def _doc(
+    engine: Engine,
+    lineas: list[dict],
+    *,
+    df: int = DF_FC_A,
+    sd: int = 1,
+    st: Optional[int] = 1,
+    sm: int = VENDEDOR,
+    numero: Optional[int] = None,
+    subtotal: Optional[str] = None,
+    total: Optional[str] = None,
+    dia: datetime = DIA,
+) -> tuple[int, list[int]]:
+    """One GBP document with `lineas` (`item`, `origen`, `qty`, `precio`, `sin_recargo` = it_priceWithOutOthers,
+    `grupo`, `asoc`, `costo_gbp`, `desc`). Its subtotal defaults to the lines' qty x price (they add up) and its total
+    to the subtotal x 1.21."""
+    ct = next(_ids)
+    suma = sum(Decimal(ln.get("qty", "1")) * Decimal(ln.get("precio", "100000")) for ln in lineas)
+    sub = Decimal(subtotal) if subtotal is not None else suma
+    _run(
+        engine,
+        "INSERT INTO tb_commercial_transactions (comp_id, bra_id, ct_transaction, ct_date, cust_id, sm_id, df_id, sd_id,"
+        " ct_kindof, ct_pointofsale, ct_docnumber, st_id, ct_subtotal, ct_discount, ct_total, ct_abalance)"
+        " VALUES (1, 1, :ct, :d, :cust, :sm, :df, :sd, 'A', 3, :num, :st, :sub, 0, :tot, :saldo)",
+        ct=ct,
+        d=dia,
+        cust=CLIENTE,
+        sm=sm,
+        df=df,
+        sd=sd,
+        num=str(numero if numero is not None else next(_numeros)).zfill(8),
+        st=st,
+        sub=sub,
+        tot=Decimal(total) if total is not None else (sub * Decimal("1.21")).quantize(Decimal("0.01")),
+        saldo=Decimal("0"),
+    )
+    ids = []
+    for n, ln in enumerate(lineas, start=1):
+        it = next(_ids)
+        precio = Decimal(ln.get("precio", "100000"))
+        _run(
+            engine,
+            "INSERT INTO tb_item_transactions (comp_id, bra_id, it_transaction, ct_transaction, item_id,"
+            " it_item_id_origin, it_qty, it_price, it_pricewithoothers, it_isassociationgroup, it_isassociation,"
+            " it_order, it_priceofcost) VALUES (1, 1, :it, :ct, :i, :o, :q, :p, :pwo, :g, :a, :n, :pc)",
+            it=it,
+            ct=ct,
+            i=ln.get("item"),
+            o=ln.get("origen"),
+            q=Decimal(ln.get("qty", "1")),
+            p=precio,
+            pwo=Decimal(ln["sin_recargo"]) if "sin_recargo" in ln else precio,
+            g=ln.get("grupo", False),
+            a=ln.get("asoc", False),
+            n=n,
+            pc=Decimal(ln.get("costo_gbp", "100")),
+        )
+        if ln.get("desc"):
+            _run(
+                engine,
+                "INSERT INTO tb_item_transaction_details (comp_id, bra_id, it_transaction, itm_desc)"
+                " VALUES (1, 1, :it, :d)",
+                it=it,
+                d=ln["desc"],
+            )
+        ids.append(it)
+    return ct, ids
+
+
+def _cargar(db: Session) -> vivo.Plan:
+    plan = vivo.planificar(db, DESDE, HASTA)
+    vivo.aplicar(db, plan, DESDE, HASTA)
+    db.commit()
+    return plan
+
+
+def _op(db: Session, ct: int) -> Optional[VentaFueraOperacion]:
+    db.expire_all()
+    return db.scalar(select(VentaFueraOperacion).where(VentaFueraOperacion.ct_transaction == ct))
+
+
+def _lineas(op: VentaFueraOperacion) -> list[tuple]:
+    return [(ln.it_transaction, ln.item_id, ln.cantidad, ln.precio, ln.precio_costo) for ln in op.lineas]
+
+
+def test_an_invoice_becomes_one_gbp_operation_with_its_header_and_costo_si_lines(engine: Engine, db: Session) -> None:
+    ct, (nb, mouse) = _doc(engine, [{"item": NB, "qty": "2", "precio": "30000"}, {"item": MOUSE, "precio": "9000"}])
+
+    _cargar(db)
+
+    op = _op(db, ct)
+    assert (op.origen, op.carga_id, op.empresa) == ("gbp", None, vivo.EMPRESA_GBP)
+    assert (op.tipo, op.letra, op.punto_venta, op.fecha) == ("Fc", "A", 3, date(2026, 10, 5))
+    assert (op.vendedor, op.cliente, op.cliente_codigo) == ("Carla Ejemplo Vendedora", "Cliente Ejemplo SA", "500")
+    assert op.condicion_venta == "01-Contado"
+    assert (op.importe, op.total_lineas, op.recargo_financiero) == (Decimal("83490.00"), Decimal("69000"), 0)
+    # costo SI of the sale date, WITHOUT Costo D (the readers put it on top, as for the PDF lines)
+    assert _lineas(op) == [
+        (nb, NB, Decimal("2"), Decimal("60000"), 2 * NB_ARS),
+        (mouse, MOUSE, Decimal("1"), Decimal("9000"), MOUSE_ARS),
+    ]
+    assert [ln.renglon for ln in op.lineas] == [1, 2]
+    assert op.lineas[0].codigo == f"C{NB}"
+
+
+def test_a_combo_is_one_line_at_the_combo_price_costed_by_its_components(engine: Engine, db: Session) -> None:
+    """Owner f: "una sola línea. ya hablamos que los combos son entidades a la hora de la venta."""
+    cabecera = {"origen": COMBO, "precio": "0", "grupo": True, "asoc": True, "costo_gbp": "0"}
+    partes = [
+        {"origen": NB, "precio": "30000", "grupo": True, "asoc": True},
+        {"origen": MOUSE, "qty": "2", "precio": "0", "grupo": True, "asoc": True},
+    ]
+    ct, (cab, *_) = _doc(engine, [cabecera, *partes])
+
+    _cargar(db)
+
+    assert _lineas(_op(db, ct)) == [(cab, COMBO, Decimal("1"), Decimal("30000"), NB_ARS + 2 * MOUSE_ARS)]
+
+
+def test_the_cheque_surcharge_is_not_a_sale(engine: Engine, db: Session) -> None:
+    """Owner c: "No es venta, es recargo por pago con cheque." The 4% inside the line price and an explicit
+    surcharge line both go to `recargo_financiero`, never to the sale."""
+    ct, (nb, _) = _doc(
+        engine,
+        [
+            {"item": NB, "qty": "2", "precio": "104000", "sin_recargo": "100000"},
+            {"item": None, "precio": "5000", "desc": "RECARGO POR ECHEQ A 30 DIAS"},
+        ],
+        st=27,
+    )
+
+    _cargar(db)
+
+    op = _op(db, ct)
+    assert op.condicion_venta == "CHEQUE 30 D"
+    assert (op.total_lineas, op.recargo_financiero) == (Decimal("200000"), Decimal("13000"))
+    assert _lineas(op) == [(nb, NB, Decimal("2"), Decimal("200000"), 2 * NB_ARS)]
+
+
+def test_a_credit_note_keeps_the_pdf_sign_convention(engine: Engine, db: Session) -> None:
+    ct, (nb,) = _doc(engine, [{"item": NB, "precio": "30000"}], df=DF_NC_A, sd=3)
+
+    _cargar(db)
+
+    op = _op(db, ct)
+    assert (op.tipo, op.importe, op.total_lineas) == ("Nc", Decimal("-36300.00"), Decimal("-30000"))
+    assert _lineas(op) == [(nb, NB, Decimal("-1"), Decimal("-30000"), -NB_ARS)]
+
+
+def test_documents_outside_the_por_fuera_scope_are_not_loaded(engine: Engine, db: Session) -> None:
+    """Owner a: VENDEDOR TN goes to the Tienda Nube view; the ML series are ML sales; excluded salespeople and a
+    document gone from GBP never count."""
+    _run(engine, "INSERT INTO vendedores_excluidos (sm_id, sm_name) VALUES (22, 'VENDEDOR TN')")
+    tn, _ = _doc(engine, [{"item": NB}], sm=22)
+    ml, _ = _doc(engine, [{"item": NB}], df=DF_ML)
+    vendedor_ml, _ = _doc(engine, [{"item": NB}], sm=10)
+    borrado, _ = _doc(engine, [{"item": NB}])
+    _run(
+        engine, "UPDATE tb_commercial_transactions SET borrado_en_gbp_at = now() WHERE ct_transaction = :ct", ct=borrado
+    )
+    ok, _ = _doc(engine, [{"item": NB}])
+
+    _cargar(db)
+
+    assert [_op(db, ct) is not None for ct in (tn, ml, vendedor_ml, borrado, ok)] == [False, False, False, False, True]
+    assert db.scalar(select(text("count(*)")).select_from(text("tb_commercial_transactions"))) == 5  # mirror intact
+
+
+def test_a_document_that_fails_a_check_is_listed_and_not_counted(engine: Engine, db: Session) -> None:
+    """Study §8.4 / §11.1: no lines, lines that do not add up to the header (beyond max($1, 0.005 x lines)) and a
+    fiscal key held by two documents are left out and listed; a rounding gap within tolerance is loaded."""
+    sin_lineas, _ = _doc(engine, [], subtotal="55099.17")
+    no_cuadra, _ = _doc(engine, [{"item": NB, "precio": "1000"}], subtotal="1500")
+    redondeo, _ = _doc(engine, [{"item": NB, "qty": "15", "precio": "42961.983972"}], subtotal="644429.70")
+    doble_a, _ = _doc(engine, [{"item": NB}], numero=777)
+    doble_b, _ = _doc(engine, [{"item": MOUSE}], numero=777)
+
+    plan = _cargar(db)
+
+    assert {d.ct_transaction: d.estado for d in plan.excluidos} == {
+        sin_lineas: vivo.SIN_LINEAS,
+        no_cuadra: vivo.NO_CUADRA,
+        doble_a: vivo.CLAVE_DUPLICADA,
+        doble_b: vivo.CLAVE_DUPLICADA,
+    }
+    assert [_op(db, ct) is not None for ct in (sin_lineas, no_cuadra, redondeo, doble_a, doble_b)] == [
+        False,
+        False,
+        True,
+        False,
+        False,
+    ]
+
+
+def test_a_rerun_changes_nothing_and_never_rewrites_a_stored_cost(engine: Engine, db: Session) -> None:
+    """L0212-gbp-18: "lo que puede pasar es que si hoy cambia el costo me recalcules una venta de ayer". The same
+    rows are kept (same ids, no churn for the sell triggers) and the cost stays the one of the first load."""
+    ct, _ = _doc(engine, [{"item": NB, "precio": "30000"}])
+    _cargar(db)
+    antes = _op(db, ct)
+    ids, costo = (antes.id, [ln.id for ln in antes.lineas]), antes.lineas[0].precio_costo
+    _paso(engine, NB, "20", "USD", fecha="2026-10-02", orden=1)  # a costo SI change the loader must not apply
+
+    _cargar(db)
+
+    despues = _op(db, ct)
+    assert (despues.id, [ln.id for ln in despues.lineas]) == ids
+    assert despues.lineas[0].precio_costo == costo == NB_ARS
+
+
+def test_an_unknown_cost_is_filled_once_it_becomes_known(engine: Engine, db: Session) -> None:
+    """L0212-gbp-14: an unknown cost (stored 0, "sin costo") may be filled once; a line with no product stays 0."""
+    ct, _ = _doc(engine, [{"item": None, "precio": "5000", "desc": "Monitor armado a mano"}, {"item": SIN_ERP}])
+    _cargar(db)
+    assert [ln.precio_costo for ln in _op(db, ct).lineas] == [0, 0]
+    _producto(engine, SIN_ERP, "ARS")
+    _paso(engine, SIN_ERP, "7000", "ARS")
+
+    _cargar(db)
+
+    op = _op(db, ct)
+    assert [ln.precio_costo for ln in op.lineas] == [0, Decimal("7000")]
+    assert op.lineas[0].articulo == "Monitor armado a mano"
+
+
+def test_a_gbp_document_takes_over_the_pdf_operation_and_keeps_its_manual_cost(engine: Engine, db: Session) -> None:
+    """Owner d: the PDF only reconciles. The PDF operation of the same document gives way to the GBP one, and a cost
+    typed by hand on its line (L0212-gbp-12: "los costos cargados a mano por fuera quedan guardados") follows it."""
+    ct, (nb,) = _doc(engine, [{"item": NB, "qty": "2", "precio": "30000"}], numero=4321)
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_pdf_cargas (id, empresa, desde, hasta, documentos, reemplazados, avisos)"
+        " VALUES (1, 'GRUPO GAUSS SRL', '2026-10-01', '2026-10-31', 1, 0, '[]')",
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operaciones (id, carga_id, empresa, vendedor, cliente, tipo, letra, punto_venta,"
+        " numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES (1, 1, 'GRUPO GAUSS SRL',"
+        " 'Carla Ejempl', 'Cliente Ejemplo SA', 'Fc', 'A', 3, 4321, '2026-10-05', 72600, 0, 60000, 0)",
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operacion_lineas (operacion_id, renglon, codigo, item_id, articulo, cantidad, moneda,"
+        " precio, precio_costo, precio_costo_pp) VALUES (1, 4, :c, :i, 'NB del PDF', 2, 'ARS', 60000, 30000, 0)",
+        c=f"C{NB}",
+        i=NB,
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_linea_overrides (empresa, tipo, letra, punto_venta, numero, renglon, costo_unitario,"
+        " codigo, articulo, cantidad, precio, estado) VALUES ('GRUPO GAUSS SRL', 'Fc', 'A', 3, 4321, 4, 15000, :c,"
+        " 'NB del PDF', 2, 60000, 'aplicado')",
+        c=f"C{NB}",
+    )
+
+    _cargar(db)
+
+    op = _op(db, ct)
+    assert db.scalar(select(text("count(*)")).select_from(text("ventas_fuera_operaciones"))) == 1
+    assert _lineas(op) == [(nb, NB, Decimal("2"), Decimal("60000"), Decimal("30000.00"))]  # 15,000 x 2 by hand
+    assert op.lineas[0].override_estado == "aplicado"
+
+
+def test_a_document_flagged_as_gone_after_loading_leaves_the_operations(engine: Engine, db: Session) -> None:
+    ct, _ = _doc(engine, [{"item": NB}])
+    _cargar(db)
+    _run(engine, "UPDATE tb_commercial_transactions SET borrado_en_gbp_at = now() WHERE ct_transaction = :ct", ct=ct)
+
+    _cargar(db)
+
+    assert _op(db, ct) is None
+    assert db.scalar(text("SELECT count(*) FROM tb_item_transactions WHERE ct_transaction = :ct"), {"ct": ct}) == 1
+
+
+def test_an_unknown_sale_condition_is_named_by_its_id_never_blank(engine: Engine, db: Session) -> None:
+    ct, _ = _doc(engine, [{"item": NB}], st=99)
+
+    _cargar(db)
+
+    assert _op(db, ct).condicion_venta == "st_id 99"
+
+
+def test_a_possible_double_invoice_is_only_a_warning(engine: Engine, db: Session) -> None:
+    """Study §7.4: same customer, day, amount and lines: both are counted and listed for a person to confirm."""
+    a, _ = _doc(engine, [{"item": NB, "precio": "1776471.75"}])
+    b, _ = _doc(engine, [{"item": NB, "precio": "1776471.75"}])
+
+    plan = _cargar(db)
+
+    assert _op(db, a) is not None and _op(db, b) is not None
+    assert plan.posibles_dobles == [(a, b)]
