@@ -80,10 +80,12 @@ def engine() -> Iterator[Engine]:
         yield eng
 
 
-def test_the_revision_chains_on_metricas_fuera_no_cuadra_and_is_the_single_head() -> None:
+def test_the_revision_chains_on_metricas_fuera_no_cuadra_under_a_single_head() -> None:
+    """Its parent is fixed; later migrations may chain on it, so it must be an ancestor of the one head, not the head."""
     scripts = _scripts()
     assert scripts.get_revision(_REVISION).down_revision == "20261202_metricas_fuera_no_cuadra"
-    assert scripts.get_heads() == [_REVISION]
+    (head,) = scripts.get_heads()
+    assert _REVISION in {rev.revision for rev in scripts.iterate_revisions(head, "base")}
 
 
 def test_upgrade_adds_a_nullable_flag_and_a_partial_index_keeping_every_document_present(engine) -> None:
