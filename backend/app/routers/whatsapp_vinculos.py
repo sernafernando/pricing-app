@@ -1,13 +1,14 @@
 """Link WhatsApp chat numbers to GBP customers and keep each chat's state (WAHA stage 1 PR3; owner L13, L15, L17,
 L19). Linker A searches the unlinked numbers from a customer; linker B ("Números para vincular") lists them per state
 and the customer is found through `GET /api/clientes?search=`. Permission `whatsapp.vincular`; every change audited.
-Read-only toward WhatsApp."""
+The internal numbers list (our staff and areas, owner L18/L19) is edited with `whatsapp.config`. Read-only toward
+WhatsApp."""
 
 from __future__ import annotations
 
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
@@ -16,20 +17,26 @@ from app.models.usuario import Usuario
 from app.schemas.cliente_contacto import datos_out
 from app.schemas.whatsapp_vinculos import (
     EstadoIn,
+    InternoEditar,
+    InternoIn,
+    InternoOut,
+    MarcarInternoIn,
     NumeroListaOut,
     NumeroOut,
     NumerosListaOut,
     VincularIn,
     VinculoOut,
+    interno_out,
     numero_out,
 )
-from app.services import cliente_contacto
+from app.services import cliente_contacto, whatsapp_internos
 from app.services import whatsapp_vinculos as servicio
 from app.services.cliente_contacto import ContactoError
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
 PERMISO = "whatsapp.vincular"
+PERMISO_CONFIG = "whatsapp.config"
 
 
 def _rechazo(error: ContactoError) -> HTTPException:
@@ -119,3 +126,68 @@ def cambiar_estado(
     except ContactoError as error:
         raise _rechazo(error) from error
     return _respuesta(db, chat_id)
+
+
+@router.get("/internos", response_model=List[InternoOut])
+def listar_internos(
+    _: Usuario = Depends(require_permiso(PERMISO_CONFIG)),
+    db: Session = Depends(get_db),
+) -> List[InternoOut]:
+    """The internal numbers (our staff and areas), by label. Their chats are never linked to customers."""
+    return [interno_out(f) for f in whatsapp_internos.listar(db)]
+
+
+@router.post("/internos", response_model=InternoOut, status_code=status.HTTP_201_CREATED)
+def agregar_interno(
+    datos: InternoIn,
+    user: Usuario = Depends(require_permiso(PERMISO_CONFIG)),
+    db: Session = Depends(get_db),
+) -> InternoOut:
+    """Add an internal number (any format; kept as comparable digits). 409 when it is already in the list."""
+    try:
+        return interno_out(whatsapp_internos.agregar(db, datos.telefono, datos.etiqueta, user.id))
+    except ContactoError as error:
+        raise _rechazo(error) from error
+
+
+@router.patch("/internos/{interno_id}", response_model=InternoOut)
+def editar_interno(
+    datos: InternoEditar,
+    interno_id: int = Path(..., ge=1),
+    user: Usuario = Depends(require_permiso(PERMISO_CONFIG)),
+    db: Session = Depends(get_db),
+) -> InternoOut:
+    """Change an internal number's label."""
+    try:
+        return interno_out(whatsapp_internos.editar(db, interno_id, datos.etiqueta, user.id))
+    except ContactoError as error:
+        raise _rechazo(error) from error
+
+
+@router.delete("/internos/{interno_id}", status_code=status.HTTP_204_NO_CONTENT)
+def quitar_interno(
+    interno_id: int = Path(..., ge=1),
+    user: Usuario = Depends(require_permiso(PERMISO_CONFIG)),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Remove an internal number: its chats return to their own state."""
+    try:
+        whatsapp_internos.quitar(db, interno_id, user.id)
+    except ContactoError as error:
+        raise _rechazo(error) from error
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/chats/{chat_id}/interno", response_model=InternoOut, status_code=status.HTTP_201_CREATED)
+def marcar_interno(
+    datos: MarcarInternoIn,
+    chat_id: int = Path(..., ge=1),
+    user: Usuario = Depends(require_permiso(PERMISO_CONFIG)),
+    db: Session = Depends(get_db),
+) -> InternoOut:
+    """ "Marcar como interno": add the chat's number to the internal list (label: the WhatsApp contact name unless
+    given). 409 when it is already internal."""
+    try:
+        return interno_out(whatsapp_internos.marcar_chat(db, chat_id, datos.etiqueta, user.id))
+    except ContactoError as error:
+        raise _rechazo(error) from error

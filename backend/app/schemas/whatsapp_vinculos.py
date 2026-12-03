@@ -51,6 +51,33 @@ class EstadoIn(BaseModel):
     nota: Optional[str] = Field(None, max_length=200)
 
 
+class InternoOut(BaseModel):
+    """An internal number: its comparable digits and its label (person or area)."""
+
+    id: int
+    telefono: str
+    etiqueta: str
+
+
+class InternoIn(BaseModel):
+    telefono: str = Field(..., min_length=1, max_length=40)
+    etiqueta: str = Field(..., max_length=100)
+
+
+class InternoEditar(BaseModel):
+    etiqueta: str = Field(..., max_length=100)
+
+
+class MarcarInternoIn(BaseModel):
+    """`etiqueta` defaults to the chat's WhatsApp contact name."""
+
+    etiqueta: Optional[str] = Field(None, max_length=100)
+
+
+def interno_out(fila) -> InternoOut:
+    return InternoOut(id=fila.id, telefono=fila.phone, etiqueta=fila.label)
+
+
 def numero_out(numero, cls=NumeroOut):
     """`services.whatsapp_vinculos.Numero` as the API shape."""
     return cls(**{name: getattr(numero, name) for name in cls.model_fields})
