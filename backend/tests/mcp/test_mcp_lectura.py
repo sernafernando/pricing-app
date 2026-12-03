@@ -459,3 +459,31 @@ def test_tn_entries_need_the_items_sin_mla_page_and_the_tn_tab():
     assert reales == TN_GATES
     for screenless in ("/api/tienda-nube-reconcile/excepciones", "/api/tn-measurement-profiles/suggestion"):
         assert screenless in tools.EXCLUDED_ROUTES
+
+
+# ---------------------------------------------------------------- Logística (slice 5)
+
+CON_DESTINATARIOS = (
+    "/api/etiquetas-envio",
+    "/api/etiquetas-colecta",
+    "/api/pedidos-local",
+    "/api/pedidos-simple",
+    "/api/turbo/envios",
+    "/api/turbo/asignaciones/hoy",
+)
+
+
+def test_logistics_listings_with_customer_data_stay_pending():
+    # Recipients, addresses and phones are Clientes data (off pending owner); the Envíos Flex listing also returns
+    # shipping cost that only the UI hides (envios_flex.config).
+    assert set(CON_DESTINATARIOS) <= set(lectura.PENDIENTES)
+    assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith(CON_DESTINATARIOS)]
+
+
+def test_logistics_entries_take_the_screen_permission_not_the_weaker_backend_gate():
+    assert lectura.LECTURA["logistica_gestion_full_package"].permiso_ui == ("gestion_full.gestor",)
+    assert lectura.LECTURA["logistica_pedidos_preparacion_resumen"].permiso_ui == ("produccion.ver_combos",)
+    assert "/api/turbo/motoqueros" in tools.EXCLUDED_ROUTES
+    assert not [
+        p for p in GETS if p.startswith(("/api/gestion-full", "/api/prearmado", "/api/turbo/zonas")) and _pendiente(p)
+    ]
