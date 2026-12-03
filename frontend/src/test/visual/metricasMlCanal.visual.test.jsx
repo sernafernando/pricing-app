@@ -163,15 +163,16 @@ describe('Métricas canal (visual)', () => {
       expect(new Set(tops).size).toBe(1);
       expect(wrapped(kpis.querySelectorAll('[data-kpi-value]'))).toEqual([]);
       expect(document.querySelectorAll('ol[aria-label="Ventas por día"] li')).toHaveLength(31);
-      // C5: the period cost right after Total Gauss, its money on one line; the top salespeople as chips.
+      // C5: the period cost right after Total Gauss, its money on one line.
       const leafHeaders = [...document.querySelectorAll('thead tr:last-child th')].map((th) => th.textContent.trim());
       expect(leafHeaders[leafHeaders.indexOf('Total Gauss') + 1]).toBe('Costo (Costo D)');
       expect(wrapped(document.querySelectorAll('td[data-col-id="costo_canal"] [data-money]'))).toEqual([]);
-      const vendedores = document.querySelector('[role="group"][aria-label="Vendedores"]');
-      // Todos, the top 3 and "Otro": the rest are a checklist behind a button since several can be chosen (vpf-vendedores-multi).
-      expect(vendedores.querySelectorAll('button')).toHaveLength(5);
-      expect(vendedores.querySelector('button[aria-label="Otro"]')).not.toBeNull();
-      expect(vendedores.closest('div[class*="filterBand"]').getClientRects()).toHaveLength(1);
+      // The salesperson filter is one button like Marca (metricas-vendedor-scope S1): no chips, one line.
+      expect(document.querySelector('[role="group"][aria-label="Vendedores"]')).toBeNull();
+      const vendedor = document.querySelector('button[data-filter="vendedores"]');
+      expect(vendedor.getAttribute('aria-label')).toBe('Vendedor: Todos los vendedores');
+      expect(wrapped([vendedor])).toEqual([]);
+      expect(vendedor.closest('div[class*="filterBand"]').getClientRects()).toHaveLength(1);
       screen.unmount();
     });
   }
