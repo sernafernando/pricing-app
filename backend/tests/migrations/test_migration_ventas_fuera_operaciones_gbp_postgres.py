@@ -3,7 +3,7 @@ operation stays a PDF one ('pdf'), a GBP operation needs no upload (`carga_id` n
 and the downgrade restores the previous schema.
 
 Runs the migration on a throwaway schema with bare stand-ins of the two tables. The chain test needs
-`20261221_ventas_fuera_editar_costo_permiso` (PR #2458) in the tree. Invented data.
+`20261213_whatsapp_vinculos` (PR #2459) in the tree. Invented data.
 """
 
 from __future__ import annotations
@@ -73,9 +73,9 @@ def engine() -> Iterator[Engine]:
         yield eng
 
 
-def test_the_revision_chains_on_ventas_fuera_editar_costo_permiso_and_is_the_single_head() -> None:
+def test_the_revision_chains_on_whatsapp_vinculos_and_is_the_single_head() -> None:
     scripts = _scripts()
-    assert scripts.get_revision(_REVISION).down_revision == "20261221_ventas_fuera_editar_costo_permiso"
+    assert scripts.get_revision(_REVISION).down_revision == "20261213_whatsapp_vinculos"
     assert scripts.get_heads() == [_REVISION]
 
 
