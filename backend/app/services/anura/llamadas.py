@@ -130,15 +130,28 @@ def _estado(db: Session) -> AnuraSyncEstado:
     return estado
 
 
+def _leer_estado(session_factory: SessionFactory) -> tuple[Optional[datetime], Optional[date], Optional[datetime]]:
+    """(reconciliado_hasta, backfill_hasta, backfill_completo_at), read without a lock and released at once."""
+    with session_factory() as db:
+        estado = db.get(AnuraSyncEstado, 1)
+        if estado is None:
+            return None, None, None
+        return estado.reconciliado_hasta, estado.backfill_hasta, estado.backfill_completo_at
+
+
 def sincronizar(
     session_factory: SessionFactory, client: Client, *, now: datetime, should_stop: Callable[[], bool]
 ) -> dict[str, Any]:
     """One run: the recent window, then backfill days until the pass limit, a stop request or the history's start.
-    Each window commits with its progress, so a stopped run keeps what it read."""
+    Each window commits with its progress, so a stopped run keeps what it read. Anura is always asked with no
+    database connection taken (its timeout is 60 s): the state is read first, then the window fetched, then the
+    state row locked to store it. A backfill day another run already stored ends this run's backfill."""
+    reconciliado_hasta, _, _ = _leer_estado(session_factory)
+    desde = (reconciliado_hasta or now - PRIMERA_VENTANA) - SOLAPE
+    recientes = client.cdrs(_local(desde), _local(now))
     with session_factory() as db:
         estado = _estado(db)
-        desde = (estado.reconciliado_hasta or now - PRIMERA_VENTANA) - SOLAPE
-        nuevas = guardar(db, client.cdrs(_local(desde), _local(now)))
+        nuevas = guardar(db, recientes)
         estado.reconciliado_hasta = now
         estado.actualizado_at = now
         db.commit()
@@ -146,13 +159,16 @@ def sincronizar(
     for _ in range(BACKFILL_DIAS_POR_PASADA):
         if should_stop():
             break
+        _, backfill_hasta, completo = _leer_estado(session_factory)
+        if completo:
+            break
+        dia: date = (backfill_hasta or now.astimezone(ART).date()) - timedelta(days=1)
+        cdrs = client.cdrs(datetime.combine(dia, time.min), datetime.combine(dia + timedelta(days=1), time.min))
         with session_factory() as db:
             estado = _estado(db)
-            if estado.backfill_completo_at is not None:
+            if estado.backfill_completo_at is not None or estado.backfill_hasta != backfill_hasta:
                 db.rollback()
                 break
-            dia: date = (estado.backfill_hasta or now.astimezone(ART).date()) - timedelta(days=1)
-            cdrs = client.cdrs(datetime.combine(dia, time.min), datetime.combine(dia + timedelta(days=1), time.min))
             nuevas += guardar(db, cdrs)
             estado.backfill_hasta = dia
             estado.backfill_vacios = 0 if cdrs else estado.backfill_vacios + 1

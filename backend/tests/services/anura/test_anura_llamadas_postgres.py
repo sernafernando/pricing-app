@@ -177,6 +177,25 @@ def _sync(pg: Engine, client: FakeClient, now: datetime = NOW, stop=lambda: Fals
 
 
 @pytest.mark.postgres
+def test_anura_is_never_awaited_holding_a_database_connection(pg: Engine, monkeypatch) -> None:
+    # A slow Anura (60 s timeout) must not keep a pool connection and the sync-state row lock taken.
+    monkeypatch.setattr(llamadas, "BACKFILL_DIAS_POR_PASADA", 2)
+    tomadas: list[int] = []
+
+    class Espia(FakeClient):
+        def cdrs(self, desde: datetime, hasta: datetime) -> list[dict[str, Any]]:
+            tomadas.append(pg.pool.checkedout())
+            return super().cdrs(desde, hasta)
+
+    client = Espia({date(2026, 12, 1): [cdr(10, dialTime="2026-12-01T09:00:00-03:00")]})
+    detail = _sync(pg, client)
+
+    assert tomadas == [0, 0, 0]
+    assert [r[0] for r in _stored(pg)] == [10]
+    assert detail["backfill_hasta"] == "2026-12-01"
+
+
+@pytest.mark.postgres
 def test_the_first_run_reads_the_last_day_then_walks_back_one_day_at_a_time(pg: Engine, monkeypatch) -> None:
     monkeypatch.setattr(llamadas, "BACKFILL_DIAS_POR_PASADA", 3)
     client = FakeClient({date(2026, 12, 1): [cdr(10, dialTime="2026-12-01T09:00:00-03:00")]})
