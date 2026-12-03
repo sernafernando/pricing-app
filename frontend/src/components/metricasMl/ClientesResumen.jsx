@@ -354,18 +354,20 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
   const [sort, setSort] = useState({ key: 'venta', dir: 'desc' });
   const [visibles, setVisibles] = useState(DEFAULT_VISIBLE);
   const [abierto, setAbierto] = useState(null);
+  // "Mis clientes" (usuario-vendedor S3): only those whose effective vendedor is the GBP vendedor linked to the user.
+  const [mios, setMios] = useState(false);
 
   useEffect(() => {
     let vigente = true;
     setError(false);
     api
-      .get(URL, { params })
+      .get(URL, { params: mios ? { ...params, mios: true } : params })
       .then(({ data: body }) => vigente && setData(body))
       .catch(() => vigente && setError(true));
     return () => {
       vigente = false;
     };
-  }, [params]);
+  }, [params, mios]);
 
   if (error) {
     return (
@@ -422,7 +424,13 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
           <span>{`${formatUnits(unidades)} unidades`}</span>
           {cf > 0 && <span className={styles.secondary}>{`Además ${INT_FORMAT.format(cf)} comprobantes a consumidor final (no son clientes)`}</span>}
         </section>
-        <Selector columns={resto} visibles={visibles} onToggle={toggle} />
+        <div className={styles.acciones}>
+          <label className={styles.mios} title="Los clientes cuyo vendedor es el vendedor de GBP vinculado a tu usuario">
+            <input type="checkbox" checked={mios} onChange={(e) => setMios(e.target.checked)} />
+            Mis clientes
+          </label>
+          <Selector columns={resto} visibles={visibles} onToggle={toggle} />
+        </div>
       </div>
       {detalle && (
         <Detalle
@@ -441,7 +449,11 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
         onSort={onSort}
         onRowClick={(row) => setAbierto((prev) => (prev === row.key ? null : row.key))}
         ariaLabel="Clientes"
-        emptyMessage="Sin clientes con ventas por fuera en el período"
+        emptyMessage={
+          mios
+            ? 'No tenés clientes en el período. Tus clientes son los del vendedor de GBP vinculado a tu usuario (Admin > Usuarios).'
+            : 'Sin clientes con ventas por fuera en el período'
+        }
       />
     </div>
   );

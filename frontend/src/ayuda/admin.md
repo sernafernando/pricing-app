@@ -18,6 +18,10 @@ En **General** se puede sincronizar todo (tipo de cambio, productos ERP, etc.) y
 
 Al elegir un usuario, debajo de sus permisos aparece **Notificaciones que recibe**: cada tipo de notificación con **Recibe** / **No recibe**. Silenciar un tipo hace que dejen de crearse esas notificaciones para ese usuario y marca como leídas las que tenía sin leer; activarlo lo suma aunque su rol no lo reciba. Solo se ve con el permiso **Gestionar notificaciones de cualquier usuario** (notificaciones.gestionar). Cada usuario ve sus propias preferencias en **Notificaciones → Preferencias** y solo las cambia con **Gestionar mis notificaciones** (notificaciones.gestionar_propias).
 
+### Usuarios: vendedor de GBP
+
+Al elegir un usuario aparece **Vendedor de GBP**: qué vendedor de GBP es esa persona. Escribí parte del nombre en **Buscar vendedor...** y elegilo en la lista; se guarda al momento. **Sin vendedor** lo quita. Se ofrecen los vendedores habilitados de la empresa, nunca uno genérico (**Vendedor ML**, **Vendedor Web**, **VENDEDOR TN**). En la lista de usuarios se ve el vendedor de cada uno y el buscador también lo encuentra por ese nombre. Sus clientes son los que ve en **Mis clientes** (Métricas → Por fuera → Clientes). Solo se ve con el permiso **Vincular usuarios con vendedores de GBP** (usuarios.vincular_vendedor). Nunca se escribe en GBP y cada cambio queda auditado (quién, cuándo, vendedor anterior y nuevo).
+
 ### Marcas sin stock
 
 Una marca sin ningún producto en stock no aparece en los filtros ni en los selectores de marca de ninguna pantalla. Sus productos, ventas e historial se siguen viendo; solo deja de ofrecerse como opción. Si un filtro guardado o un link ya la tiene elegida, el filtro sigue funcionando y la marca se ve tildada.

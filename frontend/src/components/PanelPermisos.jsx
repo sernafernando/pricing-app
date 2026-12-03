@@ -8,6 +8,7 @@ import ListaUsuarios from './permisos/ListaUsuarios';
 import AvatarIniciales from './permisos/AvatarIniciales';
 import ModalUsuario from './permisos/ModalUsuario';
 import RolesAdicionales from './permisos/RolesAdicionales';
+import VendedorGbp from './permisos/VendedorGbp';
 import SuscripcionesNotificaciones from './notificaciones/SuscripcionesNotificaciones';
 import { SegmentedControl, StatusPill } from './kit';
 import { contarOverrides } from '../registry/permisosAcceso';
@@ -486,6 +487,16 @@ export default function PanelPermisos() {
                     </button>
                   </div>
                 )}
+
+                <VendedorGbp
+                  key={`vendedor:${usuarioSeleccionado.id}`}
+                  usuario={usuarioSeleccionado}
+                  onGuardado={(guardado) => {
+                    const cambio = { sm_id: guardado.sm_id, vendedor: guardado.vendedor };
+                    setUsuarios((prev) => prev.map((u) => (u.id === guardado.id ? { ...u, ...cambio } : u)));
+                    setUsuarioSeleccionado((prev) => (prev?.id === guardado.id ? { ...prev, ...cambio } : prev));
+                  }}
+                />
 
                 {puedeEditarRolesAdicionales && (
                   <RolesAdicionales

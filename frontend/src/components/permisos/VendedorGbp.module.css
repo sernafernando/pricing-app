@@ -1,0 +1,36 @@
+.seccion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1, 4px);
+  margin-bottom: var(--space-3, 12px);
+}
+
+.titulo {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ayuda {
+  margin: 0;
+  font-size: var(--font-xs, 12px);
+  color: var(--text-secondary);
+}
+
+.controles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  align-items: center;
+}
+
+.select {
+  composes: selectSm from '../../styles/forms-tesla.css';
+  min-width: 200px;
+  max-width: 100%;
+}
+
+.error {
+  margin: 0;
+  font-size: var(--font-sm, 13px);
+  color: var(--tone-danger-fg);
+}

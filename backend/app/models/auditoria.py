@@ -100,6 +100,8 @@ class TipoAccion(str, enum.Enum):
     WHATSAPP_INTERNO_AGREGADO = "whatsapp_interno_agregado"
     WHATSAPP_INTERNO_EDITADO = "whatsapp_interno_editado"
     WHATSAPP_INTERNO_BORRADO = "whatsapp_interno_borrado"
+    # Pricing user <-> GBP vendedor (usuario-vendedor S1): item_id = the user's id, values {"sm_id": ...}
+    USUARIO_VENDEDOR_VINCULADO = "usuario_vendedor_vinculado"
 
 
 class Auditoria(Base):

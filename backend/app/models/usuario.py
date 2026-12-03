@@ -41,6 +41,9 @@ class Usuario(Base):
     auth_provider = Column(SQLEnum(AuthProvider), default=AuthProvider.LOCAL)
 
     activo = Column(Boolean, default=True)
+    # The GBP vendedor (company 1 `tb_salesman.sm_id`) this user is, for "mis clientes" and the WhatsApp "Míos"
+    # (usuario-vendedor S1). Linked from Admin > Usuarios; GBP is never written.
+    sm_id = Column(Integer, nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 

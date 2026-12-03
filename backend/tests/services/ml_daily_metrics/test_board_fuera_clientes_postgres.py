@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import re
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
 
+from app.api.deps import get_current_user
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.commercial_transaction import CommercialTransaction
 from app.models.tb_customer import TBCustomer
@@ -276,6 +278,34 @@ class TestClientes:
         _seed(db)
         assert _client(conn, monkeypatch, NO_FUERA).get(CLIENTES, params=SEPTIEMBRE).status_code == 403
         assert client.get(CLIENTES, params={**SEPTIEMBRE, "canal": "ml"}).status_code == 422
+
+    def test_mis_clientes_are_those_whose_effective_vendedor_is_the_user_s(self, conn, db, monkeypatch, client):
+        """usuario-vendedor S3: `mios` keeps the customers whose effective vendedor (GBP's person, else the one
+        assigned in Pricing) is the logged user's linked vendedor; a user with none linked has no customers."""
+        _seed(db)
+        db.execute(
+            text(
+                "INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES (1, 10, 'Vendedor ML'), (1, 5, 'Vendedora Uno')"
+            )
+        )
+        db.execute(text("UPDATE tb_customer SET sm_id = 10 WHERE cust_id = 100"))
+        db.execute(text("INSERT INTO cliente_vendedor (cust_id, sm_id) VALUES (100, 5)"))
+
+        def como(sm_id):
+            c = _client(conn, monkeypatch)
+            c.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+                id=7, es_superadmin=False, activo=True, _permisos_cache=set(PERMISOS), sm_id=sm_id
+            )
+            return c
+
+        assert set(_by_code(_get(como(5), CLIENTES, mios="true", **SEPTIEMBRE))) == {"100"}
+        assert _get(como(6), CLIENTES, mios="true", **SEPTIEMBRE)["rows"] == []
+        assert _get(como(None), CLIENTES, mios="true", **SEPTIEMBRE)["rows"] == []
+        # A GBP person as the customer's vendedor counts too.
+        db.execute(text("UPDATE tb_customer SET sm_id = 6 WHERE cust_id = 100"))
+        assert set(_by_code(_get(como(6), CLIENTES, mios="true", **SEPTIEMBRE))) == {"100"}
+        # Without `mios` every customer is there, whoever asks.
+        assert set(_by_code(_get(como(None), CLIENTES, **SEPTIEMBRE))) == {"100", "200"}
 
 
 class TestComprasDelCliente:

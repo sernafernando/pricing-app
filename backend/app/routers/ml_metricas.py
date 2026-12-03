@@ -1392,6 +1392,9 @@ def get_board_clientes(
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
+    mios: bool = Query(
+        False, description="Solo los clientes cuyo vendedor efectivo es el vendedor GBP vinculado al usuario"
+    ),
 ) -> ClientesResponse:
     """The "Clientes" view of Ventas por fuera (vpf-vendedores-multi PR2, Daniela D1; L5, L6, L9), read-only: one row
     per customer of the fuera lines the board keeps under the same filters and permissions -- units net of returns,
@@ -1402,7 +1405,8 @@ def get_board_clientes(
     vendedor (PR3: GBP's first, then ours kept in Pricing, each with its source). Cost, Total Gauss and markup on the
     board's `costo` basis are sent ONLY with the por fuera profit view (`ventas_fuera.ver_ganancia`): without it the
     keys are absent. Consumidor final is no customer: its documents are counted apart. It reads the por fuera lines
-    only (canal=fuera, or todo); 422 with canal=ml."""
+    only (canal=fuera, or todo); 422 with canal=ml. `mios`: only the user's customers ("mis clientes": their effective
+    vendedor is the GBP vendedor linked to the user in Admin > Usuarios)."""
     if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
     tp_solo = _tp_solo_of(tp_solo, db, current_user)
@@ -1418,6 +1422,18 @@ def get_board_clientes(
     def cust_id(codigo: Optional[str]) -> Optional[int]:
         return int(codigo) if codigo and codigo.strip().isdigit() else None
 
+    if mios:
+        # "Mis clientes" (usuario-vendedor S3): the customer's effective vendedor (GBP's person, else the one assigned
+        # in Pricing) is the user's linked GBP vendedor. A user with none linked has none.
+        propio = current_user.sm_id
+        rows = [
+            r
+            for r in rows
+            if propio is not None
+            and (d := datos.get(cust_id(r.codigo))) is not None
+            and d.vendedor is not None
+            and d.vendedor.sm_id == propio
+        ]
     return ClientesResponse(
         rows=[
             _cliente_row(r, fichas.get(cust_id(r.codigo)), datos.get(cust_id(r.codigo)), today, can_see_margin)
