@@ -147,4 +147,17 @@ describe('WhatsappNumeros', () => {
     await userEvent.click(screen.getByRole('tab', { name: /Prospectos/ }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
+
+  it('with whatsapp.config alone: only the Internos tab, to mark and edit internal numbers', async () => {
+    perms.granted = ['whatsapp.config'];
+    render(<WhatsappNumeros />);
+    expect(await screen.findByText('+5491100000008')).toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Internos1']);
+    expect(api.get).toHaveBeenCalledWith('/whatsapp/numeros-para-vincular', {
+      params: { estado: 'interno', q: undefined, limit: 50, offset: 0 },
+    });
+    expect(screen.getByRole('button', { name: 'Marcar como interno +5491100000008' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Vincular|^Prospecto|^Descartar/ })).toBeNull();
+    expect(await screen.findByRole('table', { name: 'Lista de números internos' })).toBeInTheDocument();
+  });
 });

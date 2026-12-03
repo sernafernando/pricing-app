@@ -201,8 +201,11 @@ function ListaInternos({ guardar, version, ocupado }) {
 export default function WhatsappNumeros() {
   const { tienePermiso } = usePermisos();
   const puedeConfigurar = tienePermiso('whatsapp.config');
+  const puedeVincular = tienePermiso('whatsapp.vincular');
+  // With whatsapp.config alone only the Internos tab is reachable (the backend answers only that one).
+  const tabs = puedeVincular ? TABS : TABS.filter((t) => t.key === 'interno');
   const baseId = useId();
-  const [tab, setTab] = useState('pendiente');
+  const [tab, setTab] = useState(tabs[0].key);
   const [q, setQ] = useState('');
   const buscado = useDebounce(q.trim(), 300);
   const [offset, setOffset] = useState(0);
@@ -239,8 +242,8 @@ export default function WhatsappNumeros() {
   const flechasTabs = (event) => {
     const paso = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
     if (!paso) return;
-    const i = TABS.findIndex((t) => t.key === tab);
-    elegirTab(TABS[(i + paso + TABS.length) % TABS.length].key);
+    const i = tabs.findIndex((t) => t.key === tab);
+    elegirTab(tabs[(i + paso + tabs.length) % tabs.length].key);
   };
 
   const guardar = async (pedido, mensaje) => {
@@ -281,6 +284,7 @@ export default function WhatsappNumeros() {
     );
     const out = [];
     if (n.estado === 'interno') return out;
+    if (!puedeVincular) return puedeConfigurar && n.sugerido_interno ? [boton('Marcar como interno', () => marcarInterno(n))] : out;
     if (n.estado !== 'no_cliente') out.push(boton('Vincular', () => setAbierto(abierto === n.chat_id ? null : n.chat_id)));
     if (n.estado === 'pendiente') out.push(boton('Prospecto', () => estado(n, 'prospecto', `${tel} marcado como prospecto`)));
     if (n.estado !== 'no_cliente') out.push(boton('Descartar', () => estado(n, 'no_cliente', `${tel} descartado`), 'danger'));
@@ -305,7 +309,7 @@ export default function WhatsappNumeros() {
 
       <div className={styles.barra}>
         <div role="tablist" aria-label="Estado del chat" className={styles.tablist} onKeyDown={flechasTabs}>
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.key}
               id={`${baseId}-${t.key}`}

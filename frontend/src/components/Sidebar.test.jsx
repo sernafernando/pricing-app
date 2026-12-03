@@ -77,6 +77,21 @@ describe('Sidebar — Publicaciones ML entry (go-live)', () => {
     expect(document.querySelector('a[href="/productos"]')).toBeNull();
   });
 
+  it.each([['whatsapp.vincular'], ['whatsapp.config']])('lists "Números para vincular" with %s alone', async (permiso) => {
+    holds(permiso);
+    await renderMenu();
+    await userEvent.click(screen.getByRole('button', { name: /Operaciones/ }));
+    expect(screen.getByRole('link', { name: /^Números para vincular\s*Nuevo$/ })).toHaveAttribute('href', '/whatsapp/numeros');
+  });
+
+  it('hides "Números para vincular" without a WhatsApp permission', async () => {
+    holds('clientes.ver');
+    await renderMenu();
+    await userEvent.click(screen.getByRole('button', { name: /Operaciones/ }));
+    expect(screen.getByRole('link', { name: 'Clientes' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Números para vincular/ })).not.toBeInTheDocument();
+  });
+
   it('hides "Publicaciones ML" without productos.ver or ml_ops.ver', async () => {
     holds('ml_metricas.ver');
     await renderMenu();
