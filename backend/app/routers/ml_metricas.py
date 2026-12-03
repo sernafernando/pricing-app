@@ -1463,6 +1463,18 @@ def _hoy_contacto() -> date:
     return board.today_business()
 
 
+# Contact is the whole history: a scoped PM's visibility of a customer is checked over every date since this one.
+HISTORIA_CONTACTO_DESDE = date(2000, 1, 1)
+
+
+def _cliente_en_alcance(db: Session, f: board.BoardFilter, scope_pairs: List[Tuple[str, str]], cliente: str) -> bool:
+    """Whether a scoped PM sees `cliente`: it has a fuera purchase in the PM's scope on any date (the same lines and
+    scope /board/clientes/compras applies, over the whole history instead of the period)."""
+    historia = replace(f, date_from=HISTORIA_CONTACTO_DESDE, date_to=_hoy_contacto())
+    with board.Board(db, historia, scope_pairs=scope_pairs) as b:
+        return bool(b.fuera_compras_cliente(cliente))
+
+
 @router.get("/board/clientes/llamadas", response_model=LlamadasClienteResponse)
 def get_board_cliente_llamadas(
     cliente: str = Query(
@@ -1471,6 +1483,7 @@ def get_board_cliente_llamadas(
     f: board.BoardFilter = Depends(board_filter_tp),
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
 ) -> LlamadasClienteResponse:
     """A customer's Anura calls and last contact for the customer detail of the "Clientes" view (anura-etapa1 S3, S6;
     Daniela D4b), behind the same gates as that view (`board_filter_tp`: canal validated, `_fuera_gate` 403s
@@ -1478,11 +1491,16 @@ def get_board_cliente_llamadas(
     answered, duration, the internal account, recorded), and the last contact by call or WhatsApp with the days since.
     Calls are linked by the customer's phones (GBP's and ours). A customer without a GBP code has none. No number or
     name is returned. Por fuera only, like /board/clientes/compras: 422 without canal or with canal=ml, so the ML
-    permission alone never reads a customer's calls. The period filters do not apply: contact is the whole history."""
+    permission alone never reads a customer's calls. The period filters do not apply: contact is the whole history.
+    PM visibility as in /board/clientes/compras (`_viewer`): a PM with a brand scope sees the calls only of a customer
+    that bought something in that scope (any date); otherwise the answer is empty, as its purchases would be."""
     if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
     codigo = cliente[2:] if cliente.startswith("c:") else ""
     if not codigo.strip().isdigit():
+        return LlamadasClienteResponse(llamadas=[])
+    _, scope_pairs = _viewer(db, current_user, _tp_solo_of(tp_solo, db, current_user), f.canal)
+    if scope_pairs is not None and not _cliente_en_alcance(db, f, scope_pairs, cliente):
         return LlamadasClienteResponse(llamadas=[])
     datos = contacto_cliente.contacto(db, int(codigo), hoy=_hoy_contacto())
     return LlamadasClienteResponse(

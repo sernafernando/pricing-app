@@ -87,6 +87,52 @@ def test_the_calls_and_last_contact_of_a_customer(client, admin_auth_headers, db
     assert "1123456789" not in resp.text
 
 
+VACIO = {"llamadas": [], "ultimo_contacto": None, "ultimo_contacto_canal": None, "dias_sin_contacto": None}
+
+
+@pytest.mark.usefixtures("cliente_con_llamada")
+def test_a_pm_without_the_customer_in_scope_sees_no_calls(client, admin_auth_headers, db, rol_admin, monkeypatch):
+    # Same PM visibility as /board/clientes/compras: a scoped PM whose brands the customer never bought sees nothing.
+    _grant(db, rol_admin, FUERA)
+    monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [("MARCAX", "CATX")])
+    vistos: list = []
+
+    def compras(self, cliente):
+        vistos.append((cliente, self.scope_pairs, self.f.date_from))
+        return []
+
+    monkeypatch.setattr(ml_metricas.board.Board, "fuera_compras_cliente", compras)
+
+    resp = client.get(URL, params={"canal": "fuera", "cliente": "c:100"}, headers=admin_auth_headers)
+
+    assert resp.status_code == 200
+    assert resp.json() == VACIO
+    # Asked over the whole history, with the caller's scope.
+    assert vistos == [("c:100", [("MARCAX", "CATX")], ml_metricas.HISTORIA_CONTACTO_DESDE)]
+
+
+@pytest.mark.usefixtures("cliente_con_llamada")
+def test_a_pm_with_an_empty_scope_sees_no_calls(client, admin_auth_headers, db, rol_admin, monkeypatch):
+    # The real Board query over the whole history, failing closed on an empty scope.
+    _grant(db, rol_admin, FUERA)
+    monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [])
+    resp = client.get(URL, params={"canal": "fuera", "cliente": "c:100"}, headers=admin_auth_headers)
+    assert resp.status_code == 200
+    assert resp.json() == VACIO
+
+
+@pytest.mark.usefixtures("cliente_con_llamada")
+def test_a_pm_with_the_customer_in_scope_sees_its_calls(client, admin_auth_headers, db, rol_admin, monkeypatch):
+    _grant(db, rol_admin, FUERA)
+    monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [("MARCAX", "CATX")])
+    monkeypatch.setattr(ml_metricas.board.Board, "fuera_compras_cliente", lambda self, cliente: [object()])
+
+    resp = client.get(URL, params={"canal": "fuera", "cliente": "c:100"}, headers=admin_auth_headers)
+
+    assert resp.status_code == 200
+    assert [c["duracion_seg"] for c in resp.json()["llamadas"]] == [125]
+
+
 @pytest.mark.parametrize("cliente", ["n:CONSUMIDOR", "c:abc"])
 def test_a_customer_without_a_gbp_code_has_no_calls(client, admin_auth_headers, db, rol_admin, cliente):
     _grant(db, rol_admin, FUERA)
