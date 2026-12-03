@@ -20,6 +20,7 @@ from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.venta_fuera_pdf import (
+    VentaFueraCodigoMapeo,
     VentaFueraLineaOverride,
     VentaFueraOperacion,
     VentaFueraOperacionLinea,
@@ -57,6 +58,7 @@ TABLAS_VIVO = [
     VentaFueraOperacion.__table__,
     VentaFueraOperacionLinea.__table__,
     VentaFueraLineaOverride.__table__,
+    VentaFueraCodigoMapeo.__table__,
 ]
 
 
@@ -88,7 +90,7 @@ def sesion(engine: Engine) -> Iterator[Session]:
     with engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE ventas_fuera_operacion_lineas, ventas_fuera_operaciones, ventas_fuera_linea_overrides,"
+                "TRUNCATE ventas_fuera_operacion_lineas, ventas_fuera_operaciones, ventas_fuera_linea_overrides, ventas_fuera_codigo_mapeos,"
                 " ventas_fuera_pdf_cargas, tb_item_transactions, tb_commercial_transactions, tb_item, productos_erp,"
                 " tipo_cambio, tb_item_cost_list_history, costo_si_pasos, combo_componentes, tb_document_file,"
                 " tb_salesman, tb_customer, vendedores_excluidos, tb_item_transaction_details, tb_cur_exch_history"
@@ -422,3 +424,73 @@ def test_the_worker_loads_the_last_days_and_never_before_the_live_start(
     assert VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 3)).run(_ctx()).detail["desde"] == "2026-10-01"
     (registrado,) = [h for h in REGISTRY if h.name == "ventas_fuera.gbp_vivo"]
     assert (registrado.interval.total_seconds(), registrado.channels) == (300, ())
+
+
+def test_a_hand_typed_gbp_line_gets_its_product_like_a_pdf_line(engine: Engine, db: Session) -> None:
+    """A GBP manual item (no item id) is resolved by the PDF lines' resolver: a remembered mapping, or the article's
+    first word as a product code; it then has the product's costo SI. Unresolved, it stays sin producto at cost 0."""
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_codigo_mapeos (clave, item_id) VALUES ('a:NOTEBOOK ARMADA A MEDIDA', :i)",
+        i=NB,
+    )
+    ct, (por_prefijo, por_mapeo, suelta) = _doc(
+        engine,
+        [
+            {"item": None, "precio": "9000", "desc": f"C{MOUSE} mouse inalambrico"},
+            {"item": None, "precio": "30000", "desc": "Notebook armada a medida"},
+            {"item": None, "precio": "500", "desc": "Servicio Tecnico"},
+        ],
+    )
+
+    _cargar(db)
+
+    op = _op(db, ct)
+    assert [(ln.it_transaction, ln.item_id, ln.item_origen, ln.precio_costo) for ln in op.lineas] == [
+        (por_prefijo, MOUSE, "prefijo", MOUSE_ARS),
+        (por_mapeo, NB, "mapeo", NB_ARS),
+        (suelta, None, None, 0),
+    ]
+
+
+def test_a_manual_cost_on_a_hand_typed_pdf_line_follows_the_gbp_line_of_the_same_article(
+    engine: Engine, db: Session
+) -> None:
+    """L0212-gbp-12: the PDF line had no code nor product (a manual item, "(Manual)" mark); of the two GBP lines typed
+    by hand with that quantity, the one with the same article takes its manual cost."""
+    ct, (_, servicio, _flete) = _doc(
+        engine,
+        [
+            {"item": NB},
+            {"item": None, "qty": "3", "precio": "2000", "desc": "Servicio Tecnico"},
+            {"item": None, "qty": "3", "precio": "100", "desc": "Flete"},
+        ],
+        numero=4400,
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_pdf_cargas (id, empresa, desde, hasta, documentos, reemplazados, avisos)"
+        " VALUES (1, 'GRUPO GAUSS SRL', '2026-10-01', '2026-10-31', 1, 0, '[]')",
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operaciones (id, carga_id, empresa, vendedor, cliente, tipo, letra, punto_venta,"
+        " numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES (1, 1, 'GRUPO GAUSS SRL',"
+        " 'Carla Ejempl', 'Cliente Ejemplo SA', 'Fc', 'A', 3, 4400, '2026-10-05', 1, 0, 1, 0)",
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operacion_lineas (operacion_id, renglon, codigo, articulo, cantidad, moneda,"
+        " precio, precio_costo, precio_costo_pp) VALUES (1, 5, NULL, 'Servicio Tecnico (Manual)', 3, 'ARS', 6000, 0, 0)",
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_linea_overrides (empresa, tipo, letra, punto_venta, numero, renglon, costo_unitario,"
+        " articulo, cantidad, precio, estado) VALUES ('GRUPO GAUSS SRL', 'Fc', 'A', 3, 4400, 5, 1000,"
+        " 'SERVICIO TECNICO ', 3, 6000, 'aplicado')",
+    )
+
+    _cargar(db)
+
+    linea = {ln.it_transaction: ln for ln in _op(db, ct).lineas}[servicio]
+    assert (linea.precio_costo, linea.override_estado) == (Decimal("3000.00"), "aplicado")

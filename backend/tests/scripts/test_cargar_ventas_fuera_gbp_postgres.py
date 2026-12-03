@@ -70,7 +70,7 @@ def _origenes(db: Session) -> list[tuple[str, str]]:
 
 def test_the_dry_run_compares_with_the_board_and_writes_nothing(engine: Engine, db: Session, capsys) -> None:
     _pdf_tn(engine)
-    _doc(engine, [{"item": NB, "qty": "2", "precio": "30000"}])
+    _doc(engine, [{"item": NB, "qty": "2", "precio": "30000"}, {"item": None, "precio": "500", "desc": "Servicio"}])
 
     plan = vivo.planificar(db, DESDE, HASTA)
     comparacion = script.comparar(db, plan, DESDE, HASTA)
@@ -81,8 +81,9 @@ def test_the_dry_run_compares_with_the_board_and_writes_nothing(engine: Engine, 
         comparacion.vivo[("2026-10", "Carla Ejemplo Vendedora")],
     )
     assert (tablero.documentos, tablero.venta_sin_iva, tablero.costo_d) == (1, Decimal("1000"), Decimal("426.000"))
-    assert (en_vivo.documentos, en_vivo.unidades, en_vivo.venta_sin_iva) == (1, Decimal("2"), Decimal("60000"))
+    assert (en_vivo.documentos, en_vivo.unidades, en_vivo.venta_sin_iva) == (1, Decimal("3"), Decimal("60500"))
     assert en_vivo.costo_d == 2 * NB_ARS * Decimal("1.065")
+    assert (tablero.total_gauss, en_vivo.total_gauss) == (Decimal("574.000"), Decimal("60000") - en_vivo.costo_d)
     salida = capsys.readouterr().out
     assert "PDF operations to retire (outside the por fuera scope): 1, 1,000.00 sin IVA" in salida
     assert _origenes(db) == [("pdf", "VENDEDOR TN")]

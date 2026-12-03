@@ -1,9 +1,9 @@
-"""Migration `20261212_ventas_fuera_operaciones_gbp` (odd/tasks/metricas-fuera-gbp-en-vivo.md T1): every existing
+"""Migration `20261222_ventas_fuera_operaciones_gbp` (odd/tasks/metricas-fuera-gbp-en-vivo.md T1): every existing
 operation stays a PDF one ('pdf'), a GBP operation needs no upload (`carga_id` nullable) and its GBP keys are unique,
 and the downgrade restores the previous schema.
 
 Runs the migration on a throwaway schema with bare stand-ins of the two tables. The chain test needs
-`20261211_clientes_contacto_vendedor` (PR #2456) in the tree. Invented data.
+`20261221_ventas_fuera_editar_costo_permiso` (PR #2458) in the tree. Invented data.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from tests.services.sell._schema import throwaway_schema
 pytestmark = pytest.mark.postgres
 
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_REVISION = "20261212_ventas_fuera_operaciones_gbp"
+_REVISION = "20261222_ventas_fuera_operaciones_gbp"
 _PATH = os.path.join(_BACKEND_ROOT, "alembic", "versions", f"{_REVISION}.py")
 _STUBS = [
     "CREATE TABLE ventas_fuera_operaciones (id SERIAL PRIMARY KEY, carga_id INTEGER NOT NULL, numero INTEGER)",
@@ -73,9 +73,9 @@ def engine() -> Iterator[Engine]:
         yield eng
 
 
-def test_the_revision_chains_on_clientes_contacto_vendedor_and_is_the_single_head() -> None:
+def test_the_revision_chains_on_ventas_fuera_editar_costo_permiso_and_is_the_single_head() -> None:
     scripts = _scripts()
-    assert scripts.get_revision(_REVISION).down_revision == "20261211_clientes_contacto_vendedor"
+    assert scripts.get_revision(_REVISION).down_revision == "20261221_ventas_fuera_editar_costo_permiso"
     assert scripts.get_heads() == [_REVISION]
 
 

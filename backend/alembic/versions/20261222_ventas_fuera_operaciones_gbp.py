@@ -1,7 +1,7 @@
 """ventas_fuera_operaciones / _lineas: operations loaded live from GBP (origen 'gbp') next to the PDF ones
 
-Revision ID: 20261212_ventas_fuera_operaciones_gbp
-Revises: 20261211_clientes_contacto_vendedor (PR #2456; merge order #2452 -> #2448 -> #2456 -> this)
+Revision ID: 20261222_ventas_fuera_operaciones_gbp
+Revises: 20261221_ventas_fuera_editar_costo_permiso (PR #2458; merge order #2448 -> #2450 -> #2456 -> #2458 -> this)
 Create Date: 2026-12-03
 
 Live-GBP study §10 slice 3: the por fuera operations are filled from the GBP mirror by the live loader
@@ -22,8 +22,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20261212_ventas_fuera_operaciones_gbp"
-down_revision: Union[str, None] = "20261211_clientes_contacto_vendedor"
+revision: str = "20261222_ventas_fuera_operaciones_gbp"
+down_revision: Union[str, None] = "20261221_ventas_fuera_editar_costo_permiso"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

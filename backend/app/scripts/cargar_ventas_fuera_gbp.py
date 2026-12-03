@@ -31,7 +31,7 @@ from typing import Any, Optional
 backend_dir = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_dir))
 
-from sqlalchemy import delete, func, insert, select, text  # noqa: E402
+from sqlalchemy import case, delete, func, insert, select, text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.models.venta_fuera_pdf import (  # noqa: E402
@@ -53,12 +53,15 @@ class Cifras:
     unidades: Decimal = CERO
     venta_sin_iva: Decimal = CERO
     costo_d: Decimal = CERO
+    total_gauss: Decimal = CERO  # the board's: lines with a cost only (S8)
     recargo: Decimal = CERO
 
-    def sumar(self, unidades: Decimal, venta: Decimal, costo: Decimal) -> None:
+    def sumar(self, unidades: Decimal, venta: Decimal, costo: Decimal, total_gauss: Optional[Decimal] = None) -> None:
+        """`costo`: Costo D (0 = unknown); `total_gauss` defaults to venta - costo for a line with a cost."""
         self.unidades += unidades
         self.venta_sin_iva += venta
         self.costo_d += costo
+        self.total_gauss += (venta - costo if costo else CERO) if total_gauss is None else total_gauss
 
 
 @dataclass
@@ -76,7 +79,7 @@ def _mes(fecha: date) -> str:
 def comparar(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> Comparacion:
     """The board's por fuera figures (every stored operation of the range) against the plan's (Costo D on the cost)."""
     comparacion = Comparacion()
-    for fecha, vendedor, op_id, recargo, unidades, venta, costo in db.execute(
+    for fecha, vendedor, op_id, recargo, unidades, venta, costo, total_gauss in db.execute(
         select(
             OP.c.fecha,
             OP.c.vendedor,
@@ -85,6 +88,9 @@ def comparar(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> C
             func.coalesce(func.sum(LN.c.cantidad), 0),
             func.coalesce(func.sum(LN.c.precio), 0),
             func.coalesce(func.sum(LN.c.precio_costo), 0),
+            func.coalesce(
+                func.sum(case((LN.c.precio_costo != 0, LN.c.precio - LN.c.precio_costo * COSTO_D_FACTOR), else_=0)), 0
+            ),
         )
         .select_from(OP.outerjoin(LN, LN.c.operacion_id == OP.c.id))
         .where(OP.c.fecha.between(desde, hasta))
@@ -93,7 +99,7 @@ def comparar(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> C
         cifras = comparacion.tablero[(_mes(fecha), vendedor)]
         cifras.documentos += 1
         cifras.recargo += Decimal(recargo)
-        cifras.sumar(Decimal(unidades), Decimal(venta), Decimal(costo) * COSTO_D_FACTOR)
+        cifras.sumar(Decimal(unidades), Decimal(venta), Decimal(costo) * COSTO_D_FACTOR, Decimal(total_gauss))
     for doc in plan.ok:
         cifras = comparacion.vivo[(_mes(doc.fecha), doc.vendedor)]
         cifras.documentos += 1
@@ -132,13 +138,13 @@ def overrides_en_juego(db: Session, plan: operaciones.Plan) -> int:
 def _fila(cifras: Cifras) -> str:
     return (
         f"{cifras.documentos:>6} {cifras.unidades:>10.0f} {cifras.venta_sin_iva:>18,.2f} {cifras.costo_d:>18,.2f}"
-        f" {cifras.recargo:>14,.2f}"
+        f" {cifras.total_gauss:>18,.2f} {cifras.recargo:>14,.2f}"
     )
 
 
 def imprimir(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> None:
     comparacion = comparar(db, plan, desde, hasta)
-    cabecera = f"{'mes':<8} {'vendedor':<26} {'origen':<8} {'docs':>6} {'unidades':>10} {'venta sin IVA':>18} {'costo D':>18} {'recargo':>14}"
+    cabecera = f"{'mes':<8} {'vendedor':<26} {'origen':<8} {'docs':>6} {'unidades':>10} {'venta sin IVA':>18} {'costo D':>18} {'total Gauss':>18} {'recargo':>14}"
     print(cabecera)
     for mes, vendedor in sorted(set(comparacion.tablero) | set(comparacion.vivo)):
         for origen, tabla in (("tablero", comparacion.tablero), ("vivo", comparacion.vivo)):
@@ -151,7 +157,7 @@ def imprimir(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> N
                 if m == mes:
                     total.documentos += c.documentos
                     total.recargo += c.recargo
-                    total.sumar(c.unidades, c.venta_sin_iva, c.costo_d)
+                    total.sumar(c.unidades, c.venta_sin_iva, c.costo_d, c.total_gauss)
             print(f"{mes:<8} {'TOTAL':<26} {origen:<8} {_fila(total)}")
     estados: dict[str, list[operaciones.DocumentoGbp]] = defaultdict(list)
     for d in plan.excluidos:

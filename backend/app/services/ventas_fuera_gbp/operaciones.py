@@ -48,7 +48,7 @@ from app.services.ventas_fuera_gbp.lineas import filas_de_documento
 from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP
 from app.services.ventas_fuera_pdf.costo_erp import costos_unitarios
 from app.services.ventas_fuera_pdf.overrides import APLICADO, aplicar_en_carga
-from app.services.ventas_fuera_pdf.resolucion import ORIGEN_CODIGO
+from app.services.ventas_fuera_pdf.resolucion import ORIGEN_CODIGO, resolver
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,8 @@ class LineaGbp:
     precio: Decimal
     precio_eligible: Decimal  # Σ own amount of the GBP lines it folds (the post-write guard compares with it)
     costo: Optional[Decimal] = None  # signed Precio Costo (no Costo D); None = unknown
+    item_origen: Optional[str] = None
+    es_combo: bool = False  # a combo with its components: costed by them, never resolved
 
 
 @dataclass
@@ -252,10 +254,28 @@ def _armar_lineas(doc: DocumentoGbp, lineas: list[Any], costos: dict) -> None:
                 precio=_centavos(signo * fila.monto_total),
                 precio_eligible=signo * fila.monto_total,
                 costo=None if fila.costo_total is None else _centavos(signo * Decimal(fila.costo_total)),
+                item_origen=None if linea.item_id is None else ORIGEN_CODIGO,
+                es_combo=bool(fila.componentes),
             )
         )
     if not doc.lineas:
         doc.estado = SIN_VENTA
+
+
+def _resolver_productos(db: Session, documentos: list[DocumentoGbp]) -> None:
+    """A GBP line typed by hand (no item) gets its product as a PDF line does (`resolucion.resolver`: remembered
+    mapping, then the article's first word as a code) and then its costo SI. A combo with its components keeps its
+    rule (costed by them)."""
+    sueltas = [(d, ln) for d in documentos for ln in d.lineas if ln.item_id is None and not ln.es_combo]
+    if not sueltas:
+        return
+    productos = resolver(db, [(ln.codigo, ln.articulo) for _, ln in sueltas])
+    resueltas = [(d, ln, r) for d, ln in sueltas if (r := productos.get((ln.codigo, ln.articulo))) is not None]
+    costos = costos_unitarios(db, {(r.item_id, d.fecha) for d, _, r in resueltas})
+    for d, ln, r in resueltas:
+        ln.item_id, ln.item_origen = r.item_id, r.origen
+        unitario = costos.get((r.item_id, d.fecha))
+        ln.costo = None if unitario is None else _centavos(unitario * ln.cantidad)
 
 
 def _posibles_dobles(documentos: list[DocumentoGbp]) -> list[tuple[int, int]]:
@@ -301,6 +321,7 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
             _armar_lineas(d, por_ct[d.ct_transaction], costos)
         else:
             d.estado = SIN_VENTA
+    _resolver_productos(db, [d for d in a_armar if d.estado == OK])
     plan = Plan(documentos)
     plan.posibles_dobles = _posibles_dobles(documentos)
     for d in plan.excluidos:
@@ -344,7 +365,7 @@ def _nueva_linea(ln: LineaGbp) -> VentaFueraOperacionLinea:
         renglon=ln.renglon,
         codigo=ln.codigo,
         item_id=ln.item_id,
-        item_origen=None if ln.item_id is None else ORIGEN_CODIGO,
+        item_origen=ln.item_origen,
         articulo=ln.articulo,
         cantidad=ln.cantidad,
         moneda="ARS",
@@ -378,7 +399,7 @@ def _sincronizar_lineas(op: VentaFueraOperacion, doc: DocumentoGbp) -> bool:
             nuevas.append(actual)
             continue
         if actual.item_origen != "manual" and actual.item_id != ln.item_id:
-            actual.item_id, actual.item_origen = ln.item_id, None if ln.item_id is None else ORIGEN_CODIGO
+            actual.item_id, actual.item_origen = ln.item_id, ln.item_origen
             actual.precio_costo = CERO if ln.costo is None else ln.costo
             cambio = True
         elif actual.cantidad != ln.cantidad or (actual.precio_costo == 0 and ln.costo):
@@ -398,7 +419,7 @@ def _sincronizar_lineas(op: VentaFueraOperacion, doc: DocumentoGbp) -> bool:
 
 def _llevar_overrides(db: Session, pdf: VentaFueraOperacion, lineas: list[VentaFueraOperacionLinea]) -> None:
     """The manual fixes of a PDF operation the GBP one replaces follow their line (L0212-gbp-12): each one moves to the
-    only GBP line of the document with the same code and quantity, and takes that line as its snapshot. A fix with no
+    GBP line of the same sold thing (`_linea_gbp_de`) and takes that line as its snapshot. A fix with no
     such line keeps its row and renglon (`aplicar_en_carga` then flags it 'revisar' when it does not match)."""
     por_renglon = {ln.renglon: ln for ln in pdf.lineas}
     overrides = db.scalars(
@@ -415,15 +436,41 @@ def _llevar_overrides(db: Session, pdf: VentaFueraOperacion, lineas: list[VentaF
         origen = por_renglon.get(override.renglon)
         if origen is None:
             continue
-        candidatas = [ln for ln in lineas if ln.codigo == origen.codigo and ln.cantidad == origen.cantidad]
-        if len(candidatas) != 1 or (candidatas[0].renglon in usados and candidatas[0].renglon != override.renglon):
+        destino = _linea_gbp_de(origen, lineas)
+        if destino is None or (destino.renglon in usados and destino.renglon != override.renglon):
             continue
-        destino = candidatas[0]
         usados.discard(override.renglon)
         usados.add(destino.renglon)
         override.renglon = destino.renglon
         override.codigo, override.articulo = destino.codigo, destino.articulo
         override.cantidad, override.precio = destino.cantidad, destino.precio
+
+
+def _articulo(texto: Optional[str]) -> str:
+    """An article as both sources print it: case, spaces and the PDF's "(Manual)" mark aside."""
+    return " ".join(re.sub(r"\(manual\)", " ", texto or "", flags=re.IGNORECASE).split()).upper()
+
+
+def _linea_gbp_de(pdf: VentaFueraOperacionLinea, lineas: list[VentaFueraOperacionLinea]):
+    """The GBP line of the same sold thing as a PDF line: same quantity and, in this order, the first rule that leaves
+    exactly ONE line: same product; same code; same article (the PDF cuts long names, so one may start the other); for
+    a PDF line with no code, the only GBP line typed by hand. None when no rule is unique."""
+    misma_cantidad = [ln for ln in lineas if ln.cantidad == pdf.cantidad]
+    articulo = _articulo(pdf.articulo)
+    reglas = (
+        lambda ln: pdf.item_id is not None and ln.item_id == pdf.item_id,
+        lambda ln: bool(pdf.codigo) and ln.codigo == pdf.codigo,
+        lambda ln: (
+            bool(articulo)
+            and (_articulo(ln.articulo).startswith(articulo) or articulo.startswith(_articulo(ln.articulo)))
+        ),
+        lambda ln: not pdf.codigo and ln.codigo is None and ln.item_origen != ORIGEN_CODIGO,
+    )
+    for regla in reglas:
+        candidatas = [ln for ln in misma_cantidad if regla(ln)]
+        if len(candidatas) == 1:
+            return candidatas[0]
+    return None
 
 
 def aplicar(db: Session, plan: Plan, desde: date, hasta: date) -> Resultado:
