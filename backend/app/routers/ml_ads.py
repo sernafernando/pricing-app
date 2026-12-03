@@ -15,6 +15,11 @@ writes are the brand contributions the team loads.
   without activity reads zero; one never fetched is absent). Each campaign and the totals also carry `contribution`
   (what the Display brand contributions cover of the range: the campaign's own plus its share of whole-account ones)
   and `net` (`cost - contribution`).
+- `GET /ml-ads/cupones`: the Cupones tab — coupon discount lines (`type=coupon`) whose Buenos Aires
+  accreditation day falls in `[desde, hasta]`, grouped by `agrupar` (`cupon` = `meli_campaign`|
+  `tienda` = current official store of the MLA|`mla`|`campania`), summing `amount_seller`,
+  `amount_total`, distinct sales and units once per `(order_id, item_index)`. Report only; does not change
+  Métricas.
 - `GET /ml-ads/campaigns`: every catalogued Product Ads campaign with its Product Ads brand contributions, its cost in
   the range (ml-ads-brand-contribution S8) and what those contributions cover of it (ml-ads-contribution-redesign S6).
   `GET /ml-ads/contributions/preview` answers what a contribution would cover, taking the create body as its query.
@@ -49,7 +54,7 @@ from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.usuario import Usuario
-from app.services.ml_ads import contributions, read
+from app.services.ml_ads import contributions, cupones, read
 from app.services.ml_ads.iva import amount_without_iva
 
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
@@ -198,6 +203,26 @@ class AccountLevelOut(BaseModel):
     coverage: CoverageOut
     display: DisplayOut
     brand: BrandOut
+
+
+class CuponesGrupoOut(BaseModel):
+    key: str
+    label: str
+    amount_seller: float
+    amount_total: float
+    ventas: int
+    unidades: int
+
+
+class CuponesReportOut(BaseModel):
+    desde: date
+    hasta: date
+    agrupar: Literal["cupon", "tienda", "mla", "campania"]
+    amount_seller: float
+    amount_total: float
+    ventas: int
+    unidades: int
+    grupos: list[CuponesGrupoOut]
 
 
 # ── Parsing ──────────────────────────────────────────────────────
@@ -384,6 +409,41 @@ def get_display(w: Window = Depends(window), db: Session = Depends(get_db)) -> D
             for c in got.campaigns
         ],
         daily=[DisplayDayOut(day=d.day, cost=_money(d.cost)) for d in got.daily],
+    )
+
+
+@router.get("/cupones", response_model=CuponesReportOut)
+def get_cupones(
+    desde: date = Query(..., description="Sale day from (accreditation)"),
+    hasta: date = Query(..., description="Sale day to (accreditation)"),
+    agrupar: Literal["cupon", "tienda", "mla", "campania"] = Query("cupon"),
+    db: Session = Depends(get_db),
+) -> CuponesReportOut:
+    """Cupones tab: spend on seller coupon lines (`type=coupon`) in the range, grouped as asked. Report only."""
+    if desde > hasta:
+        raise _unprocessable("desde", "desde must not be after hasta")
+    if (hasta - desde).days + 1 > MAX_DAYS:
+        raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
+    got = cupones.cupones_report(db, desde, hasta, agrupar)
+    return CuponesReportOut(
+        desde=got.desde,
+        hasta=got.hasta,
+        agrupar=got.agrupar,
+        amount_seller=_money(got.amount_seller),
+        amount_total=_money(got.amount_total),
+        ventas=got.ventas,
+        unidades=got.unidades,
+        grupos=[
+            CuponesGrupoOut(
+                key=g.key,
+                label=g.label,
+                amount_seller=_money(g.amount_seller),
+                amount_total=_money(g.amount_total),
+                ventas=g.ventas,
+                unidades=g.unidades,
+            )
+            for g in got.grupos
+        ],
     )
 
 
