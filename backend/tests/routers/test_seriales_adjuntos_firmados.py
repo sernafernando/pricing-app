@@ -131,10 +131,14 @@ class TestSignedUrlsInMessages:
         msg = ClaimMessageResponse(
             id=1,
             claim_id=5123456789,
-            attachments=[{"filename": "foto_1.jpeg", "original_filename": "Foto.jpeg"}, {"filename": "../x"}],
+            attachments=[
+                {"filename": "foto_1.jpeg", "original_filename": "Foto.jpeg"},
+                {"filename": "../x"},
+                {"original_filename": "solo_original.png"},
+            ],
         )
         urls = msg.attachment_urls
-        assert set(urls) == {"foto_1.jpeg"}
+        assert set(urls) == {"foto_1.jpeg", "solo_original.png"}
         path, params = _path_y_query(urls["foto_1.jpeg"])
         assert path == "/api/seriales/ml-claim-attachment"
         assert params["claim_id"] == "5123456789"
