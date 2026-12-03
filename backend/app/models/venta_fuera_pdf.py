@@ -9,6 +9,7 @@ them.
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Column,
     Date,
@@ -20,6 +21,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func, text
 
@@ -145,12 +147,18 @@ class VentaFueraPdfResumenDocumento(Base):
 
 
 class VentaFueraOperacion(Base):
-    """A document of the detailed report. Amounts keep GBP's sign: credit notes (Nc) are negative."""
+    """A por fuera document. Amounts keep GBP's sign: credit notes (Nc) are negative.
+
+    `origen` 'pdf': created by a detailed report upload (`carga_id`). `origen` 'gbp': loaded live from the GBP mirror
+    (`ct_transaction`, `app.services.ventas_fuera_gbp.operaciones`, live-GBP study §10 slice 3), with no upload; a PDF
+    upload never replaces nor duplicates one (`app.services.ventas_fuera_gbp.vigencia`)."""
 
     __tablename__ = "ventas_fuera_operaciones"
 
     id = Column(Integer, primary_key=True)
-    carga_id = Column(Integer, ForeignKey("ventas_fuera_pdf_cargas.id"), nullable=False, index=True)
+    carga_id = Column(Integer, ForeignKey("ventas_fuera_pdf_cargas.id"), nullable=True, index=True)
+    origen = Column(String(10), nullable=False, default="pdf", server_default="pdf")
+    ct_transaction = Column(BigInteger, nullable=True)
     empresa = Column(String(200), nullable=False)
     # As printed on the document (GBP cuts it to 12 characters, e.g. "Carla Ejempl").
     vendedor = Column(String(100), nullable=False)
@@ -184,6 +192,12 @@ class VentaFueraOperacion(Base):
     __table_args__ = (
         UniqueConstraint("empresa", "tipo", "letra", "punto_venta", "numero", name="uq_ventas_fuera_operaciones_doc"),
         Index("ix_ventas_fuera_operaciones_empresa_fecha", "empresa", "fecha"),
+        Index(
+            "uq_ventas_fuera_operaciones_ct",
+            "ct_transaction",
+            unique=True,
+            postgresql_where=text("ct_transaction IS NOT NULL"),
+        ),
     )
 
 
@@ -218,14 +232,25 @@ class VentaFueraOperacionLinea(Base):
     # (`VentaFueraLineaOverride.costo_unitario`); this keeps what the PDF said (migration
     # 20261120_vpf_operaciones_overrides; NULL only on rows loaded before it and not backfilled).
     precio_costo_pdf = Column(MONTO, nullable=True)
-    # How `item_id` was found: 'codigo' | 'prefijo' | 'mapeo' | 'manual' (`app.services.ventas_fuera_pdf.resolucion`);
-    # NULL = sin producto.
+    # How `item_id` was found: 'codigo' | 'prefijo' | 'mapeo' | 'manual' (`app.services.ventas_fuera_pdf.resolucion`;
+    # a GBP line's own item counts as 'codigo'); NULL = sin producto.
     item_origen = Column(String(20), nullable=True)
     # The manual fix of this line: NULL (none), 'aplicado' (applied) or 'revisar' (the PDF line changed since it was
     # made: not applied, waiting for review).
     override_estado = Column(String(20), nullable=True)
+    # The GBP line of a GBP-origin operation (for a combo, the combo's own line); NULL on PDF lines.
+    it_transaction = Column(BigInteger, nullable=True)
 
     operacion = relationship("VentaFueraOperacion", back_populates="lineas")
+
+    __table_args__ = (
+        Index(
+            "uq_ventas_fuera_operacion_lineas_it",
+            "it_transaction",
+            unique=True,
+            postgresql_where=text("it_transaction IS NOT NULL"),
+        ),
+    )
 
 
 class VentaFueraLineaOverride(Base):
@@ -280,3 +305,20 @@ class VentaFueraCodigoMapeo(Base):
     usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class VentaFueraGbpRespaldo(Base):
+    """A backup `app/scripts/cargar_ventas_fuera_gbp.py --aplicar` stores before loading GBP over the PDF operations:
+    the PDF operations of the range, their lines and the manual fixes of their documents (`datos`), written in the
+    apply's own transaction. An applied backup nobody restored is also the marker that lets the live load take over a
+    PDF operation (`operaciones.tomar_pdf_habilitado`); `--restaurar` puts it back and sets `restaurado_at`."""
+
+    __tablename__ = "ventas_fuera_gbp_respaldos"
+
+    id = Column(Integer, primary_key=True)
+    desde = Column(Date, nullable=False)
+    hasta = Column(Date, nullable=False)
+    datos = Column(JSONB, nullable=False)
+    creado_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    aplicado_at = Column(DateTime(timezone=True), nullable=True)
+    restaurado_at = Column(DateTime(timezone=True), nullable=True)

@@ -27,7 +27,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Iterable, Optional, Union
+from typing import Any, Iterable, Optional, Union
 
 from sqlalchemy import String, and_, case, cast, delete, exists, func, literal, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import JSONB
@@ -44,6 +44,7 @@ from app.models.venta_fuera_pdf import (
     VentaFueraPdfCarga,
     VentaFueraPdfResumenDocumento,
 )
+from app.services.ventas_fuera_gbp.vigencia import EMPRESA_GBP, ORIGEN_GBP, ORIGEN_PDF, VIVO_DESDE
 from app.services.ventas_fuera_pdf.costo_erp import combos_desglosados, costos_unitarios, precio_costo
 from app.services.ventas_fuera_pdf.overrides import aplicar_en_carga
 from app.services.ventas_fuera_pdf.parser import (
@@ -189,7 +190,7 @@ def _guardar_resumen(db: Session, alcance: VentaFueraPdfAlcance, resumen: Report
 
 def _crear_operaciones(
     db: Session, detallada: ReporteDetallado, carga_id: int, elegidos: Optional[list[str]] = None
-) -> tuple[int, dict[int, int], dict[str, int], dict[str, int]]:
+) -> tuple[int, dict[int, int], dict[str, Any], dict[str, int]]:
     """Replace the operations of the PDF's scope (and any of its documents loaded under another scope) with the
     PDF's documents. Returns how many stored operations were replaced, how many of them each earlier upload
     (`carga_id`) lost, `{"nuevos", "anulados"}` (C5): the PDF's documents not stored before, and the replaced
@@ -210,7 +211,43 @@ def _crear_operaciones(
             VentaFueraOperacion.numero,
         ).in_(claves),
     )
-    reemplazo = or_(_alcance(detallada, elegidos), mismo_doc)
+    # A live GBP operation is never replaced by a PDF (live-GBP slice 3, owner L0212-gbp-9 d: the PDF "queda para
+    # control"), and the PDF's copy of a document GBP already holds is not created. Once GBP loads live (only
+    # EMPRESA_GBP), that company's PDF only
+    # controls the dates from VIVO_DESDE on: it neither creates nor replaces operations of those dates (a document the
+    # por fuera scope leaves out, such as VENDEDOR TN or the ML series, never comes back through the PDF).
+    en_vivo = (
+        db.scalar(
+            select(VentaFueraOperacion.id)
+            .where(
+                VentaFueraOperacion.empresa == EMPRESA_GBP,
+                VentaFueraOperacion.origen == ORIGEN_GBP,
+                VentaFueraOperacion.fecha >= VIVO_DESDE,
+            )
+            .limit(1)
+        )
+        if detallada.empresa == EMPRESA_GBP
+        else None
+    )
+    reemplazo = and_(
+        VentaFueraOperacion.origen == ORIGEN_PDF,
+        or_(_alcance(detallada, elegidos), mismo_doc),
+        *([VentaFueraOperacion.fecha < VIVO_DESDE] if en_vivo is not None else []),
+    )
+    en_gbp = {
+        tuple(clave)
+        for clave in db.execute(
+            select(
+                VentaFueraOperacion.tipo,
+                VentaFueraOperacion.letra,
+                VentaFueraOperacion.punto_venta,
+                VentaFueraOperacion.numero,
+            ).where(mismo_doc, VentaFueraOperacion.origen == ORIGEN_GBP)
+        ).all()
+    }
+    if en_vivo is not None:
+        en_gbp |= {doc.clave for doc in detallada.documentos if doc.fecha >= VIVO_DESDE}
+    documentos = [doc for doc in detallada.documentos if doc.clave not in en_gbp]
     perdidas = dict(
         db.execute(
             select(VentaFueraOperacion.carga_id, func.count()).where(reemplazo).group_by(VentaFueraOperacion.carga_id)
@@ -227,19 +264,19 @@ def _crear_operaciones(
             ).where(reemplazo)
         ).all()
     }
-    nuevas = set(claves)
-    cambios = {"nuevos": len(nuevas - previas), "anulados": len(previas - nuevas)}
+    nuevas = set(claves) - en_gbp
+    cambios = {"nuevos": len(nuevas - previas), "anulados": len(previas - nuevas), "en_gbp": en_gbp}
     reemplazados = db.execute(
         delete(VentaFueraOperacion).where(reemplazo), execution_options={"synchronize_session": False}
     ).rowcount
     # The product of each line, for offsets and sell in / sell out (VPF T4); NULL "sin producto".
-    productos = resolver(db, [(ln.codigo, ln.articulo[:255]) for doc in detallada.documentos for ln in doc.lineas])
+    productos = resolver(db, [(ln.codigo, ln.articulo[:255]) for doc in documentos for ln in doc.lineas])
     # The costo SI unit cost in pesos of each (product, sale date), in one query (costo_si.lote).
     costos = costos_unitarios(
         db,
         [
             (item_id, doc.fecha)
-            for doc in detallada.documentos
+            for doc in documentos
             for ln in doc.lineas
             if (item_id := _item(productos[(ln.codigo, ln.articulo[:255])])) is not None
         ],
@@ -247,13 +284,10 @@ def _crear_operaciones(
     # Owner L19: a combo whose document brings its breakdown costs 0 (its component lines carry the cost).
     desglosados = combos_desglosados(
         db,
-        {
-            doc.clave: [_item(productos[(ln.codigo, ln.articulo[:255])]) for ln in doc.lineas]
-            for doc in detallada.documentos
-        },
+        {doc.clave: [_item(productos[(ln.codigo, ln.articulo[:255])]) for ln in doc.lineas] for doc in documentos},
     )
     por_doc: dict[tuple, list[VentaFueraOperacionLinea]] = {}
-    for doc in detallada.documentos:
+    for doc in documentos:
         lineas = [
             VentaFueraOperacionLinea(
                 renglon=i,
@@ -446,6 +480,8 @@ def _cruzar(
             db.execute(
                 select(VentaFueraOperacion).where(
                     VentaFueraOperacion.empresa == alcance.empresa,
+                    # The summary controls the PDF's operations; a live GBP one is never written (slice 3).
+                    VentaFueraOperacion.origen == ORIGEN_PDF,
                     tuple_(
                         VentaFueraOperacion.tipo,
                         VentaFueraOperacion.letra,
@@ -707,6 +743,7 @@ def _elegir(
 
 # ── The structured result (vpf-metricas-canal-fe C1)
 
+EN_GBP = "{n} documento(s) del PDF ya se cargan en vivo desde GBP: el PDF solo sirve de control y no los toca."
 EN_RESUMEN_NO_EN_DETALLE = "está en el reporte de ventas pero no en el detallado."
 EN_DETALLE_NO_EN_RESUMEN = "está en el detallado pero no en el reporte de ventas."
 
@@ -853,10 +890,12 @@ def cargar(
     perdidas: dict[int, int] = {}
     cambios = {"nuevos": 0, "anulados": 0}
     fijos = {"aplicados": 0, "revisar": 0}
+    en_gbp: set[tuple] = set()
     if detallada is not None:
         carga.reemplazados, perdidas, cambios, fijos = _crear_operaciones(
             db, detallada, carga.id, importados if algunos else None
         )
+        en_gbp = cambios.pop("en_gbp")
         for alcance in alcances:
             alcance.detallada_carga_id = carga.id
     db.flush()
@@ -868,6 +907,8 @@ def cargar(
         propios, ops = por_alcance.get(alcance.id, ([], []))
         avisos += [a for a in propios if a not in avisos]
         operaciones.update((op.id, op) for op in ops)
+    if en_gbp:
+        avisos.append(EN_GBP.format(n=len(en_gbp)))
     ops = list(operaciones.values())
     faltantes = [f for alcance in alcances for f in alcance.faltantes]
     falta_detallada = any(a.falta_detallada for a in alcances)
@@ -877,7 +918,9 @@ def cargar(
     db.flush()
     sin_producto = _sin_producto(db, carga.id)
     control = _control(resumen, ops, avisos, total_lineas)
-    documentos = detallada.documentos if detallada is not None else []
+    # Only the documents this upload stored: the ones GBP loads live are control only (they are not its operations).
+    documentos = [doc for doc in detallada.documentos if doc.clave not in en_gbp] if detallada is not None else []
+    carga.documentos = len(documentos)
     por_tipo = Counter((doc.tipo, doc.letra) for doc in documentos)
     anteriores = [c for c in perdidas if c != carga.id]
     carga_anterior_at = (

@@ -439,3 +439,96 @@ class TestProducto:
         assert len(listar_operaciones(db, EMPRESA, date(2025, 3, 1), date(2025, 3, 31), "Carla Ejempl")) == 166
         assert listar_operaciones(db, EMPRESA, date(2025, 3, 1), date(2025, 3, 31), "Carla") == []
         assert un_dia and all(op.fecha == date(2025, 3, 13) for op in un_dia)
+
+
+def _gbp(db: Session, doc, numero=None) -> int:
+    """A live GBP operation (origen 'gbp', no upload) of `doc`'s salesperson and date, keyed by `doc` or `numero`."""
+    op = VentaFueraOperacion(
+        carga_id=None,
+        origen="gbp",
+        ct_transaction=990000 + (numero or doc.numero),
+        empresa=EMPRESA,
+        vendedor=doc.vendedor,
+        cliente="Cliente GBP",
+        tipo=doc.tipo,
+        letra=doc.letra,
+        punto_venta=doc.punto_venta,
+        numero=numero or doc.numero,
+        fecha=doc.fecha,
+        importe=Decimal("121"),
+        saldo=0,
+        total_lineas=Decimal("100"),
+        recargo_financiero=0,
+    )
+    db.add(op)
+    db.flush()
+    return op.id
+
+
+def test_an_upload_never_replaces_nor_duplicates_a_live_gbp_operation(db: Session, detallada) -> None:
+    """Live-GBP slice 3 (owner L0212-gbp-9 d, "queda para control"): a GBP operation in the PDF's scope stays as it is,
+    and the PDF's copy of a document GBP already holds is not created."""
+    primero = detallada.documentos[0]
+    tomado, aparte = _gbp(db, primero), _gbp(db, primero, numero=99999999)
+
+    resultado = _cargar(db, detallada)
+
+    gbp = {op.id: op for op in _ops(db) if op.origen == "gbp"}
+    assert set(gbp) == {tomado, aparte} and gbp[tomado].cliente == "Cliente GBP"
+    pdf = [op for op in _ops(db) if op.origen == "pdf"]
+    assert len(pdf) == len(detallada.documentos) - 1
+    assert primero.clave not in {(op.tipo, op.letra, op.punto_venta, op.numero) for op in pdf}
+    assert any("GBP" in aviso for aviso in resultado.avisos)
+
+
+def test_once_gbp_loads_live_the_pdf_only_controls_the_live_dates(
+    db: Session, detallada, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GGA 1 (owner L0212-gbp-9 d, the PDF "queda para control"): once GBP loads live, an upload neither creates nor
+    replaces operations dated from `VIVO_DESDE` on (no TN or ML document comes back through the PDF)."""
+    from app.services.ventas_fuera_pdf import carga
+
+    monkeypatch.setattr(carga, "VIVO_DESDE", min(doc.fecha for doc in detallada.documentos))
+    _cargar(db, detallada)
+    antes = sorted((op.id, op.numero) for op in _ops(db))
+    _gbp(db, detallada.documentos[0], numero=99999999)
+
+    resultado = _cargar(db, detallada)
+
+    assert sorted((op.id, op.numero) for op in _ops(db) if op.origen == "pdf") == antes
+    assert any(f"{len(detallada.documentos)} documento(s) del PDF" in aviso for aviso in resultado.avisos)
+    # GGA: the upload record counts only what it stored, so a later upload is not told it was replaced.
+    assert (
+        db.get(VentaFueraPdfCarga, resultado.carga_id).documentos,
+        db.get(VentaFueraPdfCarga, resultado.carga_id).lineas,
+    ) == (0, 0)
+
+
+def test_a_pdf_of_a_company_gbp_does_not_load_live_still_loads(
+    db: Session, detallada, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GGA: only the company GBP loads live turns its PDF into control; another company's PDF loads as always."""
+    from app.services.ventas_fuera_pdf import carga
+
+    monkeypatch.setattr(carga, "VIVO_DESDE", min(doc.fecha for doc in detallada.documentos))
+    monkeypatch.setattr(carga, "EMPRESA_GBP", "OTRA EMPRESA SA")
+    _gbp(db, detallada.documentos[0], numero=99999999)
+
+    resultado = _cargar(db, detallada)
+
+    assert len([op for op in _ops(db) if op.origen == "pdf"]) == len(detallada.documentos)
+    assert not any("en vivo desde GBP" in aviso for aviso in resultado.avisos)
+
+
+def test_the_summary_never_writes_on_a_live_gbp_operation(db: Session, detallada, resumen) -> None:
+    """GGA: the summary's control fields (customer, condition, summary amount, cheque surcharge) are a PDF's, never
+    written on a GBP operation with the same document."""
+    primero = detallada.documentos[0]
+    assert primero.clave in {doc.clave for doc in resumen.documentos}
+    tomado = _gbp(db, primero)
+
+    _cargar(db, detallada, resumen)
+
+    db.expire_all()
+    op = db.get(VentaFueraOperacion, tomado)
+    assert (op.cliente, op.importe_resumen, op.recargo_financiero) == ("Cliente GBP", None, 0)
