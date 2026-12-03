@@ -134,9 +134,13 @@ const renderPage = (Page, path) =>
     </MemoryRouter>,
   );
 
+// The column headers: the thead's last row (Tienda's new table has a group row above it, "Producto", "Costos"…, whose
+// spans would shift every index).
+const columnHeaders = () => [...(document.querySelector('thead tr:last-child')?.children ?? [])];
+
 // The cell under the "Costo SI" header in a product's row.
 const costoSiCell = (codigo) => {
-  const headers = [...document.querySelectorAll('thead th')];
+  const headers = columnHeaders();
   const col = headers.findIndex((th) => th.textContent.trim().startsWith('Costo SI'));
   const row = [...document.querySelectorAll('tbody tr')].find((tr) => tr.textContent.includes(codigo));
   return row?.children[col];
@@ -156,7 +160,7 @@ describe.each([
       renderPage(Page, path);
       await expect.element(page.getByText('CONSI-USD', { exact: false }).first()).toBeVisible();
 
-      const headers = [...document.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+      const headers = columnHeaders().map((th) => th.textContent.trim());
       const col = headers.findIndex((h) => h.startsWith('Costo SI'));
       expect(col).toBeGreaterThan(0);
       expect(headers[col - 1]).toMatch(/^Costo/);
