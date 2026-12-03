@@ -31,7 +31,7 @@ from app.schemas.whatsapp_vinculos import (
     interno_out,
     numero_out,
 )
-from app.services import cliente_contacto, whatsapp_internos
+from app.services import whatsapp_internos
 from app.services import whatsapp_vinculos as servicio
 from app.services.permisos_service import verificar_permiso
 from app.services.cliente_contacto import ContactoError
@@ -113,12 +113,9 @@ def vincular(
     the customer lacks it. Answers the chat and the customer's effective contact data. 409 when already linked,
     internal or changed meanwhile; 404 for an unknown chat or customer."""
     try:
-        servicio.vincular(db, chat_id, datos.cust_id, user.id)
+        cliente = servicio.vincular(db, chat_id, datos.cust_id, user.id)
     except ContactoError as error:
         raise _rechazo(error) from error
-    cliente = cliente_contacto.datos_clientes(db, [datos.cust_id]).get(datos.cust_id)
-    if cliente is None:  # gone from the company 1 mirror since the link
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cliente no encontrado")
     return VinculoOut(numero=_respuesta(db, chat_id), cliente=datos_out(cliente))
 
 

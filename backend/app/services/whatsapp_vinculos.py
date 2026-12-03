@@ -234,9 +234,10 @@ def _auditar(db: Session, usuario_id: int, chat_id: int, antes: dict, despues: d
     )
 
 
-def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> None:
+def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "cliente_contacto.DatosCliente":
     """Link a chat's number to a GBP customer (a pending or prospect chat, or a discarded one). The phone is kept as
-    the customer's contact (source whatsapp) when the customer lacks it. Audited. Commits."""
+    the customer's contact (source whatsapp) when the customer lacks it. Audited. Commits and answers the customer's
+    effective contact data, read before the commit: a customer gone meanwhile is a 404 with nothing linked."""
     chat = chat_individual(db, chat_id)
     if _es_interno(db, chat):
         raise ContactoError("Es un número interno: no se vincula a clientes", status=409)
@@ -268,7 +269,13 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> None:
         if error.status not in (409, 422):
             raise
     _auditar(db, usuario_id, chat.id, antes, {"estado": "vinculado", "cust_id": cust_id})
+    db.flush()
+    datos = cliente_contacto.datos_clientes(db, [cust_id]).get(cust_id)
+    if datos is None:  # gone from the company 1 mirror since it was checked
+        db.rollback()
+        raise ContactoError("Cliente no encontrado", status=404)
     db.commit()
+    return datos
 
 
 def desvincular(db: Session, chat_id: int, usuario_id: int) -> None:

@@ -232,6 +232,30 @@ class TestVincular:
         assert r.status_code == status
         assert _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO) == []
 
+    def test_a_customer_gone_before_the_answer_is_404_and_nothing_is_linked(
+        self, client, db, auth_headers, chats, vincular, monkeypatch
+    ):
+        """gga on #2459: the customer leaves the company 1 mirror between the link and its answer. A 404 must not
+        leave the link saved: the customer's data is read before the commit, so the link is undone."""
+        chat = chats["nuevo"]
+        db.commit()  # the fixtures stay; only what the request writes is undone
+        from app.services import cliente_contacto
+
+        real, llamadas = cliente_contacto.datos_clientes, []
+
+        def se_fue_al_responder(db, ids):  # adding the contact still sees it; the answer's read does not
+            llamadas.append(ids)
+            return real(db, ids) if len(llamadas) == 1 else {}
+
+        monkeypatch.setattr(cliente_contacto, "datos_clientes", se_fue_al_responder)
+        r = client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        monkeypatch.undo()
+        assert r.status_code == 404
+        db.expire_all()
+        assert (db.get(WhatsappChat, chat.id).link_status, db.get(WhatsappChat, chat.id).cust_id) == ("pendiente", None)
+        assert _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO) == []
+        assert db.query(ClienteContacto).count() == 0
+
     def test_unknown_or_group_chat_is_404(self, client, db, auth_headers, chats, vincular):
         grupo = db.query(WhatsappChat).filter(WhatsappChat.is_group.is_(True)).one()
         for chat_id in (grupo.id, 999999):
