@@ -8,7 +8,7 @@ import styles from './ListaUsuarios.module.css';
 function coincide(usuario, busqueda) {
   const q = normalizar(busqueda).trim();
   if (!q) return true;
-  return [usuario.nombre, usuario.username, usuario.email, usuario.rol].some((campo) =>
+  return [usuario.nombre, usuario.username, usuario.email, usuario.rol, usuario.vendedor].some((campo) =>
     normalizar(campo).includes(q),
   );
 }
@@ -95,6 +95,11 @@ export default function ListaUsuarios({ usuarios, seleccionadoId, overridesSelec
                   <span className={styles.secundario}>{usuario.email || (usuario.username ? `@${usuario.username}` : '')}</span>
                 </span>
                 <span className={styles.chips}>
+                  {usuario.vendedor && (
+                    <span className={styles.vendedor} title="Vendedor de GBP">
+                      {usuario.vendedor}
+                    </span>
+                  )}
                   {overrides && (
                     <span
                       className={`${styles.overrides} ${overrides.total ? '' : styles.overridesVacio}`}

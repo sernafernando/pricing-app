@@ -17,6 +17,22 @@
   gap: var(--space-3, 12px);
 }
 
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3, 12px);
+}
+
+.mios {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1, 4px);
+  font-size: var(--font-sm, 13px);
+  color: var(--cf-text-primary);
+  cursor: pointer;
+}
+
 .totales {
   display: flex;
   flex-wrap: wrap;

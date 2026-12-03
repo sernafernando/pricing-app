@@ -293,4 +293,20 @@ describe('ClientesResumen', () => {
     render(<ClientesResumen params={{ ...PARAMS, marcas: 'Nada' }} costo="costo_d" />);
     expect(await screen.findByText('Sin clientes con ventas por fuera en el período')).toBeInTheDocument();
   });
+
+  it("Mis clientes asks only the user's customers (usuario-vendedor S3) and says why there may be none", async () => {
+    const user = userEvent.setup();
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    await screen.findByRole('table', { name: 'Clientes' });
+    api.get.mockResolvedValueOnce({ data: { rows: [], datos_desde: null, consumidor_final_operaciones: 0 } });
+    await user.click(screen.getByRole('checkbox', { name: 'Mis clientes' }));
+    expect(api.get).toHaveBeenLastCalledWith('/ml-metricas/board/clientes', { params: { ...PARAMS, mios: true } });
+    expect(
+      await screen.findByText(
+        'No tenés clientes en el período. Tus clientes son los del vendedor de GBP vinculado a tu usuario (Admin > Usuarios).',
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Mis clientes' }));
+    expect(api.get).toHaveBeenLastCalledWith('/ml-metricas/board/clientes', { params: PARAMS });
+  });
 });
