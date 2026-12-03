@@ -68,6 +68,12 @@ def engine() -> Iterator[Engine]:
 
 @pytest.fixture
 def db(engine: Engine) -> Iterator[Session]:
+    yield from sesion(engine)
+
+
+def sesion(engine: Engine) -> Iterator[Session]:
+    """The world (products, costo SI, document types, salesperson, customer) and a session; emptied afterwards.
+    Shared with the backfill script's tests."""
     _mundo(engine)
     _run(
         engine,
@@ -381,3 +387,38 @@ def test_a_possible_double_invoice_is_only_a_warning(engine: Engine, db: Session
 
     assert _op(db, a) is not None and _op(db, b) is not None
     assert plan.posibles_dobles == [(a, b)]
+
+
+def _ctx():
+    from datetime import UTC, timedelta
+
+    from app.workers.context import WorkerContext
+
+    return WorkerContext(deadline=datetime.now(UTC) + timedelta(seconds=60), worker_name="w")
+
+
+def test_the_worker_loads_the_last_days_and_never_before_the_live_start(
+    engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The existing worker (REGISTRY, every 5 minutes), no cron: the window is the last 7 days, cut at VIVO_DESDE."""
+    from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
+    from app.workers.registry import REGISTRY
+
+    monkeypatch.setattr("app.core.database.SessionLocal", sessionmaker(bind=engine, autoflush=False))
+    dentro, _ = _doc(engine, [{"item": NB}], dia=datetime(2026, 10, 2, 9))
+    antes_del_vivo, _ = _doc(engine, [{"item": NB}], dia=datetime(2026, 9, 30, 9))
+    viejo, _ = _doc(engine, [{"item": NB}], dia=datetime(2026, 10, 2, 9))
+    _run(
+        engine,
+        "UPDATE tb_commercial_transactions SET ct_date = '2026-10-01 10:00' WHERE ct_transaction = :ct",
+        ct=viejo,
+    )
+    handler = VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 9))
+
+    resultado = handler.run(_ctx())
+
+    assert resultado.success and resultado.detail["desde"] == "2026-10-02"
+    assert [_op(db, ct) is not None for ct in (dentro, antes_del_vivo, viejo)] == [True, False, False]
+    assert VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 3)).run(_ctx()).detail["desde"] == "2026-10-01"
+    (registrado,) = [h for h in REGISTRY if h.name == "ventas_fuera.gbp_vivo"]
+    assert (registrado.interval.total_seconds(), registrado.channels) == (300, ())

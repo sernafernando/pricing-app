@@ -1,0 +1,105 @@
+"""Backfill of the live ventas por fuera (`app/scripts/cargar_ventas_fuera_gbp.py`, live-GBP slice 3, owner
+L0212-gbp-9 e). Dry-run by default: nothing is written. `--aplicar` backs up the PDF operations of the range, loads the
+GBP documents and retires the PDF operations GBP does not hold (owner a: VENDEDOR TN is not por fuera);
+`--restaurar` undoes it. Invented data, the world of `test_operaciones_vivo_postgres`."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from pathlib import Path
+from typing import Iterator
+
+import pytest
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from app.models.venta_fuera_pdf import VentaFueraOperacion
+from app.scripts import cargar_ventas_fuera_gbp as script
+from app.services.ventas_fuera_gbp import operaciones as vivo
+from tests.services.sell._schema import throwaway_schema
+from tests.services.ventas_fuera_gbp.test_operaciones_vivo_postgres import (
+    DESDE,
+    HASTA,
+    NB,
+    NB_ARS,
+    STUBS,
+    TABLAS_VIVO,
+    _doc,
+    _run,
+    sesion,
+)
+
+pytestmark = pytest.mark.postgres
+
+
+@pytest.fixture(scope="module")
+def engine() -> Iterator[Engine]:
+    with throwaway_schema("vf_vivo_backfill", TABLAS_VIVO, STUBS) as engine:
+        yield engine
+
+
+@pytest.fixture
+def db(engine: Engine) -> Iterator[Session]:
+    yield from sesion(engine)
+
+
+def _pdf_tn(engine: Engine) -> None:
+    """A PDF operation of VENDEDOR TN in October: the PDF counted it, the por fuera scope does not."""
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_pdf_cargas (id, empresa, desde, hasta, documentos, reemplazados, avisos)"
+        " VALUES (1, 'GRUPO GAUSS SRL', '2026-10-01', '2026-10-31', 1, 0, '[]')",
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operaciones (id, carga_id, empresa, vendedor, cliente, tipo, letra, punto_venta,"
+        " numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES (500, 1, 'GRUPO GAUSS SRL',"
+        " 'VENDEDOR TN', 'Cliente TN', 'Fc', 'B', 3, 9001, '2026-10-07', 1210, 0, 1000, 0)",
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operacion_lineas (id, operacion_id, renglon, articulo, cantidad, moneda, precio,"
+        " precio_costo, precio_costo_pp) VALUES (900, 500, 1, 'Algo', 1, 'ARS', 1000, 400, 0)",
+    )
+
+
+def _origenes(db: Session) -> list[tuple[str, str]]:
+    db.expire_all()
+    return sorted((op.origen, op.vendedor) for op in db.scalars(select(VentaFueraOperacion)))
+
+
+def test_the_dry_run_compares_with_the_board_and_writes_nothing(engine: Engine, db: Session, capsys) -> None:
+    _pdf_tn(engine)
+    _doc(engine, [{"item": NB, "qty": "2", "precio": "30000"}])
+
+    plan = vivo.planificar(db, DESDE, HASTA)
+    comparacion = script.comparar(db, plan, DESDE, HASTA)
+    script.imprimir(db, plan, DESDE, HASTA)
+
+    tablero, en_vivo = (
+        comparacion.tablero[("2026-10", "VENDEDOR TN")],
+        comparacion.vivo[("2026-10", "Carla Ejemplo Vendedora")],
+    )
+    assert (tablero.documentos, tablero.venta_sin_iva, tablero.costo_d) == (1, Decimal("1000"), Decimal("426.000"))
+    assert (en_vivo.documentos, en_vivo.unidades, en_vivo.venta_sin_iva) == (1, Decimal("2"), Decimal("60000"))
+    assert en_vivo.costo_d == 2 * NB_ARS * Decimal("1.065")
+    salida = capsys.readouterr().out
+    assert "PDF operations to retire (outside the por fuera scope): 1, 1,000.00 sin IVA" in salida
+    assert _origenes(db) == [("pdf", "VENDEDOR TN")]
+
+
+def test_apply_backs_up_loads_and_retires_and_restore_undoes_it(engine: Engine, db: Session, tmp_path: Path) -> None:
+    _pdf_tn(engine)
+    _doc(engine, [{"item": NB}])
+
+    respaldo = script.aplicar(db, DESDE, HASTA, tmp_path)
+
+    assert _origenes(db) == [("gbp", "Carla Ejemplo Vendedora")]
+    assert '"vendedor": "VENDEDOR TN"' in respaldo.read_text()
+
+    script.restaurar(db, respaldo)
+
+    assert _origenes(db) == [("pdf", "VENDEDOR TN")]
+    db.expire_all()
+    (op,) = db.scalars(select(VentaFueraOperacion)).all()
+    assert (op.id, [ln.id for ln in op.lineas], op.lineas[0].precio_costo) == (500, [900], Decimal("400.00"))

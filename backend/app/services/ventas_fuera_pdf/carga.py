@@ -44,6 +44,7 @@ from app.models.venta_fuera_pdf import (
     VentaFueraPdfCarga,
     VentaFueraPdfResumenDocumento,
 )
+from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, ORIGEN_PDF
 from app.services.ventas_fuera_pdf.costo_erp import combos_desglosados, costos_unitarios, precio_costo
 from app.services.ventas_fuera_pdf.overrides import aplicar_en_carga
 from app.services.ventas_fuera_pdf.parser import (
@@ -210,7 +211,21 @@ def _crear_operaciones(
             VentaFueraOperacion.numero,
         ).in_(claves),
     )
-    reemplazo = or_(_alcance(detallada, elegidos), mismo_doc)
+    # A live GBP operation is never replaced by a PDF (live-GBP slice 3, owner L0212-gbp-9 d: the PDF "queda para
+    # control"), and the PDF's copy of a document GBP already holds is not created.
+    reemplazo = and_(VentaFueraOperacion.origen == ORIGEN_PDF, or_(_alcance(detallada, elegidos), mismo_doc))
+    en_gbp = {
+        tuple(clave)
+        for clave in db.execute(
+            select(
+                VentaFueraOperacion.tipo,
+                VentaFueraOperacion.letra,
+                VentaFueraOperacion.punto_venta,
+                VentaFueraOperacion.numero,
+            ).where(mismo_doc, VentaFueraOperacion.origen == ORIGEN_GBP)
+        ).all()
+    }
+    documentos = [doc for doc in detallada.documentos if doc.clave not in en_gbp]
     perdidas = dict(
         db.execute(
             select(VentaFueraOperacion.carga_id, func.count()).where(reemplazo).group_by(VentaFueraOperacion.carga_id)
@@ -227,19 +242,19 @@ def _crear_operaciones(
             ).where(reemplazo)
         ).all()
     }
-    nuevas = set(claves)
-    cambios = {"nuevos": len(nuevas - previas), "anulados": len(previas - nuevas)}
+    nuevas = set(claves) - en_gbp
+    cambios = {"nuevos": len(nuevas - previas), "anulados": len(previas - nuevas), "en_gbp": len(en_gbp)}
     reemplazados = db.execute(
         delete(VentaFueraOperacion).where(reemplazo), execution_options={"synchronize_session": False}
     ).rowcount
     # The product of each line, for offsets and sell in / sell out (VPF T4); NULL "sin producto".
-    productos = resolver(db, [(ln.codigo, ln.articulo[:255]) for doc in detallada.documentos for ln in doc.lineas])
+    productos = resolver(db, [(ln.codigo, ln.articulo[:255]) for doc in documentos for ln in doc.lineas])
     # The costo SI unit cost in pesos of each (product, sale date), in one query (costo_si.lote).
     costos = costos_unitarios(
         db,
         [
             (item_id, doc.fecha)
-            for doc in detallada.documentos
+            for doc in documentos
             for ln in doc.lineas
             if (item_id := _item(productos[(ln.codigo, ln.articulo[:255])])) is not None
         ],
@@ -247,13 +262,10 @@ def _crear_operaciones(
     # Owner L19: a combo whose document brings its breakdown costs 0 (its component lines carry the cost).
     desglosados = combos_desglosados(
         db,
-        {
-            doc.clave: [_item(productos[(ln.codigo, ln.articulo[:255])]) for ln in doc.lineas]
-            for doc in detallada.documentos
-        },
+        {doc.clave: [_item(productos[(ln.codigo, ln.articulo[:255])]) for ln in doc.lineas] for doc in documentos},
     )
     por_doc: dict[tuple, list[VentaFueraOperacionLinea]] = {}
-    for doc in detallada.documentos:
+    for doc in documentos:
         lineas = [
             VentaFueraOperacionLinea(
                 renglon=i,
@@ -707,6 +719,7 @@ def _elegir(
 
 # ── The structured result (vpf-metricas-canal-fe C1)
 
+EN_GBP = "{n} documento(s) del PDF ya se cargan en vivo desde GBP: quedan como están y el PDF solo sirve de control."
 EN_RESUMEN_NO_EN_DETALLE = "está en el reporte de ventas pero no en el detallado."
 EN_DETALLE_NO_EN_RESUMEN = "está en el detallado pero no en el reporte de ventas."
 
@@ -853,10 +866,12 @@ def cargar(
     perdidas: dict[int, int] = {}
     cambios = {"nuevos": 0, "anulados": 0}
     fijos = {"aplicados": 0, "revisar": 0}
+    en_gbp = 0
     if detallada is not None:
         carga.reemplazados, perdidas, cambios, fijos = _crear_operaciones(
             db, detallada, carga.id, importados if algunos else None
         )
+        en_gbp = cambios.pop("en_gbp")
         for alcance in alcances:
             alcance.detallada_carga_id = carga.id
     db.flush()
@@ -868,6 +883,8 @@ def cargar(
         propios, ops = por_alcance.get(alcance.id, ([], []))
         avisos += [a for a in propios if a not in avisos]
         operaciones.update((op.id, op) for op in ops)
+    if en_gbp:
+        avisos.append(EN_GBP.format(n=en_gbp))
     ops = list(operaciones.values())
     faltantes = [f for alcance in alcances for f in alcance.faltantes]
     falta_detallada = any(a.falta_detallada for a in alcances)

@@ -149,9 +149,8 @@ class VentaFueraOperacion(Base):
     """A por fuera document. Amounts keep GBP's sign: credit notes (Nc) are negative.
 
     `origen` 'pdf': created by a detailed report upload (`carga_id`). `origen` 'gbp': loaded live from the GBP mirror
-    (`ct_transaction`, `app.services.ventas_fuera_gbp.operaciones`, live-GBP study §10 slice 3), with no upload. From
-    `operaciones.VIVO_DESDE` on the readers count only the GBP ones (`operaciones.operacion_contable`): the PDF only
-    reconciles (owner L0212-gbp-9 d)."""
+    (`ct_transaction`, `app.services.ventas_fuera_gbp.operaciones`, live-GBP study §10 slice 3), with no upload; a PDF
+    upload never replaces nor duplicates one (`app.services.ventas_fuera_gbp.vigencia`)."""
 
     __tablename__ = "ventas_fuera_operaciones"
 
