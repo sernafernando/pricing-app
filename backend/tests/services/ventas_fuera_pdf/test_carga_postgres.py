@@ -479,3 +479,21 @@ def test_an_upload_never_replaces_nor_duplicates_a_live_gbp_operation(db: Sessio
     assert len(pdf) == len(detallada.documentos) - 1
     assert primero.clave not in {(op.tipo, op.letra, op.punto_venta, op.numero) for op in pdf}
     assert any("GBP" in aviso for aviso in resultado.avisos)
+
+
+def test_once_gbp_loads_live_the_pdf_only_controls_the_live_dates(
+    db: Session, detallada, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GGA 1 (owner L0212-gbp-9 d, the PDF "queda para control"): once GBP loads live, an upload neither creates nor
+    replaces operations dated from `VIVO_DESDE` on (no TN or ML document comes back through the PDF)."""
+    from app.services.ventas_fuera_pdf import carga
+
+    monkeypatch.setattr(carga, "VIVO_DESDE", min(doc.fecha for doc in detallada.documentos))
+    _cargar(db, detallada)
+    antes = sorted((op.id, op.numero) for op in _ops(db))
+    _gbp(db, detallada.documentos[0], numero=99999999)
+
+    resultado = _cargar(db, detallada)
+
+    assert sorted((op.id, op.numero) for op in _ops(db) if op.origen == "pdf") == antes
+    assert any(f"{len(detallada.documentos)} documento(s) del PDF" in aviso for aviso in resultado.avisos)

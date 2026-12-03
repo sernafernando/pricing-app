@@ -196,6 +196,9 @@ class Settings(BaseSettings):
     # with promos/PxQ/everything else, so this must stay opt-in per
     # environment until the sweep is proven safe in production.
     ML_BILLING_ENABLED: bool = False
+    # Live ventas por fuera from GBP (`ventas_fuera.gbp_vivo`). Default ON; turn it off only to roll back the backfill
+    # (`app/scripts/cargar_ventas_fuera_gbp.py --restaurar` refuses while it is on).
+    VENTAS_FUERA_GBP_VIVO_ENABLED: bool = True
     # Flex BILL / CREDIT_NOTE details in the billing lap (ml-billing-balance PR 5-iii). Default OFF and
     # only effective while ML_BILLING_ENABLED is on: flex units spend the same pacer slot and request budget.
     ML_BILLING_FLEX_ENABLED: bool = False

@@ -6,6 +6,9 @@ of the last `VENTANA_DIAS` days (never before `VIVO_DESDE`) and writes them in O
 transaction: readers never see a half-written document. Older dates are loaded by
 `app/scripts/cargar_ventas_fuera_gbp.py` (backfill). A document flagged as gone from GBP loses its operation whatever
 its date.
+
+Gated by `VENTAS_FUERA_GBP_VIVO_ENABLED` (default ON): off only to roll the backfill back, else the next run would
+load the GBP operations again.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import logging
 from datetime import date, time, timedelta
 from typing import Callable
 
+from app.core.config import settings
 from app.core.database import get_background_db
 from app.services.ventas_fuera_gbp import operaciones
 from app.services.ventas_fuera_gbp.vigencia import VIVO_DESDE
@@ -37,6 +41,10 @@ class VentasFueraGbpVivoHandler:
         self._hoy = hoy
 
     def run(self, ctx: WorkerContext) -> JobResult:
+        if not settings.VENTAS_FUERA_GBP_VIVO_ENABLED:
+            # Not a success on purpose (as `ml_publications.disabled_outcome`, not imported: the sales worker must not
+            # load the ML handlers): it stays due and runs on the next pass once turned back on.
+            return JobResult(success=False, detail={"disabled": True})
         hasta = self._hoy()
         desde = max(VIVO_DESDE, hasta - timedelta(days=VENTANA_DIAS))
         with get_background_db() as db:

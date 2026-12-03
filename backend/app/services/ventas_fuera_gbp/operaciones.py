@@ -36,7 +36,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
 from typing import Any, Optional
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text, tuple_
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.commercial_transaction import CommercialTransaction
@@ -417,20 +417,13 @@ def _sincronizar_lineas(op: VentaFueraOperacion, doc: DocumentoGbp) -> bool:
     return cambio
 
 
-def _llevar_overrides(db: Session, pdf: VentaFueraOperacion, lineas: list[VentaFueraOperacionLinea]) -> None:
-    """The manual fixes of a PDF operation the GBP one replaces follow their line (L0212-gbp-12): each one moves to the
-    GBP line of the same sold thing (`_linea_gbp_de`) and takes that line as its snapshot. A fix with no
-    such line keeps its row and renglon (`aplicar_en_carga` then flags it 'revisar' when it does not match)."""
+def _llevar_overrides(
+    overrides: list[VentaFueraLineaOverride], pdf: VentaFueraOperacion, lineas: list[VentaFueraOperacionLinea]
+) -> None:
+    """The manual fixes (`overrides`) of a PDF operation the GBP one replaces follow their line (L0212-gbp-12): each
+    one moves to the GBP line of the same sold thing (`_linea_gbp_de`) and takes that line as its snapshot. A fix with
+    no such line keeps its row and renglon (`aplicar_en_carga` then flags it 'revisar' when it does not match)."""
     por_renglon = {ln.renglon: ln for ln in pdf.lineas}
-    overrides = db.scalars(
-        select(VentaFueraLineaOverride).where(
-            VentaFueraLineaOverride.empresa == pdf.empresa,
-            VentaFueraLineaOverride.tipo == pdf.tipo,
-            VentaFueraLineaOverride.letra == pdf.letra,
-            VentaFueraLineaOverride.punto_venta == pdf.punto_venta,
-            VentaFueraLineaOverride.numero == pdf.numero,
-        )
-    ).all()
     usados = {o.renglon for o in overrides}
     for override in overrides:
         origen = por_renglon.get(override.renglon)
@@ -473,49 +466,106 @@ def _linea_gbp_de(pdf: VentaFueraOperacionLinea, lineas: list[VentaFueraOperacio
     return None
 
 
-def aplicar(db: Session, plan: Plan, desde: date, hasta: date) -> Resultado:
-    """Write `plan` (documents dated `desde`..`hasta`): create, update or remove the GBP operations. Not committed."""
-    resultado = Resultado()
-    guardadas = {
-        op.ct_transaction: op
-        for op in db.scalars(
-            select(VentaFueraOperacion)
-            .options(selectinload(VentaFueraOperacion.lineas))
-            .where(VentaFueraOperacion.origen == ORIGEN_GBP, VentaFueraOperacion.fecha.between(desde, hasta))
+@dataclass
+class _Existentes:
+    """What `aplicar` reads before its loop (no query per document): the operations of the plan's GBP documents (by
+    `ct_transaction`), the operations holding the plan's keys (by key) and the manual fixes of those keys."""
+
+    por_ct: dict[int, VentaFueraOperacion]
+    por_clave: dict[tuple, VentaFueraOperacion]
+    overrides: dict[tuple, list[VentaFueraLineaOverride]]
+
+
+def _clave(op: VentaFueraOperacion) -> tuple:
+    return (op.tipo, op.letra, op.punto_venta, op.numero)
+
+
+def _existentes(db: Session, plan: Plan, desde: date, hasta: date) -> _Existentes:
+    cts = [d.ct_transaction for d in plan.ok]
+    claves = [d.clave for d in plan.ok]
+    doc = tuple_(
+        VentaFueraOperacion.tipo, VentaFueraOperacion.letra, VentaFueraOperacion.punto_venta, VentaFueraOperacion.numero
+    )
+    ops = db.scalars(
+        select(VentaFueraOperacion)
+        .options(selectinload(VentaFueraOperacion.lineas))
+        .where(
+            or_(
+                and_(VentaFueraOperacion.origen == ORIGEN_GBP, VentaFueraOperacion.fecha.between(desde, hasta)),
+                VentaFueraOperacion.ct_transaction.in_(cts),
+                and_(VentaFueraOperacion.empresa == EMPRESA_GBP, doc.in_(claves)),
+            )
         )
+    ).all()
+    overrides: dict[tuple, list[VentaFueraLineaOverride]] = defaultdict(list)
+    if claves:
+        for o in db.scalars(
+            select(VentaFueraLineaOverride).where(
+                VentaFueraLineaOverride.empresa == EMPRESA_GBP,
+                tuple_(
+                    VentaFueraLineaOverride.tipo,
+                    VentaFueraLineaOverride.letra,
+                    VentaFueraLineaOverride.punto_venta,
+                    VentaFueraLineaOverride.numero,
+                ).in_(claves),
+            )
+        ):
+            overrides[(o.tipo, o.letra, o.punto_venta, o.numero)].append(o)
+    return _Existentes(
+        por_ct={op.ct_transaction: op for op in ops if op.ct_transaction is not None},
+        por_clave={_clave(op): op for op in ops if op.empresa == EMPRESA_GBP},
+        overrides=overrides,
+    )
+
+
+def aplicar(db: Session, plan: Plan, desde: date, hasta: date) -> Resultado:
+    """Write `plan` (documents dated `desde`..`hasta`): create, update or remove the GBP operations. Not committed.
+
+    A document whose key a PDF operation holds takes it over (its manual fixes follow their line), on creation and
+    when GBP renumbers a loaded document alike. A key another GBP operation holds (a GBP document the run does not
+    see) leaves the document out as CLAVE_DUPLICADA and both operations as they are."""
+    resultado = Resultado()
+    existentes = _existentes(db, plan, desde, hasta)
+    guardadas = {
+        ct: op for ct, op in existentes.por_ct.items() if op.origen == ORIGEN_GBP and desde <= op.fecha <= hasta
     }
-    escritas: dict[str, list[VentaFueraOperacionLinea]] = {}
+    escritas: dict[tuple, list[VentaFueraOperacionLinea]] = {}
     vigentes: set[int] = set()
     for doc in plan.ok:
-        op = guardadas.get(doc.ct_transaction) or db.scalar(
-            select(VentaFueraOperacion).where(VentaFueraOperacion.ct_transaction == doc.ct_transaction)
-        )
-        if op is None:
-            ocupada = db.scalar(
-                select(VentaFueraOperacion).where(
-                    VentaFueraOperacion.empresa == EMPRESA_GBP,
-                    VentaFueraOperacion.tipo == doc.tipo,
-                    VentaFueraOperacion.letra == doc.letra,
-                    VentaFueraOperacion.punto_venta == doc.punto_venta,
-                    VentaFueraOperacion.numero == doc.numero,
-                )
+        op = existentes.por_ct.get(doc.ct_transaction)
+        ocupada = existentes.por_clave.get(doc.clave)
+        if ocupada is not None and ocupada is not op and ocupada.origen == ORIGEN_GBP:
+            doc.estado = CLAVE_DUPLICADA
+            logger.warning(
+                "ventas_fuera.gbp_vivo: ct %s has the key of ct %s: left out",
+                doc.ct_transaction,
+                ocupada.ct_transaction,
             )
-            if ocupada is not None and ocupada.origen == ORIGEN_GBP:
-                doc.estado = CLAVE_DUPLICADA
-                continue
+            if op is not None:
+                vigentes.add(doc.ct_transaction)
+            continue
+        if op is None:
             op = VentaFueraOperacion(origen=ORIGEN_GBP, ct_transaction=doc.ct_transaction, carga_id=None)
-            _cabecera(op, doc)
             op.lineas = [_nueva_linea(ln) for ln in doc.lineas]
-            if ocupada is not None:  # the PDF operation of the same document: control only from now on
-                _llevar_overrides(db, ocupada, op.lineas)
-                db.delete(ocupada)
-                db.flush()
+            nueva = True
+        else:
+            nueva = False
+            lineas_cambiaron = _sincronizar_lineas(op, doc)
+        if ocupada is not None and ocupada is not op:  # the PDF operation of the same document: control only now
+            _llevar_overrides(existentes.overrides.get(doc.clave, []), ocupada, op.lineas)
+            db.delete(ocupada)
+            db.flush()
+            existentes.por_clave.pop(doc.clave)
+        if not nueva and existentes.por_clave.get(_clave(op)) is op:  # GBP may have renumbered it
+            existentes.por_clave.pop(_clave(op))
+        cambio_cabecera = _cabecera(op, doc)
+        existentes.por_clave[doc.clave] = op
+        if nueva:
             db.add(op)
             escritas[doc.clave] = op.lineas
             resultado.creadas += 1
         else:
-            cambio_cabecera = _cabecera(op, doc)
-            if _sincronizar_lineas(op, doc):
+            if lineas_cambiaron:
                 escritas[doc.clave] = op.lineas
             if cambio_cabecera or doc.clave in escritas:
                 resultado.actualizadas += 1

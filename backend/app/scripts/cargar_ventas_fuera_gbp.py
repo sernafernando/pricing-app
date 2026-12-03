@@ -12,8 +12,9 @@ the possible double invoices, the PDF operations it would retire and the manual 
 `--aplicar` (prod only with the owner's OK): first writes a JSON backup of the PDF operations dated in the range
 (with their lines), then loads the GBP documents (`operaciones.aplicar`) and retires the PDF operations of the range
 that GBP did not take over (documents outside the por fuera scope: VENDEDOR TN, the ML series, owner a), all in one
-transaction. The GBP mirror is never touched (L0212-gbp-8). Rollback: `--restaurar <backup>` removes the GBP
-operations of the backup's range and puts the PDF ones back with their ids.
+transaction. The GBP mirror is never touched (L0212-gbp-8). Rollback: set VENTAS_FUERA_GBP_VIVO_ENABLED=false and
+restart the worker, then `--restaurar <backup>` removes the GBP operations of the backup's range and puts the PDF ones
+and their manual fixes back with their ids.
 """
 
 from __future__ import annotations
@@ -31,9 +32,10 @@ from typing import Any, Optional
 backend_dir = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_dir))
 
-from sqlalchemy import case, delete, func, insert, select, text  # noqa: E402
+from sqlalchemy import Date, DateTime, Table, case, delete, func, insert, select, text, tuple_  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
+from app.core.config import settings  # noqa: E402
 from app.models.venta_fuera_pdf import (  # noqa: E402
     VentaFueraLineaOverride,
     VentaFueraOperacion,
@@ -44,7 +46,7 @@ from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, ORIGEN_PDF, VIVO_
 from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR  # noqa: E402
 
 CERO = Decimal("0")
-OP, LN = VentaFueraOperacion.__table__, VentaFueraOperacionLinea.__table__
+OP, LN, OV = VentaFueraOperacion.__table__, VentaFueraOperacionLinea.__table__, VentaFueraLineaOverride.__table__
 
 
 @dataclass
@@ -175,14 +177,27 @@ def imprimir(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> N
 
 
 def _respaldo(db: Session, desde: date, hasta: date) -> dict[str, Any]:
+    """The PDF operations of the range, their lines and the manual fixes of their documents (the load may move a fix
+    onto its GBP line, `operaciones._llevar_overrides`)."""
     ops = db.execute(select(OP).where(OP.c.origen == ORIGEN_PDF, OP.c.fecha.between(desde, hasta))).mappings().all()
     ids = [op["id"] for op in ops]
     lineas = db.execute(select(LN).where(LN.c.operacion_id.in_(ids))).mappings().all() if ids else []
+    claves = {(op["empresa"], op["tipo"], op["letra"], op["punto_venta"], op["numero"]) for op in ops}
+    overrides = (
+        db.execute(
+            select(OV).where(tuple_(OV.c.empresa, OV.c.tipo, OV.c.letra, OV.c.punto_venta, OV.c.numero).in_(claves))
+        )
+        .mappings()
+        .all()
+        if claves
+        else []
+    )
     return {
         "desde": desde.isoformat(),
         "hasta": hasta.isoformat(),
         "operaciones": [dict(op) for op in ops],
         "lineas": [dict(ln) for ln in lineas],
+        "overrides": [dict(o) for o in overrides],
     }
 
 
@@ -210,31 +225,46 @@ def aplicar(db: Session, desde: date, hasta: date, backup_dir: Path) -> Path:
     return archivo
 
 
-def _fecha(valor: Optional[str]) -> Optional[date]:
-    return None if valor is None else date.fromisoformat(valor[:10])
+def _filas(tabla: Table, filas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Backup rows back to column values: the dates and timestamps the JSON stored as text."""
+    tipos = {c.name: c.type for c in tabla.c}
+
+    def valor(columna: str, v: Any) -> Any:
+        if isinstance(v, str) and isinstance(tipos[columna], DateTime):
+            return datetime.fromisoformat(v)
+        if isinstance(v, str) and isinstance(tipos[columna], Date):
+            return date.fromisoformat(v[:10])
+        return v
+
+    return [{k: valor(k, v) for k, v in fila.items()} for fila in filas]
 
 
 def restaurar(db: Session, archivo: Path) -> None:
-    """Rollback of `aplicar`: the GBP operations of the backup's range go, the backed-up PDF ones come back."""
+    """Rollback of `aplicar`: the GBP operations of the backup's range go, the backed-up PDF ones and the manual fixes
+    of their documents come back as they were. Refused while the live load is on: its next run (5 minutes) would load
+    the GBP operations again. Set VENTAS_FUERA_GBP_VIVO_ENABLED=false and restart the worker first."""
+    if settings.VENTAS_FUERA_GBP_VIVO_ENABLED:
+        raise SystemExit(
+            "The live load is on: set VENTAS_FUERA_GBP_VIVO_ENABLED=false and restart the worker before restoring."
+        )
     datos = json.loads(archivo.read_text())
     desde, hasta = date.fromisoformat(datos["desde"]), date.fromisoformat(datos["hasta"])
     db.execute(delete(OP).where(OP.c.origen == ORIGEN_GBP, OP.c.fecha.between(desde, hasta)))
     ids = [op["id"] for op in datos["operaciones"]]
     db.execute(delete(OP).where(OP.c.id.in_(ids)))
-    fechas = {"fecha", "fecha_vencimiento"}
-    if datos["operaciones"]:
-        db.execute(
-            insert(OP),
-            [{k: (_fecha(v) if k in fechas else v) for k, v in op.items()} for op in datos["operaciones"]],
-        )
-    if datos["lineas"]:
-        db.execute(insert(LN), datos["lineas"])
-    for tabla in (OP, LN):
+    overrides = datos.get("overrides", [])
+    db.execute(delete(OV).where(OV.c.id.in_([o["id"] for o in overrides])))
+    for tabla, filas in ((OP, datos["operaciones"]), (LN, datos["lineas"]), (OV, overrides)):
+        if filas:
+            db.execute(insert(tabla), _filas(tabla, filas))
         db.execute(
             text(f"SELECT setval(pg_get_serial_sequence('{tabla.name}', 'id'), (SELECT max(id) FROM {tabla.name}))")
         )
     db.commit()
-    print(f"Restored {len(ids)} PDF operations of {desde}..{hasta}; GBP operations of that range removed.")
+    print(
+        f"Restored {len(ids)} PDF operations and {len(overrides)} manual fixes of {desde}..{hasta};"
+        " GBP operations of that range removed."
+    )
 
 
 def main() -> None:

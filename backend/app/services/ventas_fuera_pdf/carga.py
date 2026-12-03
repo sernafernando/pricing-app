@@ -44,7 +44,7 @@ from app.models.venta_fuera_pdf import (
     VentaFueraPdfCarga,
     VentaFueraPdfResumenDocumento,
 )
-from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, ORIGEN_PDF
+from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, ORIGEN_PDF, VIVO_DESDE
 from app.services.ventas_fuera_pdf.costo_erp import combos_desglosados, costos_unitarios, precio_costo
 from app.services.ventas_fuera_pdf.overrides import aplicar_en_carga
 from app.services.ventas_fuera_pdf.parser import (
@@ -212,8 +212,19 @@ def _crear_operaciones(
         ).in_(claves),
     )
     # A live GBP operation is never replaced by a PDF (live-GBP slice 3, owner L0212-gbp-9 d: the PDF "queda para
-    # control"), and the PDF's copy of a document GBP already holds is not created.
-    reemplazo = and_(VentaFueraOperacion.origen == ORIGEN_PDF, or_(_alcance(detallada, elegidos), mismo_doc))
+    # control"), and the PDF's copy of a document GBP already holds is not created. Once GBP loads live, the PDF only
+    # controls the dates from VIVO_DESDE on: it neither creates nor replaces operations of those dates (a document the
+    # por fuera scope leaves out, such as VENDEDOR TN or the ML series, never comes back through the PDF).
+    en_vivo = db.scalar(
+        select(VentaFueraOperacion.id)
+        .where(VentaFueraOperacion.origen == ORIGEN_GBP, VentaFueraOperacion.fecha >= VIVO_DESDE)
+        .limit(1)
+    )
+    reemplazo = and_(
+        VentaFueraOperacion.origen == ORIGEN_PDF,
+        or_(_alcance(detallada, elegidos), mismo_doc),
+        *([VentaFueraOperacion.fecha < VIVO_DESDE] if en_vivo is not None else []),
+    )
     en_gbp = {
         tuple(clave)
         for clave in db.execute(
@@ -225,6 +236,8 @@ def _crear_operaciones(
             ).where(mismo_doc, VentaFueraOperacion.origen == ORIGEN_GBP)
         ).all()
     }
+    if en_vivo is not None:
+        en_gbp |= {doc.clave for doc in detallada.documentos if doc.fecha >= VIVO_DESDE}
     documentos = [doc for doc in detallada.documentos if doc.clave not in en_gbp]
     perdidas = dict(
         db.execute(
@@ -719,7 +732,7 @@ def _elegir(
 
 # ── The structured result (vpf-metricas-canal-fe C1)
 
-EN_GBP = "{n} documento(s) del PDF ya se cargan en vivo desde GBP: quedan como están y el PDF solo sirve de control."
+EN_GBP = "{n} documento(s) del PDF ya se cargan en vivo desde GBP: el PDF solo sirve de control y no los toca."
 EN_RESUMEN_NO_EN_DETALLE = "está en el reporte de ventas pero no en el detallado."
 EN_DETALLE_NO_EN_RESUMEN = "está en el detallado pero no en el reporte de ventas."
 

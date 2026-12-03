@@ -13,13 +13,14 @@ import pytest
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from app.models.venta_fuera_pdf import VentaFueraOperacion
+from app.models.venta_fuera_pdf import VentaFueraLineaOverride, VentaFueraOperacion
 from app.scripts import cargar_ventas_fuera_gbp as script
 from app.services.ventas_fuera_gbp import operaciones as vivo
 from tests.services.sell._schema import throwaway_schema
 from tests.services.ventas_fuera_gbp.test_operaciones_vivo_postgres import (
     DESDE,
     HASTA,
+    MOUSE,
     NB,
     NB_ARS,
     STUBS,
@@ -89,9 +90,14 @@ def test_the_dry_run_compares_with_the_board_and_writes_nothing(engine: Engine, 
     assert _origenes(db) == [("pdf", "VENDEDOR TN")]
 
 
-def test_apply_backs_up_loads_and_retires_and_restore_undoes_it(engine: Engine, db: Session, tmp_path: Path) -> None:
+def test_apply_backs_up_loads_and_retires_and_restore_undoes_it(
+    engine: Engine, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.config import settings
+
     _pdf_tn(engine)
     _doc(engine, [{"item": NB}])
+    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", False)
 
     respaldo = script.aplicar(db, DESDE, HASTA, tmp_path)
 
@@ -104,3 +110,58 @@ def test_apply_backs_up_loads_and_retires_and_restore_undoes_it(engine: Engine, 
     db.expire_all()
     (op,) = db.scalars(select(VentaFueraOperacion)).all()
     assert (op.id, [ln.id for ln in op.lineas], op.lineas[0].precio_costo) == (500, [900], Decimal("400.00"))
+
+
+def test_restore_refuses_while_the_live_load_is_on(engine: Engine, db: Session, tmp_path: Path) -> None:
+    """GGA 2: the worker would load the GBP operations again within 5 minutes and undo the rollback."""
+    _pdf_tn(engine)
+    respaldo = script.aplicar(db, DESDE, HASTA, tmp_path)
+
+    with pytest.raises(SystemExit, match="VENTAS_FUERA_GBP_VIVO_ENABLED"):
+        script.restaurar(db, respaldo)
+
+    assert _origenes(db) == []
+
+
+def test_restore_puts_back_the_manual_fixes_the_load_moved(
+    engine: Engine, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GGA 3: the load moves a PDF operation's manual fix onto its GBP line; the backup keeps the fix as it was and
+    the rollback puts it back."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", False)
+    _doc(engine, [{"item": MOUSE, "precio": "9000"}, {"item": NB}], numero=4500)
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_pdf_cargas (id, empresa, desde, hasta, documentos, reemplazados, avisos)"
+        " VALUES (1, 'GRUPO GAUSS SRL', '2026-10-01', '2026-10-31', 1, 0, '[]')",
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operaciones (id, carga_id, empresa, vendedor, cliente, tipo, letra, punto_venta,"
+        " numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES (1, 1, 'GRUPO GAUSS SRL',"
+        " 'Carla Ejempl', 'Cliente Ejemplo SA', 'Fc', 'A', 3, 4500, '2026-10-05', 1, 0, 1, 0)",
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operacion_lineas (operacion_id, renglon, codigo, articulo, cantidad, moneda,"
+        " precio, precio_costo, precio_costo_pp, item_id) VALUES (1, 7, NULL, 'Notebook', 1, 'ARS', 100000, 0, 0, :nb)",
+        nb=NB,
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_linea_overrides (id, empresa, tipo, letra, punto_venta, numero, renglon,"
+        " costo_unitario, articulo, cantidad, precio, estado) VALUES (40, 'GRUPO GAUSS SRL', 'Fc', 'A', 3, 4500, 7,"
+        " 1000, 'Notebook', 1, 100000, 'aplicado')",
+    )
+
+    respaldo = script.aplicar(db, DESDE, HASTA, tmp_path)
+    db.expire_all()
+    assert db.get(VentaFueraLineaOverride, 40).renglon == 2
+
+    script.restaurar(db, respaldo)
+
+    db.expire_all()
+    override = db.get(VentaFueraLineaOverride, 40)
+    assert (override.renglon, override.articulo, override.precio) == (7, "Notebook", Decimal("100000.00"))

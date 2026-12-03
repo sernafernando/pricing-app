@@ -11,7 +11,7 @@ costo SI and combos are the world of `test_metricas_fuera_tn_costo_si_postgres`.
 from __future__ import annotations
 
 import itertools
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Iterator, Optional
 
@@ -494,3 +494,121 @@ def test_a_manual_cost_on_a_hand_typed_pdf_line_follows_the_gbp_line_of_the_same
 
     linea = {ln.it_transaction: ln for ln in _op(db, ct).lineas}[servicio]
     assert (linea.precio_costo, linea.override_estado) == (Decimal("3000.00"), "aplicado")
+
+
+def _pdf_op(engine: Engine, numero: int, *, op_id: int = 1, renglon_override: Optional[int] = None) -> None:
+    """A PDF operation of Fc A 3-`numero` (one line, renglon 1), optionally with a manual cost on that line."""
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_pdf_cargas (id, empresa, desde, hasta, documentos, reemplazados, avisos)"
+        " VALUES (:i, 'GRUPO GAUSS SRL', '2026-10-01', '2026-10-31', 1, 0, '[]') ON CONFLICT DO NOTHING",
+        i=op_id,
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operaciones (id, carga_id, empresa, vendedor, cliente, tipo, letra, punto_venta,"
+        " numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES (:i, :i, 'GRUPO GAUSS SRL',"
+        " 'Carla Ejempl', 'Cliente Ejemplo SA', 'Fc', 'A', 3, :n, '2026-10-05', 1, 0, 1, 0)",
+        i=op_id,
+        n=numero,
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operacion_lineas (operacion_id, renglon, codigo, articulo, cantidad, moneda,"
+        " precio, precio_costo, precio_costo_pp, item_id) VALUES (:i, 1, NULL, 'Notebook', 1, 'ARS', 100000, 0, 0, :nb)",
+        i=op_id,
+        nb=NB,
+    )
+
+
+def _renumerar(engine: Engine, ct: int, numero: int) -> None:
+    _run(
+        engine,
+        "UPDATE tb_commercial_transactions SET ct_docnumber = :n WHERE ct_transaction = :ct",
+        n=str(numero).zfill(8),
+        ct=ct,
+    )
+
+
+def test_a_gbp_document_renumbered_onto_a_pdf_one_takes_it_over_instead_of_failing(engine: Engine, db: Session) -> None:
+    """GGA 4: GBP changes a loaded document's number to one a PDF operation holds: the GBP one takes it over (as on
+    creation) instead of hitting the unique key and failing every 5 minutes."""
+    ct, _ = _doc(engine, [{"item": NB}], numero=5000)
+    _cargar(db)
+    _pdf_op(engine, 6000)
+    _renumerar(engine, ct, 6000)
+
+    _cargar(db)
+
+    db.expire_all()
+    assert [(op.origen, op.numero) for op in db.scalars(select(VentaFueraOperacion))] == [("gbp", 6000)]
+
+
+def test_a_gbp_document_renumbered_onto_another_gbp_one_outside_the_window_is_skipped(
+    engine: Engine, db: Session
+) -> None:
+    """GGA 4: the new number belongs to another GBP operation the run does not see (older date): the document is
+    left out as CLAVE_DUPLICADA, both operations stay and the run goes on."""
+    otro_dia = DIA + timedelta(days=2)
+    viejo, _ = _doc(engine, [{"item": NB}], numero=7001)
+    movido, _ = _doc(engine, [{"item": NB}], numero=7000, dia=otro_dia)
+    sigue, _ = _doc(engine, [{"item": MOUSE, "precio": "9000"}], numero=7002, dia=otro_dia)
+    _cargar(db)
+    _renumerar(engine, movido, 7001)
+    _run(engine, "UPDATE tb_item_transactions SET it_qty = 2 WHERE ct_transaction = :ct", ct=sigue)
+    _run(
+        engine,
+        "UPDATE tb_commercial_transactions SET ct_subtotal = 18000, ct_total = 21780 WHERE ct_transaction = :ct",
+        ct=sigue,
+    )
+
+    plan = vivo.planificar(db, otro_dia.date(), otro_dia.date())
+    vivo.aplicar(db, plan, otro_dia.date(), otro_dia.date())
+    db.commit()
+
+    assert {d.ct_transaction: d.estado for d in plan.documentos}[movido] == vivo.CLAVE_DUPLICADA
+    assert (_op(db, viejo).numero, _op(db, movido).numero, _op(db, sigue).lineas[0].cantidad) == (7001, 7000, 2)
+
+
+def test_writing_more_documents_runs_no_more_reads(engine: Engine, db: Session) -> None:
+    """GGA 5 (AGENTS.md: no queries in loops): the reads of `aplicar` do not grow with the documents."""
+    from sqlalchemy import event
+
+    lecturas: list[str] = []
+
+    def contar(conn, cursor, statement, *args) -> None:
+        if statement.lstrip().upper().startswith("SELECT"):
+            lecturas.append(statement)
+
+    def leer(dia: datetime, n: int) -> int:
+        for i in range(n):
+            _pdf_op(engine, 8000 + 10 * dia.day + i, op_id=100 + 10 * dia.day + i)
+            _doc(engine, [{"item": NB}], numero=8000 + 10 * dia.day + i, dia=dia)
+        plan = vivo.planificar(db, dia.date(), dia.date())
+        lecturas.clear()
+        event.listen(engine, "before_cursor_execute", contar)
+        try:
+            vivo.aplicar(db, plan, dia.date(), dia.date())
+        finally:
+            event.remove(engine, "before_cursor_execute", contar)
+        db.commit()
+        return len(lecturas)
+
+    assert leer(datetime(2026, 10, 6, 9), 1) == leer(datetime(2026, 10, 7, 9), 4)
+
+
+def test_the_worker_does_nothing_while_its_flag_is_off(
+    engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GGA 2: `VENTAS_FUERA_GBP_VIVO_ENABLED` off (on by default) stops the live load, so a backfill rollback holds."""
+    from app.core.config import settings
+    from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
+
+    assert settings.VENTAS_FUERA_GBP_VIVO_ENABLED is True
+    monkeypatch.setattr("app.core.database.SessionLocal", sessionmaker(bind=engine, autoflush=False))
+    monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", False)
+    ct, _ = _doc(engine, [{"item": NB}], dia=datetime(2026, 10, 8, 9))
+
+    resultado = VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 9)).run(_ctx())
+
+    assert resultado.success is False and _op(db, ct) is None
