@@ -10,8 +10,9 @@ Reúne la publicidad de MercadoLibre en pestañas:
 
 - **Aportes**: los aportes que las marcas hacen a las campañas de Product Ads. Ese monto deja de restarse en Métricas ML. Cada aporte puede ser un porcentaje o un monto fijo sobre un rango de fechas, con una forma de liquidación.
 - **Display**: las campañas de Display de la cuenta, con su costo, su rendimiento y las ventas que MercadoLibre les atribuye.
+- **Cupones**: cuánto se gastó en cupones aplicados en las ventas del rango, agrupado por cupón, tienda, publicación o campaña. Es solo un reporte: no cambia Métricas ML (el cupón ya está descontado ahí).
 
-Arriba dice **ML Ads** y debajo están las pestañas **Aportes** y **Display**. La pantalla abre en **Aportes**; el link a la pestaña Display la abre directo.
+Arriba dice **ML Ads** y debajo están las pestañas **Aportes**, **Display** y **Cupones**. La pantalla abre en **Aportes**; el link a Display o Cupones las abre directo (`?tab=display` / `?tab=cupones`).
 
 ## Pestaña Aportes
 
@@ -85,6 +86,19 @@ Con la flecha al lado del nombre se abre la **tendencia diaria** de la campaña:
 - Si faltan días de Display sin guardar en el rango, aparece un aviso: las cifras pueden estar incompletas. Si **Desde** queda después de **Hasta**, la pantalla pide un rango válido y no muestra cifras.
 
 MercadoLibre conserva solo 90 días de métricas de Display; por eso se guardan a diario.
+
+## Pestaña Cupones
+
+Arriba a la derecha elegí el rango con **Desde** y **Hasta** (día de acreditación de la venta) y **Actualizar**. **CSV** baja el resumen que ves en pantalla.
+
+Las tarjetas del período muestran:
+
+- **Cargo vendedor**: lo que bancamos nosotros del cupón (`amount_seller`).
+- **Total cupón**: el descuento total del cupón.
+- **Ventas**: cuántas órdenes del rango tuvieron ese cupón.
+- **Unidades**: ítems con cupón.
+
+Debajo, **Agrupar por** cambia la tabla: **Cupón**, **Tienda** (tienda oficial actual de la publicación), **MLA** o **Campaña**. La fila **Total** suma el período. Si **Desde** queda después de **Hasta**, la pantalla pide un rango válido y no muestra cifras.
 
 ## Preguntas frecuentes
 
