@@ -71,6 +71,7 @@ class AnuraTokens:
         self._refresh = refresh_token
         self._on_rotate = on_rotate
         self._refresh_vigente = refresh_vigente
+        self._leido = refresh_token  # the stored token last seen (the starting one comes from the store or .env)
         self._transport = transport
         self._timeout = timeout
         self._now = now or (lambda: datetime.now(UTC))
@@ -82,16 +83,19 @@ class AnuraTokens:
         self._expires_at = None
 
     def _releer_refresh(self) -> None:
-        """Start each refresh from the current stored refresh token (the worker and the web process share it, and
-        either may rotate it). A failed read keeps the one in memory."""
+        """Start each refresh from the stored refresh token when it CHANGED since the last read (the worker and the
+        web process share it, and either may rotate it). An unchanged stored token never replaces the one in memory:
+        after a rotation whose write failed, the store still holds the old one Keycloak no longer accepts. A failed
+        read keeps the one in memory."""
         if self._refresh_vigente is None:
             return
         try:
             vigente = self._refresh_vigente()
         except Exception:  # noqa: BLE001 -- best effort: the token in memory is still valid for this refresh
             return
-        if vigente:
+        if vigente and vigente != self._leido:
             self._refresh = vigente
+            self._leido = vigente
 
     def access_token(self) -> str:
         now = self._now()

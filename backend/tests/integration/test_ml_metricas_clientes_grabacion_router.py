@@ -101,6 +101,7 @@ def test_a_recorded_call_of_the_customer_is_streamed_and_audited(
     client, admin_auth_headers, admin_user, db, rol_admin, anura, caplog
 ):
     caplog.set_level(logging.DEBUG)
+    usuario_id = admin_user.id  # the endpoint closes the (shared test) session before streaming
     _grant(db, rol_admin, FUERA, ESCUCHAR)
 
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
@@ -112,7 +113,7 @@ def test_a_recorded_call_of_the_customer_is_streamed_and_audited(
     assert anura.pedidas == [1] and anura.cerrado
     assert anura.abiertas == [AUDIO_URL]
     [fila] = _escuchas(db)
-    assert (fila.usuario_id, fila.item_id) == (admin_user.id, 100)
+    assert (fila.usuario_id, fila.item_id) == (usuario_id, 100)
     assert fila.valores_nuevos == {"anura_id": 1, "cliente": "c:100"}
     assert fila.fecha is not None
     for texto in (resp.text, str(dict(resp.headers)), caplog.text):

@@ -1627,6 +1627,7 @@ def get_board_cliente_llamada_grabacion(
     except Exception:
         audio.close()
         raise
+    db.close()  # the audio streams for minutes: no database connection held meanwhile (like export_board)
     return StreamingResponse(
         audio.chunks(), media_type=audio.mime, headers={"Cache-Control": "no-store", "Content-Disposition": "inline"}
     )

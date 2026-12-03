@@ -141,6 +141,37 @@ def test_every_refresh_starts_from_the_current_stored_refresh_token() -> None:
     assert sent == ["stored-1", "stored-2"]
 
 
+def test_a_rotation_whose_write_failed_is_not_undone_by_the_stale_stored_token() -> None:
+    # gbs/GGA on stage 2: Keycloak rotates to R2 but storing it fails, so the store still holds R1. The next refresh
+    # must send R2 (in memory), not go back to the stale R1 that Keycloak no longer accepts.
+    sent: list[str] = []
+    stored = ["R1"]
+    answers = ["R2", "R2"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(parse_qs(request.content.decode())["refresh_token"][0])
+        return httpx.Response(200, json={"access_token": "a", "expires_in": 1, "refresh_token": answers.pop(0)})
+
+    def guardar_falla(nuevo: str) -> None:
+        return None  # the write failed: the store keeps R1
+
+    tokens = AnuraTokens(
+        "https://sso.test/token",
+        client_id="pricing",
+        client_password="client-password-secret",
+        refresh_token="R1",
+        transport=httpx.MockTransport(handler),
+        now=lambda: datetime(2026, 12, 3, tzinfo=UTC),
+        on_rotate=guardar_falla,
+        refresh_vigente=lambda: stored[0],
+    )
+
+    tokens.access_token()
+    tokens.access_token()
+
+    assert sent == ["R1", "R2"]
+
+
 def test_a_failed_read_of_the_stored_token_keeps_the_one_in_memory() -> None:
     sent: list[str] = []
 
