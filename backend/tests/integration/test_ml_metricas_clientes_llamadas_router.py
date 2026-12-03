@@ -1,0 +1,78 @@
+"""`GET /ml-metricas/board/clientes/llamadas` (anura-etapa1 S3, S6): a customer's calls and last contact for the
+customer detail of the Clientes view, behind the same permission as that view. No number or name in the answer."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from app.models.anura import AnuraLlamada
+from app.models.tb_customer import TBCustomer
+from app.routers import ml_metricas
+from tests.integration.test_ml_metricas_board_router import _grant
+
+URL = "/api/ml-metricas/board/clientes/llamadas"
+FUERA = "ventas_fuera.ver_metricas_pdf"
+
+
+@pytest.fixture()
+def cliente_con_llamada(db):
+    db.add(TBCustomer(comp_id=1, cust_id=100, cust_phone1="11 2345-6789"))
+    db.add(
+        AnuraLlamada(
+            anura_id=1,
+            fecha=datetime(2026, 12, 2, 13, 0, tzinfo=UTC),
+            direccion="OUT",
+            numero_externo="1123456789",
+            estado="ANSWERED",
+            duracion_seg=125,
+            segundos_facturados=120,
+            cuenta_nombre="Interno 201",
+            grabada=True,
+        )
+    )
+    db.flush()
+
+
+@pytest.mark.usefixtures("cliente_con_llamada")
+def test_without_the_clientes_view_permission_is_403(client, admin_auth_headers):
+    resp = client.get(URL, params={"canal": "fuera", "cliente": "c:100"}, headers=admin_auth_headers)
+    assert resp.status_code == 403
+
+
+@pytest.mark.usefixtures("cliente_con_llamada")
+def test_the_calls_and_last_contact_of_a_customer(client, admin_auth_headers, db, rol_admin, monkeypatch):
+    _grant(db, rol_admin, FUERA)
+    monkeypatch.setattr(ml_metricas, "_hoy_contacto", lambda: datetime(2026, 12, 5).date())
+
+    resp = client.get(URL, params={"canal": "fuera", "cliente": "c:100"}, headers=admin_auth_headers)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["llamadas"] == [
+        {
+            "fecha": "2026-12-02T13:00:00Z",
+            "entrante": False,
+            "atendida": True,
+            "duracion_seg": 125,
+            "cuenta": "Interno 201",
+            "grabada": True,
+        }
+    ]
+    assert body["ultimo_contacto"] == "2026-12-02T13:00:00Z"
+    assert (body["ultimo_contacto_canal"], body["dias_sin_contacto"]) == ("llamada", 3)
+    assert "1123456789" not in resp.text
+
+
+@pytest.mark.parametrize("cliente", ["n:CONSUMIDOR", "c:abc"])
+def test_a_customer_without_a_gbp_code_has_no_calls(client, admin_auth_headers, db, rol_admin, cliente):
+    _grant(db, rol_admin, FUERA)
+    resp = client.get(URL, params={"canal": "fuera", "cliente": cliente}, headers=admin_auth_headers)
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "llamadas": [],
+        "ultimo_contacto": None,
+        "ultimo_contacto_canal": None,
+        "dias_sin_contacto": None,
+    }

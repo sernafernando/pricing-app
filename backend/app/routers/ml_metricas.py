@@ -54,6 +54,7 @@ from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
 from app.models.usuario import Usuario
 from app.schemas.costo_si import CostoSiPayload
+from app.services.anura import contacto_cliente
 from app.services.costo_si import columna, lote
 from app.services.ml_sales_query.params import parse_csv_ids, parse_csv_stores, parse_csv_strings
 from app.services.ml_daily_metrics import board, fuera, groups
@@ -494,6 +495,24 @@ class CompraRow(BaseModel):
 
 class ComprasClienteResponse(BaseModel):
     compras: List[CompraRow]
+
+
+class LlamadaClienteRow(BaseModel):
+    """One Anura call of the customer (anura-etapa1 S3): never its number or a name."""
+
+    fecha: datetime
+    entrante: bool
+    atendida: bool
+    duracion_seg: int
+    cuenta: Optional[str] = None
+    grabada: bool
+
+
+class LlamadasClienteResponse(BaseModel):
+    llamadas: List[LlamadaClienteRow]
+    ultimo_contacto: Optional[datetime] = None
+    ultimo_contacto_canal: Optional[str] = None
+    dias_sin_contacto: Optional[int] = None
 
 
 class GroupNodesResponse(BaseModel):
@@ -1437,6 +1456,45 @@ def get_board_cliente_compras(
             )
             for c in compras
         ]
+    )
+
+
+def _hoy_contacto() -> date:
+    return board.today_business()
+
+
+@router.get("/board/clientes/llamadas", response_model=LlamadasClienteResponse)
+def get_board_cliente_llamadas(
+    cliente: str = Query(
+        ..., min_length=3, max_length=200, description="The customer's key from /board/clientes (`cliente`: c:<code>)"
+    ),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+) -> LlamadasClienteResponse:
+    """A customer's Anura calls and last contact for the customer detail of the "Clientes" view (anura-etapa1 S3, S6;
+    Daniela D4b), behind the same permission as that view: its calls, newest first (date, incoming or outgoing,
+    answered, duration, the internal account, recorded), and the last contact by call or WhatsApp with the days since.
+    Calls are linked by the customer's phones (GBP's and ours). A customer without a GBP code has none. No number or
+    name is returned."""
+    codigo = cliente[2:] if cliente.startswith("c:") else ""
+    if not codigo.strip().isdigit():
+        return LlamadasClienteResponse(llamadas=[])
+    datos = contacto_cliente.contacto(db, int(codigo), hoy=_hoy_contacto())
+    return LlamadasClienteResponse(
+        llamadas=[
+            LlamadaClienteRow(
+                fecha=c.fecha,
+                entrante=c.entrante,
+                atendida=c.atendida,
+                duracion_seg=c.duracion_seg,
+                cuenta=c.cuenta,
+                grabada=c.grabada,
+            )
+            for c in datos.llamadas
+        ],
+        ultimo_contacto=datos.ultimo_contacto,
+        ultimo_contacto_canal=datos.ultimo_contacto_canal,
+        dias_sin_contacto=datos.dias_sin_contacto,
     )
 
 
