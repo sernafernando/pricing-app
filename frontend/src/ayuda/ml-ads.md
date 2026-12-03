@@ -98,7 +98,7 @@ Las tarjetas del período muestran:
 - **Ventas**: cuántas órdenes del rango tuvieron ese cupón.
 - **Unidades**: ítems con cupón.
 
-Debajo, **Agrupar por** cambia la tabla: **Cupón**, **Tienda** (tienda oficial actual de la publicación), **MLA** o **Campaña**. La fila **Total** suma el período. Si **Desde** queda después de **Hasta**, la pantalla pide un rango válido y no muestra cifras.
+Debajo, **Agrupar por** cambia la tabla: **Cupón** (la campaña MeLi del cupón, `meli_campaign`; si no viene, **Sin campaña**), **Tienda** (tienda oficial *actual* de la publicación, no la de la venta), **MLA** o **Campaña**. Las unidades se cuentan una vez por ítem de la orden. La fila **Total** suma el período. Si **Desde** queda después de **Hasta**, la pantalla pide un rango válido y no muestra cifras.
 
 ## Preguntas frecuentes
 
