@@ -88,6 +88,11 @@ class TipoAccion(str, enum.Enum):
     GESTION_FULL_CAJA_IMPORT = "gestion_full_caja_import"
     GESTION_FULL_PLAN_RESET = "gestion_full_plan_reset"
 
+    # Pricing-side customer data (vpf-vendedores-multi PR3): `item_id` is the GBP cust_id.
+    CLIENTE_CONTACTO_AGREGADO = "cliente_contacto_agregado"
+    CLIENTE_CONTACTO_BORRADO = "cliente_contacto_borrado"
+    CLIENTE_VENDEDOR_ASIGNADO = "cliente_vendedor_asignado"
+
 
 class Auditoria(Base):
     __tablename__ = "auditoria"

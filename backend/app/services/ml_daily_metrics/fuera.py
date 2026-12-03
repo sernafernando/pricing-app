@@ -376,7 +376,9 @@ def operacion_condicion(*, sqlite: bool) -> Any:
                 ),
             )
         )
-        .where(CT.c.st_id.isnot(None))
+        # Only GBP documents from the first loaded fuera date on: `ct_date` is indexed, the join keys are expressions
+        # (prod 2026-12-02: 0.53 s over 652,905 documents without it).
+        .where(CT.c.st_id.isnot(None), CT.c.ct_date >= select(func.min(OP.c.fecha)).scalar_subquery())
         .group_by(OP.c.id)
         .subquery("fuera_operacion_condicion")
     )

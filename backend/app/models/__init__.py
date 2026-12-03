@@ -307,6 +307,8 @@ from app.models.ml_order_discounts import MlOrderDiscountLine, MlOrderDiscounts,
 from app.models.mcp_oauth import McpConnection, McpOAuthRequest, McpToken, McpToolCall
 from app.models.mcp_write import McpWriteAction, McpWritePlan
 
+from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
+
 __all__ = [
     "ProductoERP",
     "ProductoPricing",
@@ -614,6 +616,8 @@ __all__ = [
     "CostoSiFacturaTc",
     "CostoSiCompraSospechosa",
     "CostoSiOverride",
+    "ClienteContacto",
+    "ClienteVendedor",
     "CostoSiPaso",
     "CostoSiStockDiario",
     "McpWriteAction",
