@@ -54,11 +54,13 @@ class AnuraTokens:
         transport: Optional[httpx.BaseTransport] = None,
         now: Optional[Callable[[], datetime]] = None,
         timeout: float = 20.0,
+        on_rotate: Optional[Callable[[str], None]] = None,
     ) -> None:
         self._url = token_url
         self._client_id = client_id
         self._auth = (client_id, client_password)
         self._refresh = refresh_token
+        self._on_rotate = on_rotate
         self._transport = transport
         self._timeout = timeout
         self._now = now or (lambda: datetime.now(UTC))
@@ -83,20 +85,31 @@ class AnuraTokens:
             raise AnuraTokenError("token", status=response.status_code) from None
         if response.status_code != 200:
             raise AnuraError("token", status=response.status_code) from None
-        token, expires_in = _token_of(response)
+        token, expires_in, refresh = _token_of(response)
         self._token = token
         self._expires_at = now + timedelta(seconds=expires_in)
+        if refresh and refresh != self._refresh:
+            # Keycloak rotated the refresh token: the next refresh sends the new one, and the caller persists it.
+            self._refresh = refresh
+            if self._on_rotate:
+                self._on_rotate(refresh)
         return token
 
 
-def _token_of(response: httpx.Response) -> tuple[str, int]:
+def _token_of(response: httpx.Response) -> tuple[str, int, Optional[str]]:
+    """(access token, its lifetime in seconds, the refresh token when the answer carries one)."""
     try:
         body = response.json()
     except ValueError:
         body = None
     if not isinstance(body, dict) or not body.get("access_token"):
         raise AnuraError("token", kind="InvalidJSON")
-    return str(body["access_token"]), int(body.get("expires_in") or DEFAULT_EXPIRES_IN)
+    refresh = body.get("refresh_token")
+    return (
+        str(body["access_token"]),
+        int(body.get("expires_in") or DEFAULT_EXPIRES_IN),
+        refresh if isinstance(refresh, str) and refresh else None,
+    )
 
 
 class AnuraClient:

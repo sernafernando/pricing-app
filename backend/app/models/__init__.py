@@ -307,7 +307,7 @@ from app.models.mcp_oauth import McpConnection, McpOAuthRequest, McpToken, McpTo
 from app.models.mcp_write import McpWriteAction, McpWritePlan
 
 # Anura call history (anura-etapa1); registered for the same reason.
-from app.models.anura import AnuraLlamada, AnuraSyncEstado
+from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
 
 __all__ = [
     "ProductoERP",
@@ -621,6 +621,7 @@ __all__ = [
     "McpWritePlan",
     "WebTransferenciaCambio",
     "WebTransferenciaEstado",
+    "AnuraCredencial",
     "AnuraLlamada",
     "AnuraSyncEstado",
 ]

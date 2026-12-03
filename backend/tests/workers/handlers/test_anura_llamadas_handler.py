@@ -40,7 +40,20 @@ def _handler(monkeypatch, outcomes: list, alerts: list[str]) -> AnuraLlamadasHan
 
     monkeypatch.setattr(module, "sincronizar", fake_sync)
     client = SimpleNamespace(close=lambda: None)
-    return AnuraLlamadasHandler(client_factory=lambda tokens: client, now=lambda: NOW)
+    return AnuraLlamadasHandler(client_factory=lambda tokens: client, session_factory=_SinFila, now=lambda: NOW)
+
+
+class _SinFila:
+    """A session with no stored rotated token (the .env one is used)."""
+
+    def __enter__(self) -> "_SinFila":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        return None
+
+    def get(self, *args, **kwargs) -> None:
+        return None
 
 
 def test_registered_on_the_main_worker_every_five_minutes_in_its_own_thread() -> None:

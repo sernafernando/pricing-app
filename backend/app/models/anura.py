@@ -4,7 +4,7 @@ A call is linked to a customer at query time by its outside number (`app.service
 customer later links its past calls too. Names are never stored; recordings only as the `grabada` flag (stage 2 plays
 them)."""
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Integer, String
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Integer, String, Text
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -45,3 +45,18 @@ class AnuraSyncEstado(Base):
     actualizado_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (CheckConstraint("id = 1", name="ck_anura_sync_estado_unica"),)
+
+
+class AnuraCredencial(Base):
+    """The refresh token Anura rotated to (one row, id 1; anura-etapa1 S5). Secret: never logged nor returned.
+    `origen_env` is the sha256 of the `ANURA_REFRESH_TOKEN` it descends from: when the owner loads a new token in
+    the .env, its hash differs and the env token wins over this row."""
+
+    __tablename__ = "anura_credencial"
+
+    id = Column(Integer, primary_key=True)
+    refresh_token = Column(Text, nullable=False)
+    origen_env = Column(String(64), nullable=False)
+    actualizado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_anura_credencial_unica"),)

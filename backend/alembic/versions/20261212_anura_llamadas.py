@@ -1,7 +1,8 @@
 """Anura call history kept in Pricing (anura-etapa1 S1): `anura_llamadas` (one row per Anura call, unique by Anura's
-id) and `anura_sync_estado` (where the `anura.llamadas` worker handler is). New tables only: nothing existing changes.
+id), `anura_sync_estado` (where the `anura.llamadas` worker handler is) and `anura_credencial` (the refresh token Anura
+rotated to, S5). New tables only: nothing existing changes.
 
-Merge order: #2448 (whatsapp_messages) -> #2456 (clientes_contacto_vendedor) -> this one.
+Merge order: #2458 (ventas_fuera_editar_costo_permiso) -> this one.
 
 Revision ID: 20261212_anura_llamadas
 Revises: 20261221_ventas_fuera_editar_costo_permiso (#2458)
@@ -48,9 +49,18 @@ def upgrade() -> None:
         sa.Column("actualizado_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint("id = 1", name="ck_anura_sync_estado_unica"),
     )
+    op.create_table(
+        "anura_credencial",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("refresh_token", sa.Text(), nullable=False),
+        sa.Column("origen_env", sa.String(64), nullable=False),
+        sa.Column("actualizado_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.CheckConstraint("id = 1", name="ck_anura_credencial_unica"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_table("anura_credencial")
     op.drop_table("anura_sync_estado")
     op.drop_index("ix_anura_llamadas_numero_externo", table_name="anura_llamadas")
     op.drop_index("ix_anura_llamadas_fecha", table_name="anura_llamadas")

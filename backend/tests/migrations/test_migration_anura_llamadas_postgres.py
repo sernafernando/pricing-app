@@ -1,5 +1,5 @@
 """Migration `20261212_anura_llamadas` on a real Postgres (anura-etapa1 S1): the calls table and the sync state, as the
-models declare them, chained after the customer contacts (#2456)."""
+models declare them, and the rotated refresh token row, chained after #2458 (ventas_fuera_editar_costo_permiso)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import Engine, create_engine, inspect, text
 
-from app.models.anura import AnuraLlamada, AnuraSyncEstado
+from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
 
 _BACKEND = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -54,17 +54,18 @@ def engine() -> Iterator[Engine]:
         admin.dispose()
 
 
-def test_chains_after_the_customer_contacts() -> None:
+def test_chains_after_the_fuera_cost_permission() -> None:
     module = _module()
     assert module.revision == _REVISION
     assert module.down_revision == "20261221_ventas_fuera_editar_costo_permiso"
+    assert "Merge order: #2458 (ventas_fuera_editar_costo_permiso) -> this one." in module.__doc__
 
 
 @pytest.mark.postgres
 def test_upgrade_matches_the_models_and_downgrade_drops_them(engine: Engine) -> None:
     _step(engine, "upgrade")
     insp = inspect(engine)
-    for model in (AnuraLlamada, AnuraSyncEstado):
+    for model in (AnuraLlamada, AnuraSyncEstado, AnuraCredencial):
         table = model.__table__
         assert {c["name"] for c in insp.get_columns(table.name)} == {c.name for c in table.columns}
     assert {u["column_names"][0] for u in insp.get_unique_constraints("anura_llamadas")} == {"anura_id"}
@@ -74,6 +75,8 @@ def test_upgrade_matches_the_models_and_downgrade_drops_them(engine: Engine) -> 
     }
     with pytest.raises(Exception), engine.begin() as conn:  # one state row only
         conn.execute(text("INSERT INTO anura_sync_estado (id) VALUES (2)"))
+    with pytest.raises(Exception), engine.begin() as conn:  # one credential row only
+        conn.execute(text("INSERT INTO anura_credencial (id, refresh_token, origen_env) VALUES (2, 'x', 'y')"))
 
     _step(engine, "downgrade")
-    assert not {"anura_llamadas", "anura_sync_estado"} & set(inspect(engine).get_table_names())
+    assert not {"anura_llamadas", "anura_sync_estado", "anura_credencial"} & set(inspect(engine).get_table_names())

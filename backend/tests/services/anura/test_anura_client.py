@@ -92,6 +92,57 @@ def test_a_refused_refresh_raises_a_token_error_without_any_secret() -> None:
     assert len(requests) == 1
 
 
+def _rotating_sso(requests: list[httpx.Request], refresh_tokens: list[str]) -> httpx.MockTransport:
+    """Keycloak answering each refresh with the next refresh token of the list."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        body = {"access_token": f"access-{len(requests)}", "expires_in": 300}
+        body["refresh_token"] = refresh_tokens[len(requests) - 1]
+        return httpx.Response(200, json=body)
+
+    return httpx.MockTransport(handler)
+
+
+def test_a_rotated_refresh_token_is_reported_once_and_used_next_time() -> None:
+    requests: list[httpx.Request] = []
+    rotated: list[str] = []
+    clock = Clock()
+    tokens = AnuraTokens(
+        "https://sso.test/token",
+        client_id="pricing",
+        client_password=SECRET,
+        refresh_token=REFRESH,
+        transport=_rotating_sso(requests, ["rotated-1", "rotated-1", "rotated-2"]),
+        now=clock,
+        on_rotate=rotated.append,
+    )
+
+    for _ in range(3):
+        tokens.access_token()
+        clock.now += timedelta(seconds=300)
+
+    sent = [parse_qs(r.content.decode())["refresh_token"] for r in requests]
+    assert sent == [[REFRESH], ["rotated-1"], ["rotated-1"]]
+    # Reported only when it changes: the same token again is not a rotation.
+    assert rotated == ["rotated-1", "rotated-2"]
+
+
+def test_a_refresh_answer_without_a_refresh_token_keeps_the_current_one() -> None:
+    requests: list[httpx.Request] = []
+    rotated: list[str] = []
+    clock = Clock()
+    tokens = _tokens(requests, clock)
+    tokens._on_rotate = rotated.append
+
+    tokens.access_token()
+    clock.now += timedelta(seconds=300)
+    tokens.access_token()
+
+    assert [parse_qs(r.content.decode())["refresh_token"] for r in requests] == [[REFRESH], [REFRESH]]
+    assert rotated == []
+
+
 def test_a_network_error_on_refresh_is_transient_not_a_refused_token() -> None:
     def boom(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down", request=request)

@@ -6,7 +6,9 @@ Read-only toward Anura. Unset `ANURA_CLIENT_ID` / `ANURA_CLIENT_PASSWORD` / `ANU
 
 Token (S5): the access token is cached in this handler across runs. When Anura refuses the offline token, the handler
 logs it and alerts the owner ONCE, then stops polling until the worker restarts (with a new `ANURA_REFRESH_TOKEN`); it
-never requests a new offline token. A network error or a failed call is only retried on the next run. Errors are
+never requests a new offline token. When Anura rotates the refresh token, the new one is stored in `anura_credencial`
+(`app.services.anura.credencial`) and used from then on, also after a restart, until the owner loads a different
+`ANURA_REFRESH_TOKEN`. A network error or a failed call is only retried on the next run. Errors are
 reported by status code or exception type: never a token, a number or a name.
 """
 
@@ -18,6 +20,9 @@ from typing import Any, Callable, Optional
 
 from app.core import database
 from app.core.config import settings
+import httpx
+
+from app.services.anura import credencial
 from app.services.anura.client import AnuraClient, AnuraError, AnuraTokenError, AnuraTokens
 from app.services.anura.llamadas import SessionFactory, sincronizar
 from app.services.wabot_client import send_to_owner
@@ -50,29 +55,53 @@ class AnuraLlamadasHandler:
         client_factory: Optional[Callable[[AnuraTokens], Any]] = None,
         session_factory: Optional[SessionFactory] = None,
         now: Optional[Callable[[], datetime]] = None,
+        token_transport: Optional[httpx.BaseTransport] = None,
     ) -> None:
         self._client_factory = client_factory or (lambda tokens: AnuraClient(settings.ANURA_API_URL, tokens))
         self._session_factory = session_factory or (lambda: database.get_background_db())
         self._now = now or (lambda: datetime.now(UTC))
+        self._token_transport = token_transport
         self._tokens: Optional[AnuraTokens] = None
         self._token_rechazado = False
 
     def _token_source(self) -> AnuraTokens:
+        """The token client, built once per process from the stored rotated refresh token (or the `.env` one)."""
         if self._tokens is None:
+            env_token = settings.ANURA_REFRESH_TOKEN
+            with self._session_factory() as db:
+                refresh = credencial.refresh_vigente(db, env_token)
             self._tokens = AnuraTokens(
                 settings.ANURA_TOKEN_URL,
                 client_id=settings.ANURA_CLIENT_ID,
                 client_password=settings.ANURA_CLIENT_PASSWORD,
-                refresh_token=settings.ANURA_REFRESH_TOKEN,
+                refresh_token=refresh,
+                transport=self._token_transport,
+                on_rotate=lambda nuevo: self._guardar_rotado(env_token, nuevo),
             )
         return self._tokens
+
+    def _guardar_rotado(self, env_token: str, nuevo: str) -> None:
+        """Persist a rotated refresh token. A failed write keeps it in memory for this process and logs the error
+        type only (never the token): the next restart would start from the previous one."""
+        try:
+            with self._session_factory() as db:
+                credencial.guardar_rotado(db, env_token, nuevo)
+        except Exception as exc:  # noqa: BLE001 -- the type only, never the text
+            logger.warning("%s: rotated refresh token not stored (%s)", HANDLER_NAME, type(exc).__name__)
+            return
+        logger.info("%s: rotated refresh token stored", HANDLER_NAME)
 
     def run(self, ctx: WorkerContext) -> JobResult:
         if not _configured():
             return JobResult(success=True, detail={"skipped": "anura_not_configured"})
         if self._token_rechazado:
             return JobResult(success=True, detail={"skipped": "anura_token_refused"})
-        client = self._client_factory(self._token_source())
+        try:
+            tokens = self._token_source()
+        except Exception as exc:  # noqa: BLE001 -- reading the stored token failed: retried next run, type only
+            logger.warning("%s: %s", HANDLER_NAME, type(exc).__name__)
+            return JobResult(success=False, detail={"error": type(exc).__name__}, error=type(exc).__name__)
+        client = self._client_factory(tokens)
         try:
             return self._run(ctx, client)
         finally:
