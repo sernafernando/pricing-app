@@ -67,6 +67,17 @@ def _entero(valor: Any) -> int:
         return 0
 
 
+def _cuenta_nombre(cuenta: dict[str, Any], account: Any, interno: Any) -> Optional[str]:
+    """Who answered or called on our side: the account's name (an object's `name`, or the account itself when Anura
+    sends it as plain text), else the internal extension. The probe only listed the field names, so both shapes are
+    accepted. An outside-length number is never taken as the extension."""
+    nombre = _texto(cuenta.get("name"), 120) if cuenta else _texto(account, 120)
+    if nombre:
+        return nombre
+    extension = _texto(interno, 20) if isinstance(interno, (str, int)) else None
+    return extension if extension and telefonos.externo(str(extension)) is None else None
+
+
 def fila(cdr: dict[str, Any]) -> Optional[dict[str, Any]]:
     """The stored columns of one CDR, or None when it has no id or no readable dial time."""
     fecha = _fecha(cdr.get("dialTime"))
@@ -74,7 +85,9 @@ def fila(cdr: dict[str, Any]) -> Optional[dict[str, Any]]:
         return None
     direccion = (_texto(cdr.get("direction"), 16) or "").upper()
     externo = {"IN": cdr.get("calling"), "OUT": cdr.get("called")}.get(direccion)
-    cuenta = cdr.get("account") if isinstance(cdr.get("account"), dict) else {}
+    interno = {"IN": cdr.get("called"), "OUT": cdr.get("calling")}.get(direccion)
+    account = cdr.get("account")
+    cuenta = account if isinstance(account, dict) else {}
     return {
         "anura_id": int(cdr["id"]),
         "fecha": fecha,
@@ -85,7 +98,7 @@ def fila(cdr: dict[str, Any]) -> Optional[dict[str, Any]]:
         "duracion_seg": _entero(cdr.get("duration")),
         "segundos_facturados": _entero(cdr.get("billSeconds")),
         "cuenta_id": int(cuenta["id"]) if str(cuenta.get("id", "")).isdigit() else None,
-        "cuenta_nombre": _texto(cuenta.get("name"), 120),
+        "cuenta_nombre": _cuenta_nombre(cuenta, account, interno),
         "grabada": bool(cdr.get("wasRecorded")),
     }
 

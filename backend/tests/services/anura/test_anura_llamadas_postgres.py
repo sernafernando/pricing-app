@@ -79,6 +79,20 @@ def test_a_call_keeps_what_the_panel_shows_and_never_a_name() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "direction, calling, called, account, nombre",
+    [
+        ("IN", "+54 9 11 2345-6789", "201", "Ventas 201", "Ventas 201"),  # account as plain text
+        ("IN", "+54 9 11 2345-6789", "201", None, "201"),  # no account: the internal extension that answered
+        ("OUT", "202", "011 4321-6789", {"id": 3}, "202"),  # account without a name: the extension that called
+        ("IN", "+54 9 11 2345-6789", "1143216789", None, None),  # an outside number is never the account
+    ],
+)
+def test_the_account_is_its_name_or_the_internal_extension(direction, calling, called, account, nombre) -> None:
+    row = llamadas.fila(cdr(1, direction, calling=calling, called=called, account=account))
+    assert row["cuenta_nombre"] == nombre
+
+
 def test_a_dial_time_without_offset_is_buenos_aires_time() -> None:
     assert llamadas.fila(cdr(1, dialTime="2026-12-02 10:15:30"))["fecha"] == datetime(
         2026, 12, 2, 13, 15, 30, tzinfo=UTC
