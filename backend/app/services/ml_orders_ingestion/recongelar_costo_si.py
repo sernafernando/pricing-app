@@ -51,8 +51,9 @@ FUENTES_COSTO_SI = (FUENTE_COSTO_SI_PUB, FUENTE_COSTO_SI_SKU, FUENTE_COSTO_SI_CO
 FECHA_VENTA_SQL = f"(o.date_created AT TIME ZONE '{BUSINESS_TIMEZONE}')::date"
 
 
-# A product the reader costs as its components' sum: a combo, or a PC with a bill of materials (L22).
-_SUMA_SQL = lote.sql_suma_componentes("c.producto_item_id")
+# A product the reader costs as its components' sum on its sale date: a combo, or a PC with a bill of materials (L22),
+# per the bill of materials in force that day (owner L0212-gbp-18), as the reader costs it.
+_SUMA_SQL = lote.sql_suma_componentes("c.producto_item_id", FECHA_VENTA_SQL)
 
 # The new `fuente` of a row: costo SI keeps the linkage it was found by (a combo, costo SI with no step date, is
 # `costo_si_combo`); list cost on a row that was costo SI goes back to the linkage's list fuente; a summed list cost

@@ -10,7 +10,11 @@ import userEvent from '@testing-library/user-event';
 import api from '../../services/api';
 import ClientesResumen from './ClientesResumen';
 
-vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }));
+vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+const perms = vi.hoisted(() => ({ granted: [] }));
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
+}));
 
 const cliente = (codigo, nombre, extra) => ({
   cliente: `c:${codigo}`,
@@ -41,6 +45,9 @@ const cliente = (codigo, nombre, extra) => ({
   provincia: null,
   telefono: null,
   email: null,
+  telefonos: [],
+  emails: [],
+  vendedor_cliente: { sm_id: null, nombre: null, fuente: null, gbp_sm_id: 10, gbp_nombre: 'Vendedor ML', asignable: true },
   lista_precios: null,
   ...extra,
 });
@@ -61,6 +68,9 @@ const RESPUESTA = {
       cuit: '20000000001',
       telefono: '0000-0000',
       email: 'cliente.a@example.com',
+      telefonos: [{ id: null, valor: '0000-0000', fuente: 'gbp' }],
+      emails: [{ id: null, valor: 'cliente.a@example.com', fuente: 'gbp' }],
+      vendedor_cliente: { sm_id: 5, nombre: 'Vendedora Uno', fuente: 'gbp', gbp_sm_id: 5, gbp_nombre: 'Vendedora Uno', asignable: false },
       lista_precios: 'Lista 3',
       costo: 2449.5,
       total_gauss: 550.5,
@@ -109,6 +119,8 @@ const COMPRAS = {
 };
 
 beforeEach(() => {
+  perms.granted = [];
+  api.post.mockReset();
   api.get.mockReset();
   api.get.mockImplementation((url) =>
     Promise.resolve({ data: url === '/ml-metricas/board/clientes/compras' ? COMPRAS : RESPUESTA }),
@@ -238,6 +250,32 @@ describe('ClientesResumen', () => {
     expect(within(compras).getByRole('columnheader', { name: 'Importe con IVA' })).toBeInTheDocument();
     expect(within(compras).getByText('$ 4.420,00')).toBeInTheDocument();
     expect(within(compras).getByText('$ -2.210,00')).toBeInTheDocument();
+  });
+
+  it("the detail's contacts and vendedor (PR3): what is saved there shows on the row", async () => {
+    perms.granted = ['clientes.editar_contacto'];
+    api.post.mockResolvedValue({
+      data: {
+        telefonos: [{ id: 9, valor: '11 2345-6789', fuente: 'manual' }],
+        emails: [],
+        vendedor: { sm_id: null, nombre: null, fuente: null, gbp_sm_id: 10, gbp_nombre: 'Vendedor ML', asignable: true },
+      },
+    });
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Columnas' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Teléfono' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Vendedor del cliente' }));
+    const b = () => screen.getByRole('cell', { name: 'CLIENTE B' }).closest('tr');
+    expect(within(b()).getByText('Sin asignar')).toBeInTheDocument();
+    const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
+    expect(within(a).getByText('Vendedora Uno', { selector: 'td *, td' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('cell', { name: 'CLIENTE B' }));
+    const detalle = screen.getByRole('region', { name: 'Cliente CLIENTE B' });
+    await userEvent.type(within(detalle).getByRole('textbox', { name: 'Nuevo contacto' }), '11 2345-6789');
+    await userEvent.click(within(detalle).getByRole('button', { name: 'Agregar' }));
+    expect(api.post).toHaveBeenCalledWith('/clientes/200/contactos', { tipo: 'telefono', valor: '11 2345-6789' });
+    expect(await within(b()).findByText('11 2345-6789')).toBeInTheDocument();
+    expect(within(detalle).getByRole('list', { name: 'Teléfonos' })).toHaveTextContent('11 2345-6789Manual');
   });
 
   it('says when it could not load, and when there is nothing in the period', async () => {

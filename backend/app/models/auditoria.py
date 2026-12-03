@@ -91,6 +91,11 @@ class TipoAccion(str, enum.Enum):
     # L0212-gbp-14). Same VARCHAR(50) column: a pure Python-enum addition, no DDL.
     VENTA_COSTO_EDITADO = "venta_costo_editado"
 
+    # Pricing-side customer data (vpf-vendedores-multi PR3): `item_id` is the GBP cust_id.
+    CLIENTE_CONTACTO_AGREGADO = "cliente_contacto_agregado"
+    CLIENTE_CONTACTO_BORRADO = "cliente_contacto_borrado"
+    CLIENTE_VENDEDOR_ASIGNADO = "cliente_vendedor_asignado"
+
 
 class Auditoria(Base):
     __tablename__ = "auditoria"
