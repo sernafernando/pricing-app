@@ -16,6 +16,17 @@
       #notice[hidden] { display: none; }
       #notice p { margin: 0; flex: 1; }
       #notice button { border: 0; background: none; font-size: 16px; line-height: 1; cursor: pointer; color: inherit; }
+      #update {
+        position: absolute; bottom: 8px; left: 8px; right: 8px; z-index: 1;
+        display: flex; gap: 8px; align-items: center;
+        padding: 8px 12px; border-radius: 6px;
+        background: #e8f0fe; color: #0b2a5c; border: 1px solid #8ab4f8;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+      }
+      #update[hidden] { display: none; }
+      #update p { margin: 0; flex: 1; }
+      #update a { color: inherit; font-weight: 600; }
+      #update button { border: 0; background: none; font-size: 16px; line-height: 1; cursor: pointer; color: inherit; }
     </style>
   </head>
   <body>
@@ -23,7 +34,12 @@
       <p id="notice-text"></p>
       <button id="notice-close" type="button" aria-label="Dismiss">×</button>
     </div>
+    <div id="update" role="status" hidden>
+      <p><span id="update-text"></span><a id="update-link" target="_blank" rel="noopener"></a></p>
+      <button id="update-close" type="button" aria-label="Dismiss">×</button>
+    </div>
     <iframe id="ml"></iframe>
+    <script src="update-check.js"></script>
     <script src="panel.js"></script>
   </body>
 </html>

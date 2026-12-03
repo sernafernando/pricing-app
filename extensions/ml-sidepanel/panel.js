@@ -31,6 +31,24 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes.notice) showNotice(changes.notice.newValue);
 });
 
+// "Hay una versión nueva (x.y.z): descargala" (update-check.js): the link opens Pricing's install guide. Hidden once
+// the installed version caught up, or until the next panel open when dismissed.
+const updateBox = document.getElementById('update');
+const showUpdate = (update) => {
+  const notice = mlPanelUpdateNotice(update, chrome.runtime.getManifest().version);
+  updateBox.hidden = !notice;
+  if (!notice) return;
+  document.getElementById('update-text').textContent = notice.text;
+  const link = document.getElementById('update-link');
+  link.textContent = notice.linkText;
+  link.href = notice.href;
+};
+document.getElementById('update-close').addEventListener('click', () => { updateBox.hidden = true; });
+chrome.storage.local.get('update').then(({ update }) => showUpdate(update));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.update) showUpdate(changes.update.newValue);
+});
+
 // Alt+M pressed while focus is inside the ML page (see ml-frame.js).
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === 'ml-panel-close') window.close();

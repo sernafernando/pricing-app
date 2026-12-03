@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ML Side Panel (experiment)",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "permissions": [
     "sidePanel",
     "storage",
@@ -29,6 +29,7 @@
         "http://localhost:5173/*"
       ],
       "js": [
+        "update-check.js",
         "content.js"
       ]
     },

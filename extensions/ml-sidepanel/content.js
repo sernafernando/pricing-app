@@ -1,5 +1,28 @@
-// Lets the page detect the extension before choosing between the panel and a new tab.
+// Lets the page detect the extension before choosing between the panel and a new tab, and tells it which version is
+// installed (Pricing's "Extensión ML Side Panel" guide shows installed vs latest).
 document.documentElement.dataset.mlPanel = '1';
+document.documentElement.dataset.mlPanelVersion = chrome.runtime.getManifest().version;
+
+// Is a newer version served by this Pricing? (update-check.js; quiet on any failure). The page's session token is in
+// its localStorage, which the content script shares.
+(() => {
+  let token = null;
+  try {
+    token = window.localStorage.getItem('token');
+  } catch (err) {
+    return;
+  }
+  mlPanelCheckUpdate({
+    installed: chrome.runtime.getManifest().version,
+    origin: window.location.origin,
+    token,
+    fetchImpl: (url, init) => fetch(url, init),
+    store: {
+      set: (values) => chrome.storage.local.set(values),
+      remove: (key) => chrome.storage.local.remove(key),
+    },
+  });
+})();
 
 // Relays window.postMessage({ type: 'ml-open', url }) from the pricing page to the extension.
 window.addEventListener('message', (event) => {
