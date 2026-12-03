@@ -47,6 +47,10 @@ PERMISOS_EXPORTAR = {
     "web_transferencia": ("productos.exportar_web_transferencia", "la lista de Web Transferencia"),
     "clasica": ("productos.exportar_clasica", "la lista de precios clásica"),
     "pvp": ("productos.exportar_pvp", "la lista PVP"),
+    # Tienda's lists: the modal's "Lista Gremio", "Lista Sugerido" and "Lista Tienda" (Web Transferencia) tabs.
+    "lista_gremio": ("tienda.exportar_lista_gremio", "la Lista Gremio"),
+    "lista_sugerido": ("tienda.exportar_lista_sugerido", "la Lista Sugerido"),
+    "lista_web_transferencia": ("tienda.exportar_lista_tienda", "la Lista Web Transferencia de Tienda"),
 }
 
 
@@ -2319,6 +2323,7 @@ def exportar_lista_gremio(
     current_user: Usuario = Depends(get_current_user),
 ):
     """Exporta Lista Gremio a Excel con precios calculados. Soporta ARS y USD."""
+    _requerir_permiso_exportar(db, current_user, "lista_gremio")
     from openpyxl import Workbook
     from openpyxl.styles import Font, Alignment, PatternFill
     from io import BytesIO
@@ -2522,6 +2527,7 @@ def exportar_lista_sugerido(
     current_user: Usuario = Depends(get_current_user),
 ):
     """Exporta Lista Precio Sugerido a Excel. Fórmula: costo * (1+varios%) * (1 + (markup_clasica + markup_sugerido)%)."""
+    _requerir_permiso_exportar(db, current_user, "lista_sugerido")
     from openpyxl import Workbook
     from openpyxl.styles import Font, Alignment, PatternFill
     from io import BytesIO
@@ -2736,6 +2742,7 @@ def exportar_lista_web_transferencia(
 ):
     """Exporta Lista Web Transferencia a Excel con formato de lista (como Lista Gremio).
     Usa el precio_web_transferencia almacenado. Soporta ARS y USD."""
+    _requerir_permiso_exportar(db, current_user, "lista_web_transferencia")
     from openpyxl import Workbook
     from openpyxl.styles import Font, Alignment, PatternFill
     from io import BytesIO

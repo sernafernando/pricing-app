@@ -129,15 +129,18 @@ def _call_vista_actual(db, **kwargs):
 
 
 def _call_gremio(db, **kwargs):
-    return export_mod.exportar_lista_gremio(db=db, current_user=_current_user(), **kwargs)
+    with patch("app.services.permisos_service.verificar_permiso", return_value=True):
+        return export_mod.exportar_lista_gremio(db=db, current_user=_current_user(), **kwargs)
 
 
 def _call_sugerido(db, **kwargs):
-    return export_mod.exportar_lista_sugerido(db=db, current_user=_current_user(), **kwargs)
+    with patch("app.services.permisos_service.verificar_permiso", return_value=True):
+        return export_mod.exportar_lista_sugerido(db=db, current_user=_current_user(), **kwargs)
 
 
 def _call_web_transferencia_lista(db, **kwargs):
-    return export_mod.exportar_lista_web_transferencia(db=db, current_user=_current_user(), **kwargs)
+    with patch("app.services.permisos_service.verificar_permiso", return_value=True):
+        return export_mod.exportar_lista_web_transferencia(db=db, current_user=_current_user(), **kwargs)
 
 
 def _call_web_transferencia(db, **kwargs):
