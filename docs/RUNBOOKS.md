@@ -1724,3 +1724,27 @@ whoever gets that connection next.
   `BEGIN READ ONLY`) as the first statement of the transaction, or `SET LOCAL ...`, both of which end with it.
 - If it already happened: recycle PgBouncer's server connections (`RECONNECT` on the admin console, or restart
   PgBouncer), then check that no API write fails with `ReadOnlySqlTransaction` (`journalctl -u pricing-api`).
+
+## 11) Internal service token (crons, workers -> /api/gbp-parser and /api/sync*)
+
+Los crons, los workers y la propia API llaman a `/api/gbp-parser` (y pueden llamar a `/api/sync*` y
+`/api/recalcular-markups`) sin login, directo a `127.0.0.1:8002`. Desde el fix de `fix/localhost-bypass` venir de
+localhost **no alcanza**: nginx también está en localhost, así que cualquier pedido de internet lo parecía. Un llamado
+anónimo pasa solo si:
+
+- llega directo a uvicorn (sin `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via` ni ningún `CF-*`), y
+- trae `X-Internal-Token` igual a `INTERNAL_SERVICE_TOKEN`.
+
+Los llamadores no cambian: `app/core/internal_auth.py` agrega el header a todo pedido httpx al host y puerto de
+`GBP_PARSER_URL` (loopback), en cada proceso que importa `app`.
+
+**Antes del deploy** (si no, todos los syncs reciben 401):
+
+1. Generar un valor largo al azar (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`) y agregarlo como
+   `INTERNAL_SERVICE_TOKEN=` en `/srv/apps/pricing-app/backend/.env`. No imprimir el `.env`.
+2. Deploy y reinicio de `pricing-api`, `pricing-worker` y `pricing-worker-ml` (los crons leen el `.env` en cada corrida).
+3. Verificar: un cron de `/etc/cron.d/pricing-app` en su próxima corrida no loguea 401; desde afuera,
+   `curl -s -o /dev/null -w '%{http_code}' -X POST https://<host>/api/sync` da 401.
+
+Rotar: cambiar el valor en el `.env` y reiniciar los tres servicios. Sin la variable no hay acceso anónimo (falla
+cerrado).

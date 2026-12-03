@@ -282,8 +282,9 @@ def _creds(username: str) -> HTTPAuthorizationCredentials:
     return HTTPAuthorizationCredentials(scheme="Bearer", credentials=create_access_token(data={"sub": username}))
 
 
-def _request(host: str) -> Request:
-    return Request({"type": "http", "method": "GET", "path": "/", "headers": [], "client": (host, 1234)})
+def _request(host: str, headers: dict[str, str] | None = None) -> Request:
+    raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+    return Request({"type": "http", "method": "GET", "path": "/", "headers": raw, "client": (host, 1234)})
 
 
 def _raises(status: int, code: str, fn, *args, **kwargs) -> None:
@@ -337,16 +338,22 @@ def test_role_dependencies_keep_403(people) -> None:
     _raises(403, "INSUFFICIENT_PERMISSIONS", checker, current_user=users["ventas"])
 
 
-def test_localhost_dependencies_keep_behaviour(people) -> None:
+def test_localhost_dependencies_keep_behaviour(people, monkeypatch) -> None:
     from app.api.deps import get_admin_or_localhost, get_user_or_localhost
+    from app.core.config import settings
 
     s, users = people
-    assert get_user_or_localhost(_request("127.0.0.1"), None, s) is None
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_TOKEN", "svc-secret")
+    servicio = {"X-Internal-Token": "svc-secret"}
+    # A localhost peer alone is no longer enough (nginx is local too): anonymous needs the internal token.
+    _raises(401, "MISSING_TOKEN", get_user_or_localhost, _request("127.0.0.1"), None, s)
+    assert get_user_or_localhost(_request("127.0.0.1", servicio), None, s) is None
     assert get_user_or_localhost(_request("127.0.0.1"), _creds("auth_ventas"), s).id == users["ventas"].id
     _raises(401, "MISSING_TOKEN", get_user_or_localhost, _request("10.1.2.3"), None, s)
     _raises(401, "INACTIVE_USER", get_user_or_localhost, _request("10.1.2.3"), _creds("auth_inactivo"), s)
     assert get_user_or_localhost(_request("10.1.2.3"), _creds("auth_ventas"), s).id == users["ventas"].id
-    assert get_admin_or_localhost(_request("127.0.0.1"), None, s) is None
+    _raises(401, "MISSING_TOKEN", get_admin_or_localhost, _request("127.0.0.1"), None, s)
+    assert get_admin_or_localhost(_request("127.0.0.1", servicio), None, s) is None
     _raises(401, "MISSING_TOKEN", get_admin_or_localhost, _request("10.1.2.3"), None, s)
     _raises(403, "INSUFFICIENT_PERMISSIONS", get_admin_or_localhost, _request("10.1.2.3"), _creds("auth_ventas"), s)
     assert get_admin_or_localhost(_request("10.1.2.3"), _creds("auth_admin"), s).id == users["admin"].id
