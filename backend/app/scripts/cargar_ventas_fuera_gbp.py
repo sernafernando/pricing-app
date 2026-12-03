@@ -112,8 +112,10 @@ def comparar(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> C
 
 
 def pdf_a_retirar(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> list[VentaFueraOperacion]:
-    """The PDF operations of the range whose document GBP does not hold (the load does not take it over)."""
-    tomadas = {(operaciones.EMPRESA_GBP, *d.clave) for d in plan.ok}
+    """The PDF operations of the range whose document is not in the GBP por fuera scope (VENDEDOR TN, the ML series:
+    owner a). A document GBP holds in the scope keeps its PDF operation whatever its check said (fail closed: a sale a
+    check left out does not vanish from the board); the load takes it over only when it passes."""
+    tomadas = {(operaciones.EMPRESA_GBP, *d.clave) for d in plan.documentos}
     pdf = db.scalars(
         select(VentaFueraOperacion).where(
             VentaFueraOperacion.origen == ORIGEN_PDF,

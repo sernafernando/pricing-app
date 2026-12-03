@@ -6,7 +6,9 @@ Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (v
 
 ## Para qué sirve
 
-Muestra las ventas hechas por fuera de Mercado Libre, cargadas desde los reportes PDF de GBP. GBP no informa bien estos datos, así que las métricas por fuera salen solo de los PDF que se suben, no del sync de GBP.
+Muestra las ventas hechas por fuera de Mercado Libre. Desde el **1 de octubre de 2026** llegan solas desde GBP: se actualizan cada 5 minutos, sin subir nada. Las ventas anteriores a esa fecha salen de los reportes PDF de GBP que se subieron.
+
+Las ventas de VENDEDOR TN (son de Tienda Nube) y las series de Mercado Libre no son ventas por fuera y no se cuentan acá.
 
 Las ventas por fuera se ven en la misma pantalla que las de Mercado Libre: **Métricas**, con el selector **Canal** en **Por fuera**. Ahí se ven las unidades, lo facturado, el Total Gauss y el markup por producto, con los mismos filtros, columnas y exportación que Métricas ML. Está explicado en la ayuda de **Métricas ML**.
 
@@ -15,7 +17,7 @@ Las ventas por fuera se ven en la misma pantalla que las de Mercado Libre: **Mé
 1. Entrá a **Reportes → Métricas** y elegí el canal **Por fuera** (si solo tenés acceso a ventas por fuera, ya abre ahí).
 2. Elegí el período, la **Empresa** y el **Vendedor**.
 3. Con **Costo por fuera** elegís el costo del markup y del Total Gauss: **Costo D** (el de siempre: Precio Costo × 1,065) o **Costo** (el Precio Costo sin el 6,5%).
-4. Para cargar ventas nuevas usá **Subir PDF de ventas** (ver abajo).
+4. Las ventas desde el 1/10/2026 aparecen solas. **Subir PDF de ventas** (ver abajo) queda para fechas anteriores y para controlar.
 
 Si tenés acceso a Métricas ML también podés pasar a **ML** o a **Todo** (las dos ventas sumadas, cada una con su regla). Si solo tenés acceso a ventas por fuera, la pantalla queda en **Por fuera**.
 
@@ -47,6 +49,8 @@ El Precio Costo de cada línea sale del **costo SI** del producto en el día de 
 3. Tocá **Importar**. Solo se guardan los vendedores tildados.
 
 El último PDF manda: lo que ya estaba cargado de esa empresa, de esos vendedores y en ese rango de fechas se reemplaza por lo del PDF nuevo. Así, un comprobante anulado en GBP también desaparece. Se puede subir todos los días sin que nada se duplique.
+
+Desde el 1/10/2026 el PDF solo sirve de control: las ventas de esas fechas llegan de GBP y el PDF no las crea ni las reemplaza. El resultado de la carga avisa cuántos comprobantes del PDF ya llegan en vivo desde GBP.
 
 El resultado muestra la empresa, los vendedores, el rango, los comprobantes por tipo, las líneas y unidades, el total, qué se reemplazó, las líneas sin producto y el control con el resumen: si coinciden los comprobantes y los totales, y por qué no (por ejemplo, el recargo de los cheques). Si falta subir el resumen o la detallada de un vendedor y período, lo avisa.
 

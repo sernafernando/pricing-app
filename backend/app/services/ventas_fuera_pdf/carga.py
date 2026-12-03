@@ -27,7 +27,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Iterable, Optional, Union
+from typing import Any, Iterable, Optional, Union
 
 from sqlalchemy import String, and_, case, cast, delete, exists, func, literal, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import JSONB
@@ -190,7 +190,7 @@ def _guardar_resumen(db: Session, alcance: VentaFueraPdfAlcance, resumen: Report
 
 def _crear_operaciones(
     db: Session, detallada: ReporteDetallado, carga_id: int, elegidos: Optional[list[str]] = None
-) -> tuple[int, dict[int, int], dict[str, int], dict[str, int]]:
+) -> tuple[int, dict[int, int], dict[str, Any], dict[str, int]]:
     """Replace the operations of the PDF's scope (and any of its documents loaded under another scope) with the
     PDF's documents. Returns how many stored operations were replaced, how many of them each earlier upload
     (`carga_id`) lost, `{"nuevos", "anulados"}` (C5): the PDF's documents not stored before, and the replaced
@@ -256,7 +256,7 @@ def _crear_operaciones(
         ).all()
     }
     nuevas = set(claves) - en_gbp
-    cambios = {"nuevos": len(nuevas - previas), "anulados": len(previas - nuevas), "en_gbp": len(en_gbp)}
+    cambios = {"nuevos": len(nuevas - previas), "anulados": len(previas - nuevas), "en_gbp": en_gbp}
     reemplazados = db.execute(
         delete(VentaFueraOperacion).where(reemplazo), execution_options={"synchronize_session": False}
     ).rowcount
@@ -879,7 +879,7 @@ def cargar(
     perdidas: dict[int, int] = {}
     cambios = {"nuevos": 0, "anulados": 0}
     fijos = {"aplicados": 0, "revisar": 0}
-    en_gbp = 0
+    en_gbp: set[tuple] = set()
     if detallada is not None:
         carga.reemplazados, perdidas, cambios, fijos = _crear_operaciones(
             db, detallada, carga.id, importados if algunos else None
@@ -897,7 +897,7 @@ def cargar(
         avisos += [a for a in propios if a not in avisos]
         operaciones.update((op.id, op) for op in ops)
     if en_gbp:
-        avisos.append(EN_GBP.format(n=en_gbp))
+        avisos.append(EN_GBP.format(n=len(en_gbp)))
     ops = list(operaciones.values())
     faltantes = [f for alcance in alcances for f in alcance.faltantes]
     falta_detallada = any(a.falta_detallada for a in alcances)
@@ -907,7 +907,9 @@ def cargar(
     db.flush()
     sin_producto = _sin_producto(db, carga.id)
     control = _control(resumen, ops, avisos, total_lineas)
-    documentos = detallada.documentos if detallada is not None else []
+    # Only the documents this upload stored: the ones GBP loads live are control only (they are not its operations).
+    documentos = [doc for doc in detallada.documentos if doc.clave not in en_gbp] if detallada is not None else []
+    carga.documentos = len(documentos)
     por_tipo = Counter((doc.tipo, doc.letra) for doc in documentos)
     anteriores = [c for c in perdidas if c != carga.id]
     carga_anterior_at = (

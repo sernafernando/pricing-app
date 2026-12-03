@@ -612,3 +612,34 @@ def test_the_worker_does_nothing_while_its_flag_is_off(
     resultado = VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 9)).run(_ctx())
 
     assert resultado.success is False and _op(db, ct) is None
+
+
+def test_a_pdf_operation_is_only_let_go_when_its_gbp_one_adds_up(
+    engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GGA (fail closed): the GBP operation that takes over a PDF one does not pass the post-write check: neither is
+    lost, the PDF operation stays and the document is left out as NO_CUADRA_AGREGADO; the other documents load."""
+    from types import SimpleNamespace
+
+    malo, _ = _doc(engine, [{"item": NB}], numero=9100)
+    bueno, _ = _doc(engine, [{"item": NB}], numero=9101)
+    _pdf_op(engine, 9100)
+    real = vivo.descuadres
+    monkeypatch.setattr(
+        vivo,
+        "descuadres",
+        lambda esperado, escrito, filas: [
+            *real(esperado, escrito, filas),
+            *([SimpleNamespace(ct_transaction=malo, escrito=1, esperado=2)] if malo in escrito else []),
+        ],
+    )
+
+    plan = _cargar(db)
+
+    db.expire_all()
+    assert {d.ct_transaction: d.estado for d in plan.documentos}[malo] == vivo.NO_CUADRA_AGREGADO
+    assert sorted((op.origen, op.numero) for op in db.scalars(select(VentaFueraOperacion))) == [
+        ("gbp", 9101),
+        ("pdf", 9100),
+    ]
+    assert _op(db, bueno) is not None

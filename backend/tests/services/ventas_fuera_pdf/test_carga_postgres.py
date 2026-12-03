@@ -497,3 +497,8 @@ def test_once_gbp_loads_live_the_pdf_only_controls_the_live_dates(
 
     assert sorted((op.id, op.numero) for op in _ops(db) if op.origen == "pdf") == antes
     assert any(f"{len(detallada.documentos)} documento(s) del PDF" in aviso for aviso in resultado.avisos)
+    # GGA: the upload record counts only what it stored, so a later upload is not told it was replaced.
+    assert (
+        db.get(VentaFueraPdfCarga, resultado.carga_id).documentos,
+        db.get(VentaFueraPdfCarga, resultado.carga_id).lineas,
+    ) == (0, 0)

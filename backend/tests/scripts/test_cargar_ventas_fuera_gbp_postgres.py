@@ -165,3 +165,16 @@ def test_restore_puts_back_the_manual_fixes_the_load_moved(
     db.expire_all()
     override = db.get(VentaFueraLineaOverride, 40)
     assert (override.renglon, override.articulo, override.precio) == (7, "Notebook", Decimal("100000.00"))
+
+
+def test_a_pdf_operation_of_a_document_left_out_by_a_check_is_not_retired(engine: Engine, db: Session) -> None:
+    """GGA: only documents GBP does not hold in the por fuera scope are retired; one GBP holds but a check left out
+    (here NO_CUADRA) keeps its PDF operation, so the sale does not vanish from the board."""
+    _doc(engine, [{"item": NB}], numero=9001, subtotal="1")
+    _run(engine, "UPDATE tb_commercial_transactions SET ct_kindof = 'B'")
+    _pdf_tn(engine)
+
+    plan = vivo.planificar(db, DESDE, HASTA)
+
+    assert [d.estado for d in plan.documentos] == [vivo.NO_CUADRA]
+    assert script.pdf_a_retirar(db, plan, DESDE, HASTA) == []

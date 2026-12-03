@@ -523,7 +523,27 @@ def aplicar(db: Session, plan: Plan, desde: date, hasta: date) -> Resultado:
 
     A document whose key a PDF operation holds takes it over (its manual fixes follow their line), on creation and
     when GBP renumbers a loaded document alike. A key another GBP operation holds (a GBP document the run does not
-    see) leaves the document out as CLAVE_DUPLICADA and both operations as they are."""
+    see) leaves the document out as CLAVE_DUPLICADA and both operations as they are.
+
+    The write runs in a savepoint and is checked (study §8.3, `_descuadrados`) before it stays: when a written document
+    does not add up, the savepoint is rolled back, the document is left out as NO_CUADRA_AGREGADO and the plan is
+    written again. So a PDF operation is only let go when its GBP one passes the check (fail closed)."""
+    for _ in range(len(plan.ok) + 1):
+        punto = db.begin_nested()
+        resultado, vigentes = _escribir(db, plan, desde, hasta)
+        malos = _descuadrados(db, plan, vigentes)
+        if not malos:
+            punto.commit()
+            break
+        punto.rollback()
+        for doc in malos:
+            doc.estado = NO_CUADRA_AGREGADO
+    resultado.quitadas += _quitar_borradas(db)
+    return resultado
+
+
+def _escribir(db: Session, plan: Plan, desde: date, hasta: date) -> tuple[Resultado, set[int]]:
+    """One write of the plan's OK documents (see `aplicar`); flushed, not checked."""
     resultado = Resultado()
     existentes = _existentes(db, plan, desde, hasta)
     guardadas = {
@@ -575,9 +595,7 @@ def aplicar(db: Session, plan: Plan, desde: date, hasta: date) -> Resultado:
     aplicar_en_carga(db, EMPRESA_GBP, escritas)
     resultado.quitadas += _quitar(db, [op for ct, op in guardadas.items() if ct not in vigentes])
     db.flush()
-    resultado.quitadas += _guardia(db, plan, vigentes)
-    resultado.quitadas += _quitar_borradas(db)
-    return resultado
+    return resultado, vigentes
 
 
 def _quitar(db: Session, operaciones: list[VentaFueraOperacion]) -> int:
@@ -586,12 +604,12 @@ def _quitar(db: Session, operaciones: list[VentaFueraOperacion]) -> int:
     return len(operaciones)
 
 
-def _guardia(db: Session, plan: Plan, cts: set[int]) -> int:
-    """Study §8.3: each written operation must add up to its eligible GBP lines; one that does not is removed and its
-    document listed as `NO_CUADRA_AGREGADO`."""
+def _descuadrados(db: Session, plan: Plan, cts: set[int]) -> list[DocumentoGbp]:
+    """Study §8.3: each written operation must add up to its eligible GBP lines; the documents whose operation does
+    not (logged)."""
     docs = {d.ct_transaction: d for d in plan.ok if d.ct_transaction in cts}
     if not docs:
-        return 0
+        return []
     escrito: dict[int, Decimal] = {}
     filas: dict[int, int] = {}
     for ct, suma, n in db.execute(
@@ -608,17 +626,13 @@ def _guardia(db: Session, plan: Plan, cts: set[int]) -> int:
     esperado = {ct: sum((ln.precio_eligible for ln in d.lineas), CERO) for ct, d in docs.items()}
     malos = descuadres(esperado, escrito, filas)
     for malo in malos:
-        docs[malo.ct_transaction].estado = NO_CUADRA_AGREGADO
         logger.warning(
-            "ventas_fuera.gbp_vivo: ct %s written %s, expected %s: removed",
+            "ventas_fuera.gbp_vivo: ct %s written %s, expected %s: left out",
             malo.ct_transaction,
             malo.escrito,
             malo.esperado,
         )
-    quitar = db.scalars(
-        select(VentaFueraOperacion).where(VentaFueraOperacion.ct_transaction.in_([m.ct_transaction for m in malos]))
-    ).all()
-    return _quitar(db, list(quitar))
+    return [docs[malo.ct_transaction] for malo in malos]
 
 
 def _quitar_borradas(db: Session) -> int:
