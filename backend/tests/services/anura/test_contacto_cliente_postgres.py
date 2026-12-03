@@ -100,8 +100,9 @@ def test_the_calls_of_every_phone_of_the_customer_newest_first(pg: Engine) -> No
         segundos_facturados=0,
         grabada=False,
     )
-    _llamada(pg, 3, "1154567890", datetime(2026, 12, 2, 14, 0, tzinfo=UTC))  # last 8 of the 0351 15 phone
+    _llamada(pg, 3, "3514567890", datetime(2026, 12, 2, 14, 0, tzinfo=UTC))  # the 0351 15 phone, as Anura sends it
     _llamada(pg, 4, "1199998888", datetime(2026, 12, 2, 15, 0, tzinfo=UTC))  # another customer
+    _llamada(pg, 6, "1154567890", datetime(2026, 12, 2, 16, 0, tzinfo=UTC))  # same last 8 as the 0351 15 phone: not it
     _llamada(pg, 5, None, datetime(2026, 12, 2, 16, 0, tzinfo=UTC))  # internal
 
     got = _leer(pg, 100)
