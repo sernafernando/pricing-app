@@ -6,9 +6,9 @@ import { describe, it, expect } from 'vitest';
 import appSource from './App.jsx?raw';
 
 describe('Ventas por fuera routes', () => {
-  it('S5: /metricas-ml opens with ml_metricas.ver OR ventas_fuera.ver_metricas_pdf', () => {
+  it('S5 + vpf-pdf-metricas L26 A: /metricas-ml opens with ml_metricas.ver, ventas_ml.ver_dashboard OR ventas_fuera.ver_metricas_pdf', () => {
     expect(appSource).toMatch(
-      /\{ path: '\/metricas-ml', component: MetricasML, permisos: \['ml_metricas\.ver', 'ventas_fuera\.ver_metricas_pdf'\] \}/,
+      /\{ path: '\/metricas-ml', component: MetricasML, permisos: \['ml_metricas\.ver', 'ventas_ml\.ver_dashboard', 'ventas_fuera\.ver_metricas_pdf'\] \}/,
     );
   });
 

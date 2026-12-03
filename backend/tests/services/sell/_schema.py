@@ -11,6 +11,7 @@ from typing import Callable, Iterator, Optional, Sequence
 import pytest
 from sqlalchemy import Engine, Table, create_engine, text
 
+from app.models.combo_componente import ComboComponenteHistorial
 from app.models.costo_si import CostoSiOverride
 from app.models.sell_in import SellInBonoGrupo
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
@@ -59,6 +60,10 @@ def throwaway_schema(
     # runs either gets the (empty) table, so no world has to list it.
     if {"costo_si_pasos", "sell_out_consumos"} & set(unicas):
         unicas.setdefault(CostoSiOverride.__table__.name, CostoSiOverride.__table__)
+    # The dated costo SI reader sums a combo with the bill of materials in force on the date
+    # (`combo_componentes_historial`, L0212-gbp-18): a world with the bill of materials gets the (empty) history.
+    if "combo_componentes" in unicas:
+        unicas.setdefault(ComboComponenteHistorial.__table__.name, ComboComponenteHistorial.__table__)
     tables = list(unicas.values())
     # An invoice bonus's item rows name their group (sell in factura items: composite FK to `sell_in_bono_grupos`), so
     # a world with the items gets the (empty) groups table right before them.
@@ -81,17 +86,44 @@ def throwaway_schema(
             ):
                 # Its `usuario_id` / `anulado_por` reference `usuarios`; most worlds stub it in `statements` already.
                 conn.execute(text("CREATE TABLE IF NOT EXISTS usuarios (id INTEGER PRIMARY KEY)"))
-            for table in tables:
-                # checkfirst: worlds built from another world's list may name a table twice (`tipo_cambio`, read by
-                # every costo SI reader since sell-in-costo-si T3 PR 5); it is created once
-                table.create(bind=conn, checkfirst=True)
-            if any(table.name == "combo_componentes" for table in tables):
+        # One transaction per batch of tables: a world built from every model (hundreds of tables, each with its
+        # indexes and sequences) in one transaction holds a lock per object and exhausts the shared lock table
+        # ("out of shared memory") next to the other xdist workers.
+        for inicio in range(0, len(tables), _LOTE):
+            with engine.begin() as conn:
+                for table in tables[inicio : inicio + _LOTE]:
+                    # checkfirst: worlds built from another world's list may name a table twice (`tipo_cambio`, read
+                    # by every costo SI reader since sell-in-costo-si T3 PR 5); it is created once
+                    table.create(bind=conn, checkfirst=True)
+        if any(table.name == "combo_componentes" for table in tables):
+            with engine.begin() as conn:
                 conn.execute(text(SEMILLA_COMBOS))
         if after is not None:
             after(engine)
         yield engine
     finally:
         engine.dispose()
-        with admin.connect() as conn:
-            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
-        admin.dispose()
+        try:
+            _drop_schema(admin, schema)
+        finally:
+            admin.dispose()
+
+
+# Tables created, or dropped, per transaction (`throwaway_schema`, `_drop_schema`).
+_LOTE = 25
+
+
+def _drop_schema(admin: Engine, schema: str) -> None:
+    """Drops `schema` a few tables per transaction, then the rest (types, functions, views) with the schema: one
+    `DROP SCHEMA ... CASCADE` over hundreds of tables locks every object at once (see `_LOTE`)."""
+    with admin.connect() as conn:
+        tablas = [
+            r[0]
+            for r in conn.execute(
+                text("SELECT tablename FROM pg_tables WHERE schemaname = :s ORDER BY tablename"), {"s": schema}
+            )
+        ]
+        for inicio in range(0, len(tablas), _LOTE):
+            lote = ", ".join(f'{schema}."{t}"' for t in tablas[inicio : inicio + _LOTE])
+            conn.execute(text(f"DROP TABLE IF EXISTS {lote} CASCADE"))
+        conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))

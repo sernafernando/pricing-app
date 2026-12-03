@@ -14,7 +14,9 @@ from pydantic import BaseModel, ConfigDict
 from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.services import ventas_gbp_costo_si as costo_si_gbp
+from app.services.ventas_fuera_gbp.listado import filas_listado
 from app.models.pricing_constants import PricingConstants
+from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
 
 router = APIRouter()
 
@@ -206,55 +208,16 @@ def get_ventas_tienda_nube_query():
             tct.ct_date,
             tct.bra_id,
             -- Costo SI en pesos de la fecha de venta (costo_si.lote), con Costo D (x 1.065) encima
-            {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup")}
-            * 1.065 AS costo_unitario,
-            -- The same line inside its group's sum (owner L19: a combo broken down in the group costs 0)
-            {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction", "tit.it_isassociationgroup", en_grupo=True)}
-            * 1.065 AS costo_unitario_grupo
+            {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction")}
+            * 1.065 AS costo_unitario
         FROM tb_item_transactions tit
         LEFT JOIN tb_commercial_transactions tct ON tct.ct_transaction = tit.ct_transaction
         {costo_si_gbp.join("cs", _GBP_ITEM, "tct.ct_date::date")}
         WHERE tct.ct_date BETWEEN :from_date AND :to_date
           AND tct.sd_id IN ({SD_IDS_STR})
           AND tct.df_id IN ({DF_IDS_STR})
-    ),
-    CTE_QtyDivisor AS (
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            COALESCE(
-                NULLIF(
-                    (SELECT tit2.it_qty FROM tb_item_transactions tit2
-                     WHERE tit2.item_id IS NULL AND tit2.it_isassociationgroup = tit.it_isassociationgroup
-                     LIMIT 1),
-                    0
-                ),
-                1
-            ) AS qtydivisor
-        FROM tb_item_transactions tit
-        WHERE tit.it_isassociationgroup IS NOT NULL
-        GROUP BY tit.it_isassociationgroup
-    ),
-    precio_venta AS (
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            tit.ct_transaction,
-            SUM(tit.it_price * tit.it_qty) AS precio_venta
-        FROM tb_item_transactions tit
-        WHERE tit.it_isassociationgroup IS NOT NULL
-          AND tit.it_price IS NOT NULL
-        GROUP BY tit.it_isassociationgroup, tit.ct_transaction
-    ),
-    costo_combo AS (
-        SELECT
-            tit.it_isassociationgroup AS group_id,
-            tit.ct_transaction,
-            {costo_si_gbp.suma_grupo("cc.costo_unitario_grupo * tit.it_qty")} AS costo_combo
-        FROM tb_item_transactions tit
-        LEFT JOIN CostoCalculado cc ON cc.it_transaction = tit.it_transaction
-        WHERE tit.it_isassociationgroup IS NOT NULL
-        GROUP BY tit.it_isassociationgroup, tit.ct_transaction
     )
-    SELECT DISTINCT
+    SELECT
         tit.it_transaction as id_operacion,
         tb.bra_desc as sucursal,
         tc.cust_name as cliente,
@@ -275,72 +238,30 @@ def get_ventas_tienda_nube_query():
         ti.item_code as codigo_item,
         COALESCE(ti.item_desc, titd.itm_desc) as descripcion,
 
-        tit.it_qty * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as cantidad,
-
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price
-        END * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as precio_unitario_sin_iva,
-
-        COALESCE(ttn.tax_percentage, 21.0) as iva_porcentaje,
         tct.ct_acurrencyexchange as cambio_al_momento,
-
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price * tit.it_qty
-        END * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as precio_final_sin_iva,
-
-        (CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price * tit.it_qty
-        END * COALESCE(ttn.tax_percentage, 21.0) / 100) * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as monto_iva,
-
-        CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta
-            ELSE tit.it_price * tit.it_qty
-        END * (1 + COALESCE(ttn.tax_percentage, 21.0) / 100) * CASE
-            WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
-            ELSE 1
-        END as precio_final_con_iva,
-
         tsm.sm_name as vendedor,
-
+        COALESCE(ttn.tax_percentage, 21.0) as iva_porcentaje,
         CASE
-            WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN {costo_si_gbp.costo_grupo("ccb")}
-            ELSE cc.costo_unitario * tit.it_qty
-        END * CASE
             WHEN tct.sd_id IN (1, 4, 21, 56) THEN 1
             WHEN tct.sd_id IN (3, 6, 23, 66) THEN -1
             ELSE 1
-        END as costo_pesos_sin_iva,
+        END as signo,
 
-        CASE
-            WHEN tct.sd_id IN (3, 6, 23, 66) THEN NULL  -- No calcular markup para devoluciones
-            WHEN (CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN {costo_si_gbp.costo_grupo("ccb")} ELSE cc.costo_unitario * tit.it_qty END) = 0 THEN NULL
-            ELSE (
-                CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN pv.precio_venta ELSE tit.it_price * tit.it_qty END
-                / CASE WHEN tit.it_price IS NULL OR tit.it_price = 0 THEN ccb.costo_combo ELSE cc.costo_unitario * tit.it_qty END
-            ) - 1
-        END as markup,
-
-        ti.item_id,
+        -- The line as the shared rule reads it (`ventas_fuera_gbp.lineas`): its own amounts and cost; the rows
+        -- (a combo folded into its own line) are built by `ventas_fuera_gbp.listado`
+        tit.it_transaction,
+        tit.ct_transaction,
+        tit.it_order,
+        {_GBP_ITEM} as item_id,
+        tit.it_qty as cantidad,
+        tit.it_price,
+        tit.it_price as monto_unitario,
+        tit.it_price * tit.it_qty as monto_total,
+        COALESCE(tit.it_isassociationgroup, false) as en_grupo,
+        tit.it_priceofcost,
+        EXISTS (SELECT 1 FROM combo_componentes ccx WHERE ccx.combo_item_id = {_GBP_ITEM}) as es_item_combo,
+        cc.costo_unitario,
+        cc.costo_unitario * tit.it_qty as costo_total,
         tsc.subcat_id
 
     FROM tb_item_transactions tit
@@ -405,19 +326,12 @@ def get_ventas_tienda_nube_query():
         AND titd.bra_id = tit.bra_id
         AND titd.it_transaction = tit.it_transaction
 
-    LEFT JOIN precio_venta pv
-        ON pv.group_id = tit.it_isassociationgroup
-        AND pv.ct_transaction = tit.ct_transaction
-
     LEFT JOIN CostoCalculado cc
         ON cc.it_transaction = tit.it_transaction
 
-    LEFT JOIN costo_combo ccb
-        ON ccb.group_id = tit.it_isassociationgroup
-        AND ccb.ct_transaction = tit.ct_transaction
-
     WHERE tct.ct_date BETWEEN :from_date AND :to_date
         AND tct.df_id IN ({DF_IDS_STR})
+        AND {documento_presente("tct")}
         AND (tit.item_id NOT IN ({ITEMS_EXCLUIDOS_STR}) OR tit.item_id IS NULL)
         AND COALESCE(tct.cust_id, tct.ws_cust_id) NOT IN ({CLIENTES_EXCLUIDOS_STR})
         AND tct.sd_id IN ({SD_IDS_STR})
@@ -429,13 +343,8 @@ def get_ventas_tienda_nube_query():
                 ELSE COALESCE(ti.item_desc, '')
             END ILIKE '%envio%'
         )
-        AND NOT (
-            COALESCE(tit.it_isassociation, false) = true
-            AND COALESCE(tit.it_order, 1) <> 1
-            AND tit.it_isassociationgroup IS NOT NULL
-        )
 
-    ORDER BY tct.ct_date DESC, tit.it_transaction
+    ORDER BY tct.ct_date DESC, tct.ct_transaction, tit.it_transaction
     """
 
 
@@ -466,24 +375,21 @@ def get_ventas_tienda_nube(
     fecha_desde = datetime.strptime(from_date, "%Y-%m-%d").date()
     comision_tn_pct = get_comision_tienda_nube(db, fecha_desde)
 
-    query_str = get_ventas_tienda_nube_query()
-    query_str += "\nLIMIT :limit OFFSET :offset"
-
+    # One row per GBP line; the shared rule folds a combo into one row and pages by rows (`ventas_fuera_gbp.listado`)
     result = db.execute(
-        text(query_str), {"from_date": from_date, "to_date": to_date + " 23:59:59", "limit": limit, "offset": offset}
+        # streamed: filas_listado stops reading once the page is full
+        text(get_ventas_tienda_nube_query()).execution_options(stream_results=True, yield_per=500),
+        {"from_date": from_date, "to_date": to_date + " 23:59:59"},
     )
-
-    rows = result.fetchall()
-    columns = result.keys()
+    rows = filas_listado(result.mappings(), limit, offset)
+    result.close()  # the page may end before the streamed rows do
 
     # Parsear filtros múltiples
     sucursales_list = [s.strip() for s in sucursal.split(",") if s.strip()] if sucursal else []
     vendedores_list = [v.strip() for v in vendedor.split(",") if v.strip()] if vendedor else []
 
     ventas = []
-    for row in rows:
-        row_dict = dict(zip(columns, row))
-
+    for row_dict in rows:
         # Aplicar filtros opcionales (con lógica OR para múltiples valores)
         if sucursales_list and row_dict.get("sucursal") not in sucursales_list:
             continue
@@ -569,6 +475,7 @@ def get_ventas_tienda_nube_stats(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN ganancia * signo ELSE 0 END), 0) as ganancia_con_costo
     FROM ventas_tienda_nube_metricas
     {where_clause}
+    AND {metrica_presente("ventas_tienda_nube_metricas")}
     GROUP BY GROUPING SETS (
         (),
         (sucursal),
@@ -631,10 +538,11 @@ def get_ventas_tienda_nube_stats(
     monto_limpio_total = monto_con_costo - comision_con_costo
 
     # Obtener listas completas de sucursales y vendedores disponibles (sin filtro)
-    sucursales_disponibles_query = """
+    sucursales_disponibles_query = f"""
     SELECT DISTINCT sucursal
     FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_tienda_nube_metricas")}
         AND sucursal IS NOT NULL
     ORDER BY sucursal
     """
@@ -645,10 +553,11 @@ def get_ventas_tienda_nube_stats(
         ).fetchall()
     ]
 
-    vendedores_disponibles_query = """
+    vendedores_disponibles_query = f"""
     SELECT DISTINCT vendedor
     FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_tienda_nube_metricas")}
         AND vendedor IS NOT NULL
     ORDER BY vendedor
     """
@@ -721,7 +630,7 @@ def get_operaciones_tn_desde_metricas(
         )""")
         params["search"] = f"%{search}%"
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join([*where_clauses, metrica_presente("m")])  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT
@@ -833,7 +742,7 @@ def get_operaciones_tn_count(
         )""")
         params["search"] = f"%{search}%"
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join([*where_clauses, metrica_presente("m")])  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT COUNT(*) as total
@@ -893,6 +802,7 @@ def get_ventas_tienda_nube_por_marca(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN ganancia * signo ELSE 0 END), 0) as ganancia_con_costo
     FROM ventas_tienda_nube_metricas
     {where_clause}
+    AND {metrica_presente("ventas_tienda_nube_metricas")}
     GROUP BY marca
     ORDER BY monto_con_costo DESC
     LIMIT :limit
@@ -970,6 +880,7 @@ def get_top_productos_tienda_nube(
         COUNT(*) as cantidad_operaciones
     FROM ventas_tienda_nube_metricas
     {where_clause}
+    AND {metrica_presente("ventas_tienda_nube_metricas")}
     GROUP BY item_id, codigo, descripcion, marca
     ORDER BY {order_column} DESC
     LIMIT :limit
@@ -1003,7 +914,7 @@ def get_ventas_tienda_nube_por_categoria(
     Obtiene ventas de Tienda Nube agrupadas por categoría.
     Usa la tabla de métricas pre-calculadas para mayor performance.
     """
-    query = """
+    query = f"""
     SELECT
         categoria,
         COUNT(*) as total_ventas,
@@ -1013,6 +924,7 @@ def get_ventas_tienda_nube_por_categoria(
         COALESCE(SUM(CASE WHEN costo_total > 0 THEN ganancia * signo ELSE 0 END), 0) as ganancia_con_costo
     FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+      AND {metrica_presente("ventas_tienda_nube_metricas")}
       AND categoria IS NOT NULL
     GROUP BY categoria
     ORDER BY monto_con_costo DESC
@@ -1059,7 +971,9 @@ def get_ventas_tienda_nube_por_subcategoria(
         where_clauses.append("categoria = :categoria")
         params["categoria"] = categoria
 
-    where_sql = " AND ".join(where_clauses)
+    where_sql = " AND ".join(
+        [*where_clauses, metrica_presente("ventas_tienda_nube_metricas")]
+    )  # gone from GBP: hidden (§7.2)
 
     query = f"""
     SELECT
@@ -1329,9 +1243,10 @@ def get_metodos_pago_tn(
     from app.models.metodo_pago_tn import MetodoPagoTN
 
     # Obtener it_transactions del período desde la tabla de métricas
-    metricas_query = """
+    metricas_query = f"""
     SELECT it_transaction FROM ventas_tienda_nube_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
+        AND {metrica_presente("ventas_tienda_nube_metricas")}
     """
     metricas_result = db.execute(
         text(metricas_query), {"from_date": from_date, "to_date": to_date + " 23:59:59"}
@@ -1534,10 +1449,11 @@ def get_overrides_tn(
     from app.models.venta_override import VentaTiendaNubeOverride
 
     # Primero obtener los it_transaction del período
-    query = text("""
+    query = text(f"""
         SELECT DISTINCT it_transaction
         FROM ventas_tienda_nube_metricas
         WHERE fecha_venta >= :from_date AND fecha_venta <= :to_date
+            AND {metrica_presente("ventas_tienda_nube_metricas")}
     """)
 
     result = db.execute(query, {"from_date": from_date, "to_date": to_date}).fetchall()

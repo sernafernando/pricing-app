@@ -43,6 +43,7 @@ from app.services.ml_ventas_metricas_costo import (
     COSTO_SI_JOIN,
     COSTO_SIN_IVA_SQL,
     MONEDA_COSTO_SQL,
+    con_costo_guardado,
     costo_actual as costo_actual_producto,
     sin_cifras_del_costo,
     sin_costo,
@@ -920,6 +921,7 @@ def process_and_insert(db: Session, rows):
         try:
             # Verificar si ya existe
             existente = db.query(MLVentaMetrica).filter(MLVentaMetrica.id_operacion == row.id_operacion).first()
+            row = con_costo_guardado(row, existente)  # a stored sale cost is never re-costed here (L0212-gbp-18)
 
             # Calcular métricas adicionales
             count_per_pack = pack_counts.get(row.pack_id, 1)

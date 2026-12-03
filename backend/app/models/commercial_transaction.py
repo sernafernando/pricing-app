@@ -18,6 +18,8 @@ class CommercialTransaction(Base):
         # Mirrors migration 20261016_ct_mlo_soh_indexes (partial: Postgres only).
         Index("ix_tct_mlo_id_comp_id", "mlo_id", "comp_id", postgresql_where="mlo_id IS NOT NULL"),
         Index("ix_tct_ct_soh_id_comp_id", "ct_soh_id", "comp_id", postgresql_where="ct_soh_id IS NOT NULL"),
+        # Mirrors migration 20261220_commercial_transactions_borrado_en_gbp: the few flagged documents, for readers.
+        Index("ix_tct_borrado_en_gbp", "ct_transaction", postgresql_where="borrado_en_gbp_at IS NOT NULL"),
     )
 
     # IDs principales
@@ -155,6 +157,10 @@ class CommercialTransaction(Base):
     ct_transaction4ThirdSales = Column("ct_transaction4thirdsales", String(100))
     ct_documentNumber = Column("ct_documentnumber", String(100))
     ct_note = Column(Text)
+
+    # Set by sync_commercial_transactions_guid when GBP stopped returning this sale document on a day it answered;
+    # NULL = GBP returns it. Never deleted (GBP purges old data for space): the ventas por fuera readers leave it out.
+    borrado_en_gbp_at = Column(DateTime)
 
     # Auditoría local
     created_at = Column(DateTime(timezone=True), server_default=func.now())

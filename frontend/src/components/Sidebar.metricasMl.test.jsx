@@ -1,51 +1,82 @@
 /**
- * ODD `metricas-ml-tablero` (naming decision 2026-10-01): the NEW board is
- * "Métricas ML" with a "Nuevo" badge; the old dashboard keeps its URL as
- * "Métricas ML (anterior)". Each entry gated by its own permission.
+ * ODD vpf-pdf-metricas L26 (A): ML metrics and the ventas por fuera are two views of ONE page, so Reportes has one
+ * "Métricas" entry on /metricas-ml, shown with ml_metricas.ver, ventas_ml.ver_dashboard (the old ML dashboard's, now
+ * redirected to canal=ml) OR ventas_fuera.ver_metricas_pdf (the page picks the channel each viewer may use). "Métricas ML", "Métricas ML (anterior)" (its route now redirects to the board) and
+ * "Ventas por Fuera" are gone.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { cleanup, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
 import Sidebar from './Sidebar';
 
-const mockTienePermiso = vi.fn();
+const { granted } = vi.hoisted(() => ({ granted: { set: new Set() } }));
 
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({
-    tienePermiso: (codigo) => mockTienePermiso(codigo),
-    tieneAlgunPermiso: () => false,
+    tienePermiso: (codigo) => granted.set.has(codigo),
+    tieneAlgunPermiso: (codigos) => codigos.some((c) => granted.set.has(c)),
   }),
   PermisosProvider: ({ children }) => children,
+}));
+
+vi.mock('../services/api', () => ({
+  marcasPmAPI: { misTitularidades: vi.fn(() => Promise.resolve({ data: { total: 0 } })) },
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
 });
 
-async function openReportes() {
-  const user = userEvent.setup();
-  renderWithRouter(<Sidebar />, { initialEntries: ['/'] });
-  await user.click(screen.getByText('Reportes'));
+async function openReportes(codigos, entry = '/') {
+  granted.set = new Set(codigos);
+  renderWithRouter(<Sidebar />, { initialEntries: [entry] });
+  // The section opens by itself when one of its items is active.
+  if (!screen.queryByRole('link', { name: 'Métricas' })) await userEvent.setup().click(screen.getByText('Reportes'));
 }
 
-describe('Sidebar — Métricas ML entries', () => {
-  it('links the new board as "Métricas ML" with a "Nuevo" badge, and the old one as "(anterior)"', async () => {
-    mockTienePermiso.mockImplementation((codigo) => ['ml_metricas.ver', 'ventas_ml.ver_dashboard'].includes(codigo));
-    await openReportes();
+const tokens = (link) => new Set(link.className.split(/\s+/).filter(Boolean));
 
-    const nueva = screen.getByRole('link', { name: /^Métricas ML\s*Nuevo$/ });
-    expect(nueva).toHaveAttribute('href', '/metricas-ml');
-    expect(within(nueva).getByText('Nuevo')).toBeInTheDocument();
-    const anterior = screen.getByRole('link', { name: 'Métricas ML (anterior)' });
-    expect(anterior).toHaveAttribute('href', '/dashboard-metricas-ml');
+describe('Sidebar — one Métricas entry', () => {
+  it('links "Métricas" to /metricas-ml with ml_metricas.ver alone', async () => {
+    await openReportes(['ml_metricas.ver', 'ventas_tn.ver_dashboard']);
+    expect(screen.getByRole('link', { name: 'Métricas' })).toHaveAttribute('href', '/metricas-ml');
   });
 
-  it('hides the new board without ml_metricas.ver', async () => {
-    mockTienePermiso.mockImplementation((codigo) => codigo === 'ventas_ml.ver_dashboard');
-    await openReportes();
+  it('links "Métricas" to /metricas-ml with ventas_fuera.ver_metricas_pdf alone', async () => {
+    await openReportes(['ventas_fuera.ver_metricas_pdf']);
+    expect(screen.getByRole('link', { name: 'Métricas' })).toHaveAttribute('href', '/metricas-ml');
+  });
 
-    expect(screen.queryByRole('link', { name: /^Métricas ML\s*Nuevo$/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Métricas ML (anterior)' })).toBeInTheDocument();
+  it('lists it once and drops Métricas ML, Métricas ML (anterior) and Ventas por Fuera', async () => {
+    await openReportes(['ml_metricas.ver', 'ventas_fuera.ver_metricas_pdf', 'ventas_ml.ver_dashboard']);
+    expect(screen.getAllByRole('link', { name: 'Métricas' })).toHaveLength(1);
+    expect(screen.queryByRole('link', { name: /^Métricas ML/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Ventas por Fuera' })).not.toBeInTheDocument();
+    for (const link of screen.getAllByRole('link')) {
+      expect(link).not.toHaveAttribute('href', '/dashboard-metricas-ml');
+      expect(link).not.toHaveAttribute('href', '/metricas-ml?canal=fuera');
+    }
+  });
+
+  it('links "Métricas" with the old dashboard permission alone (ventas_ml.ver_dashboard opens canal=ml)', async () => {
+    await openReportes(['ventas_ml.ver_dashboard']);
+    expect(screen.getByRole('link', { name: 'Métricas' })).toHaveAttribute('href', '/metricas-ml');
+  });
+
+  it('hides it without ml_metricas.ver, ventas_ml.ver_dashboard or ventas_fuera.ver_metricas_pdf', async () => {
+    await openReportes(['ventas_tn.ver_dashboard', 'ventas_ml.ver_ganancia']);
+    expect(screen.queryByRole('link', { name: 'Métricas' })).not.toBeInTheDocument();
+  });
+
+  it('marks it active on /metricas-ml whatever the channel', async () => {
+    const ALL = ['ml_metricas.ver', 'ventas_fuera.ver_metricas_pdf', 'ventas_tn.ver_dashboard'];
+    for (const entry of ['/metricas-ml', '/metricas-ml?canal=fuera&vendedores=Ana', '/metricas-ml?canal=todo&periodo=7d']) {
+      await openReportes(ALL, entry);
+      const metricas = tokens(screen.getByRole('link', { name: 'Métricas' }));
+      const tn = tokens(screen.getByRole('link', { name: 'Tienda Nube' }));
+      expect(metricas.size, entry).toBeGreaterThan(tn.size);
+      cleanup();
+    }
   });
 });

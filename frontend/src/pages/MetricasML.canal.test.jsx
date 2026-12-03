@@ -3,7 +3,7 @@
  * channel shows and hides (README table of the approved mockups), what the board is asked for and what the URL keeps.
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
 import { renderWithRouter } from '../test/renderWithRouter';
@@ -55,6 +55,8 @@ beforeEach(() => {
   api.get.mockReset();
   api.get.mockImplementation((url, config) => {
     if (url === '/ml-metricas/board') return Promise.resolve({ data: answerFor(config?.params) });
+    if (url === '/ml-metricas/board/vendedores') return Promise.resolve({ data: RESUMEN_VENDEDORES });
+    if (url === '/ml-metricas/board/clientes') return Promise.resolve({ data: CLIENTES });
     if (url === '/usuarios/pms') return Promise.resolve({ data: [] });
     return Promise.resolve({ data: {} });
   });
@@ -64,6 +66,11 @@ beforeEach(() => {
 
 afterAll(resetTiendasOficiales);
 
+const RESUMEN_FILA = { operaciones: 1, unidades: 1, clientes: 1, consumidor_final_operaciones: 0, ventas_sin_iva: 100, ventas_con_iva: 121, costo: 50, total_gauss: 50, markup_pct: 100 };
+const RESUMEN_VENDEDORES = { rows: [{ ...RESUMEN_FILA, vendedor: 'Vendedora Uno' }], total: { ...RESUMEN_FILA, vendedor: null } };
+const CLIENTES = { rows: [], datos_desde: null, consumidor_final_operaciones: 0 };
+const clientesCalls = () => api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board/clientes');
+const resumenCalls = () => api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board/vendedores');
 const boardCalls = () => api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board');
 const lastBoardParams = () => boardCalls().at(-1)[1].params;
 
@@ -112,7 +119,21 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
     await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
     expect(boardCalls()[0][1].params).not.toHaveProperty('canal');
     expect(canalGroup()).toBeNull();
-    expect(await screen.findByRole('heading', { name: 'Métricas ML' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Métricas' })).toBeInTheDocument();
+  });
+
+  // One page (vpf-pdf-metricas L26 A): the heading never names a channel; the subtitle names the chosen view.
+  it.each([
+    ['?canal=ml', 'Mercado Libre'],
+    ['?canal=fuera', 'Por fuera'],
+    ['?canal=todo', 'Todo'],
+  ])('on %s the heading is "Métricas" and the subtitle names the view (%s)', async (search, vista) => {
+    await renderAt(search);
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    const heading = await screen.findByRole('heading', { level: 1 });
+    expect(heading).toHaveTextContent(/^Métricas$/);
+    expect(heading.nextElementSibling).toHaveTextContent(new RegExp(`^${vista}:`));
   });
 
   it('without either permission the page says so and asks nothing', async () => {
@@ -133,6 +154,102 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
       'true',
     );
     expect(screen.getByRole('heading', { name: 'Métricas' })).toBeInTheDocument();
+  });
+
+  // vpf-pdf-metricas L26 (A): /dashboard-metricas-ml redirects to /metricas-ml?canal=ml.
+  it('?canal=ml (the old ML dashboard redirect) opens ML for a viewer of both, with ML chosen in the selector', async () => {
+    await renderAt('?canal=ml');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(boardCalls()[0][1].params).not.toHaveProperty('canal');
+    const group = await screen.findByRole('group', { name: 'Canal' });
+    expect(within(group).getByRole('button', { name: 'ML' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('a viewer with only the old dashboard permission (ventas_ml.ver_dashboard) lands on the ML board', async () => {
+    perms.granted = ['ventas_ml.ver_dashboard'];
+    await renderAt('?canal=ml');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params).not.toHaveProperty('canal');
+    expect(canalGroup()).toBeNull();
+    expect(screen.queryByText(/No tenés permiso/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Métricas' })).toBeInTheDocument();
+  });
+
+  it('the old pair ver_dashboard + ver_ganancia sees the base margin but not the TP, ads, sell out nor falling-markup controls', async () => {
+    perms.granted = ['ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'];
+    await renderAt();
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect((await screen.findAllByText('Total Gauss')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Costos TP')).not.toBeInTheDocument();
+    expect(screen.queryByText('Restar Ads de publicaciones')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Markup cayendo/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Total c/ SO')).not.toBeInTheDocument();
+    for (const [, config] of boardCalls()) {
+      expect(config.params).not.toHaveProperty('costos_tp');
+      expect(config.params).not.toHaveProperty('restar_publicidad');
+    }
+  });
+
+  // A shared link sorted by a margin figure: the backend answers 403 to margin sorts for the old pair, so the board
+  // never asks one and still renders.
+  it.each(['markup', 'markup_delta', 'total_gauss'])('the old pair opening a link sorted by %s asks no margin sort and renders', async (key) => {
+    perms.granted = ['ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'];
+    await renderAt(`?orden=${key}&dir=desc`);
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params.sort).not.toBe(key);
+    expect((await screen.findAllByText('Total Gauss')).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No tenés permiso|Error al cargar/)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Métricas$/);
+  });
+
+  it('the same link keeps its margin sort for a viewer with the profit view (the link is read)', async () => {
+    perms.granted = ['ml_metricas.ver', 'ml_metricas.ver_ganancia'];
+    await renderAt('?orden=markup&dir=desc');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(boardCalls()[0][1].params.sort).toBe('markup');
+  });
+
+  it('the old pair is not offered the TP, sell out nor ads KPIs in "Indicadores"', async () => {
+    perms.granted = ['ventas_ml.ver_dashboard', 'ventas_ml.ver_ganancia'];
+    await renderAt();
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    await screen.findAllByText('Total Gauss');
+    await userEvent.click(screen.getByRole('button', { name: /Indicadores/ }));
+    // The picker's options are checkboxes named after their card.
+    expect(screen.getByRole('checkbox', { name: 'Markup promedio' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Total Gauss' })).toBeInTheDocument();
+    for (const name of ['Total TP', 'Sell out', 'Publicidad (ML Ads)']) {
+      expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it.each(['?canal=ml', '?canal=todo'])('a PDF-only viewer on %s lands on Por fuera and cannot pick ML', async (search) => {
+    perms.granted = ['ventas_fuera.ver_metricas_pdf', 'ventas_fuera.ver_ganancia'];
+    await renderAt(search);
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params).toMatchObject({ canal: 'fuera' });
+    expect(canalGroup()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'ML' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Todo' })).not.toBeInTheDocument();
+    await waitFor(() => expect(location()).toBe('?canal=fuera'));
+  });
+
+  it('an ML-only viewer on ?canal=todo stays on ML and is offered neither Por fuera nor Todo', async () => {
+    perms.granted = ['ml_metricas.ver', 'ml_metricas.ver_ganancia'];
+    await renderAt('?canal=todo');
+
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    for (const [, config] of boardCalls()) expect(config.params).not.toHaveProperty('canal');
+    expect(canalGroup()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Por fuera' })).not.toBeInTheDocument();
+    await waitFor(() => expect(location()).toBe(''));
   });
 
   it('choosing Todo asks canal=todo with Costo D and writes it in the URL', async () => {
@@ -182,7 +299,7 @@ describe('MetricasML canal: the controls of each channel (README table)', () => 
     expect(screen.getByText('Solo resta en ventas ML.')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Por tipo de envío' })).getByText('· solo ventas ML')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Costo por fuera' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Vendedor')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Vendedor: / })).toBeInTheDocument();
   });
 
   it('ML shows no Costo, Empresa, Vendedor nor Canal column (as today)', async () => {
@@ -191,7 +308,7 @@ describe('MetricasML canal: the controls of each channel (README table)', () => 
 
     expect(screen.queryByRole('group', { name: 'Costo por fuera' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Empresa' })).toBeNull();
-    expect(screen.queryByLabelText('Vendedor')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Vendedor: / })).toBeNull();
     expect(screen.queryByRole('columnheader', { name: 'Canal' })).toBeNull();
     expect(screen.getByText('Tienda:')).toBeInTheDocument();
   });
@@ -218,25 +335,34 @@ describe('MetricasML canal: the controls of each channel (README table)', () => 
     expect(location()).toContain('empresas=Empresa+Norte');
   });
 
-  it('the Vendedor filter asks for one salesperson', async () => {
+  it('the Vendedor filter ticks one or several salespeople', async () => {
     await renderAt('?canal=todo');
-    const select = await screen.findByLabelText('Vendedor');
+    await userEvent.click(await screen.findByRole('button', { name: 'Vendedor: Todos los vendedores' }));
 
-    await userEvent.selectOptions(select, 'Vendedor Dos');
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Vendedor Dos/ }));
 
     await waitFor(() => expect(lastBoardParams()).toMatchObject({ canal: 'todo', vendedores: 'Vendedor Dos' }));
     expect(location()).toContain('vendedores=Vendedor+Dos');
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Vendedora Uno/ }));
+    await waitFor(() => expect(lastBoardParams()).toMatchObject({ vendedores: 'Vendedor Dos,Vendedora Uno' }));
   });
 });
 
 describe('MetricasML canal: C5 additions', () => {
-  it('Por fuera shows the salespeople with most documents as chips and filters by one', async () => {
+  it('Por fuera shows the salespeople with most documents as chips and filters by one or several', async () => {
     await renderAt('?canal=fuera');
     const group = await screen.findByRole('group', { name: 'Vendedores' });
 
     await userEvent.click(within(group).getByRole('button', { name: 'Vendedora Uno · 96' }));
 
     await waitFor(() => expect(lastBoardParams()).toMatchObject({ canal: 'fuera', vendedores: 'Vendedora Uno' }));
+    const segundo = within(group)
+      .getAllByRole('button')
+      .find((b) => b.getAttribute('aria-pressed') === 'false' && b.textContent !== 'Todos');
+    await userEvent.click(segundo);
+    const nombre = segundo.textContent.split(' · ')[0];
+    await waitFor(() => expect(lastBoardParams()).toMatchObject({ vendedores: `Vendedora Uno,${nombre}` }));
+    expect(location()).toContain('vendedores=Vendedora+Uno%2C');
   });
 
   it('Por fuera shows "Costo (Costo D)" from rows[].costo, and its label follows the cost selector', async () => {
@@ -360,5 +486,57 @@ describe('MetricasML canal: margin per channel (S6)', () => {
     perms.granted = ['ml_metricas.ver', 'ml_metricas.ver_ganancia', 'ventas_fuera.ver_metricas_pdf'];
     await renderAt();
     expect(await screen.findByRole('columnheader', { name: /Total Gauss/ })).toBeInTheDocument();
+  });
+});
+
+describe('MetricasML canal: Resumen por vendedor (vpf-vendedores-multi L1)', () => {
+  it('Por fuera switches to one row per salesperson under the same filters, kept in the URL', async () => {
+    await renderAt('?canal=fuera&vendedores=Vendedora+Uno');
+    const vista = await screen.findByRole('group', { name: 'Vista' });
+    expect(resumenCalls()).toHaveLength(0);
+
+    await userEvent.click(within(vista).getByRole('button', { name: 'Por vendedor' }));
+
+    expect(await screen.findByRole('table', { name: 'Resumen por vendedor' })).toBeInTheDocument();
+    expect(resumenCalls().at(-1)[1].params).toMatchObject({ canal: 'fuera', costo: 'costo_d', vendedores: 'Vendedora Uno' });
+    expect(screen.queryByRole('region', { name: /^Tablero de/ })).toBeNull();
+    expect(location()).toContain('resumen=vendedores');
+    await userEvent.click(within(vista).getByRole('button', { name: 'Detalle' }));
+    expect(screen.queryByRole('table', { name: 'Resumen por vendedor' })).toBeNull();
+    expect(location()).not.toContain('resumen=');
+  });
+
+  it('a link opens it, and ML and Todo have no such view', async () => {
+    await renderAt('?canal=fuera&resumen=vendedores');
+    expect(await screen.findByRole('table', { name: 'Resumen por vendedor' })).toBeInTheDocument();
+    cleanup();
+    await renderAt('?canal=todo&resumen=vendedores');
+    await screen.findByRole('group', { name: 'Canal' });
+    expect(screen.queryByRole('group', { name: 'Vista' })).toBeNull();
+    expect(screen.queryByRole('table', { name: 'Resumen por vendedor' })).toBeNull();
+  });
+});
+
+describe('MetricasML canal: Clientes (vpf-vendedores-multi PR2)', () => {
+  it('Por fuera shows one row per customer under the same filters, kept in the URL', async () => {
+    await renderAt('?canal=fuera&vendedores=Vendedora+Uno');
+    const vista = await screen.findByRole('group', { name: 'Vista' });
+    await userEvent.click(within(vista).getByRole('button', { name: 'Clientes' }));
+    expect(await screen.findByRole('table', { name: 'Clientes' })).toBeInTheDocument();
+    expect(clientesCalls().at(-1)[1].params).toMatchObject({ canal: 'fuera', vendedores: 'Vendedora Uno' });
+    expect(screen.queryByRole('region', { name: /^Tablero de/ })).toBeNull();
+    expect(location()).toContain('resumen=clientes');
+    await userEvent.click(within(vista).getByRole('button', { name: 'Detalle' }));
+    expect(screen.queryByRole('table', { name: 'Clientes' })).toBeNull();
+    expect(location()).not.toContain('resumen=');
+  });
+
+  it("a salesperson's row of Resumen por vendedor opens its customers", async () => {
+    await renderAt('?canal=fuera&resumen=vendedores');
+    await userEvent.click(await screen.findByRole('cell', { name: 'Vendedora Uno' }));
+    expect(await screen.findByRole('table', { name: 'Clientes' })).toBeInTheDocument();
+    expect(clientesCalls().at(-1)[1].params).toMatchObject({ vendedores: 'Vendedora Uno' });
+    expect(location()).toContain('resumen=clientes');
+    expect(location()).toContain('vendedores=Vendedora+Uno');
   });
 });

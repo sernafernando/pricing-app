@@ -16,9 +16,10 @@ counts smaller than the plan, never wrong, and never make the apply raise.
 
 `apply` also queues every sale line of each combo the plan touches in `sell_dirty`
 (`sell.queue.enqueue_combos`), in the same transaction: a combo's sale counts for its
-components in sell in and sell out, so a new bill of materials re-counts it. It also queues each such combo in `costo_si_dirty` (`costo_si.queue.encolar_combos`), from its
-components' first costo SI date: the combo's costo SI is their sum, so what follows it (ML sale re-freeze, stored
-markups, metrics: `costo_si.despues`) is redone like for a component whose history changed.
+components in sell in and sell out, so a new bill of materials re-counts it. It also
+queues each such combo in `costo_si_dirty` (`costo_si.queue.encolar_combos`) from today (ART): a bill of materials has
+no history, so its change never re-costs an earlier sale (owner L0212-gbp-18); the combo's costo SI is their sum, so
+what follows it (ML sale re-freeze, stored markups, metrics: `costo_si.despues`) is redone from today on.
 """
 
 from __future__ import annotations

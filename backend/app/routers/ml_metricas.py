@@ -7,21 +7,25 @@ ageing, plus the KPI strip and every chip count. The heavy lifting lives in
 params, applies the permission rules and shapes the response.
 
 Permissions (migration `20261001_ml_metricas_permisos`):
-- `ml_metricas.ver`: the screen at all (403 without it).
+- `ml_metricas.ver` (or, for canal=ml, `ventas_ml.ver_dashboard`): the screen at all (403 without it).
 - `ml_metricas.ver_ganancia`: Total Gauss, markup and anything derived from
   them (sorting by them, the "Margen cayendo" alert). Without it those
   fields come back `null` and asking to sort/filter by them is 403 -- same
   split as `dashboard_tplink.ver` / `.ver_ganancia`. "Costos TP"
   (`costos_tp`, Total TP and Markup TP) is a profit view too: 403 without it.
-- `tplink.solo` (opt-in, wins over every other permission; still needs `ml_metricas.ver`): locked to the TP store
+- `tplink.solo` (opt-in, wins over every other permission; still needs a canal=ml permission): locked to the TP store
   group (the client store filter is intersected), always "Costos TP" (Total TP and Markup TP without
   `ver_ganancia`), never a Gauss figure (`_tp_solo_response`, `TP_SOLO_DENY_CSV`), no PM filter (422), PM scope or
   PM facet, and only the product, publication and "Agrupado" by tienda views (422 otherwise).
 - `canal` (vpf-metricas-canal-fe S5, L23: "fuera needs ver_metricas_pdf only, ml needs ml_metricas.ver, todo needs
   both"): every board endpoint asks `ml_metricas.ver` for canal=ml, `ventas_fuera.ver_metricas_pdf` for canal=fuera and
-  both for canal=todo (`require_ver`); `tplink.solo` gets 403 on fuera/todo.
+  both for canal=todo (`require_ver`); `tplink.solo` gets 403 on fuera/todo. Since /dashboard-metricas-ml redirects
+  here (vpf-pdf-metricas L26 A), `ventas_ml.ver_dashboard` opens canal=ml as `ml_metricas.ver` does.
 - The profit view per canal (S6, L24: "mirror L23 per channel"): `ml_metricas.ver_ganancia` for ml,
-  `ventas_fuera.ver_ganancia` for fuera, both for todo (`_can_see_margin`).
+  `ventas_fuera.ver_ganancia` for fuera, both for todo (`_can_see_margin`). On canal=ml only, the old dashboard's pair
+  `ventas_ml.ver_dashboard` + `ventas_ml.ver_ganancia` opens the BASE margin, what that dashboard showed
+  (`_margen_base`): `can_see_margin` and the rows' and KPIs' Total Gauss and markup. Costos TP, restar publicidad,
+  margin sorts, the margen_cayendo alert, sell out, costo SI and the export's margin columns stay on the profit view.
 """
 
 from __future__ import annotations
@@ -31,18 +35,23 @@ import json
 import logging
 import io
 from dataclasses import replace
+from decimal import Decimal
 from datetime import date, datetime, timedelta
-from typing import Annotated, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
+from typing import Annotated, Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import and_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.exceptions import api_error
 from app.core.database import get_background_db, get_db
+from app.models.tb_customer import TBCustomer
+from app.models.tb_fiscal_class import TBFiscalClass
+from app.models.tb_state import TBState
 from app.models.usuario import Usuario
 from app.schemas.costo_si import CostoSiPayload
 from app.services.costo_si import columna, lote
@@ -62,9 +71,12 @@ from app.services.ml_daily_metrics.kpi_strip import (
     BoardKpisWithAds,
     BoardPeriod,
     KpiMoney,
+    KpiSinIva,
     KpiAgeing,  # noqa: F401 -- part of this router's public surface (its tests import it from here)
     SellInOutFigures,
     build_board_kpis,
+    build_kpis,
+    build_sin_iva_kpis,
     round_money,
     round_pp,
     sell_in_out_of,
@@ -80,13 +92,33 @@ from app.utils.csv_cells import csv_text
 PERMISO_VER = "ml_metricas.ver"
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
 PERMISO_GANANCIA_FUERA = "ventas_fuera.ver_ganancia"
-# What each canal needs (S5) and what its profit view needs (S6). An unknown canal is the ML board's (it is 422 later).
-PERMISOS_CANAL = {"ml": (PERMISO_VER,), "fuera": (PERMISO_FUERA,), "todo": (PERMISO_VER, PERMISO_FUERA)}
-GANANCIA_CANAL = {
-    "ml": (PERMISO_GANANCIA,),
-    "fuera": (PERMISO_GANANCIA_FUERA,),
-    "todo": (PERMISO_GANANCIA, PERMISO_GANANCIA_FUERA),
-}
+# The old ML dashboard's permissions (vpf-pdf-metricas L26 A): /dashboard-metricas-ml now redirects to this board's
+# ML view, so its viewers keep ML metrics; with the dashboard's own "ganancia" too they keep its BASE margin.
+PERMISO_VER_DASHBOARD = "ventas_ml.ver_dashboard"
+PERMISO_GANANCIA_DASHBOARD = "ventas_ml.ver_ganancia"
+# What each canal needs (S5) and what its profit view needs (S6): every requirement must hold; a requirement is a tuple
+# of alternatives, each alternative a tuple of codes that must all be held. An unknown canal is the ML board's (it is
+# 422 later). The first code of a requirement names it in a 403.
+VER_ML = ((PERMISO_VER,), (PERMISO_VER_DASHBOARD,))
+VER_FUERA = ((PERMISO_FUERA,),)
+GANANCIA_ML = ((PERMISO_GANANCIA,),)
+# The old dashboard's profit pair: the base margin of canal=ml only (`_margen_base`), never the profit view.
+MARGEN_BASE_DASHBOARD = (PERMISO_VER_DASHBOARD, PERMISO_GANANCIA_DASHBOARD)
+GANANCIA_FUERA = ((PERMISO_GANANCIA_FUERA,),)
+PERMISOS_CANAL = {"ml": (VER_ML,), "fuera": (VER_FUERA,), "todo": (VER_ML, VER_FUERA)}
+GANANCIA_CANAL = {"ml": (GANANCIA_ML,), "fuera": (GANANCIA_FUERA,), "todo": (GANANCIA_ML, GANANCIA_FUERA)}
+
+
+def _cumple(permisos: PermisosService, user: Usuario, requisito: Tuple[Tuple[str, ...], ...]) -> bool:
+    """Whether `user` holds one alternative of `requisito` (each alternative: all its codes)."""
+    return any(all(permisos.tiene_permiso(user, codigo) for codigo in alternativa) for alternativa in requisito)
+
+
+def _nombres(requisitos: Tuple[Tuple[Tuple[str, ...], ...], ...]) -> str:
+    """The requirements as a 403 names them: the first code of each, joined by " y "."""
+    return " y ".join(requisito[0][0] for requisito in requisitos)
+
+
 DEFAULT_PERIOD_DAYS = 30
 # The CSV streams this many rows per page, each page on its own short DB
 # session: memory and the pooled connection follow ONE page, never the file.
@@ -121,9 +153,9 @@ def require_ver(
     (the `canal` param itself is `board_filter`'s, which 422s an unknown one)."""
     canal = request.query_params.get("canal") or "ml"
     permisos = PermisosService(db)
-    for codigo in PERMISOS_CANAL.get(canal, PERMISOS_CANAL["ml"]):
-        if not permisos.tiene_permiso(current_user, codigo):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Falta el permiso {codigo}")
+    for requisito in PERMISOS_CANAL.get(canal, PERMISOS_CANAL["ml"]):
+        if not _cumple(permisos, current_user, requisito):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Falta el permiso {requisito[0][0]}")
     return current_user
 
 
@@ -320,6 +352,8 @@ class BoardFueraKpis(BoardKpisWithAds):
     gross: KpiMoneyPorCanal
     fuera: KpiFuera
     por_canal: Optional[KpiPorCanal] = None
+    # canal=fuera only (metricas-fuera-iva): the Venta-based figures without VAT, the screen's default.
+    sin_iva: Optional[KpiSinIva] = None
 
 
 class BoardFueraFacets(BoardFacets):
@@ -338,6 +372,8 @@ class BoardFueraRow(BoardRow):
 
     canal: str
     costo: Optional[float]
+    # canal=fuera only (metricas-fuera-iva): the row's Venta without VAT (the PDF lines' `precio`).
+    gross_sin_iva: Optional[float] = None
 
 
 class BoardFueraResponse(BoardResponse):
@@ -365,6 +401,99 @@ class ShippingTypeRow(BaseModel):
 
 class ShippingTypesResponse(BaseModel):
     rows: List[ShippingTypeRow]
+
+
+class VendedorResumenRow(BaseModel):
+    """One salesperson of "Resumen por vendedor" (`vendedor` null = the total). The cost, Total Gauss and markup are on
+    the board's cost basis (`costo`, Costo D SI by default), and null without the por fuera profit view."""
+
+    vendedor: Optional[str] = None
+    operaciones: int
+    unidades: float
+    clientes: int
+    consumidor_final_operaciones: int
+    ventas_sin_iva: float
+    ventas_con_iva: float
+    costo: Optional[float] = None
+    total_gauss: Optional[float] = None
+    markup_pct: Optional[float] = None
+
+
+class VendedoresResumenResponse(BaseModel):
+    rows: List[VendedorResumenRow]
+    total: VendedorResumenRow
+
+
+class ClienteRow(BaseModel):
+    """One customer of the "Clientes" view (vpf-vendedores-multi PR2). `costo`, `total_gauss` and `markup_pct` (the
+    board's `costo` basis, Costo D SI by default) are only present with the por fuera profit view. The customer data
+    comes from our GBP mirror (tb_customer), null when the customer is not in it."""
+
+    cliente: str
+    nombre: str
+    codigo: Optional[str] = None
+    vendedores: List[str]
+    unidades: float
+    compras: int
+    devoluciones_unidades: float
+    devoluciones_importe: float
+    devoluciones_importe_con_iva: float
+    ventas_sin_iva: float
+    ventas_con_iva: float
+    ticket_promedio: Optional[float] = None
+    variacion_pct: Optional[float] = None
+    primera_compra: Optional[date] = None
+    ultima_compra: Optional[date] = None
+    dias_sin_comprar: Optional[int] = None
+    frecuencia_dias: Optional[float] = None
+    atrasado: bool = False
+    condicion_venta: Optional[str] = None
+    condiciones_venta: List[str] = []
+    top_marcas: List[str] = []
+    top_rubros: List[str] = []
+    cuit: Optional[str] = None
+    condicion_iva: Optional[str] = None
+    razon_social: Optional[str] = None
+    localidad: Optional[str] = None
+    provincia: Optional[str] = None
+    telefono: Optional[str] = None
+    email: Optional[str] = None
+    lista_precios: Optional[str] = None
+    costo: Optional[float] = None
+    total_gauss: Optional[float] = None
+    markup_pct: Optional[float] = None
+
+
+class ClientesResponse(BaseModel):
+    rows: List[ClienteRow]
+    # The first loaded fuera document: first purchase and returns count from here.
+    datos_desde: Optional[date] = None
+    consumidor_final_operaciones: int
+
+
+class CompraLineaRow(BaseModel):
+    articulo: str
+    marca: Optional[str] = None
+    unidades: float
+    importe_sin_iva: float
+    importe_con_iva: float
+
+
+class CompraRow(BaseModel):
+    operacion_id: int
+    fecha: Optional[date] = None
+    # Type, letter, point of sale and number, as GBP prints it: "Fc A 0009-00070001".
+    documento: str
+    devolucion: bool
+    vendedor: Optional[str] = None
+    unidades: float
+    importe_sin_iva: float
+    importe_con_iva: float
+    lineas: List[CompraLineaRow]
+
+
+class ComprasClienteResponse(BaseModel):
+    compras: List[CompraRow]
 
 
 class GroupNodesResponse(BaseModel):
@@ -470,7 +599,7 @@ def board_filter(
         description="off | mla | todo: nada, sólo la publicidad de las MLA, o además la que ninguna publicación "
         "posee (Display, Brand Ads) en los totales de la vista sin filtros (requiere ml_metricas.ver_ganancia)",
     ),
-    sort: str = Query(default="gross", description=" | ".join(board.SORTS)),
+    sort: str = Query(default="gross", description=" | ".join(board.SORTS + board.FUERA_SORTS)),
     sort_dir: str = Query(default="desc", description="asc | desc"),
     canal: str = Query(
         default="ml",
@@ -498,7 +627,10 @@ def board_filter(
         raise HTTPException(status_code=422, detail=f"dimension inválida: {dimension!r}")
     if comparar_con not in board.COMPARE:
         raise HTTPException(status_code=422, detail=f"comparar_con inválido: {comparar_con!r}")
-    if sort not in board.SORTS:
+    if sort in board.FUERA_SORTS and canal != "fuera":
+        # Only the PDF lines have a Venta without VAT (metricas-fuera-iva).
+        raise HTTPException(status_code=422, detail=f"sort={sort} requiere canal=fuera")
+    if sort not in board.SORTS + board.FUERA_SORTS:
         raise HTTPException(status_code=422, detail=f"sort inválido: {sort!r}")
     if sort_dir not in ("asc", "desc"):
         raise HTTPException(status_code=422, detail=f"sort_dir inválido: {sort_dir!r}")
@@ -619,7 +751,7 @@ def board_filter_tp(
         return f
     if not _can_see_margin(db, current_user, f.canal):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=f"Costos TP requiere {' y '.join(GANANCIA_CANAL[f.canal])}"
+            status_code=status.HTTP_403_FORBIDDEN, detail=f"Costos TP requiere {_nombres(GANANCIA_CANAL[f.canal])}"
         )
     if f.sort == "markup_sell":
         # The markup c/ SO is over the Gauss cost: with "Costos TP" there is no such markup to sort by.
@@ -675,7 +807,7 @@ def _margin_gate(f: board.BoardFilter, can_see_margin: bool) -> board.BoardFilte
     if f.restar_publicidad or f.sort in board.MARGIN_SORTS or "margen_cayendo" in f.alerts:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Ordenar o filtrar por margen, o restar publicidad, requiere {' y '.join(GANANCIA_CANAL[f.canal])}",
+            detail=f"Ordenar o filtrar por margen, o restar publicidad, requiere {_nombres(GANANCIA_CANAL[f.canal])}",
         )
     return f
 
@@ -709,9 +841,11 @@ def _row_out(
     group_view: bool = False,
     leaf: bool = False,
     costos_si: Optional[dict] = None,
+    margen_base: bool = False,
 ) -> BoardRow:
     """`group_view`: a node of the "Agrupado" tree; `leaf`: a product under one; `costos_si`: `_costos_si` of the
-    page."""
+    page; `margen_base`: Total Gauss and the markup figures without the rest of the profit view (`_margen_base`)."""
+    base = can_see_margin or margen_base
     known = [m for m in row.series_markup if m is not None]
     pub = row.pub
     # Alerts are product filters: a group row has none.
@@ -734,14 +868,14 @@ def _row_out(
         units_15d=row.windows["15d"],
         units_30d=row.windows["30d"],
         gross=round_money(row.gross),
-        total_gauss=round_money(row.tg) if can_see_margin else None,
-        markup_pct=round_pp(row.markup) if can_see_margin else None,
-        markup_prev_pct=round_pp(row.markup_prev) if can_see_margin else None,
-        markup_delta_pp=round_pp(row.markup_delta) if can_see_margin else None,
-        markup_min_90d=(min(known) if known else None) if can_see_margin else None,
-        markup_max_90d=(max(known) if known else None) if can_see_margin else None,
+        total_gauss=round_money(row.tg) if base else None,
+        markup_pct=round_pp(row.markup) if base else None,
+        markup_prev_pct=round_pp(row.markup_prev) if base else None,
+        markup_delta_pp=round_pp(row.markup_delta) if base else None,
+        markup_min_90d=(min(known) if known else None) if base else None,
+        markup_max_90d=(max(known) if known else None) if base else None,
         series_units_90d=row.series_units,
-        series_markup_90d=row.series_markup if can_see_margin else None,
+        series_markup_90d=row.series_markup if base else None,
         ads=RowAds(cost=round_money(row.ads_cost)) if can_see_margin and row.ads_cost is not None else None,
         total_tp=round_money(row.total_tp) if can_see_margin else None,
         tp_incompletos=row.tp_incompletos if can_see_margin else None,
@@ -779,9 +913,9 @@ def _facets(facets: board.Facets, can_see_margin: bool) -> BoardFacets:
 
 
 def _can_see_margin(db: Session, user: Usuario, canal: str = "ml") -> bool:
-    """The profit view of `canal` (S6): every permission of `GANANCIA_CANAL[canal]`."""
+    """The profit view of `canal` (S6): every requirement of `GANANCIA_CANAL[canal]`."""
     permisos = PermisosService(db)
-    return all(permisos.tiene_permiso(user, codigo) for codigo in GANANCIA_CANAL[canal])
+    return all(_cumple(permisos, user, requisito) for requisito in GANANCIA_CANAL[canal])
 
 
 def _viewer(
@@ -792,6 +926,17 @@ def _viewer(
     if tp_solo:
         return True, None
     return _can_see_margin(db, user, canal), _scope_pairs(db, user)
+
+
+def _margen_base(db: Session, user: Usuario, tp_solo: bool, canal: str, can_see_margin: bool) -> bool:
+    """Whether the rows and KPIs carry Total Gauss and markup: the profit view, or -- canal=ml only, never for
+    `tplink.solo` -- the old ML dashboard's pair `ventas_ml.ver_dashboard` + `ventas_ml.ver_ganancia` (what that
+    dashboard showed: its ganancia, no TP costs, ads, sell out nor margin sorts; vpf-pdf-metricas L26 A)."""
+    if can_see_margin:
+        return True
+    if tp_solo or canal != "ml":
+        return False
+    return _cumple(PermisosService(db), user, (MARGEN_BASE_DASHBOARD,))
 
 
 def _without_gauss(value):
@@ -828,6 +973,7 @@ def build_board_response(
     offset: int,
     can_see_margin: bool,
     scope_pairs: Optional[Sequence[Tuple[str, str]]],
+    margen_base: bool = False,
 ) -> BoardResponse:
     """Everything the board endpoint answers, in a FIXED number of SQL
     statements (see `board` module docstring): the page, the KPIs over the
@@ -835,7 +981,8 @@ def build_board_response(
     Postgres volume test can drive exactly this.
 
     `scope_pairs` is required: callers must choose the visibility explicitly
-    (`None` = full view, `[]` = nothing, a list = only those pairs)."""
+    (`None` = full view, `[]` = nothing, a list = only those pairs). `margen_base`: see `_margen_base`."""
+    base = can_see_margin or margen_base
     grouped = f.group_by == "group"
     with board.Board(db, f, scope_pairs=scope_pairs) as b:
         kpis = b.kpis()
@@ -870,11 +1017,14 @@ def build_board_response(
         with_sales_count=kpis.with_sales,
         limit=limit,
         offset=offset,
-        can_see_margin=can_see_margin,
+        can_see_margin=base,
         refreshed_at=board.refreshed_at(db),
-        kpis=build_board_kpis(kpis, can_see_margin),
+        kpis=_board_kpis(kpis, can_see_margin, base),
         facets=_facets(facets, can_see_margin),
-        rows=[_row_out(row, can_see_margin, group_view=grouped, costos_si=costos_si) for row in rows],
+        rows=[
+            _row_out(row, can_see_margin, group_view=grouped, costos_si=costos_si, margen_base=margen_base)
+            for row in rows
+        ],
     )
     if fuera_extras is None:
         return response
@@ -882,6 +1032,8 @@ def build_board_response(
     body = response.model_dump()
     body["kpis"]["venta_desconocida_lineas"] = unknown
     body["kpis"]["fuera"] = _kpi_fuera(kpis_fuera, can_see_margin)
+    if kpis.gross_net is not None:
+        body["kpis"]["sin_iva"] = build_sin_iva_kpis(kpis, kpis_fuera.sin_producto_monto_net).model_dump()
     if split is not None:
         sums, series = split
         body["kpis"]["por_canal"] = {name: _kpi_canal(sums[name], can_see_margin) for name in ("ml", "fuera")}
@@ -899,11 +1051,24 @@ def build_board_response(
     return BoardFueraResponse.model_validate(body)
 
 
+def _board_kpis(k: board.Kpis, can_see_margin: bool, base: bool) -> BoardKpisWithAds:
+    """The KPI strip; with the base margin only (`_margen_base`), Total Gauss and markup and nothing else of the
+    profit view."""
+    out = build_board_kpis(k, can_see_margin)
+    if base and not can_see_margin:
+        figures = build_kpis(k, True)
+        out = out.model_copy(update={"total_gauss": figures.total_gauss, "markup": figures.markup})
+    return out
+
+
 def _fuera_row(item: dict, row: board.Row, can_see_margin: bool, *, group_view: bool) -> None:
     """canal=fuera|todo: where the row's sales come from (C3) and its period cost (C5 `rows[].costo`): the markup's cost
     of its lines (the chosen `costo` for the fuera ones, the ML cost for the ML ones); null without the profit view
     (S6) and for a row without product."""
     item["canal"] = row.canal
+    if row.gross_net is not None:
+        # canal=fuera only: the Venta without VAT next to `gross` (metricas-fuera-iva).
+        item["gross_sin_iva"] = round_money(row.gross_net)
     sin_producto = not group_view and row.product_item_id < 0
     item["costo"] = round_money(row.costo) if can_see_margin and not sin_producto else None
 
@@ -971,7 +1136,13 @@ def get_board(
     can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     f = _margin_gate(f, can_see_margin)
     response = build_board_response(
-        db, f, limit=limit, offset=offset, can_see_margin=can_see_margin, scope_pairs=scope_pairs
+        db,
+        f,
+        limit=limit,
+        offset=offset,
+        can_see_margin=can_see_margin,
+        scope_pairs=scope_pairs,
+        margen_base=_margen_base(db, current_user, tp_solo, f.canal, can_see_margin),
     )
     if tp_solo:
         return _tp_solo_response(response)
@@ -1016,7 +1187,8 @@ def get_product_publications(
     with board.Board(db, by_pub, product_item_id=product_item_id, scope_pairs=scope_pairs, kind_first=True) as b:
         rows = b.page(limit=None, apply_alerts=False)
     costos_si = _costos_si(db, rows, can_see_margin)
-    out = [_row_out(row, can_see_margin, costos_si=costos_si) for row in rows]
+    margen_base = _margen_base(db, current_user, tp_solo, f.canal, can_see_margin)
+    out = [_row_out(row, can_see_margin, costos_si=costos_si, margen_base=margen_base) for row in rows]
 
     def earned(r: board.Row) -> tuple:
         if tp_solo:  # never Total Gauss
@@ -1055,6 +1227,216 @@ def get_board_shipping_types(
         rows = b.by_shipping()
     return ShippingTypesResponse(
         rows=[ShippingTypeRow(modo=r.modo, operations=r.operations, units=r.units, gross=float(r.gross)) for r in rows]
+    )
+
+
+def _vendedor_row(r: board.VendedorResumen, can_see_margin: bool) -> VendedorResumenRow:
+    markup = board.markup_of(r.total_gauss, r.costo)
+    return VendedorResumenRow(
+        vendedor=r.vendedor,
+        operaciones=r.operaciones,
+        unidades=float(r.unidades),
+        clientes=r.clientes,
+        consumidor_final_operaciones=r.consumidor_final_operaciones,
+        ventas_sin_iva=round_money(r.ventas_sin_iva),
+        ventas_con_iva=round_money(r.ventas_con_iva),
+        costo=round_money(r.costo) if can_see_margin else None,
+        total_gauss=round_money(r.total_gauss) if can_see_margin else None,
+        markup_pct=round_pp(markup) if can_see_margin and markup is not None else None,
+    )
+
+
+@router.get("/board/vendedores", response_model=VendedoresResumenResponse)
+def get_board_vendedores(
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> VendedoresResumenResponse:
+    """ "Resumen por vendedor" of Ventas por fuera (vpf-vendedores-multi L1/L2): one row per salesperson of the fuera
+    lines the board keeps under the same filters and permissions (operaciones, unidades, clientes, Venta sin and con
+    IVA; cost, Total Gauss and markup on the board's `costo` basis, Costo D SI by default, with the por fuera profit view
+    only), and their total -- the board's totals for the same filters --, where a document and a customer count once.
+    Por fuera only: 422 with canal=ml."""
+    if f.canal == "ml":
+        raise HTTPException(status_code=422, detail="El resumen por vendedor es de las ventas por fuera (canal=fuera)")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    can_see_margin = _can_see_margin(db, current_user, "fuera")
+    f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        rows, total = b.fuera_por_vendedor()
+    return VendedoresResumenResponse(
+        rows=[_vendedor_row(r, can_see_margin) for r in rows], total=_vendedor_row(total, can_see_margin)
+    )
+
+
+def _ficha_clientes(db: Session, codigos: List[Optional[str]]) -> Dict[int, Any]:
+    """Our GBP mirror's data of the customers whose code is a GBP `cust_id`: CUIT, IVA condition (tb_fiscal_class),
+    razón social, city, province (tb_state), phone, email, price list."""
+    ids = sorted({int(c) for c in codigos if c and c.strip().isdigit()})
+    if not ids:
+        return {}
+    C, FC, ST = TBCustomer.__table__, TBFiscalClass.__table__, TBState.__table__
+    rows = db.execute(
+        select(
+            C.c.cust_id,
+            C.c.cust_taxnumber,
+            FC.c.fc_desc,
+            C.c.cust_name1,
+            C.c.cust_city,
+            ST.c.state_desc,
+            C.c.cust_phone1,
+            C.c.cust_cellphone,
+            C.c.cust_email,
+            C.c.prli_id,
+        )
+        .select_from(
+            C.outerjoin(FC, FC.c.fc_id == C.c.fc_id).outerjoin(
+                ST, and_(ST.c.state_id == C.c.state_id, ST.c.country_id == C.c.country_id)
+            )
+        )
+        .where(C.c.cust_id.in_(ids))
+    )
+    return {r.cust_id: r for r in rows}
+
+
+def _texto(value: Optional[str]) -> Optional[str]:
+    return value.strip() or None if value else None
+
+
+def _cliente_row(r: board.ClienteResumen, ficha: Optional[Any], today: date, can_see_margin: bool) -> ClienteRow:
+    frecuencia = None
+    if r.primera_compra and r.ultima_compra and r.compras_historicas >= 2:
+        frecuencia = round((r.ultima_compra - r.primera_compra).days / (r.compras_historicas - 1), 1)
+    dias = (today - r.ultima_compra).days if r.ultima_compra else None
+    variacion = (r.ventas_sin_iva - r.prev_ventas) / r.prev_ventas * 100 if r.prev_ventas > 0 else None
+    row = ClienteRow(
+        cliente=r.cliente,
+        nombre=r.nombre,
+        codigo=r.codigo,
+        vendedores=r.vendedores,
+        unidades=float(r.unidades),
+        compras=r.compras,
+        devoluciones_unidades=float(r.devoluciones_unidades),
+        devoluciones_importe=round_money(r.devoluciones_importe),
+        devoluciones_importe_con_iva=round_money(r.devoluciones_importe_con_iva),
+        ventas_sin_iva=round_money(r.ventas_sin_iva),
+        ventas_con_iva=round_money(r.ventas_con_iva),
+        ticket_promedio=round_money(r.ventas_sin_iva / r.compras) if r.compras else None,
+        variacion_pct=round_pp(variacion) if variacion is not None else None,
+        primera_compra=r.primera_compra,
+        ultima_compra=r.ultima_compra,
+        dias_sin_comprar=dias,
+        frecuencia_dias=frecuencia,
+        atrasado=frecuencia is not None and dias is not None and dias > frecuencia,
+        condicion_venta=r.condiciones[0] if r.condiciones else None,
+        condiciones_venta=r.condiciones,
+        top_marcas=r.top_marcas,
+        top_rubros=r.top_rubros,
+        cuit=_texto(ficha.cust_taxnumber) if ficha else None,
+        condicion_iva=_texto(ficha.fc_desc) if ficha else None,
+        razon_social=_texto(ficha.cust_name1) if ficha else None,
+        localidad=_texto(ficha.cust_city) if ficha else None,
+        provincia=_texto(ficha.state_desc) if ficha else None,
+        telefono=(_texto(ficha.cust_phone1) or _texto(ficha.cust_cellphone)) if ficha else None,
+        email=_texto(ficha.cust_email) if ficha else None,
+        lista_precios=f"Lista {ficha.prli_id}" if ficha and ficha.prli_id is not None else None,
+    )
+    if can_see_margin:
+        markup = board.markup_of(r.total_gauss, r.costo)
+        row.costo = round_money(r.costo)
+        row.total_gauss = round_money(r.total_gauss)
+        row.markup_pct = round_pp(markup) if markup is not None else None
+    return row
+
+
+@router.get("/board/clientes", response_model=ClientesResponse, response_model_exclude_unset=True)
+def get_board_clientes(
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> ClientesResponse:
+    """The "Clientes" view of Ventas por fuera (vpf-vendedores-multi PR2, Daniela D1; L5, L6, L9), read-only: one row
+    per customer of the fuera lines the board keeps under the same filters and permissions -- units net of returns,
+    Venta sin and con IVA, purchases, returns, average ticket, change vs the previous period, top brands and
+    categories, GBP's "Cond. venta" of its last purchase --, its history over every loaded document (first and last
+    purchase, days between purchases, days since the last one, late for its rhythm), and its data from our GBP mirror
+    (CUIT, IVA condition, razón social, city, province, phone, email, price list). Cost, Total Gauss and markup on the
+    board's `costo` basis are sent ONLY with the por fuera profit view (`ventas_fuera.ver_ganancia`): without it the
+    keys are absent. Consumidor final is no customer: its documents are counted apart. Por fuera only: 422 with
+    canal=ml."""
+    if f.canal == "ml":
+        raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    can_see_margin = _can_see_margin(db, current_user, "fuera")
+    f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        rows, desde, cf = b.fuera_por_cliente()
+    fichas = _ficha_clientes(db, [r.codigo for r in rows])
+    today = board.today_business()
+
+    def ficha(codigo: Optional[str]) -> Optional[Any]:
+        return fichas.get(int(codigo)) if codigo and codigo.strip().isdigit() else None
+
+    return ClientesResponse(
+        rows=[_cliente_row(r, ficha(r.codigo), today, can_see_margin) for r in rows],
+        datos_desde=desde,
+        consumidor_final_operaciones=cf,
+    )
+
+
+@router.get("/board/clientes/compras", response_model=ComprasClienteResponse)
+def get_board_cliente_compras(
+    cliente: str = Query(
+        ..., min_length=3, max_length=200, description="The customer's key from /board/clientes (`cliente`: c:<code>)"
+    ),
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> ComprasClienteResponse:
+    """A customer's purchases of the "Clientes" view (Daniela D1: what it bought, how much and when), read-only: its
+    documents of the period among the fuera lines the board keeps under the same filters and permissions, newest
+    first, each with its products (article, brand, units, Venta without and with VAT). A credit note is a return, its
+    figures negative. No cost or margin. Por fuera only: 422 with canal=ml."""
+    if f.canal == "ml":
+        raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        compras = b.fuera_compras_cliente(cliente)
+
+    def total(compra: board.CompraCliente, name: str) -> float:
+        return round_money(sum((getattr(line, name) for line in compra.lineas), Decimal("0")))
+
+    return ComprasClienteResponse(
+        compras=[
+            CompraRow(
+                operacion_id=c.operacion_id,
+                fecha=c.fecha,
+                documento=c.documento,
+                devolucion=c.devolucion,
+                vendedor=c.vendedor,
+                unidades=float(sum((line.unidades for line in c.lineas), Decimal("0"))),
+                importe_sin_iva=total(c, "importe_sin_iva"),
+                importe_con_iva=total(c, "importe_con_iva"),
+                lineas=[
+                    CompraLineaRow(
+                        articulo=line.articulo,
+                        marca=line.marca,
+                        unidades=float(line.unidades),
+                        importe_sin_iva=round_money(line.importe_sin_iva),
+                        importe_con_iva=round_money(line.importe_con_iva),
+                    )
+                    for line in c.lineas
+                ],
+            )
+            for c in compras
+        ]
     )
 
 
@@ -1119,9 +1501,20 @@ def get_group_nodes(
             total = b.group_counts()[0]
             rows = b.group_page(limit, offset)
     costos_si = _costos_si(db, rows, can_see_margin, group_view=not leaf)
+    margen_base = _margen_base(db, current_user, tp_solo, f.canal, can_see_margin)
     response = GroupNodesResponse(
         level=levels[len(scope)],
-        rows=[_row_out(row, can_see_margin, group_view=not leaf, leaf=leaf, costos_si=costos_si) for row in rows],
+        rows=[
+            _row_out(
+                row,
+                can_see_margin,
+                group_view=not leaf,
+                leaf=leaf,
+                costos_si=costos_si,
+                margen_base=margen_base,
+            )
+            for row in rows
+        ],
         total=total,
         limit=limit,
         offset=offset,
@@ -1179,6 +1572,7 @@ def _csv_line(
     with_ads: bool = False,
     tp: bool = False,
     sell: bool = False,
+    gross_of: Callable[[board.Row], object] = lambda row: row.gross,
 ) -> list:
     """One CSV line: the layout's own columns, then the ones every layout
     shares, in the same order (units and windows, money, margin when allowed,
@@ -1187,7 +1581,7 @@ def _csv_line(
     already has it subtracted -- the board's column order and figures. `tp`
     ("Costos TP"): Total TP and the incomplete count after them (Total TP is
     net of the same ads). `sell`: the sell out figures after the
-    markups (`SELL_CSV_HEADER`)."""
+    markups (`SELL_CSV_HEADER`). `gross_of`: which Facturado the file writes (`_csv_facturado`)."""
     line = layout.head_of(row) + [
         row.units,
         row.units_24h,
@@ -1195,7 +1589,7 @@ def _csv_line(
         row.windows["7d"],
         row.windows["15d"],
         row.windows["30d"],
-        _csv_money(round_money(row.gross)),
+        _csv_money(round_money(gross_of(row))),
     ]
     if can_see_margin:
         line += [
@@ -1241,6 +1635,16 @@ def _csv_remanente_line(header: List[str], remanente: Optional[board.Remanente])
     return line
 
 
+def _csv_facturado(canal: str, con_iva: bool) -> Tuple[str, Callable[[board.Row], object]]:
+    """The Facturado column the file writes: Por fuera follows the screen's "Con IVA" switch (sin IVA by default,
+    metricas-fuera-iva) and its header says which; ML and Todo (no Venta without VAT) keep their "Facturado"."""
+    if canal != "fuera":
+        return "Facturado", lambda row: row.gross
+    if con_iva:
+        return "Facturado con IVA", lambda row: row.gross
+    return "Facturado sin IVA", lambda row: row.gross_net
+
+
 # The board's label of the ads column (`metricasMlColumns.js`), so the file reads like the screen.
 ADS_CSV_HEADER = "Publicidad (inversión)"
 
@@ -1264,9 +1668,16 @@ def export_board(
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
+    con_iva: bool = Query(
+        default=False,
+        description="canal=fuera: Facturado con IVA (the screen's 'Con IVA' switch); sin IVA by default. Ignored "
+        "by ml and todo.",
+    ),
 ) -> StreamingResponse:
     """CSV of every filtered row, same columns as the board (no sparklines),
-    STREAMED page by page. Margin columns only with `ml_metricas.ver_ganancia`.
+    STREAMED page by page. Margin columns only with the profit view (`ml_metricas.ver_ganancia`; never with the old
+    dashboard's base-margin pair, whose Excel export was a separate operations endpoint).
+    Por fuera's Facturado follows `con_iva` like the screen (`_csv_facturado`).
 
     The first short transaction fixes the ORDERED list of EVERY row key (no
     row cap: only the keys are held, a few bytes each) and reads page 1,
@@ -1315,7 +1726,9 @@ def export_board(
         buffer = io.StringIO()
         writer = csv.writer(buffer, delimiter=";")
         for row in rows:
-            line = _csv_line(row, can_see_margin, layout, with_ads, tp=f.costos_tp, sell=f.sell_in_out)
+            line = _csv_line(
+                row, can_see_margin, layout, with_ads, tp=f.costos_tp, sell=f.sell_in_out, gross_of=gross_of
+            )
             writer.writerow([line[i] for i in kept])
         return buffer.getvalue()
 
@@ -1323,7 +1736,8 @@ def export_board(
     # pooled connection): nothing may stay tied to the response's lifetime.
     db.close()
 
-    header = layout.header + ["Unidades", "24h", "3d", "7d", "15d", "30d", "Facturado"]
+    facturado, gross_of = _csv_facturado(f.canal, con_iva)
+    header = layout.header + ["Unidades", "24h", "3d", "7d", "15d", "30d", facturado]
     if can_see_margin:
         header += [
             "Total Gauss",
