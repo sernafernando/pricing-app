@@ -46,6 +46,7 @@ export const SCREENS = [
   { path: '/prearmado', label: 'Prearmado', section: 'Operaciones', permisos: ['produccion.prearmar_combos'], scope: 'permiso' },
   { path: '/turbo-routing', label: 'Turbo', section: 'Operaciones', permisos: ['ordenes.gestionar_turbo_routing'], scope: 'permiso' },
   { path: '/clientes', label: 'Clientes', section: 'Operaciones', permisos: ['clientes.ver'], scope: 'permiso' },
+  { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'Operaciones', permisos: ['whatsapp.vincular'], scope: 'permiso' },
   { path: '/config-operaciones', label: 'Configuración', section: 'Operaciones', permisos: ['envios_flex.config'], scope: 'permiso' },
   { path: '/etiquetas/reescribir-lh', label: 'Reescribir ^LH', section: 'Operaciones', permisos: ['etiquetas.reescribir_lh'], scope: 'permiso' },
   { path: '/gestion-full', label: 'Gestión Full', section: 'Operaciones', permisos: ['gestion_full.ver'], scope: 'permiso' },
