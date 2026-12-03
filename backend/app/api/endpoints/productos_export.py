@@ -1731,11 +1731,17 @@ def exportar_clasica(
 
         publicaciones = query_publicaciones.all()
 
-        # Agrupar MLAs por item_id
+        # Agrupar MLAs por item_id. Web+PVP prli lists can share the same
+        # mlp_publicationID — keep the first occurrence only (dedupe).
+        seen_mla_por_item: dict[int, set[str]] = {}
         for item_id, mla_id in publicaciones:
-            if item_id not in mla_por_item:
-                mla_por_item[item_id] = []
-            mla_por_item[item_id].append(mla_id)
+            if not mla_id:
+                continue
+            seen = seen_mla_por_item.setdefault(item_id, set())
+            if mla_id in seen:
+                continue
+            seen.add(mla_id)
+            mla_por_item.setdefault(item_id, []).append(mla_id)
 
     # Determinar el número máximo de MLAs que tiene cualquier producto
     max_mlas = max([len(mlas) for mlas in mla_por_item.values()]) if mla_por_item else 0
