@@ -27,6 +27,7 @@ from app.api.endpoints.rentabilidad_fuera import (
     obtener_rentabilidad_fuera,
 )
 from app.api.endpoints.rentabilidad_tienda_nube import obtener_rentabilidad_tienda_nube
+from app.models.commercial_transaction import CommercialTransaction
 from app.models.offset_ganancia import OffsetGanancia
 from app.models.offset_grupo_consumo import OffsetGrupoConsumo
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
@@ -48,6 +49,8 @@ _TABLES = [
     OffsetIndividualConsumo.__table__,
     VendedorExcluido.__table__,
     PricingConstants.__table__,
+    # the fuera readers hide the rows of a GBP document flagged as gone from GBP (`borrado_en_gbp_at`)
+    CommercialTransaction.__table__,
 ]
 
 DESDE = date(2026, 1, 1)
