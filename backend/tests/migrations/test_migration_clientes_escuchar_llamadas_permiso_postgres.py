@@ -40,10 +40,11 @@ def _build(eng) -> None:
     run_migration(eng, "upgrade", _PATH)
 
 
-def test_chains_after_the_calls_migration_and_is_the_single_head() -> None:
+def test_chains_after_the_calls_migration_and_is_an_ancestor_of_the_single_head() -> None:
     script = _script_directory()
     assert script.get_revision(REVISION).down_revision == "20261212_anura_llamadas"
-    assert script.get_heads() == [REVISION]
+    [head] = script.get_heads()  # a later migration may sit on top; a stale parent would leave two heads
+    assert REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 
 
 @pytest.mark.postgres

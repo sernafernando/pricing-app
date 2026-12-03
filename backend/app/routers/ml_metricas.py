@@ -1602,7 +1602,11 @@ def get_board_cliente_llamada_grabacion(
         raise HTTPException(status_code=404, detail="Grabación no encontrada")
     if not anura_acceso.configurado():
         raise HTTPException(status_code=503, detail="Anura no está configurado")
-    anura = anura_acceso.cliente_web()
+    try:
+        anura = anura_acceso.cliente_web()
+    except AnuraError as exc:  # the stored token could not be read, or the token was refused earlier
+        logger.warning("anura recording of call %s: %s", anura_id, exc)
+        raise HTTPException(status_code=502, detail="Anura no devolvió la grabación") from None
     try:
         grabacion = anura.grabacion(anura_id)
         audio = abrir_audio(grabacion) if grabacion is not None else None

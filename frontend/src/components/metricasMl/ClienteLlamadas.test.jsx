@@ -3,7 +3,7 @@
  * WhatsApp with the days since, and each call (date and time, incoming or outgoing, answered, duration, internal
  * account, recorded). Read from `/ml-metricas/board/clientes/llamadas`.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import api from '../../services/api';
 import ClienteLlamadas from './ClienteLlamadas';
@@ -29,6 +29,10 @@ const RESPUESTA = {
 beforeEach(() => {
   vi.mocked(api.get).mockReset();
   perms.granted = [];
+});
+
+afterEach(() => {
+  vi.restoreAllMocks(); // the window.URL spies of the recording tests
 });
 
 describe('ClienteLlamadas', () => {

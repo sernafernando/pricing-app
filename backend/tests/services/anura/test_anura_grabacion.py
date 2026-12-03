@@ -114,6 +114,16 @@ def test_a_failed_audio_fetch_reports_the_status_only(caplog) -> None:
     assert not any(secret in caplog.text for secret in SECRETOS)
 
 
+def test_a_redirect_is_never_followed() -> None:
+    # Only the https URL Anura gave is fetched: a redirect (to http or anywhere else) is an error, not followed.
+    requests: list[httpx.Request] = []
+    redirect = httpx.Response(302, headers={"location": "http://rec.anura.test/plain.mp3"})
+    with pytest.raises(AnuraError) as raised:
+        abrir_audio(Grabacion(url=AUDIO_URL, mime="audio/mpeg"), transport=_audio(requests, redirect))
+    assert str(raised.value) == "Anura audio: HTTP 302"
+    assert len(requests) == 1
+
+
 def test_every_refresh_starts_from_the_current_stored_refresh_token() -> None:
     # The worker and the web process share the refresh token: when one rotates it, the other's next refresh must
     # send the new one, not the one it held in memory.

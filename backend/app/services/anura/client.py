@@ -290,11 +290,12 @@ class AudioAnura:
 def abrir_audio(
     grabacion: Grabacion, *, transport: Optional[httpx.BaseTransport] = None, timeout: float = 30.0
 ) -> AudioAnura:
-    """Open the recording's audio (GET, no Anura token: the URL is signed). Errors carry the status or the exception
-    type only, never the URL."""
+    """Open the recording's audio (GET, no Anura token: the URL is signed). Only that https URL is fetched: a
+    redirect is an error, never followed (it could leave https). Errors carry the status or the exception type only,
+    never the URL."""
     if not grabacion.url.lower().startswith("https://"):
         raise AnuraError("audio", kind="InsecureURL")
-    http = httpx.Client(transport=transport, timeout=timeout, follow_redirects=True)
+    http = httpx.Client(transport=transport, timeout=timeout, follow_redirects=False)
     kind: Optional[str] = None
     marca = _SIN_URL.set(True)
     try:

@@ -226,6 +226,23 @@ def test_an_anura_failure_is_502_without_the_url_and_not_audited(
 
 
 @pytest.mark.usefixtures("llamadas")
+def test_failing_to_build_the_anura_client_is_502_and_not_audited(
+    client, admin_auth_headers, db, rol_admin, anura, monkeypatch
+):
+    _grant(db, rol_admin, FUERA, ESCUCHAR)
+
+    def sin_token():
+        raise AnuraError("token", kind="OperationalError")
+
+    monkeypatch.setattr(ml_metricas.anura_acceso, "cliente_web", sin_token)
+
+    resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
+
+    assert resp.status_code == 502
+    assert _escuchas(db) == []
+
+
+@pytest.mark.usefixtures("llamadas")
 def test_without_anura_configured_is_503(client, admin_auth_headers, db, rol_admin, anura, monkeypatch):
     _grant(db, rol_admin, FUERA, ESCUCHAR)
     monkeypatch.setattr(ml_metricas.anura_acceso, "configurado", lambda: False)
