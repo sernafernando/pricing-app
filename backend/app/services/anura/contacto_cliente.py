@@ -1,8 +1,9 @@
 """A GBP customer's calls and last contact (anura-etapa1 S2, S3; Daniela D4b).
 
-A call belongs to a customer when its outside number is one of the customer's phones (`app.services.telefonos`): GBP's
-`cust_phone1` / `cust_cellphone` and our own contacts (`clientes_contactos`, #2456) when that table exists. Linked at
-read time, so a phone added later links the past calls too, and a number several customers share shows in each.
+A call belongs to a customer when its outside number is exactly one of the customer's normalized phones
+(`app.services.telefonos`; never a suffix match): GBP's `cust_phone1` / `cust_cellphone` and our own contacts
+(`clientes_contactos`, #2456) when that table exists. Linked at read time, so a phone added later links the past calls
+too, and a number several customers share shows in each.
 
 The last contact is the newest of those calls and of the 1:1 WhatsApp chats (`whatsapp_chats`, #2448, when it exists)
 with the same phones. No number or name is returned.
@@ -12,9 +13,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from typing import List, Optional, Set, Tuple
+from typing import List, Optional, Tuple
 
-from sqlalchemy import Select, inspect, or_, select, text
+from sqlalchemy import Select, bindparam, inspect, select, text
 from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraLlamada
@@ -74,29 +75,23 @@ def telefonos_cliente(db: Session, cust_id: int) -> List[str]:
     return out
 
 
-def _coincide(columna, exactos: Set[str], sufijos: Set[str]):
-    return or_(columna.in_(sorted(exactos)), *[columna.like(f"%{s}") for s in sorted(sufijos)])
-
-
-def _ultimo_whatsapp(db: Session, exactos: Set[str], sufijos: Set[str]) -> Optional[datetime]:
+def _ultimo_whatsapp(db: Session, numeros: List[str]) -> Optional[datetime]:
     if not _existe(db, "whatsapp_chats"):
         return None
-    # `peer_phone` is E.164 digits (549 + 10): its last 10 digits are the national number, its last 8 the fallback.
-    params = {f"p{i}": f"%{n}" for i, n in enumerate(sorted(exactos | sufijos))}
-    condiciones = " OR ".join(f"peer_phone LIKE :{k}" for k in params)
+    # `peer_phone` is E.164 digits: a national number n is stored as 549n (mobile) or 54n, compared exactly.
+    formas = sorted({forma for n in numeros for forma in (f"549{n}", f"54{n}", n)})
     return db.scalar(
-        text(
-            "SELECT max(last_message_at) FROM whatsapp_chats"
-            f" WHERE NOT is_group AND peer_phone IS NOT NULL AND ({condiciones})"
+        text("SELECT max(last_message_at) FROM whatsapp_chats WHERE NOT is_group AND peer_phone IN :formas").bindparams(
+            bindparam("formas", expanding=True)
         ),
-        params,
+        {"formas": formas},
     )
 
 
-def _llamadas(db: Session, exactos: Set[str], sufijos: Set[str]) -> Select:
+def _llamadas(db: Session, numeros: List[str]) -> Select:
     return (
         select(AnuraLlamada)
-        .where(_coincide(AnuraLlamada.numero_externo, exactos, sufijos))
+        .where(AnuraLlamada.numero_externo.in_(numeros))
         .order_by(AnuraLlamada.fecha.desc(), AnuraLlamada.anura_id.desc())
         .limit(LIMITE_LLAMADAS)
     )
@@ -109,8 +104,8 @@ def _mas_reciente(*candidatos: Tuple[Optional[datetime], str]) -> Tuple[Optional
 
 def contacto(db: Session, cust_id: int, *, hoy: date) -> ContactoCliente:
     """The customer's calls (newest first, at most `LIMITE_LLAMADAS`) and its last contact by call or WhatsApp."""
-    exactos, sufijos = telefonos.claves(telefonos_cliente(db, cust_id))
-    if not exactos and not sufijos:
+    numeros = telefonos_cliente(db, cust_id)
+    if not numeros:
         return ContactoCliente()
     llamadas = [
         Llamada(
@@ -122,11 +117,11 @@ def contacto(db: Session, cust_id: int, *, hoy: date) -> ContactoCliente:
             cuenta=c.cuenta_nombre,
             grabada=c.grabada,
         )
-        for c in db.scalars(_llamadas(db, exactos, sufijos))
+        for c in db.scalars(_llamadas(db, numeros))
     ]
     momento, canal = _mas_reciente(
         (llamadas[0].fecha if llamadas else None, "llamada"),
-        (_utc(_ultimo_whatsapp(db, exactos, sufijos)), "whatsapp"),
+        (_utc(_ultimo_whatsapp(db, numeros)), "whatsapp"),
     )
     dias = (hoy - momento.astimezone(ART).date()).days if momento else None
     return ContactoCliente(llamadas, momento, canal, dias)

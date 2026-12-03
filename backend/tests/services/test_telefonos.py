@@ -55,9 +55,3 @@ def test_an_internal_extension_or_short_number_is_never_a_customer_phone(raw) ->
 def test_an_external_number_is_its_normalized_digits() -> None:
     assert telefonos.externo("+5491123456789") == "1123456789"
     assert telefonos.externo("43210000") == "43210000"
-
-
-def test_claves_match_ten_digits_exactly_and_other_lengths_by_their_last_eight() -> None:
-    exactos, sufijos = telefonos.claves(["1123456789", "0111523456789", "43210000"])
-    assert exactos == {"1123456789"}
-    assert sufijos == {"23456789", "43210000"}

@@ -7,17 +7,16 @@ calls and the WhatsApp chats so both compare the same way.
 - Fewer than 8 digits is an internal extension or a short number: never a customer's phone.
 - An old mobile written with `15` after the area (`0351 15 456-7890`, with or without `0`/`54`) drops the `15` and
   becomes its 10 national digits, so it matches exactly; a local `15` + 8 digits keeps the 8.
-- A 10-digit number matches exactly; any other length (8-digit locals) by its last 8 digits.
+- Numbers match only on their exact normalized digits: never by a suffix, which links other area codes.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Iterable, List, Optional, Set, Tuple
+from typing import List, Optional
 
 MIN_DIGITOS = 8
 NACIONAL = 10
-SUFIJO = 8
 
 _SEPARADORES = re.compile(r"[/;,|]|\s+[yo]\s+", re.IGNORECASE)
 _PREFIJOS = ("549", "54", "0")
@@ -64,10 +63,3 @@ def numeros(campo: Optional[str]) -> List[str]:
         if numero and numero not in out:
             out.append(numero)
     return out
-
-
-def claves(telefonos: Iterable[str]) -> Tuple[Set[str], Set[str]]:
-    """The keys a normalized phone list is matched by: (10-digit numbers matched exactly, last 8 digits of the rest)."""
-    exactos = {t for t in telefonos if len(t) == NACIONAL}
-    sufijos = {t[-SUFIJO:] for t in telefonos if len(t) != NACIONAL and len(t) >= MIN_DIGITOS}
-    return exactos, sufijos

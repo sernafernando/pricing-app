@@ -125,6 +125,25 @@ def test_a_ten_digit_phone_never_matches_another_area_by_its_last_eight(pg: Engi
 
 
 @pytest.mark.postgres
+def test_a_phone_matches_only_its_exact_normalized_digits_never_a_suffix(pg: Engine) -> None:
+    # gbs note 4 on #2457: an 8-digit local must not link a 10-digit number of any area that ends the same.
+    _cliente(pg, 100, phone1="4321-0000")
+    _llamada(pg, 1, "1143210000", datetime(2026, 12, 1, 13, 0, tzinfo=UTC))
+    _llamada(pg, 2, "2214321000", datetime(2026, 12, 1, 14, 0, tzinfo=UTC))
+    _run(pg, CHATS)
+    _run(
+        pg,
+        "INSERT INTO whatsapp_chats (peer_phone, is_group, last_message_at) VALUES"
+        " ('5491143210000', false, '2026-12-01T15:00:00Z')",
+    )
+
+    got = _leer(pg, 100)
+
+    assert got.llamadas == []
+    assert got.ultimo_contacto is None
+
+
+@pytest.mark.postgres
 def test_our_own_contacts_link_calls_when_the_table_exists_and_removed_ones_do_not(pg: Engine) -> None:
     _cliente(pg, 100)
     _llamada(pg, 1, "1177776666", datetime(2026, 12, 1, 13, 0, tzinfo=UTC))
