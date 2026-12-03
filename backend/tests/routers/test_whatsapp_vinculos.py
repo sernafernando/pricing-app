@@ -1,0 +1,356 @@
+"""WAHA stage 1 PR3 (owner L13, L15, L17, L19): link WhatsApp chat numbers to GBP customers and keep each chat's
+state. Linker A (`GET /api/whatsapp/numeros`) searches the unlinked numbers by digits or WhatsApp contact name;
+linker B (`GET /api/whatsapp/numeros-para-vincular`) lists them per tab; `vincular` / `vinculo` / `estado` change a
+chat. All gated by `whatsapp.vincular`, audited, and linking keeps the phone as the customer's contact (source
+whatsapp). Invented numbers and names."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.models.auditoria import Auditoria, TipoAccion
+from app.models.cliente_contacto import ClienteContacto
+from app.models.tb_customer import TBCustomer
+from app.models.whatsapp import WhatsappChat, WhatsappNumeroInterno, WhatsappPhone
+
+NUMEROS = "/api/whatsapp/numeros"
+LISTA = "/api/whatsapp/numeros-para-vincular"
+VINCULAR = "/api/whatsapp/chats/{}/vincular"
+VINCULO = "/api/whatsapp/chats/{}/vinculo"
+ESTADO = "/api/whatsapp/chats/{}/estado"
+CLIENTE, OTRO = 100, 200
+AHORA = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture()
+def chats(db):
+    """Chats on one phone: `nuevo`, `viejo` (pending), `prospecto`, `descartado` (discarded, silent since),
+    `volvio` (discarded, wrote again after), `vinculado`, `interno` (our own number), `grupo` and `sin_numero`."""
+    db.add_all(
+        [
+            TBCustomer(comp_id=1, cust_id=CLIENTE, cust_name="CLIENTE UNO", cust_phone1="011 4000-0001"),
+            TBCustomer(comp_id=1, cust_id=OTRO, cust_name="CLIENTE DOS"),
+        ]
+    )
+    phone = WhatsappPhone(session="Ventas_Prueba", label="Ventas prueba")
+    db.add(phone)
+    db.flush()
+
+    def chat(key, peer, name=None, minutos=0, **extra):
+        c = WhatsappChat(
+            phone_id=phone.id,
+            chat_key=key,
+            jid=f"{key}@c.us",
+            peer_phone=peer,
+            contact_name=name,
+            is_group=False,
+            last_message_at=AHORA - timedelta(minutes=minutos),
+            last_inbound_at=AHORA - timedelta(minutes=minutos),
+            **extra,
+        )
+        db.add(c)
+        return c
+
+    out = {
+        "nuevo": chat("5491100000001", "5491100000001", "José Pérez", 1),
+        "viejo": chat("5491100000002", "5491100000002", "Ana Gómez", 50),
+        "prospecto": chat(
+            "5491100000003", "5491100000003", "Prospecto Tres", 10, link_status="prospecto", link_status_at=AHORA
+        ),
+        "descartado": chat(
+            "5491100000004",
+            "5491100000004",
+            "Spam",
+            90,
+            link_status="no_cliente",
+            link_status_at=AHORA - timedelta(minutes=60),
+        ),
+        "volvio": chat(
+            "5491100000005",
+            "5491100000005",
+            "Volvió",
+            5,
+            link_status="no_cliente",
+            link_status_at=AHORA - timedelta(minutes=60),
+        ),
+        "vinculado": chat("5491100000006", "5491100000006", "Ya Vinculado", 2, link_status="vinculado", cust_id=OTRO),
+        "interno": chat("5491100000007", "5491100000007", "Depósito Gauss", 3),
+        "sugerido": chat("5491100000008", "5491100000008", "Juan de GAUSS", 4),
+        "sin_numero": chat("123@lid", None, "Sin Número", 6),
+    }
+    grupo = chat("120363@g.us", None, "Grupo", 7)
+    grupo.is_group = True
+    db.add(WhatsappNumeroInterno(phone="5491100000007", label="Depósito"))
+    db.flush()
+    return out
+
+
+@pytest.fixture()
+def vincular(rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, "whatsapp.vincular")
+
+
+def _auditorias(db, tipo):
+    return db.query(Auditoria).filter(Auditoria.tipo_accion == tipo).order_by(Auditoria.id).all()
+
+
+def _ids(items):
+    return [i["chat_id"] for i in items]
+
+
+class TestLinkerA:
+    def test_lists_pending_and_prospects_newest_first_with_the_contact_name(
+        self, client, auth_headers, chats, vincular
+    ):
+        r = client.get(NUMEROS, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        items = r.json()
+        # Hidden: linked, discarded (silent), internal, groups and chats without a number. The discarded one that
+        # wrote again is pending again; the "gauss" name alone is not internal.
+        assert _ids(items) == [chats[k].id for k in ("nuevo", "sugerido", "volvio", "prospecto", "viejo")]
+        assert items[0] == {
+            "chat_id": chats["nuevo"].id,
+            "telefono": "5491100000001",
+            "nombre": "José Pérez",
+            "telefono_whatsapp": "Ventas prueba",
+            "estado": "pendiente",
+            "volvio_a_escribir": False,
+            "nota": None,
+            "ultimo_mensaje": items[0]["ultimo_mensaje"],
+        }
+        assert items[2]["volvio_a_escribir"] is True
+
+    @pytest.mark.parametrize(
+        "q, esperado",
+        [
+            ("11 0000-0002", ["viejo"]),  # digits, local format: prefix 549 / 0 / 54 dropped
+            ("+54 9 11 0000-0003", ["prospecto"]),
+            ("0000000", ["nuevo", "sugerido", "volvio", "prospecto", "viejo"]),
+            ("jose", ["nuevo"]),  # by name, accents folded, case-insensitive
+            ("GÓMEZ", ["viejo"]),
+            ("gauss", ["sugerido"]),
+        ],
+    )
+    def test_searches_digits_or_the_whatsapp_name(self, client, auth_headers, chats, vincular, q, esperado):
+        r = client.get(NUMEROS, params={"q": q}, headers=auth_headers)
+        assert r.status_code == 200
+        assert _ids(r.json()) == [chats[k].id for k in esperado]
+
+    def test_needs_its_permission(self, client, auth_headers, chats):
+        assert client.get(NUMEROS, headers=auth_headers).status_code == 403
+
+
+class TestLinkerB:
+    @pytest.mark.parametrize(
+        "estado, esperado",
+        [
+            ("pendiente", ["nuevo", "sugerido", "volvio", "viejo"]),
+            ("prospecto", ["prospecto"]),
+            ("no_cliente", ["descartado"]),
+            ("interno", ["interno", "sugerido"]),
+        ],
+    )
+    def test_one_tab_per_state_with_counts(self, client, auth_headers, chats, vincular, estado, esperado):
+        r = client.get(LISTA, params={"estado": estado}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert _ids(body["items"]) == [chats[k].id for k in esperado]
+        # Every count is what its tab lists: Internos = the internal chat plus the "¿interno?" suggestion.
+        assert body["conteos"] == {"pendiente": 4, "prospecto": 1, "no_cliente": 1, "interno": 2}
+
+    def test_the_internal_tab_marks_name_suggestions_and_labels(self, client, auth_headers, chats, vincular):
+        items = client.get(LISTA, params={"estado": "interno"}, headers=auth_headers).json()["items"]
+        assert [(i["estado"], i["sugerido_interno"], i["interno"]) for i in items] == [
+            ("interno", False, "Depósito"),
+            ("pendiente", True, None),
+        ]
+
+    def test_an_inactive_internal_number_returns_its_chat_to_its_own_state(
+        self, client, db, auth_headers, chats, vincular
+    ):
+        db.query(WhatsappNumeroInterno).update({"active": False})
+        db.flush()
+        body = client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).json()
+        assert chats["interno"].id in _ids(body["items"])
+        # Its name says "Gauss": it is a "¿interno?" suggestion again, next to the other one.
+        assert body["conteos"]["interno"] == 2
+        sugeridos = client.get(LISTA, params={"estado": "interno"}, headers=auth_headers).json()["items"]
+        assert [(i["estado"], i["sugerido_interno"]) for i in sugeridos] == [("pendiente", True), ("pendiente", True)]
+
+
+class TestVincular:
+    def test_links_keeps_the_phone_as_contact_and_audits(self, client, db, auth_headers, chats, vincular, active_user):
+        chat = chats["prospecto"]
+        r = client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["numero"]["estado"] == "vinculado"
+        # The customer's effective data, as the Clientes view shows it: the chat's phone after GBP's.
+        assert [(t["valor"], t["fuente"]) for t in r.json()["cliente"]["telefonos"]] == [
+            ("011 4000-0001", "gbp"),
+            ("+5491100000003", "whatsapp"),
+        ]
+        assert r.json()["cliente"]["telefonos"][1]["id"] is not None
+        db.refresh(chat)
+        assert (chat.cust_id, chat.link_source, chat.linked_by, chat.link_status) == (
+            CLIENTE,
+            "manual",
+            active_user.id,
+            "vinculado",
+        )
+        contacto = db.query(ClienteContacto).one()
+        assert (contacto.cust_id, contacto.valor_normalizado, contacto.fuente) == (CLIENTE, "1100000003", "whatsapp")
+        (a,) = _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO)
+        assert (a.item_id, a.usuario_id) == (chat.id, active_user.id)
+        assert a.valores_anteriores == {"estado": "prospecto", "cust_id": None}
+        assert a.valores_nuevos == {"estado": "vinculado", "cust_id": CLIENTE}
+        assert len(_auditorias(db, TipoAccion.CLIENTE_CONTACTO_AGREGADO)) == 1
+        # Linked: gone from both linkers.
+        assert chat.id not in _ids(client.get(NUMEROS, headers=auth_headers).json())
+
+    def test_a_phone_the_customer_already_has_is_not_added_again(self, client, db, auth_headers, chats, vincular):
+        chats["viejo"].peer_phone = "5491140000001"  # GBP's cust_phone1 011 4000-0001
+        db.flush()
+        r = client.post(VINCULAR.format(chats["viejo"].id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        assert r.status_code == 200
+        assert db.query(ClienteContacto).count() == 0
+
+    @pytest.mark.parametrize(
+        "chat, cust_id, status",
+        [
+            ("vinculado", CLIENTE, 409),  # already linked: unlink first
+            ("interno", CLIENTE, 409),  # our own number
+            ("nuevo", 999, 404),  # unknown customer
+        ],
+    )
+    def test_refusals(self, client, db, auth_headers, chats, vincular, chat, cust_id, status):
+        r = client.post(VINCULAR.format(chats[chat].id), json={"cust_id": cust_id}, headers=auth_headers)
+        assert r.status_code == status
+        assert _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO) == []
+
+    def test_unknown_or_group_chat_is_404(self, client, db, auth_headers, chats, vincular):
+        grupo = db.query(WhatsappChat).filter(WhatsappChat.is_group.is_(True)).one()
+        for chat_id in (grupo.id, 999999):
+            r = client.post(VINCULAR.format(chat_id), json={"cust_id": CLIENTE}, headers=auth_headers)
+            assert r.status_code == 404
+
+    def test_a_concurrent_link_is_a_conflict(self, client, db, auth_headers, chats, vincular, monkeypatch):
+        """Read as pending, another user links it to another customer, then this link: 409, theirs stays."""
+        chat = chats["nuevo"]
+        visto = WhatsappChat(
+            id=chat.id,
+            phone_id=chat.phone_id,
+            peer_phone=chat.peer_phone,
+            is_group=False,
+            link_status="pendiente",
+            last_inbound_at=chat.last_inbound_at,
+        )
+        chat.link_status, chat.cust_id = "vinculado", OTRO
+        db.flush()
+        from app.services import whatsapp_vinculos
+
+        monkeypatch.setattr(whatsapp_vinculos, "chat_individual", lambda db, chat_id: visto)
+        r = client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        monkeypatch.undo()
+        assert r.status_code == 409
+        db.refresh(chat)
+        assert chat.cust_id == OTRO
+        assert _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO) == []
+        assert db.query(ClienteContacto).count() == 0
+
+    def test_unlink_back_to_pending_keeps_the_contact(self, client, db, auth_headers, chats, vincular):
+        chat = chats["nuevo"]
+        client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        r = client.delete(VINCULO.format(chat.id), headers=auth_headers)
+        assert r.status_code == 200, r.text
+        db.refresh(chat)
+        assert (chat.cust_id, chat.link_source, chat.link_status) == (None, None, "pendiente")
+        assert db.query(ClienteContacto).count() == 1
+        ultima = _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO)[-1]
+        assert (ultima.valores_anteriores, ultima.valores_nuevos) == (
+            {"estado": "vinculado", "cust_id": CLIENTE},
+            {"estado": "pendiente", "cust_id": None},
+        )
+        assert client.delete(VINCULO.format(chat.id), headers=auth_headers).status_code == 409
+
+    def test_needs_its_permission(self, client, auth_headers, chats):
+        r = client.post(VINCULAR.format(chats["nuevo"].id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        assert r.status_code == 403
+
+
+class TestEstado:
+    def test_marks_a_prospect_with_a_note_audited(self, client, db, auth_headers, chats, vincular, active_user):
+        chat = chats["nuevo"]
+        r = client.put(
+            ESTADO.format(chat.id), json={"estado": "prospecto", "nota": "pidió precio"}, headers=auth_headers
+        )
+        assert r.status_code == 200, r.text
+        assert (r.json()["estado"], r.json()["nota"]) == ("prospecto", "pidió precio")
+        db.refresh(chat)
+        assert (chat.link_status, chat.link_status_by, chat.link_status_note) == (
+            "prospecto",
+            active_user.id,
+            "pidió precio",
+        )
+        (a,) = _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO)
+        assert (a.valores_anteriores, a.valores_nuevos) == (
+            {"estado": "pendiente", "cust_id": None},
+            {"estado": "prospecto", "cust_id": None, "nota": "pidió precio"},
+        )
+
+    def test_discarding_hides_it_until_it_writes_again(self, client, db, auth_headers, chats, vincular):
+        chat = chats["nuevo"]
+        assert (
+            client.put(ESTADO.format(chat.id), json={"estado": "no_cliente"}, headers=auth_headers).status_code == 200
+        )
+        assert chat.id not in _ids(client.get(NUMEROS, headers=auth_headers).json())
+        db.refresh(chat)
+        chat.last_inbound_at = chat.link_status_at + timedelta(seconds=1)  # a new inbound message
+        db.flush()
+        items = client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).json()["items"]
+        (fila,) = [i for i in items if i["chat_id"] == chat.id]
+        assert fila["volvio_a_escribir"] is True
+
+    def test_a_chat_that_wrote_again_can_be_discarded_again(self, client, db, auth_headers, chats, vincular):
+        chat = chats["volvio"]
+        r = client.put(ESTADO.format(chat.id), json={"estado": "no_cliente"}, headers=auth_headers)
+        assert r.status_code == 200
+        assert r.json()["volvio_a_escribir"] is False
+
+    def test_back_to_pending(self, client, db, auth_headers, chats, vincular):
+        r = client.put(ESTADO.format(chats["descartado"].id), json={"estado": "pendiente"}, headers=auth_headers)
+        assert r.status_code == 200
+        assert r.json()["estado"] == "pendiente"
+
+    @pytest.mark.parametrize(
+        "chat, estado, status",
+        [
+            ("vinculado", "prospecto", 409),  # unlink first
+            ("interno", "no_cliente", 409),  # removed from the internal list instead
+            ("nuevo", "pendiente", 409),  # already there
+            ("nuevo", "vinculado", 422),  # linking names a customer
+            ("nuevo", "interno", 422),
+        ],
+    )
+    def test_refusals(self, client, db, auth_headers, chats, vincular, chat, estado, status):
+        r = client.put(ESTADO.format(chats[chat].id), json={"estado": estado}, headers=auth_headers)
+        assert r.status_code == status
+        assert _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO) == []
+
+    def test_a_concurrent_change_is_a_conflict(self, client, db, auth_headers, chats, vincular, monkeypatch):
+        chat = chats["nuevo"]
+        visto = WhatsappChat(
+            id=chat.id, phone_id=chat.phone_id, peer_phone=chat.peer_phone, is_group=False, link_status="pendiente"
+        )
+        chat.link_status, chat.link_status_at = "prospecto", AHORA
+        db.flush()
+        from app.services import whatsapp_vinculos
+
+        monkeypatch.setattr(whatsapp_vinculos, "chat_individual", lambda db, chat_id: visto)
+        r = client.put(ESTADO.format(chat.id), json={"estado": "no_cliente"}, headers=auth_headers)
+        monkeypatch.undo()
+        assert r.status_code == 409
+        db.refresh(chat)
+        assert chat.link_status == "prospecto"
+        assert _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO) == []

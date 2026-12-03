@@ -1,0 +1,56 @@
+"""Shapes of the WhatsApp linkers (WAHA stage 1 PR3): a chat number as linker A and B show it, and the writes."""
+
+from datetime import datetime
+from typing import Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+from app.schemas.cliente_contacto import DatosClienteOut
+
+
+class NumeroOut(BaseModel):
+    """A 1:1 chat's number. `estado`: pendiente, vinculado, prospecto, no_cliente or interno (our own number);
+    `volvio_a_escribir`: it was discarded and wrote again (owner L17). `telefono_whatsapp` is our phone it came to."""
+
+    chat_id: int
+    telefono: str
+    nombre: Optional[str] = None
+    telefono_whatsapp: str
+    estado: str
+    volvio_a_escribir: bool
+    nota: Optional[str] = None
+    ultimo_mensaje: Optional[datetime] = None
+
+
+class NumeroListaOut(NumeroOut):
+    """Linker B adds the internal number's label (`interno`) and the "¿interno?" name suggestion."""
+
+    interno: Optional[str] = None
+    sugerido_interno: bool = False
+
+
+class VinculoOut(BaseModel):
+    """A link answers the chat and the customer's effective contact data (the chat's phone now among them)."""
+
+    numero: NumeroOut
+    cliente: DatosClienteOut
+
+
+class NumerosListaOut(BaseModel):
+    items: List[NumeroListaOut]
+    total: int
+    conteos: Dict[str, int]
+
+
+class VincularIn(BaseModel):
+    cust_id: int = Field(..., ge=1)
+
+
+class EstadoIn(BaseModel):
+    estado: Literal["pendiente", "prospecto", "no_cliente"]
+    nota: Optional[str] = Field(None, max_length=200)
+
+
+def numero_out(numero, cls=NumeroOut):
+    """`services.whatsapp_vinculos.Numero` as the API shape."""
+    return cls(**{name: getattr(numero, name) for name in cls.model_fields})
