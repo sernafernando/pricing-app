@@ -12,8 +12,11 @@ a number or a name, and never chain the original exception.
 
 from __future__ import annotations
 
+import contextvars
+import logging
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Callable, Optional, Protocol
+from typing import Any, Callable, Iterator, Optional, Protocol
 
 import httpx
 
@@ -60,12 +63,14 @@ class AnuraTokens:
         now: Optional[Callable[[], datetime]] = None,
         timeout: float = 20.0,
         on_rotate: Optional[Callable[[str], None]] = None,
+        refresh_vigente: Optional[Callable[[], str]] = None,
     ) -> None:
         self._url = token_url
         self._client_id = client_id
         self._auth = (client_id, client_password)
         self._refresh = refresh_token
         self._on_rotate = on_rotate
+        self._refresh_vigente = refresh_vigente
         self._transport = transport
         self._timeout = timeout
         self._now = now or (lambda: datetime.now(UTC))
@@ -76,10 +81,23 @@ class AnuraTokens:
         self._token = None
         self._expires_at = None
 
+    def _releer_refresh(self) -> None:
+        """Start each refresh from the current stored refresh token (the worker and the web process share it, and
+        either may rotate it). A failed read keeps the one in memory."""
+        if self._refresh_vigente is None:
+            return
+        try:
+            vigente = self._refresh_vigente()
+        except Exception:  # noqa: BLE001 -- best effort: the token in memory is still valid for this refresh
+            return
+        if vigente:
+            self._refresh = vigente
+
     def access_token(self) -> str:
         now = self._now()
         if self._token and self._expires_at and now < self._expires_at - EXPIRY_MARGIN:
             return self._token
+        self._releer_refresh()
         form = {"grant_type": "refresh_token", "refresh_token": self._refresh, "client_id": self._client_id}
         try:
             with httpx.Client(transport=self._transport, timeout=self._timeout) as http:
@@ -176,3 +194,117 @@ class AnuraClient:
         if not isinstance(body, list):
             raise AnuraError("cdrs", kind="InvalidJSON")
         return body
+
+    def grabacion(self, callid: int) -> Optional[Grabacion]:
+        """The short-lived URL of a call's recording (`GET /tenants/recording/{callid}/url`, stage 2 S7), or None
+        when the call has none. Only an https URL is taken; the URL is a secret and never leaves this object."""
+        headers = {"Authorization": f"Bearer {self._tokens.access_token()}"}
+        kind: Optional[str] = None
+        try:
+            response = self._http.get(f"/tenants/recording/{int(callid)}/url", headers=headers)
+        except httpx.HTTPError as exc:
+            kind = type(exc).__name__
+        if kind is not None:  # raised outside the handler: the network error (which may hold the URL) is not chained
+            raise AnuraError("recording", kind=kind)
+        if response.status_code in (401, 403):
+            self._tokens.invalidate()
+        if response.status_code in (204, 404):
+            return None
+        if response.status_code != 200:
+            raise AnuraError("recording", status=response.status_code)
+        body: Any = _INVALID
+        try:
+            body = response.json()
+        except ValueError:
+            pass
+        if not isinstance(body, list):
+            raise AnuraError("recording", kind="InvalidJSON")
+        for item in body:
+            url = item.get("url") if isinstance(item, dict) else None
+            if isinstance(url, str) and url.lower().startswith("https://"):
+                return Grabacion(url=url, mime=_mime_audio(item.get("mimeType")))
+        return None
+
+
+@dataclass(frozen=True)
+class Grabacion:
+    """A recording's short-lived URL (a secret: kept out of the repr) and its audio type."""
+
+    url: str = field(repr=False)
+    mime: str
+
+
+def _mime_audio(valor: Any) -> str:
+    """The recording's type when it is an audio one, else `audio/mpeg` (Anura records mp3)."""
+    if isinstance(valor, str) and valor.lower().startswith("audio/"):
+        return valor
+    return "audio/mpeg"
+
+
+# httpx logs every request URL at INFO ("HTTP Request: GET <url>") and httpcore the host at DEBUG. A recording's
+# URL is signed: while it is fetched, those records are dropped (logger filters are not inherited: one per logger).
+_SIN_URL: contextvars.ContextVar[bool] = contextvars.ContextVar("anura_audio_sin_url", default=False)
+
+
+class _SinUrl(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _SIN_URL.get()
+
+
+for _nombre in ("httpx", "httpcore", "httpcore.connection", "httpcore.http11", "httpcore.http2", "httpcore.proxy"):
+    logging.getLogger(_nombre).addFilter(_SinUrl())
+
+
+class AudioAnura:
+    """An open recording download: `chunks()` streams its bytes and closes it at the end (or on `close()`)."""
+
+    def __init__(self, http: httpx.Client, response: httpx.Response, mime: str) -> None:
+        self._http = http
+        self._response = response
+        self.mime = mime
+
+    def chunks(self) -> Iterator[bytes]:
+        try:
+            partes = self._response.iter_bytes()
+            while True:
+                marca = _SIN_URL.set(True)
+                try:
+                    parte = next(partes, None)
+                finally:
+                    _SIN_URL.reset(marca)
+                if parte is None:
+                    return
+                yield parte
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        self._response.close()
+        self._http.close()
+
+
+def abrir_audio(
+    grabacion: Grabacion, *, transport: Optional[httpx.BaseTransport] = None, timeout: float = 30.0
+) -> AudioAnura:
+    """Open the recording's audio (GET, no Anura token: the URL is signed). Errors carry the status or the exception
+    type only, never the URL."""
+    if not grabacion.url.lower().startswith("https://"):
+        raise AnuraError("audio", kind="InsecureURL")
+    http = httpx.Client(transport=transport, timeout=timeout, follow_redirects=True)
+    kind: Optional[str] = None
+    marca = _SIN_URL.set(True)
+    try:
+        response = http.send(http.build_request("GET", grabacion.url), stream=True)
+    except httpx.HTTPError as exc:
+        kind = type(exc).__name__
+    finally:
+        _SIN_URL.reset(marca)
+    if kind is not None:
+        http.close()
+        raise AnuraError("audio", kind=kind)
+    if response.status_code != 200:
+        response.close()
+        http.close()
+        raise AnuraError("audio", status=response.status_code)
+    tipo = response.headers.get("content-type", "").split(";")[0].strip()
+    return AudioAnura(http, response, tipo if tipo.lower().startswith("audio/") else grabacion.mime)
