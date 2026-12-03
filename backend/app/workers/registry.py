@@ -15,6 +15,7 @@ from datetime import time, timedelta
 from typing import List, Optional, Protocol, Tuple
 
 from app.workers.context import JobResult, WorkerContext
+from app.workers.handlers.anura_llamadas import sync as _anura_llamadas
 from app.workers.handlers.combos_sync import sync as _combos_sync
 from app.workers.handlers.compras_factura_cargada import (
     factura_cargada_alerts as _compras_factura_cargada_alerts,
@@ -76,6 +77,7 @@ class JobHandler(Protocol):
 # tn-ventas-directo PR 1 appends `tienda_nube.orders` (every 10 min, all day; TN orders from the TN API, no ERP).
 # web-transf-congruente appends `web_transf.recalc` (notify-driven + every 5 min; web prices follow the dollar).
 # waha-etapa1 PR1 appends `whatsapp.reconcile` (own thread, every 5 min; GET-only WAHA poll, no cron).
+# anura-etapa1 appends `anura.llamadas` (every 5 min, own thread; Anura call history, no cron).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -93,6 +95,7 @@ REGISTRY: List[JobHandler] = [
     _tienda_nube_orders,
     _web_transferencia_recalc,
     _whatsapp_reconcile,
+    _anura_llamadas,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

@@ -295,6 +295,15 @@ CATALOG: tuple[ToolSpec, ...] = (
         "first, each with its products: article, brand, units and Venta without and with VAT; returns negative.",
     ),
     ToolSpec(
+        "metricas_board_cliente_llamadas",
+        "/api/ml-metricas/board/clientes/llamadas",
+        "Métricas: llamadas y último contacto de un cliente por fuera",
+        "One por fuera customer's Anura phone calls (`cliente` = the key from metricas_board_clientes), newest first: "
+        "date and time, incoming or outgoing, answered, duration, internal account, recorded; plus the last contact "
+        "by call or WhatsApp and the days since. Whole history: the period filters do not apply. Same permissions "
+        "and PM scope as the customer detail; no phone number or name is returned.",
+    ),
+    ToolSpec(
         "metricas_board_group_nodes",
         "/api/ml-metricas/board/group-nodes",
         "Métricas ML: nodos de grupo",

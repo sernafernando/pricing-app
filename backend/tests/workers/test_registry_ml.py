@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import time, timedelta
 
 from app.workers import registry
+from app.workers.handlers.anura_llamadas import sync as anura_llamadas
 from app.workers.handlers import ml_ads, ml_billing, ml_hay_mejores, ml_order_discounts, ml_publications
 from app.workers.handlers.combos_sync import sync as combos_sync
 from app.workers.handlers.compras_factura_cargada import factura_cargada_alerts
@@ -46,6 +47,7 @@ class TestExistingRegistryIsUntouched:
             tienda_nube_orders,
             web_transferencia_recalc,
             whatsapp_reconcile,
+            anura_llamadas,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -64,6 +66,7 @@ class TestExistingRegistryIsUntouched:
             "tienda_nube.orders",
             "web_transf.recalc",
             "whatsapp.reconcile",
+            "anura.llamadas",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

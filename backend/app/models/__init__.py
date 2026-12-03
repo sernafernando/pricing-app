@@ -309,6 +309,9 @@ from app.models.mcp_write import McpWriteAction, McpWritePlan
 
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 
+# Anura call history (anura-etapa1); registered for the same reason.
+from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
+
 __all__ = [
     "ProductoERP",
     "ProductoPricing",
@@ -627,4 +630,7 @@ __all__ = [
     "WhatsappChat",
     "WhatsappMessage",
     "WhatsappPhone",
+    "AnuraCredencial",
+    "AnuraLlamada",
+    "AnuraSyncEstado",
 ]
