@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraLlamada
 from app.models.tb_customer import TBCustomer
-from app.services import telefonos
+from app.services import cliente_contacto, telefonos
 from app.services.anura.llamadas import ART, atendida
 
 LIMITE_LLAMADAS = 200
@@ -58,7 +58,9 @@ def telefonos_cliente(db: Session, cust_id: int) -> List[str]:
     """Every normalized phone of the customer: GBP's first, then ours that are not removed."""
     campos: List[Optional[str]] = []
     for phone1, cell in db.execute(
-        select(TBCustomer.cust_phone1, TBCustomer.cust_cellphone).where(TBCustomer.cust_id == cust_id)
+        select(TBCustomer.cust_phone1, TBCustomer.cust_cellphone).where(
+            TBCustomer.comp_id == cliente_contacto.COMP_ID, TBCustomer.cust_id == cust_id
+        )
     ):
         campos += [phone1, cell]
     if _existe(db, "clientes_contactos"):

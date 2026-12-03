@@ -144,6 +144,17 @@ def test_a_phone_matches_only_its_exact_normalized_digits_never_a_suffix(pg: Eng
 
 
 @pytest.mark.postgres
+def test_another_company_with_the_same_cust_id_never_adds_its_phones(pg: Engine) -> None:
+    # The GBP mirror holds several companies: only ours (cliente_contacto.COMP_ID) is the board's customer.
+    _cliente(pg, 100, phone1="1123456789")
+    _run(pg, "INSERT INTO tb_customer (comp_id, cust_id, cust_phone1) VALUES (2, 100, '1177776666')")
+    _llamada(pg, 1, "1123456789", datetime(2026, 12, 1, 13, 0, tzinfo=UTC))
+    _llamada(pg, 2, "1177776666", datetime(2026, 12, 1, 14, 0, tzinfo=UTC))
+
+    assert [c.anura_id for c in _leer(pg, 100).llamadas] == [1]
+
+
+@pytest.mark.postgres
 def test_our_own_contacts_link_calls_when_the_table_exists_and_removed_ones_do_not(pg: Engine) -> None:
     _cliente(pg, 100)
     _llamada(pg, 1, "1177776666", datetime(2026, 12, 1, 13, 0, tzinfo=UTC))

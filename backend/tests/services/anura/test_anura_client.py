@@ -143,6 +143,26 @@ def test_a_refresh_answer_without_a_refresh_token_keeps_the_current_one() -> Non
     assert rotated == []
 
 
+def test_a_malformed_expires_in_is_an_anura_error_without_the_body() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"access_token": "access-x", "expires_in": "soon", "echo": REFRESH})
+
+    tokens = AnuraTokens(
+        "https://sso.test/token",
+        client_id="pricing",
+        client_password=SECRET,
+        refresh_token=REFRESH,
+        transport=httpx.MockTransport(handler),
+        now=Clock(),
+    )
+
+    with pytest.raises(AnuraError) as raised:
+        tokens.access_token()
+
+    assert str(raised.value) == "Anura token: InvalidJSON"
+    assert raised.value.__cause__ is None and raised.value.__context__ is None
+
+
 def test_a_rate_limited_refresh_is_transient_and_keeps_the_refresh_token() -> None:
     # A 429 is Anura asking to slow down, not refusing the token: it must not stop the polling until a restart.
     answers = [httpx.Response(429, json={"error": "too_many_requests"}), None]

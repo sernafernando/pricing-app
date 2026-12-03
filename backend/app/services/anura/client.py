@@ -112,11 +112,22 @@ def _token_of(response: httpx.Response) -> tuple[str, int, Optional[str]]:
     if not isinstance(body, dict) or not body.get("access_token"):
         raise AnuraError("token", kind="InvalidJSON")
     refresh = body.get("refresh_token")
-    return (
-        str(body["access_token"]),
-        int(body.get("expires_in") or DEFAULT_EXPIRES_IN),
-        refresh if isinstance(refresh, str) and refresh else None,
-    )
+    expires_in = _segundos(body.get("expires_in"))
+    if expires_in is None:
+        raise AnuraError("token", kind="InvalidJSON")
+    return str(body["access_token"]), expires_in, refresh if isinstance(refresh, str) and refresh else None
+
+
+def _segundos(valor: Any) -> Optional[int]:
+    """`expires_in` as whole seconds (missing = the 300 s default), or None when it is not a number."""
+    if valor in (None, ""):
+        return DEFAULT_EXPIRES_IN
+    if isinstance(valor, bool):
+        return None
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
 
 
 class AnuraClient:
