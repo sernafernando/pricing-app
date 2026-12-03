@@ -74,7 +74,7 @@ def _interno():
     return and_(I.active.is_(True), I.phone == C.peer_phone)
 
 
-def _columnas():
+def columnas_estado():
     es_interno = exists().where(_interno())
     volvio = and_(C.link_status == "no_cliente", C.last_inbound_at > C.link_status_at)
     estado = case((es_interno, "interno"), (volvio, "pendiente"), else_=C.link_status)
@@ -103,7 +103,7 @@ def _base(estado, volvio, etiqueta, sugerido):
     )
 
 
-def _busqueda(q: Optional[str]):
+def busqueda_chat(q: Optional[str]):
     """A query with letters matches the WhatsApp contact name (accents folded); otherwise its digits match the
     number, normalized like the Anura calls (`services.telefonos`: prefixes and an old `15` dropped, so `11 2345-6789`
     and `11 15 2345-6789` find 5491123456789). `%` and `_` are literal. None = no filter."""
@@ -139,9 +139,9 @@ def _orden():
 def buscar_numeros(db: Session, q: Optional[str], limit: int = 20) -> List[Numero]:
     """Linker A (owner L13, L19): the pending and prospect numbers, newest first; linked, discarded and internal
     ones never appear."""
-    estado, volvio, etiqueta, sugerido = _columnas()
+    estado, volvio, etiqueta, sugerido = columnas_estado()
     query = _base(estado, volvio, etiqueta, sugerido).where(estado.in_(LINKER_A))
-    filtro = _busqueda(q)
+    filtro = busqueda_chat(q)
     if filtro is not None:
         query = query.where(filtro)
     return [_numero(r) for r in db.execute(query.order_by(*_orden()).limit(limit))]
@@ -153,12 +153,12 @@ def listar_numeros(
     """Linker B: one tab per state (the Internos tab also lists the "¿interno?" name suggestions), its total and the
     count of every tab, each one what its tab lists without the search (a suggestion counts in Pendientes and in
     Internos)."""
-    estado, volvio, etiqueta, sugerido = _columnas()
+    estado, volvio, etiqueta, sugerido = columnas_estado()
     base = _base(estado, volvio, etiqueta, sugerido)
     tab_interno = or_(estado == "interno", sugerido)
     condicion = tab_interno if estado_pedido == "interno" else estado == estado_pedido
     query = base.where(condicion)
-    filtro = _busqueda(q)
+    filtro = busqueda_chat(q)
     if filtro is not None:
         query = query.where(filtro)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
@@ -177,7 +177,7 @@ def listar_numeros(
 
 
 def numero(db: Session, chat_id: int) -> Numero:
-    estado, volvio, etiqueta, sugerido = _columnas()
+    estado, volvio, etiqueta, sugerido = columnas_estado()
     row = db.execute(_base(estado, volvio, etiqueta, sugerido).where(C.id == chat_id)).one_or_none()
     if row is None:
         raise ContactoError("Chat no encontrado", status=404)

@@ -25,7 +25,7 @@ from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
 from app.services import cliente_contacto
 from app.services.cliente_contacto import COMP_ID, VENDEDORES_GENERICOS
 from app.services.clientes_busqueda import condicion_busqueda
-from app.services.whatsapp_vinculos import _busqueda, _columnas
+from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
 
 Filtro = Literal["mios", "sin_responder", "por_vincular", "internos"]
 FILTROS: Tuple[str, ...] = ("mios", "sin_responder", "por_vincular", "internos")
@@ -129,7 +129,7 @@ def _busqueda_bandeja(q: Optional[str]):
     q = (q or "").strip()
     if not q:
         return None
-    del_chat = _busqueda(q)
+    del_chat = busqueda_chat(q)
     del_cliente = and_(C.cust_id.isnot(None), condicion_busqueda(q))
     return or_(del_chat, del_cliente) if del_chat is not None else del_cliente
 
@@ -148,7 +148,7 @@ def listar_chats(
     """One page of the inbox, newest message first, its total, the count of every filter on the line (`mios` is
     None when the user is no GBP vendedor) and the active lines."""
     ahora = ahora or datetime.now(timezone.utc)
-    estado, volvio, _, _ = _columnas()
+    estado, volvio, _, _ = columnas_estado()
     sm_id, fuente = _vendedor_sql()
     condiciones = _condiciones(estado, sm_id, sm_usuario, ahora)
     desde = _desde()
@@ -203,7 +203,7 @@ def listar_chats(
         .offset(offset)
     ).all()
 
-    nombres = cliente_contacto._nombres(db, [r.sm_id for r in rows])
+    nombres = cliente_contacto.nombres_vendedores(db, [r.sm_id for r in rows])
     items = [
         ChatBandeja(
             chat_id=r.id,
