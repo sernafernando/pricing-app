@@ -1,13 +1,14 @@
-"""ventas_fuera.editar_costo: manual sale cost edits of ventas por fuera
+"""ventas.editar_costo: manual sale cost edits of ventas por fuera and Tienda Nube
 
-Revision ID: 20261221_ventas_fuera_editar_costo_permiso
+Revision ID: 20261221_ventas_editar_costo_permiso
 Revises: 20261211_clientes_contacto_vendedor
 Create Date: 2026-12-03
 
 Typing, replacing or removing a manual sale cost of a venta por fuera (Métricas por fuera and the PDF lines' fixes)
-needs this permission; every change is audited in `auditoria` (owner rule L0212-gbp-14, handoffs/
-vpf-pdf-metricas-tarea.md). Granted to ADMIN only, same pattern as `20261114_ml_ads_contributions_permiso`. Seed only,
-no DDL: the audit reuses `auditoria` (VARCHAR `tipo_accion`).
+or of a Tienda Nube sale needs this permission: one neutral `ventas.` code for both channels. Every change is
+audited in `auditoria` (owner rule L0212-gbp-14, handoffs/vpf-pdf-metricas-tarea.md). Granted to ADMIN only, same
+pattern as `20261114_ml_ads_contributions_permiso`. Seed only, no DDL: the audit reuses `auditoria` (VARCHAR
+`tipo_accion`).
 
 A new code on purpose: the legacy `ventas_fuera.editar_costos` (create_permisos_system) is enforced nowhere, and its
 current production grants are unknown, so reusing it could hand the edit to roles or users nobody chose.
@@ -18,17 +19,18 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20261221_ventas_fuera_editar_costo_permiso"
+revision: str = "20261221_ventas_editar_costo_permiso"
 # Parent is #2456 (not on main yet); merge order #2452 -> #2448 -> #2450 -> #2456 -> #2458.
 down_revision: Union[str, None] = "20261211_clientes_contacto_vendedor"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 PERMISO = {
-    "codigo": "ventas_fuera.editar_costo",
-    "nombre": "Editar costo manual de ventas por fuera (auditado)",
+    "codigo": "ventas.editar_costo",
+    "nombre": "Editar costo manual de ventas por fuera y Tienda Nube (auditado)",
     "descripcion": (
-        "Cargar, cambiar o quitar el costo manual de una venta por fuera (Métricas por fuera y líneas de los PDF). "
+        "Cargar, cambiar o quitar el costo manual de una venta por fuera (Métricas por fuera y líneas de los PDF) "
+        "o de Tienda Nube. "
         "Cada cambio queda en la auditoría con usuario, fecha, venta, costo anterior y nuevo."
     ),
     "categoria": "ventas_fuera",

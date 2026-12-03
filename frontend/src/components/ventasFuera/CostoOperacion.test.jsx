@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CostoUnitarioCelda, EditarCostoBoton } from './CostoOperacion';
 
-describe('Métricas por fuera: manual cost edit needs ventas_fuera.editar_costo', () => {
+describe('Métricas por fuera: manual cost edit needs ventas.editar_costo', () => {
   it('without the permission the cost is plain text and the row has no edit action', () => {
     render(
       <>

@@ -8,7 +8,8 @@ import styles from './LineasPanel.module.css';
 
 const enRevision = (linea) => linea.override_estado === 'revisar' || linea.override?.estado === 'revisar';
 const conCorreccion = (linea) => Boolean(linea.override);
-// A fix holding a manual cost: removing or confirming it changes the sale's cost (ventas_fuera.editar_costo).
+// A fix holding a manual cost: changing (saving re-applies the cost), removing or confirming it changes the sale's
+// cost (ventas.editar_costo).
 const conCostoManual = (linea) => linea.override?.costo_unitario != null;
 
 function Articulo({ linea, children }) {
@@ -53,10 +54,12 @@ function Acciones({ linea, puedeEditarCosto, onCosto, onProducto, onQuitar, onCo
           Costo
         </button>
       )}
-      <button type="button" className={styles.accion} onClick={() => onProducto(linea)} aria-label={`Asignar producto de la línea ${n}`} disabled={ocupado}>
-        <Package size={13} aria-hidden="true" />
-        Producto
-      </button>
+      {tocaCosto && (
+        <button type="button" className={styles.accion} onClick={() => onProducto(linea)} aria-label={`Asignar producto de la línea ${n}`} disabled={ocupado}>
+          <Package size={13} aria-hidden="true" />
+          Producto
+        </button>
+      )}
       {enRevision(linea) && tocaCosto && (
         <button type="button" className={styles.accion} onClick={() => onConfirmar(linea)} aria-label={`Confirmar corrección de la línea ${n}`} disabled={ocupado}>
           <Check size={13} aria-hidden="true" />
@@ -77,7 +80,7 @@ function Acciones({ linea, puedeEditarCosto, onCosto, onProducto, onQuitar, onCo
  * The lines of one PDF document (drill-down of Operaciones por Fuera): product or article with its flags (Sin
  * producto and why, Manual, Revisar), quantities and money, and with `puedeCorregir` the fixes of each line. A manual
  * cost (typing it, or removing / confirming a fix that holds one) also needs `puedeEditarCosto`
- * (ventas_fuera.editar_costo).
+ * (ventas.editar_costo).
  */
 export default function LineasPanel({
   operacion,

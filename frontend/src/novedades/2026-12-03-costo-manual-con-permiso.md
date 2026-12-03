@@ -1,0 +1,14 @@
+# Costo manual de las ventas: con permiso y auditado
+
+Área: Reportes → Operaciones por Fuera, Ventas por Fuera (anterior), Tienda Nube
+
+## Resumen ejecutivo
+
+El costo de una venta es la foto del día en que se vendió. Desde ahora, cargarlo, cambiarlo o quitarlo a mano pide el permiso **Editar costo manual de ventas por fuera y Tienda Nube** (`ventas.editar_costo`). De entrada solo lo tienen los administradores. Cada cambio queda registrado en la auditoría: quién lo hizo, cuándo, en qué comprobante o línea, el costo anterior, el nuevo y el motivo, si lo cargaron. Quien no tiene el permiso sigue viendo el costo, pero sin los botones para editarlo.
+
+## Cómo se usa
+
+1. Si necesitás corregir costos, pedile a un administrador el permiso **Editar costo manual de ventas por fuera y Tienda Nube**.
+2. En **Operaciones por Fuera**, abrí un comprobante. En cada línea vas a ver **Costo**. En las líneas con costo manual también vas a ver **Producto**, **Quitar corrección** y **Confirmar**.
+3. En **Ventas por Fuera (anterior)**, tocá el costo de una operación o el lápiz de la fila para editarlo.
+4. Sin el permiso, en las líneas sin costo manual podés seguir asignando el producto con **Producto**.

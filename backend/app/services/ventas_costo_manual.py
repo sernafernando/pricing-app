@@ -1,11 +1,12 @@
-"""Manual sale cost edits of ventas por fuera: the permission and the audit row.
+"""Manual sale cost edits of ventas por fuera and Tienda Nube: the permission and the audit row.
 
 Owner rule L0212-gbp-13..18 (handoffs/vpf-pdf-metricas-tarea.md): a sale's cost is a snapshot of the sale; L0212-gbp-14:
-"manual edit (permission-gated, logged) is the only way to change a stored cost". Every endpoint that types, replaces
-or removes a manual cost of a por fuera sale (Métricas por fuera `ventas_fuera_ml_metricas` and its overrides, the
-PDF lines' fixes) needs `ventas_fuera.editar_costo` (seeded for ADMIN only) and writes one `auditoria` row in the
-caller's transaction: who (`usuario_id`), when (`fecha`), the sale (`venta` inside both value sets), the old and the
-new cost and the optional reason (`comentario`). The row is only added here; the caller's commit stores both or none.
+"manual edit (permission-gated, logged) is the only way to change a stored cost" (por fuera and TN alike). Every
+endpoint that types, replaces or removes a manual sale cost (Métricas por fuera `ventas_fuera_ml_metricas` and its
+overrides, the PDF lines' fixes, Tienda Nube's metrics and overrides) needs `ventas.editar_costo` (seeded for ADMIN
+only) and writes one `auditoria` row in the caller's transaction: who (`usuario_id`), when (`fecha`), the sale (`venta`
+inside both value sets), the old and the new cost and the optional reason (`comentario`). The row is only added
+here; the caller's commit stores both or none.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from app.core.exceptions import ErrorCode, api_error
 from app.models.auditoria import Auditoria, TipoAccion
 from app.services.permisos_service import PermisosService
 
-PERMISO_EDITAR_COSTO = "ventas_fuera.editar_costo"
+PERMISO_EDITAR_COSTO = "ventas.editar_costo"
 MOTIVO_MAX = 500  # `auditoria.comentario` is VARCHAR(500)
 
 
@@ -29,7 +30,7 @@ def puede_editar(db: Session, usuario: Any) -> bool:
 
 
 def exigir_permiso(db: Session, usuario: Any) -> None:
-    """403 (INSUFFICIENT_PERMISSIONS, like `require_permiso`) without `ventas_fuera.editar_costo`."""
+    """403 (INSUFFICIENT_PERMISSIONS, like `require_permiso`) without `ventas.editar_costo`."""
     if not puede_editar(db, usuario):
         raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Permiso requerido: {PERMISO_EDITAR_COSTO}")
 
@@ -60,7 +61,7 @@ def auditar(
         Auditoria(
             item_id=item_id,
             usuario_id=usuario_id,
-            tipo_accion=TipoAccion.VENTAS_FUERA_COSTO_EDITADO,
+            tipo_accion=TipoAccion.VENTA_COSTO_EDITADO,
             valores_anteriores={"venta": venta, **antes},
             valores_nuevos={"venta": venta, **despues},
             comentario=motivo or None,

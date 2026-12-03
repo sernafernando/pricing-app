@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.database import get_db
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
 from app.api.deps import get_current_user
-from app.services import ventas_fuera_costo_manual as costo_manual
+from app.services import ventas_costo_manual as costo_manual
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.ventas_fuera_gbp.listado import filas_listado
 
@@ -956,7 +956,7 @@ def _venta_metrica(metrica) -> dict:
 
 def _aplicar_costo_metrica(db: Session, metrica, costo: float, usuario_id: int, motivo: Optional[str]) -> None:
     """Set a manual unit cost on a metric row and recompute costo_total, ganancia and markup; the audit row goes in
-    the same transaction (ventas_fuera.editar_costo, owner L0212-gbp-14). No commit."""
+    the same transaction (ventas.editar_costo, owner L0212-gbp-14). No commit."""
     antes = {
         "costo_unitario": costo_manual.monto(metrica.costo_unitario),
         "costo_total": costo_manual.monto(metrica.costo_total),
@@ -996,7 +996,7 @@ def actualizar_costo_operacion(
     """
     Actualiza el costo unitario de una operación en la tabla de métricas.
     Recalcula automáticamente: costo_total, ganancia, markup_porcentaje.
-    Requiere `ventas_fuera.editar_costo` y deja una fila en `auditoria` en la misma transacción.
+    Requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 
@@ -1035,7 +1035,7 @@ def actualizar_metrica(
     Actualiza campos de una métrica de venta por fuera de ML.
     Permite actualizar: costo_unitario, marca, categoria, subcategoria, descripcion, codigo.
     Si se actualiza el costo, recalcula automáticamente: costo_total, ganancia, markup_porcentaje; el costo requiere
-    `ventas_fuera.editar_costo` y deja una fila en `auditoria` en la misma transacción.
+    `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
     from fastapi import HTTPException
@@ -1247,7 +1247,7 @@ def set_override_fuera_ml(
     """
     Guarda o actualiza el override de datos para una venta fuera ML.
     Usa UPSERT para manejar concurrencia cuando se hacen múltiples llamadas simultáneas.
-    Un costo requiere `ventas_fuera.editar_costo` y deja una fila en `auditoria` en la misma transacción.
+    Un costo requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from sqlalchemy.dialects.postgresql import insert
     from app.models.venta_override import VentaFueraMLOverride
@@ -1321,7 +1321,7 @@ def delete_override_fuera_ml(
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
-    """Elimina un override de venta fuera ML. Si tenía un costo manual, requiere `ventas_fuera.editar_costo` y deja una
+    """Elimina un override de venta fuera ML. Si tenía un costo manual, requiere `ventas.editar_costo` y deja una
     fila en `auditoria` en la misma transacción."""
     from app.models.venta_override import VentaFueraMLOverride
     from fastapi import HTTPException

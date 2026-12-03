@@ -63,7 +63,7 @@ TABLAS = [
     # The sell out each line shows in the list (`listado`, sell-out-ventas-fuera): what the allocator credited.
     SellOutCampana.__table__,
     SellOutConsumo.__table__,
-    # A manual cost writes its audit row (ventas_fuera.editar_costo, owner L0212-gbp-14).
+    # A manual cost writes its audit row (ventas.editar_costo, owner L0212-gbp-14).
     Auditoria.__table__,
 ]
 STUBS = [

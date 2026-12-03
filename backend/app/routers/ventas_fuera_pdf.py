@@ -42,7 +42,7 @@ from app.services.ventas_fuera_pdf.carga import (
     listar_operaciones,
     productos_por_codigo,
 )
-from app.services import ventas_fuera_costo_manual as costo_manual
+from app.services import ventas_costo_manual as costo_manual
 from app.services.permisos_service import PermisosService
 from app.services.ventas_fuera_pdf import listado as listado_svc
 from app.services.ventas_fuera_pdf import overrides as overrides_svc
@@ -636,12 +636,15 @@ def guardar_override(
     ModalEditarCosto (the line's Costo D becomes exactly that cost x cantidad). The fix is stored apart and survives
     re-uploads of the PDF (L2). `recordar_mapeo` remembers the product for the line's code (or article text) and
     gives it to the other lines of that key without product and to the next uploads. Offsets and sell in / sell out
-    of the line are recomputed (queued by the line's trigger). A cost (typed or cleared) also needs
-    `ventas_fuera.editar_costo` and is audited with the optional `motivo`."""
+    of the line are recomputed (queued by the line's trigger). A cost (typed or cleared), or any change of a fix that
+    already holds a manual cost (saving re-applies that cost, like confirmar), also needs `ventas.editar_costo` and is
+    audited with the optional `motivo`."""
     cambios = body.model_dump(include=body.model_fields_set - {"recordar_mapeo", "motivo"})
-    if "costo_unitario" in cambios:
-        costo_manual.exigir_permiso(db, usuario)
     try:
+        if "costo_unitario" in cambios:
+            costo_manual.exigir_permiso(db, usuario)
+        else:
+            _exigir_si_costo_manual(db, usuario, linea_id)
         linea = overrides_svc.guardar(db, linea_id, cambios, body.recordar_mapeo, usuario.id, body.motivo)
     except overrides_svc.LineaNoEncontrada as exc:
         raise api_error(404, ErrorCode.NOT_FOUND, "La línea no existe") from exc
@@ -652,7 +655,9 @@ def guardar_override(
 
 
 def _exigir_si_costo_manual(db: Session, usuario: Usuario, linea_id: int) -> None:
-    """Removing or re-applying a fix that holds a manual cost changes the sale's cost: `ventas_fuera.editar_costo`."""
+    """Changing, removing or re-applying a fix that holds a manual cost changes the sale's cost:
+    `ventas.editar_costo`. The fix's row stays locked until the write commits, so the cost checked is the one
+    changed."""
     if overrides_svc.costo_manual_de(db, linea_id) is not None:
         costo_manual.exigir_permiso(db, usuario)
 
@@ -665,7 +670,7 @@ def quitar_override(
     db: Session = Depends(get_db),
 ) -> LineaListadoResponse:
     """Remove the fix: the line goes back to its automatic product and that product's ERP cost. A fix holding a manual
-    cost also needs `ventas_fuera.editar_costo` and its removal is audited."""
+    cost also needs `ventas.editar_costo` and its removal is audited."""
     try:
         _exigir_si_costo_manual(db, usuario, linea_id)
         linea = overrides_svc.quitar(db, linea_id, usuario.id, motivo)
@@ -684,7 +689,7 @@ def confirmar_override(
     db: Session = Depends(get_db),
 ) -> LineaListadoResponse:
     """A fix flagged 'revisar' (the PDF line changed on a re-upload): keep it for the line as it is now and apply
-    it. A fix holding a manual cost also needs `ventas_fuera.editar_costo` and is audited."""
+    it. A fix holding a manual cost also needs `ventas.editar_costo` and is audited."""
     try:
         _exigir_si_costo_manual(db, usuario, linea_id)
         linea = overrides_svc.confirmar(db, linea_id, usuario.id, motivo)

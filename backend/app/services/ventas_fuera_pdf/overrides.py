@@ -8,7 +8,7 @@ natural key + `renglon`).
   product (`costo_erp`, sell-in-costo-si T3 PR 9), also after a product is assigned, remembered or the fix removed;
   `precio_costo_pdf` keeps the PDF's only as a reference. T4's trigger on the lines queues the line for offsets and
   sell in / sell out; metrics read the lines, so they follow.
-- A manual cost (typed, replaced, removed or re-applied by `confirmar`) needs `ventas_fuera.editar_costo` (the router
+- A manual cost (typed, replaced, removed or re-applied by `confirmar`) needs `ventas.editar_costo` (the router
   checks it) and leaves an `auditoria` row in the same commit (`_auditar_costo`, owner L0212-gbp-14: "manual edit
   (permission-gated, logged) is the only way to change a stored cost"). A product-only fix stays on subir_pdf.
 - Owner L2: "hay que hacerle que se persista la data si cargan de nuevo un pdf que sobreescriba la venta". A
@@ -33,7 +33,7 @@ from app.models.venta_fuera_pdf import (
     VentaFueraOperacion,
     VentaFueraOperacionLinea,
 )
-from app.services import ventas_fuera_costo_manual as costo_manual
+from app.services import ventas_costo_manual as costo_manual
 from app.services.ventas_fuera_pdf.costo_erp import (
     combos_desglosados,
     costos_unitarios,
@@ -231,19 +231,24 @@ def _clave(linea: VentaFueraOperacionLinea) -> dict:
     }
 
 
-def override_de(db: Session, linea: VentaFueraOperacionLinea) -> Optional[VentaFueraLineaOverride]:
+def override_de(
+    db: Session, linea: VentaFueraOperacionLinea, bloquear: bool = False
+) -> Optional[VentaFueraLineaOverride]:
+    """The line's fix; `bloquear` locks its row (FOR UPDATE) until the caller's commit."""
     clave = _clave(linea)
-    return db.execute(
-        select(VentaFueraLineaOverride).where(
-            and_(*(getattr(VentaFueraLineaOverride, k) == v for k, v in clave.items()))
-        )
-    ).scalar_one_or_none()
+    consulta = select(VentaFueraLineaOverride).where(
+        and_(*(getattr(VentaFueraLineaOverride, k) == v for k, v in clave.items()))
+    )
+    if bloquear:
+        consulta = consulta.with_for_update()
+    return db.execute(consulta).scalar_one_or_none()
 
 
 def costo_manual_de(db: Session, linea_id: int) -> Optional[Decimal]:
-    """The manual unit cost the line's fix holds (None without a fix or without a cost). LineaNoEncontrada without
+    """The manual unit cost the line's fix holds (None without a fix or without a cost), with the fix's row locked
+    until the caller's commit: a permission check on it holds for the write that follows. LineaNoEncontrada without
     the line."""
-    override = override_de(db, _linea(db, linea_id))
+    override = override_de(db, _linea(db, linea_id), bloquear=True)
     return override.costo_unitario if override is not None else None
 
 

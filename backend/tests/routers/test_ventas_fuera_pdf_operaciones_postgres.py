@@ -55,7 +55,7 @@ from tests.services.ventas_fuera_pdf._mundo import (
 pytestmark = pytest.mark.postgres
 
 SUBIR, VER, GANANCIA = "ventas_fuera.subir_pdf", "ventas_fuera.ver_metricas_pdf", "ventas_fuera.ver_ganancia"
-EDITAR = "ventas_fuera.editar_costo"  # a manual cost on top of subir_pdf (owner L0212-gbp-14: permission-gated, logged)
+EDITAR = "ventas.editar_costo"  # a manual cost on top of subir_pdf (owner L0212-gbp-14: permission-gated, logged)
 TODOS = {SUBIR, VER, GANANCIA, EDITAR}
 BASE = "/api/ventas-fuera-pdf"
 RANGO = {"desde": "2026-10-01", "hasta": "2026-10-31"}
@@ -449,8 +449,9 @@ class TestOverrideProducto:
         assert lineas(engine)[(103, 1)]["item_id"] is None
 
 
-# SELECTs on the line table while a product is remembered, whatever the number of sibling documents.
-LECTURAS_DE_LINEAS_AL_RECORDAR = 6
+# SELECTs on the line table while a product is remembered, whatever the number of sibling documents. One of them is
+# the ventas.editar_costo check, which reads the line's fix (locked) before the save.
+LECTURAS_DE_LINEAS_AL_RECORDAR = 7
 
 
 def _contar_desgloses(monkeypatch: pytest.MonkeyPatch) -> list[int]:
@@ -681,7 +682,7 @@ def test_routes_are_registered_in_the_app() -> None:
 
 
 class TestEditarCosto:
-    """A manual cost on a PDF line needs `ventas_fuera.editar_costo` on top of subir_pdf, and setting, removing or
+    """A manual cost on a PDF line needs `ventas.editar_costo` on top of subir_pdf, and setting, removing or
     re-applying it writes an `auditoria` row in the same transaction (owner L0212-gbp-14: "manual edit
     (permission-gated, logged) is the only way to change a stored cost"). A product fix keeps needing subir_pdf only."""
 
@@ -739,6 +740,30 @@ class TestEditarCosto:
         assert _q(engine, "SELECT costo_unitario FROM ventas_fuera_linea_overrides") == [(Decimal("900.000000"),)]
         assert len(self._auditoria(engine)) == 1  # only the PUT that had the permission
 
+    def test_a_product_fix_on_a_line_holding_a_manual_cost_needs_editar_costo(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Saving the fix re-snapshots and re-applies its manual cost (same effect as confirmar): a 'revisar' fix
+        would put its cost back on the changed line. So any PUT on a fix holding a manual cost needs the permission."""
+        _subir(engine, monkeypatch)
+        assert _put(engine, _linea_id(engine, 101, 1), {"costo_unitario": 900}).status_code == 200
+        _subir(engine, monkeypatch, _mundo(monitor_cantidad="3", monitor_precio="3000", monitor_costo="2400"))
+        linea_id = _linea_id(engine, 101, 1)
+        antes = lineas(engine)[(101, 1)]
+        overrides_antes = _q(engine, "SELECT estado, item_id, costo_unitario FROM ventas_fuera_linea_overrides")
+
+        response = _put(engine, linea_id, {"item_id": 502}, self.SIN_EDITAR)
+
+        assert response.status_code == 403
+        despues = lineas(engine)[(101, 1)]
+        assert (despues["precio_costo"], despues["item_id"], despues["override_estado"]) == (
+            antes["precio_costo"],
+            antes["item_id"],
+            "revisar",
+        )
+        assert _q(engine, "SELECT estado, item_id, costo_unitario FROM ventas_fuera_linea_overrides") == overrides_antes
+        assert len(self._auditoria(engine)) == 1  # only the cost typed with the permission
+
     def test_a_product_fix_keeps_needing_only_subir_pdf(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
         _subir(engine, monkeypatch)
         linea_id = _linea_id(engine, 103, 1)
@@ -767,7 +792,7 @@ class TestEditarCosto:
             (
                 7,
                 501,
-                "VENTAS_FUERA_COSTO_EDITADO",
+                "VENTA_COSTO_EDITADO",
                 {"venta": venta, "costo_unitario": None, "precio_costo": "1600"},
                 {"venta": venta, "costo_unitario": "900", "precio_costo": "1800"},
                 "Lista de costos nueva",
@@ -775,7 +800,7 @@ class TestEditarCosto:
             (
                 7,
                 501,
-                "VENTAS_FUERA_COSTO_EDITADO",
+                "VENTA_COSTO_EDITADO",
                 {"venta": venta, "costo_unitario": "900", "precio_costo": "1800"},
                 {"venta": venta, "costo_unitario": None, "precio_costo": "1600"},
                 None,

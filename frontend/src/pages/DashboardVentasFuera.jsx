@@ -18,7 +18,8 @@ import {
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import EditarCampoModal from '../components/EditarCampoModal';
-import { CostoUnitarioCelda, EditarCostoBoton, PERMISO_EDITAR_COSTO } from '../components/ventasFuera/CostoOperacion';
+import { CostoUnitarioCelda, EditarCostoBoton } from '../components/ventasFuera/CostoOperacion';
+import { PERMISO_EDITAR_COSTO } from '../constants/permisosVentas';
 import local from './DashboardVentasFuera.module.css';
 
 // Helper para obtener fechas por defecto

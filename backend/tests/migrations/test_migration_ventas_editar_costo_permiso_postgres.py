@@ -1,4 +1,4 @@
-"""`ventas_fuera.editar_costo` (manual sale cost edits of ventas por fuera) is seeded for ADMIN only and removed on
+"""`ventas.editar_costo` (manual sale cost edits of ventas por fuera) is seeded for ADMIN only and removed on
 downgrade (overrides included). Runs in a throwaway Postgres schema next to bare stand-ins of the permission tables."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from sqlalchemy import text
 from tests.services.ml_ads.test_account_level_migration import _script_directory
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
-REVISION = "20261221_ventas_fuera_editar_costo_permiso"
+REVISION = "20261221_ventas_editar_costo_permiso"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 _STUBS = [
     "CREATE TABLE roles (id SERIAL PRIMARY KEY, codigo VARCHAR(50) UNIQUE)",
@@ -46,7 +46,7 @@ def test_seeded_for_admin_only_and_removed_on_downgrade() -> None:
     with throwaway_schema(_build) as eng:
         with eng.begin() as conn:
             assert [tuple(r) for r in conn.execute(text(_GRANTED))] == [
-                ("ADMIN", "ventas_fuera.editar_costo", "ventas_fuera")
+                ("ADMIN", "ventas.editar_costo", "ventas_fuera")
             ]
             conn.execute(text("INSERT INTO usuarios_permisos_override SELECT 7, id FROM permisos"))
         run_migration(eng, "downgrade", _PATH)
