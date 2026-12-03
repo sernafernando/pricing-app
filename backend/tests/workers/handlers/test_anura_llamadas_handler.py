@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from app.services.anura.client import AnuraError, AnuraTokenError
+from app.services.anura.client import AnuraError, AnuraRateLimitError, AnuraTokenError
 from app.workers.context import WorkerContext
 from app.workers.handlers import anura_llamadas as module
 from app.workers.handlers.anura_llamadas import HANDLER_NAME, AnuraLlamadasHandler, sync
@@ -108,6 +108,29 @@ def test_a_transient_error_is_retried_on_the_next_run_without_an_alert(monkeypat
     assert (first.success, first.error) == (False, "Anura cdrs: HTTP 502")
     assert second.success is True
     assert alerts == []
+
+
+def test_a_rate_limited_token_backs_off_to_the_next_run_and_alerts_only_if_it_persists(monkeypatch) -> None:
+    alerts: list[str] = []
+    limite = module.RATE_LIMIT_ALERTA_CORRIDAS
+    ok = {"nuevas": 0, "backfill_hasta": None, "backfill_completo": True}
+    outcomes: list = [AnuraRateLimitError("token", status=429) for _ in range(limite - 1)] + [ok]
+    outcomes += [AnuraRateLimitError("token", status=429) for _ in range(limite + 2)] + [ok]
+    handler = _handler(monkeypatch, outcomes, alerts)
+
+    # Fewer rate-limited runs in a row than the limit: retried every run, no alert, polling never stops.
+    first = [handler.run(_ctx()) for _ in range(limite)]
+    assert [r.success for r in first] == [False] * (limite - 1) + [True]
+    assert first[0].error == "Anura token: HTTP 429"
+    assert alerts == []
+
+    # It persists: one alert when it reaches the limit, none after, and every run still reaches Anura.
+    second = [handler.run(_ctx()) for _ in range(limite + 3)]
+    assert [r.success for r in second] == [False] * (limite + 2) + [True]
+    assert outcomes == []
+    assert len(alerts) == 1
+    assert "429" in alerts[0] and "offline-refresh-secret" not in alerts[0]
+    assert "ANURA_REFRESH_TOKEN" not in alerts[0]  # the token is fine: nothing to replace
 
 
 def test_an_unexpected_error_reports_its_type_only(monkeypatch) -> None:

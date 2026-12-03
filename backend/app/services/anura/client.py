@@ -3,7 +3,8 @@
 Token rule (handoffs/anura-token-flujo.md): Anura DISABLES the API when the client_credentials (offline) token is
 requested repeatedly, so this module never sends that grant. It turns the offline token from settings
 (`ANURA_REFRESH_TOKEN`, no expiry) into a 300 s access token with `grant_type=refresh_token`, and reuses it until it
-nearly expires. A refused refresh raises `AnuraTokenError`: the caller stops polling, it never falls back.
+nearly expires. A refused refresh (a 4xx other than 429) raises `AnuraTokenError`: the caller stops polling, it never
+falls back. A 429 raises `AnuraRateLimitError`: transient, the refresh token is kept and the next run retries.
 
 Calls: GET only. Errors carry the call name and the HTTP status (or the exception type), never a URL, a body, a token,
 a number or a name, and never chain the original exception.
@@ -33,6 +34,10 @@ class AnuraError(Exception):
 
 class AnuraTokenError(AnuraError):
     """Anura refused the offline token: polling stops until the token in settings is replaced (never re-requested)."""
+
+
+class AnuraRateLimitError(AnuraError):
+    """Anura answered 429 to a refresh: transient, the refresh token is kept and the next run retries."""
 
 
 class TokenSource(Protocol):
@@ -81,6 +86,8 @@ class AnuraTokens:
                 response = http.post(self._url, data=form, auth=self._auth)
         except httpx.HTTPError as exc:
             raise AnuraError("token", kind=type(exc).__name__) from None
+        if response.status_code == 429:
+            raise AnuraRateLimitError("token", status=429) from None
         if 400 <= response.status_code < 500:
             raise AnuraTokenError("token", status=response.status_code) from None
         if response.status_code != 200:

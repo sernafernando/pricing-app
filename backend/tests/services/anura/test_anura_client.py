@@ -12,7 +12,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from app.services.anura.client import AnuraClient, AnuraError, AnuraTokenError, AnuraTokens
+from app.services.anura.client import AnuraClient, AnuraError, AnuraRateLimitError, AnuraTokenError, AnuraTokens
 
 REFRESH = "offline-refresh-secret"
 SECRET = "client-password-secret"
@@ -141,6 +141,33 @@ def test_a_refresh_answer_without_a_refresh_token_keeps_the_current_one() -> Non
 
     assert [parse_qs(r.content.decode())["refresh_token"] for r in requests] == [[REFRESH], [REFRESH]]
     assert rotated == []
+
+
+def test_a_rate_limited_refresh_is_transient_and_keeps_the_refresh_token() -> None:
+    # A 429 is Anura asking to slow down, not refusing the token: it must not stop the polling until a restart.
+    answers = [httpx.Response(429, json={"error": "too_many_requests"}), None]
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return answers.pop(0) or httpx.Response(200, json={"access_token": "access-ok", "expires_in": 300})
+
+    tokens = AnuraTokens(
+        "https://sso.test/token",
+        client_id="pricing",
+        client_password=SECRET,
+        refresh_token=REFRESH,
+        transport=httpx.MockTransport(handler),
+        now=Clock(),
+    )
+
+    with pytest.raises(AnuraRateLimitError) as raised:
+        tokens.access_token()
+
+    assert not isinstance(raised.value, AnuraTokenError)
+    assert str(raised.value) == "Anura token: HTTP 429"
+    assert tokens.access_token() == "access-ok"
+    assert [parse_qs(r.content.decode())["refresh_token"] for r in requests] == [[REFRESH], [REFRESH]]
 
 
 def test_a_network_error_on_refresh_is_transient_not_a_refused_token() -> None:
