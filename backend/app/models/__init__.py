@@ -236,6 +236,7 @@ from app.models.costo_si import (
 )
 from app.models.ml_costo_si import MlCostoSiDirty, MlOrderItemCostoBackup
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
+from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
 from app.models.sell_in import (
     SellInBonoConsumo,
     SellInBonoDirty,
@@ -264,7 +265,7 @@ from app.models.tactical import (
     TacticalTienda,
 )
 from app.models.sell_dirty import SellDirty
-from app.models.combo_componente import ComboComponente
+from app.models.combo_componente import ComboComponente, ComboComponenteHistorial
 
 # Compras v2 — NCs locales
 from app.models.nota_credito_local import NotaCreditoLocal
@@ -305,6 +306,8 @@ from app.models.ml_order_discounts import MlOrderDiscountLine, MlOrderDiscounts,
 # MCP server OAuth storage (app/mcp); registered for the same reason.
 from app.models.mcp_oauth import McpConnection, McpOAuthRequest, McpToken, McpToolCall
 from app.models.mcp_write import McpWriteAction, McpWritePlan
+
+from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 
 # Anura call history (anura-etapa1); registered for the same reason.
 from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
@@ -575,6 +578,7 @@ __all__ = [
     "TacticalTienda",
     "SellDirty",
     "ComboComponente",
+    "ComboComponenteHistorial",
     "ProductoPropio",
     "ProductoSpec",
     "ProductoSpecValor",
@@ -615,12 +619,17 @@ __all__ = [
     "CostoSiFacturaTc",
     "CostoSiCompraSospechosa",
     "CostoSiOverride",
+    "ClienteContacto",
+    "ClienteVendedor",
     "CostoSiPaso",
     "CostoSiStockDiario",
     "McpWriteAction",
     "McpWritePlan",
     "WebTransferenciaCambio",
     "WebTransferenciaEstado",
+    "WhatsappChat",
+    "WhatsappMessage",
+    "WhatsappPhone",
     "AnuraCredencial",
     "AnuraLlamada",
     "AnuraSyncEstado",

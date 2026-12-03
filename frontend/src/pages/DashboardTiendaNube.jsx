@@ -7,6 +7,7 @@ import TabRentabilidadTiendaNube from '../components/TabRentabilidadTiendaNube';
 import EditableCell from '../components/EditableCell';
 import { useQueryFilters } from '../hooks/useQueryFilters';
 import { usePermisos } from '../contexts/PermisosContext';
+import { PERMISO_EDITAR_COSTO } from '../constants/permisosVentas';
 import SearchInput from '../components/SearchInput';
 import { Star, DollarSign } from 'lucide-react';
 import { resultadoOperacionTN } from '../utils/resultadoOperacionTN';
@@ -25,6 +26,8 @@ const getDefaultFechaHasta = () => {
 export default function DashboardTiendaNube() {
   const { tienePermiso } = usePermisos();
   const puedeVerGanancia = tienePermiso('ventas_tn.ver_ganancia');
+  // A manual sale cost is permission-gated and audited (owner L0212-gbp-14): read-only without it.
+  const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO);
 
   const [loading, setLoading] = useState(true);
   const [filtroRapidoActivo, setFiltroRapidoActivo] = useState('mesActual');
@@ -787,6 +790,7 @@ export default function DashboardTiendaNube() {
                           format={formatearMoneda}
                           value={getValorEfectivo(op, 'costo_unitario') || op.costo_unitario || ''}
                           onChange={(val) => guardarOverride(op.id_operacion, 'costo_unitario', val)}
+                          readOnly={!puedeEditarCosto}
                           step={0.01}
                           placeholder={sinCosto ? 'Sin costo' : ''}
                           className={`${getClaseConOverride('costo_unitario') ? styles.hasOverride : ''} ${sinCosto && !tieneOverride?.costo_unitario ? styles.campoSinCostoInput : ''}`}

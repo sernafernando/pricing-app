@@ -13,11 +13,13 @@ import { usePermisos } from '../contexts/PermisosContext';
 import SearchInput from '../components/SearchInput';
 import {
   Star, DollarSign, Store, BarChart3, ClipboardList, TrendingUp, Settings, AlertTriangle,
-  Pencil, Wallet, Receipt, Building2, User, Tag,
+  Wallet, Receipt, Building2, User, Tag,
 } from 'lucide-react';
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import EditarCampoModal from '../components/EditarCampoModal';
+import { CostoUnitarioCelda, EditarCostoBoton } from '../components/ventasFuera/CostoOperacion';
+import { PERMISO_EDITAR_COSTO } from '../constants/permisosVentas';
 import local from './DashboardVentasFuera.module.css';
 
 // Helper para obtener fechas por defecto
@@ -36,6 +38,8 @@ export default function DashboardVentasFuera() {
   const esAdmin = user?.rol === 'ADMIN' || user?.rol === 'SUPERADMIN';
   const { tienePermiso } = usePermisos();
   const puedeVerGanancia = tienePermiso('ventas_fuera.ver_ganancia');
+  // A manual sale cost is permission-gated and audited (owner L0212-gbp-14): no edit without it.
+  const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO);
 
   const [loading, setLoading] = useState(true);
   const [filtroRapidoActivo, setFiltroRapidoActivo] = useState('mesActual');
@@ -892,29 +896,25 @@ export default function DashboardVentasFuera() {
                       <td className={styles.monto}>{formatearMoneda(op.precio_final_sin_iva)}</td>
                       <td className={styles.monto}>{formatearMoneda(op.precio_final_con_iva)}</td>
                       <td className={styles.monto}>
-                        <button
-                          type="button"
+                        <CostoUnitarioCelda
+                          puedeEditar={puedeEditarCosto}
                           className={`${getClaseCampoEditable('costo_unitario', sinCosto)} ${local.celdaBoton}`}
-                          onClick={() => abrirEdicion(op.id_operacion, 'costo_unitario', 'Costo unitario', getValorEfectivo(op, 'costo_unitario') || op.costo_unitario || '', true)}
-                          aria-label="Editar costo unitario"
-                          title="Click para editar"
+                          onEditar={() => abrirEdicion(op.id_operacion, 'costo_unitario', 'Costo unitario', getValorEfectivo(op, 'costo_unitario') || op.costo_unitario || '', true)}
                         >
                           {(getValorEfectivo(op, 'costo_unitario') || op.costo_unitario) ? formatearMoneda(getValorEfectivo(op, 'costo_unitario') || op.costo_unitario) : 'Sin costo'}{asterisco('costo_unitario')}
-                        </button>
+                        </CostoUnitarioCelda>
                       </td>
                       <td className={`${styles.centrado} ${op.markup !== null && parseFloat(op.markup) < 0 ? styles.negativo : ''}`}>
                         {formatearPorcentaje(op.markup)}
                       </td>
                       <td>{op.tipo_comprobante} {op.numero_comprobante}</td>
                       <td>
-                        <button
-                          onClick={() => abrirModalCosto(op)}
+                        <EditarCostoBoton
+                          puedeEditar={puedeEditarCosto}
+                          sinCosto={sinCosto}
                           className={sinCosto ? styles.alertWarning : styles.btnAccionTabla}
-                          aria-label={sinCosto ? 'Agregar costo' : 'Editar costo'}
-                          title={sinCosto ? 'Agregar costo' : 'Editar costo'}
-                        >
-                          {sinCosto ? '+$' : <Pencil size={14} aria-hidden="true" />}
-                        </button>
+                          onEditar={() => abrirModalCosto(op)}
+                        />
                       </td>
                     </tr>
                   );

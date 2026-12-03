@@ -53,6 +53,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
 from app.models.usuario import Usuario
+from app.schemas.cliente_contacto import ContactoOut, VendedorClienteOut, datos_out
 from app.schemas.costo_si import CostoSiPayload
 from app.services.anura import contacto_cliente
 from app.services.costo_si import columna, lote
@@ -82,7 +83,7 @@ from app.services.ml_daily_metrics.kpi_strip import (
     round_pp,
     sell_in_out_of,
 )
-from app.services import pm_scope
+from app.services import cliente_contacto, pm_scope
 from app.services.permisos_service import PermisosService
 from app.services.product_facets import ProductFacetOptions
 from app.services.tiendas_oficiales import TPLINK_CLAVE, StoreClaveNotConfigured, require_store_ids_for_clave
@@ -457,8 +458,14 @@ class ClienteRow(BaseModel):
     razon_social: Optional[str] = None
     localidad: Optional[str] = None
     provincia: Optional[str] = None
+    # The effective phone and email (GBP's when it has one, else ours) and every one with its source (PR3).
     telefono: Optional[str] = None
     email: Optional[str] = None
+    telefonos: List[ContactoOut] = []
+    emails: List[ContactoOut] = []
+    # The customer's vendedor (GBP's person, else the one assigned in Pricing) next to GBP's own one (PR3); not the
+    # salespeople of its documents (`vendedores`). Null when the customer is not in our GBP mirror.
+    vendedor_cliente: Optional[VendedorClienteOut] = None
     lista_precios: Optional[str] = None
     costo: Optional[float] = None
     total_gauss: Optional[float] = None
@@ -1315,21 +1322,27 @@ def _ficha_clientes(db: Session, codigos: List[Optional[str]]) -> Dict[int, Any]
                 ST, and_(ST.c.state_id == C.c.state_id, ST.c.country_id == C.c.country_id)
             )
         )
-        .where(C.c.cust_id.in_(ids))
+        .where(C.c.comp_id == cliente_contacto.COMP_ID, C.c.cust_id.in_(ids))
     )
     return {r.cust_id: r for r in rows}
 
 
-def _texto(value: Optional[str]) -> Optional[str]:
-    return value.strip() or None if value else None
+_texto = cliente_contacto.texto
 
 
-def _cliente_row(r: board.ClienteResumen, ficha: Optional[Any], today: date, can_see_margin: bool) -> ClienteRow:
+def _cliente_row(
+    r: board.ClienteResumen,
+    ficha: Optional[Any],
+    datos: Optional[cliente_contacto.DatosCliente],
+    today: date,
+    can_see_margin: bool,
+) -> ClienteRow:
     frecuencia = None
     if r.primera_compra and r.ultima_compra and r.compras_historicas >= 2:
         frecuencia = round((r.ultima_compra - r.primera_compra).days / (r.compras_historicas - 1), 1)
     dias = (today - r.ultima_compra).days if r.ultima_compra else None
     variacion = (r.ventas_sin_iva - r.prev_ventas) / r.prev_ventas * 100 if r.prev_ventas > 0 else None
+    contacto = datos_out(datos) if datos is not None else None
     row = ClienteRow(
         cliente=r.cliente,
         nombre=r.nombre,
@@ -1358,9 +1371,12 @@ def _cliente_row(r: board.ClienteResumen, ficha: Optional[Any], today: date, can
         razon_social=_texto(ficha.cust_name1) if ficha else None,
         localidad=_texto(ficha.cust_city) if ficha else None,
         provincia=_texto(ficha.state_desc) if ficha else None,
-        telefono=(_texto(ficha.cust_phone1) or _texto(ficha.cust_cellphone)) if ficha else None,
-        email=_texto(ficha.cust_email) if ficha else None,
         lista_precios=f"Lista {ficha.prli_id}" if ficha and ficha.prli_id is not None else None,
+        telefono=contacto.telefonos[0].valor if contacto and contacto.telefonos else None,
+        email=contacto.emails[0].valor if contacto and contacto.emails else None,
+        telefonos=contacto.telefonos if contacto else [],
+        emails=contacto.emails if contacto else [],
+        vendedor_cliente=contacto.vendedor if contacto else None,
     )
     if can_see_margin:
         markup = board.markup_of(r.total_gauss, r.costo)
@@ -1382,10 +1398,11 @@ def get_board_clientes(
     Venta sin and con IVA, purchases, returns, average ticket, change vs the previous period, top brands and
     categories, GBP's "Cond. venta" of its last purchase --, its history over every loaded document (first and last
     purchase, days between purchases, days since the last one, late for its rhythm), and its data from our GBP mirror
-    (CUIT, IVA condition, razón social, city, province, phone, email, price list). Cost, Total Gauss and markup on the
+    (CUIT, IVA condition, razón social, city, province, price list) with the effective phones, emails and customer
+    vendedor (PR3: GBP's first, then ours kept in Pricing, each with its source). Cost, Total Gauss and markup on the
     board's `costo` basis are sent ONLY with the por fuera profit view (`ventas_fuera.ver_ganancia`): without it the
-    keys are absent. Consumidor final is no customer: its documents are counted apart. Por fuera only: 422 with
-    canal=ml."""
+    keys are absent. Consumidor final is no customer: its documents are counted apart. It reads the por fuera lines
+    only (canal=fuera, or todo); 422 with canal=ml."""
     if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
     tp_solo = _tp_solo_of(tp_solo, db, current_user)
@@ -1395,13 +1412,17 @@ def get_board_clientes(
     with board.Board(db, f, scope_pairs=scope_pairs) as b:
         rows, desde, cf = b.fuera_por_cliente()
     fichas = _ficha_clientes(db, [r.codigo for r in rows])
+    datos = cliente_contacto.datos_clientes(db, fichas)
     today = board.today_business()
 
-    def ficha(codigo: Optional[str]) -> Optional[Any]:
-        return fichas.get(int(codigo)) if codigo and codigo.strip().isdigit() else None
+    def cust_id(codigo: Optional[str]) -> Optional[int]:
+        return int(codigo) if codigo and codigo.strip().isdigit() else None
 
     return ClientesResponse(
-        rows=[_cliente_row(r, ficha(r.codigo), today, can_see_margin) for r in rows],
+        rows=[
+            _cliente_row(r, fichas.get(cust_id(r.codigo)), datos.get(cust_id(r.codigo)), today, can_see_margin)
+            for r in rows
+        ],
         datos_desde=desde,
         consumidor_final_operaciones=cf,
     )
@@ -1420,7 +1441,7 @@ def get_board_cliente_compras(
     """A customer's purchases of the "Clientes" view (Daniela D1: what it bought, how much and when), read-only: its
     documents of the period among the fuera lines the board keeps under the same filters and permissions, newest
     first, each with its products (article, brand, units, Venta without and with VAT). A credit note is a return, its
-    figures negative. No cost or margin. Por fuera only: 422 with canal=ml."""
+    figures negative. No cost or margin. It reads the por fuera lines only (canal=fuera, or todo); 422 with canal=ml."""
     if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
     tp_solo = _tp_solo_of(tp_solo, db, current_user)

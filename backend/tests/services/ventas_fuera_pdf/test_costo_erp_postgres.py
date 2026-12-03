@@ -253,7 +253,7 @@ class TestCorreccionesManuales:
         _cargar(db, doc(1, [linea(NB, "NOTEBOOK EJEMPLO", costo="1605000")], fecha=VENTA))
         overrides.guardar(db, self._linea_id(engine), {"costo_unitario": 1200000}, False, 7)
 
-        overrides.quitar(db, self._linea_id(engine))
+        overrides.quitar(db, self._linea_id(engine), 7)
 
         assert _costo(engine, 1) == Decimal("1500000.00")
 

@@ -25,6 +25,7 @@ from app.workers.handlers.sell_in_bono import bono as sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as sell_out_drain
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
 from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc
+from app.workers.handlers.whatsapp_reconcile import reconcile as whatsapp_reconcile
 
 
 class TestExistingRegistryIsUntouched:
@@ -45,6 +46,7 @@ class TestExistingRegistryIsUntouched:
             tienda_nube_sync,
             tienda_nube_orders,
             web_transferencia_recalc,
+            whatsapp_reconcile,
             anura_llamadas,
         ]
         assert [h.name for h in registry.REGISTRY] == [
@@ -63,6 +65,7 @@ class TestExistingRegistryIsUntouched:
             "tienda_nube.sync",
             "tienda_nube.orders",
             "web_transf.recalc",
+            "whatsapp.reconcile",
             "anura.llamadas",
         ]
 

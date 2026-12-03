@@ -138,6 +138,10 @@ class Settings(BaseSettings):
     # Base host of the internal ml-webhook microservice (render/preview API).
     # Extracted from three hardcoded call sites (audit M-3). Override per env.
     ML_WEBHOOK_BASE_URL: str = "https://ml-webhook.gaussonline.com.ar"
+
+    # WAHA (WhatsApp HTTP API), read-only: base URL and a key scoped to the stage-1 sessions. Unset = no WhatsApp ingest.
+    WAHA_URL: Optional[str] = None
+    WAHA_API_KEY: Optional[str] = None
     # Master switch for the in-process background tasks started by the API lifespan (ML bot ingest/draft/publish,
     # order syncs, reconcilers...). Default TRUE: production behaviour is unchanged. Set it to false on any copy of
     # the API that shares a database with production (staging, a second host): the per-host lock cannot see another

@@ -11,6 +11,7 @@ from typing import Callable, Iterator, Optional, Sequence
 import pytest
 from sqlalchemy import Engine, Table, create_engine, text
 
+from app.models.combo_componente import ComboComponenteHistorial
 from app.models.costo_si import CostoSiOverride
 from app.models.sell_in import SellInBonoGrupo
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
@@ -59,6 +60,10 @@ def throwaway_schema(
     # runs either gets the (empty) table, so no world has to list it.
     if {"costo_si_pasos", "sell_out_consumos"} & set(unicas):
         unicas.setdefault(CostoSiOverride.__table__.name, CostoSiOverride.__table__)
+    # The dated costo SI reader sums a combo with the bill of materials in force on the date
+    # (`combo_componentes_historial`, L0212-gbp-18): a world with the bill of materials gets the (empty) history.
+    if "combo_componentes" in unicas:
+        unicas.setdefault(ComboComponenteHistorial.__table__.name, ComboComponenteHistorial.__table__)
     tables = list(unicas.values())
     # An invoice bonus's item rows name their group (sell in factura items: composite FK to `sell_in_bono_grupos`), so
     # a world with the items gets the (empty) groups table right before them.
