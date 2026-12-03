@@ -73,10 +73,12 @@ def engine() -> Iterator[Engine]:
         yield eng
 
 
-def test_the_revision_chains_on_whatsapp_vinculos_and_is_the_single_head() -> None:
+def test_the_revision_chains_on_whatsapp_vinculos_under_a_single_head() -> None:
     scripts = _scripts()
     assert scripts.get_revision(_REVISION).down_revision == "20261213_whatsapp_vinculos"
-    assert scripts.get_heads() == [_REVISION]
+    # Not `get_heads() == [this]`: later revisions (#2461) chain on top.
+    (head,) = scripts.get_heads()
+    assert _REVISION in {r.revision for r in scripts.iterate_revisions(head, "base")}
 
 
 def test_upgrade_keeps_every_operation_a_pdf_one_and_makes_gbp_keys_unique(engine: Engine) -> None:
