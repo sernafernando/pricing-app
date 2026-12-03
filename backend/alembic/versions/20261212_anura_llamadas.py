@@ -2,10 +2,10 @@
 id), `anura_sync_estado` (where the `anura.llamadas` worker handler is) and `anura_credencial` (the refresh token Anura
 rotated to, S5). New tables only: nothing existing changes.
 
-Merge order: #2458 (ventas_fuera_editar_costo_permiso) -> this one.
+Merge order: #2458 (ventas_editar_costo_permiso) -> this one.
 
 Revision ID: 20261212_anura_llamadas
-Revises: 20261221_ventas_fuera_editar_costo_permiso (#2458)
+Revises: 20261221_ventas_editar_costo_permiso (#2458)
 """
 
 from typing import Sequence, Union
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261212_anura_llamadas"
-down_revision: Union[str, None] = "20261221_ventas_fuera_editar_costo_permiso"
+down_revision: Union[str, None] = "20261221_ventas_editar_costo_permiso"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

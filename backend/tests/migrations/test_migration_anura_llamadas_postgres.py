@@ -1,5 +1,5 @@
 """Migration `20261212_anura_llamadas` on a real Postgres (anura-etapa1 S1): the calls table and the sync state, as the
-models declare them, and the rotated refresh token row, chained after #2458 (ventas_fuera_editar_costo_permiso)."""
+models declare them, and the rotated refresh token row, chained after #2458 (ventas_editar_costo_permiso)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Iterator
 import pytest
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, inspect, text
 
 from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
@@ -57,8 +58,17 @@ def engine() -> Iterator[Engine]:
 def test_chains_after_the_fuera_cost_permission() -> None:
     module = _module()
     assert module.revision == _REVISION
-    assert module.down_revision == "20261221_ventas_fuera_editar_costo_permiso"
-    assert "Merge order: #2458 (ventas_fuera_editar_costo_permiso) -> this one." in module.__doc__
+    assert module.down_revision == "20261221_ventas_editar_costo_permiso"
+    assert "Merge order: #2458 (ventas_editar_costo_permiso) -> this one." in module.__doc__
+
+
+def test_its_parent_exists_in_the_tree_and_it_is_the_only_head() -> None:
+    # gbs on #2457: a renamed or missing parent must fail here, not at deploy. Alembic builds the whole revision map,
+    # so a down_revision no file declares raises; and a stale parent would leave two heads.
+    script = ScriptDirectory(os.path.join(_BACKEND, "alembic"))
+    parent = script.get_revision(_module().down_revision)
+    assert parent is not None and parent.revision == _module().down_revision
+    assert script.get_heads() == [_REVISION]
 
 
 @pytest.mark.postgres
