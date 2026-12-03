@@ -36,7 +36,7 @@ def _build(eng) -> None:
 
 def test_one_parent_and_an_ancestor_of_the_single_head() -> None:
     script = _script_directory()
-    assert script.get_revision(REVISION).down_revision == "20261220_commercial_transactions_borrado_en_gbp"
+    assert script.get_revision(REVISION).down_revision == "20261211_clientes_contacto_vendedor"
     [head] = script.get_heads()
     assert REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 

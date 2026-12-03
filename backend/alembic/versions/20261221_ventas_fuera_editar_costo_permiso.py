@@ -1,7 +1,7 @@
 """ventas_fuera.editar_costo: manual sale cost edits of ventas por fuera
 
 Revision ID: 20261221_ventas_fuera_editar_costo_permiso
-Revises: 20261220_commercial_transactions_borrado_en_gbp
+Revises: 20261211_clientes_contacto_vendedor
 Create Date: 2026-12-03
 
 Typing, replacing or removing a manual sale cost of a venta por fuera (Métricas por fuera and the PDF lines' fixes)
@@ -19,7 +19,8 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261221_ventas_fuera_editar_costo_permiso"
-down_revision: Union[str, None] = "20261220_commercial_transactions_borrado_en_gbp"
+# Parent is #2456 (not on main yet); merge order #2452 -> #2448 -> #2450 -> #2456 -> #2458.
+down_revision: Union[str, None] = "20261211_clientes_contacto_vendedor"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
