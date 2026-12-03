@@ -4,7 +4,7 @@ id) and `anura_sync_estado` (where the `anura.llamadas` worker handler is). New 
 Merge order: #2448 (whatsapp_messages) -> #2456 (clientes_contacto_vendedor) -> this one.
 
 Revision ID: 20261212_anura_llamadas
-Revises: 20261211_clientes_contacto_vendedor (#2456)
+Revises: 20261221_ventas_fuera_editar_costo_permiso (#2458)
 """
 
 from typing import Sequence, Union
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261212_anura_llamadas"
-down_revision: Union[str, None] = "20261211_clientes_contacto_vendedor"
+down_revision: Union[str, None] = "20261221_ventas_fuera_editar_costo_permiso"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

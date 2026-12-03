@@ -57,7 +57,7 @@ def engine() -> Iterator[Engine]:
 def test_chains_after_the_customer_contacts() -> None:
     module = _module()
     assert module.revision == _REVISION
-    assert module.down_revision == "20261211_clientes_contacto_vendedor"
+    assert module.down_revision == "20261221_ventas_fuera_editar_costo_permiso"
 
 
 @pytest.mark.postgres
