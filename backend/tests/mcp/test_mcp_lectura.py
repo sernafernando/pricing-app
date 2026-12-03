@@ -239,3 +239,68 @@ def test_every_real_entry_is_denied_without_its_screen_permission(mcp_client, mc
     for clave in lectura.LECTURA:
         result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": {}})
         assert result["isError"] is True and "Sin permiso" in tool_text(result), clave
+
+
+# ---------------------------------------------------------------- Compras (PR 2): the first module
+
+
+COMPRAS = (
+    "/api/administracion/compras",
+    "/api/administracion/proveedores",
+    "/api/administracion/cheques",
+    "/api/administracion/impuestos",
+)
+FUERA = (
+    "/api/sell-in",
+    "/api/sell-out",
+    "/api/tacticals",
+    "/api/rma",
+    "/api/rrhh",
+    "/api/clientes",
+    "/api/tickets",
+    "/api/usuarios",
+    "/api/permisos",
+    "/api/auditoria",
+    "/api/mcp",
+)
+
+
+def test_compras_is_decided_and_later_or_sensitive_modules_stay_off():
+    compras = [p for p in GETS if p.startswith(COMPRAS)]
+    assert compras and not any(_pendiente(p) for p in compras)
+    claves = {e.path for e in lectura.LECTURA.values()}
+    assert {p for p in compras if p not in claves} == set(tools.EXCLUDED_ROUTES) & set(compras)
+    assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith(FUERA)]
+
+
+def test_cheques_need_the_cheques_permission_only():
+    cheques = [e for e in lectura.LECTURA.values() if e.path.startswith("/api/administracion/cheques")]
+    assert len(cheques) == 4 and all(e.permiso_ui == ("tesoreria.gestionar_cheques",) for e in cheques)
+
+
+def test_compras_reader_sees_compras_but_not_cheques(mcp_client, mcp_user, rol_admin, grant_permiso):
+    grant_permiso(rol_admin, "administracion.ver_ordenes_compra")
+    conn = connect(mcp_client, mcp_user)
+
+    listadas = {f["endpoint"] for f in _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {}))["endpoints"]}
+    assert "compras_pedidos" in listadas and not any(k.startswith("cheques_") for k in listadas)
+
+    result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "cheques_lista"})
+    assert result["isError"] is True and "tesoreria.gestionar_cheques" in tool_text(result)
+
+
+def test_compras_pedidos_answers_like_the_screen(mcp_client, mcp_user, rol_admin, grant_permiso):
+    from tests.mcp.conftest import app_login
+
+    grant_permiso(rol_admin, "administracion.ver_ordenes_compra")
+    conn = connect(mcp_client, mcp_user)
+    pantalla = mcp_client.get(
+        "/api/administracion/compras/pedidos",
+        params={"page": 1, "page_size": tools.DEFAULT_PAGE},
+        headers=app_login(mcp_client, mcp_user),
+    )
+    assert pantalla.status_code == 200, pantalla.text
+
+    data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "compras_pedidos"}))
+
+    assert data == pantalla.json()

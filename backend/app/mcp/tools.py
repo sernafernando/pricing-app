@@ -34,6 +34,11 @@ MAX_STRING_CHARS = 4_000
 PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones")
 
 EXCLUDED_ROUTES: dict[str, str] = {
+    "/api/administracion/compras/adjuntos/{adjunto_id}/descargar": (
+        "file download of an attachment; its metadata is read with the adjuntos lists of pricing_consultar"
+    ),
+    "/api/administracion/compras/oc-match/jobs/{job_id}/excel": "xlsx file; same rows as compras_oc_match_job",
+    "/api/administracion/compras/health": "unauthenticated health check, no data",
     "/api/ml-publications/view/items/export": "xlsx file; same rows as pubml_items",
     "/api/ml-publications/view/products/export": "xlsx file; same rows as pubml_products",
     "/api/ml-publications/view/stock-audit/export": "xlsx file; same rows as pubml_stock_audit",
