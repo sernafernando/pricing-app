@@ -87,6 +87,9 @@ class TipoAccion(str, enum.Enum):
     GESTION_FULL_CAJA = "gestion_full_caja"
     GESTION_FULL_CAJA_IMPORT = "gestion_full_caja_import"
     GESTION_FULL_PLAN_RESET = "gestion_full_plan_reset"
+    # A manual sale cost of ventas por fuera typed, replaced or removed (`services/ventas_fuera_costo_manual`, owner
+    # L0212-gbp-14). Same VARCHAR(50) column: a pure Python-enum addition, no DDL.
+    VENTAS_FUERA_COSTO_EDITADO = "ventas_fuera_costo_editado"
 
 
 class Auditoria(Base):

@@ -55,7 +55,8 @@ from tests.services.ventas_fuera_pdf._mundo import (
 pytestmark = pytest.mark.postgres
 
 SUBIR, VER, GANANCIA = "ventas_fuera.subir_pdf", "ventas_fuera.ver_metricas_pdf", "ventas_fuera.ver_ganancia"
-TODOS = {SUBIR, VER, GANANCIA}
+EDITAR = "ventas_fuera.editar_costo"  # a manual cost on top of subir_pdf (owner L0212-gbp-14: permission-gated, logged)
+TODOS = {SUBIR, VER, GANANCIA, EDITAR}
 BASE = "/api/ventas-fuera-pdf"
 RANGO = {"desde": "2026-10-01", "hasta": "2026-10-31"}
 MONITOR, LIBRO, CABLE = "7790000000017", "7790000000024", "7790000099999"
@@ -515,7 +516,7 @@ class TestQuitarYConfirmar:
         linea_id = _linea_id(engine, 101, 1)
         assert _put(engine, linea_id, {"costo_unitario": 900, "item_id": 502}).status_code == 200
 
-        response = _client(engine, {SUBIR}).delete(f"{BASE}/lineas/{linea_id}/override")
+        response = _client(engine, {SUBIR, EDITAR}).delete(f"{BASE}/lineas/{linea_id}/override")
 
         assert response.status_code == 200, response.text
         fila = lineas(engine)[(101, 1)]
@@ -597,7 +598,7 @@ class TestPersistenciaL2:
         _subir(engine, monkeypatch, _mundo(monitor_cantidad="3", monitor_precio="3000", monitor_costo="2400"))
         linea_id = _linea_id(engine, 101, 1)
 
-        response = _client(engine, {SUBIR}).post(f"{BASE}/lineas/{linea_id}/override/confirmar")
+        response = _client(engine, {SUBIR, EDITAR}).post(f"{BASE}/lineas/{linea_id}/override/confirmar")
 
         assert response.status_code == 200, response.text
         # 900 x 3 = 2700
@@ -677,3 +678,119 @@ def test_routes_are_registered_in_the_app() -> None:
         "/api/ventas-fuera-pdf/lineas/{linea_id}/override",
         "/api/ventas-fuera-pdf/lineas/{linea_id}/override/confirmar",
     } <= paths
+
+
+class TestEditarCosto:
+    """A manual cost on a PDF line needs `ventas_fuera.editar_costo` on top of subir_pdf, and setting, removing or
+    re-applying it writes an `auditoria` row in the same transaction (owner L0212-gbp-14: "manual edit
+    (permission-gated, logged) is the only way to change a stored cost"). A product fix keeps needing subir_pdf only."""
+
+    SIN_EDITAR = {SUBIR, VER, GANANCIA}
+
+    def _venta(self, engine: Engine, linea_id: int) -> dict:
+        [(empresa, tipo, letra, punto_venta)] = _q(
+            engine,
+            "SELECT o.empresa, o.tipo, o.letra, o.punto_venta FROM ventas_fuera_operaciones o "
+            f"JOIN ventas_fuera_operacion_lineas l ON l.operacion_id = o.id WHERE l.id = {linea_id}",
+        )
+        return {
+            "origen": "linea_pdf",
+            "linea_id": linea_id,
+            "empresa": empresa,
+            "tipo": tipo,
+            "letra": letra,
+            "punto_venta": punto_venta,
+            "numero": 101,
+            "renglon": 1,
+        }
+
+    def _auditoria(self, engine: Engine) -> list:
+        return _q(
+            engine,
+            "SELECT usuario_id, item_id, tipo_accion, valores_anteriores, valores_nuevos, comentario "
+            "FROM auditoria ORDER BY id",
+        )
+
+    def test_a_manual_cost_without_editar_costo_is_403_and_changes_nothing(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        linea_id = _linea_id(engine, 101, 1)
+
+        response = _put(engine, linea_id, {"costo_unitario": 900, "item_id": 502}, self.SIN_EDITAR)
+
+        assert response.status_code == 403
+        fila = lineas(engine)[(101, 1)]
+        assert (fila["precio_costo"], fila["item_id"]) == (Decimal("1600.00"), 501)
+        assert _q(engine, "SELECT COUNT(*) FROM ventas_fuera_linea_overrides") == [(0,)]
+        assert self._auditoria(engine) == []
+
+    def test_removing_or_confirming_a_manual_cost_without_editar_costo_is_403(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        linea_id = _linea_id(engine, 101, 1)
+        assert _put(engine, linea_id, {"costo_unitario": 900}).status_code == 200
+        client = _client(engine, self.SIN_EDITAR)
+
+        assert client.delete(f"{BASE}/lineas/{linea_id}/override").status_code == 403
+        assert client.post(f"{BASE}/lineas/{linea_id}/override/confirmar").status_code == 403
+        assert lineas(engine)[(101, 1)]["precio_costo"] == Decimal("1800.00")
+        assert _q(engine, "SELECT costo_unitario FROM ventas_fuera_linea_overrides") == [(Decimal("900.000000"),)]
+        assert len(self._auditoria(engine)) == 1  # only the PUT that had the permission
+
+    def test_a_product_fix_keeps_needing_only_subir_pdf(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        _subir(engine, monkeypatch)
+        linea_id = _linea_id(engine, 103, 1)
+        client = _client(engine, self.SIN_EDITAR)
+
+        assert client.put(f"{BASE}/lineas/{linea_id}/override", json={"item_id": 502}).status_code == 200
+        assert client.post(f"{BASE}/lineas/{linea_id}/override/confirmar").status_code == 200
+        assert client.delete(f"{BASE}/lineas/{linea_id}/override").status_code == 200
+        assert self._auditoria(engine) == []
+
+    def test_setting_and_removing_a_manual_cost_are_logged_with_the_document_line(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        linea_id = _linea_id(engine, 101, 1)
+        client = _client(engine, TODOS)
+
+        puesto = client.put(
+            f"{BASE}/lineas/{linea_id}/override", json={"costo_unitario": 900, "motivo": "Lista de costos nueva"}
+        )
+        quitado = client.delete(f"{BASE}/lineas/{linea_id}/override")
+
+        assert (puesto.status_code, quitado.status_code) == (200, 200), (puesto.text, quitado.text)
+        venta = self._venta(engine, linea_id)
+        assert self._auditoria(engine) == [
+            (
+                7,
+                501,
+                "VENTAS_FUERA_COSTO_EDITADO",
+                {"venta": venta, "costo_unitario": None, "precio_costo": "1600"},
+                {"venta": venta, "costo_unitario": "900", "precio_costo": "1800"},
+                "Lista de costos nueva",
+            ),
+            (
+                7,
+                501,
+                "VENTAS_FUERA_COSTO_EDITADO",
+                {"venta": venta, "costo_unitario": "900", "precio_costo": "1800"},
+                {"venta": venta, "costo_unitario": None, "precio_costo": "1600"},
+                None,
+            ),
+        ]
+
+    @pytest.mark.parametrize("costo", [0, -5, "abc"])
+    def test_a_rejected_cost_leaves_the_line_unchanged_and_logs_nothing(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch, costo
+    ) -> None:
+        _subir(engine, monkeypatch)
+        linea_id = _linea_id(engine, 101, 1)
+
+        assert _put(engine, linea_id, {"costo_unitario": costo}).status_code == 422
+
+        assert lineas(engine)[(101, 1)]["precio_costo"] == Decimal("1600.00")
+        assert _q(engine, "SELECT COUNT(*) FROM ventas_fuera_linea_overrides") == [(0,)]
+        assert self._auditoria(engine) == []

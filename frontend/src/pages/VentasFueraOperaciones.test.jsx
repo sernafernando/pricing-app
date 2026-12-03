@@ -34,6 +34,7 @@ vi.mock('../contexts/PermisosContext', () => ({
 const LISTADO_URL = '/ventas-fuera-pdf/operaciones/listado';
 const VER = 'ventas_fuera.ver_metricas_pdf';
 const SUBIR = 'ventas_fuera.subir_pdf';
+const EDITAR_COSTO = 'ventas_fuera.editar_costo';
 
 let listado = LISTADO;
 function routeGet(url) {
@@ -46,7 +47,7 @@ function routeGet(url) {
 const listadoCalls = () => api.get.mock.calls.filter(([url]) => url === LISTADO_URL);
 const lastParams = () => listadoCalls().at(-1)[1].params;
 
-async function renderPage(codigos = [VER, SUBIR]) {
+async function renderPage(codigos = [VER, SUBIR, EDITAR_COSTO]) {
   permisos.actuales = new Set(codigos);
   const user = userEvent.setup();
   render(<VentasFueraOperaciones />);
@@ -225,6 +226,18 @@ describe('Operaciones por Fuera: lines of a document', () => {
     expect(within(panel).queryByRole('button', { name: /producto de la línea/ })).not.toBeInTheDocument();
     expect(within(panel).queryByRole('button', { name: /Quitar corrección/ })).not.toBeInTheDocument();
     expect(within(panel).queryByRole('button', { name: /Confirmar/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Operaciones por Fuera: a manual cost needs ventas_fuera.editar_costo', () => {
+  it('without it a line offers no cost edit, and a fix holding a cost can be neither removed nor confirmed', async () => {
+    const user = await renderPage([VER, SUBIR]);
+    const panel = await abrirDocumento(user);
+    expect(within(panel).queryByRole('button', { name: /costo de la línea/ })).not.toBeInTheDocument();
+    expect(within(filaLinea(panel, 2)).getByRole('button', { name: 'Asignar producto de la línea 2' })).toBeInTheDocument();
+    expect(within(filaLinea(panel, 1)).queryByRole('button', { name: /Quitar corrección/ })).not.toBeInTheDocument();
+    expect(within(filaLinea(panel, 3)).queryByRole('button', { name: /Confirmar/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/y corregir el producto\./)).toBeInTheDocument();
   });
 });
 
