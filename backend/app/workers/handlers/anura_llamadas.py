@@ -114,7 +114,13 @@ class AnuraLlamadasHandler:
             return ctx.stop_requested() or self._now() >= ctx.deadline
 
         try:
-            detail = sincronizar(self._session_factory, client, now=self._now(), should_stop=should_stop)
+            detail = sincronizar(
+                self._session_factory,
+                client,
+                now=self._now(),
+                should_stop=should_stop,
+                tiempo_restante=lambda: (ctx.deadline - self._now()).total_seconds(),
+            )
         except AnuraTokenError as exc:
             self._token_rechazado = True
             logger.error("%s: %s; polling stopped until the worker restarts", HANDLER_NAME, exc)

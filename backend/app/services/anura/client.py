@@ -131,12 +131,15 @@ class AnuraClient:
     def close(self) -> None:
         self._http.close()
 
-    def cdrs(self, desde: datetime, hasta: datetime) -> list[dict[str, Any]]:
-        """Every call dialed in [desde, hasta] (Anura's local time, minute precision), as Anura returns them."""
+    def cdrs(self, desde: datetime, hasta: datetime, *, timeout: Optional[float] = None) -> list[dict[str, Any]]:
+        """Every call dialed in [desde, hasta] (Anura's local time, minute precision), as Anura returns them.
+        `timeout` (seconds) bounds each phase of this request (connect, send, each read) below the client's default,
+        so the caller's run budget bounds the wait."""
         params = {"startDate": desde.strftime(FECHA), "endDate": hasta.strftime(FECHA)}
         headers = {"Authorization": f"Bearer {self._tokens.access_token()}"}
+        limite: Any = httpx.USE_CLIENT_DEFAULT if timeout is None else httpx.Timeout(timeout)
         try:
-            response = self._http.get("/tenants/stats/cdrs/", params=params, headers=headers)
+            response = self._http.get("/tenants/stats/cdrs/", params=params, headers=headers, timeout=limite)
         except httpx.HTTPError as exc:
             raise AnuraError("cdrs", kind=type(exc).__name__) from None
         if response.status_code in (401, 403):

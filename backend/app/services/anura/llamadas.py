@@ -12,6 +12,7 @@ kept: no names, no price; a recording only as the `grabada` flag.
 
 from __future__ import annotations
 
+import math
 from contextlib import AbstractContextManager
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Callable, Iterable, Optional, Protocol
@@ -30,12 +31,17 @@ PRIMERA_VENTANA = timedelta(days=1)
 BACKFILL_DIAS_POR_PASADA = 30
 BACKFILL_DIAS_VACIOS = 90
 ESTADOS_ATENDIDA = {"ANSWERED", "ANSWER"}
+# Run budget (gbs note 4 on #2457): no fetch starts with less than MIN_FETCH_SEG left, and each waits at most what
+# is left minus MARGEN_SEG (the store and commit after it), never more than the client's CDRS_TIMEOUT_SEG.
+CDRS_TIMEOUT_SEG = 60.0
+MIN_FETCH_SEG = 10.0
+MARGEN_SEG = 5.0
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
 
 class Client(Protocol):
-    def cdrs(self, desde: datetime, hasta: datetime) -> list[dict[str, Any]]: ...
+    def cdrs(self, desde: datetime, hasta: datetime, *, timeout: Optional[float] = None) -> list[dict[str, Any]]: ...
 
 
 def atendida(estado: Optional[str], segundos_facturados: Optional[int]) -> bool:
@@ -139,16 +145,33 @@ def _leer_estado(session_factory: SessionFactory) -> tuple[Optional[datetime], O
         return estado.reconciliado_hasta, estado.backfill_hasta, estado.backfill_completo_at
 
 
+def _espera(tiempo_restante: Callable[[], float]) -> Optional[float]:
+    """How long the next fetch may wait on Anura, or None when too little of the run's budget is left to start it."""
+    restante = tiempo_restante()
+    if restante < MIN_FETCH_SEG:
+        return None
+    return min(CDRS_TIMEOUT_SEG, restante - MARGEN_SEG)
+
+
 def sincronizar(
-    session_factory: SessionFactory, client: Client, *, now: datetime, should_stop: Callable[[], bool]
+    session_factory: SessionFactory,
+    client: Client,
+    *,
+    now: datetime,
+    should_stop: Callable[[], bool],
+    tiempo_restante: Callable[[], float] = lambda: math.inf,
 ) -> dict[str, Any]:
     """One run: the recent window, then backfill days until the pass limit, a stop request or the history's start.
     Each window commits with its progress, so a stopped run keeps what it read. Anura is always asked with no
-    database connection taken (its timeout is 60 s): the state is read first, then the window fetched, then the
-    state row locked to store it. A backfill day another run already stored ends this run's backfill."""
+    database connection taken: the state is read first, then the window fetched, then the state row locked to store
+    it. A backfill day another run already stored ends this run's backfill. `tiempo_restante` (seconds left of the
+    handler's budget) bounds every wait on Anura (`_espera`), so a run never outlives it."""
+    espera = _espera(tiempo_restante)
+    if espera is None:
+        return {"nuevas": 0, **_avance(session_factory)}
     reconciliado_hasta, _, _ = _leer_estado(session_factory)
     desde = (reconciliado_hasta or now - PRIMERA_VENTANA) - SOLAPE
-    recientes = client.cdrs(_local(desde), _local(now))
+    recientes = client.cdrs(_local(desde), _local(now), timeout=espera)
     with session_factory() as db:
         estado = _estado(db)
         nuevas = guardar(db, recientes)
@@ -162,8 +185,13 @@ def sincronizar(
         _, backfill_hasta, completo = _leer_estado(session_factory)
         if completo:
             break
+        espera = _espera(tiempo_restante)
+        if espera is None:
+            break
         dia: date = (backfill_hasta or now.astimezone(ART).date()) - timedelta(days=1)
-        cdrs = client.cdrs(datetime.combine(dia, time.min), datetime.combine(dia + timedelta(days=1), time.min))
+        cdrs = client.cdrs(
+            datetime.combine(dia, time.min), datetime.combine(dia + timedelta(days=1), time.min), timeout=espera
+        )
         with session_factory() as db:
             estado = _estado(db)
             if estado.backfill_completo_at is not None or estado.backfill_hasta != backfill_hasta:
@@ -177,10 +205,13 @@ def sincronizar(
             estado.actualizado_at = now
             db.commit()
 
-    with session_factory() as db:
-        estado = db.get(AnuraSyncEstado, 1)
-        return {
-            "nuevas": nuevas,
-            "backfill_hasta": estado.backfill_hasta.isoformat() if estado.backfill_hasta else None,
-            "backfill_completo": estado.backfill_completo_at is not None,
-        }
+    return {"nuevas": nuevas, **_avance(session_factory)}
+
+
+def _avance(session_factory: SessionFactory) -> dict[str, Any]:
+    """Where the backfill is, for the run's detail."""
+    _, backfill_hasta, completo = _leer_estado(session_factory)
+    return {
+        "backfill_hasta": backfill_hasta.isoformat() if backfill_hasta else None,
+        "backfill_completo": completo is not None,
+    }

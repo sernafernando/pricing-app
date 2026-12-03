@@ -166,14 +166,17 @@ class FakeClient:
     def __init__(self, por_dia: dict[date, list[dict[str, Any]]]) -> None:
         self.por_dia = por_dia
         self.ventanas: list[tuple[datetime, datetime]] = []
+        self.timeouts: list[float | None] = []
 
-    def cdrs(self, desde: datetime, hasta: datetime) -> list[dict[str, Any]]:
+    def cdrs(self, desde: datetime, hasta: datetime, *, timeout: float | None = None) -> list[dict[str, Any]]:
         self.ventanas.append((desde, hasta))
+        self.timeouts.append(timeout)
         return [c for dia, cs in self.por_dia.items() if desde.date() <= dia < hasta.date() for c in cs]
 
 
-def _sync(pg: Engine, client: FakeClient, now: datetime = NOW, stop=lambda: False) -> dict[str, Any]:
-    return llamadas.sincronizar(_factory(pg), client, now=now, should_stop=stop)
+def _sync(pg: Engine, client: FakeClient, now: datetime = NOW, stop=lambda: False, restante=None) -> dict[str, Any]:
+    extra = {} if restante is None else {"tiempo_restante": restante}
+    return llamadas.sincronizar(_factory(pg), client, now=now, should_stop=stop, **extra)
 
 
 @pytest.mark.postgres
@@ -183,9 +186,9 @@ def test_anura_is_never_awaited_holding_a_database_connection(pg: Engine, monkey
     tomadas: list[int] = []
 
     class Espia(FakeClient):
-        def cdrs(self, desde: datetime, hasta: datetime) -> list[dict[str, Any]]:
+        def cdrs(self, desde: datetime, hasta: datetime, **kwargs: Any) -> list[dict[str, Any]]:
             tomadas.append(pg.pool.checkedout())
-            return super().cdrs(desde, hasta)
+            return super().cdrs(desde, hasta, **kwargs)
 
     client = Espia({date(2026, 12, 1): [cdr(10, dialTime="2026-12-01T09:00:00-03:00")]})
     detail = _sync(pg, client)
@@ -264,3 +267,28 @@ def test_a_stop_request_ends_the_backfill_between_days_and_keeps_its_progress(pg
 
     assert len(client.ventanas) == 2  # recent window + one backfill day
     assert _estado(pg)["backfill_hasta"] == date(2026, 12, 2)
+
+
+@pytest.mark.postgres
+def test_every_wait_on_anura_fits_the_handler_budget(pg: Engine, monkeypatch) -> None:
+    # gbs note 4 on #2457: a run never outlives the handler's 240 s. Each fetch waits at most what is left minus a
+    # margin (and never more than the client's 60 s), and none starts with less than the minimum left.
+    monkeypatch.setattr(llamadas, "BACKFILL_DIAS_POR_PASADA", 10)
+    client = FakeClient({})
+    restantes = iter([200.0, 100.0, 20.0, 5.0])
+
+    _sync(pg, client, restante=lambda: next(restantes, 0.0))
+
+    assert client.timeouts == [60.0, 60.0, 20.0 - llamadas.MARGEN_SEG]
+    assert _estado(pg)["backfill_hasta"] == date(2026, 12, 1)
+
+
+@pytest.mark.postgres
+def test_a_run_without_time_left_asks_nothing(pg: Engine) -> None:
+    client = FakeClient({})
+
+    detail = _sync(pg, client, restante=lambda: llamadas.MIN_FETCH_SEG - 1)
+
+    assert client.ventanas == []
+    assert _estado(pg) is None
+    assert detail["nuevas"] == 0

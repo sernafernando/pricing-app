@@ -32,7 +32,8 @@ def _handler(monkeypatch, outcomes: list, alerts: list[str]) -> AnuraLlamadasHan
     monkeypatch.setattr(module, "settings", CONFIGURED)
     monkeypatch.setattr(module, "send_to_owner", lambda message: alerts.append(message) or "sent")
 
-    def fake_sync(session_factory, client, *, now, should_stop):
+    def fake_sync(session_factory, client, *, now, should_stop, tiempo_restante):
+        assert tiempo_restante() == 240.0  # the handler budget left, from its deadline
         outcome = outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome

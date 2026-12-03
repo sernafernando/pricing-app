@@ -180,6 +180,19 @@ def _api(requests: list[httpx.Request], response: httpx.Response) -> httpx.MockT
     return httpx.MockTransport(handler)
 
 
+def test_cdrs_waits_at_most_the_given_timeout() -> None:
+    # gbs note 4 on #2457: the handler's budget bounds every wait on Anura, below the client's 60 s default.
+    requests: list[httpx.Request] = []
+    client = AnuraClient("https://api.test/GCAPI/rest", FakeTokens(), transport=_api(requests, httpx.Response(204)))
+
+    client.cdrs(datetime(2026, 12, 2), datetime(2026, 12, 3), timeout=7.5)
+    client.cdrs(datetime(2026, 12, 2), datetime(2026, 12, 3))
+
+    limitado, normal = (r.extensions["timeout"] for r in requests)
+    assert set(limitado.values()) == {7.5}
+    assert set(normal.values()) == {60.0}
+
+
 def test_cdrs_is_one_get_with_the_window_and_the_bearer_token() -> None:
     requests: list[httpx.Request] = []
     rows = [{"id": 1, "direction": "IN"}]
