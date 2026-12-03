@@ -62,13 +62,16 @@ def test_chains_after_the_fuera_cost_permission() -> None:
     assert "Merge order: #2458 (ventas_editar_costo_permiso) -> this one." in module.__doc__
 
 
-def test_its_parent_exists_in_the_tree_and_it_is_the_only_head() -> None:
+def test_its_parent_exists_in_the_tree_and_it_is_on_the_single_head_line() -> None:
     # gbs on #2457: a renamed or missing parent must fail here, not at deploy. Alembic builds the whole revision map,
-    # so a down_revision no file declares raises; and a stale parent would leave two heads.
+    # so a down_revision no file declares raises; and a stale parent would leave two heads. A later migration
+    # (20261213_whatsapp_vinculos) chains on this one, so it is an ancestor of the single head, not the head itself.
     script = ScriptDirectory(os.path.join(_BACKEND, "alembic"))
     parent = script.get_revision(_module().down_revision)
     assert parent is not None and parent.revision == _module().down_revision
-    assert script.get_heads() == [_REVISION]
+    heads = script.get_heads()
+    assert len(heads) == 1
+    assert _REVISION in {r.revision for r in script.walk_revisions("base", heads[0])}
 
 
 @pytest.mark.postgres
