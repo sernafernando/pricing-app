@@ -28,9 +28,9 @@ from app.services.clientes_busqueda import condicion_busqueda
 from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
 
 Filtro = Literal["mios", "sin_responder", "por_vincular", "internos"]
-FILTROS: Tuple[str, ...] = ("mios", "sin_responder", "por_vincular", "internos")
 SIN_RESPONDER = timedelta(hours=1)  # owner design 01: "pasó más de 1 h" (business hours: a later refinement)
 LARGO_VISTA = 160  # characters of the last message shown in the list
+OTROS_CHATS = 20  # the customer's other chats shown in the chat detail
 
 C = WhatsappChat
 M = WhatsappMessage
@@ -133,19 +133,30 @@ def _condiciones(estado, sm_id, sm_usuario: Optional[int], ahora: datetime) -> D
     }
 
 
-def _desde():
-    """The chats with their phone, linked customer and the customer's Pricing vendedor (1:1 chats with a number)."""
-    ultimo_id = (
-        select(M.id).where(M.chat_id == C.id).order_by(M.ts.desc(), M.id.desc()).limit(1).correlate(C).scalar_subquery()
-    )
-    return lambda consulta: (
-        consulta.select_from(C)
-        .join(P, P.id == C.phone_id)
-        .outerjoin(Cu, and_(Cu.comp_id == COMP_ID, Cu.cust_id == C.cust_id))
-        .outerjoin(Cv, Cv.cust_id == C.cust_id)
-        .outerjoin(M, M.id == ultimo_id)
-        .where(C.is_group.is_(False), C.peer_phone.isnot(None))
-    )
+def _desde(con_ultimo: bool = True):
+    """The chats with their phone, linked customer and the customer's Pricing vendedor (1:1 chats with a number),
+    plus the chat's last message when `con_ultimo` (counting needs no message)."""
+
+    def desde(consulta):
+        consulta = (
+            consulta.select_from(C)
+            .join(P, P.id == C.phone_id)
+            .outerjoin(Cu, and_(Cu.comp_id == COMP_ID, Cu.cust_id == C.cust_id))
+            .outerjoin(Cv, Cv.cust_id == C.cust_id)
+        )
+        if con_ultimo:
+            ultimo_id = (
+                select(M.id)
+                .where(M.chat_id == C.id)
+                .order_by(M.ts.desc(), M.id.desc())
+                .limit(1)
+                .correlate(C)
+                .scalar_subquery()
+            )
+            consulta = consulta.outerjoin(M, M.id == ultimo_id)
+        return consulta.where(C.is_group.is_(False), C.peer_phone.isnot(None))
+
+    return desde
 
 
 def _busqueda_bandeja(q: Optional[str]):
@@ -175,7 +186,7 @@ def listar_chats(
     estado, _, _, _ = columnas_estado()
     sm_id, _ = _vendedor_sql()
     condiciones = _condiciones(estado, sm_id, sm_usuario, ahora)
-    desde = _desde()
+    desde = _desde(con_ultimo=False)  # counting needs no last message
 
     en_linea = [P.id == phone_id] if phone_id else []
     conteos_row = db.execute(
@@ -267,7 +278,8 @@ def _ultimo(r) -> Ultimo:
 
 def chat(db: Session, chat_id: int, ahora: Optional[datetime] = None) -> Tuple[ChatBandeja, List[ChatBandeja]]:
     """One inbox chat and the customer's other chats (design 01 "Otros chats de este cliente"): the same linked
-    customer on any line, or the same number on another line. 404 when it is not an inbox chat."""
+    customer on any line, or the same number on another line, newest first and at most `OTROS_CHATS`. 404 when it
+    is not an inbox chat."""
     ahora = ahora or datetime.now(timezone.utc)
     encontrado = _chats(db, [C.id == chat_id], ahora)
     if not encontrado:
@@ -276,7 +288,7 @@ def chat(db: Session, chat_id: int, ahora: Optional[datetime] = None) -> Tuple[C
     mismo = [C.peer_phone == actual.telefono]
     if actual.cust_id is not None:
         mismo.append(C.cust_id == actual.cust_id)
-    return actual, _chats(db, [C.id != chat_id, or_(*mismo)], ahora)
+    return actual, _chats(db, [C.id != chat_id, or_(*mismo)], ahora, limit=OTROS_CHATS)
 
 
 def mensajes(db: Session, chat_id: int, *, antes_de: Optional[int], limit: int) -> Tuple[List[Mensaje], bool]:
