@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import chipStyles from '../kit/FacetChips.module.css';
 import listStyles from '../shared/ProductFiltersPanel.module.css';
+import { SearchInput } from '../shared/ProductFiltersPanel';
 import styles from './VendedorFilter.module.css';
 
-// How many salespeople get a chip of their own on Por fuera (approved mockup 2); the rest go in "Otro".
-const TOP_CHIPS = 3;
 const INT_FORMAT = new Intl.NumberFormat('es-AR');
 // GBP prints the salesperson on documents cut to this many characters: the board lists those cut names, while an
 // upload's "Ver métricas" link carries the report header's full name (backend LARGO_VENDEDOR_IMPRESO).
@@ -19,92 +17,79 @@ function comoOpcion(name, options) {
 
 const conCuenta = (name, counts) => (counts?.[name] == null ? name : `${name} · ${INT_FORMAT.format(counts[name])}`);
 
-/** "Vendedora Uno · 96" -- the " · " kept for the accessible name and hidden on screen, like FacetChips. */
-function Name({ name, count }) {
-  if (count === undefined || count === null) return name;
-  return (
-    <>
-      <span>{name}</span> <span className={chipStyles.srOnly}>·</span>{' '}
-      <span className={chipStyles.count}>{INT_FORMAT.format(count)}</span>
-    </>
-  );
-}
-
-/** The top salespeople by documents (ties and missing counts keep the board's order), the chosen ones always among
- * them. */
-function topNames(options, counts, elegidos) {
-  const ranked = counts
-    ? options
-        .map((name, index) => ({ name, index, n: counts[name] ?? 0 }))
-        .sort((a, b) => b.n - a.n || a.index - b.index)
-        .map(({ name }) => name)
-    : options;
-  const top = ranked.slice(0, TOP_CHIPS);
-  for (const name of elegidos) if (!top.includes(name)) top.push(name);
-  return top;
-}
-
-/** A button that opens a checklist of `names` with a search, like the Marca filter (`ProductFiltersPanel`). */
-function Checklist({ label, ariaLabel, names, counts, elegidos, onToggle, onClear, compact, alignEnd = false }) {
+/**
+ * The ventas por fuera salesperson filter, built on the Marca filter (`ProductFiltersPanel`; metricas-vendedor-scope
+ * S1): one button with a badge of how many are chosen, opening the checklist of salespeople (`facets.vendedores`,
+ * narrowed by the empresa chosen) with their documents (`counts`, `facets.vendedor_documentos`), the Marca search,
+ * "Limpiar filtros (n)", and closing on Escape or a click outside. The same on Por fuera and Todo. `value` is the list
+ * chosen (a plain name, from an old link, is a list of one; a full name stands for the board's 12-character cut);
+ * `onChange` gets the new list ([] = all).
+ */
+export default function VendedorFilter({ options = [], counts, value = [], onChange }) {
   const [abierto, setAbierto] = useState(false);
   const [busqueda, setBusqueda] = useState('');
   const ref = useRef(null);
+  const abiertoRef = useRef(abierto);
+  abiertoRef.current = abierto;
+
   useEffect(() => {
     if (!abierto) return undefined;
     const fuera = (event) => {
       if (ref.current && !ref.current.contains(event.target)) setAbierto(false);
     };
+    document.addEventListener('mousedown', fuera);
+    return () => document.removeEventListener('mousedown', fuera);
+  }, [abierto]);
+  // Registered once, like the Marca filter's: preventDefault tells a host screen's own Escape handler to stand down.
+  useEffect(() => {
     const escape = (event) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || !abiertoRef.current) return;
       event.preventDefault();
       setAbierto(false);
     };
-    document.addEventListener('mousedown', fuera);
     window.addEventListener('keydown', escape);
-    return () => {
-      document.removeEventListener('mousedown', fuera);
-      window.removeEventListener('keydown', escape);
-    };
-  }, [abierto]);
-  const marcados = names.filter((name) => elegidos.includes(name));
+    return () => window.removeEventListener('keydown', escape);
+  }, []);
+
+  const elegidos = [
+    ...new Set((Array.isArray(value) ? value : [value]).filter(Boolean).map((name) => comoOpcion(name, options))),
+  ];
+  const toggle = (name) => onChange(elegidos.includes(name) ? elegidos.filter((n) => n !== name) : [...elegidos, name]);
+  // A salesperson chosen from a link that the period does not list stays in the list, ticked.
+  const names = [...elegidos.filter((name) => !options.includes(name)), ...options];
   const buscada = busqueda.trim().toLowerCase();
   const visibles = buscada ? names.filter((name) => name.toLowerCase().includes(buscada)) : names;
+  const resumen =
+    elegidos.length === 0 ? 'Todos los vendedores' : elegidos.length === 1 ? elegidos[0] : `${elegidos.length} vendedores`;
+
   return (
     <div className={listStyles.panel} ref={ref}>
       <button
         type="button"
-        className={`${listStyles.filterButton} ${compact ? listStyles.compact : ''} ${marcados.length ? listStyles.filterButtonActive : ''}`}
-        aria-label={ariaLabel}
+        className={`${listStyles.filterButton} ${elegidos.length ? listStyles.filterButtonActive : ''}`}
+        data-filter="vendedores"
+        aria-label={`Vendedor: ${resumen}`}
         aria-expanded={abierto}
         onClick={() => setAbierto((open) => !open)}
       >
-        {label}
-        {compact && marcados.length > 0 && <span className={listStyles.filterBadge}>{marcados.length}</span>}
+        Vendedor
+        {elegidos.length > 0 && <span className={listStyles.filterBadge}>{elegidos.length}</span>}
       </button>
       {abierto && (
-        <div className={`${listStyles.dropdown} ${styles.dropdown} ${alignEnd ? styles.alignEnd : ''}`}>
+        <div className={`${listStyles.dropdown} ${styles.dropdown}`}>
           <div className={listStyles.dropdownHeaderRow}>
             <h3>Vendedores</h3>
             {elegidos.length > 0 && (
-              <button type="button" className={listStyles.clearButton} onClick={onClear}>
-                Limpiar ({elegidos.length})
+              <button type="button" className={listStyles.clearButton} onClick={() => onChange([])}>
+                Limpiar filtros ({elegidos.length})
               </button>
             )}
           </div>
-          <div className={listStyles.searchWrap} data-filter-search>
-            <input
-              type="text"
-              placeholder="Buscar vendedor..."
-              value={busqueda}
-              onChange={(event) => setBusqueda(event.target.value)}
-              // Opening the list is asking to search it, like the Marca filter.
-              autoFocus
-            />
-          </div>
+          <SearchInput placeholder="Buscar vendedor..." value={busqueda} onChange={setBusqueda} />
           <div className={listStyles.content}>
             {visibles.map((name) => (
               <label key={name} className={`${listStyles.item} ${elegidos.includes(name) ? listStyles.itemSelected : ''}`}>
-                <input type="checkbox" checked={elegidos.includes(name)} onChange={() => onToggle(name)} />
+                <input type="checkbox" checked={elegidos.includes(name)} onChange={() => toggle(name)} />
                 <span>{conCuenta(name, counts)}</span>
               </label>
             ))}
@@ -112,74 +97,5 @@ function Checklist({ label, ariaLabel, names, counts, elegidos, onToggle, onClea
         </div>
       )}
     </div>
-  );
-}
-
-/**
- * The ventas por fuera salesperson filter (vpf-metricas-canal-fe, approved mockups 1 and 2; several at once,
- * vpf-vendedores-multi L1): all salespeople or any set of them (`facets.vendedores`, narrowed by the empresa chosen).
- * `chips` (Por fuera) shows "Todos" and the salespeople with most documents (`counts`, `facets.vendedor_documentos`) as
- * chips with their counts, each adding or removing its salesperson, the rest in "Otro" (a checklist); `select` (Todo)
- * is one button with the checklist. `value` is the list chosen (a plain name, from an old link, is a list of one);
- * `onChange` gets the new list ([] = Todos). A full name a link carries stands for the board's cut option.
- */
-export default function VendedorFilter({ options = [], counts, value = [], onChange, variant = 'select' }) {
-  const elegidos = [...new Set((Array.isArray(value) ? value : [value]).filter(Boolean).map((name) => comoOpcion(name, options)))];
-  const toggle = (name) => onChange(elegidos.includes(name) ? elegidos.filter((n) => n !== name) : [...elegidos, name]);
-  const clear = () => onChange([]);
-  if (variant === 'chips') {
-    const top = topNames(options, counts, elegidos);
-    const others = options.filter((name) => !top.includes(name));
-    return (
-      <div className={chipStyles.row} role="group" aria-label="Vendedores">
-        <button
-          type="button"
-          className={`${chipStyles.chip} ${elegidos.length === 0 ? chipStyles.chipActive : ''}`}
-          aria-pressed={elegidos.length === 0}
-          onClick={clear}
-        >
-          Todos
-        </button>
-        {top.map((name) => (
-          <button
-            key={name}
-            type="button"
-            className={`${chipStyles.chip} ${elegidos.includes(name) ? chipStyles.chipActive : ''}`}
-            aria-pressed={elegidos.includes(name)}
-            onClick={() => toggle(name)}
-          >
-            <Name name={name} count={counts?.[name]} />
-          </button>
-        ))}
-        {others.length > 0 && (
-          <Checklist
-            label="Otro"
-            ariaLabel="Otro"
-            alignEnd
-            names={others}
-            counts={counts}
-            elegidos={elegidos}
-            onToggle={toggle}
-            onClear={clear}
-            compact
-          />
-        )}
-      </div>
-    );
-  }
-  // A salesperson chosen from a link that the period does not list stays in the list, ticked.
-  const names = [...elegidos.filter((name) => !options.includes(name)), ...options];
-  const resumen =
-    elegidos.length === 0 ? 'Todos los vendedores' : elegidos.length === 1 ? elegidos[0] : `${elegidos.length} vendedores`;
-  return (
-    <Checklist
-      label={resumen}
-      ariaLabel={`Vendedor: ${resumen}`}
-      names={names}
-      counts={counts}
-      elegidos={elegidos}
-      onToggle={toggle}
-      onClear={clear}
-    />
   );
 }

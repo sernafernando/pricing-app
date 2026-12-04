@@ -1,3 +1,5 @@
+import hmac
+
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session, joinedload, raiseload
@@ -13,6 +15,11 @@ security = HTTPBearer()
 security_optional = HTTPBearer(auto_error=False)
 
 LOCALHOST_IPS = {"127.0.0.1", "::1", "localhost"}
+INTERNAL_TOKEN_HEADER = "X-Internal-Token"
+# Headers a reverse proxy (nginx, cloudflared) adds to what it forwards: such a request came from outside, whatever
+# its peer address says (in production every internet request reaches uvicorn from nginx on localhost).
+_PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded", "via")
+_PROXY_HEADER_PREFIXES = ("cf-",)
 
 
 def get_current_user(
@@ -256,37 +263,29 @@ def get_current_pricing_manager(current_user: Usuario = Depends(get_current_user
     return current_user
 
 
-def get_user_or_localhost(
-    request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_optional),
-    db: Session = Depends(get_async_db),
-) -> Optional[Usuario]:
-    """
-    Permite acceso sin auth desde localhost (scripts internos/crons).
-    Desde cualquier otra IP, requiere JWT válido.
+def _token_interno_valido(esperado: Optional[str], recibido: Optional[str]) -> bool:
+    """True when the internal service token is configured and `recibido` matches it (constant-time compare)."""
+    if not esperado or not recibido:
+        return False
+    return hmac.compare_digest(esperado.encode(), recibido.encode())
 
-    Retorna el Usuario autenticado o None si es localhost sin token.
+
+def _viene_del_proxy(request: Request) -> bool:
+    return any(name in _PROXY_HEADERS or name.startswith(_PROXY_HEADER_PREFIXES) for name in request.headers.keys())
+
+
+def es_servicio_interno(request: Request) -> bool:
+    """A script or cron of this host: a direct localhost connection (no proxy header) carrying the internal token.
+
+    The peer address alone proves nothing: nginx is on localhost too, so every internet request has one.
     """
     client_ip = request.client.host if request.client else None
+    if client_ip not in LOCALHOST_IPS or _viene_del_proxy(request):
+        return False
+    return _token_interno_valido(settings.INTERNAL_SERVICE_TOKEN, request.headers.get(INTERNAL_TOKEN_HEADER))
 
-    if client_ip in LOCALHOST_IPS:
-        # Localhost: si trae token lo validamos, si no, pasá igual
-        if credentials:
-            payload = decode_token(credentials.credentials)
-            if payload:
-                username: str = payload.get("sub")
-                if username:
-                    usuario = (
-                        db.query(Usuario).filter((Usuario.username == username) | (Usuario.email == username)).first()
-                    )
-                    if usuario and usuario.activo:
-                        return usuario
-        return None
 
-    # No es localhost: JWT obligatorio
-    if not credentials:
-        raise api_error(401, ErrorCode.MISSING_TOKEN, "Token requerido")
-
+def _usuario_del_token(credentials: HTTPAuthorizationCredentials, db: Session) -> Usuario:
     payload = decode_token(credentials.credentials)
     if payload is None:
         raise api_error(401, ErrorCode.INVALID_TOKEN, "Token inválido o expirado")
@@ -306,27 +305,34 @@ def get_user_or_localhost(
     return usuario
 
 
+def get_user_or_localhost(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_optional),
+    db: Session = Depends(get_async_db),
+) -> Optional[Usuario]:
+    """
+    A logged-in user (valid JWT), or None for an internal script/cron (`es_servicio_interno`: direct localhost
+    connection with the `X-Internal-Token` secret). Anything else is 401.
+    """
+    if credentials:
+        return _usuario_del_token(credentials, db)
+    if es_servicio_interno(request):
+        return None
+    raise api_error(401, ErrorCode.MISSING_TOKEN, "Token requerido")
+
+
 def get_admin_or_localhost(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_optional),
     db: Session = Depends(get_async_db),
 ) -> Optional[Usuario]:
     """
-    Permite acceso sin auth desde localhost (scripts internos/crons).
-    Desde cualquier otra IP, requiere JWT válido con rol admin.
-
-    Retorna el Usuario admin autenticado o None si es localhost sin token.
+    An admin (valid JWT with an admin role), or None for an internal script/cron (see `get_user_or_localhost`).
     """
     usuario = get_user_or_localhost(request, credentials, db)
-
-    # Localhost sin token: pasá
     if usuario is None:
-        client_ip = request.client.host if request.client else None
-        if client_ip in LOCALHOST_IPS:
-            return None
-        raise api_error(401, ErrorCode.MISSING_TOKEN, "Token requerido")
+        return None
 
-    # Con usuario: verificar que sea admin
     if usuario.rol not in [RolUsuario.ADMIN, RolUsuario.SUPERADMIN]:
         raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, "Solo administradores pueden realizar esta acción")
 

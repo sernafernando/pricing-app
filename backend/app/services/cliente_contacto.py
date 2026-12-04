@@ -258,8 +258,9 @@ def agregar_contacto(
     return contacto
 
 
-def borrar_contacto(db: Session, cust_id: int, contacto_id: int, usuario_id: int) -> None:
-    """Remove one of our contacts of the customer (kept as removed). GBP's cannot be removed here. Audited. Commits."""
+def borrar_contacto(db: Session, cust_id: int, contacto_id: int, usuario_id: int, commit: bool = True) -> None:
+    """Remove one of our contacts of the customer (kept as removed). GBP's cannot be removed here. Audited. Commits,
+    unless `commit` is False (a caller's larger change, e.g. undoing a WhatsApp link)."""
     cliente_existente(db, cust_id)
     contacto = db.scalar(
         select(ClienteContacto).where(
@@ -287,7 +288,8 @@ def borrar_contacto(db: Session, cust_id: int, contacto_id: int, usuario_id: int
         {"contacto_id": contacto.id, "tipo": contacto.tipo, "valor": contacto.valor, "fuente": contacto.fuente},
         None,
     )
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def asignar_vendedor(db: Session, cust_id: int, sm_id: Optional[int], usuario_id: int) -> None:
