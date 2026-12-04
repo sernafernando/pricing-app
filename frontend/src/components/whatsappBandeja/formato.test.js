@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cuando, dia, espera, iniciales, tamano, telefono, titulo } from './formato';
+import { cuando, dia, espera, iniciales, partes, tamano, telefono, titulo } from './formato';
 
 // 2026-12-03 15:00 in Buenos Aires (UTC-3).
 const AHORA = new Date('2026-12-03T18:00:00Z');
@@ -38,5 +38,23 @@ describe('whatsappBandeja/formato', () => {
     expect(iniciales({ nombre: null, cliente: null })).toBe('');
     expect(tamano(188416)).toBe('184 KB');
     expect(tamano(3 * 1024 * 1024)).toBe('3,0 MB');
+  });
+
+  it('splits http(s) links out of a text, leaving the closing punctuation and other schemes as text', () => {
+    expect(partes('Mirá https://ejemplo.test/a?b=1, y http://otro.test.')).toEqual([
+      { texto: 'Mirá ' },
+      { url: 'https://ejemplo.test/a?b=1' },
+      { texto: ', y ' },
+      { url: 'http://otro.test' },
+      { texto: '.' },
+    ]);
+    expect(partes('(ver https://es.wikipedia.test/wiki/Fuente_(electricidad)).')).toEqual([
+      { texto: '(ver ' },
+      { url: 'https://es.wikipedia.test/wiki/Fuente_(electricidad)' },
+      { texto: ').' },
+    ]);
+    expect(partes('javascript:alert(1) data:text/html,x www.sin-esquema.test')).toEqual([
+      { texto: 'javascript:alert(1) data:text/html,x www.sin-esquema.test' },
+    ]);
   });
 });

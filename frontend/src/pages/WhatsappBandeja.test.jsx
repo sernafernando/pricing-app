@@ -69,7 +69,7 @@ const mensaje = (extra) => ({
   ...extra,
 });
 const MENSAJES = [
-  mensaje({ id: 10, ts: '2026-11-27T19:05:00Z', texto: '¿Me pasás la factura?' }),
+  mensaje({ id: 10, ts: '2026-11-27T19:05:00Z', texto: '¿Me pasás la factura? Está en https://tienda.test/f/12.' }),
   mensaje({ id: 11, ts: '2026-11-27T19:12:00Z', de_mi: true, ack: 3, tipo: 'document', tiene_media: true, media_tipo: 'application/pdf', media_bytes: 188416, texto: 'Ahí va' }),
   mensaje({ id: 12, ts: '2026-11-27T19:14:00Z', texto: 'Gracias', cita: { de_mi: true, texto: 'Ahí va' }, editado: true }),
   mensaje({ id: 13, ts: '2026-11-27T19:20:00Z', eliminado: true }),
@@ -146,11 +146,20 @@ describe('WhatsappBandeja', () => {
     expect(await within(conv).findByRole('heading', { name: 'Martín · Electricidad Quiroga SRL' })).toBeInTheDocument();
     expect(within(conv).getByText(/de noviembre/)).toBeInTheDocument();
     expect(within(conv).getByText('Documento PDF')).toBeInTheDocument();
-    expect(within(conv).getByText('184 KB · no se guarda en Pricing')).toBeInTheDocument();
+    expect(within(conv).getByText('184 KB')).toBeInTheDocument();
     expect(within(conv).getByLabelText('Leído')).toBeInTheDocument();
     expect(within(conv).getByText('Vos')).toBeInTheDocument();
     expect(within(conv).getByText('editado')).toBeInTheDocument();
     expect(within(conv).getByText('Mensaje eliminado')).toBeInTheDocument();
+    const enlace = within(conv).getByRole('link', { name: 'https://tienda.test/f/12' });
+    expect(enlace).toHaveAttribute('href', 'https://tienda.test/f/12');
+    expect(enlace).toHaveAttribute('target', '_blank');
+    expect(enlace).toHaveAttribute('rel', 'noopener noreferrer');
+    const escribir = vi.fn().mockResolvedValue();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: escribir }, configurable: true });
+    await user.click(within(conv).getByRole('button', { name: 'Copiar enlace https://tienda.test/f/12' }));
+    expect(escribir).toHaveBeenCalledWith('https://tienda.test/f/12');
+    expect(await within(conv).findByRole('button', { name: 'Enlace copiado' })).toBeInTheDocument();
     expect(within(conv).getByRole('textbox', { name: 'Responder' })).toBeDisabled();
     expect(within(conv).getByRole('button', { name: 'Enviar' })).toBeDisabled();
     expect(within(conv).getByText(/se habilita en la próxima entrega/)).toBeInTheDocument();

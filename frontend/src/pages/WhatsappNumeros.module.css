@@ -5,8 +5,6 @@
   flex-direction: column;
   gap: var(--space-3, 12px);
   width: 100%;
-  max-width: 1240px;
-  margin: 0 auto;
   padding: var(--space-6, 24px) var(--space-6, 24px) 40px;
 }
 
@@ -248,8 +246,13 @@
   color: var(--tone-purple-fg);
 }
 
+/* The actions cell must be able to give width BACK to the field beside it.
+   Without wrapping, the cell keeps its two buttons on one line, the table
+   shrinks it below that width, and `justify-content: flex-end` overflows the
+   buttons to the left — right on top of the label input (owner report, 390px). */
 .acciones {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
   white-space: nowrap;

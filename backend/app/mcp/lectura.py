@@ -501,6 +501,243 @@ LECTURA.update(
 )
 
 
+# Ventas / Métricas (Appendix A). Ventas por fuera ML, Tienda Nube and their rentabilidad tabs stay pending:
+# they mask ganancia only in the UI (see lectura_pendientes).
+# The TN tab of /items-sin-mla: page gate + tab gate (App.jsx:170, ItemsSinMLA.jsx:2225).
+_TN_TAB = ("admin.ver_items_sin_mla", "admin.ver_tn_reconciliacion")
+LECTURA.update(
+    {
+        "dashboard_tplink_metricas_generales": Entrada(
+            "/api/dashboard-tplink/metricas-generales",
+            "Ventas y métricas",
+            "Get Metricas Generales Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_operaciones": Entrada(
+            "/api/dashboard-tplink/operaciones",
+            "Ventas y métricas",
+            "Get Operaciones Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_por_categoria": Entrada(
+            "/api/dashboard-tplink/por-categoria",
+            "Ventas y métricas",
+            "Get Ventas Por Categoria Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_por_dia": Entrada(
+            "/api/dashboard-tplink/por-dia",
+            "Ventas y métricas",
+            "Get Ventas Por Dia Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_stock": Entrada(
+            "/api/dashboard-tplink/stock",
+            "Ventas y métricas",
+            "Get Stock Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_top_productos": Entrada(
+            "/api/dashboard-tplink/top-productos",
+            "Ventas y métricas",
+            "Get Top Productos Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_categorias_disponibles": Entrada(
+            "/api/dashboard-tplink/categorias-disponibles",
+            "Ventas y métricas",
+            "Get Categorias Disponibles Tplink",
+            ("dashboard_tplink.ver",),
+        ),
+        "dashboard_tplink_por_logistica": Entrada(
+            "/api/dashboard-tplink/por-logistica",
+            "Ventas y métricas",
+            "Get Ventas Por Logistica Tplink",
+            ("dashboard_tplink.ver",),
+        ),
+        "ventas_fuera_pdf_alcances": Entrada(
+            "/api/ventas-fuera-pdf/alcances",
+            "Ventas y métricas",
+            "Alcances",
+            ("ventas_fuera.subir_pdf", "ventas_fuera.ver_metricas_pdf"),
+        ),
+        "ventas_fuera_pdf_sin_producto_resumen": Entrada(
+            "/api/ventas-fuera-pdf/sin-producto/resumen",
+            "Ventas y métricas",
+            "Resumen Sin Producto",
+            ("ventas_fuera.ver_metricas_pdf",),
+        ),
+        # backend: body admin.gestionar_tn_reconcile_banlist. screen: /items-sin-mla (admin.ver_items_sin_mla,
+        # App.jsx:170) > TN tab (admin.ver_tn_reconciliacion, ItemsSinMLA.jsx:2225) > banlist (TiendaNubeReconcile.jsx:94).
+        "tienda_nube_reconcile_baneados": Entrada(
+            "/api/tienda-nube-reconcile/baneados",
+            "Ventas y métricas",
+            "Get Banlist",
+            ("admin.gestionar_tn_reconcile_banlist",),
+            requiere=_TN_TAB,
+        ),
+        # backend: body admin.gestionar_tn_publicacion. screen: the same TN tab > publish modal (useCategoryPicker.js:140).
+        "tienda_nube_reconcile_categorias": Entrada(
+            "/api/tienda-nube-reconcile/categorias",
+            "Ventas y métricas",
+            "Buscar Categorias",
+            ("admin.gestionar_tn_publicacion",),
+            requiere=_TN_TAB,
+        ),
+        # backend: login only. screen: /perfiles-medidas (admin.gestionar_tn_perfiles, App.jsx:210). The TN publish
+        # modal also reads it, but behind the TN tab's two gates; the route gate alone is the simpler stricter choice.
+        "tn_measurement_profiles": Entrada(
+            "/api/tn-measurement-profiles", "Ventas y métricas", "Listar Perfiles", ("admin.gestionar_tn_perfiles",)
+        ),
+    }
+)
+
+
+# Logística (Appendix A). Labels, shipping listings with recipients and local orders stay pending (Clientes);
+# the Envíos Flex listing also returns shipping cost masked only in the UI (envios_flex.config).
+# Each entry: "backend:" is the endpoint's own gate (§4.4, read in the code), "screen:" the route/tab gate in the UI.
+# Tabs inside the /pedidos-preparacion route (App.jsx:173, ordenes.ver_preparacion) require that code too.
+_PREPARACION = ("ordenes.ver_preparacion",)
+LECTURA.update(
+    {
+        # backend: body admin.ver_items_sin_mla. screen: /items-sin-mla (App.jsx:170).
+        "logistica_asignaciones_items_sin_mla": Entrada(
+            "/api/asignaciones/items-sin-mla",
+            "Logística",
+            "Get Asignaciones Items Sin Mla",
+            ("admin.ver_items_sin_mla",),
+        ),
+        # backend: body admin.asignar_items_sin_mla | admin.gestionar_asignaciones (asignaciones.py:563-567).
+        # screen: /items-sin-mla (admin.ver_items_sin_mla) > assign controls (ItemsSinMLA.jsx:212,1408).
+        "logistica_asignaciones_usuarios_asignables": Entrada(
+            "/api/asignaciones/usuarios-asignables",
+            "Logística",
+            "Get Usuarios Asignables",
+            ("admin.asignar_items_sin_mla", "admin.gestionar_asignaciones"),
+            requiere=("admin.ver_items_sin_mla",),
+        ),
+        # backend: body envios_flex.ver. screen: /pedidos-preparacion > Checkeo colecta tab (TabCheckeoColecta.jsx).
+        "logistica_colectas": Entrada(
+            "/api/colectas", "Logística", "Listar colectas", ("envios_flex.ver",), requiere=_PREPARACION
+        ),
+        "logistica_colectas_siguiente_numero": Entrada(
+            "/api/colectas/siguiente-numero",
+            "Logística",
+            "Siguiente número de colecta para una fecha",
+            ("envios_flex.ver",),
+            requiere=_PREPARACION,
+        ),
+        # backend: login only. screen: Productos (productos.ver, App.jsx:133) / Publicaciones ML (ml_ops.ver, :188).
+        "logistica_equipos": Entrada("/api/equipos", "Logística", "Listar Equipos", ("productos.ver", "ml_ops.ver")),
+        "logistica_equipos_usuarios_disponibles": Entrada(
+            "/api/equipos/usuarios-disponibles",
+            "Logística",
+            "Listar Usuarios Disponibles",
+            ("productos.ver", "ml_ops.ver"),
+        ),
+        "logistica_equipos_miembros": Entrada(
+            "/api/equipos/{equipo_id}/miembros", "Logística", "Listar Miembros", ("productos.ver", "ml_ops.ver")
+        ),
+        # backend: gestion_full.ver. screen: /gestion-full (App.jsx:161), Envíos tab ungated (GestionFull.jsx:367).
+        "logistica_gestion_full": Entrada("/api/gestion-full", "Logística", "Get Gestion Full", ("gestion_full.ver",)),
+        "logistica_gestion_full_envios": Entrada(
+            "/api/gestion-full/envios", "Logística", "Get Envios", ("gestion_full.ver",)
+        ),
+        "logistica_gestion_full_envios_item": Entrada(
+            "/api/gestion-full/envios/{inbound_id}", "Logística", "Get Envio Detail", ("gestion_full.ver",)
+        ),
+        # backend: gestion_full.ver. screen: /gestion-full > Gestor tab (gestion_full.gestor, GestionFull.jsx:343).
+        "logistica_gestion_full_package": Entrada(
+            "/api/gestion-full/package",
+            "Logística",
+            "Get Package",
+            ("gestion_full.gestor",),
+            requiere=("gestion_full.ver",),
+        ),
+        # backend: gestion_full.depositos (gestion_full.py:891). screen: /gestion-full > Depósitos tab (GestionFull.jsx:332).
+        "logistica_gestion_full_unidades_caja_pendientes": Entrada(
+            "/api/gestion-full/unidades-caja/pendientes",
+            "Logística",
+            "Get Unidades Caja Pendientes",
+            ("gestion_full.depositos",),
+            requiere=("gestion_full.ver",),
+        ),
+        # backend: login only. screen: /pedidos-preparacion tabs (Envíos Flex, Pistoleado, Pedidos pendientes) and
+        # Config operaciones (envios_flex.config). The route gate is required: the config screen lists them too, but
+        # the stricter reading wins (never weaker than any screen).
+        "logistica_logisticas": Entrada(
+            "/api/logisticas",
+            "Logística",
+            "Listar logísticas",
+            ("envios_flex.ver", "envios_flex.pistoleado", "pedidos.ver_pendientes", "envios_flex.config"),
+            requiere=_PREPARACION,
+        ),
+        "logistica_transportes": Entrada(
+            "/api/transportes",
+            "Logística",
+            "Listar transportes",
+            ("envios_flex.ver", "pedidos.ver_pendientes", "envios_flex.config"),
+            requiere=_PREPARACION,
+        ),
+        # backend: login only; vista_produccion defaults to False (pedidos_preparacion.py:95) = the whole preparation
+        # list. screen: /pedidos-preparacion (ordenes.ver_preparacion) or /produccion (produccion.ver_combos, :174).
+        "logistica_pedidos_preparacion_resumen": Entrada(
+            "/api/pedidos-preparacion/resumen",
+            "Logística",
+            "Obtener Resumen",
+            ("produccion.ver_combos",),
+            requiere=_PREPARACION,
+        ),
+        # backend: login only. screen: /produccion (produccion.ver_combos, Produccion.jsx:40,53).
+        "logistica_pedidos_preparacion_tipos_envio": Entrada(
+            "/api/pedidos-preparacion/tipos-envio", "Logística", "Obtener Tipos Envio", ("produccion.ver_combos",)
+        ),
+        "logistica_pedidos_preparacion_componentes_item": Entrada(
+            "/api/pedidos-preparacion/componentes/{item_id}",
+            "Logística",
+            "Obtener Componentes",
+            ("produccion.ver_combos",),
+        ),
+        # backend: produccion.prearmar_combos. screen: /prearmado (App.jsx:175).
+        "logistica_prearmado": Entrada(
+            "/api/prearmado", "Logística", "Listar Prearmados", ("produccion.prearmar_combos",)
+        ),
+        "logistica_prearmado_combos_search": Entrada(
+            "/api/prearmado/combos/search", "Logística", "Buscar Combos", ("produccion.prearmar_combos",)
+        ),
+        "logistica_prearmado_componentes_item": Entrada(
+            "/api/prearmado/componentes/{combo_item_id}",
+            "Logística",
+            "Obtener Componentes Para Prearmado",
+            ("produccion.prearmar_combos",),
+        ),
+        "logistica_prearmado_item": Entrada(
+            "/api/prearmado/{prearmado_id}", "Logística", "Obtener Prearmado", ("produccion.prearmar_combos",)
+        ),
+        # backend: produccion.ver_prearmadas_stats. screen: /prearmadas-stats (App.jsx:176).
+        "logistica_prearmados_stats_armadas": Entrada(
+            "/api/prearmados/stats/armadas", "Logística", "Stats Armadas", ("produccion.ver_prearmadas_stats",)
+        ),
+        # backend: body ordenes.gestionar_turbo_routing. screen: /turbo-routing (App.jsx:179).
+        "logistica_turbo_banlist": Entrada(
+            "/api/turbo/banlist", "Logística", "Listar Envios Baneados", ("ordenes.gestionar_turbo_routing",)
+        ),
+        "logistica_turbo_estadisticas": Entrada(
+            "/api/turbo/estadisticas", "Logística", "Obtener Estadisticas", ("ordenes.gestionar_turbo_routing",)
+        ),
+        "logistica_turbo_zonas": Entrada(
+            "/api/turbo/zonas", "Logística", "Obtener Zonas", ("ordenes.gestionar_turbo_routing",)
+        ),
+    }
+)
+
+
 @dataclass
 class LecturaTool(tools.BuiltTool):
     # One built tool per entry (its OpenAPI parameters); empty for the catalog tool.

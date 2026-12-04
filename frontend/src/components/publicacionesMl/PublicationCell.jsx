@@ -5,7 +5,10 @@ import { SKU_DIVERGENCE_KINDS } from './skuDivergence';
 import styles from './PublicationCell.module.css';
 
 // The row's click shortcuts (the page handles them on the whole row, the MLA included).
-const MLA_SHORTCUTS = 'Ctrl+clic: abrir en ML · Alt+clic: ver en el panel de ML · Mayús+clic: ver promociones en ML';
+// The panel ones need the ML Side Panel extension: its guide is the header's "Extensión ML Side Panel".
+const MLA_SHORTCUTS =
+  'Ctrl+clic: abrir en ML · Alt+clic: ver en el panel de ML · Mayús+clic: ver promociones en ML' +
+  ' (el panel necesita la extensión ML Side Panel: ver «Extensión ML Side Panel» arriba)';
 
 // The link to an ERP product, as a toned icon: the state's name is its accessible name.
 const LINK_STATES = {

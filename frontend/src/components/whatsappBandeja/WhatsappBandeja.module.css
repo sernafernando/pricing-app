@@ -860,6 +860,168 @@
   }
 }
 
+/* Media and links in the thread (B3b). */
+.mediaCuerpo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mediaError {
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+  font-style: italic;
+}
+
+.mediaAcciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mediaBoton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 999px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.miniatura {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 240px;
+  max-width: 100%;
+  min-height: 120px;
+  margin-bottom: 6px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-tertiary);
+  cursor: zoom-in;
+}
+
+.miniatura img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.video {
+  display: block;
+  width: 280px;
+  max-width: 100%;
+  margin-bottom: 6px;
+  border-radius: 8px;
+}
+
+.audio {
+  display: block;
+  width: 260px;
+  max-width: 100%;
+  margin-bottom: 6px;
+}
+
+.enlace {
+  display: inline;
+  overflow-wrap: anywhere;
+}
+
+.enlace a {
+  color: var(--cf-accent-blue);
+  text-decoration: underline;
+}
+
+.copiar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 4px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.visor {
+  position: fixed;
+  inset: 0;
+  z-index: 10000; /* over the top bar and sidebar, like the other full-screen modals */
+  display: flex;
+  flex-direction: column;
+  background: var(--cf-bg-app);
+}
+
+.visorBarra {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.visorBarra button,
+.visorBarra a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-primary);
+  cursor: pointer;
+}
+
+.visorLienzo {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 16px;
+  overflow: hidden;
+}
+
+.visorLienzo img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+.visorZoom {
+  align-items: flex-start;
+  justify-content: flex-start;
+  overflow: auto;
+}
+
+.visorZoom img {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+
+.visorNota {
+  color: var(--cf-text-secondary);
+  font-size: 14px;
+}
+
 /* Phone (B5, artboard 02): the list, or the conversation with its customer bar and the customer bottom sheet. */
 .volver,
 .barraCliente {

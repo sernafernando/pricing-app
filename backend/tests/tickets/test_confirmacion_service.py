@@ -38,6 +38,7 @@ from app.tickets.models.tipo_ticket import TipoTicket
 from app.tickets.models.workflow import EstadoTicket, Workflow
 from app.tickets.services import confirmacion_service
 from app.tickets.services.triage_service import run_triage
+from tests.tickets._visibilidad import ver_ticket
 
 _seq = [0]
 
@@ -445,6 +446,7 @@ class TestConfirmarCampoAllowlist:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _transient_propuesta(ticket.id, campo="estado_id", propuesta_id=900003, valor=999999)
 
         with _stub_query_for(db, PropuestaIA, first=propuesta):
@@ -478,6 +480,7 @@ class TestConfirmarMissingTicket:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket, campo="severidad", valor="mayor")
 
         with _make_ticket_query_empty(db):
@@ -511,6 +514,7 @@ class TestConfirmarEndpointPermission:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket)
 
         resp = client.post(
@@ -532,6 +536,8 @@ class TestConfirmarEndpointPermission:
         ticket2 = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket1)
+        ver_ticket(db, usuario, ticket2)
         p1 = _make_propuesta(db, ticket1, campo="severidad", valor="mayor")
         p2 = _make_propuesta(db, ticket2, campo="urgencia", valor="alta")
 
@@ -553,6 +559,7 @@ class TestConfirmarEndpointPermission:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket, campo="titulo", valor="Arreglar login roto")
 
         resp = client.post(
@@ -757,6 +764,7 @@ class TestDescartarAplicadoIaAuto:
         db.commit()
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket, campo="titulo", valor="Titulo aplicado por la IA", estado="confirmada")
 
         resp = client.post(
@@ -903,6 +911,7 @@ class TestConfirmarRatificaAplicadoIaAuto:
         db.commit()
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket, campo="titulo", valor="Titulo aplicado por la IA", estado="confirmada")
 
         resp = client.post(
@@ -1143,6 +1152,7 @@ class TestConfirmarSectorMovesEstadoAndHistory:
         destino, _tipo, _estado = _make_sector_con_workflow(db)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket, campo="sector", valor=destino.codigo)
 
         resp = client.post(
@@ -1352,6 +1362,7 @@ class TestRetriggerSingleFlightGuard:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         _make_propuesta(db, ticket, estado="pendiente")
 
         app.dependency_overrides[get_triage_provider] = lambda: FakeProvider("{}")
@@ -1365,6 +1376,7 @@ class TestRetriggerSingleFlightGuard:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         _make_propuesta(db, ticket, estado="confirmada")
 
         app.dependency_overrides[get_triage_provider] = lambda: FakeProvider("{}")
@@ -1378,6 +1390,7 @@ class TestRetriggerSingleFlightGuard:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         pendiente = _make_propuesta(db, ticket, estado="pendiente")
 
         app.dependency_overrides[get_triage_provider] = lambda: FakeProvider("{}")
@@ -1398,6 +1411,7 @@ class TestRetriggerSingleFlightGuard:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         confirmada = _make_propuesta(db, ticket, estado="confirmada", confirmado_por_id=usuario.id)
 
         app.dependency_overrides[get_triage_provider] = lambda: FakeProvider("{}")
@@ -1421,6 +1435,7 @@ class TestRetriggerSingleFlightGuard:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         ia_auto = _make_propuesta(db, ticket, estado="confirmada", confirmado_por_id=None)
 
         app.dependency_overrides[get_triage_provider] = lambda: FakeProvider("{}")
@@ -1451,6 +1466,7 @@ class TestRetriggerSingleFlightGuard:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         _make_propuesta(db, ticket, estado="corregida")
 
         app.dependency_overrides[get_triage_provider] = lambda: FakeProvider("{}")
@@ -1467,6 +1483,7 @@ class TestRetriggerSingleFlightGuard:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         corregida = _make_propuesta(db, ticket, estado="corregida", confirmado_por_id=usuario.id)
 
         app.dependency_overrides[get_triage_provider] = lambda: FakeProvider("{}")
@@ -1617,6 +1634,7 @@ class TestConfirmarConValorCorregido:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket, campo="titulo", valor="Titulo original")
 
         resp = client.post(
@@ -1633,6 +1651,7 @@ class TestConfirmarConValorCorregido:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket, campo="urgencia", valor="baja")
 
         resp = client.post(
@@ -1664,6 +1683,7 @@ class TestConfirmarConValorCorregido:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket, campo="severidad", valor="mayor")
 
         resp = client.post(
