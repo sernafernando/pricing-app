@@ -61,7 +61,7 @@ def test_entries_are_real_gets_with_the_permission_of_their_screen():
         assert entrada.path in GETS, f"{clave}: no GET {entrada.path}"
         assert entrada.path not in tools.EXCLUDED_ROUTES and entrada.path not in curadas, clave
         assert not _pendiente(entrada.path), f"{clave}: its module is still in PENDIENTES"
-        assert entrada.permiso_ui and all(lectura.CODIGO.match(c) for c in entrada.permiso_ui), clave
+        assert entrada.permiso_ui and all(lectura.CODIGO.match(c) for c in entrada.permiso_ui + entrada.requiere), clave
         assert "mcp.conectar" not in entrada.permiso_ui, f"{clave}: every MCP user has mcp.conectar"
         assert entrada.modulo.strip() and entrada.descripcion.strip(), clave
 
@@ -103,6 +103,7 @@ def entradas(monkeypatch):
             PROVEEDORES, "Pruebas", "Strips costs", ("pruebas.ver",), strip_costs=True
         ),
     }
+    fake["doble"] = lectura.Entrada(PROVEEDORES, "Pruebas", "Two gates", ("pruebas.ver",), requiere=("pruebas.panel",))
     monkeypatch.setattr(lectura, "LECTURA", fake)
     return fake
 
@@ -245,7 +246,8 @@ def _sample_arguments(clave: str) -> dict:
 def test_every_real_entry_opens_with_its_screen_permission(clave, mcp_client, mcp_user, rol_admin, grant_permiso):
     # The other half of the matrix: a wrong or misspelled permiso_ui (or one weaker than the endpoint's own check)
     # would leave the entry unusable for the very people whose screen shows it.
-    grant_permiso(rol_admin, lectura.LECTURA[clave].permiso_ui[0])
+    for codigo in (lectura.LECTURA[clave].permiso_ui[0], *lectura.LECTURA[clave].requiere):
+        grant_permiso(rol_admin, codigo)
     conn = connect(mcp_client, mcp_user)
 
     result = call_tool(
@@ -325,3 +327,76 @@ def test_compras_pedidos_answers_like_the_screen(mcp_client, mcp_user, rol_admin
     data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "compras_pedidos"}))
 
     assert data == pantalla.json()
+
+
+# ---------------------------------------------------------------- Productos y precios (slice 3)
+
+PRODUCTOS = (
+    "/api/productos",
+    "/api/productos-propios",
+    "/api/precios",
+    "/api/calculos",
+    "/api/producto-specs",
+    "/api/pxq",
+)
+
+
+def test_productos_is_decided_except_audit_and_deferred_neighbours():
+    productos = [p for p in GETS if p.startswith(PRODUCTOS)]
+    pendientes = sorted(p for p in productos if _pendiente(p))
+    assert pendientes == ["/api/productos/{producto_id}/auditoria"]
+    sueltas = {p for p in productos if not _pendiente(p)} - {e.path for e in lectura.LECTURA.values()} - _curadas()
+    assert sueltas <= set(tools.EXCLUDED_ROUTES)
+
+
+def test_product_prices_drop_costs_like_the_curated_tools():
+    con_costos = {e.path for e in lectura.LECTURA.values() if e.strip_costs}
+    assert {"/api/productos", "/api/productos/{item_id}", "/api/productos/tienda", "/api/calculos"} <= con_costos
+
+
+def test_a_products_reader_does_not_see_admin_product_screens(mcp_client, mcp_user, rol_admin, grant_permiso):
+    grant_permiso(rol_admin, "productos.ver")
+    conn = connect(mcp_client, mcp_user)
+
+    listadas = {f["endpoint"] for f in _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {}))["endpoints"]}
+
+    assert "productos" in listadas and "producto_specs" in listadas
+    assert not {"productos_pricing_constants", "productos_markups_tienda_config", "productos_mla_banlist"} & listadas
+
+
+def test_a_screen_behind_two_gates_needs_both(entradas, recorder, mcp_client, mcp_user, rol_admin, grant_permiso):
+    # requiere: all of them, on top of one permiso_ui (e.g. a panel inside a page: the page's and the panel's gate).
+    calls, _ = recorder
+    grant_permiso(rol_admin, "pruebas.ver")
+    conn = connect(mcp_client, mcp_user)
+
+    result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "doble"})
+    assert result["isError"] is True and "pruebas.panel" in tool_text(result) and calls == []
+    listadas = {f["endpoint"] for f in _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {}))["endpoints"]}
+    assert "doble" not in listadas
+
+    grant_permiso(rol_admin, "pruebas.panel")
+    _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "doble"}))
+    assert len(calls) == 1
+
+
+def test_no_entry_makes_a_live_external_call(recorder, mcp_client, mcp_user, rol_admin, grant_permiso):
+    # Inventario §3.1 rule 3: the ML detail goes in lite mode (local data only); pxq live is excluded.
+    calls, _ = recorder
+    assert "/api/pxq/{item_id}/live" in tools.EXCLUDED_ROUTES
+    grant_permiso(rol_admin, "productos.ver")
+    conn = connect(mcp_client, mcp_user)
+
+    _json(
+        call_tool(
+            mcp_client,
+            conn.headers,
+            lectura.CONSULTAR,
+            {"endpoint": "productos_mercadolibre", "argumentos": {"item_id": 7}},
+        )
+    )
+    assert calls == [{"path": "/api/productos/7/mercadolibre", "params": {"lite": True}}]
+
+    forzado = {"endpoint": "productos_mercadolibre", "argumentos": {"item_id": 7, "lite": False}}
+    result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, forzado)
+    assert result["isError"] is True and "inválid" in tool_text(result) and len(calls) == 1
