@@ -232,7 +232,8 @@ describe('WhatsappNumeros, artboard 03', () => {
     expect([...lista.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['Falsa 1']);
   });
 
-  it('after linking, the toast offers Deshacer: it unlinks and the number goes back where it was', async () => {
+  it('after linking, the toast offers Deshacer: it unlinks, removes the phone it added and puts the number back with its note', async () => {
+    respuestas({ items: [{ ...PENDIENTES[0], nota: 'pidió precio' }] });
     api.post.mockResolvedValue({ data: {} });
     api.delete.mockResolvedValue({ data: {} });
     api.put.mockResolvedValue({ data: {} });
@@ -244,8 +245,10 @@ describe('WhatsappNumeros, artboard 03', () => {
     const aviso = await screen.findByRole('status');
     expect(aviso).toHaveTextContent('+5491100000001 vinculado a 202 PEREZ JUAN. El número quedó guardado como teléfono del cliente.');
     await userEvent.click(within(aviso).getByRole('button', { name: 'Deshacer' }));
-    expect(api.delete).toHaveBeenCalledWith('/whatsapp/chats/1/vinculo');
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/1/estado', { estado: 'prospecto' }));
+    expect(api.delete).toHaveBeenCalledWith('/whatsapp/chats/1/vinculo', { params: { quitar_contacto: true } });
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/1/estado', { estado: 'prospecto', nota: 'pidió precio' }),
+    );
     expect(await screen.findByRole('status')).toHaveTextContent('+5491100000001 ya no está vinculado');
     await userEvent.click(screen.getByRole('button', { name: 'Cerrar aviso' }));
     expect(screen.queryByRole('status')).toBeNull();
@@ -259,8 +262,38 @@ describe('WhatsappNumeros, artboard 03', () => {
     await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar cliente por DNI, CUIT, nombre, dirección o código' }), 'perez');
     await userEvent.click(await screen.findByRole('button', { name: 'Elegir 202 PEREZ JUAN' }));
     await userEvent.click(within(await screen.findByRole('status')).getByRole('button', { name: 'Deshacer' }));
-    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/whatsapp/chats/1/vinculo'));
+    await waitFor(() =>
+      expect(api.delete).toHaveBeenCalledWith('/whatsapp/chats/1/vinculo', { params: { quitar_contacto: true } }),
+    );
     expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it('when the number cannot go back to its tab after unlinking, a toast offers Reintentar and the list reloads', async () => {
+    api.post.mockResolvedValue({ data: {} });
+    api.delete.mockResolvedValue({ data: {} });
+    api.put.mockRejectedValueOnce({ response: { data: { error: { message: 'Falló la red' } } } }).mockResolvedValue({ data: {} });
+    render(<WhatsappNumeros />);
+    await userEvent.click(await screen.findByRole('tab', { name: /Descartados/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Vincular +5491100000001' }));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar cliente por DNI, CUIT, nombre, dirección o código' }), 'perez');
+    await userEvent.click(await screen.findByRole('button', { name: 'Elegir 202 PEREZ JUAN' }));
+    const cargas = () => api.get.mock.calls.filter(([url]) => url === '/whatsapp/numeros-para-vincular').length;
+    await screen.findByRole('status');
+    const antes = cargas();
+    await userEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Deshacer' }));
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('+5491100000001 ya no está vinculado, pero quedó en Pendientes: Falló la red'),
+    );
+    expect(within(screen.getByRole('status')).queryByRole('button', { name: 'Deshacer' })).toBeNull();
+    await waitFor(() => expect(cargas()).toBeGreaterThan(antes));
+    const recargas = cargas();
+    await userEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Reintentar' }));
+    expect(api.delete).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    expect(api.put).toHaveBeenLastCalledWith('/whatsapp/chats/1/estado', { estado: 'no_cliente', nota: null });
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^\+5491100000001 ya no está vinculado$/));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(cargas()).toBeGreaterThan(recargas));
   });
 
   it('the footer always says the range, newest first; Prospectos and Descartados explain themselves', async () => {

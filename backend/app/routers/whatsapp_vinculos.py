@@ -122,12 +122,15 @@ def vincular(
 @router.delete("/chats/{chat_id}/vinculo", response_model=NumeroOut)
 def desvincular(
     chat_id: int = Path(..., ge=1),
+    quitar_contacto: bool = Query(False),
     user: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> NumeroOut:
-    """Unlink the chat: back to pending (the customer keeps the phone as a contact). 409 when not linked."""
+    """Unlink the chat: back to pending (the customer keeps the phone as a contact). With `quitar_contacto` (the
+    "Deshacer" right after linking), the contact that this link added is removed too, never one the customer already
+    had. 409 when not linked."""
     try:
-        servicio.desvincular(db, chat_id, user.id)
+        servicio.desvincular(db, chat_id, user.id, quitar_contacto=quitar_contacto)
     except ContactoError as error:
         raise _rechazo(error) from error
     return _respuesta(db, chat_id)

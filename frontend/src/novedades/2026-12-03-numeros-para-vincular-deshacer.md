@@ -6,7 +6,7 @@
 
 **Números para vincular** se ordenó para trabajar más rápido y equivocarse menos.
 
-- Después de vincular aparece un aviso con **Deshacer**: si elegiste el cliente equivocado, el chat vuelve a donde estaba.
+- Después de vincular aparece un aviso con **Deshacer**: si elegiste el cliente equivocado, el chat vuelve a donde estaba (con su nota) y se saca el teléfono que el vínculo le había agregado al cliente.
 - Desde **Descartados** ahora también se puede **Vincular**.
 - El buscador de clientes muestra cuántos encontró (hasta 10) y resalta lo que coincide.
 - Las columnas son **Línea** (por dónde escribió) y **Estado** (por ejemplo **Volvió a escribir**). Si la persona no guardó nombre en WhatsApp, dice **Sin nombre**.

@@ -24,7 +24,7 @@ Cada fila muestra el número, el **Nombre en WhatsApp** (**Sin nombre** si la pe
 Para cada número:
 
 1. Tocá **Vincular**. Se abre el buscador de clientes debajo de la fila: escribí DNI, CUIT (con o sin puntos y guiones), nombre, dirección o código (desde 2 letras). A la derecha aparecen hasta 10 clientes, con lo que coincide resaltado. Tocá **Elegir**.
-2. Arriba aparece un aviso con el cliente elegido. Si te equivocaste, tocá **Deshacer**: el chat se desvincula y vuelve a la pestaña donde estaba. El teléfono queda en los contactos del cliente.
+2. Arriba aparece un aviso con el cliente elegido. Si te equivocaste, tocá **Deshacer**: el chat se desvincula y vuelve a la pestaña donde estaba, con su nota. Si el vínculo había agregado el teléfono a los contactos del cliente, también se lo saca; si el cliente ya lo tenía de antes, lo deja. Si el chat se desvinculó pero no pudo volver a su pestaña, queda en Pendientes y el aviso ofrece **Reintentar**.
 3. O tocá **Prospecto** o **Descartar**. Desde Prospectos y Descartados, **A pendientes** lo devuelve.
 4. Con el permiso de números internos, **Marcar como interno** suma el número a la lista de internos.
 
