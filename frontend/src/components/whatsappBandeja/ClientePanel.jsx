@@ -122,19 +122,36 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
 
   const [pestana, setPestana] = useState('historial');
   const hojaRef = useRef(null);
-  const cerrarRef = useRef(onCerrar);
-  useEffect(() => {
-    cerrarRef.current = onCerrar;
-  });
 
-  // The sheet is modal: it takes the focus once when it opens (never again while typing in it) and Escape closes it.
+  // The sheet is modal: it takes the focus once when it opens (never again while typing in it) and gives it back to
+  // what opened it (the customer bar) when it closes.
   useEffect(() => {
     if (!hoja || !abierto) return undefined;
+    const previo = document.activeElement;
     hojaRef.current?.focus();
-    const alTeclear = (e) => e.key === 'Escape' && cerrarRef.current();
-    document.addEventListener('keydown', alTeclear);
-    return () => document.removeEventListener('keydown', alTeclear);
+    return () => previo?.focus?.();
   }, [hoja, abierto]);
+
+  // Escape closes only this sheet (a key handled inside, never a document listener); Tab stays inside it.
+  const alTeclear = (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onCerrar();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const enfocables = [...hojaRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]')];
+    if (!enfocables.length) return;
+    const primero = enfocables[0];
+    const ultimo = enfocables.at(-1);
+    if (e.shiftKey && (document.activeElement === primero || document.activeElement === hojaRef.current)) {
+      e.preventDefault();
+      ultimo.focus();
+    } else if (!e.shiftKey && document.activeElement === ultimo) {
+      e.preventDefault();
+      primero.focus();
+    }
+  };
   const [deshacer, setDeshacer] = useState(false); // right after linking: the link and the phone it added can be undone
 
   const accion = async (pedido, mensaje, recienVinculado = false) => {
@@ -278,7 +295,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     ].filter(Boolean);
     const activa = tabs.some((t) => t.key === pestana) ? pestana : tabs[0].key;
     return (
-      <div className={`${styles.panel} ${styles.hoja} ${abierto ? styles.panelAbierto : ''}`} id={id} role="dialog" aria-modal="true" aria-label="Cliente" hidden={!abierto} ref={hojaRef} tabIndex={-1}>
+      <div className={`${styles.panel} ${styles.hoja} ${abierto ? styles.panelAbierto : ''}`} id={id} role="dialog" aria-modal="true" aria-label="Cliente" hidden={!abierto} ref={hojaRef} tabIndex={-1} onKeyDown={alTeclear}>
         <span className={styles.agarre} aria-hidden="true" />
         {cerrar}
         {chat.cust_id ? (

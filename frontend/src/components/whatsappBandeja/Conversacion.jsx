@@ -174,10 +174,16 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
               </div>
             </div>
             {!esTelefono && (
-              <button type="button" className={styles.verCliente} aria-label="Ver cliente"
-              aria-controls={panelId} aria-expanded={panelAbierto} onClick={() => setPanelAbierto(true)}>
-              <PanelRightOpen size={18} aria-hidden="true" />
-            </button>
+              <button
+                type="button"
+                className={styles.verCliente}
+                aria-label="Ver cliente"
+                aria-controls={panelId}
+                aria-expanded={panelAbierto}
+                onClick={() => setPanelAbierto(true)}
+              >
+                <PanelRightOpen size={18} aria-hidden="true" />
+              </button>
             )}
           </header>
         )}

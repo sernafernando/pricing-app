@@ -142,6 +142,7 @@ describe('WhatsappBandeja on a phone', () => {
     expect(screen.getByRole('dialog', { name: 'Cliente' })).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Cliente' })).not.toBeInTheDocument();
+    expect(barra).toHaveFocus();
   });
 
   it('starts on Historial (purchases) with the Métricas permission', async () => {
@@ -170,5 +171,18 @@ describe('WhatsappBandeja on a phone', () => {
     await user.type(buscar, 'quiroga');
     expect(buscar).toHaveFocus();
     expect(buscar).toHaveValue('quiroga');
+  });
+
+  it('keeps Tab inside the open sheet', async () => {
+    const user = userEvent.setup();
+    const barra = await abrirChat(user);
+    await user.click(barra);
+    const hoja = screen.getByRole('dialog', { name: 'Cliente' });
+    for (let i = 0; i < 8; i += 1) {
+      await user.tab();
+      expect(hoja.contains(document.activeElement)).toBe(true);
+    }
+    await user.tab({ shift: true });
+    expect(hoja.contains(document.activeElement)).toBe(true);
   });
 });
