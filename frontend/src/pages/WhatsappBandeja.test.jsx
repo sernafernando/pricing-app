@@ -11,6 +11,7 @@ import WhatsappBandeja from './WhatsappBandeja';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn() } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
+vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => false }) }));
 
 const chat = (extra) => ({
   telefono: '5491155550142',
@@ -192,5 +193,19 @@ describe('WhatsappBandeja', () => {
     soltar();
     await waitFor(() => expect(screen.getByRole('button', { name: /Internos/ })).toHaveAttribute('aria-pressed', 'true'));
     expect(screen.queryByRole('button', { name: /Tarde/ })).not.toBeInTheDocument();
+  });
+
+  it("opens the chat customer panel, a drawer behind 'Ver cliente' on narrow screens", async () => {
+    const user = userEvent.setup();
+    render(<WhatsappBandeja />);
+    await user.click(await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ }));
+    const aside = await screen.findByRole('complementary', { name: 'Cliente' });
+    expect(within(aside).getByText('Cód. 100')).toBeInTheDocument();
+    const ver = screen.getByRole('button', { name: 'Ver cliente' });
+    expect(ver).toHaveAttribute('aria-expanded', 'false');
+    await user.click(ver);
+    expect(ver).toHaveAttribute('aria-expanded', 'true');
+    await user.click(within(aside).getByRole('button', { name: 'Cerrar panel del cliente' }));
+    expect(ver).toHaveAttribute('aria-expanded', 'false');
   });
 });

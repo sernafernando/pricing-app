@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Ban, Check, CheckCheck, Clock, FileText, Image, Lock, MapPin, Paperclip, Pencil, Send, Smartphone, User, Volume2 } from 'lucide-react';
+import { Ban, Check, CheckCheck, Clock, FileText, Image, Lock, MapPin, PanelRightOpen, Paperclip, Pencil, Send, Smartphone, User, Volume2 } from 'lucide-react';
 import api from '../../services/api';
+import ClientePanel from './ClientePanel';
 import { ESTADOS, claveDia, dia, hora, iniciales, motivo, nombreMedia, tamano, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
@@ -68,8 +69,9 @@ function Burbuja({ m }) {
  * quotes, media cards, edited and deleted marks and our ticks, older pages on demand, and the reply box shown disabled
  * until sending from Pricing ships.
  */
-export default function Conversacion({ chatId, ahora }) {
+export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
   const [detalle, setDetalle] = useState(null);
+  const [panelAbierto, setPanelAbierto] = useState(false);
   const [mensajes, setMensajes] = useState([]);
   const [hayMas, setHayMas] = useState(false);
   const [cargando, setCargando] = useState(true);
@@ -108,6 +110,15 @@ export default function Conversacion({ chatId, ahora }) {
     el.scrollTop = ancla.current == null ? el.scrollHeight : el.scrollHeight - ancla.current;
   }, [mensajes]);
 
+  // After a link, unlink, state or contact change in the panel: the chat again (state, customer, contacts) and the list.
+  const recargar = () => {
+    api
+      .get(`/whatsapp/chats/${chatId}`)
+      .then(({ data }) => setDetalle(data))
+      .catch((e) => setError(motivo(e, 'No se pudo actualizar el chat.')));
+    onCambio();
+  };
+
   const anteriores = () => {
     setCargando(true);
     api
@@ -133,6 +144,7 @@ export default function Conversacion({ chatId, ahora }) {
   const chat = detalle?.chat;
   const estado = chat && (ESTADOS[chat.estado] || ESTADOS.pendiente);
   return (
+    <>
     <section className={styles.conversacion} aria-label="Conversación">
       {chat && (
         <header className={styles.convCabecera}>
@@ -153,6 +165,9 @@ export default function Conversacion({ chatId, ahora }) {
               </span>
             </div>
           </div>
+          <button type="button" className={styles.verCliente} aria-label="Ver cliente" aria-expanded={panelAbierto} onClick={() => setPanelAbierto(true)}>
+            <PanelRightOpen size={18} aria-hidden="true" />
+          </button>
         </header>
       )}
       <div className={styles.hilo} ref={hilo} aria-live="polite">
@@ -200,5 +215,16 @@ export default function Conversacion({ chatId, ahora }) {
         </p>
       </footer>
     </section>
+    {detalle && (
+      <ClientePanel
+        detalle={detalle}
+        abierto={panelAbierto}
+        onCerrar={() => setPanelAbierto(false)}
+        onCambio={recargar}
+        onElegir={onElegir}
+        ahora={ahora}
+      />
+    )}
+    </>
   );
 }

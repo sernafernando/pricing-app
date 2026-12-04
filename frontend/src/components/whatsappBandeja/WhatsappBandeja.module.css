@@ -2,7 +2,7 @@
 
 .pagina {
   display: grid;
-  grid-template-columns: minmax(300px, 340px) minmax(0, 1fr);
+  grid-template-columns: minmax(280px, 320px) minmax(0, 1fr) minmax(300px, 340px);
   /* Edge to edge: cancels AppLayout's .mainContent padding so the panes fill the viewport under the top bar. */
   margin: -24px;
   height: calc(100dvh - var(--cf-topbar-height, 56px));
@@ -379,6 +379,7 @@
 }
 
 .sinChat {
+  grid-column: 2 / -1;
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -633,4 +634,226 @@
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--cf-text-tertiary);
+}
+
+/* Customer panel (B4, artboard 01 right pane); a drawer under 1180 px. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+}
+
+.panelSeccion {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.panelSeccion h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.panelSeccion > button {
+  align-self: flex-start;
+}
+
+.panelEtiqueta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.panelSeccion .panelCliente {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+/* The fuente chips of the reused contact list (ClienteContacto) and the amounts never break in the narrow pane. */
+.panelSeccion li > span + span {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.panelNota {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.panelAviso {
+  margin: 8px 16px;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.deshacer {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cf-accent-blue);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.panelAcciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.panelAcciones button,
+.panelSeccion > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.panelCerrar,
+.verCliente {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.verCliente {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.panelCerrar {
+  flex-shrink: 0;
+  align-self: flex-end;
+  margin: 8px 8px 0 0;
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+}
+
+.kpi span {
+  font-size: 11px;
+  color: var(--cf-text-tertiary);
+}
+
+.kpi strong {
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-primary);
+}
+
+.documentos,
+.otros {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.documentos li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--cf-border-default);
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.documento {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.importe {
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-primary);
+}
+
+.otro {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--cf-border-default);
+  background: none;
+  color: var(--cf-text-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.otroTexto {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+@media (max-width: 1180px) {
+  .pagina {
+    grid-template-columns: minmax(280px, 320px) minmax(0, 1fr);
+  }
+
+  .panel {
+    position: fixed;
+    top: var(--cf-topbar-height, 56px);
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    width: min(380px, 100vw);
+    box-shadow: var(--cf-shadow-modal);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition:
+      transform 0.2s ease,
+      visibility 0.2s;
+  }
+
+  .panelAbierto {
+    transform: none;
+    visibility: visible;
+  }
+
+  .panelCerrar,
+  .verCliente {
+    display: inline-flex;
+  }
 }

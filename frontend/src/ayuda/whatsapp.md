@@ -28,6 +28,7 @@ Por ahora es de **solo lectura**: la caja para responder se ve, pero está apaga
    - **Por vincular**: los que todavía no tienen cliente.
    - **Internos**: los números de la empresa.
 5. Tocar un chat para abrir la conversación. Si tiene más mensajes viejos, arriba aparece **Ver mensajes anteriores**.
+6. A la derecha de la conversación está el **panel del cliente** (ver abajo). En pantallas angostas se abre con el botón **Ver cliente**, arriba a la derecha de la conversación.
 
 ## Qué muestra cada chat
 
@@ -36,3 +37,18 @@ Por ahora es de **solo lectura**: la caja para responder se ve, pero está apaga
 - **Vendedor**: el del cliente en GBP; si GBP tiene uno genérico, el asignado en Pricing; si el chat no tiene cliente, el dueño de la línea; si no, **Sin asignar**.
 
 En la conversación, los mensajes citados muestran el texto original; los editados dicen **editado** y los borrados **Mensaje eliminado**. Las fotos, audios y documentos se muestran como una tarjeta con su tipo y tamaño: el archivo no se guarda en Pricing. Los tildes azules indican que el cliente leyó el mensaje.
+
+## Panel del cliente
+
+**Si el chat está vinculado** muestra:
+
+- el cliente, con su código, y el botón **Desvincular** (con el permiso para vincular chats);
+- sus teléfonos, emails y vendedor, igual que en Métricas → Clientes: ahí mismo se agregan o quitan contactos, se asigna vendedor y se vinculan otros chats, según los permisos de cada uno;
+- con el permiso de Métricas por fuera: sus **compras por fuera de los últimos 12 meses** (total con IVA, cantidad de operaciones, última compra y los últimos comprobantes) y sus llamadas;
+- **Otros chats** del mismo cliente o del mismo número en otra línea; al tocar uno se abre.
+
+**Si el chat no está vinculado** (con el permiso para vincular chats):
+
+- **Buscar cliente** por DNI, CUIT, nombre, dirección o código, y tocar **Elegir** para vincularlo. El número se agrega a los teléfonos del cliente. Justo después aparece **Deshacer**.
+- **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
+- **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
