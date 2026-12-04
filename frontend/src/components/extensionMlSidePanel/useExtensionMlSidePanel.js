@@ -65,7 +65,11 @@ export function useExtensionMlSidePanel() {
   let estado = 'desconocido';
   if (!instalada) estado = 'no_instalada';
   else if (instalada === VERSION_ANTERIOR) estado = 'desactualizada';
-  else if (ultima) estado = compararVersiones(instalada, ultima) >= 0 ? 'al_dia' : 'desactualizada';
+  else if (ultima) {
+    // An unreadable version (null compare) is neither: `null >= 0` would call it up to date.
+    const comparacion = compararVersiones(instalada, ultima);
+    if (comparacion !== null) estado = comparacion >= 0 ? 'al_dia' : 'desactualizada';
+  }
 
   const descargar = useCallback(
     () =>

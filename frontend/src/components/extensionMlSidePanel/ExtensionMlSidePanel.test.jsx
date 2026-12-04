@@ -109,6 +109,21 @@ describe('the entry point', () => {
     expect(await screen.findByRole('button', { name: 'Extensión ML Side Panel: hay una versión nueva (0.8.5)' })).toBeInTheDocument();
   });
 
+  it('an unreadable installed version is not called outdated', async () => {
+    const user = userEvent.setup();
+    instalar('0.8.4-beta');
+    render(<Pagina />);
+
+    // Once the latest version (0.8.5) is known, the unreadable one is still not "desactualizada".
+    await user.click(await screen.findByRole('button', { name: 'Extensión ML Side Panel' }));
+    const guia = await findGuia();
+    await waitFor(() => expect(guia).toHaveTextContent('Última: 0.8.5'));
+    // Neither outdated nor up to date: unknown (the entry keeps its plain name, the guide no verdict).
+    expect(guia).not.toHaveTextContent('Hay una versión nueva');
+    expect(guia).not.toHaveTextContent('Al día');
+    expect(screen.getByRole('button', { name: 'Extensión ML Side Panel' })).toBeInTheDocument();
+  });
+
   it('follows the content script when it marks the page after the first render', async () => {
     render(<Pagina />);
     await screen.findByRole('button', { name: 'Extensión ML Side Panel' });

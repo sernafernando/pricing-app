@@ -56,10 +56,19 @@ def leer_version(base: Optional[Path] = None) -> str:
 
 
 def _archivos(base: Path) -> Iterator[Tuple[Path, str]]:
-    """Each file of the extension with its path inside the zip, sorted, skipping excluded folders and dotfiles."""
+    """Each file of the extension with its path inside the zip, sorted, skipping excluded folders and dotfiles.
+
+    Symlinks are never followed (a file link, or anything under a folder link): the zip holds only files that are
+    really inside the extension folder.
+    """
+    raiz = base.resolve()
     for path in sorted(base.rglob("*")):
         rel = path.relative_to(base)
-        if not path.is_file() or rel.parts[0] in _EXCLUIDAS or any(p.startswith(".") for p in rel.parts):
+        if rel.parts[0] in _EXCLUIDAS or any(p.startswith(".") for p in rel.parts):
+            continue
+        if any((base / Path(*rel.parts[: i + 1])).is_symlink() for i in range(len(rel.parts))):
+            continue
+        if not path.is_file() or not path.resolve().is_relative_to(raiz):
             continue
         yield path, rel.as_posix()
 

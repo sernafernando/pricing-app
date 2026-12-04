@@ -125,3 +125,16 @@ class TestDescargar:
         assert json.loads(zf.read("manifest.json"))["version"] == "1.2.4"
         assert zf.read("background.js") == b"// changed, same version"
         assert client.get(VERSION_URL, headers=auth_headers).json() == {"version": "1.2.4"}
+
+    def test_symlinks_are_never_followed(self, client, auth_headers, extension, tmp_path) -> None:
+        """A committed symlink (to a file or a folder) must not pull files from outside the extension into the zip."""
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "secret.env").write_text("TOKEN=nope")
+        (extension / "link.env").symlink_to(outside / "secret.env")
+        (extension / "lib" / "afuera").symlink_to(outside, target_is_directory=True)
+
+        response = client.get("/api/extension/ml-sidepanel/descargar", headers=auth_headers)
+
+        assert response.status_code == 200
+        assert _zip_names(response.content) == {"manifest.json", "background.js", "panel.html", "lib/util.js"}
