@@ -20,8 +20,9 @@ from app.tickets.models.sector_usuario import SectorUsuario
 from tests.tickets.test_board_endpoint import _headers, _make_admin, _make_ticket, _make_workflow
 
 BASE = "/api/tickets"
-# Every write permission of the module, so a 404 can only come from the ticket's visibility.
-PERMISOS = ["tickets.ver", "tickets.gestionar", "tickets.agente", "tickets.triage.confirmar"]
+# Every human write permission of the module (not the tickets.agente service one, which sees all), so a 404 can only
+# come from the ticket's visibility.
+PERMISOS = ["tickets.ver", "tickets.gestionar", "tickets.triage.confirmar"]
 
 
 def _conceder(db, usuario, codigos):
@@ -147,3 +148,14 @@ def test_a_list_user_sees_in_the_list_exactly_what_he_can_open(client, mundo):
     headers = _headers(mundo["visor"])
     ids = {t["id"] for t in client.get(f"{BASE}/tickets", headers=headers).json()["items"]}
     assert mundo["propio"].id in ids and mundo["ajeno"].id not in ids
+
+
+def test_the_tickets_agente_service_user_sees_every_ticket_like_admin(client, db, mundo):
+    """`agente-ia` (tickets.ver + tickets.agente, seeded with no sectores) triages and moves every ticket."""
+    _, _, _, _, agente = _make_workflow(db)
+    _conceder(db, agente, ["tickets.ver", "tickets.agente"])
+    db.commit()
+    headers = _headers(agente)
+    assert client.get(f"{BASE}/tickets/{mundo['ajeno'].id}", headers=headers).status_code == 200
+    ids = {t["id"] for t in client.get(f"{BASE}/tickets", headers=headers).json()["items"]}
+    assert {mundo["propio"].id, mundo["ajeno"].id} <= ids

@@ -58,8 +58,11 @@ def _check_propuestas_visibles(db: Session, user: Usuario, propuesta_ids: list[i
     """A proposal belongs to a ticket: one of a ticket the user cannot open answers the same 404 as a missing proposal
     (the ticket visibility rule, `_check_acceso_ticket`). Missing ids are left to the service's own 404."""
     for propuesta in db.query(PropuestaIA).filter(PropuestaIA.id.in_(propuesta_ids)).all():
+        ticket = db.get(Ticket, propuesta.ticket_id)
         try:
-            _check_acceso_ticket(db, user, db.get(Ticket, propuesta.ticket_id))
+            if ticket is None:
+                raise HTTPException(status_code=404)
+            _check_acceso_ticket(db, user, ticket)
         except HTTPException as exc:
             raise HTTPException(status_code=404, detail=f"Propuesta {propuesta.id} no encontrada") from exc
 
@@ -71,7 +74,7 @@ def listar_propuestas_pendientes(
     current_user: Usuario = Depends(get_current_user),
 ) -> list[PropuestaResponse]:
     """Lista las propuestas de IA de un ticket que un humano todavía puede
-    revisar. Visible con solo acceso al ticket (creador o tickets.ver) — NO
+    revisar. Visible con solo acceso al ticket (el alcance del listado, `_check_acceso_ticket`) — NO
     requiere tickets.triage.confirmar: la confianza debe verse antes de
     confirmar, independientemente de quién puede confirmar (spec:
     "Provenance Is Always Visible" / "Confidence is visible before
