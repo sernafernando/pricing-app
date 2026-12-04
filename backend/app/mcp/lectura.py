@@ -22,6 +22,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -76,7 +77,13 @@ def _compras(path: str, descripcion: str, permiso_ui: tuple[str, ...]) -> Entrad
 # Reviewed endpoints, by key. Each module's slice adds its entries and removes its prefix from PENDIENTES.
 LECTURA: dict[str, Entrada] = {
     # Pedidos (purchase orders)
-    "compras_pedidos": _compras(f"{_C}/pedidos", "Purchase orders, paginated, with balances and FX", _PEDIDOS),
+    "compras_pedidos": _compras(
+        f"{_C}/pedidos",
+        "Lists purchase orders (pedidos de compra, órdenes de compra, OC), paginated, with balances and FX. "
+        "For órdenes de compra pendientes, por recibir o sin recibir (Depósito → Por recibir), pass "
+        "tipo=mercaderia and estado=pagado,en_cuenta_corriente. Pending receipt is not pending payment.",
+        _PEDIDOS,
+    ),
     "compras_pedidos_pendientes_pago": _compras(
         f"{_C}/pedidos/pendientes-pago", "Approved or partly paid orders with a balance to pay", _VER_OC
     ),
@@ -792,7 +799,11 @@ def build(openapi: dict[str, Any]) -> dict[str, LecturaTool]:
             "type": "object",
             "properties": {
                 "modulo": {"type": "string", **({"enum": modulos} if modulos else {}), "description": "Module."},
-                "buscar": {"type": "string", "maxLength": 100, "description": "Text in the key or description."},
+                "buscar": {
+                    "type": "string",
+                    "maxLength": 100,
+                    "description": "Matches any word in the key, module or description; ignores accents and case.",
+                },
             },
             "additionalProperties": False,
         },
@@ -826,11 +837,21 @@ def _valida(tool: LecturaTool, arguments: dict[str, Any]) -> dict[str, Any]:
     return dict(arguments)
 
 
+def _search_text(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c))
+
+
+def _search_matches(query: str, words: set[str], text: str) -> bool:
+    text = _search_text(text)
+    return query in text or not words.isdisjoint(re.findall(r"[^\W_]+", text))
+
+
 async def run(tool: LecturaTool, arguments: dict[str, Any], username: str, permisos: frozenset[str]) -> Any:
     """`permisos`: the codes of `codigos()` the user holds (resolved fresh by the runtime)."""
     args = _valida(tool, arguments)
     if tool.spec.name == CATALOGO:
-        modulo, buscar = args.get("modulo"), (args.get("buscar") or "").casefold()
+        modulo, buscar = args.get("modulo"), _search_text(args.get("buscar") or "").strip()
+        words = set(re.findall(r"[^\W_]+", buscar))
         filas = [
             {
                 "endpoint": clave,
@@ -842,7 +863,7 @@ async def run(tool: LecturaTool, arguments: dict[str, Any], username: str, permi
             if clave in tool.lectores
             and e.abre(permisos)
             and (not modulo or e.modulo == modulo)
-            and (not buscar or buscar in f"{clave} {e.modulo} {e.descripcion}".casefold())
+            and (not buscar or _search_matches(buscar, words, f"{clave} {e.modulo} {e.descripcion}"))
         ]
         return tools.fit({"endpoints": filas, "total": len(filas)})
     clave = args["endpoint"]

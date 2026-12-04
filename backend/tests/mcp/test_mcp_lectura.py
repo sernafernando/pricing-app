@@ -329,6 +329,68 @@ def test_compras_pedidos_answers_like_the_screen(mcp_client, mcp_user, rol_admin
     assert data == pantalla.json()
 
 
+@pytest.mark.parametrize("buscar", ["ordenes de compra pendientes", "OC por recibir", "péndientes warehouse"])
+def test_catalog_finds_purchase_orders_pending_receipt(mcp_client, mcp_user, rol_admin, grant_permiso, buscar) -> None:
+    grant_permiso(rol_admin, "administracion.ver_ordenes_compra")
+    conn = connect(mcp_client, mcp_user)
+    catalog = _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {"buscar": buscar}))
+    entry = next((row for row in catalog["endpoints"] if row["endpoint"] == "compras_pedidos"), None)
+    assert entry is not None
+    assert "tipo=mercaderia" in entry["descripcion"]
+    assert "estado=pagado,en_cuenta_corriente" in entry["descripcion"]
+
+
+def test_pending_purchase_orders_use_warehouse_screen_filters(
+    mcp_client, mcp_user, rol_admin, grant_permiso, db
+) -> None:
+    from app.models.empresa import Empresa
+    from app.models.pedido_compra import PedidoCompra
+    from app.models.proveedor import Proveedor
+    from tests.mcp.conftest import app_login
+
+    empresa = Empresa(nombre="Test warehouse")
+    proveedor = Proveedor(nombre="Test supplier")
+    db.add_all([empresa, proveedor])
+    db.flush()
+    for index, (tipo, estado) in enumerate(
+        [
+            ("mercaderia", "pagado"),
+            ("mercaderia", "en_cuenta_corriente"),
+            ("mercaderia", "recibido"),
+            ("servicio", "pagado"),
+        ],
+        start=1,
+    ):
+        db.add(
+            PedidoCompra(
+                numero=f"P-TEST-{index}",
+                tipo=tipo,
+                estado=estado,
+                monto=100,
+                moneda="ARS",
+                empresa_id=empresa.id,
+                proveedor_id=proveedor.id,
+                creado_por_id=mcp_user.id,
+            )
+        )
+    db.flush()
+    grant_permiso(rol_admin, "administracion.ver_ordenes_compra")
+    conn = connect(mcp_client, mcp_user)
+    filters = {"tipo": "mercaderia", "estado": "pagado,en_cuenta_corriente"}
+    screen = mcp_client.get(
+        "/api/administracion/compras/pedidos",
+        params={**filters, "page_size": tools.DEFAULT_PAGE},
+        headers=app_login(mcp_client, mcp_user),
+    )
+    assert screen.status_code == 200, screen.text
+    result = call_tool(
+        mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "compras_pedidos", "argumentos": filters}
+    )
+    data = _json(result)
+    assert data == screen.json()
+    assert {row["numero"] for row in data["items"]} == {"P-TEST-1", "P-TEST-2"}
+
+
 # ---------------------------------------------------------------- Productos y precios (slice 3)
 
 PRODUCTOS = (
