@@ -260,15 +260,18 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "clien
             "link_status_note": None,
         },
     )
+    despues = {"estado": "vinculado", "cust_id": cust_id}
     try:
-        cliente_contacto.agregar_contacto(
+        contacto = cliente_contacto.agregar_contacto(
             db, cust_id, "telefono", f"+{chat.peer_phone}", usuario_id, fuente="whatsapp", commit=False
         )
+        # Which contact this link added, so undoing the link can remove exactly that one (never an older one).
+        despues["contacto_id"] = contacto.id
     except ContactoError as error:
         # 409: the customer already has it; 422: not a phone a contact can keep (too short). The link stands.
         if error.status not in (409, 422):
             raise
-    _auditar(db, usuario_id, chat.id, antes, {"estado": "vinculado", "cust_id": cust_id})
+    _auditar(db, usuario_id, chat.id, antes, despues)
     db.flush()
     datos = cliente_contacto.datos_clientes(db, [cust_id]).get(cust_id)
     if datos is None:  # gone from the company 1 mirror since it was checked
@@ -278,12 +281,36 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "clien
     return datos
 
 
-def desvincular(db: Session, chat_id: int, usuario_id: int) -> None:
-    """Unlink a chat: back to pending. The phone stays as the customer's contact (removed from there if wrong).
-    Audited. Commits."""
+def _contacto_del_vinculo(db: Session, chat: WhatsappChat) -> Optional[int]:
+    """The contact the chat's current link added to its customer (`vincular` audits its id), or None when that link
+    added none (the customer already had the phone)."""
+    ultimo = db.scalar(
+        select(Auditoria)
+        .where(Auditoria.item_id == chat.id, Auditoria.tipo_accion == TipoAccion.WHATSAPP_CHAT_ESTADO)
+        .order_by(Auditoria.id.desc())
+        .limit(1)
+    )
+    nuevos = (ultimo.valores_nuevos or {}) if ultimo is not None else {}
+    if nuevos.get("estado") != "vinculado" or nuevos.get("cust_id") != chat.cust_id:
+        return None
+    return nuevos.get("contacto_id")
+
+
+def desvincular(db: Session, chat_id: int, usuario_id: int, quitar_contacto: bool = False) -> None:
+    """Unlink a chat: back to pending. The phone stays as the customer's contact (removed from there if wrong),
+    unless `quitar_contacto` (the "Deshacer" right after a link): then the contact that this link added is removed too,
+    never one the customer already had. Audited. Commits."""
     chat = chat_individual(db, chat_id)
     if chat.link_status != "vinculado":
         raise ContactoError("El chat no está vinculado", status=409)
+    contacto_id = _contacto_del_vinculo(db, chat) if quitar_contacto else None
+    if contacto_id is not None:
+        try:
+            cliente_contacto.borrar_contacto(db, chat.cust_id, contacto_id, usuario_id, commit=False)
+        except ContactoError as error:
+            # 404: someone already removed it (or the customer is gone from the mirror). The unlink stands.
+            if error.status != 404:
+                raise
     antes = {"estado": "vinculado", "cust_id": chat.cust_id}
     _cambiar(
         db,
