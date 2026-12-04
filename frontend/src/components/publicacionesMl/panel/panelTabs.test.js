@@ -21,9 +21,10 @@ describe('the registry', () => {
       'full',
       'eventos',
       'historial',
+      'auditoria',
       'producto',
     ]);
-    expect(keysFor(raw)).toEqual(['resumen', 'datos', 'variaciones', 'full', 'eventos', 'historial', 'producto']);
+    expect(keysFor(raw)).toEqual(['resumen', 'datos', 'variaciones', 'full', 'eventos', 'historial', 'auditoria', 'producto']);
   });
 
   it('keeps Eventos, Historial and Producto vinculado for every publication, with or without margin', () => {
@@ -34,7 +35,13 @@ describe('the registry', () => {
 
   it('labels them in Spanish', () => {
     const labels = Object.fromEntries(PANEL_TABS.map((tab) => [tab.key, tab.label]));
-    expect(labels).toMatchObject({ datos: 'Datos', eventos: 'Eventos', historial: 'Historial', producto: 'Producto' });
+    expect(labels).toMatchObject({
+      datos: 'Datos',
+      eventos: 'Eventos',
+      historial: 'Historial',
+      auditoria: 'Auditoría',
+      producto: 'Producto',
+    });
   });
 });
 
@@ -56,10 +63,28 @@ describe('Precios', () => {
 
   it('exists only for who can see products, before Resumen', () => {
     expect(keysFor(raw, { canViewPrices: false })).not.toContain('precios');
-    expect(keysFor(raw, { canViewPrices: true })).toEqual(['precios', 'resumen', 'datos', 'eventos', 'historial', 'producto']);
+    expect(keysFor(raw, { canViewPrices: true })).toEqual([
+      'precios',
+      'resumen',
+      'datos',
+      'eventos',
+      'historial',
+      'auditoria',
+      'producto',
+    ]);
   });
 
   it('does not exist without a linked product', () => {
     expect(keysFor(makeDetail({ ...raw, product: null }), { canViewPrices: true })).not.toContain('precios');
+  });
+});
+
+describe('Auditoría (auditoria-pestana S1)', () => {
+  const sin = makeDetail({ row: { ...DETAIL_RESPONSE.row, variations_count: 0, is_full: false }, replenishment: null, product: null });
+
+  it("exists only with a linked product, right after ML's Historial, whatever the permissions", () => {
+    const con = makeDetail({ ...sin, product: PRODUCT });
+    expect(keysFor(sin)).not.toContain('auditoria');
+    expect(keysFor(con)).toEqual(['resumen', 'datos', 'eventos', 'historial', 'auditoria', 'producto']);
   });
 });

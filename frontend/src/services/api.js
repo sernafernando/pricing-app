@@ -259,7 +259,8 @@ export const productosAPI = {
   // `config.signal` aborts it (Publicaciones ML's price parts of a page that moved on).
   listar: (params, config = {}) => api.get('/productos', { ...config, params }),
   // The product's changes made in the app, newest first (the Productos "Historial de Cambios" log).
-  auditoria: (itemId) => api.get(`/productos/${itemId}/auditoria`),
+  // A product's audit, newest first; `params` pages it (`limit`, `offset`) or narrows it to one publication (`mla`).
+  auditoria: (itemId, params) => api.get(`/productos/${itemId}/auditoria`, params ? { params } : undefined),
   // `{ recalcular_cuotas_auto, markup_adicional_cuotas_custom, markup_adicional_cuotas_pvp_custom }`: replaces all three; null follows the global.
   configCuotas: (itemId, body) => api.patch(`/productos/${itemId}/config-cuotas`, body),
   // The product's detail for Productos' info modal; `ultimas_compras` are its last five purchases.
