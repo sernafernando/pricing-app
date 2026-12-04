@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'r
 import { Ban, Check, CheckCheck, Clock, Lock, PanelRightOpen, Paperclip, Pencil, Send, Smartphone, User } from 'lucide-react';
 import api from '../../services/api';
 import ClientePanel from './ClientePanel';
-import TextoConEnlaces from './Enlaces';
+import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
 import { ESTADOS, claveDia, dia, hora, iniciales, motivo, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
