@@ -1,0 +1,91 @@
+/* The download button and installed vs latest, above the steps. */
+.cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.versiones {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+.alDia {
+  color: var(--cf-accent-green);
+}
+
+.vieja {
+  color: var(--cf-accent-orange);
+}
+
+.error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-danger);
+}
+
+.contenido {
+  font-size: var(--font-sm);
+  line-height: var(--leading-snug);
+  color: var(--cf-text-primary);
+}
+
+/* Numbered steps; a step's screenshot sits under its text, never wider than the modal. */
+.pasos {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding-left: var(--space-6);
+}
+
+.paso {
+  padding-left: var(--space-1);
+}
+
+.pasoTexto {
+  margin-bottom: var(--space-2);
+}
+
+.captura {
+  display: block;
+  max-width: min(100%, 36rem);
+  height: auto;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md);
+}
+
+.copiar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: var(--space-1);
+}
+
+.direccion {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-base);
+  background: var(--cf-bg-hover);
+}
+
+.problemas {
+  margin: 0;
+}
+
+.problemas dt {
+  margin-top: var(--space-4);
+  font-weight: var(--font-medium);
+}
+
+.problemas dt:first-child {
+  margin-top: 0;
+}
+
+.problemas dd {
+  margin: var(--space-1) 0 0;
+  color: var(--cf-text-secondary);
+}
