@@ -1,8 +1,7 @@
 """Who reads which WhatsApp line (WAHA bandeja B1b; handoffs/waha-bandeja-plan.md section C).
 
-Owner L-owner-0312-2: "del general pueden leer y escribir todos, de los whatsapp internos, lee cada uno el suyo a menos
-que le autorice el historial de un cliente daniela por ejemplo, pero en solo lectura". L-owner-0312-4: "Daniela tiene
-que poder leer todo".
+Owner L-owner-0312-2: everyone reads and writes the shared line; each seller reads only his own line, unless a
+customer's history is granted to someone else, read-only (e.g. vacations). L-owner-0312-4: a manager reads every line.
 
 A user with `whatsapp.ver` reads a chat when:
 - its line is shared (`whatsapp_phones.sm_id` NULL, e.g. Ventas_General), or
@@ -20,12 +19,14 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from sqlalchemy import and_, exists, false, or_, select, true
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappAccesoCliente, WhatsappChat, WhatsappPhone
 from app.services.cliente_contacto import ContactoError, cliente_existente
+from app.services.permisos_service import verificar_permiso
 
 A = WhatsappAccesoCliente
 C = WhatsappChat
@@ -147,6 +148,8 @@ def otorgar(
     destino = db.get(Usuario, usuario_id)
     if destino is None or not destino.activo:
         raise ContactoError("Usuario no encontrado", status=404)
+    if not verificar_permiso(db, destino, "whatsapp.ver"):
+        raise ContactoError("Ese usuario no tiene permiso para ver WhatsApp: el acceso no le serviría")
     cliente_existente(db, cust_id)
     if hasta is not None:
         if hasta.tzinfo is None:
@@ -174,8 +177,12 @@ def otorgar(
         desde=ahora,
         hasta=hasta,
     )
-    db.add(acceso)
-    db.flush()
+    try:
+        # A savepoint: a race (the same grant twice at once) undoes only this insert.
+        with db.begin_nested():
+            db.add(acceso)
+    except IntegrityError as error:
+        raise ContactoError("Ese usuario ya tiene acceso a ese cliente en esa línea", status=409) from error
     db.add(
         Auditoria(
             item_id=cust_id,

@@ -403,6 +403,25 @@ def test_grant_is_refused_on_the_shared_line_past_end_or_unknown_customer(
     assert client.post(ACCESOS, json={**base, "usuario_id": 99999}, headers=auth_headers).status_code == 404
 
 
+def test_grant_is_refused_to_a_user_without_whatsapp_ver(
+    client, auth_headers, bandeja, solo_ver, config, db, rol_ventas
+):
+    from app.models.permiso import Permiso
+    from app.models.rol import Rol
+    from app.models.usuario import Usuario
+
+    deposito = Rol(codigo="DEPO", nombre="Depósito", es_sistema=False, orden=20, activo=True)
+    db.add(deposito)
+    db.flush()
+    otro = Usuario(username="otro", nombre="Otro", rol_id=deposito.id, activo=True, password_hash="x")
+    db.add(otro)
+    db.flush()
+    assert db.query(Permiso).filter(Permiso.codigo == "whatsapp.ver").count() == 1
+    datos = {"usuario_id": otro.id, "cust_id": 200, "phone_id": bandeja["pricing"].phone_id}
+    r = client.post(ACCESOS, json=datos, headers=auth_headers)
+    assert r.status_code == 422 and "no tiene permiso" in str(r.json())
+
+
 def test_only_the_line_owner_or_whatsapp_config_grants(client, auth_headers, bandeja, solo_ver, active_user):
     c = bandeja
     datos = {"usuario_id": active_user.id, "cust_id": 200, "phone_id": c["pricing"].phone_id}

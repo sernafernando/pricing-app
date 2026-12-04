@@ -1,6 +1,5 @@
 """WAHA bandeja B1b (owner L-owner-0312-2/3/4): `whatsapp.responder` and `whatsapp.ver_todas_lineas` seeded for ADMIN;
-user `dmendoza` gets `whatsapp.ver` and `whatsapp.ver_todas_lineas` as overrides ("Daniela tiene que poder leer
-todo"); the `whatsapp_accesos_cliente` table keeps one live grant per user, customer and line. The downgrade removes
+user `dmendoza` gets `whatsapp.ver` and `whatsapp.ver_todas_lineas` as overrides (one manager reads every line); the `whatsapp_accesos_cliente` table keeps one live grant per user, customer and line. The downgrade removes
 exactly that. Runs in a throwaway Postgres schema next to bare stand-ins of the permission tables."""
 
 from __future__ import annotations
@@ -53,6 +52,8 @@ def test_permissions_dmendoza_overrides_grants_table_and_downgrade() -> None:
                 ("ADMIN", "whatsapp.ver"),
                 ("ADMIN", "whatsapp.ver_todas_lineas"),
             ]
+            ver = "SELECT descripcion FROM permisos WHERE codigo = 'whatsapp.ver'"
+            assert "whatsapp.responder" in conn.execute(text(ver)).scalar_one()
             assert [tuple(r) for r in conn.execute(text(_OVERRIDES))] == [
                 ("dmendoza", "whatsapp.ver"),
                 ("dmendoza", "whatsapp.ver_todas_lineas"),
@@ -71,4 +72,5 @@ def test_permissions_dmendoza_overrides_grants_table_and_downgrade() -> None:
             # whatsapp.ver belongs to the previous migration: only dmendoza's override of it goes.
             assert [tuple(r) for r in conn.execute(text(_GRANTED))] == [("ADMIN", "whatsapp.ver")]
             assert conn.execute(text("SELECT count(*) FROM usuarios_permisos_override")).scalar_one() == 0
+            assert "no se envían" in conn.execute(text(ver)).scalar_one()
             assert conn.execute(text("SELECT to_regclass('whatsapp_accesos_cliente')")).scalar_one() is None

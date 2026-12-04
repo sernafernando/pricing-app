@@ -5,16 +5,17 @@ Revises: 20270101_whatsapp_ver_permiso
 Create Date: 2026-12-03
 
 WAHA bandeja B1b (handoffs/waha-bandeja-plan.md section C):
-- Owner L-owner-0312-2: "del general pueden leer y escribir todos, de los whatsapp internos, lee cada uno el suyo a
-  menos que le autorice el historial de un cliente daniela por ejemplo, pero en solo lectura".
-- Owner L-owner-0312-3, on replying from Pricing: "ya que puedan responder".
-- Owner L-owner-0312-4: "por ejemplo Daniela tiene que poder leer todo".
+- Owner L-owner-0312-2: everyone reads and writes the shared line; each seller reads only his own line, unless a
+  customer's history is granted to someone else, read-only.
+- Owner L-owner-0312-3: sellers reply from Pricing.
+- Owner L-owner-0312-4: one manager reads every line.
 
 Changes:
 - `whatsapp.responder`: send from the inbox (B6), on the shared line or one's own line. ADMIN only.
 - `whatsapp.ver_todas_lineas`: read every seller's own line too (read-only: never send on another seller's line).
   ADMIN by role. User `dmendoza` gets it plus `whatsapp.ver` as user overrides (her GERENTE role keeps neither).
 - Table `whatsapp_accesos_cliente`: read-only grants of one customer's chats on one line, with an optional end date.
+- `whatsapp.ver`'s description no longer says Pricing never sends (it does, with `whatsapp.responder`).
 """
 
 from typing import Sequence, Union
@@ -48,7 +49,7 @@ PERMISOS = [
     },
 ]
 
-# Owner L-owner-0312-4 "Daniela tiene que poder leer todo": per user, not her GERENTE role.
+# Owner L-owner-0312-4: per user, not the user's GERENTE role.
 USUARIO = "dmendoza"
 PERMISOS_USUARIO = ("whatsapp.ver", "whatsapp.ver_todas_lineas")
 _MOTIVO = f"Migración {revision}: leer todas las líneas de WhatsApp (decisión del dueño)"
@@ -78,6 +79,18 @@ _DELETE_USUARIO_PERMISO = sa.text("""
     DELETE FROM usuarios_permisos_override
     WHERE motivo = :motivo AND permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)
 """)
+
+# whatsapp.ver is 20270101's; only its text changes here, and goes back on downgrade.
+_DESCRIPCION_VER = sa.text("UPDATE permisos SET descripcion = :descripcion WHERE codigo = 'whatsapp.ver'")
+VER_ANTES = (
+    "Ver la bandeja de WhatsApp de Pricing: los chats de los teléfonos conectados, sus mensajes, el cliente "
+    "vinculado y su vendedor. Solo lectura: desde Pricing no se envían mensajes."
+)
+VER_AHORA = (
+    "Ver la bandeja de WhatsApp de Pricing: los chats de la línea compartida y de la línea propia (o de todas, con "
+    "whatsapp.ver_todas_lineas), sus mensajes, el cliente vinculado y su vendedor. Para responder hace falta "
+    "whatsapp.responder."
+)
 
 _DELETES = [
     "DELETE FROM roles_permisos_base WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)",
@@ -117,6 +130,7 @@ def upgrade() -> None:
     for permiso in PERMISOS:
         conn.execute(_INSERT_PERMISO, permiso)
         conn.execute(_INSERT_ROL_PERMISO, {"codigo": permiso["codigo"]})
+    conn.execute(_DESCRIPCION_VER, {"descripcion": VER_AHORA})
     for codigo in PERMISOS_USUARIO:
         conn.execute(_INSERT_USUARIO_PERMISO, {"username": USUARIO, "codigo": codigo, "motivo": _MOTIVO})
 
@@ -124,6 +138,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
     conn.execute(_DELETE_USUARIO_PERMISO, {"codigo": "whatsapp.ver", "motivo": _MOTIVO})
+    conn.execute(_DESCRIPCION_VER, {"descripcion": VER_ANTES})
     for permiso in PERMISOS:
         for statement in _DELETES:
             conn.execute(sa.text(statement), {"codigo": permiso["codigo"]})
