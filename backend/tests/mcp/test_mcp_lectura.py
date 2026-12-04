@@ -234,6 +234,27 @@ def test_costs_are_dropped_without_the_cost_permission(
 # ---------------------------------------------------------------- the real allowlist: denied without its screen
 
 
+def _sample_arguments(clave: str) -> dict:
+    """A value for each path parameter (the call may 404/422; only the permission outcome matters)."""
+    built = lectura.build(OPENAPI)[lectura.CONSULTAR].lectores[clave]
+    props = built.input_schema["properties"]
+    return {p: 1 if props[p].get("type") == "integer" else "x" for p in built.path_params}
+
+
+@pytest.mark.parametrize("clave", sorted(lectura.LECTURA))
+def test_every_real_entry_opens_with_its_screen_permission(clave, mcp_client, mcp_user, rol_admin, grant_permiso):
+    # The other half of the matrix: a wrong or misspelled permiso_ui (or one weaker than the endpoint's own check)
+    # would leave the entry unusable for the very people whose screen shows it.
+    grant_permiso(rol_admin, lectura.LECTURA[clave].permiso_ui[0])
+    conn = connect(mcp_client, mcp_user)
+
+    result = call_tool(
+        mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": _sample_arguments(clave)}
+    )
+
+    assert "Sin permiso" not in tool_text(result), (clave, tool_text(result))
+
+
 def test_every_real_entry_is_denied_without_its_screen_permission(mcp_client, mcp_user):
     conn = connect(mcp_client, mcp_user)  # mcp.conectar only
     for clave in lectura.LECTURA:
