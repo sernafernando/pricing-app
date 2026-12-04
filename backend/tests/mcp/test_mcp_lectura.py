@@ -421,7 +421,9 @@ def test_sales_screens_that_hide_ganancia_only_in_the_ui_stay_pending():
 def test_ventas_y_metricas_entries_are_gated_by_their_dashboard():
     tplink = [e for e in lectura.LECTURA.values() if e.path.startswith("/api/dashboard-tplink/")]
     assert len(tplink) == 8 and all(e.permiso_ui == ("dashboard_tplink.ver",) for e in tplink)
-    assert lectura.LECTURA["ventas_fuera_pdf_operaciones_listado"].strip_costs
+    # The PDF operations are read through the curated ventas_por_fuera tool (owner: the curated tool wins).
+    assert "ventas_fuera_pdf_operaciones_listado" not in lectura.LECTURA
+    assert "/api/ventas-fuera-pdf/operaciones/listado" in tools.EXCLUDED_ROUTES
     assert not [
         p for p in GETS if p.startswith(("/api/dashboard-tplink", "/api/tienda-nube-reconcile")) and _pendiente(p)
     ]

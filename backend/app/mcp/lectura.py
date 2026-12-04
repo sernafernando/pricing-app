@@ -567,13 +567,6 @@ LECTURA.update(
             "Alcances",
             ("ventas_fuera.subir_pdf", "ventas_fuera.ver_metricas_pdf"),
         ),
-        "ventas_fuera_pdf_operaciones_listado": Entrada(
-            "/api/ventas-fuera-pdf/operaciones/listado",
-            "Ventas y métricas",
-            "Listado Operaciones",
-            ("ventas_fuera.ver_metricas_pdf",),
-            strip_costs=True,
-        ),
         "ventas_fuera_pdf_sin_producto_resumen": Entrada(
             "/api/ventas-fuera-pdf/sin-producto/resumen",
             "Ventas y métricas",
