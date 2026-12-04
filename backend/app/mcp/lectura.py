@@ -751,7 +751,7 @@ LECTURA.update(
         "tickets_tickets_mis_pendientes_count": Entrada(
             "/api/tickets/tickets/mis-pendientes/count", "Tickets", "Badge Count", ("tickets.ver",)
         ),
-        # backend: _check_acceso_ticket = tickets.ver or creator (tickets.py:113-124).
+        # Backend: _check_acceso_ticket uses the same visibility rule as the ticket list.
         "tickets_tickets_item": Entrada(
             "/api/tickets/tickets/{ticket_id}", "Tickets", "Obtener Ticket", ("tickets.ver",)
         ),
