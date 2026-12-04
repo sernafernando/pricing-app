@@ -321,8 +321,9 @@ export default function ProductFiltersPanel({
   );
 }
 
-/** A dropdown's search: focused when the dropdown opens, its text selected on focus, cleared with ✕. */
-function SearchInput({ placeholder, value, onChange }) {
+/** A dropdown's search: focused when the dropdown opens, its text selected on focus, cleared with ✕. Also the
+ * salesperson filter's (VendedorFilter), so both behave the same. */
+export function SearchInput({ placeholder, value, onChange }) {
   return (
     <div className={styles.searchWrap} data-filter-search>
       <input

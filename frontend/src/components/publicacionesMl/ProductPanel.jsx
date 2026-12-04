@@ -135,7 +135,7 @@ const PRECIOS = { key: 'precios', label: 'Precios' };
 const PROMOS = { key: 'promos', label: 'Promos' };
 const PXQ = { key: 'pxq', label: 'PxQ' };
 const FICHA = { key: 'ficha', label: 'Ficha' };
-const CAMBIOS = { key: 'cambios', label: 'Cambios' };
+const CAMBIOS = { key: 'cambios', label: 'Auditoría' };
 
 /**
  * The panel of one product of the Producto view, beside the table: the product (its code, brand, prearmadas badge
@@ -163,7 +163,7 @@ const CAMBIOS = { key: 'cambios', label: 'Cambios' };
  * shipping cost the product uses (`ProductEnvioChoice`, whose save reloads the list: the markups depend on it), and
  * its instalment settings (`ProductCuotasConfig`, whose save recalculates the instalments: the prices are read
  * again and the list reloaded), for whoever may see them, Ficha the product master's ficha (`FichaProducto`, the
- * same one as "ABM de productos", with `productos.ver`), and Cambios the changes made to the
+ * same one as "ABM de productos", with `productos.ver`), and Auditoría the changes made to the
  * product in the app, with who made each one (`ProductChangesTab`); "Sin producto" has neither. The panel opens on
  * Precios when it exists, else on Resumen, and so does opening another product. A price write reloads the page's list (`onListReload`).
  *

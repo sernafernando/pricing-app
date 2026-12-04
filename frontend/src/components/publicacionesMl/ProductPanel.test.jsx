@@ -554,7 +554,7 @@ describe('ProductPanel', () => {
     it('opens on Precios, first, when the product has prices to show (S2)', () => {
       renderPanel();
       expect(screen.getByRole('tablist', { name: 'Secciones del producto' })).toBeInTheDocument();
-      expect(screen.getAllByRole('tab').map((entry) => entry.textContent)).toEqual(['Precios', 'Resumen', 'Ficha', 'Cambios']);
+      expect(screen.getAllByRole('tab').map((entry) => entry.textContent)).toEqual(['Precios', 'Resumen', 'Ficha', 'Auditoría']);
       expect(tab('Precios')).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByTestId('product-prices')).toBeInTheDocument();
       expect(figures()).not.toBeInTheDocument();
@@ -640,7 +640,7 @@ describe('ProductPanel', () => {
     it('adds Promos with promos.ver and PxQ with pxq.ver, after Resumen, still opening on Precios', () => {
       granted = new Set(['productos.ver', 'promos.ver', 'pxq.ver']);
       renderPanel();
-      expect(screen.getAllByRole('tab').map((entry) => entry.textContent)).toEqual(['Precios', 'Resumen', 'Ficha', 'Promos', 'PxQ', 'Cambios']);
+      expect(screen.getAllByRole('tab').map((entry) => entry.textContent)).toEqual(['Precios', 'Resumen', 'Ficha', 'Promos', 'PxQ', 'Auditoría']);
       expect(tab('Precios')).toHaveAttribute('aria-selected', 'true');
     });
 
@@ -730,11 +730,11 @@ describe('ProductPanel', () => {
       expect(figures()).toBeInTheDocument();
     });
 
-    it("shows the product's changes made in the app on Cambios, with or without a price permission", async () => {
+    it("shows the product's changes made in the app on Auditoría, with or without a price permission", async () => {
       granted = new Set();
       renderPanel();
-      await userEvent.click(tab('Cambios'));
-      expect(tab('Cambios')).toHaveAttribute('aria-selected', 'true');
+      await userEvent.click(tab('Auditoría'));
+      expect(tab('Auditoría')).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByRole('tabpanel')).toHaveTextContent('changes of 4101');
       expect(figures()).not.toBeInTheDocument();
     });
@@ -756,14 +756,14 @@ describe('ProductPanel', () => {
       expect(tab('Ficha')).not.toBeInTheDocument();
     });
 
-    it('has no Cambios for "Sin producto"', () => {
+    it('has no Auditoría for "Sin producto"', () => {
       renderPanel({ productKey: '0', state: hookState({ summary: NO_PRODUCT }) });
-      expect(tab('Cambios')).not.toBeInTheDocument();
+      expect(tab('Auditoría')).not.toBeInTheDocument();
     });
 
     it('opens another product on Precios again (S2)', async () => {
       const { reopen } = renderPanel();
-      await userEvent.click(tab('Cambios'));
+      await userEvent.click(tab('Auditoría'));
       useProductPanel.mockReturnValue(hookState({ summary: readProduct(makeProductRow({ key: '4102', product_item_id: 4102 })) }));
       reopen('4102');
       expect(tab('Precios')).toHaveAttribute('aria-selected', 'true');
@@ -771,7 +771,7 @@ describe('ProductPanel', () => {
 
     it('opens another product on Resumen when it has no Precios (S2)', async () => {
       const { reopen } = renderPanel();
-      await userEvent.click(tab('Cambios'));
+      await userEvent.click(tab('Auditoría'));
       useProductPanel.mockReturnValue(hookState({ productKey: '0', summary: NO_PRODUCT }));
       reopen('0');
       expect(tab('Resumen')).toHaveAttribute('aria-selected', 'true');

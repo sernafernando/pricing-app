@@ -23,7 +23,7 @@ import {
   RESOLUTION_REASON_ES, CLOSED_BY_ES, RETURN_STATUS_ES, RETURN_SUBTYPE_ES,
   RETURN_MONEY_STATUS_ES, SHIPMENT_STATUS_ES, REFUND_AT_ES, CHANGE_TYPE_ES,
   CHANGE_STATUS_ES, EXPECTED_RES_STATUS_ES, PLAYER_ROLE_ES,
-  sanitizeMessageHtml, isImageAttachment, attachmentProxyUrl, claimAttachmentProxyUrl,
+  sanitizeMessageHtml, isImageAttachment,
 } from './claimTranslations';
 import styles from './ClaimCards.module.css';
 
@@ -302,17 +302,20 @@ export default function ClaimCards({ claims }) {
                       <div className={styles.claimMsgAttachments}>
                         {msg.attachments.map((att, i) => {
                           const key = typeof att === 'string' ? att : att?.id || att?.filename || '';
+                          // Signed, short-lived URL from the backend (the <img> sends no login); none = unsafe key.
+                          const url = msg.attachment_urls?.[key];
+                          if (!url) return <span key={i} className={styles.claimMsgAttachment}>Adjunto no disponible</span>;
                           if (isImageAttachment(key)) {
                             return (
                               <button
                                 key={i}
                                 type="button"
                                 className={styles.claimMsgImgThumb}
-                                onClick={() => setLightboxUrl(attachmentProxyUrl(key))}
+                                onClick={() => setLightboxUrl(url)}
                                 aria-label="Ver imagen adjunta"
                               >
                                 <img
-                                  src={attachmentProxyUrl(key)}
+                                  src={url}
                                   alt="Adjunto"
                                   loading="lazy"
                                 />
@@ -322,7 +325,7 @@ export default function ClaimCards({ claims }) {
                           return (
                             <a
                               key={i}
-                              href={attachmentProxyUrl(key)}
+                              href={url}
                               target="_blank"
                               rel="noopener noreferrer"
                               className={styles.claimMsgAttachment}
@@ -374,7 +377,8 @@ export default function ClaimCards({ claims }) {
                         <div className={styles.claimMsgAttachments}>
                           {msg.attachments.map((att, i) => {
                             const key = att.filename || att.original_filename || '';
-                            const url = claimAttachmentProxyUrl(claimMsgsClaimId, key);
+                            const url = msg.attachment_urls?.[key];
+                            if (!url) return <span key={i} className={styles.claimMsgAttachment}>Adjunto no disponible</span>;
                             if (isImageAttachment(key)) {
                               return (
                                 <button

@@ -58,6 +58,12 @@ def has_permission(db: Session, usuario: Usuario, codigo: str) -> bool:
     return codigo in PermisosService(db).obtener_permisos_usuario(usuario)
 
 
+def granted(db: Session, usuario: Usuario, codigos: frozenset[str]) -> frozenset[str]:
+    """`has_permission` for several codes with one lookup: the ones the user holds."""
+    propios = PermisosService(db).obtener_permisos_usuario(usuario)
+    return frozenset(c for c in codigos if (usuario.es_superadmin and c not in OPT_IN_PERMISSION_CODES) or c in propios)
+
+
 def may_connect(db: Session, usuario: Usuario | None) -> bool:
     """Active and holding mcp.conectar: checked on every use of a token."""
     return bool(usuario and usuario.activo and has_permission(db, usuario, PERMISO_CONECTAR))

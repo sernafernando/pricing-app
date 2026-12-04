@@ -1,0 +1,140 @@
+"""Shapes of the WhatsApp inbox (WAHA bandeja B1): one chat of the list, the list with its filter counts and lines."""
+
+from dataclasses import asdict
+from datetime import datetime
+from typing import List, Optional
+
+from pydantic import BaseModel, Field
+
+from app.schemas.cliente_contacto import DatosClienteOut
+from app.services.whatsapp_bandeja import ChatBandeja
+
+
+class UltimoOut(BaseModel):
+    """The chat's last message: `texto` is cut for the list and None for media without caption or a deleted one."""
+
+    de_mi: bool
+    tipo: Optional[str] = None
+    texto: Optional[str] = None
+    tiene_media: bool
+    eliminado: bool
+
+
+class VendedorOut(BaseModel):
+    """The chat's effective vendedor (owner L9). `fuente`: gbp / pricing (the linked customer's), telefono (the
+    phone's owner) or None with no vendedor ("Sin asignar")."""
+
+    sm_id: Optional[int] = None
+    nombre: Optional[str] = None
+    fuente: Optional[str] = None
+
+
+class ChatOut(BaseModel):
+    """A 1:1 chat of the inbox. `estado`: pendiente, vinculado, prospecto, no_cliente or interno;
+    `sin_responder_desde`: the customer's last message when it waits an answer for more than an hour."""
+
+    chat_id: int
+    telefono: str
+    nombre: Optional[str] = None
+    phone_id: int
+    linea: str
+    estado: str
+    volvio_a_escribir: bool
+    ultimo_mensaje: Optional[datetime] = None
+    sin_responder_desde: Optional[datetime] = None
+    ultimo: Optional[UltimoOut] = None
+    cust_id: Optional[int] = None
+    cliente: Optional[str] = None
+    vendedor: VendedorOut
+
+
+class ConteosOut(BaseModel):
+    """Chats per filter on the chosen line. `mios` is None when the user is no GBP vendedor."""
+
+    todos: int
+    mios: Optional[int] = None
+    sin_responder: int
+    por_vincular: int
+    internos: int
+
+
+class LineaOut(BaseModel):
+    phone_id: int
+    linea: str
+
+
+class ChatsListaOut(BaseModel):
+    items: List[ChatOut]
+    total: int
+    conteos: ConteosOut
+    lineas: List[LineaOut]
+
+
+def chat_out(chat: ChatBandeja) -> ChatOut:
+    return ChatOut.model_validate(asdict(chat))
+
+
+class CitaOut(BaseModel):
+    """The quoted message of a reply: `texto` None when it is not stored or was deleted; `de_mi` None if unknown."""
+
+    de_mi: Optional[bool] = None
+    texto: Optional[str] = None
+
+
+class MensajeOut(BaseModel):
+    """A stored message. `ack` (WAHA, ours only): 0 pending, 1 sent, 2 delivered, 3 read, 4 played; `texto` None for media without caption or a
+    deleted message. Media is described only (type, size): the file is not stored."""
+
+    id: int
+    de_mi: bool
+    ts: datetime
+    tipo: Optional[str] = None
+    texto: Optional[str] = None
+    ack: Optional[int] = None
+    tiene_media: bool
+    media_tipo: Optional[str] = None
+    media_bytes: Optional[int] = None
+    editado: bool
+    eliminado: bool
+    cita: Optional[CitaOut] = None
+
+
+class MensajesOut(BaseModel):
+    """A page of a chat's messages, oldest first; `hay_mas`: older ones exist (ask again with `antes_de` = the first
+    id)."""
+
+    items: List[MensajeOut]
+    hay_mas: bool
+
+
+class ChatDetalleOut(BaseModel):
+    """One chat, the linked customer's effective contacts and vendedor, and the customer's other chats (same
+    customer on any line, or the same number on another line)."""
+
+    chat: ChatOut
+    cliente: Optional[DatosClienteOut] = None
+    otros_chats: List[ChatOut]
+
+
+class AccesoIn(BaseModel):
+    """A read-only grant: `usuario_id` reads customer `cust_id`'s chats on line `phone_id` until `hasta` (empty =
+    until it is taken away)."""
+
+    usuario_id: int = Field(..., ge=1)
+    cust_id: int = Field(..., ge=1)
+    phone_id: int = Field(..., ge=1)
+    motivo: Optional[str] = Field(None, max_length=200)
+    hasta: Optional[datetime] = None
+
+
+class AccesoOut(BaseModel):
+    id: int
+    usuario_id: int
+    usuario: Optional[str] = None
+    cust_id: int
+    phone_id: int
+    linea: str
+    motivo: Optional[str] = None
+    otorgado_por: Optional[str] = None
+    desde: datetime
+    hasta: Optional[datetime] = None

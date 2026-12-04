@@ -207,7 +207,7 @@ class TestVincular:
         (a,) = _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO)
         assert (a.item_id, a.usuario_id) == (chat.id, active_user.id)
         assert a.valores_anteriores == {"estado": "prospecto", "cust_id": None}
-        assert a.valores_nuevos == {"estado": "vinculado", "cust_id": CLIENTE}
+        assert a.valores_nuevos == {"estado": "vinculado", "cust_id": CLIENTE, "contacto_id": contacto.id}
         assert len(_auditorias(db, TipoAccion.CLIENTE_CONTACTO_AGREGADO)) == 1
         # Linked: gone from both linkers.
         assert chat.id not in _ids(client.get(NUMEROS, headers=auth_headers).json())
@@ -309,6 +309,32 @@ class TestVincular:
             {"estado": "pendiente", "cust_id": None},
         )
         assert client.delete(VINCULO.format(chat.id), headers=auth_headers).status_code == 409
+
+    def test_undo_removes_the_contact_this_link_added(self, client, db, auth_headers, chats, vincular):
+        chat = chats["nuevo"]
+        client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        (agregado,) = db.query(ClienteContacto).all()
+        r = client.delete(VINCULO.format(chat.id), params={"quitar_contacto": "true"}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["estado"] == "pendiente"
+        db.refresh(agregado)
+        assert agregado.borrado_at is not None
+        (borrado,) = _auditorias(db, TipoAccion.CLIENTE_CONTACTO_BORRADO)
+        assert (borrado.valores_anteriores["contacto_id"], borrado.valores_nuevos) == (agregado.id, None)
+
+    def test_undo_keeps_a_contact_the_link_did_not_add(self, client, db, auth_headers, chats, vincular):
+        chat = chats["nuevo"]
+        previo = ClienteContacto(
+            cust_id=CLIENTE, tipo="telefono", valor="+5491100000001", valor_normalizado="1100000001", fuente="manual"
+        )
+        db.add(previo)
+        db.commit()
+        client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        r = client.delete(VINCULO.format(chat.id), params={"quitar_contacto": "true"}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        db.refresh(previo)
+        assert previo.borrado_at is None
+        assert _auditorias(db, TipoAccion.CLIENTE_CONTACTO_BORRADO) == []
 
     def test_needs_its_permission(self, client, auth_headers, chats):
         r = client.post(VINCULAR.format(chats["nuevo"].id), json={"cust_id": CLIENTE}, headers=auth_headers)
