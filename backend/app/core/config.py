@@ -340,6 +340,9 @@ class Settings(BaseSettings):
     # Public origin of the app, e.g. https://pricing.example.com (no trailing slash). Unset = MCP and its
     # OAuth endpoints answer 404. The MCP resource is <origin>/api/mcp and the OAuth issuer <origin>/api/oauth.
     MCP_PUBLIC_BASE_URL: Optional[str] = None
+    # Shared secret of the internal scripts and crons that call the sync / gbp-parser endpoints without a login
+    # (header `X-Internal-Token`, from a direct localhost connection only). Unset: no anonymous access at all.
+    INTERNAL_SERVICE_TOKEN: Optional[str] = None
     # Allowed OAuth clients (JSON list). Adding a client is config, not code (docs/RUNBOOKS.md section 9):
     # [{"client_id": <https CIMD URL or pre-registered id>, "name": <shown on the consent screen>,
     #   "redirect_uris": [<exact https URL, or loopback http://localhost/<path> declared without port>, ...]}]
