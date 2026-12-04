@@ -121,6 +121,8 @@ def obtener_lineas_tienda_nube(db: Session, from_date, to_date, transacciones: O
         COALESCE(tit.it_isassociationgroup, false) as en_grupo,
         tit.it_priceofcost,
         EXISTS (SELECT 1 FROM combo_componentes cc WHERE cc.combo_item_id = {item}) as es_item_combo,
+        -- a Servicios line (discount, shipping): no cost, ganancia = monto - commission (`ventas_gbp_costo_si`)
+        {costo_si_gbp.es_servicio(item)} as es_servicio,
         tit.it_price as monto_unitario,
         tit.it_price * tit.it_qty as monto_total,
 
@@ -271,10 +273,12 @@ def process_and_insert(db: Session, rows):
             # Calcular valores derivados
             monto_total = float(row.monto_total or 0)
             # None = unknown cost (no costo SI / list cost or no USD rate, interface §7): stored NULL, with no
-            # ganancia or markup, never as 0 (logged by obtener_ventas_tienda_nube)
+            # ganancia or markup, never as 0 (logged by obtener_ventas_tienda_nube). A service line (a discount or
+            # shipping item) has no cost by rule: ganancia = monto - commission, no markup
+            servicio = bool(getattr(row, "es_servicio", False)) and not row.es_combo
             costo = {
-                "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
-                "costo_total": None if row.costo_total is None else Decimal(str(float(row.costo_total))),
+                "costo_unitario": None if servicio or row.costo_unitario is None else Decimal(str(row.costo_unitario)),
+                "costo_total": None if servicio or row.costo_total is None else Decimal(str(float(row.costo_total))),
                 "moneda_costo": row.moneda_costo,
                 "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
             }
@@ -294,8 +298,10 @@ def process_and_insert(db: Session, rows):
             comision_tn_pct = comision_en(row.fecha_venta)
             comision_monto = monto_total * (comision_tn_pct / 100)
 
-            # Ganancia = monto - costo - comisión
+            # Ganancia = monto - costo - comisión (a service line: monto - comisión)
             ganancia = None if costo_total is None else monto_total - costo_total - comision_monto
+            if servicio:
+                ganancia = costo_si_gbp.ganancia_servicio(monto_total, comision_monto)
 
             # Markup = (monto / (costo + comisión)) - 1 (solo si hay costo)
             markup_porcentaje = None

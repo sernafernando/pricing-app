@@ -153,6 +153,8 @@ def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         COALESCE(tit.it_isassociationgroup, false) as en_grupo,
         tit.it_priceofcost,
         EXISTS (SELECT 1 FROM combo_componentes cc WHERE cc.combo_item_id = {item}) as es_item_combo,
+        -- a Servicios line (discount, shipping): no cost, ganancia = monto (`ventas_gbp_costo_si.es_servicio`)
+        {costo_si_gbp.es_servicio(item)} as es_servicio,
         tit.it_price as monto_unitario,
         tit.it_price * tit.it_qty as monto_total,
 
@@ -249,9 +251,19 @@ def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
     return filas_ventas_fuera_ml(db, obtener_lineas_fuera_ml(db, from_date, to_date, transacciones))
 
 
-def ganancia_y_markup(monto_total: float, costo_total: Optional[float]) -> tuple[Optional[Decimal], Optional[Decimal]]:
+def es_servicio(row) -> bool:
+    """The row is a GBP Servicios line (a discount or shipping item, not a combo): it has no product cost."""
+    return bool(getattr(row, "es_servicio", False)) and not getattr(row, "es_combo", False)
+
+
+def ganancia_y_markup(
+    monto_total: float, costo_total: Optional[float], *, servicio: bool = False
+) -> tuple[Optional[Decimal], Optional[Decimal]]:
     """Stored ganancia and markup of a row: none without a known cost; markup only for a positive cost
-    (Markup = (monto / costo) - 1), limited to the column's range."""
+    (Markup = (monto / costo) - 1), limited to the column's range. A service line (`servicio`) has no cost by rule:
+    its ganancia is its monto (a discount reduces profit one for one), no markup."""
+    if servicio:
+        return costo_si_gbp.ganancia_servicio(monto_total), None
     if costo_total is None:
         return None, None
     ganancia = Decimal(str(monto_total - costo_total))
@@ -267,14 +279,15 @@ def datos_fila(row, fecha_calculo: date) -> dict:
     # Calcular valores derivados
     monto_total = float(row.monto_total or 0)
     # None = unknown cost (no costo SI / list cost or no USD rate, interface §7): stored NULL, with no
-    # ganancia or markup, never as 0 (logged by obtener_ventas_fuera_ml)
-    costo_total = None if row.costo_total is None else float(row.costo_total)
+    # ganancia or markup, never as 0 (logged by obtener_ventas_fuera_ml). A service line has no cost by rule.
+    servicio = es_servicio(row)
+    costo_total = None if servicio or row.costo_total is None else float(row.costo_total)
     iva_porcentaje = float(row.iva_porcentaje or 21)
     signo = row.signo
 
     monto_iva = monto_total * (iva_porcentaje / 100)
     monto_con_iva = monto_total * (1 + iva_porcentaje / 100)
-    ganancia, markup_porcentaje = ganancia_y_markup(monto_total, costo_total)
+    ganancia, markup_porcentaje = ganancia_y_markup(monto_total, costo_total, servicio=servicio)
 
     return {
         "it_transaction": row.it_transaction,
@@ -304,7 +317,7 @@ def datos_fila(row, fecha_calculo: date) -> dict:
         "iva_porcentaje": Decimal(str(iva_porcentaje)),
         "monto_iva": Decimal(str(monto_iva)),
         "monto_con_iva": Decimal(str(monto_con_iva)),
-        "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
+        "costo_unitario": None if servicio or row.costo_unitario is None else Decimal(str(row.costo_unitario)),
         "costo_total": None if costo_total is None else Decimal(str(costo_total)),
         "moneda_costo": row.moneda_costo,
         "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
@@ -367,7 +380,9 @@ def process_and_insert(db: Session, rows):
             if mismo_costo:
                 data.update({campo: getattr(existente, campo) for campo in deriva.CAMPOS_COSTO})
                 costo_total = None if data["costo_total"] is None else float(data["costo_total"])
-                data["ganancia"], data["markup_porcentaje"] = ganancia_y_markup(float(data["monto_total"]), costo_total)
+                data["ganancia"], data["markup_porcentaje"] = ganancia_y_markup(
+                    float(data["monto_total"]), costo_total, servicio=es_servicio(row)
+                )
 
             if mismo_costo and data["monto_total"] == existente.monto_total:
                 # the same sale at the same cost: its ganancia and markup stay as stored (no rounding churn)

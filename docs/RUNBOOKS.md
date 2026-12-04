@@ -1724,3 +1724,22 @@ whoever gets that connection next.
   `BEGIN READ ONLY`) as the first statement of the transaction, or `SET LOCAL ...`, both of which end with it.
 - If it already happened: recycle PgBouncer's server connections (`RECONNECT` on the admin console, or restart
   PgBouncer), then check that no API write fails with `ReadOnlySqlTransaction` (`journalctl -u pricing-api`).
+
+## 11) Repair the cost of Servicios lines in the GBP metrics
+
+GBP's Servicios items (`tb_item.cat_id = 67`: Tienda Nube discounts and shipping, e.g. 2954 "Descuento pago tienda
+nube") have no product cost. Before the rule in `costo_si.lote` (`sql_es_servicio`) they took GBP's placeholder list
+cost (USD 0.50), and a discount line (quantity -1) was stored with a negative cost. The crons now store a service line
+with cost and markup NULL ("sin costo") and ganancia = monto (Tienda Nube: monto minus commission).
+`backend/app/scripts/reparar_costo_servicios_metricas.py` repairs the rows stored before that, in
+`ventas_tienda_nube_metricas` and `ventas_fuera_ml_metricas`. Run it in prod only with the owner's OK.
+
+- **Dry-run (default, read-only transaction, all history):** `python app/scripts/reparar_costo_servicios_metricas.py`
+  (optionally `--desde YYYY-MM-DD --hasta YYYY-MM-DD`). It prints, per table and item, rows, Σ costo and Σ ganancia
+  before -> after, sample rows, totals, and the table's count of `costo_total <= 0` before -> after.
+- **Apply:** add `--apply`. It first copies every row it changes into `<table>_backup_servicios_<YYYYMMDDHHMM>` (one
+  per table, names printed), then rewrites them in one transaction per table. A post-write guard rolls the table back
+  and raises if any service row still has a cost or another ganancia.
+- **Rollback:** `python app/scripts/reparar_costo_servicios_metricas.py --rollback <table>_backup_servicios_<...>`
+  puts the backed-up cost, ganancia and markup of those rows back (one call per backup table).
+- **Check:** a second dry-run finds 0 rows per table.
