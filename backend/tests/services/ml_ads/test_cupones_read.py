@@ -12,7 +12,9 @@ from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.services.ml_ads import cupones
 
 
-def _payment(db, *, order_id: int, day: date | None = None, amount: Decimal = Decimal("100"), approved_at: datetime | None = None) -> None:
+def _payment(
+    db, *, order_id: int, day: date | None = None, amount: Decimal = Decimal("100"), approved_at: datetime | None = None
+) -> None:
     when = approved_at or datetime(day.year, day.month, day.day, 15, 0, tzinfo=timezone.utc)
     db.add(
         MlPaymentOps(
@@ -90,7 +92,15 @@ def _seed_basic(db) -> None:
         detail_index=1,
         meli_campaign="C-MLA-B",
     )
-    _line(db, order_id=3, coupon_id=100, item_id="MLA1", seller=Decimal("99.00"), total=Decimal("99.00"), meli_campaign="C-MLA-A")
+    _line(
+        db,
+        order_id=3,
+        coupon_id=100,
+        item_id="MLA1",
+        seller=Decimal("99.00"),
+        total=Decimal("99.00"),
+        meli_campaign="C-MLA-A",
+    )
     # non-coupon line must be ignored
     db.add(
         MlOrderDiscountLine(
@@ -125,8 +135,24 @@ class TestCuponesReport:
     def test_two_sales_of_the_same_meli_campaign_are_one_group(self, db) -> None:
         _payment(db, order_id=1, day=date(2026, 12, 1))
         _payment(db, order_id=2, day=date(2026, 12, 1))
-        _line(db, order_id=1, coupon_id=1, item_id="MLA1", seller=Decimal("3"), total=Decimal("3"), meli_campaign="C-MLA-X")
-        _line(db, order_id=2, coupon_id=2, item_id="MLA2", seller=Decimal("4"), total=Decimal("4"), meli_campaign="C-MLA-X")
+        _line(
+            db,
+            order_id=1,
+            coupon_id=1,
+            item_id="MLA1",
+            seller=Decimal("3"),
+            total=Decimal("3"),
+            meli_campaign="C-MLA-X",
+        )
+        _line(
+            db,
+            order_id=2,
+            coupon_id=2,
+            item_id="MLA2",
+            seller=Decimal("4"),
+            total=Decimal("4"),
+            meli_campaign="C-MLA-X",
+        )
         db.commit()
         got = cupones.cupones_report(db, date(2026, 12, 1), date(2026, 12, 1), "cupon")
         assert len(got.grupos) == 1
@@ -175,10 +201,26 @@ class TestCuponesReport:
     def test_accreditation_day_uses_buenos_aires(self, db) -> None:
         # 23:30 AR on 2026-12-01 == 02:30 UTC on 2026-12-02 → included in hasta=2026-12-01
         _payment(db, order_id=1, approved_at=datetime(2026, 12, 2, 2, 30, tzinfo=timezone.utc))
-        _line(db, order_id=1, coupon_id=1, item_id="MLA1", seller=Decimal("1"), total=Decimal("1"), meli_campaign="C-MLA-IN")
+        _line(
+            db,
+            order_id=1,
+            coupon_id=1,
+            item_id="MLA1",
+            seller=Decimal("1"),
+            total=Decimal("1"),
+            meli_campaign="C-MLA-IN",
+        )
         # 00:30 AR on 2026-12-02 == 03:30 UTC on 2026-12-02 → excluded
         _payment(db, order_id=2, approved_at=datetime(2026, 12, 2, 3, 30, tzinfo=timezone.utc))
-        _line(db, order_id=2, coupon_id=2, item_id="MLA2", seller=Decimal("9"), total=Decimal("9"), meli_campaign="C-MLA-OUT")
+        _line(
+            db,
+            order_id=2,
+            coupon_id=2,
+            item_id="MLA2",
+            seller=Decimal("9"),
+            total=Decimal("9"),
+            meli_campaign="C-MLA-OUT",
+        )
         db.commit()
         got = cupones.cupones_report(db, date(2026, 12, 1), date(2026, 12, 1), "cupon")
         assert [g.key for g in got.grupos] == ["C-MLA-IN"]
@@ -217,7 +259,15 @@ class TestCuponesReport:
             )
         )
         _payment(db, order_id=1, day=date(2026, 12, 1))
-        _line(db, order_id=1, coupon_id=1, item_id="MLA1", seller=Decimal("3"), total=Decimal("3"), meli_campaign="C-MLA-T")
+        _line(
+            db,
+            order_id=1,
+            coupon_id=1,
+            item_id="MLA1",
+            seller=Decimal("3"),
+            total=Decimal("3"),
+            meli_campaign="C-MLA-T",
+        )
         db.commit()
         got = cupones.cupones_report(db, date(2026, 12, 1), date(2026, 12, 1), "tienda")
         assert got.grupos[0].key == "55"

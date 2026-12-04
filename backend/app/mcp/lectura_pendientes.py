@@ -54,7 +54,6 @@ PENDIENTES: tuple[str, ...] = (
     "/api/rma-proveedores",
     "/api/rma-seguimiento",
     "/api/roles",
-    "/api/rrhh",
     "/api/sell-in",
     "/api/sell-out",
     "/api/seriales",
