@@ -400,3 +400,62 @@ def test_no_entry_makes_a_live_external_call(recorder, mcp_client, mcp_user, rol
     forzado = {"endpoint": "productos_mercadolibre", "argumentos": {"item_id": 7, "lite": False}}
     result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, forzado)
     assert result["isError"] is True and "inválid" in tool_text(result) and len(calls) == 1
+
+
+# ---------------------------------------------------------------- Ventas / Métricas (slice 4)
+
+SOLO_UI = (
+    "/api/ventas-fuera-ml",
+    "/api/ventas-tienda-nube",
+    "/api/rentabilidad-fuera",
+    "/api/rentabilidad-tienda-nube",
+)
+
+
+def test_sales_screens_that_hide_ganancia_only_in_the_ui_stay_pending():
+    # Their endpoints return ganancia to every caller; the UI masks it (ventas_fuera/ventas_tn.ver_ganancia).
+    assert set(SOLO_UI) <= set(lectura.PENDIENTES)
+    assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith(SOLO_UI)]
+
+
+def test_ventas_y_metricas_entries_are_gated_by_their_dashboard():
+    tplink = [e for e in lectura.LECTURA.values() if e.path.startswith("/api/dashboard-tplink/")]
+    assert len(tplink) == 8 and all(e.permiso_ui == ("dashboard_tplink.ver",) for e in tplink)
+    # The PDF operations are read through the curated ventas_por_fuera tool (owner: the curated tool wins).
+    assert "ventas_fuera_pdf_operaciones_listado" not in lectura.LECTURA
+    assert "/api/ventas-fuera-pdf/operaciones/listado" in tools.EXCLUDED_ROUTES
+    assert not [
+        p for p in GETS if p.startswith(("/api/dashboard-tplink", "/api/tienda-nube-reconcile")) and _pendiente(p)
+    ]
+
+
+def test_the_tn_reconciliation_report_is_excluded():
+    # It runs a live GBP SOAP export (report 78) on every call: inventario §3.1 rule 3.
+    assert "/api/tienda-nube-reconcile/reporte" in tools.EXCLUDED_ROUTES
+    assert "tienda_nube_reconcile_reporte" not in lectura.LECTURA
+
+
+TN_GATES = {
+    "tienda_nube_reconcile_baneados": (
+        ("admin.gestionar_tn_reconcile_banlist",),
+        ("admin.ver_items_sin_mla", "admin.ver_tn_reconciliacion"),
+    ),
+    "tienda_nube_reconcile_categorias": (
+        ("admin.gestionar_tn_publicacion",),
+        ("admin.ver_items_sin_mla", "admin.ver_tn_reconciliacion"),
+    ),
+    "tn_measurement_profiles": (("admin.gestionar_tn_perfiles",), ()),
+}
+
+
+def test_tn_entries_need_the_items_sin_mla_page_and_the_tn_tab():
+    # The reconcile lists live in the TN tab (admin.ver_tn_reconciliacion) of /items-sin-mla (admin.ver_items_sin_mla);
+    # measurement profiles are the /perfiles-medidas route (admin.gestionar_tn_perfiles).
+    reales = {
+        k: (e.permiso_ui, e.requiere)
+        for k, e in lectura.LECTURA.items()
+        if e.path.startswith(("/api/tienda-nube-reconcile", "/api/tn-measurement-profiles"))
+    }
+    assert reales == TN_GATES
+    for screenless in ("/api/tienda-nube-reconcile/excepciones", "/api/tn-measurement-profiles/suggestion"):
+        assert screenless in tools.EXCLUDED_ROUTES

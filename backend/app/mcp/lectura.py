@@ -501,6 +501,104 @@ LECTURA.update(
 )
 
 
+# Ventas / Métricas (Appendix A). Ventas por fuera ML, Tienda Nube and their rentabilidad tabs stay pending:
+# they mask ganancia only in the UI (see lectura_pendientes).
+# The TN tab of /items-sin-mla: page gate + tab gate (App.jsx:170, ItemsSinMLA.jsx:2225).
+_TN_TAB = ("admin.ver_items_sin_mla", "admin.ver_tn_reconciliacion")
+LECTURA.update(
+    {
+        "dashboard_tplink_metricas_generales": Entrada(
+            "/api/dashboard-tplink/metricas-generales",
+            "Ventas y métricas",
+            "Get Metricas Generales Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_operaciones": Entrada(
+            "/api/dashboard-tplink/operaciones",
+            "Ventas y métricas",
+            "Get Operaciones Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_por_categoria": Entrada(
+            "/api/dashboard-tplink/por-categoria",
+            "Ventas y métricas",
+            "Get Ventas Por Categoria Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_por_dia": Entrada(
+            "/api/dashboard-tplink/por-dia",
+            "Ventas y métricas",
+            "Get Ventas Por Dia Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_stock": Entrada(
+            "/api/dashboard-tplink/stock",
+            "Ventas y métricas",
+            "Get Stock Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_top_productos": Entrada(
+            "/api/dashboard-tplink/top-productos",
+            "Ventas y métricas",
+            "Get Top Productos Tplink",
+            ("dashboard_tplink.ver",),
+            strip_costs=True,
+        ),
+        "dashboard_tplink_categorias_disponibles": Entrada(
+            "/api/dashboard-tplink/categorias-disponibles",
+            "Ventas y métricas",
+            "Get Categorias Disponibles Tplink",
+            ("dashboard_tplink.ver",),
+        ),
+        "dashboard_tplink_por_logistica": Entrada(
+            "/api/dashboard-tplink/por-logistica",
+            "Ventas y métricas",
+            "Get Ventas Por Logistica Tplink",
+            ("dashboard_tplink.ver",),
+        ),
+        "ventas_fuera_pdf_alcances": Entrada(
+            "/api/ventas-fuera-pdf/alcances",
+            "Ventas y métricas",
+            "Alcances",
+            ("ventas_fuera.subir_pdf", "ventas_fuera.ver_metricas_pdf"),
+        ),
+        "ventas_fuera_pdf_sin_producto_resumen": Entrada(
+            "/api/ventas-fuera-pdf/sin-producto/resumen",
+            "Ventas y métricas",
+            "Resumen Sin Producto",
+            ("ventas_fuera.ver_metricas_pdf",),
+        ),
+        # backend: body admin.gestionar_tn_reconcile_banlist. screen: /items-sin-mla (admin.ver_items_sin_mla,
+        # App.jsx:170) > TN tab (admin.ver_tn_reconciliacion, ItemsSinMLA.jsx:2225) > banlist (TiendaNubeReconcile.jsx:94).
+        "tienda_nube_reconcile_baneados": Entrada(
+            "/api/tienda-nube-reconcile/baneados",
+            "Ventas y métricas",
+            "Get Banlist",
+            ("admin.gestionar_tn_reconcile_banlist",),
+            requiere=_TN_TAB,
+        ),
+        # backend: body admin.gestionar_tn_publicacion. screen: the same TN tab > publish modal (useCategoryPicker.js:140).
+        "tienda_nube_reconcile_categorias": Entrada(
+            "/api/tienda-nube-reconcile/categorias",
+            "Ventas y métricas",
+            "Buscar Categorias",
+            ("admin.gestionar_tn_publicacion",),
+            requiere=_TN_TAB,
+        ),
+        # backend: login only. screen: /perfiles-medidas (admin.gestionar_tn_perfiles, App.jsx:210). The TN publish
+        # modal also reads it, but behind the TN tab's two gates; the route gate alone is the simpler stricter choice.
+        "tn_measurement_profiles": Entrada(
+            "/api/tn-measurement-profiles", "Ventas y métricas", "Listar Perfiles", ("admin.gestionar_tn_perfiles",)
+        ),
+    }
+)
+
+
 @dataclass
 class LecturaTool(tools.BuiltTool):
     # One built tool per entry (its OpenAPI parameters); empty for the catalog tool.
