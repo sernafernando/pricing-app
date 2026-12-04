@@ -50,6 +50,8 @@ pytestmark = pytest.mark.postgres
 
 VER_ML, VER_FUERA = "ml_metricas.ver", "ventas_fuera.ver_metricas_pdf"
 GAN_ML, GAN_FUERA = "ml_metricas.ver_ganancia", "ventas_fuera.ver_ganancia"
+# The fuera profit view: its three figure permissions (metricas-vendedor-scope S3).
+FIG_FUERA = (GAN_FUERA, "ventas_fuera.ver_costo", "ventas_fuera.ver_markup")
 OTRA = "OTRA EMPRESA SRL"
 
 
@@ -92,7 +94,7 @@ class TestGatePorCanal:
     @pytest.mark.parametrize("canal", ["ml", "todo"])
     @pytest.mark.parametrize(("path", "params"), _endpoints_ml_todo())
     def test_without_ml_metricas_ver_ml_and_todo_are_403(self, conn, db, monkeypatch, path, params, canal) -> None:
-        resp = _client(conn, monkeypatch, {VER_FUERA, GAN_FUERA}).get(path, params={**params, "canal": canal})
+        resp = _client(conn, monkeypatch, {VER_FUERA, *FIG_FUERA}).get(path, params={**params, "canal": canal})
 
         assert resp.status_code == 403
         assert VER_ML in resp.text
@@ -136,13 +138,13 @@ class TestMargenPorCanal:
     @pytest.mark.parametrize(
         ("canal", "ganancia", "visible"),
         [
-            ("fuera", {GAN_FUERA}, True),
+            ("fuera", {*FIG_FUERA}, True),
             ("fuera", {GAN_ML}, False),
-            ("todo", {GAN_ML, GAN_FUERA}, True),
+            ("todo", {GAN_ML, *FIG_FUERA}, True),
             ("todo", {GAN_ML}, False),
-            ("todo", {GAN_FUERA}, False),
+            ("todo", {*FIG_FUERA}, False),
             ("ml", {GAN_ML}, True),
-            ("ml", {GAN_FUERA}, False),
+            ("ml", {*FIG_FUERA}, False),
         ],
     )
     def test_the_margin_follows_the_canal_permission(self, conn, db, monkeypatch, canal, ganancia, visible) -> None:
@@ -192,7 +194,7 @@ class TestCanalDeLaFila:
     def test_todo_by_publication_answers(self, conn, db, monkeypatch) -> None:
         """Publication rows are ML publications (the ML lines only): canal "ml", and nothing por fuera in the strip."""
         _seed_todo(db)
-        c = _client(conn, monkeypatch, {VER_ML, VER_FUERA, GAN_ML, GAN_FUERA})
+        c = _client(conn, monkeypatch, {VER_ML, VER_FUERA, GAN_ML, *FIG_FUERA})
 
         resp = c.get(URL, params={"canal": "todo", "group_by": "publication"})
 
@@ -237,7 +239,7 @@ class TestCostoDeLaFila:
         assert [r["costo"] for r in nodes["rows"]] == [952.0]
         assert {r["title"]: r["costo"] for r in grouped["rows"]}["MarcaUno"] == 952.0
 
-    @pytest.mark.parametrize(("canal", "ganancia"), [("fuera", {GAN_ML}), ("todo", {GAN_ML}), ("todo", {GAN_FUERA})])
+    @pytest.mark.parametrize(("canal", "ganancia"), [("fuera", {GAN_ML}), ("todo", {GAN_ML}), ("todo", {*FIG_FUERA})])
     def test_null_without_the_canal_profit_view(self, conn, db, monkeypatch, canal, ganancia) -> None:
         _seed_todo(db)
         c = _client(conn, monkeypatch, {VER_ML, VER_FUERA} | ganancia)

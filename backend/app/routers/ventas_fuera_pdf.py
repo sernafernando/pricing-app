@@ -22,9 +22,10 @@ from __future__ import annotations
 import json
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -44,6 +45,7 @@ from app.services.ventas_fuera_pdf.carga import (
 )
 from app.services import ventas_costo_manual as costo_manual
 from app.services.permisos_service import PermisosService
+from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ventas_fuera_pdf import listado as listado_svc
 from app.services.ventas_fuera_pdf import overrides as overrides_svc
 from app.services.ventas_fuera_pdf.parser import ReporteInvalido, parse_detallada, parse_resumen
@@ -253,8 +255,9 @@ class LineaResponse(BaseModel):
     cantidad: Decimal
     moneda: str
     precio: Decimal
-    precio_costo: Decimal
-    precio_costo_pp: Decimal
+    # Null without `ventas_fuera.ver_costo` (metricas-vendedor-scope S3).
+    precio_costo: Optional[Decimal]
+    precio_costo_pp: Optional[Decimal]
     item_id: Optional[int] = None
     marca: Optional[str] = None
     categoria: Optional[str] = None
@@ -417,9 +420,9 @@ def operaciones(
     vendedor: Optional[str] = Query(None, description="Nombre completo o como lo imprime GBP en el comprobante"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=500),
-    _: Usuario = Depends(require_permiso(PERMISO_VER)),
+    usuario: Usuario = Depends(require_permiso(PERMISO_VER)),
     db: Session = Depends(get_db),
-) -> list[OperacionResponse]:
+) -> Union[list[OperacionResponse], JSONResponse]:
     """Operations loaded from the PDFs in a date range, a page at a time, with each line's product by code. Lines whose code is not in
     productos_erp (or manual lines without code) come with `sin_producto` true and are never dropped."""
     if desde > hasta:
@@ -438,7 +441,11 @@ def operaciones(
                 linea.pm_usuario_id, linea.pm_nombre = producto.pm_usuario_id, producto.pm_nombre
                 linea.sin_producto = False
         respuesta.append(item)
-    return respuesta
+    ocultas = _ocultas(db, usuario)
+    if not ocultas:
+        return respuesta
+    # The cost (`precio_costo`, `precio_costo_pp`) only with `ventas_fuera.ver_costo` (S3; the MCP's ventas_por_fuera).
+    return JSONResponse(vis.ocultar([item.model_dump(mode="json") for item in respuesta], ocultas))
 
 
 # ── The operations list and the manual fixes (vpf-operaciones S2, S3, S4-L2)
@@ -476,9 +483,9 @@ class LineaListadoResponse(SellOutListado):
     cantidad: float
     moneda: str
     precio: float
-    precio_costo: float
-    precio_costo_pdf: float
-    costo: float
+    precio_costo: Optional[float]
+    precio_costo_pdf: Optional[float]
+    costo: Optional[float]
     total_gauss: Optional[float]
     markup: Optional[float]
     item_id: Optional[int]
@@ -508,7 +515,7 @@ class OperacionListadoResponse(SellOutListado):
     recargo_financiero: float
     importe: float
     venta: float
-    costo: float
+    costo: Optional[float]
     total_gauss: Optional[float]
     markup: Optional[float]
     sin_producto_lineas: int
@@ -522,7 +529,7 @@ class TotalesListado(SellOutListado):
     lineas: int
     unidades: float
     venta: float
-    costo: float
+    costo: Optional[float]
     total_gauss: Optional[float]
     markup: Optional[float]
     sin_producto_lineas: int
@@ -563,7 +570,16 @@ class OverrideRequest(BaseModel):
 
 
 def _ver_ganancia(db: Session, usuario: Usuario) -> bool:
-    return PermisosService(db).tiene_permiso(usuario, PERMISO_GANANCIA)
+    """Whether the profit figures are computed: any of the fuera figure permissions (S3); `_ocultas` blanks the ones
+    of a permission the user lacks."""
+    permisos = PermisosService(db)
+    return any(permisos.tiene_permiso(usuario, codigo) for codigo in vis.FIGURAS)
+
+
+def _ocultas(db: Session, usuario: Usuario) -> frozenset[str]:
+    """The answer keys of the fuera figures the user cannot see (cost, ganancia, markup: `visibilidad.CLAVES`)."""
+    permisos = PermisosService(db)
+    return vis.claves(vis.faltantes(lambda codigo: permisos.tiene_permiso(usuario, codigo)))
 
 
 @router.get("/operaciones/listado", response_model=ListadoResponse)
@@ -582,13 +598,17 @@ def listado_operaciones(
     sort: Literal["fecha_desc", "fecha_asc", "importe_desc", "markup_asc"] = Query("fecha_desc"),
     usuario: Usuario = Depends(require_permiso(PERMISO_VER)),
     db: Session = Depends(get_db),
-) -> ListadoResponse:
+) -> JSONResponse:
     """The PDF operations list (S2: "like the Ventas ML operations screen"): a page of documents with their lines,
     the totals of every filtered document and the empresa / vendedor options. Money as the Métricas board: Costo D
     (precio_costo x 1.065) or Costo, Total Gauss and markup only on ARS lines with a cost; credit notes negative.
-    Total Gauss and markup come null without `ventas_fuera.ver_ganancia`."""
+    Cost, Total Gauss and markup each come null without its permission (`ventas_fuera.ver_costo`, `ver_ganancia`,
+    `ver_markup`; S3), and sorting by markup needs `ver_markup`."""
     if desde > hasta:
         raise api_error(422, ErrorCode.VALIDATION_ERROR, "La fecha desde no puede ser posterior a la fecha hasta")
+    if sort == "markup_asc" and not PermisosService(db).tiene_permiso(usuario, vis.PERMISO_MARKUP):
+        # Sorting by a hidden figure would show it (S3).
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Falta el permiso {vis.PERMISO_MARKUP}")
     filtros = listado_svc.Filtros(
         desde=desde,
         hasta=hasta,
@@ -604,7 +624,8 @@ def listado_operaciones(
         sort=sort,
     )
     resultado = listado_svc.listar(db, filtros, _ver_ganancia(db, usuario))
-    return ListadoResponse(**resultado.__dict__)
+    body = ListadoResponse(**resultado.__dict__).model_dump(mode="json")
+    return JSONResponse(vis.ocultar(body, _ocultas(db, usuario)))
 
 
 @router.get("/sin-producto/resumen", response_model=list[SinProductoCausa])
@@ -620,8 +641,12 @@ def resumen_sin_producto(
     return [SinProductoCausa(**fila) for fila in listado_svc.resumen_sin_producto(db, desde, hasta)]
 
 
-def _respuesta_linea(db: Session, usuario: Usuario, linea) -> LineaListadoResponse:
-    return LineaListadoResponse(**listado_svc.linea_listado(db, linea, _ver_ganancia(db, usuario)))
+def _respuesta_linea(db: Session, usuario: Usuario, linea) -> JSONResponse:
+    """A fixed line as the list shows it, the figures the user cannot see blanked (S3)."""
+    body = LineaListadoResponse(**listado_svc.linea_listado(db, linea, _ver_ganancia(db, usuario))).model_dump(
+        mode="json"
+    )
+    return JSONResponse(vis.ocultar(body, _ocultas(db, usuario)))
 
 
 @router.put("/lineas/{linea_id}/override", response_model=LineaListadoResponse)

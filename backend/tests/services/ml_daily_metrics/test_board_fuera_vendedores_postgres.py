@@ -16,6 +16,7 @@ import pytest
 
 from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa: F401 -- fixtures
     NO_FUERA,
+    FIGURAS_FUERA,
     PERMISOS,
     URL,
     _client,
@@ -139,7 +140,7 @@ class TestResumenPorVendedor:
 
     def test_without_the_profit_view_the_cost_and_margin_are_hidden(self, conn, db, monkeypatch):
         _seed(db)
-        body = _get(_client(conn, monkeypatch, PERMISOS - {"ventas_fuera.ver_ganancia"}), RESUMEN, canal="fuera")
+        body = _get(_client(conn, monkeypatch, PERMISOS - FIGURAS_FUERA), RESUMEN, canal="fuera")
         for row in [*body["rows"], body["total"]]:
             assert row["ventas_sin_iva"] > 0
             assert row["costo"] is None and row["total_gauss"] is None and row["markup_pct"] is None

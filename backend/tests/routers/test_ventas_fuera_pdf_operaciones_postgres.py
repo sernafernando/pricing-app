@@ -56,7 +56,9 @@ pytestmark = pytest.mark.postgres
 
 SUBIR, VER, GANANCIA = "ventas_fuera.subir_pdf", "ventas_fuera.ver_metricas_pdf", "ventas_fuera.ver_ganancia"
 EDITAR = "ventas.editar_costo"  # a manual cost on top of subir_pdf (owner L0212-gbp-14: permission-gated, logged)
-TODOS = {SUBIR, VER, GANANCIA, EDITAR}
+# metricas-vendedor-scope S3: cost and markup are permissions of their own (ver_ganancia is the $ only).
+COSTO, MARKUP = "ventas_fuera.ver_costo", "ventas_fuera.ver_markup"
+TODOS = {SUBIR, VER, GANANCIA, COSTO, MARKUP, EDITAR}
 BASE = "/api/ventas-fuera-pdf"
 RANGO = {"desde": "2026-10-01", "hasta": "2026-10-31"}
 MONITOR, LIBRO, CABLE = "7790000000017", "7790000000024", "7790000099999"
@@ -287,17 +289,74 @@ class TestListado:
         assert client.get(f"{BASE}/operaciones/listado", params={**RANGO, "page": 0}).status_code == 422
         assert client.get(f"{BASE}/operaciones/listado", params={"desde": "2026-10-01"}).status_code == 422
 
-    def test_without_ver_ganancia_total_gauss_and_markup_are_null(
+    def test_without_the_figure_permissions_cost_total_gauss_and_markup_are_null(
         self, engine: Engine, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """S3: the cost was answered to anyone with ver_metricas_pdf; now it needs ventas_fuera.ver_costo."""
         _subir(engine, monkeypatch)
 
         body = _listado(engine, {VER})
 
         op = _op(body, 101)
-        assert (op["total_gauss"], op["markup"], op["costo"]) == (None, None, 1704.0)
-        assert all(ln["total_gauss"] is None and ln["markup"] is None for ln in op["lineas"])
-        assert (body["totales"]["total_gauss"], body["totales"]["markup"]) == (None, None)
+        assert (op["total_gauss"], op["markup"], op["costo"]) == (None, None, None)
+        for ln in op["lineas"]:
+            assert (ln["total_gauss"], ln["markup"], ln["costo"]) == (None, None, None)
+            assert (ln["precio_costo"], ln["precio_costo_pdf"]) == (None, None)
+        assert (body["totales"]["total_gauss"], body["totales"]["markup"], body["totales"]["costo"]) == (None,) * 3
+
+    @pytest.mark.parametrize(
+        "permiso, visibles",
+        [(COSTO, {"costo"}), (GANANCIA, {"total_gauss"}), (MARKUP, {"markup"})],
+    )
+    def test_each_figure_permission_shows_only_its_figure(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch, permiso: str, visibles: set
+    ) -> None:
+        _subir(engine, monkeypatch)
+
+        op = _op(_listado(engine, {VER, permiso}), 101)
+
+        for clave in ("costo", "total_gauss", "markup"):
+            assert (op[clave] is not None) == (clave in visibles), clave
+        assert (op["lineas"][0]["precio_costo"] is not None) == (permiso == COSTO)
+
+    def test_a_manual_cost_is_hidden_without_ver_costo_in_the_list_and_in_the_override_answer(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        linea_id = _linea_id(engine, 101, 1)
+        assert _put(engine, linea_id, {"costo_unitario": 900}).status_code == 200
+
+        linea = next(ln for ln in _op(_listado(engine, {VER}), 101)["lineas"] if ln["renglon"] == 1)
+        respuesta = _put(engine, linea_id, {"costo_unitario": 900}, {SUBIR, EDITAR, MARKUP})
+
+        assert linea["override"]["estado"] == "aplicado" and linea["override"]["costo_unitario"] is None
+        assert respuesta.status_code == 200, respuesta.text
+        body = respuesta.json()
+        assert (body["costo"], body["precio_costo"], body["total_gauss"]) == (None, None, None)
+        assert body["override"]["costo_unitario"] is None and body["markup"] is not None
+
+    def test_sorting_by_markup_needs_ver_markup(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        _subir(engine, monkeypatch)
+        params = {**RANGO, "sort": "markup_asc"}
+
+        sin = _client(engine, {VER, COSTO, GANANCIA}).get(f"{BASE}/operaciones/listado", params=params)
+
+        assert sin.status_code == 403 and MARKUP in sin.text
+        assert _client(engine, {VER, MARKUP}).get(f"{BASE}/operaciones/listado", params=params).status_code == 200
+
+    def test_operaciones_hides_the_cost_without_ver_costo(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+
+        sin = _client(engine, {VER}).get(f"{BASE}/operaciones", params=RANGO)
+        con = _client(engine, {VER, COSTO}).get(f"{BASE}/operaciones", params=RANGO)
+
+        assert sin.status_code == con.status_code == 200, sin.text
+        lineas_sin = [ln for op in sin.json() for ln in op["lineas"]]
+        lineas_con = [ln for op in con.json() for ln in op["lineas"]]
+        assert lineas_sin and all(ln["precio_costo"] is None and ln["precio_costo_pp"] is None for ln in lineas_sin)
+        assert any(ln["precio_costo"] for ln in lineas_con)
 
     def test_needs_ver_metricas_pdf(self, engine: Engine) -> None:
         for permisos in (set(), {SUBIR}, {GANANCIA}):
