@@ -1103,8 +1103,6 @@ def actualizar_costo_operacion(
     metrica = db.query(VentaFueraMLMetrica).filter(VentaFueraMLMetrica.id == metrica_id).first()
 
     if not metrica or (sm_alcance is not None and metrica.sm_id != sm_alcance):
-        from fastapi import HTTPException
-
         raise HTTPException(status_code=404, detail="Operación no encontrada")
 
     _aplicar_costo_metrica(db, metrica, request.costo_unitario, current_user.id, request.motivo)
@@ -1140,7 +1138,6 @@ def actualizar_metrica(
     `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
     """
     from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
-    from fastapi import HTTPException
 
     if request.costo_unitario is not None:
         costo_manual.exigir_permiso(db, current_user)
@@ -1223,8 +1220,6 @@ def get_metrica_detalle(
     metrica = db.query(VentaFueraMLMetrica).filter(VentaFueraMLMetrica.id == metrica_id).first()
 
     if not metrica or (sm_alcance is not None and metrica.sm_id != sm_alcance):
-        from fastapi import HTTPException
-
         raise HTTPException(status_code=404, detail="Operación no encontrada")
 
     return visibles(
@@ -1453,7 +1448,6 @@ def delete_override_fuera_ml(
     """Elimina un override de venta fuera ML. Si tenía un costo manual, requiere `ventas.editar_costo` y deja una
     fila en `auditoria` en la misma transacción."""
     from app.models.venta_override import VentaFueraMLOverride
-    from fastapi import HTTPException
 
     exigir_propia(db, sm_alcance, it_transaction)
     override = (

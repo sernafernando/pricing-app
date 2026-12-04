@@ -224,6 +224,8 @@ export default function TabRentabilidadFuera({
   };
 
   const getMarkupColor = (markup) => {
+    // A hidden or unknown markup (***, "Sin costo") is not a bad one: no colour.
+    if (!puedeVerMarkup || markup === null || markup === undefined) return undefined;
     if (markup < 0) return '#ef4444';
     if (markup < 3) return '#f59e0b';
     if (markup < 6) return '#eab308';
@@ -616,7 +618,7 @@ export default function TabRentabilidadFuera({
                   {(puedeVerMarkup ? conCosto(rentabilidad.totales.markup_promedio, formatPercent) : OCULTO)}
                 </span>
               </div>
-              {rentabilidad.totales.offset_total !== 0 && (
+              {puedeVerGanancia && rentabilidad.totales.offset_total != null && rentabilidad.totales.offset_total !== 0 && (
                 <>
                   <div className={styles.totalItem}>
                     <span className={styles.totalLabel}>Offsets</span>
@@ -684,7 +686,7 @@ export default function TabRentabilidadFuera({
                   {card.ventas_sin_costo > 0 && (
                     <div className={styles.notaSinCosto}>{notaSinCosto(card.ventas_sin_costo)}</div>
                   )}
-                  {card.offset_total !== 0 && (
+                  {puedeVerGanancia && card.offset_total != null && card.offset_total !== 0 && (
                     <>
                       <div className={styles.cardMetricaOffset}>
                         <span>Offset:</span>

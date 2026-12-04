@@ -127,6 +127,26 @@ describe('TabRentabilidadFuera with a figure permission missing', () => {
 
     expect(within(acme).queryAllByLabelText('Sin costo')).toHaveLength(0);
     expect(within(acme).getAllByText('***')).toHaveLength(2);
+    for (const oculto of within(acme).getAllByText('***')) expect(oculto.style.color).toBe('');
     expect(texto(acme)).toContain('$ 400');
+  });
+
+  it('without ver_ganancia the offsets are not shown (the backend sends them blank)', async () => {
+    const sinGanancia = { ganancia: null, ganancia_con_offset: null, offset_total: null };
+    vi.mocked(api.get).mockImplementation((url) =>
+      Promise.resolve({
+        data: url.endsWith('/filtros')
+          ? { marcas: [], categorias: [], subcategorias: [] }
+          : { ...RESPUESTA, cards: RESPUESTA.cards.map((c) => ({ ...c, ...sinGanancia })) },
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <TabRentabilidadFuera fechaDesde="2026-01-01" fechaHasta="2026-01-31" puedeVerGanancia={false} />
+      </MemoryRouter>,
+    );
+    const acme = await cardDe('ACME');
+
+    expect(within(acme).queryByText('Offset:')).toBeNull();
   });
 });
