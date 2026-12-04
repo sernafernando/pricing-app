@@ -56,7 +56,19 @@ EN_LINEA = {
     "application/pdf",
 }
 # What the worker brings ahead of time (B3c); videos and stickers come only when someone opens them.
-PREVIOS = ("image", "document", "audio", "ptt", "voice")
+# WAHA GOWS stores protobuf Message field names (`*Message`, see `services/whatsapp/messages.py`); keep short names too.
+PREVIOS = (
+    "imageMessage",
+    "documentMessage",
+    "documentWithCaptionMessage",
+    "audioMessage",
+    "pttMessage",
+    "image",
+    "document",
+    "audio",
+    "ptt",
+    "voice",
+)
 IMAGENES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 EXTENSIONES = {
     "image/jpeg": "jpg",
