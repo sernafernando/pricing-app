@@ -425,3 +425,9 @@ def test_ventas_y_metricas_entries_are_gated_by_their_dashboard():
     assert not [
         p for p in GETS if p.startswith(("/api/dashboard-tplink", "/api/tienda-nube-reconcile")) and _pendiente(p)
     ]
+
+
+def test_the_tn_reconciliation_report_is_excluded():
+    # It runs a live GBP SOAP export (report 78) on every call: inventario §3.1 rule 3.
+    assert "/api/tienda-nube-reconcile/reporte" in tools.EXCLUDED_ROUTES
+    assert "tienda_nube_reconcile_reporte" not in lectura.LECTURA

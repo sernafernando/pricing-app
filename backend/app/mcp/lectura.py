@@ -578,12 +578,6 @@ LECTURA.update(
             "Resumen Sin Producto",
             ("ventas_fuera.ver_metricas_pdf",),
         ),
-        "tienda_nube_reconcile_reporte": Entrada(
-            "/api/tienda-nube-reconcile/reporte",
-            "Ventas y métricas",
-            "Get Reconciliation Report",
-            ("admin.ver_tn_reconciliacion",),
-        ),
         "tienda_nube_reconcile_baneados": Entrada(
             "/api/tienda-nube-reconcile/baneados",
             "Ventas y métricas",
