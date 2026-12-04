@@ -41,7 +41,8 @@ En la conversación, los mensajes citados muestran el texto original; los editad
 - **Fotos y stickers**: se ve la miniatura. Al tocarla se abre grande, con botones para verla en tamaño real, **Descargar** y **Abrir en otra pestaña**. Escape la cierra.
 - **Audios y videos**: **Reproducir** los trae y los reproduce ahí mismo.
 - **Documentos**: **Descargar**, y **Abrir** en otra pestaña si es un PDF. Los tipos que el navegador podría ejecutar solo se descargan.
-- WhatsApp borra los archivos viejos. Si ya no lo tiene, la tarjeta dice **Ya no disponible en WhatsApp**.
+- Las fotos, documentos y audios que llegan se guardan en Pricing solos en pocos minutos, así siguen disponibles aunque WhatsApp los borre después. Los videos se traen recién al reproducirlos.
+- WhatsApp borra los archivos viejos. Si ya no lo tiene, la tarjeta dice **Ya no disponible en WhatsApp**. Pasa con archivos viejos que nadie abrió a tiempo.
 
 Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado de cada uno hay un botón para copiarlo. Los tildes azules indican que el cliente leyó el mensaje.
 

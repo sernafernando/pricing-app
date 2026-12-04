@@ -34,6 +34,7 @@ from app.workers.handlers.tienda_nube_sync import sync as _tienda_nube_sync
 from app.workers.handlers.tp_cost_fill import fill as _tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as _ventas_fuera_gbp_vivo
 from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc as _web_transferencia_recalc
+from app.workers.handlers.whatsapp_media_prefetch import prefetch as _whatsapp_media_prefetch
 from app.workers.handlers.whatsapp_reconcile import reconcile as _whatsapp_reconcile
 
 
@@ -79,6 +80,7 @@ class JobHandler(Protocol):
 # web-transf-congruente appends `web_transf.recalc` (notify-driven + every 5 min; web prices follow the dollar).
 # waha-etapa1 PR1 appends `whatsapp.reconcile` (own thread, every 5 min; GET-only WAHA poll, no cron).
 # anura-etapa1 appends `anura.llamadas` (every 5 min, own thread; Anura call history, no cron).
+# waha-bandeja B3c appends `whatsapp.media_prefetch` (own thread, every 2 min; new messages' media into the cache).
 # metricas-fuera-gbp-en-vivo appends `ventas_fuera.gbp_vivo` (every 5 min; por fuera operations live from GBP).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
@@ -99,6 +101,7 @@ REGISTRY: List[JobHandler] = [
     _whatsapp_reconcile,
     _anura_llamadas,
     _ventas_fuera_gbp_vivo,
+    _whatsapp_media_prefetch,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

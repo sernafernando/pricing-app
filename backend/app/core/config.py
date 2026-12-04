@@ -147,6 +147,8 @@ class Settings(BaseSettings):
     WHATSAPP_MEDIA_DIR: str = "./uploads/whatsapp-media/"
     WHATSAPP_MEDIA_CACHE_MB: int = 2048
     WHATSAPP_MEDIA_MAX_MB: int = 25
+    # B3c: the worker brings new messages' media into the cache before WhatsApp drops it (False turns it off).
+    WHATSAPP_MEDIA_PREFETCH: bool = True
     # Master switch for the in-process background tasks started by the API lifespan (ML bot ingest/draft/publish,
     # order syncs, reconcilers...). Default TRUE: production behaviour is unchanged. Set it to false on any copy of
     # the API that shares a database with production (staging, a second host): the per-host lock cannot see another

@@ -5,6 +5,9 @@ kept on disk under `WHATSAPP_MEDIA_DIR`. The least recently used files are evict
 a file above `WHATSAPP_MEDIA_MAX_MB` is refused. WhatsApp drops old media: when WAHA no longer has it, a marker
 answers "ya no disponible" for a while without asking WAHA again.
 
+The worker brings the media of new messages ahead of time (`prefetch`, handler `whatsapp.media_prefetch`; B3c), and
+`app/scripts/whatsapp_media_backfill.py` does the same once for the last days.
+
 Who may read a message's media is exactly who may read the message (`whatsapp_bandeja.mensaje_con_media`): 404
 otherwise, before WAHA is ever called. Types a browser could run (HTML, SVG, scripts) are served only as a download.
 """
@@ -18,8 +21,9 @@ import os
 import tempfile
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, ContextManager, Optional
 
 import httpx
 from PIL import Image, ImageOps
@@ -29,7 +33,7 @@ from app.core.config import settings
 from app.services.cliente_contacto import ContactoError
 from app.services.whatsapp.waha_client import WahaClient, WahaError
 from app.services.whatsapp_accesos import Lector
-from app.services.whatsapp_bandeja import mensaje_con_media
+from app.services.whatsapp_bandeja import mensaje_con_media, mensajes_con_media_desde
 
 MB = 1024 * 1024
 LADO_MINIATURA = 320
@@ -51,6 +55,8 @@ EN_LINEA = {
     "audio/amr",
     "application/pdf",
 }
+# What the worker brings ahead of time (B3c); videos and stickers come only when someone opens them.
+PREVIOS = ("image", "document", "audio", "ptt", "voice")
 IMAGENES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 EXTENSIONES = {
     "image/jpeg": "jpg",
@@ -136,12 +142,36 @@ def _expulsar(carpeta: Path, tope: int) -> None:
             return
 
 
+def _vencido(carpeta: Path, clave: str) -> bool:
+    """WhatsApp no longer had this file a short while ago (asked again after VENCIDO_POR)."""
+    marca = carpeta / f"{clave}.vencido"
+    try:
+        return time.time() - marca.stat().st_mtime < VENCIDO_POR
+    except FileNotFoundError:
+        return False
+
+
+def _grande(carpeta: Path, clave: str) -> bool:
+    """The file was over the size limit (the marker keeps the limit then: a higher limit asks again)."""
+    try:
+        return int((carpeta / f"{clave}.grande").read_text()) >= settings.WHATSAPP_MEDIA_MAX_MB
+    except (OSError, ValueError):
+        return False
+
+
+def _marcar_grande(carpeta: Path, clave: str) -> ContactoError:
+    _escribir(carpeta / f"{clave}.grande", str(settings.WHATSAPP_MEDIA_MAX_MB).encode())
+    return ContactoError(f"El archivo supera {settings.WHATSAPP_MEDIA_MAX_MB} MB y no se trae a Pricing", status=413)
+
+
 def _descargar(session: str, jid: str, waha_id: str, carpeta: Path, clave: str) -> tuple[Path, str]:
     if not settings.WAHA_URL or not settings.WAHA_API_KEY:
         raise ContactoError("WhatsApp no está configurado en este servidor", status=503)
-    vencido = carpeta / f"{clave}.vencido"
-    if vencido.exists() and time.time() - vencido.stat().st_mtime < VENCIDO_POR:
+    if _vencido(carpeta, clave):
         raise ContactoError("El archivo ya no está disponible en WhatsApp", status=410)
+    if _grande(carpeta, clave):
+        raise ContactoError(f"El archivo supera {settings.WHATSAPP_MEDIA_MAX_MB} MB y no se trae a Pricing", status=413)
+    vencido = carpeta / f"{clave}.vencido"
     cliente = WahaClient(settings.WAHA_URL, settings.WAHA_API_KEY, transport=_transporte(), timeout=TIMEOUT)
     temporal = tempfile.NamedTemporaryFile(dir=carpeta, prefix=".bajando-", delete=False)
     try:
@@ -159,9 +189,7 @@ def _descargar(session: str, jid: str, waha_id: str, carpeta: Path, clave: str) 
         return datos, mimetype
     except WahaError as error:
         if error.kind == "TooLarge":
-            raise ContactoError(
-                f"El archivo supera {settings.WHATSAPP_MEDIA_MAX_MB} MB y no se trae a Pricing", status=413
-            ) from None
+            raise _marcar_grande(carpeta, clave) from None
         raise ContactoError("No se pudo traer el archivo de WhatsApp. Probá de nuevo.", status=503) from None
     finally:
         cliente.close()
@@ -193,6 +221,67 @@ def _miniatura(datos: Path, destino: Path) -> Path:
     return destino
 
 
+def _traer(session: str, jid: str, waha_id: str, carpeta: Path, clave: str) -> tuple[Path, str]:
+    """The cached file and its mimetype, fetched from WAHA when it is not cached."""
+    datos = carpeta / clave
+    mimetype = _tipo_guardado(datos, carpeta / f"{clave}.json")
+    if mimetype is None or not _usar(datos):
+        return _descargar(session, jid, waha_id, carpeta, clave)
+    return datos, mimetype
+
+
+def prefetch(
+    session_factory: Callable[[], ContextManager[Session]],
+    desde: datetime,
+    *,
+    limite: int,
+    pausa: float,
+    dormir: Callable[[float], None] = time.sleep,
+    should_stop: Callable[[], bool] = lambda: False,
+    saltar: Optional[set[str]] = None,
+) -> dict[str, int]:
+    """Bring into the cache the media of the messages since `desde` (images, documents and audio of 1:1 chats on
+    usable lines, never the test session), newest first, before WhatsApp drops them (B3c). At most `limite` WAHA
+    requests, `pausa` seconds apart; stops when `should_stop()`. Cached files, files WhatsApp no longer has and files
+    over the size limit (known size or marked) are not asked. `saltar` collects the ids tried (the backfill passes
+    the same set chunk after chunk, so a failing file is tried once). Counts by outcome; never a message text."""
+    with session_factory() as db:
+        filas = mensajes_con_media_desde(db, desde, PREVIOS)
+    carpeta = _directorio()
+    tope = settings.WHATSAPP_MEDIA_MAX_MB * MB
+    r = {"pedidos": 0, "traidos": 0, "ya_estaban": 0, "vencidos": 0, "grandes": 0, "errores": 0}
+    for waha_id, session, jid, tamano in filas:
+        if saltar is not None and waha_id in saltar:
+            continue
+        clave = _clave(waha_id)
+        if _tipo_guardado(carpeta / clave, carpeta / f"{clave}.json") is not None:
+            r["ya_estaban"] += 1
+            continue
+        if _vencido(carpeta, clave):
+            r["vencidos"] += 1
+            continue
+        if _grande(carpeta, clave):
+            r["grandes"] += 1
+            continue
+        if tamano and tamano > tope:
+            _marcar_grande(carpeta, clave)
+            r["grandes"] += 1
+            continue
+        if r["pedidos"] >= limite or should_stop():
+            break
+        if r["pedidos"]:
+            dormir(pausa)
+        r["pedidos"] += 1
+        if saltar is not None:
+            saltar.add(waha_id)
+        try:
+            _descargar(session, jid, waha_id, carpeta, clave)
+            r["traidos"] += 1
+        except ContactoError as error:
+            r[{410: "vencidos", 413: "grandes"}.get(error.status, "errores")] += 1
+    return r
+
+
 def archivo(db: Session, mensaje_id: int, lector: Lector, *, miniatura: bool = False) -> Archivo:
     """The media of message `mensaje_id` on disk (fetched from WAHA when not cached), or its thumbnail (a JPEG of at
     most 320 px, images only). 404 when the user may not read the message or it has no media; 410 when WhatsApp no
@@ -206,11 +295,7 @@ def archivo(db: Session, mensaje_id: int, lector: Lector, *, miniatura: bool = F
     db.close()
     carpeta = _directorio()
     clave = _clave(waha_id)
-    datos = carpeta / clave
-    meta = carpeta / f"{clave}.json"
-    mimetype = _tipo_guardado(datos, meta)
-    if mimetype is None or not _usar(datos):
-        datos, mimetype = _descargar(session, jid, waha_id, carpeta, clave)
+    datos, mimetype = _traer(session, jid, waha_id, carpeta, clave)
     base = _base(mimetype)
     if miniatura:
         if base not in IMAGENES:
