@@ -35,9 +35,9 @@ from sqlalchemy.orm import sessionmaker
 from app.api.deps import get_current_user
 from app.core.database import get_async_db, get_db
 from app.models.sell_dirty import SellDirty
+from app.models.tb_salesman import TBSalesman
 from app.routers import ventas_fuera_pdf
 from app.services.sell import queue
-from app.models.tb_salesman import TBSalesman
 from app.services.ventas_fuera_pdf import overrides
 from tests.services.sell._schema import throwaway_schema
 from tests.services.ventas_fuera_pdf._mundo import (

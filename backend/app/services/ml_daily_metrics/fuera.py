@@ -466,7 +466,9 @@ def ultimo_pdf(scope: FueraScope) -> Any:
         .limit(1)
     )
     if scope.alcance is not None:
-        propios = [func.lower(C.c.vendedor).startswith(nombre.strip().lower()) for nombre in scope.alcance]
+        propios = [
+            func.lower(C.c.vendedor).startswith(nombre.strip().lower(), autoescape=True) for nombre in scope.alcance
+        ]
         query = query.where(or_(*propios) if propios else false())
     return query.where(C.c.empresa.in_(scope.empresas)) if scope.empresas else query
 
