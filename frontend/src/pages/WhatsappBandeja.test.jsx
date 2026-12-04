@@ -177,4 +177,20 @@ describe('WhatsappBandeja', () => {
     await user.click(await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Chat no encontrado');
   });
+
+  it('drops a "Ver más" page that arrives after the filter changed', async () => {
+    let soltar;
+    api.get.mockImplementation((url, config) => {
+      if (config.params.offset > 0) return new Promise((resolve) => (soltar = () => resolve({ data: { ...LISTA, items: [chat({ chat_id: 9, nombre: 'Tarde' })] } })));
+      return Promise.resolve({ data: LISTA });
+    });
+    const user = userEvent.setup();
+    render(<WhatsappBandeja />);
+    await user.click(await screen.findByRole('button', { name: /Ver más/ }));
+    await user.click(screen.getByRole('button', { name: /Internos/ }));
+    await waitFor(() => expect(pedidosLista().at(-1).filtro).toBe('internos'));
+    soltar();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Internos/ })).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.queryByRole('button', { name: /Tarde/ })).not.toBeInTheDocument();
+  });
 });

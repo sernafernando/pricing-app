@@ -57,7 +57,8 @@ def listar_chats(
     db: Session = Depends(get_db),
 ) -> ChatsListaOut:
     """The inbox's chats, newest message first, with the count of every filter on the line and the active lines.
-    `mios`: chats whose effective vendedor (the linked customer's, else the phone's owner) is the user's GBP vendedor."""
+    `mios`: chats whose effective vendedor (the linked customer's, else the phone's owner) is the user's GBP
+    vendedor."""
     items, total, conteos, lineas = servicio.listar_chats(
         db,
         phone_id=phone_id,

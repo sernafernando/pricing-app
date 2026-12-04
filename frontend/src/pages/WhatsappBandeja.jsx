@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import api from '../services/api';
 import { useDebounce } from '../hooks/useDebounce';
@@ -26,8 +26,11 @@ export default function WhatsappBandeja() {
   const [elegido, setElegido] = useState(null);
   const [ahora] = useState(() => new Date());
 
+  const consulta = useRef(0); // bumps on every new line / filter / search
+
   useEffect(() => {
     let vigente = true;
+    consulta.current += 1;
     setCargando(true);
     setError(null);
     const params = { limit: POR_PAGINA, offset: 0 };
@@ -54,11 +57,13 @@ export default function WhatsappBandeja() {
     if (linea) params.phone_id = linea;
     if (filtro) params.filtro = filtro;
     if (buscado) params.q = buscado;
+    const pedido = consulta.current;
     api
       .get('/whatsapp/chats', { params })
-      .then(({ data }) => setDatos((actual) => ({ ...data, items: [...actual.items, ...data.items] })))
-      .catch((e) => setError(motivo(e, 'No se pudieron traer más chats.')))
-      .finally(() => setCargando(false));
+      // A page asked for another line, filter or search arrives late: dropped, never appended to the new list.
+      .then(({ data }) => pedido === consulta.current && setDatos((actual) => ({ ...data, items: [...actual.items, ...data.items] })))
+      .catch((e) => pedido === consulta.current && setError(motivo(e, 'No se pudieron traer más chats.')))
+      .finally(() => pedido === consulta.current && setCargando(false));
   };
 
   return (
