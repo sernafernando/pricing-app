@@ -90,6 +90,8 @@ export default function DashboardVentasFuera() {
 
   // Datos
   const [stats, setStats] = useState(null);
+  // The 403 reason (e.g. no GBP seller linked): an explained empty state, not a generic error.
+  const [sinAcceso, setSinAcceso] = useState(null);
   const [ventasPorMarca, setVentasPorMarca] = useState([]);
   const [topProductos, setTopProductos] = useState([]);
   const [topProductosFacturacion, setTopProductosFacturacion] = useState([]);
@@ -189,8 +191,15 @@ export default function DashboardVentasFuera() {
         setSucursalesDisponibles(statsRes.data.sucursales_disponibles || []);
         setVendedoresDisponibles(statsRes.data.vendedores_disponibles || []);
       }
-    } catch {
-      showToast('Error al cargar el dashboard', 'error');
+      setSinAcceso(null);
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      if (err?.response?.status === 403 && typeof detail === 'string') {
+        setStats(null);
+        setSinAcceso(detail);
+      } else {
+        showToast('Error al cargar el dashboard', 'error');
+      }
     } finally {
       setLoading(false);
     }
@@ -665,6 +674,12 @@ export default function DashboardVentasFuera() {
           )}
         </div>
       </div>
+
+      {sinAcceso && (
+        <div className={styles.alertaSinCosto} role="status">
+          <AlertTriangle size={16} aria-hidden="true" /> {sinAcceso}
+        </div>
+      )}
 
       {/* Alerta de productos sin costo */}
       {stats && stats.productos_sin_costo > 0 && tabActivo === 'resumen' && (
