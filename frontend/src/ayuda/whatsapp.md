@@ -52,3 +52,12 @@ En la conversación, los mensajes citados muestran el texto original; los editad
 - **Buscar cliente** por DNI, CUIT, nombre, dirección o código, y tocar **Elegir** para vincularlo. El número se agrega a los teléfonos del cliente. Justo después aparece **Deshacer**.
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
 - **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
+
+## En el celular
+
+- Primero se ve la lista de chats. Al tocar uno, la conversación ocupa toda la pantalla; la flecha de arriba a la izquierda vuelve a la lista.
+- Debajo del nombre hay una barra con el cliente, su vendedor y el estado. Al tocarla se abre una hoja desde abajo con el cliente:
+  - **Historial**: las compras por fuera y las llamadas (solo con el permiso de Métricas por fuera);
+  - **Contacto**: teléfonos, emails y vendedor;
+  - **Chats**: otros chats del mismo cliente.
+- Si el chat no está vinculado, la hoja muestra el buscador de clientes y las acciones Prospecto, Descartar y Marcar como interno.

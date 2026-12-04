@@ -650,6 +650,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  overflow-x: auto; /* the reused calls table scrolls inside the pane, never the page */
   padding: 16px;
   border-bottom: 1px solid var(--cf-border-default);
 }
@@ -856,4 +858,125 @@
   .verCliente {
     display: inline-flex;
   }
+}
+
+/* Phone (B5, artboard 02): the list, or the conversation with its customer bar and the customer bottom sheet. */
+.volver,
+.barraCliente {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  color: var(--cf-text-primary);
+  cursor: pointer;
+}
+
+.volver {
+  flex-shrink: 0;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-left: -8px;
+}
+
+.barraCliente {
+  gap: 8px;
+  width: 100%;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+  font-size: 13px;
+  text-align: left;
+}
+
+.barraTexto {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fondo {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: var(--cf-bg-app);
+  opacity: 0.7;
+}
+
+.agarre {
+  align-self: center;
+  width: 40px;
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: var(--cf-border-default);
+}
+
+.pestanas {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 4px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.pestana {
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--cf-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pestanaOn {
+  background: var(--cf-bg-hover);
+  color: var(--cf-accent-blue);
+  font-weight: 600;
+}
+
+@media (max-width: 768px) {
+  .pagina {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pagina:not(.conChat) > .conversacion {
+    display: none;
+  }
+
+  .conChat > .lista {
+    display: none;
+  }
+
+  .hoja {
+    position: fixed;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 50;
+    width: 100%;
+    max-height: 85dvh;
+    border-left: 0;
+    border-radius: 16px 16px 0 0;
+    box-shadow: var(--cf-shadow-modal);
+    transform: none;
+    visibility: visible;
+  }
+
+  .hoja .panelCerrar {
+    position: absolute;
+    top: 16px;
+    right: 12px;
+    display: inline-flex;
+    margin: 0;
+  }
+}
+
+.hoja[hidden] {
+  display: none;
 }

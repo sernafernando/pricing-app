@@ -68,7 +68,7 @@ export default function WhatsappBandeja() {
   };
 
   return (
-    <div className={styles.pagina}>
+    <div className={`${styles.pagina} ${elegido ? styles.conChat : ''}`}>
       <h1 className={styles.oculto}>WhatsApp</h1>
       <ChatLista
         lineas={lineas}
@@ -87,7 +87,7 @@ export default function WhatsappBandeja() {
         ahora={ahora}
       />
       {elegido ? (
-        <Conversacion key={elegido} chatId={elegido} ahora={ahora} onCambio={() => setRefresco((n) => n + 1)} onElegir={setElegido} />
+        <Conversacion key={elegido} chatId={elegido} ahora={ahora} onCambio={() => setRefresco((n) => n + 1)} onElegir={setElegido} onVolver={() => setElegido(null)} />
       ) : (
         <section className={`${styles.conversacion} ${styles.sinChat}`} aria-label="Conversación">
           <MessageCircle size={32} aria-hidden="true" />

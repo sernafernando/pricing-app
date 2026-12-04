@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Ban, Check, CheckCheck, Clock, FileText, Image, Lock, MapPin, PanelRightOpen, Paperclip, Pencil, Send, Smartphone, User, Volume2 } from 'lucide-react';
+import { ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, FileText, Image, Lock, MapPin, PanelRightOpen, Paperclip, Pencil, Send, Smartphone, User, Volume2 } from 'lucide-react';
 import api from '../../services/api';
+import useIsPhone from '../../hooks/useIsPhone';
 import ClientePanel from './ClientePanel';
 import { ESTADOS, claveDia, dia, hora, iniciales, motivo, nombreMedia, tamano, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
@@ -69,7 +70,8 @@ function Burbuja({ m }) {
  * quotes, media cards, edited and deleted marks and our ticks, older pages on demand, and the reply box shown disabled
  * until sending from Pricing ships.
  */
-export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
+export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolver }) {
+  const esTelefono = useIsPhone();
   const [detalle, setDetalle] = useState(null);
   const [panelAbierto, setPanelAbierto] = useState(false);
   const panelId = useId();
@@ -149,6 +151,11 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
     <section className={styles.conversacion} aria-label="Conversación">
       {chat && (
         <header className={styles.convCabecera}>
+          {esTelefono && (
+            <button type="button" className={styles.volver} aria-label="Volver a los chats" onClick={onVolver}>
+              <ArrowLeft size={18} aria-hidden="true" />
+            </button>
+          )}
           <span className={styles.avatar} aria-hidden="true">
             {iniciales(chat) || <User size={16} />}
           </span>
@@ -166,11 +173,25 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
               </span>
             </div>
           </div>
-          <button type="button" className={styles.verCliente} aria-label="Ver cliente"
+          {!esTelefono && (
+            <button type="button" className={styles.verCliente} aria-label="Ver cliente"
             aria-controls={panelId} aria-expanded={panelAbierto} onClick={() => setPanelAbierto(true)}>
             <PanelRightOpen size={18} aria-hidden="true" />
           </button>
+          )}
         </header>
+      )}
+      {chat && esTelefono && (
+        <button type="button" className={styles.barraCliente} aria-haspopup="dialog" aria-controls={panelId} onClick={() => setPanelAbierto(true)}>
+          <Building2 size={14} aria-hidden="true" />
+          <span className={styles.barraTexto}>
+            {chat.cust_id
+              ? [chat.cliente || `Cliente ${chat.cust_id}`, chat.vendedor?.nombre].filter(Boolean).join(' · ')
+              : 'Sin cliente vinculado'}
+          </span>
+          <span className={`${styles.chip} ${styles[`tono_${estado.tono}`]}`}>{estado.texto}</span>
+          <ChevronUp size={16} aria-hidden="true" />
+        </button>
       )}
       <div className={styles.hilo} ref={hilo} aria-live="polite">
         {hayMas && (
@@ -217,9 +238,11 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
         </p>
       </footer>
     </section>
-    {detalle && (
+      {esTelefono && panelAbierto && <div className={styles.fondo} aria-hidden="true" onClick={() => setPanelAbierto(false)} />}
+      {detalle && (
       <ClientePanel
           id={panelId}
+          hoja={esTelefono}
         detalle={detalle}
         abierto={panelAbierto}
         onCerrar={() => setPanelAbierto(false)}
