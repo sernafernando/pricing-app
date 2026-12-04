@@ -19,6 +19,8 @@ from tests.integration.test_ml_metricas_board_router import _grant
 
 URL = "/api/ml-metricas/board/clientes/llamadas/{}/grabacion"
 FUERA = "ventas_fuera.ver_metricas_pdf"
+# Every salesperson's customers (metricas-vendedor-scope S2); the seller scope has its own tests.
+TODOS = "ventas_fuera.ver_todos_vendedores"
 ESCUCHAR = "clientes.escuchar_llamadas"
 AUDIO_URL = "https://rec.anura.test/media/call-1.mp3?X-Amz-Signature=sig-secret-123"
 PARAMS = {"canal": "fuera", "cliente": "c:100"}
@@ -102,7 +104,7 @@ def test_a_recorded_call_of_the_customer_is_streamed_and_audited(
 ):
     caplog.set_level(logging.DEBUG)
     usuario_id = admin_user.id  # the endpoint closes the (shared test) session before streaming
-    _grant(db, rol_admin, FUERA, ESCUCHAR)
+    _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
 
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
 
@@ -122,7 +124,7 @@ def test_a_recorded_call_of_the_customer_is_streamed_and_audited(
 
 @pytest.mark.usefixtures("llamadas")
 def test_without_the_new_permission_is_403_and_anura_is_never_asked(client, admin_auth_headers, db, rol_admin, anura):
-    _grant(db, rol_admin, FUERA)
+    _grant(db, rol_admin, FUERA, TODOS)
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
     assert resp.status_code == 403
     assert ESCUCHAR in resp.text
@@ -148,7 +150,7 @@ def test_the_ml_channel_never_plays(client, admin_auth_headers, db, rol_admin, a
 
 @pytest.mark.usefixtures("llamadas")
 def test_tplink_solo_never_plays(client, admin_auth_headers, db, rol_admin, anura):
-    _grant(db, rol_admin, FUERA, "ml_metricas.ver", "tplink.solo", ESCUCHAR)
+    _grant(db, rol_admin, FUERA, TODOS, "ml_metricas.ver", "tplink.solo", ESCUCHAR)
     db.commit()
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
     assert resp.status_code == 403
@@ -168,7 +170,7 @@ def test_tplink_solo_never_plays(client, admin_auth_headers, db, rol_admin, anur
 def test_only_a_recorded_call_of_that_customer_plays(
     client, admin_auth_headers, db, rol_admin, anura, anura_id, cliente
 ):
-    _grant(db, rol_admin, FUERA, ESCUCHAR)
+    _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
     resp = client.get(URL.format(anura_id), params={"canal": "fuera", "cliente": cliente}, headers=admin_auth_headers)
     assert resp.status_code == 404
     assert anura.pedidas == [] and _escuchas(db) == []
@@ -176,7 +178,7 @@ def test_only_a_recorded_call_of_that_customer_plays(
 
 @pytest.mark.usefixtures("llamadas")
 def test_a_pm_without_the_customer_in_scope_cannot_play(client, admin_auth_headers, db, rol_admin, anura, monkeypatch):
-    _grant(db, rol_admin, FUERA, ESCUCHAR)
+    _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
     monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [("MARCAX", "CATX")])
     monkeypatch.setattr(ml_metricas.board.Board, "fuera_compras_cliente", lambda self, cliente: [])
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
@@ -186,7 +188,7 @@ def test_a_pm_without_the_customer_in_scope_cannot_play(client, admin_auth_heade
 
 @pytest.mark.usefixtures("llamadas")
 def test_a_pm_with_the_customer_in_scope_plays(client, admin_auth_headers, db, rol_admin, anura, monkeypatch):
-    _grant(db, rol_admin, FUERA, ESCUCHAR)
+    _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
     monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [("MARCAX", "CATX")])
     monkeypatch.setattr(ml_metricas.board.Board, "fuera_compras_cliente", lambda self, cliente: [object()])
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
@@ -196,7 +198,7 @@ def test_a_pm_with_the_customer_in_scope_plays(client, admin_auth_headers, db, r
 
 @pytest.mark.usefixtures("llamadas")
 def test_anura_without_the_recording_is_404_and_not_audited(client, admin_auth_headers, db, rol_admin, anura):
-    _grant(db, rol_admin, FUERA, ESCUCHAR)
+    _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
     anura._grabacion = None
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
     assert resp.status_code == 404
@@ -208,7 +210,7 @@ def test_anura_without_the_recording_is_404_and_not_audited(client, admin_auth_h
 def test_an_anura_failure_is_502_without_the_url_and_not_audited(
     client, admin_auth_headers, db, rol_admin, anura, monkeypatch, donde
 ):
-    _grant(db, rol_admin, FUERA, ESCUCHAR)
+    _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
     if donde == "url":
         anura._error = AnuraError("recording", status=500)
     else:
@@ -229,7 +231,7 @@ def test_an_anura_failure_is_502_without_the_url_and_not_audited(
 def test_failing_to_build_the_anura_client_is_502_and_not_audited(
     client, admin_auth_headers, db, rol_admin, anura, monkeypatch
 ):
-    _grant(db, rol_admin, FUERA, ESCUCHAR)
+    _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
 
     def sin_token():
         raise AnuraError("token", kind="OperationalError")
@@ -244,7 +246,7 @@ def test_failing_to_build_the_anura_client_is_502_and_not_audited(
 
 @pytest.mark.usefixtures("llamadas")
 def test_without_anura_configured_is_503(client, admin_auth_headers, db, rol_admin, anura, monkeypatch):
-    _grant(db, rol_admin, FUERA, ESCUCHAR)
+    _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
     monkeypatch.setattr(ml_metricas.anura_acceso, "configurado", lambda: False)
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
     assert resp.status_code == 503
@@ -253,7 +255,7 @@ def test_without_anura_configured_is_503(client, admin_auth_headers, db, rol_adm
 
 @pytest.mark.usefixtures("llamadas")
 def test_the_calls_list_carries_each_call_id_for_the_play_button(client, admin_auth_headers, db, rol_admin):
-    _grant(db, rol_admin, FUERA)
+    _grant(db, rol_admin, FUERA, TODOS)
     resp = client.get("/api/ml-metricas/board/clientes/llamadas", params=PARAMS, headers=admin_auth_headers)
     assert resp.status_code == 200
     assert [(c["anura_id"], c["grabada"]) for c in resp.json()["llamadas"]] == [(2, False), (1, True)]

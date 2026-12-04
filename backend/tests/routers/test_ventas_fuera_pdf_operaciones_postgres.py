@@ -35,6 +35,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api.deps import get_current_user
 from app.core.database import get_async_db, get_db
 from app.models.sell_dirty import SellDirty
+from app.models.tb_salesman import TBSalesman
 from app.routers import ventas_fuera_pdf
 from app.services.sell import queue
 from app.services.ventas_fuera_pdf import overrides
@@ -59,6 +60,10 @@ EDITAR = "ventas.editar_costo"  # a manual cost on top of subir_pdf (owner L0212
 # metricas-vendedor-scope S3: cost and markup are permissions of their own (ver_ganancia is the $ only).
 COSTO, MARKUP = "ventas_fuera.ver_costo", "ventas_fuera.ver_markup"
 TODOS = {SUBIR, VER, GANANCIA, COSTO, MARKUP, EDITAR}
+# metricas-vendedor-scope S2: every client here sees every salesperson unless it is a seller (`sm_id`, TestAlcance).
+TODOS_VENDEDORES = "ventas_fuera.ver_todos_vendedores"
+SIN_LINK = "Tu usuario no tiene un vendedor de GBP vinculado (Admin > Usuarios)"
+_TODOS = object()
 BASE = "/api/ventas-fuera-pdf"
 RANGO = {"desde": "2026-10-01", "hasta": "2026-10-31"}
 MONITOR, LIBRO, CABLE = "7790000000017", "7790000000024", "7790000099999"
@@ -74,7 +79,9 @@ def _trigger(engine: Engine) -> None:
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    with throwaway_schema("vf_pdf_ops", [*TABLAS, SellDirty.__table__], STUBS, after=_trigger) as engine:
+    with throwaway_schema(
+        "vf_pdf_ops", [*TABLAS, SellDirty.__table__, TBSalesman.__table__], STUBS, after=_trigger
+    ) as engine:
         yield engine
 
 
@@ -88,10 +95,11 @@ def _clean(engine: Engine) -> Iterator[None]:
         costo_erp(conn, 502, "1500", datetime(2026, 9, 1), curr_id=1)
     yield
     with engine.begin() as conn:
-        conn.execute(text(TRUNCATE + ", sell_dirty"))
+        conn.execute(text(TRUNCATE + ", sell_dirty, tb_salesman"))
 
 
-def _client(engine: Engine, permisos: set[str]) -> TestClient:
+def _client(engine: Engine, permisos: set[str], sm_id=_TODOS) -> TestClient:
+    """A user with `permisos`; it sees every salesperson unless `sm_id` makes it a seller (None: none linked)."""
     app = FastAPI()
     app.include_router(ventas_fuera_pdf.router, prefix="/api")
     factory = sessionmaker(bind=engine, autoflush=False)
@@ -102,8 +110,10 @@ def _client(engine: Engine, permisos: set[str]) -> TestClient:
 
     app.dependency_overrides[get_db] = db
     app.dependency_overrides[get_async_db] = db
+    vendedor = None if sm_id is _TODOS else sm_id
+    concedidos = set(permisos) | ({TODOS_VENDEDORES} if sm_id is _TODOS else set())
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
-        id=7, es_superadmin=False, _permisos_cache=permisos
+        id=7, es_superadmin=False, sm_id=vendedor, _permisos_cache=concedidos
     )
     return TestClient(app)
 
@@ -898,3 +908,52 @@ class TestEditarCosto:
         assert lineas(engine)[(101, 1)]["precio_costo"] == Decimal("1600.00")
         assert _q(engine, "SELECT COUNT(*) FROM ventas_fuera_linea_overrides") == [(0,)]
         assert self._auditoria(engine) == []
+
+
+class TestAlcance:
+    """metricas-vendedor-scope S2 (verbatim): "Each seller sees ONLY their own metrics. [...] A user without the
+    permission and without a linked seller sees nothing (empty state with an explanation), never everything." The
+    operations list, /operaciones and the "sin producto" summary follow it; the upload history (an uploader's view)
+    needs seeing every salesperson or uploading."""
+
+    def _vendedores(self, engine: Engine) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES "
+                    "(1, 1, 'Vendedor Uno Ejemplo'), (1, 2, 'Vendedor Dos Ejemplo')"
+                )
+            )
+
+    def test_a_seller_sees_only_their_documents_options_and_summary(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        self._vendedores(engine)
+        c = _client(engine, {VER, GANANCIA, COSTO, MARKUP}, sm_id=1)
+
+        listado = c.get(f"{BASE}/operaciones/listado", params=RANGO)
+        otro = c.get(f"{BASE}/operaciones/listado", params={**RANGO, "vendedores": DOS})
+        operaciones = c.get(f"{BASE}/operaciones", params=RANGO)
+        resumen = c.get(f"{BASE}/sin-producto/resumen", params=RANGO)
+
+        assert listado.status_code == 200, listado.text
+        body = listado.json()
+        assert {op["vendedor"] for op in body["operaciones"]} == {UNO}
+        assert body["facets"]["vendedores"] == [UNO]
+        assert otro.json()["operaciones"] == []
+        assert {op["vendedor"] for op in operaciones.json()} == {UNO}
+        assert resumen.status_code == 200, resumen.text
+        assert DOS not in resumen.text
+
+    @pytest.mark.parametrize("ruta", ["/operaciones/listado", "/operaciones", "/sin-producto/resumen"])
+    def test_without_a_linked_seller_nothing_is_shown(self, engine: Engine, ruta: str) -> None:
+        resp = _client(engine, {VER}, sm_id=None).get(f"{BASE}{ruta}", params=RANGO)
+        assert resp.status_code == 403
+        assert SIN_LINK in resp.text
+
+    @pytest.mark.parametrize("ruta", ["/cargas", "/alcances"])
+    def test_the_upload_history_needs_every_salesperson_or_uploading(self, engine: Engine, ruta: str) -> None:
+        assert _client(engine, {VER}, sm_id=1).get(f"{BASE}{ruta}").status_code == 403
+        assert _client(engine, {VER, SUBIR}, sm_id=1).get(f"{BASE}{ruta}").status_code == 200
+        assert _client(engine, {VER}).get(f"{BASE}{ruta}").status_code == 200

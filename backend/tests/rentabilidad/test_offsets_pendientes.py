@@ -6,7 +6,14 @@ from datetime import date
 import pytest
 
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
-from tests.rentabilidad.test_offsets_negativos import CHANNELS, COMMON_PARAMS, MARCA, _find_card, _make_ml_venta
+from tests.rentabilidad.test_offsets_negativos import (  # noqa: F401 -- the autouse fixture grants every seller/figure
+    CHANNELS,
+    COMMON_PARAMS,
+    MARCA,
+    _find_card,
+    _make_ml_venta,
+    _ve_todos_los_vendedores,
+)
 
 
 @pytest.mark.parametrize("endpoint,make_venta,aplica_field", CHANNELS)

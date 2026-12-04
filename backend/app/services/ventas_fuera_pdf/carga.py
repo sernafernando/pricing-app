@@ -1098,9 +1098,11 @@ def listar_operaciones(
     vendedor: Optional[str] = None,
     limite: Optional[int] = None,
     desplazamiento: int = 0,
+    alcance: Optional[tuple[str, ...]] = None,
 ) -> list[VentaFueraOperacion]:
-    """Operations of a range (optionally one company / salesperson, by full or printed name), with their lines
-    loaded in one extra query, newest first."""
+    """Operations of a range (optionally one company / salesperson, by full or printed name; only the `alcance`
+    stored seller names when given, metricas-vendedor-scope S2), with their lines loaded in one extra query, newest
+    first."""
     consulta = (
         select(VentaFueraOperacion)
         .options(selectinload(VentaFueraOperacion.lineas))
@@ -1110,6 +1112,8 @@ def listar_operaciones(
         consulta = consulta.where(VentaFueraOperacion.empresa == empresa)
     if vendedor:
         consulta = consulta.where(_es_vendedor(vendedor))
+    if alcance is not None:
+        consulta = consulta.where(VentaFueraOperacion.vendedor.in_(alcance))
     consulta = consulta.order_by(
         VentaFueraOperacion.fecha.desc(),
         VentaFueraOperacion.empresa,

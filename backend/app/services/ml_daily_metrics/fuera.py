@@ -88,6 +88,14 @@ class FueraScope:
     costo: str = "costo_d"
     empresas: Tuple[str, ...] = ()
     vendedores: Tuple[str, ...] = ()
+    # metricas-vendedor-scope S2: the stored seller names the user may see (None: every seller; empty: none), on
+    # every line, option and count, unlike `vendedores` (the user's own filter).
+    alcance: Optional[Tuple[str, ...]] = None
+
+
+def _en_alcance(query: Any, vendedor: Any, scope: FueraScope) -> Any:
+    """`query` narrowed to the sellers the user may see (`FueraScope.alcance`)."""
+    return query if scope.alcance is None else query.where(vendedor.in_(scope.alcance))
 
 
 def _money(value: Any) -> Any:
@@ -186,6 +194,7 @@ def _cost(d: Any, costo: str) -> Any:
 
 
 def _narrowed(query: Any, d: Any, scope: FueraScope, product: Optional[int]) -> Any:
+    query = _en_alcance(query, d.c.vendedor, scope)
     if scope.empresas:
         query = query.where(d.c.empresa.in_(scope.empresas))
     if scope.vendedores:
@@ -276,7 +285,7 @@ def fuera_options(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Tu
     in_period = _in_ranges(_group_date(d.c.fecha, sqlite), ranges)
 
     def options(column: Any, other: Any, values: Tuple[str, ...]) -> Any:
-        query = select(column).where(in_period).distinct().order_by(column)
+        query = _en_alcance(select(column).where(in_period).distinct().order_by(column), d.c.vendedor, scope)
         return query.where(other.in_(values)) if values else query
 
     return (
@@ -327,6 +336,7 @@ def fuera_empresa_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[Ra
         .group_by(d.c.empresa)
         .order_by(d.c.empresa)
     )
+    query = _en_alcance(query, d.c.vendedor, scope)
     return query.where(d.c.vendedor.in_(_vendedores_guardados(scope.vendedores))) if scope.vendedores else query
 
 
@@ -340,6 +350,7 @@ def fuera_vendedor_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[R
         .group_by(d.c.vendedor)
         .order_by(d.c.vendedor)
     )
+    query = _en_alcance(query, d.c.vendedor, scope)
     return query.where(d.c.empresa.in_(scope.empresas)) if scope.empresas else query
 
 
@@ -445,7 +456,8 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
 
 def ultimo_pdf(scope: FueraScope) -> Any:
     """`created_at`, `empresa`, `vendedor` of the newest upload that brought a detailed report (of the filtered
-    companies): how fresh the fuera figures are."""
+    companies, and of the user's own sellers when scoped: an upload names the report header's full name, which
+    starts with the stored one): how fresh the fuera figures are."""
     C = VentaFueraPdfCarga.__table__
     query = (
         select(C.c.created_at, C.c.empresa, C.c.vendedor)
@@ -453,6 +465,11 @@ def ultimo_pdf(scope: FueraScope) -> Any:
         .order_by(C.c.created_at.desc(), C.c.id.desc())
         .limit(1)
     )
+    if scope.alcance is not None:
+        propios = [
+            func.lower(C.c.vendedor).startswith(nombre.strip().lower(), autoescape=True) for nombre in scope.alcance
+        ]
+        query = query.where(or_(*propios) if propios else false())
     return query.where(C.c.empresa.in_(scope.empresas)) if scope.empresas else query
 
 

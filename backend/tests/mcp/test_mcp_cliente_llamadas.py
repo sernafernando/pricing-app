@@ -47,6 +47,7 @@ def test_without_the_clientes_view_permission_the_app_denies_it(mcp_client, mcp_
 @pytest.mark.usefixtures("cliente_con_llamada")
 def test_with_the_permission_it_reads_the_customer_calls(mcp_client, mcp_user, rol_admin, grant_permiso):
     grant_permiso(rol_admin, "ventas_fuera.ver_metricas_pdf")
+    grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
     conn = connect(mcp_client, mcp_user)
 
     result = call_tool(mcp_client, conn.headers, TOOL, ARGS)
@@ -60,6 +61,7 @@ def test_with_the_permission_it_reads_the_customer_calls(mcp_client, mcp_user, r
 @pytest.mark.usefixtures("cliente_con_llamada")
 def test_a_pm_without_the_customer_in_scope_gets_no_calls(mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch):
     grant_permiso(rol_admin, "ventas_fuera.ver_metricas_pdf")
+    grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
     monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [])
     conn = connect(mcp_client, mcp_user)
 

@@ -57,6 +57,8 @@ FILTER_SAMPLES = {
     "q": "impresora",
     "empresas": ("EMPRESA EJEMPLO SA",),
     "vendedores": ("Vendedor Uno",),
+    # metricas-vendedor-scope S2: a seller's own sales are a narrowed view too.
+    "alcance_vendedores": ("Vendedor Uno",),
     "pub_status": ("active",),
     "pub_type": ("clasica",),
     "pub_status_exclude": ("closed",),

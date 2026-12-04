@@ -250,6 +250,9 @@ def _listado(db: Session, endpoint, **kw) -> list[dict]:
         current_user={},
     )
     args.update(kw)
+    if endpoint is ep_fuera:
+        # every seller and every figure (metricas-vendedor-scope S2 and S3 have their own tests)
+        args.update(sm_alcance=None, ocultas=frozenset())
     filas = (ep_fuera.get_ventas_fuera_ml if endpoint is ep_fuera else ep_tn.get_ventas_tienda_nube)(**args)
     return [f if isinstance(f, dict) else f.model_dump() for f in filas]
 

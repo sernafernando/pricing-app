@@ -44,7 +44,17 @@ from app.models.venta_fuera_pdf import (
 from app.routers import ventas_fuera_pdf
 from app.services.ventas_fuera_pdf.carga import es_excluido
 from app.services.ventas_fuera_pdf.parser import parse_detallada, parse_resumen
-from tests.routers.test_ventas_fuera_pdf_postgres import DETALLADA, RESUMEN, SUBIR, VER, _como, _de, _rango, _todos
+from tests.routers.test_ventas_fuera_pdf_postgres import (
+    DETALLADA,
+    RESUMEN,
+    SUBIR,
+    TODOS,
+    VER,
+    _como,
+    _de,
+    _rango,
+    _todos,
+)
 from tests.services.sell._schema import throwaway_schema
 
 pytestmark = pytest.mark.postgres
@@ -243,7 +253,7 @@ class TestPreview:
         assert response.status_code == 422
         assert "no corresponde al detallado" in response.text
 
-    @pytest.mark.parametrize("permisos", [set(), {VER}])
+    @pytest.mark.parametrize("permisos", [set(), {VER}, {VER, TODOS}])
     def test_needs_the_upload_permission(self, engine: Engine, permisos: set) -> None:
         assert _preview(_client(engine, permisos)).status_code == 403
 
@@ -451,7 +461,7 @@ class TestResultado:
         assert _q(engine, "SELECT control_estado FROM ventas_fuera_pdf_cargas") == [("sin_resumen",)]
 
 
-def _historial(engine: Engine, permisos: set[str] = frozenset({VER}), **params) -> list[dict]:
+def _historial(engine: Engine, permisos: set[str] = frozenset({VER, TODOS}), **params) -> list[dict]:
     response = _client(engine, set(permisos)).get(URL, params=params)
     assert response.status_code == 200, response.text
     return response.json()
@@ -569,8 +579,10 @@ class TestHistorial:
         assert len(_historial(engine, vendedor=CARLA_IMPRESO)) == 2
         assert _historial(engine, vendedor=CARLA[:5]) == []
 
-    @pytest.mark.parametrize(("permisos", "status"), [(set(), 403), ({VER}, 200), ({SUBIR}, 200)])
-    def test_needs_either_permission(self, engine: Engine, permisos: set, status: int) -> None:
+    @pytest.mark.parametrize(
+        ("permisos", "status"), [(set(), 403), ({VER}, 403), ({VER, TODOS}, 200), ({TODOS}, 403), ({SUBIR}, 200)]
+    )
+    def test_needs_uploading_or_seeing_every_salesperson(self, engine: Engine, permisos: set, status: int) -> None:
         assert _client(engine, permisos).get(URL).status_code == status
 
 

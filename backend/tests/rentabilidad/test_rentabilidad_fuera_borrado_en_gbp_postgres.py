@@ -50,10 +50,18 @@ def test_fuera_rows_of_a_document_gone_from_gbp_are_left_out(db: Session, monkey
 
     assert _figures(_card(_fuera(db), "ACME")) == before
     found = rentabilidad_fuera_ep.buscar_productos_fuera(
-        q="BORRADA", fecha_desde=DESDE, fecha_hasta=HASTA, sucursal=None, vendedor=None, db=db, current_user=_user()
+        sm_alcance=None,
+        q="BORRADA",
+        fecha_desde=DESDE,
+        fecha_hasta=HASTA,
+        sucursal=None,
+        vendedor=None,
+        db=db,
+        current_user=_user(),
     )
     assert found == []
     filtros = rentabilidad_fuera_ep.obtener_filtros_disponibles_fuera(
+        sm_alcance=None,
         fecha_desde=DESDE,
         fecha_hasta=HASTA,
         sucursal=None,

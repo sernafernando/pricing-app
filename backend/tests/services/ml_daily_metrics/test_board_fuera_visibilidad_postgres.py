@@ -105,3 +105,30 @@ def test_the_csv_leaves_out_the_columns_of_a_missing_permission(conn, db, monkey
     header = rows[0]
     assert "Total Gauss" not in header and "Sell out pendientes" not in header and "Markup %" in header
     assert all(len(line) == len(header) for line in rows[1:])
+
+
+def test_a_products_publications_in_todo_follow_the_figure_permissions(conn, db, monkeypatch):
+    """canal=todo: the publications are ML's, but their figures are hidden like the board's "todo" rows (S3)."""
+    from datetime import date
+
+    from tests.services.ml_daily_metrics.test_board_canal_postgres import (
+        MONITOR,
+        _doc,
+        _ml_sale,
+        _monitor,
+        _products,
+        _pub,
+    )
+
+    _products(db)
+    _pub(db, 9001, "MLA9001", MONITOR, 57997)
+    _ml_sale(db, MONITOR, "MLA9001", date(2026, 9, 5), gross="200")
+    _doc(db, date(2026, 9, 10), "1210", [_monitor()])
+    path = f"{URL}/products/{MONITOR}/publications"
+
+    sin_ganancia = _get(_client(conn, monkeypatch, SIN_FIGURAS | {COSTO, MARKUP}), path, canal="todo")["rows"]
+    todas = _get(_client(conn, monkeypatch, PERMISOS), path, canal="todo")["rows"]
+
+    assert [r["mla"] for r in sin_ganancia] == ["MLA9001"]
+    assert sin_ganancia[0]["total_gauss"] is None and sin_ganancia[0]["markup_pct"] is not None
+    assert todas[0]["total_gauss"] is not None

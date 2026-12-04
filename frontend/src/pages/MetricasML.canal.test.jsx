@@ -147,6 +147,16 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
     expect(boardCalls()).toHaveLength(0);
   });
 
+  it('a seller with no GBP seller linked sees why, not a generic "no permission" (metricas-vendedor-scope S2)', async () => {
+    const SIN_LINK = 'Tu usuario no tiene un vendedor de GBP vinculado (Admin > Usuarios)';
+    api.get.mockImplementation((url) =>
+      url === '/ml-metricas/board' ? Promise.reject({ response: { status: 403, data: { detail: SIN_LINK } } }) : Promise.resolve({ data: {} }),
+    );
+    await renderAt('?canal=fuera');
+    expect(await screen.findByText(SIN_LINK)).toBeInTheDocument();
+    expect(screen.queryByText(/No tenés permiso para ver Métricas/)).not.toBeInTheDocument();
+  });
+
   it('?canal=fuera opens Por fuera (the menu links there)', async () => {
     await renderAt('?canal=fuera');
 
@@ -555,5 +565,28 @@ describe('MetricasML canal: Clientes (vpf-vendedores-multi PR2)', () => {
     expect(clientesCalls().at(-1)[1].params).toMatchObject({ vendedores: 'Vendedora Uno' });
     expect(location()).toContain('resumen=clientes');
     expect(location()).toContain('vendedores=Vendedora+Uno');
+  });
+});
+
+describe('MetricasML canal todo without the por fuera ganancia (S3)', () => {
+  const SIN_GANANCIA_FUERA = ['ml_metricas.ver', 'ml_metricas.ver_ganancia', 'ventas_fuera.ver_metricas_pdf', 'ventas_fuera.ver_costo', 'ventas_fuera.ver_markup'];
+
+  it('offers no Publicidad toggle in Todo (the API refuses it) and keeps it in ML', async () => {
+    perms.granted = SIN_GANANCIA_FUERA;
+    await renderAt('?canal=todo');
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(screen.queryByRole('group', { name: 'Publicidad' })).not.toBeInTheDocument();
+    expect(lastBoardParams().restar_publicidad).toBeUndefined();
+
+    cleanup();
+    await renderAt('?canal=ml');
+    expect(await screen.findByRole('group', { name: 'Publicidad' })).toBeInTheDocument();
+  });
+
+  it('a link sorting Todo by Total Gauss asks the default sort instead of a 403', async () => {
+    perms.granted = SIN_GANANCIA_FUERA;
+    await renderAt('?canal=todo&orden=total_gauss&dir=desc');
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(boardCalls().every(([, config]) => config.params.sort !== 'total_gauss')).toBe(true);
   });
 });

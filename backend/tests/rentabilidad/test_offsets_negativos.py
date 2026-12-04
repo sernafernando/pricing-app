@@ -13,6 +13,15 @@ from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 
+
+@pytest.fixture(autouse=True)
+def _ve_todos_los_vendedores(rol_admin, grant_permiso) -> None:
+    """The admin sees every salesperson's por fuera sales and every figure (metricas-vendedor-scope S2 and S3 have their
+    own tests)."""
+    for codigo in ("todos_vendedores", "costo", "ganancia", "markup"):
+        grant_permiso(rol_admin, f"ventas_fuera.ver_{codigo}")
+
+
 MARCA = "MarcaOffsetNeg"
 
 _ml_counter = 0
