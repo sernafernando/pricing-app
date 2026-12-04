@@ -326,6 +326,10 @@ export default function MetricasML() {
   const canal = canalInicial(canalElegido, canales);
   const esFuera = canal === 'fuera';
   const esMl = canal === 'ml';
+  // The Por fuera figures the user lacks (fuera and todo): their columns, KPIs, sorts and Publicidad stay out.
+  const ocultas = useMemo(() => figurasOcultas(canal, tienePermiso), [canal, tienePermiso]);
+  // "Restar publicidad" moves Total Gauss: in todo it needs the por fuera ganancia too (the API answers 403).
+  const adsPermitido = puedeVerGanancia && !esFuera && !ocultas.has('total_gauss');
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
@@ -392,7 +396,7 @@ export default function MetricasML() {
         vendedores,
       }),
       // Publicidad and Costos TP are ML's: Por fuera has neither.
-      ...adsRequestParams(puedeVerGanancia && !esFuera ? publicidad : 'off'),
+      ...adsRequestParams(adsPermitido ? publicidad : 'off'),
       ...tpRequestParams(tpSolo || (puedeVerGanancia && costosTp && !esFuera)),
     }),
     [
@@ -416,6 +420,7 @@ export default function MetricasML() {
       publicidad,
       costosTp,
       puedeVerGanancia,
+      adsPermitido,
       tpSolo,
       canal,
       costo,
@@ -554,6 +559,9 @@ export default function MetricasML() {
 
   // A Total Gauss sort picked before `tplink.solo` arrived is a Total TP sort from then on: the stored key follows,
   // so the Total TP header's click flips the direction instead of starting over (set during render, no stale commit).
+  // A sort by a figure the user cannot see on this channel (a link, or a switch to todo) is the default one: the API
+  // answers 403 to it.
+  if (ocultas.has(sort.key)) setSort(defaultSortFor(groupBy === 'publication' ? 'product' : groupBy));
   const normalizedSortKey = tpSoloSortKey(sort.key, tpSolo);
   if (normalizedSortKey !== sort.key) setSort({ ...sort, key: normalizedSortKey });
   const sortKey = normalizedSortKey;
@@ -777,7 +785,6 @@ export default function MetricasML() {
   const canSeeMargin = Boolean(board?.can_see_margin) && (esMl || margenBasePermitido(canal, tienePermiso));
   const margenCompleto = canSeeMargin && (tpSolo || margenPermitido(canal, tienePermiso));
   // Por fuera's figures the user lacks (S3): their columns, sorts, cards and the markup alert go.
-  const ocultas = useMemo(() => figurasOcultas(canal, tienePermiso), [canal, tienePermiso]);
   // `kpis.ads` exists only while the board subtracts ads.
   const ads = board?.kpis?.ads ?? null;
   const adsOn = margenCompleto && ads !== null;
@@ -894,7 +901,7 @@ export default function MetricasML() {
   const dimensionControl = groupBy === 'group' && (
     <SegmentedControl label="Dimensión" options={dimensionOptions} value={shownDimension} onChange={withReset(setDimension)} />
   );
-  const adsControl = puedeVerGanancia && !esFuera && (
+  const adsControl = adsPermitido && (
     <AdsModeControl
       value={publicidad}
       onChange={withReset(setPublicidad)}

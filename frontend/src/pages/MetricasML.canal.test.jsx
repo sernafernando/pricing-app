@@ -567,3 +567,26 @@ describe('MetricasML canal: Clientes (vpf-vendedores-multi PR2)', () => {
     expect(location()).toContain('vendedores=Vendedora+Uno');
   });
 });
+
+describe('MetricasML canal todo without the por fuera ganancia (S3)', () => {
+  const SIN_GANANCIA_FUERA = ['ml_metricas.ver', 'ml_metricas.ver_ganancia', 'ventas_fuera.ver_metricas_pdf', 'ventas_fuera.ver_costo', 'ventas_fuera.ver_markup'];
+
+  it('offers no Publicidad toggle in Todo (the API refuses it) and keeps it in ML', async () => {
+    perms.granted = SIN_GANANCIA_FUERA;
+    await renderAt('?canal=todo');
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(screen.queryByRole('group', { name: 'Publicidad' })).not.toBeInTheDocument();
+    expect(lastBoardParams().restar_publicidad).toBeUndefined();
+
+    cleanup();
+    await renderAt('?canal=ml');
+    expect(await screen.findByRole('group', { name: 'Publicidad' })).toBeInTheDocument();
+  });
+
+  it('a link sorting Todo by Total Gauss asks the default sort instead of a 403', async () => {
+    perms.granted = SIN_GANANCIA_FUERA;
+    await renderAt('?canal=todo&orden=total_gauss&dir=desc');
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(boardCalls().every(([, config]) => config.params.sort !== 'total_gauss')).toBe(true);
+  });
+});

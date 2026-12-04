@@ -639,6 +639,16 @@ def obtener_rentabilidad_fuera(
             return "marca", offset.marca
         return "otro", "Offset"
 
+    def es_de_empresa(offset) -> bool:
+        """A fixed, limited or group offset: an agreement on the whole company's volume (its consumption has no
+        seller). A seller who sees only their own sales does not get it on their cards, fail closed (S2); per-unit and
+        %-of-cost offsets without a limit count their own units and cost (`alcance_offset`)."""
+        return (
+            offset.grupo_id in offsets_grupo_calculados
+            or offset.id in offsets_individuales_calculados
+            or (offset.tipo_offset or "monto_fijo") == "monto_fijo"
+        )
+
     def calcular_offsets_para_card(card_nombre, card_identificador, cantidad_vendida, costo_total):
         """Calcula todos los offsets aplicables a una card"""
         offset_total = 0.0
@@ -646,6 +656,8 @@ def obtener_rentabilidad_fuera(
         grupos_procesados = set()
 
         for offset in offsets:
+            if sm_alcance is not None and es_de_empresa(offset):
+                continue
             valor_offset = 0.0
             aplica = False
             nivel_offset, nombre_nivel = get_offset_nivel_nombre(offset)

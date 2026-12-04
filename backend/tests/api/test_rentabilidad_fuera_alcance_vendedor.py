@@ -7,6 +7,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal
 
+import pytest
+
+from app.models.offset_grupo_consumo import OffsetGrupoConsumo, OffsetGrupoResumen
+from app.models.offset_individual_consumo import OffsetIndividualConsumo, OffsetIndividualResumen
 from app.models.producto import ProductoERP
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 
@@ -114,3 +118,54 @@ def test_a_sellers_offset_counts_only_their_own_units(
     assert cards.status_code == 200, cards.text
     (uno,) = [c for c in cards.json()["cards"] if c["nombre"] == "Marca Uno"]
     assert uno["offset_total"] == 10.0
+
+
+COMPANY_OFFSETS = {
+    "fixed amount": {"tipo_offset": "monto_fijo", "monto": 50.0},
+    "unit limit": {"tipo_offset": "monto_por_unidad", "monto": 10.0, "max_unidades": 100},
+    "group": {"tipo_offset": "monto_por_unidad", "monto": 10.0, "max_unidades": 100, "grupo": True},
+}
+
+
+@pytest.mark.parametrize("kind", COMPANY_OFFSETS)
+def test_a_company_wide_offset_is_left_out_of_a_sellers_own_cards(
+    db,
+    client,
+    admin_user,
+    admin_auth_headers,
+    rol_admin,
+    grant_permiso,
+    offset_ganancia_factory,
+    offset_grupo_factory,
+    kind,
+) -> None:
+    """Fixed, limited and group offsets are agreements on the whole company's volume (their consumption has no
+    seller): a seller who sees only their own sales does not get them on their cards, fail closed; whoever sees every
+    seller keeps them."""
+    _seed(db)
+    campos = dict(COMPANY_OFFSETS[kind])
+    grupo = offset_grupo_factory().id if campos.pop("grupo", False) else None
+    offset = offset_ganancia_factory(marca="Marca Uno", aplica_fuera=True, grupo_id=grupo, **campos)
+    if campos.get("max_unidades"):
+        # A limited offset reads the company's consumption (the worker's table), not the sales.
+        consumo = {"tipo_venta": "fuera_pdf", "fecha_venta": SOLD_AT, "cantidad": 4, "monto_offset_aplicado": 40}
+        if grupo:
+            db.add(OffsetGrupoResumen(grupo_id=grupo))
+            db.add(OffsetGrupoConsumo(grupo_id=grupo, offset_id=offset.id, **consumo))
+        else:
+            db.add(OffsetIndividualResumen(offset_id=offset.id))
+            db.add(OffsetIndividualConsumo(offset_id=offset.id, **consumo))
+    grant_permiso(rol_admin, "ventas_fuera.ver_ganancia")
+    admin_user.sm_id = 1
+    db.flush()
+
+    def offset_de_marca_uno() -> float:
+        cards = client.get("/api/rentabilidad-fuera", params=PERIOD, headers=admin_auth_headers)
+        assert cards.status_code == 200, cards.text
+        (uno,) = [c for c in cards.json()["cards"] if c["nombre"] == "Marca Uno"]
+        return uno["offset_total"]
+
+    assert offset_de_marca_uno() == 0.0
+    grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
+    db.flush()
+    assert offset_de_marca_uno() != 0.0
