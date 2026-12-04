@@ -36,7 +36,7 @@ CATALOGO = "pricing_catalogo"
 CONSULTAR = "pricing_consultar"
 NAMES = frozenset({CATALOGO, CONSULTAR})
 PERMISO_VER_COSTOS = "productos.ver_costos"
-CODIGO = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
+CODIGO = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)+$")
 
 
 @dataclass(frozen=True)
@@ -733,6 +733,71 @@ LECTURA.update(
         ),
         "logistica_turbo_zonas": Entrada(
             "/api/turbo/zonas", "Logística", "Obtener Zonas", ("ordenes.gestionar_turbo_routing",)
+        ),
+    }
+)
+
+
+# Tickets (owner L-owner-0312-mcp: allowed, gated by the user's own permissions). The backend scopes visibility
+# itself (_visible_tickets_filter, _check_acceso_ticket, internal comments only with tickets.gestionar); every
+# entry also needs the screen permission (App.jsx:224,226,227). Each comment: backend gate / screen gate (§4.4).
+LECTURA.update(
+    {
+        # backend: scoped list (tickets.py:1124). screen: /tickets (tickets.ver).
+        "tickets_tickets": Entrada("/api/tickets/tickets", "Tickets", "Listar Tickets", ("tickets.ver",)),
+        # backend: _visible_tickets_filter; another sector needs admin (tickets.py:589-610).
+        "tickets_tickets_board": Entrada("/api/tickets/tickets/board", "Tickets", "Obtener Board", ("tickets.ver",)),
+        # backend: login, scoped by tickets.ver (tickets.py:711).
+        "tickets_tickets_mis_pendientes_count": Entrada(
+            "/api/tickets/tickets/mis-pendientes/count", "Tickets", "Badge Count", ("tickets.ver",)
+        ),
+        # backend: _check_acceso_ticket = tickets.ver or creator (tickets.py:113-124).
+        "tickets_tickets_item": Entrada(
+            "/api/tickets/tickets/{ticket_id}", "Tickets", "Obtener Ticket", ("tickets.ver",)
+        ),
+        "tickets_tickets_adjuntos": Entrada(
+            "/api/tickets/tickets/{ticket_id}/adjuntos", "Tickets", "Listar Adjuntos", ("tickets.ver",)
+        ),
+        "tickets_tickets_historial": Entrada(
+            "/api/tickets/tickets/{ticket_id}/historial", "Tickets", "Obtener Historial", ("tickets.ver",)
+        ),
+        # backend: access check; internal comments need tickets.gestionar.
+        "tickets_tickets_comentarios": Entrada(
+            "/api/tickets/tickets/{ticket_id}/comentarios", "Tickets", "Listar Comentarios", ("tickets.ver",)
+        ),
+        # backend: access check (propuestas.py:89).
+        "tickets_tickets_propuestas": Entrada(
+            "/api/tickets/tickets/{ticket_id}/propuestas", "Tickets", "Listar Propuestas Pendientes", ("tickets.ver",)
+        ),
+        # backend: tickets.gestionar (tickets.py:1437). screen: ticket detail, assign control (TicketDetail.jsx:100).
+        "tickets_tickets_asignables": Entrada(
+            "/api/tickets/tickets/{ticket_id}/asignables",
+            "Tickets",
+            "Listar Usuarios Asignables",
+            ("tickets.ver",),
+            requiere=("tickets.gestionar",),
+        ),
+        # backend: tickets.triage.ejemplos (propuestas.py:276). screen: /tickets/triage/ejemplos.
+        "tickets_tickets_triage_ejemplos": Entrada(
+            "/api/tickets/tickets/triage/ejemplos", "Tickets", "Listar Ejemplos", ("tickets.triage.ejemplos",)
+        ),
+        # backend: login only. screen: /tickets (Tickets.jsx:134).
+        "tickets_sectores": Entrada("/api/tickets/sectores", "Tickets", "Listar Sectores", ("tickets.ver",)),
+        # backend: login only. screen: create modal.
+        "tickets_sectores_tipos_ticket": Entrada(
+            "/api/tickets/sectores/{sector_id}/tipos-ticket", "Tickets", "Listar Tipos Ticket Sector", ("tickets.ver",)
+        ),
+        # backend: login only. screen: ticket detail.
+        "tickets_sectores_workflows": Entrada(
+            "/api/tickets/sectores/{sector_id}/workflows", "Tickets", "Listar Workflows Sector", ("tickets.ver",)
+        ),
+        # backend: tickets.ver. screen: /tickets/admin only (TicketsAdmin.jsx:313): admin gate + backend gate.
+        "tickets_sectores_usuarios": Entrada(
+            "/api/tickets/sectores/{sector_id}/usuarios",
+            "Tickets",
+            "Listar Usuarios Sector",
+            ("tickets.admin",),
+            requiere=("tickets.ver",),
         ),
     }
 )

@@ -37,6 +37,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ventas-fuera-pdf/operaciones/listado": "same PDF operations as the curated ventas_por_fuera tool (curated tool wins)",
     "/api/tienda-nube-reconcile/excepciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/tn-measurement-profiles/suggestion": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/tickets/tickets/{ticket_id}/adjuntos/{adjunto_id}/descargar": "file download",
+    "/api/tickets/tickets/vikunja/estado": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/tickets/sectores/{sector_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/tickets/workflows/{workflow_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/turbo/asignaciones/resumen": "courier names per assignment (staff personal data), same as turbo/motoqueros",
     "/api/tienda-nube-reconcile/reporte": (
         "runs a live GBP SOAP export (report 78, up to 60s) on every call (inventario §3.1 rule 3)"

@@ -62,7 +62,6 @@ PENDIENTES: tuple[str, ...] = (
     "/api/sse",
     "/api/sync-ml",
     "/api/tacticals",
-    "/api/tickets",
     "/api/tienda-nube/ordenes/clientes-reporte",
     "/api/tipo-cambio",
     "/api/turbo/asignaciones/hoy",
