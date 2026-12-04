@@ -35,7 +35,7 @@ from starlette.types import Receive, Scope, Send
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
-from app.mcp import store, tools
+from app.mcp import lectura, store, tools
 from app.mcp.write import tools as write_tools
 from app.mcp.write.context import ORIGEN_MCP, WriteContext, WriteError
 from app.models.mcp_oauth import McpConnection, McpToolCall
@@ -79,7 +79,7 @@ class McpRuntime:
         base = base.rstrip("/")
         try:
             openapi = self._app_getter().openapi()
-            catalog = {**tools.build_catalog(openapi), **write_tools.build_catalog(openapi)}
+            catalog = {**tools.build_catalog(openapi), **write_tools.build_catalog(openapi), **lectura.build(openapi)}
         except Exception:  # noqa: BLE001 - a broken catalog must not take the app down; MCP stays off (404)
             logger.exception("MCP disabled: the tool catalog could not be built")
             yield
@@ -127,6 +127,11 @@ class McpRuntime:
             usuario = store.load_user(db, usuario_id)
             return bool(usuario and store.has_permission(db, usuario, PERMISO_VER_COSTOS))
 
+    def _permisos(self, usuario_id: int, codigos: frozenset[str]) -> frozenset[str]:
+        with self.db_session() as db:
+            usuario = store.load_user(db, usuario_id)
+            return store.granted(db, usuario, codigos) if usuario else frozenset()
+
     def _client_name(self, connection_id: int) -> str:
         with self.db_session() as db:
             connection = db.get(McpConnection, connection_id)
@@ -166,6 +171,9 @@ class McpRuntime:
                 raise tools.ToolCallError("Demasiadas consultas: esperá un minuto", status="limited")
             if name in write_tools.NAMES:
                 result = await self._call_write(tool, arguments, claims, token.scopes if token else [])
+            elif name in lectura.NAMES:
+                permisos = await anyio.to_thread.run_sync(self._permisos, grant["usuario_id"], lectura.codigos())
+                result = await lectura.run(tool, arguments, claims["username"], permisos)
             else:
                 can_see_costs = tool.spec.strip_costs and await anyio.to_thread.run_sync(
                     self._can_see_costs, grant["usuario_id"]
@@ -242,6 +250,8 @@ class _PricingMcpServer(MCPServer):
             instructions=(
                 "Pricing app data (Publicaciones ML, Métricas ML, promos, ventas) with the permissions of the "
                 "connected user. Amounts follow the app; ask before assuming a PM when a name is ambiguous. "
+                "Other screens of the app are queried with pricing_catalogo (lists what this user can open, with its "
+                "parameters) and then pricing_consultar (read only). "
                 "Connections with pricing.write also get write tools (promos, list prices, cuotas, mayorista, "
                 "pause/activate, undo). Every write is two calls: modo 'plan' shows exactly what would change and "
                 "returns plan_id + confirm_token; show it to the person and only after they confirm call again with "

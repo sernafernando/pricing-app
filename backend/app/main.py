@@ -97,6 +97,7 @@ from app.routers import (
     costo_si_override,
     cliente_contacto,
     whatsapp_vinculos,
+    whatsapp_bandeja,
     producto_specs,
     producto_categorias,
     producto_marcas,
@@ -449,6 +450,7 @@ app.include_router(productos_propios.router, prefix="/api")
 app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
+app.include_router(whatsapp_bandeja.router, prefix="/api")
 app.include_router(producto_specs.router, prefix="/api")
 app.include_router(producto_categorias.router, prefix="/api")
 app.include_router(producto_marcas.router, prefix="/api")

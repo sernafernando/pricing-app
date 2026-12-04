@@ -3,7 +3,8 @@ import { productosAPI } from '../../../services/api';
 import { Change } from './FeedParts';
 import styles from './panel.module.css';
 
-/** The kinds of change the app logs (`TipoAccion`). An unknown one gets a generic label, never its code. */
+/** The kinds of change the app logs (`TipoAccion`). One without a label here shows its code (never a shared generic
+ * label: two unlabelled kinds would read the same in the card and in the type filter). */
 const KIND_LABELS = {
   modificar_precio_clasica: 'Precio Clásica',
   modificar_precio_web: 'Precio Web',
@@ -33,9 +34,23 @@ const KIND_LABELS = {
   sell_out_campana_editada: 'Campaña de sell out editada',
   sell_out_campana_anulada: 'Campaña de sell out anulada',
   sell_out_campana_tc_definido: 'Tipo de cambio de campaña definido',
+  envio_producto_eleccion: 'Elección de costo de envío',
+  venta_costo_editado: 'Costo de venta editado a mano',
+  gestion_full_override: 'Gestión Full: cantidad ajustada a mano',
+  gestion_full_pm_ready: 'Gestión Full: PM listo',
+  gestion_full_pm_unlock: 'Gestión Full: PM desbloqueado',
+  gestion_full_line_add: 'Gestión Full: línea agregada al envío',
+  gestion_full_lines_ready: 'Gestión Full: líneas listas',
+  gestion_full_qty_export: 'Gestión Full: cantidad a enviar',
+  gestion_full_inbound_set: 'Gestión Full: inbound asignado',
+  gestion_full_lines_remove: 'Gestión Full: líneas quitadas del envío',
+  gestion_full_inbound_clear: 'Gestión Full: inbound quitado',
+  gestion_full_exported: 'Gestión Full: envío exportado',
+  gestion_full_locked: 'Gestión Full: envío cerrado',
+  gestion_full_caja: 'Gestión Full: unidades por caja',
+  gestion_full_caja_import: 'Gestión Full: unidades por caja importadas',
+  gestion_full_plan_reset: 'Gestión Full: planificación reiniciada',
 };
-
-const GENERIC_KIND_LABEL = 'Otro cambio';
 
 const NUMBER = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });
 
@@ -77,22 +92,29 @@ function lines(before, after) {
 }
 
 function describeError(error) {
-  if (error?.response?.status === 403) return 'No tenés permiso para ver el historial de cambios.';
-  return 'No se pudo cargar el historial de cambios.';
+  if (error?.response?.status === 403) return 'No tenés permiso para ver la auditoría.';
+  return 'No se pudo cargar la auditoría.';
 }
+
+/** Rows per request: the tab pages with "Ver más" (auditoria-pestana S4). */
+export const PAGE_SIZE = 50;
+
+const kindLabel = (kind) => KIND_LABELS[kind] ?? kind;
 
 function Entry({ entry }) {
   return (
     <li>
       <article className={styles.entry}>
         <div className={styles.entryHead}>
-          <h4 className={`${styles.entryTitle} ${styles.changeKind}`}>{KIND_LABELS[entry.tipo_accion] ?? GENERIC_KIND_LABEL}</h4>
+          <h4 className={`${styles.entryTitle} ${styles.changeKind}`}>{kindLabel(entry.tipo_accion)}</h4>
           <time className={styles.entryWhen} dateTime={entry.fecha_cambio}>
             {when(entry.fecha_cambio)}
           </time>
         </div>
         <span className={styles.note}>
           {entry.usuario_nombre} · {entry.usuario_email}
+          {entry.es_masivo &&
+            ` · Masivo${entry.productos_afectados ? ` (${NUMBER.format(entry.productos_afectados)} productos)` : ''}`}
         </span>
         <div className={styles.lines}>
           {lines(entry.valores_anteriores, entry.valores_nuevos).map((line) => (
@@ -109,56 +131,141 @@ function Entry({ entry }) {
 }
 
 /**
- * The changes made in the app to one product, newest first: the same log Productos' "Historial de Cambios" reads
- * (`GET /productos/{id}/auditoria`), with who made each one. Not Mercado Libre's own history (a publication's
- * Historial tab). Self-contained so the panel can place it anywhere; mount it with `key={productItemId}`.
+ * The audit of one product, newest first: the changes made in the app, with who made each one and its values before
+ * and after, the same log the old Productos "Historial de Cambios" reads (`GET /productos/{id}/auditoria`). Not
+ * Mercado Libre's own history (a publication's Eventos and Historial tabs). It loads when it is mounted (its tab is
+ * opened), PAGE_SIZE rows at a time with "Ver más". Its kind filter narrows what is loaded.
+ *
+ * With `mla` (a publication's panel) a "Solo esta publicación" chip narrows it to the rows naming that publication
+ * (PxQ, links, shipping choice); every other change of the product reaches all its publications, so it starts off.
+ * Mount it with `key={productItemId}`.
  *
  * @param {object} props
  * @param {number} props.productItemId The ERP product.
+ * @param {string} [props.mla] The publication whose panel shows it.
  */
-export default function ProductChangesTab({ productItemId }) {
-  const [feed, setFeed] = useState({ status: 'loading', entries: [], error: null });
+export default function ProductChangesTab({ productItemId, mla }) {
+  const [soloPublicacion, setSoloPublicacion] = useState(false);
+  const [feed, setFeed] = useState({ status: 'loading', entries: [], more: false, error: null });
+  const [page, setPage] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  const [kind, setKind] = useState('');
 
   useEffect(() => {
     let current = true;
+    // One row past the page says whether another page exists: exactly PAGE_SIZE rows never offer an empty "Ver más".
+    const params = { limit: PAGE_SIZE + 1, offset: page * PAGE_SIZE, ...(soloPublicacion && mla ? { mla } : {}) };
     productosAPI
-      .auditoria(productItemId)
-      .then(({ data }) => current && setFeed({ status: 'ready', entries: Array.isArray(data) ? data : [], error: null }))
-      .catch((error) => current && setFeed({ status: 'error', entries: [], error }));
+      .auditoria(productItemId, params)
+      .then(({ data }) => {
+        if (!current) return;
+        const fetched = Array.isArray(data) ? data : [];
+        const rows = fetched.slice(0, PAGE_SIZE);
+        setFeed((prev) => ({
+          status: 'ready',
+          entries: page === 0 ? rows : [...prev.entries, ...rows],
+          more: fetched.length > PAGE_SIZE,
+          error: null,
+        }));
+      })
+      .catch((error) => current && setFeed((prev) => ({ ...prev, status: page === 0 ? 'error' : 'ready', moreError: page > 0, error })));
     return () => {
       current = false;
     };
-  }, [productItemId, attempt]);
+  }, [productItemId, mla, soloPublicacion, page, attempt]);
 
-  const retry = () => {
-    setFeed({ status: 'loading', entries: [], error: null });
+  const restart = (cambios = {}) => {
+    setFeed({ status: 'loading', entries: [], more: false, error: null });
+    setKind('');
+    setPage(0);
     setAttempt((n) => n + 1);
+    if ('solo' in cambios) setSoloPublicacion(cambios.solo);
   };
+  // After a failed page, the same page again (`attempt`), never the next one: no page is skipped.
+  const loadMore = () => {
+    const retry = feed.moreError;
+    setFeed((prev) => ({ ...prev, loadingMore: true, moreError: false }));
+    if (retry) setAttempt((n) => n + 1);
+    else setPage((n) => n + 1);
+  };
+
+  const chip = mla && (
+    <div className={styles.chips} role="group" aria-label="Alcance de la auditoría">
+      <button type="button" className={styles.chip} aria-pressed={!soloPublicacion} onClick={() => restart({ solo: false })}>
+        Todo el producto
+      </button>
+      <button type="button" className={styles.chip} aria-pressed={soloPublicacion} onClick={() => restart({ solo: true })}>
+        Solo esta publicación
+      </button>
+    </div>
+  );
 
   if (feed.status === 'loading') {
     return (
-      <p className={styles.note} role="status">
-        Cargando historial de cambios…
-      </p>
+      <>
+        {chip}
+        <p className={styles.note} role="status">
+          Cargando auditoría…
+        </p>
+      </>
     );
   }
   if (feed.status === 'error') {
     return (
-      <div className={styles.error} role="alert">
-        <span>{describeError(feed.error)}</span>
-        <button type="button" className="btn-tesla outline sm" onClick={retry}>
-          Reintentar
-        </button>
-      </div>
+      <>
+        {chip}
+        <div className={styles.error} role="alert">
+          <span>{describeError(feed.error)}</span>
+          <button type="button" className="btn-tesla outline sm" onClick={() => restart()}>
+            Reintentar
+          </button>
+        </div>
+      </>
     );
   }
-  if (feed.entries.length === 0) return <p className={styles.note}>No hay cambios hechos desde la app en este producto.</p>;
+  const kinds = [...new Set(feed.entries.map((e) => e.tipo_accion))];
+  // A kind no loaded row has any more filters nothing (never an empty list without its select).
+  const activeKind = kinds.includes(kind) ? kind : '';
+  const shown = activeKind ? feed.entries.filter((e) => e.tipo_accion === activeKind) : feed.entries;
   return (
-    <ul className={styles.entries}>
-      {feed.entries.map((entry) => (
-        <Entry key={entry.id} entry={entry} />
-      ))}
-    </ul>
+    <>
+      {chip}
+      {feed.entries.length === 0 ? (
+        <p className={styles.note}>
+          {soloPublicacion ? 'No hay cambios de esta publicación hechos desde la app.' : 'No hay cambios hechos desde la app en este producto.'}
+        </p>
+      ) : (
+        <>
+          {kinds.length > 1 && (
+            <label className={styles.kindFilter}>
+              Tipo de cambio
+              <select value={activeKind} onChange={(e) => setKind(e.target.value)} className={styles.kindSelect}>
+                <option value="">Todos</option>
+                {kinds.map((k) => (
+                  <option key={k} value={k}>
+                    {kindLabel(k)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <ul className={styles.entries}>
+            {shown.map((entry) => (
+              <Entry key={entry.id} entry={entry} />
+            ))}
+          </ul>
+        </>
+      )}
+      {feed.moreError && (
+        <p className={styles.error} role="alert">
+          {describeError(feed.error)}
+        </p>
+      )}
+      {feed.more && (
+        <button type="button" className="btn-tesla outline sm" onClick={loadMore} disabled={feed.loadingMore && !feed.moreError}>
+          {feed.loadingMore && !feed.moreError ? 'Cargando…' : 'Ver más'}
+        </button>
+      )}
+    </>
   );
 }

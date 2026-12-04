@@ -1,0 +1,165 @@
+/* Artboard 03: the linker under its row, search left (340 px) and results right. */
+.columnas {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: var(--space-4, 16px);
+  padding: 14px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg, 8px);
+  background: var(--cf-bg-card);
+}
+
+/* Artboard 04: one column inside the bottom sheet. */
+.hoja {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.izquierda,
+.derecha {
+  min-width: 0;
+}
+
+.titulo {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.etiqueta {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cf-text-secondary);
+}
+
+.ayuda {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.campo {
+  position: relative;
+  margin-bottom: 6px;
+}
+
+.control {
+  width: 100%;
+  height: 36px;
+  padding: 0 32px 0 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md, 6px);
+  background: var(--cf-bg-card);
+  color: var(--cf-text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.control:focus {
+  outline: 0;
+  border-color: var(--cf-accent-blue);
+  box-shadow: 0 0 0 3px var(--cf-accent-blue-light);
+}
+
+.control::-webkit-search-cancel-button {
+  display: none;
+}
+
+.limpiar {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: var(--cf-accent-blue);
+  cursor: pointer;
+}
+
+.cabecera {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  color: var(--cf-text-tertiary);
+}
+
+.resultados {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--cf-border-subtle);
+  border-radius: var(--radius-md, 6px);
+}
+
+.resultados li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--cf-border-subtle);
+}
+
+.resultados li:last-child {
+  border-bottom: 0;
+}
+
+.cliente {
+  flex: 1;
+  min-width: 0;
+}
+
+.cliente strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--cf-text-primary);
+}
+
+.cliente small {
+  display: block;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cliente mark {
+  background: var(--cf-accent-blue-light);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.vacio {
+  margin: 0;
+  padding: 12px 0;
+  font-size: 12.5px;
+  color: var(--cf-text-tertiary);
+}
+
+.hoja .control {
+  height: 44px;
+  font-size: 15px;
+}
+
+.hoja .resultados li {
+  min-height: 44px;
+}
+
+@media (max-width: 1100px) {
+  .columnas {
+    grid-template-columns: 1fr;
+  }
+}
