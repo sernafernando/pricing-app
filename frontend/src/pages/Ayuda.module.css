@@ -280,6 +280,12 @@
   color: var(--brand-primary);
 }
 
+/* Code blocks never wrap: they scroll inside the section instead of widening the page on a phone. */
+.cuerpo :global(pre) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .cuerpo :global(table) {
   display: block;
   max-width: 100%;
