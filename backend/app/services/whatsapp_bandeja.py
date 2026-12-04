@@ -23,14 +23,14 @@ from app.models.cliente_contacto import ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
 from app.services import cliente_contacto
-from app.services.cliente_contacto import COMP_ID, VENDEDORES_GENERICOS
+from app.services.cliente_contacto import COMP_ID, VENDEDORES_GENERICOS, ContactoError
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
 
 Filtro = Literal["mios", "sin_responder", "por_vincular", "internos"]
-FILTROS: Tuple[str, ...] = ("mios", "sin_responder", "por_vincular", "internos")
 SIN_RESPONDER = timedelta(hours=1)  # owner design 01: "pasó más de 1 h" (business hours: a later refinement)
 LARGO_VISTA = 160  # characters of the last message shown in the list
+OTROS_CHATS = 20  # the customer's other chats shown in the chat detail
 
 C = WhatsappChat
 M = WhatsappMessage
@@ -73,6 +73,30 @@ class ChatBandeja:
 
 
 @dataclass
+class Cita:
+    """The message a reply quotes; `texto` None when it is not stored (older than the backfill) or was deleted."""
+
+    de_mi: Optional[bool]
+    texto: Optional[str]
+
+
+@dataclass
+class Mensaje:
+    id: int
+    de_mi: bool
+    ts: datetime
+    tipo: Optional[str]
+    texto: Optional[str]
+    ack: Optional[int]
+    tiene_media: bool
+    media_tipo: Optional[str]
+    media_bytes: Optional[int]
+    editado: bool
+    eliminado: bool
+    cita: Optional[Cita]
+
+
+@dataclass
 class Linea:
     phone_id: int
     linea: str
@@ -109,19 +133,30 @@ def _condiciones(estado, sm_id, sm_usuario: Optional[int], ahora: datetime) -> D
     }
 
 
-def _desde():
-    """The chats with their phone, linked customer and the customer's Pricing vendedor (1:1 chats with a number)."""
-    ultimo_id = (
-        select(M.id).where(M.chat_id == C.id).order_by(M.ts.desc(), M.id.desc()).limit(1).correlate(C).scalar_subquery()
-    )
-    return lambda consulta: (
-        consulta.select_from(C)
-        .join(P, P.id == C.phone_id)
-        .outerjoin(Cu, and_(Cu.comp_id == COMP_ID, Cu.cust_id == C.cust_id))
-        .outerjoin(Cv, Cv.cust_id == C.cust_id)
-        .outerjoin(M, M.id == ultimo_id)
-        .where(C.is_group.is_(False), C.peer_phone.isnot(None))
-    )
+def _desde(con_ultimo: bool = True):
+    """The chats with their phone, linked customer and the customer's Pricing vendedor (1:1 chats with a number),
+    plus the chat's last message when `con_ultimo` (counting needs no message)."""
+
+    def desde(consulta):
+        consulta = (
+            consulta.select_from(C)
+            .join(P, P.id == C.phone_id)
+            .outerjoin(Cu, and_(Cu.comp_id == COMP_ID, Cu.cust_id == C.cust_id))
+            .outerjoin(Cv, Cv.cust_id == C.cust_id)
+        )
+        if con_ultimo:
+            ultimo_id = (
+                select(M.id)
+                .where(M.chat_id == C.id)
+                .order_by(M.ts.desc(), M.id.desc())
+                .limit(1)
+                .correlate(C)
+                .scalar_subquery()
+            )
+            consulta = consulta.outerjoin(M, M.id == ultimo_id)
+        return consulta.where(C.is_group.is_(False), C.peer_phone.isnot(None))
+
+    return desde
 
 
 def _busqueda_bandeja(q: Optional[str]):
@@ -148,10 +183,10 @@ def listar_chats(
     """One page of the inbox, newest message first, its total, the count of every filter on the line (`mios` is
     None when the user is no GBP vendedor) and the active lines."""
     ahora = ahora or datetime.now(timezone.utc)
-    estado, volvio, _, _ = columnas_estado()
-    sm_id, fuente = _vendedor_sql()
+    estado, _, _, _ = columnas_estado()
+    sm_id, _ = _vendedor_sql()
     condiciones = _condiciones(estado, sm_id, sm_usuario, ahora)
-    desde = _desde()
+    desde = _desde(con_ultimo=False)  # counting needs no last message
 
     en_linea = [P.id == phone_id] if phone_id else []
     conteos_row = db.execute(
@@ -172,8 +207,18 @@ def listar_chats(
         filtros.append(busqueda)
 
     total = db.execute(desde(select(func.count(C.id))).where(*filtros)).scalar_one()
-    rows = db.execute(
-        desde(
+    items = _chats(db, filtros, ahora, limit=limit, offset=offset)
+    lineas = [Linea(p.id, p.label) for p in db.scalars(select(P).where(P.active.is_(True)).order_by(P.id))]
+    return items, total, conteos, lineas
+
+
+def _chats(db: Session, filtros, ahora: datetime, *, limit: Optional[int] = None, offset: int = 0) -> List[ChatBandeja]:
+    """The inbox rows matching `filtros`, newest message first."""
+    estado, volvio, _, _ = columnas_estado()
+    sm_id, fuente = _vendedor_sql()
+    sin_responder = _condiciones(estado, sm_id, None, ahora)["sin_responder"]
+    consulta = (
+        _desde()(
             select(
                 C.id,
                 C.peer_phone,
@@ -184,7 +229,7 @@ def listar_chats(
                 and_(volvio, estado == "pendiente").label("volvio"),
                 C.last_message_at,
                 C.last_inbound_at,
-                condiciones["sin_responder"].label("sin_responder"),
+                sin_responder.label("sin_responder"),
                 M.id.label("m_id"),
                 M.from_me,
                 M.kind,
@@ -199,12 +244,13 @@ def listar_chats(
         )
         .where(*filtros)
         .order_by(C.last_message_at.desc().nulls_last(), C.id.desc())
-        .limit(limit)
         .offset(offset)
-    ).all()
-
+    )
+    if limit is not None:
+        consulta = consulta.limit(limit)
+    rows = db.execute(consulta).all()
     nombres = cliente_contacto.nombres_vendedores(db, [r.sm_id for r in rows])
-    items = [
+    return [
         ChatBandeja(
             chat_id=r.id,
             telefono=r.peer_phone,
@@ -222,11 +268,74 @@ def listar_chats(
         )
         for r in rows
     ]
-    lineas = [Linea(p.id, p.label) for p in db.scalars(select(P).where(P.active.is_(True)).order_by(P.id))]
-    return items, total, conteos, lineas
 
 
 def _ultimo(r) -> Ultimo:
     eliminado = r.revoked_at is not None
     texto = None if eliminado or not r.body else r.body[:LARGO_VISTA]
     return Ultimo(de_mi=bool(r.from_me), tipo=r.kind, texto=texto, tiene_media=bool(r.has_media), eliminado=eliminado)
+
+
+def chat(db: Session, chat_id: int, ahora: Optional[datetime] = None) -> Tuple[ChatBandeja, List[ChatBandeja]]:
+    """One inbox chat and the customer's other chats (design 01 "Otros chats de este cliente"): the same linked
+    customer on any line, or the same number on another line, newest first and at most `OTROS_CHATS`. 404 when it
+    is not an inbox chat."""
+    ahora = ahora or datetime.now(timezone.utc)
+    encontrado = _chats(db, [C.id == chat_id], ahora)
+    if not encontrado:
+        raise ContactoError("Chat no encontrado", status=404)
+    actual = encontrado[0]
+    mismo = [C.peer_phone == actual.telefono]
+    if actual.cust_id is not None:
+        mismo.append(C.cust_id == actual.cust_id)
+    return actual, _chats(db, [C.id != chat_id, or_(*mismo)], ahora, limit=OTROS_CHATS)
+
+
+def mensajes(db: Session, chat_id: int, *, antes_de: Optional[int], limit: int) -> Tuple[List[Mensaje], bool]:
+    """The chat's `limit` messages before message `antes_de` (None = the newest), oldest first, and whether older ones
+    exist. Replies carry the quoted message when it is stored."""
+    if not db.scalar(select(C.id).where(C.id == chat_id, C.is_group.is_(False), C.peer_phone.isnot(None))):
+        raise ContactoError("Chat no encontrado", status=404)
+    consulta = select(M).where(M.chat_id == chat_id)
+    if antes_de is not None:
+        cursor = db.scalar(select(M.ts).where(M.id == antes_de, M.chat_id == chat_id))
+        if cursor is None:
+            raise ContactoError("Mensaje no encontrado", status=404)
+        consulta = consulta.where(or_(M.ts < cursor, and_(M.ts == cursor, M.id < antes_de)))
+    filas = list(db.scalars(consulta.order_by(M.ts.desc(), M.id.desc()).limit(limit + 1)))
+    hay_mas = len(filas) > limit
+    filas = list(reversed(filas[:limit]))
+
+    citados_ids = {m.reply_to_waha_id for m in filas if m.reply_to_waha_id}
+    citados = (
+        {m.waha_id: m for m in db.scalars(select(M).where(M.chat_id == chat_id, M.waha_id.in_(citados_ids)))}
+        if citados_ids
+        else {}
+    )
+    return [_mensaje(m, citados) for m in filas], hay_mas
+
+
+def _mensaje(m: WhatsappMessage, citados: Dict[str, WhatsappMessage]) -> Mensaje:
+    eliminado = m.revoked_at is not None
+    cita = None
+    if m.reply_to_waha_id:
+        q = citados.get(m.reply_to_waha_id)
+        cita = (
+            Cita(de_mi=bool(q.from_me), texto=None if q.revoked_at or not q.body else q.body[:LARGO_VISTA])
+            if q is not None
+            else Cita(de_mi=None, texto=None)
+        )
+    return Mensaje(
+        id=m.id,
+        de_mi=bool(m.from_me),
+        ts=m.ts,
+        tipo=m.kind,
+        texto=None if eliminado else m.body,
+        ack=m.ack,
+        tiene_media=bool(m.has_media),
+        media_tipo=m.media_mimetype,
+        media_bytes=m.media_size,
+        editado=m.edited_at is not None,
+        eliminado=eliminado,
+        cita=cita,
+    )

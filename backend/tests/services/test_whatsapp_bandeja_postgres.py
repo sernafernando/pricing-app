@@ -121,3 +121,11 @@ def test_inbox_list_on_postgres(db):
         db, phone_id=None, filtro="mios", q="dos", sm_usuario=31, limit=50, offset=0, ahora=AHORA
     )
     assert [i.chat_id for i in mios] == [dos.id]  # the linked customer's name, within "míos"
+
+    # B2: the chat detail (its other chats) and the message pages with the (ts, id) cursor, on Postgres.
+    actual, otros = wb.chat(db, uno.id, ahora=AHORA)
+    assert actual.chat_id == uno.id and otros == []
+    pagina, hay_mas = wb.mensajes(db, uno.id, antes_de=None, limit=1)
+    assert [m.texto for m in pagina] == ["último"] and hay_mas is True
+    previa, hay_mas = wb.mensajes(db, uno.id, antes_de=pagina[0].id, limit=1)
+    assert [m.texto for m in previa] == ["viejo"] and hay_mas is False

@@ -4,16 +4,28 @@ from Pricing is a later stage, L21)."""
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
-from app.schemas.whatsapp_bandeja import ChatsListaOut, ConteosOut, LineaOut, chat_out
+from app.schemas.cliente_contacto import datos_out
+from app.schemas.whatsapp_bandeja import (
+    ChatDetalleOut,
+    ChatsListaOut,
+    ConteosOut,
+    LineaOut,
+    MensajeOut,
+    MensajesOut,
+    chat_out,
+)
+from app.services import cliente_contacto
 from app.services import whatsapp_bandeja as servicio
+from app.services.cliente_contacto import ContactoError
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
@@ -47,3 +59,38 @@ def listar_chats(
         conteos=ConteosOut(**conteos),
         lineas=[LineaOut(phone_id=x.phone_id, linea=x.linea) for x in lineas],
     )
+
+
+@router.get("/chats/{chat_id}", response_model=ChatDetalleOut)
+def ver_chat(
+    chat_id: int = Path(..., ge=1),
+    _: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> ChatDetalleOut:
+    """One inbox chat with the linked customer's effective contacts and vendedor, and the customer's other chats."""
+    try:
+        actual, otros = servicio.chat(db, chat_id)
+    except ContactoError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from error
+    datos = cliente_contacto.datos_clientes(db, [actual.cust_id]).get(actual.cust_id) if actual.cust_id else None
+    return ChatDetalleOut(
+        chat=chat_out(actual),
+        cliente=datos_out(datos) if datos else None,
+        otros_chats=[chat_out(c) for c in otros],
+    )
+
+
+@router.get("/chats/{chat_id}/mensajes", response_model=MensajesOut)
+def ver_mensajes(
+    chat_id: int = Path(..., ge=1),
+    antes_de: Optional[int] = Query(None, ge=1, description="Id del mensaje: trae los anteriores a él"),
+    limit: int = Query(50, ge=1, le=200),
+    _: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> MensajesOut:
+    """A page of the chat's stored messages, oldest first (the newest page without `antes_de`)."""
+    try:
+        items, hay_mas = servicio.mensajes(db, chat_id, antes_de=antes_de, limit=limit)
+    except ContactoError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from error
+    return MensajesOut(items=[MensajeOut.model_validate(asdict(m)) for m in items], hay_mas=hay_mas)
