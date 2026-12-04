@@ -1,7 +1,7 @@
 /**
- * "Filas finas" in Tienda's new view (tienda-a-pubml S8, Daniela D3b "Vista compacta: recuperar una como la
- * anterior"): one line per row. A cell shows its main value (and its markup, like the old table); c/IVA, c/ SO, the
- * Rebate block, Out of Cards / En cards and "(+x%)" go into its tooltip. Inline edits still open and save.
+ * "Filas finas" in Tienda's new view (tienda-a-pubml S8 + L7): compact rows showing each price, its markup and its
+ * "c/ SO" value visibly when the product has sell out; c/IVA, the Rebate block, Out of Cards / En cards, "(+x%)" and
+ * campaign caps go into its tooltip. Inline edits still open and save.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, act, within, fireEvent } from '@testing-library/react';
@@ -43,12 +43,31 @@ const PRODUCTO = {
   markup_web_real: 21.5,
   precio_3_cuotas: 99000,
   markup_3_cuotas: 1,
+  precio_6_cuotas: 104000,
+  markup_6_cuotas: 2,
+  precio_9_cuotas: 110000,
+  markup_9_cuotas: 3,
+  precio_12_cuotas: 120000,
+  markup_12_cuotas: 4,
   sell_in_out: {
     sell_out: Object.fromEntries(
-      ['clasica', 'rebate', 'sugerido', 'gremio', 'web_transf'].map((k) => [k, { monto_unit: 500, campana_ids: [3] }]),
+      ['clasica', 'rebate', 'sugerido', 'gremio', 'web_transf', 'cuota_clasica_3', 'cuota_clasica_6', 'cuota_clasica_9', 'cuota_clasica_12'].map((k) => [
+        k,
+        { monto_unit: 500, campana_ids: [243], topes: [{ campana_id: 243, tope_unidades: 70, vendidas: 64 }] },
+      ]),
     ),
     markups_sell_in: {},
-    markups_sell_in_out: { clasica: 12, rebate: 6, sugerido: 50, gremio: 38.89, web_transf: 26.5 },
+    markups_sell_in_out: {
+      clasica: 12,
+      rebate: 6,
+      sugerido: 50,
+      gremio: 38.89,
+      web_transf: 26.5,
+      cuota_clasica_3: 11.2,
+      cuota_clasica_6: 12.3,
+      cuota_clasica_9: 13.4,
+      cuota_clasica_12: 14.5,
+    },
   },
 };
 
@@ -94,49 +113,100 @@ async function mostrarCuota3() {
   });
 }
 
-describe('Tienda "Filas finas": one line per row', () => {
-  it('Precio Clásica shows its price and markup; c/ SO, the Rebate block and the cards badge go to its tooltip', async () => {
+describe('Tienda "Filas finas": compact rows with visible c/ SO', () => {
+  it('Precio Clásica shows price, markup and c/ SO visibly; Rebate block, cards badge and caps go to its tooltip', async () => {
     await renderTienda();
 
     expect(celda('precio_clasica')).toHaveTextContent('$90.000');
     expect(celda('precio_clasica')).toHaveTextContent('10.00%');
-    expect(celda('precio_clasica')).not.toHaveTextContent('c/ SO');
+    expect(celda('precio_clasica')).toHaveTextContent('c/ SO: 12,00 %');
     expect(celda('precio_clasica')).not.toHaveTextContent('Rebate');
     expect(celda('precio_clasica')).not.toHaveTextContent('En cards');
     expect(celda('precio_clasica').querySelector('.clasica-rebate-resumen')).toBeNull();
 
     expect(tooltip('precio_clasica').split('\n')).toEqual([
-      'c/ SO: 12,00 %',
       'Rebate: $85.000,00 · 4.00%',
       'Rebate c/ SO: 6,00 %',
       'En cards',
+      'c/ SO: 12,00 %',
+      'vendidas 64 / tope 70',
     ]);
+    const soEl = celda('precio_clasica').querySelector('.tienda-celda-fina__so');
+    expect(soEl).toHaveTextContent('c/ SO: 12,00 %');
+    expect(soEl.getAttribute('title')).toContain('Campañas: #243');
+    expect(soEl.getAttribute('title')).toContain('vendidas 64 / tope 70');
   });
 
-  it('Sugerido, Gremio and Web Transf. keep their c/IVA, "(+x%)" and c/ SO in the tooltip', async () => {
+  it('Sugerido, Gremio, Web Transf. and Cuotas show c/ SO visibly while keeping c/IVA and "(+x%)" in the tooltip', async () => {
     await renderTienda();
+    await mostrarCuota3();
 
     expect(celda('precio_sugerido')).toHaveTextContent('$ 13.845,00');
     expect(celda('precio_sugerido')).toHaveTextContent('30.0%');
+    expect(celda('precio_sugerido')).toHaveTextContent('c/ SO: 50,00 %');
     expect(celda('precio_sugerido')).not.toHaveTextContent('c/IVA');
     expect(celda('precio_sugerido')).not.toHaveTextContent('(+5%)');
-    expect(celda('precio_sugerido')).not.toHaveTextContent('c/ SO');
     expect(tooltip('precio_sugerido')).toContain('$ 16.752,45 c/IVA');
     expect(tooltip('precio_sugerido')).toContain('Markup sugerido: +5%');
     expect(tooltip('precio_sugerido')).toContain('c/ SO: 50,00 %');
 
     expect(celda('precio_gremio')).toHaveTextContent('$ 12.780,00');
+    expect(celda('precio_gremio')).toHaveTextContent('c/ SO: 38,89 %');
     expect(celda('precio_gremio')).not.toHaveTextContent('c/IVA');
-    expect(celda('precio_gremio')).not.toHaveTextContent('c/ SO');
     expect(tooltip('precio_gremio')).toContain('$ 15.463,80 c/IVA');
     expect(tooltip('precio_gremio')).toContain('c/ SO: 38,89 %');
 
     expect(celda('web_transf')).toHaveTextContent('$16.000');
     expect(celda('web_transf')).toHaveTextContent('21.50%');
+    expect(celda('web_transf')).toHaveTextContent('c/ SO: 26,50 %');
     expect(celda('web_transf')).not.toHaveTextContent('(+6%)');
-    expect(celda('web_transf')).not.toHaveTextContent('c/ SO');
     expect(tooltip('web_transf')).toContain('(+6%)');
     expect(tooltip('web_transf')).toContain('c/ SO: 26,50 %');
+
+    expect(celda('precio_3_cuotas')).toHaveTextContent('$99.000');
+    expect(celda('precio_3_cuotas')).toHaveTextContent('1.00%');
+    expect(celda('precio_3_cuotas')).toHaveTextContent('c/ SO: 11,20 %');
+  });
+
+  it('shows "c/ SO: pendiente" when monto_unit is null, omits c/ SO without cost/markup, and renders no S.O line without campaigns', async () => {
+    productosAPI.listarTienda.mockResolvedValue({
+      data: {
+        productos: [
+          {
+            ...PRODUCTO,
+            item_id: 2,
+            descripcion: 'Pendiente y sin costo',
+            costo: null,
+            markup: null,
+            sell_in_out: {
+              sell_out: {
+                clasica: { monto_unit: 500, campana_ids: [3] },
+                sugerido: { monto_unit: null, campana_ids: [4] },
+              },
+              markups_sell_in: {},
+              markups_sell_in_out: {},
+            },
+          },
+          { ...PRODUCTO, item_id: 3, descripcion: 'Sin campanas', sell_in_out: null },
+        ],
+        total: 2,
+      },
+    });
+    await act(async () => {
+      renderWithRouter(<Tienda />);
+    });
+    await waitFor(() => expect(screen.getByText('Pendiente y sin costo')).toBeInTheDocument());
+
+    const filaPendiente = within(tabla()).getByText('Pendiente y sin costo').closest('tr');
+    const c = (tr, key) => tr.querySelector(`td[data-column="${key}"]`);
+    // clasica has monto_unit but no markup (cost missing): never coalesce cost to 0 -> no c/ SO line.
+    expect(c(filaPendiente, 'precio_clasica')).not.toHaveTextContent('c/ SO');
+    expect(c(filaPendiente, 'precio_clasica').querySelector('.tienda-celda-fina__so')).toBeNull();
+    // sugerido has null monto_unit (missing FX/base): shows pendiente.
+    expect(c(filaPendiente, 'precio_sugerido')).toHaveTextContent('c/ SO: pendiente');
+
+    const filaSin = within(tabla()).getByText('Sin campanas').closest('tr');
+    expect(filaSin.querySelector('.tienda-celda-fina__so')).toBeNull();
   });
 
   it('stacks no second line in any product or price cell, and the description is one line with its full text as tooltip', async () => {

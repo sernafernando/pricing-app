@@ -6,11 +6,13 @@
  */
 import { Pencil } from 'lucide-react';
 import { formatMoney } from '../../utils/formatMoney';
-import { getMarkupColor, tonoDeFila } from './tiendaCellUtils';
+import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
+import { getMarkupColor, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
 import styles from './TiendaTarjetas.module.css';
 
-/** A price as the card shows it: the main value, its markup (`decimales` digits) and the manual mark (Gremio). */
+/** A price as the card shows it: the main value, its markup (`decimales` digits), its c/ SO and the manual mark. */
 const precio = (monto, markup, decimales, extra = {}) => ({ monto, markup, decimales, ...extra });
+const soDe = (p, key) => sellOutTexto(tiendaSellInOutDe(p.sell_in_out, key), key);
 
 // The card's prices, by the table's column keys: a column the picker hides is not on the card either. Each reads
 // the same row fields as its "Filas finas" cell; a missing price shows its cell's placeholder.
@@ -18,15 +20,20 @@ const PRECIOS = [
   {
     key: 'precio_clasica',
     label: 'Clásica',
-    leer: (p) => (p.precio_lista_ml
-      ? precio(formatMoney(p.precio_lista_ml), p.markup, 2)
-      : precio('Sin precio', null, 2)),
+    leer: (p) => {
+      if (!p.precio_lista_ml) return precio('Sin precio', null, 2);
+      const clasicaSo = soDe(p, 'clasica');
+      const rebateSo = !clasicaSo && p.participa_rebate && p.precio_rebate ? soDe(p, 'rebate') : null;
+      return precio(formatMoney(p.precio_lista_ml), p.markup, 2, {
+        sellOut: clasicaSo ?? (rebateSo ? `Reb ${rebateSo}` : null),
+      });
+    },
   },
   {
     key: 'precio_sugerido',
     label: 'Sugerido',
     leer: (p) => (p.precio_sugerido_sin_iva
-      ? precio(formatMoney(p.precio_sugerido_sin_iva), p.markup_sugerido_total, 2)
+      ? precio(formatMoney(p.precio_sugerido_sin_iva), p.markup_sugerido_total, 2, { sellOut: soDe(p, 'sugerido') })
       : precio('—', null, 1)),
   },
   {
@@ -38,14 +45,17 @@ const PRECIOS = [
       const monto = vistaModoPrecioGremioUSD && dolarVenta
         ? `U$S${formatMoney(p.precio_gremio_sin_iva / dolarVenta).slice(1)}`
         : formatMoney(p.precio_gremio_sin_iva);
-      return precio(monto, p.markup_gremio, 2, { manual: Boolean(p.tiene_override_gremio) });
+      return precio(monto, p.markup_gremio, 2, {
+        manual: Boolean(p.tiene_override_gremio),
+        sellOut: soDe(p, 'gremio'),
+      });
     },
   },
   {
     key: 'web_transf',
     label: 'Web Transf.',
     leer: (p) => (p.participa_web_transferencia && p.precio_web_transferencia
-      ? precio(formatMoney(p.precio_web_transferencia), p.markup_web_real || null, 2)
+      ? precio(formatMoney(p.precio_web_transferencia), p.markup_web_real || null, 2, { sellOut: soDe(p, 'web_transf') })
       : precio('—', null, 2)),
   },
 ];
@@ -84,7 +94,7 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
               {precios.length > 0 && (
                 <span className={styles.precios}>
                   {precios.map(({ key, label, leer }) => {
-                    const { monto, markup, decimales, manual } = leer(p, ctx);
+                    const { monto, markup, decimales, manual, sellOut } = leer(p, ctx);
                     const conMarkup = markup !== null && markup !== undefined;
                     return (
                       <span key={key} className={styles.precio} data-precio={label}>
@@ -106,6 +116,11 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
                         >
                           {conMarkup ? `${markup.toFixed(decimales)}%` : ' '}
                         </span>
+                        {sellOut && (
+                          <span className={styles.sellOut} data-rol="sell-out">
+                            {sellOut}
+                          </span>
+                        )}
                       </span>
                     );
                   })}

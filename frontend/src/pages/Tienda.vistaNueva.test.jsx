@@ -48,15 +48,31 @@ const PRODUCTO = {
   precio_3_cuotas: 99000,
   markup_3_cuotas: 1,
   precio_6_cuotas: 104000,
+  markup_6_cuotas: 2,
   precio_9_cuotas: 110000,
+  markup_9_cuotas: 3,
   precio_12_cuotas: 120000,
+  markup_12_cuotas: 4,
   color_marcado_tienda: 'verde',
   sell_in_out: {
     sell_out: Object.fromEntries(
-      ['clasica', 'rebate', 'sugerido', 'gremio', 'web_transf'].map((k) => [k, { monto_unit: 500, campana_ids: [3] }]),
+      ['clasica', 'rebate', 'sugerido', 'gremio', 'web_transf', 'cuota_clasica_3', 'cuota_clasica_6', 'cuota_clasica_9', 'cuota_clasica_12'].map((k) => [
+        k,
+        { monto_unit: 500, campana_ids: [243], topes: [{ campana_id: 243, tope_unidades: 70, vendidas: 64 }] },
+      ]),
     ),
     markups_sell_in: {},
-    markups_sell_in_out: { clasica: 12, rebate: 6, sugerido: 50, gremio: 38.89, web_transf: 26.5 },
+    markups_sell_in_out: {
+      clasica: 12,
+      rebate: 6,
+      sugerido: 50,
+      gremio: 38.89,
+      web_transf: 26.5,
+      cuota_clasica_3: 11.2,
+      cuota_clasica_6: 12.3,
+      cuota_clasica_9: 13.4,
+      cuota_clasica_12: 14.5,
+    },
   },
 };
 
@@ -219,16 +235,22 @@ describe('Tienda new table', () => {
     expect(tablaNueva().querySelector('[data-column="web_tarjeta"]')).toBeNull();
   });
 
-  it('shows the "c/ SO" line under every price that has one', async () => {
+  it('shows the "c/ SO" line and cap progress under every price column including Cuotas', async () => {
     await renderTienda();
+    await mostrarCuotas();
     const fila = within(tablaNueva()).getByText(PRODUCTO.descripcion).closest('tr');
     const celda = (key) => fila.querySelector(`[data-column="${key}"]`);
 
     expect(celda('precio_clasica')).toHaveTextContent('c/ SO: 12,00 %');
+    expect(celda('precio_clasica')).toHaveTextContent('vendidas 64 / tope 70');
     expect(within(celda('precio_clasica')).getByText('c/ SO: 6,00 %').closest('.clasica-rebate-resumen')).not.toBeNull();
     expect(celda('precio_sugerido')).toHaveTextContent('c/ SO: 50,00 %');
     expect(celda('precio_gremio')).toHaveTextContent('c/ SO: 38,89 %');
     expect(celda('web_transf')).toHaveTextContent('c/ SO: 26,50 %');
+    expect(celda('precio_3_cuotas')).toHaveTextContent('c/ SO: 11,20 %');
+    expect(celda('precio_6_cuotas')).toHaveTextContent('c/ SO: 12,30 %');
+    expect(celda('precio_9_cuotas')).toHaveTextContent('c/ SO: 13,40 %');
+    expect(celda('precio_12_cuotas')).toHaveTextContent('c/ SO: 14,50 %');
   });
 
   it('Shift+click on a header sorts by a second column', async () => {

@@ -1,10 +1,11 @@
 import SellInOutLine from '../SellInOutLine';
+import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { costoSiArs } from '../../utils/tiendaGremio';
-import { getMarkupColor, sellOutTexto } from './tiendaCellUtils';
+import { getMarkupColor } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
 
-/** "Filas finas": the price without IVA and its total markup; c/IVA, the "(+x%)" and c/ SO in the tooltip. */
+/** "Filas finas": price without IVA, total markup and c/ SO; c/IVA, the "(+x%)" and caps in the tooltip. */
 function SugeridoFina({ p, ctx }) {
   const { puedeEditarMarkupSugerido, iniciarEdicionMarkupSugerido } = ctx;
   if (!p.precio_sugerido_sin_iva) {
@@ -19,12 +20,12 @@ function SugeridoFina({ p, ctx }) {
     <CeldaFina
       markup={p.markup_sugerido_total}
       decimales={1}
+      sellOut={sellOutResumen(tiendaSellInOutDe(p.sell_in_out, 'sugerido'), 'sugerido')}
       editable={puedeEditarMarkupSugerido}
       onClick={puedeEditarMarkupSugerido ? () => iniciarEdicionMarkupSugerido(p) : undefined}
       detalle={[
         `$ ${p.precio_sugerido_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} c/IVA`,
         individual && `Markup sugerido: +${p.markup_sugerido_valor}%${p.markup_sugerido_origen === 'producto' ? ' (individual)' : ''}`,
-        sellOutTexto(tiendaSellInOutDe(p.sell_in_out, 'sugerido'), 'sugerido'),
         puedeEditarMarkupSugerido && (individual ? 'Clic para editar markup sugerido' : 'Clic para agregar markup sugerido individual'),
       ]}
     >
