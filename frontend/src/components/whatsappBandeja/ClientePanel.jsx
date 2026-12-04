@@ -121,6 +121,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   const puedeVincular = tienePermiso('whatsapp.vincular');
 
   const [pestana, setPestana] = useState('historial');
+  const [deshacer, setDeshacer] = useState(false); // right after linking: the link and the phone it added can be undone
   const hojaRef = useRef(null);
 
   // The sheet is modal: it takes the focus once when it opens (never again while typing in it) and gives it back to
@@ -131,6 +132,13 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     hojaRef.current?.focus();
     return () => previo?.focus?.();
   }, [hoja, abierto]);
+
+  // If an action inside the open sheet unmounts or disables the focused button (link, unlink, state change), pull
+  // focus back to the sheet so Escape and the Tab trap keep working without stealing focus while typing.
+  useEffect(() => {
+    if (!hoja || !abierto || !hojaRef.current) return;
+    if (!hojaRef.current.contains(document.activeElement)) hojaRef.current.focus();
+  }, [hoja, abierto, chat.cust_id, chat.estado, deshacer, ocupado, contactos]);
 
   // Escape closes only this sheet (a key handled inside, never a document listener); Tab stays inside it.
   const alTeclear = (e) => {
@@ -154,7 +162,6 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       primero.focus();
     }
   };
-  const [deshacer, setDeshacer] = useState(false); // right after linking: the link and the phone it added can be undone
 
   const accion = async (pedido, mensaje, recienVinculado = false) => {
     setOcupado(true);

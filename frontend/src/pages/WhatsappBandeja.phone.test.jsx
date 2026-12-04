@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
 
-vi.mock('../services/api', () => ({ default: { get: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
 vi.mock('../hooks/useIsPhone', () => ({ default: () => true }));
 const perms = vi.hoisted(() => ({ granted: [] }));
@@ -102,7 +102,7 @@ function respuestas({ hayMas = false } = {}) {
 
 beforeEach(() => {
   perms.granted = [];
-  api.get.mockReset();
+  for (const m of [api.get, api.post, api.put, api.delete]) m.mockReset();
   respuestas();
 });
 
@@ -186,5 +186,58 @@ describe('WhatsappBandeja on a phone', () => {
     }
     await user.tab({ shift: true });
     expect(hoja.contains(document.activeElement)).toBe(true);
+  });
+
+  it('keeps the back arrow when a chat is loading or fails to open', async () => {
+    const rechazos = [];
+    api.get.mockImplementation((url) => {
+      if (url === '/whatsapp/chats') return Promise.resolve({ data: LISTA });
+      return new Promise((_, reject) => {
+        rechazos.push(() => reject({ response: { data: { error: { message: 'Chat no encontrado' } } } }));
+      });
+    });
+    const user = userEvent.setup();
+    render(<WhatsappBandeja />);
+    await user.click(await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ }));
+    expect(screen.getByRole('button', { name: 'Volver a los chats' })).toBeInTheDocument();
+    rechazos.forEach((fallar) => fallar());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Chat no encontrado');
+    await user.click(screen.getByRole('button', { name: 'Volver a los chats' }));
+    expect(screen.getByText('Elegí un chat para ver la conversación')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Volver a los chats' })).not.toBeInTheDocument();
+  });
+
+  it('keeps Escape and Tab working inside the sheet after unlinking unmounts the focused button', async () => {
+    perms.granted = ['whatsapp.vincular'];
+    let desvinculado = false;
+    api.get.mockImplementation((url) => {
+      if (url === '/whatsapp/chats') return Promise.resolve({ data: LISTA });
+      if (url === '/whatsapp/chats/1') {
+        const detalle = desvinculado
+          ? { chat: { ...CHATS[0], estado: 'pendiente', cust_id: null, cliente: null }, cliente: null, otros_chats: [] }
+          : DETALLE;
+        return Promise.resolve({ data: detalle });
+      }
+      if (url === '/whatsapp/chats/1/mensajes') return Promise.resolve({ data: { items: MENSAJES, hay_mas: false } });
+      return Promise.reject(new Error(url));
+    });
+    api.delete.mockImplementation(() => {
+      desvinculado = true;
+      return Promise.resolve({ data: {} });
+    });
+    const user = userEvent.setup();
+    const barra = await abrirChat(user);
+    await user.click(barra);
+    const hoja = screen.getByRole('dialog', { name: 'Cliente' });
+    await user.click(within(hoja).getByRole('button', { name: 'Desvincular' }));
+    expect(await within(hoja).findByRole('searchbox', { name: /Buscar cliente/ })).toBeInTheDocument();
+    expect(hoja.contains(document.activeElement)).toBe(true);
+    for (let i = 0; i < 6; i += 1) {
+      await user.tab();
+      expect(hoja.contains(document.activeElement)).toBe(true);
+    }
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Cliente' })).not.toBeInTheDocument();
+    expect(barra).toHaveFocus();
   });
 });

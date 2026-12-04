@@ -135,9 +135,16 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
       .finally(() => setCargando(false));
   };
 
+  const botonVolver = esTelefono && (
+    <button type="button" className={styles.volver} aria-label="Volver a los chats" onClick={onVolver}>
+      <ArrowLeft size={18} aria-hidden="true" />
+    </button>
+  );
+
   if (error && !detalle) {
     return (
       <section className={styles.conversacion} aria-label="Conversación">
+        {esTelefono && <header className={styles.convCabecera}>{botonVolver}</header>}
         <p className={styles.error} role="alert">
           {error}
         </p>
@@ -149,41 +156,41 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
   return (
     <>
       <section className={styles.conversacion} aria-label="Conversación">
-        {chat && (
+        {(chat || esTelefono) && (
           <header className={styles.convCabecera}>
-            {esTelefono && (
-              <button type="button" className={styles.volver} aria-label="Volver a los chats" onClick={onVolver}>
-                <ArrowLeft size={18} aria-hidden="true" />
-              </button>
-            )}
-            <span className={styles.avatar} aria-hidden="true">
-              {iniciales(chat) || <User size={16} />}
-            </span>
-            <div className={styles.convDatos}>
-              <h2 className={styles.convTitulo}>
-                {chat.cliente && chat.nombre ? `${chat.nombre} · ${chat.cliente}` : titulo(chat)}
-              </h2>
-              <div className={styles.convSub}>
-                <span className={styles.numero}>{telefono(chat.telefono)}</span>
-                <span className={styles.chipLinea}>
-                  <Smartphone size={12} aria-hidden="true" /> {chat.linea}
+            {botonVolver}
+            {chat && (
+              <>
+                <span className={styles.avatar} aria-hidden="true">
+                  {iniciales(chat) || <User size={16} />}
                 </span>
-                <span className={`${styles.chip} ${styles[`tono_${estado.tono}`]}`}>
-                  {chat.volvio_a_escribir ? 'Volvió a escribir' : estado.texto}
-                </span>
-              </div>
-            </div>
-            {!esTelefono && (
-              <button
-                type="button"
-                className={styles.verCliente}
-                aria-label="Ver cliente"
-                aria-controls={panelId}
-                aria-expanded={panelAbierto}
-                onClick={() => setPanelAbierto(true)}
-              >
-                <PanelRightOpen size={18} aria-hidden="true" />
-              </button>
+                <div className={styles.convDatos}>
+                  <h2 className={styles.convTitulo}>
+                    {chat.cliente && chat.nombre ? `${chat.nombre} · ${chat.cliente}` : titulo(chat)}
+                  </h2>
+                  <div className={styles.convSub}>
+                    <span className={styles.numero}>{telefono(chat.telefono)}</span>
+                    <span className={styles.chipLinea}>
+                      <Smartphone size={12} aria-hidden="true" /> {chat.linea}
+                    </span>
+                    <span className={`${styles.chip} ${styles[`tono_${estado.tono}`]}`}>
+                      {chat.volvio_a_escribir ? 'Volvió a escribir' : estado.texto}
+                    </span>
+                  </div>
+                </div>
+                {!esTelefono && (
+                  <button
+                    type="button"
+                    className={styles.verCliente}
+                    aria-label="Ver cliente"
+                    aria-controls={panelId}
+                    aria-expanded={panelAbierto}
+                    onClick={() => setPanelAbierto(true)}
+                  >
+                    <PanelRightOpen size={18} aria-hidden="true" />
+                  </button>
+                )}
+              </>
             )}
           </header>
         )}
