@@ -1339,7 +1339,9 @@ the panel refresh), paced with the shared ML `Pacer`.
     `POST /api/promociones/catalogo-competencia/side-panel` (`promos.escribir`: the list decides C2 /
     Auto-aplicación).
   - **The reply:** the page answers `{type: 'ml-catalog-capture-result', catalog_product_id, ok, mlas | error}`.
-    The extension never holds a token.
+    This capture flow never sends a token: the page posts the data with the user's session. (Since 0.8.4 the
+    content script does read the page's token from `localStorage`, only to ask this same origin for
+    `GET /api/extension/ml-sidepanel/version`; it never stores it or sends it elsewhere.)
   - **The request:** one catalog per request, at most 200 sellers, `extra="forbid"`. Each seller
     carries `item_id` (`MLA…`), `price`, and optionally `currency_id` (ARS/USD), `seller_id` (a number or text),
     `seller_nickname`, `listing_type_id`, `listing_label`, `installments`, `shipping_free` and
