@@ -8,7 +8,10 @@ phone's owner (`whatsapp_phones.sm_id`; the shared Ventas_General has none), els
 
 Filters, one at a time: `mios` (the effective vendedor is the user's GBP vendedor, `usuarios.sm_id`), `sin_responder`
 (the last message is the customer's and is older than an hour; internos and descartados never count), `por_vincular`
-(pending, including the discarded that wrote again) and `internos`."""
+(pending, including the discarded that wrote again) and `internos`.
+
+Every read is limited to the chats the user may read (`whatsapp_accesos.visible`: the shared line, his own, a read-only
+customer grant, or every line with `whatsapp.ver_todas_lineas`); inactive phones and the WAHA test session never show."""
 
 from __future__ import annotations
 
@@ -25,12 +28,14 @@ from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
 from app.services import cliente_contacto
 from app.services.cliente_contacto import COMP_ID, VENDEDORES_GENERICOS, ContactoError
 from app.services.clientes_busqueda import condicion_busqueda
+from app.services.whatsapp_accesos import Lector, linea_visible, visible
 from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
 
 Filtro = Literal["mios", "sin_responder", "por_vincular", "internos"]
 SIN_RESPONDER = timedelta(hours=1)  # owner design 01: "pasó más de 1 h" (business hours: a later refinement)
 LARGO_VISTA = 160  # characters of the last message shown in the list
 OTROS_CHATS = 20  # the customer's other chats shown in the chat detail
+SESION_PRUEBA = "test"  # the WAHA test session: never read nor shown, even if a phone row appears for it
 
 C = WhatsappChat
 M = WhatsappMessage
@@ -154,9 +159,14 @@ def _desde(con_ultimo: bool = True):
                 .scalar_subquery()
             )
             consulta = consulta.outerjoin(M, M.id == ultimo_id)
-        return consulta.where(C.is_group.is_(False), C.peer_phone.isnot(None))
+        return consulta.where(C.is_group.is_(False), C.peer_phone.isnot(None), _linea_util())
 
     return desde
+
+
+def _linea_util():
+    """Active phones only, never the WAHA test session."""
+    return and_(P.active.is_(True), func.lower(P.session) != SESION_PRUEBA)
 
 
 def _busqueda_bandeja(q: Optional[str]):
@@ -175,7 +185,7 @@ def listar_chats(
     phone_id: Optional[int],
     filtro: Optional[str],
     q: Optional[str],
-    sm_usuario: Optional[int],
+    lector: Lector,
     limit: int,
     offset: int,
     ahora: Optional[datetime] = None,
@@ -185,10 +195,11 @@ def listar_chats(
     ahora = ahora or datetime.now(timezone.utc)
     estado, _, _, _ = columnas_estado()
     sm_id, _ = _vendedor_sql()
+    sm_usuario = lector.sm_id
     condiciones = _condiciones(estado, sm_id, sm_usuario, ahora)
     desde = _desde(con_ultimo=False)  # counting needs no last message
 
-    en_linea = [P.id == phone_id] if phone_id else []
+    en_linea = [visible(lector, ahora)] + ([P.id == phone_id] if phone_id else [])
     conteos_row = db.execute(
         desde(select(func.count(C.id), *(func.sum(case((c, 1), else_=0)) for c in condiciones.values()))).where(
             *en_linea
@@ -208,7 +219,10 @@ def listar_chats(
 
     total = db.execute(desde(select(func.count(C.id))).where(*filtros)).scalar_one()
     items = _chats(db, filtros, ahora, limit=limit, offset=offset)
-    lineas = [Linea(p.id, p.label) for p in db.scalars(select(P).where(P.active.is_(True)).order_by(P.id))]
+    lineas = [
+        Linea(p.id, p.label)
+        for p in db.scalars(select(P).where(_linea_util(), linea_visible(lector, ahora)).order_by(P.id))
+    ]
     return items, total, conteos, lineas
 
 
@@ -276,25 +290,31 @@ def _ultimo(r) -> Ultimo:
     return Ultimo(de_mi=bool(r.from_me), tipo=r.kind, texto=texto, tiene_media=bool(r.has_media), eliminado=eliminado)
 
 
-def chat(db: Session, chat_id: int, ahora: Optional[datetime] = None) -> Tuple[ChatBandeja, List[ChatBandeja]]:
+def chat(
+    db: Session, chat_id: int, lector: Lector, ahora: Optional[datetime] = None
+) -> Tuple[ChatBandeja, List[ChatBandeja]]:
     """One inbox chat and the customer's other chats (design 01 "Otros chats de este cliente"): the same linked
-    customer on any line, or the same number on another line, newest first and at most `OTROS_CHATS`. 404 when it
-    is not an inbox chat."""
+    customer on any line, or the same number on another line, newest first and at most `OTROS_CHATS`; both only
+    among the chats this user may read. 404 when it is not an inbox chat or not his to read."""
     ahora = ahora or datetime.now(timezone.utc)
-    encontrado = _chats(db, [C.id == chat_id], ahora)
+    puede = visible(lector, ahora)
+    encontrado = _chats(db, [C.id == chat_id, puede], ahora)
     if not encontrado:
         raise ContactoError("Chat no encontrado", status=404)
     actual = encontrado[0]
     mismo = [C.peer_phone == actual.telefono]
     if actual.cust_id is not None:
         mismo.append(C.cust_id == actual.cust_id)
-    return actual, _chats(db, [C.id != chat_id, or_(*mismo)], ahora, limit=OTROS_CHATS)
+    return actual, _chats(db, [C.id != chat_id, or_(*mismo), puede], ahora, limit=OTROS_CHATS)
 
 
-def mensajes(db: Session, chat_id: int, *, antes_de: Optional[int], limit: int) -> Tuple[List[Mensaje], bool]:
+def mensajes(
+    db: Session, chat_id: int, lector: Lector, *, antes_de: Optional[int], limit: int
+) -> Tuple[List[Mensaje], bool]:
     """The chat's `limit` messages before message `antes_de` (None = the newest), oldest first, and whether older ones
-    exist. Replies carry the quoted message when it is stored."""
-    if not db.scalar(select(C.id).where(C.id == chat_id, C.is_group.is_(False), C.peer_phone.isnot(None))):
+    exist. Replies carry the quoted message when it is stored. 404 when the chat is not this user's to read."""
+    legible = _desde(con_ultimo=False)(select(C.id)).where(C.id == chat_id, visible(lector))
+    if not db.scalar(legible):
         raise ContactoError("Chat no encontrado", status=404)
     consulta = select(M).where(M.chat_id == chat_id)
     if antes_de is not None:
