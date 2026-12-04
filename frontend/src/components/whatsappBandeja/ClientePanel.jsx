@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Ban, Building2, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
@@ -107,9 +107,10 @@ function OtrosChats({ chats, onElegir }) {
  * customer with its effective vendedor, contacts and linker A (`ClienteContacto`, the same as Métricas → Clientes),
  * its purchases and calls when the user may see Métricas por fuera, its other chats and "Desvincular". An unlinked
  * chat shows the customer search to link it, Prospecto, Descartar and "Marcar como interno". Under 1180 px it is a
- * drawer (`abierto`, `onCerrar`). `onCambio` reloads the chat and the list after a change.
+ * drawer (`abierto`, `onCerrar`); on a phone (`hoja`, B5) a bottom sheet with the linked customer in tabs. `onCambio`
+ * reloads the chat and the list after a change.
  */
-export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio, onElegir, ahora }) {
+export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio, onElegir, ahora, hoja = false }) {
   const ids = useId();
   const { tienePermiso } = usePermisos();
   const [ocupado, setOcupado] = useState(false);
@@ -119,7 +120,48 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   const contactos = detalle.cliente;
   const puedeVincular = tienePermiso('whatsapp.vincular');
 
+  const [pestana, setPestana] = useState('historial');
   const [deshacer, setDeshacer] = useState(false); // right after linking: the link and the phone it added can be undone
+  const hojaRef = useRef(null);
+
+  // The sheet is modal: it takes the focus once when it opens (never again while typing in it) and gives it back to
+  // what opened it (the customer bar) when it closes.
+  useEffect(() => {
+    if (!hoja || !abierto) return undefined;
+    const previo = document.activeElement;
+    hojaRef.current?.focus();
+    return () => previo?.focus?.();
+  }, [hoja, abierto]);
+
+  // If an action inside the open sheet unmounts or disables the focused button (link, unlink, state change), pull
+  // focus back to the sheet so Escape and the Tab trap keep working without stealing focus while typing.
+  useEffect(() => {
+    if (!hoja || !abierto || !hojaRef.current) return;
+    if (!hojaRef.current.contains(document.activeElement)) hojaRef.current.focus();
+  }, [hoja, abierto, chat.cust_id, chat.estado, deshacer, ocupado, contactos]);
+
+  // Escape closes only this sheet (a key handled inside, never a document listener); Tab stays inside it.
+  const alTeclear = (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onCerrar();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const enfocables = [
+      ...hojaRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]'),
+    ].filter((el) => el.getAttribute('tabindex') !== '-1'); // the inactive tabs are skipped by Tab
+    if (!enfocables.length) return;
+    const primero = enfocables[0];
+    const ultimo = enfocables.at(-1);
+    if (e.shiftKey && (document.activeElement === primero || document.activeElement === hojaRef.current)) {
+      e.preventDefault();
+      ultimo.focus();
+    } else if (!e.shiftKey && document.activeElement === ultimo) {
+      e.preventDefault();
+      primero.focus();
+    }
+  };
 
   const accion = async (pedido, mensaje, recienVinculado = false) => {
     setOcupado(true);
@@ -139,119 +181,191 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   };
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);
 
-  return (
-    <aside className={`${styles.panel} ${abierto ? styles.panelAbierto : ''}`} id={id} aria-label="Cliente">
-      <button type="button" className={styles.panelCerrar} aria-label="Cerrar panel del cliente" onClick={onCerrar}>
-        <X size={18} aria-hidden="true" />
-      </button>
-      {chat.cust_id ? (
+  const verCompras = tienePermiso(PERMISO_COMPRAS);
+  const cabecera = chat.cust_id ? (
+    <section className={styles.panelSeccion}>
+      <p className={styles.panelEtiqueta}>
+        <Building2 size={13} aria-hidden="true" /> Cliente vinculado
+      </p>
+      <h3 className={styles.panelCliente}>{chat.cliente || `Cliente ${chat.cust_id}`}</h3>
+      <p className={styles.numero}>Cód. {chat.cust_id}</p>
+      {puedeVincular && (
+        <button
+          type="button"
+          className="btn-tesla outline-subtle-primary sm"
+          disabled={ocupado}
+          onClick={() => accion(() => api.delete(`/whatsapp/chats/${chat.chat_id}/vinculo`), 'Chat desvinculado')}
+        >
+          <Unlink size={14} aria-hidden="true" /> Desvincular
+        </button>
+      )}
+    </section>
+  ) : null;
+  const contacto = chat.cust_id && contactos && (
+    <section className={styles.panelSeccion} aria-labelledby={`${ids}-contacto`}>
+      <h3 id={`${ids}-contacto`}>Contacto y vendedor</h3>
+      <ClienteContacto
+        row={{ codigo: String(chat.cust_id), vendedor_cliente: contactos.vendedor, telefonos: contactos.telefonos, emails: contactos.emails }}
+        onChange={onCambio}
+      />
+    </section>
+  );
+  const historial = chat.cust_id && verCompras && (
+    <>
+      <section className={styles.panelSeccion} aria-labelledby={`${ids}-compras`}>
+        <h3 id={`${ids}-compras`}>Compras por fuera · últimos 12 meses</h3>
+        <Compras custId={chat.cust_id} ahora={ahora} />
+      </section>
+      <section className={styles.panelSeccion}>
+        <ClienteLlamadas cliente={`c:${chat.cust_id}`} nombre={chat.cliente} canal="fuera" />
+      </section>
+    </>
+  );
+  const sinVincular = !chat.cust_id && (
+    <section className={styles.panelSeccion}>
+      <p className={styles.panelEtiqueta}>
+        <Building2 size={13} aria-hidden="true" /> {(ESTADOS[chat.estado] || ESTADOS.pendiente).texto}
+      </p>
+      <h3 className={styles.panelCliente}>{titulo(chat)}</h3>
+      {chat.estado === 'interno' ? (
+        <p className={styles.panelNota}>Es un número interno: no se vincula a clientes. Se quita desde Números para vincular.</p>
+      ) : puedeVincular ? (
         <>
-          <section className={styles.panelSeccion}>
-            <p className={styles.panelEtiqueta}>
-              <Building2 size={13} aria-hidden="true" /> Cliente vinculado
-            </p>
-            <h3 className={styles.panelCliente}>{chat.cliente || `Cliente ${chat.cust_id}`}</h3>
-            <p className={styles.numero}>Cód. {chat.cust_id}</p>
-            {puedeVincular && (
+          <BuscarCliente
+            telefono={telefono(chat.telefono)}
+            variante="hoja"
+            ocupado={ocupado}
+            onElegir={(c) =>
+              accion(() => api.post(`/whatsapp/chats/${chat.chat_id}/vincular`, { cust_id: c.cust_id }), `Vinculado a ${c.cust_name ?? c.cust_id}`, true)
+            }
+          />
+          <div className={styles.panelAcciones}>
+            {chat.estado === 'pendiente' ? (
+              <>
+                <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => estado('prospecto', 'Marcado como prospecto')}>
+                  <UserPlus size={14} aria-hidden="true" /> Prospecto
+                </button>
+                <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => estado('no_cliente', 'Chat descartado')}>
+                  <Ban size={14} aria-hidden="true" /> Descartar
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => estado('pendiente', 'Volvió a Por vincular')}>
+                Volver a Por vincular
+              </button>
+            )}
+            {tienePermiso('whatsapp.config') && (
               <button
                 type="button"
                 className="btn-tesla outline-subtle-primary sm"
                 disabled={ocupado}
-                onClick={() => accion(() => api.delete(`/whatsapp/chats/${chat.chat_id}/vinculo`), 'Chat desvinculado')}
+                onClick={() => accion(() => api.post(`/whatsapp/chats/${chat.chat_id}/interno`, {}), 'Marcado como interno')}
               >
-                <Unlink size={14} aria-hidden="true" /> Desvincular
+                <UserCheck size={14} aria-hidden="true" /> Marcar como interno
               </button>
             )}
-          </section>
-          {contactos && (
-            <section className={styles.panelSeccion} aria-labelledby={`${ids}-contacto`}>
-              <h3 id={`${ids}-contacto`}>Contacto y vendedor</h3>
-              <ClienteContacto
-                row={{ codigo: String(chat.cust_id), vendedor_cliente: contactos.vendedor, telefonos: contactos.telefonos, emails: contactos.emails }}
-                onChange={onCambio}
-              />
-            </section>
-          )}
-          {tienePermiso(PERMISO_COMPRAS) && (
-            <>
-              <section className={styles.panelSeccion} aria-labelledby={`${ids}-compras`}>
-                <h3 id={`${ids}-compras`}>Compras por fuera · últimos 12 meses</h3>
-                <Compras custId={chat.cust_id} ahora={ahora} />
-              </section>
-              <section className={styles.panelSeccion}>
-                <ClienteLlamadas cliente={`c:${chat.cust_id}`} nombre={chat.cliente} canal="fuera" />
-              </section>
-            </>
-          )}
+          </div>
         </>
       ) : (
-        <section className={styles.panelSeccion}>
-          <p className={styles.panelEtiqueta}>
-            <Building2 size={13} aria-hidden="true" /> {(ESTADOS[chat.estado] || ESTADOS.pendiente).texto}
-          </p>
-          <h3 className={styles.panelCliente}>{titulo(chat)}</h3>
-          {chat.estado === 'interno' ? (
-            <p className={styles.panelNota}>Es un número interno: no se vincula a clientes. Se quita desde Números para vincular.</p>
-          ) : puedeVincular ? (
-            <>
-              <BuscarCliente
-                telefono={telefono(chat.telefono)}
-                variante="hoja"
-                ocupado={ocupado}
-                onElegir={(c) =>
-                  accion(() => api.post(`/whatsapp/chats/${chat.chat_id}/vincular`, { cust_id: c.cust_id }), `Vinculado a ${c.cust_name ?? c.cust_id}`, true)
-                }
-              />
-              <div className={styles.panelAcciones}>
-                {chat.estado === 'pendiente' ? (
-                  <>
-                    <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => estado('prospecto', 'Marcado como prospecto')}>
-                      <UserPlus size={14} aria-hidden="true" /> Prospecto
-                    </button>
-                    <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => estado('no_cliente', 'Chat descartado')}>
-                      <Ban size={14} aria-hidden="true" /> Descartar
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => estado('pendiente', 'Volvió a Por vincular')}>
-                    Volver a Por vincular
-                  </button>
-                )}
-                {tienePermiso('whatsapp.config') && (
-                  <button
-                    type="button"
-                    className="btn-tesla outline-subtle-primary sm"
-                    disabled={ocupado}
-                    onClick={() => accion(() => api.post(`/whatsapp/chats/${chat.chat_id}/interno`, {}), 'Marcado como interno')}
-                  >
-                    <UserCheck size={14} aria-hidden="true" /> Marcar como interno
-                  </button>
-                )}
-              </div>
-            </>
-          ) : (
-            <p className={styles.panelNota}>Sin vincular a un cliente.</p>
-          )}
-        </section>
+        <p className={styles.panelNota}>Sin vincular a un cliente.</p>
       )}
-      {(error || aviso) && (
-        <p className={error ? styles.error : styles.panelAviso} role={error ? 'alert' : 'status'}>
-          {error || aviso}
-          {deshacer && !error && (
-            <button
-              type="button"
-              className={styles.deshacer}
-              disabled={ocupado}
-              onClick={() =>
-                accion(() => api.delete(`/whatsapp/chats/${chat.chat_id}/vinculo`, { params: { quitar_contacto: true } }), 'Vínculo deshecho')
-              }
+    </section>
+  );
+  const avisos = (error || aviso) && (
+    <p className={error ? styles.error : styles.panelAviso} role={error ? 'alert' : 'status'}>
+      {error || aviso}
+      {deshacer && !error && (
+        <button
+          type="button"
+          className={styles.deshacer}
+          disabled={ocupado}
+          onClick={() =>
+            accion(() => api.delete(`/whatsapp/chats/${chat.chat_id}/vinculo`, { params: { quitar_contacto: true } }), 'Vínculo deshecho')
+          }
+        >
+          Deshacer
+        </button>
+      )}
+    </p>
+  );
+  const otros = <OtrosChats chats={detalle.otros_chats} onElegir={onElegir} />;
+  const cerrar = (
+    <button type="button" className={styles.panelCerrar} aria-label="Cerrar panel del cliente" onClick={onCerrar}>
+      <X size={18} aria-hidden="true" />
+    </button>
+  );
+
+  if (hoja) {
+    // Phone (artboard 02 B): a bottom sheet; a linked customer in tabs Historial / Contacto / Chats (n).
+    const tabs = [
+      verCompras && { key: 'historial', label: 'Historial' },
+      { key: 'contacto', label: 'Contacto' },
+      { key: 'chats', label: `Chats (${detalle.otros_chats.length})` },
+    ].filter(Boolean);
+    const activa = tabs.some((t) => t.key === pestana) ? pestana : tabs[0].key;
+    return (
+      <div className={`${styles.panel} ${styles.hoja} ${abierto ? styles.panelAbierto : ''}`} id={id} role="dialog" aria-modal="true" aria-label="Cliente" hidden={!abierto} ref={hojaRef} tabIndex={-1} onKeyDown={alTeclear}>
+        <span className={styles.agarre} aria-hidden="true" />
+        {cerrar}
+        {chat.cust_id ? (
+          <>
+            {cabecera}
+            <div
+              className={styles.pestanas}
+              role="tablist"
+              aria-label="Datos del cliente"
+              onKeyDown={(e) => {
+                // Arrow keys move between tabs (ARIA tabs pattern).
+                const paso = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+                if (!paso) return;
+                const indice = tabs.findIndex((t) => t.key === activa);
+                const siguiente = tabs[(indice + paso + tabs.length) % tabs.length];
+                setPestana(siguiente.key);
+                e.currentTarget.querySelector(`#${CSS.escape(`${ids}-tab-${siguiente.key}`)}`)?.focus();
+              }}
             >
-              Deshacer
-            </button>
-          )}
-        </p>
-      )}
-      <OtrosChats chats={detalle.otros_chats} onElegir={onElegir} />
+              {tabs.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  id={`${ids}-tab-${t.key}`}
+                  aria-selected={activa === t.key}
+                  aria-controls={`${ids}-tabpanel`}
+                  tabIndex={activa === t.key ? 0 : -1}
+                  className={`${styles.pestana} ${activa === t.key ? styles.pestanaOn : ''}`}
+                  onClick={() => setPestana(t.key)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <div role="tabpanel" id={`${ids}-tabpanel`} aria-labelledby={`${ids}-tab-${activa}`}>
+              {activa === 'historial' && historial}
+              {activa === 'contacto' && contacto}
+              {activa === 'chats' && (detalle.otros_chats.length ? otros : <p className={`${styles.panelNota} ${styles.panelSeccion}`}>Sin otros chats de este cliente.</p>)}
+            </div>
+          </>
+        ) : (
+          <>
+            {sinVincular}
+            {otros}
+          </>
+        )}
+        {avisos}
+      </div>
+    );
+  }
+
+  return (
+    <aside className={`${styles.panel} ${abierto ? styles.panelAbierto : ''}`} id={id} aria-label="Cliente">
+      {cerrar}
+      {cabecera}
+      {contacto}
+      {historial}
+      {sinVincular}
+      {avisos}
+      {otros}
     </aside>
   );
 }

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Ban, Check, CheckCheck, Clock, Lock, PanelRightOpen, Paperclip, Pencil, Send, Smartphone, User } from 'lucide-react';
+import { ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, Lock, PanelRightOpen, Paperclip, Pencil, Send, Smartphone, User } from 'lucide-react';
 import api from '../../services/api';
+import useIsPhone from '../../hooks/useIsPhone';
 import ClientePanel from './ClientePanel';
 import TextoConEnlaces from './Enlaces';
 import MediaMensaje from './MediaMensaje';
@@ -58,7 +59,8 @@ function Burbuja({ m }) {
  * quotes, media cards, edited and deleted marks and our ticks, older pages on demand, and the reply box shown disabled
  * until sending from Pricing ships.
  */
-export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
+export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolver }) {
+  const esTelefono = useIsPhone();
   const [detalle, setDetalle] = useState(null);
   const [panelAbierto, setPanelAbierto] = useState(false);
   const panelId = useId();
@@ -122,9 +124,16 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
       .finally(() => setCargando(false));
   };
 
+  const botonVolver = esTelefono && (
+    <button type="button" className={styles.volver} aria-label="Volver a los chats" onClick={onVolver}>
+      <ArrowLeft size={18} aria-hidden="true" />
+    </button>
+  );
+
   if (error && !detalle) {
     return (
       <section className={styles.conversacion} aria-label="Conversación">
+        {esTelefono && <header className={styles.convCabecera}>{botonVolver}</header>}
         <p className={styles.error} role="alert">
           {error}
         </p>
@@ -135,88 +144,115 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
   const estado = chat && (ESTADOS[chat.estado] || ESTADOS.pendiente);
   return (
     <>
-    <section className={styles.conversacion} aria-label="Conversación">
-      {chat && (
-        <header className={styles.convCabecera}>
-          <span className={styles.avatar} aria-hidden="true">
-            {iniciales(chat) || <User size={16} />}
-          </span>
-          <div className={styles.convDatos}>
-            <h2 className={styles.convTitulo}>
-              {chat.cliente && chat.nombre ? `${chat.nombre} · ${chat.cliente}` : titulo(chat)}
-            </h2>
-            <div className={styles.convSub}>
-              <span className={styles.numero}>{telefono(chat.telefono)}</span>
-              <span className={styles.chipLinea}>
-                <Smartphone size={12} aria-hidden="true" /> {chat.linea}
-              </span>
-              <span className={`${styles.chip} ${styles[`tono_${estado.tono}`]}`}>
-                {chat.volvio_a_escribir ? 'Volvió a escribir' : estado.texto}
-              </span>
-            </div>
-          </div>
-          <button type="button" className={styles.verCliente} aria-label="Ver cliente"
-            aria-controls={panelId} aria-expanded={panelAbierto} onClick={() => setPanelAbierto(true)}>
-            <PanelRightOpen size={18} aria-hidden="true" />
-          </button>
-        </header>
-      )}
-      <div className={styles.hilo} ref={hilo} aria-live="polite">
-        {hayMas && (
-          <button type="button" className={styles.anteriores} onClick={anteriores} disabled={cargando}>
-            {cargando ? 'Cargando…' : 'Ver mensajes anteriores'}
-          </button>
-        )}
-        {!cargando && mensajes.length === 0 && <p className={styles.vacio}>Este chat no tiene mensajes guardados</p>}
-        {mensajes.map((m, i) => (
-          <Fragment key={m.id}>
-            {(i === 0 || claveDia(mensajes[i - 1].ts) !== claveDia(m.ts)) && (
-              <div className={styles.dia}>
-                <span>{dia(m.ts, ahora)}</span>
-              </div>
+      <section className={styles.conversacion} aria-label="Conversación">
+        {(chat || esTelefono) && (
+          <header className={styles.convCabecera}>
+            {botonVolver}
+            {chat && (
+              <>
+                <span className={styles.avatar} aria-hidden="true">
+                  {iniciales(chat) || <User size={16} />}
+                </span>
+                <div className={styles.convDatos}>
+                  <h2 className={styles.convTitulo}>
+                    {chat.cliente && chat.nombre ? `${chat.nombre} · ${chat.cliente}` : titulo(chat)}
+                  </h2>
+                  <div className={styles.convSub}>
+                    <span className={styles.numero}>{telefono(chat.telefono)}</span>
+                    <span className={styles.chipLinea}>
+                      <Smartphone size={12} aria-hidden="true" /> {chat.linea}
+                    </span>
+                    <span className={`${styles.chip} ${styles[`tono_${estado.tono}`]}`}>
+                      {chat.volvio_a_escribir ? 'Volvió a escribir' : estado.texto}
+                    </span>
+                  </div>
+                </div>
+                {!esTelefono && (
+                  <button
+                    type="button"
+                    className={styles.verCliente}
+                    aria-label="Ver cliente"
+                    aria-controls={panelId}
+                    aria-expanded={panelAbierto}
+                    onClick={() => setPanelAbierto(true)}
+                  >
+                    <PanelRightOpen size={18} aria-hidden="true" />
+                  </button>
+                )}
+              </>
             )}
-            <Burbuja m={m} />
-          </Fragment>
-        ))}
-        {error && detalle && (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
+          </header>
         )}
-      </div>
-      <footer className={styles.redactor}>
-        <div className={styles.redactorFila}>
-          <button type="button" className={styles.adjuntar} disabled aria-label="Adjuntar archivo">
-            <Paperclip size={18} aria-hidden="true" />
+        {chat && esTelefono && (
+          <button type="button" className={styles.barraCliente} aria-haspopup="dialog" aria-controls={panelId} onClick={() => setPanelAbierto(true)}>
+            <Building2 size={14} aria-hidden="true" />
+            <span className={styles.barraTexto}>
+              {chat.cust_id
+                ? [chat.cliente || `Cliente ${chat.cust_id}`, chat.vendedor?.nombre].filter(Boolean).join(' · ')
+                : 'Sin cliente vinculado'}
+            </span>
+            <span className={`${styles.chip} ${styles[`tono_${estado.tono}`]}`}>{estado.texto}</span>
+            <ChevronUp size={16} aria-hidden="true" />
           </button>
-          <textarea
-            className={styles.caja}
-            rows={2}
-            disabled
-            aria-label="Responder"
-            placeholder="Escribí una respuesta…"
-          />
-          <button type="button" className={styles.enviar} disabled aria-label="Enviar">
-            <Send size={18} aria-hidden="true" />
-          </button>
+        )}
+        <div className={styles.hilo} ref={hilo} aria-live="polite">
+          {hayMas && (
+            <button type="button" className={styles.anteriores} onClick={anteriores} disabled={cargando}>
+              {cargando ? 'Cargando…' : 'Ver mensajes anteriores'}
+            </button>
+          )}
+          {!cargando && mensajes.length === 0 && <p className={styles.vacio}>Este chat no tiene mensajes guardados</p>}
+          {mensajes.map((m, i) => (
+            <Fragment key={m.id}>
+              {(i === 0 || claveDia(mensajes[i - 1].ts) !== claveDia(m.ts)) && (
+                <div className={styles.dia}>
+                  <span>{dia(m.ts, ahora)}</span>
+                </div>
+              )}
+              <Burbuja m={m} />
+            </Fragment>
+          ))}
+          {error && detalle && (
+            <p className={styles.error} role="alert">
+              {error}
+            </p>
+          )}
         </div>
-        <p className={styles.redactorNota}>
-          <Lock size={12} aria-hidden="true" /> Responder desde Pricing se habilita en la próxima entrega. Por ahora la
-          conversación es de solo lectura.
-        </p>
-      </footer>
-    </section>
-    {detalle && (
-      <ClientePanel
+        <footer className={styles.redactor}>
+          <div className={styles.redactorFila}>
+            <button type="button" className={styles.adjuntar} disabled aria-label="Adjuntar archivo">
+              <Paperclip size={18} aria-hidden="true" />
+            </button>
+            <textarea
+              className={styles.caja}
+              rows={2}
+              disabled
+              aria-label="Responder"
+              placeholder="Escribí una respuesta…"
+            />
+            <button type="button" className={styles.enviar} disabled aria-label="Enviar">
+              <Send size={18} aria-hidden="true" />
+            </button>
+          </div>
+          <p className={styles.redactorNota}>
+            <Lock size={12} aria-hidden="true" /> Responder desde Pricing se habilita en la próxima entrega. Por ahora la
+            conversación es de solo lectura.
+          </p>
+        </footer>
+      </section>
+      {esTelefono && panelAbierto && <div className={styles.fondo} aria-hidden="true" onClick={() => setPanelAbierto(false)} />}
+      {detalle && (
+        <ClientePanel
           id={panelId}
-        detalle={detalle}
-        abierto={panelAbierto}
-        onCerrar={() => setPanelAbierto(false)}
-        onCambio={recargar}
-        onElegir={onElegir}
-        ahora={ahora}
-      />
-    )}
+          hoja={esTelefono}
+          detalle={detalle}
+          abierto={panelAbierto}
+          onCerrar={() => setPanelAbierto(false)}
+          onCambio={recargar}
+          onElegir={onElegir}
+          ahora={ahora}
+        />
+      )}
     </>
   );
 }
