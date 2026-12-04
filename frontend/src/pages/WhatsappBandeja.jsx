@@ -1,0 +1,93 @@
+import { useEffect, useState } from 'react';
+import { MessageCircle } from 'lucide-react';
+import api from '../services/api';
+import { useDebounce } from '../hooks/useDebounce';
+import ChatLista from '../components/whatsappBandeja/ChatLista';
+import Conversacion from '../components/whatsappBandeja/Conversacion';
+import { motivo } from '../components/whatsappBandeja/formato';
+import styles from '../components/whatsappBandeja/WhatsappBandeja.module.css';
+
+const POR_PAGINA = 50;
+
+/**
+ * WhatsApp inbox (WAHA bandeja B3; owner L20-L21, artboard design/whatsapp-inbox/01): the stored chats the user may
+ * read (`GET /whatsapp/chats`, `whatsapp.ver`, limited to his lines) and the selected conversation. The customer panel
+ * comes in B4; replying from Pricing in B6, so the reply box is shown disabled.
+ */
+export default function WhatsappBandeja() {
+  const [linea, setLinea] = useState(null);
+  const [filtro, setFiltro] = useState(null);
+  const [q, setQ] = useState('');
+  const buscado = useDebounce(q.trim(), 300);
+  const [datos, setDatos] = useState(null);
+  const [lineas, setLineas] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState(null);
+  const [elegido, setElegido] = useState(null);
+  const [ahora] = useState(() => new Date());
+
+  useEffect(() => {
+    let vigente = true;
+    setCargando(true);
+    setError(null);
+    const params = { limit: POR_PAGINA, offset: 0 };
+    if (linea) params.phone_id = linea;
+    if (filtro) params.filtro = filtro;
+    if (buscado) params.q = buscado;
+    api
+      .get('/whatsapp/chats', { params })
+      .then(({ data }) => {
+        if (!vigente) return;
+        setDatos(data);
+        setLineas(data.lineas);
+      })
+      .catch((e) => vigente && setError(motivo(e, 'No se pudieron traer los chats.')))
+      .finally(() => vigente && setCargando(false));
+    return () => {
+      vigente = false;
+    };
+  }, [linea, filtro, buscado]);
+
+  const mas = () => {
+    setCargando(true);
+    const params = { limit: POR_PAGINA, offset: datos.items.length };
+    if (linea) params.phone_id = linea;
+    if (filtro) params.filtro = filtro;
+    if (buscado) params.q = buscado;
+    api
+      .get('/whatsapp/chats', { params })
+      .then(({ data }) => setDatos((actual) => ({ ...data, items: [...actual.items, ...data.items] })))
+      .catch((e) => setError(motivo(e, 'No se pudieron traer más chats.')))
+      .finally(() => setCargando(false));
+  };
+
+  return (
+    <div className={styles.pagina}>
+      <h1 className={styles.oculto}>WhatsApp</h1>
+      <ChatLista
+        lineas={lineas}
+        linea={linea}
+        onLinea={setLinea}
+        q={q}
+        onQ={setQ}
+        filtro={filtro}
+        onFiltro={setFiltro}
+        datos={datos}
+        cargando={cargando}
+        error={error}
+        elegido={elegido}
+        onElegir={setElegido}
+        onMas={mas}
+        ahora={ahora}
+      />
+      {elegido ? (
+        <Conversacion key={elegido} chatId={elegido} ahora={ahora} />
+      ) : (
+        <section className={`${styles.conversacion} ${styles.sinChat}`} aria-label="Conversación">
+          <MessageCircle size={32} aria-hidden="true" />
+          <p>Elegí un chat para ver la conversación</p>
+        </section>
+      )}
+    </div>
+  );
+}
