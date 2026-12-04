@@ -17,7 +17,11 @@ One SQL piece for the four raw queries that used to carry their own list-cost LA
   a combo's row (its own line plus its components) costs its components' sum through the shared rule
   (`ventas_fuera_gbp.lineas`), never through a group keyed on `it_isassociationgroup` (a Boolean, not a group id);
 - `tipo_cambio_en(fecha)`: the reader's USD rate on that date, the one the crons store as `cotizacion_dolar`;
-- `avisar_costos_desconocidos(filas, origen)`: logs a row whose cost is unknown (stored NULL);
+- `es_servicio(item)`, `ganancia_servicio(monto, comision)`, `sql_ganancia_servicio(m, con_comision)`: a GBP
+  Servicios line (`lote.sql_es_servicio`: a Tienda Nube discount or shipping item) has no product cost, so it is stored
+  with cost and markup NULL and ganancia = its monto (Tienda Nube: minus the commission): a discount reduces profit one
+  for one (owner decision, handoffs/descuento-tn-costo-negativo.md);
+- `avisar_costos_desconocidos(filas, origen)`: logs a row whose cost is unknown (stored NULL), a service line aside;
 - `avisar_combos_parciales(db, filas, origen)`: logs a combo sold with only part of its breakdown (group id =
   `ct_transaction`), never silently costed twice.
 
@@ -27,6 +31,7 @@ Costo D (x 1.065) stays on top in each query, as before: only the base changed.
 from __future__ import annotations
 
 import logging
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable, Optional
 
 from sqlalchemy import text
@@ -43,6 +48,30 @@ GBP_ITEM = "COALESCE({t}.item_id, {t}.it_item_id_origin, {t}.item_idfrompreinvoi
 def join(alias: str, item: str, fecha: str) -> str:
     """`LEFT JOIN LATERAL (<costo SI of item on fecha>) alias ON true`: columns `alias.costo_si_*`."""
     return f"LEFT JOIN LATERAL ({lote.sql_en_fecha(item, fecha)}) {alias} ON true"
+
+
+def es_servicio(item: str) -> str:
+    """SQL: the line's item is a GBP Servicios item (`lote.sql_es_servicio`), which has no product cost."""
+    return lote.sql_es_servicio(item)
+
+
+_CENT = Decimal("0.01")
+
+
+def _centavos(valor: Any) -> Decimal:
+    """As a NUMERIC(18, 2) column stores it (Postgres rounds half away from zero)."""
+    return Decimal(str(valor or 0)).quantize(_CENT, rounding=ROUND_HALF_UP)
+
+
+def ganancia_servicio(monto_total: Any, comision_monto: Any = 0) -> Decimal:
+    """The stored ganancia of a service line: its monto minus the commission (Tienda Nube; 0 elsewhere), at the stored
+    cents, so it equals `sql_ganancia_servicio` over the stored row."""
+    return _centavos(monto_total) - _centavos(comision_monto)
+
+
+def sql_ganancia_servicio(m: str, *, con_comision: bool) -> str:
+    """`ganancia_servicio` over a stored metrics row aliased `m` (Tienda Nube: `con_comision`)."""
+    return f"({m}.monto_total - COALESCE({m}.comision_monto, 0))" if con_comision else f"{m}.monto_total"
 
 
 def tipo_cambio_en(fecha: str) -> str:
@@ -107,9 +136,10 @@ def avisar_combos_parciales(db: Session, filas: Iterable[Any], *, origen: str) -
 
 def avisar_costos_desconocidos(filas: Iterable[Any], *, origen: str) -> None:
     """Log every row whose cost is unknown (NULL, interface §7: no costo SI or list cost, or no USD rate on the sale
-    date): it is stored without cost, ganancia or markup, never as a 0 cost."""
+    date): it is stored without cost, ganancia or markup, never as a 0 cost. A service line (`es_servicio`) has no
+    cost by rule: it is not logged."""
     for fila in filas:
-        if fila.costo_total is None:
+        if fila.costo_total is None and not getattr(fila, "es_servicio", False):
             logger.warning(
                 "%s: unknown cost for item %s in transaction %s (line %s): stored without cost",
                 origen,

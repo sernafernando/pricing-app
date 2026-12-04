@@ -14,6 +14,10 @@ One rule, written once as SQL (`sql_en_fecha`, `actual`) and run by the Python r
   "las pcs son la suma de sus componentes el costo"); one without a bill of materials keeps its list cost. A component
   with no `productos_erp` row (the ERP sync skips categories such as 72 PRODUCCIÓN; the bill of materials does not)
   takes GBP's current list 1 cost (`tb_item_cost_list`, first company) where `productos_erp.costo` would be (#2373).
+- A GBP Servicios item (`tb_item.cat_id` `CATEGORIA_SERVICIOS`: Tienda Nube discounts and shipping, prod 2953, 2954,
+  2956, 3082) has NO product cost: unknown (costo, moneda, fuente NULL) on any date, whatever GBP lists (its USD 0.50
+  list cost is a placeholder, handoffs/descuento-tn-costo-negativo.md), and so is a combo with one as a component.
+  One SQL predicate, `sql_es_servicio`, in every entry point.
 - Pesos: ARS as is; USD x the USD rate (`tipo_cambio`, venta > 0, the last one on or before the date, else the ERP's
   USD -> ARS `tb_cur_exch_history`, like the metrics crons; current: the latest, or the caller's). Without a rate the
   peso value is unknown (NULL, logged by the Python readers): never 0, never the USD number.
@@ -39,6 +43,9 @@ logger = logging.getLogger(__name__)
 
 FUENTE_COSTO_SI = "costo_si"
 FUENTE_LISTA = "lista"
+
+# GBP's "Servicios" category (`tb_item.cat_id`): discount and shipping lines, never a product with a cost.
+CATEGORIA_SERVICIOS = 67
 
 COLUMNAS = (
     "costo_si_costo",
@@ -99,6 +106,16 @@ def sql_tipo_cambio(fecha: str) -> str:
     return (
         "SELECT csi_tx.tc AS costo_si_tipo_cambio, csi_tx.tc_fecha AS costo_si_tipo_cambio_fecha"
         f" FROM ({_tc_en(fecha)}) csi_tx"
+    )
+
+
+def sql_es_servicio(item: str) -> str:
+    """SQL predicate: the SQL expression `item` is a GBP Servicios item (`CATEGORIA_SERVICIOS`, in any company), which
+    has no product cost (module docstring). One index probe on `tb_item.item_id`; as a WHERE condition over a set the
+    planner makes it an anti-join."""
+    return (
+        f"(EXISTS (SELECT 1 FROM tb_item csi_sv WHERE csi_sv.item_id = {item}"
+        f" AND csi_sv.cat_id = {CATEGORIA_SERVICIOS}))"
     )
 
 
@@ -206,8 +223,9 @@ def _lista_gbp(item: str) -> str:
 
 
 def _propio(item: str, fecha: Optional[str], *, componente: bool = False) -> str:
-    """One product's own cost: (costo, moneda, fuente, desde), at most one row. `fecha` None = current. `componente`:
-    a combo component, which falls back last to GBP's list cost when it has no `productos_erp` row (`_lista_gbp`)."""
+    """One product's own cost: (costo, moneda, fuente, desde), at most one row; none for a Servicios item
+    (`sql_es_servicio`). `fecha` None = current. `componente`: a combo component, which falls back last to GBP's list
+    cost when it has no `productos_erp` row (`_lista_gbp`)."""
     hasta = "" if fecha is None else f" AND csi_p.fecha <= ({fecha})"
     gbp = f"\n            UNION ALL{_lista_gbp(item)}" if componente else ""
     historia = (
@@ -233,7 +251,7 @@ def _propio(item: str, fecha: Optional[str], *, componente: bool = False) -> str
                     '{FUENTE_LISTA}', NULL::date, 3
              FROM productos_erp csi_pe WHERE csi_pe.item_id = {item}){gbp}
         ) csi_o(costo, moneda, fuente, desde, prioridad)
-        WHERE csi_o.costo IS NOT NULL AND (csi_o.prioridad = 1 OR csi_o.costo > 0)
+        WHERE csi_o.costo IS NOT NULL AND (csi_o.prioridad = 1 OR csi_o.costo > 0) AND NOT {sql_es_servicio(item)}
         ORDER BY csi_o.prioridad LIMIT 1"""
 
 
@@ -540,10 +558,14 @@ def sql_actual_conjunto(ids: str, tipo_cambio: str = "NULL::numeric") -> str:
         SELECT csi_at.raiz, csi_at.componente_item_id, csi_at.cantidad, {_CORTE} AS corte FROM csi_at
         WHERE csi_at.hoja OR {_CORTE}
     ),
+    -- the ids whose own cost is read; a Servicios item has none (`sql_es_servicio`): it, or a combo of it, is unknown
     csi_necesarios AS (
-        SELECT csi_q.item_id FROM csi_q WHERE csi_q.item_id NOT IN (SELECT item_id FROM csi_combo)
-        UNION
-        SELECT csi_h.componente_item_id FROM csi_hojas csi_h
+        SELECT csi_t.item_id FROM (
+            SELECT csi_q.item_id FROM csi_q WHERE csi_q.item_id NOT IN (SELECT item_id FROM csi_combo)
+            UNION
+            SELECT csi_h.componente_item_id FROM csi_hojas csi_h
+        ) csi_t
+        WHERE NOT {sql_es_servicio("csi_t.item_id")}
     ),
     csi_propio AS ({propio}),
     -- a combo component with no `productos_erp` row: GBP's list cost (`_lista_gbp`)

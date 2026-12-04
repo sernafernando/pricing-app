@@ -800,6 +800,34 @@ def test_despues_an_unknown_new_cost_is_stored_null_never_0(engine: Engine, db: 
     assert len(_backups(db)) == 1
 
 
+SERVICIO = 820  # a GBP Servicios item (cat 67) with a placeholder list cost, like 2954 'Descuento pago tienda nube'
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_despues_a_service_row_with_an_old_cost_gets_no_cost_and_keeps_its_monto_in_ganancia(
+    engine: Engine, db: Session, cron, df_id
+) -> None:
+    """handoffs/descuento-tn-costo-negativo.md decision (2): re-costing a Servicios row still holding the old
+    placeholder cost (before the repair) stores cost and markup NULL and ganancia = monto (TN: less the commission),
+    never a NULL ganancia and never a cost <= 0."""
+    _producto(engine, SERVICIO, "USD", "0.5", cat_id=67)
+    (venta,) = _venta(engine, df_id, [{"item": SERVICIO, "qty": "-1", "precio": "5000"}], dia=DESPUES)
+    _guardar(db, cron)
+    _run(
+        engine,
+        f"UPDATE {_tabla(cron)} SET costo_unitario = 532.5, costo_total = -532.5, moneda_costo = 'USD',"
+        " ganancia = monto_total + 532.5, markup_porcentaje = NULL WHERE it_transaction = :i",
+        i=venta,
+    )
+
+    _recostear(db, cron, item_id=SERVICIO)
+
+    fila = _fila(db, cron, venta)
+    assert (fila.costo_unitario, fila.costo_total, fila.markup_porcentaje) == (None, None, None)
+    assert fila.ganancia == (fila.monto_total - (fila.comision or 0)).quantize(Decimal("0.01"))
+    assert fila.monto_total == Decimal("-5000.00")
+
+
 def test_despues_both_metrics_callbacks_are_registered() -> None:
     despues._cargar()
 

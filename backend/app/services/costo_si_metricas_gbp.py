@@ -41,15 +41,23 @@ _HASTA_SIEMPRE = datetime(9999, 12, 31, 23, 59, 59)
 # markup_porcentaje is NUMERIC(10, 2): the crons clamp it to this range
 _MARKUP_MAX = "99999999.99"
 
+
 # The crons' ganancia and markup (`process_and_insert`), on the stored sale and the new cost `v.total`.
+def _ganancia(base: str, *, con_comision: bool) -> str:
+    """The ganancia formula of a re-costed row; a Servicios line (no product cost, `lote.sql_es_servicio`) keeps its
+    monto in ganancia, less the commission (a discount reduces profit), never NULL."""
+    servicio = costo_si_gbp.sql_ganancia_servicio("m", con_comision=con_comision)
+    return f"CASE WHEN v.total IS NULL AND {costo_si_gbp.es_servicio('m.item_id')} THEN {servicio} ELSE {base} END"
+
+
 _FORMULAS = {
     FUERA: (
-        "m.monto_total - v.total",
+        _ganancia("m.monto_total - v.total", con_comision=False),
         f"CASE WHEN v.total > 0 THEN LEAST(GREATEST((m.monto_total / v.total - 1) * 100, -{_MARKUP_MAX}),"
         f" {_MARKUP_MAX}) END",
     ),
     TN: (
-        "m.monto_total - v.total - m.comision_monto",
+        _ganancia("m.monto_total - v.total - m.comision_monto", con_comision=True),
         "CASE WHEN v.total + m.comision_monto > 0 AND m.signo > 0 THEN LEAST(GREATEST((m.monto_total /"
         f" (v.total + m.comision_monto) - 1) * 100, -{_MARKUP_MAX}), {_MARKUP_MAX}) END",
     ),
