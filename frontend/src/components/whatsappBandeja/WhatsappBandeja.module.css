@@ -616,7 +616,7 @@
   border-radius: 50%;
   border: 0;
   background: var(--cf-accent-blue);
-  color: #fff;
+  color: var(--text-inverse);
 }
 
 .caja:disabled,
