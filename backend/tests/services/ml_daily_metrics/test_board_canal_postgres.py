@@ -45,6 +45,9 @@ PERMISOS = {
     "ml_metricas.ver_ganancia",
     "ventas_fuera.ver_metricas_pdf",
     "ventas_fuera.ver_ganancia",
+    # metricas-vendedor-scope S3: the full view holds every figure.
+    "ventas_fuera.ver_costo",
+    "ventas_fuera.ver_markup",
 }
 EMPRESA, VENDEDOR = "EMPRESA EJEMPLO SA", "Vendedor Uno"
 MONITOR, LIBRO = 501, 502  # productos_erp: VAT 21% and 10.5%
@@ -669,22 +672,24 @@ class TestFueraFacets:
 # credit notes, cheque documents with mixed VAT rates and the legal-rate tolerance. ──
 
 NO_FUERA = PERMISOS - {"ventas_fuera.ver_metricas_pdf"}
+# The fuera profit view: cost, ganancia and markup are separate permissions (metricas-vendedor-scope S3).
+FIGURAS_FUERA = frozenset({"ventas_fuera.ver_costo", "ventas_fuera.ver_ganancia", "ventas_fuera.ver_markup"})
 
 
 # vpf-metricas-canal-fe S6 ("Mirror L23 per channel"): fuera's margin needs ventas_fuera.ver_ganancia, todo's both.
 @pytest.mark.parametrize(
     ("canal", "missing"),
     [
-        ("fuera", "ventas_fuera.ver_ganancia"),
-        ("todo", "ml_metricas.ver_ganancia"),
-        ("todo", "ventas_fuera.ver_ganancia"),
+        ("fuera", FIGURAS_FUERA),
+        ("todo", {"ml_metricas.ver_ganancia"}),
+        ("todo", FIGURAS_FUERA),
     ],
 )
 def test_s7_margin_hidden_without_ver_ganancia(conn, db, monkeypatch, canal, missing):
     _products(db)
     _ml_sale(db, MONITOR, "MLA9001", date(2026, 9, 5))
     _doc(db, date(2026, 9, 10), "1210", [_monitor("1000", "800")])
-    c = _client(conn, monkeypatch, PERMISOS - {missing})
+    c = _client(conn, monkeypatch, PERMISOS - missing)
     body = _get(c, canal=canal)
     row = body["rows"][0]
     assert row["gross"] > 0

@@ -348,7 +348,11 @@ function Detalle({ row, params, conIva, onClose, onContacto }) {
  * switch (`conIva`); cost, Total Gauss and markup are offered only when the backend sends them (the por fuera profit
  * view), on the page's cost basis (`costo`). A row opens the customer's detail.
  */
-export default function ClientesResumen({ params, costo, conIva = false }) {
+// Each profit column's figure in `figurasOcultas` (metricas-vendedor-scope S3).
+const FIGURA = { costo: 'costo', total_gauss: 'total_gauss', markup_pct: 'markup' };
+const SIN_OCULTAS = new Set();
+
+export default function ClientesResumen({ params, costo, conIva = false, ocultas = SIN_OCULTAS }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
   const [sort, setSort] = useState({ key: 'venta', dir: 'desc' });
@@ -378,8 +382,11 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
   }
   if (!data) return <p className={styles.message}>Cargando clientes…</p>;
 
-  const conGanancia = data.rows.some((row) => row.costo !== undefined && row.costo !== null);
-  const todas = columnas({ costo, conIva, desde: data.datos_desde }).filter((c) => conGanancia || !PROFIT.includes(c.key));
+  // The profit view computed (any figure sent), each figure by its own permission (`ocultas`, S3).
+  const calculadas = data.rows.some((row) => PROFIT.some((key) => row[key] !== undefined && row[key] !== null));
+  const todas = columnas({ costo, conIva, desde: data.datos_desde }).filter(
+    (c) => !PROFIT.includes(c.key) || (calculadas && !ocultas.has(FIGURA[c.key])),
+  );
   const [cliente, ...resto] = todas;
   const shown = [cliente, ...resto.filter((c) => visibles.includes(c.key))];
   const rows = ordenar(

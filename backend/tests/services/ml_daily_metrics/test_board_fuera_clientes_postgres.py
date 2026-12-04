@@ -29,6 +29,7 @@ from app.models.tb_salesman import TBSalesman
 from app.models.tb_state import TBState
 from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa: F401 -- fixtures
     NO_FUERA,
+    FIGURAS_FUERA,
     PERMISOS,
     URL,
     Ln,
@@ -257,10 +258,27 @@ class TestClientes:
         assert a["markup_pct"] == round(550.5 / 2449.5 * 100, 1)
         a = _by_code(_get(client, CLIENTES, costo="costo", **SEPTIEMBRE))["100"]
         assert (a["costo"], a["total_gauss"]) == (2300.0, 700.0)
-        hidden = _client(conn, monkeypatch, PERMISOS - {"ventas_fuera.ver_ganancia"})
+        hidden = _client(conn, monkeypatch, PERMISOS - FIGURAS_FUERA)
         for row in _get(hidden, CLIENTES, **SEPTIEMBRE)["rows"]:
             assert row["ventas_sin_iva"] > 0
             assert "costo" not in row and "total_gauss" not in row and "markup_pct" not in row
+
+    @pytest.mark.parametrize(
+        ("permiso", "clave"),
+        [
+            ("ventas_fuera.ver_costo", "costo"),
+            ("ventas_fuera.ver_ganancia", "total_gauss"),
+            ("ventas_fuera.ver_markup", "markup_pct"),
+        ],
+    )
+    def test_each_figure_permission_shows_only_its_figure(self, conn, db, monkeypatch, permiso, clave):
+        """metricas-vendedor-scope S3: cost, ganancia and markup are separate permissions."""
+        _seed(db)
+        c = _client(conn, monkeypatch, (PERMISOS - FIGURAS_FUERA) | {permiso})
+        rows = _get(c, CLIENTES, **SEPTIEMBRE)["rows"]
+        assert rows
+        for row in rows:
+            assert {k for k in ("costo", "total_gauss", "markup_pct") if row.get(k) is not None} == {clave}
 
     def test_the_board_filters_narrow_it_like_the_page(self, client, db):
         _seed(db)

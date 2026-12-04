@@ -60,6 +60,14 @@ describe('facetas', () => {
   });
 });
 
+describe('lineaParaModalCosto without the cost (no ventas_fuera.ver_costo)', () => {
+  it('keeps the cost unknown (null), never a 0 the modal would save', () => {
+    const modal = lineaParaModalCosto({ cantidad: '2', precio: '1000', precio_costo: null, codigo: 'X', articulo: 'Y' }, { fecha: '2026-10-01' });
+    expect(modal.costo_unitario).toBeNull();
+    expect(modal.costo_pesos_sin_iva).toBeNull();
+  });
+});
+
 describe('lineaParaModalCosto', () => {
   it('gives the modal the fields it reads, from the line and its document', () => {
     const [linea] = OPERACION_MIXTA.lineas;

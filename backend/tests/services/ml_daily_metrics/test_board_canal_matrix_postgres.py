@@ -33,6 +33,8 @@ pytestmark = pytest.mark.postgres
 
 VER_ML, VER_FUERA = "ml_metricas.ver", "ventas_fuera.ver_metricas_pdf"
 GAN_ML, GAN_FUERA = "ml_metricas.ver_ganancia", "ventas_fuera.ver_ganancia"
+# The fuera profit view: its three figure permissions (metricas-vendedor-scope S3).
+FIG_FUERA = (GAN_FUERA, "ventas_fuera.ver_costo", "ventas_fuera.ver_markup")
 TP = "tplink.solo"
 
 
@@ -126,7 +128,7 @@ def test_duplicate_canal_params_do_not_split_gate_and_filter(conn, db, monkeypat
         ("fuera", {VER_FUERA, GAN_ML}),
         ("fuera", {VER_FUERA}),
         ("todo", {VER_ML, VER_FUERA, GAN_ML}),
-        ("todo", {VER_ML, VER_FUERA, GAN_FUERA}),
+        ("todo", {VER_ML, VER_FUERA, *FIG_FUERA}),
     ],
 )
 def test_no_margin_anywhere(conn, db, monkeypatch, canal, perms) -> None:
@@ -171,7 +173,7 @@ def test_no_margin_anywhere(conn, db, monkeypatch, canal, perms) -> None:
 
 def test_kpis_fuera_consistent_with_rows(conn, db, monkeypatch) -> None:
     _seed(db)
-    c = _client(conn, monkeypatch, {VER_ML, VER_FUERA, GAN_ML, GAN_FUERA})
+    c = _client(conn, monkeypatch, {VER_ML, VER_FUERA, GAN_ML, *FIG_FUERA})
     fuera = c.get(URL, params={"canal": "fuera"}).json()
     todo = c.get(URL, params={"canal": "todo"}).json()
     kf = fuera["kpis"]["fuera"]

@@ -35,6 +35,10 @@ const LISTADO_URL = '/ventas-fuera-pdf/operaciones/listado';
 const VER = 'ventas_fuera.ver_metricas_pdf';
 const SUBIR = 'ventas_fuera.subir_pdf';
 const EDITAR_COSTO = 'ventas.editar_costo';
+// metricas-vendedor-scope S3: the cost is a permission of its own; editing it needs seeing it.
+const VER_COSTO = 'ventas_fuera.ver_costo';
+const VER_GANANCIA = 'ventas_fuera.ver_ganancia';
+const VER_MARKUP = 'ventas_fuera.ver_markup';
 
 let listado = LISTADO;
 function routeGet(url) {
@@ -47,7 +51,7 @@ function routeGet(url) {
 const listadoCalls = () => api.get.mock.calls.filter(([url]) => url === LISTADO_URL);
 const lastParams = () => listadoCalls().at(-1)[1].params;
 
-async function renderPage(codigos = [VER, SUBIR, EDITAR_COSTO]) {
+async function renderPage(codigos = [VER, SUBIR, EDITAR_COSTO, VER_COSTO, VER_GANANCIA, VER_MARKUP]) {
   permisos.actuales = new Set(codigos);
   const user = userEvent.setup();
   render(<VentasFueraOperaciones />);
@@ -121,11 +125,33 @@ describe('Operaciones por Fuera: list', () => {
 
   it('hides Total Gauss and markup when the API sends them null (no ver_ganancia)', async () => {
     listado = LISTADO_SIN_GANANCIA;
-    await renderPage([VER]);
+    await renderPage([VER, VER_COSTO]);
     expect(screen.queryByRole('columnheader', { name: 'Total Gauss' })).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Markup' })).not.toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Totales' })).queryByText('Total Gauss')).not.toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Costo D' })).toBeInTheDocument();
+  });
+
+  // metricas-vendedor-scope S3: cost, ganancia and markup each show by their own permission, in the table, the totals
+  // and a document's lines.
+  it.each([
+    [VER_COSTO, ['Costo D'], ['Total Gauss', 'Sell out', 'Total c/ SO', 'Markup', 'Markup c/ SO']],
+    [VER_GANANCIA, ['Total Gauss', 'Sell out', 'Total c/ SO'], ['Costo D', 'Markup', 'Markup c/ SO']],
+    [VER_MARKUP, ['Markup', 'Markup c/ SO'], ['Costo D', 'Total Gauss', 'Sell out', 'Total c/ SO']],
+  ])('with only %s the page shows just its figures', async (permiso, visibles, ocultas) => {
+    const user = await renderPage([VER, permiso]);
+    const kpis = screen.getByRole('region', { name: 'Totales' });
+    for (const nombre of visibles) {
+      expect(screen.getByRole('columnheader', { name: nombre })).toBeInTheDocument();
+      expect(within(kpis).getByText(nombre)).toBeInTheDocument();
+    }
+    for (const nombre of ocultas) {
+      expect(screen.queryByRole('columnheader', { name: nombre })).not.toBeInTheDocument();
+      expect(within(kpis).queryByText(nombre)).not.toBeInTheDocument();
+    }
+    const panel = await abrirDocumento(user);
+    for (const nombre of visibles) expect(within(panel).getByRole('columnheader', { name: nombre })).toBeInTheDocument();
+    for (const nombre of ocultas) expect(within(panel).queryByRole('columnheader', { name: nombre })).not.toBeInTheDocument();
   });
 });
 
@@ -239,6 +265,42 @@ describe('Operaciones por Fuera: a manual cost needs ventas.editar_costo', () =>
     expect(within(filaLinea(panel, 1)).queryByRole('button', { name: /producto de la línea/ })).not.toBeInTheDocument();
     expect(within(filaLinea(panel, 3)).queryByRole('button', { name: /Confirmar/ })).not.toBeInTheDocument();
     expect(screen.getByText(/y corregir el producto\./)).toBeInTheDocument();
+  });
+});
+
+describe('Operaciones por Fuera: a fix whose cost the user cannot see', () => {
+  it('without ver_costo a fix (its manual cost blanked by the API) offers no change, removal nor confirm', async () => {
+    const sinCosto = structuredClone(LISTADO);
+    for (const op of sinCosto.operaciones) {
+      for (const linea of op.lineas) if (linea.override) linea.override.costo_unitario = null;
+    }
+    listado = sinCosto;
+    const user = await renderPage([VER, SUBIR, VER_GANANCIA]);
+    const panel = await abrirDocumento(user);
+    expect(within(filaLinea(panel, 1)).queryByRole('button', { name: /producto de la línea/ })).not.toBeInTheDocument();
+    expect(within(filaLinea(panel, 1)).queryByRole('button', { name: /Quitar corrección/ })).not.toBeInTheDocument();
+    expect(within(filaLinea(panel, 2)).getByRole('button', { name: 'Asignar producto de la línea 2' })).toBeInTheDocument();
+  });
+});
+
+describe('Operaciones por Fuera: the markup sort needs ventas_fuera.ver_markup', () => {
+  it('without it "Menor markup" is not offered (the API refuses it)', async () => {
+    await renderPage([VER, VER_COSTO, VER_GANANCIA]);
+    expect(screen.queryByRole('option', { name: 'Menor markup' })).not.toBeInTheDocument();
+  });
+
+  it('with it "Menor markup" is offered', async () => {
+    await renderPage();
+    expect(screen.getByRole('option', { name: 'Menor markup' })).toBeInTheDocument();
+  });
+});
+
+describe('Operaciones por Fuera: a manual cost needs seeing the cost (ventas_fuera.ver_costo)', () => {
+  it('with editar_costo but without ver_costo no line offers the cost edit (the modal would start at 0)', async () => {
+    const user = await renderPage([VER, SUBIR, EDITAR_COSTO]);
+    const panel = await abrirDocumento(user);
+    expect(within(panel).queryByRole('button', { name: /costo de la línea/ })).not.toBeInTheDocument();
+    expect(within(filaLinea(panel, 2)).getByRole('button', { name: 'Asignar producto de la línea 2' })).toBeInTheDocument();
   });
 });
 

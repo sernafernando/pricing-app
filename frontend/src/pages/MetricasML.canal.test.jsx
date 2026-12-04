@@ -18,6 +18,9 @@ const ALL = [
   'ml_metricas.ver_ganancia',
   'ventas_fuera.ver_metricas_pdf',
   'ventas_fuera.ver_ganancia',
+  // metricas-vendedor-scope S3: cost and markup are permissions of their own; the full view holds all three.
+  'ventas_fuera.ver_costo',
+  'ventas_fuera.ver_markup',
   'ventas_fuera.subir_pdf',
 ];
 const perms = vi.hoisted(() => ({ granted: [] }));
@@ -470,6 +473,23 @@ describe('MetricasML canal: margin per channel (S6)', () => {
     await screen.findByText('Notebook de prueba 15" R7 16GB');
     expect(screen.queryByRole('columnheader', { name: /Total Gauss/ })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Publicidad' })).toBeNull();
+  });
+
+  it('Por fuera shows each figure by its own permission: the markup alone, or Total Gauss without the markup alert', async () => {
+    const base = ['ml_metricas.ver', 'ml_metricas.ver_ganancia', 'ventas_fuera.ver_metricas_pdf'];
+    perms.granted = [...base, 'ventas_fuera.ver_markup'];
+    const { unmount } = await renderAt('?canal=fuera');
+    expect((await screen.findAllByRole('columnheader', { name: /^Markup/ })).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole('columnheader', { name: /Total Gauss/ })).toHaveLength(0);
+    expect(screen.queryByRole('columnheader', { name: /^Costo \(/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Markup cayendo/ })).toBeInTheDocument();
+    unmount();
+
+    perms.granted = [...base, 'ventas_fuera.ver_ganancia'];
+    await renderAt('?canal=fuera');
+    expect((await screen.findAllByRole('columnheader', { name: /Total Gauss/ })).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole('columnheader', { name: /^Markup/ })).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /Markup cayendo/ })).toBeNull();
   });
 
   it('Todo needs both: with ventas_fuera.ver_ganancia only, no margin; ML with ml_metricas.ver_ganancia keeps it', async () => {
