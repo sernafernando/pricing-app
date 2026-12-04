@@ -459,3 +459,101 @@ def test_tn_entries_need_the_items_sin_mla_page_and_the_tn_tab():
     assert reales == TN_GATES
     for screenless in ("/api/tienda-nube-reconcile/excepciones", "/api/tn-measurement-profiles/suggestion"):
         assert screenless in tools.EXCLUDED_ROUTES
+
+
+# ---------------------------------------------------------------- Logística (slice 5)
+
+CON_DESTINATARIOS = (
+    "/api/etiquetas-envio",
+    "/api/etiquetas-colecta",
+    "/api/pedidos-local",
+    "/api/pedidos-simple",
+    "/api/turbo/envios",
+    "/api/turbo/asignaciones/hoy",
+)
+
+
+def test_logistics_listings_with_customer_data_stay_pending():
+    # Recipients, addresses and phones are Clientes data (off pending owner); the Envíos Flex listing also returns
+    # shipping cost that only the UI hides (envios_flex.config).
+    assert set(CON_DESTINATARIOS) <= set(lectura.PENDIENTES)
+    assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith(CON_DESTINATARIOS)]
+
+
+def test_logistics_entries_take_the_screen_permission_not_the_weaker_backend_gate():
+    assert lectura.LECTURA["logistica_gestion_full_package"].permiso_ui == ("gestion_full.gestor",)
+    assert lectura.LECTURA["logistica_pedidos_preparacion_resumen"].permiso_ui == ("produccion.ver_combos",)
+    assert "/api/turbo/motoqueros" in tools.EXCLUDED_ROUTES
+    assert not [
+        p for p in GETS if p.startswith(("/api/gestion-full", "/api/prearmado", "/api/turbo/zonas")) and _pendiente(p)
+    ]
+
+
+PREP = ("ordenes.ver_preparacion",)
+TURBO_GATE = ("ordenes.gestionar_turbo_routing",)
+# Every Logística entry's gates (permiso_ui any-of, requiere all-of), read from the screens and endpoints (§4.4).
+LOGISTICA_GATES = {
+    "logistica_asignaciones_items_sin_mla": (("admin.ver_items_sin_mla",), ()),
+    "logistica_asignaciones_usuarios_asignables": (
+        ("admin.asignar_items_sin_mla", "admin.gestionar_asignaciones"),
+        ("admin.ver_items_sin_mla",),
+    ),
+    "logistica_colectas": (("envios_flex.ver",), PREP),
+    "logistica_colectas_siguiente_numero": (("envios_flex.ver",), PREP),
+    "logistica_equipos": (("productos.ver", "ml_ops.ver"), ()),
+    "logistica_equipos_usuarios_disponibles": (("productos.ver", "ml_ops.ver"), ()),
+    "logistica_equipos_miembros": (("productos.ver", "ml_ops.ver"), ()),
+    "logistica_gestion_full": (("gestion_full.ver",), ()),
+    "logistica_gestion_full_envios": (("gestion_full.ver",), ()),
+    "logistica_gestion_full_envios_item": (("gestion_full.ver",), ()),
+    "logistica_gestion_full_package": (("gestion_full.gestor",), ("gestion_full.ver",)),
+    "logistica_gestion_full_unidades_caja_pendientes": (("gestion_full.depositos",), ("gestion_full.ver",)),
+    "logistica_logisticas": (
+        ("envios_flex.ver", "envios_flex.pistoleado", "pedidos.ver_pendientes", "envios_flex.config"),
+        PREP,
+    ),
+    "logistica_transportes": (("envios_flex.ver", "pedidos.ver_pendientes", "envios_flex.config"), PREP),
+    "logistica_pedidos_preparacion_resumen": (("produccion.ver_combos",), PREP),
+    "logistica_pedidos_preparacion_tipos_envio": (("produccion.ver_combos",), ()),
+    "logistica_pedidos_preparacion_componentes_item": (("produccion.ver_combos",), ()),
+    "logistica_prearmado": (("produccion.prearmar_combos",), ()),
+    "logistica_prearmado_combos_search": (("produccion.prearmar_combos",), ()),
+    "logistica_prearmado_componentes_item": (("produccion.prearmar_combos",), ()),
+    "logistica_prearmado_item": (("produccion.prearmar_combos",), ()),
+    "logistica_prearmados_stats_armadas": (("produccion.ver_prearmadas_stats",), ()),
+    "logistica_turbo_banlist": (TURBO_GATE, ()),
+    "logistica_turbo_estadisticas": (TURBO_GATE, ()),
+    "logistica_turbo_zonas": (TURBO_GATE, ()),
+}
+
+
+def test_every_logistics_entry_has_the_gates_of_its_screen():
+    reales = {k: (e.permiso_ui, e.requiere) for k, e in lectura.LECTURA.items() if e.modulo == "Logística"}
+    assert reales == LOGISTICA_GATES
+    assert "/api/turbo/asignaciones/resumen" in tools.EXCLUDED_ROUTES  # courier names: staff personal data
+
+
+@pytest.mark.parametrize("clave", sorted(k for k, e in lectura.LECTURA.items() if e.requiere))
+def test_a_two_gate_entry_is_denied_with_only_its_tab_permission(clave, mcp_client, mcp_user, rol_admin, grant_permiso):
+    for codigo in lectura.LECTURA[clave].permiso_ui:
+        grant_permiso(rol_admin, codigo)
+    conn = connect(mcp_client, mcp_user)
+
+    result = call_tool(
+        mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": _sample_arguments(clave)}
+    )
+
+    assert result["isError"] is True and "Sin permiso: esta consulta" in tool_text(result), clave
+
+
+def test_logistica_gestion_full_answers_like_the_screen(mcp_client, mcp_user, rol_admin, grant_permiso):
+    from tests.mcp.conftest import app_login
+
+    grant_permiso(rol_admin, "gestion_full.ver")
+    conn = connect(mcp_client, mcp_user)
+    pantalla = mcp_client.get("/api/gestion-full/envios", headers=app_login(mcp_client, mcp_user))
+    assert pantalla.status_code == 200, pantalla.text
+
+    data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "logistica_gestion_full_envios"}))
+
+    assert data == pantalla.json()
