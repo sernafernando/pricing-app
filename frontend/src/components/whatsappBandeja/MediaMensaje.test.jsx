@@ -40,6 +40,13 @@ describe('MediaMensaje', () => {
     expect(nueva).toHaveAttribute('rel', 'noopener noreferrer');
     await user.click(within(visor).getByRole('button', { name: 'Ver en tamaño real' }));
     expect(within(visor).getByRole('button', { name: 'Ajustar a la pantalla' })).toBeInTheDocument();
+    await user.click(within(visor).getByRole('button', { name: 'Cerrar imagen' }));
+    await user.click(boton);
+    const otra = screen.getByRole('dialog', { name: 'Imagen' });
+    await within(otra).findByRole('link', { name: 'Descargar' });
+    within(otra).getByRole('button', { name: 'Cerrar imagen' }).focus();
+    await user.tab();
+    expect(within(otra).getByRole('button', { name: 'Ver en tamaño real' })).toHaveFocus(); // Tab stays in the viewer
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });

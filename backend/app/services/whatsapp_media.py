@@ -95,8 +95,13 @@ def _base(mimetype: Optional[str]) -> str:
     return (mimetype or "").split(";")[0].strip().lower()
 
 
-def _usar(ruta: Path) -> None:
-    os.utime(ruta)  # least recently used: the mtime is the last read
+def _usar(ruta: Path) -> bool:
+    """Mark `ruta` as just read (least recently used goes by mtime); False when a concurrent eviction removed it."""
+    try:
+        os.utime(ruta)
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def _escribir(destino: Path, datos: bytes) -> None:
@@ -153,7 +158,7 @@ def _descargar(session: str, jid: str, waha_id: str, carpeta: Path, clave: str) 
         _expulsar(carpeta, settings.WHATSAPP_MEDIA_CACHE_MB * MB)
         return datos, mimetype
     except WahaError as error:
-        if "TooLarge" in str(error):
+        if error.kind == "TooLarge":
             raise ContactoError(
                 f"El archivo supera {settings.WHATSAPP_MEDIA_MAX_MB} MB y no se trae a Pricing", status=413
             ) from None
@@ -204,18 +209,16 @@ def archivo(db: Session, mensaje_id: int, lector: Lector, *, miniatura: bool = F
     datos = carpeta / clave
     meta = carpeta / f"{clave}.json"
     mimetype = _tipo_guardado(datos, meta)
-    if mimetype is None:
+    if mimetype is None or not _usar(datos):
         datos, mimetype = _descargar(session, jid, waha_id, carpeta, clave)
-    _usar(datos)
     base = _base(mimetype)
     if miniatura:
         if base not in IMAGENES:
             raise ContactoError("Este archivo no tiene miniatura", status=404)
         chica = carpeta / f"{clave}.mini.jpg"
-        if not chica.exists():
+        if not _usar(chica):
             _miniatura(datos, chica)
             _expulsar(carpeta, settings.WHATSAPP_MEDIA_CACHE_MB * MB)
-        _usar(chica)
         return Archivo(chica, "image/jpeg", True, f"whatsapp-{mensaje_id}-miniatura.jpg")
     en_linea = base in EN_LINEA
     extension = EXTENSIONES.get(base, "bin")

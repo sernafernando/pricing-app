@@ -17,11 +17,13 @@ MAX_PAGES = 200  # 100,000 rows per listing: far above a phone's contacts; a ser
 
 
 class WahaError(Exception):
-    """A WAHA call failed: `what` names the call, `status` the HTTP code (None for a network error)."""
+    """A WAHA call failed: `what` names the call, `status` the HTTP code (None for a network error), `kind` the
+    error kind otherwise (an httpx exception name, or TooLarge for media past its limit)."""
 
     def __init__(self, what: str, *, status: Optional[int] = None, kind: Optional[str] = None) -> None:
         self.what = what
         self.status = status
+        self.kind = kind
         super().__init__(f"WAHA {what}: HTTP {status}" if status is not None else f"WAHA {what}: {kind}")
 
 

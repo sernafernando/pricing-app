@@ -55,6 +55,21 @@ function useArchivo(id, { miniatura = false, activo = true } = {}) {
   return estado;
 }
 
+/** Keep Tab inside the dialog: from the last control back to the first, and the reverse with Shift+Tab. */
+function atrapar(e, caja) {
+  const controles = [...caja.querySelectorAll('button:not([disabled]), a[href]')];
+  if (!controles.length) return;
+  const primero = controles[0];
+  const ultimo = controles.at(-1);
+  if (e.shiftKey && (document.activeElement === primero || document.activeElement === caja)) {
+    e.preventDefault();
+    ultimo.focus();
+  } else if (!e.shiftKey && document.activeElement === ultimo) {
+    e.preventDefault();
+    primero.focus();
+  }
+}
+
 /** The full photo over the page: zoom, download, open in a new tab; Escape or the X closes it. */
 function Visor({ m, onCerrar }) {
   const { url, nombre, error, cargando } = useArchivo(m.id);
@@ -76,6 +91,8 @@ function Visor({ m, onCerrar }) {
         if (e.key === 'Escape') {
           e.stopPropagation();
           onCerrar();
+        } else if (e.key === 'Tab') {
+          atrapar(e, caja.current);
         }
       }}
     >
