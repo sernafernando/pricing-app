@@ -99,6 +99,11 @@ export const nombreMedia = (tipo, mimetype) => {
   return 'Archivo';
 };
 
+const PESOS = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 });
+
+/** An amount in pesos without cents: "$ 4.812.350". */
+export const pesos = (n) => PESOS.format(Math.round(n ?? 0)).replace(/\u00a0/g, ' ');
+
 export function tamano(bytes) {
   if (!bytes) return '';
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;

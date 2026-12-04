@@ -11,8 +11,8 @@ const POR_PAGINA = 50;
 
 /**
  * WhatsApp inbox (WAHA bandeja B3; owner L20-L21, artboard design/whatsapp-inbox/01): the stored chats the user may
- * read (`GET /whatsapp/chats`, `whatsapp.ver`, limited to his lines) and the selected conversation. The customer panel
- * comes in B4; replying from Pricing in B6, so the reply box is shown disabled.
+ * read (`GET /whatsapp/chats`, `whatsapp.ver`, limited to his lines), the selected conversation and its customer panel
+ * (B4). Replying from Pricing comes in B6, so the reply box is shown disabled.
  */
 export default function WhatsappBandeja() {
   const [linea, setLinea] = useState(null);
@@ -25,6 +25,7 @@ export default function WhatsappBandeja() {
   const [error, setError] = useState(null);
   const [elegido, setElegido] = useState(null);
   const [ahora] = useState(() => new Date());
+  const [refresco, setRefresco] = useState(0); // bumped after a change in the customer panel
 
   const consulta = useRef(0); // bumps on every new line / filter / search
 
@@ -49,7 +50,7 @@ export default function WhatsappBandeja() {
     return () => {
       vigente = false;
     };
-  }, [linea, filtro, buscado]);
+  }, [linea, filtro, buscado, refresco]);
 
   const mas = () => {
     setCargando(true);
@@ -86,7 +87,7 @@ export default function WhatsappBandeja() {
         ahora={ahora}
       />
       {elegido ? (
-        <Conversacion key={elegido} chatId={elegido} ahora={ahora} />
+        <Conversacion key={elegido} chatId={elegido} ahora={ahora} onCambio={() => setRefresco((n) => n + 1)} onElegir={setElegido} />
       ) : (
         <section className={`${styles.conversacion} ${styles.sinChat}`} aria-label="Conversación">
           <MessageCircle size={32} aria-hidden="true" />
