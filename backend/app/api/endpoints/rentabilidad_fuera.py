@@ -6,7 +6,7 @@ Replica la funcionalidad de rentabilidad.py pero usando datos del ERP directamen
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import text, or_, func
-from typing import List, Optional
+from typing import FrozenSet, List, Optional
 from datetime import date, datetime, timedelta
 from pydantic import BaseModel
 
@@ -17,6 +17,7 @@ from app.models.offset_individual_consumo import OffsetIndividualConsumo
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
+from app.api.endpoints.ventas_fuera_ml import alcance_sm, figuras_ocultas, visibles, y_alcance
 from app.services.marcas_visibles import filter_visible_brands
 from app.services.ventas_fuera_gbp.borrado_en_gbp import metrica_presente
 from app.services.offset_resumen_service import (
@@ -241,6 +242,8 @@ def obtener_rentabilidad_fuera(
     productos: Optional[str] = Query(None, description="Item IDs separados por |"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
+    ocultas: FrozenSet[str] = Depends(figuras_ocultas),
 ):
     """
     Obtiene métricas de rentabilidad para ventas fuera de ML agrupadas según los filtros.
@@ -271,8 +274,10 @@ def obtener_rentabilidad_fuera(
     fecha_hasta_dt = datetime.combine(fecha_hasta + timedelta(days=1), datetime.min.time())
 
     # Construir filtros SQL
-    filtros_extra = ""
     params = {"from_date": fecha_desde.isoformat(), "to_date": (fecha_hasta + timedelta(days=1)).isoformat()}
+    # metricas-vendedor-scope S2: a seller who sees only their own sales gets only their rows (the offsets' consumed
+    # limits stay company-wide: they are the brand's agreement, not a seller's figure).
+    filtros_extra = y_alcance(sm_alcance, params)
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]
@@ -581,6 +586,11 @@ def obtener_rentabilidad_fuera(
             return (float(offset.porcentaje or 0) / 100) * costo_total
         return float(offset.monto or 0)
 
+    # A seller who sees only their own sales gets a card's offset on their own units and cost too, never on the other
+    # sellers' volume of the same brand/category/product (S2).
+    alcance_offset_params: dict = {}
+    alcance_offset = y_alcance(sm_alcance, alcance_offset_params)
+
     def obtener_ventas_periodo_offset_fuera(offset, filtro_sql_extra="", filtro_params=None):
         """
         Obtiene cantidad y costo de ventas FUERA de ML para un offset,
@@ -604,13 +614,14 @@ def obtener_rentabilidad_fuera(
         FROM ventas_fuera_ml_metricas
         WHERE fecha_venta >= :periodo_inicio AND fecha_venta < :periodo_fin
             AND agregado_no_cuadra_at IS NULL
-            {filtro_sql_extra}
+            {filtro_sql_extra}{alcance_offset}
             AND {metrica_presente("ventas_fuera_ml_metricas")}
         """
 
         params = {"periodo_inicio": periodo_inicio.date().isoformat(), "periodo_fin": fecha_hasta_dt.date().isoformat()}
         if filtro_params:
             params.update(filtro_params)
+        params.update(alcance_offset_params)
 
         result = db.execute(text(query_ventas), params).first()
 
@@ -628,6 +639,16 @@ def obtener_rentabilidad_fuera(
             return "marca", offset.marca
         return "otro", "Offset"
 
+    def es_de_empresa(offset) -> bool:
+        """A fixed, limited or group offset: an agreement on the whole company's volume (its consumption has no
+        seller). A seller who sees only their own sales does not get it on their cards, fail closed (S2); per-unit and
+        %-of-cost offsets without a limit count their own units and cost (`alcance_offset`)."""
+        return (
+            offset.grupo_id in offsets_grupo_calculados
+            or offset.id in offsets_individuales_calculados
+            or (offset.tipo_offset or "monto_fijo") == "monto_fijo"
+        )
+
     def calcular_offsets_para_card(card_nombre, card_identificador, cantidad_vendida, costo_total):
         """Calcula todos los offsets aplicables a una card"""
         offset_total = 0.0
@@ -635,6 +656,8 @@ def obtener_rentabilidad_fuera(
         grupos_procesados = set()
 
         for offset in offsets:
+            if sm_alcance is not None and es_de_empresa(offset):
+                continue
             valor_offset = 0.0
             aplica = False
             nivel_offset, nombre_nivel = get_offset_nivel_nombre(offset)
@@ -854,18 +877,22 @@ def obtener_rentabilidad_fuera(
         desglose_offsets=list(desglose_totales_agrupado.values()) if desglose_totales_agrupado else None,
     )
 
-    return RentabilidadFueraResponse(
-        cards=cards,
-        totales=totales,
-        filtros_aplicados={
-            "fecha_desde": fecha_desde.isoformat(),
-            "fecha_hasta": fecha_hasta.isoformat(),
-            "marcas": lista_marcas,
-            "categorias": lista_categorias,
-            "subcategorias": lista_subcategorias,
-            "productos": lista_productos,
-            "nivel_agrupacion": nivel,
-        },
+    # Cost, ganancia $ (with its offsets) and markup % each by its own permission (metricas-vendedor-scope S3)
+    return visibles(
+        RentabilidadFueraResponse(
+            cards=cards,
+            totales=totales,
+            filtros_aplicados={
+                "fecha_desde": fecha_desde.isoformat(),
+                "fecha_hasta": fecha_hasta.isoformat(),
+                "marcas": lista_marcas,
+                "categorias": lista_categorias,
+                "subcategorias": lista_subcategorias,
+                "productos": lista_productos,
+                "nivel_agrupacion": nivel,
+            },
+        ),
+        ocultas,
     )
 
 
@@ -878,6 +905,7 @@ def buscar_productos_fuera(
     vendedor: Optional[str] = Query(None, description="Filtrar por vendedor"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Busca productos por código o descripción que tengan ventas en el período.
@@ -891,6 +919,7 @@ def buscar_productos_fuera(
         "to_date": (fecha_hasta + timedelta(days=1)).isoformat(),
         "search": search_term,
     }
+    filtros_extra += y_alcance(sm_alcance, params)  # a scoped seller's own products only (metricas-vendedor-scope S2)
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]
@@ -945,6 +974,7 @@ def obtener_filtros_disponibles_fuera(
     subcategorias: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Obtiene los valores disponibles para los filtros basado en los datos del período.
@@ -960,6 +990,7 @@ def obtener_filtros_disponibles_fuera(
     filtros_extra = ""
     # A document gone from GBP (study §7.2) offers no filter value
     base_where += " AND " + metrica_presente("ventas_fuera_ml_metricas")
+    base_where += y_alcance(sm_alcance, params)  # a scoped seller's own values only (metricas-vendedor-scope S2)
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]

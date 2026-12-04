@@ -3623,3 +3623,36 @@ describe('auditoria-stock L8: "Promo aplicada" without the promotions database',
     expect(within(stock).getByRole('button', { name: 'Sin stock ERP · 0' })).toBeInTheDocument();
   });
 });
+
+describe('the ML Side Panel extension guide (extension-descarga S4, S7)', () => {
+  const guia = () => screen.queryByRole('heading', { name: 'Extensión ML Side Panel' });
+
+  it("the extension's 'Hay una versión nueva' link (?extension=guia) opens the guide", async () => {
+    await page('/ml-publicaciones?extension=guia');
+    expect(guia()).toBeInTheDocument();
+  });
+
+  it("the header's discreet entry opens it; the page alone does not", async () => {
+    const user = userEvent.setup();
+    await page();
+    expect(guia()).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Extensión ML Side Panel' }));
+    expect(guia()).toBeInTheDocument();
+  });
+
+  it("Alt+K without the extension: the toast's 'Cómo instalarla' opens the guide", async () => {
+    const user = userEvent.setup();
+    await page();
+    await user.keyboard('{ArrowDown}{Alt>}k{/Alt}');
+    await user.click(await screen.findByRole('button', { name: 'Cómo instalarla' }));
+    expect(guia()).toBeInTheDocument();
+  });
+
+  it('the shortcuts help links to the guide', async () => {
+    const user = userEvent.setup();
+    await page();
+    await user.click(screen.getByRole('button', { name: 'Atajos de teclado' }));
+    await user.click(await screen.findByRole('button', { name: 'Descargar extensión y cómo instalarla' }));
+    expect(guia()).toBeInTheDocument();
+  });
+});

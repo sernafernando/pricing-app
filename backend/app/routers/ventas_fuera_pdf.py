@@ -11,10 +11,17 @@
   each line's product, brand, category and PM by code ("sin producto" when the code is not in productos_erp).
 - `GET /ventas-fuera-pdf/operaciones/listado` (`ventas_fuera.ver_metricas_pdf`, vpf-operaciones S2): the operations
   list like Ventas ML's: filters, totals, Costo D / Costo, markup, flags, each document's lines with their stored
-  product and manual fix. Total Gauss / markup need `ventas_fuera.ver_ganancia` (null otherwise).
+  product and manual fix. Cost, Total Gauss and markup each need their permission (`ventas_fuera.ver_costo`,
+  `ver_ganancia`, `ver_markup`; null otherwise, metricas-vendedor-scope S3), on this list, `/operaciones` and the
+  override answers alike.
 - `GET /ventas-fuera-pdf/sin-producto/resumen` (`ventas_fuera.ver_metricas_pdf`): the lines without product by cause.
 - `PUT|DELETE /ventas-fuera-pdf/lineas/{id}/override`, `POST .../override/confirmar` (`ventas_fuera.subir_pdf`,
-  S3, S4-L2): the manual fix of a line (product and / or cost per unit), kept across re-uploads.
+  S3, S4-L2): the manual fix of a line (product and / or cost per unit), kept across re-uploads. A manual cost also
+  needs `ventas.editar_costo` and `ventas_fuera.ver_costo` (`_exigir_costo`).
+
+Whose documents (metricas-vendedor-scope S2, `_alcance`): without `ventas_fuera.ver_todos_vendedores` the list,
+`/operaciones` and the "sin producto" summary hold only the user's own GBP seller's documents (403 without one); the
+upload history and load scopes need uploading or seeing every salesperson (`_exigir_historial`).
 """
 
 from __future__ import annotations
@@ -22,9 +29,10 @@ from __future__ import annotations
 import json
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -44,6 +52,7 @@ from app.services.ventas_fuera_pdf.carga import (
 )
 from app.services import ventas_costo_manual as costo_manual
 from app.services.permisos_service import PermisosService
+from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ventas_fuera_pdf import listado as listado_svc
 from app.services.ventas_fuera_pdf import overrides as overrides_svc
 from app.services.ventas_fuera_pdf.parser import ReporteInvalido, parse_detallada, parse_resumen
@@ -253,8 +262,9 @@ class LineaResponse(BaseModel):
     cantidad: Decimal
     moneda: str
     precio: Decimal
-    precio_costo: Decimal
-    precio_costo_pp: Decimal
+    # Null without `ventas_fuera.ver_costo` (metricas-vendedor-scope S3).
+    precio_costo: Optional[Decimal]
+    precio_costo_pp: Optional[Decimal]
     item_id: Optional[int] = None
     marca: Optional[str] = None
     categoria: Optional[str] = None
@@ -381,12 +391,13 @@ def historial_cargas(
     dias: int = Query(90, ge=1, le=3660),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=500),
-    _: Usuario = Depends(require_algun_permiso([PERMISO_SUBIR, PERMISO_VER])),
+    usuario: Usuario = Depends(require_algun_permiso([PERMISO_SUBIR, PERMISO_VER])),
     db: Session = Depends(get_db),
 ) -> list[CargaHistorialResponse]:
     """The uploads of the last `dias` days, newest first: who uploaded what, the salespeople imported, the figures,
     whether the upload still holds ("vigente") or later uploads replaced all of it ("reemplazada"), and its summary
     cross-check status. Uploads made before the per-upload figures existed come with them null."""
+    _exigir_historial(db, usuario)
     return [
         CargaHistorialResponse.de(item)
         for item in listar_cargas(db, empresa, vendedor, dias, limite=page_size, desplazamiento=(page - 1) * page_size)
@@ -398,11 +409,12 @@ def alcances(
     empresa: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=500),
-    _: Usuario = Depends(require_algun_permiso([PERMISO_SUBIR, PERMISO_VER])),
+    usuario: Usuario = Depends(require_algun_permiso([PERMISO_SUBIR, PERMISO_VER])),
     db: Session = Depends(get_db),
 ) -> list[AlcanceResponse]:
     """Every load scope (company + salesperson + range) with "falta el detallado" / "falta el resumen" and the
     salespeople and dates no report of the other kind covers yet (reports of other scopes cover it by parts)."""
+    _exigir_historial(db, usuario)
     return [
         AlcanceResponse.model_validate(alcance)
         for alcance in listar_alcances(db, empresa, limite=page_size, desplazamiento=(page - 1) * page_size)
@@ -417,15 +429,22 @@ def operaciones(
     vendedor: Optional[str] = Query(None, description="Nombre completo o como lo imprime GBP en el comprobante"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=500),
-    _: Usuario = Depends(require_permiso(PERMISO_VER)),
+    usuario: Usuario = Depends(require_permiso(PERMISO_VER)),
     db: Session = Depends(get_db),
-) -> list[OperacionResponse]:
+) -> Union[list[OperacionResponse], JSONResponse]:
     """Operations loaded from the PDFs in a date range, a page at a time, with each line's product by code. Lines whose code is not in
     productos_erp (or manual lines without code) come with `sin_producto` true and are never dropped."""
     if desde > hasta:
         raise api_error(422, ErrorCode.VALIDATION_ERROR, "La fecha desde no puede ser posterior a la fecha hasta")
     ops = listar_operaciones(
-        db, empresa, desde, hasta, vendedor, limite=page_size, desplazamiento=(page - 1) * page_size
+        db,
+        empresa,
+        desde,
+        hasta,
+        vendedor,
+        limite=page_size,
+        desplazamiento=(page - 1) * page_size,
+        alcance=_alcance(db, usuario),
     )
     productos = productos_por_codigo(db, {ln.codigo for op in ops for ln in op.lineas if ln.codigo})
     respuesta = []
@@ -438,7 +457,11 @@ def operaciones(
                 linea.pm_usuario_id, linea.pm_nombre = producto.pm_usuario_id, producto.pm_nombre
                 linea.sin_producto = False
         respuesta.append(item)
-    return respuesta
+    ocultas = _ocultas(db, usuario)
+    if not ocultas:
+        return respuesta
+    # The cost (`precio_costo`, `precio_costo_pp`) only with `ventas_fuera.ver_costo` (S3; the MCP's ventas_por_fuera).
+    return JSONResponse(vis.ocultar([item.model_dump(mode="json") for item in respuesta], ocultas))
 
 
 # ── The operations list and the manual fixes (vpf-operaciones S2, S3, S4-L2)
@@ -476,9 +499,9 @@ class LineaListadoResponse(SellOutListado):
     cantidad: float
     moneda: str
     precio: float
-    precio_costo: float
-    precio_costo_pdf: float
-    costo: float
+    precio_costo: Optional[float]
+    precio_costo_pdf: Optional[float]
+    costo: Optional[float]
     total_gauss: Optional[float]
     markup: Optional[float]
     item_id: Optional[int]
@@ -508,7 +531,7 @@ class OperacionListadoResponse(SellOutListado):
     recargo_financiero: float
     importe: float
     venta: float
-    costo: float
+    costo: Optional[float]
     total_gauss: Optional[float]
     markup: Optional[float]
     sin_producto_lineas: int
@@ -522,7 +545,7 @@ class TotalesListado(SellOutListado):
     lineas: int
     unidades: float
     venta: float
-    costo: float
+    costo: Optional[float]
     total_gauss: Optional[float]
     markup: Optional[float]
     sin_producto_lineas: int
@@ -563,7 +586,16 @@ class OverrideRequest(BaseModel):
 
 
 def _ver_ganancia(db: Session, usuario: Usuario) -> bool:
-    return PermisosService(db).tiene_permiso(usuario, PERMISO_GANANCIA)
+    """Whether the profit figures are computed: any of the fuera figure permissions (S3); `_ocultas` blanks the ones
+    of a permission the user lacks."""
+    permisos = PermisosService(db)
+    return any(permisos.tiene_permiso(usuario, codigo) for codigo in vis.FIGURAS)
+
+
+def _ocultas(db: Session, usuario: Usuario) -> frozenset[str]:
+    """The answer keys of the fuera figures the user cannot see (cost, ganancia, markup: `visibilidad.CLAVES`)."""
+    permisos = PermisosService(db)
+    return vis.claves(vis.faltantes(lambda codigo: permisos.tiene_permiso(usuario, codigo)))
 
 
 @router.get("/operaciones/listado", response_model=ListadoResponse)
@@ -582,13 +614,17 @@ def listado_operaciones(
     sort: Literal["fecha_desc", "fecha_asc", "importe_desc", "markup_asc"] = Query("fecha_desc"),
     usuario: Usuario = Depends(require_permiso(PERMISO_VER)),
     db: Session = Depends(get_db),
-) -> ListadoResponse:
+) -> JSONResponse:
     """The PDF operations list (S2: "like the Ventas ML operations screen"): a page of documents with their lines,
     the totals of every filtered document and the empresa / vendedor options. Money as the Métricas board: Costo D
     (precio_costo x 1.065) or Costo, Total Gauss and markup only on ARS lines with a cost; credit notes negative.
-    Total Gauss and markup come null without `ventas_fuera.ver_ganancia`."""
+    Cost, Total Gauss and markup each come null without its permission (`ventas_fuera.ver_costo`, `ver_ganancia`,
+    `ver_markup`; S3), and sorting by markup needs `ver_markup`."""
     if desde > hasta:
         raise api_error(422, ErrorCode.VALIDATION_ERROR, "La fecha desde no puede ser posterior a la fecha hasta")
+    if sort == "markup_asc" and not PermisosService(db).tiene_permiso(usuario, vis.PERMISO_MARKUP):
+        # Sorting by a hidden figure would show it (S3).
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Falta el permiso {vis.PERMISO_MARKUP}")
     filtros = listado_svc.Filtros(
         desde=desde,
         hasta=hasta,
@@ -602,26 +638,52 @@ def listado_operaciones(
         page=page,
         page_size=page_size,
         sort=sort,
+        alcance=_alcance(db, usuario),
     )
     resultado = listado_svc.listar(db, filtros, _ver_ganancia(db, usuario))
-    return ListadoResponse(**resultado.__dict__)
+    body = ListadoResponse(**resultado.__dict__).model_dump(mode="json")
+    return JSONResponse(vis.ocultar(body, _ocultas(db, usuario)))
 
 
 @router.get("/sin-producto/resumen", response_model=list[SinProductoCausa])
 def resumen_sin_producto(
     desde: Optional[date] = Query(None),
     hasta: Optional[date] = Query(None),
-    _: Usuario = Depends(require_permiso(PERMISO_VER)),
+    usuario: Usuario = Depends(require_permiso(PERMISO_VER)),
     db: Session = Depends(get_db),
 ) -> list[SinProductoCausa]:
     """Why lines have no product (S3: "explain why they exist with counts by cause"): a GBP manual line ("(Manual)"),
     a line without code no prefix resolves, or a code no product has; with their lines and sale (precio, without
     VAT), most sold first."""
-    return [SinProductoCausa(**fila) for fila in listado_svc.resumen_sin_producto(db, desde, hasta)]
+    filas = listado_svc.resumen_sin_producto(db, desde, hasta, _alcance(db, usuario))
+    return [SinProductoCausa(**fila) for fila in filas]
 
 
-def _respuesta_linea(db: Session, usuario: Usuario, linea) -> LineaListadoResponse:
-    return LineaListadoResponse(**listado_svc.linea_listado(db, linea, _ver_ganancia(db, usuario)))
+def _alcance(db: Session, usuario: Usuario) -> Optional[tuple[str, ...]]:
+    """The stored seller names the user may see (S2, `visibilidad.alcance_vendedor`; None: every seller); 403 for a
+    user who may see only their own and has no GBP seller linked."""
+    permisos = PermisosService(db)
+    try:
+        return vis.alcance_vendedor(db, usuario, lambda codigo: permisos.tiene_permiso(usuario, codigo))
+    except vis.SinVendedor as exc:
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, str(exc)) from exc
+
+
+def _exigir_historial(db: Session, usuario: Usuario) -> None:
+    """The upload history names every salesperson: an uploader's view, or one that sees every salesperson (S2)."""
+    permisos = PermisosService(db)
+    if not (
+        permisos.tiene_permiso(usuario, PERMISO_SUBIR) or permisos.tiene_permiso(usuario, vis.PERMISO_TODOS_VENDEDORES)
+    ):
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Falta el permiso {vis.PERMISO_TODOS_VENDEDORES}")
+
+
+def _respuesta_linea(db: Session, usuario: Usuario, linea) -> JSONResponse:
+    """A fixed line as the list shows it, the figures the user cannot see blanked (S3)."""
+    body = LineaListadoResponse(**listado_svc.linea_listado(db, linea, _ver_ganancia(db, usuario))).model_dump(
+        mode="json"
+    )
+    return JSONResponse(vis.ocultar(body, _ocultas(db, usuario)))
 
 
 @router.put("/lineas/{linea_id}/override", response_model=LineaListadoResponse)
@@ -630,7 +692,7 @@ def guardar_override(
     body: OverrideRequest,
     usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
     db: Session = Depends(get_db),
-) -> LineaListadoResponse:
+) -> JSONResponse:
     """Fix a line by hand (S3: "assign the real product ... and/or set the cost by hand, como hacíamos
     antiguamente"): the product (`item_id`, from productos_erp or tb_item) and / or the cost per unit typed in
     ModalEditarCosto (the line's Costo D becomes exactly that cost x cantidad). The fix is stored apart and survives
@@ -644,7 +706,7 @@ def guardar_override(
         # Always read (and lock) the fix's row first: the old cost the audit records is the one replaced.
         costo_guardado = overrides_svc.costo_manual_de(db, linea_id)
         if "costo_unitario" in cambios or costo_guardado is not None:
-            costo_manual.exigir_permiso(db, usuario)
+            _exigir_costo(db, usuario)
         linea = overrides_svc.guardar(db, linea_id, cambios, body.recordar_mapeo, usuario.id, body.motivo)
     except overrides_svc.LineaNoEncontrada as exc:
         raise api_error(404, ErrorCode.NOT_FOUND, "La línea no existe") from exc
@@ -654,12 +716,19 @@ def guardar_override(
     return _respuesta_linea(db, usuario, linea)
 
 
+def _exigir_costo(db: Session, usuario: Usuario) -> None:
+    """A manual cost: `ventas.editar_costo`, and seeing the cost (`ventas_fuera.ver_costo`, S3): the cost modal starts
+    from it, so without it saving unchanged would store a cost of 0."""
+    costo_manual.exigir_permiso(db, usuario)
+    if not PermisosService(db).tiene_permiso(usuario, vis.PERMISO_COSTO):
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Falta el permiso {vis.PERMISO_COSTO}")
+
+
 def _exigir_si_costo_manual(db: Session, usuario: Usuario, linea_id: int) -> None:
-    """Changing, removing or re-applying a fix that holds a manual cost changes the sale's cost:
-    `ventas.editar_costo`. The fix's row stays locked until the write commits, so the cost checked is the one
-    changed."""
+    """Changing, removing or re-applying a fix that holds a manual cost changes the sale's cost (`_exigir_costo`).
+    The fix's row stays locked until the write commits, so the cost checked is the one changed."""
     if overrides_svc.costo_manual_de(db, linea_id) is not None:
-        costo_manual.exigir_permiso(db, usuario)
+        _exigir_costo(db, usuario)
 
 
 @router.delete("/lineas/{linea_id}/override", response_model=LineaListadoResponse)
@@ -668,7 +737,7 @@ def quitar_override(
     motivo: Optional[str] = Query(None, max_length=costo_manual.MOTIVO_MAX),
     usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
     db: Session = Depends(get_db),
-) -> LineaListadoResponse:
+) -> JSONResponse:
     """Remove the fix: the line goes back to its automatic product and that product's ERP cost. A fix holding a manual
     cost also needs `ventas.editar_costo` and its removal is audited."""
     try:
@@ -687,7 +756,7 @@ def confirmar_override(
     motivo: Optional[str] = Query(None, max_length=costo_manual.MOTIVO_MAX),
     usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
     db: Session = Depends(get_db),
-) -> LineaListadoResponse:
+) -> JSONResponse:
     """A fix flagged 'revisar' (the PDF line changed on a re-upload): keep it for the line as it is now and apply
     it. A fix holding a manual cost also needs `ventas.editar_costo` and is audited."""
     try:

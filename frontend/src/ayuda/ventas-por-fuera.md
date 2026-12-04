@@ -2,7 +2,7 @@
 
 Área: Reportes
 Ruta: Reportes → Métricas (canal **Por fuera**), Reportes → Operaciones por Fuera y Reportes → Cargas de PDF
-Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver la ganancia pide ventas_fuera.ver_ganancia; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf; cargar, cambiar o quitar un costo a mano pide además ventas.editar_costo).
+Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver las de todos los vendedores pide ventas_fuera.ver_todos_vendedores (sin él, cada uno ve solo las de su vendedor de GBP); el costo pide ventas_fuera.ver_costo, el Total Gauss ventas_fuera.ver_ganancia y el markup ventas_fuera.ver_markup; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf; cargar, cambiar o quitar un costo a mano pide además ventas.editar_costo y ventas_fuera.ver_costo). Los mismos permisos valen en el dashboard de ventas por fuera y su pestaña de rentabilidad: cada vendedor ve y corrige solo sus ventas, y la cifra que no podés ver aparece como \*\*\*. Quien ve solo sus ventas no ve en la rentabilidad los offsets de monto fijo, con límite o de grupo (son acuerdos sobre el volumen de toda la empresa); los offsets por unidad o por % del costo se calculan sobre sus propias ventas.
 
 ## Para qué sirve
 
@@ -130,8 +130,11 @@ Volvió por un tiempo como **Reportes → Ventas por Fuera (anterior)** (`/dashb
 **Un comprobante que se borró o se rehizo en GBP, ¿sigue contando?**
 No. Cuando en GBP se borra un comprobante (por ejemplo, una factura A que se rehizo como B), nuestra copia queda guardada pero marcada como **borrada en GBP**: deja de contar en Ventas por Fuera (anterior), su Rentabilidad, la búsqueda de productos y los filtros, y tampoco aparece en Tienda Nube. Nunca se borra nada: si el comprobante vuelve a aparecer en GBP, se desmarca solo y vuelve a contar. La marca se pone en la sincronización con GBP de los últimos 7, 30 y 90 días, solo para días en los que GBP devolvió comprobantes; si en un mismo día faltaran más del 20 % de los comprobantes, no se marca nada ese día.
 
-**¿Por qué no veo el Total Gauss ni el markup?**
-Piden el permiso ventas_fuera.ver_ganancia (y en **Todo**, también ml_metricas.ver_ganancia).
+**¿Por qué veo solo mis ventas, o el aviso "Tu usuario no tiene un vendedor de GBP vinculado"?**
+Sin el permiso ventas_fuera.ver_todos_vendedores, cada usuario ve solo las ventas por fuera de su vendedor de GBP: en Métricas (Por fuera, Todo, Por vendedor y Clientes, y las llamadas y grabaciones de sus clientes), en Operaciones por fuera, en el dashboard de ventas por fuera (también la pestaña de rentabilidad), en el CSV y en el MCP, y el filtro de vendedor lo muestra solo a él. Ese vendedor se elige en **Admin > Usuarios**. Si no tiene uno vinculado, no ve ninguna venta por fuera y aparece ese aviso. El historial de cargas de PDF pide subir PDF o ver todos los vendedores.
+
+**¿Por qué no veo el costo, el Total Gauss o el markup?**
+Cada uno tiene su permiso: el costo pide ventas_fuera.ver_costo, el Total Gauss ventas_fuera.ver_ganancia y el markup ventas_fuera.ver_markup (y en **Todo**, también ml_metricas.ver_ganancia). Sin el permiso, esa columna queda vacía en la pantalla, el listado de operaciones, el CSV y el MCP, y no se puede ordenar por ella. Quien veía la ganancia antes los tiene a los tres.
 
 **¿Por qué no veo Subir PDF de ventas?**
 Pide el permiso ventas_fuera.subir_pdf.

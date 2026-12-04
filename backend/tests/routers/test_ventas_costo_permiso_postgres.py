@@ -80,8 +80,10 @@ def _client(engine: Engine, permisos: set[str], usuario_id: int = 7) -> TestClie
 
     app.dependency_overrides[get_db] = db
     app.dependency_overrides[get_async_db] = db
+    # Every seller's sales and their cost: whose sale (S2) and seeing the cost (S3) have their own tests.
+    vistas = {"ventas_fuera.ver_todos_vendedores", "ventas_fuera.ver_costo"}
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
-        id=usuario_id, es_superadmin=False, _permisos_cache=permisos
+        id=usuario_id, es_superadmin=False, _permisos_cache=permisos | vistas
     )
     return TestClient(app)
 

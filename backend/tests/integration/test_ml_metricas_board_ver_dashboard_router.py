@@ -132,7 +132,7 @@ class TestProfitViewMirrorsTheOldDashboard:
         assert "ml_metricas.ver_ganancia" in resp.text
 
     def test_todo_margin_needs_both_channels_profit(self, client, admin_auth_headers, rol_admin, db):
-        _grant(db, rol_admin, VER_DASHBOARD, GANANCIA_DASHBOARD, FUERA)
+        _grant(db, rol_admin, VER_DASHBOARD, GANANCIA_DASHBOARD, FUERA, "ventas_fuera.ver_todos_vendedores")
         db.commit()
         body = _board(client, admin_auth_headers, canal="todo")
         assert body["can_see_margin"] is False

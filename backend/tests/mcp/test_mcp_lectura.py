@@ -248,11 +248,18 @@ def _sample_arguments(clave: str) -> dict:
 
 
 @pytest.mark.parametrize("clave", sorted(lectura.LECTURA))
-def test_every_real_entry_opens_with_its_screen_permission(clave, mcp_client, mcp_user, rol_admin, grant_permiso):
+def test_every_real_entry_opens_with_its_screen_permission(clave, mcp_client, mcp_user, rol_admin, grant_permiso, db):
     # The other half of the matrix: a wrong or misspelled permiso_ui (or one weaker than the endpoint's own check)
     # would leave the entry unusable for the very people whose screen shows it.
     for codigo in (*lectura.LECTURA[clave].permiso_ui[:1], *lectura.LECTURA[clave].requiere):
         grant_permiso(rol_admin, codigo)
+    if clave == "ventas_fuera_pdf_sin_producto_resumen":
+        from app.models.tb_salesman import TBSalesman
+
+        # The screen scopes this endpoint to the connected user's linked GBP seller.
+        db.add(TBSalesman(comp_id=1, sm_id=123, sm_name="MCP test seller"))
+        mcp_user.sm_id = 123
+        db.flush()
     conn = connect(mcp_client, mcp_user)
 
     result = call_tool(
@@ -330,6 +337,68 @@ def test_compras_pedidos_answers_like_the_screen(mcp_client, mcp_user, rol_admin
     data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "compras_pedidos"}))
 
     assert data == pantalla.json()
+
+
+@pytest.mark.parametrize("buscar", ["ordenes de compra pendientes", "OC por recibir", "péndientes warehouse"])
+def test_catalog_finds_purchase_orders_pending_receipt(mcp_client, mcp_user, rol_admin, grant_permiso, buscar) -> None:
+    grant_permiso(rol_admin, "administracion.ver_ordenes_compra")
+    conn = connect(mcp_client, mcp_user)
+    catalog = _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {"buscar": buscar}))
+    entry = next((row for row in catalog["endpoints"] if row["endpoint"] == "compras_pedidos"), None)
+    assert entry is not None
+    assert "tipo=mercaderia" in entry["descripcion"]
+    assert "estado=pagado,en_cuenta_corriente" in entry["descripcion"]
+
+
+def test_pending_purchase_orders_use_warehouse_screen_filters(
+    mcp_client, mcp_user, rol_admin, grant_permiso, db
+) -> None:
+    from app.models.empresa import Empresa
+    from app.models.pedido_compra import PedidoCompra
+    from app.models.proveedor import Proveedor
+    from tests.mcp.conftest import app_login
+
+    empresa = Empresa(nombre="Test warehouse")
+    proveedor = Proveedor(nombre="Test supplier")
+    db.add_all([empresa, proveedor])
+    db.flush()
+    for index, (tipo, estado) in enumerate(
+        [
+            ("mercaderia", "pagado"),
+            ("mercaderia", "en_cuenta_corriente"),
+            ("mercaderia", "recibido"),
+            ("servicio", "pagado"),
+        ],
+        start=1,
+    ):
+        db.add(
+            PedidoCompra(
+                numero=f"P-TEST-{index}",
+                tipo=tipo,
+                estado=estado,
+                monto=100,
+                moneda="ARS",
+                empresa_id=empresa.id,
+                proveedor_id=proveedor.id,
+                creado_por_id=mcp_user.id,
+            )
+        )
+    db.flush()
+    grant_permiso(rol_admin, "administracion.ver_ordenes_compra")
+    conn = connect(mcp_client, mcp_user)
+    filters = {"tipo": "mercaderia", "estado": "pagado,en_cuenta_corriente"}
+    screen = mcp_client.get(
+        "/api/administracion/compras/pedidos",
+        params={**filters, "page_size": tools.DEFAULT_PAGE},
+        headers=app_login(mcp_client, mcp_user),
+    )
+    assert screen.status_code == 200, screen.text
+    result = call_tool(
+        mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "compras_pedidos", "argumentos": filters}
+    )
+    data = _json(result)
+    assert data == screen.json()
+    assert {row["numero"] for row in data["items"]} == {"P-TEST-1", "P-TEST-2"}
 
 
 # ---------------------------------------------------------------- Productos y precios (slice 3)
@@ -589,7 +658,20 @@ def test_every_tickets_entry_has_the_gates_of_its_screen():
     assert not [p for p in GETS if p.startswith("/api/tickets/") and _pendiente(p)]
 
 
-def test_tickets_list_answers_like_the_screen(mcp_client, mcp_user, rol_admin, grant_permiso):
+@pytest.fixture
+def mcp_ticket_scope(db, mcp_user) -> tuple[int, int]:
+    from app.tickets.models.sector_usuario import SectorUsuario
+    from tests.tickets.test_board_endpoint import _make_ticket, _make_workflow
+
+    sector, _, states, kind, _ = _make_workflow(db)
+    other_sector, _, other_states, other_kind, creator = _make_workflow(db)
+    db.add(SectorUsuario(sector_id=sector.id, usuario_id=mcp_user.id, activo=True))
+    visible = _make_ticket(db, sector, kind, states[0], creator)
+    hidden = _make_ticket(db, other_sector, other_kind, other_states[0], creator)
+    return visible.id, hidden.id
+
+
+def test_tickets_list_answers_like_the_screen(mcp_client, mcp_user, rol_admin, grant_permiso, mcp_ticket_scope) -> None:
     # The backend scopes which tickets a user sees; the MCP returns exactly that scope.
     from tests.mcp.conftest import app_login
 
@@ -603,6 +685,50 @@ def test_tickets_list_answers_like_the_screen(mcp_client, mcp_user, rol_admin, g
     data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "tickets_tickets"}))
 
     assert data == pantalla.json()
+    visible, hidden = mcp_ticket_scope
+    ids = {ticket["id"] for ticket in data["items"]}
+    assert visible in ids and hidden not in ids
+
+
+TICKET_ID_ENTRIES = [
+    pytest.param(key, entry, id=key)
+    for key, entry in lectura.LECTURA.items()
+    if entry.modulo == "Tickets" and "{ticket_id}" in entry.path
+]
+
+
+@pytest.mark.parametrize("key,entry", TICKET_ID_ENTRIES)
+def test_mcp_per_ticket_entries_share_screen_visibility(
+    mcp_client, mcp_user, rol_admin, grant_permiso, mcp_ticket_scope, key: str, entry: lectura.Entrada
+) -> None:
+    from tests.mcp.conftest import app_login
+
+    grant_permiso(rol_admin, "tickets.ver")
+    for permiso in entry.requiere:
+        grant_permiso(rol_admin, permiso)
+    conn = connect(mcp_client, mcp_user)
+    headers = app_login(mcp_client, mcp_user)
+    visible_id, hidden_id = mcp_ticket_scope
+
+    def call(ticket_id: int) -> tuple:
+        screen = mcp_client.get(entry.path.format(ticket_id=ticket_id), headers=headers)
+        mcp = call_tool(
+            mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": key, "argumentos": {"ticket_id": ticket_id}}
+        )
+        return screen, mcp
+
+    visible_screen, visible_mcp = call(visible_id)
+    assert visible_screen.status_code == 200
+    assert _json(visible_mcp) == visible_screen.json()
+
+    for ticket_id in (hidden_id, max(visible_id, hidden_id) + 1):
+        screen, mcp = call(ticket_id)
+        # Both cases echo the supplied ID in the same generic 404, never ticket data.
+        expected = f"Ticket {ticket_id} no encontrado"
+        assert screen.status_code == 404
+        assert screen.json()["error"] == {"code": "NOT_FOUND", "message": expected}
+        assert mcp["isError"] is True
+        assert tool_text(mcp) == f"No encontrado: {expected}"
 
 
 # ---------------------------------------------------------------- RRHH (owner allowed, own permissions)

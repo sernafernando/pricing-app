@@ -14,6 +14,8 @@ from tests.integration.test_ml_metricas_board_router import _grant
 
 URL = "/api/ml-metricas/board/clientes/llamadas"
 FUERA = "ventas_fuera.ver_metricas_pdf"
+# Every salesperson's customers (metricas-vendedor-scope S2); the seller scope has its own tests.
+TODOS = "ventas_fuera.ver_todos_vendedores"
 
 
 @pytest.fixture()
@@ -56,7 +58,7 @@ def test_the_ml_permission_alone_never_reads_calls(client, admin_auth_headers, d
 @pytest.mark.parametrize("canal", ["fuera", "todo"])
 def test_tplink_solo_never_reads_calls(client, admin_auth_headers, db, rol_admin, canal):
     # Like the Clientes view: tplink.solo is 403 on por fuera even with the fuera permission.
-    _grant(db, rol_admin, FUERA, "ml_metricas.ver", "tplink.solo")
+    _grant(db, rol_admin, FUERA, TODOS, "ml_metricas.ver", "tplink.solo")
     db.commit()
     resp = client.get(URL, params={"canal": canal, "cliente": "c:100"}, headers=admin_auth_headers)
     assert resp.status_code == 403
@@ -65,7 +67,7 @@ def test_tplink_solo_never_reads_calls(client, admin_auth_headers, db, rol_admin
 
 @pytest.mark.usefixtures("cliente_con_llamada")
 def test_the_calls_and_last_contact_of_a_customer(client, admin_auth_headers, db, rol_admin, monkeypatch):
-    _grant(db, rol_admin, FUERA)
+    _grant(db, rol_admin, FUERA, TODOS)
     monkeypatch.setattr(ml_metricas, "_hoy_contacto", lambda: datetime(2026, 12, 5).date())
 
     resp = client.get(URL, params={"canal": "fuera", "cliente": "c:100"}, headers=admin_auth_headers)
@@ -94,7 +96,7 @@ VACIO = {"llamadas": [], "ultimo_contacto": None, "ultimo_contacto_canal": None,
 @pytest.mark.usefixtures("cliente_con_llamada")
 def test_a_pm_without_the_customer_in_scope_sees_no_calls(client, admin_auth_headers, db, rol_admin, monkeypatch):
     # Same PM visibility as /board/clientes/compras: a scoped PM whose brands the customer never bought sees nothing.
-    _grant(db, rol_admin, FUERA)
+    _grant(db, rol_admin, FUERA, TODOS)
     monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [("MARCAX", "CATX")])
     vistos: list = []
 
@@ -115,7 +117,7 @@ def test_a_pm_without_the_customer_in_scope_sees_no_calls(client, admin_auth_hea
 @pytest.mark.usefixtures("cliente_con_llamada")
 def test_a_pm_with_an_empty_scope_sees_no_calls(client, admin_auth_headers, db, rol_admin, monkeypatch):
     # The real Board query over the whole history, failing closed on an empty scope.
-    _grant(db, rol_admin, FUERA)
+    _grant(db, rol_admin, FUERA, TODOS)
     monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [])
     resp = client.get(URL, params={"canal": "fuera", "cliente": "c:100"}, headers=admin_auth_headers)
     assert resp.status_code == 200
@@ -124,7 +126,7 @@ def test_a_pm_with_an_empty_scope_sees_no_calls(client, admin_auth_headers, db, 
 
 @pytest.mark.usefixtures("cliente_con_llamada")
 def test_a_pm_with_the_customer_in_scope_sees_its_calls(client, admin_auth_headers, db, rol_admin, monkeypatch):
-    _grant(db, rol_admin, FUERA)
+    _grant(db, rol_admin, FUERA, TODOS)
     monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [("MARCAX", "CATX")])
     monkeypatch.setattr(ml_metricas.board.Board, "fuera_compras_cliente", lambda self, cliente: [object()])
 
@@ -136,7 +138,7 @@ def test_a_pm_with_the_customer_in_scope_sees_its_calls(client, admin_auth_heade
 
 @pytest.mark.parametrize("cliente", ["n:CONSUMIDOR", "c:abc"])
 def test_a_customer_without_a_gbp_code_has_no_calls(client, admin_auth_headers, db, rol_admin, cliente):
-    _grant(db, rol_admin, FUERA)
+    _grant(db, rol_admin, FUERA, TODOS)
     resp = client.get(URL, params={"canal": "fuera", "cliente": cliente}, headers=admin_auth_headers)
     assert resp.status_code == 200
     assert resp.json() == {

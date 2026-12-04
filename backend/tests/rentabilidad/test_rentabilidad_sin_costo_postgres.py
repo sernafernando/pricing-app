@@ -120,6 +120,8 @@ def _user() -> Usuario:
 
 def _fuera(db: Session):
     return obtener_rentabilidad_fuera(
+        sm_alcance=None,
+        ocultas=frozenset(),
         fecha_desde=DESDE,
         fecha_hasta=HASTA,
         sucursal=None,
@@ -332,7 +334,14 @@ def test_fuera_rows_flagged_as_not_adding_up_are_left_out(db: Session) -> None:
 
     assert _figures(_card(_fuera(db), "ACME")) == before
     found = buscar_productos_fuera(
-        q="NOCUADRA", fecha_desde=DESDE, fecha_hasta=HASTA, sucursal=None, vendedor=None, db=db, current_user=_user()
+        sm_alcance=None,
+        q="NOCUADRA",
+        fecha_desde=DESDE,
+        fecha_hasta=HASTA,
+        sucursal=None,
+        vendedor=None,
+        db=db,
+        current_user=_user(),
     )
     assert found == []
 
@@ -351,6 +360,7 @@ def test_fuera_filter_options_do_not_offer_values_that_only_flagged_rows_hold(db
     db.commit()
 
     filtros = obtener_filtros_disponibles_fuera(
+        sm_alcance=None,
         fecha_desde=DESDE,
         fecha_hasta=HASTA,
         sucursal=None,

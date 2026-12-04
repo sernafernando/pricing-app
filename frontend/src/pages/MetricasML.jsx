@@ -58,6 +58,7 @@ import {
   formatPdfStamp,
   margenBasePermitido,
   margenPermitido,
+  figurasOcultas,
 } from '../utils/metricasMlCanal';
 import { ivaAplica, ivaLabel, ivaSortKey, ivaSubRows, ivaView } from '../utils/metricasMlIva';
 import {
@@ -325,6 +326,10 @@ export default function MetricasML() {
   const canal = canalInicial(canalElegido, canales);
   const esFuera = canal === 'fuera';
   const esMl = canal === 'ml';
+  // The Por fuera figures the user lacks (fuera and todo): their columns, KPIs, sorts and Publicidad stay out.
+  const ocultas = useMemo(() => figurasOcultas(canal, tienePermiso), [canal, tienePermiso]);
+  // "Restar publicidad" moves Total Gauss: in todo it needs the por fuera ganancia too (the API answers 403).
+  const adsPermitido = puedeVerGanancia && !esFuera && !ocultas.has('total_gauss');
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
@@ -344,6 +349,8 @@ export default function MetricasML() {
   // A 422 (a period or filter the board refuses) is the operator's to fix:
   // its message is shown as is, never the generic "error al cargar".
   const [rejectedMessage, setRejectedMessage] = useState(null);
+  // The backend's reason for a 403 (e.g. a seller with no GBP seller linked, metricas-vendedor-scope S2).
+  const [forbiddenMessage, setForbiddenMessage] = useState(null);
   const [expanded, setExpanded] = useState(() => new Set());
   // What each open row opened into, by node id (the path of keys down to it, so
   // the same key under two parents is two nodes): a product's publications or
@@ -389,7 +396,7 @@ export default function MetricasML() {
         vendedores,
       }),
       // Publicidad and Costos TP are ML's: Por fuera has neither.
-      ...adsRequestParams(puedeVerGanancia && !esFuera ? publicidad : 'off'),
+      ...adsRequestParams(adsPermitido ? publicidad : 'off'),
       ...tpRequestParams(tpSolo || (puedeVerGanancia && costosTp && !esFuera)),
     }),
     [
@@ -413,6 +420,7 @@ export default function MetricasML() {
       publicidad,
       costosTp,
       puedeVerGanancia,
+      adsPermitido,
       tpSolo,
       canal,
       costo,
@@ -551,6 +559,9 @@ export default function MetricasML() {
 
   // A Total Gauss sort picked before `tplink.solo` arrived is a Total TP sort from then on: the stored key follows,
   // so the Total TP header's click flips the direction instead of starting over (set during render, no stale commit).
+  // A sort by a figure the user cannot see on this channel (a link, or a switch to todo) is the default one: the API
+  // answers 403 to it.
+  if (ocultas.has(sort.key)) setSort(defaultSortFor(groupBy === 'publication' ? 'product' : groupBy));
   const normalizedSortKey = tpSoloSortKey(sort.key, tpSolo);
   if (normalizedSortKey !== sort.key) setSort({ ...sort, key: normalizedSortKey });
   const sortKey = normalizedSortKey;
@@ -595,6 +606,8 @@ export default function MetricasML() {
         setRejectedMessage(data?.error?.message || data?.detail || PERIOD_LIMIT_MESSAGE);
         setErrorKind('rejected');
       } else {
+        const detail = err?.response?.data?.detail;
+        setForbiddenMessage(status === 403 && typeof detail === 'string' ? detail : null);
         setErrorKind(status === 403 ? 'forbidden' : 'generic');
       }
       setBoard(null);
@@ -771,6 +784,7 @@ export default function MetricasML() {
   // `canSeeMargin`: Total Gauss and markup (the base margin); `margenCompleto`: the rest of the profit view.
   const canSeeMargin = Boolean(board?.can_see_margin) && (esMl || margenBasePermitido(canal, tienePermiso));
   const margenCompleto = canSeeMargin && (tpSolo || margenPermitido(canal, tienePermiso));
+  // Por fuera's figures the user lacks (S3): their columns, sorts, cards and the markup alert go.
   // `kpis.ads` exists only while the board subtracts ads.
   const ads = board?.kpis?.ads ?? null;
   const adsOn = margenCompleto && ads !== null;
@@ -779,10 +793,11 @@ export default function MetricasML() {
   // The KPI cards (and the ads block) the viewer hid, from the "Indicadores" picker; numbers and requests never change.
   // Total Gauss and markup are always in the picker; its TP, sell out and ads cards need the whole profit view.
   const kpiOptions = useMemo(
-    () => metricasKpiOptions(board?.kpis, { canSeeMargin: margenCompleto, groupBy, tpSolo }),
-    [board?.kpis, margenCompleto, groupBy, tpSolo],
+    () => metricasKpiOptions(board?.kpis, { canSeeMargin: margenCompleto, groupBy, tpSolo }).filter((option) => !ocultas.has(option.id)),
+    [board?.kpis, margenCompleto, groupBy, tpSolo, ocultas],
   );
   const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('metricas-ml.kpis-ocultos', kpiOptions);
+  const kpiVisibleFigura = (id) => kpiVisible(id) && !ocultas.has(id);
   // "Filas finas": the board's Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('metricas-ml.filas-finas');
   const periodLabel = PERIOD_LABELS[range.filtro] || 'período';
@@ -790,8 +805,10 @@ export default function MetricasML() {
   const columnDefs = useMemo(
     // `null` while Por fuera's VAT choice is unknown: the header names neither until the layout answers.
     () =>
-      buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva: esperaIva ? null : conIva }),
-    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva],
+      buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva: esperaIva ? null : conIva }).filter(
+        (col) => !ocultas.has(col.id),
+      ),
+    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva, ocultas],
   );
   // The saved layout over the board's columns: the picker lists them by header group and moves them like Publicaciones
   // ML's (L75): a group as a block, a column only inside its group, so the header groups keep their columns together.
@@ -871,8 +888,8 @@ export default function MetricasML() {
     setResumen(RESUMEN_CLIENTES);
   };
   const resumenVendedores =
-    (porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} onVendedor={verClientes} />) ||
-    (vista === RESUMEN_CLIENTES && <ClientesResumen params={filterParams} costo={costo} conIva={conIva} />);
+    (porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} onVendedor={verClientes} ocultas={ocultas} />) ||
+    (vista === RESUMEN_CLIENTES && <ClientesResumen params={filterParams} costo={costo} conIva={conIva} ocultas={ocultas} />);
   const groupControl = (
     <SegmentedControl
       label="Agrupar por"
@@ -884,7 +901,7 @@ export default function MetricasML() {
   const dimensionControl = groupBy === 'group' && (
     <SegmentedControl label="Dimensión" options={dimensionOptions} value={shownDimension} onChange={withReset(setDimension)} />
   );
-  const adsControl = puedeVerGanancia && !esFuera && (
+  const adsControl = adsPermitido && (
     <AdsModeControl
       value={publicidad}
       onChange={withReset(setPublicidad)}
@@ -1042,13 +1059,12 @@ export default function MetricasML() {
           options={facets?.vendedores ?? []}
           counts={facets?.vendedor_documentos}
           value={vendedores}
-          variant={esFuera ? 'chips' : 'select'}
           onChange={withReset(setVendedores)}
         />
       </div>
     </>
   );
-  const alertChips = alertsOf(canal).filter((alert) => !alert.margin || margenCompleto).map(({ value, label, icon, tone }) => {
+  const alertChips = alertsOf(canal).filter((alert) => !alert.margin || (margenCompleto && !ocultas.has('markup'))).map(({ value, label, icon, tone }) => {
     const Icon = icon;
     const active = alerts.includes(value);
     const count = facets?.alerts?.[value];
@@ -1072,7 +1088,7 @@ export default function MetricasML() {
     <>
       {errorKind === 'forbidden' && (
         <div className={styles.errorBar}>
-          <ShieldAlert size={16} /> No tenés permiso para ver Métricas.
+          <ShieldAlert size={16} /> {forbiddenMessage || 'No tenés permiso para ver Métricas.'}
         </div>
       )}
       {errorKind === 'rejected' && (
@@ -1178,13 +1194,13 @@ export default function MetricasML() {
         filterCount={filterCount}
         onOpenFilters={() => setFiltersOpen(true)}
         filterSheet={filterSheet}
-        sortOptions={phoneSortOptions({ canSeeMargin: margenCompleto, tpOn, tpSolo })}
+        sortOptions={phoneSortOptions({ canSeeMargin: margenCompleto, tpOn, tpSolo }).filter((option) => !ocultas.has(option.value))}
         sort={{ key: sortKey, desc: sort.desc }}
         onSortChange={withReset(setSort)}
         actions={actions}
         kpis={shownBoard?.kpis}
         grossLabel={ivaAplica(canal) ? `Facturado ${ivaLabel(conIva)}` : undefined}
-        kpiVisible={kpiVisible}
+        kpiVisible={kpiVisibleFigura}
         canSeeMargin={canSeeMargin}
         tpOn={tpOn}
         tpSolo={tpSolo}
@@ -1406,7 +1422,7 @@ export default function MetricasML() {
         groupBy={groupBy}
         loading={loading}
         tpSolo={tpSolo}
-        isVisible={kpiVisible}
+        isVisible={kpiVisibleFigura}
         canal={canal}
         costo={costo}
         conIva={conIva}
@@ -1417,7 +1433,7 @@ export default function MetricasML() {
       {/* The shipping types are ML's: none por fuera, the ML sales only on Todo. */}
       {!esFuera && <MetricasEnviosPanel params={filterParams} note={esMl ? null : '· solo ventas ML'} />}
 
-      {adsOn && kpiVisible('ads') && <AdsKpiBlock ads={ads} />}
+      {adsOn && kpiVisibleFigura('ads') && <AdsKpiBlock ads={ads} />}
 
       {vistaControl && <div className={styles.vistaBar}>{vistaControl}</div>}
 

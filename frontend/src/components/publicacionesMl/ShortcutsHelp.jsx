@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { Puzzle } from 'lucide-react';
 import ModalTesla from '../ModalTesla';
 import styles from './ShortcutsHelp.module.css';
 import { HELP_CLASS } from './usePublicacionesMLKeyboard';
@@ -130,8 +131,11 @@ function Group({ title, entries, unbroken = false }) {
   );
 }
 
-/** The keyboard shortcuts and the search operators of Publicaciones ML, opened with `?` or the header's button. */
-export default function ShortcutsHelp({ onClose }) {
+/**
+ * The keyboard shortcuts and the search operators of Publicaciones ML, opened with `?` or the header's button. The panel
+ * shortcuts need the ML Side Panel extension: the footer opens its install guide (`onAbrirExtension`).
+ */
+export default function ShortcutsHelp({ onClose, onAbrirExtension }) {
   return (
     <ModalTesla
       isOpen
@@ -140,6 +144,17 @@ export default function ShortcutsHelp({ onClose }) {
       size="full"
       className={`${HELP_CLASS} ${styles.modal}`}
       bodyClassName="compact"
+      footer={
+        onAbrirExtension && (
+          <p className={styles.extension}>
+            Alt+clic, Mayús+clic y Alt+K abren el panel lateral de la extensión ML Side Panel.{' '}
+            <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={onAbrirExtension}>
+              <Puzzle size={14} aria-hidden="true" />
+              Descargar extensión y cómo instalarla
+            </button>
+          </p>
+        )
+      }
     >
       <div className={styles.groups}>
         {GROUPS.map((group) => (

@@ -10,6 +10,7 @@ import {
   formatPdfStamp,
   formatPorTipo,
   margenPermitido,
+  figurasOcultas,
 } from './metricasMlCanal';
 import { defaultView, readMetricasUrl, writeMetricasUrl } from './metricasMlUrl';
 import { buildMetricasMLParams } from './metricasMlParams';
@@ -67,6 +68,27 @@ describe('margenPermitido (S6)', () => {
     expect([margenPermitido('ml', ml), margenPermitido('fuera', ml), margenPermitido('todo', ml)]).toEqual([true, false, false]);
     expect([margenPermitido('ml', fuera), margenPermitido('fuera', fuera), margenPermitido('todo', fuera)]).toEqual([false, true, false]);
     expect(margenPermitido('todo', ambos)).toBe(true);
+  });
+});
+
+describe('figurasOcultas (metricas-vendedor-scope S3)', () => {
+  it('Por fuera and Todo hide the columns, sorts and cards of each missing figure permission; ML hides none', () => {
+    const soloMarkup = conPermisos('ml_metricas.ver_ganancia', 'ventas_fuera.ver_markup');
+    expect(figurasOcultas('ml', soloMarkup).size).toBe(0);
+    for (const canal of ['fuera', 'todo']) {
+      const ocultas = figurasOcultas(canal, soloMarkup);
+      for (const id of ['costo', 'costo_canal', 'costo_si', 'total_gauss', 'sell_out', 'total_gauss_sell', 'sell_in_out', 'ads_cost', 'ads']) {
+        expect(ocultas.has(id)).toBe(true);
+      }
+      for (const id of ['markup', 'markup_delta', 'markup_sell']) expect(ocultas.has(id)).toBe(false);
+    }
+  });
+
+  it('any one figure permission opens the Por fuera profit view (the rest are hidden by figurasOcultas)', () => {
+    for (const codigo of ['ventas_fuera.ver_costo', 'ventas_fuera.ver_ganancia', 'ventas_fuera.ver_markup']) {
+      expect(margenPermitido('fuera', conPermisos(codigo))).toBe(true);
+      expect(margenPermitido('todo', conPermisos('ml_metricas.ver_ganancia', codigo))).toBe(true);
+    }
   });
 });
 

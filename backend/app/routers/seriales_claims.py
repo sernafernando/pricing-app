@@ -11,7 +11,7 @@ from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, computed_field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,7 @@ from app.routers.seriales_shared import (
     ML_WEBHOOK_RENDER_URL,
     _HTTPX_TIMEOUT,
 )
+from app.services.adjuntos_firmados import url_adjunto_reclamo
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,19 @@ class ClaimMessageResponse(BaseModel):
     ml_date_created: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def attachment_urls(self) -> dict[str, str]:
+        """Signed, short-lived proxy URL per attachment file name (the <img> sends no login); unsafe names get none."""
+        urls: dict[str, str] = {}
+        for att in self.attachments or []:
+            # Same key as the frontend: `filename`, else `original_filename`.
+            filename = (att.get("filename") or att.get("original_filename")) if isinstance(att, dict) else None
+            url = url_adjunto_reclamo(self.claim_id, filename)
+            if url:
+                urls[filename] = url
+        return urls
 
 
 # =============================================================================

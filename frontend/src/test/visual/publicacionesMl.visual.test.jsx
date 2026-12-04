@@ -1394,12 +1394,12 @@ describe('Publicaciones ML Producto view (visual)', () => {
     }
 
     for (const { width, height } of VIEWPORTS) {
-      it(`${width}x${height} ${theme}: the product panel's Cambios tab lists the app's changes inside the panel`, async () => {
+      it(`${width}x${height} ${theme}: the product panel's Auditoría tab lists the app's changes inside the panel`, async () => {
         const screen = await renderProducts({ width, height, theme });
         await openProductResumen(screen);
         const aside = screen.getByRole('complementary', { name: 'Detalle del producto' });
-        await aside.getByRole('tab', { name: 'Cambios' }).click();
-        await expect.element(aside.getByText('Precio Clásica')).toBeVisible();
+        await aside.getByRole('tab', { name: 'Auditoría' }).click();
+        await expect.element(aside.getByRole('heading', { name: 'Precio Clásica' }).first()).toBeVisible();
         const panel = document.querySelector('[data-split-panel]');
         expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
         expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
@@ -1764,7 +1764,7 @@ describe('Publicaciones ML Producto view (visual)', () => {
           expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
           expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
           const tabs = [...panel.querySelectorAll('[role="tab"]')];
-          expect(tabs.map((tab) => tab.textContent)).toEqual(['Precios', 'Resumen', 'Ficha', 'Promos', 'PxQ', 'Cambios']);
+          expect(tabs.map((tab) => tab.textContent)).toEqual(['Precios', 'Resumen', 'Ficha', 'Promos', 'PxQ', 'Auditoría']);
           for (const tab of tabs) expect(rect(tab).right).toBeLessThanOrEqual(box.right + 0.5);
           expect(panel.textContent).not.toContain('Cifras');
           if (PRODUCT_SHOTS_DIR) await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/product-precios-${width}-${theme}.png` });

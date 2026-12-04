@@ -188,7 +188,7 @@ describe('Tienda new view: row panel', () => {
     await abrir();
 
     expect(within(panel()).getByRole('heading', { name: PRIMERO.descripcion })).toBeInTheDocument();
-    expect(tabs()).toEqual(['Precios', 'Producto', 'Stock y compras', 'Historial', 'Acciones', 'Publicaciones ML']);
+    expect(tabs()).toEqual(['Precios', 'Producto', 'Stock y compras', 'Auditoría', 'Acciones', 'Publicaciones ML']);
     expect(within(panel()).getByRole('tab', { name: 'Precios' })).toHaveAttribute('aria-selected', 'true');
     expect(fila(PRIMERO)).toHaveAttribute('data-selected');
   });
@@ -338,14 +338,17 @@ describe('Tienda new view: row panel', () => {
     await waitFor(() => expect(cuerpo()).toHaveTextContent('No hay compras registradas para este producto.'));
   });
 
-  it('Historial lists the product\'s changes from the same audit endpoint', async () => {
+  it('Auditoría lists the product\'s changes from the same audit endpoint, paged, only once the tab opens', async () => {
     await renderTienda();
     await abrir();
-    await pestaña('Historial');
+    expect(api.get).not.toHaveBeenCalledWith('/productos/1/auditoria', expect.anything());
 
-    await waitFor(() => expect(within(cuerpo()).getByText('Ana Pricing')).toBeInTheDocument());
-    expect(api.get).toHaveBeenCalledWith('/productos/1/auditoria');
-    expect(cuerpo()).toHaveTextContent('✅ Activar Rebate');
+    await pestaña('Auditoría');
+
+    await waitFor(() => expect(within(cuerpo()).getByText(/Ana Pricing/)).toBeInTheDocument());
+    expect(api.get).toHaveBeenCalledWith('/productos/1/auditoria', { params: { limit: 51, offset: 0 } });
+    expect(within(cuerpo()).getByRole('article')).toHaveTextContent('Activar rebate');
+    expect(within(cuerpo()).getByText('Participa rebate').closest('[data-line]')).toHaveTextContent(/No\s*→\s*Sí/);
   });
 
   it('Acciones holds today\'s buttons with the same handlers', async () => {

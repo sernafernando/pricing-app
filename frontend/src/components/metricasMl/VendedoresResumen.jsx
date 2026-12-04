@@ -26,7 +26,7 @@ function Clientes({ row }) {
 // The Venta the page's "Con IVA" switch shows (metricas-fuera-iva: without VAT by default).
 const ventaKey = (conIva) => (conIva ? 'ventas_con_iva' : 'ventas_sin_iva');
 
-function columnas(costo, conGanancia, conIva) {
+function columnas(costo, figuras, conIva) {
   const venta = ventaKey(conIva);
   const numero = (key, header, render) => ({ key, header, sortable: true, align: 'right', fit: true, render });
   return [
@@ -41,13 +41,10 @@ function columnas(costo, conGanancia, conIva) {
     numero('unidades', 'Unidades', (row) => formatUnits(row.unidades)),
     numero('clientes', 'Clientes', (row) => <Clientes row={row} />),
     numero(venta, conIva ? 'Venta con IVA' : 'Venta sin IVA', (row) => money(row[venta])),
-    ...(conGanancia
-      ? [
-          numero('costo', `Costo (${COSTO_LABELS[costo] ?? costo})`, (row) => money(row.costo)),
-          numero('total_gauss', 'Total Gauss', (row) => money(row.total_gauss)),
-          numero('markup_pct', 'Markup', (row) => formatPct(row.markup_pct)),
-        ]
-      : []),
+    // Each figure only when the backend sends it (its own permission, metricas-vendedor-scope S3).
+    ...(figuras.costo ? [numero('costo', `Costo (${COSTO_LABELS[costo] ?? costo})`, (row) => money(row.costo))] : []),
+    ...(figuras.total_gauss ? [numero('total_gauss', 'Total Gauss', (row) => money(row.total_gauss))] : []),
+    ...(figuras.markup_pct ? [numero('markup_pct', 'Markup', (row) => formatPct(row.markup_pct))] : []),
   ];
 }
 
@@ -69,7 +66,9 @@ function ordenar(rows, sort) {
  * page's "Con IVA" switch (`conIva`): without VAT by default. A salesperson's row calls `onVendedor(name)` (the page
  * opens its customers).
  */
-export default function VendedoresResumen({ params, costo, conIva = false, onVendedor }) {
+const SIN_OCULTAS = new Set();
+
+export default function VendedoresResumen({ params, costo, conIva = false, onVendedor, ocultas = SIN_OCULTAS }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
   const [sort, setSort] = useState(() => ({ key: ventaKey(conIva), dir: 'desc' }));
@@ -100,7 +99,15 @@ export default function VendedoresResumen({ params, costo, conIva = false, onVen
   }
   if (!data) return <p className={styles.message}>Cargando resumen por vendedor…</p>;
 
-  const conGanancia = data.total?.costo !== null && data.total?.costo !== undefined;
+  // The profit view computed (any figure sent), each figure by its own permission (`ocultas`, figurasOcultas): a
+  // markup with no value (cost 0) keeps its column.
+  const enviada = (key) => data.total?.[key] !== null && data.total?.[key] !== undefined;
+  const calculadas = ['costo', 'total_gauss', 'markup_pct'].some(enviada);
+  const figuras = {
+    costo: calculadas && !ocultas.has('costo'),
+    total_gauss: calculadas && !ocultas.has('total_gauss'),
+    markup_pct: calculadas && !ocultas.has('markup'),
+  };
   const filas = ordenar(
     data.rows.map((row) => ({ ...row, key: row.vendedor })),
     sort,
@@ -111,7 +118,7 @@ export default function VendedoresResumen({ params, costo, conIva = false, onVen
 
   return (
     <TableShell
-      columns={columnas(costo, conGanancia, conIva)}
+      columns={columnas(costo, figuras, conIva)}
       rows={rows}
       getRowKey={(row) => row.key}
       sort={sort}

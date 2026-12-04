@@ -37,9 +37,12 @@ export default function DashboardVentasFuera() {
   const user = useAuthStore((state) => state.user);
   const esAdmin = user?.rol === 'ADMIN' || user?.rol === 'SUPERADMIN';
   const { tienePermiso } = usePermisos();
+  // Cost, ganancia $ and markup % each by its own permission (the backend blanks the others).
   const puedeVerGanancia = tienePermiso('ventas_fuera.ver_ganancia');
-  // A manual sale cost is permission-gated and audited (owner L0212-gbp-14): no edit without it.
-  const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO);
+  const puedeVerCosto = tienePermiso('ventas_fuera.ver_costo');
+  const puedeVerMarkup = tienePermiso('ventas_fuera.ver_markup');
+  // A manual sale cost is permission-gated and audited (owner L0212-gbp-14), and needs seeing the cost.
+  const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO) && puedeVerCosto;
 
   const [loading, setLoading] = useState(true);
   const [filtroRapidoActivo, setFiltroRapidoActivo] = useState('mesActual');
@@ -87,6 +90,8 @@ export default function DashboardVentasFuera() {
 
   // Datos
   const [stats, setStats] = useState(null);
+  // The 403 reason (e.g. no GBP seller linked): an explained empty state, not a generic error.
+  const [sinAcceso, setSinAcceso] = useState(null);
   const [ventasPorMarca, setVentasPorMarca] = useState([]);
   const [topProductos, setTopProductos] = useState([]);
   const [topProductosFacturacion, setTopProductosFacturacion] = useState([]);
@@ -186,8 +191,15 @@ export default function DashboardVentasFuera() {
         setSucursalesDisponibles(statsRes.data.sucursales_disponibles || []);
         setVendedoresDisponibles(statsRes.data.vendedores_disponibles || []);
       }
-    } catch {
-      showToast('Error al cargar el dashboard', 'error');
+      setSinAcceso(null);
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      if (err?.response?.status === 403 && typeof detail === 'string') {
+        setStats(null);
+        setSinAcceso(detail);
+      } else {
+        showToast('Error al cargar el dashboard', 'error');
+      }
     } finally {
       setLoading(false);
     }
@@ -403,7 +415,7 @@ export default function DashboardVentasFuera() {
   // Calcular ganancia para el resumen
   const calcularGanancia = () => {
     if (!stats) return 0;
-    return stats.monto_total_sin_iva - stats.costo_total;
+    return parseFloat(stats.ganancia_total || 0);
   };
 
   return (
@@ -663,6 +675,12 @@ export default function DashboardVentasFuera() {
         </div>
       </div>
 
+      {sinAcceso && (
+        <div className={styles.alertaSinCosto} role="status">
+          <AlertTriangle size={16} aria-hidden="true" /> {sinAcceso}
+        </div>
+      )}
+
       {/* Alerta de productos sin costo */}
       {stats && stats.productos_sin_costo > 0 && tabActivo === 'resumen' && (
         <div className={styles.alertaSinCosto}>
@@ -679,6 +697,8 @@ export default function DashboardVentasFuera() {
           sucursal={sucursalesSeleccionadas.join(',')}
           vendedor={vendedoresSeleccionados.join(',')}
           puedeVerGanancia={puedeVerGanancia}
+          puedeVerCosto={puedeVerCosto}
+          puedeVerMarkup={puedeVerMarkup}
         />
       ) : (loading || (tabActivo === 'operaciones' && pagination.loading && pagination.currentPage === 1)) ? (
         <div className={styles.loading}>Cargando...</div>
@@ -742,7 +762,7 @@ export default function DashboardVentasFuera() {
               </thead>
               <tbody>
                 {operacionesFiltradas.map((op, idx) => {
-                  const sinCosto = !op.costo_pesos_sin_iva || op.costo_pesos_sin_iva === 0;
+                  const sinCosto = puedeVerCosto && (!op.costo_pesos_sin_iva || op.costo_pesos_sin_iva === 0);
                   const override = overrides[op.id_operacion];
                   const filaModificada = override && Object.values(override).some(v => v !== null && v !== undefined && v !== '');
 
@@ -901,11 +921,11 @@ export default function DashboardVentasFuera() {
                           className={`${getClaseCampoEditable('costo_unitario', sinCosto)} ${local.celdaBoton}`}
                           onEditar={() => abrirEdicion(op.id_operacion, 'costo_unitario', 'Costo unitario', getValorEfectivo(op, 'costo_unitario') || op.costo_unitario || '', true)}
                         >
-                          {(getValorEfectivo(op, 'costo_unitario') || op.costo_unitario) ? formatearMoneda(getValorEfectivo(op, 'costo_unitario') || op.costo_unitario) : 'Sin costo'}{asterisco('costo_unitario')}
+                          {!puedeVerCosto ? '***' : (getValorEfectivo(op, 'costo_unitario') || op.costo_unitario) ? formatearMoneda(getValorEfectivo(op, 'costo_unitario') || op.costo_unitario) : 'Sin costo'}{asterisco('costo_unitario')}
                         </CostoUnitarioCelda>
                       </td>
                       <td className={`${styles.centrado} ${op.markup !== null && parseFloat(op.markup) < 0 ? styles.negativo : ''}`}>
-                        {formatearPorcentaje(op.markup)}
+                        {puedeVerMarkup ? formatearPorcentaje(op.markup) : '***'}
                       </td>
                       <td>{op.tipo_comprobante} {op.numero_comprobante}</td>
                       <td>
@@ -962,10 +982,10 @@ export default function DashboardVentasFuera() {
                 <div className={styles.kpiValue}>{puedeVerGanancia ? formatearMoneda(calcularGanancia()) : '***'}</div>
                 <div className={styles.kpiStats}>
                   <span className={styles.kpiHighlight}>
-                    {stats.markup_promedio !== null ? `${(stats.markup_promedio * 100).toFixed(1)}% markup prom` : 'Sin datos'}
+                    {!puedeVerMarkup ? '***' : stats.markup_promedio !== null ? `${(stats.markup_promedio * 100).toFixed(1)}% markup prom` : 'Sin datos'}
                   </span>
                   <span className={styles.kpiDivider}>•</span>
-                  <span>Costo: {formatearMoneda(stats.costo_total)}</span>
+                  <span>Costo: {puedeVerCosto ? formatearMoneda(stats.costo_total) : '***'}</span>
                 </div>
               </div>
             </div>
@@ -1005,13 +1025,13 @@ export default function DashboardVentasFuera() {
             <div className={styles.metricMini}>
               <span className={styles.metricMiniLabel}>Costo Promedio</span>
               <span className={styles.metricMiniValue}>
-                {formatearMoneda(stats.costo_total / stats.total_unidades)}
+                {puedeVerCosto ? formatearMoneda(stats.costo_total / stats.total_unidades) : '***'}
               </span>
             </div>
             <div className={styles.metricMini}>
               <span className={styles.metricMiniLabel}>Margen Bruto</span>
-              <span className={`${styles.metricMiniValue} ${calcularGanancia() > 0 ? styles.valorPositivo : styles.valorNegativo}`}>
-                {((calcularGanancia() / stats.monto_total_sin_iva) * 100).toFixed(1)}%
+              <span className={`${styles.metricMiniValue} ${puedeVerGanancia ? (calcularGanancia() > 0 ? styles.valorPositivo : styles.valorNegativo) : ''}`}>
+                {puedeVerGanancia ? `${((calcularGanancia() / stats.monto_total_sin_iva) * 100).toFixed(1)}%` : '***'}
               </span>
             </div>
           </div>
@@ -1098,7 +1118,7 @@ export default function DashboardVentasFuera() {
                 {(() => {
                   const maxVenta = ventasPorMarca[0]?.monto_sin_iva || 1;
                   return ventasPorMarca.slice(0, 10).map((item, idx) => {
-                    const ganancia = parseFloat(item.monto_sin_iva || 0) - parseFloat(item.costo_total || 0);
+                    const ganancia = parseFloat(item.ganancia || 0);
                     return (
                       <div key={idx} className={styles.rankingItem}>
                         <div className={styles.rankingPosition}>{idx + 1}</div>
@@ -1116,7 +1136,7 @@ export default function DashboardVentasFuera() {
                           <div className={styles.rankingMeta}>
                             <span>Ganancia: {puedeVerGanancia ? formatearMoneda(ganancia) : '***'}</span>
                             <span className={item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0.15 ? styles.markupBueno : item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0 ? styles.markupRegular : styles.markupMalo}>
-                              {item.markup_promedio !== null ? `${(parseFloat(item.markup_promedio) * 100).toFixed(1)}% mkp` : '-'}
+                              {!puedeVerMarkup ? '***' : item.markup_promedio !== null ? `${(parseFloat(item.markup_promedio) * 100).toFixed(1)}% mkp` : '-'}
                             </span>
                             <span>{item.total_ventas} ops</span>
                           </div>

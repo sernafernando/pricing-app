@@ -254,6 +254,8 @@ def _cron(db: Session, modulo) -> dict[int, tuple[Decimal, Decimal]]:
 def _filas_listado(db: Session, endpoint) -> dict[int, dict]:
     if endpoint is ep_fuera:
         filas = ep_fuera.get_ventas_fuera_ml(
+            sm_alcance=None,
+            ocultas=frozenset(),
             from_date=DESDE,
             to_date=HASTA,
             sucursal=None,
@@ -548,6 +550,8 @@ def _cron_nulos(db: Session, modulo) -> dict[int, Optional[Decimal]]:
 def _operaciones(db: Session, cron) -> tuple[list[dict], type]:
     if cron is cron_fuera:
         filas = ep_fuera.get_operaciones_desde_metricas(
+            sm_alcance=None,
+            ocultas=frozenset(),
             from_date=DESDE,
             to_date=HASTA,
             sucursal=None,
@@ -598,8 +602,11 @@ def test_operations_list_and_detail_show_an_unknown_cost_as_unknown_not_0(
 
     tabla = "ventas_fuera_ml_metricas" if cron is cron_fuera else "ventas_tienda_nube_metricas"
     (metrica_id,) = db.execute(text(f"SELECT id FROM {tabla} WHERE it_transaction = :i"), {"i": nb}).one()
+    alcance = (
+        {"sm_alcance": None, "ocultas": frozenset()} if cron is cron_fuera else {}
+    )  # every seller (S2 has its own tests)
     detalle = (ep_fuera.get_metrica_detalle if cron is cron_fuera else ep_tn.get_metrica_detalle_tn)(
-        metrica_id=metrica_id, db=db, current_user={}
+        metrica_id=metrica_id, db=db, current_user={}, **alcance
     )
     assert (detalle["costo_unitario"], detalle["costo_total"], detalle["ganancia"]) == (None, None, None)
 
@@ -798,6 +805,34 @@ def test_despues_an_unknown_new_cost_is_stored_null_never_0(engine: Engine, db: 
         None,
     )
     assert len(_backups(db)) == 1
+
+
+SERVICIO = 820  # a GBP Servicios item (cat 67) with a placeholder list cost, like 2954 'Descuento pago tienda nube'
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_despues_a_service_row_with_an_old_cost_gets_no_cost_and_keeps_its_monto_in_ganancia(
+    engine: Engine, db: Session, cron, df_id
+) -> None:
+    """handoffs/descuento-tn-costo-negativo.md decision (2): re-costing a Servicios row still holding the old
+    placeholder cost (before the repair) stores cost and markup NULL and ganancia = monto (TN: less the commission),
+    never a NULL ganancia and never a cost <= 0."""
+    _producto(engine, SERVICIO, "USD", "0.5", cat_id=67)
+    (venta,) = _venta(engine, df_id, [{"item": SERVICIO, "qty": "-1", "precio": "5000"}], dia=DESPUES)
+    _guardar(db, cron)
+    _run(
+        engine,
+        f"UPDATE {_tabla(cron)} SET costo_unitario = 532.5, costo_total = -532.5, moneda_costo = 'USD',"
+        " ganancia = monto_total + 532.5, markup_porcentaje = NULL WHERE it_transaction = :i",
+        i=venta,
+    )
+
+    _recostear(db, cron, item_id=SERVICIO)
+
+    fila = _fila(db, cron, venta)
+    assert (fila.costo_unitario, fila.costo_total, fila.markup_porcentaje) == (None, None, None)
+    assert fila.ganancia == (fila.monto_total - (fila.comision or 0)).quantize(Decimal("0.01"))
+    assert fila.monto_total == Decimal("-5000.00")
 
 
 def test_despues_both_metrics_callbacks_are_registered() -> None:

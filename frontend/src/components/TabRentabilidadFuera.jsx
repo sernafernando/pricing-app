@@ -15,7 +15,18 @@ const conCosto = (valor, format) => (valor === null || valor === undefined ? <Si
 const notaSinCosto = (n) =>
   `${n} ${n === 1 ? 'venta sin costo' : 'ventas sin costo'}: no suman al costo ni a la ganancia`;
 
-export default function TabRentabilidadFuera({ fechaDesde, fechaHasta, sucursal, vendedor, puedeVerGanancia = true }) {
+/** A figure of a permission the user lacks (the backend blanks it too): never shown as "Sin costo". */
+const OCULTO = '***';
+
+export default function TabRentabilidadFuera({
+  fechaDesde,
+  fechaHasta,
+  sucursal,
+  vendedor,
+  puedeVerGanancia = true,
+  puedeVerCosto = true,
+  puedeVerMarkup = true,
+}) {
   const [loading, setLoading] = useState(false);
   const [rentabilidad, setRentabilidad] = useState(null);
   const [filtrosDisponibles, setFiltrosDisponibles] = useState({
@@ -212,7 +223,16 @@ export default function TabRentabilidadFuera({ fechaDesde, fechaHasta, sucursal,
     return `${day}/${month}/${year}`;
   };
 
+  // Whether a card (or the totals) shows its offsets: by its amount with ver_ganancia; without it the amount comes
+  // blank, so a markup c/offset that differs from the plain one is what tells a ver_markup user there is an offset.
+  const muestraOffset = (c) =>
+    puedeVerGanancia
+      ? c.offset_total != null && c.offset_total !== 0
+      : puedeVerMarkup && c.markup_con_offset != null && c.markup_con_offset !== c.markup_promedio;
+
   const getMarkupColor = (markup) => {
+    // A hidden or unknown markup (***, "Sin costo") is not a bad one: no colour.
+    if (!puedeVerMarkup || markup === null || markup === undefined) return undefined;
     if (markup < 0) return '#ef4444';
     if (markup < 3) return '#f59e0b';
     if (markup < 6) return '#eab308';
@@ -591,7 +611,7 @@ export default function TabRentabilidadFuera({ fechaDesde, fechaHasta, sucursal,
               </div>
               <div className={styles.totalItem}>
                 <span className={styles.totalLabel}>Costo</span>
-                <span className={styles.totalValor}>{conCosto(rentabilidad.totales.costo_total, formatMoney)}</span>
+                <span className={styles.totalValor}>{puedeVerCosto ? conCosto(rentabilidad.totales.costo_total, formatMoney) : OCULTO}</span>
               </div>
               <div className={styles.totalItem}>
                 <span className={styles.totalLabel}>Ganancia</span>
@@ -602,15 +622,15 @@ export default function TabRentabilidadFuera({ fechaDesde, fechaHasta, sucursal,
               <div className={styles.totalItem}>
                 <span className={styles.totalLabel}>Markup</span>
                 <span className={styles.totalValor} style={{ color: getMarkupColor(rentabilidad.totales.markup_promedio) }}>
-                  {conCosto(rentabilidad.totales.markup_promedio, formatPercent)}
+                  {puedeVerMarkup ? conCosto(rentabilidad.totales.markup_promedio, formatPercent) : OCULTO}
                 </span>
               </div>
-              {rentabilidad.totales.offset_total !== 0 && (
+              {muestraOffset(rentabilidad.totales) && (
                 <>
                   <div className={styles.totalItem}>
                     <span className={styles.totalLabel}>Offsets</span>
-                    <span className={styles.totalValor} style={{ color: rentabilidad.totales.offset_total < 0 ? 'var(--color-red)' : '#3b82f6' }}>
-                      {formatMoney(rentabilidad.totales.offset_total)}
+                    <span className={styles.totalValor} style={{ color: !puedeVerGanancia ? undefined : rentabilidad.totales.offset_total < 0 ? 'var(--color-red)' : '#3b82f6' }}>
+                      {puedeVerGanancia ? formatMoney(rentabilidad.totales.offset_total) : OCULTO}
                     </span>
                   </div>
                   <div className={styles.totalItem}>
@@ -622,7 +642,7 @@ export default function TabRentabilidadFuera({ fechaDesde, fechaHasta, sucursal,
                   <div className={styles.totalItem}>
                     <span className={styles.totalLabel}>Markup c/Offset</span>
                     <span className={styles.totalValor} style={{ color: getMarkupColor(rentabilidad.totales.markup_con_offset) }}>
-                      {conCosto(rentabilidad.totales.markup_con_offset, formatPercent)}
+                      {puedeVerMarkup ? conCosto(rentabilidad.totales.markup_con_offset, formatPercent) : OCULTO}
                     </span>
                   </div>
                 </>
@@ -656,7 +676,7 @@ export default function TabRentabilidadFuera({ fechaDesde, fechaHasta, sucursal,
                   </div>
                   <div className={styles.cardMetrica}>
                     <span>Costo:</span>
-                    <span>{conCosto(card.costo_total, formatMoney)}</span>
+                    <span>{puedeVerCosto ? conCosto(card.costo_total, formatMoney) : OCULTO}</span>
                   </div>
                   <div className={styles.cardMetrica}>
                     <span>Ganancia:</span>
@@ -667,22 +687,22 @@ export default function TabRentabilidadFuera({ fechaDesde, fechaHasta, sucursal,
                   <div className={styles.cardMetrica}>
                     <span>Markup:</span>
                     <span style={{ color: getMarkupColor(card.markup_promedio) }}>
-                      {conCosto(card.markup_promedio, formatPercent)}
+                      {puedeVerMarkup ? conCosto(card.markup_promedio, formatPercent) : OCULTO}
                     </span>
                   </div>
                   {card.ventas_sin_costo > 0 && (
                     <div className={styles.notaSinCosto}>{notaSinCosto(card.ventas_sin_costo)}</div>
                   )}
-                  {card.offset_total !== 0 && (
+                  {muestraOffset(card) && (
                     <>
                       <div className={styles.cardMetricaOffset}>
                         <span>Offset:</span>
-                        <span style={{ color: card.offset_total < 0 ? 'var(--color-red)' : '#3b82f6' }}>{formatMoney(card.offset_total)}</span>
+                        <span style={{ color: !puedeVerGanancia ? undefined : card.offset_total < 0 ? 'var(--color-red)' : '#3b82f6' }}>{puedeVerGanancia ? formatMoney(card.offset_total) : OCULTO}</span>
                       </div>
                       <div className={styles.cardMetricaOffset}>
                         <span>Markup c/Off:</span>
                         <span style={{ color: getMarkupColor(card.markup_con_offset) }}>
-                          {conCosto(card.markup_con_offset, formatPercent)}
+                          {puedeVerMarkup ? conCosto(card.markup_con_offset, formatPercent) : OCULTO}
                         </span>
                       </div>
                     </>
@@ -699,7 +719,7 @@ export default function TabRentabilidadFuera({ fechaDesde, fechaHasta, sucursal,
                               {puedeVerGanancia ? formatMoney(dm.ganancia) : '***'}
                             </span>
                             <span style={{ color: getMarkupColor(dm.markup_promedio) }}>
-                              {formatPercent(dm.markup_promedio)}
+                              {puedeVerMarkup ? formatPercent(dm.markup_promedio) : OCULTO}
                             </span>
                           </div>
                         </div>

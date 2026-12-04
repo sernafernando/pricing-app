@@ -1339,7 +1339,9 @@ the panel refresh), paced with the shared ML `Pacer`.
     `POST /api/promociones/catalogo-competencia/side-panel` (`promos.escribir`: the list decides C2 /
     Auto-aplicación).
   - **The reply:** the page answers `{type: 'ml-catalog-capture-result', catalog_product_id, ok, mlas | error}`.
-    The extension never holds a token.
+    This capture flow never sends a token: the page posts the data with the user's session. (Since 0.8.4 the
+    content script does read the page's token from `localStorage`, only to ask this same origin for
+    `GET /api/extension/ml-sidepanel/version`; it never stores it or sends it elsewhere.)
   - **The request:** one catalog per request, at most 200 sellers, `extra="forbid"`. Each seller
     carries `item_id` (`MLA…`), `price`, and optionally `currency_id` (ARS/USD), `seller_id` (a number or text),
     `seller_nickname`, `listing_type_id`, `listing_label`, `installments`, `shipping_free` and
@@ -1724,3 +1726,72 @@ whoever gets that connection next.
   `BEGIN READ ONLY`) as the first statement of the transaction, or `SET LOCAL ...`, both of which end with it.
 - If it already happened: recycle PgBouncer's server connections (`RECONNECT` on the admin console, or restart
   PgBouncer), then check that no API write fails with `ReadOnlySqlTransaction` (`journalctl -u pricing-api`).
+
+## 11) Internal service token (crons, workers -> /api/gbp-parser and /api/sync*)
+
+Los crons, los workers y la propia API llaman a `/api/gbp-parser` (y pueden llamar a `/api/sync*` y
+`/api/recalcular-markups`) sin login, directo a `127.0.0.1:8002`. Desde el fix de `fix/localhost-bypass` venir de
+localhost **no alcanza**: nginx también está en localhost, así que cualquier pedido de internet lo parecía. Un llamado
+anónimo pasa solo si:
+
+- llega directo a uvicorn (sin `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via` ni ningún `CF-*`), y
+- trae `X-Internal-Token` igual a `INTERNAL_SERVICE_TOKEN`.
+
+Los llamadores no cambian: `app/core/internal_auth.py` agrega el header a todo pedido `httpx` o `requests` al host
+y puerto de `GBP_PARSER_URL` (loopback), en cada proceso que importa `app`. Quien llame a la API de otra forma (curl,
+`urllib`, un script que no importa `app`) tiene que mandar el header él mismo, o un JWT.
+
+**Antes del deploy** (si no, todos los syncs reciben 401):
+
+1. Generar un valor largo al azar (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`) y agregarlo como
+   `INTERNAL_SERVICE_TOKEN=` en `/srv/apps/pricing-app/backend/.env`. No imprimir el `.env`.
+2. Deploy y reinicio de `pricing-api`, `pricing-worker` y `pricing-worker-ml` (los crons leen el `.env` en cada corrida).
+3. Verificar a los 10 minutos (los crons de `/etc/cron.d/pricing-app` y `pricing-app-faltantes` corren cada 4 a 15
+   minutos, y llaman directo a uvicorn, así que no aparecen en el log de nginx):
+   - `journalctl -u pricing-api --since '-10 min' --no-pager | grep -c 'gbp-parser.* 401'` da 0;
+   - `journalctl -u pricing-api --since '-10 min' --no-pager | grep -c 'gbp-parser.* 200'` da más que 0;
+   - desde afuera, `curl -s -o /dev/null -w '%{http_code}' -X POST https://<host>/api/sync` da 401.
+   Si aparecen 401 de gbp-parser: falta la variable en el `.env` o un servicio no se reinició.
+
+Rotar: cambiar el valor en el `.env` y reiniciar los tres servicios. Sin la variable no hay acceso anónimo (falla
+cerrado).
+
+## 12) ML Side Panel extension: publish a new version
+
+La extensión de Chrome **ML Side Panel** vive en `extensions/ml-sidepanel/` y Pricing la sirve desde su propio
+checkout: `GET /api/extension/ml-sidepanel/descargar` arma el zip en memoria (sin `tests/`, `screenshots/` ni archivos
+ocultos) y lo cachea por versión, y `GET /api/extension/ml-sidepanel/version` devuelve la versión del manifest. Las
+dos piden login.
+
+Para publicar una versión nueva:
+
+1. En el PR que cambia la extensión, subir `version` en `extensions/ml-sidepanel/manifest.json` (por ejemplo
+   0.8.4 → 0.8.5). Sin subir la versión, el zip cacheado no cambia y las extensiones instaladas no avisan.
+2. Correr sus tests: `NODE_PATH=frontend/node_modules node --test extensions/ml-sidepanel/tests/*.test.mjs` y
+   `run_tests.sh frontend frontend/src/test/extensionUpdateCheck.test.js`.
+3. Si cambian las pantallas de `chrome://extensions` de la guía, regenerar las capturas (Chromium headless, en
+   español): `PLAYWRIGHT_FROM=<carpeta con playwright en node_modules> node
+   extensions/ml-sidepanel/tests/screenshots-guia.mjs frontend/src/assets/extensionGuia`.
+4. Mergear y deployar: no hay otro paso. El deploy actualiza el checkout de prod, el endpoint sirve la versión nueva
+   y la extensión instalada (0.8.4 o posterior) muestra "Hay una versión nueva (x.y.z): descargala" la próxima vez
+   que se abre Pricing.
+
+## 13) Repair the cost of Servicios lines in the GBP metrics
+
+GBP's Servicios items (`tb_item.cat_id = 67`: Tienda Nube discounts and shipping, e.g. 2954 "Descuento pago tienda
+nube") have no product cost. Before the rule in `costo_si.lote` (`sql_es_servicio`) they took GBP's placeholder list
+cost (USD 0.50), and a discount line (quantity -1) was stored with a negative cost. The crons now store a service line
+with cost and markup NULL ("sin costo") and ganancia = monto (Tienda Nube: monto minus commission).
+`backend/app/scripts/reparar_costo_servicios_metricas.py` repairs the rows stored before that, in
+`ventas_tienda_nube_metricas` and `ventas_fuera_ml_metricas`. Run it in prod only with the owner's OK.
+
+- **Dry-run (default, read-only transaction, all history):** `python app/scripts/reparar_costo_servicios_metricas.py`
+  (optionally `--desde YYYY-MM-DD --hasta YYYY-MM-DD`). It prints, per table and item, rows, Σ costo and Σ ganancia
+  before -> after, sample rows, totals, and the table's count of `costo_total <= 0` before -> after.
+- **Apply:** add `--apply`. It first copies every row it changes into `<table>_backup_servicios_<YYYYMMDDHHMM>` (one
+  per table, names printed), then rewrites them in one transaction per table. A post-write guard rolls the table back
+  and raises if any service row still has a cost or another ganancia.
+- **Rollback:** `python app/scripts/reparar_costo_servicios_metricas.py --rollback <table>_backup_servicios_<...>`
+  puts the backed-up cost, ganancia and markup of those rows back (one call per backup table).
+- **Check:** a second dry-run finds 0 rows per table.
+

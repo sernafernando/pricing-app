@@ -64,6 +64,9 @@ class Filtros:
     page: int = 1
     page_size: int = 50
     sort: str = "fecha_desc"
+    # metricas-vendedor-scope S2: the stored seller names the user may see (None: every seller; empty: none), on the
+    # documents, totals and options alike (`visibilidad.alcance_vendedor`).
+    alcance: Optional[tuple[str, ...]] = None
 
 
 @dataclass
@@ -166,6 +169,8 @@ def _agregados(costo: str) -> Any:
 
 def _condiciones(f: Filtros, agg: Any, *, sin_empresas: bool = False, sin_vendedores: bool = False) -> list:
     condiciones = [OP.c.fecha.between(f.desde, f.hasta)]
+    if f.alcance is not None:
+        condiciones.append(OP.c.vendedor.in_(f.alcance))
     if f.empresas and not sin_empresas:
         condiciones.append(OP.c.empresa.in_(f.empresas))
     if f.vendedores and not sin_vendedores:
@@ -436,10 +441,15 @@ def linea_listado(db: Session, ln: VentaFueraOperacionLinea, ver_ganancia: bool,
     return linea_dict(ln, _detalle(db, [ln]), costo, ver_ganancia, sell)
 
 
-def resumen_sin_producto(db: Session, desde: Optional[date], hasta: Optional[date]) -> list[dict]:
-    """`[{causa, lineas, venta}]`: the lines without product by why they have none, most sold first."""
+def resumen_sin_producto(
+    db: Session, desde: Optional[date], hasta: Optional[date], alcance: Optional[tuple[str, ...]] = None
+) -> list[dict]:
+    """`[{causa, lineas, venta}]`: the lines without product by why they have none, most sold first (of the
+    `alcance` sellers' documents only, when given: S2)."""
     consulta = select(LN.c.codigo, LN.c.articulo, LN.c.precio).select_from(LN.join(OP, OP.c.id == LN.c.operacion_id))
     consulta = consulta.where(LN.c.item_id.is_(None))
+    if alcance is not None:
+        consulta = consulta.where(OP.c.vendedor.in_(alcance))
     if desde is not None:
         consulta = consulta.where(OP.c.fecha >= desde)
     if hasta is not None:

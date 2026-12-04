@@ -35,6 +35,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api.deps import get_current_user
 from app.core.database import get_async_db, get_db
 from app.models.sell_dirty import SellDirty
+from app.models.tb_salesman import TBSalesman
 from app.routers import ventas_fuera_pdf
 from app.services.sell import queue
 from app.services.ventas_fuera_pdf import overrides
@@ -56,7 +57,13 @@ pytestmark = pytest.mark.postgres
 
 SUBIR, VER, GANANCIA = "ventas_fuera.subir_pdf", "ventas_fuera.ver_metricas_pdf", "ventas_fuera.ver_ganancia"
 EDITAR = "ventas.editar_costo"  # a manual cost on top of subir_pdf (owner L0212-gbp-14: permission-gated, logged)
-TODOS = {SUBIR, VER, GANANCIA, EDITAR}
+# metricas-vendedor-scope S3: cost and markup are permissions of their own (ver_ganancia is the $ only).
+COSTO, MARKUP = "ventas_fuera.ver_costo", "ventas_fuera.ver_markup"
+TODOS = {SUBIR, VER, GANANCIA, COSTO, MARKUP, EDITAR}
+# metricas-vendedor-scope S2: every client here sees every salesperson unless it is a seller (`sm_id`, TestAlcance).
+TODOS_VENDEDORES = "ventas_fuera.ver_todos_vendedores"
+SIN_LINK = "Tu usuario no tiene un vendedor de GBP vinculado (Admin > Usuarios)"
+_TODOS = object()
 BASE = "/api/ventas-fuera-pdf"
 RANGO = {"desde": "2026-10-01", "hasta": "2026-10-31"}
 MONITOR, LIBRO, CABLE = "7790000000017", "7790000000024", "7790000099999"
@@ -72,7 +79,9 @@ def _trigger(engine: Engine) -> None:
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    with throwaway_schema("vf_pdf_ops", [*TABLAS, SellDirty.__table__], STUBS, after=_trigger) as engine:
+    with throwaway_schema(
+        "vf_pdf_ops", [*TABLAS, SellDirty.__table__, TBSalesman.__table__], STUBS, after=_trigger
+    ) as engine:
         yield engine
 
 
@@ -86,10 +95,11 @@ def _clean(engine: Engine) -> Iterator[None]:
         costo_erp(conn, 502, "1500", datetime(2026, 9, 1), curr_id=1)
     yield
     with engine.begin() as conn:
-        conn.execute(text(TRUNCATE + ", sell_dirty"))
+        conn.execute(text(TRUNCATE + ", sell_dirty, tb_salesman"))
 
 
-def _client(engine: Engine, permisos: set[str]) -> TestClient:
+def _client(engine: Engine, permisos: set[str], sm_id=_TODOS) -> TestClient:
+    """A user with `permisos`; it sees every salesperson unless `sm_id` makes it a seller (None: none linked)."""
     app = FastAPI()
     app.include_router(ventas_fuera_pdf.router, prefix="/api")
     factory = sessionmaker(bind=engine, autoflush=False)
@@ -100,8 +110,10 @@ def _client(engine: Engine, permisos: set[str]) -> TestClient:
 
     app.dependency_overrides[get_db] = db
     app.dependency_overrides[get_async_db] = db
+    vendedor = None if sm_id is _TODOS else sm_id
+    concedidos = set(permisos) | ({TODOS_VENDEDORES} if sm_id is _TODOS else set())
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
-        id=7, es_superadmin=False, _permisos_cache=permisos
+        id=7, es_superadmin=False, sm_id=vendedor, _permisos_cache=concedidos
     )
     return TestClient(app)
 
@@ -287,17 +299,94 @@ class TestListado:
         assert client.get(f"{BASE}/operaciones/listado", params={**RANGO, "page": 0}).status_code == 422
         assert client.get(f"{BASE}/operaciones/listado", params={"desde": "2026-10-01"}).status_code == 422
 
-    def test_without_ver_ganancia_total_gauss_and_markup_are_null(
+    def test_without_the_figure_permissions_cost_total_gauss_and_markup_are_null(
         self, engine: Engine, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """S3: the cost was answered to anyone with ver_metricas_pdf; now it needs ventas_fuera.ver_costo."""
         _subir(engine, monkeypatch)
 
         body = _listado(engine, {VER})
 
         op = _op(body, 101)
-        assert (op["total_gauss"], op["markup"], op["costo"]) == (None, None, 1704.0)
-        assert all(ln["total_gauss"] is None and ln["markup"] is None for ln in op["lineas"])
-        assert (body["totales"]["total_gauss"], body["totales"]["markup"]) == (None, None)
+        assert (op["total_gauss"], op["markup"], op["costo"]) == (None, None, None)
+        for ln in op["lineas"]:
+            assert (ln["total_gauss"], ln["markup"], ln["costo"]) == (None, None, None)
+            assert (ln["precio_costo"], ln["precio_costo_pdf"]) == (None, None)
+        assert (body["totales"]["total_gauss"], body["totales"]["markup"], body["totales"]["costo"]) == (None,) * 3
+
+    @pytest.mark.parametrize(
+        "permiso, visibles",
+        [(COSTO, {"costo"}), (GANANCIA, {"total_gauss"}), (MARKUP, {"markup"})],
+    )
+    def test_each_figure_permission_shows_only_its_figure(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch, permiso: str, visibles: set
+    ) -> None:
+        _subir(engine, monkeypatch)
+
+        op = _op(_listado(engine, {VER, permiso}), 101)
+
+        for clave in ("costo", "total_gauss", "markup"):
+            assert (op[clave] is not None) == (clave in visibles), clave
+        assert (op["lineas"][0]["precio_costo"] is not None) == (permiso == COSTO)
+
+    def test_a_manual_cost_is_hidden_without_ver_costo_in_the_list(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        assert _put(engine, _linea_id(engine, 101, 1), {"costo_unitario": 900}).status_code == 200
+
+        linea = next(ln for ln in _op(_listado(engine, {VER}), 101)["lineas"] if ln["renglon"] == 1)
+
+        assert linea["override"]["estado"] == "aplicado" and linea["override"]["costo_unitario"] is None
+
+    def test_a_cost_cannot_be_set_or_touched_without_seeing_it(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The cost modal starts from the cost: without ver_costo it would start at 0 and saving it unchanged would
+        store a manual cost of 0. Setting, removing or confirming a manual cost needs ver_costo too."""
+        _subir(engine, monkeypatch)
+        linea_id = _linea_id(engine, 101, 1)
+        sin_ver = {SUBIR, EDITAR, GANANCIA, MARKUP}
+
+        nuevo = _put(engine, linea_id, {"costo_unitario": 900}, sin_ver)
+        assert nuevo.status_code == 403 and COSTO in nuevo.text
+        assert _put(engine, linea_id, {"costo_unitario": 900}).status_code == 200
+        quitar = _client(engine, sin_ver).delete(f"{BASE}/lineas/{linea_id}/override")
+        assert quitar.status_code == 403 and COSTO in quitar.text
+
+    def test_a_product_fix_answers_the_line_without_the_figures_the_user_cannot_see(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+
+        respuesta = _put(engine, _linea_id(engine, 101, 2), {"item_id": 502}, {SUBIR, MARKUP})
+
+        assert respuesta.status_code == 200, respuesta.text
+        body = respuesta.json()
+        assert (body["costo"], body["precio_costo"], body["precio_costo_pdf"], body["total_gauss"]) == (None,) * 4
+
+    def test_sorting_by_markup_needs_ver_markup(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        _subir(engine, monkeypatch)
+        params = {**RANGO, "sort": "markup_asc"}
+
+        sin = _client(engine, {VER, COSTO, GANANCIA}).get(f"{BASE}/operaciones/listado", params=params)
+
+        assert sin.status_code == 403 and MARKUP in sin.text
+        assert _client(engine, {VER, MARKUP}).get(f"{BASE}/operaciones/listado", params=params).status_code == 200
+
+    def test_operaciones_hides_the_cost_without_ver_costo(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+
+        sin = _client(engine, {VER}).get(f"{BASE}/operaciones", params=RANGO)
+        con = _client(engine, {VER, COSTO}).get(f"{BASE}/operaciones", params=RANGO)
+
+        assert sin.status_code == con.status_code == 200, sin.text
+        lineas_sin = [ln for op in sin.json() for ln in op["lineas"]]
+        lineas_con = [ln for op in con.json() for ln in op["lineas"]]
+        assert lineas_sin and all(ln["precio_costo"] is None and ln["precio_costo_pp"] is None for ln in lineas_sin)
+        assert any(ln["precio_costo"] for ln in lineas_con)
 
     def test_needs_ver_metricas_pdf(self, engine: Engine) -> None:
         for permisos in (set(), {SUBIR}, {GANANCIA}):
@@ -517,7 +606,7 @@ class TestQuitarYConfirmar:
         linea_id = _linea_id(engine, 101, 1)
         assert _put(engine, linea_id, {"costo_unitario": 900, "item_id": 502}).status_code == 200
 
-        response = _client(engine, {SUBIR, EDITAR}).delete(f"{BASE}/lineas/{linea_id}/override")
+        response = _client(engine, {SUBIR, EDITAR, COSTO}).delete(f"{BASE}/lineas/{linea_id}/override")
 
         assert response.status_code == 200, response.text
         fila = lineas(engine)[(101, 1)]
@@ -599,7 +688,7 @@ class TestPersistenciaL2:
         _subir(engine, monkeypatch, _mundo(monitor_cantidad="3", monitor_precio="3000", monitor_costo="2400"))
         linea_id = _linea_id(engine, 101, 1)
 
-        response = _client(engine, {SUBIR, EDITAR}).post(f"{BASE}/lineas/{linea_id}/override/confirmar")
+        response = _client(engine, {SUBIR, EDITAR, COSTO}).post(f"{BASE}/lineas/{linea_id}/override/confirmar")
 
         assert response.status_code == 200, response.text
         # 900 x 3 = 2700
@@ -819,3 +908,52 @@ class TestEditarCosto:
         assert lineas(engine)[(101, 1)]["precio_costo"] == Decimal("1600.00")
         assert _q(engine, "SELECT COUNT(*) FROM ventas_fuera_linea_overrides") == [(0,)]
         assert self._auditoria(engine) == []
+
+
+class TestAlcance:
+    """metricas-vendedor-scope S2 (verbatim): "Each seller sees ONLY their own metrics. [...] A user without the
+    permission and without a linked seller sees nothing (empty state with an explanation), never everything." The
+    operations list, /operaciones and the "sin producto" summary follow it; the upload history (an uploader's view)
+    needs seeing every salesperson or uploading."""
+
+    def _vendedores(self, engine: Engine) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES "
+                    "(1, 1, 'Vendedor Uno Ejemplo'), (1, 2, 'Vendedor Dos Ejemplo')"
+                )
+            )
+
+    def test_a_seller_sees_only_their_documents_options_and_summary(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        self._vendedores(engine)
+        c = _client(engine, {VER, GANANCIA, COSTO, MARKUP}, sm_id=1)
+
+        listado = c.get(f"{BASE}/operaciones/listado", params=RANGO)
+        otro = c.get(f"{BASE}/operaciones/listado", params={**RANGO, "vendedores": DOS})
+        operaciones = c.get(f"{BASE}/operaciones", params=RANGO)
+        resumen = c.get(f"{BASE}/sin-producto/resumen", params=RANGO)
+
+        assert listado.status_code == 200, listado.text
+        body = listado.json()
+        assert {op["vendedor"] for op in body["operaciones"]} == {UNO}
+        assert body["facets"]["vendedores"] == [UNO]
+        assert otro.json()["operaciones"] == []
+        assert {op["vendedor"] for op in operaciones.json()} == {UNO}
+        assert resumen.status_code == 200, resumen.text
+        assert DOS not in resumen.text
+
+    @pytest.mark.parametrize("ruta", ["/operaciones/listado", "/operaciones", "/sin-producto/resumen"])
+    def test_without_a_linked_seller_nothing_is_shown(self, engine: Engine, ruta: str) -> None:
+        resp = _client(engine, {VER}, sm_id=None).get(f"{BASE}{ruta}", params=RANGO)
+        assert resp.status_code == 403
+        assert SIN_LINK in resp.text
+
+    @pytest.mark.parametrize("ruta", ["/cargas", "/alcances"])
+    def test_the_upload_history_needs_every_salesperson_or_uploading(self, engine: Engine, ruta: str) -> None:
+        assert _client(engine, {VER}, sm_id=1).get(f"{BASE}{ruta}").status_code == 403
+        assert _client(engine, {VER, SUBIR}, sm_id=1).get(f"{BASE}{ruta}").status_code == 200
+        assert _client(engine, {VER}).get(f"{BASE}{ruta}").status_code == 200

@@ -34,6 +34,7 @@ import {
   CAUSAS_SIN_PRODUCTO,
   facetas,
   lineaParaModalCosto,
+  figurasVisibles,
   ORDENES,
   PAGE_SIZE,
 } from '../utils/ventasFueraOperaciones';
@@ -87,21 +88,21 @@ function subSellOut(totales) {
   return partes.filter(Boolean).join(' · ') || 'Acreditado a las líneas con costo';
 }
 
-function Totales({ totales, conGanancia, costoLabel }) {
+function Totales({ totales, figuras, costoLabel }) {
   if (!totales) return null;
   const tarjetas = [
     { label: 'Comprobantes', valor: entero(totales.documentos), sub: `${entero(totales.unidades)} unidades en ${lineasTexto(totales.lineas)}` },
     { label: 'Venta', valor: dinero(totales.venta), sub: 'Suma de las líneas' },
-    { label: costoLabel, valor: dinero(totales.costo), sub: 'Líneas en pesos con costo' },
-    ...(conGanancia
+    ...(figuras.costo ? [{ label: costoLabel, valor: dinero(totales.costo), sub: 'Líneas en pesos con costo' }] : []),
+    ...(figuras.ganancia ? [{ label: 'Total Gauss', valor: dinero(totales.total_gauss), sub: 'Venta − costo' }] : []),
+    ...(figuras.markup ? [{ label: 'Markup', valor: formatPct(totales.markup), sub: 'Venta / costo − 1' }] : []),
+    ...(figuras.ganancia
       ? [
-          { label: 'Total Gauss', valor: dinero(totales.total_gauss), sub: 'Venta − costo' },
-          { label: 'Markup', valor: formatPct(totales.markup), sub: 'Venta / costo − 1' },
           { label: 'Sell out', valor: textoSellOut(totales, dinero), sub: subSellOut(totales) },
           { label: 'Total c/ SO', valor: dinero(totales.total_gauss_sell), sub: 'Total Gauss + sell out' },
-          { label: 'Markup c/ SO', valor: formatPct(totales.markup_sell), sub: 'Con el sell out en la ganancia' },
         ]
       : []),
+    ...(figuras.markup ? [{ label: 'Markup c/ SO', valor: formatPct(totales.markup_sell), sub: 'Con el sell out en la ganancia' }] : []),
     { label: 'Sin producto', valor: entero(totales.sin_producto_lineas), sub: `${dinero(totales.sin_producto_venta)} de venta`, aviso: totales.sin_producto_lineas > 0 },
     { label: 'A revisar', valor: entero(totales.revisar_lineas), sub: 'Correcciones que una carga nueva cambió', aviso: totales.revisar_lineas > 0 },
   ];
@@ -141,8 +142,9 @@ function ResumenSinProducto({ resumen }) {
 export default function VentasFueraOperaciones() {
   const { tienePermiso } = usePermisos();
   const puedeCorregir = tienePermiso('ventas_fuera.subir_pdf');
-  // A manual cost on top of subir_pdf: permission-gated and audited (owner L0212-gbp-14).
-  const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO);
+  // A manual cost on top of subir_pdf: permission-gated and audited (owner L0212-gbp-14), and only for who sees the
+  // cost (ventas_fuera.ver_costo, metricas-vendedor-scope S3): the modal starts from it.
+  const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO) && tienePermiso('ventas_fuera.ver_costo');
 
   const [rango, setRango] = useState(() => ({ ...currentMonthRange(), filtro: 'mesActual' }));
   const [filtros, setFiltros] = useState({ empresa: '', vendedor: '', q: '', tipo: '', sinProducto: false, revisar: false, costo: 'costo_d', sort: 'fecha_desc' });
@@ -210,7 +212,8 @@ export default function VentasFueraOperaciones() {
 
   const operaciones = data?.operaciones || [];
   const totales = data?.totales;
-  const conGanancia = totales ? totales.total_gauss !== null && totales.total_gauss !== undefined : false;
+  // Each figure by its own permission (S3); the API also blanks the ones the user lacks.
+  const figuras = figurasVisibles(tienePermiso);
   const costoLabel = filtros.costo === 'costo' ? 'Costo' : 'Costo D';
   const empresas = facetas(data?.facets?.empresas);
   const vendedores = facetas(data?.facets?.vendedores);
@@ -242,16 +245,16 @@ export default function VentasFueraOperaciones() {
     { key: 'producto', header: 'Producto', width: 200, fill: true, render: (op) => productoDe(op) },
     { key: 'cantidad', fit: true, header: 'Cant.', width: 64, align: 'right', render: (op) => entero(unidadesDe(op)) },
     { key: 'venta', fit: true, header: 'Venta', width: 124, align: 'right', render: (op) => dinero(op.venta) },
-    { key: 'costo', fit: true, header: costoLabel, width: 124, align: 'right', render: (op) => dinero(op.costo) },
-    ...(conGanancia
+    ...(figuras.costo ? [{ key: 'costo', fit: true, header: costoLabel, width: 124, align: 'right', render: (op) => dinero(op.costo) }] : []),
+    ...(figuras.ganancia ? [{ key: 'total_gauss', fit: true, header: 'Total Gauss', width: 124, align: 'right', render: (op) => dinero(op.total_gauss) }] : []),
+    ...(figuras.markup ? [{ key: 'markup', fit: true, header: 'Markup', width: 80, align: 'right', render: (op) => formatPct(op.markup) }] : []),
+    ...(figuras.ganancia
       ? [
-          { key: 'total_gauss', fit: true, header: 'Total Gauss', width: 124, align: 'right', render: (op) => dinero(op.total_gauss) },
-          { key: 'markup', fit: true, header: 'Markup', width: 80, align: 'right', render: (op) => formatPct(op.markup) },
           { key: 'sell_out', fit: true, header: 'Sell out', width: 124, align: 'right', render: (op) => <SellOutCelda registro={op} /> },
           { key: 'total_gauss_sell', fit: true, header: 'Total c/ SO', width: 124, align: 'right', render: (op) => dinero(op.total_gauss_sell) },
-          { key: 'markup_sell', fit: true, header: 'Markup c/ SO', width: 90, align: 'right', render: (op) => formatPct(op.markup_sell) },
         ]
       : []),
+    ...(figuras.markup ? [{ key: 'markup_sell', fit: true, header: 'Markup c/ SO', width: 90, align: 'right', render: (op) => formatPct(op.markup_sell) }] : []),
     { key: 'marcas', header: 'Marcas', width: 190, render: (op) => <Marcas operacion={op} /> },
   ];
 
@@ -259,7 +262,7 @@ export default function VentasFueraOperaciones() {
   const panel = seleccion && (
     <LineasPanel
       operacion={seleccion}
-      conGanancia={conGanancia}
+      figuras={figuras}
       costoLabel={costoLabel}
       puedeCorregir={puedeCorregir}
       puedeEditarCosto={puedeEditarCosto}
@@ -321,7 +324,8 @@ export default function VentasFueraOperaciones() {
           <label className={styles.orden}>
             <span>Orden</span>
             <select className={styles.select} value={filtros.sort} onChange={(e) => cambiarFiltro({ sort: e.target.value })}>
-              {ORDENES.map((o) => (
+              {/* Sorting by markup needs seeing it (S3: the API refuses it otherwise). */}
+              {ORDENES.filter((o) => figuras.markup || o.value !== 'markup_asc').map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>
@@ -366,7 +370,7 @@ export default function VentasFueraOperaciones() {
         )}
       </section>
 
-      <Totales totales={totales} conGanancia={conGanancia} costoLabel={costoLabel} />
+      <Totales totales={totales} figuras={figuras} costoLabel={costoLabel} />
       <ResumenSinProducto resumen={resumen} />
 
       {error && (
