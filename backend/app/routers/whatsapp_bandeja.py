@@ -8,6 +8,7 @@ from dataclasses import asdict
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
@@ -28,6 +29,7 @@ from app.schemas.whatsapp_bandeja import (
 from app.services import cliente_contacto
 from app.services import whatsapp_bandeja as servicio
 from app.services import whatsapp_accesos as accesos
+from app.services import whatsapp_media
 from app.services.cliente_contacto import ContactoError
 from app.services.permisos_service import verificar_permiso
 
@@ -57,7 +59,8 @@ def listar_chats(
     db: Session = Depends(get_db),
 ) -> ChatsListaOut:
     """The inbox's chats, newest message first, with the count of every filter on the line and the active lines.
-    `mios`: chats whose effective vendedor (the linked customer's, else the phone's owner) is the user's GBP vendedor."""
+    `mios`: chats whose effective vendedor (the linked customer's, else the phone's owner) is the user's GBP
+    vendedor."""
     items, total, conteos, lineas = servicio.listar_chats(
         db,
         phone_id=phone_id,
@@ -91,6 +94,33 @@ def ver_chat(
         chat=chat_out(actual),
         cliente=datos_out(datos) if datos else None,
         otros_chats=[chat_out(c) for c in otros],
+    )
+
+
+@router.get("/mensajes/{mensaje_id}/media", response_class=FileResponse)
+def ver_media(
+    mensaje_id: int = Path(..., ge=1),
+    miniatura: bool = Query(False, description="Una miniatura JPEG de hasta 320 px (solo imágenes)"),
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    """A message's photo, video, audio or document (B3b), from WAHA the first time and then from the disk cache. Same
+    visibility as the chat's messages: 404 otherwise. 410 when WhatsApp no longer has it, 413 above the size limit,
+    503 when WAHA fails. Types a browser could run are only downloaded (application/octet-stream)."""
+    try:
+        a = whatsapp_media.archivo(db, mensaje_id, _lector(db, usuario), miniatura=miniatura)
+    except ContactoError as error:
+        raise _rechazo(error) from error
+    return FileResponse(
+        a.ruta,
+        media_type=a.mimetype,
+        filename=a.nombre,
+        content_disposition_type="inline" if a.en_linea else "attachment",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox",
+            "Cache-Control": "private, max-age=86400",
+        },
     )
 
 

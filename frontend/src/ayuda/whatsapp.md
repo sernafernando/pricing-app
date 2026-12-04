@@ -1,0 +1,61 @@
+# WhatsApp
+
+Área: Operaciones
+Ruta: Operaciones → WhatsApp
+Permiso: Ver chats de WhatsApp (whatsapp.ver). Para leer las líneas propias de todos los vendedores: Ver los chats de todas las líneas de WhatsApp (whatsapp.ver_todas_lineas).
+
+## Para qué sirve
+
+La bandeja muestra los chats de WhatsApp que Pricing guarda de los teléfonos conectados, con su último mensaje, el cliente vinculado y el vendedor que le corresponde. Al elegir un chat se ve la conversación completa.
+
+Cada usuario ve:
+
+- la **línea compartida** (por ejemplo Ventas general);
+- su **línea propia**, si tiene una;
+- los chats de un cliente que el dueño de una línea le haya prestado, solo para leer;
+- todas las líneas, si tiene el permiso para verlas.
+
+Por ahora es de **solo lectura**: la caja para responder se ve, pero está apagada. Responder desde Pricing llega en la próxima entrega.
+
+## Cómo se usa
+
+1. Abrir **Operaciones → WhatsApp**.
+2. Si hay más de una línea, arriba se elige cuál ver, o **Todas**.
+3. Buscar por nombre o número de WhatsApp, o por el cliente vinculado (nombre, CUIT, código).
+4. Filtrar con un toque:
+   - **Míos**: los chats cuyo vendedor sos vos (solo aparece si tu usuario tiene vendedor de GBP).
+   - **Sin responder**: el último mensaje es del cliente y pasó más de 1 hora. Internos y descartados no cuentan.
+   - **Por vincular**: los que todavía no tienen cliente.
+   - **Internos**: los números de la empresa.
+5. Tocar un chat para abrir la conversación. Si tiene más mensajes viejos, arriba aparece **Ver mensajes anteriores**.
+6. A la derecha de la conversación está el **panel del cliente** (ver abajo). En pantallas angostas se abre con el botón **Ver cliente**, arriba a la derecha de la conversación.
+
+## Qué muestra cada chat
+
+- **Estado**: Vinculado, Por vincular, Prospecto, Descartado, Interno o **Volvió a escribir** (un descartado que escribió de nuevo).
+- **Tiempo en rojo**: cuánto hace que el cliente espera respuesta.
+- **Vendedor**: el del cliente en GBP; si GBP tiene uno genérico, el asignado en Pricing; si el chat no tiene cliente, el dueño de la línea; si no, **Sin asignar**.
+
+En la conversación, los mensajes citados muestran el texto original; los editados dicen **editado** y los borrados **Mensaje eliminado**. Los archivos se traen de WhatsApp al abrirlos:
+
+- **Fotos y stickers**: se ve la miniatura. Al tocarla se abre grande, con botones para verla en tamaño real, **Descargar** y **Abrir en otra pestaña**. Escape la cierra.
+- **Audios y videos**: **Reproducir** los trae y los reproduce ahí mismo.
+- **Documentos**: **Descargar**, y **Abrir** en otra pestaña si es un PDF. Los tipos que el navegador podría ejecutar solo se descargan.
+- WhatsApp borra los archivos viejos. Si ya no lo tiene, la tarjeta dice **Ya no disponible en WhatsApp**.
+
+Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado de cada uno hay un botón para copiarlo. Los tildes azules indican que el cliente leyó el mensaje.
+
+## Panel del cliente
+
+**Si el chat está vinculado** muestra:
+
+- el cliente, con su código, y el botón **Desvincular** (con el permiso para vincular chats);
+- sus teléfonos, emails y vendedor, igual que en Métricas → Clientes: ahí mismo se agregan o quitan contactos, se asigna vendedor y se vinculan otros chats, según los permisos de cada uno;
+- con el permiso de Métricas por fuera: sus **compras por fuera de los últimos 12 meses** (total con IVA, cantidad de operaciones, última compra y los últimos comprobantes) y sus llamadas;
+- **Otros chats** del mismo cliente o del mismo número en otra línea; al tocar uno se abre.
+
+**Si el chat no está vinculado** (con el permiso para vincular chats):
+
+- **Buscar cliente** por DNI, CUIT, nombre, dirección o código, y tocar **Elegir** para vincularlo. El número se agrega a los teléfonos del cliente. Justo después aparece **Deshacer**.
+- **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
+- **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.

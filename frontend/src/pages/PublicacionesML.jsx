@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Check,
   ChevronDown,
@@ -59,8 +60,11 @@ import { resolverParams } from '../components/publicacionesMl/bulkParams';
 import ExportModal from '../components/ExportModal';
 import ModalInfoProducto from '../components/ModalInfoProducto';
 import ShortcutsHelp from '../components/publicacionesMl/ShortcutsHelp';
+import ExtensionEntry from '../components/extensionMlSidePanel/ExtensionEntry';
+import ExtensionGuiaModal from '../components/extensionMlSidePanel/ExtensionGuiaModal';
+import { useExtensionMlSidePanel } from '../components/extensionMlSidePanel/useExtensionMlSidePanel';
 import useRecalcularCuotasAuto from '../components/publicacionesMl/useRecalcularCuotasAuto';
-import usePublicacionesMLKeyboard from '../components/publicacionesMl/usePublicacionesMLKeyboard';
+import usePublicacionesMLKeyboard, { NO_EXTENSION } from '../components/publicacionesMl/usePublicacionesMLKeyboard';
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import { useSettled } from '../hooks/useSettled';
@@ -635,6 +639,23 @@ export default function PublicacionesML() {
 
   const searchRef = useRef(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  // The ML Side Panel extension's install guide: from the header's entry, the Alt+K toast, the shortcuts help and the
+  // extension's own "Hay una versión nueva" link (`?extension=guia`).
+  const extensionMlPanel = useExtensionMlSidePanel();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [showExtensionGuia, setShowExtensionGuia] = useState(() => searchParams.get('extension') === 'guia');
+  // The link opens the guide once: drop the param so a reload or a later filter change does not reopen it.
+  useEffect(() => {
+    if (searchParams.get('extension') === null) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('extension');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
   const { toast, showToast, hideToast } = useToast();
 
   // Like the rows, the strip and the bulk sets ask only a layer known to be the user's (it matters with `colores`).
@@ -1189,7 +1210,18 @@ export default function PublicacionesML() {
   );
   const overlays = (
     <>
-      {showShortcuts && <ShortcutsHelp onClose={() => setShowShortcuts(false)} />}
+      {showShortcuts && (
+        <ShortcutsHelp
+          onClose={() => setShowShortcuts(false)}
+          onAbrirExtension={() => {
+            setShowShortcuts(false);
+            setShowExtensionGuia(true);
+          }}
+        />
+      )}
+      {showExtensionGuia && (
+        <ExtensionGuiaModal extension={extensionMlPanel} onClose={() => setShowExtensionGuia(false)} />
+      )}
       {/* Productos' "Modo Navegación" notice, without a toast over the rows: the "?" key by the filters lights up,
           and this line tells a screen reader. Always mounted, so the change of its text is announced. */}
       <div className={styles.srOnly} aria-live="polite">
@@ -1233,7 +1265,21 @@ export default function PublicacionesML() {
           descripcionConjunto={PRICE_LIST_SET}
         />
       )}
-      <Toast toast={toast} onClose={hideToast} />
+      <Toast
+        toast={toast}
+        onClose={hideToast}
+        action={
+          toast?.message === NO_EXTENSION
+            ? {
+                label: 'Cómo instalarla',
+                onClick: () => {
+                  hideToast();
+                  setShowExtensionGuia(true);
+                },
+              }
+            : undefined
+        }
+      />
     </>
   );
 
@@ -1460,16 +1506,21 @@ export default function PublicacionesML() {
               Todas las publicaciones de Mercado Libre: estado, precio, stock y vínculo con el producto.
             </p>
           </div>
-          <PresetMenu
-            presets={presets}
-            view={columnLayout}
-            presetParams={presetParams}
-            applyPresetParams={applyPresetParams}
-            defaultParams={entryLayer ? { equipo: entryLayer } : {}}
-            canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
-            onApplied={dropEntryLayer}
-            buttonClassName={quietButton}
-          />
+          {/* The ML Side Panel extension's discreet entry (extension-descarga S7) sits here too: the action bar has no
+              room left. */}
+          <div className={styles.headerTopEnd}>
+            <ExtensionEntry extension={extensionMlPanel} onAbrir={() => setShowExtensionGuia(true)} />
+            <PresetMenu
+              presets={presets}
+              view={columnLayout}
+              presetParams={presetParams}
+              applyPresetParams={applyPresetParams}
+              defaultParams={entryLayer ? { equipo: entryLayer } : {}}
+              canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
+              onApplied={dropEntryLayer}
+              buttonClassName={quietButton}
+            />
+          </div>
         </div>
         <div className={styles.headerActions}>
           <SegmentedControl

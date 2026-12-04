@@ -11,7 +11,8 @@ Filters, one at a time: `mios` (the effective vendedor is the user's GBP vendedo
 (pending, including the discarded that wrote again) and `internos`.
 
 Every read is limited to the chats the user may read (`whatsapp_accesos.visible`: the shared line, his own, a read-only
-customer grant, or every line with `whatsapp.ver_todas_lineas`); inactive phones and the WAHA test session never show."""
+customer grant, or every line with `whatsapp.ver_todas_lineas`); inactive phones and the WAHA test session never
+show."""
 
 from __future__ import annotations
 
@@ -333,6 +334,14 @@ def mensajes(
         else {}
     )
     return [_mensaje(m, citados) for m in filas], hay_mas
+
+
+def mensaje_con_media(db: Session, mensaje_id: int, lector: Lector) -> Optional[Tuple[WhatsappMessage, str, str]]:
+    """Message `mensaje_id` with media, its phone's WAHA session and its chat's jid, when the user may read its chat
+    (the same condition as `mensajes`: an inbox chat on a line he may read); None otherwise."""
+    consulta = _desde(con_ultimo=False)(select(M, P.session, C.jid)).join(M, M.chat_id == C.id)
+    fila = db.execute(consulta.where(M.id == mensaje_id, M.has_media.is_(True), visible(lector))).first()
+    return tuple(fila) if fila else None
 
 
 def _mensaje(m: WhatsappMessage, citados: Dict[str, WhatsappMessage]) -> Mensaje:

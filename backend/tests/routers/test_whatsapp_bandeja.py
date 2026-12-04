@@ -428,3 +428,187 @@ def test_only_the_line_owner_or_whatsapp_config_grants(client, auth_headers, ban
     assert client.post(ACCESOS, json=datos, headers=auth_headers).status_code == 403
     active_user.sm_id = BETO  # Beto grants on his own line
     assert client.post(ACCESOS, json=datos, headers=auth_headers).status_code == 201
+
+
+# --- B3b: a message's media (`GET /api/whatsapp/mensajes/{id}/media`), fetched from WAHA (GET only) and cached ---
+
+MEDIA = "/api/whatsapp/mensajes/{}/media"
+
+
+def _png(ancho=800, alto=600) -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (ancho, alto), (200, 30, 30)).save(out, format="PNG")
+    return out.getvalue()
+
+
+@pytest.fixture()
+def waha(monkeypatch, tmp_path):
+    """A fake WAHA behind httpx.MockTransport: `archivos[waha_id] = (mimetype, bytes)`; a missing id answers the
+    message without media (expired on WhatsApp). Every request is recorded; the cache lives in `tmp_path`."""
+    import httpx
+
+    from app.core.config import settings
+    from app.services import whatsapp_media
+
+    estado = {"archivos": {}, "pedidos": []}
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        estado["pedidos"].append(request.url.path)
+        if estado.get("timeout"):
+            raise httpx.ReadTimeout("WAHA is slow", request=request)
+        partes = request.url.path.split("/")
+        if partes[2] == "files":
+            mimetype, cuerpo = estado["archivos"][partes[3]]
+            return httpx.Response(200, headers={"content-type": mimetype}, content=cuerpo)
+        waha_id = partes[-1]
+        if waha_id not in estado["archivos"]:
+            return httpx.Response(200, json={"id": waha_id, "hasMedia": True, "media": None})
+        mimetype, _ = estado["archivos"][waha_id]
+        return httpx.Response(
+            200, json={"id": waha_id, "media": {"mimetype": mimetype, "url": f"http://waha.test/api/files/{waha_id}"}}
+        )
+
+    monkeypatch.setattr(settings, "WAHA_URL", "http://waha.test")
+    monkeypatch.setattr(settings, "WAHA_API_KEY", "clave")
+    monkeypatch.setattr(settings, "WHATSAPP_MEDIA_DIR", str(tmp_path / "media"))
+    monkeypatch.setattr(whatsapp_media, "_transporte", lambda: httpx.MockTransport(responder))
+    return estado
+
+
+def _media(db, chat, key, **extra):
+    m = WhatsappMessage(
+        waha_id=key, phone_id=chat.phone_id, chat_id=chat.id, ts=AHORA, from_me=False, has_media=True, **extra
+    )
+    db.add(m)
+    db.flush()
+    return m
+
+
+def test_media_needs_whatsapp_ver(client, auth_headers, bandeja, db, waha):
+    m = _media(db, bandeja["suelto"], "img1", kind="image", media_mimetype="image/png")
+    assert client.get(MEDIA.format(m.id), headers=auth_headers).status_code == 403
+
+
+def test_media_is_streamed_from_waha_once_then_from_the_cache(client, auth_headers, bandeja, db, solo_ver, waha):
+    m = _media(db, bandeja["suelto"], "img1", kind="image", media_mimetype="image/png")
+    waha["archivos"]["img1"] = ("image/png", _png())
+    for _ in range(2):
+        r = client.get(MEDIA.format(m.id), headers=auth_headers)
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "image/png"
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["content-disposition"].startswith("inline")
+        assert r.content == waha["archivos"]["img1"][1]
+    assert waha["pedidos"] == ["/api/Ventas_Prueba/chats/5491100000004@c.us/messages/img1", "/api/files/img1"]
+
+
+def test_media_thumbnail_is_a_small_jpeg(client, auth_headers, bandeja, db, solo_ver, waha):
+    import io
+
+    from PIL import Image
+
+    m = _media(db, bandeja["suelto"], "img1", kind="image", media_mimetype="image/png")
+    waha["archivos"]["img1"] = ("image/png", _png(1600, 1200))
+    r = client.get(MEDIA.format(m.id), params={"miniatura": True}, headers=auth_headers)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/jpeg"
+    assert max(Image.open(io.BytesIO(r.content)).size) <= 320
+
+
+def test_another_sellers_media_is_404_and_waha_is_never_asked(client, auth_headers, bandeja, db, solo_ver, waha):
+    ajeno = _media(db, bandeja["de_beto"], "img2", kind="image", media_mimetype="image/png")
+    waha["archivos"]["img2"] = ("image/png", _png())
+    sin_media = db.query(WhatsappMessage).filter_by(waha_id="m1").one()
+    for mensaje_id in (ajeno.id, sin_media.id, 999999):
+        r = client.get(MEDIA.format(mensaje_id), headers=auth_headers)
+        assert r.status_code == 404
+        assert "img2" not in r.text
+    assert waha["pedidos"] == []
+
+
+def test_the_test_session_media_is_404(client, auth_headers, bandeja, db, ver, waha):
+    prueba = WhatsappPhone(session="test", label="Prueba", active=True)
+    db.add(prueba)
+    db.flush()
+    c = WhatsappChat(phone_id=prueba.id, chat_key="549119", jid="549119@c.us", peer_phone="549119", is_group=False)
+    db.add(c)
+    db.flush()
+    m = _media(db, c, "img3", kind="image", media_mimetype="image/png")
+    waha["archivos"]["img3"] = ("image/png", _png())
+    assert client.get(MEDIA.format(m.id), headers=auth_headers).status_code == 404
+    assert waha["pedidos"] == []
+
+
+def test_expired_media_is_410_and_not_asked_again(client, auth_headers, bandeja, db, solo_ver, waha):
+    m = _media(db, bandeja["suelto"], "viejo", kind="image", media_mimetype="image/jpeg")
+    for _ in range(2):
+        r = client.get(MEDIA.format(m.id), headers=auth_headers)
+        assert r.status_code == 410
+        assert "ya no está disponible en WhatsApp" in r.text
+    assert len(waha["pedidos"]) == 1
+
+
+def test_media_over_the_size_limit_is_413_and_not_kept(client, auth_headers, bandeja, db, solo_ver, waha, monkeypatch):
+    from pathlib import Path
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "WHATSAPP_MEDIA_MAX_MB", 1)
+    m = _media(db, bandeja["suelto"], "grande", kind="video", media_mimetype="video/mp4")
+    waha["archivos"]["grande"] = ("video/mp4", b"\0" * (1024 * 1024 + 1))
+    assert client.get(MEDIA.format(m.id), headers=auth_headers).status_code == 413
+    assert [p for p in Path(settings.WHATSAPP_MEDIA_DIR).rglob("*") if p.is_file()] == []
+
+
+def test_a_type_a_browser_could_run_is_only_downloaded(client, auth_headers, bandeja, db, solo_ver, waha):
+    m = _media(db, bandeja["suelto"], "pagina", kind="document", media_mimetype="text/html")
+    waha["archivos"]["pagina"] = ("text/html", b"<script>alert(1)</script>")
+    r = client.get(MEDIA.format(m.id), headers=auth_headers)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/octet-stream"
+    assert r.headers["content-disposition"].startswith("attachment")
+
+
+def test_the_cache_evicts_the_least_recently_used_files_above_its_cap(tmp_path):
+    import os
+
+    from app.services.whatsapp_media import _expulsar
+
+    for i, nombre in enumerate(["viejo", "medio", "nuevo"]):
+        (tmp_path / nombre).write_bytes(b"x" * 400)
+        os.utime(tmp_path / nombre, (1000 + i, 1000 + i))
+    _expulsar(tmp_path, 1000)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["medio", "nuevo"]
+    _expulsar(tmp_path, 1000)  # under the cap: nothing more goes
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["medio", "nuevo"]
+
+
+def test_an_unreadable_cache_entry_is_fetched_again(client, auth_headers, bandeja, db, solo_ver, waha):
+    from pathlib import Path
+
+    from app.core.config import settings
+
+    m = _media(db, bandeja["suelto"], "img1", kind="image", media_mimetype="image/png")
+    waha["archivos"]["img1"] = ("image/png", _png())
+    assert client.get(MEDIA.format(m.id), headers=auth_headers).status_code == 200
+    (meta,) = Path(settings.WHATSAPP_MEDIA_DIR).glob("*.json")
+    meta.write_text("{roto")
+    r = client.get(MEDIA.format(m.id), headers=auth_headers)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/png"
+    assert len(waha["pedidos"]) == 4
+
+
+def test_a_waha_timeout_is_503_and_asked_again_not_marked_gone(client, auth_headers, bandeja, db, solo_ver, waha):
+    m = _media(db, bandeja["suelto"], "lento", kind="image", media_mimetype="image/png")
+    waha["timeout"] = True
+    r = client.get(MEDIA.format(m.id), headers=auth_headers)
+    assert r.status_code == 503
+    waha["timeout"] = False
+    waha["archivos"]["lento"] = ("image/png", _png())
+    assert client.get(MEDIA.format(m.id), headers=auth_headers).status_code == 200

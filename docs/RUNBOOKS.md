@@ -1339,7 +1339,9 @@ the panel refresh), paced with the shared ML `Pacer`.
     `POST /api/promociones/catalogo-competencia/side-panel` (`promos.escribir`: the list decides C2 /
     Auto-aplicación).
   - **The reply:** the page answers `{type: 'ml-catalog-capture-result', catalog_product_id, ok, mlas | error}`.
-    The extension never holds a token.
+    This capture flow never sends a token: the page posts the data with the user's session. (Since 0.8.4 the
+    content script does read the page's token from `localStorage`, only to ask this same origin for
+    `GET /api/extension/ml-sidepanel/version`; it never stores it or sends it elsewhere.)
   - **The request:** one catalog per request, at most 200 sellers, `extra="forbid"`. Each seller
     carries `item_id` (`MLA…`), `price`, and optionally `currency_id` (ARS/USD), `seller_id` (a number or text),
     `seller_nickname`, `listing_type_id`, `listing_label`, `installments`, `shipping_free` and
@@ -1754,7 +1756,27 @@ y puerto de `GBP_PARSER_URL` (loopback), en cada proceso que importa `app`. Quie
 Rotar: cambiar el valor en el `.env` y reiniciar los tres servicios. Sin la variable no hay acceso anónimo (falla
 cerrado).
 
-## 12) Repair the cost of Servicios lines in the GBP metrics
+## 12) ML Side Panel extension: publish a new version
+
+La extensión de Chrome **ML Side Panel** vive en `extensions/ml-sidepanel/` y Pricing la sirve desde su propio
+checkout: `GET /api/extension/ml-sidepanel/descargar` arma el zip en memoria (sin `tests/`, `screenshots/` ni archivos
+ocultos) y lo cachea por versión, y `GET /api/extension/ml-sidepanel/version` devuelve la versión del manifest. Las
+dos piden login.
+
+Para publicar una versión nueva:
+
+1. En el PR que cambia la extensión, subir `version` en `extensions/ml-sidepanel/manifest.json` (por ejemplo
+   0.8.4 → 0.8.5). Sin subir la versión, el zip cacheado no cambia y las extensiones instaladas no avisan.
+2. Correr sus tests: `NODE_PATH=frontend/node_modules node --test extensions/ml-sidepanel/tests/*.test.mjs` y
+   `run_tests.sh frontend frontend/src/test/extensionUpdateCheck.test.js`.
+3. Si cambian las pantallas de `chrome://extensions` de la guía, regenerar las capturas (Chromium headless, en
+   español): `PLAYWRIGHT_FROM=<carpeta con playwright en node_modules> node
+   extensions/ml-sidepanel/tests/screenshots-guia.mjs frontend/src/assets/extensionGuia`.
+4. Mergear y deployar: no hay otro paso. El deploy actualiza el checkout de prod, el endpoint sirve la versión nueva
+   y la extensión instalada (0.8.4 o posterior) muestra "Hay una versión nueva (x.y.z): descargala" la próxima vez
+   que se abre Pricing.
+
+## 13) Repair the cost of Servicios lines in the GBP metrics
 
 GBP's Servicios items (`tb_item.cat_id = 67`: Tienda Nube discounts and shipping, e.g. 2954 "Descuento pago tienda
 nube") have no product cost. Before the rule in `costo_si.lote` (`sql_es_servicio`) they took GBP's placeholder list
@@ -1772,3 +1794,4 @@ with cost and markup NULL ("sin costo") and ganancia = monto (Tienda Nube: monto
 - **Rollback:** `python app/scripts/reparar_costo_servicios_metricas.py --rollback <table>_backup_servicios_<...>`
   puts the backed-up cost, ganancia and markup of those rows back (one call per backup table).
 - **Check:** a second dry-run finds 0 rows per table.
+
