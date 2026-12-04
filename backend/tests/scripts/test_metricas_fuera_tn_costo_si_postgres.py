@@ -255,6 +255,7 @@ def _filas_listado(db: Session, endpoint) -> dict[int, dict]:
     if endpoint is ep_fuera:
         filas = ep_fuera.get_ventas_fuera_ml(
             sm_alcance=None,
+            ocultas=frozenset(),
             from_date=DESDE,
             to_date=HASTA,
             sucursal=None,
@@ -550,6 +551,7 @@ def _operaciones(db: Session, cron) -> tuple[list[dict], type]:
     if cron is cron_fuera:
         filas = ep_fuera.get_operaciones_desde_metricas(
             sm_alcance=None,
+            ocultas=frozenset(),
             from_date=DESDE,
             to_date=HASTA,
             sucursal=None,
@@ -600,7 +602,9 @@ def test_operations_list_and_detail_show_an_unknown_cost_as_unknown_not_0(
 
     tabla = "ventas_fuera_ml_metricas" if cron is cron_fuera else "ventas_tienda_nube_metricas"
     (metrica_id,) = db.execute(text(f"SELECT id FROM {tabla} WHERE it_transaction = :i"), {"i": nb}).one()
-    alcance = {"sm_alcance": None} if cron is cron_fuera else {}  # every seller (S2 has its own tests)
+    alcance = (
+        {"sm_alcance": None, "ocultas": frozenset()} if cron is cron_fuera else {}
+    )  # every seller (S2 has its own tests)
     detalle = (ep_fuera.get_metrica_detalle if cron is cron_fuera else ep_tn.get_metrica_detalle_tn)(
         metrica_id=metrica_id, db=db, current_user={}, **alcance
     )

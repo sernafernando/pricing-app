@@ -6,7 +6,7 @@ Replica la funcionalidad de rentabilidad.py pero usando datos del ERP directamen
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import text, or_, func
-from typing import List, Optional
+from typing import FrozenSet, List, Optional
 from datetime import date, datetime, timedelta
 from pydantic import BaseModel
 
@@ -17,7 +17,7 @@ from app.models.offset_individual_consumo import OffsetIndividualConsumo
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
-from app.api.endpoints.ventas_fuera_ml import alcance_sm, y_alcance
+from app.api.endpoints.ventas_fuera_ml import alcance_sm, figuras_ocultas, visibles, y_alcance
 from app.services.marcas_visibles import filter_visible_brands
 from app.services.ventas_fuera_gbp.borrado_en_gbp import metrica_presente
 from app.services.offset_resumen_service import (
@@ -243,6 +243,7 @@ def obtener_rentabilidad_fuera(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
     sm_alcance: Optional[int] = Depends(alcance_sm),
+    ocultas: FrozenSet[str] = Depends(figuras_ocultas),
 ):
     """
     Obtiene métricas de rentabilidad para ventas fuera de ML agrupadas según los filtros.
@@ -858,18 +859,22 @@ def obtener_rentabilidad_fuera(
         desglose_offsets=list(desglose_totales_agrupado.values()) if desglose_totales_agrupado else None,
     )
 
-    return RentabilidadFueraResponse(
-        cards=cards,
-        totales=totales,
-        filtros_aplicados={
-            "fecha_desde": fecha_desde.isoformat(),
-            "fecha_hasta": fecha_hasta.isoformat(),
-            "marcas": lista_marcas,
-            "categorias": lista_categorias,
-            "subcategorias": lista_subcategorias,
-            "productos": lista_productos,
-            "nivel_agrupacion": nivel,
-        },
+    # Cost, ganancia $ (with its offsets) and markup % each by its own permission (metricas-vendedor-scope S3)
+    return visibles(
+        RentabilidadFueraResponse(
+            cards=cards,
+            totales=totales,
+            filtros_aplicados={
+                "fecha_desde": fecha_desde.isoformat(),
+                "fecha_hasta": fecha_hasta.isoformat(),
+                "marcas": lista_marcas,
+                "categorias": lista_categorias,
+                "subcategorias": lista_subcategorias,
+                "productos": lista_productos,
+                "nivel_agrupacion": nivel,
+            },
+        ),
+        ocultas,
     )
 
 

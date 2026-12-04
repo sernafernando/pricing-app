@@ -66,6 +66,16 @@ CLAVES = {
         }
     ),
 }
+# The same figures under the old por fuera dashboard's names (/ventas-fuera-ml, /rentabilidad-fuera): each answer of
+# that screen is blanked with these. `offset_total` and `desglose_offsets` are the brands' agreements added to the
+# ganancia $, so they go with it.
+CLAVES_DASHBOARD = {
+    PERMISO_COSTO: frozenset({"costo_unitario", "costo_pesos_sin_iva", "costo_total"}),
+    PERMISO_GANANCIA: frozenset(
+        {"ganancia", "ganancia_total", "ganancia_con_offset", "offset_total", "desglose_offsets"}
+    ),
+    PERMISO_MARKUP: frozenset({"markup", "markup_promedio", "markup_porcentaje", "markup_con_offset"}),
+}
 # The board CSV columns of each figure (the CSV has no cost column). "Sell out pendientes" goes with the sell out.
 # On the answers, `sell_out_pendientes` / `sell_out_estimado` stay: a count and a flag, no amount.
 COLUMNAS_CSV = {
@@ -89,6 +99,10 @@ def faltantes(tiene: Callable[[str], bool]) -> FrozenSet[str]:
 
 def claves(faltan: Iterable[str]) -> FrozenSet[str]:
     return frozenset(clave for codigo in faltan for clave in CLAVES.get(codigo, ()))
+
+
+def claves_dashboard(faltan: Iterable[str]) -> FrozenSet[str]:
+    return frozenset(clave for codigo in faltan for clave in CLAVES_DASHBOARD.get(codigo, ()))
 
 
 def columnas_csv(faltan: Iterable[str]) -> FrozenSet[str]:

@@ -121,6 +121,7 @@ def _user() -> Usuario:
 def _fuera(db: Session):
     return obtener_rentabilidad_fuera(
         sm_alcance=None,
+        ocultas=frozenset(),
         fecha_desde=DESDE,
         fecha_hasta=HASTA,
         sucursal=None,

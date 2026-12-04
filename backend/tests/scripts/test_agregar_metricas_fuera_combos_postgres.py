@@ -356,6 +356,7 @@ def _todos_los_listados(db: Session) -> dict:
     comunes = {"sucursal": None, "vendedor": None, "db": db, "current_user": {}}
     operaciones = ep_fuera.get_operaciones_desde_metricas(
         sm_alcance=None,
+        ocultas=frozenset(),
         from_date=desde,
         to_date=hasta,
         marca=None,
@@ -368,9 +369,11 @@ def _todos_los_listados(db: Session) -> dict:
     count = ep_fuera.get_operaciones_count(
         sm_alcance=None, from_date=desde, to_date=hasta, marca=None, solo_sin_costo=False, search=None, **comunes
     )
-    stats = ep_fuera.get_ventas_fuera_ml_stats(sm_alcance=None, from_date=desde, to_date=hasta, **comunes)
+    stats = ep_fuera.get_ventas_fuera_ml_stats(
+        sm_alcance=None, ocultas=frozenset(), from_date=desde, to_date=hasta, **comunes
+    )
     marcas = ep_fuera.get_ventas_fuera_ml_por_marca(
-        sm_alcance=None, from_date=desde, to_date=hasta, limit=50, **comunes
+        sm_alcance=None, ocultas=frozenset(), from_date=desde, to_date=hasta, limit=50, **comunes
     )
     top = ep_fuera.get_top_productos_fuera_ml(
         sm_alcance=None, from_date=desde, to_date=hasta, limit=20, orden="facturacion", **comunes

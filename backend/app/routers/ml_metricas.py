@@ -1282,7 +1282,12 @@ def get_product_publications(
     for row, item in zip(rows, out):
         item.is_best = best is not None and row is best and best.units > 0
     response = PublicationsResponse(rows=out)
-    return _tp_solo_response(response) if tp_solo else response
+    if tp_solo:
+        return _tp_solo_response(response)
+    if f.canal == "todo":
+        # Like the board's "todo" rows: a missing fuera figure permission blanks the ML rows' figures too (S3).
+        return _visible(response.model_dump(mode="json"), _ocultas(db, current_user, f.canal))
+    return response
 
 
 # A path is at most as long as the longest tree; each key is a brand, a store

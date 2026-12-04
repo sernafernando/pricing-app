@@ -97,11 +97,13 @@ def test_the_old_endpoints_hide_the_rows_already_written_for_a_flagged_document(
     filtros = {**periodo, "marca": None, "solo_sin_costo": False, "search": None}
 
     operaciones = ep_fuera.get_operaciones_desde_metricas(
-        sm_alcance=None, **filtros, limit=100, offset=0, db=db, current_user={}
+        sm_alcance=None, ocultas=frozenset(), **filtros, limit=100, offset=0, db=db, current_user={}
     )
     total = ep_fuera.get_operaciones_count(sm_alcance=None, **filtros, db=db, current_user={})
-    stats = ep_fuera.get_ventas_fuera_ml_stats(sm_alcance=None, **periodo, db=db, current_user={})
-    marcas = ep_fuera.get_ventas_fuera_ml_por_marca(sm_alcance=None, **periodo, limit=50, db=db, current_user={})
+    stats = ep_fuera.get_ventas_fuera_ml_stats(sm_alcance=None, ocultas=frozenset(), **periodo, db=db, current_user={})
+    marcas = ep_fuera.get_ventas_fuera_ml_por_marca(
+        sm_alcance=None, ocultas=frozenset(), **periodo, limit=50, db=db, current_user={}
+    )
     top = ep_fuera.get_top_productos_fuera_ml(
         sm_alcance=None, **periodo, limit=20, orden="unidades", db=db, current_user={}
     )

@@ -16,8 +16,10 @@ from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 
 @pytest.fixture(autouse=True)
 def _ve_todos_los_vendedores(rol_admin, grant_permiso) -> None:
-    """The admin sees every salesperson's por fuera sales (metricas-vendedor-scope S2 has its own tests)."""
-    grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
+    """The admin sees every salesperson's por fuera sales and every figure (metricas-vendedor-scope S2 and S3 have their
+    own tests)."""
+    for codigo in ("todos_vendedores", "costo", "ganancia", "markup"):
+        grant_permiso(rol_admin, f"ventas_fuera.ver_{codigo}")
 
 
 MARCA = "MarcaOffsetNeg"

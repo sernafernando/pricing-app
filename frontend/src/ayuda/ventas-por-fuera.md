@@ -2,7 +2,7 @@
 
 Área: Reportes
 Ruta: Reportes → Métricas (canal **Por fuera**), Reportes → Operaciones por Fuera y Reportes → Cargas de PDF
-Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver las de todos los vendedores pide ventas_fuera.ver_todos_vendedores (sin él, cada uno ve solo las de su vendedor de GBP); el costo pide ventas_fuera.ver_costo, el Total Gauss ventas_fuera.ver_ganancia y el markup ventas_fuera.ver_markup; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf; cargar, cambiar o quitar un costo a mano pide además ventas.editar_costo y ventas_fuera.ver_costo).
+Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver las de todos los vendedores pide ventas_fuera.ver_todos_vendedores (sin él, cada uno ve solo las de su vendedor de GBP); el costo pide ventas_fuera.ver_costo, el Total Gauss ventas_fuera.ver_ganancia y el markup ventas_fuera.ver_markup; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf; cargar, cambiar o quitar un costo a mano pide además ventas.editar_costo y ventas_fuera.ver_costo). Los mismos permisos valen en el dashboard de ventas por fuera y su pestaña de rentabilidad: cada vendedor ve y corrige solo sus ventas, y la cifra que no podés ver aparece como \*\*\*.
 
 ## Para qué sirve
 
