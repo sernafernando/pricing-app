@@ -87,7 +87,7 @@ def texto(value: Optional[str]) -> Optional[str]:
     return value.strip() or None if value else None
 
 
-def _nombres(db: Session, sm_ids: Iterable[Optional[int]]) -> Dict[int, str]:
+def nombres_vendedores(db: Session, sm_ids: Iterable[Optional[int]]) -> Dict[int, str]:
     ids = sorted({i for i in sm_ids if i})
     if not ids:
         return {}
@@ -134,7 +134,7 @@ def datos_clientes(db: Session, cust_ids: Iterable[int]) -> Dict[int, DatosClien
     }
     propios = _propios(db, list(gbp))
     asignados = _asignados(db, list(gbp))
-    nombres = _nombres(db, [r.sm_id for r in gbp.values()] + list(asignados.values()))
+    nombres = nombres_vendedores(db, [r.sm_id for r in gbp.values()] + list(asignados.values()))
 
     out: Dict[int, DatosCliente] = {}
     for cust_id, r in gbp.items():
@@ -334,7 +334,7 @@ def asignar_vendedor(db: Session, cust_id: int, sm_id: Optional[int], usuario_id
     except (IntegrityError, StaleDataError) as error:
         # Another user assigned (primary key) or removed (row gone) this customer's vendedor since it was read.
         raise ContactoError("Otro usuario acaba de asignar el vendedor: recargá la vista", status=409) from error
-    nombres = _nombres(db, [anterior, sm_id])
+    nombres = nombres_vendedores(db, [anterior, sm_id])
     _auditar(
         db,
         usuario_id,
