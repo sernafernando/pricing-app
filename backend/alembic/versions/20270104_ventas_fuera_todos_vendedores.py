@@ -7,9 +7,10 @@ Create Date: 2026-12-04
 metricas-vendedor-scope S2 (verbatim): "Each seller sees ONLY their own metrics. A Pricing user linked to a GBP
 seller (#2461 usuarios.sm_id) who lacks the "see all sellers" permission is forced, on the backend, to their own
 sm_id." `ventas_fuera.ver_todos_vendedores` is that permission. Defaults ADMIN and GERENTE (sellers none). The
-transition keeps what everyone sees today: it goes to every role holding `ventas_fuera.ver_metricas_pdf` and every
-user override of it is copied as it is (granted or denied). In prod on 03/12 `ver_metricas_pdf` was ADMIN, GERENTE,
-PRICING and SUPERADMIN, with no overrides. Seed only (no DDL). The downgrade removes the code with every grant.
+transition keeps what everyone sees today: it goes to every role holding `ventas_fuera.ver_metricas_pdf` (Métricas,
+the operations list) or `ventas_fuera.ver_dashboard` (the old por fuera dashboard, scoped the same way), and every user
+override of them is copied as it is (granted or denied; `ver_metricas_pdf`'s wins when a user has both). In prod on
+03/12 `ver_metricas_pdf` was ADMIN, GERENTE, PRICING and SUPERADMIN, with no overrides. Seed only (no DDL). The downgrade removes the code with every grant.
 """
 
 from typing import Sequence, Union
@@ -23,22 +24,23 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 VER = "ventas_fuera.ver_metricas_pdf"
+DASHBOARD = "ventas_fuera.ver_dashboard"
 DEFAULTS = ("ADMIN", "GERENTE")
 
-# (permission, the existing code whose holders keep it)
+# (permission, the existing codes whose holders keep it)
 PERMISOS = [
     (
         {
             "codigo": "ventas_fuera.ver_todos_vendedores",
             "nombre": "Ver las ventas por fuera de todos los vendedores",
             "descripcion": (
-                "Ver las ventas por fuera de todos los vendedores en Métricas, el listado de operaciones, el CSV y el "
-                "MCP. Sin este permiso, el usuario ve solo las de su vendedor de GBP (Admin > Usuarios), y nada si "
-                "no tiene uno vinculado."
+                "Ver las ventas por fuera de todos los vendedores en Métricas, el listado de operaciones, el CSV, el "
+                "MCP y el dashboard de ventas por fuera. Sin este permiso, el usuario ve solo las de su vendedor de "
+                "GBP (Admin > Usuarios), y nada si no tiene uno vinculado."
             ),
             "orden": 30,
         },
-        VER,
+        (VER, DASHBOARD),
     ),
 ]
 
@@ -85,11 +87,12 @@ _DELETES = [
 
 def upgrade() -> None:
     conn = op.get_bind()
-    for permiso, origen in PERMISOS:
+    for permiso, origenes in PERMISOS:
         conn.execute(_INSERT_PERMISO, permiso)
         conn.execute(_INSERT_DEFAULTS, {"roles": list(DEFAULTS), "codigo": permiso["codigo"]})
-        conn.execute(_INSERT_ROLES_DE, {"origen": origen, "codigo": permiso["codigo"]})
-        conn.execute(_INSERT_OVERRIDES_DE, {"origen": origen, "codigo": permiso["codigo"]})
+        for origen in origenes:
+            conn.execute(_INSERT_ROLES_DE, {"origen": origen, "codigo": permiso["codigo"]})
+            conn.execute(_INSERT_OVERRIDES_DE, {"origen": origen, "codigo": permiso["codigo"]})
 
 
 def downgrade() -> None:

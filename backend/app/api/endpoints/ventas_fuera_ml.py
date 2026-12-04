@@ -2,7 +2,7 @@
 Endpoints para métricas de ventas por fuera de MercadoLibre
 """
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from typing import List, Optional
@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.database import get_db
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
 from app.api.deps import get_current_user
+from app.services.ml_daily_metrics import visibilidad as vis
+from app.services.permisos_service import PermisosService
 from app.services import ventas_costo_manual as costo_manual
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.ventas_fuera_gbp.listado import filas_listado
@@ -194,6 +196,25 @@ CLIENTES_EXCLUIDOS_STR = ",".join(map(str, CLIENTES_EXCLUIDOS))
 _CUADRA = "{m}agregado_no_cuadra_at IS NULL"
 
 
+def alcance_sm(db: Session = Depends(get_db), current_user=Depends(get_current_user)) -> Optional[int]:
+    """The GBP seller (`sm_id`) whose sales the user may see on this dashboard (metricas-vendedor-scope S2): None
+    (every seller) with `ventas_fuera.ver_todos_vendedores`, the user's own `usuarios.sm_id` otherwise; 403 with the
+    reason without one (never everyone's). Its rows carry the seller's `sm_id`, so the match is exact."""
+    permisos = PermisosService(db)
+    try:
+        return vis.sm_id_alcance(current_user, lambda codigo: permisos.tiene_permiso(current_user, codigo))
+    except vis.SinVendedor as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+def y_alcance(sm_alcance: Optional[int], params: dict, columna: str = "sm_id") -> str:
+    """The " AND <columna> = :sm_alcance" narrowing (and its bind) for a scoped user, "" for everyone's."""
+    if sm_alcance is None:
+        return ""
+    params["sm_alcance"] = sm_alcance
+    return f" AND {columna} = :sm_alcance"
+
+
 def get_vendedores_excluidos_str(db: Session) -> str:
     """
     Obtiene los vendedores excluidos de la base de datos + los default.
@@ -218,7 +239,7 @@ def get_vendedores_excluidos_str(db: Session) -> str:
 _GBP_ITEM = costo_si_gbp.GBP_ITEM.format(t="tit")
 
 
-def get_ventas_fuera_ml_query(vendedores_excluidos_str: str):
+def get_ventas_fuera_ml_query(vendedores_excluidos_str: str, alcance_sql: str = ""):
     """
     Query principal para obtener ventas por fuera de ML.
     Replica la lógica de la query SQL del ERP.
@@ -368,7 +389,7 @@ def get_ventas_fuera_ml_query(vendedores_excluidos_str: str):
         AND {documento_presente("tct")}
         AND (tit.item_id NOT IN ({ITEMS_EXCLUIDOS_STR}) OR tit.item_id IS NULL)
         AND COALESCE(tct.cust_id, tct.ws_cust_id) NOT IN ({CLIENTES_EXCLUIDOS_STR})
-        AND tct.sm_id NOT IN ({vendedores_excluidos_str})
+        AND tct.sm_id NOT IN ({vendedores_excluidos_str}){alcance_sql}
         AND tct.sd_id IN ({SD_IDS_STR})
         AND tit.it_qty <> 0
         -- Excluir items "Envio"
@@ -402,6 +423,7 @@ def get_operaciones_desde_metricas(
     offset: int = Query(0, description="Offset para paginación"),
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Obtiene operaciones desde la tabla de métricas pre-calculadas.
@@ -411,6 +433,9 @@ def get_operaciones_desde_metricas(
     # Construir query con filtros opcionales
     where_clauses = ["m.fecha_venta BETWEEN :from_date AND :to_date", _CUADRA.format(m="m.")]
     params = {"from_date": from_date, "to_date": to_date + " 23:59:59", "limit": limit, "offset": offset}
+    if sm_alcance is not None:
+        where_clauses.append("m.sm_id = :sm_alcance")
+        params["sm_alcance"] = sm_alcance
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]
@@ -520,6 +545,7 @@ def get_operaciones_count(
     search: Optional[str] = Query(None, description="Buscar en código, descripción o cliente"),
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Cuenta el total de operaciones que coinciden con los filtros.
@@ -528,6 +554,9 @@ def get_operaciones_count(
     # Construir query con filtros opcionales (misma lógica que get_operaciones)
     where_clauses = ["m.fecha_venta BETWEEN :from_date AND :to_date", _CUADRA.format(m="m.")]
     params = {"from_date": from_date, "to_date": to_date + " 23:59:59"}
+    if sm_alcance is not None:
+        where_clauses.append("m.sm_id = :sm_alcance")
+        params["sm_alcance"] = sm_alcance
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]
@@ -582,6 +611,7 @@ def get_ventas_fuera_ml(
     offset: int = Query(0, description="Offset para paginación"),
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Obtiene ventas por fuera de MercadoLibre con métricas calculadas.
@@ -590,13 +620,14 @@ def get_ventas_fuera_ml(
     # Obtener vendedores excluidos dinámicamente
     vendedores_excluidos = get_vendedores_excluidos_str(db)
 
-    query_str = get_ventas_fuera_ml_query(vendedores_excluidos)
+    vivo = {"from_date": from_date, "to_date": to_date + " 23:59:59"}
+    query_str = get_ventas_fuera_ml_query(vendedores_excluidos, y_alcance(sm_alcance, vivo, "tct.sm_id"))
 
     # One row per GBP line; the shared rule folds a combo into one row and pages by rows (`ventas_fuera_gbp.listado`)
     result = db.execute(
         # streamed: filas_listado stops reading once the page is full
         text(query_str).execution_options(stream_results=True, yield_per=500),
-        {"from_date": from_date, "to_date": to_date + " 23:59:59"},
+        vivo,
     )
     rows = filas_listado(result.mappings(), limit, offset)
     result.close()  # the page may end before the streamed rows do
@@ -627,6 +658,7 @@ def get_ventas_fuera_ml_stats(
     vendedor: Optional[str] = Query(None, description="Filtrar por vendedores (separados por coma)"),
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Obtiene estadísticas agregadas de ventas por fuera de ML.
@@ -636,6 +668,7 @@ def get_ventas_fuera_ml_stats(
     # Construir cláusula WHERE dinámica
     where_clause = "WHERE fecha_venta BETWEEN :from_date AND :to_date AND " + _CUADRA.format(m="")
     params = {"from_date": from_date, "to_date": to_date + " 23:59:59"}
+    where_clause += y_alcance(sm_alcance, params)
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]
@@ -722,21 +755,20 @@ def get_ventas_fuera_ml_stats(
     if monto_con_costo > 0 and costo_con_costo > 0:
         markup_promedio = (monto_con_costo / costo_con_costo) - 1
 
-    # Obtener listas completas de sucursales y vendedores disponibles (sin filtro)
+    # Obtener listas completas de sucursales y vendedores disponibles (sin filtro; a scoped seller's own only)
+    disponibles = {"from_date": from_date, "to_date": to_date + " 23:59:59"}
+    alcance_disponibles = y_alcance(sm_alcance, disponibles)
     sucursales_disponibles_query = f"""
     SELECT DISTINCT sucursal
     FROM ventas_fuera_ml_metricas
     WHERE fecha_venta BETWEEN :from_date AND :to_date
         AND {metrica_presente("ventas_fuera_ml_metricas")}
         AND sucursal IS NOT NULL
-        AND agregado_no_cuadra_at IS NULL
+        AND agregado_no_cuadra_at IS NULL{alcance_disponibles}
     ORDER BY sucursal
     """
     sucursales_disponibles = [
-        r.sucursal
-        for r in db.execute(
-            text(sucursales_disponibles_query), {"from_date": from_date, "to_date": to_date + " 23:59:59"}
-        ).fetchall()
+        r.sucursal for r in db.execute(text(sucursales_disponibles_query), disponibles).fetchall()
     ]
 
     vendedores_disponibles_query = f"""
@@ -745,14 +777,11 @@ def get_ventas_fuera_ml_stats(
     WHERE fecha_venta BETWEEN :from_date AND :to_date
         AND {metrica_presente("ventas_fuera_ml_metricas")}
         AND vendedor IS NOT NULL
-        AND agregado_no_cuadra_at IS NULL
+        AND agregado_no_cuadra_at IS NULL{alcance_disponibles}
     ORDER BY vendedor
     """
     vendedores_disponibles = [
-        r.vendedor
-        for r in db.execute(
-            text(vendedores_disponibles_query), {"from_date": from_date, "to_date": to_date + " 23:59:59"}
-        ).fetchall()
+        r.vendedor for r in db.execute(text(vendedores_disponibles_query), disponibles).fetchall()
     ]
 
     return {
@@ -779,6 +808,7 @@ def get_ventas_fuera_ml_por_marca(
     vendedor: Optional[str] = Query(None, description="Filtrar por vendedores (separados por coma)"),
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Obtiene ventas agrupadas por marca.
@@ -787,6 +817,7 @@ def get_ventas_fuera_ml_por_marca(
     # Construir cláusula WHERE dinámica
     where_clause = "WHERE fecha_venta BETWEEN :from_date AND :to_date AND " + _CUADRA.format(m="")
     params = {"from_date": from_date, "to_date": to_date + " 23:59:59", "limit": limit}
+    where_clause += y_alcance(sm_alcance, params)
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]
@@ -853,6 +884,7 @@ def get_top_productos_fuera_ml(
     orden: str = Query("unidades", description="Ordenar por: 'unidades' o 'facturacion'"),
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Obtiene los productos más vendidos por fuera de ML.
@@ -862,6 +894,7 @@ def get_top_productos_fuera_ml(
     # Construir cláusula WHERE dinámica
     where_clause = "WHERE fecha_venta BETWEEN :from_date AND :to_date AND " + _CUADRA.format(m="")
     params = {"from_date": from_date, "to_date": to_date + " 23:59:59", "limit": limit}
+    where_clause += y_alcance(sm_alcance, params)
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]
@@ -1101,15 +1134,20 @@ def actualizar_metrica(
 
 
 @router.get("/ventas-fuera-ml/metricas/{metrica_id}")
-def get_metrica_detalle(metrica_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+def get_metrica_detalle(
+    metrica_id: int,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
+):
     """
-    Obtiene el detalle de una métrica específica.
+    Obtiene el detalle de una métrica específica (404 for a seller who sees only their own and it is not theirs).
     """
     from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 
     metrica = db.query(VentaFueraMLMetrica).filter(VentaFueraMLMetrica.id == metrica_id).first()
 
-    if not metrica:
+    if not metrica or (sm_alcance is not None and metrica.sm_id != sm_alcance):
         from fastapi import HTTPException
 
         raise HTTPException(status_code=404, detail="Operación no encontrada")

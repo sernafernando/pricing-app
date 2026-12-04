@@ -4,7 +4,7 @@
 
 ## Resumen ejecutivo
 
-Las ventas por fuera ahora se pueden mostrar por vendedor: quien no tiene el permiso **Ver las ventas por fuera de todos los vendedores** ve solo las de su vendedor de GBP, en todos lados (Métricas, Operaciones por fuera, el CSV y el MCP). Quien ve las métricas por fuera hasta hoy tiene ese permiso: no cambia nada para nadie hasta que un administrador lo decida.
+Las ventas por fuera ahora se pueden mostrar por vendedor: quien no tiene el permiso **Ver las ventas por fuera de todos los vendedores** ve solo las de su vendedor de GBP, en todos lados (Métricas, las llamadas de sus clientes, Operaciones por fuera, el dashboard de ventas por fuera y su rentabilidad, el CSV y el MCP). Quien ve las métricas por fuera hasta hoy tiene ese permiso: no cambia nada para nadie hasta que un administrador lo decida.
 
 ## Cómo se usa
 

@@ -17,6 +17,7 @@ from tests.services.ml_ads.test_contributions_migration import run_migration, th
 REVISION = "20270104_ventas_fuera_todos_vendedores"
 TODOS = "ventas_fuera.ver_todos_vendedores"
 VER, GANANCIA = "ventas_fuera.ver_metricas_pdf", "ventas_fuera.ver_ganancia"
+DASHBOARD = "ventas_fuera.ver_dashboard"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 _STUBS = [
     "CREATE TABLE roles (id SERIAL PRIMARY KEY, codigo VARCHAR(50) UNIQUE)",
@@ -32,7 +33,7 @@ _STUBS = [
     # Prod on 03/12: ver_metricas_pdf for ADMIN, GERENTE, PRICING, SUPERADMIN. GERENTE here lacks it to show the
     # defaults give it every salesperson anyway.
     f"INSERT INTO permisos (codigo, categoria, orden) VALUES ('{VER}', 'ventas_fuera', 27), "
-    f"('{GANANCIA}', 'ventas_fuera', 25)",
+    f"('{GANANCIA}', 'ventas_fuera', 25), ('{DASHBOARD}', 'ventas_fuera', 1)",
     f"INSERT INTO roles_permisos_base SELECT r.id, p.id FROM roles r, permisos p WHERE p.codigo = '{VER}' "
     "AND r.codigo IN ('ADMIN', 'PRICING', 'SUPERADMIN')",
     # A user given ver_metricas_pdf by hand, and one denied it by hand.
@@ -40,6 +41,12 @@ _STUBS = [
     f"FROM usuarios u, permisos p WHERE u.username = 'uno' AND p.codigo = '{VER}'",
     f"INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido) SELECT u.id, p.id, false "
     f"FROM usuarios u, permisos p WHERE u.username = 'dos' AND p.codigo = '{VER}'",
+    # The old por fuera dashboard (scoped the same way): VENTAS holds it; 'tres' was given it by hand, and 'dos' too
+    # (its denied ver_metricas_pdf wins).
+    f"INSERT INTO roles_permisos_base SELECT r.id, p.id FROM roles r, permisos p WHERE p.codigo = '{DASHBOARD}' "
+    "AND r.codigo IN ('VENTAS', 'PRICING')",
+    f"INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido) SELECT u.id, p.id, true "
+    f"FROM usuarios u, permisos p WHERE u.username IN ('dos', 'tres') AND p.codigo = '{DASHBOARD}'",
 ]
 
 
@@ -89,8 +96,8 @@ def test_defaults_and_the_transition_keep_what_everyone_sees_today() -> None:
         with eng.connect() as conn:
             categorias = dict(conn.execute(text("SELECT codigo, categoria FROM permisos")).all())
             assert categorias[TODOS] == "ventas_fuera"
-            assert _roles(conn, TODOS) == {"ADMIN", "GERENTE", "PRICING", "SUPERADMIN"}
-            assert _overrides(conn, TODOS) == {("uno", True), ("dos", False)}
+            assert _roles(conn, TODOS) == {"ADMIN", "GERENTE", "PRICING", "SUPERADMIN", "VENTAS"}
+            assert _overrides(conn, TODOS) == {("uno", True), ("dos", False), ("tres", True)}
             # ver_metricas_pdf itself is untouched.
             assert _roles(conn, VER) == {"ADMIN", "PRICING", "SUPERADMIN"}
 
@@ -105,6 +112,6 @@ def test_idempotent_and_removed_on_downgrade() -> None:
             assert conn.execute(text("SELECT count(*) FROM roles_permisos_base")).scalar_one() == antes
         run_migration(eng, "downgrade", _PATH)
         with eng.connect() as conn:
-            assert {r[0] for r in conn.execute(text("SELECT codigo FROM permisos"))} == {VER, GANANCIA}
+            assert {r[0] for r in conn.execute(text("SELECT codigo FROM permisos"))} == {VER, GANANCIA, DASHBOARD}
             assert _roles(conn, VER) == {"ADMIN", "PRICING", "SUPERADMIN"}
-            assert conn.execute(text("SELECT count(*) FROM usuarios_permisos_override")).scalar_one() == 2
+            assert conn.execute(text("SELECT count(*) FROM usuarios_permisos_override")).scalar_one() == 4

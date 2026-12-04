@@ -35,6 +35,12 @@ from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica  # noqa: F401
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _ve_todos_los_vendedores(rol_admin, grant_permiso) -> None:
+    """The admin sees every salesperson's por fuera sales (metricas-vendedor-scope S2 has its own tests)."""
+    grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
+
+
 FECHA_DESDE = "2026-01-01"
 FECHA_HASTA = "2026-01-31"
 

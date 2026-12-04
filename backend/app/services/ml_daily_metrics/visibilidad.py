@@ -155,12 +155,19 @@ def vendedores_propios(db: Session, sm_id: int) -> Tuple[str, ...]:
     return tuple(sorted(propios))
 
 
-def alcance_vendedor(db: Session, user: Any, tiene: Callable[[str], bool]) -> Optional[Tuple[str, ...]]:
-    """The stored seller names the user may see (S2): None (every seller) with `PERMISO_TODOS_VENDEDORES`, their
-    own otherwise (`vendedores_propios`, maybe none: nothing is shown). `SinVendedor` without a linked seller."""
+def sm_id_alcance(user: Any, tiene: Callable[[str], bool]) -> Optional[int]:
+    """The GBP seller (`sm_id`) whose sales the user may see where rows carry it (the old por fuera dashboard): None
+    (every seller) with `PERMISO_TODOS_VENDEDORES`, their own otherwise. `SinVendedor` without a linked seller."""
     if tiene(PERMISO_TODOS_VENDEDORES):
         return None
     sm_id = getattr(user, "sm_id", None)
     if sm_id is None:
         raise SinVendedor(SIN_VENDEDOR)
-    return vendedores_propios(db, sm_id)
+    return sm_id
+
+
+def alcance_vendedor(db: Session, user: Any, tiene: Callable[[str], bool]) -> Optional[Tuple[str, ...]]:
+    """The stored seller names the user may see (S2): None (every seller) with `PERMISO_TODOS_VENDEDORES`, their
+    own otherwise (`vendedores_propios`, maybe none: nothing is shown). `SinVendedor` without a linked seller."""
+    sm_id = sm_id_alcance(user, tiene)
+    return None if sm_id is None else vendedores_propios(db, sm_id)

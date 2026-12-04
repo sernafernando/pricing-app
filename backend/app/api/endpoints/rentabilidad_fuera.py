@@ -17,6 +17,7 @@ from app.models.offset_individual_consumo import OffsetIndividualConsumo
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
+from app.api.endpoints.ventas_fuera_ml import alcance_sm, y_alcance
 from app.services.marcas_visibles import filter_visible_brands
 from app.services.ventas_fuera_gbp.borrado_en_gbp import metrica_presente
 from app.services.offset_resumen_service import (
@@ -241,6 +242,7 @@ def obtener_rentabilidad_fuera(
     productos: Optional[str] = Query(None, description="Item IDs separados por |"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Obtiene métricas de rentabilidad para ventas fuera de ML agrupadas según los filtros.
@@ -271,8 +273,10 @@ def obtener_rentabilidad_fuera(
     fecha_hasta_dt = datetime.combine(fecha_hasta + timedelta(days=1), datetime.min.time())
 
     # Construir filtros SQL
-    filtros_extra = ""
     params = {"from_date": fecha_desde.isoformat(), "to_date": (fecha_hasta + timedelta(days=1)).isoformat()}
+    # metricas-vendedor-scope S2: a seller who sees only their own sales gets only their rows (the offsets' consumed
+    # limits stay company-wide: they are the brand's agreement, not a seller's figure).
+    filtros_extra = y_alcance(sm_alcance, params)
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]
@@ -878,6 +882,7 @@ def buscar_productos_fuera(
     vendedor: Optional[str] = Query(None, description="Filtrar por vendedor"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Busca productos por código o descripción que tengan ventas en el período.
@@ -891,6 +896,7 @@ def buscar_productos_fuera(
         "to_date": (fecha_hasta + timedelta(days=1)).isoformat(),
         "search": search_term,
     }
+    filtros_extra += y_alcance(sm_alcance, params)  # a scoped seller's own products only (metricas-vendedor-scope S2)
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]
@@ -945,6 +951,7 @@ def obtener_filtros_disponibles_fuera(
     subcategorias: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
+    sm_alcance: Optional[int] = Depends(alcance_sm),
 ):
     """
     Obtiene los valores disponibles para los filtros basado en los datos del período.
@@ -960,6 +967,7 @@ def obtener_filtros_disponibles_fuera(
     filtros_extra = ""
     # A document gone from GBP (study §7.2) offers no filter value
     base_where += " AND " + metrica_presente("ventas_fuera_ml_metricas")
+    base_where += y_alcance(sm_alcance, params)  # a scoped seller's own values only (metricas-vendedor-scope S2)
 
     if sucursal:
         sucursales = [s.strip() for s in sucursal.split(",") if s.strip()]

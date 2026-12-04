@@ -1,0 +1,81 @@
+"""metricas-vendedor-scope S2 on the old por fuera profitability tab (`/rentabilidad-fuera` and its filters; the
+product search narrows with the same `y_alcance`, its ILIKE does not run on this SQLite harness): without `ventas_fuera.ver_todos_vendedores` a seller sees only the rows of their own GBP seller
+(`usuarios.sm_id`), 403 with the reason without one. Invented data only (the repo is public)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from app.models.producto import ProductoERP
+from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
+
+PERIOD = {"fecha_desde": "2026-11-01", "fecha_hasta": "2026-11-12"}
+SOLD_AT = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+SIN_LINK = "Tu usuario no tiene un vendedor de GBP vinculado (Admin > Usuarios)"
+
+
+def _seed(db) -> None:
+    """Seller 1 sold a Marca Uno product; seller 2 a Marca Dos one."""
+    for n, (sm_id, marca) in enumerate(((1, "Marca Uno"), (2, "Marca Dos"))):
+        # In stock: the brand filter hides brands without stock.
+        db.add(
+            ProductoERP(
+                item_id=500 + n,
+                codigo=f"R{n}",
+                descripcion=f"Producto {marca}",
+                marca=marca,
+                categoria="Impresoras",
+                subcategoria_id=10,
+                activo=True,
+                stock=4,
+            )
+        )
+        db.add(
+            VentaFueraMLMetrica(
+                it_transaction=800 + n,
+                fecha_venta=SOLD_AT,
+                item_id=500 + n,
+                codigo=f"R{n}",
+                descripcion=f"Producto {marca}",
+                cantidad=Decimal("1"),
+                monto_total=Decimal("10"),
+                costo_total=Decimal("5"),
+                signo=1,
+                marca=marca,
+                categoria="Impresoras",
+                sm_id=sm_id,
+                vendedor=f"Vendedor {sm_id}",
+            )
+        )
+    db.flush()
+
+
+def test_a_linked_seller_sees_only_their_own_rows(db, client, admin_user, admin_auth_headers) -> None:
+    _seed(db)
+    admin_user.sm_id = 1
+    db.flush()
+
+    cards = client.get("/api/rentabilidad-fuera", params=PERIOD, headers=admin_auth_headers)
+    filtros = client.get("/api/rentabilidad-fuera/filtros", params=PERIOD, headers=admin_auth_headers)
+
+    assert cards.status_code == 200, cards.text
+    assert {c["nombre"] for c in cards.json()["cards"]} == {"Marca Uno"}
+    assert filtros.status_code == 200, filtros.text
+    assert {m for m in filtros.json()["marcas"] if m.startswith("Marca")} == {"Marca Uno"}
+
+
+def test_without_a_linked_seller_it_is_403_with_the_reason(db, client, admin_auth_headers) -> None:
+    _seed(db)
+    for path in ("", "/filtros"):
+        response = client.get(f"/api/rentabilidad-fuera{path}", params=PERIOD, headers=admin_auth_headers)
+        assert response.status_code == 403, path
+        assert SIN_LINK in response.text
+
+
+def test_the_see_all_permission_sees_every_seller(db, client, admin_auth_headers, rol_admin, grant_permiso) -> None:
+    _seed(db)
+    grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
+    cards = client.get("/api/rentabilidad-fuera", params=PERIOD, headers=admin_auth_headers)
+    assert cards.status_code == 200, cards.text
+    assert {c["nombre"] for c in cards.json()["cards"]} == {"Marca Uno", "Marca Dos"}

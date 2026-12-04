@@ -28,6 +28,13 @@ from app.models.tb_item import TBItem
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 
+
+@pytest.fixture(autouse=True)
+def _ve_todos_los_vendedores(rol_admin, grant_permiso) -> None:
+    """The admin sees every salesperson's por fuera sales (metricas-vendedor-scope S2 has its own tests)."""
+    grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
+
+
 BRANDS = ("Epson", "Agotada", "Excepcion")
 SOLD_AT = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
 PERIOD = {"fecha_desde": "2026-11-01", "fecha_hasta": "2026-11-12"}
