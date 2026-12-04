@@ -6,8 +6,8 @@ under a prefix not listed here (a new module) must be decided before CI passes (
 
 PENDIENTES: tuple[str, ...] = (
     "/api/admin",
-    "/api/administracion",
     "/api/administracion-caja",
+    "/api/administracion/bancos",
     "/api/alertas",
     "/api/asignaciones",
     "/api/auditoria",

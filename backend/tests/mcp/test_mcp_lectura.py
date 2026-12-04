@@ -234,8 +234,94 @@ def test_costs_are_dropped_without_the_cost_permission(
 # ---------------------------------------------------------------- the real allowlist: denied without its screen
 
 
+def _sample_arguments(clave: str) -> dict:
+    """A value for each path parameter (the call may 404/422; only the permission outcome matters)."""
+    built = lectura.build(OPENAPI)[lectura.CONSULTAR].lectores[clave]
+    props = built.input_schema["properties"]
+    return {p: 1 if props[p].get("type") == "integer" else "x" for p in built.path_params}
+
+
+@pytest.mark.parametrize("clave", sorted(lectura.LECTURA))
+def test_every_real_entry_opens_with_its_screen_permission(clave, mcp_client, mcp_user, rol_admin, grant_permiso):
+    # The other half of the matrix: a wrong or misspelled permiso_ui (or one weaker than the endpoint's own check)
+    # would leave the entry unusable for the very people whose screen shows it.
+    grant_permiso(rol_admin, lectura.LECTURA[clave].permiso_ui[0])
+    conn = connect(mcp_client, mcp_user)
+
+    result = call_tool(
+        mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": _sample_arguments(clave)}
+    )
+
+    assert "Sin permiso" not in tool_text(result), (clave, tool_text(result))
+
+
 def test_every_real_entry_is_denied_without_its_screen_permission(mcp_client, mcp_user):
     conn = connect(mcp_client, mcp_user)  # mcp.conectar only
     for clave in lectura.LECTURA:
         result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": {}})
         assert result["isError"] is True and "Sin permiso" in tool_text(result), clave
+
+
+# ---------------------------------------------------------------- Compras (PR 2): the first module
+
+
+COMPRAS = (
+    "/api/administracion/compras",
+    "/api/administracion/proveedores",
+    "/api/administracion/cheques",
+    "/api/administracion/impuestos",
+)
+FUERA = (
+    "/api/sell-in",
+    "/api/sell-out",
+    "/api/tacticals",
+    "/api/rma",
+    "/api/rrhh",
+    "/api/clientes",
+    "/api/tickets",
+    "/api/usuarios",
+    "/api/permisos",
+    "/api/auditoria",
+    "/api/mcp",
+)
+
+
+def test_compras_is_decided_and_later_or_sensitive_modules_stay_off():
+    compras = [p for p in GETS if p.startswith(COMPRAS)]
+    assert compras and not any(_pendiente(p) for p in compras)
+    claves = {e.path for e in lectura.LECTURA.values()}
+    assert {p for p in compras if p not in claves} == set(tools.EXCLUDED_ROUTES) & set(compras)
+    assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith(FUERA)]
+
+
+def test_cheques_need_the_cheques_permission_only():
+    cheques = [e for e in lectura.LECTURA.values() if e.path.startswith("/api/administracion/cheques")]
+    assert len(cheques) == 4 and all(e.permiso_ui == ("tesoreria.gestionar_cheques",) for e in cheques)
+
+
+def test_compras_reader_sees_compras_but_not_cheques(mcp_client, mcp_user, rol_admin, grant_permiso):
+    grant_permiso(rol_admin, "administracion.ver_ordenes_compra")
+    conn = connect(mcp_client, mcp_user)
+
+    listadas = {f["endpoint"] for f in _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {}))["endpoints"]}
+    assert "compras_pedidos" in listadas and not any(k.startswith("cheques_") for k in listadas)
+
+    result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "cheques_lista"})
+    assert result["isError"] is True and "tesoreria.gestionar_cheques" in tool_text(result)
+
+
+def test_compras_pedidos_answers_like_the_screen(mcp_client, mcp_user, rol_admin, grant_permiso):
+    from tests.mcp.conftest import app_login
+
+    grant_permiso(rol_admin, "administracion.ver_ordenes_compra")
+    conn = connect(mcp_client, mcp_user)
+    pantalla = mcp_client.get(
+        "/api/administracion/compras/pedidos",
+        params={"page": 1, "page_size": tools.DEFAULT_PAGE},
+        headers=app_login(mcp_client, mcp_user),
+    )
+    assert pantalla.status_code == 200, pantalla.text
+
+    data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "compras_pedidos"}))
+
+    assert data == pantalla.json()

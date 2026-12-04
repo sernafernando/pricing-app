@@ -47,8 +47,128 @@ class Entrada:
     strip_costs: bool = False
 
 
+# Screen permissions of Compras (Administración menu; handoffs/mcp-pricing-inventario.md §5.1).
+_VER_OC = ("administracion.ver_ordenes_compra",)
+_GESTIONAR_OC = ("administracion.gestionar_ordenes_compra",)
+_CC = ("administracion.ver_cuentas_corrientes",)
+_DEPOSITO = ("deposito.recibir_mercaderia",)
+_PEDIDOS = (*_VER_OC, *_DEPOSITO)
+_CHEQUES = ("tesoreria.gestionar_cheques",)
+_PAPELERA = ("administracion.eliminar_compras_basura",)
+_PROVEEDORES = ("administracion.ver_proveedores", *_VER_OC, *_GESTIONAR_OC)
+_C = "/api/administracion/compras"
+_P = "/api/administracion/proveedores"
+
+
+def _compras(path: str, descripcion: str, permiso_ui: tuple[str, ...]) -> Entrada:
+    return Entrada(path, "Compras", descripcion, permiso_ui)
+
+
 # Reviewed endpoints, by key. Each module's slice adds its entries and removes its prefix from PENDIENTES.
-LECTURA: dict[str, Entrada] = {}
+LECTURA: dict[str, Entrada] = {
+    # Pedidos (purchase orders)
+    "compras_pedidos": _compras(f"{_C}/pedidos", "Purchase orders, paginated, with balances and FX", _PEDIDOS),
+    "compras_pedidos_pendientes_pago": _compras(
+        f"{_C}/pedidos/pendientes-pago", "Approved or partly paid orders with a balance to pay", _VER_OC
+    ),
+    "compras_pedido": _compras(f"{_C}/pedidos/{{pedido_id}}", "One order: detail, balance, FX variance", _VER_OC),
+    "compras_pedido_adjuntos": _compras(f"{_C}/pedidos/{{pedido_id}}/adjuntos", "Attachments of an order", _VER_OC),
+    "compras_pedido_eventos": _compras(f"{_C}/pedidos/{{pedido_id}}/eventos", "Event log of an order", _VER_OC),
+    "compras_pedido_documentos_erp": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/documentos-erp-imputados", "ERP documents applied to an order", _VER_OC
+    ),
+    "compras_pedido_facturas_candidatas": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/facturas-candidatas", "ERP invoices that could match an order", _GESTIONAR_OC
+    ),
+    "compras_pedido_oc_candidatas": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/oc-candidatas", "ERP purchase orders that could match an order", _GESTIONAR_OC
+    ),
+    "compras_pedido_orden_compra": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/orden-compra/detalle",
+        "Lines per depot of an order's ERP purchase order",
+        _GESTIONAR_OC,
+    ),
+    "compras_pedido_recepcion_saldos": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/recepcion/saldos", "Reception: what is still to arrive per line", _DEPOSITO
+    ),
+    "compras_pedido_recepcion_progreso": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/recepcion/arribo-progreso", "Reception: arrival progress", _DEPOSITO
+    ),
+    "compras_pedido_recepcion_eventos": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/recepcion/eventos", "Reception: event log", _DEPOSITO
+    ),
+    # Órdenes de pago
+    "compras_ordenes_pago": _compras(f"{_C}/ordenes-pago", "Payment orders, paginated", _VER_OC),
+    "compras_orden_pago": _compras(f"{_C}/ordenes-pago/{{op_id}}", "One payment order", _VER_OC),
+    "compras_orden_pago_adjuntos": _compras(
+        f"{_C}/ordenes-pago/{{op_id}}/adjuntos", "Attachments of a payment order", _VER_OC
+    ),
+    # Notas de crédito locales
+    "compras_ncs": _compras(f"{_C}/ncs-locales", "Local credit notes, paginated", _VER_OC),
+    "compras_ncs_disponibles": _compras(
+        f"{_C}/ncs-locales/disponibles", "Local credit notes with balance available", _VER_OC
+    ),
+    "compras_nc": _compras(f"{_C}/ncs-locales/{{nc_id}}", "One local credit note", _VER_OC),
+    "compras_nc_adjuntos": _compras(f"{_C}/ncs-locales/{{nc_id}}/adjuntos", "Attachments of a credit note", _VER_OC),
+    "compras_nc_eventos": _compras(f"{_C}/ncs-locales/{{nc_id}}/eventos", "Event log of a credit note", _VER_OC),
+    "compras_nc_candidatas_erp": _compras(
+        f"{_C}/ncs-locales/{{nc_id}}/candidatas-erp", "ERP credit notes that could match a local one", _GESTIONAR_OC
+    ),
+    "compras_imputaciones": _compras(f"{_C}/imputaciones", "Applications of payments and notes, paginated", _VER_OC),
+    # Cuentas corrientes de proveedores y reconciliación
+    "compras_cc_proveedor": _compras(
+        f"{_C}/cc-proveedor/{{proveedor_id}}", "Supplier account: movements and balance", _CC
+    ),
+    "compras_cc_proveedor_por_pedido": _compras(
+        f"{_C}/cc-proveedor/{{proveedor_id}}/por-pedido", "Supplier account balance per order", _CC
+    ),
+    "compras_cc_proveedor_facturas_erp": _compras(
+        f"{_C}/cc-proveedor/{{proveedor_id}}/facturas-erp-vigentes",
+        "Open ERP purchase invoices of a supplier",
+        _GESTIONAR_OC,
+    ),
+    "compras_proveedor_dinero_a_cuenta": _compras(
+        f"{_C}/proveedores/{{proveedor_id}}/dinero-a-cuenta", "Money paid on account to a supplier", _CC
+    ),
+    "compras_proveedor_saldo_a_favor": _compras(
+        f"{_C}/proveedores/{{proveedor_id}}/saldo-a-favor-breakdown", "Breakdown of a supplier's credit balance", _CC
+    ),
+    "compras_reconciliacion": _compras(f"{_C}/reconciliacion", "Reconciliation runs with the ERP", _CC),
+    "compras_reconciliacion_metricas": _compras(f"{_C}/reconciliacion/metricas", "Reconciliation metrics", _CC),
+    # OC Match, catálogo de documentos, papelera, listas
+    "compras_oc_match_jobs": _compras(f"{_C}/oc-match/jobs", "OC Match jobs, paginated", _VER_OC),
+    "compras_oc_match_job": _compras(f"{_C}/oc-match/jobs/{{job_id}}", "One OC Match job and its result", _VER_OC),
+    "compras_documentos": _compras(f"{_C}/sale-documents", "Catalog of ERP document types (Catálogo SD)", _VER_OC),
+    "compras_documentos_faltantes": _compras(
+        f"{_C}/sale-documents/faltantes", "ERP document types missing from the catalog", _GESTIONAR_OC
+    ),
+    "compras_papelera": _compras(f"{_C}/papelera", "Deleted orders and payment orders (trash), paginated", _PAPELERA),
+    "compras_papelera_item": _compras(
+        f"{_C}/papelera/{{papelera_id}}", "One deleted record with its snapshot", _PAPELERA
+    ),
+    "compras_usuarios_creado_por": _compras(
+        f"{_C}/usuarios-filtro-creado-por", "Users that created orders (filter list)", _PEDIDOS
+    ),
+    "compras_usuarios_responsable_faltantes": _compras(
+        f"{_C}/usuarios-responsable-faltantes", "Users that can be responsible for missing items", _DEPOSITO
+    ),
+    # Cheques (only with the Cheques tab permission)
+    "cheques_chequeras": _compras("/api/administracion/cheques/chequeras", "Cheque books, paginated", _CHEQUES),
+    "cheques_lista": _compras("/api/administracion/cheques/cheques", "Cheques, paginated", _CHEQUES),
+    "cheques_reporte": _compras("/api/administracion/cheques/cheques/reporte", "Cheques report", _CHEQUES),
+    "cheques_cheque": _compras("/api/administracion/cheques/cheques/{cheque_id}", "One cheque", _CHEQUES),
+    # Proveedores page
+    "proveedores": _compras(_P, "Suppliers, paginated", _PROVEEDORES),
+    "proveedores_por_marca": _compras(f"{_P}/buscar-por-marca", "Suppliers of a brand", _PROVEEDORES),
+    "proveedor": _compras(f"{_P}/{{proveedor_id}}", "One supplier with its tax summary", _PROVEEDORES),
+    "proveedor_datos_fiscales": _compras(f"{_P}/{{proveedor_id}}/datos-fiscales", "Supplier tax data", _PROVEEDORES),
+    "proveedor_direcciones": _compras(f"{_P}/{{proveedor_id}}/direcciones", "Supplier addresses", _PROVEEDORES),
+    "proveedor_bancos": _compras(f"{_P}/{{proveedor_id}}/bancos", "Supplier bank accounts", _PROVEEDORES),
+    "proveedor_contactos": _compras(f"{_P}/{{proveedor_id}}/contactos", "Supplier contacts", _PROVEEDORES),
+    "proveedor_marcas": _compras(f"{_P}/{{proveedor_id}}/marcas", "Brands of a supplier", _PROVEEDORES),
+    "impuestos": _compras("/api/administracion/impuestos", "Tax types used by suppliers", _PROVEEDORES),
+    "impuesto": _compras("/api/administracion/impuestos/{impuesto_id}", "One tax type", _PROVEEDORES),
+}
 
 
 @dataclass
