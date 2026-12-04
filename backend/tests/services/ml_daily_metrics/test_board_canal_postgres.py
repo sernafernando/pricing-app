@@ -45,9 +45,10 @@ PERMISOS = {
     "ml_metricas.ver_ganancia",
     "ventas_fuera.ver_metricas_pdf",
     "ventas_fuera.ver_ganancia",
-    # metricas-vendedor-scope S3: the full view holds every figure.
+    # metricas-vendedor-scope S3: the full view holds every figure, and (S2) every salesperson.
     "ventas_fuera.ver_costo",
     "ventas_fuera.ver_markup",
+    "ventas_fuera.ver_todos_vendedores",
 }
 EMPRESA, VENDEDOR = "EMPRESA EJEMPLO SA", "Vendedor Uno"
 MONITOR, LIBRO = 501, 502  # productos_erp: VAT 21% and 10.5%

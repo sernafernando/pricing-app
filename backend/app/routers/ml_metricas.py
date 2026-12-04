@@ -780,6 +780,7 @@ def board_filter_tp(
     if tp_solo:
         return _tp_solo_filter(db, f)
     _figuras_gate(db, current_user, f)
+    f = _alcance_vendedor(db, current_user, f)
     if not costos_tp:
         if f.sort == "total_tp":
             raise HTTPException(status_code=422, detail="sort=total_tp requiere costos_tp=true")
@@ -792,6 +793,20 @@ def board_filter_tp(
         # The markup c/ SO is over the Gauss cost: with "Costos TP" there is no such markup to sort by.
         raise HTTPException(status_code=422, detail="sort=markup_sell no está disponible con costos_tp=true")
     return replace(f, costos_tp=True, tp_store_ids=_tp_store_ids(db))
+
+
+def _alcance_vendedor(db: Session, user: Usuario, f: board.BoardFilter) -> board.BoardFilter:
+    """canal=fuera|todo (metricas-vendedor-scope S2): without `ventas_fuera.ver_todos_vendedores` the fuera lines
+    are only the user's own GBP seller's, on every answer that reads them (board, totals, options, Por vendedor,
+    Clientes, CSV, the MCP); 403 without a linked seller, never everyone's. The ML half of Todo is not by seller."""
+    if f.canal == "ml":
+        return f
+    permisos = PermisosService(db)
+    try:
+        alcance = vis.alcance_vendedor(db, user, lambda codigo: permisos.tiene_permiso(user, codigo))
+    except vis.SinVendedor as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return f if alcance is None else replace(f, alcance_vendedores=alcance)
 
 
 def _fuera_gate(db: Session, user: Usuario, f: board.BoardFilter, tp_solo: bool) -> None:

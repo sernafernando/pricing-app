@@ -9,18 +9,37 @@ its totals mix both channels.
 
 `ventas_fuera.ver_ganancia` is the existing code: it stops covering cost and markup, which the migration
 `20261231_ventas_fuera_visibilidad` grants apart to whoever holds it (the profit view is kept; the cost the
-operations list showed to anyone with `ver_metricas_pdf` now needs `ver_costo`). "See every
-salesperson" comes with the seller scope (S2) and "margen" with its figure (owner question Q1): a permission is only
-created together with the code that enforces it."""
+operations list showed to anyone with `ver_metricas_pdf` now needs `ver_costo`). "Margen" comes with its figure
+(owner question Q1): a permission is only created together with the code that enforces it.
+
+Whose sales (S2, `alcance_vendedor`): without `ventas_fuera.ver_todos_vendedores` a user sees only the documents of
+their own GBP seller (`usuarios.sm_id`, company 1 `tb_salesman`), and nothing without one. Documents store the seller
+as GBP prints it, cut to 12 characters: a stored name is the user's when it starts their seller's name and no other
+seller's (case aside; fail closed on a tie)."""
 
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
-from typing import Any, Callable, FrozenSet, Iterable
+from typing import Any, Callable, FrozenSet, Iterable, Optional, Tuple
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.tb_salesman import TBSalesman
+from app.models.venta_fuera_pdf import VentaFueraOperacion
 
 PERMISO_COSTO = "ventas_fuera.ver_costo"
 PERMISO_GANANCIA = "ventas_fuera.ver_ganancia"
 PERMISO_MARKUP = "ventas_fuera.ver_markup"
+PERMISO_TODOS_VENDEDORES = "ventas_fuera.ver_todos_vendedores"
+SIN_VENDEDOR = "Tu usuario no tiene un vendedor de GBP vinculado (Admin > Usuarios)"
+# GBP's company whose sellers are ours (usuarios.sm_id).
+EMPRESA_VENDEDORES = 1
+
+
+class SinVendedor(Exception):
+    """The user may see only their own sales and has no GBP seller linked: they see nothing."""
+
 
 # The answer keys of each figure, on the Métricas board (rows, KPIs, "Por vendedor", "Clientes", group nodes) and on
 # the PDF operations (listado, /operaciones). Only numbers are blanked: `kpis.fuera.otro_costo.costo` is the NAME of
@@ -114,3 +133,34 @@ def ocultar(value: Any, ocultas: FrozenSet[str]) -> Any:
     if isinstance(value, list):
         return [ocultar(item, ocultas) for item in value]
     return value
+
+
+def vendedores_propios(db: Session, sm_id: int) -> Tuple[str, ...]:
+    """The stored seller names (`ventas_fuera_operaciones.vendedor`) that are the seller `sm_id`'s: each starts
+    their company-1 name and no other seller's (case aside). Empty for an unknown seller."""
+    nombres = {
+        row.sm_id: (row.sm_name or "").strip().lower()
+        for row in db.execute(
+            select(TBSalesman.sm_id, TBSalesman.sm_name).where(TBSalesman.comp_id == EMPRESA_VENDEDORES)
+        )
+    }
+    if sm_id not in nombres:
+        return ()
+    guardados = db.execute(select(VentaFueraOperacion.vendedor).distinct()).scalars()
+    propios = []
+    for guardado in guardados:
+        clave = (guardado or "").strip().lower()
+        if clave and [i for i, nombre in nombres.items() if nombre.startswith(clave)] == [sm_id]:
+            propios.append(guardado)
+    return tuple(sorted(propios))
+
+
+def alcance_vendedor(db: Session, user: Any, tiene: Callable[[str], bool]) -> Optional[Tuple[str, ...]]:
+    """The stored seller names the user may see (S2): None (every seller) with `PERMISO_TODOS_VENDEDORES`, their
+    own otherwise (`vendedores_propios`, maybe none: nothing is shown). `SinVendedor` without a linked seller."""
+    if tiene(PERMISO_TODOS_VENDEDORES):
+        return None
+    sm_id = getattr(user, "sm_id", None)
+    if sm_id is None:
+        raise SinVendedor(SIN_VENDEDOR)
+    return vendedores_propios(db, sm_id)

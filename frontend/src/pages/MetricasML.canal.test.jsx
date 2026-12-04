@@ -147,6 +147,16 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
     expect(boardCalls()).toHaveLength(0);
   });
 
+  it('a seller with no GBP seller linked sees why, not a generic "no permission" (metricas-vendedor-scope S2)', async () => {
+    const SIN_LINK = 'Tu usuario no tiene un vendedor de GBP vinculado (Admin > Usuarios)';
+    api.get.mockImplementation((url) =>
+      url === '/ml-metricas/board' ? Promise.reject({ response: { status: 403, data: { detail: SIN_LINK } } }) : Promise.resolve({ data: {} }),
+    );
+    await renderAt('?canal=fuera');
+    expect(await screen.findByText(SIN_LINK)).toBeInTheDocument();
+    expect(screen.queryByText(/No tenés permiso para ver Métricas/)).not.toBeInTheDocument();
+  });
+
   it('?canal=fuera opens Por fuera (the menu links there)', async () => {
     await renderAt('?canal=fuera');
 

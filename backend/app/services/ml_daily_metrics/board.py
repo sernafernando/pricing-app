@@ -404,6 +404,9 @@ class BoardFilter:
     costo: str = "costo_d"
     empresas: Tuple[str, ...] = ()
     vendedores: Tuple[str, ...] = ()
+    # metricas-vendedor-scope S2: the stored seller names the user may see on the fuera lines (None: every seller),
+    # forced by the router (`visibilidad.alcance_vendedor`), never a request parameter.
+    alcance_vendedores: Optional[Tuple[str, ...]] = None
 
     def __post_init__(self) -> None:
         if isinstance(self.q, str):
@@ -444,6 +447,7 @@ FILTER_FIELDS = frozenset(
         "mla_source",
         "empresas",
         "vendedores",
+        "alcance_vendedores",
     }
 )
 NAVIGATION_FIELDS = frozenset(
@@ -1022,7 +1026,9 @@ class Board:
         # The sales read (`BoardFilter.canal`). A publication row is an ML publication: by publication only the ML
         # lines are read, whatever the canal (vpf-metricas-canal S10; fuera alone is refused before, 422).
         self.canal = "ml" if f.group_by == "publication" else f.canal
-        self.fuera_scope = fuera.FueraScope(costo=f.costo, empresas=f.empresas, vendedores=f.vendedores)
+        self.fuera_scope = fuera.FueraScope(
+            costo=f.costo, empresas=f.empresas, vendedores=f.vendedores, alcance=f.alcance_vendedores
+        )
         # The row alerts this board computes: ML's, plus "sin producto" when it reads fuera lines.
         self.alert_names = ALERTS if self.canal == "ml" else ALERTS_FUERA
         # The Venta without VAT next to the one with it (metricas-fuera-iva): only por fuera alone has it (ML's Venta

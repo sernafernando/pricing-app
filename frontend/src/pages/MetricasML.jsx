@@ -345,6 +345,8 @@ export default function MetricasML() {
   // A 422 (a period or filter the board refuses) is the operator's to fix:
   // its message is shown as is, never the generic "error al cargar".
   const [rejectedMessage, setRejectedMessage] = useState(null);
+  // The backend's reason for a 403 (e.g. a seller with no GBP seller linked, metricas-vendedor-scope S2).
+  const [forbiddenMessage, setForbiddenMessage] = useState(null);
   const [expanded, setExpanded] = useState(() => new Set());
   // What each open row opened into, by node id (the path of keys down to it, so
   // the same key under two parents is two nodes): a product's publications or
@@ -596,6 +598,8 @@ export default function MetricasML() {
         setRejectedMessage(data?.error?.message || data?.detail || PERIOD_LIMIT_MESSAGE);
         setErrorKind('rejected');
       } else {
+        const detail = err?.response?.data?.detail;
+        setForbiddenMessage(status === 403 && typeof detail === 'string' ? detail : null);
         setErrorKind(status === 403 ? 'forbidden' : 'generic');
       }
       setBoard(null);
@@ -1078,7 +1082,7 @@ export default function MetricasML() {
     <>
       {errorKind === 'forbidden' && (
         <div className={styles.errorBar}>
-          <ShieldAlert size={16} /> No tenés permiso para ver Métricas.
+          <ShieldAlert size={16} /> {forbiddenMessage || 'No tenés permiso para ver Métricas.'}
         </div>
       )}
       {errorKind === 'rejected' && (

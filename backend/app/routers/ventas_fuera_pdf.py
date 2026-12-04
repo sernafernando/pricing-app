@@ -18,6 +18,10 @@
 - `PUT|DELETE /ventas-fuera-pdf/lineas/{id}/override`, `POST .../override/confirmar` (`ventas_fuera.subir_pdf`,
   S3, S4-L2): the manual fix of a line (product and / or cost per unit), kept across re-uploads. A manual cost also
   needs `ventas.editar_costo` and `ventas_fuera.ver_costo` (`_exigir_costo`).
+
+Whose documents (metricas-vendedor-scope S2, `_alcance`): without `ventas_fuera.ver_todos_vendedores` the list,
+`/operaciones` and the "sin producto" summary hold only the user's own GBP seller's documents (403 without one); the
+upload history and load scopes need uploading or seeing every salesperson (`_exigir_historial`).
 """
 
 from __future__ import annotations
@@ -387,12 +391,13 @@ def historial_cargas(
     dias: int = Query(90, ge=1, le=3660),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=500),
-    _: Usuario = Depends(require_algun_permiso([PERMISO_SUBIR, PERMISO_VER])),
+    usuario: Usuario = Depends(require_algun_permiso([PERMISO_SUBIR, PERMISO_VER])),
     db: Session = Depends(get_db),
 ) -> list[CargaHistorialResponse]:
     """The uploads of the last `dias` days, newest first: who uploaded what, the salespeople imported, the figures,
     whether the upload still holds ("vigente") or later uploads replaced all of it ("reemplazada"), and its summary
     cross-check status. Uploads made before the per-upload figures existed come with them null."""
+    _exigir_historial(db, usuario)
     return [
         CargaHistorialResponse.de(item)
         for item in listar_cargas(db, empresa, vendedor, dias, limite=page_size, desplazamiento=(page - 1) * page_size)
@@ -404,11 +409,12 @@ def alcances(
     empresa: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=500),
-    _: Usuario = Depends(require_algun_permiso([PERMISO_SUBIR, PERMISO_VER])),
+    usuario: Usuario = Depends(require_algun_permiso([PERMISO_SUBIR, PERMISO_VER])),
     db: Session = Depends(get_db),
 ) -> list[AlcanceResponse]:
     """Every load scope (company + salesperson + range) with "falta el detallado" / "falta el resumen" and the
     salespeople and dates no report of the other kind covers yet (reports of other scopes cover it by parts)."""
+    _exigir_historial(db, usuario)
     return [
         AlcanceResponse.model_validate(alcance)
         for alcance in listar_alcances(db, empresa, limite=page_size, desplazamiento=(page - 1) * page_size)
@@ -431,7 +437,14 @@ def operaciones(
     if desde > hasta:
         raise api_error(422, ErrorCode.VALIDATION_ERROR, "La fecha desde no puede ser posterior a la fecha hasta")
     ops = listar_operaciones(
-        db, empresa, desde, hasta, vendedor, limite=page_size, desplazamiento=(page - 1) * page_size
+        db,
+        empresa,
+        desde,
+        hasta,
+        vendedor,
+        limite=page_size,
+        desplazamiento=(page - 1) * page_size,
+        alcance=_alcance(db, usuario),
     )
     productos = productos_por_codigo(db, {ln.codigo for op in ops for ln in op.lineas if ln.codigo})
     respuesta = []
@@ -625,6 +638,7 @@ def listado_operaciones(
         page=page,
         page_size=page_size,
         sort=sort,
+        alcance=_alcance(db, usuario),
     )
     resultado = listado_svc.listar(db, filtros, _ver_ganancia(db, usuario))
     body = ListadoResponse(**resultado.__dict__).model_dump(mode="json")
@@ -635,13 +649,33 @@ def listado_operaciones(
 def resumen_sin_producto(
     desde: Optional[date] = Query(None),
     hasta: Optional[date] = Query(None),
-    _: Usuario = Depends(require_permiso(PERMISO_VER)),
+    usuario: Usuario = Depends(require_permiso(PERMISO_VER)),
     db: Session = Depends(get_db),
 ) -> list[SinProductoCausa]:
     """Why lines have no product (S3: "explain why they exist with counts by cause"): a GBP manual line ("(Manual)"),
     a line without code no prefix resolves, or a code no product has; with their lines and sale (precio, without
     VAT), most sold first."""
-    return [SinProductoCausa(**fila) for fila in listado_svc.resumen_sin_producto(db, desde, hasta)]
+    filas = listado_svc.resumen_sin_producto(db, desde, hasta, _alcance(db, usuario))
+    return [SinProductoCausa(**fila) for fila in filas]
+
+
+def _alcance(db: Session, usuario: Usuario) -> Optional[tuple[str, ...]]:
+    """The stored seller names the user may see (S2, `visibilidad.alcance_vendedor`; None: every seller); 403 for a
+    user who may see only their own and has no GBP seller linked."""
+    permisos = PermisosService(db)
+    try:
+        return vis.alcance_vendedor(db, usuario, lambda codigo: permisos.tiene_permiso(usuario, codigo))
+    except vis.SinVendedor as exc:
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, str(exc)) from exc
+
+
+def _exigir_historial(db: Session, usuario: Usuario) -> None:
+    """The upload history names every salesperson: an uploader's view, or one that sees every salesperson (S2)."""
+    permisos = PermisosService(db)
+    if not (
+        permisos.tiene_permiso(usuario, PERMISO_SUBIR) or permisos.tiene_permiso(usuario, vis.PERMISO_TODOS_VENDEDORES)
+    ):
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Falta el permiso {vis.PERMISO_TODOS_VENDEDORES}")
 
 
 def _respuesta_linea(db: Session, usuario: Usuario, linea) -> JSONResponse:

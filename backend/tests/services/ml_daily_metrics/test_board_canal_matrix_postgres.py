@@ -17,7 +17,7 @@ from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa:
     MONITOR,
     URL,
     Ln,
-    _client,
+    _client as _client_base,
     _doc,
     _env,
     _libro,
@@ -35,6 +35,16 @@ VER_ML, VER_FUERA = "ml_metricas.ver", "ventas_fuera.ver_metricas_pdf"
 GAN_ML, GAN_FUERA = "ml_metricas.ver_ganancia", "ventas_fuera.ver_ganancia"
 # The fuera profit view: its three figure permissions (metricas-vendedor-scope S3).
 FIG_FUERA = (GAN_FUERA, "ventas_fuera.ver_costo", "ventas_fuera.ver_markup")
+TODOS_VENDEDORES = "ventas_fuera.ver_todos_vendedores"
+
+
+def _client(conn, monkeypatch, permisos):
+    """These tests are about the channel gates: a por fuera viewer here sees every salesperson (the seller scope,
+    metricas-vendedor-scope S2, has its own tests)."""
+    extra = {TODOS_VENDEDORES} if VER_FUERA in permisos else set()
+    return _client_base(conn, monkeypatch, set(permisos) | extra)
+
+
 TP = "tplink.solo"
 
 
