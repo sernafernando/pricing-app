@@ -1132,33 +1132,11 @@ def listar_tickets(
     - Con tickets.ver → ve tickets de sus sectores asignados + los que creó
     - Con tickets.admin → ve todos los tickets (también el usuario de servicio con tickets.agente)
     """
-    puede_ver_sector = _tiene_permiso(db, current_user, "tickets.ver")
-    # Same rule as `_visible_tickets_filter`: the tickets.agente service user sees every ticket like an admin.
-    es_admin = _tiene_permiso(db, current_user, "tickets.admin") or _tiene_permiso(db, current_user, "tickets.agente")
-
+    # The one visibility rule, shared with the board and every per-ticket route.
     query = db.query(Ticket)
-
-    if es_admin:
-        # Admin ve todo
-        pass
-    elif puede_ver_sector:
-        # Ve tickets de sus sectores + los que creó
-        from sqlalchemy import or_
-
-        mis_sectores = (
-            db.query(SectorUsuario.sector_id)
-            .filter(SectorUsuario.usuario_id == current_user.id, SectorUsuario.activo.is_(True))
-            .scalar_subquery()
-        )
-        query = query.filter(
-            or_(
-                Ticket.sector_id.in_(mis_sectores),
-                Ticket.creador_id == current_user.id,
-            )
-        )
-    else:
-        # Solo ve sus propios tickets
-        query = query.filter(Ticket.creador_id == current_user.id)
+    visible_filter = _visible_tickets_filter(db, current_user)
+    if visible_filter is not None:
+        query = query.filter(visible_filter)
 
     # Aplicar filtros
     if sector_id:

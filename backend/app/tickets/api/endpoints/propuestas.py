@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.services.permisos_service import PermisosService
 from app.tickets.api.deps import get_triage_provider
-from app.tickets.api.endpoints.tickets import _check_acceso_ticket
+from app.tickets.api.endpoints.tickets import _check_acceso_ticket, _visible_tickets_filter
 from app.tickets.models.ejemplo_correccion import EjemploCorreccion
 from app.tickets.models.propuesta_ia import PropuestaIA
 from app.tickets.models.ticket import Ticket
@@ -55,16 +55,22 @@ def _check_permiso(db: Session, user: Usuario, permiso: str) -> None:
 
 
 def _check_propuestas_visibles(db: Session, user: Usuario, propuesta_ids: list[int]) -> None:
-    """A proposal belongs to a ticket: one of a ticket the user cannot open answers the same 404 as a missing proposal
-    (the ticket visibility rule, `_check_acceso_ticket`). Missing ids are left to the service's own 404."""
-    for propuesta in db.query(PropuestaIA).filter(PropuestaIA.id.in_(propuesta_ids)).all():
-        ticket = db.get(Ticket, propuesta.ticket_id)
-        try:
-            if ticket is None:
-                raise HTTPException(status_code=404)
-            _check_acceso_ticket(db, user, ticket)
-        except HTTPException as exc:
-            raise HTTPException(status_code=404, detail=f"Propuesta {propuesta.id} no encontrada") from exc
+    """A proposal belongs to a ticket: one of a ticket the user cannot open (or of a ticket that is gone) answers the
+    same 404 as a missing proposal (the list's visibility rule, `_visible_tickets_filter`). Missing ids are left to
+    the service's own 404. Two queries, whatever the number of ids."""
+    filtro = _visible_tickets_filter(db, user)
+    if filtro is None:
+        return
+    existentes = {pid for (pid,) in db.query(PropuestaIA.id).filter(PropuestaIA.id.in_(propuesta_ids))}
+    visibles = {
+        pid
+        for (pid,) in db.query(PropuestaIA.id)
+        .join(Ticket, Ticket.id == PropuestaIA.ticket_id)
+        .filter(PropuestaIA.id.in_(propuesta_ids), filtro)
+    }
+    invisibles = sorted(existentes - visibles)
+    if invisibles:
+        raise HTTPException(status_code=404, detail=f"Propuesta {invisibles[0]} no encontrada")
 
 
 @router.get("/tickets/{ticket_id}/propuestas", response_model=list[PropuestaResponse])
