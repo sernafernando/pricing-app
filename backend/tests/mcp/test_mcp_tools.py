@@ -66,6 +66,7 @@ def test_granting_the_app_permission_lets_the_same_call_through(mcp_client, mcp_
     denied = call_tool(mcp_client, conn.headers, "ventas_por_fuera", {})
     assert "Sin permiso" in tool_text(denied)
     grant_permiso(rol_admin, "ventas_fuera.ver_metricas_pdf")
+    grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
     allowed = call_tool(mcp_client, conn.headers, "ventas_por_fuera", {})
     assert "Sin permiso" not in tool_text(allowed)
 

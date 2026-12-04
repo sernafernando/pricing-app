@@ -115,3 +115,45 @@ def test_the_ml_channel_and_the_see_all_permission_are_not_scoped(conn, db, monk
     assert _vendedor(conn, monkeypatch, None).get(URL, params={"canal": "ml"}).status_code == 200
     todos = _get(_vendedor(conn, monkeypatch, 1, PERMISOS), f"{URL}/vendedores", canal="fuera")
     assert _nombres(todos) == {UNO, DOS}
+
+
+def _llamadas_de_cualquiera(monkeypatch) -> None:
+    """Every customer "has" one recorded call: what decides the answer is only whether the user may see the customer."""
+    from datetime import datetime
+
+    from app.routers import ml_metricas
+    from app.services.anura.contacto_cliente import ContactoCliente, Llamada
+
+    llamada = Llamada(
+        anura_id=1,
+        fecha=datetime(2026, 9, 20, 10, 0),
+        entrante=False,
+        atendida=True,
+        duracion_seg=60,
+        cuenta="X",
+        grabada=True,
+    )
+    monkeypatch.setattr(ml_metricas.contacto_cliente, "contacto", lambda db, cust_id, hoy: ContactoCliente([llamada]))
+    monkeypatch.setattr(ml_metricas.contacto_cliente, "llamada_grabada", lambda db, cust_id, anura_id: True)
+    monkeypatch.setattr(ml_metricas.anura_acceso, "configurado", lambda: False)
+
+
+def test_a_seller_reads_the_calls_and_recordings_only_of_their_own_customers(conn, db, monkeypatch):
+    """Customer 200 bought only from Vendedor Dos: Vendedor Uno never gets its calls nor its recordings (customer 100
+    bought from both, so it is Uno's too). The MCP's metricas_board_cliente_llamadas reads this endpoint."""
+    _seed(db)
+    _salesmen(db, (1, "Vendedor Uno Ejemplo"), (2, "Vendedor Dos Ejemplo"))
+    _llamadas_de_cualquiera(monkeypatch)
+    c = _vendedor(conn, monkeypatch, 1, PERMISOS - {TODOS} | {"clientes.escuchar_llamadas"})
+
+    def llamadas(cliente: str) -> list:
+        resp = c.get(f"{URL}/clientes/llamadas", params={"canal": "fuera", "cliente": cliente})
+        assert resp.status_code == 200, resp.text
+        return resp.json()["llamadas"]
+
+    def grabacion(cliente: str) -> int:
+        return c.get(f"{URL}/clientes/llamadas/1/grabacion", params={"canal": "fuera", "cliente": cliente}).status_code
+
+    assert len(llamadas("c:100")) == 1 and llamadas("c:200") == []
+    # 503: visible, and then Anura is not configured here; 404: not this seller's customer.
+    assert (grabacion("c:100"), grabacion("c:200")) == (503, 404)

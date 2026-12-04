@@ -1564,9 +1564,12 @@ def _hoy_contacto() -> date:
 HISTORIA_CONTACTO_DESDE = date(2000, 1, 1)
 
 
-def _cliente_en_alcance(db: Session, f: board.BoardFilter, scope_pairs: List[Tuple[str, str]], cliente: str) -> bool:
-    """Whether a scoped PM sees `cliente`: it has a fuera purchase in the PM's scope on any date (the same lines and
-    scope /board/clientes/compras applies, over the whole history instead of the period)."""
+def _cliente_en_alcance(
+    db: Session, f: board.BoardFilter, scope_pairs: Optional[List[Tuple[str, str]]], cliente: str
+) -> bool:
+    """Whether a scoped user sees `cliente`: it has a fuera purchase in the PM's brand scope and among the seller's own
+    documents (`f.alcance_vendedores`, metricas-vendedor-scope S2) on any date -- the same lines and scope
+    /board/clientes/compras applies, over the whole history instead of the period."""
     historia = replace(f, date_from=HISTORIA_CONTACTO_DESDE, date_to=_hoy_contacto())
     with board.Board(db, historia, scope_pairs=scope_pairs) as b:
         return bool(b.fuera_compras_cliente(cliente))
@@ -1590,7 +1593,8 @@ def get_board_cliente_llamadas(
     name is returned. Por fuera only, like /board/clientes/compras: 422 without canal or with canal=ml, so the ML
     permission alone never reads a customer's calls. The period filters do not apply: contact is the whole history.
     PM visibility as in /board/clientes/compras (`_viewer`): a PM with a brand scope sees the calls only of a customer
-    that bought something in that scope (any date); otherwise the answer is empty, as its purchases would be."""
+    that bought something in that scope (any date); otherwise the answer is empty, as its purchases would be. A seller
+    who sees only their own sales (metricas-vendedor-scope S2) likewise: only a customer of their own documents."""
     cust_id = _cliente_visible(db, f, current_user, tp_solo, cliente)
     if cust_id is None:
         return LlamadasClienteResponse(llamadas=[])
@@ -1616,15 +1620,16 @@ def get_board_cliente_llamadas(
 
 def _cliente_visible(db: Session, f: board.BoardFilter, user: Usuario, tp_solo: TpSolo, cliente: str) -> Optional[int]:
     """The GBP cust_id of `cliente` when the caller may see its calls, else None: 422 on canal=ml (the Clientes view
-    is por fuera only), None for a customer without a GBP code or, for a scoped PM, one that never bought in its
-    scope (`_viewer`, as /board/clientes/compras)."""
+    is por fuera only), None for a customer without a GBP code or, for a scoped PM or a seller who sees only their own
+    sales (`f.alcance_vendedores`, S2), one that never bought in that scope (as /board/clientes/compras)."""
     if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
     codigo = cliente[2:] if cliente.startswith("c:") else ""
     if not codigo.strip().isdigit():
         return None
     _, scope_pairs = _viewer(db, user, _tp_solo_of(tp_solo, db, user), f.canal)
-    if scope_pairs is not None and not _cliente_en_alcance(db, f, scope_pairs, cliente):
+    acotado = scope_pairs is not None or f.alcance_vendedores is not None
+    if acotado and not _cliente_en_alcance(db, f, scope_pairs, cliente):
         return None
     return int(codigo)
 
