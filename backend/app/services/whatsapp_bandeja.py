@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Sequence, Tuple
 
 from sqlalchemy import and_, case, false, func, or_, select
 from sqlalchemy.orm import Session
@@ -334,6 +334,31 @@ def mensajes(
         else {}
     )
     return [_mensaje(m, citados) for m in filas], hay_mas
+
+
+def mensajes_con_media_desde(
+    db: Session, desde: datetime, tipos: Sequence[str]
+) -> List[Tuple[str, str, str, Optional[int]]]:
+    """(waha_id, session, chat jid, size) of the messages with media of kinds `tipos` since `desde`, newest first, on
+    the inbox's chats and lines (1:1 with a number, active phones, never the test session), deleted ones left out.
+    For the worker's prefetch: not scoped to a user."""
+    consulta = (
+        select(M.waha_id, P.session, C.jid, M.media_size)
+        .select_from(M)
+        .join(C, C.id == M.chat_id)
+        .join(P, P.id == C.phone_id)
+        .where(
+            M.has_media.is_(True),
+            M.kind.in_(tipos),
+            M.ts >= desde,
+            M.revoked_at.is_(None),
+            C.is_group.is_(False),
+            C.peer_phone.isnot(None),
+            _linea_util(),
+        )
+        .order_by(M.ts.desc(), M.id.desc())
+    )
+    return [tuple(f) for f in db.execute(consulta).all()]
 
 
 def mensaje_con_media(db: Session, mensaje_id: int, lector: Lector) -> Optional[Tuple[WhatsappMessage, str, str]]:

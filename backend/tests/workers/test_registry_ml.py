@@ -26,6 +26,7 @@ from app.workers.handlers.sell_out_drain import drain as sell_out_drain
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as ventas_fuera_gbp_vivo
 from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc
+from app.workers.handlers.whatsapp_media_prefetch import prefetch as whatsapp_media_prefetch
 from app.workers.handlers.whatsapp_reconcile import reconcile as whatsapp_reconcile
 
 
@@ -50,6 +51,7 @@ class TestExistingRegistryIsUntouched:
             whatsapp_reconcile,
             anura_llamadas,
             ventas_fuera_gbp_vivo,
+            whatsapp_media_prefetch,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -70,6 +72,7 @@ class TestExistingRegistryIsUntouched:
             "whatsapp.reconcile",
             "anura.llamadas",
             "ventas_fuera.gbp_vivo",
+            "whatsapp.media_prefetch",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

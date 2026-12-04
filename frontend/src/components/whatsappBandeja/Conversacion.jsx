@@ -3,7 +3,7 @@ import { ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, Lock, P
 import api from '../../services/api';
 import useIsPhone from '../../hooks/useIsPhone';
 import ClientePanel from './ClientePanel';
-import TextoConEnlaces from './Enlaces';
+import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
 import { ESTADOS, claveDia, dia, hora, iniciales, motivo, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';

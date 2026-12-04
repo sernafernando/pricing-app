@@ -562,7 +562,11 @@ def test_media_over_the_size_limit_is_413_and_not_kept(client, auth_headers, ban
     m = _media(db, bandeja["suelto"], "grande", kind="video", media_mimetype="video/mp4")
     waha["archivos"]["grande"] = ("video/mp4", b"\0" * (1024 * 1024 + 1))
     assert client.get(MEDIA.format(m.id), headers=auth_headers).status_code == 413
-    assert [p for p in Path(settings.WHATSAPP_MEDIA_DIR).rglob("*") if p.is_file()] == []
+    # Nothing of the file is kept: only the marker that it is too large (B3c), so WAHA is not asked again.
+    quedan = [p.suffix for p in Path(settings.WHATSAPP_MEDIA_DIR).rglob("*") if p.is_file()]
+    assert quedan == [".grande"]
+    assert client.get(MEDIA.format(m.id), headers=auth_headers).status_code == 413
+    assert len([p for p in waha["pedidos"] if p.startswith("/api/files/")]) == 1
 
 
 def test_a_type_a_browser_could_run_is_only_downloaded(client, auth_headers, bandeja, db, solo_ver, waha):
