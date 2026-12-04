@@ -142,6 +142,11 @@ class Settings(BaseSettings):
     # WAHA (WhatsApp HTTP API), read-only: base URL and a key scoped to the stage-1 sessions. Unset = no WhatsApp ingest.
     WAHA_URL: Optional[str] = None
     WAHA_API_KEY: Optional[str] = None
+    # Media of the stored messages (inbox B3b): fetched from WAHA on demand and kept on disk, least recently used
+    # files evicted above the cap; a single file above the size limit is refused.
+    WHATSAPP_MEDIA_DIR: str = "./uploads/whatsapp-media/"
+    WHATSAPP_MEDIA_CACHE_MB: int = 2048
+    WHATSAPP_MEDIA_MAX_MB: int = 25
     # Master switch for the in-process background tasks started by the API lifespan (ML bot ingest/draft/publish,
     # order syncs, reconcilers...). Default TRUE: production behaviour is unchanged. Set it to false on any copy of
     # the API that shares a database with production (staging, a second host): the per-host lock cannot see another
@@ -340,6 +345,9 @@ class Settings(BaseSettings):
     # Public origin of the app, e.g. https://pricing.example.com (no trailing slash). Unset = MCP and its
     # OAuth endpoints answer 404. The MCP resource is <origin>/api/mcp and the OAuth issuer <origin>/api/oauth.
     MCP_PUBLIC_BASE_URL: Optional[str] = None
+    # Shared secret of the internal scripts and crons that call the sync / gbp-parser endpoints without a login
+    # (header `X-Internal-Token`, from a direct localhost connection only). Unset: no anonymous access at all.
+    INTERNAL_SERVICE_TOKEN: Optional[str] = None
     # Allowed OAuth clients (JSON list). Adding a client is config, not code (docs/RUNBOOKS.md section 9):
     # [{"client_id": <https CIMD URL or pre-registered id>, "name": <shown on the consent screen>,
     #   "redirect_uris": [<exact https URL, or loopback http://localhost/<path> declared without port>, ...]}]

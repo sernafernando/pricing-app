@@ -70,6 +70,7 @@ from app.api.endpoints import (
 )
 from app.routers import (
     gestion_full,
+    extension,
     api_docs,
     ventas_fuera_pdf,
     consultas,
@@ -96,6 +97,7 @@ from app.routers import (
     costo_si_override,
     cliente_contacto,
     whatsapp_vinculos,
+    whatsapp_bandeja,
     producto_specs,
     producto_categorias,
     producto_marcas,
@@ -371,6 +373,7 @@ app.include_router(pricing.router, prefix="/api", tags=["Pricing"])
 app.include_router(admin.router, prefix="/api", tags=["Admin"])
 app.include_router(api_docs.router, prefix="/api", tags=["API docs"])
 app.include_router(ventas_fuera_pdf.router, prefix="/api")
+app.include_router(extension.router, prefix="/api")
 app.include_router(usuarios.router, prefix="/api", tags=["usuarios"])
 app.include_router(auditoria.router, prefix="/api", tags=["auditoria"])
 app.include_router(sync_ml.router, prefix="/api", tags=["sync-ml"])
@@ -447,6 +450,7 @@ app.include_router(productos_propios.router, prefix="/api")
 app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
+app.include_router(whatsapp_bandeja.router, prefix="/api")
 app.include_router(producto_specs.router, prefix="/api")
 app.include_router(producto_categorias.router, prefix="/api")
 app.include_router(producto_marcas.router, prefix="/api")

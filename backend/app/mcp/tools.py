@@ -46,6 +46,8 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "runs a live GBP SOAP export (report 78, up to 60s) on every call (inventario §3.1 rule 3)"
     ),
     "/api/pxq/{item_id}/live": "live call to the ml-webhook proxy on every request (inventario §3.1 rule 3)",
+    "/api/extension/ml-sidepanel/descargar": "zip file of the Chrome extension, not data",
+    "/api/extension/ml-sidepanel/version": "extension update check (manifest version), not data",
     "/api/asignaciones/mis-asignaciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/gestion-full/envios/{inbound_id}/export/ops": "file export",
     "/api/gestion-full/package/export/ml": "file export",

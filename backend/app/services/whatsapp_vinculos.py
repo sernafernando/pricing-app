@@ -74,7 +74,7 @@ def _interno():
     return and_(I.active.is_(True), I.phone == C.peer_phone)
 
 
-def _columnas():
+def columnas_estado():
     es_interno = exists().where(_interno())
     volvio = and_(C.link_status == "no_cliente", C.last_inbound_at > C.link_status_at)
     estado = case((es_interno, "interno"), (volvio, "pendiente"), else_=C.link_status)
@@ -103,7 +103,7 @@ def _base(estado, volvio, etiqueta, sugerido):
     )
 
 
-def _busqueda(q: Optional[str]):
+def busqueda_chat(q: Optional[str]):
     """A query with letters matches the WhatsApp contact name (accents folded); otherwise its digits match the
     number, normalized like the Anura calls (`services.telefonos`: prefixes and an old `15` dropped, so `11 2345-6789`
     and `11 15 2345-6789` find 5491123456789). `%` and `_` are literal. None = no filter."""
@@ -139,9 +139,9 @@ def _orden():
 def buscar_numeros(db: Session, q: Optional[str], limit: int = 20) -> List[Numero]:
     """Linker A (owner L13, L19): the pending and prospect numbers, newest first; linked, discarded and internal
     ones never appear."""
-    estado, volvio, etiqueta, sugerido = _columnas()
+    estado, volvio, etiqueta, sugerido = columnas_estado()
     query = _base(estado, volvio, etiqueta, sugerido).where(estado.in_(LINKER_A))
-    filtro = _busqueda(q)
+    filtro = busqueda_chat(q)
     if filtro is not None:
         query = query.where(filtro)
     return [_numero(r) for r in db.execute(query.order_by(*_orden()).limit(limit))]
@@ -153,12 +153,12 @@ def listar_numeros(
     """Linker B: one tab per state (the Internos tab also lists the "¿interno?" name suggestions), its total and the
     count of every tab, each one what its tab lists without the search (a suggestion counts in Pendientes and in
     Internos)."""
-    estado, volvio, etiqueta, sugerido = _columnas()
+    estado, volvio, etiqueta, sugerido = columnas_estado()
     base = _base(estado, volvio, etiqueta, sugerido)
     tab_interno = or_(estado == "interno", sugerido)
     condicion = tab_interno if estado_pedido == "interno" else estado == estado_pedido
     query = base.where(condicion)
-    filtro = _busqueda(q)
+    filtro = busqueda_chat(q)
     if filtro is not None:
         query = query.where(filtro)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
@@ -177,7 +177,7 @@ def listar_numeros(
 
 
 def numero(db: Session, chat_id: int) -> Numero:
-    estado, volvio, etiqueta, sugerido = _columnas()
+    estado, volvio, etiqueta, sugerido = columnas_estado()
     row = db.execute(_base(estado, volvio, etiqueta, sugerido).where(C.id == chat_id)).one_or_none()
     if row is None:
         raise ContactoError("Chat no encontrado", status=404)
@@ -260,15 +260,18 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "clien
             "link_status_note": None,
         },
     )
+    despues = {"estado": "vinculado", "cust_id": cust_id}
     try:
-        cliente_contacto.agregar_contacto(
+        contacto = cliente_contacto.agregar_contacto(
             db, cust_id, "telefono", f"+{chat.peer_phone}", usuario_id, fuente="whatsapp", commit=False
         )
+        # Which contact this link added, so undoing the link can remove exactly that one (never an older one).
+        despues["contacto_id"] = contacto.id
     except ContactoError as error:
         # 409: the customer already has it; 422: not a phone a contact can keep (too short). The link stands.
         if error.status not in (409, 422):
             raise
-    _auditar(db, usuario_id, chat.id, antes, {"estado": "vinculado", "cust_id": cust_id})
+    _auditar(db, usuario_id, chat.id, antes, despues)
     db.flush()
     datos = cliente_contacto.datos_clientes(db, [cust_id]).get(cust_id)
     if datos is None:  # gone from the company 1 mirror since it was checked
@@ -278,12 +281,36 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "clien
     return datos
 
 
-def desvincular(db: Session, chat_id: int, usuario_id: int) -> None:
-    """Unlink a chat: back to pending. The phone stays as the customer's contact (removed from there if wrong).
-    Audited. Commits."""
+def _contacto_del_vinculo(db: Session, chat: WhatsappChat) -> Optional[int]:
+    """The contact the chat's current link added to its customer (`vincular` audits its id), or None when that link
+    added none (the customer already had the phone)."""
+    ultimo = db.scalar(
+        select(Auditoria)
+        .where(Auditoria.item_id == chat.id, Auditoria.tipo_accion == TipoAccion.WHATSAPP_CHAT_ESTADO)
+        .order_by(Auditoria.id.desc())
+        .limit(1)
+    )
+    nuevos = (ultimo.valores_nuevos or {}) if ultimo is not None else {}
+    if nuevos.get("estado") != "vinculado" or nuevos.get("cust_id") != chat.cust_id:
+        return None
+    return nuevos.get("contacto_id")
+
+
+def desvincular(db: Session, chat_id: int, usuario_id: int, quitar_contacto: bool = False) -> None:
+    """Unlink a chat: back to pending. The phone stays as the customer's contact (removed from there if wrong),
+    unless `quitar_contacto` (the "Deshacer" right after a link): then the contact that this link added is removed too,
+    never one the customer already had. Audited. Commits."""
     chat = chat_individual(db, chat_id)
     if chat.link_status != "vinculado":
         raise ContactoError("El chat no está vinculado", status=409)
+    contacto_id = _contacto_del_vinculo(db, chat) if quitar_contacto else None
+    if contacto_id is not None:
+        try:
+            cliente_contacto.borrar_contacto(db, chat.cust_id, contacto_id, usuario_id, commit=False)
+        except ContactoError as error:
+            # 404: someone already removed it (or the customer is gone from the mirror). The unlink stands.
+            if error.status != 404:
+                raise
     antes = {"estado": "vinculado", "cust_id": chat.cust_id}
     _cambiar(
         db,
