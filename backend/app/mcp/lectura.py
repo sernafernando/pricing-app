@@ -52,8 +52,12 @@ class Entrada:
     # Query values always sent and not changeable (e.g. lite=true so the endpoint makes no live external call).
     fijos: tuple[tuple[str, Any], ...] = ()
 
+    # Explicit exception for screens gated only by the authenticated MCP session.
+    solo_login: bool = False
+
     def abre(self, permisos: frozenset[str]) -> bool:
-        return bool(set(self.permiso_ui) & permisos) and set(self.requiere) <= permisos
+        tiene_acceso = self.solo_login if not self.permiso_ui else bool(set(self.permiso_ui) & permisos)
+        return tiene_acceso and set(self.requiere) <= permisos
 
 
 # Screen permissions of Compras (Administración menu; handoffs/mcp-pricing-inventario.md §5.1).
@@ -809,6 +813,14 @@ LECTURA.update(
 LECTURA.update(
     {
         # backend: rrhh.ver (rrhh_empleados.py:428). screen: /rrhh/empleados (rrhh.ver).
+        # Owner-approved login-only exceptions: topbar birthday badge and self-service mobile attendance.
+        "rrhh_cumpleanos_hoy": Entrada(
+            "/api/rrhh/cumpleanos/hoy", "RRHH", "List today's birthdays (names and day only)", (), solo_login=True
+        ),
+        # The endpoint resolves the employee from the authenticated user; it accepts no target ID.
+        "rrhh_fichaje_mobile_estado": Entrada(
+            "/api/rrhh/fichaje-mobile/estado", "RRHH", "Read your own mobile attendance status", (), solo_login=True
+        ),
         "rrhh_empleados": Entrada("/api/rrhh/empleados", "RRHH", "Listar Empleados", ("rrhh.ver",)),
         "rrhh_empleados_contadores": Entrada(
             "/api/rrhh/empleados/contadores", "RRHH", "Contadores Empleados", ("rrhh.ver",)
@@ -1060,4 +1072,16 @@ async def run(tool: LecturaTool, arguments: dict[str, Any], username: str, permi
         pide = " o ".join(entrada.permiso_ui) + "".join(f" y {c}" for c in entrada.requiere)
         raise tools.ToolCallError(f"Sin permiso: esta consulta es de una pantalla que pide {pide}", status="denied")
     argumentos = {**dict(entrada.fijos), **(args.get("argumentos") or {})}
-    return await tools.run_tool(lector, argumentos, username, PERMISO_VER_COSTOS in permisos)
+    resultado = await tools.run_tool(lector, argumentos, username, PERMISO_VER_COSTOS in permisos)
+    if clave == "rrhh_cumpleanos_hoy":
+        # The backing response contains private fields not shown by the badge. Never return raw rows.
+        minimo = {
+            "empleados": [
+                {campo: empleado[campo] for campo in ("nombre", "apellido", "dia")}
+                for empleado in resultado["empleados"]
+            ]
+        }
+        if resultado.get("truncated"):
+            minimo["truncated"] = True
+        return minimo
+    return resultado

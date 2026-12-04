@@ -23,6 +23,7 @@ from tests.mcp.conftest import call_tool, connect, tool_text
 
 OPENAPI = app.openapi()
 GETS = {path for path, ops in OPENAPI["paths"].items() if "get" in ops and path.startswith("/api/")}
+RRHH_LOGIN_ONLY = {"rrhh_cumpleanos_hoy", "rrhh_fichaje_mobile_estado"}
 PROVEEDORES = "/api/administracion/proveedores"
 PROVEEDOR = "/api/administracion/proveedores/{proveedor_id}"
 
@@ -61,7 +62,9 @@ def test_entries_are_real_gets_with_the_permission_of_their_screen():
         assert entrada.path in GETS, f"{clave}: no GET {entrada.path}"
         assert entrada.path not in tools.EXCLUDED_ROUTES and entrada.path not in curadas, clave
         assert not _pendiente(entrada.path), f"{clave}: its module is still in PENDIENTES"
-        assert entrada.permiso_ui and all(lectura.CODIGO.match(c) for c in entrada.permiso_ui + entrada.requiere), clave
+        assert entrada.solo_login == (clave in RRHH_LOGIN_ONLY), clave
+        assert bool(entrada.permiso_ui) != entrada.solo_login, clave
+        assert all(lectura.CODIGO.match(c) for c in entrada.permiso_ui + entrada.requiere), clave
         assert "mcp.conectar" not in entrada.permiso_ui, f"{clave}: every MCP user has mcp.conectar"
         assert entrada.modulo.strip() and entrada.descripcion.strip(), clave
 
@@ -248,7 +251,7 @@ def _sample_arguments(clave: str) -> dict:
 def test_every_real_entry_opens_with_its_screen_permission(clave, mcp_client, mcp_user, rol_admin, grant_permiso):
     # The other half of the matrix: a wrong or misspelled permiso_ui (or one weaker than the endpoint's own check)
     # would leave the entry unusable for the very people whose screen shows it.
-    for codigo in (lectura.LECTURA[clave].permiso_ui[0], *lectura.LECTURA[clave].requiere):
+    for codigo in (*lectura.LECTURA[clave].permiso_ui[:1], *lectura.LECTURA[clave].requiere):
         grant_permiso(rol_admin, codigo)
     conn = connect(mcp_client, mcp_user)
 
@@ -261,7 +264,7 @@ def test_every_real_entry_opens_with_its_screen_permission(clave, mcp_client, mc
 
 def test_every_real_entry_is_denied_without_its_screen_permission(mcp_client, mcp_user):
     conn = connect(mcp_client, mcp_user)  # mcp.conectar only
-    for clave in lectura.LECTURA:
+    for clave in lectura.LECTURA.keys() - RRHH_LOGIN_ONLY:
         result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": {}})
         assert result["isError"] is True and "Sin permiso" in tool_text(result), clave
 
@@ -607,6 +610,8 @@ def test_tickets_list_answers_like_the_screen(mcp_client, mcp_user, rol_admin, g
 RV = ("rrhh.ver",)
 RHE = ("rrhh.ver_horas_extras",)
 RRHH_GATES = {
+    "rrhh_cumpleanos_hoy": ((), ()),
+    "rrhh_fichaje_mobile_estado": ((), ()),
     "rrhh_empleados": (RV, ()),
     "rrhh_empleados_contadores": (RV, ()),
     "rrhh_empleados_filtros_opciones": (RV, ()),
@@ -655,19 +660,12 @@ def test_every_rrhh_entry_has_the_gates_of_its_screen():
     assert reales == RRHH_GATES
 
 
-def test_rrhh_side_effects_live_calls_and_login_only_screens_stay_out():
+def test_rrhh_side_effects_live_calls_and_monthly_birthdays_stay_out():
     # The employee account GET creates the account and commits; the Hikvision users GET calls the device live.
     assert "/api/rrhh/cuenta-corriente/{empleado_id}" in tools.EXCLUDED_ROUTES
     assert "/api/rrhh/hikvision/usuarios" in tools.EXCLUDED_ROUTES
-    # Birthdays and mobile clock-in are login-only screens: an entry needs a screen permission, so they stay pending.
-    assert {"/api/rrhh/cumpleanos", "/api/rrhh/fichaje-mobile"} <= set(lectura.PENDIENTES)
-    assert not [
-        p
-        for p in GETS
-        if p.startswith("/api/rrhh/")
-        and _pendiente(p)
-        and not p.startswith(("/api/rrhh/cumpleanos", "/api/rrhh/fichaje-mobile"))
-    ]
+    assert "/api/rrhh/cumpleanos" in tools.EXCLUDED_ROUTES
+    assert not [p for p in GETS if p.startswith("/api/rrhh/") and _pendiente(p)]
 
 
 def test_rrhh_employees_answer_like_the_screen(mcp_client, mcp_user, rol_admin, grant_permiso):
@@ -683,3 +681,85 @@ def test_rrhh_employees_answer_like_the_screen(mcp_client, mcp_user, rol_admin, 
     data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "rrhh_empleados"}))
 
     assert data == pantalla.json()
+
+
+@pytest.fixture
+def rrhh_login_employees(db, mcp_user, active_user):
+    from datetime import date
+
+    from app.models.rrhh_empleado import RRHHEmpleado
+
+    today = date.today()
+    own = RRHHEmpleado(
+        nombre="Test",
+        apellido="Caller",
+        dni="100",
+        legajo="100",
+        usuario_id=mcp_user.id,
+        fecha_ingreso=today,
+        fecha_nacimiento=today,
+        area="Private test area",
+    )
+    other = RRHHEmpleado(
+        nombre="Another",
+        apellido="Employee",
+        dni="200",
+        legajo="200",
+        usuario_id=active_user.id,
+        fecha_ingreso=today,
+    )
+    db.add_all([own, other])
+    db.flush()
+    return own, other
+
+
+@pytest.mark.parametrize("endpoint", sorted(RRHH_LOGIN_ONLY))
+def test_rrhh_login_only_entries_require_an_authenticated_connection(mcp_client, endpoint):
+    from tests.mcp.conftest import rpc
+
+    assert endpoint in lectura.LECTURA
+    response = rpc(mcp_client, {}, "tools/call", {"name": lectura.CONSULTAR, "arguments": {"endpoint": endpoint}})
+    assert response.status_code == 401
+
+
+def test_rrhh_birthday_badge_only_returns_names_and_day(mcp_client, mcp_user, rrhh_login_employees):
+    own, _ = rrhh_login_employees
+    conn = connect(mcp_client, mcp_user)
+    catalog = _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {"modulo": "RRHH"}))
+    assert "rrhh_cumpleanos_hoy" in {row["endpoint"] for row in catalog["endpoints"]}
+    result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "rrhh_cumpleanos_hoy"})
+    assert _json(result) == {
+        "empleados": [{"nombre": own.nombre, "apellido": own.apellido, "dia": own.fecha_nacimiento.day}]
+    }
+
+
+def test_rrhh_mobile_status_only_reads_the_connected_users_employee(
+    mcp_client, mcp_user, active_user, rrhh_login_employees, db
+):
+    from datetime import datetime
+
+    from app.models.rrhh_fichada import RRHHFichada
+    from app.routers.rrhh_fichaje_mobile import ART_TZ
+    from tests.mcp.conftest import app_login
+
+    own, other = rrhh_login_employees
+    db.add(RRHHFichada(empleado_id=other.id, timestamp=datetime.now(ART_TZ), tipo="entrada", origen="mobile"))
+    db.flush()
+    path = "/api/rrhh/fichaje-mobile/estado"
+    other_screen = mcp_client.get(path, headers=app_login(mcp_client, active_user))
+    assert other_screen.status_code == 200, other_screen.text
+    assert other_screen.json()["empleado_id"] == other.id
+    assert other_screen.json()["fichadas_hoy"] == 1
+
+    conn = connect(mcp_client, mcp_user)
+    args = {"endpoint": "rrhh_fichaje_mobile_estado"}
+    screen = mcp_client.get(path, headers=app_login(mcp_client, mcp_user))
+    assert screen.status_code == 200, screen.text
+    result = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, args))
+    assert result == screen.json()
+    assert result["empleado_id"] == own.id
+    assert result["fichadas_hoy"] == 0 and result["ultima_fichada"] is None
+
+    for key, value in (("empleado_id", other.id), ("usuario_id", active_user.id)):
+        denied = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {**args, "argumentos": {key: value}})
+        assert denied["isError"] is True and "Argumentos inválidos" in tool_text(denied)

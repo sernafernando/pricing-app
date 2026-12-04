@@ -35,6 +35,7 @@ PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones
 
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
+    "/api/rrhh/cumpleanos": "monthly birthday details are outside the login-only badge exception",
     "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",
     "/api/rrhh/empleados/exportar-excel": "file download",
     "/api/rrhh/documentos/{documento_id}/descargar": "file download",
