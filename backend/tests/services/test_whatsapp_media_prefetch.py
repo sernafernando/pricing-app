@@ -9,6 +9,8 @@ import contextlib
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
+
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
 from tests.routers.test_whatsapp_bandeja import AHORA, MEDIA, _png, bandeja, solo_ver, waha  # noqa: F401 (fixtures)
 
@@ -146,7 +148,102 @@ def test_the_backfill_script_runs_in_chunks_until_nothing_is_left(db, bandeja, w
     for i in range(5):
         _msg(db, bandeja["suelto"], f"b{i}", timedelta(days=i + 1), "image", media_mimetype="image/png")
         waha["archivos"][f"b{i}"] = ("image/png", b"x")
-    total = whatsapp_media_backfill.backfill(_factory(db), dias=7, lote=2, pausa=0, dormir=lambda s: None, ahora=AHORA)
+    total = whatsapp_media_backfill.backfill(
+        _factory(db), dias=7, lote=2, pausa=0.5, aplicar=True, dormir=lambda s: None, ahora=AHORA
+    )
     assert total["traidos"] == 5 and total["vencidos"] == 1  # m4 of the fixture has no file
     salida = capsys.readouterr().out
     assert salida.count("lote ") == 3  # 6 files in chunks of 2, printed per chunk
+
+
+def test_backfill_defaults_are_dry_run_with_limits():
+    from app.scripts import whatsapp_media_backfill
+
+    args = whatsapp_media_backfill.parse_args([])
+    assert (args.aplicar, args.dias, args.lote, args.pausa, args.max) == (False, 7, 25, 1.0, 400)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--dias", "0"],
+        ["--dias", "31"],
+        ["--lote", "0"],
+        ["--lote", "-1"],
+        ["--pausa", "0.49"],
+        ["--pausa", "0"],
+        ["--max", "0"],
+        ["--max", "-5"],
+    ],
+)
+def test_backfill_parse_args_rejects_out_of_range_values(argv):
+    from app.scripts import whatsapp_media_backfill
+
+    with pytest.raises(SystemExit):
+        whatsapp_media_backfill.parse_args(argv)
+
+
+def test_backfill_dry_run_reports_pending_and_estimated_mb_without_waha_or_disk_writes(
+    db, bandeja, waha, capsys, monkeypatch
+):
+    from app.core.config import settings
+    from app.scripts import whatsapp_media_backfill
+
+    monkeypatch.setattr(settings, "WHATSAPP_MEDIA_MAX_MB", 5)
+    _msg(db, bandeja["suelto"], "p1", timedelta(hours=2), "image", media_mimetype="image/png", media_size=1024 * 1024)
+    _msg(
+        db,
+        bandeja["suelto"],
+        "p2",
+        timedelta(hours=3),
+        "document",
+        media_mimetype="application/pdf",
+        media_size=2 * 1024 * 1024,
+    )
+    _msg(
+        db,
+        bandeja["suelto"],
+        "muy_grande",
+        timedelta(hours=4),
+        "document",
+        media_mimetype="application/pdf",
+        media_size=10 * 1024 * 1024,
+    )
+    for k in ("p1", "p2", "muy_grande"):
+        waha["archivos"][k] = ("application/octet-stream", b"x")
+
+    resumen = whatsapp_media_backfill.backfill(_factory(db), dias=7, lote=25, pausa=1.0, maximo=400, ahora=AHORA)
+
+    salida = capsys.readouterr().out
+    assert waha["pedidos"] == []
+    assert not Path(settings.WHATSAPP_MEDIA_DIR).exists()  # zero disk writes, not even markers or mkdir
+    # p1 + p2 + fixture m4 = 3 pending; muy_grande = 1 oversized
+    assert resumen["pendientes"] == 3 and resumen["a_pedir"] == 3 and resumen["grandes"] == 1
+    assert resumen["estimado_mb"] == pytest.approx(3.0, abs=0.05)
+    assert "DRY-RUN" in salida and "3.0" in salida and "--aplicar" in salida
+
+
+def test_backfill_apply_stops_at_max_cap(db, bandeja, waha):
+    from app.scripts import whatsapp_media_backfill
+
+    for i in range(5):
+        _msg(db, bandeja["suelto"], f"cap{i}", timedelta(hours=i + 1), "image", media_mimetype="image/png")
+        waha["archivos"][f"cap{i}"] = ("image/png", b"x")
+
+    total = whatsapp_media_backfill.backfill(
+        _factory(db), dias=7, lote=2, pausa=0.5, maximo=3, aplicar=True, dormir=lambda s: None, ahora=AHORA
+    )
+
+    assert total["pedidos"] == 3 and total["traidos"] == 3
+    assert len([p for p in waha["pedidos"] if p.startswith("/api/files/")]) == 3
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"dias": 0}, {"dias": 31}, {"lote": 0}, {"pausa": 0.4}, {"maximo": 0}],
+)
+def test_backfill_function_validates_bounds(db, kwargs):
+    from app.scripts import whatsapp_media_backfill
+
+    with pytest.raises(ValueError):
+        whatsapp_media_backfill.backfill(_factory(db), **kwargs)

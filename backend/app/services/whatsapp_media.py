@@ -230,6 +230,34 @@ def _traer(session: str, jid: str, waha_id: str, carpeta: Path, clave: str) -> t
     return datos, mimetype
 
 
+def planificar_prefetch(
+    session_factory: Callable[[], ContextManager[Session]],
+    desde: datetime,
+) -> dict[str, int]:
+    """Read-only dry-run summary for `prefetch` since `desde`: counts pending, already cached, expired and oversized
+    messages plus known bytes of pending ones. Never calls WAHA, never creates directories, never writes markers."""
+    with session_factory() as db:
+        filas = mensajes_con_media_desde(db, desde, PREVIOS)
+    carpeta = Path(settings.WHATSAPP_MEDIA_DIR)
+    existe = carpeta.exists()
+    tope = settings.WHATSAPP_MEDIA_MAX_MB * MB
+    r = {"pendientes": 0, "ya_estaban": 0, "vencidos": 0, "grandes": 0, "bytes_estimados": 0}
+    for waha_id, _session, _jid, tamano in filas:
+        clave = _clave(waha_id)
+        if existe and _tipo_guardado(carpeta / clave, carpeta / f"{clave}.json") is not None:
+            r["ya_estaban"] += 1
+            continue
+        if existe and _vencido(carpeta, clave):
+            r["vencidos"] += 1
+            continue
+        if (existe and _grande(carpeta, clave)) or (tamano and tamano > tope):
+            r["grandes"] += 1
+            continue
+        r["pendientes"] += 1
+        r["bytes_estimados"] += tamano or 0
+    return r
+
+
 def prefetch(
     session_factory: Callable[[], ContextManager[Session]],
     desde: datetime,
