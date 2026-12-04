@@ -45,7 +45,7 @@ describe('each change', () => {
     renderTab();
     const card = await screen.findByRole('article');
 
-    expect(productosAPI.auditoria).toHaveBeenCalledWith(4101, { limit: PAGE_SIZE, offset: 0 });
+    expect(productosAPI.auditoria).toHaveBeenCalledWith(4101, { limit: PAGE_SIZE + 1, offset: 0 });
     expect(card).toHaveTextContent('Precio Clásica');
     expect(card).toHaveTextContent('Ana Pérez');
     expect(card).toHaveTextContent('ana@example.com');
@@ -90,12 +90,40 @@ describe('each change', () => {
     expect(card.querySelector('h4')).toHaveTextContent('Modo de costo de sell in cambiado');
   });
 
-  it('an unknown kind of change gets a generic label, never its code', async () => {
-    productosAPI.auditoria.mockResolvedValue({ data: [entry({ tipo_accion: 'algo_nuevo' })] });
+  it.each([
+    ['envio_producto_eleccion', 'Elección de costo de envío'],
+    ['venta_costo_editado', 'Costo de venta editado a mano'],
+    ['gestion_full_override', 'Gestión Full: cantidad ajustada a mano'],
+    ['gestion_full_pm_ready', 'Gestión Full: PM listo'],
+    ['gestion_full_pm_unlock', 'Gestión Full: PM desbloqueado'],
+    ['gestion_full_line_add', 'Gestión Full: línea agregada al envío'],
+    ['gestion_full_lines_ready', 'Gestión Full: líneas listas'],
+    ['gestion_full_qty_export', 'Gestión Full: cantidad a enviar'],
+    ['gestion_full_inbound_set', 'Gestión Full: inbound asignado'],
+    ['gestion_full_lines_remove', 'Gestión Full: líneas quitadas del envío'],
+    ['gestion_full_inbound_clear', 'Gestión Full: inbound quitado'],
+    ['gestion_full_exported', 'Gestión Full: envío exportado'],
+    ['gestion_full_locked', 'Gestión Full: envío cerrado'],
+    ['gestion_full_caja', 'Gestión Full: unidades por caja'],
+    ['gestion_full_caja_import', 'Gestión Full: unidades por caja importadas'],
+    ['gestion_full_plan_reset', 'Gestión Full: planificación reiniciada'],
+  ])('the %s change reads in words', async (kind, label) => {
+    productosAPI.auditoria.mockResolvedValue({ data: [entry({ tipo_accion: kind })] });
     renderTab();
     const card = await screen.findByRole('article');
-    expect(card.querySelector('h4')).toHaveTextContent('Otro cambio');
-    expect(card).not.toHaveTextContent('algo_nuevo');
+    expect(card.querySelector('h4')).toHaveTextContent(label);
+  });
+
+  it('a kind of change with no label yet shows its code, and the type filter keeps one option per kind', async () => {
+    productosAPI.auditoria.mockResolvedValue({
+      data: [entry({ id: 3, tipo_accion: 'algo_nuevo' }), entry({ id: 2, tipo_accion: 'otro_nuevo' }), entry({ id: 1 })],
+    });
+    renderTab();
+    const cards = await screen.findAllByRole('article');
+    expect(cards.map((card) => card.querySelector('h4').textContent)).toEqual(['algo_nuevo', 'otro_nuevo', 'Precio Clásica']);
+    const options = within(screen.getByLabelText('Tipo de cambio')).getAllByRole('option').map((o) => o.textContent);
+    expect(options).toEqual([expect.any(String), 'algo_nuevo', 'otro_nuevo', 'Precio Clásica']);
+    expect(new Set(options).size).toBe(options.length);
   });
 
   it('shows the comment when there is one', async () => {
@@ -134,7 +162,7 @@ describe('paging, filters and scope (auditoria-pestana S1-S4)', () => {
 
   it('a full page offers "Ver más", which brings the next page after the loaded ones', async () => {
     productosAPI.auditoria
-      .mockResolvedValueOnce({ data: page(1, PAGE_SIZE) })
+      .mockResolvedValueOnce({ data: page(1, PAGE_SIZE + 1) })
       .mockResolvedValueOnce({ data: page(PAGE_SIZE + 1, 3) });
     const user = userEvent.setup();
     renderTab();
@@ -143,7 +171,14 @@ describe('paging, filters and scope (auditoria-pestana S1-S4)', () => {
     await user.click(screen.getByRole('button', { name: 'Ver más' }));
 
     expect(await screen.findAllByRole('article')).toHaveLength(PAGE_SIZE + 3);
-    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE, offset: PAGE_SIZE });
+    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE + 1, offset: PAGE_SIZE });
+    expect(screen.queryByRole('button', { name: 'Ver más' })).not.toBeInTheDocument();
+  });
+
+  it('exactly one page of changes has no "Ver más", so it never opens an empty page', async () => {
+    productosAPI.auditoria.mockResolvedValueOnce({ data: page(1, PAGE_SIZE) });
+    renderTab();
+    expect(await screen.findAllByRole('article')).toHaveLength(PAGE_SIZE);
     expect(screen.queryByRole('button', { name: 'Ver más' })).not.toBeInTheDocument();
   });
 
@@ -180,21 +215,21 @@ describe('paging, filters and scope (auditoria-pestana S1-S4)', () => {
     render(<ProductChangesTab productItemId={4101} mla="MLA123" />);
     await screen.findByRole('article');
     expect(screen.getByRole('button', { name: 'Todo el producto' })).toHaveAttribute('aria-pressed', 'true');
-    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE, offset: 0 });
+    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE + 1, offset: 0 });
 
     await user.click(screen.getByRole('button', { name: 'Solo esta publicación' }));
     await screen.findByRole('article');
-    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE, offset: 0, mla: 'MLA123' });
+    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE + 1, offset: 0, mla: 'MLA123' });
     expect(screen.getByRole('button', { name: 'Solo esta publicación' })).toHaveAttribute('aria-pressed', 'true');
 
     await user.click(screen.getByRole('button', { name: 'Todo el producto' }));
     await screen.findByRole('article');
-    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE, offset: 0 });
+    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE + 1, offset: 0 });
   });
 
   it('a failed "Ver más" retries the same page, never skipping one', async () => {
     productosAPI.auditoria
-      .mockResolvedValueOnce({ data: page(1, PAGE_SIZE) })
+      .mockResolvedValueOnce({ data: page(1, PAGE_SIZE + 1) })
       .mockRejectedValueOnce(httpError(500))
       .mockResolvedValueOnce({ data: page(PAGE_SIZE + 1, 2) });
     const user = userEvent.setup();

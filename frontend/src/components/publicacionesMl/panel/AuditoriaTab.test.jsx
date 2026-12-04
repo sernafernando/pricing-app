@@ -33,11 +33,11 @@ describe('AuditoriaTab', () => {
     render(<AuditoriaTab detail={{ product: { item_id: 4101 } }} itemId="MLA123" />);
 
     expect(await screen.findByRole('article')).toHaveTextContent('Precio PxQ publicado');
-    expect(productosAPI.auditoria).toHaveBeenCalledWith(4101, { limit: PAGE_SIZE, offset: 0 });
+    expect(productosAPI.auditoria).toHaveBeenCalledWith(4101, { limit: PAGE_SIZE + 1, offset: 0 });
 
     await user.click(screen.getByRole('button', { name: 'Solo esta publicación' }));
 
     await screen.findByRole('article');
-    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE, offset: 0, mla: 'MLA123' });
+    expect(productosAPI.auditoria).toHaveBeenLastCalledWith(4101, { limit: PAGE_SIZE + 1, offset: 0, mla: 'MLA123' });
   });
 });

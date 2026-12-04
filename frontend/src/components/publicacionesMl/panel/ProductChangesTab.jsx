@@ -3,7 +3,8 @@ import { productosAPI } from '../../../services/api';
 import { Change } from './FeedParts';
 import styles from './panel.module.css';
 
-/** The kinds of change the app logs (`TipoAccion`). An unknown one gets a generic label, never its code. */
+/** The kinds of change the app logs (`TipoAccion`). One without a label here shows its code (never a shared generic
+ * label: two unlabelled kinds would read the same in the card and in the type filter). */
 const KIND_LABELS = {
   modificar_precio_clasica: 'Precio Clásica',
   modificar_precio_web: 'Precio Web',
@@ -33,9 +34,23 @@ const KIND_LABELS = {
   sell_out_campana_editada: 'Campaña de sell out editada',
   sell_out_campana_anulada: 'Campaña de sell out anulada',
   sell_out_campana_tc_definido: 'Tipo de cambio de campaña definido',
+  envio_producto_eleccion: 'Elección de costo de envío',
+  venta_costo_editado: 'Costo de venta editado a mano',
+  gestion_full_override: 'Gestión Full: cantidad ajustada a mano',
+  gestion_full_pm_ready: 'Gestión Full: PM listo',
+  gestion_full_pm_unlock: 'Gestión Full: PM desbloqueado',
+  gestion_full_line_add: 'Gestión Full: línea agregada al envío',
+  gestion_full_lines_ready: 'Gestión Full: líneas listas',
+  gestion_full_qty_export: 'Gestión Full: cantidad a enviar',
+  gestion_full_inbound_set: 'Gestión Full: inbound asignado',
+  gestion_full_lines_remove: 'Gestión Full: líneas quitadas del envío',
+  gestion_full_inbound_clear: 'Gestión Full: inbound quitado',
+  gestion_full_exported: 'Gestión Full: envío exportado',
+  gestion_full_locked: 'Gestión Full: envío cerrado',
+  gestion_full_caja: 'Gestión Full: unidades por caja',
+  gestion_full_caja_import: 'Gestión Full: unidades por caja importadas',
+  gestion_full_plan_reset: 'Gestión Full: planificación reiniciada',
 };
-
-const GENERIC_KIND_LABEL = 'Otro cambio';
 
 const NUMBER = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });
 
@@ -84,7 +99,7 @@ function describeError(error) {
 /** Rows per request: the tab pages with "Ver más" (auditoria-pestana S4). */
 export const PAGE_SIZE = 50;
 
-const kindLabel = (kind) => KIND_LABELS[kind] ?? GENERIC_KIND_LABEL;
+const kindLabel = (kind) => KIND_LABELS[kind] ?? kind;
 
 function Entry({ entry }) {
   return (
@@ -138,16 +153,18 @@ export default function ProductChangesTab({ productItemId, mla }) {
 
   useEffect(() => {
     let current = true;
-    const params = { limit: PAGE_SIZE, offset: page * PAGE_SIZE, ...(soloPublicacion && mla ? { mla } : {}) };
+    // One row past the page says whether another page exists: exactly PAGE_SIZE rows never offer an empty "Ver más".
+    const params = { limit: PAGE_SIZE + 1, offset: page * PAGE_SIZE, ...(soloPublicacion && mla ? { mla } : {}) };
     productosAPI
       .auditoria(productItemId, params)
       .then(({ data }) => {
         if (!current) return;
-        const rows = Array.isArray(data) ? data : [];
+        const fetched = Array.isArray(data) ? data : [];
+        const rows = fetched.slice(0, PAGE_SIZE);
         setFeed((prev) => ({
           status: 'ready',
           entries: page === 0 ? rows : [...prev.entries, ...rows],
-          more: rows.length === PAGE_SIZE,
+          more: fetched.length > PAGE_SIZE,
           error: null,
         }));
       })

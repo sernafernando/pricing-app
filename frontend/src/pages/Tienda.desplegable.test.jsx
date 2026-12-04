@@ -346,7 +346,7 @@ describe('Tienda new view: row panel', () => {
     await pestaña('Auditoría');
 
     await waitFor(() => expect(within(cuerpo()).getByText(/Ana Pricing/)).toBeInTheDocument());
-    expect(api.get).toHaveBeenCalledWith('/productos/1/auditoria', { params: { limit: 50, offset: 0 } });
+    expect(api.get).toHaveBeenCalledWith('/productos/1/auditoria', { params: { limit: 51, offset: 0 } });
     expect(within(cuerpo()).getByRole('article')).toHaveTextContent('Activar rebate');
     expect(within(cuerpo()).getByText('Participa rebate').closest('[data-line]')).toHaveTextContent(/No\s*→\s*Sí/);
   });
