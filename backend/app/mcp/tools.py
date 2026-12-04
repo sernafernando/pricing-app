@@ -34,6 +34,16 @@ MAX_STRING_CHARS = 4_000
 PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones")
 
 EXCLUDED_ROUTES: dict[str, str] = {
+    "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
+    "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",
+    "/api/rrhh/empleados/exportar-excel": "file download",
+    "/api/rrhh/documentos/{documento_id}/descargar": "file download",
+    "/api/rrhh/art/{caso_id}/documentos/{doc_id}/download": "file download",
+    "/api/rrhh/horas-extras/exportar": "file download",
+    "/api/rrhh/reportes/exportar/{tipo}": "file download",
+    "/api/rrhh/horas-extras/config": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/rrhh/reportes/presentismo-diario": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/rrhh/ubicaciones-oficina": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/ventas-fuera-pdf/operaciones/listado": "same PDF operations as the curated ventas_por_fuera tool (curated tool wins)",
     "/api/tienda-nube-reconcile/excepciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/tn-measurement-profiles/suggestion": "no screen reads it (screen parity: the MCP reads what the app shows)",

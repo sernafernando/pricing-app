@@ -280,7 +280,6 @@ FUERA = (
     "/api/sell-out",
     "/api/tacticals",
     "/api/rma",
-    "/api/rrhh",
     "/api/clientes",
     "/api/usuarios",
     "/api/permisos",
@@ -599,5 +598,88 @@ def test_tickets_list_answers_like_the_screen(mcp_client, mcp_user, rol_admin, g
     assert pantalla.status_code == 200, pantalla.text
 
     data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "tickets_tickets"}))
+
+    assert data == pantalla.json()
+
+
+# ---------------------------------------------------------------- RRHH (owner allowed, own permissions)
+
+RV = ("rrhh.ver",)
+RHE = ("rrhh.ver_horas_extras",)
+RRHH_GATES = {
+    "rrhh_empleados": (RV, ()),
+    "rrhh_empleados_contadores": (RV, ()),
+    "rrhh_empleados_filtros_opciones": (RV, ()),
+    "rrhh_empleados_item": (RV, ()),
+    "rrhh_empleados_documentos": (RV, ()),
+    "rrhh_empleados_historial": (RV, ()),
+    "rrhh_empleados_datos_bancarios": (RV, ()),
+    "rrhh_tipos_documento": (RV, ()),
+    "rrhh_schema_legajo": (RV, ()),
+    "rrhh_motivos_baja": (RV, ()),
+    "rrhh_cuenta_corriente": (RV, ()),
+    "rrhh_herramientas_item": (RV, ()),
+    "rrhh_presentismo": (RV, ()),
+    "rrhh_motivos_ausencia": (RV, ()),
+    "rrhh_art": (RV, ()),
+    "rrhh_art_item": (RV, ()),
+    "rrhh_sanciones": (RV, ()),
+    "rrhh_sanciones_item": (RV, ()),
+    "rrhh_tipos_sancion": (RV, ()),
+    "rrhh_textos_predefinidos_sancion": (RV, ()),
+    "rrhh_sanciones_placeholders": (RV, ()),
+    "rrhh_vacaciones_periodos": (RV, ()),
+    "rrhh_vacaciones_solicitudes": (RV, ()),
+    "rrhh_fichadas": (RV, ()),
+    "rrhh_horarios": (RV, ()),
+    "rrhh_horarios_excepciones": (RV, ()),
+    "rrhh_horarios_empleados": (RV, ()),
+    "rrhh_empleados_horarios": (RV, ()),
+    "rrhh_hikvision_users_cache": (RV, ("rrhh.gestionar",)),
+    "rrhh_horas_extras": (RHE, ()),
+    "rrhh_horas_extras_alertas": (RHE, ()),
+    "rrhh_horas_extras_resumen": (RHE, ()),
+    "rrhh_horas_extras_item": (RHE, ()),
+    "rrhh_horas_extras_historial_item": (RHE, ()),
+    "rrhh_reportes_presentismo_mensual": (RV, ()),
+    "rrhh_reportes_sanciones_periodo": (RV, ()),
+    "rrhh_reportes_vacaciones_resumen": (RV, ()),
+    "rrhh_reportes_cuenta_corriente_resumen": (RV, ()),
+    "rrhh_reportes_horas_trabajadas": (RV, ()),
+    "rrhh_reportes_horarios_documento": (RV, ("documentos.imprimir",)),
+}
+
+
+def test_every_rrhh_entry_has_the_gates_of_its_screen():
+    reales = {k: (e.permiso_ui, e.requiere) for k, e in lectura.LECTURA.items() if e.modulo == "RRHH"}
+    assert reales == RRHH_GATES
+
+
+def test_rrhh_side_effects_live_calls_and_login_only_screens_stay_out():
+    # The employee account GET creates the account and commits; the Hikvision users GET calls the device live.
+    assert "/api/rrhh/cuenta-corriente/{empleado_id}" in tools.EXCLUDED_ROUTES
+    assert "/api/rrhh/hikvision/usuarios" in tools.EXCLUDED_ROUTES
+    # Birthdays and mobile clock-in are login-only screens: an entry needs a screen permission, so they stay pending.
+    assert {"/api/rrhh/cumpleanos", "/api/rrhh/fichaje-mobile"} <= set(lectura.PENDIENTES)
+    assert not [
+        p
+        for p in GETS
+        if p.startswith("/api/rrhh/")
+        and _pendiente(p)
+        and not p.startswith(("/api/rrhh/cumpleanos", "/api/rrhh/fichaje-mobile"))
+    ]
+
+
+def test_rrhh_employees_answer_like_the_screen(mcp_client, mcp_user, rol_admin, grant_permiso):
+    from tests.mcp.conftest import app_login
+
+    grant_permiso(rol_admin, "rrhh.ver")
+    conn = connect(mcp_client, mcp_user)
+    pantalla = mcp_client.get(
+        "/api/rrhh/empleados", params={"page_size": tools.DEFAULT_PAGE}, headers=app_login(mcp_client, mcp_user)
+    )
+    assert pantalla.status_code == 200, pantalla.text
+
+    data = _json(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "rrhh_empleados"}))
 
     assert data == pantalla.json()

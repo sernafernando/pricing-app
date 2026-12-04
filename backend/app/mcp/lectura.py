@@ -803,6 +803,148 @@ LECTURA.update(
 )
 
 
+# RRHH (owner L-owner-0312-mcp: allowed, gated by the user's own permissions). Every /rrhh/* screen needs rrhh.ver
+# (App.jsx:195-204) except /rrhh/horas-extras (rrhh.ver_horas_extras). There is no team scoping in the backend or the
+# UI: rrhh.ver sees every employee, on the screen and here. Each comment: backend gate / screen gate (§4.4).
+LECTURA.update(
+    {
+        # backend: rrhh.ver (rrhh_empleados.py:428). screen: /rrhh/empleados (rrhh.ver).
+        "rrhh_empleados": Entrada("/api/rrhh/empleados", "RRHH", "Listar Empleados", ("rrhh.ver",)),
+        "rrhh_empleados_contadores": Entrada(
+            "/api/rrhh/empleados/contadores", "RRHH", "Contadores Empleados", ("rrhh.ver",)
+        ),
+        "rrhh_empleados_filtros_opciones": Entrada(
+            "/api/rrhh/empleados/filtros/opciones", "RRHH", "Opciones Filtros Empleados", ("rrhh.ver",)
+        ),
+        "rrhh_empleados_item": Entrada("/api/rrhh/empleados/{empleado_id}", "RRHH", "Obtener Empleado", ("rrhh.ver",)),
+        "rrhh_empleados_documentos": Entrada(
+            "/api/rrhh/empleados/{empleado_id}/documentos", "RRHH", "Listar Documentos", ("rrhh.ver",)
+        ),
+        "rrhh_empleados_historial": Entrada(
+            "/api/rrhh/empleados/{empleado_id}/historial", "RRHH", "Listar Historial", ("rrhh.ver",)
+        ),
+        # backend: rrhh.ver (rrhh_empleados.py:580). screen: /rrhh/sueldos (rrhh.ver). CUIL and bank data, same gate.
+        "rrhh_empleados_datos_bancarios": Entrada(
+            "/api/rrhh/empleados/datos-bancarios",
+            "RRHH",
+            "Listado de datos bancarios de empleados activos",
+            ("rrhh.ver",),
+        ),
+        # backend: rrhh.ver. screen: employee document modal (rrhh.ver).
+        "rrhh_tipos_documento": Entrada("/api/rrhh/tipos-documento", "RRHH", "Listar Tipos Documento", ("rrhh.ver",)),
+        "rrhh_schema_legajo": Entrada("/api/rrhh/schema-legajo", "RRHH", "Listar Schema Legajo", ("rrhh.ver",)),
+        "rrhh_motivos_baja": Entrada("/api/rrhh/motivos-baja", "RRHH", "Listar Motivos Baja", ("rrhh.ver",)),
+        # backend: rrhh.ver (rrhh_cuenta_corriente.py:200). screen: /rrhh/cuenta-corriente.
+        "rrhh_cuenta_corriente": Entrada(
+            "/api/rrhh/cuenta-corriente", "RRHH", "Listar cuentas corrientes con saldo", ("rrhh.ver",)
+        ),
+        # backend: rrhh.ver (:459). screen: herramientas tab (rrhh.ver).
+        "rrhh_herramientas_item": Entrada(
+            "/api/rrhh/herramientas/{empleado_id}", "RRHH", "Listar herramientas asignadas a un empleado", ("rrhh.ver",)
+        ),
+        # backend: rrhh.ver (rrhh_presentismo.py:240). screen: /rrhh/presentismo.
+        "rrhh_presentismo": Entrada("/api/rrhh/presentismo", "RRHH", "Get Presentismo Grilla", ("rrhh.ver",)),
+        # backend: login only. screen: /rrhh/presentismo (rrhh.ver), stricter.
+        "rrhh_motivos_ausencia": Entrada(
+            "/api/rrhh/motivos-ausencia", "RRHH", "Listar Motivos Ausencia", ("rrhh.ver",)
+        ),
+        # backend: rrhh.ver (rrhh_presentismo.py:787). screen: ART tab (rrhh.ver).
+        "rrhh_art": Entrada("/api/rrhh/art", "RRHH", "List Art Casos", ("rrhh.ver",)),
+        "rrhh_art_item": Entrada("/api/rrhh/art/{caso_id}", "RRHH", "Get Art Caso", ("rrhh.ver",)),
+        # backend: rrhh.ver (rrhh_sanciones.py:455). screen: /rrhh/sanciones.
+        "rrhh_sanciones": Entrada("/api/rrhh/sanciones", "RRHH", "List Sanciones", ("rrhh.ver",)),
+        "rrhh_sanciones_item": Entrada("/api/rrhh/sanciones/{sancion_id}", "RRHH", "Get Sancion", ("rrhh.ver",)),
+        "rrhh_tipos_sancion": Entrada("/api/rrhh/tipos-sancion", "RRHH", "List Tipos Sancion", ("rrhh.ver",)),
+        "rrhh_textos_predefinidos_sancion": Entrada(
+            "/api/rrhh/textos-predefinidos-sancion", "RRHH", "List Textos Predefinidos Sancion", ("rrhh.ver",)
+        ),
+        # backend: login only (static dictionary). screen: /rrhh/sanciones (rrhh.ver).
+        "rrhh_sanciones_placeholders": Entrada(
+            "/api/rrhh/sanciones/placeholders", "RRHH", "Get Placeholders Sancion", ("rrhh.ver",)
+        ),
+        # backend: rrhh.ver (rrhh_vacaciones.py:147). screen: /rrhh/vacaciones.
+        "rrhh_vacaciones_periodos": Entrada("/api/rrhh/vacaciones/periodos", "RRHH", "List Periodos", ("rrhh.ver",)),
+        "rrhh_vacaciones_solicitudes": Entrada(
+            "/api/rrhh/vacaciones/solicitudes", "RRHH", "List Solicitudes", ("rrhh.ver",)
+        ),
+        # backend: rrhh.ver (rrhh_horarios.py:389). screen: /rrhh/horarios tabs (rrhh.ver).
+        "rrhh_fichadas": Entrada(
+            "/api/rrhh/fichadas", "RRHH", "Listar fichadas con filtros y paginación", ("rrhh.ver",)
+        ),
+        "rrhh_horarios": Entrada("/api/rrhh/horarios", "RRHH", "Listar configuraciones de horario", ("rrhh.ver",)),
+        "rrhh_horarios_excepciones": Entrada(
+            "/api/rrhh/horarios/excepciones", "RRHH", "Listar excepciones de horario", ("rrhh.ver",)
+        ),
+        "rrhh_horarios_empleados": Entrada(
+            "/api/rrhh/horarios/{horario_id}/empleados", "RRHH", "Listar empleados asignados a un turno", ("rrhh.ver",)
+        ),
+        "rrhh_empleados_horarios": Entrada(
+            "/api/rrhh/empleados/{empleado_id}/horarios", "RRHH", "Listar turnos asignados a un empleado", ("rrhh.ver",)
+        ),
+        # backend: rrhh.ver, local table (rrhh_horarios.py:768). screen: Hikvision tab, puedeGestionar (RRHHHorarios.jsx:677).
+        "rrhh_hikvision_users_cache": Entrada(
+            "/api/rrhh/hikvision/users-cache",
+            "RRHH",
+            "Leer usuarios Hikvision desde cache local",
+            ("rrhh.ver",),
+            requiere=("rrhh.gestionar",),
+        ),
+        # backend: rrhh.ver_horas_extras (rrhh_horas_extras.py:470). screen: /rrhh/horas-extras.
+        "rrhh_horas_extras": Entrada(
+            "/api/rrhh/horas-extras",
+            "RRHH",
+            "Listar bloques de HE con filtros y paginación",
+            ("rrhh.ver_horas_extras",),
+        ),
+        "rrhh_horas_extras_alertas": Entrada(
+            "/api/rrhh/horas-extras/alertas",
+            "RRHH",
+            "Listar alertas (default solo no leídas)",
+            ("rrhh.ver_horas_extras",),
+        ),
+        "rrhh_horas_extras_resumen": Entrada(
+            "/api/rrhh/horas-extras/resumen",
+            "RRHH",
+            "Resumen mensual: counts por estado + alertas no leídas",
+            ("rrhh.ver_horas_extras",),
+        ),
+        "rrhh_horas_extras_item": Entrada(
+            "/api/rrhh/horas-extras/{he_id}", "RRHH", "Detalle de un bloque HE", ("rrhh.ver_horas_extras",)
+        ),
+        "rrhh_horas_extras_historial_item": Entrada(
+            "/api/rrhh/horas-extras/historial/{he_id}",
+            "RRHH",
+            "Historial append-only de un bloque HE",
+            ("rrhh.ver_horas_extras",),
+        ),
+        # backend: _check_permiso default rrhh.ver (rrhh_reportes.py:214). screen: /rrhh/reportes tabs (rrhh.ver).
+        "rrhh_reportes_presentismo_mensual": Entrada(
+            "/api/rrhh/reportes/presentismo-mensual", "RRHH", "Reporte Presentismo Mensual", ("rrhh.ver",)
+        ),
+        "rrhh_reportes_sanciones_periodo": Entrada(
+            "/api/rrhh/reportes/sanciones-periodo", "RRHH", "Reporte Sanciones Periodo", ("rrhh.ver",)
+        ),
+        "rrhh_reportes_vacaciones_resumen": Entrada(
+            "/api/rrhh/reportes/vacaciones-resumen", "RRHH", "Reporte Vacaciones Resumen", ("rrhh.ver",)
+        ),
+        "rrhh_reportes_cuenta_corriente_resumen": Entrada(
+            "/api/rrhh/reportes/cuenta-corriente-resumen", "RRHH", "Reporte Cuenta Corriente Resumen", ("rrhh.ver",)
+        ),
+        "rrhh_reportes_horas_trabajadas": Entrada(
+            "/api/rrhh/reportes/horas-trabajadas", "RRHH", "Reporte Horas Trabajadas", ("rrhh.ver",)
+        ),
+        # backend: rrhh.ver (:316). screen: print modal behind puedeImprimir (RRHHPresentismo.jsx:920,964).
+        "rrhh_reportes_horarios_documento": Entrada(
+            "/api/rrhh/reportes/horarios-documento",
+            "RRHH",
+            "Reporte Horarios Documento",
+            ("rrhh.ver",),
+            requiere=("documentos.imprimir",),
+        ),
+    }
+)
+
+
 @dataclass
 class LecturaTool(tools.BuiltTool):
     # One built tool per entry (its OpenAPI parameters); empty for the catalog tool.
