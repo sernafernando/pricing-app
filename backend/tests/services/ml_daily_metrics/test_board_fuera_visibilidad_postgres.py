@@ -87,11 +87,21 @@ def test_the_falling_markup_alert_needs_ver_markup(conn, db, monkeypatch):
     assert MARKUP in resp.json()["detail"]
 
 
+def test_a_hidden_list_keeps_its_shape_with_blank_items():
+    from app.services.ml_daily_metrics import visibilidad as vis
+
+    body = {"kpis": {"markup": {"value": 12.5, "series_markup_90d": [1.0, 2.0]}}, "costo": "costo_d"}
+    assert vis.ocultar(body, vis.claves({MARKUP})) == {
+        "kpis": {"markup": {"value": None, "series_markup_90d": [None, None]}},
+        "costo": "costo_d",
+    }
+
+
 def test_the_csv_leaves_out_the_columns_of_a_missing_permission(conn, db, monkeypatch):
     _seed(db)
     resp = _client(conn, monkeypatch, SIN_FIGURAS | {COSTO, MARKUP}).get(f"{URL}/export", params={"canal": "fuera"})
     assert resp.status_code == 200, resp.text
     rows = list(csv.reader(io.StringIO(resp.text.lstrip("﻿")), delimiter=";"))
     header = rows[0]
-    assert "Total Gauss" not in header and "Markup %" in header
+    assert "Total Gauss" not in header and "Sell out pendientes" not in header and "Markup %" in header
     assert all(len(line) == len(header) for line in rows[1:])

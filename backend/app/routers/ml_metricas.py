@@ -1320,7 +1320,7 @@ def get_board_vendedores(
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
-) -> VendedoresResumenResponse:
+) -> Union[VendedoresResumenResponse, JSONResponse]:
     """ "Resumen por vendedor" of Ventas por fuera (vpf-vendedores-multi L1/L2): one row per salesperson of the fuera
     lines the board keeps under the same filters and permissions (operaciones, unidades, clientes, Venta sin and con
     IVA; cost, Total Gauss and markup on the board's `costo` basis, Costo D SI by default, with the por fuera profit view
@@ -1438,7 +1438,7 @@ def get_board_clientes(
     mios: bool = Query(
         False, description="Solo los clientes cuyo vendedor efectivo es el vendedor GBP vinculado al usuario"
     ),
-) -> ClientesResponse:
+) -> Union[ClientesResponse, JSONResponse]:
     """The "Clientes" view of Ventas por fuera (vpf-vendedores-multi PR2, Daniela D1; L5, L6, L9), read-only: one row
     per customer of the fuera lines the board keeps under the same filters and permissions -- units net of returns,
     Venta sin and con IVA, purchases, returns, average ticket, change vs the previous period, top brands and

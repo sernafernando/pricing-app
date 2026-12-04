@@ -84,7 +84,7 @@ function Acciones({ linea, puedeEditarCosto, onCosto, onProducto, onQuitar, onCo
  */
 export default function LineasPanel({
   operacion,
-  conGanancia,
+  figuras = { costo: true, ganancia: true, markup: true },
   costoLabel,
   puedeCorregir,
   puedeEditarCosto = false,
@@ -114,28 +114,32 @@ export default function LineasPanel({
     },
     { key: 'cantidad', fit: true, header: 'Cant.', width: 60, align: 'right', render: (l) => entero(l.cantidad) },
     { key: 'precio', fit: true, header: 'Precio', width: 120, align: 'right', render: (l) => dinero(l.precio) },
-    {
-      key: 'costo',
-      fit: true,
-      header: costoLabel,
-      width: 120,
-      align: 'right',
-      render: (l) => (
-        <span title={l.precio_costo_pdf != null ? `Precio Costo del PDF: ${dinero(l.precio_costo_pdf)}` : undefined}>
-          {dinero(l.costo)}
-        </span>
-      ),
-    },
-    ...(conGanancia
+    ...(figuras.costo
       ? [
-          { key: 'total_gauss', fit: true, header: 'Total Gauss', width: 120, align: 'right', render: (l) => dinero(l.total_gauss) },
-          { key: 'markup', fit: true, header: 'Markup', width: 80, align: 'right', render: (l) => formatPct(l.markup) },
-          // sell-out-ventas-fuera: the sell out credited to the line and the figures with it, as Métricas names them.
-          { key: 'sell_out', fit: true, header: 'Sell out', width: 120, align: 'right', render: (l) => <SellOutCelda registro={l} /> },
-          { key: 'total_gauss_sell', fit: true, header: 'Total c/ SO', width: 120, align: 'right', render: (l) => dinero(l.total_gauss_sell) },
-          { key: 'markup_sell', fit: true, header: 'Markup c/ SO', width: 90, align: 'right', render: (l) => formatPct(l.markup_sell) },
+          {
+            key: 'costo',
+            fit: true,
+            header: costoLabel,
+            width: 120,
+            align: 'right',
+            render: (l) => (
+              <span title={l.precio_costo_pdf != null ? `Precio Costo del PDF: ${dinero(l.precio_costo_pdf)}` : undefined}>
+                {dinero(l.costo)}
+              </span>
+            ),
+          },
         ]
       : []),
+    ...(figuras.ganancia ? [{ key: 'total_gauss', fit: true, header: 'Total Gauss', width: 120, align: 'right', render: (l) => dinero(l.total_gauss) }] : []),
+    ...(figuras.markup ? [{ key: 'markup', fit: true, header: 'Markup', width: 80, align: 'right', render: (l) => formatPct(l.markup) }] : []),
+    // sell-out-ventas-fuera: the sell out credited to the line and the figures with it, as Métricas names them.
+    ...(figuras.ganancia
+      ? [
+          { key: 'sell_out', fit: true, header: 'Sell out', width: 120, align: 'right', render: (l) => <SellOutCelda registro={l} /> },
+          { key: 'total_gauss_sell', fit: true, header: 'Total c/ SO', width: 120, align: 'right', render: (l) => dinero(l.total_gauss_sell) },
+        ]
+      : []),
+    ...(figuras.markup ? [{ key: 'markup_sell', fit: true, header: 'Markup c/ SO', width: 90, align: 'right', render: (l) => formatPct(l.markup_sell) }] : []),
   ];
 
   return (

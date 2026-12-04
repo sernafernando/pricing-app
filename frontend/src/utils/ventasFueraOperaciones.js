@@ -74,6 +74,18 @@ export function facetas(raw) {
 }
 
 /**
+ * Which figures the user sees (metricas-vendedor-scope S3): cost, ganancia (Total Gauss, sell out, Total c/ SO) and
+ * markup (Markup, Markup c/ SO) each by its own permission. The API blanks the rest; the page drops their columns.
+ */
+export function figurasVisibles(tienePermiso) {
+  return {
+    costo: tienePermiso('ventas_fuera.ver_costo'),
+    ganancia: tienePermiso('ventas_fuera.ver_ganancia'),
+    markup: tienePermiso('ventas_fuera.ver_markup'),
+  };
+}
+
+/**
  * A PDF line in the fields ModalEditarCosto reads. `costo_unitario` (the value the modal starts from) is the unit
  * Precio Costo, so saving it unchanged with the optional % at 0 (owner L4) keeps today's Costo D; `costo_pesos_sin_iva` is the line's
  * current Costo D. Without `ventas_fuera.ver_costo` the line has no cost (null): both stay null, never a 0.
