@@ -1,3 +1,4 @@
+import AuditoriaTab from './AuditoriaTab';
 import DatosTab from './DatosTab';
 import EventosTab from './EventosTab';
 import FullTab from './FullTab';
@@ -17,7 +18,8 @@ import VariacionesTab from './VariacionesTab';
  *  - `Component` gets `{ detail, itemId, canSeeMargin, canViewPromos, dataState, onPromoApplied, onWritten, priceGroup }`.
  *
  * Eventos and Historial load their own pages when opened (they cost a request
- * only when somebody looks at them), and so does Datos; Producto vinculado reads the detail.
+ * only when somebody looks at them), and so do Datos and Auditoría (the linked product's app changes, owner
+ * 2026-12-03); Producto vinculado reads the detail.
  *
  * The order is the panel's: it opens on the first tab that exists (owner, 2026-11-02: promos or prices first),
  * so Promos, then Precios, then Resumen. A new tab goes here, where it should sit.
@@ -36,6 +38,7 @@ export const PANEL_TABS = [
   { key: 'full', label: 'Full', isVisible: ({ detail }) => detail.isFull || detail.replenishment != null, Component: FullTab },
   { key: 'eventos', label: 'Eventos', isVisible: () => true, Component: EventosTab },
   { key: 'historial', label: 'Historial', isVisible: () => true, Component: HistorialTab },
+  { key: 'auditoria', label: 'Auditoría', isVisible: ({ detail }) => detail.product?.item_id != null, Component: AuditoriaTab },
   { key: 'producto', label: 'Producto', isVisible: () => true, Component: ProductoVinculadoTab },
 ];
 

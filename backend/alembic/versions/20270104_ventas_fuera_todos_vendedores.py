@@ -1,18 +1,15 @@
-"""ventas por fuera visibility: cost and markup as permissions of their own
+"""ventas por fuera: see every salesperson as a permission of its own
 
-Revision ID: 20261231_ventas_fuera_visibilidad
-Revises: 20261231_clientes_escuchar_llamadas_permiso
-Create Date: 2026-12-03
+Revision ID: 20270104_ventas_fuera_todos_vendedores
+Revises: 20270103_ventas_fuera_visibilidad
+Create Date: 2026-12-04
 
-metricas-vendedor-scope S3 (owner L2: "ganancia, margen y markup es lo que tiene que estar también seccionado"):
-`ventas_fuera.ver_ganancia` becomes the Total Gauss $ only, and cost and markup get their own codes. Defaults ADMIN and
-GERENTE (sellers none). The transition keeps the profit view: both go to every role that has `ver_ganancia` (it
-covered them) and every user override of it is copied as it is (granted or denied). By design (S3) a user with
-`ventas_fuera.ver_metricas_pdf` but none of these stops seeing the cost on the operations list and `/operaciones`
-(it was ungated there); in prod on 03/12 every role with `ver_metricas_pdf` also held `ver_ganancia` (SUPERADMIN
-holds every code), so no one loses it.
-`ver_ganancia`'s own grants are untouched. "See every salesperson" (S2) and "margen" (owner question Q1) come with the
-code that enforces them. Seed only (no DDL). The downgrade removes the two codes with every grant.
+metricas-vendedor-scope S2 (verbatim): "Each seller sees ONLY their own metrics. A Pricing user linked to a GBP
+seller (#2461 usuarios.sm_id) who lacks the "see all sellers" permission is forced, on the backend, to their own
+sm_id." `ventas_fuera.ver_todos_vendedores` is that permission. Defaults ADMIN and GERENTE (sellers none). The
+transition keeps what everyone sees today: it goes to every role holding `ventas_fuera.ver_metricas_pdf` and every
+user override of it is copied as it is (granted or denied). In prod on 03/12 `ver_metricas_pdf` was ADMIN, GERENTE,
+PRICING and SUPERADMIN, with no overrides. Seed only (no DDL). The downgrade removes the code with every grant.
 """
 
 from typing import Sequence, Union
@@ -20,39 +17,28 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20261231_ventas_fuera_visibilidad"
-down_revision: Union[str, None] = "20261231_clientes_escuchar_llamadas_permiso"
+revision: str = "20270104_ventas_fuera_todos_vendedores"
+down_revision: Union[str, None] = "20270103_ventas_fuera_visibilidad"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-GANANCIA = "ventas_fuera.ver_ganancia"
+VER = "ventas_fuera.ver_metricas_pdf"
 DEFAULTS = ("ADMIN", "GERENTE")
 
 # (permission, the existing code whose holders keep it)
 PERMISOS = [
     (
         {
-            "codigo": "ventas_fuera.ver_costo",
-            "nombre": "Ver el costo de las ventas por fuera",
+            "codigo": "ventas_fuera.ver_todos_vendedores",
+            "nombre": "Ver las ventas por fuera de todos los vendedores",
             "descripcion": (
-                "Ver el costo (Costo D o Costo, y el costo cargado a mano) de las ventas por fuera en Métricas, el "
-                "listado de operaciones, el CSV y el MCP."
+                "Ver las ventas por fuera de todos los vendedores en Métricas, el listado de operaciones, el CSV y el "
+                "MCP. Sin este permiso, el usuario ve solo las de su vendedor de GBP (Admin > Usuarios), y nada si "
+                "no tiene uno vinculado."
             ),
-            "orden": 28,
+            "orden": 30,
         },
-        GANANCIA,
-    ),
-    (
-        {
-            "codigo": "ventas_fuera.ver_markup",
-            "nombre": "Ver el markup de las ventas por fuera",
-            "descripcion": (
-                "Ver el markup % (ganancia sobre el costo) de las ventas por fuera en Métricas, el listado de "
-                "operaciones, el CSV y el MCP, y ordenar o filtrar por él."
-            ),
-            "orden": 29,
-        },
-        GANANCIA,
+        VER,
     ),
 ]
 

@@ -1052,7 +1052,6 @@ export default function MetricasML() {
           options={facets?.vendedores ?? []}
           counts={facets?.vendedor_documentos}
           value={vendedores}
-          variant={esFuera ? 'chips' : 'select'}
           onChange={withReset(setVendedores)}
         />
       </div>

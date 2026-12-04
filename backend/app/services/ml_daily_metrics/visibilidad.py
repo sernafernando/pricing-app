@@ -1,5 +1,5 @@
-"""What figures of Ventas por fuera a user may see (metricas-vendedor-scope S3, owner L2: "ganancia, margen y markup
-es lo que tiene que estar también seccionado"), each enforced on the backend and applied the same way to the screen,
+"""What figures of Ventas por fuera a user may see (metricas-vendedor-scope S3, owner L3: "el problema es diferenciar
+ganancia con mark up"): ganancia ($) and markup (%) strictly apart, each enforced on the backend and applied the same way to the screen,
 the CSV and the MCP tools (they call the API as the user).
 
 `ver_costo`, `ver_ganancia`, `ver_markup`: each its own figures (`CLAVES`). Holding any of them computes the profit
@@ -8,9 +8,9 @@ any depth of the answer (`ocultar`), never left to the screen. On canal=todo tha
 its totals mix both channels.
 
 `ventas_fuera.ver_ganancia` is the existing code: it stops covering cost and markup, which the migration
-`20261231_ventas_fuera_visibilidad` grants apart to whoever holds it (the profit view is kept; the cost the
-operations list showed to anyone with `ver_metricas_pdf` now needs `ver_costo`). "Margen" comes with its figure
-(owner question Q1): a permission is only created together with the code that enforces it.
+`20270103_ventas_fuera_visibilidad` grants apart to whoever holds it (the profit view is kept; the cost the
+operations list showed to anyone with `ver_metricas_pdf` now needs `ver_costo`). There is no "margen" permission
+(owner L3): Total Gauss IS the ganancia $; the cost being derivable from the sale and the markup is accepted (owner Q2).
 
 Whose sales (S2, `alcance_vendedor`): without `ventas_fuera.ver_todos_vendedores` a user sees only the documents of
 their own GBP seller (`usuarios.sm_id`, company 1 `tb_salesman`), and nothing without one. Documents store the seller

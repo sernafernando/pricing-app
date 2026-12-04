@@ -42,6 +42,10 @@ vi.mock('../services/api', () => ({
     },
   },
   productosAPI: {
+    // Through the mocked axios stub, like the real one, so a test's `api.get` mock by URL answers it too.
+    auditoria: vi.fn(async (itemId, params) =>
+      (await import('../services/api')).default.get(`/productos/${itemId}/auditoria`, params ? { params } : undefined),
+    ),
     listar: vi.fn().mockResolvedValue({ data: { productos: [], total: 0 } }),
     listarTienda: vi.fn().mockResolvedValue({ data: { productos: [], total: 0 } }),
     stats: vi.fn().mockResolvedValue({ data: {} }),
