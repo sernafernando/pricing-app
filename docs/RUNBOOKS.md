@@ -1724,3 +1724,23 @@ whoever gets that connection next.
   `BEGIN READ ONLY`) as the first statement of the transaction, or `SET LOCAL ...`, both of which end with it.
 - If it already happened: recycle PgBouncer's server connections (`RECONNECT` on the admin console, or restart
   PgBouncer), then check that no API write fails with `ReadOnlySqlTransaction` (`journalctl -u pricing-api`).
+
+## 12) ML Side Panel extension: publish a new version
+
+La extensión de Chrome **ML Side Panel** vive en `extensions/ml-sidepanel/` y Pricing la sirve desde su propio
+checkout: `GET /api/extension/ml-sidepanel/descargar` arma el zip en memoria (sin `tests/`, `screenshots/` ni archivos
+ocultos) y lo cachea por versión, y `GET /api/extension/ml-sidepanel/version` devuelve la versión del manifest. Las
+dos piden login.
+
+Para publicar una versión nueva:
+
+1. En el PR que cambia la extensión, subir `version` en `extensions/ml-sidepanel/manifest.json` (por ejemplo
+   0.8.4 → 0.8.5). Sin subir la versión, el zip cacheado no cambia y las extensiones instaladas no avisan.
+2. Correr sus tests: `NODE_PATH=frontend/node_modules node --test extensions/ml-sidepanel/tests/*.test.mjs` y
+   `run_tests.sh frontend frontend/src/test/extensionUpdateCheck.test.js`.
+3. Si cambian las pantallas de `chrome://extensions` de la guía, regenerar las capturas (Chromium headless, en
+   español): `PLAYWRIGHT_FROM=<carpeta con playwright en node_modules> node
+   extensions/ml-sidepanel/tests/screenshots-guia.mjs frontend/src/assets/extensionGuia`.
+4. Mergear y deployar: no hay otro paso. El deploy actualiza el checkout de prod, el endpoint sirve la versión nueva
+   y la extensión instalada (0.8.4 o posterior) muestra "Hay una versión nueva (x.y.z): descargala" la próxima vez
+   que se abre Pricing.
