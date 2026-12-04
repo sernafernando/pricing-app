@@ -1,108 +1,110 @@
 /**
- * The ventas por fuera salesperson filter: "Todos", the top salespeople by documents as chips with their counts
- * (`facets.vendedor_documentos`, vpf-metricas-canal-fe C5), the rest in "Otro"; several salespeople at once
- * (vpf-vendedores-multi L1): each chip adds or removes its salesperson, and "Otro" (and Todo's one button) is a
- * checklist like the Marca filter. `onChange` always gets the list of names ([] = Todos).
+ * The ventas por fuera salesperson filter, rebuilt on the Marca filter (metricas-vendedor-scope S1, owner L1: "usá el
+ * modelo de marca con multi selección"): ONE button with the count of chosen salespeople, opening a checklist with a
+ * search -- the same on Por fuera and Todo. Several salespeople at once (vpf-vendedores-multi L1); `onChange` always
+ * gets the list of names ([] = all). Old links keep working: a plain name is a list of one, and a full name stands for
+ * the board's option cut to 12 characters.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import VendedorFilter from './VendedorFilter';
 
 const OPTIONS = ['Vendedor Dos', 'Vendedora Uno', 'Vendedora Tres', 'Vendedor Cuatro', 'Vendedora Cinco'];
 const COUNTS = { 'Vendedora Uno': 96, 'Vendedor Dos': 31, 'Vendedora Tres': 14, 'Vendedor Cuatro': 8, 'Vendedora Cinco': 3 };
-const chips = (props = {}) => {
+
+const renderFilter = (props = {}) => {
   const onChange = vi.fn();
-  render(<VendedorFilter options={OPTIONS} counts={COUNTS} value={[]} onChange={onChange} variant="chips" {...props} />);
+  render(<VendedorFilter options={OPTIONS} counts={COUNTS} value={[]} onChange={onChange} {...props} />);
   return onChange;
 };
-const group = () => screen.getByRole('group', { name: 'Vendedores' });
-const chipNames = () =>
-  within(group())
-    .getAllByRole('button')
-    .filter((b) => b.hasAttribute('aria-pressed'))
-    .map((b) => b.textContent);
+const boton = () => screen.getByRole('button', { name: /^Vendedor: / });
+const labels = () => screen.getAllByRole('checkbox').map((box) => box.closest('label').textContent);
 const checked = () =>
   screen
     .getAllByRole('checkbox')
     .filter((box) => box.checked)
     .map((box) => box.closest('label').textContent);
 
-describe('VendedorFilter chips (Por fuera)', () => {
-  it('shows "Todos" and the top 3 salespeople by documents with their counts, the rest in "Otro"', async () => {
-    chips();
-    expect(chipNames()).toEqual(['Todos', 'Vendedora Uno · 96', 'Vendedor Dos · 31', 'Vendedora Tres · 14']);
-    await userEvent.click(screen.getByRole('button', { name: 'Otro' }));
-    expect(screen.getAllByRole('checkbox').map((box) => box.closest('label').textContent)).toEqual([
+describe('VendedorFilter: one button like the Marca filter', () => {
+  it('is a single button (no chips, no "Todos"/"Otro") that opens every salesperson with their documents', async () => {
+    renderFilter();
+    expect(screen.queryByRole('group', { name: 'Vendedores' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Otro' })).toBeNull();
+    expect(boton()).toHaveAccessibleName('Vendedor: Todos los vendedores');
+    expect(boton()).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(boton());
+    expect(screen.getByRole('heading', { name: 'Vendedores' })).toBeInTheDocument();
+    expect(labels()).toEqual([
+      'Vendedor Dos · 31',
+      'Vendedora Uno · 96',
+      'Vendedora Tres · 14',
       'Vendedor Cuatro · 8',
       'Vendedora Cinco · 3',
     ]);
   });
 
-  it('a chip adds its salesperson to the chosen ones, pressing it again takes it out, "Todos" clears', async () => {
-    const onChange = chips({ value: ['Vendedora Uno'] });
-    await userEvent.click(screen.getByRole('button', { name: 'Vendedor Dos · 31' }));
+  it('ticks several salespeople and shows how many are chosen in a badge', async () => {
+    const onChange = renderFilter({ value: ['Vendedora Uno'] });
+    expect(boton()).toHaveAccessibleName('Vendedor: Vendedora Uno');
+    expect(boton()).toHaveTextContent('Vendedor1');
+    await userEvent.click(boton());
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Vendedor Dos · 31' }));
     expect(onChange).toHaveBeenLastCalledWith(['Vendedora Uno', 'Vendedor Dos']);
-    await userEvent.click(screen.getByRole('button', { name: 'Vendedora Uno · 96' }));
-    expect(onChange).toHaveBeenLastCalledWith([]);
-    await userEvent.click(screen.getByRole('button', { name: 'Todos' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Vendedora Uno · 96' }));
     expect(onChange).toHaveBeenLastCalledWith([]);
   });
 
-  it('"Otro" ticks several salespeople, searched by name', async () => {
-    const onChange = chips({ value: ['Vendedor Dos'] });
-    await userEvent.click(screen.getByRole('button', { name: 'Otro' }));
-    await userEvent.type(screen.getByPlaceholderText('Buscar vendedor...'), 'cinco');
-    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Vendedora Cinco · 3' }));
-    expect(onChange).toHaveBeenLastCalledWith(['Vendedor Dos', 'Vendedora Cinco']);
+  it('names how many are chosen, and "Limpiar filtros (n)" clears them', async () => {
+    const onChange = renderFilter({ value: ['Vendedora Uno', 'Vendedor Dos'] });
+    expect(boton()).toHaveAccessibleName('Vendedor: 2 vendedores');
+    await userEvent.click(boton());
+    expect(checked()).toEqual(['Vendedor Dos · 31', 'Vendedora Uno · 96']);
+    await userEvent.click(screen.getByRole('button', { name: 'Limpiar filtros (2)' }));
+    expect(onChange).toHaveBeenLastCalledWith([]);
   });
 
-  it('a salesperson chosen from "Otro" joins the chips, pressed', () => {
-    chips({ value: ['Vendedora Cinco'] });
-    expect(screen.getByRole('button', { name: 'Vendedora Cinco · 3' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Todos' })).toHaveAttribute('aria-pressed', 'false');
+  it('searches by name with the Marca search: focused on open, cleared with its ✕', async () => {
+    renderFilter();
+    await userEvent.click(boton());
+    const search = screen.getByPlaceholderText('Buscar vendedor...');
+    expect(search).toHaveFocus();
+    await userEvent.type(search, 'cinco');
+    expect(labels()).toEqual(['Vendedora Cinco · 3']);
+    await userEvent.click(screen.getByRole('button', { name: 'Limpiar búsqueda' }));
+    expect(labels()).toHaveLength(OPTIONS.length);
   });
 
-  it("without counts, the first salespeople in the board's order are the chips (no count shown)", () => {
-    chips({ counts: undefined });
-    expect(chipNames()).toEqual(['Todos', 'Vendedor Dos', 'Vendedora Uno', 'Vendedora Tres']);
+  it('closes on Escape and on a click outside', async () => {
+    renderFilter();
+    await userEvent.click(boton());
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('heading', { name: 'Vendedores' })).toBeNull();
+    await userEvent.click(boton());
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('heading', { name: 'Vendedores' })).toBeNull();
+  });
+
+  it('without counts the names show alone', async () => {
+    renderFilter({ counts: undefined });
+    await userEvent.click(boton());
+    expect(labels()).toEqual(OPTIONS);
   });
 });
 
-describe('VendedorFilter select (Todo): one button with the checklist', () => {
-  it('lists every salesperson and says how many are chosen', async () => {
-    const onChange = vi.fn();
-    render(<VendedorFilter options={OPTIONS} value={['Vendedora Uno', 'Vendedor Dos']} onChange={onChange} />);
-    expect(screen.queryByRole('group', { name: 'Vendedores' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Vendedor: 2 vendedores' }));
-    expect(screen.getAllByRole('checkbox')).toHaveLength(OPTIONS.length);
-    expect(checked()).toEqual(['Vendedor Dos', 'Vendedora Uno']);
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Vendedor Dos' }));
-    expect(onChange).toHaveBeenLastCalledWith(['Vendedora Uno']);
-    await userEvent.click(screen.getByRole('button', { name: 'Limpiar (2)' }));
-    expect(onChange).toHaveBeenLastCalledWith([]);
+describe('VendedorFilter with salespeople from a link (old URLs keep working)', () => {
+  it('a plain name (an old link) works like a list of one', async () => {
+    renderFilter({ value: 'Vendedor Dos' });
+    expect(boton()).toHaveAccessibleName('Vendedor: Vendedor Dos');
+    await userEvent.click(boton());
+    expect(checked()).toEqual(['Vendedor Dos · 31']);
   });
 
-  it('names "Todos los vendedores" or the one chosen', () => {
-    const { rerender } = render(<VendedorFilter options={OPTIONS} value={[]} onChange={() => {}} />);
-    expect(screen.getByRole('button', { name: 'Vendedor: Todos los vendedores' })).toBeInTheDocument();
-    rerender(<VendedorFilter options={OPTIONS} value={['Vendedor Dos']} onChange={() => {}} />);
-    expect(screen.getByRole('button', { name: 'Vendedor: Vendedor Dos' })).toBeInTheDocument();
-  });
-});
-
-describe('VendedorFilter with several salespeople from a link (a load that imported more than one)', () => {
-  it('chips: every chosen salesperson is a pressed chip and "Todos" is not pressed', () => {
-    chips({ value: ['Vendedora Cinco', 'Vendedor Cuatro'] });
-    expect(within(group()).getByRole('button', { name: /^Todos$/ })).toHaveAttribute('aria-pressed', 'false');
-    expect(within(group()).getByRole('button', { name: /Vendedora Cinco/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(group()).getByRole('button', { name: /Vendedor Cuatro/ })).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('a plain name (an old link) works like a list of one', () => {
-    chips({ value: 'Vendedor Dos' });
-    expect(screen.getByRole('button', { name: /Vendedor Dos/ })).toHaveAttribute('aria-pressed', 'true');
+  it('a salesperson the period does not list stays listed first, ticked', async () => {
+    renderFilter({ value: ['Vendedora Seis'] });
+    await userEvent.click(boton());
+    expect(labels()[0]).toBe('Vendedora Seis');
+    expect(checked()).toEqual(['Vendedora Seis']);
   });
 });
 
@@ -111,13 +113,7 @@ describe('VendedorFilter with the full name of a salesperson the board lists cut
   // link carries the report header's full name.
   const CORTADOS = ['Carla Ejempl', 'Vendedor Dos'];
 
-  it('chips: the cut option is the pressed chip, with no second chip for the full name', () => {
-    render(<VendedorFilter options={CORTADOS} value={['Carla Ejemplo']} onChange={() => {}} variant="chips" />);
-    expect(chipNames()).toEqual(['Todos', 'Carla Ejempl', 'Vendedor Dos']);
-    expect(within(group()).getByRole('button', { name: 'Carla Ejempl' })).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('select: the cut option is ticked, and pressing it takes out the full name the link carried', async () => {
+  it('the cut option is ticked, and unticking it takes out the full name the link carried', async () => {
     const onChange = vi.fn();
     render(<VendedorFilter options={CORTADOS} value={['Carla Ejemplo']} onChange={onChange} />);
     await userEvent.click(screen.getByRole('button', { name: 'Vendedor: Carla Ejempl' }));
