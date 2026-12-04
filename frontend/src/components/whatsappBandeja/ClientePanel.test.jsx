@@ -1,0 +1,167 @@
+/**
+ * Customer panel of the WhatsApp inbox (WAHA bandeja B4, artboard 01 right pane): a linked chat shows the customer,
+ * its contacts and vendedor, its purchases por fuera (only with the Métricas permission), other chats and Desvincular;
+ * an unlinked one shows the customer search, Prospecto, Descartar and Marcar como interno. Invented data.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import api from '../../services/api';
+import ClientePanel from './ClientePanel';
+
+vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
+vi.mock('../../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
+const perms = vi.hoisted(() => ({ granted: [] }));
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
+}));
+
+const AHORA = new Date('2026-12-03T15:00:00Z');
+const chat = (extra) => ({
+  chat_id: 1,
+  telefono: '5491155550142',
+  nombre: 'Martín',
+  phone_id: 1,
+  linea: 'Ventas general',
+  estado: 'pendiente',
+  volvio_a_escribir: false,
+  ultimo_mensaje: '2026-12-03T13:42:00Z',
+  cust_id: null,
+  cliente: null,
+  vendedor: { sm_id: null, nombre: null, fuente: null },
+  ...extra,
+});
+const VINCULADO = {
+  chat: chat({ estado: 'vinculado', cust_id: 48213, cliente: 'Electricidad Quiroga SRL' }),
+  cliente: {
+    telefonos: [{ id: null, valor: '011 5555-0877', fuente: 'gbp' }],
+    emails: [{ id: 3, valor: 'compras@quiroga.test', fuente: 'manual' }],
+    vendedor: { sm_id: 30, nombre: 'Carla Méndez', fuente: 'gbp', gbp_sm_id: 30, gbp_nombre: 'Carla Méndez', asignable: false },
+  },
+  otros_chats: [chat({ chat_id: 7, telefono: '5491155550999', nombre: 'Seba', linea: 'Beto', cust_id: 48213, cliente: 'Electricidad Quiroga SRL' })],
+};
+const SIN_VINCULAR = { chat: chat(), cliente: null, otros_chats: [] };
+const compra = (extra) => ({
+  operacion_id: 1,
+  fecha: '2026-12-02',
+  documento: 'Fc A 0009-00070001',
+  devolucion: false,
+  vendedor: 'Carla Méndez',
+  unidades: 2,
+  importe_sin_iva: 100000,
+  importe_con_iva: 121000,
+  lineas: [],
+  ...extra,
+});
+const COMPRAS = [
+  compra({ operacion_id: 3, fecha: '2026-12-02', importe_con_iva: 121000 }),
+  compra({ operacion_id: 2, fecha: '2026-11-10', documento: 'NC A 0009-00000012', devolucion: true, importe_con_iva: -21000 }),
+  compra({ operacion_id: 1, fecha: '2026-06-01', importe_con_iva: 400000 }),
+];
+
+function panel(detalle, extra = {}) {
+  const props = { detalle, abierto: false, onCerrar: vi.fn(), onCambio: vi.fn(), onElegir: vi.fn(), ahora: AHORA, ...extra };
+  render(<ClientePanel {...props} />);
+  return props;
+}
+
+beforeEach(() => {
+  perms.granted = ['whatsapp.vincular'];
+  for (const m of [api.get, api.post, api.put, api.delete]) m.mockReset();
+  api.get.mockImplementation((url) => {
+    if (url === '/ml-metricas/board/clientes/compras') return Promise.resolve({ data: { compras: COMPRAS } });
+    if (url === '/ml-metricas/board/clientes/llamadas') return Promise.resolve({ data: { llamadas: [], ultimo_contacto: null, dias_sin_contacto: null } });
+    if (url === '/whatsapp/clientes') return Promise.resolve({ data: [{ cust_id: 48213, cust_name: 'Electricidad Quiroga SRL' }] });
+    return Promise.reject(new Error(url));
+  });
+  api.post.mockResolvedValue({ data: {} });
+  api.put.mockResolvedValue({ data: {} });
+  api.delete.mockResolvedValue({ data: {} });
+});
+
+describe('ClientePanel', () => {
+  it('shows the linked customer, its contacts and vendedor, and its other chats', async () => {
+    const { onElegir } = panel(VINCULADO);
+    const aside = screen.getByRole('complementary', { name: 'Cliente' });
+    expect(within(aside).getByRole('heading', { name: 'Electricidad Quiroga SRL' })).toBeInTheDocument();
+    expect(aside).toHaveTextContent('Cód. 48213');
+    expect(within(aside).getByText('011 5555-0877')).toBeInTheDocument();
+    expect(within(aside).getByText('compras@quiroga.test')).toBeInTheDocument();
+    expect(aside).toHaveTextContent('Carla Méndez');
+    await userEvent.click(within(aside).getByRole('button', { name: /5555-0999/ }));
+    expect(onElegir).toHaveBeenCalledWith(7);
+  });
+
+  it('shows the last 12 months of purchases por fuera only with the Métricas permission', async () => {
+    perms.granted = ['whatsapp.vincular', 'ventas_fuera.ver_metricas_pdf'];
+    panel(VINCULADO);
+    const compras = await screen.findByRole('list', { name: 'Últimas compras' });
+    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes/compras', {
+      params: { canal: 'fuera', cliente: 'c:48213', date_from: '2025-12-03', date_to: '2026-12-03' },
+    });
+    expect(screen.getByText('Total con IVA').nextSibling).toHaveTextContent('$ 500.000');
+    expect(screen.getByText('Operaciones').nextSibling).toHaveTextContent('2');
+    expect(screen.getByText('Última compra').nextSibling).toHaveTextContent('Ayer');
+    expect(within(compras).getByText('Devolución')).toBeInTheDocument();
+  });
+
+  it('asks no purchases without the Métricas permission', () => {
+    panel(VINCULADO);
+    expect(screen.queryByRole('heading', { name: /Compras por fuera/ })).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith('/ml-metricas/board/clientes/compras', expect.anything());
+  });
+
+  it('unlinks the chat and reloads', async () => {
+    const { onCambio } = panel(VINCULADO);
+    await userEvent.click(screen.getByRole('button', { name: 'Desvincular' }));
+    expect(api.delete).toHaveBeenCalledWith('/whatsapp/chats/1/vinculo');
+    await waitFor(() => expect(onCambio).toHaveBeenCalled());
+    expect(screen.getByRole('status')).toHaveTextContent('Chat desvinculado');
+  });
+
+  it('links an unlinked chat to the customer found, or marks it prospect, discarded or internal', async () => {
+    perms.granted = ['whatsapp.vincular', 'whatsapp.config'];
+    const user = userEvent.setup();
+    const { onCambio } = panel(SIN_VINCULAR);
+    await user.type(screen.getByRole('searchbox', { name: /Buscar cliente/ }), 'quiroga');
+    await user.click(await screen.findByRole('button', { name: /Elegir 48213/ }));
+    expect(api.post).toHaveBeenCalledWith('/whatsapp/chats/1/vincular', { cust_id: 48213 });
+    await user.click(await screen.findByRole('button', { name: 'Deshacer' }));
+    expect(api.delete).toHaveBeenCalledWith('/whatsapp/chats/1/vinculo', { params: { quitar_contacto: true } });
+    expect(await screen.findByRole('status')).toHaveTextContent('Vínculo deshecho');
+    await user.click(screen.getByRole('button', { name: 'Prospecto' }));
+    expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/1/estado', { estado: 'prospecto' });
+    await user.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/1/estado', { estado: 'no_cliente' });
+    await user.click(screen.getByRole('button', { name: 'Marcar como interno' }));
+    expect(api.post).toHaveBeenCalledWith('/whatsapp/chats/1/interno', {});
+    await waitFor(() => expect(onCambio).toHaveBeenCalledTimes(5));
+  });
+
+  it('offers to bring a discarded chat back, and hides "Marcar como interno" without whatsapp.config', async () => {
+    panel({ ...SIN_VINCULAR, chat: chat({ estado: 'no_cliente' }) });
+    expect(screen.queryByRole('button', { name: 'Marcar como interno' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Volver a Por vincular' }));
+    expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/1/estado', { estado: 'pendiente' });
+  });
+
+  it('shows no linking actions without whatsapp.vincular, nor for an internal number', () => {
+    perms.granted = [];
+    const { unmount } = render(<ClientePanel detalle={SIN_VINCULAR} onCerrar={vi.fn()} onCambio={vi.fn()} onElegir={vi.fn()} ahora={AHORA} />);
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.getByText('Sin vincular a un cliente.')).toBeInTheDocument();
+    unmount();
+    perms.granted = ['whatsapp.vincular'];
+    panel({ ...SIN_VINCULAR, chat: chat({ estado: 'interno' }) });
+    expect(screen.queryByRole('button', { name: 'Prospecto' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Es un número interno/)).toBeInTheDocument();
+  });
+
+  it('shows the API reason when a change is refused', async () => {
+    api.put.mockRejectedValue({ response: { data: { error: { message: 'El chat cambió mientras tanto' } } } });
+    const { onCambio } = panel(SIN_VINCULAR);
+    await userEvent.click(screen.getByRole('button', { name: 'Prospecto' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('El chat cambió mientras tanto');
+    expect(onCambio).not.toHaveBeenCalled();
+  });
+});

@@ -82,8 +82,9 @@ class CitaOut(BaseModel):
 
 
 class MensajeOut(BaseModel):
-    """A stored message. `ack` (WAHA, ours only): 0 pending, 1 sent, 2 delivered, 3 read, 4 played; `texto` None for media without caption or a
-    deleted message. Media is described only (type, size): the file is not stored."""
+    """A stored message. `ack` (WAHA, ours only): 0 pending, 1 sent, 2 delivered, 3 read, 4 played.
+    `texto` is None for media without caption or a deleted message. Media is described only (type, size): the file
+    is not stored."""
 
     id: int
     de_mi: bool
