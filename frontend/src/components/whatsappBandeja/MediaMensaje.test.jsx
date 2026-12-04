@@ -41,6 +41,7 @@ describe('MediaMensaje', () => {
     await user.click(within(visor).getByRole('button', { name: 'Ver en tamaño real' }));
     expect(within(visor).getByRole('button', { name: 'Ajustar a la pantalla' })).toBeInTheDocument();
     await user.click(within(visor).getByRole('button', { name: 'Cerrar imagen' }));
+    expect(boton).toHaveFocus();
     await user.click(boton);
     const otra = screen.getByRole('dialog', { name: 'Imagen' });
     await within(otra).findByRole('link', { name: 'Descargar' });
@@ -49,6 +50,7 @@ describe('MediaMensaje', () => {
     expect(within(otra).getByRole('button', { name: 'Ver en tamaño real' })).toHaveFocus(); // Tab stays in the viewer
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(boton).toHaveFocus();
   });
 
   it('says when WhatsApp no longer has the file', async () => {

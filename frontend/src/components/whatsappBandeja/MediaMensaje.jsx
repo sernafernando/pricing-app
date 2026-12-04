@@ -131,14 +131,19 @@ function Visor({ m, onCerrar }) {
 function Miniatura({ m }) {
   const { url, error, status } = useArchivo(m.id, { miniatura: true });
   const [abierta, setAbierta] = useState(false);
+  const boton = useRef(null);
+  const cerrar = () => {
+    setAbierta(false);
+    boton.current?.focus(); // back to the thumbnail that opened it
+  };
   if (error && SIN_ARCHIVO.has(status)) return <Tarjeta m={m} error={error} />;
   if (error) return <Documento m={m} />; // no thumbnail for this image type (or it failed): it can still be downloaded
   return (
     <>
-      <button type="button" className={styles.miniatura} aria-label={`Ver ${nombreMedia(m.tipo, m.media_tipo).toLowerCase()}`} onClick={() => setAbierta(true)}>
+      <button ref={boton} type="button" className={styles.miniatura} aria-label={`Ver ${nombreMedia(m.tipo, m.media_tipo).toLowerCase()}`} onClick={() => setAbierta(true)}>
         {url ? <img src={url} alt="" /> : <Image size={28} aria-hidden="true" />}
       </button>
-      {abierta && <Visor m={m} onCerrar={() => setAbierta(false)} />}
+      {abierta && <Visor m={m} onCerrar={cerrar} />}
     </>
   );
 }
