@@ -100,7 +100,6 @@ function respuestas({ hayMas = false } = {}) {
   });
 }
 
-
 beforeEach(() => {
   perms.granted = [];
   api.get.mockReset();
@@ -133,7 +132,10 @@ describe('WhatsappBandeja on a phone', () => {
     expect(within(hoja).queryByRole('tab', { name: 'Historial' })).not.toBeInTheDocument();
     expect(within(hoja).getByRole('tab', { name: 'Contacto', selected: true })).toBeInTheDocument();
     expect(within(hoja).getByText('011 5555-0877')).toBeInTheDocument();
-    await user.click(within(hoja).getByRole('tab', { name: 'Chats (0)' }));
+    within(hoja).getByRole('tab', { name: 'Contacto' }).focus();
+    await user.keyboard('{ArrowRight}');
+    expect(within(hoja).getByRole('tab', { name: 'Chats (0)', selected: true })).toHaveFocus();
+    expect(within(hoja).getByRole('tabpanel', { name: 'Chats (0)' })).toBeInTheDocument();
     expect(within(hoja).getByText('Sin otros chats de este cliente.')).toBeInTheDocument();
     expect(within(hoja).queryByText('011 5555-0877')).not.toBeInTheDocument();
     await user.click(within(hoja).getByRole('button', { name: 'Cerrar panel del cliente' }));

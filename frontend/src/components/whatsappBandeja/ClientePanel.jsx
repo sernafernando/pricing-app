@@ -140,7 +140,9 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       return;
     }
     if (e.key !== 'Tab') return;
-    const enfocables = [...hojaRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]')];
+    const enfocables = [
+      ...hojaRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]'),
+    ].filter((el) => el.getAttribute('tabindex') !== '-1'); // the inactive tabs are skipped by Tab
     if (!enfocables.length) return;
     const primero = enfocables[0];
     const ultimo = enfocables.at(-1);
@@ -301,13 +303,29 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
         {chat.cust_id ? (
           <>
             {cabecera}
-            <div className={styles.pestanas} role="tablist" aria-label="Datos del cliente">
+            <div
+              className={styles.pestanas}
+              role="tablist"
+              aria-label="Datos del cliente"
+              onKeyDown={(e) => {
+                // Arrow keys move between tabs (ARIA tabs pattern).
+                const paso = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+                if (!paso) return;
+                const indice = tabs.findIndex((t) => t.key === activa);
+                const siguiente = tabs[(indice + paso + tabs.length) % tabs.length];
+                setPestana(siguiente.key);
+                e.currentTarget.querySelector(`#${CSS.escape(`${ids}-tab-${siguiente.key}`)}`)?.focus();
+              }}
+            >
               {tabs.map((t) => (
                 <button
                   key={t.key}
                   type="button"
                   role="tab"
+                  id={`${ids}-tab-${t.key}`}
                   aria-selected={activa === t.key}
+                  aria-controls={`${ids}-tabpanel`}
+                  tabIndex={activa === t.key ? 0 : -1}
                   className={`${styles.pestana} ${activa === t.key ? styles.pestanaOn : ''}`}
                   onClick={() => setPestana(t.key)}
                 >
@@ -315,7 +333,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
                 </button>
               ))}
             </div>
-            <div role="tabpanel" aria-label={tabs.find((t) => t.key === activa).label}>
+            <div role="tabpanel" id={`${ids}-tabpanel`} aria-labelledby={`${ids}-tab-${activa}`}>
               {activa === 'historial' && historial}
               {activa === 'contacto' && contacto}
               {activa === 'chats' && (detalle.otros_chats.length ? otros : <p className={`${styles.panelNota} ${styles.panelSeccion}`}>Sin otros chats de este cliente.</p>)}
