@@ -1,6 +1,6 @@
 /**
- * MlAds (ml-ads-cupones-display S8): one "ML Ads" page with the Aportes and Display tabs. The old URL keeps
- * opening Aportes; the active tab lives in `?tab=` so a link opens it directly.
+ * MlAds (ml-ads-cupones-display S8): one "ML Ads" page with the Aportes, Display and Cupones tabs. The old URL
+ * keeps opening Aportes; the active tab lives in `?tab=` so a link opens it directly.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -18,6 +18,7 @@ vi.mock('./DisplayAdsML', async () => {
     },
   };
 });
+vi.mock('./CuponesAdsML', () => ({ default: () => <p>contenido cupones</p> }));
 
 function Where() {
   return <span data-testid="where">{useLocation().search}</span>;
@@ -65,8 +66,14 @@ describe('MlAds', () => {
     expect(screen.getByRole('tabpanel')).toHaveTextContent('contenido display');
   });
 
-  it('an unknown tab opens Aportes', () => {
+  it('a link with ?tab=cupones opens Cupones', () => {
     renderAt('/ml-ads-aportes?tab=cupones');
+    expect(screen.getByRole('tab', { name: 'Cupones' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('contenido cupones')).toBeInTheDocument();
+  });
+
+  it('an unknown tab opens Aportes', () => {
+    renderAt('/ml-ads-aportes?tab=nope');
     expect(screen.getByText('contenido aportes')).toBeInTheDocument();
   });
 
@@ -77,6 +84,9 @@ describe('MlAds', () => {
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'Display' })).toHaveFocus();
     expect(screen.getByText('contenido display')).toBeInTheDocument();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: 'Cupones' })).toHaveFocus();
+    expect(screen.getByText('contenido cupones')).toBeInTheDocument();
   });
 
   it('the Display tab shows how many campaigns are active once Display reported them', () => {

@@ -1,0 +1,22 @@
+/* CuponesAdsML — Cupones tab of ML Ads. Shell/table come from Aportes; range controls reuse Display. */
+
+@media (min-width: 1024px) {
+  .kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.kpiHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--cf-text-tertiary);
+}
+
+.export {
+  composes: btn-tesla secondary sm from '../styles/buttons-tesla.css';
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
