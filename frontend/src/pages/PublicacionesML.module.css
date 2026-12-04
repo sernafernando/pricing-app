@@ -21,6 +21,12 @@
   gap: var(--spacing-md);
 }
 
+.headerTopEnd {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
 .headerLeft {
   display: flex;
   flex-direction: column;

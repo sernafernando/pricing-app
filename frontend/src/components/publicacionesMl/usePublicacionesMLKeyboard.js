@@ -39,7 +39,7 @@ const FILTER_KEYS = {
 // The search inside a product filter dropdown (`ProductFiltersPanel`'s `data-filter-search`).
 const FILTER_SEARCH = '[data-filter-search]';
 const NO_ROW = 'Posicionate sobre una publicación (flecha abajo) para usar este atajo';
-const NO_EXTENSION =
+export const NO_EXTENSION =
   'Alt+K abre el catálogo en el panel lateral: instalá la extensión ML Side Panel (o recargá la página)';
 
 function copyAction(event) {
