@@ -300,8 +300,10 @@ describe.each(['light', 'dark'])('Tienda new view S.O per column, %s theme', (th
     // 3. New view — Filas finas ON
     await userEvent.click(page.getByRole('button', { name: 'Filas finas' }));
     const asusFina = filaPorCodigo('4711636592352-WH');
+    const clasicaSos = [...asusFina.querySelectorAll('td[data-column="precio_clasica"] .tienda-celda-fina__so')];
+    expect(clasicaSos.map((el) => el.textContent)).toEqual(['c/ SO: 37,95 %', 'Reb c/ SO: 43,58 %']);
+    for (const el of clasicaSos) expect(el.getBoundingClientRect().height).toBeGreaterThan(0);
     for (const [col, expected] of [
-      ['precio_clasica', 'c/ SO: 37,95 %'],
       ['precio_sugerido', 'c/ SO: 45,98 %'],
       ['precio_gremio', 'c/ SO: 11,87 %'],
       ['web_transf', 'c/ SO: 45,98 %'],

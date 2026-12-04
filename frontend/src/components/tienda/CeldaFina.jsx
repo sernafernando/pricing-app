@@ -12,20 +12,19 @@ import { getMarkupColor } from './tiendaCellUtils';
  * @param {Array<string|null|false|undefined>} [props.detalle] The hidden lines, in the normal cell's order.
  * @param {number|null} [props.markup] Shown beside the value (`decimales` digits), colored like the normal cell's.
  * @param {number} [props.decimales=2]
- * @param {{ texto: string, title?: string, topes?: Array<{ texto: string }> }|null} [props.sellOut]
- *   Visible subordinate "c/ SO" summary from `sellOutResumen`; null renders nothing.
+ * @param {{ texto: string, title?: string, topes?: Array<{ texto: string }> }|Array<{ texto: string, title?: string, topes?: Array<{ texto: string }> }>|null} [props.sellOut]
+ *   Visible subordinate "c/ SO" summary (or list of summaries, e.g. Clásica + Rebate) from `sellOutResumen`; null/empty renders nothing.
  * @param {(event: import('react').MouseEvent) => void} [props.onClick] The normal cell's click (opens its editor).
  * @param {boolean} [props.editable] Marks the value as editable, like the normal cell does.
  */
 export function CeldaFina({
   children, detalle = [], markup = null, decimales = 2, sellOut = null, onClick, editable = false,
 }) {
-  const topeLineas = sellOut?.topes?.map((t) => t.texto) ?? [];
+  const sellOuts = (Array.isArray(sellOut) ? sellOut : [sellOut]).filter(Boolean);
   const lineas = [
     ...detalle,
-    ...(sellOut ? [sellOut.texto, ...topeLineas] : []),
+    ...sellOuts.flatMap((so) => [so.texto, ...(so.topes?.map((t) => t.texto) ?? [])]),
   ].filter(Boolean);
-  const soTitle = sellOut ? [sellOut.title, ...topeLineas].filter(Boolean).join('\n') : undefined;
   return (
     <span
       className={`tienda-celda-fina${editable ? ' editable-field' : ''}`}
@@ -40,11 +39,14 @@ export function CeldaFina({
           </span>
         )}
       </span>
-      {sellOut && (
-        <span className="tienda-celda-fina__so" title={soTitle}>
-          {sellOut.texto}
-        </span>
-      )}
+      {sellOuts.map((so) => {
+        const soTitle = [so.title, ...(so.topes?.map((t) => t.texto) ?? [])].filter(Boolean).join('\n') || undefined;
+        return (
+          <span key={so.texto} className="tienda-celda-fina__so" title={soTitle}>
+            {so.texto}
+          </span>
+        );
+      })}
     </span>
   );
 }

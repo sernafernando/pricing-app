@@ -90,12 +90,11 @@ export function CostoSiListaCell({ p }) {
 }
 
 /** The Rebate summary of Precio Clásica as tooltip lines ("Filas finas"). */
-function rebateDetalle(p, rebateSo, incluirRebateSo) {
+function rebateDetalle(p) {
   if (!p.participa_rebate || !p.precio_rebate) return [];
   const markup = p.markup_rebate !== null && p.markup_rebate !== undefined ? ` · ${p.markup_rebate.toFixed(2)}%` : '';
   return [
     `Rebate: $${p.precio_rebate.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${markup}`,
-    incluirRebateSo && rebateSo && `Rebate ${rebateSo.texto}`,
     p.out_of_cards ? 'Out of Cards' : 'En cards',
   ];
 }
@@ -106,14 +105,17 @@ export function ClasicaCell({ p, ctx }) {
     const sinMarkup = (p.markup === null || p.markup === undefined) && p.precio_lista_ml;
     const clasicaSo = soResumenDe(p, 'clasica');
     const rebateSo = p.participa_rebate && p.precio_rebate ? soResumenDe(p, 'rebate') : null;
-    const visibleSo = clasicaSo ?? (rebateSo ? { ...rebateSo, texto: `Reb ${rebateSo.texto}` } : null);
+    const sellOuts = [
+      clasicaSo,
+      rebateSo && { ...rebateSo, texto: `Reb ${rebateSo.texto}` },
+    ].filter(Boolean);
     return (
       <CeldaFina
         markup={p.markup}
-        sellOut={visibleSo}
+        sellOut={sellOuts}
         detalle={[
           sinMarkup && 'Sin costo en pesos: no se calcula el markup',
-          ...rebateDetalle(p, rebateSo, Boolean(clasicaSo)),
+          ...rebateDetalle(p),
         ]}
       >
         {p.precio_lista_ml ? pesos(p.precio_lista_ml) : 'Sin precio'}
