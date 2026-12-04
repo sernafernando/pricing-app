@@ -1,0 +1,112 @@
+/**
+ * Display helpers of the WhatsApp inbox (WAHA bandeja B3): times in Buenos Aires, waiting time, chips and names.
+ */
+
+const ZONA = 'America/Argentina/Buenos_Aires';
+const HORA = new Intl.DateTimeFormat('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: ZONA });
+const DIA_CORTO = new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit', timeZone: ZONA });
+const DIA_LARGO = new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: ZONA });
+const CLAVE_DIA = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: ZONA });
+
+export const claveDia = (iso) => CLAVE_DIA.format(new Date(iso));
+export const hora = (iso) => HORA.format(new Date(iso));
+
+const diasAntes = (iso, ahora) => {
+  const uno = Date.parse(`${claveDia(iso)}T00:00:00Z`);
+  const otro = Date.parse(`${claveDia(ahora)}T00:00:00Z`);
+  return Math.round((otro - uno) / 86400000);
+};
+
+/** The list's time: HH:MM today, "Ayer", else dd/mm. */
+export function cuando(iso, ahora = new Date()) {
+  if (!iso) return '';
+  const dias = diasAntes(iso, ahora);
+  if (dias <= 0) return hora(iso);
+  if (dias === 1) return 'Ayer';
+  return DIA_CORTO.format(new Date(iso));
+}
+
+/** The thread's day rule: "Hoy", "Ayer", else "Jueves 27 de noviembre". */
+export function dia(iso, ahora = new Date()) {
+  const dias = diasAntes(iso, ahora);
+  if (dias <= 0) return 'Hoy';
+  if (dias === 1) return 'Ayer';
+  const texto = DIA_LARGO.format(new Date(iso)).replace(',', '');
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+}
+
+/** How long the customer has waited: "18 min", "1 h 05", "5 h", "2 d". */
+export function espera(desde, ahora = new Date()) {
+  const minutos = Math.max(0, Math.floor((ahora - new Date(desde)) / 60000));
+  if (minutos < 60) return `${minutos} min`;
+  const horas = Math.floor(minutos / 60);
+  if (horas >= 48) return `${Math.floor(horas / 24)} d`;
+  const resto = minutos % 60;
+  return resto ? `${horas} h ${String(resto).padStart(2, '0')}` : `${horas} h`;
+}
+
+/** +54 9 11 5555-0142 for Argentine mobiles; other numbers as +digits. */
+export function telefono(digitos) {
+  const d = String(digitos ?? '');
+  const m = d.match(/^549(11|\d{3,4})(\d{3,4})(\d{4})$/);
+  if (m && m[1].length + m[2].length === 6) return `+54 9 ${m[1]} ${m[2]}-${m[3]}`;
+  return d ? `+${d}` : '';
+}
+
+export const ESTADOS = {
+  vinculado: { texto: 'Vinculado', tono: 'ok' },
+  pendiente: { texto: 'Por vincular', tono: 'aviso' },
+  prospecto: { texto: 'Prospecto', tono: 'info' },
+  no_cliente: { texto: 'Descartado', tono: 'neutro' },
+  interno: { texto: 'Interno', tono: 'neutro' },
+};
+
+export const FUENTES = {
+  gbp: 'GBP',
+  pricing: 'asignado en Pricing',
+  telefono: 'dueño de la línea',
+};
+
+/** The chat's title: the linked customer, else the WhatsApp name, else the number. */
+export const titulo = (c) => c.cliente || c.nombre || telefono(c.telefono);
+
+/** Two initials for the avatar; none for a bare number. */
+export function iniciales(c) {
+  const base = c.cliente || c.nombre;
+  if (!base) return '';
+  const palabras = base.replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+  return palabras.slice(0, 2).map((p) => p[0].toUpperCase()).join('');
+}
+
+const TIPOS_MEDIA = {
+  image: 'Imagen',
+  video: 'Video',
+  audio: 'Audio',
+  ptt: 'Audio',
+  voice: 'Audio',
+  document: 'Documento',
+  sticker: 'Sticker',
+  location: 'Ubicación',
+  vcard: 'Contacto',
+};
+
+export const nombreMedia = (tipo, mimetype) => {
+  if (mimetype === 'application/pdf') return 'Documento PDF';
+  if (TIPOS_MEDIA[tipo]) return TIPOS_MEDIA[tipo];
+  if (mimetype?.startsWith('image/')) return 'Imagen';
+  if (mimetype?.startsWith('audio/')) return 'Audio';
+  if (mimetype?.startsWith('video/')) return 'Video';
+  return 'Archivo';
+};
+
+export function tamano(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+}
+
+// The API's error envelope is `{error: {code, message}}` (app/core/exceptions.py).
+export const motivo = (error, porDefecto) => {
+  const data = error?.response?.data;
+  return data?.error?.message || data?.detail || porDefecto;
+};

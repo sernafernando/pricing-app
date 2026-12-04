@@ -1,0 +1,38 @@
+# WhatsApp
+
+Área: Operaciones
+Ruta: Operaciones → WhatsApp
+Permiso: Ver chats de WhatsApp (whatsapp.ver). Para leer las líneas propias de todos los vendedores: Ver los chats de todas las líneas de WhatsApp (whatsapp.ver_todas_lineas).
+
+## Para qué sirve
+
+La bandeja muestra los chats de WhatsApp que Pricing guarda de los teléfonos conectados, con su último mensaje, el cliente vinculado y el vendedor que le corresponde. Al elegir un chat se ve la conversación completa.
+
+Cada usuario ve:
+
+- la **línea compartida** (por ejemplo Ventas general);
+- su **línea propia**, si tiene una;
+- los chats de un cliente que el dueño de una línea le haya prestado, solo para leer;
+- todas las líneas, si tiene el permiso para verlas.
+
+Por ahora es de **solo lectura**: la caja para responder se ve, pero está apagada. Responder desde Pricing llega en la próxima entrega.
+
+## Cómo se usa
+
+1. Abrir **Operaciones → WhatsApp**.
+2. Si hay más de una línea, arriba se elige cuál ver, o **Todas**.
+3. Buscar por nombre o número de WhatsApp, o por el cliente vinculado (nombre, CUIT, código).
+4. Filtrar con un toque:
+   - **Míos**: los chats cuyo vendedor sos vos (solo aparece si tu usuario tiene vendedor de GBP).
+   - **Sin responder**: el último mensaje es del cliente y pasó más de 1 hora. Internos y descartados no cuentan.
+   - **Por vincular**: los que todavía no tienen cliente.
+   - **Internos**: los números de la empresa.
+5. Tocar un chat para abrir la conversación. Si tiene más mensajes viejos, arriba aparece **Ver mensajes anteriores**.
+
+## Qué muestra cada chat
+
+- **Estado**: Vinculado, Por vincular, Prospecto, Descartado, Interno o **Volvió a escribir** (un descartado que escribió de nuevo).
+- **Tiempo en rojo**: cuánto hace que el cliente espera respuesta.
+- **Vendedor**: el del cliente en GBP; si GBP tiene uno genérico, el asignado en Pricing; si el chat no tiene cliente, el dueño de la línea; si no, **Sin asignar**.
+
+En la conversación, los mensajes citados muestran el texto original; los editados dicen **editado** y los borrados **Mensaje eliminado**. Las fotos, audios y documentos se muestran como una tarjeta con su tipo y tamaño: el archivo no se guarda en Pricing. Los tildes azules indican que el cliente leyó el mensaje.

@@ -11,7 +11,8 @@ Filters, one at a time: `mios` (the effective vendedor is the user's GBP vendedo
 (pending, including the discarded that wrote again) and `internos`.
 
 Every read is limited to the chats the user may read (`whatsapp_accesos.visible`: the shared line, his own, a read-only
-customer grant, or every line with `whatsapp.ver_todas_lineas`); inactive phones and the WAHA test session never show."""
+customer grant, or every line with `whatsapp.ver_todas_lineas`); inactive phones and the WAHA test session never
+show."""
 
 from __future__ import annotations
 
