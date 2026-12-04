@@ -7,13 +7,14 @@
 import CostoCell from '../CostoCell';
 import CostoSiCell from '../CostoSiCell';
 import SellInOutLine from '../SellInOutLine';
+import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { Ban, CreditCard } from 'lucide-react';
-import { formatCostoLista, getMarkupColor, sellOutTexto } from './tiendaCellUtils';
+import { formatCostoLista, getMarkupColor } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
 
 const pesos = (monto) => `$${monto.toLocaleString('es-AR')}`;
-const soDe = (p, key) => sellOutTexto(tiendaSellInOutDe(p.sell_in_out, key), key);
+const soResumenDe = (p, key) => sellOutResumen(tiendaSellInOutDe(p.sell_in_out, key), key);
 
 /** Description with the ML catalog badge (winner / price to win in its tooltip); one line with "Filas finas". */
 export function DescripcionCell({ p, ctx }) {
@@ -94,7 +95,6 @@ function rebateDetalle(p) {
   const markup = p.markup_rebate !== null && p.markup_rebate !== undefined ? ` · ${p.markup_rebate.toFixed(2)}%` : '';
   return [
     `Rebate: $${p.precio_rebate.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${markup}`,
-    soDe(p, 'rebate') && `Rebate ${soDe(p, 'rebate')}`,
     p.out_of_cards ? 'Out of Cards' : 'En cards',
   ];
 }
@@ -103,12 +103,18 @@ function rebateDetalle(p) {
 export function ClasicaCell({ p, ctx }) {
   if (ctx?.densa) {
     const sinMarkup = (p.markup === null || p.markup === undefined) && p.precio_lista_ml;
+    const clasicaSo = soResumenDe(p, 'clasica');
+    const rebateSo = p.participa_rebate && p.precio_rebate ? soResumenDe(p, 'rebate') : null;
+    const sellOuts = [
+      clasicaSo,
+      rebateSo && { ...rebateSo, texto: `Reb ${rebateSo.texto}` },
+    ].filter(Boolean);
     return (
       <CeldaFina
         markup={p.markup}
+        sellOut={sellOuts}
         detalle={[
           sinMarkup && 'Sin costo en pesos: no se calcula el markup',
-          soDe(p, 'clasica'),
           ...rebateDetalle(p),
         ]}
       >
@@ -215,7 +221,7 @@ export function CuotaCell({ p, ctx, cuotas }) {
     return (
       <CeldaFina
         markup={markup}
-        detalle={[soDe(p, sellOutKey)]}
+        sellOut={soResumenDe(p, sellOutKey)}
         editable={puedeEditar}
         onClick={() => puedeEditar && iniciarEdicionCuota(p, cuotas)}
       >

@@ -1,10 +1,10 @@
 import SellInOutLine from '../SellInOutLine';
+import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { DollarSign, BarChart3, Check, X, RotateCcw, Pencil } from 'lucide-react';
-import { sellOutTexto } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
 
-/** "Filas finas": the price without IVA (ARS or USD) and its markup; c/IVA and c/ SO in the tooltip. */
+/** "Filas finas": price without IVA (ARS or USD), markup and c/ SO; c/IVA and caps in the tooltip. */
 function GremioFina({ p, ctx }) {
   const { puedeEditarPrecioGremioManual, iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta } = ctx;
   const enUsd = vistaModoPrecioGremioUSD && dolarVenta;
@@ -27,11 +27,11 @@ function GremioFina({ p, ctx }) {
     <CeldaFina
       markup={p.markup_gremio}
       decimales={1}
+      sellOut={sellOutResumen(tiendaSellInOutDe(p.sell_in_out, 'gremio'), 'gremio')}
       editable={puedeEditarPrecioGremioManual}
       onClick={onClick}
       detalle={[
         `${monto(p.precio_gremio_con_iva)} c/IVA`,
-        sellOutTexto(tiendaSellInOutDe(p.sell_in_out, 'gremio'), 'gremio'),
         p.tiene_override_gremio && 'Precio manual',
       ]}
     >
