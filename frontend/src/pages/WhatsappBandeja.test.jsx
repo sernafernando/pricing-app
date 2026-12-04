@@ -203,6 +203,7 @@ describe('WhatsappBandeja', () => {
     expect(within(aside).getByText('Cód. 100')).toBeInTheDocument();
     const ver = screen.getByRole('button', { name: 'Ver cliente' });
     expect(ver).toHaveAttribute('aria-expanded', 'false');
+    expect(ver).toHaveAttribute('aria-controls', aside.id);
     await user.click(ver);
     expect(ver).toHaveAttribute('aria-expanded', 'true');
     await user.click(within(aside).getByRole('button', { name: 'Cerrar panel del cliente' }));

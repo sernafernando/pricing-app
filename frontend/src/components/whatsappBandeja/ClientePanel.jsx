@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Ban, Building2, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
@@ -77,10 +77,11 @@ function Compras({ custId, ahora }) {
 }
 
 function OtrosChats({ chats, onElegir }) {
+  const id = useId();
   if (!chats.length) return null;
   return (
-    <section className={styles.panelSeccion} aria-labelledby="otros-chats">
-      <h3 id="otros-chats">Otros chats</h3>
+    <section className={styles.panelSeccion} aria-labelledby={id}>
+      <h3 id={id}>Otros chats</h3>
       <ul className={styles.otros}>
         {chats.map((c) => (
           <li key={c.chat_id}>
@@ -108,7 +109,8 @@ function OtrosChats({ chats, onElegir }) {
  * chat shows the customer search to link it, Prospecto, Descartar and "Marcar como interno". Under 1180 px it is a
  * drawer (`abierto`, `onCerrar`). `onCambio` reloads the chat and the list after a change.
  */
-export default function ClientePanel({ detalle, abierto, onCerrar, onCambio, onElegir, ahora }) {
+export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio, onElegir, ahora }) {
+  const ids = useId();
   const { tienePermiso } = usePermisos();
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState(null);
@@ -138,7 +140,7 @@ export default function ClientePanel({ detalle, abierto, onCerrar, onCambio, onE
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);
 
   return (
-    <aside className={`${styles.panel} ${abierto ? styles.panelAbierto : ''}`} aria-label="Cliente">
+    <aside className={`${styles.panel} ${abierto ? styles.panelAbierto : ''}`} id={id} aria-label="Cliente">
       <button type="button" className={styles.panelCerrar} aria-label="Cerrar panel del cliente" onClick={onCerrar}>
         <X size={18} aria-hidden="true" />
       </button>
@@ -162,8 +164,8 @@ export default function ClientePanel({ detalle, abierto, onCerrar, onCambio, onE
             )}
           </section>
           {contactos && (
-            <section className={styles.panelSeccion} aria-labelledby="panel-contacto">
-              <h3 id="panel-contacto">Contacto y vendedor</h3>
+            <section className={styles.panelSeccion} aria-labelledby={`${ids}-contacto`}>
+              <h3 id={`${ids}-contacto`}>Contacto y vendedor</h3>
               <ClienteContacto
                 row={{ codigo: String(chat.cust_id), vendedor_cliente: contactos.vendedor, telefonos: contactos.telefonos, emails: contactos.emails }}
                 onChange={onCambio}
@@ -172,8 +174,8 @@ export default function ClientePanel({ detalle, abierto, onCerrar, onCambio, onE
           )}
           {tienePermiso(PERMISO_COMPRAS) && (
             <>
-              <section className={styles.panelSeccion} aria-labelledby="panel-compras">
-                <h3 id="panel-compras">Compras por fuera · últimos 12 meses</h3>
+              <section className={styles.panelSeccion} aria-labelledby={`${ids}-compras`}>
+                <h3 id={`${ids}-compras`}>Compras por fuera · últimos 12 meses</h3>
                 <Compras custId={chat.cust_id} ahora={ahora} />
               </section>
               <section className={styles.panelSeccion}>

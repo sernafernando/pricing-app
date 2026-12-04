@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Ban, Check, CheckCheck, Clock, FileText, Image, Lock, MapPin, PanelRightOpen, Paperclip, Pencil, Send, Smartphone, User, Volume2 } from 'lucide-react';
 import api from '../../services/api';
 import ClientePanel from './ClientePanel';
@@ -72,6 +72,7 @@ function Burbuja({ m }) {
 export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
   const [detalle, setDetalle] = useState(null);
   const [panelAbierto, setPanelAbierto] = useState(false);
+  const panelId = useId();
   const [mensajes, setMensajes] = useState([]);
   const [hayMas, setHayMas] = useState(false);
   const [cargando, setCargando] = useState(true);
@@ -165,7 +166,8 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
               </span>
             </div>
           </div>
-          <button type="button" className={styles.verCliente} aria-label="Ver cliente" aria-expanded={panelAbierto} onClick={() => setPanelAbierto(true)}>
+          <button type="button" className={styles.verCliente} aria-label="Ver cliente"
+            aria-controls={panelId} aria-expanded={panelAbierto} onClick={() => setPanelAbierto(true)}>
             <PanelRightOpen size={18} aria-hidden="true" />
           </button>
         </header>
@@ -217,6 +219,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir }) {
     </section>
     {detalle && (
       <ClientePanel
+          id={panelId}
         detalle={detalle}
         abierto={panelAbierto}
         onCerrar={() => setPanelAbierto(false)}
