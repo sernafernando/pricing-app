@@ -1,18 +1,18 @@
 """ventas por fuera visibility: cost and markup as permissions of their own
 
-Revision ID: 20261231_ventas_fuera_visibilidad
-Revises: 20261231_clientes_escuchar_llamadas_permiso
+Revision ID: 20270103_ventas_fuera_visibilidad
+Revises: 20270102_whatsapp_responder_accesos
 Create Date: 2026-12-03
 
-metricas-vendedor-scope S3 (owner L2: "ganancia, margen y markup es lo que tiene que estar también seccionado"):
+metricas-vendedor-scope S3 (owner L3: "el problema es diferenciar ganancia con mark up"):
 `ventas_fuera.ver_ganancia` becomes the Total Gauss $ only, and cost and markup get their own codes. Defaults ADMIN and
 GERENTE (sellers none). The transition keeps the profit view: both go to every role that has `ver_ganancia` (it
 covered them) and every user override of it is copied as it is (granted or denied). By design (S3) a user with
 `ventas_fuera.ver_metricas_pdf` but none of these stops seeing the cost on the operations list and `/operaciones`
 (it was ungated there); in prod on 03/12 every role with `ver_metricas_pdf` also held `ver_ganancia` (SUPERADMIN
 holds every code), so no one loses it.
-`ver_ganancia`'s own grants are untouched. "See every salesperson" (S2) and "margen" (owner question Q1) come with the
-code that enforces them. Seed only (no DDL). The downgrade removes the two codes with every grant.
+`ver_ganancia`'s own grants are untouched. "See every salesperson" (S2) comes with the code that enforces it; there
+is no "margen" permission (owner L3). Seed only (no DDL). The downgrade removes the two codes with every grant.
 """
 
 from typing import Sequence, Union
@@ -20,8 +20,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20261231_ventas_fuera_visibilidad"
-down_revision: Union[str, None] = "20261231_clientes_escuchar_llamadas_permiso"
+revision: str = "20270103_ventas_fuera_visibilidad"
+down_revision: Union[str, None] = "20270102_whatsapp_responder_accesos"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

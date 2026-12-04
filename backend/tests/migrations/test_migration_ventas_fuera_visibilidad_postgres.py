@@ -14,7 +14,7 @@ from sqlalchemy import text
 from tests.services.ml_ads.test_account_level_migration import _script_directory
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
-REVISION = "20261231_ventas_fuera_visibilidad"
+REVISION = "20270103_ventas_fuera_visibilidad"
 COSTO, MARKUP = "ventas_fuera.ver_costo", "ventas_fuera.ver_markup"
 VER, GANANCIA = "ventas_fuera.ver_metricas_pdf", "ventas_fuera.ver_ganancia"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
@@ -76,9 +76,9 @@ def _overrides(conn, codigo: str) -> set:
     }
 
 
-def test_chains_on_the_listen_to_calls_permission_and_is_an_ancestor_of_the_single_head() -> None:
+def test_chains_on_the_whatsapp_reply_access_and_is_an_ancestor_of_the_single_head() -> None:
     script = _script_directory()
-    assert script.get_revision(REVISION).down_revision == "20261231_clientes_escuchar_llamadas_permiso"
+    assert script.get_revision(REVISION).down_revision == "20270102_whatsapp_responder_accesos"
     [head] = script.get_heads()
     assert REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 
