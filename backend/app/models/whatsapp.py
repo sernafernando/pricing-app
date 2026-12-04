@@ -16,6 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
     true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -129,3 +130,37 @@ class WhatsappNumeroInterno(Base):
     active = Column(Boolean, nullable=False, default=True, server_default=true())
     created_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class WhatsappAccesoCliente(Base):
+    """A read-only grant (owner L-owner-0312-2: "a menos que le autorice el historial de un cliente ... en solo
+    lectura"): `usuario_id` reads customer `cust_id`'s linked chats on line `phone_id`, a seller's own line, between
+    `desde` and `hasta` (None = until revoked). Never lets anyone send. Granted by the line's owner or
+    `whatsapp.config`; granting and revoking are audited."""
+
+    __tablename__ = "whatsapp_accesos_cliente"
+
+    id = Column(Integer, primary_key=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=False)
+    cust_id = Column(Integer, nullable=False)
+    phone_id = Column(Integer, ForeignKey("whatsapp_phones.id", ondelete="CASCADE"), nullable=False)
+    motivo = Column(String(200), nullable=True)
+    otorgado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    desde = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    hasta = Column(DateTime(timezone=True), nullable=True)
+    revocado_at = Column(DateTime(timezone=True), nullable=True)
+    revocado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+
+    __table_args__ = (
+        # One live grant per user, customer and line; revoked ones stay as history.
+        Index(
+            "uq_whatsapp_accesos_cliente_vigente",
+            "usuario_id",
+            "cust_id",
+            "phone_id",
+            unique=True,
+            postgresql_where=text("revocado_at IS NULL"),
+            sqlite_where=text("revocado_at IS NULL"),
+        ),
+        Index("ix_whatsapp_accesos_cliente_cust_phone", "cust_id", "phone_id"),
+    )

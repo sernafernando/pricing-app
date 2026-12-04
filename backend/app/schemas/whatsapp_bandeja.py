@@ -4,7 +4,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.cliente_contacto import DatosClienteOut
 from app.services.whatsapp_bandeja import ChatBandeja
@@ -114,3 +114,27 @@ class ChatDetalleOut(BaseModel):
     chat: ChatOut
     cliente: Optional[DatosClienteOut] = None
     otros_chats: List[ChatOut]
+
+
+class AccesoIn(BaseModel):
+    """A read-only grant: `usuario_id` reads customer `cust_id`'s chats on line `phone_id` until `hasta` (empty =
+    until it is taken away)."""
+
+    usuario_id: int = Field(..., ge=1)
+    cust_id: int = Field(..., ge=1)
+    phone_id: int = Field(..., ge=1)
+    motivo: Optional[str] = Field(None, max_length=200)
+    hasta: Optional[datetime] = None
+
+
+class AccesoOut(BaseModel):
+    id: int
+    usuario_id: int
+    usuario: Optional[str] = None
+    cust_id: int
+    phone_id: int
+    linea: str
+    motivo: Optional[str] = None
+    otorgado_por: Optional[str] = None
+    desde: datetime
+    hasta: Optional[datetime] = None

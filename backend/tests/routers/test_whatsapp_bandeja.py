@@ -86,8 +86,15 @@ def bandeja(db):
 
 
 @pytest.fixture()
-def ver(rol_ventas, grant_permiso) -> None:
+def solo_ver(rol_ventas, grant_permiso) -> None:
+    """Reads the inbox: the shared line, his own line and his customer grants (B1b)."""
     grant_permiso(rol_ventas, "whatsapp.ver")
+
+
+@pytest.fixture()
+def ver(solo_ver, rol_ventas, grant_permiso) -> None:
+    """Reads every line (`whatsapp.ver_todas_lineas`), as the B1/B2 tests expect."""
+    grant_permiso(rol_ventas, "whatsapp.ver_todas_lineas")
 
 
 def _ids(r):
@@ -290,3 +297,134 @@ def test_messages_page_backwards_from_a_message(client, auth_headers, bandeja, c
     ajeno = conversacion[0].id
     otro = bandeja["suelto"].id
     assert client.get(MENSAJES.format(otro), params={"antes_de": ajeno}, headers=auth_headers).status_code == 404
+
+
+# --- B1b: who reads which line (owner L-owner-0312-2/4) and read-only customer grants ---------------------------
+
+ACCESOS = "/api/whatsapp/accesos"
+
+
+def test_without_every_line_a_user_reads_the_shared_line_only(client, auth_headers, bandeja, solo_ver):
+    c = bandeja
+    r = client.get(CHATS, headers=auth_headers)
+    assert _ids(r) == [c[k].id for k in ("gbp", "suelto", "interno", "descartado")]
+    assert r.json()["conteos"]["todos"] == 4
+    assert [x["linea"] for x in r.json()["lineas"]] == ["Ventas general"]
+    # Another seller's chat: no detail and no messages, even by id.
+    for chat_id in (c["de_beto"].id, c["pricing"].id):
+        assert client.get(DETALLE.format(chat_id), headers=auth_headers).status_code == 404
+        assert client.get(MENSAJES.format(chat_id), headers=auth_headers).status_code == 404
+
+
+def test_the_line_owner_reads_his_own_line(client, auth_headers, bandeja, solo_ver, active_user):
+    active_user.sm_id = BETO
+    c = bandeja
+    assert c["de_beto"].id in _ids(client.get(CHATS, headers=auth_headers))
+    assert client.get(MENSAJES.format(c["pricing"].id), headers=auth_headers).status_code == 200
+
+
+def test_other_chats_only_lists_readable_lines(client, auth_headers, bandeja, solo_ver, db):
+    c = bandeja
+    # The `gbp` customer also writes on Beto's line: hidden from a user who does not read it.
+    c["de_beto"].link_status, c["de_beto"].cust_id = "vinculado", 100
+    db.flush()
+    assert client.get(DETALLE.format(c["gbp"].id), headers=auth_headers).json()["otros_chats"] == []
+
+
+def test_the_test_session_and_inactive_phones_never_show(client, auth_headers, bandeja, ver, db):
+    for session, active in (("test", True), ("Apagado_Prueba", False)):
+        phone = WhatsappPhone(session=session, label=session, active=active)
+        db.add(phone)
+        db.flush()
+        db.add(
+            WhatsappChat(
+                phone_id=phone.id,
+                chat_key=session,
+                jid="x@c.us",
+                peer_phone="5491100000099",
+                is_group=False,
+                last_message_at=AHORA,
+            )
+        )
+    db.flush()
+    r = client.get(CHATS, headers=auth_headers)
+    assert r.json()["total"] == 6 and [x["linea"] for x in r.json()["lineas"]] == ["Ventas general", "Beto"]
+
+
+@pytest.fixture()
+def config(rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, "whatsapp.config")
+
+
+def _auditorias(db, tipo):
+    from app.models.auditoria import Auditoria
+
+    return db.query(Auditoria).filter(Auditoria.tipo_accion == tipo).all()
+
+
+def test_a_customer_grant_opens_that_customers_chats_on_that_line_read_only(
+    client, auth_headers, bandeja, solo_ver, config, active_user, db
+):
+    from app.models.auditoria import TipoAccion
+
+    c = bandeja
+    beto_line = c["pricing"].phone_id
+    datos = {"usuario_id": active_user.id, "cust_id": 200, "phone_id": beto_line, "motivo": "Vacaciones de Beto"}
+    r = client.post(ACCESOS, json=datos, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    acceso = r.json()
+    assert (acceso["linea"], acceso["usuario"], acceso["hasta"]) == ("Beto", "Test User", None)
+    # The customer's linked chat on Beto's line shows; Beto's unlinked chat does not.
+    ids = _ids(client.get(CHATS, headers=auth_headers))
+    assert c["pricing"].id in ids and c["de_beto"].id not in ids
+    assert client.get(MENSAJES.format(c["pricing"].id), headers=auth_headers).status_code == 200
+    (alta,) = _auditorias(db, TipoAccion.WHATSAPP_ACCESO_OTORGADO)
+    assert (alta.item_id, alta.valores_nuevos["phone_id"]) == (200, beto_line)
+    assert [a["id"] for a in client.get(ACCESOS, headers=auth_headers).json()] == [acceso["id"]]
+
+    assert client.post(ACCESOS, json=datos, headers=auth_headers).status_code == 409
+    # Taking it away closes the chat again, audited; twice is refused.
+    assert client.delete(f"{ACCESOS}/{acceso['id']}", headers=auth_headers).status_code == 204
+    assert client.get(DETALLE.format(c["pricing"].id), headers=auth_headers).status_code == 404
+    assert len(_auditorias(db, TipoAccion.WHATSAPP_ACCESO_REVOCADO)) == 1
+    assert client.delete(f"{ACCESOS}/{acceso['id']}", headers=auth_headers).status_code == 409
+    assert client.get(ACCESOS, headers=auth_headers).json() == []
+
+
+def test_grant_is_refused_on_the_shared_line_past_end_or_unknown_customer(
+    client, auth_headers, bandeja, solo_ver, config, active_user
+):
+    c = bandeja
+    base = {"usuario_id": active_user.id, "cust_id": 200, "phone_id": c["pricing"].phone_id}
+    assert client.post(ACCESOS, json={**base, "phone_id": c["gbp"].phone_id}, headers=auth_headers).status_code == 422
+    pasado = (AHORA - timedelta(days=1)).isoformat()
+    assert client.post(ACCESOS, json={**base, "hasta": pasado}, headers=auth_headers).status_code == 422
+    assert client.post(ACCESOS, json={**base, "cust_id": 999}, headers=auth_headers).status_code == 404
+    assert client.post(ACCESOS, json={**base, "usuario_id": 99999}, headers=auth_headers).status_code == 404
+
+
+def test_grant_is_refused_to_a_user_without_whatsapp_ver(
+    client, auth_headers, bandeja, solo_ver, config, db, rol_ventas
+):
+    from app.models.permiso import Permiso
+    from app.models.rol import Rol
+    from app.models.usuario import Usuario
+
+    deposito = Rol(codigo="DEPO", nombre="Depósito", es_sistema=False, orden=20, activo=True)
+    db.add(deposito)
+    db.flush()
+    otro = Usuario(username="otro", nombre="Otro", rol_id=deposito.id, activo=True, password_hash="x")
+    db.add(otro)
+    db.flush()
+    assert db.query(Permiso).filter(Permiso.codigo == "whatsapp.ver").count() == 1
+    datos = {"usuario_id": otro.id, "cust_id": 200, "phone_id": bandeja["pricing"].phone_id}
+    r = client.post(ACCESOS, json=datos, headers=auth_headers)
+    assert r.status_code == 422 and "no tiene permiso" in str(r.json())
+
+
+def test_only_the_line_owner_or_whatsapp_config_grants(client, auth_headers, bandeja, solo_ver, active_user):
+    c = bandeja
+    datos = {"usuario_id": active_user.id, "cust_id": 200, "phone_id": c["pricing"].phone_id}
+    assert client.post(ACCESOS, json=datos, headers=auth_headers).status_code == 403
+    active_user.sm_id = BETO  # Beto grants on his own line
+    assert client.post(ACCESOS, json=datos, headers=auth_headers).status_code == 201
