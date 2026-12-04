@@ -138,6 +138,10 @@ describe('WhatsappBandeja on a phone', () => {
     expect(within(hoja).queryByText('011 5555-0877')).not.toBeInTheDocument();
     await user.click(within(hoja).getByRole('button', { name: 'Cerrar panel del cliente' }));
     expect(screen.queryByRole('dialog', { name: 'Cliente' })).not.toBeInTheDocument();
+    await user.click(barra);
+    expect(screen.getByRole('dialog', { name: 'Cliente' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Cliente' })).not.toBeInTheDocument();
   });
 
   it('starts on Historial (purchases) with the Métricas permission', async () => {
@@ -147,5 +151,24 @@ describe('WhatsappBandeja on a phone', () => {
     const hoja = screen.getByRole('dialog', { name: 'Cliente' });
     expect(within(hoja).getByRole('tab', { name: 'Historial', selected: true })).toBeInTheDocument();
     expect(await within(hoja).findByText('Sin compras por fuera en los últimos 12 meses.')).toBeInTheDocument();
+  });
+
+  it('keeps the focus in the sheet search while typing', async () => {
+    perms.granted = ['whatsapp.vincular'];
+    api.get.mockImplementation((url, config) => {
+      if (url === '/whatsapp/chats') return Promise.resolve({ data: LISTA });
+      if (url === '/whatsapp/chats/2') return Promise.resolve({ data: { chat: CHATS[1], cliente: null, otros_chats: [] } });
+      if (url === '/whatsapp/chats/2/mensajes') return Promise.resolve({ data: { items: [], hay_mas: false } });
+      if (url === '/whatsapp/clientes') return Promise.resolve({ data: [] });
+      return Promise.reject(new Error(`${url} ${JSON.stringify(config)}`));
+    });
+    const user = userEvent.setup();
+    render(<WhatsappBandeja />);
+    await user.click(await screen.findByRole('button', { name: /5555-0718/ }));
+    await user.click(await screen.findByRole('button', { name: /Sin cliente vinculado/ }));
+    const buscar = within(screen.getByRole('dialog', { name: 'Cliente' })).getByRole('searchbox', { name: /Buscar cliente/ });
+    await user.type(buscar, 'quiroga');
+    expect(buscar).toHaveFocus();
+    expect(buscar).toHaveValue('quiroga');
   });
 });

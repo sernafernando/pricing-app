@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Ban, Building2, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
@@ -121,6 +121,20 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   const puedeVincular = tienePermiso('whatsapp.vincular');
 
   const [pestana, setPestana] = useState('historial');
+  const hojaRef = useRef(null);
+  const cerrarRef = useRef(onCerrar);
+  useEffect(() => {
+    cerrarRef.current = onCerrar;
+  });
+
+  // The sheet is modal: it takes the focus once when it opens (never again while typing in it) and Escape closes it.
+  useEffect(() => {
+    if (!hoja || !abierto) return undefined;
+    hojaRef.current?.focus();
+    const alTeclear = (e) => e.key === 'Escape' && cerrarRef.current();
+    document.addEventListener('keydown', alTeclear);
+    return () => document.removeEventListener('keydown', alTeclear);
+  }, [hoja, abierto]);
   const [deshacer, setDeshacer] = useState(false); // right after linking: the link and the phone it added can be undone
 
   const accion = async (pedido, mensaje, recienVinculado = false) => {
@@ -231,9 +245,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       )}
     </section>
   );
-  const avisos = (
-    <>
-  {(error || aviso) && (
+  const avisos = (error || aviso) && (
     <p className={error ? styles.error : styles.panelAviso} role={error ? 'alert' : 'status'}>
       {error || aviso}
       {deshacer && !error && (
@@ -249,8 +261,6 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
         </button>
       )}
     </p>
-  )}
-    </>
   );
   const otros = <OtrosChats chats={detalle.otros_chats} onElegir={onElegir} />;
   const cerrar = (
@@ -268,7 +278,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     ].filter(Boolean);
     const activa = tabs.some((t) => t.key === pestana) ? pestana : tabs[0].key;
     return (
-      <div className={`${styles.panel} ${styles.hoja} ${abierto ? styles.panelAbierto : ''}`} id={id} role="dialog" aria-modal="true" aria-label="Cliente" hidden={!abierto}>
+      <div className={`${styles.panel} ${styles.hoja} ${abierto ? styles.panelAbierto : ''}`} id={id} role="dialog" aria-modal="true" aria-label="Cliente" hidden={!abierto} ref={hojaRef} tabIndex={-1}>
         <span className={styles.agarre} aria-hidden="true" />
         {cerrar}
         {chat.cust_id ? (
