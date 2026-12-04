@@ -6,6 +6,7 @@ from typing import List, Optional
 
 from pydantic import BaseModel
 
+from app.schemas.cliente_contacto import DatosClienteOut
 from app.services.whatsapp_bandeja import ChatBandeja
 
 
@@ -71,3 +72,45 @@ class ChatsListaOut(BaseModel):
 
 def chat_out(chat: ChatBandeja) -> ChatOut:
     return ChatOut.model_validate(asdict(chat))
+
+
+class CitaOut(BaseModel):
+    """The quoted message of a reply: `texto` None when it is not stored or was deleted; `de_mi` None if unknown."""
+
+    de_mi: Optional[bool] = None
+    texto: Optional[str] = None
+
+
+class MensajeOut(BaseModel):
+    """A stored message. `ack` (WAHA, ours only): 0 pending, 1 sent, 2 delivered, 3 read, 4 played; `texto` None for media without caption or a
+    deleted message. Media is described only (type, size): the file is not stored."""
+
+    id: int
+    de_mi: bool
+    ts: datetime
+    tipo: Optional[str] = None
+    texto: Optional[str] = None
+    ack: Optional[int] = None
+    tiene_media: bool
+    media_tipo: Optional[str] = None
+    media_bytes: Optional[int] = None
+    editado: bool
+    eliminado: bool
+    cita: Optional[CitaOut] = None
+
+
+class MensajesOut(BaseModel):
+    """A page of a chat's messages, oldest first; `hay_mas`: older ones exist (ask again with `antes_de` = the first
+    id)."""
+
+    items: List[MensajeOut]
+    hay_mas: bool
+
+
+class ChatDetalleOut(BaseModel):
+    """One chat, the linked customer's effective contacts and vendedor, and the customer's other chats (same
+    customer on any line, or the same number on another line)."""
+
+    chat: ChatOut
+    cliente: Optional[DatosClienteOut] = None
+    otros_chats: List[ChatOut]

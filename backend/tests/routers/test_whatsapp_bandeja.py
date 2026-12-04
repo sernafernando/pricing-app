@@ -183,3 +183,110 @@ def test_pages(client, auth_headers, bandeja, ver):
     r = client.get(CHATS, params={"limit": 2, "offset": 2}, headers=auth_headers)
     assert _ids(r) == [bandeja["gbp"].id, bandeja["suelto"].id]
     assert r.json()["total"] == 6
+
+
+DETALLE = "/api/whatsapp/chats/{}"
+MENSAJES = "/api/whatsapp/chats/{}/mensajes"
+
+
+def test_detail_and_messages_need_whatsapp_ver(client, auth_headers, bandeja):
+    chat_id = bandeja["gbp"].id
+    assert client.get(DETALLE.format(chat_id), headers=auth_headers).status_code == 403
+    assert client.get(MENSAJES.format(chat_id), headers=auth_headers).status_code == 403
+
+
+def test_detail_has_the_customer_data_and_its_other_chats(client, auth_headers, bandeja, ver, db):
+    c = bandeja
+    # The same customer on Beto's line, and the same number as `gbp` on Beto's line.
+    otro_cliente = WhatsappChat(
+        phone_id=c["de_beto"].phone_id,
+        chat_key="5491100000009",
+        jid="5491100000009@c.us",
+        peer_phone="5491100000009",
+        contact_name="Compras Taller",
+        is_group=False,
+        last_message_at=AHORA,
+        link_status="vinculado",
+        cust_id=100,
+    )
+    mismo_numero = WhatsappChat(
+        phone_id=c["de_beto"].phone_id,
+        chat_key="5491100000001",
+        jid="5491100000001@c.us",
+        peer_phone="5491100000001",
+        contact_name="Martín",
+        is_group=False,
+        last_message_at=AHORA - timedelta(days=1),
+    )
+    db.add_all([otro_cliente, mismo_numero])
+    db.flush()
+    r = client.get(DETALLE.format(c["gbp"].id), headers=auth_headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["chat"]["chat_id"] == c["gbp"].id and body["chat"]["cliente"] == "FERRETERIA EL TALLER SRL"
+    assert body["cliente"]["vendedor"]["nombre"] == "ANA VENTAS"
+    assert [o["chat_id"] for o in body["otros_chats"]] == [otro_cliente.id, mismo_numero.id]
+    # An unlinked chat has no customer data; its other chats are only the same number elsewhere.
+    sin = client.get(DETALLE.format(c["de_beto"].id), headers=auth_headers).json()
+    assert sin["cliente"] is None and sin["otros_chats"] == []
+
+
+def test_detail_and_messages_404_outside_the_inbox(client, auth_headers, bandeja, ver, db):
+    grupo = db.query(WhatsappChat).filter(WhatsappChat.is_group.is_(True)).one()
+    for chat_id in (grupo.id, 999999):
+        assert client.get(DETALLE.format(chat_id), headers=auth_headers).status_code == 404
+        assert client.get(MENSAJES.format(chat_id), headers=auth_headers).status_code == 404
+
+
+@pytest.fixture()
+def conversacion(db, bandeja):
+    """`gbp` gets a longer thread: an edited answer, a reply quoting it, a reply quoting a message never stored, a
+    deleted one and a document."""
+    c = bandeja["gbp"]
+    h = timedelta(hours=1)
+
+    def msg(key, hace, **extra):
+        extra.setdefault("has_media", False)
+        m = WhatsappMessage(waha_id=key, phone_id=c.phone_id, chat_id=c.id, ts=AHORA - hace, **extra)
+        db.add(m)
+        db.flush()
+        return m
+
+    respuesta = msg("r1", 1.9 * h, from_me=True, body="Sale hoy", ack=3, edited_at=AHORA - 1.8 * h)
+    cita = msg("r2", 1.5 * h, from_me=False, body="¿Y el saldo?", reply_to_waha_id="r1")
+    huerfana = msg("r3", 1.4 * h, from_me=False, body="Como te dije", reply_to_waha_id="no-guardado")
+    borrado = msg("r4", 1.3 * h, from_me=False, body="ups", revoked_at=AHORA)
+    pdf = msg(
+        "r5", 1.2 * h, from_me=True, kind="document", has_media=True, media_mimetype="application/pdf", media_size=96000
+    )
+    return [respuesta, cita, huerfana, borrado, pdf]
+
+
+def test_messages_newest_page_oldest_first_with_quotes_edits_deletions_and_media(
+    client, auth_headers, bandeja, conversacion, ver
+):
+    r = client.get(MENSAJES.format(bandeja["gbp"].id), headers=auth_headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    textos = [m["texto"] for m in body["items"]]
+    assert textos == ["Hola", "x" * 300, "Sale hoy", "¿Y el saldo?", "Como te dije", None, None]
+    assert body["hay_mas"] is False
+    respuesta, cita, huerfana, borrado, pdf = body["items"][2:7]
+    assert (respuesta["de_mi"], respuesta["ack"], respuesta["editado"]) == (True, 3, True)
+    assert cita["cita"] == {"de_mi": True, "texto": "Sale hoy"}
+    assert huerfana["cita"] == {"de_mi": None, "texto": None}
+    assert borrado["eliminado"] is True and borrado["texto"] is None
+    assert (pdf["tiene_media"], pdf["media_tipo"], pdf["media_bytes"]) == (True, "application/pdf", 96000)
+
+
+def test_messages_page_backwards_from_a_message(client, auth_headers, bandeja, conversacion, ver):
+    url = MENSAJES.format(bandeja["gbp"].id)
+    ultima = client.get(url, params={"limit": 3}, headers=auth_headers).json()
+    assert [m["texto"] for m in ultima["items"]] == ["Como te dije", None, None] and ultima["hay_mas"] is True
+    anterior = client.get(url, params={"limit": 3, "antes_de": ultima["items"][0]["id"]}, headers=auth_headers).json()
+    assert [m["texto"] for m in anterior["items"]] == ["x" * 300, "Sale hoy", "¿Y el saldo?"]
+    assert anterior["hay_mas"] is True
+    # A message of another chat is no cursor for this one.
+    ajeno = conversacion[0].id
+    otro = bandeja["suelto"].id
+    assert client.get(MENSAJES.format(otro), params={"antes_de": ajeno}, headers=auth_headers).status_code == 404
