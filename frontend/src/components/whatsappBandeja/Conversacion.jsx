@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Ban, Check, CheckCheck, Clock, FileText, Image, Lock, MapPin, PanelRightOpen, Paperclip, Pencil, Send, Smartphone, User, Volume2 } from 'lucide-react';
+import { Ban, Check, CheckCheck, Clock, Lock, PanelRightOpen, Paperclip, Pencil, Send, Smartphone, User } from 'lucide-react';
 import api from '../../services/api';
 import ClientePanel from './ClientePanel';
-import { ESTADOS, claveDia, dia, hora, iniciales, motivo, nombreMedia, tamano, telefono, titulo } from './formato';
+import TextoConEnlaces from './Enlaces';
+import MediaMensaje from './MediaMensaje';
+import { ESTADOS, claveDia, dia, hora, iniciales, motivo, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const POR_PAGINA = 50;
-const ICONOS_MEDIA = { image: Image, video: Image, sticker: Image, audio: Volume2, ptt: Volume2, voice: Volume2, location: MapPin };
 
 function Tilde({ ack }) {
   // WAHA ack of our messages: 0 pending, 1 sent, 2 delivered, 3 read, 4 played.
@@ -14,22 +15,6 @@ function Tilde({ ack }) {
   if (ack <= 0) return <Clock size={13} aria-label="Pendiente" className={styles.tilde} />;
   if (ack === 1) return <Check size={14} aria-label="Enviado" className={styles.tilde} />;
   return <CheckCheck size={14} aria-label={ack >= 3 ? 'Leído' : 'Entregado'} className={`${styles.tilde} ${ack >= 3 ? styles.tildeLeido : ''}`} />;
-}
-
-function Media({ m }) {
-  const Icono = ICONOS_MEDIA[m.tipo] || FileText;
-  const detalle = [tamano(m.media_bytes), 'no se guarda en Pricing'].filter(Boolean).join(' · ');
-  return (
-    <span className={styles.media}>
-      <span className={styles.mediaIcono} aria-hidden="true">
-        <Icono size={18} />
-      </span>
-      <span>
-        <span className={styles.mediaNombre}>{nombreMedia(m.tipo, m.media_tipo)}</span>
-        <span className={styles.mediaDetalle}>{detalle}</span>
-      </span>
-    </span>
-  );
 }
 
 function Burbuja({ m }) {
@@ -47,8 +32,12 @@ function Burbuja({ m }) {
         </p>
       ) : (
         <>
-          {m.tiene_media && <Media m={m} />}
-          {m.texto && <p className={styles.texto}>{m.texto}</p>}
+          {m.tiene_media && <MediaMensaje m={m} />}
+          {m.texto && (
+            <p className={styles.texto}>
+              <TextoConEnlaces texto={m.texto} />
+            </p>
+          )}
         </>
       )}
       <span className={styles.pie}>

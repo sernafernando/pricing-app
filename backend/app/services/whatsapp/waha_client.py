@@ -96,3 +96,39 @@ class WahaClient:
                 return out
             offset += len(page)
         raise WahaError("contacts", kind="TooManyPages")
+
+    def message_media(
+        self, session: str, chat_jid: str, message_id: str, destino: Any, *, max_bytes: int
+    ) -> Optional[str]:
+        """Download one message's media into the open binary file `destino` and return its mimetype; None when
+        WhatsApp no longer has it (WAHA answers 404, or the message without a media url). A timeout or any other
+        failure raises `WahaError`: WAHA being slow or down is not the file being gone.
+        Raises `WahaError("media", kind="TooLarge")` past `max_bytes`. The file is asked by its path on this same
+        WAHA (never another host), with the same key."""
+        path = f"/api/{quote(session)}/chats/{quote(chat_jid)}/messages/{quote(message_id)}"
+        try:
+            message = self._get("message", path, {"downloadMedia": "true"})
+        except WahaError as error:
+            if error.status == 404:
+                return None
+            raise
+        media = (message or {}).get("media") or {}
+        if not media.get("url") or media.get("error"):
+            return None
+        url = httpx.URL(media["url"])
+        try:
+            with self._http.stream("GET", url.raw_path.decode()) as response:
+                if response.status_code == 404:
+                    return None
+                if response.status_code != 200:
+                    raise WahaError("media", status=response.status_code) from None
+                leidos = 0
+                for parte in response.iter_bytes():
+                    leidos += len(parte)
+                    if leidos > max_bytes:
+                        raise WahaError("media", kind="TooLarge")
+                    destino.write(parte)
+                tipo = media.get("mimetype") or response.headers.get("content-type") or "application/octet-stream"
+        except httpx.HTTPError as exc:
+            raise WahaError("media", kind=type(exc).__name__) from None
+        return tipo

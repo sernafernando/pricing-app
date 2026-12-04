@@ -36,7 +36,14 @@ Por ahora es de **solo lectura**: la caja para responder se ve, pero está apaga
 - **Tiempo en rojo**: cuánto hace que el cliente espera respuesta.
 - **Vendedor**: el del cliente en GBP; si GBP tiene uno genérico, el asignado en Pricing; si el chat no tiene cliente, el dueño de la línea; si no, **Sin asignar**.
 
-En la conversación, los mensajes citados muestran el texto original; los editados dicen **editado** y los borrados **Mensaje eliminado**. Las fotos, audios y documentos se muestran como una tarjeta con su tipo y tamaño: el archivo no se guarda en Pricing. Los tildes azules indican que el cliente leyó el mensaje.
+En la conversación, los mensajes citados muestran el texto original; los editados dicen **editado** y los borrados **Mensaje eliminado**. Los archivos se traen de WhatsApp al abrirlos:
+
+- **Fotos y stickers**: se ve la miniatura. Al tocarla se abre grande, con botones para verla en tamaño real, **Descargar** y **Abrir en otra pestaña**. Escape la cierra.
+- **Audios y videos**: **Reproducir** los trae y los reproduce ahí mismo.
+- **Documentos**: **Descargar**, y **Abrir** en otra pestaña si es un PDF. Los tipos que el navegador podría ejecutar solo se descargan.
+- WhatsApp borra los archivos viejos. Si ya no lo tiene, la tarjeta dice **Ya no disponible en WhatsApp**.
+
+Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado de cada uno hay un botón para copiarlo. Los tildes azules indican que el cliente leyó el mensaje.
 
 ## Panel del cliente
 

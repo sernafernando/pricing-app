@@ -336,6 +336,14 @@ def mensajes(
     return [_mensaje(m, citados) for m in filas], hay_mas
 
 
+def mensaje_con_media(db: Session, mensaje_id: int, lector: Lector) -> Optional[Tuple[WhatsappMessage, str, str]]:
+    """Message `mensaje_id` with media, its phone's WAHA session and its chat's jid, when the user may read its chat
+    (the same condition as `mensajes`: an inbox chat on a line he may read); None otherwise."""
+    consulta = _desde(con_ultimo=False)(select(M, P.session, C.jid)).join(M, M.chat_id == C.id)
+    fila = db.execute(consulta.where(M.id == mensaje_id, M.has_media.is_(True), visible(lector))).first()
+    return tuple(fila) if fila else None
+
+
 def _mensaje(m: WhatsappMessage, citados: Dict[str, WhatsappMessage]) -> Mensaje:
     eliminado = m.revoked_at is not None
     cita = None

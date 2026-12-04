@@ -115,3 +115,30 @@ export const motivo = (error, porDefecto) => {
   const data = error?.response?.data;
   return data?.error?.message || data?.detail || porDefecto;
 };
+
+// http(s) links only: any other scheme (javascript:, data:, file:) stays plain text.
+const URL_RE = /https?:\/\/[^\s<>"]+/gi;
+const FINAL = /[.,;:!?\]}'"]+$/; // punctuation that closes the sentence, not the link
+
+/** The link without the punctuation after it; a closing parenthesis stays when the link opened it (Wikipedia_(x)). */
+function sinFinal(url) {
+  let limpio = url.replace(FINAL, '');
+  while (limpio.endsWith(')') && limpio.split('(').length < limpio.split(')').length) {
+    limpio = limpio.slice(0, -1).replace(FINAL, '');
+  }
+  return limpio;
+}
+
+/** The text split into plain parts and http(s) links, trailing punctuation left out of the link. */
+export function partes(texto) {
+  const out = [];
+  let desde = 0;
+  for (const m of texto.matchAll(URL_RE)) {
+    const url = sinFinal(m[0]);
+    if (m.index > desde) out.push({ texto: texto.slice(desde, m.index) });
+    out.push({ url });
+    desde = m.index + url.length;
+  }
+  if (desde < texto.length) out.push({ texto: texto.slice(desde) });
+  return out;
+}
