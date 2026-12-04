@@ -57,13 +57,20 @@ describe('VendedoresResumen', () => {
     }
   });
 
-  it('shows each figure the backend sends: with only the markup, no cost nor Total Gauss column', async () => {
+  it('shows each figure by its own permission: with only the markup, no cost nor Total Gauss column', async () => {
     const soloMarkup = (row) => ({ ...row, costo: null, total_gauss: null });
     api.get.mockResolvedValue({ data: { rows: RESPUESTA.rows.map(soloMarkup), total: soloMarkup(RESPUESTA.total) } });
-    render(<VendedoresResumen params={PARAMS} costo="costo_d" />);
+    render(<VendedoresResumen params={PARAMS} costo="costo_d" ocultas={new Set(['costo', 'total_gauss'])} />);
     expect(await screen.findByRole('columnheader', { name: /^Markup/ })).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: /^Costo/ })).toBeNull();
     expect(screen.queryByRole('columnheader', { name: /^Total Gauss/ })).toBeNull();
+  });
+
+  it('a markup with no value (cost 0) keeps its column', async () => {
+    const sinMarkup = (row) => ({ ...row, markup_pct: null });
+    api.get.mockResolvedValue({ data: { rows: RESPUESTA.rows.map(sinMarkup), total: sinMarkup(RESPUESTA.total) } });
+    render(<VendedoresResumen params={PARAMS} costo="costo_d" />);
+    expect(await screen.findByRole('columnheader', { name: /^Markup/ })).toBeInTheDocument();
   });
 
   it("shows the Venta of the page's Con IVA switch: without VAT by default, with VAT while on", async () => {

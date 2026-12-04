@@ -658,7 +658,7 @@ def guardar_override(
     body: OverrideRequest,
     usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
     db: Session = Depends(get_db),
-) -> LineaListadoResponse:
+) -> JSONResponse:
     """Fix a line by hand (S3: "assign the real product ... and/or set the cost by hand, como hacíamos
     antiguamente"): the product (`item_id`, from productos_erp or tb_item) and / or the cost per unit typed in
     ModalEditarCosto (the line's Costo D becomes exactly that cost x cantidad). The fix is stored apart and survives
@@ -703,7 +703,7 @@ def quitar_override(
     motivo: Optional[str] = Query(None, max_length=costo_manual.MOTIVO_MAX),
     usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
     db: Session = Depends(get_db),
-) -> LineaListadoResponse:
+) -> JSONResponse:
     """Remove the fix: the line goes back to its automatic product and that product's ERP cost. A fix holding a manual
     cost also needs `ventas.editar_costo` and its removal is audited."""
     try:
@@ -722,7 +722,7 @@ def confirmar_override(
     motivo: Optional[str] = Query(None, max_length=costo_manual.MOTIVO_MAX),
     usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
     db: Session = Depends(get_db),
-) -> LineaListadoResponse:
+) -> JSONResponse:
     """A fix flagged 'revisar' (the PDF line changed on a re-upload): keep it for the line as it is now and apply
     it. A fix holding a manual cost also needs `ventas.editar_costo` and is audited."""
     try:

@@ -877,8 +877,8 @@ export default function MetricasML() {
     setResumen(RESUMEN_CLIENTES);
   };
   const resumenVendedores =
-    (porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} onVendedor={verClientes} />) ||
-    (vista === RESUMEN_CLIENTES && <ClientesResumen params={filterParams} costo={costo} conIva={conIva} />);
+    (porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} onVendedor={verClientes} ocultas={ocultas} />) ||
+    (vista === RESUMEN_CLIENTES && <ClientesResumen params={filterParams} costo={costo} conIva={conIva} ocultas={ocultas} />);
   const groupControl = (
     <SegmentedControl
       label="Agrupar por"

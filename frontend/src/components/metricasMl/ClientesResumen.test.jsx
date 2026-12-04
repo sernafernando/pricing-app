@@ -224,10 +224,10 @@ describe('ClientesResumen', () => {
     expect(screen.queryByRole('checkbox', { name: 'Markup' })).toBeNull();
   });
 
-  it('each figure is offered by itself: with only the markup sent, no cost nor Total Gauss', async () => {
+  it('each figure is offered by its own permission: with only the markup, no cost nor Total Gauss', async () => {
     api.get.mockReset();
     api.get.mockResolvedValue({ data: { ...RESPUESTA, rows: RESPUESTA.rows.map((row) => ({ ...row, costo: null, total_gauss: null })) } });
-    render(<ClientesResumen params={PARAMS} costo="costo" />);
+    render(<ClientesResumen params={PARAMS} costo="costo" ocultas={new Set(['costo', 'total_gauss'])} />);
     await screen.findByRole('table', { name: 'Clientes' });
     await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
     expect(screen.getByRole('checkbox', { name: 'Markup' })).toBeInTheDocument();

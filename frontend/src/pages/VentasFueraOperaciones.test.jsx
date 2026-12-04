@@ -268,6 +268,21 @@ describe('Operaciones por Fuera: a manual cost needs ventas.editar_costo', () =>
   });
 });
 
+describe('Operaciones por Fuera: a fix whose cost the user cannot see', () => {
+  it('without ver_costo a fix (its manual cost blanked by the API) offers no change, removal nor confirm', async () => {
+    const sinCosto = structuredClone(LISTADO);
+    for (const op of sinCosto.operaciones) {
+      for (const linea of op.lineas) if (linea.override) linea.override.costo_unitario = null;
+    }
+    listado = sinCosto;
+    const user = await renderPage([VER, SUBIR, VER_GANANCIA]);
+    const panel = await abrirDocumento(user);
+    expect(within(filaLinea(panel, 1)).queryByRole('button', { name: /producto de la línea/ })).not.toBeInTheDocument();
+    expect(within(filaLinea(panel, 1)).queryByRole('button', { name: /Quitar corrección/ })).not.toBeInTheDocument();
+    expect(within(filaLinea(panel, 2)).getByRole('button', { name: 'Asignar producto de la línea 2' })).toBeInTheDocument();
+  });
+});
+
 describe('Operaciones por Fuera: the markup sort needs ventas_fuera.ver_markup', () => {
   it('without it "Menor markup" is not offered (the API refuses it)', async () => {
     await renderPage([VER, VER_COSTO, VER_GANANCIA]);

@@ -66,7 +66,9 @@ function ordenar(rows, sort) {
  * page's "Con IVA" switch (`conIva`): without VAT by default. A salesperson's row calls `onVendedor(name)` (the page
  * opens its customers).
  */
-export default function VendedoresResumen({ params, costo, conIva = false, onVendedor }) {
+const SIN_OCULTAS = new Set();
+
+export default function VendedoresResumen({ params, costo, conIva = false, onVendedor, ocultas = SIN_OCULTAS }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
   const [sort, setSort] = useState(() => ({ key: ventaKey(conIva), dir: 'desc' }));
@@ -97,8 +99,15 @@ export default function VendedoresResumen({ params, costo, conIva = false, onVen
   }
   if (!data) return <p className={styles.message}>Cargando resumen por vendedor…</p>;
 
+  // The profit view computed (any figure sent), each figure by its own permission (`ocultas`, figurasOcultas): a
+  // markup with no value (cost 0) keeps its column.
   const enviada = (key) => data.total?.[key] !== null && data.total?.[key] !== undefined;
-  const figuras = { costo: enviada('costo'), total_gauss: enviada('total_gauss'), markup_pct: enviada('markup_pct') };
+  const calculadas = ['costo', 'total_gauss', 'markup_pct'].some(enviada);
+  const figuras = {
+    costo: calculadas && !ocultas.has('costo'),
+    total_gauss: calculadas && !ocultas.has('total_gauss'),
+    markup_pct: calculadas && !ocultas.has('markup'),
+  };
   const filas = ordenar(
     data.rows.map((row) => ({ ...row, key: row.vendedor })),
     sort,

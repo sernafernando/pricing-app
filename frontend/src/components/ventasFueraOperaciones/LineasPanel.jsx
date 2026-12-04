@@ -43,9 +43,12 @@ function Articulo({ linea, children }) {
   );
 }
 
-function Acciones({ linea, puedeEditarCosto, onCosto, onProducto, onQuitar, onConfirmar, ocupado }) {
+function Acciones({ linea, veCosto, puedeEditarCosto, onCosto, onProducto, onQuitar, onConfirmar, ocupado }) {
   const n = linea.renglon;
-  const tocaCosto = puedeEditarCosto || !conCostoManual(linea);
+  // Without ventas_fuera.ver_costo a fix's manual cost comes blank: whether it holds one is unknown, so it is not
+  // touched (the API would refuse it).
+  const costoOculto = !veCosto && linea.override != null;
+  const tocaCosto = puedeEditarCosto || (!costoOculto && !conCostoManual(linea));
   return (
     <div className={styles.acciones}>
       {puedeEditarCosto && (
@@ -107,7 +110,7 @@ export default function LineasPanel({
       render: (l) => (
         <Articulo linea={l}>
           {puedeCorregir && (
-            <Acciones linea={l} puedeEditarCosto={puedeEditarCosto} onCosto={onCosto} onProducto={onProducto} onQuitar={onQuitar} onConfirmar={onConfirmar} ocupado={ocupado} />
+            <Acciones linea={l} veCosto={figuras.costo} puedeEditarCosto={puedeEditarCosto} onCosto={onCosto} onProducto={onProducto} onQuitar={onQuitar} onConfirmar={onConfirmar} ocupado={ocupado} />
           )}
         </Articulo>
       ),
