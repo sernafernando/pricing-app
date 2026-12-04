@@ -23,6 +23,7 @@ from app.tickets.models.sector import Sector
 from app.tickets.models.ticket import Ticket, PrioridadTicket
 from app.tickets.models.tipo_ticket import TipoTicket
 from app.tickets.models.workflow import EstadoTicket, TransicionEstado, Workflow
+from tests.tickets._visibilidad import ver_ticket
 
 
 _seq = [0]
@@ -320,6 +321,7 @@ class TestEnforcementFlagOffNeverBypassesAuthorization:
         sector = _make_sector(db)
         _, tipo, estado_a, estado_b = _make_workflow_with_rules(db, sector, solo_creador=True)
         ticket = _make_ticket(db, sector=sector, tipo=tipo, estado=estado_a, creador=creador)
+        ver_ticket(db, user, ticket)
 
         resp = client.post(
             TRANSICION_ENDPOINT.format(id=ticket.id),
@@ -422,6 +424,7 @@ class TestEnforcementFlagOnRejectsEachReasonWithSpanishDetail:
         sector = _make_sector(db)
         _, tipo, estado_a, estado_b = _make_workflow_with_rules(db, sector, solo_creador=True)
         ticket = _make_ticket(db, sector=sector, tipo=tipo, estado=estado_a, creador=creador)
+        ver_ticket(db, user, ticket)
 
         resp = client.post(
             TRANSICION_ENDPOINT.format(id=ticket.id),

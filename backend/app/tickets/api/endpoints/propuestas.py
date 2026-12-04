@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.services.permisos_service import PermisosService
 from app.tickets.api.deps import get_triage_provider
+from app.tickets.api.endpoints.tickets import _check_acceso_ticket
 from app.tickets.models.ejemplo_correccion import EjemploCorreccion
 from app.tickets.models.propuesta_ia import PropuestaIA
 from app.tickets.models.ticket import Ticket
@@ -53,14 +54,14 @@ def _check_permiso(db: Session, user: Usuario, permiso: str) -> None:
         raise HTTPException(status_code=403, detail=f"Sin permiso: {permiso}")
 
 
-def _check_acceso_ticket(db: Session, user: Usuario, ticket: Ticket) -> None:
-    """Duplicated from `tickets.py::_check_acceso_ticket` per this file's
-    established duplication convention (see `_check_permiso` above)."""
-    if PermisosService(db).tiene_permiso(user, "tickets.ver"):
-        return
-    if ticket.creador_id == user.id:
-        return
-    raise HTTPException(status_code=403, detail="No tenés acceso a este ticket")
+def _check_propuestas_visibles(db: Session, user: Usuario, propuesta_ids: list[int]) -> None:
+    """A proposal belongs to a ticket: one of a ticket the user cannot open answers the same 404 as a missing proposal
+    (the ticket visibility rule, `_check_acceso_ticket`). Missing ids are left to the service's own 404."""
+    for propuesta in db.query(PropuestaIA).filter(PropuestaIA.id.in_(propuesta_ids)).all():
+        try:
+            _check_acceso_ticket(db, user, db.get(Ticket, propuesta.ticket_id))
+        except HTTPException as exc:
+            raise HTTPException(status_code=404, detail=f"Propuesta {propuesta.id} no encontrada") from exc
 
 
 @router.get("/tickets/{ticket_id}/propuestas", response_model=list[PropuestaResponse])
@@ -124,6 +125,7 @@ def confirmar_propuesta(
     `ejemplos_service.capturar_correccion` so this endpoint stays a single
     unconditional `add_task` call regardless of the flag's value."""
     _check_permiso(db, current_user, PERMISO_CONFIRMAR)
+    _check_propuestas_visibles(db, current_user, [propuesta_id])
     valor_corregido = payload.valor_corregido if payload else None
     try:
         resultado = confirmacion_service.confirmar(db, propuesta_id, current_user, valor_corregido)
@@ -160,6 +162,7 @@ def descartar_propuesta(
     nulo) y su campo admite revertirse, limpia el valor del ticket y su
     origen. Requiere: tickets.triage.confirmar"""
     _check_permiso(db, current_user, PERMISO_CONFIRMAR)
+    _check_propuestas_visibles(db, current_user, [propuesta_id])
     try:
         return confirmacion_service.descartar(db, propuesta_id, current_user)
     except PropuestaNoEncontradaError:
@@ -181,6 +184,7 @@ def confirmar_propuestas_batch(
     """Confirma varias propuestas en una sola operación atómica: todas o
     ninguna. Requiere: tickets.triage.confirmar"""
     _check_permiso(db, current_user, PERMISO_CONFIRMAR)
+    _check_propuestas_visibles(db, current_user, payload.propuesta_ids)
     try:
         return confirmacion_service.confirmar_batch(db, payload.propuesta_ids, current_user)
     except PropuestaBatchInvalidaError as exc:
@@ -216,6 +220,7 @@ async def retriggerar_triage(
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
+    _check_acceso_ticket(db, current_user, ticket)
 
     activas = (
         db.query(PropuestaIA)

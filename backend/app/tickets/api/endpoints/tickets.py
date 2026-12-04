@@ -112,16 +112,25 @@ def _check_algun_permiso(db: Session, user: Usuario, permisos: list[str]) -> Non
 
 def _check_acceso_ticket(db: Session, user: Usuario, ticket: Ticket) -> None:
     """
-    Verifica que el usuario puede acceder a un ticket.
-    - Si tiene tickets.ver → acceso a todos
-    - Si es el creador → acceso a su ticket
-    - Sino → 403
+    The user may open this ticket only if the list would show it to him: the SAME rule as `listar_tickets` and the
+    board (`_visible_tickets_filter`): tickets.admin sees all; tickets.ver its active sectores + what it created;
+    anyone else only what it created. An invisible ticket answers the same 404 as a missing one, so ids cannot be
+    probed. Every route that takes a ticket id (or a proposal or attachment of one) goes through here.
     """
-    if _tiene_permiso(db, user, "tickets.ver"):
+    filtro = _visible_tickets_filter(db, user)
+    if filtro is None:
         return
-    if ticket.creador_id == user.id:
-        return
-    raise HTTPException(status_code=403, detail="No tenés acceso a este ticket")
+    if db.query(Ticket.id).filter(Ticket.id == ticket.id, filtro).first() is None:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket.id} no encontrado")
+
+
+def _ticket_visible(db: Session, user: Usuario, ticket_id: int) -> Ticket:
+    """The ticket if it exists and the user may open it (`_check_acceso_ticket`); else 404."""
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
+    _check_acceso_ticket(db, user, ticket)
+    return ticket
 
 
 def _usuarios_asignables_query(db: Session, ticket: Ticket):
@@ -1245,6 +1254,7 @@ async def actualizar_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
 
+    _check_acceso_ticket(db, current_user, ticket)
     es_creador = ticket.creador_id == current_user.id
     puede_gestionar = _tiene_permiso(db, current_user, "tickets.gestionar")
     if not es_creador and not puede_gestionar:
@@ -1352,6 +1362,8 @@ async def cambiar_estado_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
 
+    _check_acceso_ticket(db, current_user, ticket)
+
     nuevo_estado = db.query(EstadoTicket).filter(EstadoTicket.id == transicion_data.nuevo_estado_id).first()
 
     if not nuevo_estado:
@@ -1440,6 +1452,8 @@ def listar_usuarios_asignables(
     if not ticket:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
 
+    _check_acceso_ticket(db, current_user, ticket)
+
     return _usuarios_asignables_query(db, ticket).all()
 
 
@@ -1466,6 +1480,8 @@ async def asignar_ticket(
 
     if not ticket:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
+
+    _check_acceso_ticket(db, current_user, ticket)
 
     usuario_asignar = db.query(Usuario).filter(Usuario.id == asignacion_data.usuario_id).first()
     if not usuario_asignar:
@@ -1751,6 +1767,7 @@ def descargar_adjunto(
     Requiere: tickets.ver
     """
     _check_permiso(db, current_user, "tickets.ver")
+    _ticket_visible(db, current_user, ticket_id)
 
     adjunto = (
         db.query(AdjuntoTicket).filter(AdjuntoTicket.id == adjunto_id, AdjuntoTicket.ticket_id == ticket_id).first()
@@ -1782,6 +1799,7 @@ async def eliminar_adjunto(
     Requiere: tickets.gestionar
     """
     _check_permiso(db, current_user, "tickets.gestionar")
+    _ticket_visible(db, current_user, ticket_id)
 
     adjunto = (
         db.query(AdjuntoTicket).filter(AdjuntoTicket.id == adjunto_id, AdjuntoTicket.ticket_id == ticket_id).first()

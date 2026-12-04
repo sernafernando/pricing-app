@@ -30,6 +30,7 @@ from app.tickets.models.sector import Sector
 from app.tickets.models.ticket import PrioridadTicket, Ticket
 from app.tickets.models.tipo_ticket import TipoTicket
 from app.tickets.models.workflow import EstadoTicket, TransicionEstado, Workflow
+from tests.tickets._visibilidad import ver_ticket
 
 _seq = [0]
 
@@ -191,6 +192,8 @@ class TestServiceTokenTransicionScope:
         sector = _make_sector(db)
         tipo, estado_a, estado_b = _make_workflow(db, sector, with_transicion=True)
         ticket = _make_ticket(db, sector=sector, tipo=tipo, estado=estado_a, creador=creador)
+        # agente-ia only acts on tickets it can open: its sectores (per-ticket visibility rule)
+        ver_ticket(db, agente, ticket)
 
         resp = client.post(
             f"/api/tickets/tickets/{ticket.id}/transicion",
@@ -211,6 +214,8 @@ class TestServiceTokenTransicionScope:
         sector = _make_sector(db)
         tipo, estado_a, estado_b = _make_workflow(db, sector, with_transicion=False)
         ticket = _make_ticket(db, sector=sector, tipo=tipo, estado=estado_a, creador=creador)
+        # agente-ia only acts on tickets it can open: its sectores (per-ticket visibility rule)
+        ver_ticket(db, agente, ticket)
 
         resp = client.post(
             f"/api/tickets/tickets/{ticket.id}/transicion",
@@ -281,6 +286,8 @@ class TestServiceUserCanComment:
         sector = _make_sector(db)
         tipo, estado_a, _ = _make_workflow(db, sector, with_transicion=False)
         ticket = _make_ticket(db, sector=sector, tipo=tipo, estado=estado_a, creador=creador)
+        # agente-ia only acts on tickets it can open: its sectores (per-ticket visibility rule)
+        ver_ticket(db, agente, ticket)
 
         resp = client.post(
             f"/api/tickets/tickets/{ticket.id}/comentarios",
