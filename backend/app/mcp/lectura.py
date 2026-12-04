@@ -19,6 +19,8 @@ decided.
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -45,6 +47,13 @@ class Entrada:
     # The permission(s) that open this endpoint's screen or tab in the app: any of them.
     permiso_ui: tuple[str, ...]
     strip_costs: bool = False
+    # Also needed, ALL of them: for a screen behind two gates (a panel inside a page, a tab inside a route).
+    requiere: tuple[str, ...] = ()
+    # Query values always sent and not changeable (e.g. lite=true so the endpoint makes no live external call).
+    fijos: tuple[tuple[str, Any], ...] = ()
+
+    def abre(self, permisos: frozenset[str]) -> bool:
+        return bool(set(self.permiso_ui) & permisos) and set(self.requiere) <= permisos
 
 
 # Screen permissions of Compras (Administración menu; handoffs/mcp-pricing-inventario.md §5.1).
@@ -395,6 +404,7 @@ LECTURA.update(
             "Productos y precios",
             "Obtener Datos Ml Producto",
             ("productos.ver", "ml_ops.ver"),
+            fijos=(("lite", True),),
         ),
         "productos_mercadolibre_tree": Entrada(
             "/api/productos/{item_id}/mercadolibre/tree",
@@ -435,7 +445,12 @@ LECTURA.update(
             ("productos.ver", "productos.ver_tienda"),
         ),
         "productos_marcas_visibles": Entrada(
-            "/api/marcas-visibles", "Productos y precios", "Listar Marcas Visibles", ("admin.ver_panel",)
+            # Admin page (admin.ver_panel, App.jsx:144) > Marcas visibles panel (backend admin.marcas_visibles).
+            "/api/marcas-visibles",
+            "Productos y precios",
+            "Listar Marcas Visibles",
+            ("admin.marcas_visibles",),
+            requiere=("admin.ver_panel",),
         ),
         "productos_tiendas_oficiales": Entrada(
             "/api/tiendas-oficiales",
@@ -482,9 +497,6 @@ LECTURA.update(
             "Get Producto Propio",
             ("productos.ver", "ml_ops.ver"),
         ),
-        "productos_pxq_live": Entrada(
-            "/api/pxq/{item_id}/live", "Productos y precios", "Obtener Estado Live Pxq", ("pxq.ver",)
-        ),
     }
 )
 
@@ -497,7 +509,7 @@ class LecturaTool(tools.BuiltTool):
 
 def codigos() -> frozenset[str]:
     """Every screen permission the allowlist names, plus the cost one: what a call needs to know about the user."""
-    return frozenset(c for e in LECTURA.values() for c in e.permiso_ui) | {PERMISO_VER_COSTOS}
+    return frozenset(c for e in LECTURA.values() for c in (*e.permiso_ui, *e.requiere)) | {PERMISO_VER_COSTOS}
 
 
 def _tool(
@@ -515,9 +527,21 @@ def _tool(
     )
 
 
+def _con_fijos(lector: tools.BuiltTool, fijos: tuple[tuple[str, Any], ...]) -> tools.BuiltTool:
+    if not fijos:
+        return lector
+    schema = copy.deepcopy(lector.input_schema)
+    for nombre, valor in fijos:
+        schema["properties"][nombre] = {"const": valor, "description": "Fixed by the MCP."}
+    return dataclasses.replace(lector, input_schema=schema, validator=Draft202012Validator(schema))
+
+
 def build(openapi: dict[str, Any]) -> dict[str, LecturaTool]:
     lectores = {
-        clave: tools.build_tool(openapi, tools.ToolSpec(clave, e.path, clave, e.descripcion, strip_costs=e.strip_costs))
+        clave: _con_fijos(
+            tools.build_tool(openapi, tools.ToolSpec(clave, e.path, clave, e.descripcion, strip_costs=e.strip_costs)),
+            e.fijos,
+        )
         for clave, e in LECTURA.items()
     }
     modulos = sorted({e.modulo for e in LECTURA.values()})
@@ -579,7 +603,7 @@ async def run(tool: LecturaTool, arguments: dict[str, Any], username: str, permi
             }
             for clave, e in sorted(LECTURA.items())
             if clave in tool.lectores
-            and set(e.permiso_ui) & permisos
+            and e.abre(permisos)
             and (not modulo or e.modulo == modulo)
             and (not buscar or buscar in f"{clave} {e.modulo} {e.descripcion}".casefold())
         ]
@@ -588,8 +612,8 @@ async def run(tool: LecturaTool, arguments: dict[str, Any], username: str, permi
     entrada, lector = LECTURA.get(clave), tool.lectores.get(clave)
     if entrada is None or lector is None:
         raise tools.ToolCallError(f"Argumentos inválidos: consulta desconocida '{clave}'; usá {CATALOGO}")
-    if not set(entrada.permiso_ui) & permisos:
-        raise tools.ToolCallError(
-            f"Sin permiso: esta consulta es de una pantalla que pide {' o '.join(entrada.permiso_ui)}", status="denied"
-        )
-    return await tools.run_tool(lector, args.get("argumentos") or {}, username, PERMISO_VER_COSTOS in permisos)
+    if not entrada.abre(permisos):
+        pide = " o ".join(entrada.permiso_ui) + "".join(f" y {c}" for c in entrada.requiere)
+        raise tools.ToolCallError(f"Sin permiso: esta consulta es de una pantalla que pide {pide}", status="denied")
+    argumentos = {**dict(entrada.fijos), **(args.get("argumentos") or {})}
+    return await tools.run_tool(lector, argumentos, username, PERMISO_VER_COSTOS in permisos)
