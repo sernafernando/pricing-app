@@ -24,7 +24,7 @@ load_dotenv(dotenv_path=env_path)
 
 from datetime import datetime, date, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
@@ -251,7 +251,7 @@ def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
     return filas_ventas_fuera_ml(db, obtener_lineas_fuera_ml(db, from_date, to_date, transacciones))
 
 
-def es_servicio(row) -> bool:
+def es_servicio(row: Any) -> bool:
     """The row is a GBP Servicios line (a discount or shipping item, not a combo): it has no product cost."""
     return bool(getattr(row, "es_servicio", False)) and not getattr(row, "es_combo", False)
 

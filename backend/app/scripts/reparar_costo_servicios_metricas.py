@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Callable, Iterable, Optional, Sequence
 
 backend_dir = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_dir))
@@ -98,7 +98,7 @@ class ResumenItem:
     ganancia_despues: Decimal
 
 
-def _suma(valores) -> Decimal:
+def _suma(valores: Iterable[Optional[Decimal]]) -> Decimal:
     return sum((v for v in valores if v is not None), _CERO)
 
 
