@@ -586,6 +586,11 @@ def obtener_rentabilidad_fuera(
             return (float(offset.porcentaje or 0) / 100) * costo_total
         return float(offset.monto or 0)
 
+    # A seller who sees only their own sales gets a card's offset on their own units and cost too, never on the other
+    # sellers' volume of the same brand/category/product (S2).
+    alcance_offset_params: dict = {}
+    alcance_offset = y_alcance(sm_alcance, alcance_offset_params)
+
     def obtener_ventas_periodo_offset_fuera(offset, filtro_sql_extra="", filtro_params=None):
         """
         Obtiene cantidad y costo de ventas FUERA de ML para un offset,
@@ -609,13 +614,14 @@ def obtener_rentabilidad_fuera(
         FROM ventas_fuera_ml_metricas
         WHERE fecha_venta >= :periodo_inicio AND fecha_venta < :periodo_fin
             AND agregado_no_cuadra_at IS NULL
-            {filtro_sql_extra}
+            {filtro_sql_extra}{alcance_offset}
             AND {metrica_presente("ventas_fuera_ml_metricas")}
         """
 
         params = {"periodo_inicio": periodo_inicio.date().isoformat(), "periodo_fin": fecha_hasta_dt.date().isoformat()}
         if filtro_params:
             params.update(filtro_params)
+        params.update(alcance_offset_params)
 
         result = db.execute(text(query_ventas), params).first()
 

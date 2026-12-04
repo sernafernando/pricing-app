@@ -79,3 +79,38 @@ def test_the_see_all_permission_sees_every_seller(db, client, admin_auth_headers
     cards = client.get("/api/rentabilidad-fuera", params=PERIOD, headers=admin_auth_headers)
     assert cards.status_code == 200, cards.text
     assert {c["nombre"] for c in cards.json()["cards"]} == {"Marca Uno", "Marca Dos"}
+
+
+def test_a_sellers_offset_counts_only_their_own_units(
+    db, client, admin_user, admin_auth_headers, rol_admin, grant_permiso, offset_ganancia_factory
+) -> None:
+    """A per-unit brand offset on the card of a seller who sees only their own sales counts only their units, never
+    the other sellers' volume of the same brand."""
+    _seed(db)
+    db.add(
+        VentaFueraMLMetrica(
+            it_transaction=900,
+            fecha_venta=SOLD_AT,
+            item_id=500,
+            codigo="R0",
+            descripcion="Producto Marca Uno",
+            cantidad=Decimal("3"),
+            monto_total=Decimal("30"),
+            costo_total=Decimal("15"),
+            signo=1,
+            marca="Marca Uno",
+            categoria="Impresoras",
+            sm_id=2,
+            vendedor="Vendedor 2",
+        )
+    )
+    offset_ganancia_factory(marca="Marca Uno", tipo_offset="monto_por_unidad", monto=10.0, aplica_fuera=True)
+    grant_permiso(rol_admin, "ventas_fuera.ver_ganancia")
+    admin_user.sm_id = 1
+    db.flush()
+
+    cards = client.get("/api/rentabilidad-fuera", params=PERIOD, headers=admin_auth_headers)
+
+    assert cards.status_code == 200, cards.text
+    (uno,) = [c for c in cards.json()["cards"] if c["nombre"] == "Marca Uno"]
+    assert uno["offset_total"] == 10.0

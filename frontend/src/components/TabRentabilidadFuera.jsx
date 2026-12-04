@@ -223,6 +223,13 @@ export default function TabRentabilidadFuera({
     return `${day}/${month}/${year}`;
   };
 
+  // Whether a card (or the totals) shows its offsets: by its amount with ver_ganancia; without it the amount comes
+  // blank, so a markup c/offset that differs from the plain one is what tells a ver_markup user there is an offset.
+  const muestraOffset = (c) =>
+    puedeVerGanancia
+      ? c.offset_total != null && c.offset_total !== 0
+      : puedeVerMarkup && c.markup_con_offset != null && c.markup_con_offset !== c.markup_promedio;
+
   const getMarkupColor = (markup) => {
     // A hidden or unknown markup (***, "Sin costo") is not a bad one: no colour.
     if (!puedeVerMarkup || markup === null || markup === undefined) return undefined;
@@ -618,11 +625,11 @@ export default function TabRentabilidadFuera({
                   {(puedeVerMarkup ? conCosto(rentabilidad.totales.markup_promedio, formatPercent) : OCULTO)}
                 </span>
               </div>
-              {puedeVerGanancia && rentabilidad.totales.offset_total != null && rentabilidad.totales.offset_total !== 0 && (
+              {muestraOffset(rentabilidad.totales) && (
                 <>
                   <div className={styles.totalItem}>
                     <span className={styles.totalLabel}>Offsets</span>
-                    <span className={styles.totalValor} style={{ color: rentabilidad.totales.offset_total < 0 ? 'var(--color-red)' : '#3b82f6' }}>
+                    <span className={styles.totalValor} style={{ color: !puedeVerGanancia ? undefined : rentabilidad.totales.offset_total < 0 ? 'var(--color-red)' : '#3b82f6' }}>
                       {puedeVerGanancia ? formatMoney(rentabilidad.totales.offset_total) : OCULTO}
                     </span>
                   </div>
@@ -686,11 +693,11 @@ export default function TabRentabilidadFuera({
                   {card.ventas_sin_costo > 0 && (
                     <div className={styles.notaSinCosto}>{notaSinCosto(card.ventas_sin_costo)}</div>
                   )}
-                  {puedeVerGanancia && card.offset_total != null && card.offset_total !== 0 && (
+                  {muestraOffset(card) && (
                     <>
                       <div className={styles.cardMetricaOffset}>
                         <span>Offset:</span>
-                        <span style={{ color: card.offset_total < 0 ? 'var(--color-red)' : '#3b82f6' }}>{puedeVerGanancia ? formatMoney(card.offset_total) : OCULTO}</span>
+                        <span style={{ color: !puedeVerGanancia ? undefined : card.offset_total < 0 ? 'var(--color-red)' : '#3b82f6' }}>{puedeVerGanancia ? formatMoney(card.offset_total) : OCULTO}</span>
                       </div>
                       <div className={styles.cardMetricaOffset}>
                         <span>Markup c/Off:</span>

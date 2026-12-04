@@ -149,4 +149,28 @@ describe('TabRentabilidadFuera with a figure permission missing', () => {
 
     expect(within(acme).queryByText('Offset:')).toBeNull();
   });
+
+  it('with ver_markup but not ver_ganancia the markup c/offset stays and the offset amount is ***', async () => {
+    const sinGanancia = { ganancia: null, ganancia_con_offset: null, offset_total: null };
+    const conOffset = (c) => (c.nombre === 'ACME' ? { ...c, ...sinGanancia, markup_con_offset: 80 } : { ...c, ...sinGanancia });
+    vi.mocked(api.get).mockImplementation((url) =>
+      Promise.resolve({
+        data: url.endsWith('/filtros')
+          ? { marcas: [], categorias: [], subcategorias: [] }
+          : { ...RESPUESTA, cards: RESPUESTA.cards.map(conOffset) },
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <TabRentabilidadFuera fechaDesde="2026-01-01" fechaHasta="2026-01-31" puedeVerGanancia={false} />
+      </MemoryRouter>,
+    );
+    const acme = await cardDe('ACME');
+    const full = await cardDe('FULL');
+
+    expect(within(acme).getByText('Markup c/Off:')).toBeTruthy();
+    expect(texto(acme)).toContain('80.00%');
+    expect(within(acme).getByText('Offset:').nextSibling.textContent).toBe('***');
+    expect(within(full).queryByText('Markup c/Off:')).toBeNull();
+  });
 });
