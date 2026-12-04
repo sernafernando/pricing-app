@@ -1,0 +1,619 @@
+"""Generic read access to the whole Pricing app (handoffs/mcp-pricing-inventario.md §3, option C).
+
+Two tools on top of the curated ones:
+- `pricing_catalogo` lists the allowlisted GET endpoints the connected user can open, with their parameters;
+- `pricing_consultar` runs one of them.
+
+Each allowlist entry (`LECTURA`) is a reviewed GET endpoint plus the permission that opens its screen in the app
+(`permiso_ui`, any of them). The rules:
+1. Never weaker than the screen. Without `permiso_ui` the call is denied BEFORE the app is called. With it, the real
+   endpoint runs in process as the user (`tools.run_tool` over the loopback), so its own checks, PM scope and masking
+   still apply.
+2. Only allowlisted endpoints, by key: never a free path. Arguments are exactly the endpoint's OpenAPI parameters;
+   paging is capped, costs are dropped like the curated tools (`strip_costs`), and answers are bounded (`tools.fit`).
+3. GET only. Nothing here can change data.
+
+Modules not reviewed yet are in `lectura_pendientes.PENDIENTES`. tests/mcp/test_mcp_lectura.py keeps every /api GET
+decided.
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from jsonschema import Draft202012Validator
+
+from app.mcp import tools
+from app.mcp.lectura_pendientes import PENDIENTES
+
+__all__ = ["CATALOGO", "CONSULTAR", "Entrada", "LECTURA", "NAMES", "PENDIENTES", "build", "codigos", "run"]
+
+CATALOGO = "pricing_catalogo"
+CONSULTAR = "pricing_consultar"
+NAMES = frozenset({CATALOGO, CONSULTAR})
+PERMISO_VER_COSTOS = "productos.ver_costos"
+CODIGO = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
+
+
+@dataclass(frozen=True)
+class Entrada:
+    path: str
+    modulo: str
+    descripcion: str
+    # The permission(s) that open this endpoint's screen or tab in the app: any of them.
+    permiso_ui: tuple[str, ...]
+    strip_costs: bool = False
+    # Also needed, ALL of them: for a screen behind two gates (a panel inside a page, a tab inside a route).
+    requiere: tuple[str, ...] = ()
+    # Query values always sent and not changeable (e.g. lite=true so the endpoint makes no live external call).
+    fijos: tuple[tuple[str, Any], ...] = ()
+
+    def abre(self, permisos: frozenset[str]) -> bool:
+        return bool(set(self.permiso_ui) & permisos) and set(self.requiere) <= permisos
+
+
+# Screen permissions of Compras (Administración menu; handoffs/mcp-pricing-inventario.md §5.1).
+_VER_OC = ("administracion.ver_ordenes_compra",)
+_GESTIONAR_OC = ("administracion.gestionar_ordenes_compra",)
+_CC = ("administracion.ver_cuentas_corrientes",)
+_DEPOSITO = ("deposito.recibir_mercaderia",)
+_PEDIDOS = (*_VER_OC, *_DEPOSITO)
+_CHEQUES = ("tesoreria.gestionar_cheques",)
+_PAPELERA = ("administracion.eliminar_compras_basura",)
+_PROVEEDORES = ("administracion.ver_proveedores", *_VER_OC, *_GESTIONAR_OC)
+_C = "/api/administracion/compras"
+_P = "/api/administracion/proveedores"
+
+
+def _compras(path: str, descripcion: str, permiso_ui: tuple[str, ...]) -> Entrada:
+    return Entrada(path, "Compras", descripcion, permiso_ui)
+
+
+# Reviewed endpoints, by key. Each module's slice adds its entries and removes its prefix from PENDIENTES.
+LECTURA: dict[str, Entrada] = {
+    # Pedidos (purchase orders)
+    "compras_pedidos": _compras(f"{_C}/pedidos", "Purchase orders, paginated, with balances and FX", _PEDIDOS),
+    "compras_pedidos_pendientes_pago": _compras(
+        f"{_C}/pedidos/pendientes-pago", "Approved or partly paid orders with a balance to pay", _VER_OC
+    ),
+    "compras_pedido": _compras(f"{_C}/pedidos/{{pedido_id}}", "One order: detail, balance, FX variance", _VER_OC),
+    "compras_pedido_adjuntos": _compras(f"{_C}/pedidos/{{pedido_id}}/adjuntos", "Attachments of an order", _VER_OC),
+    "compras_pedido_eventos": _compras(f"{_C}/pedidos/{{pedido_id}}/eventos", "Event log of an order", _VER_OC),
+    "compras_pedido_documentos_erp": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/documentos-erp-imputados", "ERP documents applied to an order", _VER_OC
+    ),
+    "compras_pedido_facturas_candidatas": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/facturas-candidatas", "ERP invoices that could match an order", _GESTIONAR_OC
+    ),
+    "compras_pedido_oc_candidatas": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/oc-candidatas", "ERP purchase orders that could match an order", _GESTIONAR_OC
+    ),
+    "compras_pedido_orden_compra": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/orden-compra/detalle",
+        "Lines per depot of an order's ERP purchase order",
+        _GESTIONAR_OC,
+    ),
+    "compras_pedido_recepcion_saldos": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/recepcion/saldos", "Reception: what is still to arrive per line", _DEPOSITO
+    ),
+    "compras_pedido_recepcion_progreso": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/recepcion/arribo-progreso", "Reception: arrival progress", _DEPOSITO
+    ),
+    "compras_pedido_recepcion_eventos": _compras(
+        f"{_C}/pedidos/{{pedido_id}}/recepcion/eventos", "Reception: event log", _DEPOSITO
+    ),
+    # Órdenes de pago
+    "compras_ordenes_pago": _compras(f"{_C}/ordenes-pago", "Payment orders, paginated", _VER_OC),
+    "compras_orden_pago": _compras(f"{_C}/ordenes-pago/{{op_id}}", "One payment order", _VER_OC),
+    "compras_orden_pago_adjuntos": _compras(
+        f"{_C}/ordenes-pago/{{op_id}}/adjuntos", "Attachments of a payment order", _VER_OC
+    ),
+    # Notas de crédito locales
+    "compras_ncs": _compras(f"{_C}/ncs-locales", "Local credit notes, paginated", _VER_OC),
+    "compras_ncs_disponibles": _compras(
+        f"{_C}/ncs-locales/disponibles", "Local credit notes with balance available", _VER_OC
+    ),
+    "compras_nc": _compras(f"{_C}/ncs-locales/{{nc_id}}", "One local credit note", _VER_OC),
+    "compras_nc_adjuntos": _compras(f"{_C}/ncs-locales/{{nc_id}}/adjuntos", "Attachments of a credit note", _VER_OC),
+    "compras_nc_eventos": _compras(f"{_C}/ncs-locales/{{nc_id}}/eventos", "Event log of a credit note", _VER_OC),
+    "compras_nc_candidatas_erp": _compras(
+        f"{_C}/ncs-locales/{{nc_id}}/candidatas-erp", "ERP credit notes that could match a local one", _GESTIONAR_OC
+    ),
+    "compras_imputaciones": _compras(f"{_C}/imputaciones", "Applications of payments and notes, paginated", _VER_OC),
+    # Cuentas corrientes de proveedores y reconciliación
+    "compras_cc_proveedor": _compras(
+        f"{_C}/cc-proveedor/{{proveedor_id}}", "Supplier account: movements and balance", _CC
+    ),
+    "compras_cc_proveedor_por_pedido": _compras(
+        f"{_C}/cc-proveedor/{{proveedor_id}}/por-pedido", "Supplier account balance per order", _CC
+    ),
+    "compras_cc_proveedor_facturas_erp": _compras(
+        f"{_C}/cc-proveedor/{{proveedor_id}}/facturas-erp-vigentes",
+        "Open ERP purchase invoices of a supplier",
+        _GESTIONAR_OC,
+    ),
+    "compras_proveedor_dinero_a_cuenta": _compras(
+        f"{_C}/proveedores/{{proveedor_id}}/dinero-a-cuenta", "Money paid on account to a supplier", _CC
+    ),
+    "compras_proveedor_saldo_a_favor": _compras(
+        f"{_C}/proveedores/{{proveedor_id}}/saldo-a-favor-breakdown", "Breakdown of a supplier's credit balance", _CC
+    ),
+    "compras_reconciliacion": _compras(f"{_C}/reconciliacion", "Reconciliation runs with the ERP", _CC),
+    "compras_reconciliacion_metricas": _compras(f"{_C}/reconciliacion/metricas", "Reconciliation metrics", _CC),
+    # OC Match, catálogo de documentos, papelera, listas
+    "compras_oc_match_jobs": _compras(f"{_C}/oc-match/jobs", "OC Match jobs, paginated", _VER_OC),
+    "compras_oc_match_job": _compras(f"{_C}/oc-match/jobs/{{job_id}}", "One OC Match job and its result", _VER_OC),
+    "compras_documentos": _compras(f"{_C}/sale-documents", "Catalog of ERP document types (Catálogo SD)", _VER_OC),
+    "compras_documentos_faltantes": _compras(
+        f"{_C}/sale-documents/faltantes", "ERP document types missing from the catalog", _GESTIONAR_OC
+    ),
+    "compras_papelera": _compras(f"{_C}/papelera", "Deleted orders and payment orders (trash), paginated", _PAPELERA),
+    "compras_papelera_item": _compras(
+        f"{_C}/papelera/{{papelera_id}}", "One deleted record with its snapshot", _PAPELERA
+    ),
+    "compras_usuarios_creado_por": _compras(
+        f"{_C}/usuarios-filtro-creado-por", "Users that created orders (filter list)", _PEDIDOS
+    ),
+    "compras_usuarios_responsable_faltantes": _compras(
+        f"{_C}/usuarios-responsable-faltantes", "Users that can be responsible for missing items", _DEPOSITO
+    ),
+    # Cheques (only with the Cheques tab permission)
+    "cheques_chequeras": _compras("/api/administracion/cheques/chequeras", "Cheque books, paginated", _CHEQUES),
+    "cheques_lista": _compras("/api/administracion/cheques/cheques", "Cheques, paginated", _CHEQUES),
+    "cheques_reporte": _compras("/api/administracion/cheques/cheques/reporte", "Cheques report", _CHEQUES),
+    "cheques_cheque": _compras("/api/administracion/cheques/cheques/{cheque_id}", "One cheque", _CHEQUES),
+    # Proveedores page
+    "proveedores": _compras(_P, "Suppliers, paginated", _PROVEEDORES),
+    "proveedores_por_marca": _compras(f"{_P}/buscar-por-marca", "Suppliers of a brand", _PROVEEDORES),
+    "proveedor": _compras(f"{_P}/{{proveedor_id}}", "One supplier with its tax summary", _PROVEEDORES),
+    "proveedor_datos_fiscales": _compras(f"{_P}/{{proveedor_id}}/datos-fiscales", "Supplier tax data", _PROVEEDORES),
+    "proveedor_direcciones": _compras(f"{_P}/{{proveedor_id}}/direcciones", "Supplier addresses", _PROVEEDORES),
+    "proveedor_bancos": _compras(f"{_P}/{{proveedor_id}}/bancos", "Supplier bank accounts", _PROVEEDORES),
+    "proveedor_contactos": _compras(f"{_P}/{{proveedor_id}}/contactos", "Supplier contacts", _PROVEEDORES),
+    "proveedor_marcas": _compras(f"{_P}/{{proveedor_id}}/marcas", "Brands of a supplier", _PROVEEDORES),
+    "impuestos": _compras("/api/administracion/impuestos", "Tax types used by suppliers", _PROVEEDORES),
+    "impuesto": _compras("/api/administracion/impuestos/{impuesto_id}", "One tax type", _PROVEEDORES),
+}
+
+
+# Productos y precios (handoffs/mcp-pricing-inventario.md Appendix A; screen permissions from App.jsx and tabs).
+LECTURA.update(
+    {
+        "productos_calculos": Entrada(
+            "/api/calculos", "Productos y precios", "Listar Calculos", ("reportes.ver_calculadora",), strip_costs=True
+        ),
+        "productos_calculos_item": Entrada(
+            "/api/calculos/{calculo_id}",
+            "Productos y precios",
+            "Obtener Calculo",
+            ("reportes.ver_calculadora",),
+            strip_costs=True,
+        ),
+        "productos_config_operaciones_actividad": Entrada(
+            "/api/config-operaciones/actividad",
+            "Productos y precios",
+            "Listar actividad de operadores",
+            ("envios_flex.config",),
+        ),
+        "productos_config_operaciones_costos": Entrada(
+            "/api/config-operaciones/costos",
+            "Productos y precios",
+            "Listar costos vigentes por logística × cordón",
+            ("envios_flex.config",),
+        ),
+        "productos_config_operaciones_costos_historial": Entrada(
+            "/api/config-operaciones/costos/historial",
+            "Productos y precios",
+            "Historial de costos de envío",
+            ("envios_flex.config",),
+        ),
+        "productos_config_operaciones_lluvia_offset": Entrada(
+            "/api/config-operaciones/lluvia-offset",
+            "Productos y precios",
+            "Obtener configuración de offset por lluvia",
+            ("envios_flex.config",),
+        ),
+        "productos_config_operaciones_operadores": Entrada(
+            "/api/config-operaciones/operadores", "Productos y precios", "Listar operadores", ("envios_flex.config",)
+        ),
+        "productos_config_operaciones_tabs": Entrada(
+            "/api/config-operaciones/tabs", "Productos y precios", "Listar config de tabs", ("envios_flex.config",)
+        ),
+        "productos_impuestos_venta": Entrada(
+            "/api/impuestos-venta", "Productos y precios", "Listar Impuestos Venta", ("ml_ops.ver",)
+        ),
+        "productos_varios_venta_pct": Entrada(
+            "/api/varios-venta-pct", "Productos y precios", "Listar Varios Venta Pct", ("ml_ops.ver",)
+        ),
+        "productos_varios_venta_pct_actual": Entrada(
+            "/api/varios-venta-pct/actual", "Productos y precios", "Obtener Varios Venta Pct Actual", ("ml_ops.ver",)
+        ),
+        "productos_pricing_constants": Entrada(
+            "/api/pricing-constants", "Productos y precios", "Listar Pricing Constants", ("admin.ver_panel",)
+        ),
+        "productos_pricing_constants_actual": Entrada(
+            "/api/pricing-constants/actual",
+            "Productos y precios",
+            "Obtener Pricing Constants Actual",
+            ("admin.ver_panel", "ventas_fuera.ver_dashboard", "ventas_fuera.ver_metricas_pdf"),
+        ),
+        "productos_items_sin_mla_anomalias_vinculadas": Entrada(
+            "/api/items-sin-mla/anomalias-vinculadas",
+            "Productos y precios",
+            "Get Anomalias Vinculadas",
+            ("admin.ver_anomalias_vinculadas",),
+        ),
+        "productos_items_sin_mla_comparacion_baneados": Entrada(
+            "/api/items-sin-mla/comparacion-baneados",
+            "Productos y precios",
+            "Get Comparacion Baneados",
+            ("admin.gestionar_comparacion_banlist",),
+        ),
+        "productos_items_sin_mla_comparacion_listas": Entrada(
+            "/api/items-sin-mla/comparacion-listas",
+            "Productos y precios",
+            "Get Comparacion Listas",
+            ("admin.ver_comparacion_listas_ml",),
+        ),
+        "productos_items_sin_mla_items_baneados": Entrada(
+            "/api/items-sin-mla/items-baneados",
+            "Productos y precios",
+            "Get Items Baneados",
+            ("admin.gestionar_items_sin_mla_banlist",),
+        ),
+        "productos_items_sin_mla_items_sin_mla": Entrada(
+            "/api/items-sin-mla/items-sin-mla", "Productos y precios", "Get Items Sin Mla", ("admin.ver_items_sin_mla",)
+        ),
+        "productos_items_sin_mla_listas_precios": Entrada(
+            "/api/items-sin-mla/listas-precios",
+            "Productos y precios",
+            "Get Listas Precios",
+            ("admin.ver_items_sin_mla",),
+        ),
+        "productos_items_sin_mla_marcas": Entrada(
+            "/api/items-sin-mla/marcas", "Productos y precios", "Get Marcas Sin Mla", ("admin.ver_items_sin_mla",)
+        ),
+        "productos_items_sin_mla_tiendas_oficiales": Entrada(
+            "/api/items-sin-mla/tiendas-oficiales",
+            "Productos y precios",
+            "Get Tiendas Oficiales",
+            ("admin.ver_items_sin_mla",),
+        ),
+        "productos_marcas_pm": Entrada(
+            "/api/marcas-pm", "Productos y precios", "Listar Marcas Pm", ("admin.gestionar_pms",)
+        ),
+        "productos_marcas_pm_categorias_disponibles": Entrada(
+            "/api/marcas-pm/categorias-disponibles",
+            "Productos y precios",
+            "Categorias Disponibles Por Marca",
+            ("admin.gestionar_pms",),
+        ),
+        "productos_pms_marcas": Entrada(
+            "/api/pms/marcas",
+            "Productos y precios",
+            "Obtener Marcas Por Pms",
+            ("productos.ver", "productos.ver_tienda"),
+        ),
+        "productos_pms_subcategorias": Entrada(
+            "/api/pms/subcategorias",
+            "Productos y precios",
+            "Obtener Subcategorias Por Pms",
+            ("productos.ver", "productos.ver_tienda"),
+        ),
+        "productos_markups_tienda_brands": Entrada(
+            "/api/markups-tienda/brands",
+            "Productos y precios",
+            "Listar Brands Con Markups",
+            ("productos.gestionar_markups_tienda",),
+        ),
+        "productos_markups_tienda_config": Entrada(
+            "/api/markups-tienda/config",
+            "Productos y precios",
+            "Obtener Config Tienda",
+            ("productos.gestionar_markups_tienda",),
+        ),
+        "productos_markups_tienda_config_item": Entrada(
+            "/api/markups-tienda/config/{clave}",
+            "Productos y precios",
+            "Obtener Config Valor",
+            ("productos.gestionar_markups_tienda",),
+        ),
+        "productos_markups_tienda_productos": Entrada(
+            "/api/markups-tienda/productos",
+            "Productos y precios",
+            "Listar Productos Con Markup",
+            ("productos.gestionar_markups_tienda",),
+        ),
+        "productos_markups_tienda_stats": Entrada(
+            "/api/markups-tienda/stats",
+            "Productos y precios",
+            "Obtener Estadisticas Markups",
+            ("productos.gestionar_markups_tienda",),
+        ),
+        "productos_mla_banlist": Entrada(
+            "/api/mla-banlist", "Productos y precios", "Listar Banlist", ("admin.gestionar_mla_banlist",)
+        ),
+        "productos_mla_banlist_check": Entrada(
+            "/api/mla-banlist/check/{mla}",
+            "Productos y precios",
+            "Verificar Mla Baneado",
+            ("admin.gestionar_mla_banlist",),
+        ),
+        "producto_banlist": Entrada(
+            "/api/producto-banlist", "Productos y precios", "Listar Banlist", ("admin.gestionar_mla_banlist",)
+        ),
+        "productos_buscar_productos_erp": Entrada(
+            "/api/buscar-productos-erp",
+            "Productos y precios",
+            "Buscar Productos Erp",
+            ("productos.gestionar_markups_tienda", "ventas_fuera.ver_dashboard", "ventas_fuera.ver_metricas_pdf"),
+            strip_costs=True,
+        ),
+        "productos_tipo_cambio_hoy": Entrada(
+            "/api/tipo-cambio-hoy", "Productos y precios", "Obtener Tipo Cambio", ("productos.ver",)
+        ),
+        "productos_precios_calcular_markup": Entrada(
+            "/api/precios/calcular-markup",
+            "Productos y precios",
+            "Calcular Markup Get",
+            ("productos.ver", "ml_ops.ver"),
+            strip_costs=True,
+        ),
+        "productos_produccion_banlist": Entrada(
+            "/api/produccion-banlist", "Productos y precios", "Obtener Banlist", ("ordenes.ver_preparacion",)
+        ),
+        "productos_produccion_prearmado": Entrada(
+            "/api/produccion-prearmado", "Productos y precios", "Obtener Prearmados", ("ordenes.ver_preparacion",)
+        ),
+        "productos": Entrada(
+            "/api/productos",
+            "Productos y precios",
+            "Listar Productos",
+            ("productos.ver", "ml_ops.ver"),
+            strip_costs=True,
+        ),
+        "productos_tienda": Entrada(
+            "/api/productos/tienda",
+            "Productos y precios",
+            "Listar Productos Tienda",
+            ("productos.ver_tienda",),
+            strip_costs=True,
+        ),
+        "productos_item": Entrada(
+            "/api/productos/{item_id}", "Productos y precios", "Obtener Producto", ("productos.ver",), strip_costs=True
+        ),
+        "productos_pricing_stored": Entrada(
+            "/api/productos/{item_id}/pricing-stored",
+            "Productos y precios",
+            "Obtener Precio Stored",
+            ("reportes.ver_notificaciones",),
+            strip_costs=True,
+        ),
+        "productos_ofertas_vigentes": Entrada(
+            "/api/productos/{item_id}/ofertas-vigentes",
+            "Productos y precios",
+            "Obtener Ofertas Vigentes",
+            ("productos.ver",),
+        ),
+        "productos_mercadolibre": Entrada(
+            "/api/productos/{item_id}/mercadolibre",
+            "Productos y precios",
+            "Obtener Datos Ml Producto",
+            ("productos.ver", "ml_ops.ver"),
+            fijos=(("lite", True),),
+        ),
+        "productos_mercadolibre_tree": Entrada(
+            "/api/productos/{item_id}/mercadolibre/tree",
+            "Productos y precios",
+            "Obtener Arbol Ml Producto",
+            ("productos.ver", "ml_ops.ver"),
+        ),
+        "productos_costo_si_override": Entrada(
+            "/api/productos/{item_id}/costo-si-override",
+            "Productos y precios",
+            "Leer",
+            ("productos.ver",),
+            strip_costs=True,
+        ),
+        "productos_categorias": Entrada(
+            "/api/categorias",
+            "Productos y precios",
+            "Listar Categorias",
+            ("productos.ver", "ml_ops.ver", "productos.ver_tienda"),
+        ),
+        "productos_marcas": Entrada(
+            "/api/marcas",
+            "Productos y precios",
+            "Listar Marcas",
+            ("productos.ver", "ml_ops.ver", "productos.ver_tienda"),
+        ),
+        "productos_subcategorias": Entrada(
+            "/api/subcategorias",
+            "Productos y precios",
+            "Listar Subcategorias",
+            ("productos.ver", "ml_ops.ver", "productos.ver_tienda"),
+        ),
+        "productos_stats": Entrada("/api/stats", "Productos y precios", "Obtener Estadisticas", ("admin.sincronizar",)),
+        "productos_stats_dinamicos": Entrada(
+            "/api/stats-dinamicos",
+            "Productos y precios",
+            "Obtener Stats Dinamicos",
+            ("productos.ver", "productos.ver_tienda"),
+        ),
+        "productos_marcas_visibles": Entrada(
+            # Admin page (admin.ver_panel, App.jsx:144) > Marcas visibles panel (backend admin.marcas_visibles).
+            "/api/marcas-visibles",
+            "Productos y precios",
+            "Listar Marcas Visibles",
+            ("admin.marcas_visibles",),
+            requiere=("admin.ver_panel",),
+        ),
+        "productos_tiendas_oficiales": Entrada(
+            "/api/tiendas-oficiales",
+            "Productos y precios",
+            "Listar Tiendas Oficiales",
+            ("admin.ver_panel", "productos.ver", "ml_ops.ver"),
+        ),
+        "productos_ml_item_overrides": Entrada(
+            "/api/ml-item-overrides/{item_id}", "Productos y precios", "Get Override", ("productos.ver", "ml_ops.ver")
+        ),
+        "producto_categorias": Entrada("/api/producto-categorias", "Productos y precios", "Listar", ("productos.ver",)),
+        "producto_categorias_tn_categorias": Entrada(
+            "/api/producto-categorias/tn-categorias", "Productos y precios", "Listar Tn", ("productos.ver",)
+        ),
+        "producto_marcas": Entrada("/api/producto-marcas", "Productos y precios", "Listar", ("productos.ver",)),
+        "producto_specs": Entrada("/api/producto-specs", "Productos y precios", "Listar", ("productos.ver",)),
+        "producto_specs_campos": Entrada(
+            "/api/producto-specs/campos", "Productos y precios", "Listar Campos", ("productos.ver",)
+        ),
+        "producto_specs_item": Entrada(
+            "/api/producto-specs/{item_id}", "Productos y precios", "Leer", ("productos.ver",)
+        ),
+        "producto_specs_marcas": Entrada(
+            "/api/producto-specs/marcas", "Productos y precios", "Listar Marcas", ("productos.ver",)
+        ),
+        "producto_specs_valores": Entrada(
+            "/api/producto-specs/valores/{campo}", "Productos y precios", "Listar Valores", ("productos.ver",)
+        ),
+        "producto_tn_vinculos": Entrada(
+            "/api/producto-tn-vinculos/{item_id}", "Productos y precios", "Leer", ("productos.ver",)
+        ),
+        "producto_tn_vinculos_candidatos": Entrada(
+            "/api/producto-tn-vinculos/{item_id}/candidatos", "Productos y precios", "Candidatos", ("productos.ver",)
+        ),
+        "productos_propios_maestro": Entrada(
+            "/api/productos-propios/maestro", "Productos y precios", "Listar Maestro", ("productos.ver",)
+        ),
+        "productos_propios_maestro_item": Entrada(
+            "/api/productos-propios/{item_id}/maestro", "Productos y precios", "Get Maestro", ("productos.ver",)
+        ),
+        "productos_propios": Entrada(
+            "/api/productos-propios/{item_id}",
+            "Productos y precios",
+            "Get Producto Propio",
+            ("productos.ver", "ml_ops.ver"),
+        ),
+    }
+)
+
+
+@dataclass
+class LecturaTool(tools.BuiltTool):
+    # One built tool per entry (its OpenAPI parameters); empty for the catalog tool.
+    lectores: dict[str, tools.BuiltTool] = field(default_factory=dict)
+
+
+def codigos() -> frozenset[str]:
+    """Every screen permission the allowlist names, plus the cost one: what a call needs to know about the user."""
+    return frozenset(c for e in LECTURA.values() for c in (*e.permiso_ui, *e.requiere)) | {PERMISO_VER_COSTOS}
+
+
+def _tool(
+    name: str, title: str, description: str, schema: dict[str, Any], lectores: dict[str, tools.BuiltTool]
+) -> LecturaTool:
+    return LecturaTool(
+        spec=tools.ToolSpec(name, "", title, description),
+        input_schema=schema,
+        path_params=(),
+        query_params=(),
+        paging=None,
+        companion_params={},
+        validator=Draft202012Validator(schema),
+        lectores=lectores,
+    )
+
+
+def _con_fijos(lector: tools.BuiltTool, fijos: tuple[tuple[str, Any], ...]) -> tools.BuiltTool:
+    if not fijos:
+        return lector
+    schema = copy.deepcopy(lector.input_schema)
+    for nombre, valor in fijos:
+        schema["properties"][nombre] = {"const": valor, "description": "Fixed by the MCP."}
+    return dataclasses.replace(lector, input_schema=schema, validator=Draft202012Validator(schema))
+
+
+def build(openapi: dict[str, Any]) -> dict[str, LecturaTool]:
+    lectores = {
+        clave: _con_fijos(
+            tools.build_tool(openapi, tools.ToolSpec(clave, e.path, clave, e.descripcion, strip_costs=e.strip_costs)),
+            e.fijos,
+        )
+        for clave, e in LECTURA.items()
+    }
+    modulos = sorted({e.modulo for e in LECTURA.values()})
+    catalogo = _tool(
+        CATALOGO,
+        "Pricing: qué más se puede consultar",
+        "Lists the other Pricing queries the connected user can run (only the screens they can open): each with "
+        "`endpoint` (the key for pricing_consultar), module, description and its parameters as a JSON schema. "
+        "Filter by `modulo` or free text `buscar`. Use it before pricing_consultar.",
+        {
+            "type": "object",
+            "properties": {
+                "modulo": {"type": "string", **({"enum": modulos} if modulos else {}), "description": "Module."},
+                "buscar": {"type": "string", "maxLength": 100, "description": "Text in the key or description."},
+            },
+            "additionalProperties": False,
+        },
+        lectores,
+    )
+    consultar = _tool(
+        CONSULTAR,
+        "Pricing: consultar",
+        "Runs one query listed by pricing_catalogo, as the connected user and with the same permissions as the app: "
+        "`endpoint` is its key and `argumentos` its parameters (exactly the ones pricing_catalogo shows). Read only. "
+        "Long lists come paginated (limit/offset or page/page_size, at most 50) or cut with `truncated: true`.",
+        {
+            "type": "object",
+            "properties": {
+                "endpoint": {"type": "string", **({"enum": sorted(LECTURA)} if LECTURA else {})},
+                "argumentos": {"type": "object", "description": "The endpoint's parameters."},
+            },
+            "required": ["endpoint"],
+            "additionalProperties": False,
+        },
+        lectores,
+    )
+    return {CATALOGO: catalogo, CONSULTAR: consultar}
+
+
+def _valida(tool: LecturaTool, arguments: dict[str, Any]) -> dict[str, Any]:
+    errors = sorted(tool.validator.iter_errors(arguments), key=lambda e: list(e.path))
+    if errors:
+        detail = "; ".join((".".join(str(p) for p in e.path) + ": " if e.path else "") + e.message for e in errors[:5])
+        raise tools.ToolCallError(f"Argumentos inválidos: {detail}")
+    return dict(arguments)
+
+
+async def run(tool: LecturaTool, arguments: dict[str, Any], username: str, permisos: frozenset[str]) -> Any:
+    """`permisos`: the codes of `codigos()` the user holds (resolved fresh by the runtime)."""
+    args = _valida(tool, arguments)
+    if tool.spec.name == CATALOGO:
+        modulo, buscar = args.get("modulo"), (args.get("buscar") or "").casefold()
+        filas = [
+            {
+                "endpoint": clave,
+                "modulo": e.modulo,
+                "descripcion": e.descripcion,
+                "parametros": tool.lectores[clave].input_schema,
+            }
+            for clave, e in sorted(LECTURA.items())
+            if clave in tool.lectores
+            and e.abre(permisos)
+            and (not modulo or e.modulo == modulo)
+            and (not buscar or buscar in f"{clave} {e.modulo} {e.descripcion}".casefold())
+        ]
+        return tools.fit({"endpoints": filas, "total": len(filas)})
+    clave = args["endpoint"]
+    entrada, lector = LECTURA.get(clave), tool.lectores.get(clave)
+    if entrada is None or lector is None:
+        raise tools.ToolCallError(f"Argumentos inválidos: consulta desconocida '{clave}'; usá {CATALOGO}")
+    if not entrada.abre(permisos):
+        pide = " o ".join(entrada.permiso_ui) + "".join(f" y {c}" for c in entrada.requiere)
+        raise tools.ToolCallError(f"Sin permiso: esta consulta es de una pantalla que pide {pide}", status="denied")
+    argumentos = {**dict(entrada.fijos), **(args.get("argumentos") or {})}
+    return await tools.run_tool(lector, argumentos, username, PERMISO_VER_COSTOS in permisos)

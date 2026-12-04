@@ -1,18 +1,20 @@
 /**
  * MlAds — the "ML Ads" page (ml-ads-cupones-display S8): Mercado Libre advertising in tabs. Aportes is the brand
- * contributions page, unchanged; Display is the account-level Display campaigns. The page keeps the old
- * `/ml-ads-aportes` URL, which opens Aportes; the active tab lives in `?tab=` so a link opens it directly.
+ * contributions page; Display is the account-level Display campaigns; Cupones is the coupon spend report. The page
+ * keeps the old `/ml-ads-aportes` URL, which opens Aportes; the active tab lives in `?tab=` so a link opens it
+ * directly.
  *
  * Accessible tabs: a `role="tablist"` with arrow-key navigation; only the active tab's content is rendered, in the
  * one always-present tab panel.
  *
  * Header and tabs follow the approved Stitch screen 56a8ea4c: one card with the title, the active tab's controls on
- * the right (`headerSlot`, where Display puts its range and Actualizar) and the tab bar. The Display tab shows how
- * many campaigns are active once Display reported them; the number stays while another tab is open.
+ * the right (`headerSlot`, where Display and Cupones put their range and Actualizar) and the tab bar. The Display tab
+ * shows how many campaigns are active once Display reported them; the number stays while another tab is open.
  */
 import { useCallback, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import AportesAdsML from './AportesAdsML';
+import CuponesAdsML from './CuponesAdsML';
 import DisplayAdsML from './DisplayAdsML';
 import { registrarPagina } from '../registry/tabRegistry';
 import styles from './MlAds.module.css';
@@ -20,6 +22,7 @@ import styles from './MlAds.module.css';
 const TABS = [
   { key: 'aportes', label: 'Aportes', Component: AportesAdsML },
   { key: 'display', label: 'Display', Component: DisplayAdsML },
+  { key: 'cupones', label: 'Cupones', Component: CuponesAdsML },
 ];
 const PANEL_ID = 'ml-ads-panel';
 
@@ -63,7 +66,9 @@ export default function MlAds() {
         <div className={styles.headerTop}>
           <div>
             <h1 className={styles.title}>ML Ads</h1>
-            <p className={styles.description}>Publicidad de Mercado Libre: aportes de marcas y campañas de Display.</p>
+            <p className={styles.description}>
+              Publicidad de Mercado Libre: aportes de marcas, campañas de Display y gasto en cupones.
+            </p>
           </div>
           <div ref={setHeaderSlot} className={styles.headerSlot} />
         </div>

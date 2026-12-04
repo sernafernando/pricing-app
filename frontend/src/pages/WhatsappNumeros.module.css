@@ -1,80 +1,171 @@
+/* "Números para vincular", artboards 03 (desktop) and 04 (phone) of design/whatsapp-inbox. */
 .pagina {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: var(--space-3, 12px);
-  padding: var(--space-4, 16px);
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: var(--space-6, 24px) var(--space-6, 24px) 40px;
+}
+
+/* Title and description on the left, the number search on the right. */
+.encabezado {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-4, 16px);
 }
 
 .encabezado h1 {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: 22px;
+  font-weight: 600;
   color: var(--cf-text-primary);
 }
 
-.secundario {
+.crece {
+  flex: 1;
+  min-width: 0;
+}
+
+.bajada {
+  margin: 4px 0 0;
+  max-width: 640px;
+  font-size: 13px;
   color: var(--cf-text-tertiary);
-  font-size: var(--font-xs, 12px);
 }
 
-.barra {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3, 12px);
-}
-
-.tablist {
-  display: flex;
-  gap: 4px;
-  background: var(--cf-bg-hover);
-  padding: 4px;
-  border-radius: var(--radius-xl);
-}
-
-.tab {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--cf-text-secondary);
-  padding: 8px 12px;
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  display: inline-flex;
-  gap: 6px;
-  align-items: baseline;
-}
-
-.tab:hover {
-  background: var(--cf-hover-overlay);
-  color: var(--cf-text-primary);
-}
-
-.tabOn,
-.tabOn:hover {
-  background: var(--cf-bg-card);
-  color: var(--cf-text-primary);
-  box-shadow: 0 0 0 1px var(--cf-border-default);
-}
-
-.tabCount {
-  font-family: var(--font-mono);
-  font-size: 12px;
+.buscador {
+  position: relative;
+  width: 340px;
   color: var(--cf-text-tertiary);
+}
+
+.buscador svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.buscador .control {
+  width: 100%;
+  padding-left: 32px;
 }
 
 .control {
-  min-width: 240px;
-  padding: 6px 10px;
+  height: 36px;
+  min-width: 0;
+  padding: 0 10px;
   border: 1px solid var(--cf-border-default);
   border-radius: var(--radius-md, 6px);
   background: var(--cf-bg-card);
   color: var(--cf-text-primary);
   font: inherit;
-  font-size: var(--font-sm, 14px);
+  font-size: 13px;
+}
+
+.control:focus {
+  outline: 0;
+  border-color: var(--cf-accent-blue);
+  box-shadow: 0 0 0 3px var(--cf-accent-blue-light);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.secundario {
+  display: block;
+  color: var(--cf-text-tertiary);
+  font-size: 12px;
+}
+
+/* The status toast: what changed, Deshacer after a link, and a close button. */
+.aviso {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--tone-success-border);
+  border-radius: var(--radius-lg, 8px);
+  background: var(--tone-success-bg);
+  color: var(--cf-text-primary);
+  font-size: 13px;
+}
+
+.aviso > svg {
+  flex: none;
+  color: var(--tone-success-fg);
+}
+
+.error {
+  margin: 0;
+  color: var(--tone-danger-fg);
+}
+
+/* Underline tabs with a count badge. */
+.tablist {
+  display: flex;
+  gap: 4px;
+  margin-bottom: calc(-1 * var(--space-3, 12px));
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.tab {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  margin-bottom: -1px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--cf-text-primary);
+}
+
+.tab[aria-selected='true'] {
+  color: var(--cf-accent-blue);
+  border-bottom-color: var(--cf-accent-blue);
+}
+
+.tabCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.tab[aria-selected='true'] .tabCount {
+  background: var(--cf-accent-blue-light);
+  color: var(--cf-accent-blue);
+}
+
+/* The card under the tabs: the list, then the footer. */
+.panel {
+  border: 1px solid var(--cf-border-default);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-lg, 8px) var(--radius-lg, 8px);
+  background: var(--cf-bg-card);
+  box-shadow: var(--cf-card-shadow);
 }
 
 .scroll {
@@ -84,128 +175,162 @@
 .tabla {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--font-sm, 14px);
+  font-size: 13px;
   color: var(--cf-text-primary);
 }
 
 .tabla th {
-  text-align: left;
-  font-size: var(--font-xs, 12px);
-  font-weight: 600;
-  color: var(--cf-text-tertiary);
-  padding: var(--space-2, 8px);
+  padding: 10px 12px;
   border-bottom: 1px solid var(--cf-border-default);
+  color: var(--cf-text-tertiary);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
 }
 
 .tabla td {
-  padding: var(--space-2, 8px);
-  border-bottom: 1px solid var(--cf-border-subtle, var(--cf-border-default));
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--cf-border-subtle);
   vertical-align: middle;
 }
 
-.tabla td > span + span {
-  margin-left: var(--space-2, 8px);
+.tabla td.mono {
+  white-space: nowrap;
 }
 
-.nowrap {
+.filaAbierta > td {
+  background: var(--cf-bg-hover);
+  border-bottom-color: transparent;
+}
+
+.filaVinculador > td {
+  padding: 0 12px 14px;
+  background: var(--cf-bg-hover);
+}
+
+.nombre {
+  display: block;
+  font-weight: 500;
+}
+
+.nombre small {
+  display: block;
+  color: var(--cf-text-tertiary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm, 4px);
+  font-size: 12px;
   white-space: nowrap;
+}
+
+.chipVolvio {
+  background: var(--tone-warning-bg);
+  color: var(--tone-warning-fg);
+}
+
+.chipInterno {
+  border: 1px solid var(--tone-neutral-border);
+  background: var(--tone-neutral-bg);
+  color: var(--tone-neutral-fg);
+}
+
+.chipSugerido {
+  background: var(--tone-purple-bg);
+  color: var(--tone-purple-fg);
 }
 
 .acciones {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1, 4px);
   justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
 }
 
-.marca {
-  display: inline-block;
-  font-size: var(--font-xs, 12px);
-  padding: 1px 6px;
-  border-radius: 4px;
-  color: var(--tone-warning-fg);
-  background: var(--tone-warning-bg);
+.acciones :global(.btn-tesla),
+.accionesTarjeta :global(.btn-tesla) {
+  gap: 4px;
 }
 
-.etiqueta {
-  display: inline-block;
-  font-size: var(--font-xs, 12px);
-  padding: 1px 6px;
-  border-radius: 4px;
-  color: var(--tone-info-fg);
-  background: var(--tone-info-bg);
-}
-
-.abierta td {
-  background: var(--cf-bg-hover);
-}
-
-.buscar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2, 8px);
-  max-width: 640px;
-}
-
-.clientes {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1, 4px);
-}
-
-.clientes li {
+.pie {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2, 8px);
+  gap: 12px;
+  padding: 10px 12px;
+  color: var(--cf-text-tertiary);
+  font-size: 12.5px;
 }
 
-.cliente {
-  display: flex;
-  flex-direction: column;
+.nota {
+  margin: 0;
+  padding: 0 12px 12px;
+  color: var(--cf-text-tertiary);
+  font-size: 12.5px;
 }
 
 .vacio {
-  color: var(--cf-text-secondary);
-}
-
-.aviso {
-  color: var(--tone-success-fg, var(--cf-text-primary));
-}
-
-.error {
-  color: var(--tone-danger-fg);
-}
-
-.paginas {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2, 8px);
-  justify-content: flex-end;
-  margin-top: var(--space-2, 8px);
-}
-
-.internos {
-  border-top: 1px solid var(--cf-border-default);
-  padding-top: var(--space-3, 12px);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2, 8px);
-}
-
-.internos h2 {
   margin: 0;
-  font-size: 1rem;
+  padding: 40px 16px;
+  color: var(--cf-text-tertiary);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Internos: the chats beside the list editor. */
+.dividido {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+
+.mitad {
+  min-width: 0;
+  padding: 14px 16px;
+}
+
+.dividido > .mitad + .mitad {
+  border-left: 1px solid var(--cf-border-default);
+}
+
+.mitad h2 {
+  margin: 0 0 2px;
+  font-size: 14px;
   color: var(--cf-text-primary);
 }
 
+.mitad > .bajada {
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+
+.mitad .tabla th,
+.mitad .tabla td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.mitad .tabla .control {
+  width: 100%;
+}
+
+.mitad .pie,
+.mitad .nota {
+  padding-left: 0;
+  padding-right: 0;
+}
+
 .agregar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2, 8px);
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .oculto {
@@ -217,9 +342,159 @@
   white-space: nowrap;
 }
 
-@media (max-width: 640px) {
-  .control {
-    min-width: 0;
-    width: 100%;
+@media (max-width: 1100px) {
+  .dividido {
+    grid-template-columns: 1fr;
   }
+
+  .dividido > .mitad + .mitad {
+    border-top: 1px solid var(--cf-border-default);
+    border-left: 0;
+  }
+
+  .buscador {
+    width: 260px;
+  }
+}
+
+/* Phone (artboard 04): stacked header, chip tabs that scroll sideways, one card per number, 40-44 px targets. */
+.telefono {
+  padding: var(--space-3, 12px) var(--space-4, 16px) var(--space-6, 24px);
+}
+
+.telefono .encabezado {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-3, 12px);
+}
+
+.telefono .encabezado h1 {
+  font-size: 19px;
+}
+
+.telefono .buscador {
+  width: 100%;
+}
+
+.telefono .buscador .control,
+.telefono .agregar .control {
+  height: 44px;
+  font-size: 15px;
+}
+
+.telefono .tablist {
+  gap: 6px;
+  margin: 0 calc(-1 * var(--space-4, 16px));
+  padding: 8px var(--space-4, 16px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.telefono .tab {
+  flex: none;
+  height: 36px;
+  margin-bottom: 0;
+  padding: 0 12px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 9999px;
+  background: var(--cf-bg-card);
+}
+
+.telefono .tab[aria-selected='true'] {
+  border-color: var(--cf-accent-blue);
+  background: var(--cf-accent-blue-light);
+}
+
+.telefono .panel {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.telefono .agregar {
+  grid-template-columns: 1fr;
+}
+
+.tarjetas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tarjeta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg, 8px);
+  background: var(--cf-bg-card);
+  font-size: 13px;
+  color: var(--cf-text-primary);
+}
+
+.tarjeta .nombre {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--cf-text-tertiary);
+  font-size: 12.5px;
+}
+
+.accionesTarjeta {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.accionesTarjeta :global(.btn-tesla) {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 6px;
+  justify-content: center;
+}
+
+.accionesTarjeta :global(.btn-tesla.icon-only) {
+  flex: none;
+  width: 40px;
+}
+
+.telefono .pie {
+  flex-wrap: wrap;
+  padding: 12px 0;
+}
+
+.telefono .pie :global(.btn-tesla) {
+  min-height: 40px;
+}
+
+.telefono .nota {
+  padding: 0;
+}
+
+.pieHoja {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 8px;
+}
+
+.pieHoja :global(.btn-tesla) {
+  justify-content: center;
+  min-height: 44px;
+}
+
+.accionesTarjeta svg {
+  flex: none;
 }

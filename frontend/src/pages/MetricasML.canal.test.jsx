@@ -352,20 +352,17 @@ describe('MetricasML canal: the controls of each channel (README table)', () => 
 });
 
 describe('MetricasML canal: C5 additions', () => {
-  it('Por fuera shows the salespeople with most documents as chips and filters by one or several', async () => {
+  it('Por fuera has the same single Vendedor filter as Todo (built on Marca): no chips, ticks several', async () => {
     await renderAt('?canal=fuera');
-    const group = await screen.findByRole('group', { name: 'Vendedores' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Vendedor: Todos los vendedores' }));
+    expect(screen.queryByRole('group', { name: 'Vendedores' })).toBeNull();
 
-    await userEvent.click(within(group).getByRole('button', { name: 'Vendedora Uno · 96' }));
-
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Vendedora Uno · 96' }));
     await waitFor(() => expect(lastBoardParams()).toMatchObject({ canal: 'fuera', vendedores: 'Vendedora Uno' }));
-    const segundo = within(group)
-      .getAllByRole('button')
-      .find((b) => b.getAttribute('aria-pressed') === 'false' && b.textContent !== 'Todos');
-    await userEvent.click(segundo);
-    const nombre = segundo.textContent.split(' · ')[0];
-    await waitFor(() => expect(lastBoardParams()).toMatchObject({ vendedores: `Vendedora Uno,${nombre}` }));
-    expect(location()).toContain('vendedores=Vendedora+Uno%2C');
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Vendedor Dos/ }));
+    await waitFor(() => expect(lastBoardParams()).toMatchObject({ vendedores: 'Vendedora Uno,Vendedor Dos' }));
+    expect(location()).toContain('vendedores=Vendedora+Uno%2CVendedor+Dos');
+    expect(screen.getByRole('button', { name: 'Vendedor: 2 vendedores' })).toHaveTextContent('Vendedor2');
   });
 
   it('Por fuera shows "Costo (Costo D)" from rows[].costo, and its label follows the cost selector', async () => {
