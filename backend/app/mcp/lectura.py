@@ -503,6 +503,8 @@ LECTURA.update(
 
 # Ventas / Métricas (Appendix A). Ventas por fuera ML, Tienda Nube and their rentabilidad tabs stay pending:
 # they mask ganancia only in the UI (see lectura_pendientes).
+# The TN tab of /items-sin-mla: page gate + tab gate (App.jsx:170, ItemsSinMLA.jsx:2225).
+_TN_TAB = ("admin.ver_items_sin_mla", "admin.ver_tn_reconciliacion")
 LECTURA.update(
     {
         "dashboard_tplink_metricas_generales": Entrada(
@@ -578,35 +580,27 @@ LECTURA.update(
             "Resumen Sin Producto",
             ("ventas_fuera.ver_metricas_pdf",),
         ),
+        # backend: body admin.gestionar_tn_reconcile_banlist. screen: /items-sin-mla (admin.ver_items_sin_mla,
+        # App.jsx:170) > TN tab (admin.ver_tn_reconciliacion, ItemsSinMLA.jsx:2225) > banlist (TiendaNubeReconcile.jsx:94).
         "tienda_nube_reconcile_baneados": Entrada(
             "/api/tienda-nube-reconcile/baneados",
             "Ventas y métricas",
             "Get Banlist",
             ("admin.gestionar_tn_reconcile_banlist",),
+            requiere=_TN_TAB,
         ),
-        "tienda_nube_reconcile_excepciones": Entrada(
-            "/api/tienda-nube-reconcile/excepciones",
-            "Ventas y métricas",
-            "Get Excepciones",
-            ("admin.gestionar_tn_reconcile_excepciones",),
-        ),
+        # backend: body admin.gestionar_tn_publicacion. screen: the same TN tab > publish modal (useCategoryPicker.js:140).
         "tienda_nube_reconcile_categorias": Entrada(
             "/api/tienda-nube-reconcile/categorias",
             "Ventas y métricas",
             "Buscar Categorias",
             ("admin.gestionar_tn_publicacion",),
+            requiere=_TN_TAB,
         ),
+        # backend: login only. screen: /perfiles-medidas (admin.gestionar_tn_perfiles, App.jsx:210). The TN publish
+        # modal also reads it, but behind the TN tab's two gates; the route gate alone is the simpler stricter choice.
         "tn_measurement_profiles": Entrada(
-            "/api/tn-measurement-profiles",
-            "Ventas y métricas",
-            "Listar Perfiles",
-            ("admin.gestionar_tn_perfiles", "admin.gestionar_tn_publicacion"),
-        ),
-        "tn_measurement_profiles_suggestion": Entrada(
-            "/api/tn-measurement-profiles/suggestion",
-            "Ventas y métricas",
-            "Sugerir Perfil",
-            ("admin.gestionar_tn_perfiles", "admin.gestionar_tn_publicacion"),
+            "/api/tn-measurement-profiles", "Ventas y métricas", "Listar Perfiles", ("admin.gestionar_tn_perfiles",)
         ),
     }
 )

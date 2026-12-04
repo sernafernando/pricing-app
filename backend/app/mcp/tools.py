@@ -34,6 +34,8 @@ MAX_STRING_CHARS = 4_000
 PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones")
 
 EXCLUDED_ROUTES: dict[str, str] = {
+    "/api/tienda-nube-reconcile/excepciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/tn-measurement-profiles/suggestion": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/tienda-nube-reconcile/reporte": (
         "runs a live GBP SOAP export (report 78, up to 60s) on every call (inventario §3.1 rule 3)"
     ),

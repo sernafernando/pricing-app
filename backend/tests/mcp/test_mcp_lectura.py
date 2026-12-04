@@ -431,3 +431,29 @@ def test_the_tn_reconciliation_report_is_excluded():
     # It runs a live GBP SOAP export (report 78) on every call: inventario §3.1 rule 3.
     assert "/api/tienda-nube-reconcile/reporte" in tools.EXCLUDED_ROUTES
     assert "tienda_nube_reconcile_reporte" not in lectura.LECTURA
+
+
+TN_GATES = {
+    "tienda_nube_reconcile_baneados": (
+        ("admin.gestionar_tn_reconcile_banlist",),
+        ("admin.ver_items_sin_mla", "admin.ver_tn_reconciliacion"),
+    ),
+    "tienda_nube_reconcile_categorias": (
+        ("admin.gestionar_tn_publicacion",),
+        ("admin.ver_items_sin_mla", "admin.ver_tn_reconciliacion"),
+    ),
+    "tn_measurement_profiles": (("admin.gestionar_tn_perfiles",), ()),
+}
+
+
+def test_tn_entries_need_the_items_sin_mla_page_and_the_tn_tab():
+    # The reconcile lists live in the TN tab (admin.ver_tn_reconciliacion) of /items-sin-mla (admin.ver_items_sin_mla);
+    # measurement profiles are the /perfiles-medidas route (admin.gestionar_tn_perfiles).
+    reales = {
+        k: (e.permiso_ui, e.requiere)
+        for k, e in lectura.LECTURA.items()
+        if e.path.startswith(("/api/tienda-nube-reconcile", "/api/tn-measurement-profiles"))
+    }
+    assert reales == TN_GATES
+    for screenless in ("/api/tienda-nube-reconcile/excepciones", "/api/tn-measurement-profiles/suggestion"):
+        assert screenless in tools.EXCLUDED_ROUTES
