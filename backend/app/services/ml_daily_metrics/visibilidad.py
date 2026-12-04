@@ -8,7 +8,8 @@ any depth of the answer (`ocultar`), never left to the screen. On canal=todo tha
 its totals mix both channels.
 
 `ventas_fuera.ver_ganancia` is the existing code: it stops covering cost and markup, which the migration
-`20261231_ventas_fuera_visibilidad` grants apart to whoever holds it (no one loses what they see today). "See every
+`20261231_ventas_fuera_visibilidad` grants apart to whoever holds it (the profit view is kept; the cost the
+operations list showed to anyone with `ver_metricas_pdf` now needs `ver_costo`). "See every
 salesperson" comes with the seller scope (S2) and "margen" with its figure (owner question Q1): a permission is only
 created together with the code that enforces it."""
 

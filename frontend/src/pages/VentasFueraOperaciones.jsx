@@ -141,8 +141,9 @@ function ResumenSinProducto({ resumen }) {
 export default function VentasFueraOperaciones() {
   const { tienePermiso } = usePermisos();
   const puedeCorregir = tienePermiso('ventas_fuera.subir_pdf');
-  // A manual cost on top of subir_pdf: permission-gated and audited (owner L0212-gbp-14).
-  const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO);
+  // A manual cost on top of subir_pdf: permission-gated and audited (owner L0212-gbp-14), and only for who sees the
+  // cost (ventas_fuera.ver_costo, metricas-vendedor-scope S3): the modal starts from it.
+  const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO) && tienePermiso('ventas_fuera.ver_costo');
 
   const [rango, setRango] = useState(() => ({ ...currentMonthRange(), filtro: 'mesActual' }));
   const [filtros, setFiltros] = useState({ empresa: '', vendedor: '', q: '', tipo: '', sinProducto: false, revisar: false, costo: 'costo_d', sort: 'fecha_desc' });

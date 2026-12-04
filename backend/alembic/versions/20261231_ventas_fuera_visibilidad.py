@@ -6,8 +6,11 @@ Create Date: 2026-12-03
 
 metricas-vendedor-scope S3 (owner L2: "ganancia, margen y markup es lo que tiene que estar también seccionado"):
 `ventas_fuera.ver_ganancia` becomes the Total Gauss $ only, and cost and markup get their own codes. Defaults ADMIN and
-GERENTE (sellers none). The transition keeps what everyone sees today: both go to every role that has
-`ver_ganancia` (it covered them) and every user override of it is copied as it is (granted or denied).
+GERENTE (sellers none). The transition keeps the profit view: both go to every role that has `ver_ganancia` (it
+covered them) and every user override of it is copied as it is (granted or denied). By design (S3) a user with
+`ventas_fuera.ver_metricas_pdf` but none of these stops seeing the cost on the operations list and `/operaciones`
+(it was ungated there); in prod on 03/12 every role with `ver_metricas_pdf` also held `ver_ganancia` (SUPERADMIN
+holds every code), so no one loses it.
 `ver_ganancia`'s own grants are untouched. "See every salesperson" (S2) and "margen" (owner question Q1) come with the
 code that enforces them. Seed only (no DDL). The downgrade removes the two codes with every grant.
 """

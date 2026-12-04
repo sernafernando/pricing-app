@@ -11,10 +11,13 @@
   each line's product, brand, category and PM by code ("sin producto" when the code is not in productos_erp).
 - `GET /ventas-fuera-pdf/operaciones/listado` (`ventas_fuera.ver_metricas_pdf`, vpf-operaciones S2): the operations
   list like Ventas ML's: filters, totals, Costo D / Costo, markup, flags, each document's lines with their stored
-  product and manual fix. Total Gauss / markup need `ventas_fuera.ver_ganancia` (null otherwise).
+  product and manual fix. Cost, Total Gauss and markup each need their permission (`ventas_fuera.ver_costo`,
+  `ver_ganancia`, `ver_markup`; null otherwise, metricas-vendedor-scope S3), on this list, `/operaciones` and the
+  override answers alike.
 - `GET /ventas-fuera-pdf/sin-producto/resumen` (`ventas_fuera.ver_metricas_pdf`): the lines without product by cause.
 - `PUT|DELETE /ventas-fuera-pdf/lineas/{id}/override`, `POST .../override/confirmar` (`ventas_fuera.subir_pdf`,
-  S3, S4-L2): the manual fix of a line (product and / or cost per unit), kept across re-uploads.
+  S3, S4-L2): the manual fix of a line (product and / or cost per unit), kept across re-uploads. A manual cost also
+  needs `ventas.editar_costo` and `ventas_fuera.ver_costo` (`_exigir_costo`).
 """
 
 from __future__ import annotations
@@ -669,7 +672,7 @@ def guardar_override(
         # Always read (and lock) the fix's row first: the old cost the audit records is the one replaced.
         costo_guardado = overrides_svc.costo_manual_de(db, linea_id)
         if "costo_unitario" in cambios or costo_guardado is not None:
-            costo_manual.exigir_permiso(db, usuario)
+            _exigir_costo(db, usuario)
         linea = overrides_svc.guardar(db, linea_id, cambios, body.recordar_mapeo, usuario.id, body.motivo)
     except overrides_svc.LineaNoEncontrada as exc:
         raise api_error(404, ErrorCode.NOT_FOUND, "La línea no existe") from exc
@@ -679,12 +682,19 @@ def guardar_override(
     return _respuesta_linea(db, usuario, linea)
 
 
+def _exigir_costo(db: Session, usuario: Usuario) -> None:
+    """A manual cost: `ventas.editar_costo`, and seeing the cost (`ventas_fuera.ver_costo`, S3): the cost modal starts
+    from it, so without it saving unchanged would store a cost of 0."""
+    costo_manual.exigir_permiso(db, usuario)
+    if not PermisosService(db).tiene_permiso(usuario, vis.PERMISO_COSTO):
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Permiso requerido: {vis.PERMISO_COSTO}")
+
+
 def _exigir_si_costo_manual(db: Session, usuario: Usuario, linea_id: int) -> None:
-    """Changing, removing or re-applying a fix that holds a manual cost changes the sale's cost:
-    `ventas.editar_costo`. The fix's row stays locked until the write commits, so the cost checked is the one
-    changed."""
+    """Changing, removing or re-applying a fix that holds a manual cost changes the sale's cost (`_exigir_costo`).
+    The fix's row stays locked until the write commits, so the cost checked is the one changed."""
     if overrides_svc.costo_manual_de(db, linea_id) is not None:
-        costo_manual.exigir_permiso(db, usuario)
+        _exigir_costo(db, usuario)
 
 
 @router.delete("/lineas/{linea_id}/override", response_model=LineaListadoResponse)

@@ -319,21 +319,41 @@ class TestListado:
             assert (op[clave] is not None) == (clave in visibles), clave
         assert (op["lineas"][0]["precio_costo"] is not None) == (permiso == COSTO)
 
-    def test_a_manual_cost_is_hidden_without_ver_costo_in_the_list_and_in_the_override_answer(
+    def test_a_manual_cost_is_hidden_without_ver_costo_in_the_list(
         self, engine: Engine, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _subir(engine, monkeypatch)
-        linea_id = _linea_id(engine, 101, 1)
-        assert _put(engine, linea_id, {"costo_unitario": 900}).status_code == 200
+        assert _put(engine, _linea_id(engine, 101, 1), {"costo_unitario": 900}).status_code == 200
 
         linea = next(ln for ln in _op(_listado(engine, {VER}), 101)["lineas"] if ln["renglon"] == 1)
-        respuesta = _put(engine, linea_id, {"costo_unitario": 900}, {SUBIR, EDITAR, MARKUP})
 
         assert linea["override"]["estado"] == "aplicado" and linea["override"]["costo_unitario"] is None
+
+    def test_a_cost_cannot_be_set_or_touched_without_seeing_it(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The cost modal starts from the cost: without ver_costo it would start at 0 and saving it unchanged would
+        store a manual cost of 0. Setting, removing or confirming a manual cost needs ver_costo too."""
+        _subir(engine, monkeypatch)
+        linea_id = _linea_id(engine, 101, 1)
+        sin_ver = {SUBIR, EDITAR, GANANCIA, MARKUP}
+
+        nuevo = _put(engine, linea_id, {"costo_unitario": 900}, sin_ver)
+        assert nuevo.status_code == 403 and COSTO in nuevo.text
+        assert _put(engine, linea_id, {"costo_unitario": 900}).status_code == 200
+        quitar = _client(engine, sin_ver).delete(f"{BASE}/lineas/{linea_id}/override")
+        assert quitar.status_code == 403 and COSTO in quitar.text
+
+    def test_a_product_fix_answers_the_line_without_the_figures_the_user_cannot_see(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+
+        respuesta = _put(engine, _linea_id(engine, 101, 2), {"item_id": 502}, {SUBIR, MARKUP})
+
         assert respuesta.status_code == 200, respuesta.text
         body = respuesta.json()
-        assert (body["costo"], body["precio_costo"], body["total_gauss"]) == (None, None, None)
-        assert body["override"]["costo_unitario"] is None and body["markup"] is not None
+        assert (body["costo"], body["precio_costo"], body["precio_costo_pdf"], body["total_gauss"]) == (None,) * 4
 
     def test_sorting_by_markup_needs_ver_markup(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
         _subir(engine, monkeypatch)
@@ -576,7 +596,7 @@ class TestQuitarYConfirmar:
         linea_id = _linea_id(engine, 101, 1)
         assert _put(engine, linea_id, {"costo_unitario": 900, "item_id": 502}).status_code == 200
 
-        response = _client(engine, {SUBIR, EDITAR}).delete(f"{BASE}/lineas/{linea_id}/override")
+        response = _client(engine, {SUBIR, EDITAR, COSTO}).delete(f"{BASE}/lineas/{linea_id}/override")
 
         assert response.status_code == 200, response.text
         fila = lineas(engine)[(101, 1)]
@@ -658,7 +678,7 @@ class TestPersistenciaL2:
         _subir(engine, monkeypatch, _mundo(monitor_cantidad="3", monitor_precio="3000", monitor_costo="2400"))
         linea_id = _linea_id(engine, 101, 1)
 
-        response = _client(engine, {SUBIR, EDITAR}).post(f"{BASE}/lineas/{linea_id}/override/confirmar")
+        response = _client(engine, {SUBIR, EDITAR, COSTO}).post(f"{BASE}/lineas/{linea_id}/override/confirmar")
 
         assert response.status_code == 200, response.text
         # 900 x 3 = 2700
