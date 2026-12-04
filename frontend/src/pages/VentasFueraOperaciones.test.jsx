@@ -268,6 +268,18 @@ describe('Operaciones por Fuera: a manual cost needs ventas.editar_costo', () =>
   });
 });
 
+describe('Operaciones por Fuera: the markup sort needs ventas_fuera.ver_markup', () => {
+  it('without it "Menor markup" is not offered (the API refuses it)', async () => {
+    await renderPage([VER, VER_COSTO, VER_GANANCIA]);
+    expect(screen.queryByRole('option', { name: 'Menor markup' })).not.toBeInTheDocument();
+  });
+
+  it('with it "Menor markup" is offered', async () => {
+    await renderPage();
+    expect(screen.getByRole('option', { name: 'Menor markup' })).toBeInTheDocument();
+  });
+});
+
 describe('Operaciones por Fuera: a manual cost needs seeing the cost (ventas_fuera.ver_costo)', () => {
   it('with editar_costo but without ver_costo no line offers the cost edit (the modal would start at 0)', async () => {
     const user = await renderPage([VER, SUBIR, EDITAR_COSTO]);

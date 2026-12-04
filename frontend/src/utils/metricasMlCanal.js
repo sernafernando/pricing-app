@@ -47,10 +47,25 @@ export function canalInicial(requested, permitidos) {
   return permitidos[0] ?? DEFAULT_CANAL;
 }
 
-/** The profit view of a channel (S6): each side needs its own profit permission. */
+// Por fuera's figures, each by its own permission (metricas-vendedor-scope S3): the board columns, sorts and KPI cards
+// of each. The backend blanks them and refuses their sorts; the page drops them.
+const FIGURAS_FUERA = {
+  'ventas_fuera.ver_costo': ['costo', 'costo_canal', 'costo_si'],
+  'ventas_fuera.ver_ganancia': ['total_gauss', 'total_tp', 'ads_cost', 'ads', 'sell_out', 'total_gauss_sell', 'sell_in_out'],
+  'ventas_fuera.ver_markup': ['markup', 'markup_delta', 'markup_trend', 'markup_range', 'markup_sell'],
+};
+
+/** The column, sort and KPI ids of the Por fuera figures the user lacks, on fuera and todo (none on ML). */
+export function figurasOcultas(canal, tienePermiso) {
+  if (canal === 'ml') return new Set();
+  return new Set(Object.entries(FIGURAS_FUERA).flatMap(([codigo, ids]) => (tienePermiso(codigo) ? [] : ids)));
+}
+
+/** The profit view of a channel (S6): each side needs its own profit permission; Por fuera's is any of its three
+ * figures (S3), the ones it lacks hidden by `figurasOcultas`. */
 export function margenPermitido(canal, tienePermiso) {
   const ml = tienePermiso('ml_metricas.ver_ganancia');
-  const fuera = tienePermiso('ventas_fuera.ver_ganancia');
+  const fuera = Object.keys(FIGURAS_FUERA).some((codigo) => tienePermiso(codigo));
   if (canal === 'fuera') return fuera;
   if (canal === 'todo') return ml && fuera;
   return ml;

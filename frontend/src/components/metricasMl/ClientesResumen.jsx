@@ -378,8 +378,9 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
   }
   if (!data) return <p className={styles.message}>Cargando clientes…</p>;
 
-  const conGanancia = data.rows.some((row) => row.costo !== undefined && row.costo !== null);
-  const todas = columnas({ costo, conIva, desde: data.datos_desde }).filter((c) => conGanancia || !PROFIT.includes(c.key));
+  // Each figure only when the backend sends it (its own permission, metricas-vendedor-scope S3).
+  const enviada = (key) => data.rows.some((row) => row[key] !== undefined && row[key] !== null);
+  const todas = columnas({ costo, conIva, desde: data.datos_desde }).filter((c) => !PROFIT.includes(c.key) || enviada(c.key));
   const [cliente, ...resto] = todas;
   const shown = [cliente, ...resto.filter((c) => visibles.includes(c.key))];
   const rows = ordenar(

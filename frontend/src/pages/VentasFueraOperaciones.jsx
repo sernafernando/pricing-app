@@ -324,7 +324,8 @@ export default function VentasFueraOperaciones() {
           <label className={styles.orden}>
             <span>Orden</span>
             <select className={styles.select} value={filtros.sort} onChange={(e) => cambiarFiltro({ sort: e.target.value })}>
-              {ORDENES.map((o) => (
+              {/* Sorting by markup needs seeing it (S3: the API refuses it otherwise). */}
+              {ORDENES.filter((o) => figuras.markup || o.value !== 'markup_asc').map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>

@@ -57,6 +57,15 @@ describe('VendedoresResumen', () => {
     }
   });
 
+  it('shows each figure the backend sends: with only the markup, no cost nor Total Gauss column', async () => {
+    const soloMarkup = (row) => ({ ...row, costo: null, total_gauss: null });
+    api.get.mockResolvedValue({ data: { rows: RESPUESTA.rows.map(soloMarkup), total: soloMarkup(RESPUESTA.total) } });
+    render(<VendedoresResumen params={PARAMS} costo="costo_d" />);
+    expect(await screen.findByRole('columnheader', { name: /^Markup/ })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /^Costo/ })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: /^Total Gauss/ })).toBeNull();
+  });
+
   it("shows the Venta of the page's Con IVA switch: without VAT by default, with VAT while on", async () => {
     const { unmount } = render(<VendedoresResumen params={PARAMS} costo="costo_d" />);
     await screen.findByRole('cell', { name: 'Vendedora Uno' });

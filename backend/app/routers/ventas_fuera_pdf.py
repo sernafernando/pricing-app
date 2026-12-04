@@ -687,7 +687,7 @@ def _exigir_costo(db: Session, usuario: Usuario) -> None:
     from it, so without it saving unchanged would store a cost of 0."""
     costo_manual.exigir_permiso(db, usuario)
     if not PermisosService(db).tiene_permiso(usuario, vis.PERMISO_COSTO):
-        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Permiso requerido: {vis.PERMISO_COSTO}")
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Falta el permiso {vis.PERMISO_COSTO}")
 
 
 def _exigir_si_costo_manual(db: Session, usuario: Usuario, linea_id: int) -> None:
