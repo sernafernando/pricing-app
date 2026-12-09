@@ -498,10 +498,10 @@ def exportar_rebate(
             or filtros.get("audit_fecha_desde")
             or filtros.get("audit_fecha_hasta")
         ):
-            from app.models.auditoria import Auditoria
+            from app.models.auditoria import Auditoria, es_de_producto
 
             # Subquery para obtener item_ids que cumplen con los filtros de auditoría
-            audit_query = db.query(Auditoria.item_id).distinct()
+            audit_query = db.query(Auditoria.item_id).filter(es_de_producto()).distinct()
 
             if filtros.get("audit_usuarios"):
                 usuarios_ids = [int(u) for u in filtros["audit_usuarios"].split(",")]
@@ -936,11 +936,11 @@ def exportar_web_transferencia(
 
     # FILTRADO POR AUDITORÍA (igual que en el listado principal)
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
-        from app.models.auditoria import Auditoria
+        from app.models.auditoria import Auditoria, es_de_producto
         from datetime import datetime
 
         # Construir filtros de auditoría base
-        filtros_audit = [Auditoria.item_id.isnot(None)]
+        filtros_audit = [Auditoria.item_id.isnot(None), es_de_producto()]
 
         if audit_usuarios:
             usuarios_ids = [int(u) for u in audit_usuarios.split(",")]
@@ -1358,11 +1358,11 @@ def exportar_clasica(
 
     # FILTRADO POR AUDITORÍA (igual que en el listado principal)
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
-        from app.models.auditoria import Auditoria
+        from app.models.auditoria import Auditoria, es_de_producto
         from datetime import datetime
 
         # Construir filtros de auditoría base
-        filtros_audit = [Auditoria.item_id.isnot(None)]
+        filtros_audit = [Auditoria.item_id.isnot(None), es_de_producto()]
 
         if audit_usuarios:
             usuarios_ids = [int(u) for u in audit_usuarios.split(",")]
@@ -2087,7 +2087,7 @@ def exportar_vista_actual(
 
         # Filtros de auditoría
         if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
-            from app.models.auditoria import Auditoria
+            from app.models.auditoria import Auditoria, es_de_producto
             from datetime import datetime, timedelta
 
             subquery_filters = []
@@ -2129,7 +2129,9 @@ def exportar_vista_actual(
             if subquery_filters:
                 from sqlalchemy import exists
 
-                query = query.filter(exists().where(and_(Auditoria.item_id == ProductoERP.item_id, *subquery_filters)))
+                query = query.filter(
+                    exists().where(and_(Auditoria.item_id == ProductoERP.item_id, es_de_producto(), *subquery_filters))
+                )
 
         # Filtro de estado de publicaciones MLA (FF-3: helper compartido).
         query = _apply_estado_mla_filter(query, db, estado_mla)

@@ -97,9 +97,9 @@ def aplicar_filtros_tienda(query: Query, db: Session, f: FiltrosTienda) -> Optio
     query = excluir_baneados(query)
 
     if f.audit_usuarios or f.audit_tipos_accion or f.audit_fecha_desde or f.audit_fecha_hasta:
-        from app.models.auditoria import Auditoria
+        from app.models.auditoria import Auditoria, es_de_producto
 
-        filtros_audit = [Auditoria.item_id.isnot(None)]
+        filtros_audit = [Auditoria.item_id.isnot(None), es_de_producto()]
         if f.audit_usuarios:
             filtros_audit.append(Auditoria.usuario_id.in_([int(u) for u in f.audit_usuarios.split(",")]))
         if f.audit_tipos_accion:
