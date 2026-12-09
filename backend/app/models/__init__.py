@@ -236,6 +236,7 @@ from app.models.costo_si import (
 )
 from app.models.ml_costo_si import MlCostoSiDirty, MlOrderItemCostoBackup
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
+from app.models.nubimetrics import NubimetricsCache
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
@@ -637,6 +638,7 @@ __all__ = [
     "WhatsappMessage",
     "WhatsappNumeroInterno",
     "WhatsappPhone",
+    "NubimetricsCache",
     "WhatsappAccesoCliente",
     "AnuraCredencial",
     "AnuraLlamada",
