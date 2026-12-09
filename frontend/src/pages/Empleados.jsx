@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useDebounce } from '../hooks/useDebounce';
 import { rrhhAPI, empresasAPI } from '../services/api';
@@ -42,6 +43,7 @@ import DocumentGeneratorModal from '../components/DocumentGeneratorModal';
 import ExportEmpleadosModal from '../components/ExportEmpleadosModal';
 import FichajeModal from '../components/FichajeModal';
 import CBU_BANCOS from '../utils/cbuBancos';
+import { apiErrorMessage } from '../utils/apiErrorMessage';
 import styles from './Empleados.module.css';
 
 // Fix Leaflet default marker icon — use bundled assets instead of CDN
@@ -115,6 +117,11 @@ export default function Empleados() {
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState(null);
+  // `?legajo=<empleado id>`: a link from elsewhere in Pricing (a vendedor's name) opens that legajo on arrival.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const legajoLink = searchParams.get('legajo');
+  const [legajoAbrir, setLegajoAbrir] = useState(null);
+  const [legajoError, setLegajoError] = useState(null);
 
   // Turnos asignados (en modal de edición)
   const [turnosEmpleado, setTurnosEmpleado] = useState([]);
@@ -353,6 +360,32 @@ export default function Empleados() {
     setFormError(null);
     setModalOpen(true);
   };
+
+  useEffect(() => {
+    if (legajoLink === null) return;
+    if (/^\d+$/.test(legajoLink)) {
+      // Not cancelled when the link leaves the address below: that change is this same arrival.
+      setLegajoError(null);
+      rrhhAPI
+        .obtenerEmpleado(Number(legajoLink))
+        .then(({ data }) => setLegajoAbrir(data))
+        .catch((err) => setLegajoError(apiErrorMessage(err, 'No se pudo abrir el legajo')));
+    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('legajo');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [legajoLink, setSearchParams]);
+
+  useEffect(() => {
+    if (!legajoAbrir) return;
+    handleEditar(legajoAbrir);
+    setLegajoAbrir(null);
+  }, [legajoAbrir]);
 
   const handleGuardar = async () => {
     setSaving(true);
@@ -842,6 +875,8 @@ export default function Empleados() {
           )}
         </div>
       </div>
+
+      {legajoError && <div className={styles.formError} role="alert">{legajoError}</div>}
 
       {/* Page tabs */}
       {puedeConfig && (
