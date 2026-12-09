@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func, and_, select, tuple_
+from app.api.endpoints.productos_shared import validar_ingreso
+from app.services.ingresos_stock import condicion_ingreso
 from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from typing import Optional
@@ -48,6 +50,8 @@ def obtener_estadisticas(
     audit_fecha_hasta: Optional[str] = None,
     con_mla: Optional[bool] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     equipo_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -233,6 +237,9 @@ def obtener_estadisticas(
         fecha_limite = datetime.now(timezone.utc) - timedelta(days=7)
         query = query.filter(ProductoERP.fecha_sync >= fecha_limite)
 
+    if validar_ingreso(ingreso):
+        query = query.filter(condicion_ingreso(ProductoERP.item_id, ingreso, ingreso_dias))
+
     # TODO: tienda_oficial filter — param missing from endpoint signature (dead code)
     # Needs `tienda_oficial: Optional[str] = None` added to function params to activate.
 
@@ -385,6 +392,8 @@ def obtener_stats_dinamicos(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     tienda_oficial: Optional[str] = None,
     audit_usuarios: Optional[str] = None,
     audit_tipos_accion: Optional[str] = None,
@@ -717,6 +726,10 @@ def obtener_stats_dinamicos(
     if nuevos_ultimos_7_dias:
         fecha_limite = datetime.now(timezone.utc) - timedelta(days=7)
         query = query.filter(ProductoERP.fecha_sync >= fecha_limite)
+
+    # D3d: Nuevos ingresos / Reingresos
+    if validar_ingreso(ingreso):
+        query = query.filter(condicion_ingreso(ProductoERP.item_id, ingreso, ingreso_dias))
 
     # Filtro de Tienda Oficial
     if tienda_oficial:

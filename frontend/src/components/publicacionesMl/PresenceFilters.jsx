@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { FilterX, SlidersHorizontal, X } from 'lucide-react';
-import { EMPTY_PRESENCE_FILTERS, MARKUP_SIGN_FILTERS, PRESENCE_FILTERS, activePresenceChips } from './presenceFilters';
+import {
+  EMPTY_PRESENCE_FILTERS, INGRESO_DIAS_FILTER, MARKUP_SIGN_FILTERS, PRESENCE_FILTERS, activePresenceChips,
+} from './presenceFilters';
 import chipStyles from './ProductFilters.module.css';
 import styles from './PresenceFilters.module.css';
 import buttonStyles from './toolbarButton.module.css';
 
 /**
  * The "Presencia" button of the Publicaciones ML filter card: Productos' "Filtros de Presencia" (rebate, mejor
- * oferta, web transferencia, Tienda Nube, out of cards) plus its Precio and Productos Nuevos selects, each a
+ * oferta, web transferencia, Tienda Nube, out of cards) plus its Precio, Altas en el ERP and Ingresos selects, each a
  * Todos / con / sin select as in Productos. Like Productos keeps them behind "Filtros Avanzados", they sit in a
  * panel behind one button, so the filter card does not grow a row (the list's table must keep its header on screen at 1366x768). One removable chip per active
  * toggle and a control that clears them all stay in the row. The values live in the URL
@@ -61,25 +63,28 @@ export default function PresenceFilters({ filters, setFilters, canSeeMargin = fa
         {open && (
           <div className={styles.panel} role="group" aria-label="Filtros de presencia">
             {offered.map(({ key, icon: Icon, name, options }) => (
-              <label key={key} className={styles.item}>
-                <span aria-hidden="true" className={styles.name}>
-                  {Icon && <Icon size={12} aria-hidden="true" />}
-                  {name}
-                </span>
-                <select
-                  aria-label={name}
-                  className={styles.select}
-                  value={filters[key] || 'todos'}
-                  onChange={(event) => setFilters({ [key]: event.target.value === 'todos' ? '' : event.target.value })}
-                >
-                  <option value="todos">Todos</option>
-                  {options.map(([value, text]) => (
-                    <option key={value} value={value}>
-                      {text}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <Fragment key={key}>
+                <label className={styles.item}>
+                  <span aria-hidden="true" className={styles.name}>
+                    {Icon && <Icon size={12} aria-hidden="true" />}
+                    {name}
+                  </span>
+                  <select
+                    aria-label={name}
+                    className={styles.select}
+                    value={filters[key] || 'todos'}
+                    onChange={(event) => setFilters({ [key]: event.target.value === 'todos' ? '' : event.target.value })}
+                  >
+                    <option value="todos">Todos</option>
+                    {options.map(([value, text]) => (
+                      <option key={value} value={value}>
+                        {text}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {key === 'ingreso' && <IngresoDiasSelect filters={filters} setFilters={setFilters} />}
+              </Fragment>
             ))}
           </div>
         )}
@@ -109,5 +114,28 @@ export default function PresenceFilters({ filters, setFilters, canSeeMargin = fa
         </ul>
       )}
     </div>
+  );
+}
+
+/** The Ingresos period, right after its type: 7 days by default (no URL param). */
+function IngresoDiasSelect({ filters, setFilters }) {
+  return (
+    <label className={styles.item}>
+      <span aria-hidden="true" className={styles.name}>
+        {INGRESO_DIAS_FILTER.name}
+      </span>
+      <select
+        aria-label={INGRESO_DIAS_FILTER.name}
+        className={styles.select}
+        value={INGRESO_DIAS_FILTER.read(filters)}
+        onChange={(event) => setFilters({ ingreso_dias: INGRESO_DIAS_FILTER.toValue(event.target.value) })}
+      >
+        {INGRESO_DIAS_FILTER.options(filters.ingreso_dias).map(([value, text]) => (
+          <option key={value} value={value}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

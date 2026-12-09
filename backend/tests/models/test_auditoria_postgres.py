@@ -32,7 +32,9 @@ PRODUCTION_DDL = [
         es_masivo BOOLEAN DEFAULT false,
         productos_afectados INTEGER,
         comentario VARCHAR,
-        fecha TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT now()
+        fecha TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT now(),
+        entidad_tipo VARCHAR(30),
+        entidad_id BIGINT
     )
     """,
 ]

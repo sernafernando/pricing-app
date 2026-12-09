@@ -98,3 +98,55 @@ def test_by_default_it_is_a_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pyt
 
     assert llamadas == [False]
     assert "dry run: nothing written" in capsys.readouterr().out
+
+
+def test_descuentos_recomputes_only_the_discount_items_lines_and_reports_them_per_item(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2483 follow-up (owner 09/12: a Tienda Nube discount "no tiene costo"): `--descuentos` narrows the dry run to
+    the `DESCUENTOS_SIN_COSTO` items' lines, whose old placeholder cost (negative on a -1 discount) becomes 0."""
+    pedidos = []
+
+    def recostear(db, desde, hasta, aplicar=False, respaldo=None, *, items=None):
+        pedidos.append((aplicar, items))
+        return [_cambio("-797.86", "0", "-40000", item_id=2954), _cambio("-30.00", "0", "-900", item_id=2954)]
+
+    monkeypatch.setattr(script, "SessionLocal", _Sesion)
+    monkeypatch.setattr(script, "recostear", recostear)
+
+    script.main(["--descuentos"])
+
+    assert pedidos == [(False, [2954, 3082, 4708])]
+    salida = capsys.readouterr().out.splitlines()
+    assert "item 2954: 2 lineas, precio_costo -827.86 -> 0.00" in salida
+    assert "dry run: nothing written" in salida
+
+
+def test_restaurar_writes_the_backup_file_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture
+) -> None:
+    backup = tmp_path / "backup.json"
+    backup.write_text(json.dumps([{"id": 11, "precio_costo": "-750.00"}]))
+    restaurados = []
+    monkeypatch.setattr(script, "SessionLocal", _Sesion)
+    monkeypatch.setattr(script, "restaurar", lambda db, filas: restaurados.append(filas) or len(filas))
+    monkeypatch.setattr(script, "recostear", lambda *a, **k: pytest.fail("--restaurar never recomputes"))
+
+    script.main(["--restaurar", str(backup)])
+
+    assert restaurados == [[{"id": 11, "precio_costo": "-750.00"}]]
+    assert f"restored: 1 lines from {backup}" in capsys.readouterr().out
+
+
+def test_restaurar_takes_no_other_option(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.setattr(script, "SessionLocal", lambda: pytest.fail("no session on a refused call"))
+
+    with pytest.raises(SystemExit):
+        script.main(["--restaurar", str(tmp_path / "b.json"), "--aplicar", "--backup", str(tmp_path / "c.json")])
+
+
+def test_restaurar_refuses_a_backup_option_too(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.setattr(script, "SessionLocal", lambda: pytest.fail("no session on a refused call"))
+
+    with pytest.raises(SystemExit):
+        script.main(["--restaurar", str(tmp_path / "b.json"), "--backup", str(tmp_path / "c.json")])
