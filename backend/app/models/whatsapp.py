@@ -180,8 +180,8 @@ class WhatsappEnvio(Base):
     usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
     texto = Column(Text, nullable=False)
     estado = Column(String(10), nullable=False)
-    waha_id = Column(String(255), nullable=True)
-    mensaje_id = Column(BigInteger, ForeignKey("whatsapp_messages.id", ondelete="SET NULL"), nullable=True)
+    waha_id = Column(String(255), nullable=True, index=True)
+    mensaje_id = Column(BigInteger, ForeignKey("whatsapp_messages.id", ondelete="SET NULL"), nullable=True, index=True)
     error = Column(String(200), nullable=True)
     # The quoted message (`cita_id`), as WAHA's `reply_to`: a replay must quote the same one.
     reply_to_waha_id = Column(String(255), nullable=True)
