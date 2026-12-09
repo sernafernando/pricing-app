@@ -49,6 +49,7 @@ PERMITIDOS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"/api/contacts/all",
             rf"/api/{_SEGMENTO}/chats/{_SEGMENTO}/messages/{_SEGMENTO}",
             rf"/api/files/{_SEGMENTO}(/{_SEGMENTO})*",
+            rf"/api/sessions/{_SEGMENTO}",  # the sender reads the line's status before sending (read only)
         )
     ),
     "POST": (re.compile(r"/api/sendText"),),

@@ -81,6 +81,13 @@ class CitaOut(BaseModel):
     texto: Optional[str] = None
 
 
+class EnviadoPorOut(BaseModel):
+    """Who sent a message from Pricing (owner L4)."""
+
+    usuario_id: int
+    nombre: str
+
+
 class MensajeOut(BaseModel):
     """A stored message. `ack` (WAHA, ours only): 0 pending, 1 sent, 2 delivered, 3 read, 4 played.
     `texto` is None for media without caption or a deleted message. Media is described only (type, size): the file
@@ -98,6 +105,8 @@ class MensajeOut(BaseModel):
     editado: bool
     eliminado: bool
     cita: Optional[CitaOut] = None
+    # Sent from Pricing: by whom (owner L4). None for the customer's messages and those sent from the phone.
+    enviado_por: Optional[EnviadoPorOut] = None
 
 
 class MensajesOut(BaseModel):
@@ -117,6 +126,8 @@ class ChatDetalleOut(BaseModel):
     otros_chats: List[ChatOut]
     # W1: whatsapp.responder and a line the user may write on (the send's own check): the composer is enabled.
     puede_responder: bool = False
+    # The other seller's name when this customer is not the user's (owner L3): the composer asks before sending.
+    cliente_de_otro_vendedor: Optional[str] = None
 
 
 MAX_CLIENTES_CHATS = 5000  # customers asked at once: a long period of the Clientes ranking
@@ -166,6 +177,8 @@ class EnvioIn(BaseModel):
     client_id: str = Field(..., min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     # The quoted message: a MensajeOut.id of this same chat (422 otherwise).
     cita_id: Optional[int] = Field(None, ge=1)
+    # Another seller's customer on the shared line: write anyway (after the 409 `cliente_de_otro_vendedor`).
+    confirmar_cliente_ajeno: bool = False
 
     @field_validator("texto")
     @classmethod

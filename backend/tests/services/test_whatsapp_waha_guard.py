@@ -34,6 +34,10 @@ def _transporte(pedidos):
         ("PUT", "/api/sessions/Ventas_General"),
         ("POST", "/api/server/stop"),
         ("GET", "/api/sessions"),
+        ("GET", "/api/sessions/Ventas_General/me"),
+        ("PATCH", "/api/sessions/Ventas_General"),
+        ("POST", "/api/sessions/Ventas_General/start"),
+        ("POST", "/api/sessions/Ventas_General/restart"),
         ("GET", "/api/server/environment"),
         ("POST", "/api/sendImage"),
         ("POST", "/api/Ventas_General/chats/all/messages"),
@@ -59,10 +63,11 @@ def test_allowlisted_calls_still_go_through():
     cliente.contacts("Ventas_General")
     cliente._http.get("/api/Ventas_General/chats/5491100000001%40c.us/messages/true_X")
     cliente._http.get("/api/files/Ventas_General/archivo.jpeg")
-    WahaSender("http://waha.test", "clave", transport=_transporte(pedidos)).send_text(
-        "Ventas_General", "5491100000001@c.us", "Hola"
-    )
-    assert [m for m, _ in pedidos] == ["GET"] * 5 + ["POST"]
+    sender = WahaSender("http://waha.test", "clave", transport=_transporte(pedidos))
+    sender.session_status("Ventas_General")
+    sender.send_text("Ventas_General", "5491100000001@c.us", "Hola")
+    assert [m for m, _ in pedidos] == ["GET"] * 6 + ["POST"]
+    assert pedidos[-2] == ("GET", "/api/sessions/Ventas_General")
     assert pedidos[-1] == ("POST", "/api/sendText")
 
 

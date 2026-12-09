@@ -39,6 +39,12 @@ def upgrade() -> None:
         ),
         sa.Column("error", sa.String(200), nullable=True),
         sa.Column("reply_to_waha_id", sa.String(255), nullable=True),
+        sa.Column(
+            "cliente_ajeno_confirmado_por",
+            sa.Integer(),
+            sa.ForeignKey("usuarios.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint("estado IN ('pendiente', 'enviado', 'error', 'incierto')", name="ck_whatsapp_envios_estado"),

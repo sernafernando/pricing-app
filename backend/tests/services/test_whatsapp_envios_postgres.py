@@ -64,6 +64,9 @@ class _Sender:
     def __init__(self):
         self.pedidos = []
 
+    def session_status(self, session):
+        return "WORKING"
+
     def send_text(self, session, chat_id, texto, reply_to=None):
         self.pedidos.append((session, chat_id, texto))
         return {"id": f"true_{chat_id}_ENVIO", "timestamp": int(AHORA.timestamp()), "fromMe": True, "ack": 1}
