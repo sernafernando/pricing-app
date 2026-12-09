@@ -98,6 +98,7 @@ from app.routers import (
     cliente_contacto,
     whatsapp_vinculos,
     whatsapp_bandeja,
+    whatsapp_webhook,
     nubimetrics,
     producto_specs,
     catalogo_equipos,
@@ -454,6 +455,7 @@ app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
+app.include_router(whatsapp_webhook.router, prefix="/api")
 app.include_router(nubimetrics.router, prefix="/api")
 app.include_router(producto_specs.router, prefix="/api")
 app.include_router(catalogo_equipos.router, prefix="/api")

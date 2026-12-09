@@ -14,11 +14,15 @@ from sqlalchemy import func, literal_column
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp.messages import MappedMessage, map_message, unresolved_lids
 
 OVERLAP = timedelta(minutes=10)
 PAGE_SIZE = 1000
+# A Pricing send WAHA never answered (`whatsapp_envios`, `incierto`) is its chat's own message with the same text sent
+# up to this long after it. A `pendiente` younger than `ENVIO_EN_CURSO` is a send still running: never touched here.
+VENTANA_ENVIO = timedelta(minutes=10)
+ENVIO_EN_CURSO = timedelta(minutes=2)
 
 SessionFactory = Callable[[], ContextManager[Session]]
 
@@ -104,7 +108,54 @@ def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage]) -> i
         # only when the ack rose: a re-read (overlap, resumed page) rewrites nothing, so it leaves no dead tuple
         where=new.is_not(None) & (stored.is_(None) | (new > stored)),
     ).returning(literal_column("xmax = 0"))
-    return sum(1 for (inserted,) in db.execute(stmt) if inserted)
+    nuevos = sum(1 for (inserted,) in db.execute(stmt) if inserted)
+    _vincular_envios(db, chat_ids, [m for m in unique.values() if m.from_me])
+    return nuevos
+
+
+def _vincular_envios(db: Session, chat_ids: dict[str, int], propios: list[MappedMessage]) -> None:
+    """Link each of our own messages to the Pricing send it came from (`whatsapp_envios.mensaje_id`): by its id when
+    the send knows it, else, for a send WAHA never answered, by chat and exact text within `VENTANA_ENVIO`; that send
+    is then `enviado`. A message already linked, or one typed on the phone, links nothing."""
+    if not propios:
+        return
+    ids = dict(
+        db.query(WhatsappMessage.waha_id, WhatsappMessage.id).filter(
+            WhatsappMessage.waha_id.in_([m.waha_id for m in propios])
+        )
+    )
+    e = WhatsappEnvio
+    for m in propios:
+        mensaje_id = ids.get(m.waha_id)
+        if mensaje_id is None or db.query(e.id).filter(e.mensaje_id == mensaje_id).first() is not None:
+            continue
+        envio = db.query(e).filter(e.waha_id == m.waha_id, e.mensaje_id.is_(None)).with_for_update().first()
+        if envio is None and m.body:
+            # measured from now, so the next poll links a `pendiente` the webhook had to leave
+            en_curso = (e.estado == "pendiente") & (e.created_at > func.now() - ENVIO_EN_CURSO)
+            envio = (
+                db.query(e)
+                .filter(
+                    e.chat_id == chat_ids[m.chat_key],
+                    e.waha_id.is_(None),
+                    e.mensaje_id.is_(None),
+                    e.estado.in_(("pendiente", "incierto")),
+                    ~en_curso,
+                    e.texto == m.body,
+                    e.created_at.between(m.ts - VENTANA_ENVIO, m.ts + timedelta(minutes=1)),
+                )
+                .order_by(e.created_at, e.id)
+                .with_for_update(skip_locked=True)  # a send another process holds is left to it
+                .first()
+            )
+        if envio is None:
+            continue
+        envio.waha_id = envio.waha_id or m.waha_id
+        envio.mensaje_id = mensaje_id
+        if envio.estado in ("pendiente", "incierto"):
+            envio.estado = "enviado"
+        envio.updated_at = func.now()
+    db.flush()
 
 
 def refresh_contact_names(db: Session, phone_id: int, names: dict[str, str]) -> int:
