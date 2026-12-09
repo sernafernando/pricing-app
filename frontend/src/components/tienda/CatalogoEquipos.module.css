@@ -1,0 +1,136 @@
+/* Notebooks / PCs views of Tienda: spec cells and the item base's spoiler. */
+.spec {
+  color: var(--cf-text-primary);
+}
+
+/* A variant's spec equal to its base's: there, but out of the way. */
+.igual {
+  color: var(--cf-text-tertiary);
+  opacity: 0.6;
+}
+
+/* A variant's spec that differs from its base: what makes this variant what it is. */
+.distinto {
+  color: var(--cf-text-primary);
+  font-weight: var(--font-semibold);
+  background: color-mix(in srgb, var(--cf-accent-blue) 16%, transparent);
+  border-radius: var(--radius-sm, 4px);
+  padding: 0 var(--spacing-xs, 4px);
+}
+
+.codigoBase {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs, 4px);
+}
+
+.spoiler {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 34px;
+  padding: 0 var(--spacing-xs, 4px);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-secondary);
+  font-size: var(--font-xs, 12px);
+  cursor: pointer;
+}
+
+.spoiler:hover,
+.spoiler[aria-expanded='true'] {
+  color: var(--cf-text-primary);
+  border-color: var(--cf-accent-blue);
+}
+
+.cantidad {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The filter bar of the views. */
+.filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm, 8px);
+}
+
+.componente {
+  position: relative;
+}
+
+.popover {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  left: 0;
+  display: flex;
+  gap: var(--spacing-md, 12px);
+  min-width: 220px;
+  max-height: 360px;
+  overflow: auto;
+  padding: var(--spacing-sm, 8px) var(--spacing-md, 12px);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md, 8px);
+  background: var(--cf-bg-card);
+  box-shadow: var(--shadow-md, 0 4px 12px rgba(0, 0, 0, 0.15));
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 140px;
+}
+
+.campo h4 {
+  margin: 0 0 var(--spacing-xs, 4px);
+  color: var(--cf-text-secondary);
+  font-size: var(--font-xs, 12px);
+  font-weight: var(--font-semibold);
+}
+
+.opcion {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs, 4px);
+  color: var(--cf-text-primary);
+  font-size: var(--font-sm, 13px);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.opcion[data-vacia] {
+  color: var(--cf-text-tertiary);
+}
+
+.badge {
+  margin-left: var(--spacing-xs, 4px);
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--cf-accent-blue);
+  color: var(--text-inverse, #fff);
+  font-size: var(--font-xs, 12px);
+}
+
+.vistas {
+  display: inline-flex;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-sm, 4px);
+  overflow: hidden;
+}
+
+.vistas button {
+  padding: 2px var(--spacing-sm, 8px);
+  border: 0;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  font-size: var(--font-sm, 13px);
+  cursor: pointer;
+}
+
+.vistas button[aria-pressed='true'] {
+  background: var(--cf-accent-blue);
+  color: var(--text-inverse, #fff);
+}
