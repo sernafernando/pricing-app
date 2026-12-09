@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from app.core.database import get_db
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.usuario import Usuario
+from app.services.permisos_service import PermisosService
 from app.api.deps import get_current_user, require_algun_permiso, require_permiso
 from app.services.pm_scope import (
     aplicar_filtro_marcas_pm,
@@ -28,7 +29,11 @@ ARGENTINA_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 VER_DASHBOARD = "ventas_ml.ver_dashboard"
 # The navbar's "facturado hoy" links to Métricas ML: whoever opens it (`puedeVerMl`) reads it.
 VER_ML = "ml_metricas.ver"
+# Its cost, ganancia and markup: the Rentabilidad permission (`ventas_ml.ver_rentabilidad`), never the screen's alone:
+# a seller holding the screen (the repo's seed grants it to VENTAS) and every brand still reads no ML cost.
+VER_RENTABILIDAD = "ventas_ml.ver_rentabilidad"
 _SOLO_PANTALLA = [Depends(require_permiso(VER_DASHBOARD))]
+_CON_COSTO = [Depends(require_permiso(VER_DASHBOARD)), Depends(require_permiso(VER_RENTABILIDAD))]
 
 router = APIRouter()
 
@@ -111,9 +116,10 @@ class MetricasGeneralesResponse(BaseModel):
 
     total_ventas_ml: Decimal  # Monto total de ventas
     total_limpio: Decimal  # Monto después de comisiones y envío
-    total_ganancia: Decimal  # Ganancia total
-    total_costo: Decimal  # Costo total
-    markup_porcentaje: Decimal  # Markup calculado sobre totales (ganancia/costo)
+    # Blank (None) without `ventas_ml.ver_rentabilidad`: the navbar's "facturado hoy" reads only the sales.
+    total_ganancia: Optional[Decimal]  # Ganancia total
+    total_costo: Optional[Decimal]  # Costo total
+    markup_porcentaje: Optional[Decimal]  # Markup calculado sobre totales (ganancia/costo)
     cantidad_operaciones: int  # Cantidad de operaciones
     cantidad_unidades: int  # Cantidad de unidades vendidas
     total_comisiones: Decimal  # Total pagado en comisiones ML
@@ -201,7 +207,27 @@ def get_metricas_generales(
     """
     Obtiene métricas generales del dashboard.
     Si el usuario no es admin/gerente, solo ve sus marcas asignadas.
+    Sin `ventas_ml.ver_rentabilidad` la ganancia, el costo y el markup vienen en blanco (`_sin_costo`).
     """
+    respuesta = _metricas_generales(
+        fecha_desde, fecha_hasta, marcas, categorias, tiendas_oficiales, pm_ids, db, current_user
+    )
+    if PermisosService(db).tiene_permiso(current_user, VER_RENTABILIDAD):
+        return respuesta
+    return respuesta.model_copy(update=dict.fromkeys(("total_ganancia", "total_costo", "markup_porcentaje")))
+
+
+def _metricas_generales(
+    fecha_desde: Optional[str],
+    fecha_hasta: Optional[str],
+    marcas: Optional[str],
+    categorias: Optional[str],
+    tiendas_oficiales: Optional[str],
+    pm_ids: Optional[str],
+    db: Session,
+    current_user: Usuario,
+) -> MetricasGeneralesResponse:
+    """The general metrics, cost included (`get_metricas_generales` blanks it without the cost permission)."""
     query = db.query(
         func.sum(MLVentaMetrica.monto_total).label("total_ventas_ml"),
         func.sum(MLVentaMetrica.monto_limpio).label("total_limpio"),
@@ -259,7 +285,7 @@ def get_metricas_generales(
     )
 
 
-@router.get("/dashboard-ml/por-marca", response_model=List[VentaPorMarcaResponse], dependencies=_SOLO_PANTALLA)
+@router.get("/dashboard-ml/por-marca", response_model=List[VentaPorMarcaResponse], dependencies=_CON_COSTO)
 def get_ventas_por_marca(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),
@@ -307,7 +333,7 @@ def get_ventas_por_marca(
     ]
 
 
-@router.get("/dashboard-ml/por-categoria", response_model=List[VentaPorCategoriaResponse], dependencies=_SOLO_PANTALLA)
+@router.get("/dashboard-ml/por-categoria", response_model=List[VentaPorCategoriaResponse], dependencies=_CON_COSTO)
 def get_ventas_por_categoria(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),
@@ -395,7 +421,7 @@ def get_ventas_por_logistica(
     ]
 
 
-@router.get("/dashboard-ml/por-dia", response_model=List[VentaDiariaResponse], dependencies=_SOLO_PANTALLA)
+@router.get("/dashboard-ml/por-dia", response_model=List[VentaDiariaResponse], dependencies=_CON_COSTO)
 def get_ventas_por_dia(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),
@@ -441,7 +467,7 @@ def get_ventas_por_dia(
     ]
 
 
-@router.get("/dashboard-ml/top-productos", response_model=List[TopProductoResponse], dependencies=_SOLO_PANTALLA)
+@router.get("/dashboard-ml/top-productos", response_model=List[TopProductoResponse], dependencies=_CON_COSTO)
 def get_top_productos(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),

@@ -28,7 +28,9 @@ from app.services.offset_resumen_service import (
 # The old Métricas ML screen's permission (`/dashboard-metricas-ml`): the brand scope (`pm_scope`) bounds WHICH sales
 # a viewer reads, never WHETHER they may read them (metricas-vendedor-scope, 09/12).
 VER_DASHBOARD = "ventas_ml.ver_dashboard"
-router = APIRouter(dependencies=[Depends(require_permiso(VER_DASHBOARD))])
+VER_RENTABILIDAD = "ventas_ml.ver_rentabilidad"
+# The Rentabilidad tab's cost and profit: its screen and its cost permission (metricas-vendedor-scope, 09/12).
+router = APIRouter(dependencies=[Depends(require_permiso(VER_DASHBOARD)), Depends(require_permiso(VER_RENTABILIDAD))])
 
 
 @router.get("/rentabilidad", response_model=RentabilidadResponse)

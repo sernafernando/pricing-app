@@ -107,3 +107,29 @@ describe('TabRentabilidadTiendaNube with sales without cost', () => {
     }
   });
 });
+
+describe('TabRentabilidadTiendaNube without ventas_tn.ver_ganancia', () => {
+  // The endpoint blanks the cost, ganancia and markups without the permission (metricas-vendedor-scope, 09/12): the tab
+  // hides them as ***, never "Sin costo" (they have a cost, the viewer just does not see it).
+  const SIN_PERMISO = {
+    ...RESPUESTA,
+    cards: [card('ACME', { total_ventas: 2, monto_venta: 1500, comision_tn: 15, monto_limpio: 1485, costo_total: null, ganancia: null, markup_promedio: null, ventas_sin_costo: 0, ganancia_con_offset: null, markup_con_offset: null })],
+    totales: card('TOTAL', { total_ventas: 2, monto_venta: 1500, comision_tn: 15, monto_limpio: 1485, costo_total: null, ganancia: null, markup_promedio: null, ventas_sin_costo: 0, ganancia_con_offset: null, markup_con_offset: null }),
+  };
+
+  it('shows *** for costo, ganancia and markup and keeps the sales', async () => {
+    vi.mocked(api.get).mockImplementation((url) =>
+      Promise.resolve({ data: url.endsWith('/filtros') ? { marcas: [], categorias: [], subcategorias: [] } : SIN_PERMISO }),
+    );
+    render(
+      <MemoryRouter>
+        <TabRentabilidadTiendaNube fechaDesde="2026-01-01" fechaHasta="2026-01-31" puedeVerGanancia={false} />
+      </MemoryRouter>,
+    );
+    const acme = await cardDe('ACME');
+
+    expect(within(acme).queryAllByLabelText('Sin costo')).toHaveLength(0);
+    expect(within(acme).getAllByText('***')).toHaveLength(3);
+    expect(texto(acme)).toMatch(/1\.?485/);
+  });
+});
