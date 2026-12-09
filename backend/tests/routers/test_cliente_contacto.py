@@ -65,7 +65,8 @@ class TestContactos:
         fila = db.query(ClienteContacto).one()
         assert (fila.cust_id, fila.valor_normalizado, fila.creado_por) == (GENERICO, "1123456789", active_user.id)
         (a,) = _auditorias(db, TipoAccion.CLIENTE_CONTACTO_AGREGADO)
-        assert (a.item_id, a.usuario_id, a.valores_anteriores) == (GENERICO, active_user.id, None)
+        assert (a.item_id, a.entidad_tipo, a.entidad_id) == (None, "cliente", GENERICO)
+        assert (a.usuario_id, a.valores_anteriores) == (active_user.id, None)
         assert a.valores_nuevos == {
             "contacto_id": fila.id,
             "tipo": "telefono",
@@ -211,7 +212,8 @@ class TestVendedor:
             (None, {"sm_id": 5, "vendedor": "Vendedora Uno"}),
             ({"sm_id": 5, "vendedor": "Vendedora Uno"}, {"sm_id": 6, "vendedor": "Vendedor Dos"}),
         ]
-        assert all(a.item_id == GENERICO and a.usuario_id == active_user.id for a in cambios)
+        assert all(a.item_id is None and a.usuario_id == active_user.id for a in cambios)
+        assert all((a.entidad_tipo, a.entidad_id) == ("cliente", GENERICO) for a in cambios)
         assert db.get(TBCustomer, (1, GENERICO)).sm_id == 10
 
     def test_assigns_to_a_customer_without_one_and_removes_it(self, client, db, auth_headers, mundo, asignar):

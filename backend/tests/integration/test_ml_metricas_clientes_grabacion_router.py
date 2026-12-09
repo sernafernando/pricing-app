@@ -115,7 +115,7 @@ def test_a_recorded_call_of_the_customer_is_streamed_and_audited(
     assert anura.pedidas == [1] and anura.cerrado
     assert anura.abiertas == [AUDIO_URL]
     [fila] = _escuchas(db)
-    assert (fila.usuario_id, fila.item_id) == (usuario_id, 100)
+    assert (fila.usuario_id, fila.item_id, fila.entidad_tipo, fila.entidad_id) == (usuario_id, None, "cliente", 100)
     assert fila.valores_nuevos == {"anura_id": 1, "cliente": "c:100"}
     assert fila.fecha is not None
     for texto in (resp.text, str(dict(resp.headers)), caplog.text):

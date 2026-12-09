@@ -309,6 +309,25 @@ def chat(
     return actual, _chats(db, [C.id != chat_id, or_(*mismo), puede], ahora, limit=OTROS_CHATS)
 
 
+def chats_de_clientes(
+    db: Session, cust_ids: Sequence[int], lector: Lector, ahora: Optional[datetime] = None
+) -> Dict[int, int]:
+    """Each customer's newest linked inbox chat this user may read, as `{cust_id: chat_id}` (the Métricas por fuera
+    "Clientes" ranking links a customer to its chat, metricas-fuera-ranking-clientes L2). Customers without one are
+    left out. Same reach as the inbox list: 1:1 chats on active lines, never the test session, only readable ones."""
+    if not cust_ids:
+        return {}
+    consulta = (
+        _desde(con_ultimo=False)(select(C.cust_id, C.id))
+        .where(C.cust_id.in_(set(cust_ids)), visible(lector, ahora))
+        .order_by(C.cust_id, C.last_message_at.desc().nulls_last(), C.id.desc())
+    )
+    chats: Dict[int, int] = {}
+    for cust_id, chat_id in db.execute(consulta):
+        chats.setdefault(cust_id, chat_id)
+    return chats
+
+
 def mensajes(
     db: Session, chat_id: int, lector: Lector, *, antes_de: Optional[int], limit: int
 ) -> Tuple[List[Mensaje], bool]:
