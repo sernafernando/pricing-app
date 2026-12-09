@@ -522,7 +522,9 @@ class LineaListadoResponse(SellOutListado):
     # The TN shipping line carrying its document's shipment: where its cost comes from (`envios.fuentes`), for the
     # tooltip; None on any other line.
     fuente_costo_envio: Optional[
-        Literal["real_flex", "real_enviopack", "estimado_cp", "estimado_cordon", "estimado_localidad", "pendiente"]
+        Literal[
+            "real_flex", "real_enviopack", "estimado_cp", "estimado_cordon", "estimado_localidad", "pendiente", "manual"
+        ]
     ] = None
 
 

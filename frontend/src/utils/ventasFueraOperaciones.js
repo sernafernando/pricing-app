@@ -125,6 +125,7 @@ export const FUENTES_COSTO_ENVIO = {
   estimado_cordon: 'costo estimado (envíos previos al mismo cordón)',
   estimado_localidad: 'costo estimado (envíos previos a la misma localidad)',
   pendiente: 'el costo guardado no es el actual, falta recalcularlo',
+  manual: 'costo cargado a mano, es el de todo el envío',
 };
 
 /** The cost cell's tooltip: the shipping cost's source on a shipping line, else the PDF's Precio Costo (`formato`). */

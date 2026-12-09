@@ -134,6 +134,26 @@ def _costo(engine: Engine, numero: int, renglon: int) -> Decimal:
         ).scalar_one()
 
 
+def _manual(engine: Engine, numero: int, renglon: int, item_id: int, costo: int = 7000) -> None:
+    """A manual cost applied on that line, as `overrides.guardar` leaves it."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO ventas_fuera_linea_overrides (empresa, tipo, letra, punto_venta, numero, renglon, "
+                "item_id, costo_unitario, articulo, cantidad, precio, estado) "
+                "VALUES (:e, 'Fc', 'A', 9, :n, :r, :i, :c, 'Envio', 1, 9000, 'aplicado')"
+            ),
+            {"e": EMPRESA, "n": numero, "r": renglon, "i": item_id, "c": costo},
+        )
+        conn.execute(
+            text(
+                "UPDATE ventas_fuera_operacion_lineas SET precio_costo = :c, override_estado = 'aplicado' "
+                "WHERE renglon = :r AND operacion_id = (SELECT id FROM ventas_fuera_operaciones WHERE numero = :n)"
+            ),
+            {"n": numero, "r": renglon, "c": costo},
+        )
+
+
 class TestCarga:
     def test_the_load_stores_the_resolved_shipment_cost_on_the_shipping_line(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
@@ -262,6 +282,36 @@ class TestRecostearEnvios:
         assert envios.costear_envios(db, aplicar=True) == []
         assert _costo(engine, 1, 2) == Decimal("7000.00")
 
+    @pytest.mark.parametrize(
+        ("manual", "otra"),
+        [(3, 2), (2, 3)],
+        ids=["manual-on-envio-tienda-nube", "manual-on-gastos-de-envio"],
+    )
+    def test_a_manual_cost_on_any_shipping_line_is_the_whole_shipment_cost(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver, manual: int, otra: int
+    ) -> None:
+        """Document 3 has 460 (renglon 2) and 2953 (renglon 3): one cost per shipment. With a manual cost on either,
+        the shipment is costed: the resolved cost never lands on the other line, which holds 0."""
+        resolver.por_numero = {3: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+        assert (_costo(engine, 3, 2), _costo(engine, 3, 3)) == (Decimal("0.00"), REAL)
+        _manual(engine, 3, manual, ITEM_ENVIO if manual == 3 else ITEM_GASTOS)
+
+        envios.costear_envios(db, aplicar=True)
+
+        assert (_costo(engine, 3, manual), _costo(engine, 3, otra)) == (Decimal("7000.00"), Decimal("0.00"))
+        assert envios.costear_envios(db) == []
+
+    def test_a_rerun_without_a_resolved_cost_keeps_the_real_cost(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+        resolver.por_numero = {}  # the resolver finds nothing for it today
+
+        assert envios.costear_envios(db, aplicar=True) == []
+        assert _costo(engine, 1, 2) == REAL
+
     def test_the_erp_cost_recompute_leaves_the_shipping_lines_alone(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
     ) -> None:
@@ -331,34 +381,20 @@ class TestFuenteEnElListado:
 
         assert self._fuentes(db)[(2, 2)] == envios.FUENTE_PENDIENTE
 
-    def test_a_manual_cost_line_never_carries_the_source_the_other_shipping_line_does(
+    def test_a_manual_cost_line_says_manual_and_the_other_shipping_line_nothing(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
     ) -> None:
-        """Document 3 has 460 (renglon 2) and 2953 (renglon 3). With a manual cost on 2953 the shipment goes to 460, as
-        `costear_envios` puts it there: the tooltip follows it, and the manual line shows no source."""
+        """Document 3 has 460 (renglon 2) and 2953 (renglon 3). With a manual cost on 2953 the shipment is costed by
+        hand: that line says 'manual' and 460, at 0, carries no source (one cost per shipment)."""
         resolver.por_numero = {3: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
         _cargar(db)
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "INSERT INTO ventas_fuera_linea_overrides (empresa, tipo, letra, punto_venta, numero, renglon, "
-                    "item_id, costo_unitario, articulo, cantidad, precio, estado) "
-                    "VALUES (:e, 'Fc', 'A', 9, 3, 3, :i, 7000, 'Envio tienda nube', 1, 9000, 'aplicado')"
-                ),
-                {"e": EMPRESA, "i": ITEM_ENVIO},
-            )
-            conn.execute(
-                text(
-                    "UPDATE ventas_fuera_operacion_lineas SET precio_costo = 7000, override_estado = 'aplicado' "
-                    "WHERE renglon = 3 AND operacion_id = (SELECT id FROM ventas_fuera_operaciones WHERE numero = 3)"
-                ),
-            )
+        _manual(engine, 3, 3, ITEM_ENVIO)
         envios.costear_envios(db, aplicar=True)
 
         fuentes = self._fuentes(db)
 
-        assert _costo(engine, 3, 2) == REAL
-        assert (fuentes[(3, 2)], fuentes[(3, 3)]) == (FUENTE_REAL_FLEX, None)
+        assert _costo(engine, 3, 2) == Decimal("0.00")
+        assert (fuentes[(3, 2)], fuentes[(3, 3)]) == (None, envios.FUENTE_MANUAL)
 
     def test_the_list_asks_the_resolver_once_per_page_only_for_the_shipments_with_a_cost(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver

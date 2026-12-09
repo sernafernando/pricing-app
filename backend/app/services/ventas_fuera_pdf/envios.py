@@ -9,8 +9,10 @@ gives each document ONE shipment cost (real Flex label, real EnvioPack charge or
   renglon; any other shipping line of the document stores 0 (the shipment is counted once);
 - with the line's sign: a credit note line (negative quantity) reverses it;
 - 0 when the resolver has no cost: an UNKNOWN cost (`precio_costo` is NOT NULL), out of Total Gauss and markup like any
-  line without cost, never a cost of 0;
-- never on a line with a manual cost applied (`costo_erp.costo_manual_aplicado`).
+  line without cost, never a cost of 0. On a rerun with no cost found, the line keeps what it has: a real cost is
+  never downgraded to 0;
+- never on a line with a manual cost applied (`costo_erp.costo_manual_aplicado`), and a manual cost on ANY shipping
+  line of the document is its shipment's cost: the other shipping lines then store 0.
 
 `costear_envios` recomputes every shipping line in scope and returns only those that change, so it can run again at
 any time: an estimate is replaced by the real cost once the Flex label shows up (`recostear_ventas_fuera_erp
@@ -39,19 +41,23 @@ logger = logging.getLogger(__name__)
 ENVIO_TIENDA_NUBE = 2953
 # `fuentes`: the line's stored cost is not the resolver's today (recompute with `recostear --envios`).
 FUENTE_PENDIENTE = "pendiente"
+# `fuentes`: the shipment is costed by hand on this line (a manual cost), so no other shipping line carries it.
+FUENTE_MANUAL = "manual"
 
 
 def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int, Optional[str]]:
     """Read time, for the list's tooltip: `{linea_id: fuente}` of the shipping lines among `lineas` that carry their
-    document's shipment cost: the resolver's source (real / estimado) when the stored cost is today's, else
-    `FUENTE_PENDIENTE`. A line without cost (0), with a manual cost or not carrying the shipment is left out. One
-    resolver call; if it fails the list still shows (no source), in a savepoint."""
+    document's shipment cost: `FUENTE_MANUAL` on a line with a manual cost (its document's other shipping lines carry
+    nothing), else the resolver's source (real / estimado) when the stored cost is today's, or `FUENTE_PENDIENTE`
+    when it differs. A line without cost (0), not carrying the shipment, or whose cost the resolver no longer finds
+    (`costear_envios` keeps it) is left out. One resolver call; if it fails the list still shows (no source), in a
+    savepoint."""
     de_envio = [linea for linea in lineas if linea.item_id in ENVIOS]
     if not de_envio:
         return {}
     try:
         with db.begin_nested():
-            # The carrier line is picked as `costear_envios` picks it: never one with a manual cost.
+            # The carrier line is picked as `costear_envios` picks it: none in a document costed by hand.
             manuales = set(
                 db.scalars(
                     select(VentaFueraOperacionLinea.id)
@@ -59,9 +65,10 @@ def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int
                     .where(VentaFueraOperacionLinea.id.in_([ln.id for ln in de_envio]), costo_manual_aplicado())
                 )
             )
+            a_mano = {linea.operacion_id for linea in de_envio if linea.id in manuales}
             portadoras: dict[int, VentaFueraOperacionLinea] = {}
             for linea in de_envio:
-                if linea.id in manuales:
+                if linea.operacion_id in a_mano:
                     continue
                 actual = portadoras.get(linea.operacion_id)
                 if actual is None or _orden(linea) < _orden(actual):
@@ -71,12 +78,12 @@ def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int
     except SQLAlchemyError:
         logger.warning("ventas por fuera: shipping cost source not resolved for the list", exc_info=True)
         return {}
-    resultado: dict[int, Optional[str]] = {}
+    resultado: dict[int, Optional[str]] = dict.fromkeys(manuales, FUENTE_MANUAL)
     for op, linea in con_costo.items():
         envio = costos.get(op)
         if envio is None or envio.fuente is None:
-            resultado[linea.id] = FUENTE_PENDIENTE
-        elif _con_signo(envio.costo, linea.cantidad) == Decimal(linea.precio_costo):
+            continue  # kept by `costear_envios`, its source unknown today
+        if _con_signo(envio.costo, linea.cantidad) == Decimal(linea.precio_costo):
             resultado[linea.id] = envio.fuente
         else:
             resultado[linea.id] = FUENTE_PENDIENTE
@@ -129,9 +136,9 @@ def costear_envios(
     resolver is asked once, for every document in scope."""
     LN, OP = VentaFueraOperacionLinea, VentaFueraOperacion
     query = (
-        select(LN, OP.fecha)
+        select(LN, OP.fecha, costo_manual_aplicado().label("manual"))
         .join(OP, OP.id == LN.operacion_id)
-        .where(LN.item_id.in_(ENVIOS), ~costo_manual_aplicado())
+        .where(LN.item_id.in_(ENVIOS))
         .order_by(OP.fecha, LN.operacion_id, LN.renglon)
     )
     if operacion_ids is not None:
@@ -142,22 +149,29 @@ def costear_envios(
         query = query.where(OP.fecha <= hasta)
     if aplicar:
         query = query.with_for_update(of=LN)
-    filas = db.execute(query).all()
+    todas = db.execute(query).all()
+    # One cost per shipment: a manual cost on any shipping line of a document already costs its shipment, so the
+    # resolver is not asked for it and its other shipping lines hold 0. A manual line itself is never written.
+    costeadas_a_mano = {linea.operacion_id for linea, _, manual in todas if manual}
+    filas = [(linea, fecha) for linea, fecha, manual in todas if not manual]
     if not filas:
         return []
     por_operacion: dict[int, list[VentaFueraOperacionLinea]] = {}
     for linea, _ in filas:
-        por_operacion.setdefault(linea.operacion_id, []).append(linea)
-    costos = costos_envio(db, list(por_operacion))
+        if linea.operacion_id not in costeadas_a_mano:
+            por_operacion.setdefault(linea.operacion_id, []).append(linea)
+    costos = costos_envio(db, list(por_operacion)) if por_operacion else {}
     portadoras = {op: min(lineas, key=_orden).id for op, lineas in por_operacion.items()}
     cambios = []
     for linea, fecha in filas:
         envio = costos.get(linea.operacion_id)
-        despues = (
-            _con_signo(envio.costo if envio else None, linea.cantidad)
-            if portadoras[linea.operacion_id] == linea.id
-            else CERO
-        )
+        if portadoras.get(linea.operacion_id) != linea.id:
+            despues = CERO
+        elif envio is None or envio.fuente is None:
+            # The resolver found nothing today: keep what the line has (a real cost is never downgraded to 0).
+            continue
+        else:
+            despues = _con_signo(envio.costo, linea.cantidad)
         if Decimal(linea.precio_costo) != despues:
             cambios.append(
                 Recosteo(
