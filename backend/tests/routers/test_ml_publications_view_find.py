@@ -63,9 +63,12 @@ class TestItemsFind:
 
         assert body["total"] == 2 and len(body["matches"]) == 1
 
-    def test_an_empty_text_is_422(self, client, sold, db, rol_admin, admin_auth_headers):
+    @pytest.mark.parametrize("url", [ITEMS_FIND, PRODUCTS_FIND])
+    @pytest.mark.parametrize("text", ["", "   "])
+    def test_an_empty_text_is_422(self, client, sold, db, rol_admin, admin_auth_headers, url, text):
+        # Blank text is no search at all: it would match every row.
         grant(db, rol_admin, VER)
-        assert client.get(ITEMS_FIND, headers=admin_auth_headers, params={"find": ""}).status_code == 422
+        assert client.get(url, headers=admin_auth_headers, params={"find": text}).status_code == 422
 
     def test_without_ver_is_403(self, client, pg, db, rol_ventas, auth_headers):
         assert client.get(ITEMS_FIND, headers=auth_headers, params={"find": "x"}).status_code == 403

@@ -2682,7 +2682,10 @@ def _find_filter(f: PublicationFilter, find: str) -> PublicationFilter:
     """The list's filter with `find` as its search (the list's own grammar, `promo:` resolved): the rows it keeps
     are the ones `find` matches."""
     try:
-        return _resolve_promo_search(replace(f, q=normalize_q(find)))
+        search = normalize_q(find)
+        if search is None:  # blank text is no search: it would match every row
+            raise FilterError("find", "Escribí qué buscar")
+        return _resolve_promo_search(replace(f, q=search))
     except FilterError as exc:
         raise _unprocessable(exc) from exc
 
