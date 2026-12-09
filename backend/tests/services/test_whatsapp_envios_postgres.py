@@ -128,3 +128,65 @@ def test_two_retries_at_once_claim_an_errored_send_once(db):
         assert copia.estado == "pendiente"
     finally:
         otra.close()
+
+
+def test_two_brand_new_sends_with_the_same_client_id_at_once_send_once(db, monkeypatch):
+    import threading
+
+    from app.services.cliente_contacto import ContactoError
+
+    phone = WhatsappPhone(session="Ventas_Prueba", label="General")
+    db.add(phone)
+    db.flush()
+    chat = WhatsappChat(
+        phone_id=phone.id,
+        chat_key="5491100000003",
+        jid="5491100000003@c.us",
+        peer_phone="5491100000003",
+        is_group=False,
+    )
+    db.add(chat)
+    db.commit()
+    chat_id = chat.id
+    sender = _Sender()
+    barrera = threading.Barrier(2)
+    salidas = []
+    # Both requests have looked the client_id up (and found nothing) before either inserts: the unique index decides.
+    antes_de_insertar = threading.Barrier(2)
+    registrar = envios._registrar
+
+    def registrar_a_la_vez(*args, **kwargs):
+        antes_de_insertar.wait(timeout=10)
+        return registrar(*args, **kwargs)
+
+    monkeypatch.setattr(envios, "_registrar", registrar_a_la_vez)
+
+    def enviar():
+        sesion = Session(bind=db.get_bind())
+        try:
+            barrera.wait()
+            r = envios.enviar_texto(
+                sesion,
+                SimpleNamespace(id=1, sm_id=None),
+                Lector(1, None, True),
+                chat_id,
+                "Hola",
+                "c-pg-0003",
+                sender=sender,
+            )
+            salidas.append(("ok", r.estado))
+        except ContactoError as error:
+            salidas.append((error.status, str(error)))
+        except Exception as error:  # noqa: BLE001 - an unhandled error is what this test must rule out
+            salidas.append(("boom", type(error).__name__))
+        finally:
+            sesion.close()
+
+    hilos = [threading.Thread(target=enviar) for _ in range(2)]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join(timeout=30)
+    assert sorted(salidas, key=str) == sorted([("ok", "enviado"), (409, "Ese mensaje se está enviando")], key=str)
+    assert len(sender.pedidos) == 1
+    assert db.query(WhatsappEnvio).count() == 1
