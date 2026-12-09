@@ -116,42 +116,65 @@ def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage]) -> i
 def _vincular_envios(db: Session, chat_ids: dict[str, int], propios: list[MappedMessage]) -> None:
     """Link each of our own messages to the Pricing send it came from (`whatsapp_envios.mensaje_id`): by its id when
     the send knows it, else, for a send WAHA never answered, by chat and exact text within `VENTANA_ENVIO`; that send
-    is then `enviado`. A message already linked, or one typed on the phone, links nothing."""
+    is then `enviado`. A message already linked, or one typed on the phone, links nothing.
+
+    A fixed number of queries per page, whatever its size (a backfill page holds up to `PAGE_SIZE` messages): the
+    candidate sends are few (unlinked ones), so they are read once and matched here."""
     if not propios:
         return
+    e = WhatsappEnvio
     ids = dict(
         db.query(WhatsappMessage.waha_id, WhatsappMessage.id).filter(
             WhatsappMessage.waha_id.in_([m.waha_id for m in propios])
         )
     )
-    e = WhatsappEnvio
-    for m in propios:
-        mensaje_id = ids.get(m.waha_id)
-        if mensaje_id is None or db.query(e.id).filter(e.mensaje_id == mensaje_id).first() is not None:
-            continue
-        envio = db.query(e).filter(e.waha_id == m.waha_id, e.mensaje_id.is_(None)).with_for_update().first()
-        if envio is None and m.body:
-            # measured from now, so the next poll links a `pendiente` the webhook had to leave
-            en_curso = (e.estado == "pendiente") & (e.created_at > func.now() - ENVIO_EN_CURSO)
-            envio = (
-                db.query(e)
-                .filter(
-                    e.chat_id == chat_ids[m.chat_key],
-                    e.waha_id.is_(None),
-                    e.mensaje_id.is_(None),
-                    e.estado.in_(("pendiente", "incierto")),
-                    ~en_curso,
-                    e.texto == m.body,
-                    e.created_at.between(m.ts - VENTANA_ENVIO, m.ts + timedelta(minutes=1)),
-                )
-                .order_by(e.created_at, e.id)
-                .with_for_update(skip_locked=True)  # a send another process holds is left to it
-                .first()
+    ligados = {i for (i,) in db.query(e.mensaje_id).filter(e.mensaje_id.in_(list(ids.values())))}
+    sueltos = [m for m in propios if m.waha_id in ids and ids[m.waha_id] not in ligados]
+    if not sueltos:
+        return
+    # a send another process holds (`skip_locked`) is left to it: that process links it, or the next poll does
+    por_id = {
+        envio.waha_id: envio
+        for envio in db.query(e)
+        .filter(e.waha_id.in_([m.waha_id for m in sueltos]), e.mensaje_id.is_(None))
+        .with_for_update(skip_locked=True)
+    }
+    por_texto = [m for m in sueltos if m.waha_id not in por_id and m.body]
+    candidatos: list[WhatsappEnvio] = []
+    if por_texto:
+        # measured from now, so the next poll links a `pendiente` the webhook had to leave
+        en_curso = (e.estado == "pendiente") & (e.created_at > func.now() - ENVIO_EN_CURSO)
+        candidatos = (
+            db.query(e)
+            .filter(
+                e.chat_id.in_({chat_ids[m.chat_key] for m in por_texto}),
+                e.waha_id.is_(None),
+                e.mensaje_id.is_(None),
+                e.estado.in_(("pendiente", "incierto")),
+                ~en_curso,
             )
+            .order_by(e.created_at, e.id)
+            .with_for_update(skip_locked=True)
+            .all()
+        )
+
+    def del_texto(m: MappedMessage) -> Optional[WhatsappEnvio]:
+        for envio in candidatos:  # oldest first: two equal texts go to the sends in their order
+            if (
+                envio.mensaje_id is None
+                and envio.chat_id == chat_ids[m.chat_key]
+                and envio.texto == m.body
+                and m.ts - VENTANA_ENVIO <= envio.created_at <= m.ts + timedelta(minutes=1)
+            ):
+                return envio
+        return None
+
+    for m in sorted(sueltos, key=lambda m: m.ts):
+        envio = por_id.get(m.waha_id) or (del_texto(m) if m.body else None)
         if envio is None:
             continue
         envio.waha_id = envio.waha_id or m.waha_id
-        envio.mensaje_id = mensaje_id
+        envio.mensaje_id = ids[m.waha_id]
         if envio.estado in ("pendiente", "incierto"):
             envio.estado = "enviado"
         envio.updated_at = func.now()

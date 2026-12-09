@@ -47,6 +47,21 @@ def get_ingesta() -> Ingesta:
     )
 
 
+async def _leer_cuerpo(request: Request) -> bytes:
+    """The raw body, refused (413) past `MAX_CUERPO` before it is all read: the route has no user session, so an
+    unsigned sender must not make it hold an arbitrary body in memory."""
+    largo = request.headers.get("content-length")
+    if largo is not None and (not largo.isdigit() or int(largo) > MAX_CUERPO):
+        raise HTTPException(status_code=413, detail="Evento demasiado grande")
+    partes, leidos = [], 0
+    async for parte in request.stream():
+        leidos += len(parte)
+        if leidos > MAX_CUERPO:  # no Content-Length, or a wrong one
+            raise HTTPException(status_code=413, detail="Evento demasiado grande")
+        partes.append(parte)
+    return b"".join(partes)
+
+
 def _procesar(ingesta: Ingesta, evento: dict[str, Any]) -> None:
     try:
         resultado = procesar_evento(ingesta.session_factory, ingesta.client_factory, evento, ingesta.now())
@@ -64,9 +79,7 @@ async def webhook_waha(
     clave = settings.WAHA_WEBHOOK_HMAC_KEY
     if not clave:
         raise HTTPException(status_code=503, detail="El webhook de WAHA no está configurado")
-    cuerpo = await request.body()
-    if len(cuerpo) > MAX_CUERPO:
-        raise HTTPException(status_code=413, detail="Evento demasiado grande")
+    cuerpo = await _leer_cuerpo(request)
     if not firma_valida(cuerpo, request.headers.get("X-Webhook-Hmac"), clave):
         raise HTTPException(status_code=401, detail="Firma inválida")
     try:

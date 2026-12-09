@@ -179,6 +179,15 @@ def test_without_a_configured_key_nothing_is_accepted(client, sesiones, monkeypa
     assert _mensajes(sesiones) == []
 
 
+def test_a_body_over_the_limit_is_413_before_its_signature_is_checked(client, sesiones) -> None:
+    from app.routers.whatsapp_webhook import MAX_CUERPO
+
+    grande = b"x" * (MAX_CUERPO + 1)
+
+    assert _post(client, grande, firma=None).status_code == 413
+    assert _mensajes(sesiones) == []
+
+
 def test_an_event_signed_more_than_10_minutes_ago_is_401(client, sesiones) -> None:
     viejo = _evento("message.any", _entrante(), cuando=AHORA - timedelta(minutes=11))
 
@@ -328,6 +337,29 @@ def test_a_message_typed_on_the_phone_links_no_send(client, sesiones) -> None:
     otro_texto = _envio(sesiones, texto="Hola, te paso el precio", estado="incierto")
     assert _post(client, _evento("message.any", _enviado("TEL1", "Otro mensaje"))).status_code == 200
     assert _estado_envio(sesiones, otro_texto) == ("incierto", None, None)
+
+
+def test_two_uncertain_sends_with_the_same_text_link_their_messages_in_order(client, sesiones) -> None:
+    primero = _envio(sesiones, texto="Gracias!", estado="incierto", hace=timedelta(seconds=50))
+    with sesiones() as db:  # the second send, in the same chat
+        chat_id = db.get(WhatsappEnvio, primero).chat_id
+        segundo = WhatsappEnvio(
+            client_id="c-segundo",
+            chat_id=chat_id,
+            usuario_id=1,
+            texto="Gracias!",
+            estado="incierto",
+            created_at=AHORA - timedelta(seconds=10),
+        )
+        db.add(segundo)
+        db.commit()
+        segundo = segundo.id
+
+    assert _post(client, _evento("message.any", _enviado("G1", "Gracias!"))).status_code == 200
+    assert _post(client, _evento("message.any", _enviado("G2", "Gracias!"))).status_code == 200
+
+    assert _estado_envio(sesiones, primero)[2] == f"true_{CHAT_JID}_G1"
+    assert _estado_envio(sesiones, segundo)[2] == f"true_{CHAT_JID}_G2"
 
 
 def test_the_same_text_long_after_the_send_links_nothing(client, sesiones) -> None:
