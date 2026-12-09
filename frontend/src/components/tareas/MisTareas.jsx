@@ -35,11 +35,12 @@ export default function MisTareas({ recarga, onAbrir }) {
   if (tareas.length === 0) return <p className={styles.vacio}>No tenés tareas abiertas.</p>;
 
   return (
+    <div className={styles.tablaEnvoltura}>
     <table className={styles.tabla}>
       <thead>
         <tr>
           <th>Tarea</th>
-          <th>Proyecto</th>
+          <th className={styles.colSecundaria}>Proyecto</th>
           <th>Vence</th>
           <th>Estado</th>
         </tr>
@@ -59,8 +60,8 @@ export default function MisTareas({ recarga, onAbrir }) {
                   <span>{t.nombre}</span>
                 </button>
               </td>
-              <td>{t.proyecto?.nombre ?? '—'}</td>
-              <td>
+              <td className={styles.colSecundaria}>{t.proyecto?.nombre ?? '—'}</td>
+              <td className={styles.sinCorte}>
                 {t.vence ? diaCorto(t.vence) : '—'}{' '}
                 {t.vencida && (
                   <StatusPill tone="danger" variant="soft">
@@ -74,5 +75,6 @@ export default function MisTareas({ recarga, onAbrir }) {
         })}
       </tbody>
     </table>
+    </div>
   );
 }

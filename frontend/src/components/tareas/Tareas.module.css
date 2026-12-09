@@ -4,6 +4,9 @@
   gap: var(--space-4);
   padding: var(--space-6);
   min-height: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .cabecera {
@@ -50,6 +53,7 @@
 
 .entrada,
 .texto {
+  box-sizing: border-box;
   width: 100%;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--cf-border-default);
@@ -89,6 +93,8 @@
 /* Board */
 .tablero {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   gap: var(--space-4);
   align-items: flex-start;
   overflow-x: auto;
@@ -96,7 +102,9 @@
 }
 
 .columna {
-  flex: 0 0 18rem;
+  flex: 1 1 15rem;
+  min-width: 13rem;
+  max-width: 22rem;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -107,7 +115,7 @@
 }
 
 .columnaPlegada {
-  flex-basis: 12rem;
+  flex: 0 0 10rem;
 }
 
 .columnaCabecera {
@@ -198,6 +206,15 @@
 }
 
 /* Mis tareas */
+.tablaEnvoltura {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.sinCorte {
+  white-space: nowrap;
+}
+
 .tabla {
   width: 100%;
   border-collapse: collapse;
@@ -237,13 +254,30 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  min-width: 0;
   color: var(--cf-text-secondary);
+}
+
+fieldset.campo {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md);
+}
+
+fieldset.campo legend {
+  padding: 0 var(--space-1);
 }
 
 .fila {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
+  align-items: end;
+}
+
+.fila > .check {
+  padding-bottom: var(--space-2);
 }
 
 .check {
@@ -262,4 +296,31 @@
 .nota {
   font-size: 0.8125rem;
   color: var(--cf-text-tertiary);
+}
+
+@media (max-width: 640px) {
+  .pagina {
+    padding: var(--space-3);
+  }
+
+  .selector {
+    flex: 1 1 100%;
+  }
+
+  .selector .entrada {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .columna {
+    flex: 0 0 80vw;
+  }
+
+  .colSecundaria {
+    display: none;
+  }
+
+  .fila {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
