@@ -100,6 +100,11 @@ def _exigir_permiso_legajo(db: Session, usuario: Usuario) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {PERMISO_LEGAJO}")
 
 
+def _mio_id(db: Session, usuario: Usuario) -> Optional[int]:
+    """None with the team view; otherwise the person, so a single event must be theirs (organizer or attendee)."""
+    return None if verificar_permiso(db, usuario, PERMISO_EQUIPO) else usuario.id
+
+
 def _usuarios(texto: Optional[str]) -> Optional[list[int]]:
     """`"1,2"` -> [1, 2]; 422 when it is not a list of ids."""
     if texto is None:
@@ -117,7 +122,7 @@ def listar_eventos(
     desde: AwareDatetime = Query(..., description="ISO con zona horaria"),
     hasta: AwareDatetime = Query(..., description="ISO con zona horaria"),
     usuarios: Optional[str] = Query(None, description="usuario_ids separados por coma"),
-    cust_id: Optional[int] = Query(None),
+    cust_id: Optional[int] = Query(None, ge=1),
     legajo_id: Optional[int] = Query(None, ge=1, description="Needs rrhh.ver"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -153,9 +158,8 @@ def leer_evento(
     """One event, as its listing row (the bell opens events by id, study §9.5). 404 when it is gone or Odoo hides it;
     without `odoo.ver_equipo` also when the person neither organizes nor attends it, as the listing would not show it.
     """
-    mio_id = None if verificar_permiso(db, current_user, PERMISO_EQUIPO) else current_user.id
     with _errores_odoo():
-        return servicio.leer_evento(db, cliente, evento_id, mio_id)
+        return servicio.leer_evento(db, cliente, evento_id, _mio_id(db, current_user))
 
 
 @router.post("/eventos", response_model=EventoCalendarioOut, status_code=status.HTTP_201_CREATED)
@@ -185,20 +189,23 @@ def editar_evento(
     cliente: OdooCliente = Depends(get_odoo_cliente),
 ) -> EventoCalendarioOut:
     """Changes only the fields sent (a drag sends only `inicio` and `fin`); Odoo decides whether the person may.
+    Without `odoo.ver_equipo` an event the person neither organizes nor attends is 404, as in GET.
     Sending `legajo_id` (even null, to unlink) needs the legajo ficha's permission."""
     if "legajo_id" in datos.model_fields_set:
         _exigir_permiso_legajo(db, current_user)
     with _errores_odoo():
-        return servicio.editar_evento(db, cliente, evento_id, datos)
+        return servicio.editar_evento(db, cliente, evento_id, datos, _mio_id(db, current_user))
 
 
 @router.delete("/eventos/{evento_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
 def borrar_evento(
     evento_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
     cliente: OdooCliente = Depends(get_odoo_cliente),
 ) -> Response:
-    """Deletes the event; Odoo decides who may."""
+    """Deletes the event; Odoo decides who may. Without `odoo.ver_equipo` an event the person neither organizes
+    nor attends is 404, as in GET."""
     with _errores_odoo():
-        servicio.borrar_evento(cliente, evento_id)
+        servicio.borrar_evento(db, cliente, evento_id, _mio_id(db, current_user))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

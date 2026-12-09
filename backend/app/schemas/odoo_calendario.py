@@ -5,9 +5,19 @@ No schema or field name here contains "odoo": the P1 guard test treats such name
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import List, Optional
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# Attendees per event: far above a real meeting, low enough that one request cannot fan out without bound.
+MAX_INVITADOS = 100
+
+
+def _validar_rango(inicio: datetime, fin: datetime, todo_el_dia: bool) -> None:
+    """An event ends after it starts; an all-day event may start and end on the same day."""
+    if fin < inicio or (fin == inicio and not todo_el_dia):
+        raise ValueError("fin debe ser posterior a inicio")
 
 
 class PersonaEvento(BaseModel):
@@ -53,13 +63,18 @@ class EventoCalendarioCrear(BaseModel):
     inicio: AwareDatetime
     fin: AwareDatetime
     todo_el_dia: bool = False
-    invitados: List[int] = Field(default_factory=list)
+    invitados: List[int] = Field(default_factory=list, max_length=MAX_INVITADOS)
     ubicacion: Optional[str] = Field(None, max_length=500)
     descripcion: Optional[str] = Field(None, max_length=20000, description="Plain text; stored as escaped HTML")
     privado: Optional[bool] = None
-    cust_id: Optional[int] = None
+    cust_id: Optional[int] = Field(None, ge=1)
     ref: Optional[str] = Field(None, max_length=100)
     legajo_id: Optional[int] = Field(None, ge=1, description="Needs the legajo ficha's permission (rrhh.ver)")
+
+    @model_validator(mode="after")
+    def _fin_despues(self) -> EventoCalendarioCrear:
+        _validar_rango(self.inicio, self.fin, self.todo_el_dia)
+        return self
 
 
 class EventoCalendarioEditar(BaseModel):
@@ -71,11 +86,11 @@ class EventoCalendarioEditar(BaseModel):
     inicio: Optional[AwareDatetime] = None
     fin: Optional[AwareDatetime] = None
     todo_el_dia: Optional[bool] = None
-    invitados: Optional[List[int]] = None
+    invitados: Optional[List[int]] = Field(None, max_length=MAX_INVITADOS)
     ubicacion: Optional[str] = Field(None, max_length=500)
     descripcion: Optional[str] = Field(None, max_length=20000)
     privado: Optional[bool] = None
-    cust_id: Optional[int] = None
+    cust_id: Optional[int] = Field(None, ge=1)
     ref: Optional[str] = Field(None, max_length=100)
     legajo_id: Optional[int] = Field(None, ge=1, description="null unlinks; needs rrhh.ver")
 
@@ -86,3 +101,10 @@ class EventoCalendarioEditar(BaseModel):
         if valor is None:
             raise ValueError("no puede ser null")
         return valor
+
+    @model_validator(mode="after")
+    def _fin_despues(self) -> EventoCalendarioEditar:
+        """Checked when both ends are sent; a one-sided change is left to Odoo, which keeps start <= stop."""
+        if self.inicio is not None and self.fin is not None:
+            _validar_rango(self.inicio, self.fin, bool(self.todo_el_dia))
+        return self
