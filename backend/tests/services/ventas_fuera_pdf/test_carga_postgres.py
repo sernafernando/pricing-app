@@ -296,6 +296,32 @@ class TestControlConElResumen:
 
         assert _ops(db) == []
 
+    def test_a_summary_with_a_shorter_range_holding_the_same_documents_is_accepted(
+        self, db: Session, detallada, resumen
+    ) -> None:
+        # Owner 09/12: GBP printed the detailed report as 01/12-31/12 and the summary as 01/12-05/12 for the same
+        # documents. The detailed keeps its declared range; the pair matches by the dates of its documents.
+        corte = date(2025, 3, 5)
+        hasta_el_5 = dataclasses.replace(detallada, documentos=[d for d in detallada.documentos if d.fecha <= corte])
+        resumen_corto = dataclasses.replace(
+            resumen, hasta=corte, documentos=[d for d in resumen.documentos if d.fecha <= corte]
+        )
+
+        resultado = _cargar(db, hasta_el_5, resumen_corto)
+
+        assert resultado.documentos == len(hasta_el_5.documentos) > 0
+        assert (resultado.desde, resultado.hasta) == (date(2025, 3, 1), date(2025, 3, 31))
+        assert not any("no está en" in aviso for aviso in resultado.avisos)
+
+    def test_a_summary_document_outside_the_detailed_range_is_refused(self, db: Session, detallada, resumen) -> None:
+        tarde = dataclasses.replace(resumen.documentos[0], numero=99999999, fecha=date(2025, 4, 2))
+        mas_largo = dataclasses.replace(resumen, hasta=date(2025, 4, 30), documentos=[*resumen.documentos, tarde])
+
+        with pytest.raises(CargaInvalida, match="no corresponde al detallado"):
+            _cargar(db, detallada, mas_largo)
+
+        assert _ops(db) == []
+
     def test_documents_missing_in_either_report_are_warned(self, db: Session, detallada, resumen) -> None:
         sin_uno = dataclasses.replace(resumen, documentos=[d for d in resumen.documentos if d.numero != 17982])
         extra = dataclasses.replace(resumen.documentos[0], numero=99999999)

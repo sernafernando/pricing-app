@@ -99,10 +99,19 @@ class ResultadoCarga:
     overrides_revisar: int = 0
 
 
+def _dentro(documentos, desde: date, hasta: date) -> bool:
+    return all(desde <= documento.fecha <= hasta for documento in documentos)
+
+
 def _validar_par(detallada: ReporteDetallado, resumen: ReporteResumen) -> None:
-    propio = (detallada.empresa, detallada.vendedor, detallada.desde, detallada.hasta)
-    otro = (resumen.empresa, resumen.vendedor, resumen.desde, resumen.hasta)
-    if propio != otro:
+    """Same company and salesperson, and the same documents by date: GBP may print each report with its own range
+    (owner 09/12: detailed 01/12-31/12, summary 01/12-05/12), so the pair matches when every document of each report
+    falls inside the other's range. The detailed's declared range still decides what the upload replaces."""
+    mismo_origen = (detallada.empresa, detallada.vendedor) == (resumen.empresa, resumen.vendedor)
+    mismos_documentos = _dentro(detallada.documentos, resumen.desde, resumen.hasta) and _dentro(
+        resumen.documentos, detallada.desde, detallada.hasta
+    )
+    if not (mismo_origen and mismos_documentos):
         raise CargaInvalida(
             "El reporte de ventas no corresponde al detallado: "
             f"detallado {detallada.empresa} / {detallada.vendedor or 'Todos'} / {detallada.desde:%d/%m/%Y}-"
