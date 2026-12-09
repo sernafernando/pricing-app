@@ -163,8 +163,10 @@ def test_never_the_test_session_nor_an_inactive_phone(client, auth_headers, line
     assert waha["pedidos"] == []
 
 
-def test_waha_error_stores_nothing_and_the_same_client_id_can_retry(client, auth_headers, lineas, responder, waha, db):
-    waha["falla"] = 500
+def test_a_refused_send_stores_nothing_and_the_same_client_id_can_retry(
+    client, auth_headers, lineas, responder, waha, db
+):
+    waha["falla"] = 400  # refused by WAHA: it surely never left
     r = _enviar(client, auth_headers, lineas["general"])
     assert r.status_code == 502, r.text
     assert db.query(WhatsappMessage).count() == 0
@@ -205,11 +207,14 @@ def test_unconfigured_waha_records_nothing(client, auth_headers, lineas, respond
     assert _enviar(client, auth_headers, lineas["general"]).status_code == 200
 
 
-def test_no_answer_from_waha_is_never_resent_with_the_same_client_id(client, auth_headers, lineas, responder, waha, db):
-    waha["timeout"] = True
+@pytest.mark.parametrize("falla", ["timeout", 500, 504])
+def test_a_send_that_may_have_left_is_never_resent_with_the_same_client_id(
+    client, auth_headers, lineas, responder, waha, db, falla
+):
+    waha["timeout"], waha["falla"] = falla == "timeout", None if falla == "timeout" else falla
     assert _enviar(client, auth_headers, lineas["general"]).status_code == 502
     assert db.query(WhatsappEnvio).one().estado == "incierto"
-    waha["timeout"] = False
+    waha["timeout"], waha["falla"] = False, None
     assert _enviar(client, auth_headers, lineas["general"]).status_code == 409
     assert len(waha["pedidos"]) == 1
     assert db.query(WhatsappMessage).count() == 0
@@ -230,3 +235,26 @@ def test_a_failure_storing_the_copy_still_ends_the_send_as_sent(
     assert r.json()["waha_id"] == f"true_{lineas['general'].jid}_ENVIO1"
     assert _enviar(client, auth_headers, lineas["general"]).json() == r.json()
     assert len(waha["pedidos"]) == 1
+
+
+@pytest.mark.parametrize(
+    "hace,estado_final", [(timedelta(seconds=10), "pendiente"), (timedelta(minutes=5), "incierto")]
+)
+def test_a_pending_send_is_not_sent_again_and_a_stale_one_turns_uncertain(
+    client, auth_headers, lineas, responder, waha, db, active_user, hace, estado_final
+):
+    db.add(
+        WhatsappEnvio(
+            client_id="c-0001-abcd",
+            chat_id=lineas["general"].id,
+            usuario_id=active_user.id,
+            texto="Hola",
+            estado="pendiente",
+            updated_at=datetime.now(timezone.utc) - hace,
+        )
+    )
+    db.commit()
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 409
+    assert waha["pedidos"] == []
+    db.expire_all()
+    assert db.query(WhatsappEnvio).one().estado == estado_final

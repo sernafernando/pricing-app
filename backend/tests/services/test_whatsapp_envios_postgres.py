@@ -105,3 +105,25 @@ def test_the_reconcile_does_not_store_the_sent_message_twice(db):
     db.commit()
     filas = db.query(WhatsappMessage).all()
     assert [(m.waha_id, m.ack, m.body) for m in filas] == [(out.waha_id, 3, "Hola")]
+
+
+def test_two_retries_at_once_claim_an_errored_send_once(db):
+    phone = WhatsappPhone(session="Ventas_Prueba", label="General")
+    db.add(phone)
+    db.flush()
+    chat = WhatsappChat(phone_id=phone.id, chat_key="5491100000002", jid="5491100000002@c.us", is_group=False)
+    db.add(chat)
+    db.flush()
+    envio = WhatsappEnvio(client_id="c-pg-0002", chat_id=chat.id, usuario_id=1, texto="Hola", estado="error")
+    db.add(envio)
+    db.commit()
+    # Both requests read the row as `error` before either claims it.
+    otra = Session(bind=db.get_bind())
+    try:
+        copia = otra.get(WhatsappEnvio, envio.id)
+        assert (envio.estado, copia.estado) == ("error", "error")
+        assert envios._reclamar(db, envio, "Hola") is True
+        assert envios._reclamar(otra, copia, "Hola") is False
+        assert copia.estado == "pendiente"
+    finally:
+        otra.close()
