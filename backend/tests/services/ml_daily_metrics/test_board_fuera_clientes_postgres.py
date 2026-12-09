@@ -27,6 +27,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_salesman import TBSalesman
 from app.models.tb_state import TBState
+from app.routers import ml_metricas
 from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa: F401 -- fixtures
     NO_FUERA,
     FIGURAS_FUERA,
@@ -291,6 +292,58 @@ class TestClientes:
             1000.0,
             ["MarcaUno"],
         )
+
+    def test_the_ranking_by_brand_counts_only_the_chosen_brands(self, client, db):
+        """Owner L4 (metricas-fuera-ranking-clientes): Daniela's "ranking por marcas" is this ranking filtered by one
+        or more brands -- units and Venta of those brands only, net of their returns."""
+        _seed(db)
+        # MarcaDos (the books): only customer A bought it -- two, one returned.
+        rows = _by_code(_get(client, CLIENTES, marcas="MarcaDos", **SEPTIEMBRE))
+        assert set(rows) == {"100"}
+        assert (rows["100"]["unidades"], rows["100"]["ventas_sin_iva"], rows["100"]["compras"]) == (1, 2000.0, 1)
+        assert rows["100"]["devoluciones_unidades"] == 1
+        # Both brands: every purchase counts again.
+        rows = _by_code(_get(client, CLIENTES, marcas="MarcaUno,MarcaDos", **SEPTIEMBRE))
+        assert (rows["100"]["unidades"], rows["100"]["ventas_sin_iva"]) == (2, 3000.0)
+        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"]) == (2, 2000.0)
+
+    def test_a_seller_s_ranking_by_brand_is_their_own_lines_without_cost_and_no_pm_brands_needed(
+        self, conn, db, monkeypatch
+    ):
+        """The ranking by brand keeps the seller scope (metricas-vendedor-scope S2) and the figure permissions (S3);
+        por fuera is NOT narrowed by the user's PM brands (owner L-new2 09/12: "los vendedores no debería necesitar
+        el permiso de marca para ver métricas por fuera")."""
+        _seed(db)
+        # Vendedor Uno also sold a book (MarcaDos) to customer B; Vendedor Dos sold customer A two (one returned).
+        _doc(db, date(2026, 9, 5), "2210", [_libro("2000", "1500")], cliente="CLIENTE B", cliente_codigo="200")
+        db.execute(
+            text(
+                "INSERT INTO tb_salesman (comp_id, sm_id, sm_name)"
+                " VALUES (1, 31, 'Vendedor Uno Ejemplo'), (1, 32, 'Vendedor Dos Ejemplo')"
+            )
+        )
+        db.flush()
+        permisos = PERMISOS - {"ventas_fuera.ver_todos_vendedores"} - FIGURAS_FUERA
+        uno = _client(conn, monkeypatch, permisos)
+        uno.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=7, es_superadmin=False, activo=True, sm_id=31, _permisos_cache=set(permisos)
+        )
+
+        def ranking() -> dict:
+            body = _get(uno, CLIENTES, marcas="MarcaDos", **SEPTIEMBRE)
+            for row in body["rows"]:
+                assert "costo" not in row and "total_gauss" not in row and "markup_pct" not in row
+            # The row's purchases (its detail) follow the same scope.
+            compras = _get(uno, COMPRAS, cliente="c:200", marcas="MarcaDos", **SEPTIEMBRE)["compras"]
+            assert [(c["fecha"], c["vendedor"]) for c in compras] == [("2026-09-05", UNO)]
+            return _by_code(body)
+
+        rows = ranking()
+        assert set(rows) == {"200"}
+        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"], rows["200"]["vendedores"]) == (1, 2000.0, [UNO])
+        # A user with NO PM brands (an empty `marcas_pm` scope) sees the same ranking.
+        monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [])
+        assert ranking() == rows
 
     def test_fuera_permission_and_canal(self, conn, db, monkeypatch, client):
         _seed(db)

@@ -30,6 +30,7 @@ En la tabla nueva, al final de la barra:
 - **Columnas** elige qué columnas ves y en qué orden (arrastrá cualquier columna a cualquier lugar, también fuera de su grupo; la primera queda fija); **Restablecer** vuelve a las de siempre. Las de **Cuotas** (3, 6, 9 y 12) arrancan apagadas: prendelas acá. El botón **Normal / 📊 Cuotas** es solo de la tabla de siempre. Para cambiar el ancho de una columna, arrastrá el borde de su encabezado (doble clic lo devuelve a su ancho).
 - **Preset** guarda las columnas, sus anchos y los filtros que tenés puestos con un nombre, para volver a ellos con un clic. **Predeterminado** son las columnas de siempre sin filtros. Los presets son tuyos; quien tiene permiso también puede guardarlos **compartidos**, para todos.
 - **Filas finas** achica las filas, como la vista compacta de antes, para ver más productos a la vez: cada precio muestra el importe, su markup y, si el producto tiene sell out hoy, su **c/ SO** justo debajo; lo demás (c/IVA, el Rebate, Out of Cards / En cards, el "(+x%)" y los topes de campaña) se ve al pasar el mouse sobre el precio. Lo que no entra se corta con "…" (la descripción completa también se ve al pasar el mouse). Un clic en el precio lo edita igual que siempre.
+- **Ancho**: la tabla mide lo que suman sus columnas, así que achicar cualquier columna (la última incluida) achica la tabla; en una pantalla ancha puede quedar lugar libre a la derecha.
 
 El teclado funciona en las dos tablas, con las mismas teclas: **Enter** activa la navegación, las flechas mueven la celda activa, **Enter** o **Espacio** editan, **0** a **7** ponen un color, **R**/**W**/**O** cambian rebate, web transferencia y out of cards, y **Shift+↑/↓** suma filas a la selección. En la tabla nueva las flechas recorren las columnas de precio que ves, en el orden en que las tenés. **?** muestra todos los atajos.
 
@@ -73,6 +74,19 @@ Los precios **Gremio** y **Sugerido**, los markups de las cuotas y el markup de 
 El markup de **Web Transf.** se calcula en el momento con el dólar, el % de varios y la comisión de Tienda Nube de hoy y el **costo SI** del producto, sobre el precio Web Transf. guardado: es el mismo neto y el mismo costo que el **c/ SO** de abajo, así que el **c/ SO** nunca es menor que el markup. El precio no cambia: si querés que el precio siga al dólar, usá **Calcular Web Transf.** Ordenar por Web Transf., el filtro de markup Web Transf. y la tarjeta **Markup negativo → Web** usan ese mismo markup. Sin costo SI en pesos, el markup queda en «-». (En **Productos** el markup Web Transf. sigue siendo el guardado.)
 
 Filtros avanzados: presencia (Rebate, Mejor Oferta, Web Transferencia, Tienda Nube, Out of Cards), markup y estado. Filtro de auditoría por usuario, tipo y rango de fechas.
+
+## Notebooks y PCs
+
+En la vista nueva (**Probar vista nueva**), el selector **Todos / Notebooks / PCs**, al lado de **Mostrar**, cambia el catálogo:
+
+- **Notebooks** muestra una fila por **modelo base**: la notebook sobre la que se arman las variantes en el ERP. El botón con la flecha y un número, en la celda del código, abre sus **variantes**: los combos armados sobre ella, por ejemplo con más memoria, otro disco o Windows. Una variante armada sobre otra variante queda bajo la misma notebook base.
+- **PCs** muestra cada PC en una fila, aunque esté armada como combo de componentes.
+- Después de la descripción hay **una columna por característica**, agrupadas por componente: **Procesador** (marca, línea, modelo), **Memoria**, **Pantalla** (solo notebooks), **Almacenamiento**, **Sistema operativo**, **Placa de video** y, en las PCs, **Gabinete**, **Fuente**, **Mother** y **Refrigeración**. Se cargan en la ficha del producto.
+- En una variante, lo que cambia respecto de su modelo base se ve **resaltado**; lo que es igual aparece más tenue.
+- Los precios, el **c/ SO**, los costos y el panel del producto (con sus **Publicaciones ML**) son los de siempre de Tienda, con los mismos permisos. Un clic en una fila, sea base o variante, abre su panel.
+- **Filtros**: **Con stock** y un botón por componente. Cada botón abre sus campos en cascada: por ejemplo, Procesador muestra Marca, Línea y Modelo. Cada opción dice cuántos productos la tienen con los demás filtros puestos. Si elegís **Intel**, en Modelo quedan solo los modelos Intel. Podés tildar varios valores del mismo campo (Intel y AMD); filtros de campos distintos se suman (Intel y 16 GB). **Limpiar filtros** los saca todos. La búsqueda de arriba también filtra.
+- Un modelo aparece si él o alguna de sus variantes cumple la búsqueda y los filtros; en ese caso su spoiler se abre solo y muestra las variantes. Se pagina por modelos, de a 20.
+- **Todos** vuelve al listado de siempre, con todos sus filtros.
 
 ## Web Transferencia sigue a la clásica
 

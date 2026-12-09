@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import PricingModalTesla from '../components/PricingModalTesla';
 import { useToast } from '../hooks/useToast';
 import Toast from '../components/Toast';
@@ -31,6 +31,10 @@ import { AccionesCell } from '../components/tienda/AccionesCell';
 import { COLORES_DISPONIBLES, sinEdicionDe } from '../components/tienda/tiendaCellUtils';
 import TiendaTabla from '../components/tienda/TiendaTabla';
 import TiendaPanel from '../components/tienda/TiendaPanel';
+import FiltrosEquipos from '../components/tienda/FiltrosEquipos';
+import { abiertosDe, filasDeEquipos, idsDeEquipos } from '../components/tienda/catalogoEquipos';
+import equiposStyles from '../components/tienda/CatalogoEquipos.module.css';
+import { GRUPOS_POR_PAGINA, useCatalogoEquipos } from '../hooks/useCatalogoEquipos';
 import { HistorialCambios } from '../components/tienda/HistorialCambios';
 import { SwitchChip } from '../components/kit';
 import TiendaKpiStrip from '../components/tienda/TiendaKpiStrip';
@@ -44,6 +48,9 @@ import PhoneSheet from '../components/publicacionesMl/mobile/PhoneSheet';
 import { StockConOc } from '../components/StockOcChip';
 
 const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
+// The new view's catalog (catalogo-notebooks-pcs L5): every product, or the Notebooks / PCs views.
+const VISTA_EQUIPOS_KEY = 'tienda.vistaEquipos';
+const VISTAS_EQUIPOS = [['productos', 'Todos'], ['notebook', 'Notebooks'], ['pc', 'PCs']];
 const SIN_COLUMNAS = [];
 
 export default function Tienda() {
@@ -110,18 +117,46 @@ export default function Tienda() {
   });
   const cambiarVistaNueva = (on) => {
     setVistaNueva(on);
+    // Notebooks / PCs page by model: leaving them goes back to the listing's first page.
+    if (vistaEquipos !== 'productos') setPage(1);
     try {
       localStorage.setItem(VISTA_NUEVA_KEY, on ? '1' : '0');
     } catch {
       // Not remembered in this browser; the switch still works for this visit.
     }
   };
+  // Productos / Notebooks / PCs (owner L5: "dentro de tienda ... vista de notebooks y lo mismo con pcs"): per browser.
+  const [vistaEquipos, setVistaEquipos] = useState(() => {
+    try {
+      const guardada = localStorage.getItem(VISTA_EQUIPOS_KEY);
+      return VISTAS_EQUIPOS.some(([clave]) => clave === guardada) ? guardada : 'productos';
+    } catch {
+      return 'productos';
+    }
+  });
+  const cambiarVistaEquipos = (vista) => {
+    setVistaEquipos(vista);
+    setPage(1);
+    try {
+      localStorage.setItem(VISTA_EQUIPOS_KEY, vista);
+    } catch {
+      // Not remembered in this browser; the choice still works for this visit.
+    }
+  };
+  const tipoEquipos = vistaNueva && vistaEquipos !== 'productos' ? vistaEquipos : null;
+  const { toast, showToast, hideToast } = useToast();
+  const volverAPrimeraPagina = useCallback(() => setPage(1), []);
+  const catalogo = useCatalogoEquipos({
+    tipo: tipoEquipos, q: debouncedSearch, page, onCambioFiltro: volverAPrimeraPagina, showToast,
+  });
+  const idsEquipos = tipoEquipos ? idsDeEquipos(catalogo.datos.grupos).join(',') : null;
+  // The base -> variants spoilers the user opened or closed; the rest follow the filters (abiertosDe).
+  const [spoilers, setSpoilers] = useState(() => new Map());
+  useEffect(() => setSpoilers(new Map()), [tipoEquipos]);
+
   // The new view decides its remembered preset on entry ("gana el link"): until then the list and its stats wait,
   // so the first request already carries the preset's filters. TiendaTabla reports it; the old view never waits.
   const [presetPendiente, setPresetPendiente] = useState(vistaNueva);
-
-  // Toast notification
-  const { toast, showToast, hideToast } = useToast();
 
   // === DATA HOOK: productos, stats, marcas, subcats, PMs, dólar, web tarjeta ===
   const {
@@ -142,7 +177,24 @@ export default function Tienda() {
     showToast,
     puedeVerWebTarjeta,
     esperarLista: vistaNueva && presetPendiente,
+    itemIds: idsEquipos,
   });
+
+  // The rows as shown: in the Notebooks / PCs views, each item base and its open variants (with their specs) in the
+  // catalog's order; otherwise the listing. The keyboard and the panel's arrows walk these.
+  const hayFiltroEquipos = Boolean(debouncedSearch || catalogo.conStock || Object.keys(catalogo.filtros).length);
+  const filasEquipos = useMemo(
+    () => (tipoEquipos
+      ? filasDeEquipos(catalogo.datos.grupos, productos, abiertosDe(catalogo.datos.grupos, spoilers, hayFiltroEquipos))
+      : null),
+    [tipoEquipos, catalogo.datos.grupos, productos, spoilers, hayFiltroEquipos],
+  );
+  const filasVisibles = filasEquipos ?? productos;
+  const alternarSpoiler = useCallback((itemId) => {
+    const grupo = catalogo.datos.grupos.find((g) => g.base.item_id === itemId);
+    const abierto = abiertosDe(grupo ? [grupo] : [], spoilers, hayFiltroEquipos).has(itemId);
+    setSpoilers((previos) => new Map(previos).set(itemId, !abierto));
+  }, [catalogo.datos.grupos, spoilers, hayFiltroEquipos]);
 
 
   // === PRICING HOOK: edición de precios, toggles, colores ===
@@ -217,7 +269,8 @@ export default function Tienda() {
     limpiarSeleccion,
     pintarLote,
   } = useTiendaSelection({
-    productos,
+    // "Seleccionar todos" and shift ranges act on the rows shown (closed spoilers hide their variants).
+    productos: filasVisibles,
     setProductos,
     cargarStats,
     showToast,
@@ -267,10 +320,10 @@ export default function Tienda() {
   // The previous / next row of the page, keeping the tab; at either end it stays.
   const moverPanel = useCallback((paso) => {
     setPanelItemId((actual) => {
-      const index = productos.findIndex((p) => p.item_id === actual);
-      return productos[index + paso]?.item_id ?? actual;
+      const index = filasVisibles.findIndex((p) => p.item_id === actual);
+      return filasVisibles[index + paso]?.item_id ?? actual;
     });
-  }, [productos]);
+  }, [filasVisibles]);
   // A row that leaves the list (a filter, another page) closes its panel rather than reopening it if it comes back.
   useEffect(() => {
     if (panelItemId !== null && !loading && !productos.some((p) => p.item_id === panelItemId)) setPanelItemId(null);
@@ -298,7 +351,7 @@ export default function Tienda() {
       toggleRebateRapido, toggleWebTransfRapido, toggleOutOfCardsRapido,
     },
     selection: { toggleSeleccion },
-    data: { productos, setProductos, cargarStats },
+    data: { productos: filasVisibles, setProductos, cargarStats },
     ui: {
       panelFiltroActivo, setPanelFiltroActivo,
       mostrarFiltrosAvanzados, setMostrarFiltrosAvanzados,
@@ -324,7 +377,7 @@ export default function Tienda() {
   });
 
   // While the panel is open, it follows the keyboard's active row.
-  const filaActivaId = modoNavegacion && celdaActiva ? productos[celdaActiva.rowIndex]?.item_id ?? null : null;
+  const filaActivaId = modoNavegacion && celdaActiva ? filasVisibles[celdaActiva.rowIndex]?.item_id ?? null : null;
   useEffect(() => {
     if (filaActivaId !== null) setPanelItemId((actual) => (actual === null ? null : filaActivaId));
   }, [filaActivaId]);
@@ -726,9 +779,35 @@ export default function Tienda() {
     </>
   );
 
+  // The Notebooks / PCs views filter by component (their facets) and stock; Productos keeps every Tienda filter.
+  const filtrosDeLaVista = tipoEquipos ? (
+    <FiltrosEquipos
+      facetas={catalogo.datos.facetas}
+      unidades={Object.fromEntries(catalogo.datos.columnas.filter((c) => c.unidad).map((c) => [c.nombre, c.unidad]))}
+      conStock={catalogo.conStock}
+      onToggle={catalogo.toggle}
+      onConStock={catalogo.setConStock}
+      onLimpiar={catalogo.limpiar}
+    />
+  ) : controlesFiltros;
+
   // "Probar vista nueva" and the page size: beside "Mostrando…", or in the phone's filter sheet.
   const vistaYMostrar = (
     <>
+      {vistaNueva && (
+        <div className={equiposStyles.vistas} role="group" aria-label="Catálogo">
+          {VISTAS_EQUIPOS.map(([clave, etiqueta]) => (
+            <button
+              key={clave}
+              type="button"
+              aria-pressed={vistaEquipos === clave}
+              onClick={() => cambiarVistaEquipos(clave)}
+            >
+              {etiqueta}
+            </button>
+          ))}
+        </div>
+      )}
       <SwitchChip
         label="Probar vista nueva"
         checked={vistaNueva}
@@ -789,7 +868,7 @@ export default function Tienda() {
         <>
       {telefono ? (
         <>
-          <TiendaKpiStrip kpis={kpis} />
+          {!tipoEquipos && <TiendaKpiStrip kpis={kpis} />}
           {/* A phone (S13): the search and "Filtros"; the filters and actions open in a bottom sheet. */}
           <section className={toolbarStyles.toolbar} aria-label="Filtros y acciones">
             <div className={toolbarStyles.buscar}>{buscador('sm')}</div>
@@ -809,11 +888,13 @@ export default function Tienda() {
             onClose={() => setHojaFiltros(false)}
             footer={(
               <button type="button" className={`btn-tesla primary ${toolbarStyles.hojaVer}`} onClick={() => setHojaFiltros(false)}>
-                Ver {totalProductos.toLocaleString('es-AR')} productos
+                {tipoEquipos
+                  ? `Ver ${catalogo.datos.total.toLocaleString('es-AR')} modelos`
+                  : `Ver ${totalProductos.toLocaleString('es-AR')} productos`}
               </button>
             )}
           >
-            <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Filtros">{controlesFiltros}</div>
+            <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Filtros">{filtrosDeLaVista}</div>
             <div ref={setPanelesEnHoja} className={toolbarStyles.hojaPaneles} />
             <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Acciones">{controlesAcciones}</div>
             <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Vista">{vistaYMostrar}</div>
@@ -821,10 +902,10 @@ export default function Tienda() {
         </>
       ) : vistaNueva ? (
         <>
-          <TiendaKpiStrip kpis={kpis} />
+          {!tipoEquipos && <TiendaKpiStrip kpis={kpis} />}
           <section className={toolbarStyles.toolbar} aria-label="Filtros y acciones">
             <div className={toolbarStyles.buscar}>{buscador('sm')}</div>
-            {controlesFiltros}
+            {filtrosDeLaVista}
             {/* Filters on the first line, actions and the table's tools on the second. */}
             <div className={toolbarStyles.salto} aria-hidden="true" />
             {controlesAcciones}
@@ -1580,7 +1661,9 @@ export default function Tienda() {
 
       <div className={vistaNueva ? `results-info ${toolbarStyles.resultados}` : 'results-info'}>
         <div>
-          Mostrando {productos.length} de {totalProductos.toLocaleString('es-AR')} productos
+          {tipoEquipos
+            ? `Mostrando ${catalogo.datos.grupos.length} de ${catalogo.datos.total.toLocaleString('es-AR')} modelos`
+            : `Mostrando ${productos.length} de ${totalProductos.toLocaleString('es-AR')} productos`}
           {debouncedSearch && ` (filtrado por "${debouncedSearch}")`}
         </div>
 
@@ -1600,8 +1683,9 @@ export default function Tienda() {
       >
         {vistaNueva && (
           <TiendaTabla
-            productos={productosOrdenados}
-            loading={loading}
+            productos={filasEquipos ?? productosOrdenados}
+            loading={loading || (Boolean(tipoEquipos) && catalogo.loading)}
+            equipos={tipoEquipos ? { columnas: catalogo.datos.columnas, onAlternar: alternarSpoiler } : null}
             ordenColumnas={ordenColumnas}
             onOrdenar={handleOrdenar}
             panel={productoPanel && (
@@ -1624,7 +1708,7 @@ export default function Tienda() {
               puedeVerWebTarjeta,
               puedeVerCostos,
               navegacion: modoNavegacion && celdaActiva
-                ? { itemId: productos[celdaActiva.rowIndex]?.item_id, columna: columnasEditables[celdaActiva.colIndex] }
+                ? { itemId: filasVisibles[celdaActiva.rowIndex]?.item_id, columna: columnasEditables[celdaActiva.colIndex] }
                 : null,
             }}
             presetParams={presetParams}
@@ -1827,10 +1911,10 @@ export default function Tienda() {
                 </svg>
                 Anterior
               </button>
-              <span className="pagination-info">Página {page} {totalProductos > 0 && productos.length > 0 && `(${((page - 1) * pageSize + 1).toLocaleString('es-AR')} - ${((page - 1) * pageSize + productos.length).toLocaleString('es-AR')} de ${totalProductos.toLocaleString('es-AR')})`}</span>
+              <span className="pagination-info">Página {page} {tipoEquipos ? `de ${Math.max(1, Math.ceil(catalogo.datos.total / GRUPOS_POR_PAGINA))}` : totalProductos > 0 && productos.length > 0 && `(${((page - 1) * pageSize + 1).toLocaleString('es-AR')} - ${((page - 1) * pageSize + productos.length).toLocaleString('es-AR')} de ${totalProductos.toLocaleString('es-AR')})`}</span>
               <button
                 onClick={() => setPage(p => p + 1)}
-                disabled={productos.length < pageSize}
+                disabled={tipoEquipos ? page * GRUPOS_POR_PAGINA >= catalogo.datos.total : productos.length < pageSize}
                 className="btn-tesla outline-subtle-primary"
               >
                 Siguiente

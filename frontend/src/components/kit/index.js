@@ -13,6 +13,7 @@ export { default as SplitPanelLayout } from './SplitPanelLayout';
 export { default as Sparkline } from './Sparkline';
 export { default as StatusPill } from './StatusPill';
 export { default as SwitchChip } from './SwitchChip';
+export { default as TableFind } from './TableFind';
 export { default as TableShell } from './TableShell';
 export { default as ToggleChips } from './ToggleChips';
 export { useColumnResize } from './useColumnResize';

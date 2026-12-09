@@ -31,7 +31,7 @@ describe('useTableFind (buscar-en-tabla)', () => {
     expect(fetchMatches).toHaveBeenCalledWith('router');
     expect(result.current.status).toBe('done');
     expect(result.current.total).toBe(3);
-    expect(result.current.marked).toEqual({ index: 4, key: 'A' });
+    expect(result.current.marked).toMatchObject({ index: 4, key: 'A' });
   });
 
   it('the same text again moves to the next match, backwards to the previous one, both wrapping around', async () => {
@@ -40,10 +40,10 @@ describe('useTableFind (buscar-en-tabla)', () => {
     await search(result, 'router');
 
     await search(result, 'router');
-    expect(result.current.marked).toEqual({ index: 60, key: 'B' });
+    expect(result.current.marked).toMatchObject({ index: 60, key: 'B' });
     await search(result, 'router', true);
     await search(result, 'router', true);
-    expect(result.current.marked).toEqual({ index: 130, key: 'C' });
+    expect(result.current.marked).toMatchObject({ index: 130, key: 'C' });
     act(() => result.current.next());
     expect(result.current.position).toBe(0);
     act(() => result.current.prev());
@@ -168,5 +168,29 @@ describe('useFindNavigation', () => {
     const setOffset = vi.fn();
     renderHook(() => useFindNavigation({ marked: null, offset: 0, pageSize: 50, setOffset }));
     expect(setOffset).not.toHaveBeenCalled();
+  });
+});
+
+describe('useTableFind + useFindNavigation together', () => {
+  it('a single match: after paging away by hand, Enter goes back to it', async () => {
+    const fetchMatches = vi.fn().mockResolvedValue({ total: 1, matches: [{ index: 130, key: 'C' }] });
+    const setOffset = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ offset }) => {
+        const find = useTableFind({ fetchMatches, resetKey: 'q' });
+        useFindNavigation({ marked: find.marked, offset, pageSize: 50, setOffset });
+        return find;
+      },
+      { initialProps: { offset: 0 } },
+    );
+    await search(result, 'router');
+    expect(setOffset).toHaveBeenLastCalledWith(100);
+
+    rerender({ offset: 100 });
+    rerender({ offset: 0 }); // the user paged back to the first page by hand
+    setOffset.mockClear();
+    await search(result, 'router');
+
+    expect(setOffset).toHaveBeenCalledWith(100);
   });
 });

@@ -39,6 +39,17 @@ describe('ProductFiltersPanel options', () => {
     }
   });
 
+  it('hideCategorias leaves only the buttons asked for (the Clientes ranking: Marca alone)', async () => {
+    const onChange = vi.fn();
+    const value = { ...EMPTY, categorias: ['Audio'] };
+    render(panel({ value, onChange, hideCategorias: true, hideSubcategorias: true, hidePm: true }));
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Marca']);
+    await userEvent.click(screen.getByRole('button', { name: 'Marca' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Sony' }));
+    // The other selections are kept as they are.
+    expect(onChange).toHaveBeenCalledWith({ ...value, marcas: ['Sony'] });
+  });
+
   it.each([
     ['Marca', ['Sony', 'LG']],
     ['Categoría', ['Audio', 'Video']],

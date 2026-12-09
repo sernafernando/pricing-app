@@ -1,0 +1,80 @@
+"""Answers of `/api/nubimetrics` (handoffs/nubimetrics-plan.md). Market figures are Nubimetrics' estimates."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import List, Optional
+
+from pydantic import BaseModel, Field
+
+
+class PublicacionMercado(BaseModel):
+    """One market listing; units over the window (`unidades`) and since it was published (`unidades_acumuladas`)."""
+
+    titulo: str
+    unidades: Optional[int]
+    unidades_por_dia: Optional[float]
+    unidades_acumuladas: Optional[int]
+    precio: Optional[float]
+    vendedor: Optional[str]  # Nubimetrics' alias, not the seller's nickname
+    catalogo: bool
+    full: bool
+    envio_gratis: bool
+    marca: Optional[str]
+    modelo: Optional[str]
+    sku: Optional[str]
+    gtin: Optional[str]
+    categoria: Optional[str]
+    categoria_path: Optional[str]
+    creada: Optional[str]
+
+
+class ModeloMercado(BaseModel):
+    """The listings of one model, added up."""
+
+    modelo: Optional[str]
+    publicaciones: int
+    vendedores: int
+    unidades: int
+    unidades_por_dia: Optional[float]
+    precio_min: Optional[float]
+    precio_max: Optional[float]
+    precio_mediana: Optional[float]
+    gtins: List[str]
+
+
+class MercadoResponse(BaseModel):
+    desde: Optional[date]
+    hasta: Optional[date]
+    dias: Optional[int]
+    total_publicaciones: int
+    publicaciones: List[PublicacionMercado]
+    modelos: List[ModeloMercado]
+    obtenido_en: datetime
+    aproximado: bool
+
+
+class UsoDia(BaseModel):
+    fecha: date
+    llamadas: int
+    fallidas: int
+
+
+class EstadoNubimetrics(BaseModel):
+    """The integration as an admin sees it."""
+
+    activo: bool
+    motivo_apagado: Optional[str]
+    configurado: bool  # the key is set on the server
+    llamadas_por_dia: int
+    llamadas_por_hora: int
+    limite_aprendido: Optional[str]  # "N/hour" or "N/minute", as Nubimetrics stated it when it refused
+    usadas_hoy: int
+    usadas_esta_hora: int
+    uso: List[UsoDia]  # today first, 7 days
+
+
+class EstadoNubimetricsUpdate(BaseModel):
+    activo: bool
+    llamadas_por_dia: int = Field(..., ge=1, le=10000)
+    llamadas_por_hora: int = Field(..., ge=1, le=1000)

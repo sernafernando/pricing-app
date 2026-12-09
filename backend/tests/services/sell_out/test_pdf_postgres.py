@@ -192,6 +192,23 @@ class TestComboDesglosado:
         finally:
             w.execute(engine, "DELETE FROM combo_componentes WHERE combo_item_id = 2270")
 
+    def test_a_priced_combo_beside_its_components_still_counts(self, engine: Engine) -> None:
+        """Only the $0 combo line of a breakdown counts no units (#2512, `ventas.combo_desglosado`): a PRICED combo
+        line is a sale even with all its components on the same document, so it keeps its sell out units."""
+        wi.combo(engine, 2270, {2964: 1})
+        try:
+            campana = w.campana(engine, [w.grupo(engine, [{"item_id": 2964}])])
+            combo = w.venta(engine, "fuera", 2270, 1, D(2026, 11, 2), precio=Decimal("60000"))
+            componente = _otra_linea(engine, combo, 2964, 1, Decimal("54298.64"))
+
+            _recalcular(engine, campana)
+
+            assert sorted(_filas(engine, campana)) == sorted(
+                [("fuera", combo, 1, Decimal("10.00")), ("fuera", componente, 1, Decimal("10.00"))]
+            )
+        finally:
+            w.execute(engine, "DELETE FROM combo_componentes WHERE combo_item_id = 2270")
+
     def test_a_combo_sold_alone_still_counts_its_components(self, engine: Engine) -> None:
         wi.combo(engine, 2270, {2964: 1})
         try:

@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import api, { productosAPI } from '../services/api';
 import { withSelectedBrands } from '../utils/brandOptions';
 
+// The most products the Tienda listing gives by `item_ids` (the backend's own limit).
+const MAX_ITEM_IDS = 500;
+
 /**
  * Custom hook para manejar TODA la carga de datos de la vista Tienda.
  * Incluye: productos, stats, marcas, subcategorías, PMs, dólar, web tarjeta config.
@@ -19,6 +22,9 @@ import { withSelectedBrands } from '../utils/brandOptions';
  *   así que el request no tendría consumidor.
  * @param {boolean} [params.esperarLista] The listing and its stats wait (the new view is deciding its remembered
  *   preset, tienda-a-pubml S8): the first request already carries the preset's filters instead of going out twice.
+ * @param {string|null} [params.itemIds] The Notebooks / PCs views (catalogo-notebooks-pcs): the csv of the products
+ *   their page shows. The listing then asks for exactly those (`item_ids`, one page), not the page's filters; an
+ *   empty string lists nothing without asking. null: the usual listing.
  */
 export function useTiendaData({
   construirFiltrosParams,
@@ -30,6 +36,7 @@ export function useTiendaData({
   showToast,
   puedeVerWebTarjeta,
   esperarLista = false,
+  itemIds = null,
 }) {
   // === ESTADO: Productos y carga principal ===
   const [productos, setProductos] = useState([]);
@@ -72,14 +79,20 @@ export function useTiendaData({
 
   const cargarProductos = useCallback(async () => {
     const seq = ++productosSeq.current;
+    if (itemIds === '') {
+      setProductos([]);
+      setTotalProductos(0);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      const params = construirFiltrosParams();
+      const params = itemIds !== null ? { item_ids: itemIds } : construirFiltrosParams();
 
-      params.page = page;
-      params.page_size = pageSize;
+      params.page = itemIds !== null ? 1 : page;
+      params.page_size = itemIds !== null ? MAX_ITEM_IDS : pageSize;
 
-      if (ordenColumnas.length > 0) {
+      if (itemIds === null && ordenColumnas.length > 0) {
         params.orden_campos = ordenColumnas.map(o => o.columna).join(',');
         params.orden_direcciones = ordenColumnas.map(o => o.direccion).join(',');
       }
@@ -93,7 +106,7 @@ export function useTiendaData({
     } finally {
       if (seq === productosSeq.current) setLoading(false);
     }
-  }, [construirFiltrosParams, page, pageSize, ordenColumnas, showToast]);
+  }, [construirFiltrosParams, page, pageSize, ordenColumnas, showToast, itemIds]);
 
   const cargarStats = useCallback(async () => {
     const seq = ++statsSeq.current;
@@ -216,7 +229,7 @@ export function useTiendaData({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     filters.filtrosInicializados,
-    page, debouncedSearch, pageSize, ordenColumnas,
+    page, debouncedSearch, pageSize, ordenColumnas, itemIds,
     filters.filtroStock, filters.filtroPrecio,
     filters.marcasSeleccionadas, filters.subcategoriasSeleccionadas,
     filters.filtrosAuditoria, filters.filtroRebate, filters.filtroOferta,
