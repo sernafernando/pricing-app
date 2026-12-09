@@ -217,3 +217,40 @@ def test_a_familiar_chat_on_a_line_without_owner_is_hidden_from_everyone(db, esc
     db.commit()
     for lector in (DUENO, *NO_DUENOS):
         assert escena.en_general.id not in _lista(db, lector)[0]
+
+
+def test_config_preloads_a_number_then_never_reads_its_chat(db):
+    """F3, end to end: config loads a familiar number on an inactive line, the line is activated and the chat is
+    ingested; config (even reading every line) gets nothing, the owner gets it."""
+    from app.services import whatsapp_lineas
+
+    agus = WhatsappPhone(session="Vendedor_Prueba", label="Vendedor", owner_usuario_id=1, active=False)
+    db.add(agus)
+    db.commit()
+    config = SimpleNamespace(id=2)
+    r = whatsapp_lineas.precargar(db, config, agus.id, ["11 0000-0001"], es_config=True)
+    assert r == {"agregados": 1, "ya_estaban": 0, "invalidos": 0}
+    agus.active = True
+    db.commit()
+    chat = _ingerir(db, agus, FAMILIAR, "false_f9", AHORA - H)
+    for lector in (Lector(usuario_id=2, sm_id=None), Lector(usuario_id=2, sm_id=None, todas_lineas=True)):
+        assert chat.id not in _lista(db, lector)[0]
+        with pytest.raises(ContactoError) as error:
+            wb.chat(db, chat.id, lector, ahora=AHORA)
+        assert error.value.status == 404
+        with pytest.raises(ContactoError):
+            wb.mensajes(db, chat.id, lector, antes_de=None, limit=10)
+    assert chat.id in _lista(db, DUENO)[0]
+
+
+@pytest.mark.parametrize("lector", [GRANT, MISMO_SM], ids=["grant", "mismo_sm_id"])
+def test_a_grant_holder_or_a_same_vendedor_user_never_unlinks_nor_sees_it_among_other_chats(db, escena, lector):
+    e = escena  # the familiar chat was linked to customer 100 before its number was loaded, like the customer's chat
+    with pytest.raises(ContactoError) as error:
+        wv.desvincular(db, e.familiar.id, lector.usuario_id)
+    assert error.value.status == 404
+    db.expire_all()
+    assert db.get(WhatsappChat, e.familiar.id).link_status == "vinculado"
+    otros = wb.chat(db, e.cliente.id, lector, ahora=AHORA)[1]  # same customer: the familiar chat would be "otro"
+    assert e.familiar.id not in [c.chat_id for c in otros]
+    assert e.familiar.id in [c.chat_id for c in wb.chat(db, e.cliente.id, DUENO, ahora=AHORA)[1]]
