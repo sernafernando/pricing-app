@@ -2,13 +2,14 @@
 counts them (dry run, the default) or moves the id to `entidad_tipo`/`entidad_id` (`--apply`), never touching product
 rows or rows already moved."""
 
+import json
 from datetime import datetime
 
 import pytest
 
 from app.models.auditoria import ENTIDAD_POR_TIPO, TIPOS_DE_OTRA_ENTIDAD, Auditoria, TipoAccion
 from app.models.tienda_nube_producto import TiendaNubeProducto
-from app.scripts.backfill_auditoria_entidad import run
+from app.scripts.backfill_auditoria_entidad import main, run
 
 SIN_TN = {"con_producto": 0, "sin_producto": 0, "filas_nuevas": 0}
 
@@ -55,8 +56,8 @@ def test_dry_run_counts_per_action_and_changes_nothing(db, filas):
     assert _estado(db, filas["interno"]) == (12, None, None)
 
 
-def test_apply_moves_the_entity_id_out_of_item_id_and_a_second_run_moves_nothing(db, filas):
-    assert run(lambda: db, apply=True)["total"] == 4
+def test_apply_moves_the_entity_id_out_of_item_id_and_a_second_run_moves_nothing(db, filas, tmp_path):
+    assert run(lambda: db, apply=True, backup=tmp_path / "backup.json")["total"] == 4
 
     assert _estado(db, filas["interno"]) == (None, "whatsapp_interno", 12)
     assert _estado(db, filas["chat"]) == (None, "whatsapp_chat", 7)
@@ -111,8 +112,9 @@ def test_dry_run_counts_old_tn_unpublish_rows_by_link_and_changes_nothing(db, fi
     assert _tn(db) == antes
 
 
-def test_apply_points_an_old_tn_unpublish_at_each_linked_product_of_ours(db, filas_tn):
-    assert run(lambda: db, apply=True)["tn_despublicar"] == {"con_producto": 1, "sin_producto": 1, "filas_nuevas": 1}
+def test_apply_points_an_old_tn_unpublish_at_each_linked_product_of_ours(db, filas_tn, tmp_path):
+    resumen = run(lambda: db, apply=True, backup=tmp_path / "backup.json")
+    assert resumen["tn_despublicar"] == {"con_producto": 1, "sin_producto": 1, "filas_nuevas": 1}
 
     texto = "TN unpublish product_id=555: status=submitted"
     assert _tn(db) == [
@@ -122,6 +124,55 @@ def test_apply_points_an_old_tn_unpublish_at_each_linked_product_of_ours(db, fil
     ]
     assert _estado(db, filas_tn["vinculada"]) == (4509, "tn_producto", 555)
     assert run(lambda: db, apply=False)["total"] == 0
+
+
+def test_apply_without_a_backup_is_refused_and_changes_nothing(db, filas):
+    with pytest.raises(SystemExit):
+        main(["--apply"])
+    with pytest.raises(ValueError, match="--backup"):
+        run(lambda: db, apply=True)
+
+    assert _estado(db, filas["interno"]) == (12, None, None)
+
+
+def test_an_existing_backup_file_is_never_overwritten_and_nothing_changes(db, filas, tmp_path):
+    backup = tmp_path / "backup.json"
+    backup.write_text("previous")
+
+    with pytest.raises(SystemExit):
+        main(["--apply", "--backup", str(backup)])
+    with pytest.raises(FileExistsError):
+        run(lambda: db, apply=True, backup=backup)
+
+    assert backup.read_text() == "previous"
+    assert _estado(db, filas["interno"]) == (12, None, None)
+
+
+def test_the_backup_holds_every_row_it_changes_as_it_was_before(db, filas, filas_tn, admin_user, tmp_path):
+    backup = tmp_path / "backup.json"
+    usuario_id = admin_user.id  # the script closes the session
+
+    run(lambda: db, apply=True, backup=backup)
+
+    guardadas = {fila["id"]: fila for fila in json.loads(backup.read_text())["filas"]}
+    movidas = ("interno", "chat", "cliente", "usuario")
+    assert set(guardadas) == {filas[n] for n in movidas} | {filas_tn["vinculada"], filas_tn["suelta"]}
+    assert guardadas[filas["interno"]] == {
+        "id": filas["interno"],
+        "item_id": 12,
+        "usuario_id": usuario_id,
+        "tipo_accion": "WHATSAPP_INTERNO_AGREGADO",
+        "valores_anteriores": None,
+        "valores_nuevos": None,
+        "es_masivo": False,
+        "productos_afectados": None,
+        "entidad_tipo": None,
+        "entidad_id": None,
+        "comentario": None,
+        "fecha": "2026-12-04T03:54:00",
+    }
+    tn = guardadas[filas_tn["vinculada"]]
+    assert (tn["item_id"], tn["entidad_id"], tn["valores_anteriores"]) == (555, None, {"published": True})
 
 
 def test_every_other_entity_action_names_its_entity():

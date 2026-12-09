@@ -18,17 +18,26 @@ Dry run is the DEFAULT: it counts the rows it would move per action and changes 
 `sin_producto` linked to our products or not, and `filas_nuevas`, the copies for the extra linked products). No row
 content is printed. Run from `backend/` with `-m`:
     venv/bin/python -m app.scripts.backfill_auditoria_entidad
-    venv/bin/python -m app.scripts.backfill_auditoria_entidad --apply
+    venv/bin/python -m app.scripts.backfill_auditoria_entidad --apply --backup /root/backup_auditoria_entidad.json
+
+`--apply` requires `--backup`, a NEW file (an existing one is never overwritten). Before changing anything it writes
+there every row it will update, with all its columns as they were (`{"filas": [...]}`, `tipo_accion` as stored,
+`fecha` in ISO format); if the backup cannot be written nothing changes. The copies added for extra linked products
+are new rows, not in the backup: they carry `entidad_tipo='tn_producto'` and the `entidad_id`, `usuario_id` and
+`fecha` of a backed-up `TN_DESPUBLICAR` row.
 """
 
 from __future__ import annotations
 
 import argparse
+import enum
 import json
 import sys
+from datetime import datetime
+from pathlib import Path
 from typing import Callable, Optional
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.auditoria import ENTIDAD_POR_TIPO, ENTIDAD_TN_PRODUCTO, Auditoria, TipoAccion
@@ -76,10 +85,33 @@ def _tn_despublicar(db: Session, apply: bool) -> tuple[int, dict]:
     return len(filas), stats
 
 
-def run(session_factory: Callable[[], Session], apply: bool) -> dict:
-    """Count (and with `apply`, move) the rows still carrying their entity in `item_id`, per action value."""
+def _como_json(valor):
+    if isinstance(valor, enum.Enum):
+        return valor.name  # the column stores the member NAME
+    if isinstance(valor, datetime):
+        return valor.isoformat()
+    return valor
+
+
+def _guardar_backup(db: Session, backup: Path) -> None:
+    """Every row `--apply` will update, all columns as they are now, into a NEW file (`x`: never overwrites)."""
+    pendientes = [and_(*_pendientes(tipo)) for tipo in ENTIDAD_POR_TIPO]
+    filas = db.scalars(select(Auditoria).where(or_(*pendientes)).order_by(Auditoria.id)).all()
+    columnas = [columna.key for columna in Auditoria.__table__.columns]
+    contenido = {"filas": [{c: _como_json(getattr(fila, c)) for c in columnas} for fila in filas]}
+    with backup.open("x") as archivo:
+        json.dump(contenido, archivo, ensure_ascii=False, indent=1)
+
+
+def run(session_factory: Callable[[], Session], apply: bool, backup: Optional[Path] = None) -> dict:
+    """Count (and with `apply`, move) the rows still carrying their entity in `item_id`, per action value. `apply`
+    needs `backup`, a new file that gets the rows to update before anything changes."""
+    if apply and backup is None:
+        raise ValueError("--apply requires --backup")
     db = session_factory()
     try:
+        if apply:
+            _guardar_backup(db, backup)
         filas = {}
         movidas_tn, tn = _tn_despublicar(db, apply)
         if movidas_tn:
@@ -115,10 +147,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         description="Move the entity id of old non-product audit rows out of item_id (dry run by default)."
     )
     parser.add_argument("--apply", action="store_true", help="Move the rows; without it nothing changes.")
+    parser.add_argument(
+        "--backup", type=Path, help="NEW JSON file for the rows to update, as they were (required with --apply)"
+    )
     args = parser.parse_args(argv)
+    if args.apply and args.backup is None:
+        parser.error("--apply requires --backup")
+    if args.apply and args.backup.exists():
+        parser.error(f"--backup {args.backup} already exists; it is never overwritten")
     from app.core import database  # resolved at call time, so tests can point it elsewhere
 
-    print(json.dumps(run(database.SessionLocal, apply=args.apply), ensure_ascii=False))
+    print(json.dumps(run(database.SessionLocal, apply=args.apply, backup=args.backup), ensure_ascii=False))
     return 0
 
 
