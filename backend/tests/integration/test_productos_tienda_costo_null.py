@@ -22,6 +22,12 @@ from tests.integration.test_productos_tienda_orden import (  # noqa: F401  (fixt
 ENDPOINT = "/api/productos/tienda?page=1&page_size=50"
 
 
+@pytest.fixture(autouse=True)
+def ve_costos(rol_ventas, grant_permiso):
+    """These tests read the list cost, which Tienda shows only with `productos.ver_costos`."""
+    grant_permiso(rol_ventas, "productos.ver_costos")
+
+
 def _producto(db, item_id: int, moneda: str, costo):
     db.add(
         ProductoERP(
