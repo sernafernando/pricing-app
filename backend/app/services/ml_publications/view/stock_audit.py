@@ -837,6 +837,28 @@ def add_sales(db: Session, audit: "Audit", sell_in_out: bool, today: date) -> No
     add_rotation(db, audit, whole, today)
 
 
+def rotation_by_product(db: Session, items: Iterable[int], today: date) -> dict[int, dict[str, Any]]:
+    """The Rotación group's fields (`rotation_out`) of each product in `items`, exactly as the Auditoría shows them
+    unfiltered (metricas-rotacion L1: the same columns on Métricas ML): each one's base row built from all its
+    publications and every combo that has it as a component (`_whole_products`), their sales with ONE Board read and
+    their average stock with ONE read of the photos. A pack or a variant gets its own figures (its row under its
+    base); a product the Auditoría does not build (a kit, an unknown id) is left out."""
+    items = set(items)
+    if not items:
+        return {}
+    candidates = items | {combo for combo, parts in _bom(db).items() if any(item in items for item, _ in parts)}
+    pairs = _pairs(db, PublicationFilter(), candidates)
+    built = _assemble(db, pairs, sorted(items), read_rate(db), valued=False)
+    _apply_sales(db, _members(built.rows), sell_in_out=False)
+    _add_averages(db, built.rows, today)
+    out: dict[int, dict[str, Any]] = {}
+    for r in built.rows:
+        for item, node in ((r.product.item_id, r), *r.variants.items()):
+            if item in items:
+                out[item] = rotation_out(whole_of(node))
+    return out
+
+
 # --- Rotación (rotacion S2, L1): Días de cobertura and Rotación (veces) ------------------------------------------------
 
 COVERAGE_DAYS = 30  # the sales pace: units sold in the last 30 business days (`Sales.units_30d`) per day
