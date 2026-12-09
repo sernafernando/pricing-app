@@ -564,3 +564,66 @@ def test_no_seller_or_no_active_user_for_the_seller_is_nobodys_customer(
 def test_an_unlinked_chat_is_nobodys_customer(client, auth_headers, lineas, responder, waha):
     assert _detalle(client, auth_headers, lineas["general"])["cliente_de_otro_vendedor"] is None
     assert _ajeno(client, auth_headers, lineas["general"]).status_code == 201
+
+
+# --- who sent it (owner L4: "si salieron de nuestro sistema el nombre de quién lo mandó") ---
+
+
+def test_messages_sent_from_pricing_carry_who_sent_them_and_nothing_else_does(
+    client, auth_headers, lineas, responder, waha, db, active_user, query_counter
+):
+    chat = lineas["general"]
+    primero = _enviar(client, auth_headers, chat, client_id="c-0001-abcd")
+    assert primero.json()["enviado_por"] == {"usuario_id": active_user.id, "nombre": "Test User"}
+    assert _enviar(client, auth_headers, chat, client_id="c-0001-abcd").json()["enviado_por"]["usuario_id"] == (
+        active_user.id
+    )
+    _enviar(client, auth_headers, chat, client_id="c-0002-abcd", texto="Otro")
+    db.add_all(
+        [
+            WhatsappMessage(  # sent from the phone itself: no envío
+                waha_id="true_x_TELEFONO",
+                phone_id=chat.phone_id,
+                chat_id=chat.id,
+                ts=AHORA,
+                from_me=True,
+                body="Del celu",
+            ),
+            WhatsappMessage(  # the customer's
+                waha_id="false_x_ENTRANTE",
+                phone_id=chat.phone_id,
+                chat_id=chat.id,
+                ts=AHORA,
+                from_me=False,
+                body="Hola",
+            ),
+        ]
+    )
+    db.commit()
+    with query_counter() as counter:
+        items = client.get(URL.format(chat.id), headers=auth_headers).json()["items"]
+    por = {m["texto"]: m["enviado_por"] for m in items}
+    yo = {"usuario_id": active_user.id, "nombre": "Test User"}
+    assert por == {"Hola, te paso el precio": yo, "Otro": yo, "Del celu": None, "Hola": None}
+    assert counter.matching("whatsapp_envios") == 1  # one batched lookup for the whole page
+
+
+def test_a_message_the_reconcile_stored_later_is_matched_by_its_whatsapp_id(
+    client, auth_headers, lineas, responder, waha, db, active_user, monkeypatch
+):
+    from app.services.whatsapp import envios
+
+    chat = lineas["general"]
+    with monkeypatch.context() as m:
+        m.setattr(envios, "_guardar_mensaje", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db hiccup")))
+        assert _enviar(client, auth_headers, chat).status_code == 202
+    envio = db.query(WhatsappEnvio).one()
+    assert envio.mensaje_id is None
+    db.add(  # what the reconcile stores 5 minutes later
+        WhatsappMessage(
+            waha_id=envio.waha_id, phone_id=chat.phone_id, chat_id=chat.id, ts=AHORA, from_me=True, body=envio.texto
+        )
+    )
+    db.commit()
+    items = client.get(URL.format(chat.id), headers=auth_headers).json()["items"]
+    assert [m["enviado_por"] for m in items] == [{"usuario_id": active_user.id, "nombre": "Test User"}]

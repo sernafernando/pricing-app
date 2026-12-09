@@ -161,7 +161,10 @@ def ver_mensajes(
         items, hay_mas = servicio.mensajes(db, chat_id, _lector(db, usuario), antes_de=antes_de, limit=limit)
     except ContactoError as error:
         raise _rechazo(error) from error
-    return MensajesOut(items=[MensajeOut.model_validate(asdict(m)) for m in items], hay_mas=hay_mas)
+    por = envios.enviados_por(db, chat_id, [m.id for m in items])
+    return MensajesOut(
+        items=[MensajeOut.model_validate({**asdict(m), "enviado_por": por.get(m.id)}) for m in items], hay_mas=hay_mas
+    )
 
 
 @router.post(
@@ -205,7 +208,8 @@ def enviar_mensaje(
         return JSONResponse(status_code=202, content={"detail": "Mensaje enviado; aparece en el chat en unos minutos"})
     if r.repetido:
         response.status_code = 200
-    return MensajeOut.model_validate(asdict(envios.mensaje(db, r.mensaje_id)))
+    por = envios.enviados_por(db, chat_id, [r.mensaje_id])
+    return MensajeOut.model_validate({**asdict(envios.mensaje(db, r.mensaje_id)), "enviado_por": por.get(r.mensaje_id)})
 
 
 @router.get("/accesos", response_model=List[AccesoOut])

@@ -81,6 +81,13 @@ class CitaOut(BaseModel):
     texto: Optional[str] = None
 
 
+class EnviadoPorOut(BaseModel):
+    """Who sent a message from Pricing (owner L4)."""
+
+    usuario_id: int
+    nombre: str
+
+
 class MensajeOut(BaseModel):
     """A stored message. `ack` (WAHA, ours only): 0 pending, 1 sent, 2 delivered, 3 read, 4 played.
     `texto` is None for media without caption or a deleted message. Media is described only (type, size): the file
@@ -98,6 +105,8 @@ class MensajeOut(BaseModel):
     editado: bool
     eliminado: bool
     cita: Optional[CitaOut] = None
+    # Sent from Pricing: by whom (owner L4). None for the customer's messages and those sent from the phone.
+    enviado_por: Optional[EnviadoPorOut] = None
 
 
 class MensajesOut(BaseModel):

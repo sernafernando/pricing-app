@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Optional, Protocol
 
 import httpx
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -354,3 +355,22 @@ def mensaje(db: Session, mensaje_id: int) -> Mensaje:
     """The stored sent message as the chat's message list shows it (same mapping, quote included)."""
     m = db.get(WhatsappMessage, mensaje_id)
     return _mensaje(m, _citados(db, m.chat_id, {m.reply_to_waha_id} if m.reply_to_waha_id else set()))
+
+
+def enviados_por(db: Session, chat_id: int, mensaje_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """Who sent each of these messages from Pricing (owner L4: "el nombre de quién lo mandó"), by message id, in ONE
+    query for the whole page: a sent envío pointing at the message, or carrying its WhatsApp id (a copy the
+    reconcile stored after a 202). Messages sent from the phone and the customer's are absent."""
+    if not mensaje_ids:
+        return {}
+    E, M = WhatsappEnvio, WhatsappMessage
+    filas = (
+        db.query(M.id, Usuario.id, Usuario.nombre, Usuario.username)
+        .join(E, and_(E.chat_id == M.chat_id, E.estado == "enviado", or_(E.mensaje_id == M.id, E.waha_id == M.waha_id)))
+        .join(Usuario, Usuario.id == E.usuario_id)
+        .filter(M.chat_id == chat_id, M.id.in_(mensaje_ids), M.from_me.is_(True))
+    )
+    return {
+        mid: {"usuario_id": uid, "nombre": nombre or username or f"Usuario {uid}"}
+        for mid, uid, nombre, username in filas
+    }
