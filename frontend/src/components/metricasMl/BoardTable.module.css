@@ -4,11 +4,14 @@
    scroller on BOTH axes (same model as Publicaciones ML's TableShell): the
    header pins at `top: 0` / under the group row, and Producto pins at
    `left: 0`. Money is `white-space: nowrap` everywhere: "$" never sits alone
-   on a line. */
+   on a line.
+
+   The table is exactly as wide as its columns (`max-content`), never stretched to the card: on a wide screen the
+   room left over stays empty on the right, and narrowing any column -- the last one too -- narrows the table by
+   the same amount instead of handing that room to the others. Wider than the card, it scrolls inside it. */
 
 .table {
-  width: 100%;
-  min-width: 1760px;
+  width: max-content;
   border-collapse: separate;
   border-spacing: 0;
   font-size: 12px;
