@@ -133,7 +133,8 @@ export default function PricingModal({ producto, onClose, onSave }) {
             <h2>{producto.descripcion}</h2>
             <p>{producto.marca} | {producto.categoria} | Stock: {producto.stock}</p>
             <p className={styles.costInfo}>
-              Costo: {producto.moneda_costo} ${producto.costo?.toFixed(2)}
+              {/* No ERP cost (null) reads «—», never 0 (owner rule). */}
+              Costo: {producto.moneda_costo} {producto.costo == null ? '—' : `$${producto.costo.toFixed(2)}`}
             </p>
           </div>
           <button onClick={onClose} className={styles.closeBtn}>×</button>

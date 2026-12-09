@@ -58,7 +58,7 @@ Filtro de auditoría (panel **Auditoría**): usuario que modificó, tipo de modi
 - **Recalcular Cuotas Web/PVP**: recalcula cuotas para todos los productos filtrados (si tenés permiso y estás en vista cuotas/pvp).
 - En cada fila, el precio se puede editar en línea (✓ guarda, ✗ cancela); también se editan Rebate, Web Transferencia y cuotas.
 - **Toggle Rebate ON/OFF**, **Toggle Web Transferencia ON/OFF**, **Toggle Out of Cards**.
-- Cada fila tiene un botón para ver información detallada del producto y para agregarlo a la banlist.
+- Cada fila tiene un botón para ver información detallada del producto y para agregarlo a la banlist. Si el ERP no tiene costo para el producto, la información detallada y la ventana de precios muestran el costo como «—» (nunca 0).
 - **Equipos**: gestiona equipos de color.
 
 ## Preguntas frecuentes
