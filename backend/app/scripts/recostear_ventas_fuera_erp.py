@@ -9,14 +9,16 @@ sell out are recomputed. Owner L3: "ask me with the impact before doing it".
 
     python -m app.scripts.recostear_ventas_fuera_erp [--desde 2026-11-01] [--hasta 2026-11-30]
     python -m app.scripts.recostear_ventas_fuera_erp --aplicar --backup /root/backup_vpf_costo.json
-    python -m app.scripts.recostear_ventas_fuera_erp --servicios [--aplicar --backup ...]
+    python -m app.scripts.recostear_ventas_fuera_erp --descuentos [--aplicar --backup ...]
+    python -m app.scripts.recostear_ventas_fuera_erp --restaurar /root/backup_vpf_costo.json
 
-`--servicios` narrows it to the lines of the GBP Servicios items (`costo_erp.items_servicios`: Tienda Nube discounts and
-shipping), which have no product cost since #2483: a line loaded before it still stores GBP's placeholder list cost,
-NEGATIVE on a -1 discount (owner 09/12: "no tiene costo técnicamente, lo que hace es bajar el valor de la factura").
-It also prints the change per item.
+`--descuentos` narrows it to the lines of the Tienda Nube payment discount items (`ventas.DESCUENTOS_SIN_COSTO`), which
+have no product cost since #2483: a line loaded before it still stores GBP's placeholder list cost, NEGATIVE on a -1
+discount (owner 09/12: "no tiene costo técnicamente, lo que hace es bajar el valor de la factura"). It also prints the
+change per item.
 
-Undo: set each backed-up line's `precio_costo` back (the trigger requeues the derived metrics again).
+Undo: `--restaurar <backup>` sets each backed-up line's `precio_costo` back in one transaction (`costo_erp.restaurar`;
+nothing is written if a backed-up line no longer exists); the trigger requeues the derived metrics again.
 """
 
 from __future__ import annotations
@@ -29,8 +31,8 @@ from pathlib import Path
 from typing import Optional
 
 from app.core.database import SessionLocal
-from app.services.ventas_fuera_pdf.costo_erp import Recosteo, items_servicios, recostear
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR
+from app.services.ventas_fuera_pdf.costo_erp import Recosteo, recostear, restaurar
+from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR, DESCUENTOS_SIN_COSTO
 
 
 def resumen(cambios: list[Recosteo]) -> str:
@@ -69,12 +71,20 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument("--hasta", type=date.fromisoformat)
     parser.add_argument("--aplicar", action="store_true", help="write the changes (default: dry run)")
     parser.add_argument(
-        "--servicios", action="store_true", help="only the GBP Servicios items' lines (discounts, shipping): no cost"
+        "--descuentos", action="store_true", help="only the Tienda Nube payment discount lines: no cost"
     )
+    parser.add_argument("--restaurar", type=Path, help="undo: write back the previous cost of a --backup file")
     parser.add_argument(
         "--backup", type=Path, help="JSON file for the changed lines' previous cost (required with --aplicar)"
     )
     args = parser.parse_args(argv)
+    if args.restaurar is not None:
+        if args.aplicar or args.descuentos or args.desde or args.hasta:
+            parser.error("--restaurar takes no other option")
+        filas = json.loads(args.restaurar.read_text())
+        with SessionLocal() as db:
+            print(f"restored: {restaurar(db, filas)} lines from {args.restaurar}")
+        return
     if args.aplicar and args.backup is None:
         parser.error("--aplicar requires --backup")
     if args.aplicar and args.backup.exists():
@@ -85,17 +95,17 @@ def main(argv: Optional[list[str]] = None) -> None:
             json.dump([{"id": c.linea_id, "precio_costo": str(c.antes)} for c in cambios], archivo, indent=1)
 
     with SessionLocal() as db:
-        filtro = {"items": items_servicios(db)} if args.servicios else {}
+        filtro = {"items": list(DESCUENTOS_SIN_COSTO)} if args.descuentos else {}
         if not args.aplicar:
             cambios = recostear(db, args.desde, args.hasta, **filtro)
             print(resumen(cambios))
-            if args.servicios:
+            if args.descuentos:
                 print("\n".join(por_item(cambios)))
             print("dry run: nothing written")
             return
         aplicados = recostear(db, args.desde, args.hasta, aplicar=True, respaldo=respaldo, **filtro)
         print(resumen(aplicados))
-        if args.servicios:
+        if args.descuentos:
             print("\n".join(por_item(aplicados)))
         print(f"written: {len(aplicados)} lines; backup {args.backup}")
 

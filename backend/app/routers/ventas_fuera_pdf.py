@@ -55,8 +55,8 @@ from app.services.permisos_service import PermisosService
 from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ventas_fuera_pdf import listado as listado_svc
 from app.services.ventas_fuera_pdf import overrides as overrides_svc
-from app.services.ventas_fuera_pdf.costo_erp import items_servicios
 from app.services.ventas_fuera_pdf.parser import ReporteInvalido, parse_detallada, parse_resumen
+from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO
 
 PERMISO_SUBIR = "ventas_fuera.subir_pdf"
 PERMISO_VER = "ventas_fuera.ver_metricas_pdf"
@@ -448,14 +448,13 @@ def operaciones(
         alcance=_alcance(db, usuario),
     )
     productos = productos_por_codigo(db, {ln.codigo for op in ops for ln in op.lineas if ln.codigo})
-    # A GBP Servicios line (Tienda Nube discount or shipping) has no cost, whatever it stores (owner 09/12: "no tiene
-    # costo técnicamente, lo que hace es bajar el valor de la factura"; `ventas_fuera_pdf.ventas.es_servicio`).
-    servicios = set(items_servicios(db, {ln.item_id for op in ops for ln in op.lineas if ln.item_id is not None}))
     respuesta = []
     for op in ops:
         item = OperacionResponse.model_validate(op)
         for guardada, linea in zip(op.lineas, item.lineas):
-            if guardada.item_id in servicios:
+            # A Tienda Nube payment discount has no cost, whatever it stores (owner 09/12: "no tiene costo
+            # técnicamente, lo que hace es bajar el valor de la factura"; `ventas_fuera_pdf.ventas.es_descuento`).
+            if guardada.item_id in DESCUENTOS_SIN_COSTO:
                 linea.precio_costo = linea.precio_costo_pp = None
             producto = productos.get(linea.codigo) if linea.codigo else None
             if producto is not None:

@@ -20,12 +20,11 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Callable, Iterable, Mapping, Optional, TypeVar
+from typing import Any, Callable, Iterable, Mapping, Optional, TypeVar
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.models.tb_item import TBItem
 from app.models.venta_fuera_pdf import VentaFueraLineaOverride, VentaFueraOperacion, VentaFueraOperacionLinea
 from app.services.costo_si import lote
 
@@ -48,20 +47,6 @@ def costos_unitarios(db: Session, pares: Iterable[tuple[int, date]]) -> dict[tup
                 "ventas_fuera: unknown cost for item %s on %s: Precio Costo stays without cost", item_id, fecha
             )
     return costos
-
-
-def items_servicios(db: Session, entre: Optional[Iterable[int]] = None) -> list[int]:
-    """The GBP Servicios items (`lote.CATEGORIA_SERVICIOS`: Tienda Nube discounts and shipping; of `entre` when given),
-    which have no product cost (`lote.sql_es_servicio`): the readers show their lines "sin costo", and
-    `recostear(items=...)` sets the lines that still store the placeholder list cost of a load before that rule (a
-    NEGATIVE cost on a -1 discount line) to it."""
-    query = select(TBItem.item_id).where(TBItem.cat_id == lote.CATEGORIA_SERVICIOS)
-    if entre is not None:
-        ids = sorted({int(i) for i in entre})
-        if not ids:
-            return []
-        query = query.where(TBItem.item_id.in_(ids))
-    return list(db.execute(query.distinct().order_by(TBItem.item_id)).scalars())
 
 
 def combos_desglosados(
@@ -243,3 +228,28 @@ def recostear(
             db.rollback()
         raise
     return cambios
+
+
+def restaurar(db: Session, respaldo: Iterable[Mapping[str, Any]]) -> int:
+    """Undo a `recostear(aplicar=True)`: set each backed-up line (`{"id", "precio_costo"}`, the `--backup` file) back
+    to its previous `precio_costo`, in one transaction, the lines locked (FOR UPDATE). Every line of the backup must
+    still exist, otherwise nothing is written (`LookupError`). The trigger on the lines queues each one in
+    `sell_dirty` again. Returns how many lines were written."""
+    previos = {int(fila["id"]): Decimal(str(fila["precio_costo"])) for fila in respaldo}
+    if not previos:
+        return 0
+    LN = VentaFueraOperacionLinea
+    try:
+        lineas = {
+            ln.id: ln for ln in db.execute(select(LN).where(LN.id.in_(sorted(previos))).with_for_update()).scalars()
+        }
+        faltan = sorted(set(previos) - set(lineas))
+        if faltan:
+            raise LookupError(f"backup lines no longer stored: {faltan}")
+        for linea_id, precio_costo in previos.items():
+            lineas[linea_id].precio_costo = precio_costo
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return len(previos)

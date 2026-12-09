@@ -18,8 +18,8 @@ Rules (owner, vpf-metricas-canal S2-S12):
 - COST = Costo D (`precio_costo` x `COSTO_D_FACTOR`, default) or `precio_costo` (`costo=costo`); `precio_costo_pp` is
   never read. Total Gauss = precio - cost, markup = Total Gauss / cost: monto / costo - 1, no commission nor shipping
   (S2). A line with cost 0 counts in Venta and units, never in Total Gauss nor markup (S8); a non-ARS line counts
-  units only (S9). A GBP Servicios line (`ventas.es_servicio`: Tienda Nube discount or shipping) has no cost, whatever
-  it stores, and its precio counts in Total Gauss (owner 09/12: "lo que hace es bajar el valor de la factura").
+  units only (S9). A Tienda Nube payment discount line (`ventas.es_descuento`) has no cost, whatever it stores, its
+  precio counts in Total Gauss (owner 09/12: "lo que hace es bajar el valor de la factura") and it counts no unit.
 - VENTA (gross) carries VAT like the ML Venta: `gross_with_vat` (S11). The cheque surcharge (`recargo_financiero`)
   never enters it (parent S12).
 - VENTA SIN IVA (`gross_net`, metricas-fuera-iva): the line's `precio` (the PDF's total without VAT), ARS lines only
@@ -58,7 +58,7 @@ from app.models.producto import ProductoERP
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.services.ml_daily_metrics.sales import BUSINESS_TZ, NO_PRODUCT, Range, _in_ranges
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE, LARGO_VENDEDOR_IMPRESO, RECARGO_CHEQUE
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR, es_servicio
+from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR, es_descuento
 
 CANALES = ("ml", "fuera", "todo")
 COSTOS = ("costo_d", "costo")
@@ -143,7 +143,7 @@ def _documents() -> Any:
     with_vat = LN.c.precio * (literal(1, Numeric) + cast(p.c.iva, Numeric) / literal(100, Numeric))
     no_code_article = case((LN.c.codigo.is_(None), LN.c.articulo))
     sin_producto = -func.min(LN.c.id).over(partition_by=(LN.c.codigo, no_code_article))
-    servicio = es_servicio(LN.c.item_id)
+    descuento = es_descuento(LN.c.item_id)
     return (
         select(
             LN.c.id.label("linea_id"),
@@ -161,9 +161,9 @@ def _documents() -> Any:
             LN.c.cantidad,
             LN.c.moneda,
             LN.c.precio,
-            # A Servicios line has no cost, whatever it stores (module docstring).
-            case((servicio, literal(0, Numeric)), else_=LN.c.precio_costo).label("precio_costo"),
-            servicio.label("es_servicio"),
+            # A discount line has no cost, whatever it stores, and is no product unit (module docstring).
+            case((descuento, literal(0, Numeric)), else_=LN.c.precio_costo).label("precio_costo"),
+            descuento.label("es_descuento"),
             # Sin producto = no stored product, as the operations list counts it: a line resolved by
             # `tb_item.item_code` (no productos_erp row) has one and is filed under it.
             func.coalesce(LN.c.item_id, sin_producto).label("product"),
@@ -198,8 +198,13 @@ def _cost(d: Any, costo: str) -> Any:
 
 
 def _counted(d: Any) -> Any:
-    """A line inside Total Gauss and the markup: ARS with a cost (S8, S9), or a Servicios line (its precio, no cost)."""
-    return and_(d.c.moneda == "ARS", or_(d.c.precio_costo != 0, d.c.es_servicio))
+    """A line inside Total Gauss and the markup: ARS with a cost (S8, S9), or a discount line (its precio, no cost)."""
+    return and_(d.c.moneda == "ARS", or_(d.c.precio_costo != 0, d.c.es_descuento))
+
+
+def _units(d: Any) -> Any:
+    """A line's units: its quantity, none on a discount line (a -1 discount is not a returned product)."""
+    return case((d.c.es_descuento, literal(0, Numeric)), else_=d.c.cantidad)
 
 
 def _narrowed(query: Any, d: Any, scope: FueraScope, product: Optional[int]) -> Any:
@@ -232,7 +237,7 @@ def fuera_lines(
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
     cost = _cost(d, scope.costo)
-    # In Total Gauss and the markup: ARS and with a cost (S8, S9), or a Servicios line.
+    # In Total Gauss and the markup: ARS and with a cost (S8, S9), or a discount line.
     counted = _counted(d)
     margin = case((counted, d.c.precio - cost), else_=0)
     unknown = cast(null(), Numeric)
@@ -250,7 +255,7 @@ def fuera_lines(
         literal(FUERA_MLA).label("mla"),
         group_date.label("group_date"),
         d.c.fecha.label("day"),
-        d.c.cantidad.label("qty"),
+        _units(d).label("qty"),
         case((ars, d.c.gross_vat), else_=0).label("gross"),
         margin.label("tg"),
         counted.label("tg_known"),
@@ -449,7 +454,7 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
         d.c.operacion_id,
         cliente_key(d).label("cliente"),
         consumidor_final(d).label("consumidor_final"),
-        d.c.cantidad.label("qty"),
+        _units(d).label("qty"),
         case((ars, d.c.precio), else_=0).label("venta_sin_iva"),
         case((ars, d.c.gross_vat), else_=0).label("gross"),
         case((counted, cost), else_=0).label("costo"),

@@ -18,11 +18,12 @@ consumptions the GBP sync produced under `fuera` were purged by `20261119_vpf_of
   prints it. Names are cut at about 21 characters, so two clients may share one; codes are exact;
 - `monto_total`: the line's price without VAT; `costo_total`: Costo D = 'Precio Costo' x 1.065 (owner, L14).
 
-`es_servicio(item_id)` is THE predicate the por fuera readers (Métricas board, operations list) use for a GBP Servicios
-line (Tienda Nube discount or shipping, `costo_si.lote.sql_es_servicio`). Owner 09/12: "El ítem "Descuento pago tienda
+`es_descuento(item_id)` is THE predicate the por fuera readers (Métricas board, operations list, `GET /operaciones`)
+use for a Tienda Nube payment discount line (`DESCUENTOS_SIN_COSTO`). Owner 09/12: "El ítem "Descuento pago tienda
 nube" es un descuento, no tiene costo técnicamente, lo que hace es bajar el valor de la factura." Such a line has no
 cost whatever `precio_costo` it stores (a line loaded before #2483 kept the placeholder list cost, NEGATIVE on a -1
-discount), and its precio counts in Venta and Total Gauss, like the stored metrics (#2483, owner decision 2).
+discount), its precio counts in Venta and Total Gauss (like the stored metrics, #2483 decision 2), and it is not a
+product unit: a -1 discount never subtracts one.
 """
 
 from __future__ import annotations
@@ -36,9 +37,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.expression import ColumnElement, select
 from sqlalchemy.sql.functions import FunctionElement
 
-from app.models.tb_item import TBItem
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea
-from app.services.costo_si.lote import CATEGORIA_SERVICIOS
 
 CANAL = "fuera"
 # Costo D: 'Precio Costo' x 1.065 (owner, L14: "Costo D (Precio Costo × 1,065)"). The ONE backend constant
@@ -50,11 +49,17 @@ _linea = VentaFueraOperacionLinea.__table__
 _operacion = VentaFueraOperacion.__table__
 
 
-def es_servicio(item_id: Any) -> Any:
-    """SQL: a line of product `item_id` is a GBP Servicios line (module docstring); never NULL (a line without product
-    is not one)."""
-    servicios = select(TBItem.item_id).where(TBItem.cat_id == CATEGORIA_SERVICIOS)
-    return and_(item_id.isnot(None), item_id.in_(servicios))
+# The GBP items of "Descuento pago tienda nube" (prod `tb_item.item_desc`, Servicios cat 67): 2954 code 3551, 3082
+# code 3540 (10.5% VAT) and 4708 code 3551-10. An explicit list on purpose: the owner's rule names the discount only.
+# PENDING OWNER: 2956 / 4709 "Descuento cupon tienda nube", 2953 "Envio tienda nube" and 460 "Gastos de Envio" (also
+# cat 67) keep the stored-cost rule until the owner says they follow it too; add their ids here then.
+DESCUENTOS_SIN_COSTO: tuple[int, ...] = (2954, 3082, 4708)
+
+
+def es_descuento(item_id: Any) -> Any:
+    """SQL: a line of product `item_id` is a Tienda Nube payment discount (`DESCUENTOS_SIN_COSTO`, module docstring);
+    never NULL (a line without product is not one)."""
+    return and_(item_id.isnot(None), item_id.in_(DESCUENTOS_SIN_COSTO))
 
 
 class _MedianocheUtc(FunctionElement):

@@ -28,7 +28,6 @@ from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-from app.models.tb_item import TBItem
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.routers import ml_metricas
 from app.services.ml_daily_metrics import board
@@ -70,14 +69,8 @@ class Ln:
 
 @pytest.fixture(scope="module")
 def fuera_engine(board_pg_engine):
-    """The board's tables plus #2291's operations tables, `tb_item` (a GBP Servicios line has no cost:
-    `ventas_fuera_pdf.ventas.es_servicio`) and `productos_erp.iva` (the minimal copy lacks it)."""
-    tables = [
-        VentaFueraPdfCarga.__table__,
-        VentaFueraOperacion.__table__,
-        VentaFueraOperacionLinea.__table__,
-        TBItem.__table__,
-    ]
+    """The board's tables plus #2291's operations tables and `productos_erp.iva` (the minimal copy lacks it)."""
+    tables = [VentaFueraPdfCarga.__table__, VentaFueraOperacion.__table__, VentaFueraOperacionLinea.__table__]
     created = [t for t in tables if not sa_inspect(board_pg_engine).has_table(t.name)]
     for table in created:
         table.create(board_pg_engine)
