@@ -29,7 +29,17 @@ O = CrmOportunidad  # noqa: E741 -- the module's one table alias, like C/M/P els
 H = CrmOportunidadHistorial
 Cu = TBCustomer
 # A change of any of these writes a history row (the sheet's stage, probability, amount and next action).
-SEGUIDOS = ("etapa_id", "probabilidad", "monto_estimado", "proxima_accion", "fecha_proxima_accion")
+SEGUIDOS = (
+    "etapa_id",
+    "probabilidad",
+    "monto_estimado",
+    "proxima_accion",
+    "fecha_proxima_accion",
+    "usuario_id",
+    "cust_id",
+)
+# The opportunity's columns as the history stores them: its seller is `vendedor_id` there (`usuario_id` is who changed).
+EN_HISTORIAL = {"usuario_id": "vendedor_id"}
 
 
 class OportunidadError(Exception):
@@ -58,7 +68,9 @@ class Cambio:
     monto_estimado: Decimal
     proxima_accion: Optional[str]
     fecha_proxima_accion: Optional[date]
-    usuario_id: Optional[int]
+    vendedor_id: Optional[int]
+    cust_id: Optional[int]
+    usuario_id: Optional[int]  # who made the change
     creado_at: datetime
 
 
@@ -185,7 +197,13 @@ def _validar(db: Session, o: CrmOportunidad) -> None:
 
 
 def _historial(db: Session, o: CrmOportunidad, quien: int) -> None:
-    db.add(H(oportunidad_id=o.id, usuario_id=quien, **{c: getattr(o, c) for c in SEGUIDOS}))
+    db.add(H(oportunidad_id=o.id, usuario_id=quien, **{EN_HISTORIAL.get(c, c): getattr(o, c) for c in SEGUIDOS}))
+
+
+def _vendedor_activo(db: Session, usuario_id: int) -> None:
+    """Another seller must be a real, active user: a 422, never the foreign key's 500 (ecc2 pre-review)."""
+    if db.scalar(select(Usuario.id).where(Usuario.id == usuario_id, Usuario.activo.is_(True))) is None:
+        raise OportunidadError(422, "El vendedor no existe o está inactivo")
 
 
 def crear(db: Session, datos: Dict, *, lector: int, equipo: bool) -> CrmOportunidad:
@@ -194,6 +212,8 @@ def crear(db: Session, datos: Dict, *, lector: int, equipo: bool) -> CrmOportuni
     vendedor = datos.pop("usuario_id", None) or lector
     if vendedor != lector and not equipo:
         raise OportunidadError(403, "Permiso requerido: crm.ver_equipo")
+    if vendedor != lector:
+        _vendedor_activo(db, vendedor)
     etapa = _etapa_activa(db, datos["etapa_id"])
     if datos.get("probabilidad") is None:
         datos["probabilidad"] = etapa.probabilidad
@@ -218,6 +238,8 @@ def editar(db: Session, oportunidad_id: int, cambios: Dict, *, lector: int, equi
         raise OportunidadError(403, "Permiso requerido: crm.ver_equipo")
     if "usuario_id" in cambios and cambios["usuario_id"] is None:
         del cambios["usuario_id"]
+    if cambios.get("usuario_id") not in (None, o.usuario_id):
+        _vendedor_activo(db, cambios["usuario_id"])
     if cambios.get("etapa_id") not in (None, o.etapa_id):
         etapa = _etapa_activa(db, cambios["etapa_id"])
         if cambios.get("probabilidad") is None:
@@ -248,6 +270,8 @@ def historial(db: Session, oportunidad_id: int) -> List[Cambio]:
             monto_estimado=h.monto_estimado,
             proxima_accion=h.proxima_accion,
             fecha_proxima_accion=h.fecha_proxima_accion,
+            vendedor_id=h.vendedor_id,
+            cust_id=h.cust_id,
             usuario_id=h.usuario_id,
             creado_at=h.creado_at,
         )

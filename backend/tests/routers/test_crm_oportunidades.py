@@ -217,6 +217,39 @@ class TestEditarEHistorial:
         assert historial[0]["fecha_proxima_accion"] == "2026-12-15"
 
 
+class TestReasignar:
+    """ecc2 pre-review: another seller must be a real, active user (not a 500), and moving an opportunity to another
+    seller or customer shows in its history."""
+
+    def test_a_missing_or_inactive_seller_is_422(self, client, db, admin_auth_headers, rol_ventas, jefe, etapas):
+        inactivo = _usuario(db, rol_ventas, "Ido")
+        inactivo.activo = False
+        db.flush()
+        for usuario_id in (999999, inactivo.id):
+            cuerpo = {"empresa": "E", "segmento": "CF", "monto_estimado": 1, "etapa_id": etapas["cotizado"]}
+            r = client.post(LISTA, json={**cuerpo, "usuario_id": usuario_id}, headers=admin_auth_headers)
+            assert r.status_code == 422, usuario_id
+        creada = _crear(client, admin_auth_headers, etapas["cotizado"])
+        for usuario_id in (999999, inactivo.id):
+            r = client.put(UNA.format(creada["id"]), json={"usuario_id": usuario_id}, headers=admin_auth_headers)
+            assert r.status_code == 422, usuario_id
+
+    def test_a_new_seller_or_customer_is_a_history_row(
+        self, client, db, admin_auth_headers, admin_user, rol_ventas, jefe, etapas
+    ):
+        otro = _usuario(db, rol_ventas, "Carla")
+        creada = _crear(client, admin_auth_headers, etapas["cotizado"])
+        url = UNA.format(creada["id"])
+        client.put(url, json={"usuario_id": otro.id}, headers=admin_auth_headers)
+        client.put(url, json={"cust_id": 500}, headers=admin_auth_headers)
+        historial = client.get(url, headers=admin_auth_headers).json()["historial"]
+        assert [(h["vendedor_id"], h["cust_id"]) for h in historial] == [
+            (otro.id, 500),
+            (otro.id, None),
+            (admin_user.id, None),
+        ]
+
+
 class TestAlcance:
     def test_a_seller_sees_and_edits_only_their_own(self, client, db, auth_headers, rol_ventas, vendedor, etapas):
         ajena = _ajena(db, rol_ventas, etapas["cotizado"])

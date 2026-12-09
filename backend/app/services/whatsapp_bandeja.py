@@ -291,6 +291,16 @@ def _ultimo(r) -> Ultimo:
     return Ultimo(de_mi=bool(r.from_me), tipo=r.kind, texto=texto, tiene_media=bool(r.has_media), eliminado=eliminado)
 
 
+def legibles(db: Session, chat_ids: Sequence[int], lector: Lector, ahora: Optional[datetime] = None) -> Set[int]:
+    """Which of `chat_ids` are inbox chats this user may read (the list's own rule, `visible()`), in one query: for
+    other screens that point at a chat (e.g. a CRM opportunity's origin) and must not reveal one the user cannot
+    open."""
+    if not chat_ids:
+        return set()
+    consulta = _desde(con_ultimo=False)(select(C.id)).where(C.id.in_(set(chat_ids)), visible(lector, ahora))
+    return set(db.scalars(consulta))
+
+
 def chat(
     db: Session, chat_id: int, lector: Lector, ahora: Optional[datetime] = None
 ) -> Tuple[ChatBandeja, List[ChatBandeja]]:

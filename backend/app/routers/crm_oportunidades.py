@@ -22,7 +22,7 @@ from app.models.usuario import Usuario
 from app.services import crm_oportunidades as servicio
 from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_bandeja as bandeja
-from app.services.cliente_contacto import ContactoError, texto
+from app.services.cliente_contacto import texto
 from app.services.permisos_service import PermisosService, verificar_permiso
 
 router = APIRouter(prefix="/crm", tags=["crm"])
@@ -86,7 +86,7 @@ class OportunidadIn(BaseModel):
     proxima_accion: Optional[str] = Field(None, max_length=LARGO_ACCION)
     fecha_proxima_accion: Optional[date] = None
     observaciones: Optional[str] = Field(None, max_length=LARGO_OBSERVACIONES)
-    whatsapp_chat_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
+    whatsapp_chat_id: Optional[int] = Field(None, ge=1, le=2**63 - 1)  # whatsapp_chats.id is BigInteger
 
 
 class OportunidadCambio(BaseModel):
@@ -136,7 +136,9 @@ class CambioOut(BaseModel):
     monto_estimado: float
     proxima_accion: Optional[str] = None
     fecha_proxima_accion: Optional[date] = None
-    usuario_id: Optional[int] = None
+    vendedor_id: Optional[int] = None  # the seller after the change
+    cust_id: Optional[int] = None  # the customer after the change
+    usuario_id: Optional[int] = None  # who made the change
     creado_at: datetime
 
 
@@ -182,20 +184,18 @@ def _equipo(db: Session, usuario: Usuario) -> bool:
     return PermisosService(db).tiene_permiso(usuario, PERMISO_EQUIPO)
 
 
-def _chat_legible(db: Session, usuario: Usuario, chat_id: int) -> bool:
-    """The chat is one this user reads in the inbox: `whatsapp.ver` and the inbox's own rule (line access, familiar
-    chats hidden), so an opportunity never links a chat its seller could not open."""
-    if not verificar_permiso(db, usuario, WHATSAPP_VER):
-        return False
+def _chats_legibles(db: Session, usuario: Usuario, chat_ids) -> set:
+    """Which of these chats this user reads in the inbox: `whatsapp.ver` and the inbox's own rule (line access,
+    familiar chats hidden), in one query. An opportunity's origin chat is linked, and shown, only through it: a seller
+    never links a chat they could not open, and a viewer never gets the id of one they cannot (ecc2 pre-review)."""
+    ids = {i for i in chat_ids if i is not None}
+    if not ids or not verificar_permiso(db, usuario, WHATSAPP_VER):
+        return set()
     lector = accesos.Lector(usuario.id, usuario.sm_id, verificar_permiso(db, usuario, WHATSAPP_TODAS_LINEAS))
-    try:
-        bandeja.chat(db, chat_id, lector)
-    except ContactoError:
-        return False
-    return True
+    return bandeja.legibles(db, ids, lector)
 
 
-def _out(f: servicio.Fila) -> OportunidadOut:
+def _out(f: servicio.Fila, legibles: set) -> OportunidadOut:
     o = f.oportunidad
     monto = Decimal(o.monto_estimado)
     return OportunidadOut(
@@ -216,16 +216,17 @@ def _out(f: servicio.Fila) -> OportunidadOut:
         proxima_accion=o.proxima_accion,
         fecha_proxima_accion=o.fecha_proxima_accion,
         observaciones=o.observaciones,
-        whatsapp_chat_id=o.whatsapp_chat_id,
+        whatsapp_chat_id=o.whatsapp_chat_id if o.whatsapp_chat_id in legibles else None,
         creado_at=o.creado_at,
         actualizado_at=o.actualizado_at,
     )
 
 
-def _detalle(db: Session, f: servicio.Fila) -> OportunidadDetalleOut:
+def _detalle(db: Session, f: servicio.Fila, usuario: Usuario) -> OportunidadDetalleOut:
     contacto = servicio.contacto(db, f.oportunidad)
+    legibles = _chats_legibles(db, usuario, [f.oportunidad.whatsapp_chat_id])
     return OportunidadDetalleOut(
-        **_out(f).model_dump(),
+        **_out(f, legibles).model_dump(),
         historial=[
             CambioOut(**{**c.__dict__, "monto_estimado": float(c.monto_estimado)})
             for c in servicio.historial(db, f.oportunidad.id)
@@ -333,7 +334,8 @@ def listar_oportunidades(
             raise HTTPException(status_code=403, detail=f"Permiso requerido: {PERMISO_EQUIPO}")
         usuario_id = usuario.id
     filas = servicio.listar(db, usuario_id=usuario_id, etapa_id=etapa_id, resultado=resultado, mes=mes, cust_id=cust_id)
-    return OportunidadesOut(items=[_out(f) for f in filas])
+    legibles = _chats_legibles(db, usuario, [f.oportunidad.whatsapp_chat_id for f in filas])
+    return OportunidadesOut(items=[_out(f, legibles) for f in filas])
 
 
 @router.post("/oportunidades", response_model=OportunidadDetalleOut, status_code=201)
@@ -343,12 +345,13 @@ def crear_oportunidad(
     db: Session = Depends(get_db),
 ) -> OportunidadDetalleOut:
     equipo = _equipo(db, usuario)
-    if datos.whatsapp_chat_id is not None and not _chat_legible(db, usuario, datos.whatsapp_chat_id):
+    chat_id = datos.whatsapp_chat_id
+    if chat_id is not None and chat_id not in _chats_legibles(db, usuario, [chat_id]):
         raise HTTPException(status_code=422, detail="Chat de WhatsApp no encontrado")
     try:
         o = servicio.crear(db, datos.model_dump(), lector=usuario.id, equipo=equipo)
         db.commit()
-        return _detalle(db, servicio.fila(db, o.id, lector=usuario.id, equipo=True))
+        return _detalle(db, servicio.fila(db, o.id, lector=usuario.id, equipo=True), usuario)
     except servicio.OportunidadError as error:
         db.rollback()
         raise _rechazo(error) from error
@@ -365,7 +368,7 @@ def ver_oportunidad(
         f = servicio.fila(db, oportunidad_id, lector=usuario.id, equipo=_equipo(db, usuario))
     except servicio.OportunidadError as error:
         raise _rechazo(error) from error
-    return _detalle(db, f)
+    return _detalle(db, f, usuario)
 
 
 @router.put("/oportunidades/{oportunidad_id}", response_model=OportunidadDetalleOut)
@@ -379,7 +382,7 @@ def editar_oportunidad(
     try:
         servicio.editar(db, oportunidad_id, datos.model_dump(exclude_unset=True), lector=usuario.id, equipo=equipo)
         db.commit()
-        return _detalle(db, servicio.fila(db, oportunidad_id, lector=usuario.id, equipo=True))
+        return _detalle(db, servicio.fila(db, oportunidad_id, lector=usuario.id, equipo=True), usuario)
     except servicio.OportunidadError as error:
         db.rollback()
         raise _rechazo(error) from error

@@ -25,6 +25,24 @@ def test_an_opportunity_keeps_the_chat_it_came_from(client, auth_headers, vended
     assert client.get(UNA.format(r.json()["id"]), headers=auth_headers).json()["whatsapp_chat_id"] == chat.id
 
 
+def test_the_origin_chat_shows_only_to_who_may_read_it(
+    client, db, auth_headers, admin_auth_headers, vendedor, etapas, bandeja, solo_ver, rol_admin, grant_permiso
+):
+    """ecc2 pre-review: the chat id is the inbox's, so it follows the inbox's read rule (`visible()`, which also hides
+    familiar chats from anyone but the line owner): a manager seeing every opportunity without reading that chat
+    gets no link."""
+    for codigo in ("crm.oportunidades", "crm.ver_equipo"):
+        grant_permiso(rol_admin, codigo)
+    creada = client.post(LISTA, json=_cuerpo(etapas, whatsapp_chat_id=bandeja["gbp"].id), headers=auth_headers).json()
+    jefe_lista = client.get(LISTA, headers=admin_auth_headers).json()["items"]
+    assert [(o["id"], o["whatsapp_chat_id"]) for o in jefe_lista] == [(creada["id"], None)]
+    assert client.get(UNA.format(creada["id"]), headers=admin_auth_headers).json()["whatsapp_chat_id"] is None
+    # Once the manager reads the inbox, the link is there.
+    grant_permiso(rol_admin, "whatsapp.ver")
+    assert client.get(LISTA, headers=admin_auth_headers).json()["items"][0]["whatsapp_chat_id"] == bandeja["gbp"].id
+    assert client.get(LISTA, headers=auth_headers).json()["items"][0]["whatsapp_chat_id"] == bandeja["gbp"].id
+
+
 def test_a_chat_the_seller_cannot_read_is_422(client, auth_headers, vendedor, etapas, bandeja, solo_ver):
     # `de_beto` is on Beto's own line: plain whatsapp.ver does not read it.
     for chat_id in (bandeja["de_beto"].id, 999999):

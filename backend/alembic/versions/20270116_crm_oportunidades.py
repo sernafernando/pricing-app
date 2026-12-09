@@ -109,7 +109,7 @@ def upgrade() -> None:
         sa.Column("observaciones", sa.Text(), nullable=True),
         # The WhatsApp chat it was created from; SET NULL: the opportunity outlives a removed chat.
         sa.Column(
-            "whatsapp_chat_id", sa.Integer(), sa.ForeignKey("whatsapp_chats.id", ondelete="SET NULL"), nullable=True
+            "whatsapp_chat_id", sa.BigInteger(), sa.ForeignKey("whatsapp_chats.id", ondelete="SET NULL"), nullable=True
         ),
         sa.Column("creado_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("actualizado_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
@@ -134,6 +134,10 @@ def upgrade() -> None:
         sa.Column("monto_estimado", sa.Numeric(16, 2), nullable=False),
         sa.Column("proxima_accion", sa.Text(), nullable=True),
         sa.Column("fecha_proxima_accion", sa.Date(), nullable=True),
+        # The seller and customer after the change, so a reassignment shows.
+        sa.Column("vendedor_id", sa.Integer(), sa.ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True),
+        sa.Column("cust_id", sa.Integer(), nullable=True),
+        # Who made the change.
         sa.Column("usuario_id", sa.Integer(), sa.ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True),
         sa.Column("creado_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )

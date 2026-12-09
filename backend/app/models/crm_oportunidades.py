@@ -5,6 +5,7 @@ which stages they use is data, not code. An opportunity takes its stage's defaul
 the seller may overwrite it. Weighted amount and estado are derived, never stored."""
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     Column,
     Date,
@@ -63,7 +64,9 @@ class CrmOportunidad(Base):
     fecha_proxima_accion = Column(Date, nullable=True)
     observaciones = Column(Text, nullable=True)
     # The WhatsApp chat it was created from ("Crear oportunidad" in the inbox); set once, kept if the chat goes.
-    whatsapp_chat_id = Column(Integer, ForeignKey("whatsapp_chats.id", ondelete="SET NULL"), nullable=True, index=True)
+    whatsapp_chat_id = Column(
+        BigInteger, ForeignKey("whatsapp_chats.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     creado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     actualizado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
     actualizado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
@@ -88,5 +91,8 @@ class CrmOportunidadHistorial(Base):
     monto_estimado = Column(Numeric(16, 2), nullable=False)
     proxima_accion = Column(Text, nullable=True)
     fecha_proxima_accion = Column(Date, nullable=True)
-    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    # The seller and customer after the change too, so a reassignment shows (ecc2 pre-review).
+    vendedor_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    cust_id = Column(Integer, nullable=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)  # who changed it
     creado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
