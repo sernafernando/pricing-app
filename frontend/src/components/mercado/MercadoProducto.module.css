@@ -1,4 +1,4 @@
-/* The Mercado tab of a product: same look as the Mercado screen (pages/Mercado.module.css). */
+/* The Mercado tab of a product: the Mercado screen's look (pages/Mercado.module.css), reused, plus the comparison. */
 
 .panel {
   display: flex;
@@ -8,41 +8,56 @@
 }
 
 .form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--spacing-md);
+  composes: form from '../../pages/Mercado.module.css';
 }
 
 .campo {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  font-size: var(--font-xs);
-  color: var(--cf-text-secondary);
-  min-width: 160px;
-  flex: 1 1 160px;
-  max-width: 280px;
+  composes: campo from '../../pages/Mercado.module.css';
 }
 
 .input {
-  composes: input from '../../styles/forms-tesla.css';
+  composes: input from '../../pages/Mercado.module.css';
 }
 
 .acciones {
-  display: flex;
+  composes: acciones from '../../pages/Mercado.module.css';
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-sm);
 }
 
-.acciones :global(.btn-tesla) {
-  min-height: var(--input-height-base);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  white-space: nowrap;
+.acciones a {
   text-decoration: none;
+}
+
+.aviso {
+  composes: aviso from '../../pages/Mercado.module.css';
+}
+
+.sinDatos {
+  composes: sinDatos from '../../pages/Mercado.module.css';
+}
+
+.resumen {
+  composes: resumen from '../../pages/Mercado.module.css';
+}
+
+.tabla {
+  composes: tabla from '../../pages/Mercado.module.css';
+}
+
+.num {
+  composes: num from '../../pages/Mercado.module.css';
+}
+
+.nowrap {
+  composes: nowrap from '../../pages/Mercado.module.css';
+}
+
+.fuerte {
+  composes: fuerte from '../../pages/Mercado.module.css';
+}
+
+.codigo {
+  composes: codigo from '../../pages/Mercado.module.css';
 }
 
 .nota {
@@ -51,41 +66,10 @@
   color: var(--cf-text-muted);
 }
 
-.aviso {
-  margin: 0;
-  font-size: var(--font-sm);
-  color: var(--cf-danger);
-}
-
-.sinDatos {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-lg);
-  background: var(--cf-bg-card);
-  border: 1px dashed var(--cf-border-default);
-  border-radius: var(--radius-lg);
-  color: var(--cf-text-secondary);
-  font-size: var(--font-sm);
-}
-
-.sinDatos strong {
-  color: var(--cf-text-primary);
-  font-size: var(--font-base);
-}
-
-.resumen {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-sm);
+.sinCoincidencia {
   margin: 0;
   font-size: var(--font-sm);
   color: var(--cf-text-secondary);
-}
-
-.resumen svg {
-  flex-shrink: 0;
-  margin-top: 2px;
 }
 
 .comparacion {
@@ -140,48 +124,4 @@
   color: var(--cf-text-primary);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.sinCoincidencia {
-  margin: 0;
-  font-size: var(--font-sm);
-  color: var(--cf-text-secondary);
-}
-
-.tabla {
-  width: 100%;
-}
-
-.tabla th {
-  white-space: nowrap;
-}
-
-/* Short list: no scroll spacer under the last row. */
-.tabla :global(.table-tesla-body)::after {
-  display: none;
-}
-
-.num {
-  text-align: right;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.nowrap {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.fuerte {
-  display: block;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.codigo {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: var(--font-xs);
-  color: var(--cf-text-muted);
-  white-space: nowrap;
 }

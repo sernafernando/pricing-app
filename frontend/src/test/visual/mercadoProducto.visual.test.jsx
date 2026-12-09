@@ -59,7 +59,11 @@ describe('MercadoProducto (visual)', () => {
           for (const caja of tarjeta.querySelectorAll('.table-container-tesla')) {
             expect(caja.scrollWidth, 'table wider than its card').toBeLessThanOrEqual(caja.clientWidth + 1);
           }
-          const celdas = tarjeta.querySelectorAll(`dd, td.${styles.num}, td.${styles.nowrap}, .${styles.codigo}`);
+          // Composed classes carry two names ("own reused"): select by the first one.
+          const clase = (nombre) => nombre.split(' ')[0];
+          const celdas = tarjeta.querySelectorAll(
+            `dd, td.${clase(styles.num)}, td.${clase(styles.nowrap)}, .${clase(styles.codigo)}`,
+          );
           expect(celdas.length).toBeGreaterThan(3);
           for (const celda of celdas) expect(lineas(celda), celda.textContent).toBe(1);
           if (SHOTS_DIR) {
