@@ -80,6 +80,8 @@ def test_tienda_nube_rows_of_a_document_gone_from_gbp_are_left_out(db: Session, 
     """S4 for Tienda Nube: the TN rows already written for a flagged GBP document stay in the table but count nowhere:
     cards, product search, filter options."""
     monkeypatch.setattr(rentabilidad_tn_ep, "filter_visible_brands", lambda db, marcas, keep: marcas)
+    # a user who may see the ganancia (without `ventas_tn.ver_ganancia` it comes blank)
+    monkeypatch.setattr(rentabilidad_tn_ep.PermisosService, "tiene_permiso", lambda *_: True)
     before = _figures(_card(_tn(db), "ACME"))
     db.execute(
         text(

@@ -20,6 +20,9 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.endpoints import ventas_fuera_ml as ep_fuera
+
+# `.__wrapped__`: the Tienda Nube readers without their ventas_tn.ver_ganancia blanking (tested over HTTP in
+# tests/services/metricas_ml_legacy/test_endpoints_http_postgres.py).
 from app.api.endpoints import ventas_tienda_nube as ep_tn
 from app.models.combo_componente import ComboComponente, ComboComponenteHistorial
 from app.models.commercial_transaction import CommercialTransaction
@@ -268,7 +271,7 @@ def _filas_listado(db: Session, endpoint) -> dict[int, dict]:
             current_user={},
         )
     else:
-        filas = ep_tn.get_ventas_tienda_nube(
+        filas = ep_tn.get_ventas_tienda_nube.__wrapped__(
             from_date=DESDE,
             to_date=HASTA,
             sucursal=None,
@@ -565,7 +568,7 @@ def _operaciones(db: Session, cron) -> tuple[list[dict], type]:
             current_user={},
         )
         return filas, ep_fuera.OperacionFueraMLResponse
-    filas = ep_tn.get_operaciones_tn_desde_metricas(
+    filas = ep_tn.get_operaciones_tn_desde_metricas.__wrapped__(
         from_date=DESDE,
         to_date=HASTA,
         sucursal=None,
@@ -605,7 +608,7 @@ def test_operations_list_and_detail_show_an_unknown_cost_as_unknown_not_0(
     alcance = (
         {"sm_alcance": None, "ocultas": frozenset()} if cron is cron_fuera else {}
     )  # every seller (S2 has its own tests)
-    detalle = (ep_fuera.get_metrica_detalle if cron is cron_fuera else ep_tn.get_metrica_detalle_tn)(
+    detalle = (ep_fuera.get_metrica_detalle if cron is cron_fuera else ep_tn.get_metrica_detalle_tn.__wrapped__)(
         metrica_id=metrica_id, db=db, current_user={}, **alcance
     )
     assert (detalle["costo_unitario"], detalle["costo_total"], detalle["ganancia"]) == (None, None, None)
