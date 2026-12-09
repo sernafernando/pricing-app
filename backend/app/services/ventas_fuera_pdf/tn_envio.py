@@ -11,10 +11,11 @@ carry the ERP order of the TN order: it carries the TN order NUMBER in its comme
 
 The chain, first hit wins, each answer naming its source:
 
-1. `real_flex`: the manual label whose comment holds the TN order number as a whole token, shipped within
-   `VENTANA_ETIQUETA` of the invoice (several: the one to the order's postcode), at `costos_de_etiquetas`;
+1. `real_flex` (a Flex order, never an EnvioPack one): the ONE manual label whose comment holds the TN order number as
+   a whole token, shipped within `VENTANA_ETIQUETA` of the invoice to the order's postcode, at `costos_de_etiquetas`;
 2. `real_enviopack`: an EnvioPack order's `shipping_cost_owner`, the checkout quote (VAT included), net of VAT;
-3. `estimado_cp` / `estimado_cordon` / `estimado_localidad`: the median cost of the Flex manual labels shipped in the
+3. `estimado_cp` / `estimado_cordon` / `estimado_localidad`: the median cost of the MANUAL Flex labels (the ones our
+   TN and other non-ML shipments get; ML Flex labels are a different service and are not used) shipped in the
    `VENTANA_HISTORIA` days before the invoice to the same postcode / cordon / locality, with at least
    `MINIMO_HISTORIA` shipments. The postcode: the TN shipping address, else the order's label, else the ERP customer;
 4. nothing: `CostoEnvio(None, None)`, never a $0.
@@ -169,13 +170,14 @@ def _etiquetas_de_ordenes(
     transacciones: dict[int, CommercialTransaction],
     ordenes: dict[tuple, TnOrder],
 ) -> dict[int, EtiquetaEnvio]:
-    """Each operation's Flex label: a manual label whose comment holds its TN order number as a whole token, shipped
-    within `VENTANA_ETIQUETA`; with several, the one to the order's postcode; still several, none."""
+    """Each Flex operation's label: a manual label whose comment holds its TN order number as a whole token, shipped
+    within `VENTANA_ETIQUETA` AND to the order's postcode; none when none or several qualify. An EnvioPack order has
+    no Flex label: it is never searched, so a coincidental number in some comment cannot replace its real cost."""
     pendientes: dict[int, tuple[TnOrder, date]] = {}
     for op in operaciones:
         tx = transacciones.get(op.id)
         orden = ordenes.get((tx.ct_soh_id, tx.ct_soh_bra_id)) if tx is not None else None
-        if orden is not None and orden.number is not None:
+        if orden is not None and orden.number is not None and not _es_enviopack(orden):
             pendientes[op.id] = (orden, op.fecha)
     if not pendientes:
         return {}
@@ -199,12 +201,16 @@ def _etiquetas_de_ordenes(
             if fecha - antes <= e.fecha_envio <= fecha + despues
             and patron.search(f"{e.manual_comment or ''} {e.manual_deposito_mensaje or ''}")
         ]
-        if len(propias) > 1:
-            cp = _cp_de_orden(orden)
-            propias = [e for e in propias if cp and _digitos(e.manual_zip_code) == cp]
+        # The number alone can be a phone or a street number: the label must also go to the order's postcode.
+        cp = _cp_de_orden(orden)
+        propias = [e for e in propias if cp and _digitos(e.manual_zip_code) == cp]
         if len(propias) == 1:
             resultado[op_id] = propias[0]
     return resultado
+
+
+def _es_enviopack(orden: Optional[TnOrder]) -> bool:
+    return orden is not None and ENVIOPACK in (orden.shipping_option_code or "").lower()
 
 
 def _real(
@@ -212,7 +218,7 @@ def _real(
 ) -> Optional[CostoEnvio]:
     if etiqueta is not None and reales.get(etiqueta.id) is not None:
         return CostoEnvio(reales[etiqueta.id], FUENTE_REAL_FLEX)
-    if orden is not None and ENVIOPACK in (orden.shipping_option_code or "").lower():
+    if _es_enviopack(orden):
         owner = orden.shipping_cost_owner
         if owner is not None and Decimal(str(owner)) > 0:
             return CostoEnvio((Decimal(str(owner)) / IVA_ENVIOPACK).quantize(_CENTAVO), FUENTE_REAL_ENVIOPACK)

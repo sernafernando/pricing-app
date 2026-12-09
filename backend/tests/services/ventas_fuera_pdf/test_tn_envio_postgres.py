@@ -215,6 +215,47 @@ class TestReal:
 
         assert costos_envio(db, [104])[104] == CostoEnvio(None, None)
 
+    def test_two_labels_with_the_number_neither_to_the_order_postcode_is_no_label(
+        self, engine: Engine, db: Session
+    ) -> None:
+        _factura(engine, 106, soh=5006)
+        _orden_tn(engine, 5006, 1506, MOTO)
+        _etiqueta(engine, "MAN_6A", comentario="1506", zip_code=OTRO_CP, override="7777")
+        _etiqueta(engine, "MAN_6B", comentario="1506", zip_code=CP_INTERIOR, override="8888")
+
+        assert costos_envio(db, [106])[106] == CostoEnvio(None, None)
+
+    def test_one_label_with_the_number_to_another_postcode_is_no_label(self, engine: Engine, db: Session) -> None:
+        """The number alone may be a phone or a street number of another shipment."""
+        _factura(engine, 107, soh=5007)
+        _orden_tn(engine, 5007, 1507, MOTO)
+        _etiqueta(engine, "MAN_7", comentario="tel 1507", zip_code=OTRO_CP, override="7777")
+
+        assert costos_envio(db, [107])[107] == CostoEnvio(None, None)
+
+    def test_an_enviopack_order_keeps_its_cost_with_its_number_in_a_label_comment(
+        self, engine: Engine, db: Session
+    ) -> None:
+        _factura(engine, 108, soh=5008)
+        _orden_tn(engine, 5008, 1508, ENVIOPACK, costo_owner="12100.00")
+        _etiqueta(engine, "MAN_8", comentario="Calle 1508", override="999")  # same postcode, coincidental number
+
+        assert costos_envio(db, [108])[108] == CostoEnvio(Decimal("10000.00"), tn_envio.FUENTE_REAL_ENVIOPACK)
+
+    def test_a_flex_order_takes_its_label_and_an_enviopack_order_its_owner_cost_in_one_call(
+        self, engine: Engine, db: Session
+    ) -> None:
+        _factura(engine, 109, soh=5009)
+        _orden_tn(engine, 5009, 1509, MOTO, costo_owner="4700.00")  # a Flex table price, not a carrier cost
+        _etiqueta(engine, "MAN_9", comentario="1509")
+        _factura(engine, 110, soh=5010)
+        _orden_tn(engine, 5010, 1510, ENVIOPACK, costo_owner="24200.00")
+
+        assert costos_envio(db, [109, 110]) == {
+            109: CostoEnvio(Decimal("5000.00"), tn_envio.FUENTE_REAL_FLEX),
+            110: CostoEnvio(Decimal("20000.00"), tn_envio.FUENTE_REAL_ENVIOPACK),
+        }
+
     def test_an_enviopack_order_costs_the_tn_owner_cost_net_of_vat(self, engine: Engine, db: Session) -> None:
         _factura(engine, 105, soh=5005)
         _orden_tn(engine, 5005, 1505, ENVIOPACK, costo_owner="12100.00")
@@ -265,6 +306,62 @@ class TestEstimado:
         _historia(engine, CP, "4000", "5000", "6000")
 
         assert costos_envio(db, [205])[205] == CostoEnvio(Decimal("5000.00"), tn_envio.FUENTE_ESTIMADO_CP)
+
+
+class TestCostosDeEtiquetas:
+    """`logistica_costo_service.costos_de_etiquetas`, the per-label tariff path shared with the ML sales breakdown."""
+
+    def _etiquetas(self, db: Session) -> dict[str, EtiquetaEnvio]:
+        return {e.shipping_id: e for e in db.query(EtiquetaEnvio).all()}
+
+    def test_override_tariff_on_the_date_turbo_and_unresolvable(self, engine: Engine, db: Session) -> None:
+        _etiqueta(engine, "OVR", override="1234.5")
+        _etiqueta(engine, "NOV", fecha=date(2026, 11, 30))  # before the December raise: 5000
+        _etiqueta(engine, "DIC", fecha=date(2026, 12, 2))  # after it: 9000
+        _etiqueta(engine, "SIN_CORDON", zip_code=CP_INTERIOR)
+        _etiqueta(engine, "SIN_CP", zip_code="")
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE logistica_costo_cordon SET costo_turbo = 7000 WHERE costo = 5000"))
+            conn.execute(
+                text(
+                    "INSERT INTO etiquetas_envio (shipping_id, fecha_envio, logistica_id, es_manual, "
+                    f"manual_zip_code, es_turbo) VALUES ('TURBO', :f, 1, true, '{CP}', true)"
+                ),
+                {"f": FECHA},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO etiquetas_envio (shipping_id, fecha_envio, logistica_id, es_manual, "
+                    f"manual_zip_code) VALUES ('SIN_LOG', :f, NULL, true, '{CP}')"
+                ),
+                {"f": FECHA},
+            )
+        from app.services.logistica_costo_service import costos_de_etiquetas
+
+        try:
+            etiquetas = self._etiquetas(db)
+            costos = costos_de_etiquetas(
+                db, list(etiquetas.values()), {e.id: (e.manual_zip_code or None) for e in etiquetas.values()}
+            )
+        finally:
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE logistica_costo_cordon SET costo_turbo = NULL"))
+
+        por_id = {s: costos[e.id] for s, e in etiquetas.items()}
+        assert por_id == {
+            "OVR": Decimal("1234.50"),
+            "NOV": Decimal("5000.00"),
+            "DIC": Decimal("9000.00"),
+            "TURBO": Decimal("7000.00"),
+            "SIN_CORDON": None,
+            "SIN_CP": None,
+            "SIN_LOG": None,
+        }
+
+    def test_no_labels_is_an_empty_answer(self, db: Session) -> None:
+        from app.services.logistica_costo_service import costos_de_etiquetas
+
+        assert costos_de_etiquetas(db, [], {}) == {}
 
 
 class TestSinCosto:
