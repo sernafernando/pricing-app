@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PROMO_TYPES } from '../constants/promoTypes';
 import { COLORES_DISPONIBLES } from '../utils/productosConstants';
+import { INGRESO_DIAS_DEFAULT, ingresoParams, leerIngresoDias } from '../components/exportFilterParams';
 
 /**
  * usePublicacionesMLFilters -- URL state of the Publicaciones ML screen
@@ -75,11 +76,18 @@ const PRESENCE_PARAMS = {
   nuevos: { ultimos_7_dias: { nuevos_ultimos_7_dias: true } },
   // Productos' "Estado MLA": Activas (a product with an active publication) or Pausadas (publications, none active).
   estado_mla: { activa: { estado_mla: 'activa' }, pausada: { estado_mla: 'pausada' } },
+  // Productos' "Ingresos" (D3d): first stock ever arrived, or back from 0, within `ingreso_dias` (INGRESO_DIAS_KEY).
+  ingreso: { nuevos: { ingreso: 'nuevos' }, reingresos: { ingreso: 'reingresos' } },
 };
 export const PRESENCE_VALUES = Object.fromEntries(
   Object.entries(PRESENCE_PARAMS).map(([key, values]) => [key, Object.keys(values)]),
 );
 const PRESENCE_KEYS = Object.keys(PRESENCE_PARAMS);
+/**
+ * The Ingresos period in days, Productos' `ingreso_dias`: '' is the default 7 (never written), else an integer of
+ * 1..365 as a string. Sent only with an `ingreso` type: the period alone is no filter.
+ */
+const INGRESO_DIAS_KEY = 'ingreso_dias';
 /**
  * Productos' markup filters (`mkclasica` ... with `positivo` / `negativo`), its stored markups of the linked product:
  * a filter of the query (every view, the KPIs and the bulk set apply it), but a margin figure, so they are read from
@@ -121,6 +129,7 @@ export const FILTER_KEYS = [
   ...AUDIT_KEYS,
   ...PROMO_KEYS,
   MLA_KEY,
+  INGRESO_DIAS_KEY,
 ];
 // What a product without a publication has nothing to answer: turning Sin MLA on clears them. The audit and the
 // markup sign filters stay: they read the product, and the backend applies them to Sin MLA too. The markup ranges
@@ -476,6 +485,8 @@ function readFilters(params, { canSeeMargin = false } = {}) {
     const value = params.get(key);
     filters[key] = canSeeMargin && MARKUP_SIGNS.includes(value) ? value : '';
   }
+  const ingresoDias = leerIngresoDias(params.get(INGRESO_DIAS_KEY));
+  filters[INGRESO_DIAS_KEY] = ingresoDias === INGRESO_DIAS_DEFAULT ? '' : String(ingresoDias);
   for (const key of Object.keys(AUDIT_CSV_PARAMS)) filters[key] = csv(params.get(key));
   for (const key of Object.keys(AUDIT_TEXT_PARAMS)) filters[key] = params.get(key) ?? '';
   filters.promo_tipos = csv(params.get('promo_tipos')).filter((type) => PROMO_TYPE_VALUES.includes(type));
@@ -566,6 +577,7 @@ export function buildItemsParams(
   for (const key of PRESENCE_KEYS) {
     if (filters[key]) Object.assign(params, PRESENCE_PARAMS[key][filters[key]]);
   }
+  if (params.ingreso) Object.assign(params, ingresoParams(params.ingreso, filters[INGRESO_DIAS_KEY]));
   for (const key of MARKUP_SIGN_KEYS) {
     if (filters[key]) params[MARKUP_SIGN_PARAMS[key]] = filters[key] === 'positivo';
   }
