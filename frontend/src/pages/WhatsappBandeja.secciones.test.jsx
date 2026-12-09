@@ -66,31 +66,35 @@ describe('WhatsApp inbox sections', () => {
       preset_activo_id: null,
     };
     render(<WhatsappBandeja />);
-    await waitFor(() => expect(columnas()).toBe('420px minmax(0, 1fr) 360px'));
-    expect(pagina().style.getPropertyValue('--wa-orden-panel')).toBe('0');
-    expect(pagina().style.getPropertyValue('--wa-orden-lista')).toBe('2');
+    // No chat open yet: no customer panel, so its column is left out and the empty conversation takes the rest.
+    await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 360px'));
+    expect(pagina().style.getPropertyValue('--wa-orden-conversacion')).toBe('0');
+    expect(pagina().style.getPropertyValue('--wa-orden-lista')).toBe('1');
   });
 
   it('moves a section from the Secciones menu and saves it for the user', async () => {
     const user = userEvent.setup();
     render(<WhatsappBandeja />);
-    await waitFor(() => expect(columnas()).toBe('320px minmax(0, 1fr) 340px'));
+    await waitFor(() => expect(columnas()).toBe('320px minmax(0, 1fr)'));
     await user.click(screen.getByRole('button', { name: 'Secciones' }));
+    await user.click(screen.getByRole('button', { name: 'Mover Conversación a la izquierda' }));
+    expect(columnas()).toBe('minmax(0, 1fr) 320px');
     await user.click(screen.getByRole('button', { name: 'Mover Cliente a la izquierda' }));
-    expect(columnas()).toBe('320px 340px minmax(0, 1fr)');
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Conversación', 'Cliente', 'Chats']);
     await waitFor(() =>
       expect(ultimoGuardado()).toEqual({
         columns: {
           visibility: { lista: true, conversacion: true, panel: true },
-          order: ['lista', 'panel', 'conversacion'],
+          order: ['conversacion', 'panel', 'lista'],
           widths: { lista: 320, panel: 340 },
         },
         preset_activo_id: null,
       }),
     );
-    expect(JSON.parse(localStorage.getItem(CLAVE)).order).toEqual(['lista', 'panel', 'conversacion']);
-    // The first section cannot move further left.
-    expect(screen.getByRole('button', { name: 'Mover Chats a la izquierda' })).toBeDisabled();
+    expect(JSON.parse(localStorage.getItem(CLAVE)).order).toEqual(['conversacion', 'panel', 'lista']);
+    // The first section cannot move further left, the last one further right.
+    expect(screen.getByRole('button', { name: 'Mover Conversación a la izquierda' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Mover Chats a la derecha' })).toBeDisabled();
   });
 
   it('Restablecer returns to the default sections and clears what was saved', async () => {
@@ -100,10 +104,10 @@ describe('WhatsApp inbox sections', () => {
       preset_activo_id: null,
     };
     render(<WhatsappBandeja />);
-    await waitFor(() => expect(columnas()).toBe('340px minmax(0, 1fr) 320px'));
+    await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 320px'));
     await user.click(screen.getByRole('button', { name: 'Secciones' }));
     await user.click(screen.getByRole('button', { name: 'Restablecer' }));
-    expect(columnas()).toBe('320px minmax(0, 1fr) 340px');
+    expect(columnas()).toBe('320px minmax(0, 1fr)');
     await waitFor(() => expect(ultimoGuardado()).toEqual({ columns: null, preset_activo_id: null }));
     expect(localStorage.getItem(CLAVE)).toBeNull();
   });
@@ -117,15 +121,14 @@ describe('WhatsApp inbox sections', () => {
       url === LAYOUT ? Promise.reject(new Error('offline')) : Promise.resolve({ data: LISTA }),
     );
     render(<WhatsappBandeja />);
-    await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 300px 380px'));
+    await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 300px'));
   });
 
-  it('on a phone there is no Secciones menu, no separator and no saved layout request', async () => {
+  it('on a phone there is no Secciones menu and no saved layout request', async () => {
     escritorio = false;
     render(<WhatsappBandeja />);
     await screen.findByLabelText('Chats');
     expect(screen.queryByRole('button', { name: 'Secciones' })).toBeNull();
-    expect(screen.queryByRole('separator')).toBeNull();
     expect(pagina().style.getPropertyValue('--wa-columnas')).toBe('');
     expect(api.get).not.toHaveBeenCalledWith(LAYOUT);
   });

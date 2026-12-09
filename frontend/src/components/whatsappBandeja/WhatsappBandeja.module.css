@@ -1174,6 +1174,11 @@
   .ajustable .panel {
     order: var(--wa-orden-panel, 2);
   }
+
+  /* The empty conversation takes its own slot in the saved order, never a fixed column. */
+  .ajustable .sinChat {
+    grid-column: auto;
+  }
 }
 
 .secciones {

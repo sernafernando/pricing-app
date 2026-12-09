@@ -6,7 +6,6 @@
 export const SECCIONES = ['lista', 'conversacion', 'panel'];
 export const NOMBRES = { lista: 'Chats', conversacion: 'Conversación', panel: 'Cliente' };
 export const LIMITES = { lista: [240, 560], panel: [280, 600] };
-export const CONVERSACION_MIN = 360;
 export const SECCIONES_PREDETERMINADAS = { orden: ['lista', 'conversacion', 'panel'], anchos: { lista: 320, panel: 340 } };
 
 const acotar = (valor, [min, max]) => Math.min(max, Math.max(min, Math.round(valor)));
@@ -46,15 +45,4 @@ export function mover(s, clave, paso) {
   const orden = [...s.orden];
   [orden[i], orden[j]] = [orden[j], orden[i]];
   return { ...s, orden };
-}
-
-/** `s` with section `clave` (the list or the panel) `ancho` px wide, within its limits and leaving the conversation at
- * least CONVERSACION_MIN px of a `total` px wide page. */
-export function redimensionar(s, clave, ancho, total) {
-  if (!LIMITES[clave]) return s;
-  const otros = Object.keys(LIMITES).filter((k) => k !== clave).reduce((suma, k) => suma + s.anchos[k], 0);
-  const [min, max] = LIMITES[clave];
-  const tope = Math.max(min, Math.min(max, total - otros - CONVERSACION_MIN));
-  const nuevo = acotar(ancho, [min, tope]);
-  return nuevo === s.anchos[clave] ? s : { ...s, anchos: { ...s.anchos, [clave]: nuevo } };
 }

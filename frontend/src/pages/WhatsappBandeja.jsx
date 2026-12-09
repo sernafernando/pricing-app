@@ -73,10 +73,12 @@ export default function WhatsappBandeja() {
       .finally(() => pedido === consulta.current && setCargando(false));
   };
 
+  // Without an open chat there is no customer panel: its column is left out so the empty conversation fills the rest.
+  const enGrilla = elegido ? secciones : { ...secciones, orden: secciones.orden.filter((k) => k !== 'panel') };
   const estilo = escritorio
     ? {
-        '--wa-columnas': columnasGrilla(secciones),
-        ...Object.fromEntries(secciones.orden.map((k, i) => [`--wa-orden-${k}`, String(i)])),
+        '--wa-columnas': columnasGrilla(enGrilla),
+        ...Object.fromEntries(enGrilla.orden.map((k, i) => [`--wa-orden-${k}`, String(i)])),
       }
     : undefined;
 
