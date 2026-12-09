@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import api from '../services/api';
+import { useAuthStore } from '../store/authStore';
 import { useDebounce } from '../hooks/useDebounce';
 import ChatLista from '../components/whatsappBandeja/ChatLista';
 import { SeccionesMenu } from '../components/whatsappBandeja/Secciones';
@@ -33,7 +34,8 @@ export default function WhatsappBandeja() {
 
   const consulta = useRef(0); // bumps on every new line / filter / search
   const escritorio = useEscritorio();
-  const { secciones, cambiar, restablecer } = useSecciones(escritorio);
+  const usuarioId = useAuthStore((state) => state.user?.id);
+  const { secciones, cambiar, restablecer } = useSecciones(escritorio, usuarioId);
 
   useEffect(() => {
     let vigente = true;

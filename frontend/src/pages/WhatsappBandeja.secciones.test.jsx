@@ -14,9 +14,12 @@ import WhatsappBandeja from './WhatsappBandeja';
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), put: vi.fn() } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => false }) }));
+let usuario = { id: 7 };
+vi.mock('../store/authStore', () => ({ useAuthStore: (elegir) => elegir({ user: usuario }) }));
 
 const LAYOUT = '/ml-publications/layouts/whatsapp';
-const CLAVE = 'whatsapp.secciones';
+const CLAVE = 'whatsapp.secciones.7';
+const PENDIENTE = 'whatsapp.secciones.pendiente.7';
 const LISTA = {
   items: [],
   hay_mas: false,
@@ -30,6 +33,7 @@ let guardado = null;
 beforeEach(() => {
   localStorage.clear();
   escritorio = true;
+  usuario = { id: 7 };
   guardado = { columns: null, preset_activo_id: null };
   window.matchMedia = vi.fn().mockImplementation((query) => ({
     matches: query.includes('min-width: 1181px') ? escritorio : false,
@@ -125,12 +129,25 @@ describe('WhatsApp inbox sections', () => {
   it('a change that never reached the server wins over the server copy and is sent again', async () => {
     const local = { visibility: { lista: true, conversacion: true, panel: true }, order: ['conversacion', 'lista', 'panel'], widths: { lista: 300, panel: 340 } };
     localStorage.setItem(CLAVE, JSON.stringify(local));
-    localStorage.setItem(`${CLAVE}.pendiente`, '1');
+    localStorage.setItem(PENDIENTE, '1');
     guardado = { columns: { ...local, order: ['panel', 'conversacion', 'lista'] }, preset_activo_id: null };
     render(<WhatsappBandeja />);
     await waitFor(() => expect(ultimoGuardado()).toEqual({ columns: local, preset_activo_id: null }));
     expect(columnas()).toBe('minmax(0, 1fr) 300px');
-    await waitFor(() => expect(localStorage.getItem(`${CLAVE}.pendiente`)).toBeNull());
+    await waitFor(() => expect(localStorage.getItem(PENDIENTE)).toBeNull());
+  });
+
+  it("on a shared computer another user's sections are neither shown nor uploaded", async () => {
+    // User 7 left a change in the browser that never reached the server; user 9 signs in on the same computer.
+    const de7 = { visibility: { lista: true, conversacion: true, panel: true }, order: ['conversacion', 'lista', 'panel'], widths: { lista: 300, panel: 340 } };
+    localStorage.setItem(CLAVE, JSON.stringify(de7));
+    localStorage.setItem(PENDIENTE, '1');
+    usuario = { id: 9 };
+    render(<WhatsappBandeja />);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(LAYOUT));
+    expect(columnas()).toBe('320px minmax(0, 1fr)');
+    expect(api.put).not.toHaveBeenCalled();
+    expect(localStorage.getItem(PENDIENTE)).toBe('1'); // still waiting for user 7
   });
 
   it('uses the copy in the browser when the saved layout cannot be read', async () => {
