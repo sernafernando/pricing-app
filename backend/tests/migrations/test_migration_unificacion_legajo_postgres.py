@@ -1,4 +1,4 @@
-"""`20270108_unificacion_legajo` (CRM D4 PR 1a): the legajo's Anura extension column, one legajo per extension, and
+"""`20270109_unificacion_legajo` (CRM D4 PR 1a): the legajo's Anura extension column, one legajo per extension, and
 the permission `rrhh.unificar` seeded for ADMIN only; the downgrade removes all of it, grants added later included.
 Runs in a throwaway Postgres schema next to bare stand-ins of the tables it touches."""
 
@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from tests.services.ml_ads.test_account_level_migration import _script_directory
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
-REVISION = "20270108_unificacion_legajo"
+REVISION = "20270109_unificacion_legajo"
 CODIGO = "rrhh.unificar"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 _STUBS = [
@@ -47,9 +47,10 @@ def _build(eng) -> None:
     run_migration(eng, "upgrade", _PATH)
 
 
-def test_chains_after_nubimetrics_and_is_an_ancestor_of_the_single_head() -> None:
+def test_chains_after_whatsapp_envios_and_is_an_ancestor_of_the_single_head() -> None:
     script = _script_directory()
-    assert script.get_revision(REVISION).down_revision == "20270107_nubimetrics"  # assigned by the orchestrator
+    # Assigned by the orchestrator: WhatsApp sending (W1) first, owner's priority.
+    assert script.get_revision(REVISION).down_revision == "20270108_whatsapp_envios"
     [head] = script.get_heads()  # a later migration may sit on top; a stale parent would leave two heads
     assert REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 

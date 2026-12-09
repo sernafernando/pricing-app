@@ -3,8 +3,8 @@
 legajo's GBP seller, company WhatsApp numbers and Anura extension in one place. Adds a nullable column and a unique
 index; no existing data changes.
 
-Revision ID: 20270108_unificacion_legajo
-Revises: 20270107_nubimetrics
+Revision ID: 20270109_unificacion_legajo
+Revises: 20270108_whatsapp_envios (vpfdiseno's W1, merges first)
 """
 
 from typing import Sequence, Union
@@ -12,8 +12,9 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270108_unificacion_legajo"
-down_revision: Union[str, None] = "20270107_nubimetrics"
+revision: str = "20270109_unificacion_legajo"
+# The owner's priority is WhatsApp sending first: W1 (`20270108_whatsapp_envios`) merges before this one.
+down_revision: Union[str, None] = "20270108_whatsapp_envios"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
