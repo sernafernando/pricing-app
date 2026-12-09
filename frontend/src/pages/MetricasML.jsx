@@ -810,8 +810,8 @@ export default function MetricasML() {
       ),
     [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva, ocultas],
   );
-  // The saved layout over the board's columns: the picker lists them by header group and moves them like Publicaciones
-  // ML's (L75): a group as a block, a column only inside its group, so the header groups keep their columns together.
+  // The saved layout over the board's columns: the picker moves them like Publicaciones ML's (L75): every column but
+  // Producto goes anywhere, out of its group too (owner 09/12), and a split group repeats its header over each run.
   // The table gets the shown ones in that order, each with its header grip.
   const boardColumns = useMemo(
     () => columnDefs.map((col) => ({ ...col, key: col.id, ...(col.id === 'producto' ? { minWidth: PRODUCT_MIN_WIDTH } : {}) })),
