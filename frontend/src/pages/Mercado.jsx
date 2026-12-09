@@ -25,6 +25,12 @@ import {
 import styles from './Mercado.module.css';
 
 const VACIO = { titulo: '', marca: '', categoria: '' };
+
+/** The search a product's "Ver en Mercado" link brings (?titulo&marca&categoria); nothing is asked until Buscar. */
+function busquedaDeLaUrl() {
+  const params = new URLSearchParams(window.location.search);
+  return Object.fromEntries(Object.keys(VACIO).map((campo) => [campo, params.get(campo) ?? '']));
+}
 const CATEGORIA = /^MLA\d{1,12}$/i;
 
 function SinDatos({ motivo }) {
@@ -129,7 +135,7 @@ function Publicaciones({ publicaciones }) {
 
 export default function Mercado() {
   const { tienePermiso } = usePermisos();
-  const [form, setForm] = useState(VACIO);
+  const [form, setForm] = useState(busquedaDeLaUrl);
   const [datos, setDatos] = useState(null);
   const [motivo, setMotivo] = useState(null);
   const [aviso, setAviso] = useState(null);

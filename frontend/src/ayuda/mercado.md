@@ -18,7 +18,7 @@ Las cifras de la competencia son **estimaciones de Nubimetrics**: por eso todo d
 
 ## Cómo se usa
 
-1. Abrir **Reportes → Mercado**.
+1. Abrir **Reportes → Mercado**. También se llega desde la pestaña **Mercado** de la ficha de un producto (ABM de productos o el panel de Publicaciones ML), con **Ver en Mercado**: la búsqueda viene cargada y se busca al tocar **Buscar**.
 2. Escribir palabras del **título** (por ejemplo `hex s`) y, mejor, la **marca** (`Mikrotik`). Sin marca, la búsqueda trae de todo.
 3. Si se conoce, poner la **categoría** de MercadoLibre (un código como `MLA430901`).
 4. Tocar **Buscar**. Se ven dos tablas:

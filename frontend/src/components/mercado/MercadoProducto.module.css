@@ -1,0 +1,187 @@
+/* The Mercado tab of a product: same look as the Mercado screen (pages/Mercado.module.css). */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md) 0;
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-md);
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+  min-width: 160px;
+  flex: 1 1 160px;
+  max-width: 280px;
+}
+
+.input {
+  composes: input from '../../styles/forms-tesla.css';
+}
+
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.acciones :global(.btn-tesla) {
+  min-height: var(--input-height-base);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.nota {
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--cf-text-muted);
+}
+
+.aviso {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-danger);
+}
+
+.sinDatos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-lg);
+  background: var(--cf-bg-card);
+  border: 1px dashed var(--cf-border-default);
+  border-radius: var(--radius-lg);
+  color: var(--cf-text-secondary);
+  font-size: var(--font-sm);
+}
+
+.sinDatos strong {
+  color: var(--cf-text-primary);
+  font-size: var(--font-base);
+}
+
+.resumen {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+.resumen svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.comparacion {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  align-items: start;
+  gap: var(--spacing-md);
+}
+
+.bloque {
+  padding: var(--spacing-md);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg);
+}
+
+.bloqueTitulo {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--font-base);
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.aprox {
+  font-size: var(--font-xs);
+  font-weight: 500;
+  color: var(--cf-text-muted);
+}
+
+.modelos {
+  margin: 0 0 var(--spacing-sm);
+}
+
+.datos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-md) var(--spacing-lg);
+  margin: 0;
+}
+
+.datos dt {
+  font-size: var(--font-xs);
+  color: var(--cf-text-muted);
+}
+
+.datos dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sinCoincidencia {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+.tabla {
+  width: 100%;
+}
+
+.tabla th {
+  white-space: nowrap;
+}
+
+/* Short list: no scroll spacer under the last row. */
+.tabla :global(.table-tesla-body)::after {
+  display: none;
+}
+
+.num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.nowrap {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fuerte {
+  display: block;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.codigo {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--font-xs);
+  color: var(--cf-text-muted);
+  white-space: nowrap;
+}
