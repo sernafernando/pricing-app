@@ -3,7 +3,7 @@
  * the facets it reads and the shape a PDF line takes to open the reused ModalEditarCosto.
  */
 import { describe, it, expect } from 'vitest';
-import { buildListadoParams, facetas, lineaParaModalCosto, CAUSAS_SIN_PRODUCTO } from './ventasFueraOperaciones';
+import { buildListadoParams, facetas, lineaParaModalCosto, tituloCosto, CAUSAS_SIN_PRODUCTO } from './ventasFueraOperaciones';
 import { OPERACION_MIXTA } from '../components/ventasFueraOperaciones/fixtures';
 
 const BASE = { desde: '2026-11-01', hasta: '2026-11-18' };
@@ -94,5 +94,30 @@ describe('lineaParaModalCosto', () => {
 describe('CAUSAS_SIN_PRODUCTO', () => {
   it('names the three causes in plain Spanish', () => {
     expect(Object.keys(CAUSAS_SIN_PRODUCTO)).toEqual(['sin_codigo_manual', 'sin_codigo', 'codigo_no_encontrado']);
+  });
+});
+
+describe('tituloCosto', () => {
+  it('keeps the PDF cost on a product line', () => {
+    expect(tituloCosto({ precio_costo_pdf: 40000, fuente_costo_envio: null })).toBe('Precio Costo del PDF: $ 40.000,00');
+  });
+
+  it('says a shipping cost is real and which carrier charge it is', () => {
+    expect(tituloCosto({ precio_costo_pdf: null, fuente_costo_envio: 'real_flex' })).toBe('Envío: costo real (etiqueta Flex)');
+    expect(tituloCosto({ precio_costo_pdf: null, fuente_costo_envio: 'real_enviopack' })).toBe('Envío: costo real (cargo EnvioPack)');
+  });
+
+  it('says a shipping cost is estimated and from what', () => {
+    expect(tituloCosto({ fuente_costo_envio: 'estimado_cp' })).toBe('Envío: costo estimado (envíos previos al mismo código postal)');
+    expect(tituloCosto({ fuente_costo_envio: 'estimado_cordon' })).toBe('Envío: costo estimado (envíos previos al mismo cordón)');
+    expect(tituloCosto({ fuente_costo_envio: 'estimado_localidad' })).toBe('Envío: costo estimado (envíos previos a la misma localidad)');
+  });
+
+  it('says when the stored shipping cost is out of date', () => {
+    expect(tituloCosto({ fuente_costo_envio: 'pendiente' })).toBe('Envío: el costo guardado no es el actual, falta recalcularlo');
+  });
+
+  it('gives no title without PDF cost or shipping source', () => {
+    expect(tituloCosto({ precio_costo_pdf: null, fuente_costo_envio: null })).toBeUndefined();
   });
 });

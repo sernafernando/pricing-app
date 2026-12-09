@@ -2,7 +2,7 @@ import { Check, Package, Pencil, Undo2, X } from 'lucide-react';
 import { StatusPill, TableShell } from '../kit';
 import { formatPct } from '../kit/kpiFormat';
 import { comprobante, dinero, entero, fecha } from '../ventasFueraPdf/formato';
-import { CAUSAS_SIN_PRODUCTO, ORIGEN_PRODUCTO } from '../../utils/ventasFueraOperaciones';
+import { CAUSAS_SIN_PRODUCTO, ORIGEN_PRODUCTO, tituloCosto } from '../../utils/ventasFueraOperaciones';
 import SellOutCelda from './SellOutCelda';
 import styles from './LineasPanel.module.css';
 
@@ -126,7 +126,7 @@ export default function LineasPanel({
             width: 120,
             align: 'right',
             render: (l) => (
-              <span title={l.precio_costo_pdf != null ? `Precio Costo del PDF: ${dinero(l.precio_costo_pdf)}` : undefined}>
+              <span title={tituloCosto(l)}>
                 {dinero(l.costo)}
               </span>
             ),

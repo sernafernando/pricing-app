@@ -43,6 +43,7 @@ from app.services.costo_si import so
 from app.services.ml_daily_metrics.fuera import COSTO_D_FACTOR, _vendedores_guardados
 from app.services.sell_in_out_ventas import MontosVenta, montos_por_venta, sumar
 from app.services.sell_out.resumen import ventas_esperando_base
+from app.services.ventas_fuera_pdf import envios
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE
 from app.services.ventas_fuera_pdf.resolucion import causa_sin_producto
 from app.services.ventas_fuera_pdf.ventas import (
@@ -358,6 +359,8 @@ def _lineas(db: Session, operacion_ids: list[int]) -> dict[int, list[VentaFueraO
 class _Detalle:
     productos: dict[int, tuple]
     overrides: dict[tuple, tuple]
+    # The shipping lines' cost source, for the tooltip (`envios.fuentes`): {linea_id: real / estimado / pendiente}.
+    fuentes_envio: dict[int, Optional[str]] = field(default_factory=dict)
 
 
 def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
@@ -403,7 +406,7 @@ def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
             .where(OP.c.id.in_(operacion_ids))
         ).all()
         overrides = {(op_id, o.renglon): (o, nombre) for op_id, o, nombre in filas}
-    return _Detalle(productos, overrides)
+    return _Detalle(productos, overrides, envios.fuentes(db, lineas))
 
 
 def linea_dict(
@@ -435,6 +438,7 @@ def linea_dict(
         "markup": _markup(tg, costo_linea) if tg is not None else None,
         **(_con_so(sell.montos.get(ln.id), tg, costo_linea) if sell is not None else dict(SIN_SELL_OUT)),
         "sell_out_pendiente": sell is not None and ln.id in sell.pendientes,
+        "fuente_costo_envio": detalle.fuentes_envio.get(ln.id),
         "item_id": ln.item_id,
         "item_origen": ln.item_origen,
         "producto": descripcion,

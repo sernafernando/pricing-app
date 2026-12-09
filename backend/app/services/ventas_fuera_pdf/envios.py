@@ -23,7 +23,10 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable, Iterable, Optional
 
+import logging
+
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea
@@ -31,8 +34,44 @@ from app.services.ventas_fuera_pdf.costo_erp import CENTAVO, CERO, Recosteo, cos
 from app.services.ventas_fuera_pdf.tn_envio import costos_envio
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
+logger = logging.getLogger(__name__)
+
 # The shipping item that carries the shipment when a document has both: "Envio tienda nube".
 ENVIO_TIENDA_NUBE = 2953
+# `fuentes`: the line's stored cost is not the resolver's today (recompute with `recostear --envios`).
+FUENTE_PENDIENTE = "pendiente"
+
+
+def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int, Optional[str]]:
+    """Read time, for the list's tooltip: `{linea_id: fuente}` of the shipping lines among `lineas` that carry their
+    document's shipment cost: the resolver's source (real / estimado) when the stored cost is today's, else
+    `FUENTE_PENDIENTE`. A line without cost (0) or not carrying the shipment is left out. One resolver call; if it
+    fails the list still shows (no source), in a savepoint."""
+    portadoras: dict[int, VentaFueraOperacionLinea] = {}
+    for linea in lineas:
+        if linea.item_id in ENVIOS:
+            actual = portadoras.get(linea.operacion_id)
+            if actual is None or _orden(linea) < _orden(actual):
+                portadoras[linea.operacion_id] = linea
+    con_costo = {op: ln for op, ln in portadoras.items() if Decimal(ln.precio_costo) != 0}
+    if not con_costo:
+        return {}
+    try:
+        with db.begin_nested():
+            costos = costos_envio(db, list(con_costo))
+    except SQLAlchemyError:
+        logger.warning("ventas por fuera: shipping cost source not resolved for the list", exc_info=True)
+        return {}
+    resultado: dict[int, Optional[str]] = {}
+    for op, linea in con_costo.items():
+        envio = costos.get(op)
+        if envio is None or envio.fuente is None:
+            resultado[linea.id] = FUENTE_PENDIENTE
+        elif _con_signo(envio.costo, linea.cantidad) == Decimal(linea.precio_costo):
+            resultado[linea.id] = envio.fuente
+        else:
+            resultado[linea.id] = FUENTE_PENDIENTE
+    return resultado
 
 
 def _orden(linea: VentaFueraOperacionLinea) -> tuple:

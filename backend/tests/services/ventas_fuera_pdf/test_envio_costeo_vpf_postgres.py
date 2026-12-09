@@ -21,13 +21,15 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.services.costo_si.lote import CATEGORIA_SERVICIOS
-from app.services.ventas_fuera_pdf import envios
+from app.services.ventas_fuera_pdf import envios, listado
 from app.services.ventas_fuera_pdf.carga import cargar
 from app.services.ventas_fuera_pdf.costo_erp import recostear
 from app.services.ventas_fuera_pdf.tn_envio import FUENTE_ESTIMADO_CP, FUENTE_REAL_FLEX, SIN_COSTO, CostoEnvio
 from tests.services.sell._schema import throwaway_schema
 from tests.services.ventas_fuera_pdf._mundo import (
+    DESDE,
     EMPRESA,
+    HASTA,
     STUBS,
     TABLAS,
     TRUNCATE,
@@ -282,3 +284,66 @@ class TestRecostearEnvios:
         cambios = envios.costear_envios(db, [op_2])
 
         assert [(c.item_id, c.despues) for c in cambios] == [(ITEM_GASTOS, ESTIMADO)]
+
+
+class TestFuenteEnElListado:
+    """The operations list tells, on the line that carries the shipment, where its cost comes from (read time, for
+    the tooltip): real or estimated, or "pendiente" when the stored cost is not today's (rerun --envios)."""
+
+    def _fuentes(self, db: Session) -> dict:
+        resultado = listado.listar(db, listado.Filtros(desde=DESDE, hasta=HASTA), ver_ganancia=True)
+        return {
+            (op["numero"], ln["renglon"]): ln["fuente_costo_envio"]
+            for op in resultado.operaciones
+            for ln in op["lineas"]
+        }
+
+    def test_each_shipment_line_says_real_or_estimated(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {
+            1: CostoEnvio(REAL, FUENTE_REAL_FLEX),
+            2: CostoEnvio(ESTIMADO, FUENTE_ESTIMADO_CP),
+            3: CostoEnvio(REAL, FUENTE_REAL_FLEX),
+        }
+        _cargar(db)
+
+        fuentes = self._fuentes(db)
+
+        assert (fuentes[(1, 2)], fuentes[(2, 2)]) == (FUENTE_REAL_FLEX, FUENTE_ESTIMADO_CP)
+        assert (fuentes[(3, 2)], fuentes[(3, 3)]) == (None, FUENTE_REAL_FLEX)  # only the line that carries it
+        assert fuentes[(1, 1)] is None  # a product line
+        assert fuentes[(5, 1)] is None
+
+    def test_an_unresolved_shipment_has_no_source(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        _cargar(db)
+
+        assert self._fuentes(db)[(1, 2)] is None
+
+    def test_a_stored_cost_that_is_not_todays_says_pendiente(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {2: CostoEnvio(ESTIMADO, FUENTE_ESTIMADO_CP)}
+        _cargar(db)
+        resolver.por_numero[2] = CostoEnvio(REAL, FUENTE_REAL_FLEX)  # the label showed up, not recomputed yet
+
+        assert self._fuentes(db)[(2, 2)] == envios.FUENTE_PENDIENTE
+
+    def test_the_list_asks_the_resolver_once_per_page_only_for_the_shipments_with_a_cost(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX), 2: CostoEnvio(ESTIMADO, FUENTE_ESTIMADO_CP)}
+        _cargar(db)
+        resolver.llamadas.clear()
+
+        self._fuentes(db)
+
+        with engine.connect() as conn:
+            con_costo = (
+                conn.execute(text("SELECT id FROM ventas_fuera_operaciones WHERE numero IN (1, 2) ORDER BY id"))
+                .scalars()
+                .all()
+            )
+        assert resolver.llamadas == [list(con_costo)]

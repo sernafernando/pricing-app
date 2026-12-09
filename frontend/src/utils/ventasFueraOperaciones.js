@@ -3,6 +3,7 @@
  * GET /ventas-fuera-pdf/operaciones/listado, the facets it returns and the shape a PDF line takes to open the
  * reused ModalEditarCosto.
  */
+import { dinero } from '../components/ventasFueraPdf/formato';
 
 /** Costo D = Precio Costo × 1,065, the backend's COSTO_D_FACTOR (ventas_fuera_pdf/ventas.py); change both together. */
 export const COSTO_D_FACTOR = 1.065;
@@ -106,6 +107,26 @@ export function lineaParaModalCosto(linea, operacion) {
     costo_unitario: sinCosto ? null : precioCosto / divisor,
     costo_pesos_sin_iva: sinCosto ? null : Math.round(precioCosto * COSTO_D_FACTOR * 100) / 100,
   };
+}
+
+/**
+ * Where a Tienda Nube shipping line's cost comes from (`fuente_costo_envio` of the list, computed at read time): the
+ * carrier's real charge or an estimate from earlier shipments; `pendiente` when the stored cost is not today's.
+ */
+export const FUENTES_COSTO_ENVIO = {
+  real_flex: 'costo real (etiqueta Flex)',
+  real_enviopack: 'costo real (cargo EnvioPack)',
+  estimado_cp: 'costo estimado (envíos previos al mismo código postal)',
+  estimado_cordon: 'costo estimado (envíos previos al mismo cordón)',
+  estimado_localidad: 'costo estimado (envíos previos a la misma localidad)',
+  pendiente: 'el costo guardado no es el actual, falta recalcularlo',
+};
+
+/** The cost cell's tooltip: the shipping cost's source on a shipping line, else the PDF's Precio Costo. */
+export function tituloCosto(linea) {
+  const fuente = FUENTES_COSTO_ENVIO[linea.fuente_costo_envio];
+  if (fuente) return `Envío: ${fuente}`;
+  return linea.precio_costo_pdf != null ? `Precio Costo del PDF: ${dinero(linea.precio_costo_pdf)}` : undefined;
 }
 
 /** Why a line's sell out is pending (`sell_out_pendiente`): a percentage campaign waits for its cost. */

@@ -519,6 +519,11 @@ class LineaListadoResponse(SellOutListado):
     override: Optional[OverrideResponse]
     # A percentage campaign skips the line while its base (cost) is unknown: its sell out is pending, never 0.
     sell_out_pendiente: bool = False
+    # The TN shipping line carrying its document's shipment: where its cost comes from (`envios.fuentes`), for the
+    # tooltip; None on any other line.
+    fuente_costo_envio: Optional[
+        Literal["real_flex", "real_enviopack", "estimado_cp", "estimado_cordon", "estimado_localidad", "pendiente"]
+    ] = None
 
 
 class OperacionListadoResponse(SellOutListado):

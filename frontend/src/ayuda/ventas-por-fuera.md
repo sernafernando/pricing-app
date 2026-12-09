@@ -31,6 +31,7 @@ El Precio Costo de cada línea sale del **costo SI** del producto en el día de 
 - El "Precio Costo" que trae el PDF ya no se usa como costo: ya venía con un recargo y, con el × 1,065 encima, el margen quedaba más bajo de lo real. Se guarda solo como referencia.
 - Una línea sin producto, o con un producto sin costo, queda sin costo y fuera del markup, como en la pantalla anterior. Para darle costo, corregila (ver abajo).
 - **Descuento pago tienda nube** (los ítems 3551, 3540 y 3551-10 de GBP) no es un producto: no tiene costo y lo que hace es bajar el valor de la factura. Su línea se ve **sin costo**, su precio (negativo) resta en la venta y en el Total Gauss del comprobante, y no resta unidades. El envío de Tienda Nube y el descuento por cupón siguen como antes hasta que se defina su regla.
+- **Envío tienda nube** y **Gastos de Envío** cuestan lo que cobra el transporte por ese envío: el costo real (etiqueta Flex o cargo EnvioPack) o un estimado por envíos anteriores al mismo código postal, cordón o localidad. Ese costo va en una sola línea por comprobante (Envío tienda nube si están las dos) y **no lleva el 6,5% del Costo D**, porque no es mercadería. En el detalle del comprobante, el tooltip del costo de esa línea dice si es real o estimado. Si todavía no se sabe, la línea queda sin costo y no entra en el Total Gauss. Cuando aparece el costo real de un envío estimado, se actualiza al recalcular los costos de envío; un costo cargado a mano no se toca.
 
 ### Qué cambia en Por fuera
 
