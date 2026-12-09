@@ -438,7 +438,8 @@ class TestCabeceraCombo:
         signo = -1 if tipo == "Nc" else 1
         # Only the component: Costo D = 1600 x 1.065 = 1704.
         assert (op["venta"], op["costo"], op["total_gauss"]) == (signo * 2000.0, signo * 1704.0, signo * 296.0)
-        assert body["totales"]["lineas"] == 1
+        # Still a line of its document (and of the line count), only out of the figures.
+        assert body["totales"]["lineas"] == 2
 
     @pytest.mark.parametrize("tipo", ["Fc", "Nc"])
     def test_the_header_line_is_no_sale_for_offsets_or_sell(
@@ -470,6 +471,76 @@ class TestCabeceraCombo:
         assert body["totales"]["unidades"] == 1.0
         with engine.connect() as conn:
             assert conn.execute(select(VentasPdf.item_id)).scalars().all() == [503]
+
+    def test_a_priced_combo_beside_its_component_is_a_sale(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#2512 verify: a PRICED combo line is a sale even when a loose component sits in the same document; only the
+        price-0 combo line is skipped, so no sale amount is dropped."""
+        with engine.begin() as conn:
+            producto(conn, 503, PACK, "Pack X2 Monitor Ejemplo")
+            componente(conn, 503, 501, "2")
+        rep = reporte(
+            doc(
+                107,
+                [
+                    linea(None, f"{PACK} PACK X2 MONITOR EJEMPLO 24", "1", "3000", "0"),
+                    linea(MONITOR, "MONITOR EJEMPLO 24", "1", "1500", "1200"),
+                ],
+            )
+        )
+        _subir(engine, monkeypatch, rep)
+
+        body = _listado(engine)
+
+        assert body["totales"]["unidades"] == 2.0
+        assert _op(body, 107)["venta"] == 4500.0
+        with engine.connect() as conn:
+            assert sorted(conn.execute(select(VentasPdf.item_id)).scalars().all(), reverse=True) == [503, 501]
+            offsets = conn.execute(text(f"SELECT item_id FROM {VENTAS_FUERA_OFFSETS_SQL} v")).scalars().all()
+        assert sorted(offsets, reverse=True) == [503, 501]
+
+    def test_a_partial_breakdown_keeps_the_combo(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Owner L19: with only SOME of its components in the document the combo is costed whole, so its line stays a
+        sale (units included), like its loose component."""
+        with engine.begin() as conn:
+            producto(conn, 504, "7790000000048K", "Kit Monitor y Libro")
+            componente(conn, 504, 501, "1")
+            componente(conn, 504, 502, "1")
+        rep = reporte(
+            doc(
+                108,
+                [
+                    linea(None, "7790000000048K KIT MONITOR Y LIBRO", "1", "0", "0"),
+                    linea(MONITOR, "MONITOR EJEMPLO 24", "1", "1000", "800"),
+                ],
+            )
+        )
+        _subir(engine, monkeypatch, rep)
+
+        body = _listado(engine)
+
+        assert body["totales"]["unidades"] == 2.0
+        with engine.connect() as conn:
+            assert sorted(conn.execute(select(VentasPdf.item_id)).scalars().all(), reverse=True) == [504, 501]
+
+    def test_a_combo_line_to_review_is_still_counted_as_one(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#2512 verify: the combo line is out of the figures, never out of the lines to review."""
+        _subir(engine, monkeypatch, self._mundo(engine))
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE ventas_fuera_operacion_lineas SET override_estado = 'revisar' "
+                    "WHERE item_id = 503 AND precio = 0"
+                )
+            )
+
+        body = _listado(engine)
+
+        assert _op(body, 105)["revisar_lineas"] == 1
+        assert body["totales"]["revisar_lineas"] == 1
 
 
 class TestResumenSinProducto:

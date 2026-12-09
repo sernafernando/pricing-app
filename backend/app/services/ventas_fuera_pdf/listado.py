@@ -147,9 +147,10 @@ def _agrupado(sell: _SellOut, lineas: list) -> tuple[Optional[MontosVenta], int]
 
 def _agregados(costo: str) -> Any:
     """Per document: lines, units, sale, cost, Total Gauss, sin producto lines and sale, lines to review. A combo
-    whose document brings its breakdown is no sale (`combo_desglosado`): listed with its document, never in these
-    figures."""
-    ars = LN.c.moneda == "ARS"
+    whose document brings its breakdown is no sale (`combo_desglosado`): it counts as a line and as a line to review,
+    never in units, sale, cost or Total Gauss."""
+    venta_linea = ~combo_desglosado(LN)
+    ars = and_(LN.c.moneda == "ARS", venta_linea)
     counted = and_(ars, LN.c.precio_costo != 0)
     cost = LN.c.precio_costo * literal(_factor(costo))
     sin_producto = LN.c.item_id.is_(None)
@@ -157,7 +158,7 @@ def _agregados(costo: str) -> Any:
         select(
             LN.c.operacion_id,
             func.count().label("lineas"),
-            func.sum(LN.c.cantidad).label("unidades"),
+            func.sum(case((venta_linea, LN.c.cantidad), else_=0)).label("unidades"),
             func.sum(case((ars, LN.c.precio), else_=0)).label("venta"),
             func.sum(case((counted, cost), else_=0)).label("costo"),
             func.sum(case((counted, LN.c.precio - cost), else_=0)).label("total_gauss"),
@@ -165,7 +166,6 @@ def _agregados(costo: str) -> Any:
             func.sum(case((sin_producto, LN.c.precio), else_=0)).label("sin_producto_venta"),
             func.count().filter(LN.c.override_estado == "revisar").label("revisar_lineas"),
         )
-        .where(~combo_desglosado(LN))
         .group_by(LN.c.operacion_id)
         .subquery("vpf_agregados")
     )

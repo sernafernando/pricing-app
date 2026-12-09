@@ -75,7 +75,8 @@ def combo_desglosado(linea: Table) -> ColumnElement:
     without price nor cost (owner, Corallo: "figuran como una unidad vendida de cada uno pero sin precio en las
     métricas"), for an Nc too ("pero si es nc no debería figurar en las métricas igualmente"). So the board, the
     operations list's figures, offsets, sell in and sell out never read it; the list still shows the line. A combo
-    without its breakdown (or with part of it) is a sale as usual. This is `combos_desglosados`'s rule as SQL (one
+    without its breakdown (or with part of it) is a sale as usual, and so is a PRICED combo line even beside its
+    components: only the price-0 combo line is skipped, so no sale amount is ever dropped (#2512 verify). This is `combos_desglosados`'s rule as SQL (one
     level of the bill of materials, quantities not compared); `COMBO_DESGLOSADO_SQL` is the same over lines aliased
     `l`: keep the three in step."""
     otra = aliased(VentaFueraOperacionLinea)
@@ -94,11 +95,12 @@ def combo_desglosado(linea: Table) -> ColumnElement:
         .exists()
     )
     tiene = exists().where(ComboComponente.combo_item_id == linea.c.item_id, ComboComponente.cantidad > 0)
-    return and_(tiene, ~falta)
+    return and_(linea.c.precio == 0, tiene, ~falta)
 
 
 COMBO_DESGLOSADO_SQL = """(
-    EXISTS (SELECT 1 FROM combo_componentes cd WHERE cd.combo_item_id = l.item_id AND cd.cantidad > 0)
+    l.precio = 0
+    AND EXISTS (SELECT 1 FROM combo_componentes cd WHERE cd.combo_item_id = l.item_id AND cd.cantidad > 0)
     AND NOT EXISTS (
         SELECT 1 FROM combo_componentes cd
         WHERE cd.combo_item_id = l.item_id AND cd.cantidad > 0
