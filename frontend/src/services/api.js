@@ -552,6 +552,11 @@ export const rrhhAPI = {
   exportarEmpleadosExcel: (params) =>
     api.get('/rrhh/empleados/exportar-excel', { params, responseType: 'blob' }),
 
+  // The legajo's identity links (CRM D4 §6): ERP vendedor, company WhatsApp lines, Anura account.
+  obtenerUnificacion: (empleadoId) => api.get(`/rrhh/empleados/${empleadoId}/unificacion`),
+  opcionesUnificacion: () => api.get('/rrhh/unificacion/opciones'),
+  guardarUnificacion: (empleadoId, data) => api.put(`/rrhh/empleados/${empleadoId}/unificacion`, data),
+
   // Documentos
   listarDocumentos: (empleadoId) => api.get(`/rrhh/empleados/${empleadoId}/documentos`),
   subirDocumento: (empleadoId, formData, params) =>
