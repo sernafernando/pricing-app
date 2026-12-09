@@ -79,6 +79,8 @@ export default function LegajoUnificacion({ empleadoId, puedeUnificar, onCrearUs
       const { data } = await rrhhAPI.guardarUnificacion(empleadoId, body);
       tomar(data);
       setGuardado(true);
+      // A move changes who holds what: read the options again so no line names its old holder.
+      rrhhAPI.opcionesUnificacion().then((opts) => setOpciones(opts.data)).catch(() => {});
     } catch (err) {
       const mensaje = apiErrorMessage(err, 'No se pudieron guardar los vínculos');
       if (err?.response?.status === 409) setConflicto(mensaje);

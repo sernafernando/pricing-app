@@ -89,6 +89,8 @@ describe('LegajoUnificacion (CRM D4 PR1b)', () => {
     await user.click(screen.getByRole('button', { name: 'Mover y guardar' }));
     expect(rrhhAPI.guardarUnificacion).toHaveBeenLastCalledWith(4, { sm_id: 7, phone_ids: [2, 1], anura_cuenta_id: 501, mover: true });
     expect(await screen.findByRole('status')).toHaveTextContent('Guardado');
+    // The options are read again: the moved line no longer names its old holder.
+    expect(rrhhAPI.opcionesUnificacion).toHaveBeenCalledTimes(2);
   });
 
   it('another rejection shows its message, with no "Mover"', async () => {
