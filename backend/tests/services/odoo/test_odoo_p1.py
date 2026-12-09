@@ -219,6 +219,12 @@ class TestRpc:
         with pytest.raises(OdooCredencialesInvalidas):
             rpc.cliente().execute_kw(Identidad(41, KEY_A), "res.users", "read", [[41]])
 
+    def test_a_response_that_is_not_a_json_rpc_object_is_an_odoo_error(self, odoo: FakeOdoo) -> None:
+        for respuesta in (httpx.Response(200, json=[1, 2]), httpx.Response(200, text="<html>")):
+            odoo.responder = lambda payload, r=respuesta: r
+            with pytest.raises(OdooError, match="invalid JSON-RPC response"):
+                rpc.cliente().execute_kw(Identidad(41, KEY_A), "res.users", "read", [[41]])
+
     def test_the_identity_repr_hides_the_key(self) -> None:
         assert KEY_A not in repr(Identidad(41, KEY_A))
 

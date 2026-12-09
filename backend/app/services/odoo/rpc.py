@@ -125,12 +125,16 @@ class OdooRpc:
             cuerpo = respuesta.json()
         except ValueError:
             fallo = "invalid JSON-RPC response"
+        if fallo is None and not isinstance(cuerpo, dict):
+            fallo = "invalid JSON-RPC response"
         if fallo is not None:
             raise OdooError(operacion, fallo)
-        error = cuerpo.get("error") if isinstance(cuerpo, dict) else None
+        error = cuerpo.get("error")
         if error:
             datos = error.get("data") or {}
-            mensaje = str(datos.get("message") or error.get("message") or "error").replace(identidad.key, "***")
+            mensaje = str(datos.get("message") or error.get("message") or "error")
+            if identidad.key:
+                mensaje = mensaje.replace(identidad.key, "***")
             logger.warning("odoo %s uid=%s error %.0fms", operacion, identidad.uid, ms)
             if datos.get("name") in _ACCESO_DENEGADO:
                 raise OdooCredencialesInvalidas(operacion, mensaje)
