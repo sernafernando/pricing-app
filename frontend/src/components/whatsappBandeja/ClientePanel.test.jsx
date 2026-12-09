@@ -92,6 +92,35 @@ describe('ClientePanel', () => {
     expect(onElegir).toHaveBeenCalledWith(7);
   });
 
+  it('there is no "Crear en Odoo" without odoo.calendario_tareas', () => {
+    panel(VINCULADO);
+    expect(screen.queryByRole('button', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
+  });
+
+  it('"Crear en Odoo" creates a task tied to the chat customer, with the chat link', async () => {
+    const user = userEvent.setup();
+    perms.granted = ['whatsapp.vincular', 'odoo.calendario_tareas'];
+    const get = api.get.getMockImplementation();
+    api.get.mockImplementation((url) =>
+      url === '/odoo/tareas/proyectos' ? Promise.resolve({ data: [{ id: 3, nombre: 'Ventas', mis_abiertas: 0 }] }) : get(url),
+    );
+    panel(VINCULADO);
+    await user.click(screen.getByRole('button', { name: 'Crear en Odoo' }));
+    const dialogo = await screen.findByRole('dialog', { name: 'Crear en Odoo' });
+    expect(within(dialogo).getByLabelText('Título')).toHaveValue('Seguir a Electricidad Quiroga SRL');
+    await user.selectOptions(await within(dialogo).findByLabelText('Proyecto'), '3');
+    await user.click(within(dialogo).getByRole('button', { name: 'Crear tarea' }));
+
+    expect(api.post).toHaveBeenCalledWith('/odoo/tareas', {
+      proyecto_id: 3,
+      nombre: 'Seguir a Electricidad Quiroga SRL',
+      asignados: [1],
+      descripcion: `Chat de WhatsApp con Electricidad Quiroga SRL (Ventas general)\nAbrir en Pricing: ${window.location.origin}/whatsapp?chat=1`,
+      cust_id: 48213,
+      ref: '/whatsapp?chat=1',
+    });
+  });
+
   it('shows the last 12 months of purchases por fuera only with the Métricas permission', async () => {
     perms.granted = ['whatsapp.vincular', 'ventas_fuera.ver_metricas_pdf'];
     panel(VINCULADO);

@@ -61,6 +61,8 @@ Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado d
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
 - **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
 
+**Crear en Odoo** (con el permiso de calendario y tareas de Odoo): crea una **tarea** o un **evento** en Odoo a partir del chat. El título ya viene puesto («Seguir a …»), y la descripción trae un enlace que vuelve a este chat. Si el chat está vinculado, también queda atado al cliente. En una tarea se elige el **Proyecto** (y, si hace falta, **Vence**), y queda asignada a vos. En un evento, **Inicio** y **Fin** arrancan en la próxima hora en punto. Si Odoo no lo acepta, se muestra su mensaje.
+
 ## Acomodar las secciones (computadora)
 
 En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra igual la próxima vez, en cualquier computadora:

@@ -1,0 +1,145 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import api from '../../services/api';
+import CrearEnOdoo from './CrearEnOdoo';
+
+// "Crear en Odoo" from a Pricing context (WhatsApp chat, customer ficha), against the Odoo proxy contracts of
+// odoo-calendario-tareas-estudio.md §8.3 (POST /odoo/calendario/eventos) and §8.4 (POST /odoo/tareas). Demo data.
+
+vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+
+const permisos = { codigos: ['odoo.calendario_tareas'] };
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (c) => permisos.codigos.includes(c) }),
+}));
+// The logged-in person (setup.js mocks the store with user id 1).
+
+const PROYECTOS = [
+  { id: 3, nombre: 'Ventas', mis_abiertas: 2 },
+  { id: 4, nombre: 'Postventa', mis_abiertas: 0 },
+];
+const CONTEXTO = {
+  nombre: 'Seguir a Ferretería Sur',
+  ruta: '/whatsapp?chat=77',
+  custId: 4512,
+  detalle: 'Chat de WhatsApp con Ferretería Sur (Ventas 1)',
+};
+const ENLACE = `${window.location.origin}/whatsapp?chat=77`;
+
+const abrir = async (user) => {
+  await user.click(screen.getByRole('button', { name: 'Crear en Odoo' }));
+  return screen.findByRole('dialog', { name: 'Crear en Odoo' });
+};
+
+describe('CrearEnOdoo', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-09T15:20:00-03:00') });
+    permisos.codigos = ['odoo.calendario_tareas'];
+    api.get.mockReset().mockImplementation((url) =>
+      Promise.resolve({ data: url === '/odoo/tareas/proyectos' ? PROYECTOS : [] }),
+    );
+    api.post.mockReset().mockImplementation((url, body) => Promise.resolve({ status: 201, data: { id: 901, ...body } }));
+  });
+
+  it('creates a task pre-filled from the context, with the link back to Pricing and the customer', async () => {
+    const user = userEvent.setup();
+    render(<CrearEnOdoo {...CONTEXTO} />);
+    await abrir(user);
+
+    expect(screen.getByLabelText('Título')).toHaveValue('Seguir a Ferretería Sur');
+    expect(screen.getByLabelText('Descripción')).toHaveValue(
+      `Chat de WhatsApp con Ferretería Sur (Ventas 1)\nAbrir en Pricing: ${ENLACE}`,
+    );
+    await user.selectOptions(await screen.findByLabelText('Proyecto'), '4');
+    await user.click(screen.getByRole('button', { name: 'Crear tarea' }));
+
+    expect(api.post).toHaveBeenCalledWith('/odoo/tareas', {
+      proyecto_id: 4,
+      nombre: 'Seguir a Ferretería Sur',
+      asignados: [1],
+      descripcion: `Chat de WhatsApp con Ferretería Sur (Ventas 1)\nAbrir en Pricing: ${ENLACE}`,
+      cust_id: 4512,
+      ref: '/whatsapp?chat=77',
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('Tarea creada en Odoo');
+  });
+
+  it('a task with a deadline sends it with its time zone', async () => {
+    const user = userEvent.setup();
+    render(<CrearEnOdoo {...CONTEXTO} />);
+    await abrir(user);
+    await user.selectOptions(await screen.findByLabelText('Proyecto'), '3');
+    await user.type(screen.getByLabelText('Vence'), '2026-12-12T10:00');
+    await user.click(screen.getByRole('button', { name: 'Crear tarea' }));
+
+    expect(api.post.mock.calls[0][1].vence).toBe(new Date('2026-12-12T10:00').toISOString());
+  });
+
+  it('creates an event, starting at the next full hour for one hour by default', async () => {
+    const user = userEvent.setup();
+    render(<CrearEnOdoo {...CONTEXTO} />);
+    await abrir(user);
+    await user.click(screen.getByRole('radio', { name: 'Evento' }));
+
+    expect(screen.getByLabelText('Inicio')).toHaveValue('2026-12-09T16:00');
+    expect(screen.getByLabelText('Fin')).toHaveValue('2026-12-09T17:00');
+    await user.click(screen.getByRole('button', { name: 'Crear evento' }));
+
+    expect(api.post).toHaveBeenCalledWith('/odoo/calendario/eventos', {
+      nombre: 'Seguir a Ferretería Sur',
+      inicio: new Date('2026-12-09T16:00').toISOString(),
+      fin: new Date('2026-12-09T17:00').toISOString(),
+      todo_el_dia: false,
+      invitados: [],
+      descripcion: `Chat de WhatsApp con Ferretería Sur (Ventas 1)\nAbrir en Pricing: ${ENLACE}`,
+      cust_id: 4512,
+      ref: '/whatsapp?chat=77',
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('Evento creado en Odoo');
+  });
+
+  it('an event ending before it starts is not sent', async () => {
+    const user = userEvent.setup();
+    render(<CrearEnOdoo {...CONTEXTO} />);
+    await abrir(user);
+    await user.click(screen.getByRole('radio', { name: 'Evento' }));
+    await user.clear(screen.getByLabelText('Fin'));
+    await user.type(screen.getByLabelText('Fin'), '2026-12-09T15:00');
+    await user.click(screen.getByRole('button', { name: 'Crear evento' }));
+
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('El fin tiene que ser después del inicio');
+  });
+
+  it("shows Odoo's own message when it refuses", async () => {
+    const user = userEvent.setup();
+    api.post.mockRejectedValueOnce({
+      response: { status: 503, data: { error: { code: 'odoo', message: 'Odoo no responde, probá en un rato.' } } },
+    });
+    render(<CrearEnOdoo {...CONTEXTO} />);
+    await abrir(user);
+    await user.selectOptions(await screen.findByLabelText('Proyecto'), '3');
+    await user.click(screen.getByRole('button', { name: 'Crear tarea' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Odoo no responde, probá en un rato.');
+    expect(screen.getByRole('dialog', { name: 'Crear en Odoo' })).toBeInTheDocument();
+  });
+
+  it('without the link nor the customer, sends neither', async () => {
+    const user = userEvent.setup();
+    render(<CrearEnOdoo nombre="Llamar al proveedor" />);
+    await abrir(user);
+    expect(screen.getByLabelText('Descripción')).toHaveValue('');
+    await user.selectOptions(await screen.findByLabelText('Proyecto'), '3');
+    await user.click(screen.getByRole('button', { name: 'Crear tarea' }));
+
+    expect(api.post).toHaveBeenCalledWith('/odoo/tareas', { proyecto_id: 3, nombre: 'Llamar al proveedor', asignados: [1] });
+  });
+
+  it('without odoo.calendario_tareas there is no button', () => {
+    permisos.codigos = [];
+    render(<CrearEnOdoo {...CONTEXTO} />);
+    expect(screen.queryByRole('button', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
+  });
+});

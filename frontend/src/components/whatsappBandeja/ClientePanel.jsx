@@ -4,6 +4,7 @@ import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
 import ClienteContacto from '../metricasMl/ClienteContacto';
 import ClienteLlamadas from '../metricasMl/ClienteLlamadas';
+import CrearEnOdoo from '../odoo/CrearEnOdoo';
 import BuscarCliente from '../whatsappNumeros/BuscarCliente';
 import { ESTADOS, claveDia, cuando, motivo, pesos, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
@@ -182,6 +183,15 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);
 
   const verCompras = tienePermiso(PERMISO_COMPRAS);
+  // "Crear en Odoo" from this chat: back to it by its link, tied to the customer when there is one.
+  const odoo = (
+    <CrearEnOdoo
+      nombre={`Seguir a ${titulo(chat)}`}
+      ruta={`/whatsapp?chat=${chat.chat_id}`}
+      custId={chat.cust_id || undefined}
+      detalle={`Chat de WhatsApp con ${titulo(chat)}${chat.linea ? ` (${chat.linea})` : ''}`}
+    />
+  );
   const cabecera = chat.cust_id ? (
     <section className={styles.panelSeccion}>
       <p className={styles.panelEtiqueta}>
@@ -189,6 +199,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       </p>
       <h3 className={styles.panelCliente}>{chat.cliente || `Cliente ${chat.cust_id}`}</h3>
       <p className={styles.numero}>Cód. {chat.cust_id}</p>
+      {odoo}
       {puedeVincular && (
         <button
           type="button"
@@ -227,6 +238,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
         <Building2 size={13} aria-hidden="true" /> {(ESTADOS[chat.estado] || ESTADOS.pendiente).texto}
       </p>
       <h3 className={styles.panelCliente}>{titulo(chat)}</h3>
+      {odoo}
       {chat.estado === 'interno' ? (
         <p className={styles.panelNota}>Es un número interno: no se vincula a clientes. Se quita desde Números para vincular.</p>
       ) : puedeVincular ? (
