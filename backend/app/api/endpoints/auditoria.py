@@ -5,7 +5,7 @@ from typing import List, Optional
 from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models.usuario import Usuario
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import Auditoria, TipoAccion, es_de_producto
 from pydantic import BaseModel, ConfigDict
 from datetime import datetime
 
@@ -45,7 +45,7 @@ def obtener_auditoria_producto(
     consulta = (
         db.query(Auditoria)
         .options(joinedload(Auditoria.usuario))
-        .filter(Auditoria.item_id == producto_id)
+        .filter(Auditoria.item_id == producto_id, es_de_producto())
         .order_by(Auditoria.fecha.desc(), Auditoria.id.desc())
     )
     if mla:
@@ -94,6 +94,7 @@ def obtener_ultimos_cambios(
     auditorias = (
         db.query(Auditoria, ProductoERP)
         .outerjoin(ProductoERP, Auditoria.item_id == ProductoERP.item_id)
+        .filter(es_de_producto())
         .order_by(Auditoria.fecha.desc())
         .limit(limit)
         .all()

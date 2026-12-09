@@ -419,11 +419,11 @@ def listar_productos(
 
     # FILTRADO POR AUDITORÍA
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
-        from app.models.auditoria import Auditoria
+        from app.models.auditoria import Auditoria, es_de_producto
         from datetime import datetime
 
         # Construir filtros de auditoría base
-        filtros_audit = [Auditoria.item_id.isnot(None)]
+        filtros_audit = [Auditoria.item_id.isnot(None), es_de_producto()]
 
         if audit_usuarios:
             usuarios_ids = [int(u) for u in audit_usuarios.split(",")]
