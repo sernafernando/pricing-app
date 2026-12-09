@@ -265,5 +265,14 @@ class TestPricingBridgeOverRpc(HttpCase):
         self.assertEqual(attachment["create_uid"][0], twin_id)
         self.assertFalse(self.xmlrpc_common.authenticate(db, "pricing-51", "not-the-key", {}))
 
+        # Re-issuing kills the old key for calls too, not only for logins: Odoo caches a checked (uid, key) pair
+        # (`res.users.check` is ormcached), so a removed key kept working on execute_kw until that cache was cleared.
+        new_key = bridge.pricing_issue_key(51)["key"]
+        with self.assertRaises(xmlrpc.client.Fault), mute_logger("odoo.http"):
+            self.xmlrpc_object.execute_kw(db, twin_id, key, "ir.attachment", "search_count", [[]])
+        self.xmlrpc_object.execute_kw(db, twin_id, new_key, "ir.attachment", "search_count", [[]])
+
         bridge.pricing_revoke_keys(51)
-        self.assertFalse(self.xmlrpc_common.authenticate(db, "pricing-51", key, {}))
+        self.assertFalse(self.xmlrpc_common.authenticate(db, "pricing-51", new_key, {}))
+        with self.assertRaises(xmlrpc.client.Fault), mute_logger("odoo.http"):
+            self.xmlrpc_object.execute_kw(db, twin_id, new_key, "ir.attachment", "search_count", [[]])

@@ -106,6 +106,11 @@ class ResUsers(models.Model):
         keys = self.env["res.users.apikeys"].sudo().search(domain)
         count = len(keys)
         keys._remove()
+        if count:
+            # `res.users.check` caches each (uid, key) pair it accepted, and removing a key does not clear that
+            # cache: without this, a removed key keeps working on RPC calls (in every worker) until something else
+            # clears it.
+            self.env.registry.clear_cache()
         return count
 
     # -- the bridge (RPC) --------------------------------------------------------------------------------------------
