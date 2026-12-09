@@ -179,6 +179,9 @@ export default function Productos() {
   const { calcularMarkupConOffset, getMarkupColor } = useProductosOffsets();
   const { auditoriaVisible, setAuditoriaVisible, auditoriaData, usuarios, tiposAccion, verAuditoria } = useProductosAuditoria({ showToast });
 
+  // The ERP list cost (and its PPP) is not costo SI: only with this permission (the server blanks it otherwise).
+  const puedeVerCostos = tienePermiso('productos.ver_costos');
+
   // Permisos granulares de edición
   const puedeEditarPrecioClasica = tienePermiso('productos.editar_precio_clasica');
   const puedeEditarCuotas = tienePermiso('productos.editar_precio_cuotas');
@@ -1653,9 +1656,13 @@ export default function Productos() {
                   <th onClick={(e) => handleOrdenar('stock', e)}>
                     Stock {getIconoOrden('stock')} {getNumeroOrden('stock') && <span>{getNumeroOrden('stock')}</span>}
                   </th>
-                  <th onClick={(e) => handleOrdenar('costo', e)}>
-                    Costo {getIconoOrden('costo')} {getNumeroOrden('costo') && <span>{getNumeroOrden('costo')}</span>}
-                  </th>
+                  {puedeVerCostos ? (
+                    <th onClick={(e) => handleOrdenar('costo', e)}>
+                      Costo {getIconoOrden('costo')} {getNumeroOrden('costo') && <span>{getNumeroOrden('costo')}</span>}
+                    </th>
+                  ) : (
+                    <th>Costo</th>
+                  )}
                   <th onClick={(e) => handleOrdenar('costo_si', e)}>
                     Costo SI {getIconoOrden('costo_si')} {getNumeroOrden('costo_si') && <span>{getNumeroOrden('costo_si')}</span>}
                   </th>
@@ -1793,12 +1800,16 @@ export default function Productos() {
                     <td>{p.marca}</td>
                     <td><StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /></td>
                     <td>
-                      <CostoCell
-                        monto={p.costo}
-                        moneda={p.moneda_costo}
-                        ppp={p.ppp}
-                        format={formatCostoLista}
-                      />
+                      {puedeVerCostos ? (
+                        <CostoCell
+                          monto={p.costo}
+                          moneda={p.moneda_costo}
+                          ppp={p.ppp}
+                          format={formatCostoLista}
+                        />
+                      ) : (
+                        <span className="text-muted">***</span>
+                      )}
                     </td>
                     <td>
                       <CostoSiCell costoSi={p.costo_si} format={formatCostoLista} />
