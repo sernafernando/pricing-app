@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import api from '../../services/api';
 import ClientePanel from './ClientePanel';
@@ -71,7 +72,11 @@ const COMPRAS = [
 
 function panel(detalle, extra = {}) {
   const props = { detalle, abierto: false, onCerrar: vi.fn(), onCambio: vi.fn(), onElegir: vi.fn(), ahora: AHORA, ...extra };
-  render(<ClientePanel {...props} />);
+  render(
+    <MemoryRouter>
+      <ClientePanel {...props} />
+    </MemoryRouter>,
+  );
   return props;
 }
 

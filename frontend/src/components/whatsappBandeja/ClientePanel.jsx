@@ -291,7 +291,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   );
   const otros = <OtrosChats chats={detalle.otros_chats} onElegir={onElegir} />;
   // Our products the chat names (WhatsApp <-> producto), with the product permission.
-  const productos = tienePermiso('productos.ver') && <ProductosMencionados chatId={chat.chat_id} ahora={ahora} />;
+  const productos = tienePermiso('productos.ver') && <ProductosMencionados chatId={chat.chat_id} ahora={ahora} version={chat.ultimo_mensaje} />;
   const cerrar = (
     <button type="button" className={styles.panelCerrar} aria-label="Cerrar panel del cliente" onClick={onCerrar}>
       <X size={18} aria-hidden="true" />

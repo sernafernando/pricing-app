@@ -5,10 +5,14 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import ProductosMencionados from './ProductosMencionados';
 import api from '../../services/api';
 
 vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }));
+
+const enRouter = (ui) => <MemoryRouter>{ui}</MemoryRouter>;
+const montar = (props) => render(enRouter(<ProductosMencionados chatId={7} ahora={AHORA} {...props} />));
 
 const AHORA = new Date('2026-12-09T15:00:00-03:00');
 const ARCHER = {
@@ -28,7 +32,7 @@ beforeEach(() => vi.clearAllMocks());
 describe('ProductosMencionados', () => {
   it("shows each mentioned product with its price, stock and listings, linking to its ficha", async () => {
     api.get.mockResolvedValue({ data: { items: [ARCHER, TINTA] } });
-    render(<ProductosMencionados chatId={7} ahora={AHORA} />);
+    montar();
 
     const seccion = await screen.findByRole('region', { name: 'Productos mencionados' });
     expect(api.get).toHaveBeenCalledWith('/whatsapp/chats/7/productos');
@@ -48,7 +52,7 @@ describe('ProductosMencionados', () => {
 
   it('shows nothing when the chat names no product', async () => {
     api.get.mockResolvedValue({ data: { items: [] } });
-    const { container } = render(<ProductosMencionados chatId={7} ahora={AHORA} />);
+    const { container } = montar();
     await vi.waitFor(() => expect(api.get).toHaveBeenCalled());
     await Promise.resolve();
     expect(container).toBeEmptyDOMElement();
@@ -56,8 +60,34 @@ describe('ProductosMencionados', () => {
 
   it('says so when they cannot be read, without breaking the panel', async () => {
     api.get.mockRejectedValue({ response: { status: 500 } });
-    render(<ProductosMencionados chatId={7} ahora={AHORA} />);
+    montar();
     const seccion = await screen.findByRole('region', { name: 'Productos mencionados' });
     expect(within(seccion).getByText('No se pudieron leer los productos mencionados.')).toBeInTheDocument();
+  });
+
+  it("never shows the previous chat's products while the next one loads", async () => {
+    api.get.mockResolvedValueOnce({ data: { items: [ARCHER] } }).mockReturnValueOnce(new Promise(() => {}));
+    const { rerender } = montar();
+    await screen.findByRole('link', { name: 'ROUTER ARCHER AX55' });
+    rerender(enRouter(<ProductosMencionados chatId={8} ahora={AHORA} />));
+    expect(screen.queryByRole('link', { name: 'ROUTER ARCHER AX55' })).not.toBeInTheDocument();
+    expect(api.get).toHaveBeenLastCalledWith('/whatsapp/chats/8/productos');
+  });
+
+  it('reads them again when a new message arrives', async () => {
+    api.get.mockResolvedValueOnce({ data: { items: [] } }).mockResolvedValueOnce({ data: { items: [ARCHER] } });
+    const { rerender } = montar({ version: '2026-12-09T11:00:00-03:00' });
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    rerender(enRouter(<ProductosMencionados chatId={7} ahora={AHORA} version="2026-12-09T11:05:00-03:00" />));
+    expect(await screen.findByRole('link', { name: 'ROUTER ARCHER AX55' })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([403, 404])('shows nothing when the answer is %i (no permission, or the chat is no longer readable)', async (status) => {
+    api.get.mockRejectedValue({ response: { status } });
+    const { container } = montar();
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(container).toBeEmptyDOMElement();
   });
 });

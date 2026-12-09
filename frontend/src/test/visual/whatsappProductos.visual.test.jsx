@@ -7,6 +7,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
+import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import ProductosMencionados from '../../components/whatsappBandeja/ProductosMencionados';
 import styles from '../../components/whatsappBandeja/WhatsappBandeja.module.css';
@@ -51,9 +52,11 @@ describe('ProductosMencionados (visual)', () => {
         setTheme(theme);
         document.body.style.background = 'var(--cf-bg-app)';
         const screen = await render(
-          <div data-testid="panel" style={{ width: ancho, background: 'var(--cf-bg-card)' }}>
-            <ProductosMencionados chatId={1} ahora={new Date('2026-12-09T15:00:00-03:00')} />
-          </div>,
+          <MemoryRouter>
+            <div data-testid="panel" style={{ width: ancho, background: 'var(--cf-bg-card)' }}>
+              <ProductosMencionados chatId={1} ahora={new Date('2026-12-09T15:00:00-03:00')} />
+            </div>
+          </MemoryRouter>,
         );
         await expect.element(screen.getByText('Productos mencionados')).toBeVisible();
 
