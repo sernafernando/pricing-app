@@ -55,7 +55,8 @@ def test_adds_lists_edits_and_removes_audited(client, db, auth_headers, config, 
     fila = db.get(WhatsappNumeroInterno, nuevo["id"])
     assert (fila.phone, fila.created_by, fila.active) == ("5491100000001", active_user.id, True)
     (alta,) = _auditorias(db, TipoAccion.WHATSAPP_INTERNO_AGREGADO)
-    assert (alta.item_id, alta.valores_nuevos) == (fila.id, {"telefono": "5491100000001", "etiqueta": "Depósito"})
+    assert (alta.item_id, alta.entidad_tipo, alta.entidad_id) == (None, "whatsapp_interno", fila.id)
+    assert alta.valores_nuevos == {"telefono": "5491100000001", "etiqueta": "Depósito"}
 
     r = client.patch(f"{URL}/{fila.id}", json={"etiqueta": "Depósito central"}, headers=auth_headers)
     assert r.status_code == 200

@@ -205,7 +205,12 @@ class TestVincular:
         contacto = db.query(ClienteContacto).one()
         assert (contacto.cust_id, contacto.valor_normalizado, contacto.fuente) == (CLIENTE, "1100000003", "whatsapp")
         (a,) = _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO)
-        assert (a.item_id, a.usuario_id) == (chat.id, active_user.id)
+        assert (a.item_id, a.entidad_tipo, a.entidad_id, a.usuario_id) == (
+            None,
+            "whatsapp_chat",
+            chat.id,
+            active_user.id,
+        )
         assert a.valores_anteriores == {"estado": "prospecto", "cust_id": None}
         assert a.valores_nuevos == {"estado": "vinculado", "cust_id": CLIENTE, "contacto_id": contacto.id}
         assert len(_auditorias(db, TipoAccion.CLIENTE_CONTACTO_AGREGADO)) == 1
@@ -321,6 +326,21 @@ class TestVincular:
         assert agregado.borrado_at is not None
         (borrado,) = _auditorias(db, TipoAccion.CLIENTE_CONTACTO_BORRADO)
         assert (borrado.valores_anteriores["contacto_id"], borrado.valores_nuevos) == (agregado.id, None)
+
+    def test_undo_finds_the_contact_of_a_link_audited_before_the_entity_columns(
+        self, client, db, auth_headers, chats, vincular
+    ):
+        # a row written before `entidad_tipo`/`entidad_id` and not backfilled yet: the chat id sits in `item_id`
+        chat = chats["nuevo"]
+        client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        (agregado,) = db.query(ClienteContacto).all()
+        (vinculo,) = _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO)
+        vinculo.item_id, vinculo.entidad_tipo, vinculo.entidad_id = chat.id, None, None
+        db.commit()
+        r = client.delete(VINCULO.format(chat.id), params={"quitar_contacto": "true"}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        db.refresh(agregado)
+        assert agregado.borrado_at is not None
 
     def test_undo_keeps_a_contact_the_link_did_not_add(self, client, db, auth_headers, chats, vincular):
         chat = chats["nuevo"]

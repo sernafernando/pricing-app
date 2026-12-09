@@ -334,7 +334,7 @@ AUDIT_DDL = (
     "CREATE TABLE auditoria (id serial PRIMARY KEY, item_id integer, usuario_id integer NOT NULL REFERENCES "
     "usuarios(id), tipo_accion varchar(50) NOT NULL, valores_anteriores jsonb, valores_nuevos jsonb, "
     "es_masivo boolean DEFAULT false, productos_afectados integer, comentario varchar(500), "
-    "fecha timestamp without time zone NOT NULL DEFAULT now())",
+    "fecha timestamp without time zone NOT NULL DEFAULT now(), entidad_tipo varchar(30), entidad_id bigint)",
     "CREATE TABLE free_shipping_fix_log (id serial PRIMARY KEY, mla_id varchar(30) NOT NULL, success boolean NOT NULL, "
     "skipped boolean NOT NULL DEFAULT false, skip_reason varchar(100), item_price varchar(30), "
     "mandatory_free_shipping boolean NOT NULL DEFAULT false, ml_response_status integer, ml_response_body text, "
