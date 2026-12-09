@@ -123,17 +123,14 @@ export function defaultView(today = businessToday()) {
     costo: DEFAULT_COSTO,
     empresas: [],
     vendedores: [],
-    // Por fuera's "Resumen por vendedor" ('vendedores'), "Clientes" ('clientes') or "Marcas" ('marcas') instead of the
-    // board's rows; '' = the rows.
+    // Por fuera's "Resumen por vendedor" ('vendedores') or "Clientes" ('clientes') instead of the board's rows; '' = the rows.
     resumen: '',
   };
 }
 
 export const RESUMEN_VENDEDORES = 'vendedores';
 export const RESUMEN_CLIENTES = 'clientes';
-// Daniela D1 "ranking por marcas" (metricas-fuera-ranking-marcas S1): one row per brand.
-export const RESUMEN_MARCAS = 'marcas';
-const RESUMENES = [RESUMEN_VENDEDORES, RESUMEN_CLIENTES, RESUMEN_MARCAS];
+const RESUMENES = [RESUMEN_VENDEDORES, RESUMEN_CLIENTES];
 
 const csv = (params, key) => (params.get(key) || '').split(',').filter(Boolean);
 

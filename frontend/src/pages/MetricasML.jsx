@@ -40,7 +40,6 @@ import BoardTable, { BOARD_SORT_KEYS } from '../components/metricasMl/BoardTable
 import VendedorFilter from '../components/metricasMl/VendedorFilter';
 import VendedoresResumen from '../components/metricasMl/VendedoresResumen';
 import ClientesResumen from '../components/metricasMl/ClientesResumen';
-import MarcasResumen from '../components/metricasMl/MarcasResumen';
 import SubirPdfModal from '../components/ventasFueraPdf/SubirPdfModal';
 import { appendPage } from '../utils/appendPage';
 import { PAGE_SIZE_OPTIONS } from './ventasMlTableHelpers';
@@ -72,7 +71,6 @@ import {
   sortOnGroupChange,
   writeMetricasUrl,
   RESUMEN_CLIENTES,
-  RESUMEN_MARCAS,
   RESUMEN_VENDEDORES,
 } from '../utils/metricasMlUrl';
 import { nodeId } from '../utils/metricasMlLevels';
@@ -149,18 +147,13 @@ const PERIOD_LABELS = {
   mesActual: 'mes',
   '3m': '3M',
 };
-// Por fuera's views: the board's rows, "Resumen por vendedor", "Clientes" or "Marcas" (Daniela D1 ranking por marcas).
+// Por fuera's views: the board's rows, "Resumen por vendedor" or "Clientes".
 const VISTA_OPTIONS = [
   { value: '', label: 'Detalle' },
   { value: RESUMEN_VENDEDORES, label: 'Por vendedor' },
   { value: RESUMEN_CLIENTES, label: 'Clientes' },
-  { value: RESUMEN_MARCAS, label: 'Marcas' },
 ];
-const VISTA_NOMBRES = {
-  [RESUMEN_VENDEDORES]: 'Resumen por vendedor',
-  [RESUMEN_CLIENTES]: 'Clientes',
-  [RESUMEN_MARCAS]: 'Marcas',
-};
+const VISTA_NOMBRES = { [RESUMEN_VENDEDORES]: 'Resumen por vendedor', [RESUMEN_CLIENTES]: 'Clientes' };
 const GROUP_OPTIONS = [
   { value: 'product', label: 'Producto' },
   { value: 'publication', label: 'Publicación' },
@@ -894,17 +887,9 @@ export default function MetricasML() {
     withReset(setVendedores)([vendedor]);
     setResumen(RESUMEN_CLIENTES);
   };
-  // A brand's row opens its customers (Daniela D1: a brand's deal, its biggest buyers first).
-  const verClientesDeMarca = (marca) => {
-    withReset(setProductFilters)({ ...productFilters, marcas: [marca] });
-    setResumen(RESUMEN_CLIENTES);
-  };
   const resumenVendedores =
     (porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} onVendedor={verClientes} ocultas={ocultas} />) ||
-    (vista === RESUMEN_CLIENTES && <ClientesResumen params={filterParams} costo={costo} conIva={conIva} ocultas={ocultas} />) ||
-    (vista === RESUMEN_MARCAS && (
-      <MarcasResumen params={filterParams} costo={costo} conIva={conIva} onMarca={verClientesDeMarca} ocultas={ocultas} />
-    ));
+    (vista === RESUMEN_CLIENTES && <ClientesResumen params={filterParams} costo={costo} conIva={conIva} ocultas={ocultas} />);
   const groupControl = (
     <SegmentedControl
       label="Agrupar por"

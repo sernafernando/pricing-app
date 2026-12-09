@@ -60,7 +60,6 @@ beforeEach(() => {
     if (url === '/ml-metricas/board') return Promise.resolve({ data: answerFor(config?.params) });
     if (url === '/ml-metricas/board/vendedores') return Promise.resolve({ data: RESUMEN_VENDEDORES });
     if (url === '/ml-metricas/board/clientes') return Promise.resolve({ data: CLIENTES });
-    if (url === '/ml-metricas/board/marcas') return Promise.resolve({ data: MARCAS });
     if (url === '/usuarios/pms') return Promise.resolve({ data: [] });
     return Promise.resolve({ data: {} });
   });
@@ -73,12 +72,7 @@ afterAll(resetTiendasOficiales);
 const RESUMEN_FILA = { operaciones: 1, unidades: 1, clientes: 1, consumidor_final_operaciones: 0, ventas_sin_iva: 100, ventas_con_iva: 121, costo: 50, total_gauss: 50, markup_pct: 100 };
 const RESUMEN_VENDEDORES = { rows: [{ ...RESUMEN_FILA, vendedor: 'Vendedora Uno' }], total: { ...RESUMEN_FILA, vendedor: null } };
 const CLIENTES = { rows: [], datos_desde: null, consumidor_final_operaciones: 0 };
-const MARCAS = {
-  rows: [{ marca: 'MarcaUno', unidades: 1, compras: 1, clientes: 1, devoluciones_unidades: 0, devoluciones_importe: 0, devoluciones_importe_con_iva: 0, ventas_sin_iva: 100, ventas_con_iva: 121, variacion_pct: null, ultima_venta: null, top_clientes: [] }],
-  datos_desde: null,
-};
-const marcasCalls = () => api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board/marcas');
-const clientesCalls = () =>api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board/clientes');
+const clientesCalls = () => api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board/clientes');
 const resumenCalls = () => api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board/vendedores');
 const boardCalls = () => api.get.mock.calls.filter(([url]) => url === '/ml-metricas/board');
 const lastBoardParams = () => boardCalls().at(-1)[1].params;
@@ -571,37 +565,6 @@ describe('MetricasML canal: Clientes (vpf-vendedores-multi PR2)', () => {
     expect(clientesCalls().at(-1)[1].params).toMatchObject({ vendedores: 'Vendedora Uno' });
     expect(location()).toContain('resumen=clientes');
     expect(location()).toContain('vendedores=Vendedora+Uno');
-  });
-});
-
-describe('MetricasML canal: Marcas (metricas-fuera-ranking-marcas S1, Daniela D1 "ranking por marcas")', () => {
-  it('Por fuera shows one row per brand under the same filters, kept in the URL', async () => {
-    await renderAt('?canal=fuera&vendedores=Vendedora+Uno');
-    const vista = await screen.findByRole('group', { name: 'Vista' });
-    await userEvent.click(within(vista).getByRole('button', { name: 'Marcas' }));
-    expect(await screen.findByRole('table', { name: 'Marcas' })).toBeInTheDocument();
-    expect(marcasCalls().at(-1)[1].params).toMatchObject({ canal: 'fuera', vendedores: 'Vendedora Uno' });
-    expect(screen.queryByRole('region', { name: /^Tablero de/ })).toBeNull();
-    expect(location()).toContain('resumen=marcas');
-    await userEvent.click(within(vista).getByRole('button', { name: 'Detalle' }));
-    expect(screen.queryByRole('table', { name: 'Marcas' })).toBeNull();
-    expect(location()).not.toContain('resumen=');
-  });
-
-  it("a brand's row opens its customers (D1: the brand's deal, its biggest buyers first)", async () => {
-    await renderAt('?canal=fuera&resumen=marcas');
-    await userEvent.click(await screen.findByRole('cell', { name: /MarcaUno/ }));
-    expect(await screen.findByRole('table', { name: 'Clientes' })).toBeInTheDocument();
-    expect(clientesCalls().at(-1)[1].params).toMatchObject({ marcas: 'MarcaUno' });
-    expect(location()).toContain('resumen=clientes');
-    expect(location()).toContain('marcas=MarcaUno');
-  });
-
-  it('Por fuera only: canal ML has no Marcas view', async () => {
-    await renderAt('?canal=ml&resumen=marcas');
-    await screen.findByRole('region', { name: /^Tablero de/ });
-    expect(screen.queryByRole('table', { name: 'Marcas' })).toBeNull();
-    expect(marcasCalls()).toHaveLength(0);
   });
 });
 
