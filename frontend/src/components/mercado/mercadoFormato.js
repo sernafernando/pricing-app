@@ -30,7 +30,18 @@ export function ventana(desde, hasta, dias) {
   return `${fecha(desde)} – ${fecha(hasta)}${dias ? ` (${dias} días)` : ''}`;
 }
 
-/** The API's own message ({error: {message}}) or a generic one. */
+/** Readable text from one message: a string, or FastAPI's validation list ([{msg, loc}, ...]). */
+function texto(valor) {
+  if (typeof valor === 'string') return valor.trim() || null;
+  if (Array.isArray(valor)) {
+    const partes = valor.map((d) => (typeof d === 'string' ? d : d?.msg)).filter((m) => typeof m === 'string' && m);
+    return partes.length ? partes.join('; ') : null;
+  }
+  return null;
+}
+
+/** The API's own message ({error: {message}} or {detail}) as text, or null; never an object to render. */
 export function mensajeDeError(error) {
-  return error?.response?.data?.error?.message || error?.response?.data?.detail || null;
+  const data = error?.response?.data;
+  return texto(data?.error?.message) || texto(data?.detail) || null;
 }

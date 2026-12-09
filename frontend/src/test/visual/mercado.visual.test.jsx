@@ -1,6 +1,6 @@
 /**
- * Mercado (handoffs/nubimetrics-plan.md PR2) -- the real page, real CSS, real Chromium, with the API mocked with the
- * answer Nubimetrics gave on 09/12 for "hex s" + MIKROTIK.
+ * Mercado (handoffs/nubimetrics-plan.md PR2) -- the real page, real CSS, real Chromium, with the API MOCKED: the
+ * answers are the backend's shapes (#2522) filled with what Nubimetrics gave on 09/12 for "hex s" + MIKROTIK.
  *
  * At the widths operators use, in both themes: numbers, prices and codes never wrap, the page never scrolls
  * sideways, and "Sin datos de mercado" shows its reason. The admin panel fits on one card.
@@ -34,7 +34,7 @@ vi.mock('../../services/api', () => ({
               data: {
                 error: {
                   message:
-                    'Nubimetrics está apagado (Nubimetrics limitó las consultas: Rate limit exceeded: 60/hour. Retry after 120s.); las búsquedas ya hechas siguen disponibles',
+                    'Nubimetrics está apagado (se apagó solo y se avisó a los administradores); las búsquedas ya hechas siguen disponibles',
                 },
               },
             },

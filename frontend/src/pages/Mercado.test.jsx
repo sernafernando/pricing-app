@@ -67,10 +67,18 @@ describe('Mercado', () => {
     expect(nubimetricsAPI.mercado).toHaveBeenLastCalledWith({ titulo: 'hex s', marca: 'Mikrotik', actualizar: true });
   });
 
+  // The reasons the backend gives (#2522 app/routers/nubimetrics.py, nubimetrics_estado.py).
   it.each([
+    [503, 'Nubimetrics no está configurado'],
     [503, 'Nubimetrics está apagado (lo apagó un administrador); las búsquedas ya hechas siguen disponibles'],
+    [503, 'Nubimetrics está apagado (se apagó solo y se avisó a los administradores); las búsquedas ya hechas siguen disponibles'],
+    [429, 'Se usó el cupo diario de pedidos a Nubimetrics; las búsquedas ya hechas siguen disponibles'],
     [429, 'Se usó el cupo de esta hora de pedidos a Nubimetrics; las búsquedas ya hechas siguen disponibles'],
-    [502, 'Nubimetrics rechazó la clave: Invalid credentials'],
+    [
+      429,
+      'Nubimetrics limitó las consultas: se apagó la integración y se avisó a los administradores. Las búsquedas ya hechas siguen disponibles',
+    ],
+    [502, 'Nubimetrics no pudo responder la consulta. Probá de nuevo más tarde; las búsquedas ya hechas siguen disponibles'],
   ])('says "Sin datos de mercado" and why when the API answers %i', async (status, message) => {
     nubimetricsAPI.mercado.mockRejectedValue(rechazo(status, message));
     const user = userEvent.setup();
@@ -80,6 +88,20 @@ describe('Mercado', () => {
     expect(sinDatos).toHaveTextContent('Sin datos de mercado');
     expect(sinDatos).toHaveTextContent(message);
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['a FastAPI validation list in error.message', { error: { message: [{ loc: ['query', 'titulo'], msg: 'String should have at least 2 characters' }] } }, 'String should have at least 2 characters'],
+    ['a FastAPI validation list in detail', { detail: [{ loc: ['query', 'categoria'], msg: 'String should match pattern' }] }, 'String should match pattern'],
+    ['an object it cannot read', { error: { message: { raro: true } } }, 'Nubimetrics no respondió.'],
+  ])('reads %s without crashing', async (_caso, data, esperado) => {
+    nubimetricsAPI.mercado.mockRejectedValue(Object.assign(new Error('422'), { response: { status: 422, data } }));
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user);
+    const sinDatos = await screen.findByRole('status');
+    expect(sinDatos).toHaveTextContent('Sin datos de mercado');
+    expect(sinDatos).toHaveTextContent(esperado);
   });
 
   it('says "Sin datos de mercado" when the network fails without an answer', async () => {
