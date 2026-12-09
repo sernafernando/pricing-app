@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -17,18 +18,40 @@ from app.services import nubimetrics_cliente as nc
 from app.services import nubimetrics_estado
 from app.services import nubimetrics_mercado as servicio
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nubimetrics", tags=["nubimetrics"])
 
 PERMISO = "nubimetrics.ver"
 PERMISO_CONFIG = "nubimetrics.config"  # the on/off switch, the daily budget and the usage
 
 
+# What a user reads when Nubimetrics refuses or fails: never its raw text nor an exception name. The detail (key
+# scrubbed) goes to the log, and to the admins' alert and panel when it turns the integration off.
+FALLA = (
+    "Nubimetrics no pudo responder la consulta. Probá de nuevo más tarde; las búsquedas ya hechas siguen disponibles"
+)
+LIMITE = (
+    "Nubimetrics limitó las consultas: se apagó la integración y se avisó a los administradores. "
+    "Las búsquedas ya hechas siguen disponibles"
+)
+CREDENCIALES = (
+    "Nubimetrics rechazó la clave de la empresa: se apagó la integración y se avisó a los administradores. "
+    "Las búsquedas ya hechas siguen disponibles"
+)
+
+
 def _rechazo(error: nc.NubimetricsError) -> HTTPException:
+    # Ours, already plain Spanish: not configured, off, out of budget.
     if isinstance(error, (nc.NubimetricsNoConfigurado, servicio.Apagado)):
         return HTTPException(status_code=503, detail=str(error))
-    if isinstance(error, (servicio.SinCupo, nc.NubimetricsLimite)):
+    if isinstance(error, servicio.SinCupo):
         return HTTPException(status_code=429, detail=str(error))
-    return HTTPException(status_code=502, detail=str(error))
+    logger.warning("Nubimetrics: %s", error)
+    if isinstance(error, nc.NubimetricsLimite):
+        return HTTPException(status_code=429, detail=LIMITE)
+    if isinstance(error, nc.NubimetricsCredenciales):
+        return HTTPException(status_code=502, detail=CREDENCIALES)
+    return HTTPException(status_code=502, detail=FALLA)
 
 
 @router.get("/mercado", response_model=MercadoResponse)

@@ -124,8 +124,13 @@ def reservar(db: Session, ahora: datetime) -> None:
     estado = leer(db)
     db.rollback()  # end the read; the units are taken in a transaction of their own
     if not estado["activo"]:
-        motivo = estado["motivo_apagado"] or "lo apagó un administrador"
-        raise Apagado(f"Nubimetrics está apagado ({motivo}); las búsquedas ya hechas siguen disponibles")
+        # Why (Nubimetrics' own text, possibly) is for the admins' panel; users read a plain reason.
+        quien = (
+            "se apagó solo y se avisó a los administradores"
+            if estado["motivo_apagado"]
+            else "lo apagó un administrador"
+        )
+        raise Apagado(f"Nubimetrics está apagado ({quien}); las búsquedas ya hechas siguen disponibles")
     dia, hora = periodos(ahora)
     if not _tomar(db, dia, estado["llamadas_por_dia"]):
         db.rollback()

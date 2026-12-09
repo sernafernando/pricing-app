@@ -19,6 +19,7 @@ from app.models.configuracion import Configuracion
 from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
 from app.services import nubimetrics_cliente as nc
 from app.services import nubimetrics_estado
+from app.routers.nubimetrics import CREDENCIALES, FALLA, LIMITE
 from tests._nubimetrics_servidor import Servidor, _explorador, _limite, _sse, _sse_de
 
 MERCADO = "/api/nubimetrics/mercado"
@@ -167,7 +168,7 @@ def test_an_answer_with_an_unexpected_shape_is_refused_and_not_stored(client, au
     raro = {"total": 1, "publications": [{"title": "hex s", "units": "muchas"}]}
     _con(monkeypatch, _sse_de({"jsonrpc": "2.0", "id": 2, "result": {"structuredContent": raro}}))
     r = client.get(MERCADO, headers=auth_headers, params=HEX_S)
-    assert r.status_code == 502 and "forma inesperada" in r.json()["error"]["message"]
+    assert r.status_code == 502 and r.json()["error"]["message"] == FALLA
     assert db.query(NubimetricsCache).count() == 0
 
 
@@ -298,3 +299,39 @@ def test_a_budget_out_of_range_is_refused(client, auth_headers, servidor, config
 def test_blank_titles_and_bad_categories_are_refused(client, auth_headers, servidor, ver, params):
     assert client.get(MERCADO, headers=auth_headers, params=params).status_code == 422
     assert servidor.pedidos == []
+
+
+@pytest.mark.parametrize(
+    "respuesta",
+    [
+        _sse_de({"jsonrpc": "2.0", "id": 2, "error": {"message": "Traceback: KeyError 'units' in worker-7"}}),
+        _sse_de(
+            {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "B2B only"}], "isError": True}}
+        ),
+    ],
+)
+def test_a_failure_reads_as_a_plain_spanish_reason_never_nubimetrics_text(
+    client, auth_headers, ver, monkeypatch, respuesta
+):
+    _con(monkeypatch, respuesta)
+    r = client.get(MERCADO, headers=auth_headers, params=HEX_S)
+    assert r.status_code == 502
+    assert r.json()["error"]["message"] == FALLA
+
+
+def test_refusals_that_turn_it_off_read_plainly_and_the_admins_keep_the_detail(
+    client, auth_headers, ver, config, monkeypatch
+):
+    _con(monkeypatch, _sse("invalid_credentials.sse"))
+    r = client.get(MERCADO, headers=auth_headers, params=HEX_S)
+    assert r.json()["error"]["message"] == CREDENCIALES
+    r = client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax"})
+    assert r.status_code == 503 and "Invalid credentials" not in r.json()["error"]["message"]
+    assert "se apagó solo" in r.json()["error"]["message"]
+    assert "Invalid credentials" in client.get(ESTADO, headers=auth_headers).json()["motivo_apagado"]
+
+
+def test_a_rate_limit_reads_plainly(client, auth_headers, ver, monkeypatch):
+    _con(monkeypatch, _limite(2, 0))
+    r = client.get(MERCADO, headers=auth_headers, params=HEX_S)
+    assert r.status_code == 429 and r.json()["error"]["message"] == LIMITE
