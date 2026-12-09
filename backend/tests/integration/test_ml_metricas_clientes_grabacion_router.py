@@ -177,20 +177,12 @@ def test_only_a_recorded_call_of_that_customer_plays(
 
 
 @pytest.mark.usefixtures("llamadas")
-def test_a_pm_without_the_customer_in_scope_cannot_play(client, admin_auth_headers, db, rol_admin, anura, monkeypatch):
+@pytest.mark.parametrize("pairs", [[], [("MARCAX", "CATX")]], ids=["no-brand", "other-brand"])
+def test_the_brand_scope_never_stops_playing(client, admin_auth_headers, db, rol_admin, anura, monkeypatch, pairs):
+    """The Clientes view is por fuera's: the brand scope (ML's) never hides a customer's recordings (owner 09/12)."""
     _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
-    monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [("MARCAX", "CATX")])
+    monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: pairs)
     monkeypatch.setattr(ml_metricas.board.Board, "fuera_compras_cliente", lambda self, cliente: [])
-    resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
-    assert resp.status_code == 404
-    assert anura.pedidas == []
-
-
-@pytest.mark.usefixtures("llamadas")
-def test_a_pm_with_the_customer_in_scope_plays(client, admin_auth_headers, db, rol_admin, anura, monkeypatch):
-    _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
-    monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [("MARCAX", "CATX")])
-    monkeypatch.setattr(ml_metricas.board.Board, "fuera_compras_cliente", lambda self, cliente: [object()])
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
     assert resp.status_code == 200
     assert len(_escuchas(db)) == 1
