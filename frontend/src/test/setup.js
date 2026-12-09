@@ -48,6 +48,7 @@ vi.mock('../services/api', () => ({
     ),
     listar: vi.fn().mockResolvedValue({ data: { productos: [], total: 0 } }),
     listarTienda: vi.fn().mockResolvedValue({ data: { productos: [], total: 0 } }),
+    buscarEnTienda: vi.fn(async (params) => (await import('../services/api')).default.get('/productos/tienda/find', { params })),
     stats: vi.fn().mockResolvedValue({ data: {} }),
     statsDinamicos: vi.fn().mockResolvedValue({ data: {} }),
     marcas: vi.fn().mockResolvedValue({ data: { marcas: [] } }),
