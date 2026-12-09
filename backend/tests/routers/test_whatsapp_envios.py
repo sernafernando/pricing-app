@@ -21,15 +21,24 @@ AHORA = datetime.now(timezone.utc)
 
 @pytest.fixture()
 def waha(monkeypatch):
-    """A fake WAHA: records every request; `falla` = HTTP status to answer with instead of the sent message."""
+    """A fake WAHA. `pedidos`: every sendText; `estados`: every session status read. `falla` / `timeout`: how
+    sendText fails; `sesion`: the session status answered (WORKING); `sesion_falla`: HTTP status or "timeout" for
+    the status read itself."""
     import httpx
 
     from app.core.config import settings
     from app.services.whatsapp import envios
 
-    estado = {"pedidos": [], "falla": None, "timeout": False}
+    estado = {"pedidos": [], "estados": [], "falla": None, "timeout": False, "sesion": "WORKING", "sesion_falla": None}
 
     def responder(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            estado["estados"].append(request.url.path)
+            if estado["sesion_falla"] == "timeout":
+                raise httpx.ReadTimeout("WAHA is slow", request=request)
+            if estado["sesion_falla"]:
+                return httpx.Response(estado["sesion_falla"], json={"error": "boom"})
+            return httpx.Response(200, json={"name": request.url.path.split("/")[-1], "status": estado["sesion"]})
         cuerpo = json.loads(request.content)
         estado["pedidos"].append((request.method, request.url.path, cuerpo))
         if estado["timeout"]:
@@ -394,3 +403,48 @@ def test_a_replay_must_carry_the_same_quote(client, auth_headers, lineas, respon
     assert _citar(client, auth_headers, lineas["general"], otro.id).status_code == 409
     assert _citar(client, auth_headers, lineas["general"], None).status_code == 409
     assert len(waha["pedidos"]) == 1
+
+
+# --- the line's WAHA session must be WORKING before sendText ---
+
+DESCONECTADA = "La línea está desconectada; el mensaje no se envió."
+
+
+def test_the_session_status_is_read_before_sending(client, auth_headers, lineas, responder, waha):
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 201
+    assert waha["estados"] == ["/api/sessions/Ventas_Prueba"]
+    assert len(waha["pedidos"]) == 1
+
+
+@pytest.mark.parametrize("sesion", ["STOPPED", "FAILED", "SCAN_QR_CODE", "STARTING"])
+def test_a_disconnected_line_sends_nothing_and_the_same_client_id_retries_later(
+    client, auth_headers, lineas, responder, waha, db, sesion
+):
+    waha["sesion"] = sesion
+    r = _enviar(client, auth_headers, lineas["general"])
+    assert (r.status_code, r.json()) == (409, {"detail": DESCONECTADA})
+    assert waha["pedidos"] == []
+    assert db.query(WhatsappMessage).count() == 0
+    assert db.query(WhatsappEnvio).one().estado == "error"
+    waha["sesion"] = "WORKING"
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 201
+    assert len(waha["pedidos"]) == 1
+
+
+@pytest.mark.parametrize("falla,codigo", [(500, 502), ("timeout", 504)])
+def test_a_failed_status_read_never_sends_and_stays_retryable(
+    client, auth_headers, lineas, responder, waha, db, falla, codigo
+):
+    waha["sesion_falla"] = falla
+    r = _enviar(client, auth_headers, lineas["general"])
+    assert r.status_code == codigo, r.text
+    assert r.json()["detail"]
+    assert waha["pedidos"] == []
+    assert db.query(WhatsappEnvio).one().estado == "error"
+    waha["sesion_falla"] = None
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 201
+
+
+def test_chat_detail_never_asks_waha(client, auth_headers, lineas, responder, waha):
+    assert client.get(f"/api/whatsapp/chats/{lineas['general'].id}", headers=auth_headers).status_code == 200
+    assert waha["estados"] == [] and waha["pedidos"] == []

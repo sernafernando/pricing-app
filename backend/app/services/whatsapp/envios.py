@@ -35,6 +35,7 @@ _INCIERTO = "El mensaje puede haberse enviado: mirá el chat en unos minutos ant
 # Failures where the request surely never reached WhatsApp: only these may be resent with the same client_id.
 _NO_SALIO = ("ConnectError", "ConnectTimeout", "PoolTimeout", "NotAllowed")
 _PENDIENTE_VENCIDO = timedelta(minutes=2)
+_DESCONECTADA = "La línea está desconectada; el mensaje no se envió."
 # No answer at all: answered 504 (any other uncertain failure is 502).
 _TIMEOUTS = ("ReadTimeout", "WriteTimeout")
 
@@ -42,6 +43,8 @@ logger = logging.getLogger(__name__)
 
 
 class Sender(Protocol):
+    def session_status(self, session: str) -> Optional[str]: ...
+
     def send_text(self, session: str, chat_id: str, text: str, reply_to: Optional[str] = None) -> dict[str, Any]: ...
 
 
@@ -168,6 +171,22 @@ def _reclamar(db: Session, envio: WhatsappEnvio, texto: str) -> bool:
     return filas == 1
 
 
+def _linea_conectada(db: Session, waha: Sender, phone: WhatsappPhone, envio: WhatsappEnvio) -> None:
+    """Read the line's WAHA session status before sending. Not WORKING (stopped, failed, waiting for its QR...), or
+    the read itself failing: nothing is sent and the send is marked `error`, so the same `client_id` retries."""
+    try:
+        estado = waha.session_status(phone.session)
+    except WahaError as error:
+        envio.estado, envio.error, envio.updated_at = "error", str(error)[:200], datetime.now(UTC)
+        db.commit()
+        codigo = 504 if error.kind in _TIMEOUTS else 502
+        raise ContactoError("No se pudo consultar la línea de WhatsApp; probá de nuevo", status=codigo) from error
+    if estado != "WORKING":
+        envio.estado, envio.error, envio.updated_at = "error", f"session {estado}"[:200], datetime.now(UTC)
+        db.commit()
+        raise ContactoError(_DESCONECTADA, status=409)
+
+
 def _cita(db: Session, chat: WhatsappChat, cita_id: Optional[int]) -> Optional[str]:
     """The WhatsApp id of the quoted message (sent as WAHA's `reply_to`): only a stored message of this same chat."""
     if cita_id is None:
@@ -233,6 +252,9 @@ def enviar_texto(
     if envio is not None and (envio.chat_id, envio.usuario_id, envio.texto, envio.reply_to_waha_id) != otro:
         raise ContactoError("Ese identificador de envío ya se usó para otro mensaje", status=409)
     if envio is not None and envio.estado == "enviado":
+        if envio.mensaje_id is None and envio.waha_id:  # the copy failed at send time; the reconcile stored it since
+            envio.mensaje_id = db.query(WhatsappMessage.id).filter(WhatsappMessage.waha_id == envio.waha_id).scalar()
+            db.commit()
         return _resultado(envio, repetido=True)
     if envio is not None and envio.estado == "pendiente":
         if _aware(envio.updated_at) and datetime.now(UTC) - _aware(envio.updated_at) < _PENDIENTE_VENCIDO:
@@ -248,6 +270,7 @@ def enviar_texto(
         envio = _registrar(db, envio, usuario, chat, texto, client_id, reply_to)
         if envio is None:
             raise ContactoError("Ese mensaje se está enviando", status=409)
+        _linea_conectada(db, waha, phone, envio)
         try:
             answer = waha.send_text(phone.session, chat.jid, texto, reply_to=reply_to)
         except WahaError as error:
@@ -267,8 +290,9 @@ def enviar_texto(
     if envio.waha_id:
         try:
             envio.mensaje_id = _guardar_mensaje(db, chat, texto, envio.waha_id, answer, reply_to)
-        except Exception:  # noqa: BLE001 - the reconcile stores the message within 5 minutes anyway
-            logger.exception("whatsapp envio %s: sent, but storing its copy failed", envio.id)
+        except Exception as error:  # noqa: BLE001 - the reconcile stores the message within 5 minutes anyway
+            # the error type only: a database error's text may carry the INSERT's parameters (the customer's text)
+            logger.error("whatsapp envio %s: sent, but storing its copy failed (%s)", envio.id, type(error).__name__)
             db.rollback()
             envio = db.get(WhatsappEnvio, envio.id)
             envio.waha_id = _waha_id(answer)
