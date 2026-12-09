@@ -216,16 +216,21 @@ def _audit(db: Session, usuario: Usuario, product_id: int, outcome: Dict[str, An
     # audit trail must not lie — the `comentario` already carries the status).
     changed = outcome.get("status") == "submitted"
     try:
-        db.add(
-            Auditoria(
-                **de_entidad(TipoAccion.TN_DESPUBLICAR, product_id),  # a TN product id, never ours
-                usuario_id=usuario.id,
-                tipo_accion=TipoAccion.TN_DESPUBLICAR,
-                valores_anteriores={"published": True} if changed else None,
-                valores_nuevos={"published": False} if changed else None,
-                comentario=f"TN unpublish product_id={product_id}: status={outcome.get('status')}",
+        # `product_id` is TN's, never ours: it is the row's entity. One row per ERP item its variants are linked to,
+        # so the unpublish shows in each of those products' history; one row with no product when none is linked.
+        variantes = db.query(TiendaNubeProducto.item_id).filter(TiendaNubeProducto.product_id == product_id)
+        items = sorted({item for (item,) in variantes if item is not None}) or [None]
+        for item_id in items:
+            db.add(
+                Auditoria(
+                    **de_entidad(TipoAccion.TN_DESPUBLICAR, product_id, item_id=item_id),
+                    usuario_id=usuario.id,
+                    tipo_accion=TipoAccion.TN_DESPUBLICAR,
+                    valores_anteriores={"published": True} if changed else None,
+                    valores_nuevos={"published": False} if changed else None,
+                    comentario=f"TN unpublish product_id={product_id}: status={outcome.get('status')}",
+                )
             )
-        )
         db.commit()
     except Exception as e:
         db.rollback()

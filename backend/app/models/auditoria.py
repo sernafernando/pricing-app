@@ -1,7 +1,9 @@
 from sqlalchemy import BigInteger, Boolean, Column, Integer, String, DateTime, JSON, ForeignKey, Index, Enum as SQLEnum
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import relationship
 from datetime import datetime
 import enum
+from typing import Optional
 from app.core.database import Base
 
 
@@ -110,9 +112,11 @@ class TipoAccion(str, enum.Enum):
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
-# (a GBP customer's cust_id, a WhatsApp chat or internal number id, a pricing user id, a Tienda Nube product id). Rows written before those
-# columns carry the id in `item_id` until `app.scripts.backfill_auditoria_entidad` moves it, so a product's history
-# must still never match these actions by id alone.
+# (a GBP customer's cust_id, a WhatsApp chat or internal number id, a pricing user id, a Tienda Nube product id).
+# Rows written before those columns carry the id in `item_id` until `app.scripts.backfill_auditoria_entidad` moves
+# it, so a product's history must still never match these actions by `item_id` alone. When the entity belongs to
+# one of our products (a TN product is a variant of an ERP item), the row ALSO carries that product in `item_id`,
+# next to its entity: the one way such an action reaches a product's history (see `es_de_producto`).
 ENTIDAD_CLIENTE = "cliente"
 ENTIDAD_WHATSAPP_CHAT = "whatsapp_chat"
 ENTIDAD_WHATSAPP_INTERNO = "whatsapp_interno"
@@ -220,11 +224,17 @@ class Auditoria(Base):
     __table_args__ = (Index("ix_auditoria_entidad", "entidad_tipo", "entidad_id"),)
 
 
-def es_de_producto():
-    """SQL condition: the row's `item_id` is a product id (see TIPOS_DE_PRODUCTO)."""
-    return Auditoria.tipo_accion.in_(TIPOS_DE_PRODUCTO)
+def es_de_producto(tabla=Auditoria):
+    """SQL condition: the row's `item_id` is a product id. Either a product action (TIPOS_DE_PRODUCTO), or an action
+    about another entity that also names our product: `item_id` next to `entidad_id`, which only `de_entidad(...,
+    item_id=...)` writes (a pre-entity row has no `entidad_id`, so its `item_id` never matches). `tabla`: an alias."""
+    return or_(
+        tabla.tipo_accion.in_(TIPOS_DE_PRODUCTO),
+        and_(tabla.entidad_id.isnot(None), tabla.item_id.isnot(None)),
+    )
 
 
-def de_entidad(tipo: TipoAccion, entidad_id: int) -> dict:
-    """The columns that point an audit row of `tipo` (one of ENTIDAD_POR_TIPO) at its entity: `Auditoria(**...)`."""
-    return {"item_id": None, "entidad_tipo": ENTIDAD_POR_TIPO[tipo], "entidad_id": entidad_id}
+def de_entidad(tipo: TipoAccion, entidad_id: int, item_id: Optional[int] = None) -> dict:
+    """The columns that point an audit row of `tipo` (one of ENTIDAD_POR_TIPO) at its entity: `Auditoria(**...)`.
+    `item_id`: our product the entity belongs to, if any; the row then shows in that product's history too."""
+    return {"item_id": item_id, "entidad_tipo": ENTIDAD_POR_TIPO[tipo], "entidad_id": entidad_id}
