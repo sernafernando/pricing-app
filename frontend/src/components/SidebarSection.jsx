@@ -42,7 +42,8 @@ export default function SidebarSection({
   };
 
   // Controlar si la sección está abierta (manual o forzado)
-  const effectiveOpen = forceOpen || isOpen;
+  // The edit mode lists every entry, so the section reads as open.
+  const effectiveOpen = editando || forceOpen || isOpen;
 
   // Detectar si algún item de esta sección está activo
   const hasActiveItem = items.some(item => item.path === currentPath);

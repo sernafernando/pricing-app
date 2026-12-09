@@ -271,15 +271,16 @@
 }
 
 .editActions {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
 
+/* Restablecer spans its own row: the three buttons do not fit side by side in the 240px sidebar. */
 .btnRestablecer {
   composes: btn-tesla ghost sm from '../styles/buttons-tesla.css';
-  margin-right: auto;
-  padding-left: 4px;
-  padding-right: 4px;
+  grid-column: 1 / -1;
+  order: 1;
 }
 
 .btnCancelar {

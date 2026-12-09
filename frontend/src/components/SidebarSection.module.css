@@ -190,8 +190,13 @@
   cursor: pointer;
 }
 
+.editLabel .itemLabel {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .editItem[data-oculto="true"] .editLabel {
-  color: var(--cf-text-muted);
+  color: var(--cf-text-tertiary);
   text-decoration: line-through;
 }
 
@@ -212,7 +217,7 @@
   background: transparent;
   border: 1px solid transparent;
   border-radius: 6px;
-  color: var(--cf-text-muted);
+  color: var(--cf-text-tertiary);
   cursor: pointer;
   transition: all var(--duration-150) var(--ease-in-out);
 }
