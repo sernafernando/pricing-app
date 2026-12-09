@@ -80,7 +80,11 @@ class TestTienda:
         _guard_incompatible_raw_sql(db)
 
         result = listar_productos_tienda(
-            db=db, current_user=_usuario(), page=1, page_size=50, ingreso="nuevos", ingreso_dias=60
+            db=db,
+            current_user=_usuario(),
+            page=1,
+            page_size=50,
+            filtros=FiltrosTienda.desde_parametros({"ingreso": "nuevos", "ingreso_dias": "60"}),
         )
 
         assert sorted(p.item_id for p in result.productos) == [1, 2]
