@@ -256,3 +256,22 @@ class TestExport:
         resp = client.get(EXPORT, headers=_headers(people["beto"]))
 
         assert {line["SKU"] for line in _csv(resp)} == {"SKU-12", "SKU-14"}
+
+
+class TestFind:
+    """buscar-en-tabla: the find answers inside the caller's PM scope, at the indices `/board` shows them."""
+
+    def test_a_sub_pm_finds_their_rows_at_their_board_positions_and_nothing_outside(self, client, people):
+        beto = people["beto"]
+        rows = _get(client, beto)["rows"]
+        assert [row["key"] for row in rows] == ["14", "12"]
+
+        for index, row in enumerate(rows):
+            body = _get(client, beto, f"{URL}/find", find=row["title"])
+            assert body["matches"] == [{"index": index, "key": row["key"]}]
+        # Epson (11) is ana's: out of beto's scope, never found.
+        assert _get(client, beto, f"{URL}/find", find="epson") == {"total": 0, "matches": []}
+        assert _get(client, beto, f"{URL}/find", find="título")["total"] == 2
+
+    def test_a_caller_with_no_pair_finds_nothing(self, client, people):
+        assert _get(client, people["nadie"], f"{URL}/find", find="título") == {"total": 0, "matches": []}
