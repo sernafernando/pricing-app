@@ -2001,6 +2001,11 @@ def buscar_en_tienda(
     orden_campos: Optional[str] = None,
     orden_direcciones: Optional[str] = None,
     equipo_id: Optional[int] = None,
+    # The Notebooks / PCs views: only those products, as in the list.
+    item_ids: Annotated[
+        Optional[str],
+        Query(description=f"csv of product item_ids (at most {MAX_LISTING_ITEM_IDS}): only those products"),
+    ] = None,
     filtros: FiltrosTienda = Depends(filtros_tienda_query),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -2011,7 +2016,8 @@ def buscar_en_tienda(
     `FIND_MAX_MATCHES` positions; `total` counts them all."""
     if not find.replace("-", "").strip():  # the search drops dashes and spaces: blank would match every product
         raise HTTPException(status_code=422, detail="Escribí qué buscar")
-    buscados = consulta_tienda(db, current_user, dc_replace(filtros, search=find), equipo_id, None, None, None)
+    only_item_ids = parse_listing_item_ids(item_ids)
+    buscados = consulta_tienda(db, current_user, dc_replace(filtros, search=find), equipo_id, only_item_ids, None, None)
     matching = (
         {item_id for (item_id,) in buscados.query.order_by(None).with_entities(ProductoERP.item_id)}
         if buscados
@@ -2019,7 +2025,7 @@ def buscar_en_tienda(
     )
     if not matching:
         return TiendaFindResponse(total=0, matches=[])
-    consulta = consulta_tienda(db, current_user, filtros, equipo_id, None, orden_campos, orden_direcciones)
+    consulta = consulta_tienda(db, current_user, filtros, equipo_id, only_item_ids, orden_campos, orden_direcciones)
     ordenados = [item_id for (item_id,) in consulta.query.with_entities(ProductoERP.item_id)] if consulta else []
     found = [TiendaFindMatch(index=i, key=str(item_id)) for i, item_id in enumerate(ordenados) if item_id in matching]
     return TiendaFindResponse(total=len(found), matches=found[:FIND_MAX_MATCHES])

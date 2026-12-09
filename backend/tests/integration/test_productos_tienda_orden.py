@@ -1079,6 +1079,11 @@ class TestFind:
         }
         assert _find(client, auth_headers, search="P-05", find="P-01") == {"total": 0, "matches": []}
 
+    def test_keeps_the_item_ids_of_the_notebooks_and_pcs_views(self, client, auth_headers, db, catalogo):
+        body = _find(client, auth_headers, item_ids="105,102", find="producto")
+
+        assert body == {"total": 2, "matches": [{"index": 0, "key": "102"}, {"index": 1, "key": "105"}]}
+
     def test_the_answer_is_bounded(self, client, auth_headers, db, catalogo, monkeypatch):
         from app.api.endpoints import productos_listing
 
