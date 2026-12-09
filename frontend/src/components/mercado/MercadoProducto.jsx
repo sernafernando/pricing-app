@@ -109,6 +109,7 @@ export default function MercadoProducto({ ean, modelo, nombre, marca, stock, pre
 
   const titulo = form.titulo.trim();
   const params = { titulo, ...(form.marca.trim() ? { marca: form.marca.trim() } : {}) };
+  const producto = [ean && `el EAN ${ean}`, modelo && `el modelo ${modelo}`].filter(Boolean).join(' ni ');
 
   const buscar = async (event) => {
     event.preventDefault();
@@ -120,6 +121,12 @@ export default function MercadoProducto({ ean, modelo, nombre, marca, stock, pre
     setCargando(true);
     try {
       const { data } = await nubimetricsAPI.mercado(params);
+      if (!data?.modelos?.length && !data?.publicaciones?.length) {
+        // Nothing to compare: no empty table, the same "Sin datos de mercado" as any other case without data.
+        setDatos(null);
+        setMotivo(`No hay publicaciones para ${producto || 'esta búsqueda'}. Probá otro título o la marca.`);
+        return;
+      }
       setDatos(data);
       setMotivo(null);
     } catch (error) {
@@ -133,7 +140,6 @@ export default function MercadoProducto({ ean, modelo, nombre, marca, stock, pre
   const cambiar = (campo) => (event) => setForm((actual) => ({ ...actual, [campo]: event.target.value }));
   const nuestros = datos ? modelosDelProducto(datos.modelos, { ean, modelo }) : [];
   const rango = datos && ventana(datos.desde, datos.hasta, datos.dias);
-  const sinCoincidencia = [ean && `el EAN ${ean}`, modelo && `el modelo ${modelo}`].filter(Boolean).join(' ni ');
 
   return (
     <div className={styles.panel}>
@@ -193,7 +199,7 @@ export default function MercadoProducto({ ean, modelo, nombre, marca, stock, pre
           {nuestros.length === 0 && (
             <>
               <p className={styles.sinCoincidencia}>
-                Ningún modelo del mercado coincide con {sinCoincidencia || 'este producto'} en esta búsqueda. Probá
+                Ningún modelo del mercado coincide con {producto || 'este producto'} en esta búsqueda. Probá
                 otro título o la marca. Los que más venden:
               </p>
               <OtrosModelos modelos={datos.modelos.slice(0, OTROS)} />

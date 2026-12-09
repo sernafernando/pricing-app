@@ -55,7 +55,7 @@ El **Costo SI** se puede pisar desde la ficha, como una carga manual de costo en
 - No pide nada hasta tocar **Buscar en el mercado**. Repetir una búsqueda ya hecha no gasta cupo.
 - **En el mercado** suma los modelos del mercado que son este producto: mismo EAN (sin importar los ceros adelante) o mismo modelo. Nunca se compara por el título.
 - Si ningún modelo coincide, lo dice y muestra los que más venden en esa búsqueda: probá otro título o la marca.
-- Si no hay datos (Nubimetrics apagado, sin cupo, sin respuesta), aparece **Sin datos de mercado** con el motivo. La ficha sigue funcionando igual.
+- Si no hay datos (Nubimetrics apagado, sin cupo, sin respuesta, o la búsqueda no trae ninguna publicación), aparece **Sin datos de mercado** con el motivo. La ficha sigue funcionando igual.
 - **Ver en Mercado** abre **Reportes → Mercado** con la misma búsqueda cargada; se busca al tocar **Buscar**.
 
 ## Preguntas frecuentes

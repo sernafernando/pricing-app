@@ -92,6 +92,22 @@ describe('MercadoProducto', () => {
     expect(within(tabla).getByText('E60IUGSHEXS2025')).toBeInTheDocument();
   });
 
+  it('says "Sin datos de mercado" when the search brings no listings, never an empty table', async () => {
+    nubimetricsAPI.mercado.mockResolvedValue({
+      data: { ...MERCADO_HEX_S, total_publicaciones: 0, publicaciones: [], modelos: [] },
+    });
+    const user = userEvent.setup();
+    render(<MercadoProducto {...HEX_S} />);
+    await buscar(user);
+
+    const sinDatos = await screen.findByRole('status');
+    expect(sinDatos).toHaveTextContent('Sin datos de mercado');
+    expect(sinDatos).toHaveTextContent('No hay publicaciones para el EAN 4752224009753 ni el modelo E60iUGS');
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Los que más venden/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Nosotros' })).not.toBeInTheDocument();
+  });
+
   it.each([
     ['the integration is off', { status: 503, data: { error: { message: 'Nubimetrics está apagado (lo apagó un administrador); las búsquedas ya hechas siguen disponibles' } } }, 'Nubimetrics está apagado'],
     ['the user reached the cap', { status: 429, data: { error: { message: 'Llegaste a 10 búsquedas nuevas en Nubimetrics por usuario en esta hora' } } }, 'Llegaste a 10 búsquedas'],
