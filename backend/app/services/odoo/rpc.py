@@ -1,0 +1,160 @@
+"""JSON-RPC client to Odoo, always under ONE person's own identity (owner L4; study §3).
+
+Every call is Odoo's `object.execute_kw(db, uid, key, model, method, args, kwargs)` on `/jsonrpc`, with the uid and API
+key of the Pricing user it acts for (`Identidad`, built only by `app.services.odoo.credenciales`).
+
+- Transport: the internal TLS endpoint (`ODOO_URL`, https only), verified against the internal CA (`ODOO_CA_BUNDLE`);
+  one pooled `httpx.Client` per process, so calls reuse connections.
+- Secrets: no request or response body is ever logged; a log line names only `model.method`, the Odoo uid and the
+  duration. An error carries `model.method` and Odoo's own message, never the arguments or the key (and the key is
+  masked out of Odoo's message, in case Odoo ever echoed it). `Identidad`'s repr hides the key.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+import ssl
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Optional, Sequence
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+RUTA_JSONRPC = "/jsonrpc"
+_ACCESO_DENEGADO = ("odoo.exceptions.AccessDenied", "AccessDenied")
+
+
+class OdooNoConfigurado(RuntimeError):
+    """`ODOO_URL` / `ODOO_DB` unset, or the URL is not https: Odoo is off."""
+
+
+class OdooError(RuntimeError):
+    """An Odoo call failed. `operacion` is `model.method`; the message never holds the arguments or the key."""
+
+    def __init__(self, operacion: str, mensaje: str) -> None:
+        super().__init__(f"{operacion}: {mensaje}")
+        self.operacion = operacion
+
+
+class OdooCredencialesInvalidas(OdooError):
+    """Odoo refused the key (expired, revoked, or the twin was archived)."""
+
+
+@dataclass(frozen=True)
+class Identidad:
+    """Who a call acts as in Odoo: the twin's uid and that person's own API key. The key never shows in its repr."""
+
+    uid: int
+    key: str = field(repr=False)
+
+
+class OdooRpc:
+    """A pooled, CA-verified JSON-RPC client to one Odoo database."""
+
+    def __init__(
+        self,
+        url: str,
+        db: str,
+        ca_bundle: Optional[str] = None,
+        timeout: float = 15.0,
+        transport: Optional[httpx.BaseTransport] = None,
+    ) -> None:
+        if not url or not url.lower().startswith("https://"):
+            raise OdooNoConfigurado("ODOO_URL must be an https:// URL")
+        if not db:
+            raise OdooNoConfigurado("ODOO_DB is not set")
+        self._db = db
+        self._ids = itertools.count(1)
+        verificacion = ssl.create_default_context(cafile=ca_bundle) if ca_bundle else ssl.create_default_context()
+        self._client = httpx.Client(
+            base_url=url.rstrip("/"),
+            verify=verificacion,
+            timeout=timeout,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            transport=transport,
+        )
+
+    def __repr__(self) -> str:
+        return f"OdooRpc(db={self._db!r})"
+
+    def close(self) -> None:
+        self._client.close()
+
+    def execute_kw(
+        self,
+        identidad: Identidad,
+        model: str,
+        method: str,
+        args: Sequence[Any] = (),
+        kwargs: Optional[dict] = None,
+    ) -> Any:
+        """`model.method(*args, **kwargs)` in Odoo as `identidad`; returns Odoo's result."""
+        operacion = f"{model}.{method}"
+        payload = {
+            "jsonrpc": "2.0",
+            "method": "call",
+            "id": next(self._ids),
+            "params": {
+                "service": "object",
+                "method": "execute_kw",
+                "args": [self._db, identidad.uid, identidad.key, model, method, list(args), dict(kwargs or {})],
+            },
+        }
+        inicio = time.monotonic()
+        # The httpx exception may hold the request (and so the key) in its text: it must not even stay attached as
+        # `__context__` of what we raise (`from None` only hides it from tracebacks), so the error is raised OUTSIDE
+        # the except block and only the exception's type name leaves.
+        fallo: Optional[str] = None
+        try:
+            respuesta = self._client.post(RUTA_JSONRPC, json=payload)
+        except httpx.HTTPError as exc:
+            fallo = type(exc).__name__
+        if fallo is not None:
+            logger.warning("odoo %s uid=%s failed: %s", operacion, identidad.uid, fallo)
+            raise OdooError(operacion, f"connection error ({fallo})")
+        ms = (time.monotonic() - inicio) * 1000
+        if respuesta.status_code != 200:
+            logger.warning("odoo %s uid=%s HTTP %s %.0fms", operacion, identidad.uid, respuesta.status_code, ms)
+            raise OdooError(operacion, f"HTTP {respuesta.status_code}")
+        cuerpo: Any = None
+        try:
+            cuerpo = respuesta.json()
+        except ValueError:
+            fallo = "invalid JSON-RPC response"
+        if fallo is not None:
+            raise OdooError(operacion, fallo)
+        error = cuerpo.get("error") if isinstance(cuerpo, dict) else None
+        if error:
+            datos = error.get("data") or {}
+            mensaje = str(datos.get("message") or error.get("message") or "error").replace(identidad.key, "***")
+            logger.warning("odoo %s uid=%s error %.0fms", operacion, identidad.uid, ms)
+            if datos.get("name") in _ACCESO_DENEGADO:
+                raise OdooCredencialesInvalidas(operacion, mensaje)
+            raise OdooError(operacion, mensaje)
+        logger.info("odoo %s uid=%s %.0fms", operacion, identidad.uid, ms)
+        return cuerpo.get("result")
+
+
+_cliente: Optional[OdooRpc] = None
+_lock = threading.Lock()
+
+
+def cliente() -> OdooRpc:
+    """The process-wide client from the settings (one connection pool)."""
+    global _cliente
+    if _cliente is None:
+        with _lock:
+            if _cliente is None:
+                from app.core.config import settings
+
+                _cliente = OdooRpc(
+                    settings.ODOO_URL or "",
+                    settings.ODOO_DB or "",
+                    settings.ODOO_CA_BUNDLE,
+                    settings.ODOO_TIMEOUT_SEGUNDOS,
+                )
+    return _cliente
