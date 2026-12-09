@@ -4,6 +4,7 @@ import {
   aColumnas,
   columnasGrilla,
   desdeColumnas,
+  maximo,
   mover,
   redimensionar,
 } from './secciones';
@@ -51,5 +52,16 @@ describe('WhatsApp inbox sections', () => {
     // 1000 px wide: 1000 - 340 (panel) - 360 (conversation) leaves 300 for the list.
     expect(redimensionar(s, 'lista', 500, 1000).anchos.lista).toBe(300);
     expect(redimensionar(s, 'conversacion', 500, 1440)).toBe(s);
+  });
+
+  it('a hidden panel (no open chat) does not take room from the list', () => {
+    const s = SECCIONES_PREDETERMINADAS;
+    const sinPanel = ['lista', 'conversacion'];
+    // 800 px: with the panel shown, 800 - 340 - 360 leaves less than the list's minimum; without it, 440.
+    expect(maximo(s, 'lista', 800)).toBe(240);
+    expect(maximo(s, 'lista', 800, sinPanel)).toBe(440);
+    expect(redimensionar(s, 'lista', 500, 800, sinPanel).anchos.lista).toBe(440);
+    // Unknown page width: the section's own limit.
+    expect(maximo(s, 'panel', Infinity)).toBe(600);
   });
 });

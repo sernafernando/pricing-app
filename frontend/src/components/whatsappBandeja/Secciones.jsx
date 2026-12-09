@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Columns3, RotateCcw } from 'lucide-react';
-import { LIMITES, NOMBRES, mover, redimensionar } from './secciones';
+import { LIMITES, NOMBRES, maximo, mover, redimensionar } from './secciones';
 import styles from './WhatsappBandeja.module.css';
 
 const PASO_TECLADO = 20;
@@ -80,9 +80,13 @@ export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
  * rest). Mouse or touch drag, or the arrow keys once focused; `contenedor` gives the page width for the limits.
  */
 export function SeccionesSeparadores({ secciones, onCambiar, contenedor }) {
-  const { orden, anchos } = secciones;
+  const { orden, anchos } = secciones; // `orden` holds only the sections shown
   const centro = orden.indexOf('conversacion');
   const total = () => contenedor.current?.clientWidth || Infinity;
+  const soltarArrastre = useRef(null); // ends the drag in progress, if any
+
+  // Leaving the page in the middle of a drag releases it.
+  useEffect(() => () => soltarArrastre.current?.(), []);
 
   return orden.map((clave, i) => {
     if (clave === 'conversacion') return null;
@@ -91,21 +95,27 @@ export function SeccionesSeparadores({ secciones, onCambiar, contenedor }) {
       ? orden.slice(0, i + 1).reduce((s, k) => s + anchos[k], 0)
       : orden.slice(i).reduce((s, k) => s + anchos[k], 0);
     const signo = izquierda ? 1 : -1;
-    const ancho = (valor) => onCambiar((s) => redimensionar(s, clave, valor, total()));
+    const ancho = (valor) => onCambiar((s) => redimensionar(s, clave, valor, total(), orden));
 
     const alArrastrar = (e) => {
       e.preventDefault();
       const inicio = e.clientX;
       const desde = anchos[clave];
       const mover = (ev) => ancho(desde + signo * (ev.clientX - inicio));
+      // Released, cancelled (touch or pen taken over by the browser) or left: the handle lets go either way.
       const soltar = () => {
         window.removeEventListener('pointermove', mover);
         window.removeEventListener('pointerup', soltar);
+        window.removeEventListener('pointercancel', soltar);
         document.body.classList.remove(styles.arrastrando);
+        soltarArrastre.current = null;
       };
+      soltarArrastre.current?.();
+      soltarArrastre.current = soltar;
       document.body.classList.add(styles.arrastrando);
       window.addEventListener('pointermove', mover);
       window.addEventListener('pointerup', soltar);
+      window.addEventListener('pointercancel', soltar);
     };
 
     const alTeclear = (e) => {
@@ -123,7 +133,7 @@ export function SeccionesSeparadores({ secciones, onCambiar, contenedor }) {
         aria-label={`Ancho de ${NOMBRES[clave]}`}
         aria-valuenow={anchos[clave]}
         aria-valuemin={LIMITES[clave][0]}
-        aria-valuemax={LIMITES[clave][1]}
+        aria-valuemax={maximo(secciones, clave, total(), orden)}
         tabIndex={0}
         className={`${styles.separador} ${izquierda ? '' : styles.separadorDerecho}`}
         style={izquierda ? { left: `${borde}px` } : { right: `${borde}px` }}

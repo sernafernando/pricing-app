@@ -48,13 +48,17 @@ export function mover(s, clave, paso) {
   return { ...s, orden };
 }
 
-/** `s` with section `clave` (the list or the panel) `ancho` px wide, within its limits and leaving the conversation at
- * least CONVERSACION_MIN px of a `total` px wide page. */
-export function redimensionar(s, clave, ancho, total) {
-  if (!LIMITES[clave]) return s;
-  const otros = Object.keys(LIMITES).filter((k) => k !== clave).reduce((suma, k) => suma + s.anchos[k], 0);
+/** The widest section `clave` (the list or the panel) can be on a `total` px wide page: its own limit, leaving the
+ * conversation at least CONVERSACION_MIN px beside the other sections shown (`visibles`; a hidden panel takes no room). */
+export function maximo(s, clave, total, visibles = s.orden) {
   const [min, max] = LIMITES[clave];
-  const tope = Math.max(min, Math.min(max, total - otros - CONVERSACION_MIN));
-  const nuevo = acotar(ancho, [min, tope]);
+  const otros = visibles.filter((k) => k !== clave && LIMITES[k]).reduce((suma, k) => suma + s.anchos[k], 0);
+  return Math.max(min, Math.min(max, total - otros - CONVERSACION_MIN));
+}
+
+/** `s` with section `clave` (the list or the panel) `ancho` px wide, between its minimum and `maximo`. */
+export function redimensionar(s, clave, ancho, total, visibles = s.orden) {
+  if (!LIMITES[clave]) return s;
+  const nuevo = acotar(ancho, [LIMITES[clave][0], maximo(s, clave, total, visibles)]);
   return nuevo === s.anchos[clave] ? s : { ...s, anchos: { ...s.anchos, [clave]: nuevo } };
 }

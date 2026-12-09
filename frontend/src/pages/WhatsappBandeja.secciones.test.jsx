@@ -139,6 +139,37 @@ describe('WhatsApp inbox sections', () => {
     await waitFor(() => expect(ultimoGuardado().columns.widths).toEqual({ lista: 360, panel: 340 }));
   });
 
+  it("the list's separator announces its real maximum: the page width minus the conversation's 360 px", async () => {
+    const ancho = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    render(<WhatsappBandeja />);
+    const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
+    // No chat open, so the hidden panel does not count: 800 - 360 = 440.
+    for (let i = 0; i < 10; i += 1) fireEvent.keyDown(separador, { key: 'ArrowRight' });
+    expect(separador).toHaveAttribute('aria-valuemax', '440');
+    expect(separador).toHaveAttribute('aria-valuenow', '440');
+    expect(columnas()).toBe('440px minmax(0, 1fr)');
+    ancho.mockRestore();
+  });
+
+  it('a cancelled drag releases the handle: later pointer moves change nothing', async () => {
+    render(<WhatsappBandeja />);
+    const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
+    fireEvent.pointerDown(separador, { clientX: 320, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 340, pointerId: 1 });
+    fireEvent.pointerCancel(window, { pointerId: 1 });
+    expect(document.body.className).not.toMatch(/arrastrando/);
+    fireEvent.pointerMove(window, { clientX: 420, pointerId: 1 });
+    expect(columnas()).toBe('340px minmax(0, 1fr)');
+  });
+
+  it('leaving the page in the middle of a drag releases the handle', async () => {
+    const { unmount } = render(<WhatsappBandeja />);
+    const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
+    fireEvent.pointerDown(separador, { clientX: 320, pointerId: 1 });
+    unmount();
+    expect(document.body.className).not.toMatch(/arrastrando/);
+  });
+
   it('resizes the panel by dragging its separator, once a chat is open', async () => {
     const user = userEvent.setup();
     abrirUnChat();
