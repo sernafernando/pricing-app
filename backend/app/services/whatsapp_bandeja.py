@@ -221,15 +221,15 @@ def listar_chats(
     desde = _desde(con_ultimo=False)  # counting needs no last message
 
     en_linea = [visible(lector, ahora)] + ([P.id == phone_id] if phone_id else [])
+    # Every filter, plus "míos" that wait for an answer (Inicio's "Mis pendientes"; not a filter of its own).
+    contados = {**condiciones, "mios_sin_responder": and_(condiciones["mios"], condiciones["sin_responder"])}
     conteos_row = db.execute(
-        desde(select(func.count(C.id), *(func.sum(case((c, 1), else_=0)) for c in condiciones.values()))).where(
-            *en_linea
-        )
+        desde(select(func.count(C.id), *(func.sum(case((c, 1), else_=0)) for c in contados.values()))).where(*en_linea)
     ).one()
     conteos: Dict[str, Optional[int]] = {"todos": conteos_row[0]}
-    conteos.update({k: int(v or 0) for k, v in zip(condiciones, conteos_row[1:])})
+    conteos.update({k: int(v or 0) for k, v in zip(contados, conteos_row[1:])})
     if not sm_usuario and not conteos["mios"]:  # no GBP vendedor and nothing handed off to him
-        conteos["mios"] = None
+        conteos["mios"] = conteos["mios_sin_responder"] = None
 
     filtros = list(en_linea)
     if filtro:

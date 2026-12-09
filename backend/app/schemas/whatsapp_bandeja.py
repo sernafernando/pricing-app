@@ -54,6 +54,8 @@ class ConteosOut(BaseModel):
     todos: int
     mios: Optional[int] = None
     sin_responder: int
+    # "Míos" that are also "sin responder" (Inicio's "Mis pendientes"); None exactly when `mios` is.
+    mios_sin_responder: Optional[int] = None
     por_vincular: int
     internos: int
 

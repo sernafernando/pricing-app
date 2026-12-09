@@ -134,7 +134,14 @@ def test_inbox_list_on_postgres(db):
     )
     assert [i.chat_id for i in items] == [pend.id, dos.id, uno.id, interno.id]
     assert total == 4
-    assert conteos == {"todos": 4, "mios": 2, "sin_responder": 1, "por_vincular": 1, "internos": 1}
+    assert conteos == {
+        "todos": 4,
+        "mios": 2,
+        "sin_responder": 1,
+        "mios_sin_responder": 0,
+        "por_vincular": 1,
+        "internos": 1,
+    }
     assert [x.linea for x in lineas] == ["Ventas general", "Beto"]
     por_id = {i.chat_id: i for i in items}
     assert (por_id[uno.id].vendedor.fuente, por_id[uno.id].vendedor.nombre) == ("gbp", "ANA VENTAS")
@@ -147,6 +154,14 @@ def test_inbox_list_on_postgres(db):
         db, phone_id=None, filtro="mios", q="dos", lector=BETO, limit=50, offset=0, ahora=AHORA
     )
     assert [i.chat_id for i in mios] == [dos.id]  # the linked customer's name, within "míos"
+
+    # Inicio "Mis pendientes": chats both "míos" and "sin responder"; None for a user with no GBP vendedor, like `mios`.
+    dos.last_outbound_at = None
+    db.commit()
+    conteos = wb.listar_chats(db, phone_id=None, filtro=None, q=None, lector=BETO, limit=50, offset=0, ahora=AHORA)[2]
+    assert (conteos["sin_responder"], conteos["mios_sin_responder"]) == (2, 1)
+    conteos = wb.listar_chats(db, phone_id=None, filtro=None, q=None, lector=OTRO, limit=50, offset=0, ahora=AHORA)[2]
+    assert conteos["mios"] is None and conteos["mios_sin_responder"] is None
 
     # B2: the chat detail (its other chats) and the message pages with the (ts, id) cursor, on Postgres.
     actual, otros = wb.chat(db, uno.id, BETO, ahora=AHORA)
