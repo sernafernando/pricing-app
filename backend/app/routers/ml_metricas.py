@@ -1472,11 +1472,12 @@ def get_board_clientes(
     vendedor is the GBP vendedor linked to the user in Admin > Usuarios)."""
     if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
-    tp_solo = _tp_solo_of(tp_solo, db, current_user)
-    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     can_see_margin = _can_see_margin(db, current_user, "fuera")
     f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
-    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+    # Por fuera lines only: scoped by seller (`_alcance_vendedor`, in `f`) and figure permissions, NEVER by the
+    # user's PM brands (owner L-new2 09/12, metricas-vendedor-scope: "los vendedores no debería necesitar el permiso
+    # de marca para ver métricas por fuera"). `tplink.solo` never gets here (`_fuera_gate`).
+    with board.Board(db, f, scope_pairs=None) as b:
         rows, desde, cf = b.fuera_por_cliente()
     fichas = _ficha_clientes(db, [r.codigo for r in rows])
     datos = cliente_contacto.datos_clientes(db, fichas)
@@ -1525,10 +1526,9 @@ def get_board_cliente_compras(
     figures negative. No cost or margin. It reads the por fuera lines only (canal=fuera, or todo); 422 with canal=ml."""
     if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
-    tp_solo = _tp_solo_of(tp_solo, db, current_user)
-    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
-    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+    # As /board/clientes: seller scope (in `f`), never the user's PM brands (owner L-new2 09/12).
+    with board.Board(db, f, scope_pairs=None) as b:
         compras = b.fuera_compras_cliente(cliente)
 
     def total(compra: board.CompraCliente, name: str) -> float:
