@@ -107,3 +107,51 @@ def test_out_of_range_paging_is_a_422(client, admin_auth_headers, params):
 
 def test_needs_a_logged_in_user(client):
     assert client.get(URL.format(4509)).status_code in (401, 403)
+
+
+# `auditoria.item_id` is shared: customers, WhatsApp chats and internal numbers and users write their own ids there.
+OTRA_ENTIDAD = [
+    TipoAccion.WHATSAPP_INTERNO_AGREGADO,
+    TipoAccion.WHATSAPP_CHAT_ESTADO,
+    TipoAccion.CLIENTE_CONTACTO_AGREGADO,
+    TipoAccion.LLAMADA_ESCUCHADA,
+    TipoAccion.USUARIO_VENDEDOR_VINCULADO,
+]
+
+
+@pytest.fixture()
+def filas_otra_entidad(db, admin_user):
+    """Rows of other entities whose id happens to be 4509, newer than every product row."""
+    rows = [
+        Auditoria(
+            item_id=4509,
+            usuario_id=admin_user.id,
+            tipo_accion=tipo,
+            valores_nuevos={"etiqueta": "Adri", "telefono": "5491100000000"},
+            fecha=INICIO + timedelta(days=1, hours=i),
+        )
+        for i, tipo in enumerate(OTRA_ENTIDAD)
+    ]
+    db.add_all(rows)
+    db.flush()
+    return rows
+
+
+def test_rows_of_other_entities_with_the_same_id_are_not_the_products(
+    client, admin_auth_headers, filas, filas_otra_entidad
+):
+    todas = client.get(URL.format(4509), headers=admin_auth_headers)
+    pagina = client.get(URL.format(4509), headers=admin_auth_headers, params={"limit": 2})
+
+    assert todas.status_code == 200
+    assert "whatsapp_interno_agregado" not in _tipos(todas)
+    assert [r["valores_nuevos"] for r in todas.json()] == [f.valores_nuevos for f in reversed(filas[:6])]
+    assert _tipos(pagina) == ["envio_producto_eleccion", "pxq_precio_publicado"]
+
+
+def test_every_action_says_whether_its_item_id_is_a_product():
+    from app.models.auditoria import TIPOS_DE_OTRA_ENTIDAD, TIPOS_DE_PRODUCTO
+
+    assert TIPOS_DE_PRODUCTO.isdisjoint(TIPOS_DE_OTRA_ENTIDAD)
+    assert TIPOS_DE_PRODUCTO | TIPOS_DE_OTRA_ENTIDAD == set(TipoAccion)
+    assert set(OTRA_ENTIDAD) <= TIPOS_DE_OTRA_ENTIDAD
