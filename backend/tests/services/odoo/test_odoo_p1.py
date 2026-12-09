@@ -184,6 +184,32 @@ class TestRpc:
         with pytest.raises(OdooNoConfigurado):
             OdooRpc(URL, "")
 
+    def test_no_internal_ca_fails_closed_instead_of_trusting_the_system_store(self, tmp_path) -> None:
+        with pytest.raises(OdooNoConfigurado, match="ODOO_CA_BUNDLE is not set"):
+            OdooRpc(URL, "erp")
+        with pytest.raises(OdooNoConfigurado, match="cannot be loaded"):
+            OdooRpc(URL, "erp", ca_bundle=str(tmp_path / "missing-ca.pem"))
+        roto = tmp_path / "broken-ca.pem"
+        roto.write_text("not a certificate")
+        with pytest.raises(OdooNoConfigurado, match="cannot be loaded"):
+            OdooRpc(URL, "erp", ca_bundle=str(roto))
+
+    def test_a_non_object_error_is_odoo_no_responde(self, odoo: FakeOdoo) -> None:
+        odoo.responder = lambda payload: httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "error": "boom"})
+
+        with pytest.raises(rpc.OdooNoResponde):
+            rpc.cliente().execute_kw(Identidad(41, KEY_A), "res.users", "read", [[41]])
+
+    def test_an_unreadable_stored_key_is_no_key(
+        self, db, active_user, con_permiso, odoo: FakeOdoo, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE)
+        monkeypatch.setattr(settings, "ODOO_CREDENTIALS_KEYS", CLAVE_2)  # the old key was dropped
+
+        with pytest.raises(SinCredencialOdoo):
+            ejecutar(db, active_user, "calendar.event", "search_read", [[]])
+        assert odoo.llamadas == []
+
     def test_the_internal_ca_verifies_the_server(self, monkeypatch: pytest.MonkeyPatch) -> None:
         cafiles: list[Any] = []
         original = rpc.ssl.create_default_context

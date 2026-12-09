@@ -16,7 +16,7 @@ from typing import Any, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from app.core.secretos import cifrador_odoo
+from app.core.secretos import SecretoIlegible, cifrador_odoo
 from app.models.odoo_credencial import OdooCredencial
 from app.models.usuario import Usuario
 from app.services.odoo.rpc import Identidad, cliente
@@ -104,7 +104,14 @@ def _identidad(db: Session, usuario: Usuario) -> Identidad:
         vence = vence if vence.tzinfo else vence.replace(tzinfo=timezone.utc)
         if vence <= datetime.now(timezone.utc):
             raise SinCredencialOdoo("Odoo key expired")
-    return Identidad(fila.odoo_user_id, cifrador_odoo().descifrar(fila.key_cifrada))
+    try:
+        key = cifrador_odoo().descifrar(fila.key_cifrada)
+    except SecretoIlegible:
+        # e.g. the Fernet key that encrypted it was dropped: as good as no key (the sync re-issues it).
+        key = None
+    if key is None:
+        raise SinCredencialOdoo("Odoo key unreadable")
+    return Identidad(fila.odoo_user_id, key)
 
 
 def ejecutar(
