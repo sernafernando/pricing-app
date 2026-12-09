@@ -15,6 +15,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Iterator, Optional
 
+from unittest.mock import patch
+
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
@@ -37,6 +39,7 @@ from app.models.usuario import Usuario
 from app.models.vendedor_excluido import VendedorExcluido
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
+from app.services.permisos_service import PermisosService
 from tests.conftest import _patch_pg_types_for_sqlite, _restore_pristine_pg_types
 from tests.services.sell._schema import throwaway_schema
 
@@ -136,17 +139,19 @@ def _fuera(db: Session):
 
 
 def _tn(db: Session):
-    return obtener_rentabilidad_tienda_nube(
-        fecha_desde=DESDE,
-        fecha_hasta=HASTA,
-        marcas=None,
-        categorias=None,
-        subcategorias=None,
-        productos=None,
-        vendedores=None,
-        db=db,
-        current_user=_user(),
-    )
+    # a user who may see the ganancia (without `ventas_tn.ver_ganancia` it comes blank)
+    with patch.object(PermisosService, "tiene_permiso", return_value=True):
+        return obtener_rentabilidad_tienda_nube(
+            fecha_desde=DESDE,
+            fecha_hasta=HASTA,
+            marcas=None,
+            categorias=None,
+            subcategorias=None,
+            productos=None,
+            vendedores=None,
+            db=db,
+            current_user=_user(),
+        )
 
 
 def _card(response, nombre: str):

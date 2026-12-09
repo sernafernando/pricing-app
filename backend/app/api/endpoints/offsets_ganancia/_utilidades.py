@@ -10,9 +10,22 @@ from app.models.producto import ProductoERP
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
 from app.api.endpoints.rentabilidad_schemas import ProductoBusqueda
+from app.services.permisos_service import PermisosService
 from app.services.pm_scope import aplicar_filtro_marcas_pm
 
 router = APIRouter()
+
+# Who reads the product's cost in `/buscar-productos-erp` (metricas-vendedor-scope, 09/12): the cost permission and
+# the screens that read it: the cost editor (`ModalEditarCosto`: Dashboard por fuera, Operaciones por fuera), the
+# Tienda markups setup (`SetupMarkups`) and the manual remito of Envíos Flex (`ModalRemitoManual`, its unit price).
+# Everyone else (Publicaciones ML, the product picker of Operaciones por fuera) only looks products up.
+COSTO_ERP = (
+    "productos.ver_costos",
+    "ventas.editar_costo",
+    "ventas_fuera.subir_pdf",
+    "productos.gestionar_markups_tienda",
+    "documentos.imprimir",
+)
 
 
 @router.get("/tipo-cambio-hoy")
@@ -43,7 +56,7 @@ def buscar_productos_erp(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    """Busca productos en productos_erp por código o descripción, con costo actual"""
+    """Busca productos en productos_erp por código o descripción, con costo actual (solo con `COSTO_ERP`)."""
     query = """
     SELECT
         p.item_id,
@@ -59,6 +72,8 @@ def buscar_productos_erp(
     """
 
     result = db.execute(text(query), {"buscar": f"%{q}%"}).fetchall()
+    permisos = PermisosService(db)
+    ve_costo = any(permisos.tiene_permiso(current_user, codigo) for codigo in COSTO_ERP)
 
     return [
         {
@@ -66,8 +81,8 @@ def buscar_productos_erp(
             "codigo": r.codigo or str(r.item_id),
             "descripcion": r.descripcion or "",
             "marca": r.marca,
-            "costo_unitario": float(r.costo) if r.costo else None,
-            "moneda_costo": r.moneda_costo,
+            "costo_unitario": float(r.costo) if ve_costo and r.costo else None,
+            "moneda_costo": r.moneda_costo if ve_costo else None,
         }
         for r in result
     ]

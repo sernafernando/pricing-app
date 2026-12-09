@@ -4,22 +4,92 @@ Filtra específicamente por facturas de Tienda Nube (df_id 113, 114)
 Incluye comisión configurable desde pricing_constants
 """
 
+import functools
 from fastapi import APIRouter, Depends, Query
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text, and_, or_
-from typing import List, Optional
+from typing import Any, Callable, List, Optional
 from datetime import datetime, date
 from decimal import Decimal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.core.exceptions import ErrorCode, api_error
+from app.services.ml_daily_metrics import visibilidad as vis
+from app.services.permisos_service import PermisosService
 from app.services import ventas_costo_manual as costo_manual
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.ventas_fuera_gbp.listado import filas_listado
 from app.models.pricing_constants import PricingConstants
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
 
-router = APIRouter()
+# Tienda Nube's dashboard (`/dashboard-tienda-nube`, its only consumer): its screen's permission. Its cost, ganancia
+# and markups only with `ventas_tn.ver_ganancia`, blank otherwise (`_sin_costo`): MARKETING opens the dashboard
+# without it (metricas-vendedor-scope, 09/12).
+VER_DASHBOARD_TN = "ventas_tn.ver_dashboard"
+VER_GANANCIA_TN = "ventas_tn.ver_ganancia"
+# Its writes (a sale's brand, category, customer... as an override or on the metric, its payment method): their own
+# permission; a manual cost alone keeps asking `ventas.editar_costo` only (`costo_manual`).
+EDITAR_OVERRIDES_TN = "ventas_tn.editar_overrides"
+_CAMPOS_SIN_COSTO = (
+    "codigo",
+    "descripcion",
+    "marca",
+    "categoria",
+    "subcategoria",
+    "cliente",
+    "cantidad",
+    "precio_unitario",
+)
+COSTO_TN = frozenset(
+    {
+        "costo_unitario",
+        "costo_pesos_sin_iva",
+        "costo_total",
+        "ganancia",
+        "ganancia_total",
+        "markup",
+        "markup_porcentaje",
+        "markup_promedio",
+    }
+)
+router = APIRouter(dependencies=[Depends(require_permiso(VER_DASHBOARD_TN))])
+
+
+def _exigir_editar_overrides(db: Session, usuario: Any, cambio: Any) -> None:
+    """403 (INSUFFICIENT_PERMISSIONS, like `require_permiso`) without `ventas_tn.editar_overrides`, unless `cambio` (a
+    request or a stored override) is a manual cost alone, which only `ventas.editar_costo` guards."""
+    solo_costo = getattr(cambio, "costo_unitario", None) is not None and all(
+        getattr(cambio, campo, None) is None for campo in _CAMPOS_SIN_COSTO
+    )
+    if not solo_costo and not PermisosService(db).tiene_permiso(usuario, EDITAR_OVERRIDES_TN):
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Permiso requerido: {EDITAR_OVERRIDES_TN}")
+
+
+def _sin_costo(modelo: Any = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """The endpoint's answer with every `COSTO_TN` figure blanked (`visibilidad.ocultar`) for a caller without
+    `ventas_tn.ver_ganancia`. The blanked answer skips FastAPI's response model, so it goes through `modelo` (the
+    route's `response_model`) first: no field the model drops ever leaks. The endpoint takes `db` and `current_user`
+    by keyword, as FastAPI calls it."""
+    adaptador = TypeAdapter(modelo) if modelo is not None else None
+
+    def decorar(endpoint: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(endpoint)
+        def con_permiso(*args: Any, **kwargs: Any) -> Any:
+            respuesta = endpoint(*args, **kwargs)
+            if PermisosService(kwargs["db"]).tiene_permiso(kwargs["current_user"], VER_GANANCIA_TN):
+                return respuesta
+            if adaptador is not None:
+                respuesta = adaptador.dump_python(
+                    adaptador.validate_python(respuesta, from_attributes=True), mode="json"
+                )
+            return JSONResponse(vis.ocultar(jsonable_encoder(respuesta), COSTO_TN))
+
+        return con_permiso
+
+    return decorar
 
 
 def get_comision_tienda_nube(db: Session, fecha: date = None) -> float:
@@ -355,6 +425,7 @@ def get_ventas_tienda_nube_query():
 
 
 @router.get("/ventas-tienda-nube", response_model=List[VentaTiendaNubeResponse])
+@_sin_costo(List[VentaTiendaNubeResponse])
 def get_ventas_tienda_nube(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -420,6 +491,7 @@ def get_ventas_tienda_nube(
 
 
 @router.get("/ventas-tienda-nube/stats")
+@_sin_costo()
 def get_ventas_tienda_nube_stats(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -589,6 +661,7 @@ def get_ventas_tienda_nube_stats(
 
 
 @router.get("/ventas-tienda-nube/operaciones", response_model=List[OperacionTiendaNubeResponse])
+@_sin_costo(List[OperacionTiendaNubeResponse])
 def get_operaciones_tn_desde_metricas(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -758,6 +831,7 @@ def get_operaciones_tn_count(
 
 
 @router.get("/ventas-tienda-nube/por-marca", response_model=List[VentaTiendaNubePorMarcaResponse])
+@_sin_costo(List[VentaTiendaNubePorMarcaResponse])
 def get_ventas_tienda_nube_por_marca(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -832,6 +906,7 @@ def get_ventas_tienda_nube_por_marca(
 
 
 @router.get("/ventas-tienda-nube/top-productos")
+@_sin_costo()
 def get_top_productos_tienda_nube(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -904,6 +979,7 @@ def get_top_productos_tienda_nube(
 
 
 @router.get("/ventas-tienda-nube/por-categoria")
+@_sin_costo()
 def get_ventas_tienda_nube_por_categoria(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -952,6 +1028,7 @@ def get_ventas_tienda_nube_por_categoria(
 
 
 @router.get("/ventas-tienda-nube/por-subcategoria")
+@_sin_costo()
 def get_ventas_tienda_nube_por_subcategoria(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -1083,6 +1160,7 @@ def _aplicar_costo_metrica_tn(db: Session, metrica, costo: float, usuario_id: in
 
 
 @router.put("/ventas-tienda-nube/metricas/{metrica_id}/costo")
+@_sin_costo()
 def actualizar_costo_operacion_tn(
     metrica_id: int,
     request: ActualizarCostoTNRequest,
@@ -1119,6 +1197,7 @@ def actualizar_costo_operacion_tn(
 
 
 @router.patch("/ventas-tienda-nube/metricas/{metrica_id}")
+@_sin_costo()
 def actualizar_metrica_tn(
     metrica_id: int,
     request: ActualizarMetricaTNRequest,
@@ -1129,13 +1208,15 @@ def actualizar_metrica_tn(
     Actualiza campos de una métrica de venta de Tienda Nube.
     Permite actualizar: costo_unitario, marca, categoria, subcategoria, descripcion, codigo.
     Si se actualiza el costo, recalcula automáticamente: costo_total, ganancia, markup_porcentaje; el costo requiere
-    `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
+    `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción. Los demás campos requieren
+    `ventas_tn.editar_overrides`.
     """
     from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
     from fastapi import HTTPException
 
     if request.costo_unitario is not None:
         costo_manual.exigir_permiso(db, current_user)
+    _exigir_editar_overrides(db, current_user, request)
 
     metrica = db.query(VentaTiendaNubeMetrica).filter(VentaTiendaNubeMetrica.id == metrica_id).first()
 
@@ -1195,6 +1276,7 @@ def actualizar_metrica_tn(
 
 
 @router.get("/ventas-tienda-nube/metricas/{metrica_id}")
+@_sin_costo()
 def get_metrica_detalle_tn(
     metrica_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
 ):
@@ -1280,7 +1362,7 @@ def get_metodos_pago_tn(
     return {m.it_transaction: m.metodo_pago for m in metodos}
 
 
-@router.post("/ventas-tienda-nube/metodo-pago")
+@router.post("/ventas-tienda-nube/metodo-pago", dependencies=[Depends(require_permiso(EDITAR_OVERRIDES_TN))])
 def set_metodo_pago_tn(
     request: MetodoPagoRequest, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
 ):
@@ -1312,7 +1394,7 @@ def set_metodo_pago_tn(
     return {"success": True, "it_transaction": request.it_transaction, "metodo_pago": request.metodo_pago}
 
 
-@router.post("/ventas-tienda-nube/metodos-pago/bulk")
+@router.post("/ventas-tienda-nube/metodos-pago/bulk", dependencies=[Depends(require_permiso(EDITAR_OVERRIDES_TN))])
 def set_metodos_pago_bulk_tn(
     request: MetodoPagoBulkRequest, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
 ):
@@ -1481,6 +1563,7 @@ def get_jerarquia_productos_tn(db: Session = Depends(get_db), current_user: dict
 
 
 @router.get("/ventas-tienda-nube/overrides")
+@_sin_costo()
 def get_overrides_tn(
     from_date: str = Query(...),
     to_date: str = Query(...),
@@ -1535,12 +1618,14 @@ def set_override_tn(
     """
     Guarda o actualiza el override de datos para una venta TN.
     Usa UPSERT para manejar concurrencia cuando se hacen múltiples llamadas simultáneas.
-    Un costo requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
+    Un costo requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción; cualquier otro
+    campo, `ventas_tn.editar_overrides`.
     """
     from sqlalchemy.dialects.postgresql import insert
     from app.models.venta_override import VentaTiendaNubeOverride
 
     usuario_id = current_user.id if hasattr(current_user, "id") else None
+    _exigir_editar_overrides(db, current_user, request)
     costo_anterior = None
     if request.costo_unitario is not None:
         costo_manual.exigir_permiso(db, current_user)
@@ -1610,7 +1695,7 @@ def delete_override_tn(
     current_user: dict = Depends(get_current_user),
 ):
     """Elimina un override de venta TN. Si tenía un costo manual, requiere `ventas.editar_costo` y deja una fila en
-    `auditoria` en la misma transacción."""
+    `auditoria` en la misma transacción; si tenía otros campos, `ventas_tn.editar_overrides`."""
     from app.models.venta_override import VentaTiendaNubeOverride
     from fastapi import HTTPException
 
@@ -1624,6 +1709,7 @@ def delete_override_tn(
     if not override:
         raise HTTPException(status_code=404, detail="Override no encontrado")
 
+    _exigir_editar_overrides(db, current_user, override)
     if override.costo_unitario is not None:
         costo_manual.exigir_permiso(db, current_user)
         _auditar_override_tn(db, current_user.id, it_transaction, override.costo_unitario, None, motivo)
