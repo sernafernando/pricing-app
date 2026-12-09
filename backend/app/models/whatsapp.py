@@ -35,7 +35,9 @@ class WhatsappPhone(Base):
     sm_id = Column(Integer, nullable=True)
     # The line's owner (whatsapp-familiar-plan §1): the only user who sees its familiar chats. NULL = no owner.
     owner_usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True)
-    # Who last set the owner: an owner who appointed himself cannot adopt the marks he inherited.
+    # Who last set the owner: an owner who appointed himself cannot adopt the marks he inherited. Written and read by
+    # the line endpoints (whatsapp-familiar-plan F3, PR after this one); kept in this table's own migration so the
+    # chain gets no second familiar migration.
     owner_asignado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     active = Column(Boolean, nullable=False, server_default="true")
     reconciled_until = Column(DateTime(timezone=True), nullable=True)

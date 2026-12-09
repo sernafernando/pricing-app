@@ -98,7 +98,7 @@ def test_it_chains_on_the_previous_head_of_its_merge_order() -> None:
 
 # Columns a later migration adds to these tables (20261213_whatsapp_vinculos: a chat's customer link and state).
 _ADDED_LATER = {
-    "whatsapp_phones": {"owner_usuario_id", "owner_asignado_por"},  # 20270115/20270116_whatsapp_familiares*
+    "whatsapp_phones": {"owner_usuario_id", "owner_asignado_por"},  # 20270115_whatsapp_familiares
     "whatsapp_chats": {
         "cust_id",
         "link_source",
