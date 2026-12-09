@@ -1,6 +1,21 @@
+import { useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { usePermisos } from '../contexts/PermisosContext';
+import { useMenuPersonalStore } from '../store/menuPersonalStore';
+import { SCREENS } from '../registry/screenCatalog';
 import FullScreenLoader from './FullScreenLoader';
+
+/**
+ * Whether the user may still open the home page they chose (ODD menu-personal S3): it must be a screen of the app
+ * (query aside, e.g. `/metricas-ml?canal=fuera`) whose route permissions, any-of like App.jsx, the user holds; a
+ * screen without permissions is open to any logged-in user.
+ */
+function inicioPermitido(inicio, tienePermiso) {
+  if (!inicio) return false;
+  const screen = SCREENS.find((s) => s.path === inicio.split('?')[0]);
+  if (!screen) return false;
+  return screen.permisos.length === 0 || screen.permisos.some((codigo) => tienePermiso(codigo));
+}
 
 /**
  * Redirige al usuario a la primera página que tenga acceso
@@ -14,10 +29,22 @@ export default function SmartRedirect() {
   const { tienePermiso, loading, initialized } = usePermisos();
   // `permiso` may list several codes separated by commas: any of them grants the route.
   const puedeVer = (permiso) => permiso.split(',').some((codigo) => tienePermiso(codigo));
+  const inicio = useMenuPersonalStore((s) => s.inicio);
+  const menuCargado = useMenuPersonalStore((s) => s.cargado);
+  const cargarMenu = useMenuPersonalStore((s) => s.cargar);
 
-  // Esperar hasta que los permisos estén completamente cargados
-  if (loading || !initialized) {
+  useEffect(() => {
+    if (!menuCargado) cargarMenu();
+  }, [menuCargado, cargarMenu]);
+
+  // Esperar hasta que los permisos y el menú personal estén cargados
+  if (loading || !initialized || !menuCargado) {
     return <FullScreenLoader />;
+  }
+
+  // The home page the user chose in the sidebar, while they may still open it; otherwise the first permitted one.
+  if (inicioPermitido(inicio, tienePermiso)) {
+    return <Navigate to={inicio} replace />;
   }
 
   // Lista de rutas en orden de prioridad con sus permisos requeridos

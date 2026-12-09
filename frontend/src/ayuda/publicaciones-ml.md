@@ -62,7 +62,7 @@ Markup con sell out (las columnas **c/ SO**): en el grupo **Markup**, al lado de
 ### Ordenar columnas y guardar la vista
 
 - **Columnas** muestra cada columna con su casilla y, a la izquierda, una manija para arrastrarla. Arrastrá para cambiar el orden; la tabla se reordena al soltar. Con teclado: Tab hasta la manija, **espacio** para levantarla, flechas para moverla y **espacio** para soltarla (**Esc** cancela).
-- Los grupos (**Ventas**, **Markup**, **Resultado**, **Rotación**, **Stock**, **Precios**…) se mueven enteros con la manija de su nombre; sus columnas solo se reordenan dentro del grupo. La primera columna (**Publicación** o **Producto**) queda siempre primera.
+- Cada columna se mueve sola y a cualquier lugar, también fuera de su grupo (**Ventas**, **Markup**, **Resultado**, **Rotación**, **Stock**, **Precios**…): al lado de cada una, en gris, figura su grupo. Por ejemplo, **Stock total** puede ir justo después de **Publicación**. Si un grupo queda partido, su título se repite arriba de cada parte. La primera columna (**Publicación** o **Producto**) queda siempre primera y fija.
 - Lo que mostrás, ocultás y el orden quedan guardados **en tu usuario**, para cada vista por separado (**Producto**, **Publicaciones**, **Precios**, **Agrupado**, **Auditoría de stock**): al recargar o entrar desde otra PC ves la tabla como la dejaste. Si más adelante aparece una columna nueva, se suma en su lugar de siempre.
 - **Restablecer**, al pie de **Columnas**, vuelve la vista a sus columnas y su orden originales.
 

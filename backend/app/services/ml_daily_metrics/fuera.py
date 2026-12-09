@@ -58,7 +58,7 @@ from app.models.producto import ProductoERP
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.services.ml_daily_metrics.sales import BUSINESS_TZ, NO_PRODUCT, Range, _in_ranges
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE, LARGO_VENDEDOR_IMPRESO, RECARGO_CHEQUE
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR, es_descuento
+from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR, combo_desglosado, es_descuento
 
 CANALES = ("ml", "fuera", "todo")
 COSTOS = ("costo_d", "costo")
@@ -179,6 +179,8 @@ def _documents() -> Any:
             ).label("gross_vat"),
         )
         .select_from(LN.join(OP, OP.c.id == LN.c.operacion_id).outerjoin(p, p.c.item_id == LN.c.item_id))
+        # A combo whose document brings its breakdown is no sale (`combo_desglosado`, owner L19).
+        .where(~combo_desglosado(LN))
         .subquery("fuera_docs")
     )
 
