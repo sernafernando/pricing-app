@@ -18,6 +18,8 @@ from app.models.producto_precio_origen import upsert_origen_manual
 from app.models.auditoria_precio import AuditoriaPrecio
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.usuario import Usuario
+from app.services.costo_si.lote import FUENTE_COSTO_SI
+from app.services.permisos_service import PermisosService
 from app.services.pricing_calculator import (
     calcular_precio_producto,
     calcular_comision_ml_total,
@@ -25,6 +27,7 @@ from app.services.pricing_calculator import (
     calcular_markup_rebate,
     calcular_markup_oferta,
     costo_ars_actual,
+    costo_ars_y_fuente,
     costos_ars_actuales,
     markup_sobre_costo,
     pct,
@@ -54,6 +57,22 @@ PERMISOS_EDITAR_TIENDA = [
     "productos.editar_precio_cuotas",
 ]
 PERMISOS_EDITAR_PRODUCTOS_O_TIENDA = list(dict.fromkeys(PERMISOS_EDITAR_PRODUCTOS + PERMISOS_EDITAR_TIENDA))
+
+# The ERP list cost (and a cost in pesos that falls back to it) is shown only with this permission; costo SI and the
+# markups over it are for everyone (owner 09/12: "los vendedores deben ver el costo SI", #2519).
+VER_COSTOS = "productos.ver_costos"
+
+
+def _ve_costos(db: Session, user: Usuario) -> bool:
+    return PermisosService(db).tiene_permiso(user, VER_COSTOS)
+
+
+def _costo_expuesto(db: Session, user: Usuario, costo_ars: Optional[float], fuente: Optional[str]) -> Optional[float]:
+    """The cost in pesos a response may show: a costo SI cost always; the list-cost fallback (fuente 'lista') only
+    with `VER_COSTOS`, else None. The prices and markups are still computed with the real cost."""
+    if costo_ars is None or fuente == FUENTE_COSTO_SI or _ve_costos(db, user):
+        return costo_ars
+    return None
 
 
 def obtener_markup_adicional_cuotas(db: Session) -> float:
@@ -142,7 +161,7 @@ def calcular_por_markup(
         if not tipo_cambio:
             raise HTTPException(400, "No hay tipo de cambio disponible")
 
-    costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
+    costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
     costo_envio = resolver_costo_envio(db, producto)
 
     resultado = calcular_precio_producto(
@@ -160,6 +179,7 @@ def calcular_por_markup(
 
     if "error" in resultado:
         raise HTTPException(400, resultado["error"])
+    resultado["costo_ars"] = _costo_expuesto(db, current_user, resultado["costo_ars"], fuente)
 
     return {
         "modo": "por_markup",
@@ -201,7 +221,7 @@ def calcular_markup_get(
         if not tipo_cambio:
             raise HTTPException(400, "No hay tipo de cambio disponible")
 
-    costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
+    costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
     grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
     comision_base = obtener_comision_base(db, pricelist_id, grupo_id)
 
@@ -219,7 +239,7 @@ def calcular_markup_get(
         "item_code": producto.codigo,
         "descripcion": producto.descripcion,
         "precio": precio,
-        "costo_ars": redondear(costo_ars),
+        "costo_ars": _costo_expuesto(db, current_user, redondear(costo_ars), fuente),
         "tipo_cambio": tipo_cambio,
         "comision_base_pct": comision_base,
         "comision_total": round(comisiones["comision_total"], 2),
@@ -251,7 +271,7 @@ def variantes_envio(
         if not tipo_cambio:
             raise HTTPException(400, "No hay tipo de cambio disponible")
 
-    costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
+    costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
     if costo_ars is None:  # unknown cost (interfaz §7): no variant is priced from a made-up one
         raise HTTPException(400, SIN_COSTO_ERROR)
     resultado = calcular_variantes_envio(db, producto, precio, costo_ars, pricelist_actual=pricelist_id)
@@ -260,7 +280,7 @@ def variantes_envio(
         "codigo": producto.codigo,
         "descripcion": producto.descripcion,
         "precio": precio,
-        "costo_ars": redondear(costo_ars),
+        "costo_ars": _costo_expuesto(db, current_user, redondear(costo_ars), fuente),
         "tipo_cambio": tipo_cambio,
         **resultado,
     }
@@ -285,7 +305,7 @@ def calcular_por_precio(
             raise HTTPException(400, "No hay tipo de cambio disponible")
 
     # Convertir costo a pesos
-    costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
+    costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
     if costo_ars is None:  # unknown cost (interfaz §7): no markup to report, nor cuotas to price from it
         raise HTTPException(status_code=400, detail=SIN_COSTO_ERROR)
 
@@ -312,7 +332,7 @@ def calcular_por_precio(
         "item_id": request.item_id,
         "producto": {"descripcion": producto.descripcion, "marca": producto.marca, "categoria": producto.categoria},
         "precio_manual": request.precio_manual,
-        "costo_ars": redondear(costo_ars),
+        "costo_ars": _costo_expuesto(db, current_user, redondear(costo_ars), fuente),
         "tipo_cambio": tipo_cambio,
         "grupo_id": grupo_id,
         "pricelist_id": request.pricelist_id,
@@ -587,8 +607,11 @@ def calcular_precios_completos(
         if not tipo_cambio:
             raise HTTPException(400, "No hay tipo de cambio disponible")
 
-    costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
+    costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
     costo_envio = resolver_costo_envio(db, producto)
+    ve_costos = _ve_costos(db, current_user)
+    # The list-cost fallback is blanked in every result below without `VER_COSTOS`; the prices use the real cost.
+    costo_ars_expuesto = costo_ars if ve_costos or fuente == FUENTE_COSTO_SI else None
 
     resultado = {
         "item_id": request.item_id,
@@ -596,7 +619,7 @@ def calcular_precios_completos(
             "descripcion": producto.descripcion,
             "marca": producto.marca,
             "categoria": producto.categoria,
-            "costo": producto.costo,
+            "costo": producto.costo if ve_costos else None,  # the raw ERP list cost is never costo SI
             "moneda_costo": producto.moneda_costo,
         },
         "markup_objetivo": request.markup_objetivo,
@@ -619,6 +642,8 @@ def calcular_precios_completos(
 
     if "error" in clasica:
         raise HTTPException(400, clasica["error"])
+    if costo_ars_expuesto is None:
+        clasica["costo_ars"] = None
 
     resultado["clasica"] = clasica
 
@@ -647,6 +672,8 @@ def calcular_precios_completos(
         )
 
         if "error" not in calculo:
+            if costo_ars_expuesto is None:
+                calculo["costo_ars"] = None
             resultado["cuotas"][nombre_cuota] = calculo
 
     return resultado
@@ -718,7 +745,7 @@ def setear_precio_rapido(
         calcular_limpio,
     )
 
-    costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
+    costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
     grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
 
     # Seleccionar pricelist según lista_tipo
@@ -927,7 +954,7 @@ def setear_precio_rapido(
             "precio_pvp": precio,
             "markup_pvp": pct(markup),
             "limpio": round(limpio, 2),
-            "costo_ars": redondear(costo_ars),
+            "costo_ars": _costo_expuesto(db, current_user, redondear(costo_ars), fuente),
         }
     else:
         response = {
@@ -935,7 +962,7 @@ def setear_precio_rapido(
             "precio": precio,
             "markup": pct(markup),
             "limpio": round(limpio, 2),
-            "costo_ars": redondear(costo_ars),
+            "costo_ars": _costo_expuesto(db, current_user, redondear(costo_ars), fuente),
             "precio_rebate": round(precio_rebate, 2) if precio_rebate else None,
             "precio_web_transferencia": float(pricing.precio_web_transferencia)
             if pricing.precio_web_transferencia
@@ -1253,7 +1280,7 @@ def setear_precio_cuota(
         tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
 
     # Calcular markup del precio ingresado
-    costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
+    costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
     grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
     comision_base = obtener_comision_base(db, pricelist_id, grupo_id)
 
@@ -1312,7 +1339,7 @@ def setear_precio_cuota(
         campo_precio: precio,
         campo_markup: markup_porcentaje,
         "limpio": round(limpio, 2),
-        "costo_ars": redondear(costo_ars),
+        "costo_ars": _costo_expuesto(db, current_user, redondear(costo_ars), fuente),
     }
 
 

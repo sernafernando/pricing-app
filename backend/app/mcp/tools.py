@@ -64,6 +64,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     ),
     "/api/pxq/{item_id}/live": "live call to the ml-webhook proxy on every request (inventario §3.1 rule 3)",
     "/api/extension/ml-sidepanel/descargar": "zip file of the Chrome extension, not data",
+    "/api/productos/tienda/find": "row positions for the screen's in-table find (UI navigation); same rows as the Tienda list",
     "/api/extension/ml-sidepanel/version": "extension update check (manifest version), not data",
     "/api/asignaciones/mis-asignaciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/gestion-full/envios/{inbound_id}/export/ops": "file export",
@@ -184,6 +185,14 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Publicaciones ML, vista Auditoría de stock: stock ERP and Full valued in USD and ARS, rows and KPIs; rows "
         "per brand, category or product (`nivel`, drill with `grupo_marca` / `grupo_categoria`), sales, coverage "
         "and rotation split into ERP and Full.",
+    ),
+    ToolSpec(
+        "pubml_rotacion",
+        "/api/ml-publications/view/rotacion",
+        "Rotación de productos",
+        "The Auditoría de stock's rotation figures of the products in `item_ids` (comma-separated, up to 500): "
+        "Días de cobertura, Rotación (veces) and Stock promedio of the whole product (ERP + Full stock, ML sales "
+        "of the last 30 days up to today). Needs ml_metricas.ver.",
     ),
     ToolSpec(
         "pubml_mejores_ofertas_count",

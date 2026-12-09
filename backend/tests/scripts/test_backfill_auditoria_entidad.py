@@ -65,4 +65,4 @@ def test_apply_moves_the_entity_id_out_of_item_id_and_a_second_run_moves_nothing
 
 def test_every_other_entity_action_names_its_entity():
     assert set(ENTIDAD_POR_TIPO) == TIPOS_DE_OTRA_ENTIDAD
-    assert set(ENTIDAD_POR_TIPO.values()) == {"cliente", "whatsapp_chat", "whatsapp_interno", "usuario"}
+    assert set(ENTIDAD_POR_TIPO.values()) == {"cliente", "whatsapp_chat", "whatsapp_interno", "usuario", "tn_producto"}

@@ -1,6 +1,6 @@
 import logging
 import math
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from app.models.tipo_cambio import TipoCambio
 from app.models.comision_config import SubcategoriaGrupo, ComisionListaGrupo
 from app.models.comision_versionada import ComisionVersion, ComisionBase, ComisionAdicionalCuota
@@ -87,8 +87,11 @@ def moneda_de(raw: object) -> str:
     return texto or "ARS"
 
 
-def convertir_a_pesos(costo: float, moneda: str, tipo_cambio: Optional[float]) -> float:
-    """Convierte costo a pesos argentinos (la moneda normalizada con `moneda_de`)."""
+def convertir_a_pesos(costo: Optional[float], moneda: str, tipo_cambio: Optional[float]) -> Optional[float]:
+    """Convierte costo a pesos argentinos (la moneda normalizada con `moneda_de`). An unknown cost (None) stays unknown,
+    never 0 (owner rule)."""
+    if costo is None:
+        return None
     if moneda_de(moneda) == "ARS":
         return costo
     if tipo_cambio:
@@ -128,6 +131,18 @@ def costos_ars_de(costos) -> Dict[int, Optional[float]]:
 def costo_ars_actual(db: Session, item_id: int, tipo_cambio: Optional[float] = None) -> Optional[float]:
     """`costos_ars_actuales` for one product (None when unknown)."""
     return costos_ars_actuales(db, [item_id], tipo_cambio).get(item_id)
+
+
+def costo_ars_y_fuente(
+    db: Session, item_id: int, tipo_cambio: Optional[float] = None
+) -> Tuple[Optional[float], Optional[str]]:
+    """`costo_ars_actual` plus where it came from, in the same single read: `lote.FUENTE_COSTO_SI` (a costo SI step),
+    `lote.FUENTE_LISTA` (the ERP list-cost fallback; a combo with any component on it) or None (unknown)."""
+    from app.services.costo_si import lote
+
+    costos = lote.actuales(db, [item_id], tipo_cambio=tipo_cambio)
+    costo = costos.get(item_id)
+    return costos_ars_de(costos).get(item_id), costo.fuente if costo is not None else None
 
 
 def markup_sobre_costo(limpio: float, costo_ars: Optional[float]) -> Optional[float]:

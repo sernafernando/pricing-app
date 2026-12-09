@@ -160,8 +160,10 @@ function Condicion({ row }) {
 
 /** Every column of the view; the first (Cliente) is always shown and pinned. */
 function columnas({ costo, conIva, desde, conFicha }) {
-  const numero = (key, header, render, sortValue) => ({ key, header, sortable: true, align: 'right', fit: true, render, sortValue });
-  const dato = (key, header, render = (row) => texto(row[key])) => ({ key, header, sortable: true, fit: true, render });
+  // A `width` is the least a fit column takes: with one on every column the table is the sum of its columns from the
+  // first paint, not full width until the browser has measured them.
+  const numero = (key, header, render, sortValue) => ({ key, header, sortable: true, align: 'right', fit: true, width: 72, render, sortValue });
+  const dato = (key, header, render = (row) => texto(row[key])) => ({ key, header, sortable: true, fit: true, width: 96, render });
   return [
     {
       key: 'nombre',

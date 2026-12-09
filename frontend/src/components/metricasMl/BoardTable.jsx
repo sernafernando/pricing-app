@@ -15,7 +15,7 @@ import {
   publicationDescriptor,
   weeklySums,
 } from '../../utils/metricasMlFormat';
-import { COLUMN_GROUPS } from './metricasMlColumns';
+import { COLUMN_GROUPS, VENTANA_ROTACION_CELDA } from './metricasMlColumns';
 import { LEVEL_LABELS, LEVEL_NOUNS, nodeId } from '../../utils/metricasMlLevels';
 import { ADS_ROW_BADGES, adsRowKind } from '../../utils/metricasMlAds';
 import { tpCellState, tpIncompleteTitle } from '../../utils/metricasMlTp';
@@ -25,6 +25,8 @@ import { useVirtualRows } from '../kit/useVirtualRows';
 import { ResizeGrip } from '../kit/TableShell';
 import CostoSiCell from '../CostoSiCell';
 import { formatAmount } from '../../utils/ventasMlFormat';
+import { CoverageCell, RotationCell } from '../publicacionesMl/auditoria/rotationCells';
+import { productoDeFila } from './useBoardRotacion';
 import styles from './BoardTable.module.css';
 
 const rowKey = (row) => row.key;
@@ -383,6 +385,12 @@ function headerGroups(columns) {
   }));
 }
 
+/** A leaf header's tooltip: its whole text (a narrowed column cuts it), then its explanation when it has one. */
+function headerTitle(col) {
+  const header = typeof col.header === 'string' ? col.header : '';
+  return [header, col.title].filter(Boolean).join(' — ') || undefined;
+}
+
 function renderCell(colId, row, ctx) {
   const { isSub } = ctx;
   switch (colId) {
@@ -498,6 +506,19 @@ function renderCell(colId, row, ctx) {
     case 'stock':
       // `productos_erp.stock` of the row's product; "—" when the ERP has none.
       return <StockCell value={row.stock} />;
+    // The Auditoría de stock's own figures of the row's product (metricas-rotacion L1); "—" for a group row, "sin
+    // producto", or a product without figures (not read yet, a kit, a failed read).
+    case 'cobertura':
+    case 'rotacion': {
+      const id = productoDeFila(row);
+      const ventas = id == null ? null : ctx.rotacion?.get(id);
+      if (!ventas) return <span className={styles.placeholder}>—</span>;
+      return colId === 'cobertura' ? (
+        <CoverageCell ventas={ventas} ventana={VENTANA_ROTACION_CELDA} />
+      ) : (
+        <RotationCell ventas={ventas} ventana={VENTANA_ROTACION_CELDA} />
+      );
+    }
     // Sell out (Costo SI T3 D1: the cost is costo SI, the sell out is added to the profit): null (dashes) when
     // the backend sends none, never a made-up zero. A figure that does not apply to the row (no sold line with a
     // sell out) is left empty so it does not add noise.
@@ -550,6 +571,8 @@ const NUMERIC = new Set([
   'markup_range',
   'ageing',
   'stock',
+  'cobertura',
+  'rotacion',
 ]);
 const CENTERED = new Set(['units_trend', 'markup_trend']);
 
@@ -584,6 +607,7 @@ export default function BoardTable({
   columnWidths = {},
   onColumnResize,
   markedKey,
+  rotacion,
 }) {
   // "Todos" (filas-sin-limite S3): past `virtualizeFrom` rows only the rows in view are in the DOM, each board row
   // with what it opened into in its own measured `<tbody>`. With `scrollerRef` (the page's `.tableScroll`) the
@@ -605,7 +629,7 @@ export default function BoardTable({
     const lastId = group.columns.at(-1).id;
     edges.set(lastId, { ...(edges.get(lastId) || {}), end: true, soon: group.soon });
   }
-  const ctxBase = { groupBy, canSeeMargin, now };
+  const ctxBase = { groupBy, canSeeMargin, now, rotacion };
   // A width the user gave a column (L60, px) holds every cell of it, over the CSS widths; without one the column
   // keeps its own. `columns[].resizable` columns get the header grip (`onColumnResize(id, px | null)`).
   const sizeOf = (colId) => {
@@ -702,9 +726,15 @@ export default function BoardTable({
               className={`${group.product ? styles.colProducto : styles.groupHead} ${group.soon ? styles.soonHead : ''}`}
               // Over the product column alone it carries the CSS widths too: a hand width must hold it as well.
               style={group.product && group.columns.length === 1 ? sizeOf('producto') : undefined}
+              // Cut with "…" only when its columns are narrower than it: the whole label stays in the tooltip.
+              title={group.label || undefined}
             >
-              {group.label}
-              {group.soon && <span className={styles.soonBadge}>Próximamente</span>}
+              {group.label && (
+                <span className={styles.groupLabel}>
+                  {group.label}
+                  {group.soon && <span className={styles.soonBadge}>Próximamente</span>}
+                </span>
+              )}
             </th>
           ))}
         </tr>
@@ -719,14 +749,15 @@ export default function BoardTable({
                 scope="col"
                 className={colClass(col)}
                 style={sizeOf(col.id)}
-                title={col.title}
+                // A column at its minimum cuts its label with "…": the tooltip says it whole, then what it means.
+                title={headerTitle(col)}
                 // The grip is inside the header: its own name must not become the column's.
                 aria-label={grip && typeof col.header === 'string' ? col.header : undefined}
                 aria-sort={active ? (sortDesc ? 'descending' : 'ascending') : undefined}
               >
                 {sortKey ? (
                   <button type="button" className={styles.sortButton} onClick={() => onSort(sortKey)}>
-                    {col.header}
+                    <span className={styles.headLabel}>{col.header}</span>
                     {active &&
                       (sortDesc ? (
                         <ArrowDown size={11} className={styles.sortArrow} aria-hidden="true" />
@@ -735,7 +766,7 @@ export default function BoardTable({
                       ))}
                   </button>
                 ) : (
-                  col.header
+                  <span className={styles.headLabel}>{col.header}</span>
                 )}
                 {grip && <ResizeGrip column={{ ...col, key: col.id }} onResize={onColumnResize} />}
               </th>

@@ -176,6 +176,10 @@ UI_FILTERS: dict[str, ToolFilters] = {
         ),
         has_tienda=True,
     ),
+    "pubml_rotacion": ToolFilters(
+        "Métricas ML › columnas Cobertura / Veces 30D a hoy",
+        other={"item_ids": "the products of the rows on screen, not a filter: the board asks for the rows it shows"},
+    ),
     "pubml_mejores_ofertas_count": ToolFilters("Publicaciones ML › badge mejores ofertas (tienda fija del servidor)"),
     "pubml_mejores_ofertas_por_pm": ToolFilters("Publicaciones ML › mejores ofertas por PM (tienda fija del servidor)"),
     "pubml_item": ToolFilters("Publicaciones ML › panel de la publicación", (("Publicación", "item_id"),)),
