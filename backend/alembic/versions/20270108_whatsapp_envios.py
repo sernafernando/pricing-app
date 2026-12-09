@@ -50,8 +50,13 @@ def upgrade() -> None:
         sa.CheckConstraint("estado IN ('pendiente', 'enviado', 'error', 'incierto')", name="ck_whatsapp_envios_estado"),
     )
     op.create_index("ix_whatsapp_envios_chat_id", "whatsapp_envios", ["chat_id"])
+    # Looked up by the sent message (enviado_por, the reconcile, the WAHA webhook).
+    op.create_index("ix_whatsapp_envios_waha_id", "whatsapp_envios", ["waha_id"])
+    op.create_index("ix_whatsapp_envios_mensaje_id", "whatsapp_envios", ["mensaje_id"])
 
 
 def downgrade() -> None:
+    op.drop_index("ix_whatsapp_envios_mensaje_id", table_name="whatsapp_envios")
+    op.drop_index("ix_whatsapp_envios_waha_id", table_name="whatsapp_envios")
     op.drop_index("ix_whatsapp_envios_chat_id", table_name="whatsapp_envios")
     op.drop_table("whatsapp_envios")
