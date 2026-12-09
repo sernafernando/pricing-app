@@ -10,7 +10,8 @@ import pytest
 
 from app.routers import ml_publications_view
 from tests.routers.test_ml_publications_links import grant
-from tests.routers.test_ml_publications_view import VER
+from tests.routers.test_ml_publications_view import GANANCIA, VER
+from tests.routers.test_ml_publications_view_kpis import METRICAS
 from tests.routers.test_ml_publications_view_export import ITEMS, PRODUCTS, listed, sold  # noqa: F401
 from tests.routers.test_ml_publications_view_kpis import pg, view_pg  # noqa: F401
 from tests.services.ml_publications.conftest import mlpub_pg  # noqa: F401
@@ -95,3 +96,27 @@ class TestProductsFind:
 
     def test_without_ver_is_403(self, client, pg, db, rol_ventas, auth_headers):
         assert client.get(PRODUCTS_FIND, headers=auth_headers, params={"find": "x"}).status_code == 403
+
+
+class TestLimitedPermissions:
+    """The finds keep the lists' own permission checks: what the list refuses to sort by, the find refuses too."""
+
+    @pytest.mark.parametrize(("url", "orden"), [(ITEMS_FIND, "markup"), (PRODUCTS_FIND, "markup_30d")])
+    def test_a_margin_sort_without_ver_ganancia_is_403(
+        self, client, sold, db, rol_admin, admin_auth_headers, url, orden
+    ):
+        grant(db, rol_admin, VER, METRICAS)
+
+        response = client.get(url, headers=admin_auth_headers, params={"find": "router", "orden": orden})
+
+        assert response.status_code == 403
+        assert GANANCIA in response.json()["error"]["message"]
+
+    @pytest.mark.parametrize("url", [ITEMS_FIND, PRODUCTS_FIND])
+    def test_a_metric_sort_without_ml_metricas_ver_is_403(self, client, sold, db, rol_admin, admin_auth_headers, url):
+        grant(db, rol_admin, VER, GANANCIA)
+
+        response = client.get(url, headers=admin_auth_headers, params={"find": "router", "orden": "facturado_30d"})
+
+        assert response.status_code == 403
+        assert METRICAS in response.json()["error"]["message"]
