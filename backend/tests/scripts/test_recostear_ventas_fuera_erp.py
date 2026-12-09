@@ -150,3 +150,57 @@ def test_restaurar_refuses_a_backup_option_too(monkeypatch: pytest.MonkeyPatch, 
 
     with pytest.raises(SystemExit):
         script.main(["--restaurar", str(tmp_path / "b.json"), "--backup", str(tmp_path / "c.json")])
+
+
+def test_envios_dry_run_recomputes_only_the_shipping_lines_and_reports_the_carrier_cost(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Owner 09/12: a TN shipping line costs what the carrier charges (`envios.costear_envios`). `--envios` reports
+    the changed lines and their cost before -> after AS IS (no Costo D factor), and how many end unknown (0)."""
+    pedidos = []
+
+    def costear_envios(db, desde=None, hasta=None, *, aplicar=False, respaldo=None):
+        pedidos.append((desde, hasta, aplicar))
+        return [_cambio("5500", "6000", "9000", item_id=2953), _cambio("795.75", "0", "5000", item_id=460)]
+
+    monkeypatch.setattr(script, "SessionLocal", _Sesion)
+    monkeypatch.setattr(script, "costear_envios", costear_envios)
+    monkeypatch.setattr(script, "recostear", lambda *a, **k: pytest.fail("--envios never runs the ERP recompute"))
+
+    script.main(["--envios", "--desde", "2026-11-01"])
+
+    assert pedidos == [(date(2026, 11, 1), None, False)]
+    salida = capsys.readouterr().out.splitlines()
+    assert salida == [
+        "lineas de envio que cambian: 2",
+        "costo de envio: 6,295.75 -> 6,000.00 (-295.75)",
+        "quedan sin costo (desconocido, 0): 1",
+        "dry run: nothing written",
+    ]
+
+
+def test_envios_aplicar_backs_up_the_same_changes_it_writes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture
+) -> None:
+    cambios = [_cambio("5500", "6000", "9000", item_id=2953)]
+
+    def costear_envios(db, desde=None, hasta=None, *, aplicar=False, respaldo=None):
+        assert aplicar
+        respaldo(cambios)
+        return cambios
+
+    monkeypatch.setattr(script, "SessionLocal", _Sesion)
+    monkeypatch.setattr(script, "costear_envios", costear_envios)
+    backup = tmp_path / "backup.json"
+
+    script.main(["--envios", "--aplicar", "--backup", str(backup)])
+
+    assert json.loads(backup.read_text()) == [{"id": 1, "precio_costo": "5500"}]
+    assert "written: 1 lines" in capsys.readouterr().out
+
+
+def test_envios_and_descuentos_do_not_go_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(script, "SessionLocal", lambda: pytest.fail("no session"))
+
+    with pytest.raises(SystemExit):
+        script.main(["--envios", "--descuentos"])

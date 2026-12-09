@@ -23,6 +23,7 @@ from __future__ import annotations
 import dataclasses
 import re
 
+import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -31,6 +32,7 @@ from typing import Any, Iterable, Optional, Sequence, Union
 
 from sqlalchemy import String, and_, case, cast, delete, exists, func, literal, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.marca_pm import MarcaPM
@@ -46,6 +48,7 @@ from app.models.venta_fuera_pdf import (
 )
 from app.services.ventas_fuera_gbp.vigencia import EMPRESA_GBP, ORIGEN_GBP, ORIGEN_PDF, VIVO_DESDE
 from app.services.ventas_fuera_pdf.costo_erp import combos_desglosados, costos_unitarios, precio_costo
+from app.services.ventas_fuera_pdf.envios import costear_envios
 from app.services.ventas_fuera_pdf.overrides import aplicar_en_carga
 from app.services.ventas_fuera_pdf.parser import (
     DocumentoDetallado,
@@ -55,11 +58,13 @@ from app.services.ventas_fuera_pdf.parser import (
     nombre_comprobante,
 )
 from app.services.ventas_fuera_pdf.resolucion import Resolucion, resolver
+from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
 CONDICION_CHEQUE = "CHEQUE"
 # GBP's financing surcharge on "CHEQUE 30 D" documents, and how far (in pesos) a surcharge may be from it.
 RECARGO_CHEQUE = Decimal("0.04")
 TOLERANCIA_RECARGO = Decimal("0.05")
+logger = logging.getLogger(__name__)
 CERO = Decimal("0")
 CENTAVO = Decimal("0.01")
 
@@ -308,6 +313,7 @@ def _crear_operaciones(
         {doc.clave: [_item(productos[(ln.codigo, ln.articulo[:255])]) for ln in doc.lineas] for doc in documentos},
     )
     por_doc: dict[tuple, list[VentaFueraOperacionLinea]] = {}
+    operaciones: list[VentaFueraOperacion] = []
     for doc in documentos:
         lineas = [
             VentaFueraOperacionLinea(
@@ -331,7 +337,7 @@ def _crear_operaciones(
             for i, linea in enumerate(doc.lineas, start=1)
         ]
         por_doc[doc.clave] = lineas
-        db.add(
+        operaciones.append(
             VentaFueraOperacion(
                 carga_id=carga_id,
                 empresa=detallada.empresa,
@@ -350,8 +356,21 @@ def _crear_operaciones(
                 lineas=lineas,
             )
         )
+    db.add_all(operaciones)
     aplicados, revisar = aplicar_en_carga(db, detallada.empresa, por_doc)
     db.flush()
+    # The TN shipping lines store their shipment's cost (`envios`), once the manual costs are applied. In a savepoint:
+    # if the resolver fails the load still goes through, those lines keep 0 (unknown) and `recostear_ventas_fuera_erp
+    # --envios` fills them later.
+    con_envio = [op.id for op in operaciones if any(ln.item_id in ENVIOS for ln in op.lineas)]
+    if con_envio:
+        try:
+            with db.begin_nested():
+                costear_envios(db, con_envio, aplicar=True, commit=False)
+        except SQLAlchemyError:
+            logger.warning(
+                "ventas por fuera: shipping cost not resolved on load; run recostear --envios", exc_info=True
+            )
     return reemplazados, perdidas, cambios, {"aplicados": aplicados, "revisar": revisar}
 
 

@@ -153,15 +153,15 @@ class TestOperacionesList:
         sin_costo = next(ln for ln in operacion["lineas"] if ln["codigo"] == OTRO)
         assert (sin_costo["costo"], sin_costo["total_gauss"], sin_costo["markup"]) == (0.0, None, None)
 
-    def test_shipping_keeps_the_stored_cost_rule_until_the_owner_decides(
-        self, engine: Engine, db: Session, documento: None
-    ) -> None:
+    def test_shipping_takes_its_stored_carrier_cost_as_is(self, engine: Engine, db: Session, documento: None) -> None:
+        """Owner 09/12: a shipping line's cost is what the carrier charges (`test_envio_costo_vpf_postgres`): its
+        stored cost, with no Costo D factor; it stays out of the discount rule."""
         _costos_viejos(engine)
 
         resultado = listado.listar(db, listado.Filtros(desde=DESDE, hasta=HASTA), ver_ganancia=True)
 
         envio = next(op for op in resultado.operaciones if op["numero"] == 2)
-        assert envio["costo"] == 847.47  # 795.75 x 1.065, as on main
+        assert envio["costo"] == 795.75
         assert envio["lineas"][0]["precio_costo"] == 795.75
 
     def test_discount_line_not_counted_in_units(self, engine: Engine, db: Session, documento: None) -> None:

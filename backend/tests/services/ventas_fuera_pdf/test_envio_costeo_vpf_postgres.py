@@ -1,0 +1,284 @@
+"""The cost stored on a Tienda Nube shipping line (`ventas.ENVIOS`), on load and with `recostear --envios`.
+
+The document's shipment cost comes from the TN shipping resolver (`tn_envio.costos_envio`, #2556: real Flex label,
+real EnvioPack charge or an estimate from earlier shipments to the same place). It goes on ONE shipping line of the
+document (2953 "Envio tienda nube" first, else 460 "Gastos de Envio"; the first by renglon), with the line's sign (a
+credit note reverses it); any other shipping line of the document stores 0. No resolved cost stores 0 = UNKNOWN.
+`costear_envios` recomputes every shipping line in scope, so a rerun replaces an estimate by the real cost once the
+Flex label shows up, and it only reports / writes the lines that change. A line with a manual cost is never touched.
+
+The resolver is replaced by a stand-in here (its own tests are #2556's); Real Postgres, every amount INVENTED.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Iterator
+
+import pytest
+from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.services.costo_si.lote import CATEGORIA_SERVICIOS
+from app.services.ventas_fuera_pdf import envios
+from app.services.ventas_fuera_pdf.carga import cargar
+from app.services.ventas_fuera_pdf.costo_erp import recostear
+from app.services.ventas_fuera_pdf.tn_envio import FUENTE_ESTIMADO_CP, FUENTE_REAL_FLEX, SIN_COSTO, CostoEnvio
+from tests.services.sell._schema import throwaway_schema
+from tests.services.ventas_fuera_pdf._mundo import (
+    EMPRESA,
+    STUBS,
+    TABLAS,
+    TRUNCATE,
+    cambio,
+    costo_erp,
+    doc,
+    item,
+    linea,
+    producto,
+    reporte,
+)
+
+pytestmark = pytest.mark.postgres
+
+NB, ENVIO, GASTOS = "7790000000101", "3550", "0460"
+ITEM_NB, ITEM_ENVIO, ITEM_GASTOS = 701, 2953, 460
+ESTIMADO, REAL = Decimal("5500.00"), Decimal("6000.00")
+
+
+@pytest.fixture
+def engine() -> Iterator[Engine]:
+    with throwaway_schema("vf_pdf_envios_costeo", TABLAS, STUBS) as engine:
+        yield engine
+
+
+@pytest.fixture
+def db(engine: Engine) -> Iterator[Session]:
+    with sessionmaker(bind=engine, autoflush=False)() as session:
+        yield session
+    with engine.begin() as conn:
+        conn.execute(text(TRUNCATE))
+
+
+class Resolver:
+    """The stand-in for `tn_envio.costos_envio`: a cost per document number, the calls it got."""
+
+    def __init__(self) -> None:
+        self.por_numero: dict[int, CostoEnvio] = {}
+        self.llamadas: list[list[int]] = []
+
+    def __call__(self, db: Session, operacion_ids) -> dict:
+        ids = sorted(operacion_ids)
+        self.llamadas.append(ids)
+        numeros = dict(
+            db.execute(text("SELECT id, numero FROM ventas_fuera_operaciones WHERE id = ANY(:ids)"), {"ids": ids}).all()
+        )
+        return {op: self.por_numero.get(numeros[op], SIN_COSTO) for op in ids}
+
+
+@pytest.fixture
+def resolver(monkeypatch: pytest.MonkeyPatch) -> Resolver:
+    stand_in = Resolver()
+    monkeypatch.setattr(envios, "costos_envio", stand_in)
+    return stand_in
+
+
+@pytest.fixture
+def catalogo(engine: Engine) -> None:
+    with engine.begin() as conn:
+        producto(conn, ITEM_NB, NB, "NOTEBOOK EJEMPLO")
+        for item_id, codigo, descripcion in (
+            (ITEM_ENVIO, ENVIO, "Envio tienda nube"),
+            (ITEM_GASTOS, GASTOS, "Gastos de Envio"),
+        ):
+            producto(conn, item_id, codigo, descripcion)
+            item(conn, item_id, codigo, descripcion=descripcion, cat_id=CATEGORIA_SERVICIOS)
+        costo_erp(conn, ITEM_NB, "1000", datetime(2026, 10, 1))
+        cambio(conn, date(2026, 10, 4), 1500)
+
+
+def _cargar(db: Session) -> None:
+    """Invoice 1: notebook + "Envio tienda nube". Invoice 2: notebook + "Gastos de Envio". Invoice 3: notebook +
+    both shipping items. Credit note 4: the shipping charge of invoice 1 reversed. Invoice 5: the notebook only."""
+    nb = linea(NB, "NOTEBOOK EJEMPLO", precio="1700000")
+    cargar(
+        db,
+        reporte(
+            doc(1, [nb, linea(ENVIO, "Envio tienda nube", precio="9000")]),
+            doc(2, [nb, linea(GASTOS, "Gastos de Envio", precio="5000")]),
+            doc(
+                3,
+                [nb, linea(GASTOS, "Gastos de Envio", precio="2000"), linea(ENVIO, "Envio tienda nube", precio="9000")],
+            ),
+            doc(4, [linea(ENVIO, "Envio tienda nube", cantidad="-1", precio="-9000")], tipo="Nc"),
+            doc(5, [nb]),
+        ),
+        None,
+        "detallada.pdf",
+        None,
+        usuario_id=7,
+    )
+
+
+def _costo(engine: Engine, numero: int, renglon: int) -> Decimal:
+    with engine.connect() as conn:
+        return conn.execute(
+            text(
+                "SELECT l.precio_costo FROM ventas_fuera_operacion_lineas l "
+                "JOIN ventas_fuera_operaciones o ON o.id = l.operacion_id WHERE o.numero = :n AND l.renglon = :r"
+            ),
+            {"n": numero, "r": renglon},
+        ).scalar_one()
+
+
+class TestCarga:
+    def test_the_load_stores_the_resolved_shipment_cost_on_the_shipping_line(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX), 2: CostoEnvio(ESTIMADO, FUENTE_ESTIMADO_CP)}
+
+        _cargar(db)
+
+        assert _costo(engine, 1, 2) == REAL
+        assert _costo(engine, 2, 2) == ESTIMADO
+        assert _costo(engine, 1, 1) == Decimal("1500000.00")  # a product keeps its ERP cost
+
+    def test_an_unresolved_shipment_stores_0_the_unknown_cost(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        _cargar(db)
+
+        assert _costo(engine, 1, 2) == Decimal("0.00")
+
+    def test_one_line_carries_the_shipment_envio_tienda_nube_first(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {3: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+
+        _cargar(db)
+
+        assert (_costo(engine, 3, 2), _costo(engine, 3, 3)) == (Decimal("0.00"), REAL)
+
+    def test_a_credit_note_reverses_the_shipment_cost(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {4: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+
+        _cargar(db)
+
+        assert _costo(engine, 4, 1) == -REAL
+
+    def test_the_resolver_is_asked_once_for_the_documents_with_a_shipping_line(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        _cargar(db)
+
+        assert len(resolver.llamadas) == 1
+        with engine.connect() as conn:
+            con_envio = (
+                conn.execute(text("SELECT id FROM ventas_fuera_operaciones WHERE numero IN (1, 2, 3, 4) ORDER BY id"))
+                .scalars()
+                .all()
+            )
+        assert resolver.llamadas[0] == list(con_envio)
+
+    def test_a_failing_resolver_never_blocks_the_load(
+        self, engine: Engine, db: Session, catalogo: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The resolver's query fails (here: a missing table): the documents are stored, the shipping line keeps 0
+        (unknown) for `recostear --envios` to fill later."""
+
+        def falla(db: Session, operacion_ids) -> dict:
+            db.execute(text("SELECT * FROM tabla_que_no_existe"))
+            return {}
+
+        monkeypatch.setattr(envios, "costos_envio", falla)
+
+        _cargar(db)
+
+        assert _costo(engine, 1, 2) == Decimal("0.00")
+        assert _costo(engine, 1, 1) == Decimal("1500000.00")
+
+
+class TestRecostearEnvios:
+    def test_the_dry_run_reports_the_changes_and_writes_nothing(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        _cargar(db)
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+
+        cambios = envios.costear_envios(db)
+
+        assert [(c.item_id, c.antes, c.despues) for c in cambios] == [(ITEM_ENVIO, Decimal("0.00"), REAL)]
+        assert _costo(engine, 1, 2) == Decimal("0.00")
+
+    def test_a_rerun_replaces_the_estimate_with_the_real_cost_and_only_that_line(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {1: CostoEnvio(ESTIMADO, FUENTE_ESTIMADO_CP), 2: CostoEnvio(ESTIMADO, FUENTE_ESTIMADO_CP)}
+        _cargar(db)
+        resolver.por_numero[1] = CostoEnvio(REAL, FUENTE_REAL_FLEX)  # the Flex label showed up
+        respaldos: list = []
+
+        cambios = envios.costear_envios(db, aplicar=True, respaldo=respaldos.append)
+
+        assert [(c.antes, c.despues) for c in cambios] == [(ESTIMADO, REAL)]
+        assert respaldos == [cambios]
+        assert (_costo(engine, 1, 2), _costo(engine, 2, 2)) == (REAL, ESTIMADO)
+
+    def test_a_second_run_with_nothing_new_changes_nothing(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+
+        assert envios.costear_envios(db, aplicar=True) == []
+
+    def test_a_line_with_a_manual_cost_is_never_touched(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        _cargar(db)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO ventas_fuera_linea_overrides (empresa, tipo, letra, punto_venta, numero, renglon, "
+                    "item_id, costo_unitario, articulo, cantidad, precio, estado) "
+                    "VALUES (:e, 'Fc', 'A', 9, 1, 2, :i, 7000, 'Envio tienda nube', 1, 9000, 'aplicado')"
+                ),
+                {"e": EMPRESA, "i": ITEM_ENVIO},
+            )
+            conn.execute(
+                text(
+                    "UPDATE ventas_fuera_operacion_lineas SET precio_costo = 7000, override_estado = 'aplicado' "
+                    "WHERE item_id = :i AND operacion_id = (SELECT id FROM ventas_fuera_operaciones WHERE numero = 1)"
+                ),
+                {"i": ITEM_ENVIO},
+            )
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+
+        assert envios.costear_envios(db, aplicar=True) == []
+        assert _costo(engine, 1, 2) == Decimal("7000.00")
+
+    def test_the_erp_cost_recompute_leaves_the_shipping_lines_alone(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+
+        cambios = recostear(db, aplicar=True)
+
+        assert all(c.item_id not in (ITEM_ENVIO, ITEM_GASTOS) for c in cambios)
+        assert _costo(engine, 1, 2) == REAL
+
+    def test_the_scope_narrows_to_the_given_documents(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        _cargar(db)
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX), 2: CostoEnvio(ESTIMADO, FUENTE_ESTIMADO_CP)}
+        with engine.connect() as conn:
+            op_2 = conn.execute(text("SELECT id FROM ventas_fuera_operaciones WHERE numero = 2")).scalar_one()
+
+        cambios = envios.costear_envios(db, [op_2])
+
+        assert [(c.item_id, c.despues) for c in cambios] == [(ITEM_GASTOS, ESTIMADO)]
