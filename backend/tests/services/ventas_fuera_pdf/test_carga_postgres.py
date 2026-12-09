@@ -322,6 +322,14 @@ class TestControlConElResumen:
 
         assert _ops(db) == []
 
+    def test_an_empty_summary_of_another_range_is_refused(self, db: Session, detallada, resumen) -> None:
+        vacio = dataclasses.replace(resumen, desde=date(2025, 4, 1), hasta=date(2025, 4, 30), documentos=[])
+
+        with pytest.raises(CargaInvalida, match="no corresponde al detallado"):
+            _cargar(db, detallada, vacio)
+
+        assert _ops(db) == []
+
     def test_documents_missing_in_either_report_are_warned(self, db: Session, detallada, resumen) -> None:
         sin_uno = dataclasses.replace(resumen, documentos=[d for d in resumen.documentos if d.numero != 17982])
         extra = dataclasses.replace(resumen.documentos[0], numero=99999999)

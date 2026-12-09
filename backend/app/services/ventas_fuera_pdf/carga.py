@@ -65,7 +65,8 @@ CENTAVO = Decimal("0.01")
 
 
 class CargaInvalida(ValueError):
-    """The summary report does not belong to the same company, salesperson and range as the detailed one."""
+    """The summary report does not belong to the same company and salesperson as the detailed one, or a document of
+    one report falls outside the other's range."""
 
 
 @dataclass
@@ -106,7 +107,9 @@ def _dentro(documentos, desde: date, hasta: date) -> bool:
 def _validar_par(detallada: ReporteDetallado, resumen: ReporteResumen) -> None:
     """Same company and salesperson, and the same documents by date: GBP may print each report with its own range
     (owner 09/12: detailed 01/12-31/12, summary 01/12-05/12), so the pair matches when every document of each report
-    falls inside the other's range. The detailed's declared range still decides what the upload replaces."""
+    falls inside the other's range. The detailed's declared range still decides what the upload replaces, and the
+    summary is stored under it: it holds the same documents a summary of that range exported the same day would. The
+    detailed always has documents (the parser refuses an empty one), so an empty summary of another range is refused."""
     mismo_origen = (detallada.empresa, detallada.vendedor) == (resumen.empresa, resumen.vendedor)
     mismos_documentos = _dentro(detallada.documentos, resumen.desde, resumen.hasta) and _dentro(
         resumen.documentos, detallada.desde, detallada.hasta
