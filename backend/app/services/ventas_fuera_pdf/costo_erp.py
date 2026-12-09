@@ -94,21 +94,22 @@ def combos_desglosados(
 
 
 def lineas_de_combo_desglosado(db: Session, lineas: Iterable[int]) -> set[int]:
-    """Which of the PDF line ids `lineas` are a combo whose document brings its breakdown (owner L19,
-    `combos_desglosados`): those count no units in sell out either (diagnosis 4b), their component lines do. One query
-    for the documents' products, one for the bill of materials."""
+    """Which of the PDF line ids `lineas` are a $0 combo line whose document brings its breakdown (owner L19,
+    `combos_desglosados`): those count no units in sell out either (diagnosis 4b), their component lines do. A PRICED
+    combo line is a sale even beside all its components and keeps its units, the same rule as the readers'
+    `ventas.combo_desglosado` (#2512). One query for the documents' products, one for the bill of materials."""
     ids = sorted({int(i) for i in lineas})
     if not ids:
         return set()
     LN = VentaFueraOperacionLinea
     propias = select(LN.operacion_id).where(LN.id.in_(ids))
-    filas = db.execute(select(LN.id, LN.operacion_id, LN.item_id).where(LN.operacion_id.in_(propias))).all()
+    filas = db.execute(select(LN.id, LN.operacion_id, LN.item_id, LN.precio).where(LN.operacion_id.in_(propias))).all()
     por_operacion: dict[int, list[Optional[int]]] = {}
-    for _, operacion_id, item_id in filas:
+    for _, operacion_id, item_id, _ in filas:
         por_operacion.setdefault(operacion_id, []).append(item_id)
     desglosados = combos_desglosados(db, por_operacion, origen="sell_out")
     pedidas = set(ids)
-    return {i for i, op, item in filas if i in pedidas and item in desglosados[op]}
+    return {i for i, op, item, precio in filas if i in pedidas and precio == 0 and item in desglosados[op]}
 
 
 def precio_costo(costo_unitario: Optional[Decimal], cantidad: Decimal) -> Decimal:
