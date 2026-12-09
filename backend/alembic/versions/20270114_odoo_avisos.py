@@ -1,7 +1,7 @@
 """odoo_avisos_*: state of the Odoo bell notices (Odoo P8)
 
-Revision ID: 20270111_odoo_avisos
-Revises: 20270110_odoo_usuarios
+Revision ID: 20270114_odoo_avisos
+Revises: 20270113_whatsapp_carpetas
 Create Date: 2026-12-09
 
 Study §9: a 5-minute job reads Odoo with each user's own key and creates `agenda.*` notices. It needs three small
@@ -19,8 +19,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270111_odoo_avisos"
-down_revision: Union[str, None] = "20270110_odoo_usuarios"
+revision: str = "20270114_odoo_avisos"
+down_revision: Union[str, None] = "20270113_whatsapp_carpetas"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

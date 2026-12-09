@@ -1,4 +1,4 @@
-"""`20270111_odoo_avisos` (Odoo P8): the bell notices' own state, three new tables and no change to existing data:
+"""`20270114_odoo_avisos` (Odoo P8): the bell notices' own state, three new tables and no change to existing data:
 the last check per user, the per-user snapshot of tasks and events, and the sent-notice dedupe (unique per user).
 The downgrade drops the three. Runs in a throwaway Postgres schema next to a bare stand-in of `usuarios`."""
 
@@ -12,7 +12,7 @@ from sqlalchemy import text
 
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
-REVISION = "20270111_odoo_avisos"
+REVISION = "20270114_odoo_avisos"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 _TABLAS = ("odoo_avisos_usuarios", "odoo_avisos_registros", "odoo_avisos_enviados")
 _STUBS = [
@@ -32,7 +32,7 @@ def test_chains_after_the_odoo_users_migration() -> None:
     spec = importlib.util.spec_from_file_location(_PATH.stem, _PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert (module.revision, module.down_revision) == (REVISION, "20270110_odoo_usuarios")
+    assert (module.revision, module.down_revision) == (REVISION, "20270113_whatsapp_carpetas")
 
 
 @pytest.mark.postgres
