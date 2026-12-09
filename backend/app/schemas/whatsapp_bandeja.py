@@ -117,6 +117,8 @@ class ChatDetalleOut(BaseModel):
     otros_chats: List[ChatOut]
     # W1: whatsapp.responder and a line the user may write on (the send's own check): the composer is enabled.
     puede_responder: bool = False
+    # The other seller's name when this customer is not the user's (owner L3): the composer asks before sending.
+    cliente_de_otro_vendedor: Optional[str] = None
 
 
 MAX_CLIENTES_CHATS = 5000  # customers asked at once: a long period of the Clientes ranking
@@ -166,6 +168,8 @@ class EnvioIn(BaseModel):
     client_id: str = Field(..., min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     # The quoted message: a MensajeOut.id of this same chat (422 otherwise).
     cita_id: Optional[int] = Field(None, ge=1)
+    # Another seller's customer on the shared line: write anyway (after the 409 `cliente_de_otro_vendedor`).
+    confirmar_cliente_ajeno: bool = False
 
     @field_validator("texto")
     @classmethod

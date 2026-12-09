@@ -185,6 +185,8 @@ class WhatsappEnvio(Base):
     error = Column(String(200), nullable=True)
     # The quoted message (`cita_id`), as WAHA's `reply_to`: a replay must quote the same one.
     reply_to_waha_id = Column(String(255), nullable=True)
+    # Another seller's customer on the shared line: who confirmed writing anyway (owner L3).
+    cliente_ajeno_confirmado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=True)
 

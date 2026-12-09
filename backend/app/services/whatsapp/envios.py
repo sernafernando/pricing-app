@@ -25,7 +25,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
-from app.services.cliente_contacto import ContactoError
+from app.models.usuario import Usuario
+from app.services.cliente_contacto import ContactoError, datos_clientes
 from app.services.whatsapp_accesos import Lector, visible
 from app.services.whatsapp_bandeja import Mensaje, _citados, _linea_util, _mensaje
 from app.services.whatsapp.waha_client import WahaError
@@ -187,6 +188,32 @@ def _linea_conectada(db: Session, waha: Sender, phone: WhatsappPhone, envio: Wha
         raise ContactoError(_DESCONECTADA, status=409)
 
 
+class ClienteAjeno(ContactoError):
+    """The customer is another seller's: the user must confirm before writing (owner L3)."""
+
+    def __init__(self, vendedor: str) -> None:
+        super().__init__(f"Este cliente es de {vendedor}.", status=409)
+        self.vendedor = vendedor
+
+
+def cliente_de_otro_vendedor(
+    db: Session, sm_id_usuario: Optional[int], cust_id: Optional[int], phone: WhatsappPhone
+) -> Optional[str]:
+    """The name of the seller whose customer this is, when it is not the user's (owner L3: warn before writing on
+    the shared line); None otherwise. The seller is the customer's effective vendedor (`datos_clientes`: GBP's, else
+    the one assigned in Pricing). Only on a shared line (a seller's own line has its own rule), and only when that
+    seller has an active Pricing user: a seller nobody logs in as owns nobody (no one could answer otherwise).
+    `whatsapp.ver_todas_lineas` does not skip it. The one check of the send and of the chat detail."""
+    if phone.sm_id is not None or cust_id is None:
+        return None
+    datos = datos_clientes(db, [cust_id]).get(cust_id)
+    vendedor = datos.vendedor if datos else None
+    if vendedor is None or vendedor.sm_id is None or vendedor.sm_id == sm_id_usuario:
+        return None
+    activo = db.query(Usuario.id).filter(Usuario.sm_id == vendedor.sm_id, Usuario.activo.is_(True)).first()
+    return (vendedor.nombre or f"Vendedor {vendedor.sm_id}") if activo else None
+
+
 def _cita(db: Session, chat: WhatsappChat, cita_id: Optional[int]) -> Optional[str]:
     """The WhatsApp id of the quoted message (sent as WAHA's `reply_to`): only a stored message of this same chat."""
     if cita_id is None:
@@ -241,9 +268,11 @@ def enviar_texto(
     *,
     sender: Optional[Sender] = None,
     cita_id: Optional[int] = None,
+    confirmar_cliente_ajeno: bool = False,
 ) -> Resultado:
     """Send `texto` to chat `chat_id` from its own line. Raises `ContactoError` (404/403/409/502/503/504). Commits.
-    A `client_id` replays only for the same user, chat, text and quote; any other reuse is 409 and sends nothing."""
+    A `client_id` replays only for the same user, chat, text and quote; any other reuse is 409 and sends nothing.
+    Another seller's customer on the shared line raises `ClienteAjeno` (409, nothing recorded) unless confirmed."""
     chat, phone = _chat_y_linea(db, usuario, lector, chat_id)
     reply_to = _cita(db, chat, cita_id)
 
@@ -263,6 +292,9 @@ def enviar_texto(
         db.commit()
     if envio is not None and envio.estado == "incierto":
         raise ContactoError(_INCIERTO, status=409)
+    ajeno = cliente_de_otro_vendedor(db, usuario.sm_id, chat.cust_id, phone)
+    if ajeno and not confirmar_cliente_ajeno:
+        raise ClienteAjeno(ajeno)  # before the client_id is claimed: the same one + the flag sends
 
     propio = sender is None
     waha = sender or _sender()  # before anything is recorded: an unconfigured WAHA leaves nothing behind
@@ -270,6 +302,7 @@ def enviar_texto(
         envio = _registrar(db, envio, usuario, chat, texto, client_id, reply_to)
         if envio is None:
             raise ContactoError("Ese mensaje se está enviando", status=409)
+        envio.cliente_ajeno_confirmado_por = usuario.id if ajeno else None
         _linea_conectada(db, waha, phone, envio)
         try:
             answer = waha.send_text(phone.session, chat.jid, texto, reply_to=reply_to)
@@ -309,6 +342,7 @@ def enviar_texto(
                 "linea": phone.label,
                 "waha_id": envio.waha_id,
                 "caracteres": len(texto),
+                **({"cliente_ajeno": True, "vendedor": ajeno} if ajeno else {}),
             },
         )
     )

@@ -108,14 +108,16 @@ def ver_chat(
     except ContactoError as error:
         raise _rechazo(error) from error
     datos = cliente_contacto.datos_clientes(db, [actual.cust_id]).get(actual.cust_id) if actual.cust_id else None
+    phone = db.get(WhatsappPhone, actual.phone_id)
     puede_responder = verificar_permiso(db, usuario, RESPONDER) and (
-        envios.motivo_sin_escritura(db, db.get(WhatsappPhone, actual.phone_id), usuario.sm_id) is None
+        envios.motivo_sin_escritura(db, phone, usuario.sm_id) is None
     )
     return ChatDetalleOut(
         chat=chat_out(actual),
         cliente=datos_out(datos) if datos else None,
         otros_chats=[chat_out(c) for c in otros],
         puede_responder=puede_responder,
+        cliente_de_otro_vendedor=envios.cliente_de_otro_vendedor(db, usuario.sm_id, actual.cust_id, phone),
     )
 
 
@@ -178,13 +180,24 @@ def enviar_mensaje(
     """Send a text from the line that received the chat, to the chat (W1); 201 with the stored message. The same
     `client_id` (same user, chat, text and `cita_id`) again: 200 with the same message, nothing sent; reused otherwise: 409.
     404: not an inbox chat this user reads. 403: another seller's line. 409: inactive line or the `test` session, or
-    a send that may already have gone out (`incierto`, never resent by itself). 502: WAHA failed (no message is
+    a send that may already have gone out (`incierto`, never resent by itself), or another seller's customer on the
+    shared line (`codigo` cliente_de_otro_vendedor: resend with `confirmar_cliente_ajeno`). 502: WAHA failed (no message is
     stored). 504: WAHA did not answer (`incierto`). 503: WAHA not configured. 202 without a body when WhatsApp took
     the text but the copy is not stored yet (the reconcile brings it within 5 minutes)."""
     try:
         r = envios.enviar_texto(
-            db, usuario, _lector(db, usuario), chat_id, datos.texto, datos.client_id, cita_id=datos.cita_id
+            db,
+            usuario,
+            _lector(db, usuario),
+            chat_id,
+            datos.texto,
+            datos.client_id,
+            cita_id=datos.cita_id,
+            confirmar_cliente_ajeno=datos.confirmar_cliente_ajeno,
         )
+    except envios.ClienteAjeno as error:
+        cuerpo = {"codigo": "cliente_de_otro_vendedor", "vendedor": error.vendedor, "detail": str(error)}
+        raise HTTPException(status_code=409, detail=cuerpo) from error
     except ContactoError as error:
         # `{"detail": "..."}` at the root (W2's contract): a dict without `code` passes the global handler as is.
         raise HTTPException(status_code=error.status, detail={"detail": str(error)}) from error

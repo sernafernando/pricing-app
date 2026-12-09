@@ -448,3 +448,119 @@ def test_a_failed_status_read_never_sends_and_stays_retryable(
 def test_chat_detail_never_asks_waha(client, auth_headers, lineas, responder, waha):
     assert client.get(f"/api/whatsapp/chats/{lineas['general'].id}", headers=auth_headers).status_code == 200
     assert waha["estados"] == [] and waha["pedidos"] == []
+
+
+# --- general line, the customer's seller (owner L3: "que cuando quiera mandar el mensaje le avise que el cliente no
+# es de él, y si quiere escribir igual") ---
+
+GENERICO = 10  # a generic GBP vendedor: the seller assigned in Pricing decides
+
+
+@pytest.fixture()
+def cliente_de(db, lineas):
+    """Link the general line's chat to customer 100 whose seller (assigned in Pricing) is `sm_id`; `usuario` =
+    None (no Pricing user for that seller), "activo" or "inactivo"."""
+    from app.core.security import get_password_hash
+    from app.models.cliente_contacto import ClienteVendedor
+    from app.models.tb_customer import TBCustomer
+    from app.models.tb_salesman import TBSalesman
+    from app.models.usuario import AuthProvider, RolUsuario, Usuario
+
+    def crear(sm_id, usuario="activo"):
+        db.add_all(
+            [
+                TBSalesman(comp_id=1, sm_id=ANA, sm_name="ANA VENTAS"),
+                TBSalesman(comp_id=1, sm_id=BETO, sm_name="BETO VENTAS"),
+                TBCustomer(comp_id=1, cust_id=100, cust_name="FERRETERIA EL TALLER SRL", sm_id=GENERICO),
+            ]
+        )
+        if sm_id is not None:
+            db.add(ClienteVendedor(cust_id=100, sm_id=sm_id))
+        if usuario is not None and sm_id == ANA:
+            db.add(
+                Usuario(
+                    username="ana",
+                    email="ana@example.com",
+                    nombre="Ana",
+                    password_hash=get_password_hash("x"),
+                    rol=RolUsuario.VENTAS,
+                    auth_provider=AuthProvider.LOCAL,
+                    activo=usuario == "activo",
+                    sm_id=ANA,
+                )
+            )
+        chat = lineas["general"]
+        chat.cust_id, chat.link_status = 100, "vinculado"
+        db.commit()
+        return chat
+
+    return crear
+
+
+def _ajeno(client, headers, chat, confirmar=None, client_id="c-0001-abcd"):
+    cuerpo = {"texto": "Hola", "client_id": client_id}
+    if confirmar is not None:
+        cuerpo["confirmar_cliente_ajeno"] = confirmar
+    return client.post(URL.format(chat.id), headers=headers, json=cuerpo)
+
+
+def _detalle(client, headers, chat):
+    r = client.get(f"/api/whatsapp/chats/{chat.id}", headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_another_sellers_customer_asks_first_and_records_nothing(client, auth_headers, cliente_de, responder, waha, db):
+    chat = cliente_de(ANA)
+    r = _ajeno(client, auth_headers, chat)
+    assert (r.status_code, r.json()) == (
+        409,
+        {"codigo": "cliente_de_otro_vendedor", "vendedor": "ANA VENTAS", "detail": "Este cliente es de ANA VENTAS."},
+    )
+    assert (waha["pedidos"], waha["estados"]) == ([], [])
+    assert db.query(WhatsappEnvio).count() == 0
+    assert _detalle(client, auth_headers, chat)["cliente_de_otro_vendedor"] == "ANA VENTAS"
+
+
+def test_confirming_sends_with_the_same_client_id_and_records_who_confirmed(
+    client, auth_headers, cliente_de, responder, waha, db, active_user
+):
+    chat = cliente_de(ANA)
+    assert _ajeno(client, auth_headers, chat).status_code == 409
+    r = _ajeno(client, auth_headers, chat, confirmar=True)
+    assert r.status_code == 201, r.text
+    assert len(waha["pedidos"]) == 1
+    assert db.query(WhatsappEnvio).one().cliente_ajeno_confirmado_por == active_user.id
+    fila = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.WHATSAPP_MENSAJE_ENVIADO).one()
+    assert (fila.valores_nuevos["cliente_ajeno"], fila.valores_nuevos["vendedor"]) == (True, "ANA VENTAS")
+    # A replay without the flag only replays: nothing is sent twice.
+    assert _ajeno(client, auth_headers, chat).status_code == 200
+    assert len(waha["pedidos"]) == 1
+
+
+def test_every_line_reader_is_warned_too(client, auth_headers, cliente_de, responder, waha, rol_ventas, grant_permiso):
+    grant_permiso(rol_ventas, "whatsapp.ver_todas_lineas")
+    r = _ajeno(client, auth_headers, cliente_de(ANA))
+    assert r.status_code == 409 and r.json()["codigo"] == "cliente_de_otro_vendedor"
+    assert waha["pedidos"] == []
+
+
+def test_the_users_own_customer_sends_without_asking(client, auth_headers, cliente_de, responder, waha, db):
+    chat = cliente_de(BETO)  # the user is BETO
+    assert _ajeno(client, auth_headers, chat).status_code == 201
+    assert db.query(WhatsappEnvio).one().cliente_ajeno_confirmado_por is None
+    assert _detalle(client, auth_headers, chat)["cliente_de_otro_vendedor"] is None
+
+
+@pytest.mark.parametrize("vendedor,usuario", [(None, None), (ANA, None), (ANA, "inactivo")])
+def test_no_seller_or_no_active_user_for_the_seller_is_nobodys_customer(
+    client, auth_headers, cliente_de, responder, waha, vendedor, usuario
+):
+    chat = cliente_de(vendedor, usuario=usuario)
+    assert _ajeno(client, auth_headers, chat).status_code == 201
+    assert _detalle(client, auth_headers, chat)["cliente_de_otro_vendedor"] is None
+
+
+def test_an_unlinked_chat_is_nobodys_customer(client, auth_headers, lineas, responder, waha):
+    assert _detalle(client, auth_headers, lineas["general"])["cliente_de_otro_vendedor"] is None
+    assert _ajeno(client, auth_headers, lineas["general"]).status_code == 201
