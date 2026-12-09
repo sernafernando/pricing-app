@@ -86,7 +86,7 @@ class PricingContext:
         adicional = self.comision_adicional.get(cuotas, 0)
         return base + adicional
 
-    def costo_en_pesos(self, costo: float, moneda) -> float:
+    def costo_en_pesos(self, costo: Optional[float], moneda) -> Optional[float]:
         """`convertir_a_pesos` with the prefetched USD rate (only used for USD)."""
         tipo_cambio = self.tipo_cambio_usd if moneda_de(moneda) == "USD" else None
         return convertir_a_pesos(costo, moneda, tipo_cambio)
