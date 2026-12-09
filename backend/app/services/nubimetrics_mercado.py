@@ -66,6 +66,27 @@ def consultar(
     # Nubimetrics answers.
     cliente = nc.cliente(reservar=lambda: nubimetrics_estado.reservar(db, datetime.now(timezone.utc)))
     try:
+        respuesta = _llamar(db, cliente, tool, argumentos, validar, ahora)
+    except nc.NubimetricsError:
+        # Only an answered search counts against the user: one the company's budget, the switch or Nubimetrics
+        # refused is given back (the requests it sent stay in the company's budget).
+        if usuario_id is not None:
+            nubimetrics_estado.devolver_usuario(db, usuario_id, ahora)
+        raise
+    _guardar(db, clave, tool, argumentos, respuesta, ahora, ttl)
+    return respuesta, ahora
+
+
+def _llamar(
+    db: Session,
+    cliente: nc.NubimetricsCliente,
+    tool: str,
+    argumentos: Dict[str, Any],
+    validar: Optional[Callable[[Dict[str, Any]], None]],
+    ahora: datetime,
+) -> Dict[str, Any]:
+    """One call, validated; a failure is counted, and a refused key or a rate limit turns the integration off."""
+    try:
         respuesta = cliente.llamar(tool, argumentos)
         if validar is not None:
             validar(respuesta)
@@ -82,8 +103,7 @@ def consultar(
         nubimetrics_estado.fallo(db, ahora)
         raise
     _aprender(db, cliente)
-    _guardar(db, clave, tool, argumentos, respuesta, ahora, ttl)
-    return respuesta, ahora
+    return respuesta
 
 
 def _aprender(db: Session, cliente: nc.NubimetricsCliente) -> None:

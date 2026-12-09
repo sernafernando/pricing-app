@@ -386,6 +386,43 @@ def test_a_search_refused_by_the_switch_does_not_spend_the_users_cap(client, aut
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
 
 
+def _busquedas_del_usuario(db, usuario) -> int:
+    fila = db.get(NubimetricsCupo, nubimetrics_estado.periodo_usuario(usuario.id, datetime.now(timezone.utc)))
+    db.expire_all()
+    return fila.usadas if fila is not None else 0
+
+
+def test_a_search_refused_by_the_companys_budget_does_not_spend_the_users_cap(
+    client, auth_headers, servidor, ver, db, active_user
+):
+    _cupo(db, 2)  # a new search needs 3 requests: initialize, notification, call
+    r = client.get(MERCADO, headers=auth_headers, params=HEX_S)
+    assert r.status_code == 429 and "cupo diario" in r.json()["error"]["message"]
+    assert _busquedas_del_usuario(db, active_user) == 0
+
+
+def test_a_search_nubimetrics_fails_does_not_spend_the_users_cap(
+    client, auth_headers, ver, db, active_user, monkeypatch
+):
+    _con(monkeypatch, _sse_de({"jsonrpc": "2.0", "id": 2, "error": {"message": "boom"}}))
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 502
+    assert _busquedas_del_usuario(db, active_user) == 0
+
+
+def test_an_answered_search_spends_one_of_the_users_cap(client, auth_headers, servidor, ver, db, active_user):
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200  # cached: free
+    assert _busquedas_del_usuario(db, active_user) == 1
+
+
+def test_the_per_user_cap_needs_nubimetrics_config(client, auth_headers, servidor, ver, db):
+    _cupo(db, 7, "nubimetrics_consultas_por_usuario_hora")
+    cambio = {"activo": True, "llamadas_por_dia": 100, "llamadas_por_hora": 15, "consultas_por_usuario_hora": 500}
+    assert client.put(ESTADO, headers=auth_headers, json=cambio).status_code == 403
+    db.expire_all()
+    assert db.get(Configuracion, "nubimetrics_consultas_por_usuario_hora").valor == "7"
+
+
 def test_the_per_user_cap_defaults_to_10_and_admins_set_it(client, auth_headers, servidor, config):
     assert client.get(ESTADO, headers=auth_headers).json()["consultas_por_usuario_hora"] == 10
     cambio = {"activo": True, "llamadas_por_dia": 100, "llamadas_por_hora": 15, "consultas_por_usuario_hora": 3}

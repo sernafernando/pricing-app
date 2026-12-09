@@ -4,7 +4,7 @@ does not publish its limits; L7: "nos van a cortar ellos directamente", so the i
 Kept in `configuracion`: `nubimetrics_activo`, `nubimetrics_llamadas_por_dia` (default 100),
 `nubimetrics_llamadas_por_hora` (default 15, so the calls spread through the day), `nubimetrics_motivo_apagado` and
 `nubimetrics_limite_aprendido` (the "N/hour" a refusal stated). Every request sent takes one unit of today's and this
-hour's budget (`reservar`, atomic in `nubimetrics_cupo`), and every search not in the cache one of its user's
+hour's budget (`reservar`, atomic in `nubimetrics_cupo`), and every answered search not in the cache one of its user's
 `nubimetrics_consultas_por_usuario_hora` (default 10, `reservar_usuario`; owner L5: an LLM loop in the Pricing MCP). A refused key or a rate limit turns the integration off by
 itself and alerts the admins once; a refusal that states its limit also lowers the hourly cap to 80 % of it (never raises it). It stays
 off until an admin turns it on again. Periods are Argentina's calendar days and hours. The owner's own Claude uses
@@ -153,6 +153,18 @@ def reservar_usuario(db: Session, usuario_id: int, ahora: datetime) -> None:
             f"Llegaste a {tope} búsquedas nuevas en Nubimetrics por usuario en esta hora; las búsquedas ya hechas "
             "siguen disponibles"
         )
+    db.commit()
+
+
+def devolver_usuario(db: Session, usuario_id: int, ahora: datetime) -> None:
+    """Give back the user's search taken at `ahora` when it was not answered (refused by the company's budget or the
+    switch, or failed at Nubimetrics): only answered searches count against the user."""
+    db.rollback()
+    db.execute(
+        update(NubimetricsCupo)
+        .where(NubimetricsCupo.periodo == periodo_usuario(usuario_id, ahora), NubimetricsCupo.usadas > 0)
+        .values(usadas=NubimetricsCupo.usadas - 1)
+    )
     db.commit()
 
 
