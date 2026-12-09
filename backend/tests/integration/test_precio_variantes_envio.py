@@ -356,9 +356,12 @@ class TestUmbral:
 
 
 class TestEndpointParams:
-    def test_usd_cost_is_converted_with_todays_rate(self, client, auth_headers, producto, db, asked):
+    def test_usd_cost_is_converted_with_todays_rate(
+        self, client, auth_headers, producto, db, asked, rol_ventas, grant_permiso
+    ):
         from app.models.tipo_cambio import TipoCambio
 
+        grant_permiso(rol_ventas, "productos.ver_costos")  # the list-cost fallback is shown only with it
         producto.moneda_costo = "USD"
         producto.costo = 50.0
         db.add(TipoCambio(moneda="USD", fecha=date.today(), compra=990.0, venta=1000.0))
