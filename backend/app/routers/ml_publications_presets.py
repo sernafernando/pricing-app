@@ -17,8 +17,8 @@ Tienda: handoffs/tienda-a-pubml-plan.md P1).
 
 Access to each view is its screen's: `PERMISOS_PUBLICACIONES_ML` for the Publicaciones ML views, `ml_metricas.ver` or
 `ventas_fuera.ver_metricas_pdf` for `metricas`, `productos.ver_tienda` for `tienda`,
-`ventas_fuera.ver_metricas_pdf` only for `metricas_clientes` (403); the `auditoria` view also needs
-`ml_publicaciones.ver_auditoria_stock`. Payloads are validated by `app.schemas.ml_publicaciones_presets`
+`ventas_fuera.ver_metricas_pdf` only for `metricas_clientes`, `whatsapp.ver` for `whatsapp` (the inbox's sections)
+(403); the `auditoria` view also needs `ml_publicaciones.ver_auditoria_stock`. Payloads are validated by `app.schemas.ml_publicaciones_presets`
 (422, nothing stored) and kept opaquely: the backend never interprets the saved filters.
 """
 
@@ -42,6 +42,7 @@ from app.schemas.ml_publicaciones_presets import (
     PresetCreate,
     PresetItem,
     PresetUpdate,
+    PresetVista,
     Vista,
 )
 from app.services.permisos_service import PermisosService
@@ -68,17 +69,25 @@ PERMISO_PRESETS_COMPARTIDOS_TIENDA = "tienda.presets_compartidos"
 VISTA_METRICAS_CLIENTES = "metricas_clientes"
 PERMISOS_METRICAS_CLIENTES = ["ventas_fuera.ver_metricas_pdf"]
 
+# The WhatsApp inbox (`/whatsapp`): only its sections' order and widths per user (owner 04/12). It has no presets:
+# `PresetVista` leaves it out, so the presets endpoints refuse it (422) and no shared-presets permission applies.
+VISTA_WHATSAPP = "whatsapp"
+PERMISOS_WHATSAPP = ["whatsapp.ver"]
+
 # Each screen's views: the permissions that open them and the one that writes their shared presets. A view not
 # listed here is a Publicaciones ML one.
 _PANTALLAS = {
     VISTA_METRICAS: (PERMISOS_METRICAS_ML, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
     VISTA_METRICAS_CLIENTES: (PERMISOS_METRICAS_CLIENTES, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
+    VISTA_WHATSAPP: (PERMISOS_WHATSAPP, None),  # no presets: never asked for a shared-presets permission
 }
 _PUBLICACIONES_ML = (PERMISOS_PUBLICACIONES_ML, PERMISO_PRESETS_COMPARTIDOS)
 
 # Every endpoint needs one of the screens; each view then needs its own (`_check_vista`).
-screen_user = require_algun_permiso([*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML, *PERMISOS_TIENDA])
+screen_user = require_algun_permiso(
+    [*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML, *PERMISOS_TIENDA, *PERMISOS_WHATSAPP]
+)
 
 
 def _tiene(db: Session, user: Usuario, codigo: str) -> bool:
@@ -101,13 +110,16 @@ def _check_vista(db: Session, user: Usuario, vista: str) -> None:
         raise _forbidden([PERMISO_AUDITORIA_STOCK])
 
 
-def _permiso_compartidos(vista: str) -> str:
-    """The permission that writes the shared presets of `vista`: each screen has its own."""
+def _permiso_compartidos(vista: str) -> Optional[str]:
+    """The permission that writes the shared presets of `vista`: each screen has its own; None for a view without
+    presets (the inbox)."""
     return _PANTALLAS.get(vista, _PUBLICACIONES_ML)[1]
 
 
 def _check_compartidos(db: Session, user: Usuario, vista: str) -> None:
     codigo = _permiso_compartidos(vista)
+    if codigo is None:  # a view without presets: nobody writes shared ones there (fail closed)
+        raise _forbidden(["presets de esta vista"])
     if not _tiene(db, user, codigo):
         raise _forbidden([codigo])
 
@@ -254,7 +266,7 @@ def put_layout(
 
 @router.get("/presets", response_model=list[PresetItem])
 def list_presets(
-    vista: Vista = Query(...), db: Session = Depends(get_db), user: Usuario = Depends(screen_user)
+    vista: PresetVista = Query(...), db: Session = Depends(get_db), user: Usuario = Depends(screen_user)
 ) -> list[PresetItem]:
     """The caller's personal presets of `vista` plus every shared one; shared first, then by name."""
     _check_vista(db, user, vista)

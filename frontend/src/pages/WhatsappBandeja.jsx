@@ -2,8 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { MessageCircle } from 'lucide-react';
 import api from '../services/api';
+import { useAuthStore } from '../store/authStore';
 import { useDebounce } from '../hooks/useDebounce';
 import ChatLista from '../components/whatsappBandeja/ChatLista';
+import { SeccionesMenu } from '../components/whatsappBandeja/Secciones';
+import { columnasGrilla } from '../components/whatsappBandeja/secciones';
+import { useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
 import Conversacion from '../components/whatsappBandeja/Conversacion';
 import { motivo } from '../components/whatsappBandeja/formato';
 import styles from '../components/whatsappBandeja/WhatsappBandeja.module.css';
@@ -13,7 +17,8 @@ const POR_PAGINA = 50;
 /**
  * WhatsApp inbox (WAHA bandeja B3; owner L20-L21, artboard design/whatsapp-inbox/01): the stored chats the user may
  * read (`GET /whatsapp/chats`, `whatsapp.ver`, limited to his lines), the selected conversation and its customer panel
- * (B4). Replying from Pricing comes in B6, so the reply box is shown disabled.
+ * (B4). Replying from Pricing comes in B6, so the reply box is shown disabled. On a desktop screen each user orders the
+ * sections (owner 04/12), saved for him; the phone layout does not change.
  */
 export default function WhatsappBandeja() {
   const [linea, setLinea] = useState(null);
@@ -48,6 +53,9 @@ export default function WhatsappBandeja() {
   const [refresco, setRefresco] = useState(0); // bumped after a change in the customer panel
 
   const consulta = useRef(0); // bumps on every new line / filter / search
+  const escritorio = useEscritorio();
+  const usuarioId = useAuthStore((state) => state.user?.id);
+  const { secciones, cambiar, restablecer } = useSecciones(escritorio, usuarioId);
 
   useEffect(() => {
     let vigente = true;
@@ -87,8 +95,21 @@ export default function WhatsappBandeja() {
       .finally(() => pedido === consulta.current && setCargando(false));
   };
 
+  // Without an open chat there is no customer panel: its column is left out so the empty conversation fills the rest.
+  const enGrilla = elegido ? secciones : { ...secciones, orden: secciones.orden.filter((k) => k !== 'panel') };
+  const estilo = escritorio
+    ? {
+        '--wa-columnas': columnasGrilla(enGrilla),
+        ...Object.fromEntries(enGrilla.orden.map((k, i) => [`--wa-orden-${k}`, String(i)])),
+      }
+    : undefined;
+
   return (
-    <div className={`${styles.pagina} ${elegido ? styles.conChat : ''}`}>
+    <div
+      data-secciones
+      className={`${styles.pagina} ${escritorio ? styles.ajustable : ''} ${elegido ? styles.conChat : ''}`}
+      style={estilo}
+    >
       <h1 className={styles.oculto}>WhatsApp</h1>
       <ChatLista
         lineas={lineas}
@@ -105,6 +126,9 @@ export default function WhatsappBandeja() {
         onElegir={setElegido}
         onMas={mas}
         ahora={ahora}
+        acciones={
+          escritorio && <SeccionesMenu secciones={secciones} onCambiar={cambiar} onRestablecer={restablecer} />
+        }
       />
       {elegido ? (
         <Conversacion key={elegido} chatId={elegido} ahora={ahora} onCambio={() => setRefresco((n) => n + 1)} onElegir={setElegido} onVolver={() => setElegido(null)} />

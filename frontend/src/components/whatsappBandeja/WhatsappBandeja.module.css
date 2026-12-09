@@ -1,6 +1,7 @@
 /* WhatsApp inbox (artboard design/whatsapp-inbox/01): chat list + conversation, full height under the top bar. */
 
 .pagina {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(280px, 320px) minmax(0, 1fr) minmax(300px, 340px);
   /* Edge to edge: cancels AppLayout's .mainContent padding so the panes fill the viewport under the top bar. */
@@ -24,6 +25,18 @@
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+/* Search box and, on a desktop screen, the Secciones menu beside it. */
+.buscarFila {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.buscarFila > .buscar {
+  flex: 1;
+  min-width: 0;
 }
 
 /* --- List ------------------------------------------------------------------------------------------------ */
@@ -1141,4 +1154,140 @@
 
 .hoja[hidden] {
   display: none;
+}
+
+/* --- Sections the user orders and resizes (desktop only, owner 04/12) -------------------------------------- */
+
+@media (min-width: 1181px) {
+  .ajustable {
+    grid-template-columns: var(--wa-columnas, minmax(280px, 320px) minmax(0, 1fr) minmax(300px, 340px));
+  }
+
+  .ajustable .lista {
+    order: var(--wa-orden-lista, 0);
+  }
+
+  .ajustable .conversacion {
+    order: var(--wa-orden-conversacion, 1);
+  }
+
+  .ajustable .panel {
+    order: var(--wa-orden-panel, 2);
+  }
+
+  /* The empty conversation takes its own slot in the saved order, never a fixed column. */
+  .ajustable .sinChat {
+    grid-column: auto;
+  }
+}
+
+.secciones {
+  position: relative;
+  flex: none;
+}
+
+.seccionesBoton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  min-height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg, 8px);
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.seccionesBoton:hover,
+.seccionesBoton[aria-expanded='true'] {
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-primary);
+}
+
+.seccionesBoton:focus-visible,
+.seccionesMenu button:focus-visible {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: 2px;
+}
+
+.seccionesMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 260px;
+  padding: 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg, 8px);
+  background: var(--cf-bg-card);
+  box-shadow: var(--cf-shadow-modal);
+}
+
+.seccionesLista {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.seccionesFila {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 4px 8px;
+  border-radius: var(--radius-md, 6px);
+  color: var(--cf-text-primary);
+  font-size: 13px;
+}
+
+.seccionesFila:hover {
+  background: var(--cf-bg-hover);
+}
+
+.seccionesAcciones {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.seccionesAcciones button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md, 6px);
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.seccionesAcciones button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.seccionesRestablecer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--cf-accent-blue);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+@media (max-width: 1180px) {
+  .secciones {
+    display: none;
+  }
 }
