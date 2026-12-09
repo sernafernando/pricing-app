@@ -222,6 +222,20 @@ describe('column groups', () => {
     expect(startsOf(leafRow.querySelectorAll('th'))).toEqual([true, false, true]);
   });
 
+  it('repeats a group header for each run when its columns are split by another column (owner 09/12)', () => {
+    const split = [GROUPED[0], GROUPED[2], GROUPED[4], GROUPED[3], GROUPED[1]];
+    const { container } = renderShell({ columns: split });
+    const [groupRow, leafRow] = container.querySelectorAll('thead tr');
+    expect([...groupRow.querySelectorAll('th')].map((c) => [c.textContent, c.colSpan])).toEqual([
+      ['Publicación', 1],
+      ['Ventas', 1],
+      ['Stock', 1],
+      ['Ventas', 1],
+      ['Precio', 1],
+    ]);
+    expect([...leafRow.querySelectorAll('th')].map((c) => c.textContent)).toEqual(['7D', 'Propio', '30D']);
+  });
+
   it('has a single header row and no dividers when no column declares a group', () => {
     const { container } = renderShell();
     expect(container.querySelectorAll('thead tr')).toHaveLength(1);
