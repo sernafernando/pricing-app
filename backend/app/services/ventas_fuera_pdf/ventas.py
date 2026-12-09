@@ -59,6 +59,18 @@ _operacion = VentaFueraOperacion.__table__
 DESCUENTOS_SIN_COSTO: tuple[int, ...] = (2954, 3082, 4708)
 
 
+# The GBP items of the Tienda Nube shipping charge (Servicios cat 67): 460 "Gastos de Envio" and 2953 "Envio tienda
+# nube". Their `precio_costo` is what the carrier charges us for that shipment (owner 09/12: "el costo depende del medio,
+# habría que definirlo en base a lo que nos cobran en el caso de cada envío"), so no reader applies the Costo D factor
+# to it (`es_envio`); 0 is an UNKNOWN cost, as on any line (out of Total Gauss and markup).
+ENVIOS: tuple[int, ...] = (460, 2953)
+
+
+def es_envio(item_id: Any) -> Any:
+    """SQL: a line of product `item_id` is a Tienda Nube shipping charge (`ENVIOS`); never NULL."""
+    return and_(item_id.isnot(None), item_id.in_(ENVIOS))
+
+
 def es_descuento(item_id: Any) -> Any:
     """SQL: a line of product `item_id` is a Tienda Nube payment discount (`DESCUENTOS_SIN_COSTO`, module docstring);
     never NULL (a line without product is not one)."""
@@ -139,6 +151,18 @@ def costo_d(precio_costo):
     return precio_costo * COSTO_D_FACTOR
 
 
+def costo_d_linea(item_id: Any, precio_costo: Any) -> Any:
+    """SQL: a line's Costo D, except a shipping line (`es_envio`), whose cost is the carrier's charge as is."""
+    return case((es_envio(item_id), precio_costo), else_=costo_d(precio_costo))
+
+
+# The same in raw SQL, for the offsets row source (`l`: the line).
+_COSTO_D_LINEA_SQL = (
+    f"CASE WHEN l.item_id IN ({', '.join(str(i) for i in ENVIOS)}) THEN l.precio_costo "
+    f"ELSE l.precio_costo * {COSTO_D_FACTOR} END"
+)
+
+
 cliente_clave = case(
     (
         _operacion.c.cliente_codigo.isnot(None),
@@ -156,7 +180,7 @@ _ventas = (
         _linea.c.cantidad.label("cantidad"),
         cliente_clave.label("cust_id"),
         _linea.c.precio.label("monto_total"),
-        costo_d(_linea.c.precio_costo).label("costo_total"),
+        costo_d_linea(_linea.c.item_id, _linea.c.precio_costo).label("costo_total"),
     )
     .select_from(_linea.join(_operacion, _operacion.c.id == _linea.c.operacion_id))
     .where(_linea.c.item_id.isnot(None), not_(combo_desglosado(_linea)))
@@ -192,7 +216,7 @@ VENTAS_FUERA_OFFSETS_SQL = f"""(
         p.categoria,
         l.cantidad,
         o.tipo AS tipo_documento,
-        l.precio_costo * {COSTO_D_FACTOR} AS costo_total,
+        {_COSTO_D_LINEA_SQL} AS costo_total,
         (
             SELECT tc.venta FROM tipo_cambio tc
             WHERE tc.moneda = 'USD' AND tc.fecha <= o.fecha
