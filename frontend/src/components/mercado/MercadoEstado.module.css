@@ -1,0 +1,151 @@
+/* MercadoEstado — the Nubimetrics admin panel on the Mercado screen (owner L4/L7). */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: 16px 24px;
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--cf-card-shadow);
+}
+
+.cabecera {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.cabecera :global(.btn-tesla),
+.cupos :global(.btn-tesla) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  white-space: nowrap;
+}
+
+.cabecera :global(.btn-tesla) {
+  margin-left: auto;
+}
+
+.titulo {
+  font-size: var(--font-base);
+  font-weight: 600;
+  color: var(--cf-text-primary);
+  margin: 0;
+}
+
+.chip {
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  border: 1px solid currentColor;
+}
+
+.prendido {
+  color: var(--cf-accent-green);
+}
+
+.apagado {
+  color: var(--cf-danger);
+}
+
+.motivo {
+  margin: 0;
+  padding-left: var(--spacing-sm);
+  border-left: 3px solid var(--cf-warning);
+  font-size: var(--font-sm);
+  color: var(--cf-text-primary);
+}
+
+.fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+}
+
+.datos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-lg);
+  margin: 0;
+}
+
+.datos dt {
+  font-size: var(--font-xs);
+  color: var(--cf-text-muted);
+}
+
+.datos dd {
+  margin: 0;
+  font-size: var(--font-base);
+  font-weight: 600;
+  color: var(--cf-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cupos {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+}
+
+.cupos label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}
+
+.inputCupo {
+  composes: input from '../../styles/forms-tesla.css';
+  width: 110px;
+}
+
+.uso {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.uso th,
+.uso td {
+  padding: 6px 8px;
+  text-align: center;
+  border: 1px solid var(--cf-border-subtle);
+}
+
+.uso th {
+  font-weight: 500;
+  color: var(--cf-text-muted);
+  text-transform: capitalize;
+}
+
+.uso td {
+  color: var(--cf-text-primary);
+}
+
+.fallidas {
+  display: block;
+  font-size: var(--font-xs);
+  color: var(--cf-danger);
+}
+
+.secundario {
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--cf-text-muted);
+}
+
+.error {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-danger);
+}

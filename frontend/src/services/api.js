@@ -1111,4 +1111,11 @@ export const publicacionRepairAPI = {
   eventsByMla: (mla, params, config) => api.get('/ml-publications/repair/events', { params: { mla_id: mla, ...params }, ...config }),
 };
 
+// Nubimetrics market data (handoffs/nubimetrics-plan.md): estimates of the whole MercadoLibre market.
+export const nubimetricsAPI = {
+  mercado: (params, config) => api.get('/nubimetrics/mercado', { params, ...config }),
+  estado: (config) => api.get('/nubimetrics/estado', config),
+  guardarEstado: (body) => api.put('/nubimetrics/estado', body),
+};
+
 export default api;
