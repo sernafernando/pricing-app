@@ -33,6 +33,8 @@ class WhatsappPhone(Base):
     session = Column(String(100), nullable=False, unique=True)
     label = Column(String(100), nullable=False)
     sm_id = Column(Integer, nullable=True)
+    # The line's owner (whatsapp-familiar-plan §1): the only user who sees its familiar chats. NULL = no owner.
+    owner_usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True)
     active = Column(Boolean, nullable=False, server_default="true")
     reconciled_until = Column(DateTime(timezone=True), nullable=True)
     # An unfinished reconcile pass: where it stopped and the newest message it had seen (NULL = none running).
@@ -193,3 +195,19 @@ class WhatsappEnvio(Base):
     __table_args__ = (
         CheckConstraint("estado IN ('pendiente', 'enviado', 'error', 'incierto')", name="ck_whatsapp_envios_estado"),
     )
+
+
+class WhatsappFamiliar(Base):
+    """A familiar number on one line (owner L10, L12): its chat there is seen only by the line's owner, nowhere else.
+    Keyed by (line, number), not by chat, so numbers can be loaded before the line ingests anything. `numero` is
+    stored exactly like `whatsapp_chats.peer_phone`. Ingest is unchanged: only reads are filtered."""
+
+    __tablename__ = "whatsapp_familiares"
+
+    id = Column(Integer, primary_key=True)
+    phone_id = Column(Integer, ForeignKey("whatsapp_phones.id", ondelete="CASCADE"), nullable=False)
+    numero = Column(String(20), nullable=False)
+    created_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (UniqueConstraint("phone_id", "numero", name="uq_whatsapp_familiares_phone_numero"),)

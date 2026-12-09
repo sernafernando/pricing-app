@@ -46,9 +46,9 @@ def _rechazo(error: ContactoError) -> HTTPException:
     return HTTPException(status_code=error.status, detail=str(error))
 
 
-def _respuesta(db: Session, chat_id: int) -> NumeroOut:
+def _respuesta(db: Session, chat_id: int, usuario_id: int) -> NumeroOut:
     try:
-        return numero_out(servicio.numero(db, chat_id))
+        return numero_out(servicio.numero(db, chat_id, usuario_id=usuario_id))
     except ContactoError as error:
         raise _rechazo(error) from error
 
@@ -57,13 +57,13 @@ def _respuesta(db: Session, chat_id: int) -> NumeroOut:
 def buscar_numeros(
     q: Optional[str] = Query(None, max_length=100, description="Dígitos del número o nombre de WhatsApp"),
     limit: int = Query(20, ge=1, le=50),
-    _: Usuario = Depends(require_permiso(PERMISO)),
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> List[NumeroOut]:
     """Linker A: the numbers of pending and prospect chats (never linked, discarded or internal ones), newest first.
     `q` with letters searches the WhatsApp contact name (accents ignored); otherwise its digits, Argentine prefixes
     dropped."""
-    return [numero_out(n) for n in servicio.buscar_numeros(db, q, limit)]
+    return [numero_out(n) for n in servicio.buscar_numeros(db, q, limit, usuario_id=usuario.id)]
 
 
 @router.get("/clientes", response_model=List[ClienteBuscadoOut])
@@ -96,7 +96,7 @@ def listar_numeros(
     solo_internos = not verificar_permiso(db, usuario, PERMISO)
     if solo_internos and estado != "interno":
         raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Requiere permiso: {PERMISO}")
-    items, total, conteos = servicio.listar_numeros(db, estado, q, limit, offset)
+    items, total, conteos = servicio.listar_numeros(db, estado, q, limit, offset, usuario_id=usuario.id)
     if solo_internos:
         conteos = {"interno": conteos["interno"]}
     return NumerosListaOut(items=[numero_out(n, NumeroListaOut) for n in items], total=total, conteos=conteos)
@@ -116,7 +116,7 @@ def vincular(
         cliente = servicio.vincular(db, chat_id, datos.cust_id, user.id)
     except ContactoError as error:
         raise _rechazo(error) from error
-    return VinculoOut(numero=_respuesta(db, chat_id), cliente=datos_out(cliente))
+    return VinculoOut(numero=_respuesta(db, chat_id, user.id), cliente=datos_out(cliente))
 
 
 @router.delete("/chats/{chat_id}/vinculo", response_model=NumeroOut)
@@ -133,7 +133,7 @@ def desvincular(
         servicio.desvincular(db, chat_id, user.id, quitar_contacto=quitar_contacto)
     except ContactoError as error:
         raise _rechazo(error) from error
-    return _respuesta(db, chat_id)
+    return _respuesta(db, chat_id, user.id)
 
 
 @router.put("/chats/{chat_id}/estado", response_model=NumeroOut)
@@ -149,7 +149,7 @@ def cambiar_estado(
         servicio.cambiar_estado(db, chat_id, datos.estado, datos.nota, user.id)
     except ContactoError as error:
         raise _rechazo(error) from error
-    return _respuesta(db, chat_id)
+    return _respuesta(db, chat_id, user.id)
 
 
 @router.get("/internos", response_model=List[InternoOut])

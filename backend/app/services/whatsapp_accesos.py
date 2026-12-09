@@ -10,7 +10,11 @@ A user with `whatsapp.ver` reads a chat when:
 - it is linked to a customer the user holds a live read-only grant for on that line (`whatsapp_accesos_cliente`).
 
 Grants are given and revoked by the line's owner or by `whatsapp.config`, and are audited. Sending (B6) never follows
-a grant nor `whatsapp.ver_todas_lineas`."""
+a grant nor `whatsapp.ver_todas_lineas`.
+
+Familiar chats (owner L10, L12; handoffs/whatsapp-familiar-plan.md): a number in `whatsapp_familiares` for a line hides
+its chat on that line from everyone but the line's owner (`whatsapp_phones.owner_usuario_id`), every-line readers and
+grant holders included. A line without an owner hides them from everyone."""
 
 from __future__ import annotations
 
@@ -18,18 +22,19 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from sqlalchemy import and_, exists, false, or_, select, true
+from sqlalchemy import and_, exists, false, not_, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.usuario import Usuario
-from app.models.whatsapp import WhatsappAccesoCliente, WhatsappChat, WhatsappPhone
+from app.models.whatsapp import WhatsappAccesoCliente, WhatsappChat, WhatsappFamiliar, WhatsappPhone
 from app.services.cliente_contacto import ContactoError, cliente_existente
 from app.services.permisos_service import verificar_permiso
 
 A = WhatsappAccesoCliente
 C = WhatsappChat
+F = WhatsappFamiliar
 P = WhatsappPhone
 
 
@@ -52,15 +57,26 @@ def _linea_abierta(lector: Lector):
     return or_(P.sm_id.is_(None), propia)
 
 
+def oculto_familiar(usuario_id: Optional[int]):
+    """SQL condition on a query joining chats (`C`) and their phone (`P`): a familiar chat this user may not see, i.e.
+    its number is a familiar of its line and the user is not the line's owner. None = no user: every familiar chat."""
+    familiar = exists().where(F.phone_id == C.phone_id, F.numero == C.peer_phone)
+    if usuario_id is None:
+        return familiar
+    return and_(familiar, or_(P.owner_usuario_id.is_(None), P.owner_usuario_id != usuario_id))
+
+
 def visible(lector: Lector, ahora: Optional[datetime] = None):
-    """SQL condition on a query joining chats (`C`) and their phone (`P`): the chats this user may read."""
+    """SQL condition on a query joining chats (`C`) and their phone (`P`): the chats this user may read. Familiar
+    chats are left out for everyone but the line's owner, every-line readers included."""
+    propio = not_(oculto_familiar(lector.usuario_id))
     if lector.todas_lineas:
-        return true()
+        return propio
     ahora = ahora or datetime.now(timezone.utc)
     concedido = exists().where(
         A.usuario_id == lector.usuario_id, A.cust_id == C.cust_id, A.phone_id == C.phone_id, _vigente(ahora)
     )
-    return or_(_linea_abierta(lector), and_(C.cust_id.isnot(None), concedido))
+    return and_(or_(_linea_abierta(lector), and_(C.cust_id.isnot(None), concedido)), propio)
 
 
 def linea_visible(lector: Lector, ahora: Optional[datetime] = None):
