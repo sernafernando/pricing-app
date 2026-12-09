@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -25,8 +25,11 @@ from app.routers.odoo_calendario import _errores_odoo, get_odoo_cliente
 from app.schemas.odoo_tareas import ProyectoOut, TableroOut, TareaCrear, TareaEditar, TareaMover, TareaOut
 from app.services.odoo import tareas as servicio
 from app.services.odoo.credenciales import OdooCliente
+from app.services.permisos_service import verificar_permiso
 
 router = APIRouter(prefix="/odoo/tareas", tags=["odoo-tareas"])
+
+PERMISO_CLIENTES = "clientes.ver"
 
 
 @router.get("/proyectos", response_model=List[ProyectoOut])
@@ -54,12 +57,15 @@ def tablero(
 
 @router.get("/mias", response_model=List[TareaOut])
 def mis_tareas(
-    cust_id: Optional[int] = Query(None),
+    cust_id: Optional[int] = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
     cliente: OdooCliente = Depends(get_odoo_cliente),
 ) -> List[TareaOut]:
-    """The person's open tasks across projects, by deadline (at most 500); `cust_id` narrows to one customer."""
+    """The person's open tasks across projects, by deadline (at most 500); `cust_id` narrows to one customer and
+    also needs `clientes.ver` (the customer file's gate). Which tasks they see stays Odoo's own record rules."""
+    if cust_id is not None and not verificar_permiso(db, current_user, PERMISO_CLIENTES):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {PERMISO_CLIENTES}")
     with _errores_odoo():
         return servicio.mis_tareas(db, cliente, cust_id)
 

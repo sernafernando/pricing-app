@@ -5,9 +5,12 @@ No schema or field name here contains "odoo": the P1 guard test treats such name
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+
+MAX_ASIGNADOS = 20
+UsuarioId = Annotated[int, Field(ge=1)]
 
 
 class PersonaTarea(BaseModel):
@@ -74,11 +77,11 @@ class TareaCrear(BaseModel):
     proyecto_id: int = Field(ge=1)
     nombre: str = Field(min_length=1, max_length=500)
     etapa_id: Optional[int] = Field(None, ge=1)
-    asignados: List[int] = Field(default_factory=list)
+    asignados: List[UsuarioId] = Field(default_factory=list, max_length=MAX_ASIGNADOS)
     vence: Optional[AwareDatetime] = None
     prioridad: Optional[Literal[0, 1]] = None
     descripcion: Optional[str] = Field(None, max_length=20000, description="Plain text; stored as escaped HTML")
-    cust_id: Optional[int] = None
+    cust_id: Optional[int] = Field(None, ge=1)
     ref: Optional[str] = Field(None, max_length=100)
 
 
@@ -90,11 +93,11 @@ class TareaEditar(BaseModel):
     proyecto_id: Optional[int] = Field(None, ge=1)
     nombre: Optional[str] = Field(None, min_length=1, max_length=500)
     etapa_id: Optional[int] = Field(None, ge=1)
-    asignados: Optional[List[int]] = None
+    asignados: Optional[List[UsuarioId]] = Field(None, max_length=MAX_ASIGNADOS)
     vence: Optional[AwareDatetime] = None
     prioridad: Optional[Literal[0, 1]] = None
     descripcion: Optional[str] = Field(None, max_length=20000)
-    cust_id: Optional[int] = None
+    cust_id: Optional[int] = Field(None, ge=1)
     ref: Optional[str] = Field(None, max_length=100)
 
     @field_validator("proyecto_id", "nombre", "etapa_id", "asignados", "prioridad", mode="after")
