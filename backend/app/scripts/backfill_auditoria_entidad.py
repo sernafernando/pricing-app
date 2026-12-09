@@ -8,8 +8,15 @@ For every such row with an `item_id` and no `entidad_id`, `--apply` sets `entida
 `entidad_id` = the old `item_id` and `item_id` = NULL, in ONE transaction, all or nothing. Running it again moves
 nothing (the rows already moved no longer match).
 
+A Tienda Nube unpublish (`TN_DESPUBLICAR`) is about a TN product whose variants may be linked to ERP items of ours
+(`tienda_nube_productos.item_id`). Like the service writes it now, an old one also names those products: the row
+keeps the first linked item in `item_id`, and one copy of it is added per other linked item. With no link,
+`item_id` = NULL.
+
 Dry run is the DEFAULT: it counts the rows it would move per action and changes nothing. Prints one JSON line
-(`dry_run`, `filas`: rows per action, `total`). No row content is printed. Run from `backend/` with `-m`:
+(`dry_run`, `filas`: rows per action, `total`, `tn_despublicar`: of those unpublish rows, `con_producto` /
+`sin_producto` linked to our products or not, and `filas_nuevas`, the copies for the extra linked products). No row
+content is printed. Run from `backend/` with `-m`:
     venv/bin/python -m app.scripts.backfill_auditoria_entidad
     venv/bin/python -m app.scripts.backfill_auditoria_entidad --apply
 """
@@ -24,11 +31,49 @@ from typing import Callable, Optional
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.models.auditoria import ENTIDAD_POR_TIPO, Auditoria
+from app.models.auditoria import ENTIDAD_POR_TIPO, ENTIDAD_TN_PRODUCTO, Auditoria, TipoAccion
+from app.models.tienda_nube_producto import TiendaNubeProducto
+
+# What an audit row copied for another linked product keeps from the original
+_COPIADAS = (
+    "usuario_id",
+    "tipo_accion",
+    "valores_anteriores",
+    "valores_nuevos",
+    "es_masivo",
+    "productos_afectados",
+    "comentario",
+    "fecha",
+)
 
 
 def _pendientes(tipo) -> tuple:
     return (Auditoria.tipo_accion == tipo, Auditoria.item_id.isnot(None), Auditoria.entidad_id.is_(None))
+
+
+def _tn_despublicar(db: Session, apply: bool) -> tuple[int, dict]:
+    """Old TN unpublish rows: the TN product id becomes the entity and `item_id` our linked product(s), if any."""
+    stats = {"con_producto": 0, "sin_producto": 0, "filas_nuevas": 0}
+    filas = db.scalars(select(Auditoria).where(*_pendientes(TipoAccion.TN_DESPUBLICAR)).order_by(Auditoria.id)).all()
+    for fila in filas:
+        tn_id = fila.item_id
+        vinculos = db.scalars(
+            select(TiendaNubeProducto.item_id)
+            .where(TiendaNubeProducto.product_id == tn_id, TiendaNubeProducto.item_id.isnot(None))
+            .distinct()
+        )
+        items = sorted(vinculos)
+        stats["con_producto" if items else "sin_producto"] += 1
+        stats["filas_nuevas"] += max(len(items) - 1, 0)
+        if apply:
+            fila.entidad_tipo, fila.entidad_id = ENTIDAD_TN_PRODUCTO, tn_id
+            fila.item_id = items[0] if items else None
+            for item_id in items[1:]:
+                copia = {columna: getattr(fila, columna) for columna in _COPIADAS}
+                db.add(Auditoria(item_id=item_id, entidad_tipo=ENTIDAD_TN_PRODUCTO, entidad_id=tn_id, **copia))
+    if apply:
+        db.flush()
+    return len(filas), stats
 
 
 def run(session_factory: Callable[[], Session], apply: bool) -> dict:
@@ -36,7 +81,12 @@ def run(session_factory: Callable[[], Session], apply: bool) -> dict:
     db = session_factory()
     try:
         filas = {}
+        movidas_tn, tn = _tn_despublicar(db, apply)
+        if movidas_tn:
+            filas[TipoAccion.TN_DESPUBLICAR.value] = movidas_tn
         for tipo, entidad in ENTIDAD_POR_TIPO.items():
+            if tipo == TipoAccion.TN_DESPUBLICAR:
+                continue
             if apply:
                 movidas = db.execute(
                     update(Auditoria)
@@ -57,7 +107,7 @@ def run(session_factory: Callable[[], Session], apply: bool) -> dict:
         raise
     finally:
         db.close()
-    return {"dry_run": not apply, "filas": filas, "total": sum(filas.values())}
+    return {"dry_run": not apply, "filas": filas, "total": sum(filas.values()), "tn_despublicar": tn}
 
 
 def main(argv: Optional[list[str]] = None) -> int:
