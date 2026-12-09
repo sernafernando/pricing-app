@@ -466,6 +466,29 @@ describe('Publicaciones ML (visual)', () => {
         screen.unmount();
       });
 
+      it(`${width}x${height} ${theme}: the Presencia panel's selects are wide enough to read their longest option`, async () => {
+        const screen = await renderPage({ width, height, theme });
+        document.querySelector('button[data-filter="presencia"]').click();
+        await frame();
+        const selects = [...document.querySelectorAll('[role="group"][aria-label="Filtros de presencia"] select')];
+        expect(selects.length).toBeGreaterThan(5);
+        const ctx = document.createElement('canvas').getContext('2d');
+        const short = selects
+          .map((el) => {
+            const style = getComputedStyle(el);
+            ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+            const text = Math.max(...[...el.options].map((o) => ctx.measureText(o.textContent).width));
+            // The box keeps its padding and the arrow: the text alone must fit in what is left.
+            const room = rect(el).width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return room + 1 < text ? `${el.getAttribute('aria-label') || el.name}: ${Math.round(room)} < ${Math.round(text)}` : null;
+          })
+          .filter(Boolean);
+        expect(short).toEqual([]);
+        // Wider now, it still opens inside the screen.
+        expect(rect(document.querySelector('[role="group"][aria-label="Filtros de presencia"]')).right).toBeLessThanOrEqual(width);
+        screen.unmount();
+      });
+
       it(`${width}x${height} ${theme}: the Precios view's stat cards keep every label and figure on one line, inside their card`, async () => {
         const screen = await renderPage({ width, height, theme, entry: PRECIOS });
         await expect.element(screen.getByRole('button', { name: 'Stock sin $: 3' })).toBeVisible();

@@ -50,6 +50,7 @@ import { useEquipos } from '../hooks/useEquipos';
 import { useProductosData } from '../hooks/useProductosData';
 import { useProductosKeyboard } from '../hooks/useProductosKeyboard';
 import { useSSEChannel } from '../hooks/useSSEChannel';
+import { StockConOc } from '../components/StockOcChip';
 
 // The list's way to write a cost (`USD $17.04`), for the cost and its cost with sell in alike (S10b).
 const formatCostoLista = (monto, moneda) => `${moneda} $${monto?.toFixed(2)}`;
@@ -1790,7 +1791,7 @@ export default function Productos() {
                       )}
                     </td>
                     <td>{p.marca}</td>
-                    <td>{p.stock}</td>
+                    <td><StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /></td>
                     <td>
                       <CostoCell
                         monto={p.costo}

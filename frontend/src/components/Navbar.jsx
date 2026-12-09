@@ -95,7 +95,7 @@ export default function Navbar() {
     <nav className={styles.navbar}>
       <div className={styles.container}>
         <div className={styles.brand}>
-          <a href="/productos" onClick={(e) => { e.preventDefault(); window.location.href = '/productos'; }}>
+          <a href="/" onClick={(e) => { e.preventDefault(); window.location.href = '/'; }}>
             <img src={logo} alt="Logo" className={styles.logo} />
           </a>
           {facturadoHoy !== null ? (
