@@ -273,9 +273,11 @@ export default function Tienda() {
   // The new view's toolbar spot where TiendaTabla puts its preset / Columnas / Filas finas (S10).
   const [herramientasTabla, setHerramientasTabla] = useState(null);
   // The new view on a phone (S13): cards, and the filters and actions in a bottom sheet. The old view is untouched.
-  const telefono = useIsPhone() && vistaNueva;
-  // Not in the Notebooks / PCs views: their rows are the catalog's groups, not the listing's order the find counts in.
-  const findOn = !telefono && !tipoEquipos;
+  const esTelefono = useIsPhone();
+  const telefono = esTelefono && vistaNueva;
+  // Not on a phone (either view) nor in the Notebooks / PCs views: their rows are the catalog's groups, not the
+  // listing's order the find counts in.
+  const findOn = !esTelefono && !tipoEquipos;
   const markedKey = findOn ? find.marked?.key : undefined;
   const [hojaFiltros, setHojaFiltros] = useState(false);
   // Where the sheet hosts the filters' own panels (Marcas, Avanzados, ...), so they open in it and not behind it.
