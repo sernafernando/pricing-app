@@ -3,6 +3,7 @@ import api from '../services/api';
 import { useDebounce } from '../hooks/useDebounce';
 import styles from './Productos.module.css';
 import SearchInput from '../components/SearchInput';
+import { usePermisos } from '../contexts/PermisosContext';
 
 const LISTAS = {
   4: "Clásica",
@@ -12,7 +13,19 @@ const LISTAS = {
   23: "12 Cuotas"
 };
 
+/**
+ * The ERP list cost. It is not costo SI: the endpoint blanks it without `productos.ver_costos` (as Tienda), so it
+ * reads "***" then; "—" when the ERP has no cost.
+ */
+function costoListaTexto(p, puedeVerCostos) {
+  if (!puedeVerCostos) return '***';
+  if (p.costo === null || p.costo === undefined) return '—';
+  return `${p.moneda_costo} $${p.costo.toFixed(2)}`;
+}
+
 export default function PreciosListas() {
+  const { tienePermiso } = usePermisos();
+  const puedeVerCostos = tienePermiso('productos.ver_costos');
   const [productos, setProductos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchInput, setSearchInput] = useState('');
@@ -133,7 +146,7 @@ export default function PreciosListas() {
                       </span>
                     </td>
                     <td style={{ fontFamily: 'monospace' }}>
-                      {p.moneda_costo} ${p.costo?.toFixed(2)}
+                      {costoListaTexto(p, puedeVerCostos)}
                     </td>
                     {Object.keys(LISTAS).map((listId) => {
                       const precio = p.precios_listas?.[listId];

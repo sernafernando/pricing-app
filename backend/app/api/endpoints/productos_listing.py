@@ -1635,8 +1635,12 @@ def listar_productos_con_precios_listas(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    """Lista productos con sus precios en todas las listas de ML"""
+    """Lista productos con sus precios en todas las listas de ML.
+
+    The ERP list cost is not costo SI: only with `productos.ver_costos` (as Tienda, #2519); None otherwise."""
     from app.models.precio_ml import PrecioML
+
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
 
     # Query base
     query = db.query(ProductoERP).outerjoin(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
@@ -1696,8 +1700,8 @@ def listar_productos_con_precios_listas(
                 "marca": producto_erp.marca,
                 "categoria": producto_erp.categoria,
                 "stock": producto_erp.stock,
-                # None = the ERP has no cost for it (never 0)
-                "costo": float(producto_erp.costo) if producto_erp.costo is not None else None,
+                # None without `productos.ver_costos`, or when the ERP has no cost (never 0).
+                "costo": float(producto_erp.costo) if ver_costos and producto_erp.costo is not None else None,
                 "moneda_costo": producto_erp.moneda_costo,
                 "precios_listas": precios_listas,
             }
