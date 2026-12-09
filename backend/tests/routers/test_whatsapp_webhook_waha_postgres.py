@@ -209,11 +209,36 @@ def test_a_body_over_the_limit_is_413_before_its_signature_is_checked(client, se
     assert _mensajes(sesiones) == []
 
 
+def test_a_body_over_the_limit_without_content_length_is_413(client, sesiones) -> None:
+    """Sent in chunks (no Content-Length, or one that lies): the route stops counting past the cap, signed or not."""
+    from app.routers.whatsapp_webhook import MAX_CUERPO
+
+    trozo = b"x" * 65_536
+    trozos = -(-(MAX_CUERPO + 1) // len(trozo))  # enough chunks to go one byte past the cap
+
+    respuesta = client.post(URL, content=iter([trozo] * trozos), headers={"X-Webhook-Hmac": "00" * 64})
+
+    assert "content-length" not in {k.lower() for k in respuesta.request.headers}
+    assert respuesta.status_code == 413
+    assert _mensajes(sesiones) == []
+
+
 def test_an_event_signed_more_than_10_minutes_ago_is_401(client, sesiones) -> None:
     viejo = _evento("message.any", _entrante(), cuando=AHORA - timedelta(minutes=11))
 
     assert _post(client, viejo).status_code == 401
     assert _mensajes(sesiones) == []
+
+
+def test_an_event_dated_more_than_10_minutes_ahead_is_401(client, sesiones) -> None:
+    """A timestamp in the future is a clock gone wrong or a forged replay window: refused like an old one."""
+    adelantado = _evento("message.any", _entrante(), cuando=AHORA + timedelta(minutes=11))
+    al_limite = _evento("message.any", _entrante("IN2"), cuando=AHORA + timedelta(minutes=9))
+
+    assert _post(client, adelantado).status_code == 401
+    assert _mensajes(sesiones) == []
+    assert _post(client, al_limite).status_code == 200
+    assert [waha_id for waha_id, _, _ in _mensajes(sesiones)] == [f"false_{p.CUSTOMER_LID}_IN2"]
 
 
 # --- storing ---------------------------------------------------------------------------------------------------------
@@ -451,3 +476,33 @@ def test_the_same_text_long_after_the_send_links_nothing(client, sesiones) -> No
     assert _post(client, _evento("message.any", _enviado("TEL2", "Hola"))).status_code == 200
 
     assert _estado_envio(sesiones, viejo) == ("incierto", None, None)
+
+
+def test_a_send_another_process_holds_is_skipped_never_waited_for_and_linked_later(client, sesiones, waha) -> None:
+    """The poll (or another webhook) holds the send's row: the webhook stores the message without waiting for the
+    lock (`SKIP LOCKED`) and leaves the link to whoever holds it; the next read of the message links it."""
+
+    @contextmanager
+    def sin_esperas():  # a webhook that waited on the lock would fail here instead of hanging the test
+        with sesiones() as db:
+            db.execute(text("SET lock_timeout = '2s'"))
+            yield db
+
+    app.dependency_overrides[get_ingesta] = lambda: Ingesta(
+        session_factory=sin_esperas, client_factory=lambda: waha, now=lambda: AHORA
+    )
+    envio_id = _envio(sesiones, texto="Hola, te paso el precio", estado="incierto")
+    evento = _evento("message.any", _enviado("ENV1", "Hola, te paso el precio"))
+    waha_id = f"true_{CHAT_JID}_ENV1"
+
+    with sesiones() as otro:
+        otro.query(WhatsappEnvio).filter(WhatsappEnvio.id == envio_id).with_for_update().one()
+
+        assert _post(client, evento).status_code == 200
+
+        assert [m for m, _, _ in _mensajes(sesiones)] == [waha_id]  # stored, not waited for
+        assert _estado_envio(sesiones, envio_id) == ("incierto", None, None)  # left to the holder
+        otro.rollback()
+
+    assert _post(client, evento).status_code == 200  # WAHA's retry, or the poll reading it again
+    assert _estado_envio(sesiones, envio_id) == ("enviado", waha_id, waha_id)
