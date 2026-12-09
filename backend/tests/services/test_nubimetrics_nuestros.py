@@ -50,6 +50,8 @@ def db(mlpub_pg):
         # An ERP code that is not an EAN, with the EAN set in our ficha.
         _producto(conn, 104, "TINTA-544", "TINTA EPSON 544 NEGRO")
         conn.execute(text("INSERT INTO productos_propios (item_id, ean) VALUES (104, '0010343960000')"))
+        # A code with digits that is not an EAN ("TP-1234-5678" is never 12345678), and a two-letter model.
+        _producto(conn, 105, "TP-1234-5678", "SWITCH TP 8 BOCAS", "AX")
     session = sessionmaker(bind=mlpub_pg)()
     yield session
     session.close()
@@ -108,3 +110,22 @@ def test_no_models_reads_nothing(db):
     nuestros.marcar(db, modelos)
 
     assert modelos == []
+
+
+def test_only_a_code_of_8_to_14_digits_is_an_ean_and_a_model_needs_4_letters_or_digits(db):
+    modelos = [_modelo("A-X", "12345678"), _modelo("ax", "0012345678")]
+
+    nuestros.marcar(db, modelos)
+
+    assert [m["nuestro"] for m in modelos] == [None, None]
+
+
+def test_when_our_side_cannot_be_read_every_model_is_none_and_the_session_still_works(db, monkeypatch, caplog):
+    monkeypatch.setattr(nuestros, "_POR_EAN", text("SELECT item_id FROM tabla_que_no_existe"))
+    modelos = [_modelo("E60iUGS", "0691044647308")]
+
+    nuestros.marcar(db, modelos)
+
+    assert modelos[0]["nuestro"] is None
+    assert "nuestro" in caplog.text
+    assert db.execute(text("SELECT count(*) FROM productos_erp")).scalar() == 5
