@@ -268,7 +268,8 @@ def test_a_familiar_chat_on_an_owned_line_is_only_its_owners_in_folders_and_flag
         [
             *(WhatsappChatCarpeta(usuario_id=u, chat_id=familiar.id, carpeta_id=c.id) for u, c in carpetas.items()),
             WhatsappChatEtiqueta(chat_id=familiar.id, etiqueta_id=urgente.id),
-            WhatsappFamiliar(phone_id=propia.id, numero=familiar.peer_phone),
+            # #2568 @c59f7e04b: the mark is bound to the owner who made it.
+            WhatsappFamiliar(phone_id=propia.id, numero=familiar.peer_phone, duenio_usuario_id=1),
         ]
     )
     db.commit()
