@@ -16,7 +16,18 @@ import {
 import { publicacionesMlAPI } from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import SearchInput from '../components/SearchInput';
-import { ColumnPicker, FacetChips, Pagination, SegmentedControl, SplitPanelLayout, SwitchChip, TableShell } from '../components/kit';
+import {
+  ColumnPicker,
+  FacetChips,
+  Pagination,
+  SegmentedControl,
+  SplitPanelLayout,
+  SwitchChip,
+  TableFind,
+  TableShell,
+  useFindNavigation,
+  useTableFind,
+} from '../components/kit';
 import StateBanner from '../components/publicacionesMl/StateBanner';
 import MarkupFilters from '../components/publicacionesMl/MarkupFilters';
 import PresenceFilters from '../components/publicacionesMl/PresenceFilters';
@@ -101,6 +112,7 @@ import {
   SIN_MLA,
   buildExportParams,
   buildItemsParams,
+  buildProductsParams,
   buildKpiParams,
   buildStatsParams,
   buildStockAuditExportParams,
@@ -1016,6 +1028,35 @@ export default function PublicacionesML() {
   const total = auditoria ? stockAudit.total : producto ? productRows.total : (data?.total ?? 0);
   const unit = auditoria ? AUDIT_UNITS[filters.nivel] : producto ? 'productos' : 'publicaciones';
   const offset = pageOffset(filters.pagina, pageSize);
+
+  // buscar-en-tabla: find a text in the WHOLE list (every page, every part of "Todos"), asked with the list's own
+  // filters and sort; the page goes to the match and the table marks its row. Publicación and Producto views only.
+  const findOn = !isPhone && !agrupado && !auditoria;
+  const findQuery = useMemo(() => {
+    const build = producto ? buildProductsParams : buildItemsParams;
+    const { limit, offset: ignored, ...params } = build(rowFilters, pageSize, { canSeeMargin, canSeeSales });
+    void limit, ignored;
+    return params;
+  }, [producto, rowFilters, pageSize, canSeeMargin, canSeeSales]);
+  const find = useTableFind({
+    fetchMatches: (text) =>
+      (producto ? publicacionesMlAPI.productsFind : publicacionesMlAPI.itemsFind)({ ...findQuery, find: text }).then(({ data }) => data),
+    resetKey: JSON.stringify({ producto, findQuery }),
+    // Ctrl+F already goes to this page's search (its keyboard shortcuts): the find opens from its button only.
+    enabled: false,
+  });
+  const loadedProducts = producto ? productRows.rows.filter((row) => row.type === 'node' && row.depth === 0).length : 0;
+  useFindNavigation({
+    marked: findOn ? find.marked : null,
+    offset,
+    pageSize,
+    setOffset: (next) => setFilters({ pagina: Math.floor(next / pageSize) + 1, abiertos: '' }),
+    ...(pageSize === ALL_ROWS &&
+      (producto
+        ? { loaded: loadedProducts, loadMore: productRows.loadMoreProducts }
+        : { loaded: items.length, loadMore: loadMoreItems })),
+  });
+  const markedKey = findOn && find.marked ? (producto ? `n:${find.marked.key}` : find.marked.key) : undefined;
   const emptyMessage = data?.data_state?.store_empty
     ? 'Todavía no hay publicaciones sincronizadas'
     : hasActiveFilters
@@ -1597,6 +1638,7 @@ export default function PublicacionesML() {
               buttonClassName={quietButton}
             />
           )}
+          {findOn && <TableFind find={find} />}
           <button
             type="button"
             className={`${quietButton} icon-only`}
@@ -1781,6 +1823,7 @@ export default function PublicacionesML() {
                   emptyMessage={hasActiveFilters ? 'Ningún producto coincide con los filtros' : 'No hay productos'}
                   columnWidths={columnLayout.widths}
                   onColumnResize={columnLayout.resize}
+                  markedKey={markedKey}
                 />
               ) : agrupado ? (
                 agrupadoTable
@@ -1806,6 +1849,7 @@ export default function PublicacionesML() {
                   onColumnResize={columnLayout.resize}
                   virtualizeFrom={virtualizeFrom}
                   onEndReached={lazy ? loadMoreItems : undefined}
+                  markedKey={markedKey}
                 />
               )}
               {lazy && moreError && (
