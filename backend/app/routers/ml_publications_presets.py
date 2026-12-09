@@ -16,7 +16,8 @@ Tienda: handoffs/tienda-a-pubml-plan.md P1).
   Deleting a preset nulls the layouts remembering it.
 
 Access to each view is its screen's: `PERMISOS_PUBLICACIONES_ML` for the Publicaciones ML views, `ml_metricas.ver` or
-`ventas_fuera.ver_metricas_pdf` for `metricas`, `productos.ver_tienda` for `tienda` (403); the `auditoria` view also needs
+`ventas_fuera.ver_metricas_pdf` for `metricas`, `productos.ver_tienda` for `tienda`,
+`ventas_fuera.ver_metricas_pdf` only for `metricas_clientes` (403); the `auditoria` view also needs
 `ml_publicaciones.ver_auditoria_stock`. Payloads are validated by `app.schemas.ml_publicaciones_presets`
 (422, nothing stored) and kept opaquely: the backend never interprets the saved filters.
 """
