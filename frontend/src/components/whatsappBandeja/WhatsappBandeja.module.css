@@ -1209,7 +1209,8 @@
 }
 
 .seccionesBoton:focus-visible,
-.seccionesMenu button:focus-visible {
+.seccionesMenu button:focus-visible,
+.separador:focus-visible {
   outline: 2px solid var(--cf-accent-blue);
   outline-offset: 2px;
 }
@@ -1273,6 +1274,12 @@
   cursor: default;
 }
 
+.seccionesAyuda {
+  margin: 8px 0;
+  color: var(--cf-text-tertiary);
+  font-size: 12px;
+}
+
 .seccionesRestablecer {
   display: inline-flex;
   align-items: center;
@@ -1286,7 +1293,47 @@
   cursor: pointer;
 }
 
+/* The drag handle on the edge between a section and the conversation; the line shows on hover, focus and drag. */
+.separador {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  width: 9px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.separadorDerecho {
+  transform: translateX(50%);
+}
+
+.separador::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+.separador:hover::after,
+.separador:focus-visible::after {
+  width: 3px;
+  left: 3px;
+  background: var(--cf-accent-blue);
+}
+
+:global(body).arrastrando {
+  cursor: col-resize;
+  user-select: none;
+}
+
 @media (max-width: 1180px) {
+  .separador,
   .secciones {
     display: none;
   }

@@ -1,12 +1,12 @@
 /**
  * WhatsApp inbox sections (owner 04/12: "la vista de whatsapp tendría que poderse mover cada sección a gusto del que
  * la usa, si querés guardala como cookie, lo que sea"): on a desktop screen each user reorders the chat list, the
- * conversation and the customer panel and finds them as he left them (saved per user
+ * conversation and the customer panel, resizes the list and the panel, and finds them as he left them (saved per user
  * through `/ml-publications/layouts/whatsapp`, with a copy in the browser for when the server cannot be reached).
  * On a phone nothing changes.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
@@ -54,7 +54,33 @@ beforeEach(() => {
   api.put.mockImplementation((url, body) => Promise.resolve({ data: body }));
 });
 
-afterEach(() => vi.useRealTimers());
+
+const CHAT = {
+  chat_id: 1,
+  telefono: '5491100000142',
+  nombre: 'Martín',
+  phone_id: 1,
+  linea: 'Ventas general',
+  estado: 'vinculado',
+  volvio_a_escribir: false,
+  ultimo_mensaje: '2026-12-09T13:42:00Z',
+  sin_responder_desde: null,
+  ultimo: { de_mi: false, tipo: 'chat', texto: 'Hola', tiene_media: false, eliminado: false },
+  cust_id: 100,
+  cliente: 'Electricidad Demo SRL',
+  vendedor: { sm_id: null, nombre: null, fuente: null },
+};
+
+/** The list holds one chat, with its detail and messages, so it can be opened. */
+function abrirUnChat() {
+  api.get.mockImplementation((url) => {
+    if (url === LAYOUT) return Promise.resolve({ data: guardado });
+    if (url === '/whatsapp/chats') return Promise.resolve({ data: { ...LISTA, items: [CHAT] } });
+    if (url === '/whatsapp/chats/1') return Promise.resolve({ data: { chat: CHAT, cliente: null, otros_chats: [] } });
+    if (url === '/whatsapp/chats/1/mensajes') return Promise.resolve({ data: { items: [], hay_mas: false } });
+    return Promise.resolve({ data: {} });
+  });
+}
 
 const pagina = () => document.querySelector('[data-secciones]');
 const columnas = () => pagina().style.getPropertyValue('--wa-columnas');
@@ -100,6 +126,83 @@ describe('WhatsApp inbox sections', () => {
     // The first section cannot move further left, the last one further right.
     expect(screen.getByRole('button', { name: 'Mover Conversación a la izquierda' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Mover Chats a la derecha' })).toBeDisabled();
+  });
+
+  it('resizes the list with the keyboard on its separator and saves the width', async () => {
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
+    expect(separador).toHaveAttribute('aria-valuenow', '320');
+    fireEvent.keyDown(separador, { key: 'ArrowRight' });
+    fireEvent.keyDown(separador, { key: 'ArrowRight' });
+    expect(columnas()).toBe('360px minmax(0, 1fr)');
+    expect(separador).toHaveAttribute('aria-valuenow', '360');
+    await waitFor(() => expect(ultimoGuardado().columns.widths).toEqual({ lista: 360, panel: 340 }));
+  });
+
+  it("the list's separator announces its real maximum: the page width minus the conversation's 360 px", async () => {
+    const ancho = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
+    // No chat open, so the hidden panel does not count: 800 - 360 = 440.
+    for (let i = 0; i < 10; i += 1) fireEvent.keyDown(separador, { key: 'ArrowRight' });
+    expect(separador).toHaveAttribute('aria-valuemax', '440');
+    expect(separador).toHaveAttribute('aria-valuenow', '440');
+    expect(columnas()).toBe('440px minmax(0, 1fr)');
+    ancho.mockRestore();
+  });
+
+  it('a wide list set without an open chat gives way when a chat opens: the conversation keeps 360 px', async () => {
+    const user = userEvent.setup();
+    guardado = {
+      columns: { visibility: { lista: true, conversacion: true, panel: true }, order: ['lista', 'conversacion', 'panel'], widths: { lista: 560, panel: 600 } },
+      preset_activo_id: null,
+    };
+    abrirUnChat();
+    const ancho = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    await waitFor(() => expect(columnas()).toBe('560px minmax(0, 1fr)'));
+    await user.click(await screen.findByText('Electricidad Demo SRL'));
+    // 560 + 600 + 360 does not fit in 1200: the panel is painted at 280, what was saved stays as it was.
+    await waitFor(() => expect(columnas()).toBe('560px minmax(0, 1fr) 280px'));
+    expect(screen.getByRole('separator', { name: 'Ancho de Cliente' })).toHaveAttribute('aria-valuenow', '280');
+    expect(api.put).not.toHaveBeenCalled();
+    ancho.mockRestore();
+  });
+
+  it('a cancelled drag releases the handle: later pointer moves change nothing', async () => {
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
+    fireEvent.pointerDown(separador, { clientX: 320, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 340, pointerId: 1 });
+    fireEvent.pointerCancel(window, { pointerId: 1 });
+    expect(document.body.className).not.toMatch(/arrastrando/);
+    fireEvent.pointerMove(window, { clientX: 420, pointerId: 1 });
+    expect(columnas()).toBe('340px minmax(0, 1fr)');
+  });
+
+  it('leaving the page in the middle of a drag releases the handle', async () => {
+    const { unmount } = render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
+    fireEvent.pointerDown(separador, { clientX: 320, pointerId: 1 });
+    unmount();
+    expect(document.body.className).not.toMatch(/arrastrando/);
+  });
+
+  it('resizes the panel by dragging its separator, once a chat is open', async () => {
+    const user = userEvent.setup();
+    abrirUnChat();
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    // No chat open: no customer panel, so no handle for it.
+    await screen.findByRole('separator', { name: 'Ancho de Chats' });
+    expect(screen.queryByRole('separator', { name: 'Ancho de Cliente' })).toBeNull();
+    await user.click(await screen.findByText('Electricidad Demo SRL'));
+    const separador = await screen.findByRole('separator', { name: 'Ancho de Cliente' });
+    // The panel sits right of the conversation: dragging its left edge 60 px left widens it by 60.
+    fireEvent.pointerDown(separador, { clientX: 1000, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 940, pointerId: 1 });
+    fireEvent.pointerUp(window, { clientX: 940, pointerId: 1 });
+    expect(columnas()).toBe('320px minmax(0, 1fr) 400px');
+    await waitFor(() => expect(ultimoGuardado().columns.widths).toEqual({ lista: 320, panel: 400 }));
   });
 
   it('Restablecer returns to the default sections and clears what was saved', async () => {
@@ -177,11 +280,12 @@ describe('WhatsApp inbox sections', () => {
     await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 300px'));
   });
 
-  it('on a phone there is no Secciones menu and no saved layout request', async () => {
+  it('on a phone there is no Secciones menu, no separator and no saved layout request', async () => {
     escritorio = false;
     render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await screen.findByLabelText('Chats');
     expect(screen.queryByRole('button', { name: 'Secciones' })).toBeNull();
+    expect(screen.queryByRole('separator')).toBeNull();
     expect(pagina().style.getPropertyValue('--wa-columnas')).toBe('');
     expect(api.get).not.toHaveBeenCalledWith(LAYOUT);
   });
