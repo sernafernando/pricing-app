@@ -147,8 +147,25 @@ class TestCargar:
         assert r.status_code == 422
         assert db.query(CrmActividadDiaria).count() == 1
 
+    def test_corrections_go_back_a_year_at_most(self, client, db, auth_headers, cargar):
+        # ecc2 pre-review: "any past date" let 1900-01-01 in. A year back covers late corrections.
+        assert client.put(DIA.format("2025-12-09"), json=CUERPO, headers=auth_headers).status_code == 200
+        r = client.put(DIA.format("2025-12-08"), json=CUERPO, headers=auth_headers)
+        assert r.status_code == 422
+        assert db.query(CrmActividadDiaria).count() == 1
+
     @pytest.mark.parametrize(
-        "cambio", [{"reuniones": -1}, {"incidentes": -3}, {"segmento": "PYME"}, {"segmento": None}]
+        "cambio",
+        [
+            {"reuniones": -1},
+            {"incidentes": -3},
+            {"segmento": "PYME"},
+            {"segmento": None},
+            # ecc2 pre-review: past INTEGER a 500 from Postgres; a realistic cap answers 422 first.
+            {"contactos_efectivos": 10_001},
+            {"cotizaciones": 9_999_999_999},
+            {"observaciones": "x" * 2001},
+        ],
     )
     def test_a_negative_counter_or_unknown_segment_is_422(self, client, db, auth_headers, cargar, cambio):
         r = client.put(DIA.format("2026-12-07"), json={**CUERPO, **cambio}, headers=auth_headers)
