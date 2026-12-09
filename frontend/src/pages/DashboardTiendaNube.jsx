@@ -28,6 +28,8 @@ export default function DashboardTiendaNube() {
   const puedeVerGanancia = tienePermiso('ventas_tn.ver_ganancia');
   // A manual sale cost is permission-gated and audited (owner L0212-gbp-14): read-only without it.
   const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO);
+  // A sale's data (customer, product, brand, category, quantity, price) and its payment method; the cost has its own.
+  const puedeEditarOverrides = tienePermiso('ventas_tn.editar_overrides');
 
   const [loading, setLoading] = useState(true);
   const [filtroRapidoActivo, setFiltroRapidoActivo] = useState('mesActual');
@@ -540,7 +542,8 @@ export default function DashboardTiendaNube() {
             </div>
           )}
 
-          {tabActivo === 'operaciones' && (
+          {/* Without ventas_tn.ver_ganancia every cost comes blank: no "Solo sin costo" to filter by */}
+          {tabActivo === 'operaciones' && puedeVerGanancia && (
             <label className={styles.checkboxLabel}>
               <input
                 type="checkbox"
@@ -657,7 +660,7 @@ export default function DashboardTiendaNube() {
                   };
 
                   return (
-                    <tr key={`${op.id_operacion}-${idx}`} className={sinCosto ? styles.rowSinCosto : ''}>
+                    <tr key={`${op.id_operacion}-${idx}`} className={sinCosto && puedeVerGanancia ? styles.rowSinCosto : ''}>
                       <td>
                         <div>{formatearFecha(op.fecha)}</div>
                         <div className={local.secundario}>{op.tipo_comprobante} {op.numero_comprobante}</div>
@@ -673,6 +676,7 @@ export default function DashboardTiendaNube() {
                           onChange={(val) => guardarOverride(op.id_operacion, 'cliente', val)}
                           placeholder="Cliente"
                           className={getClaseConOverride('cliente') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td>
@@ -682,6 +686,7 @@ export default function DashboardTiendaNube() {
                           onChange={(val) => guardarOverride(op.id_operacion, 'codigo', val)}
                           placeholder="Código"
                           className={getClaseConOverride('codigo') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td className={styles.descripcion}>
@@ -691,6 +696,7 @@ export default function DashboardTiendaNube() {
                           onChange={(val) => guardarOverride(op.id_operacion, 'descripcion', val)}
                           placeholder="Descripción"
                           className={getClaseConOverride('descripcion') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td>
@@ -711,6 +717,7 @@ export default function DashboardTiendaNube() {
                           ]}
                           placeholder="Sin marca"
                           className={getClaseConOverride('marca') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td>
@@ -731,6 +738,7 @@ export default function DashboardTiendaNube() {
                           placeholder={marcaEfectiva ? 'Sin categoría' : 'Seleccione marca primero'}
                           disabled={!marcaEfectiva}
                           className={getClaseConOverride('categoria') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                         <div className={local.apilado}>
                           <EditableCell
@@ -744,6 +752,7 @@ export default function DashboardTiendaNube() {
                             placeholder={categoriaEfectiva ? 'Sin subcategoría' : 'Seleccione categoría primero'}
                             disabled={!categoriaEfectiva}
                             className={getClaseConOverride('subcategoria') ? styles.hasOverride : ''}
+                            readOnly={!puedeEditarOverrides}
                           />
                         </div>
                       </td>
@@ -754,6 +763,7 @@ export default function DashboardTiendaNube() {
                           onChange={(val) => guardarOverride(op.id_operacion, 'cantidad', val)}
                           step={0.01}
                           className={getClaseConOverride('cantidad') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td className={`${styles.monto} ${local.importe}`}>
@@ -764,6 +774,7 @@ export default function DashboardTiendaNube() {
                           onChange={(val) => guardarOverride(op.id_operacion, 'precio_unitario', val)}
                           step={0.01}
                           className={getClaseConOverride('precio_unitario') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td className={styles.centrado}>{op.iva_porcentaje}%</td>
@@ -778,6 +789,7 @@ export default function DashboardTiendaNube() {
                             { value: 'tarjeta', label: `Tarjeta (${comisionTarjeta}%)` }
                           ]}
                           className={metodoPagoActual === 'tarjeta' ? styles.metodoPagoTarjeta : styles.metodoPagoEfectivo}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td className={`${styles.monto} ${styles.asteriscoModificado} ${local.importe}`}>
@@ -785,16 +797,19 @@ export default function DashboardTiendaNube() {
                         <div className={local.secundario}>{comisionAplicada}%</div>
                       </td>
                       <td className={`${styles.monto} ${local.importe}`}>
-                        <EditableCell
-                          type="number"
-                          format={formatearMoneda}
-                          value={getValorEfectivo(op, 'costo_unitario') || op.costo_unitario || ''}
-                          onChange={(val) => guardarOverride(op.id_operacion, 'costo_unitario', val)}
-                          readOnly={!puedeEditarCosto}
-                          step={0.01}
-                          placeholder={sinCosto ? 'Sin costo' : ''}
-                          className={`${getClaseConOverride('costo_unitario') ? styles.hasOverride : ''} ${sinCosto && !tieneOverride?.costo_unitario ? styles.campoSinCostoInput : ''}`}
-                        />
+                        {/* Without ventas_tn.ver_ganancia the endpoint blanks the cost: hidden, not "Sin costo" */}
+                        {!puedeVerGanancia ? '***' : (
+                          <EditableCell
+                            type="number"
+                            format={formatearMoneda}
+                            value={getValorEfectivo(op, 'costo_unitario') || op.costo_unitario || ''}
+                            onChange={(val) => guardarOverride(op.id_operacion, 'costo_unitario', val)}
+                            readOnly={!puedeEditarCosto}
+                            step={0.01}
+                            placeholder={sinCosto ? 'Sin costo' : ''}
+                            className={`${getClaseConOverride('costo_unitario') ? styles.hasOverride : ''} ${sinCosto && !tieneOverride?.costo_unitario ? styles.campoSinCostoInput : ''}`}
+                          />
+                        )}
                       </td>
                       <td
                         className={`${styles.monto} ${local.importe} ${gananciaCalculada === null ? '' : gananciaCalculada >= 0 ? styles.valorPositivo : styles.valorNegativo}`}
@@ -803,7 +818,7 @@ export default function DashboardTiendaNube() {
                         {!puedeVerGanancia ? '***' : gananciaCalculada === null ? '—' : formatearMoneda(gananciaCalculada)}
                       </td>
                       <td className={`${styles.centrado} ${markupCalculado !== null && markupCalculado < 0 ? styles.negativo : ''}`}>
-                        {formatearPorcentaje(markupCalculado)}
+                        {puedeVerGanancia ? formatearPorcentaje(markupCalculado) : '***'}
                       </td>
                     </tr>
                   );
@@ -848,10 +863,10 @@ export default function DashboardTiendaNube() {
                 <div className={styles.kpiValue}>{puedeVerGanancia ? formatearMoneda(calcularGanancia()) : '***'}</div>
                 <div className={styles.kpiStats}>
                   <span className={styles.kpiHighlight}>
-                    {stats.markup_promedio !== null ? `${(stats.markup_promedio * 100).toFixed(1)}% markup` : 'Sin datos'}
+                    {!puedeVerGanancia ? '*** markup' : stats.markup_promedio !== null ? `${(stats.markup_promedio * 100).toFixed(1)}% markup` : 'Sin datos'}
                   </span>
                   <span className={styles.kpiDivider}>•</span>
-                  <span>Costo: {formatearMoneda(stats.costo_total)}</span>
+                  <span>Costo: {puedeVerGanancia ? formatearMoneda(stats.costo_total) : '***'}</span>
                 </div>
               </div>
             </div>
@@ -891,13 +906,13 @@ export default function DashboardTiendaNube() {
             <div className={styles.metricMini}>
               <span className={styles.metricMiniLabel}>Costo Promedio</span>
               <span className={styles.metricMiniValue}>
-                {formatearMoneda(stats.costo_total / stats.total_unidades)}
+                {puedeVerGanancia ? formatearMoneda(stats.costo_total / stats.total_unidades) : '***'}
               </span>
             </div>
             <div className={styles.metricMini}>
               <span className={styles.metricMiniLabel}>Margen Bruto</span>
-              <span className={styles.metricMiniValue} style={{ color: calcularGanancia() > 0 ? '#10b981' : '#ef4444' }}>
-                {((calcularGanancia() / stats.monto_limpio_total) * 100).toFixed(1)}%
+              <span className={styles.metricMiniValue} style={{ color: !puedeVerGanancia ? undefined : calcularGanancia() > 0 ? '#10b981' : '#ef4444' }}>
+                {puedeVerGanancia ? `${((calcularGanancia() / stats.monto_limpio_total) * 100).toFixed(1)}%` : '***'}
               </span>
             </div>
           </div>
@@ -1001,8 +1016,8 @@ export default function DashboardTiendaNube() {
                           </div>
                           <div className={styles.rankingMeta}>
                             <span>Ganancia: {puedeVerGanancia ? formatearMoneda(ganancia) : '***'}</span>
-                            <span className={item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0.15 ? styles.markupBueno : item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0 ? styles.markupRegular : styles.markupMalo}>
-                              {item.markup_promedio !== null ? `${(parseFloat(item.markup_promedio) * 100).toFixed(1)}% mkp` : '-'}
+                            <span className={!puedeVerGanancia ? undefined : item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0.15 ? styles.markupBueno : item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0 ? styles.markupRegular : styles.markupMalo}>
+                              {!puedeVerGanancia ? '*** mkp' : item.markup_promedio !== null ? `${(parseFloat(item.markup_promedio) * 100).toFixed(1)}% mkp` : '-'}
                             </span>
                             <span>{item.total_ventas} ops</span>
                           </div>
