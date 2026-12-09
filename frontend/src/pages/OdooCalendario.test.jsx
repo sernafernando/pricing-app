@@ -1,0 +1,294 @@
+/**
+ * Calendario (Odoo P5 frontend, study §8.3): month, week and day views of the person's Odoo events, created, edited,
+ * deleted and moved through `/odoo/calendario/eventos` (mocked here), and the team view behind `odoo.ver_equipo`.
+ * dnd-kit gestures do not run in jsdom: `DndContext` is mocked to capture the screen's real `onDragEnd`, which is then
+ * called with the ids a drop would give (same approach as TicketsBoard.test.jsx). Invented names.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { act, render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import api from '../services/api';
+import OdooCalendario from './OdooCalendario';
+
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
+const perms = vi.hoisted(() => ({ granted: ['odoo.calendario_tareas'] }));
+vi.mock('../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
+}));
+const dnd = vi.hoisted(() => ({ onDragEnd: null }));
+vi.mock('@dnd-kit/core', async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    DndContext: ({ onDragEnd, children }) => {
+      dnd.onDragEnd = onDragEnd;
+      return children;
+    },
+  };
+});
+
+const PERSONAS = [
+  { usuario_id: 5, nombre: 'Ana Gómez' },
+  { usuario_id: 7, nombre: 'Carla Méndez' },
+];
+const evento = (extra) => ({
+  todo_el_dia: false,
+  organizador: { usuario_id: 5, nombre: 'Ana Gómez' },
+  invitados: [],
+  ubicacion: null,
+  descripcion: null,
+  privado: false,
+  recurrente: false,
+  cust_id: null,
+  ref: null,
+  puede_editar: true,
+  ...extra,
+});
+// Wednesday 9/12 10:00-11:30 in Buenos Aires.
+const VISITA = evento({
+  id: 1,
+  nombre: 'Visita Quiroga',
+  inicio: '2026-12-09T13:00:00Z',
+  fin: '2026-12-09T14:30:00Z',
+  ubicacion: 'Av. Corrientes 1234',
+  descripcion: 'Llevar catálogo',
+  invitados: [
+    { usuario_id: 5, nombre: 'Ana Gómez', estado: 'accepted' },
+    { usuario_id: null, nombre: 'Martín Quiroga', estado: 'needsAction' },
+  ],
+});
+const INVENTARIO = evento({
+  id: 2,
+  nombre: 'Inventario',
+  inicio: '2026-12-11',
+  fin: '2026-12-11',
+  todo_el_dia: true,
+  organizador: { usuario_id: 7, nombre: 'Carla Méndez' },
+  puede_editar: false,
+});
+
+let eventos;
+function respuestas() {
+  api.get.mockImplementation((url) => {
+    if (url === '/odoo/calendario/eventos') return Promise.resolve({ data: eventos });
+    if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+    return Promise.reject(new Error(url));
+  });
+}
+const pedidosEventos = () => api.get.mock.calls.filter(([url]) => url === '/odoo/calendario/eventos').map(([, c]) => c.params);
+const falla = (status, detail) => Object.assign(new Error(String(status)), { response: { status, data: { detail } } });
+
+async function abrir(query = 'fecha=2026-12-09&vista=semana') {
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter initialEntries={[`/calendario?${query}`]}>
+      <OdooCalendario />
+    </MemoryRouter>,
+  );
+  await waitFor(() => expect(pedidosEventos().length).toBeGreaterThan(0));
+  return user;
+}
+const columna = (nombre) => screen.getByRole('group', { name: nombre });
+// ModalTesla has no dialog role: the modal is found by its title.
+const dialogo = async (titulo) => (await screen.findByRole('heading', { name: titulo })).closest('.modal-tesla');
+const sinDialogo = () => expect(document.querySelector('.modal-tesla')).toBeNull();
+
+beforeEach(() => {
+  perms.granted = ['odoo.calendario_tareas'];
+  eventos = [VISITA, INVENTARIO];
+  dnd.onDragEnd = null;
+  api.get.mockReset();
+  api.post.mockReset();
+  api.patch.mockReset();
+  api.delete.mockReset();
+  respuestas();
+});
+
+describe('OdooCalendario', () => {
+  it('shows the week with timed events in their day and all-day events on top', async () => {
+    await abrir();
+    expect(screen.getByRole('heading', { name: '7 al 13 de diciembre de 2026' })).toBeInTheDocument();
+    expect(pedidosEventos()).toEqual([{ desde: '2026-12-07T00:00:00-03:00', hasta: '2026-12-14T00:00:00-03:00' }]);
+    expect(await within(columna('Miércoles 9 de diciembre')).findByRole('button', { name: /Visita Quiroga, 10:00 a 11:30/ })).toBeInTheDocument();
+    expect(within(columna('Viernes 11 de diciembre, todo el día')).getByRole('button', { name: /Inventario, todo el día/ })).toBeInTheDocument();
+  });
+
+  it('moves between periods and views, asking each visible range', async () => {
+    const user = await abrir();
+    await user.click(screen.getByRole('button', { name: 'Siguiente' }));
+    expect(await screen.findByRole('heading', { name: '14 al 20 de diciembre de 2026' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Mes' }));
+    expect(await screen.findByRole('heading', { name: 'Diciembre de 2026' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mes' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Anterior' }));
+    expect(await screen.findByRole('heading', { name: 'Noviembre de 2026' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Día' }));
+    expect(await screen.findByRole('heading', { name: 'Domingo 1 de noviembre de 2026' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(pedidosEventos()).toEqual([
+        { desde: '2026-12-07T00:00:00-03:00', hasta: '2026-12-14T00:00:00-03:00' },
+        { desde: '2026-12-14T00:00:00-03:00', hasta: '2026-12-21T00:00:00-03:00' },
+        { desde: '2026-11-30T00:00:00-03:00', hasta: '2027-01-04T00:00:00-03:00' },
+        { desde: '2026-10-26T00:00:00-03:00', hasta: '2026-12-07T00:00:00-03:00' },
+        { desde: '2026-11-01T00:00:00-03:00', hasta: '2026-11-02T00:00:00-03:00' },
+      ]),
+    );
+  });
+
+  it('the month shows each event in its day', async () => {
+    await abrir('fecha=2026-12-09&vista=mes');
+    expect(await within(columna('Miércoles 9 de diciembre')).findByRole('button', { name: /Visita Quiroga, 10:00/ })).toBeInTheDocument();
+    expect(within(columna('Viernes 11 de diciembre')).getByRole('button', { name: /Inventario/ })).toBeInTheDocument();
+  });
+
+  it('creates an event with guests: exact body, then it shows', async () => {
+    const creado = evento({ id: 3, nombre: 'Llamar a Quiroga', inicio: '2026-12-10T18:00:00Z', fin: '2026-12-10T19:00:00Z' });
+    api.post.mockResolvedValueOnce({ status: 201, data: creado });
+    const user = await abrir();
+    await user.click(screen.getByRole('button', { name: 'Nuevo evento' }));
+    const modal = await dialogo('Nuevo evento');
+    await user.type(within(modal).getByLabelText('Nombre'), 'Llamar a Quiroga');
+    await user.clear(within(modal).getByLabelText('Día'));
+    await user.type(within(modal).getByLabelText('Día'), '2026-12-10');
+    await user.clear(within(modal).getByLabelText('Desde'));
+    await user.type(within(modal).getByLabelText('Desde'), '15:00');
+    await user.clear(within(modal).getByLabelText('Hasta'));
+    await user.type(within(modal).getByLabelText('Hasta'), '16:00');
+    await user.click(await within(modal).findByRole('checkbox', { name: 'Carla Méndez' }));
+    await user.type(within(modal).getByLabelText('Ubicación'), 'Oficina');
+    await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/odoo/calendario/eventos', {
+        nombre: 'Llamar a Quiroga',
+        inicio: '2026-12-10T15:00:00-03:00',
+        fin: '2026-12-10T16:00:00-03:00',
+        todo_el_dia: false,
+        invitados: [7],
+        ubicacion: 'Oficina',
+        privado: false,
+      }),
+    );
+    expect(await within(columna('Jueves 10 de diciembre')).findByRole('button', { name: /Llamar a Quiroga/ })).toBeInTheDocument();
+    sinDialogo();
+  });
+
+  it('an all-day event sends dates', async () => {
+    api.post.mockResolvedValueOnce({ status: 201, data: evento({ id: 4, nombre: 'Feriado', inicio: '2026-12-08', fin: '2026-12-08', todo_el_dia: true }) });
+    const user = await abrir();
+    await user.click(screen.getByRole('button', { name: 'Nuevo evento' }));
+    const modal = await dialogo('Nuevo evento');
+    await user.type(within(modal).getByLabelText('Nombre'), 'Feriado');
+    await user.click(within(modal).getByRole('checkbox', { name: 'Todo el día' }));
+    await user.clear(within(modal).getByLabelText('Desde el día'));
+    await user.type(within(modal).getByLabelText('Desde el día'), '2026-12-08');
+    await user.clear(within(modal).getByLabelText('Hasta el día'));
+    await user.type(within(modal).getByLabelText('Hasta el día'), '2026-12-08');
+    await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/odoo/calendario/eventos',
+        expect.objectContaining({ nombre: 'Feriado', inicio: '2026-12-08', fin: '2026-12-08', todo_el_dia: true }),
+      ),
+    );
+  });
+
+  it('a create that Odoo refuses keeps the form open with the reason', async () => {
+    api.post.mockRejectedValueOnce(falla(422, 'La fecha de fin no puede ser anterior a la de inicio.'));
+    const user = await abrir();
+    await user.click(screen.getByRole('button', { name: 'Nuevo evento' }));
+    const modal = await dialogo('Nuevo evento');
+    await user.type(within(modal).getByLabelText('Nombre'), 'Algo');
+    await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
+    expect(await within(modal).findByRole('alert')).toHaveTextContent('La fecha de fin no puede ser anterior a la de inicio.');
+    expect(within(modal).getByLabelText('Nombre')).toHaveValue('Algo');
+  });
+
+  it('edits only what changed (guests outside Pricing are never dropped)', async () => {
+    api.patch.mockResolvedValueOnce({ status: 200, data: { ...VISITA, nombre: 'Visita Quiroga (confirmada)' } });
+    const user = await abrir();
+    await user.click(await screen.findByRole('button', { name: /Visita Quiroga, 10:00/ }));
+    const modal = await dialogo('Editar evento');
+    expect(within(modal).getByLabelText('Ubicación')).toHaveValue('Av. Corrientes 1234');
+    expect(within(modal).getByText('Martín Quiroga')).toBeInTheDocument();
+    expect(within(modal).getByText('Sin responder')).toBeInTheDocument();
+    await user.type(within(modal).getByLabelText('Nombre'), ' (confirmada)');
+    await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/odoo/calendario/eventos/1', { nombre: 'Visita Quiroga (confirmada)' }));
+    expect(await screen.findByRole('button', { name: /Visita Quiroga \(confirmada\)/ })).toBeInTheDocument();
+  });
+
+  it("someone else's event opens read-only", async () => {
+    const user = await abrir();
+    await user.click(await screen.findByRole('button', { name: /Inventario, todo el día/ }));
+    const modal = await dialogo('Evento');
+    expect(within(modal).getByText('Organiza Carla Méndez. Solo quien lo organiza puede cambiarlo.')).toBeInTheDocument();
+    expect(within(modal).getByLabelText('Nombre')).toHaveAttribute('readonly');
+    expect(within(modal).queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument();
+    expect(within(modal).queryByRole('button', { name: 'Eliminar' })).not.toBeInTheDocument();
+  });
+
+  it('deletes after confirming', async () => {
+    api.delete.mockResolvedValueOnce({ status: 204 });
+    const user = await abrir();
+    await user.click(await screen.findByRole('button', { name: /Visita Quiroga, 10:00/ }));
+    const modal = await dialogo('Editar evento');
+    await user.click(within(modal).getByRole('button', { name: 'Eliminar' }));
+    expect(api.delete).not.toHaveBeenCalled();
+    await user.click(within(modal).getByRole('button', { name: 'Sí, eliminar' }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/odoo/calendario/eventos/1'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Visita Quiroga/ })).not.toBeInTheDocument());
+  });
+
+  it('a drop on a slot moves the event there, sending only start and end', async () => {
+    api.patch.mockResolvedValueOnce({ status: 200, data: { ...VISITA, inicio: '2026-12-11T18:00:00Z', fin: '2026-12-11T19:30:00Z' } });
+    await abrir();
+    await screen.findByRole('button', { name: /Visita Quiroga, 10:00/ });
+    await act(async () => dnd.onDragEnd({ active: { id: 'evento-1' }, over: { id: 'slot-2026-12-11-900' } }));
+    expect(api.patch).toHaveBeenCalledWith('/odoo/calendario/eventos/1', {
+      inicio: '2026-12-11T15:00:00-03:00',
+      fin: '2026-12-11T16:30:00-03:00',
+    });
+    expect(await within(columna('Viernes 11 de diciembre')).findByRole('button', { name: /Visita Quiroga, 15:00 a 16:30/ })).toBeInTheDocument();
+  });
+
+  it('a move Odoo refuses puts the event back and says why', async () => {
+    api.patch.mockRejectedValueOnce(falla(403, 'No tenés permiso en Odoo para eso.'));
+    await abrir();
+    await screen.findByRole('button', { name: /Visita Quiroga, 10:00/ });
+    await act(async () => dnd.onDragEnd({ active: { id: 'evento-1' }, over: { id: 'slot-2026-12-11-900' } }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se movió: No tenés permiso en Odoo para eso.');
+    expect(within(columna('Miércoles 9 de diciembre')).getByRole('button', { name: /Visita Quiroga, 10:00 a 11:30/ })).toBeInTheDocument();
+  });
+
+  it('a drop on the same place or outside the calendar sends nothing', async () => {
+    await abrir();
+    await screen.findByRole('button', { name: /Visita Quiroga, 10:00/ });
+    await act(async () => dnd.onDragEnd({ active: { id: 'evento-1' }, over: null }));
+    await act(async () => dnd.onDragEnd({ active: { id: 'evento-1' }, over: { id: 'slot-2026-12-09-600' } }));
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('team view (odoo.ver_equipo): picking people asks their events too', async () => {
+    perms.granted = ['odoo.calendario_tareas', 'odoo.ver_equipo'];
+    const user = await abrir();
+    await user.click(screen.getByRole('button', { name: /Equipo/ }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Carla Méndez' }));
+    await waitFor(() => expect(pedidosEventos().at(-1)).toEqual({ desde: '2026-12-07T00:00:00-03:00', hasta: '2026-12-14T00:00:00-03:00', usuarios: '7' }));
+    expect(screen.getByRole('button', { name: /Equipo \(1\)/ })).toBeInTheDocument();
+  });
+
+  it('without odoo.ver_equipo there is no team view', async () => {
+    await abrir();
+    expect(screen.queryByRole('button', { name: /Equipo/ })).not.toBeInTheDocument();
+    expect(pedidosEventos().every((p) => p.usuarios === undefined)).toBe(true);
+  });
+
+  it('says why when the events cannot be read', async () => {
+    api.get.mockImplementation((url) =>
+      url === '/odoo/calendario/eventos' ? Promise.reject(falla(503, 'Odoo no responde, probá en un rato.')) : Promise.resolve({ data: PERSONAS }),
+    );
+    await abrir();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Odoo no responde, probá en un rato.');
+  });
+});
