@@ -81,6 +81,8 @@ class FakeOdoo:
             ("res.users", "read"): [{"id": 77, "name": "Externo"}],
         }
         self.error: Optional[tuple[str, str]] = None
+        # per-call error: (model, method, args) -> (name, message) to fail only that call
+        self.error_si: Optional[Callable[[str, str, list], Optional[tuple[str, str]]]] = None
         self.http_status = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -89,8 +91,9 @@ class FakeOdoo:
         self.llamadas.append((uid, key, model, method, args, kwargs))
         if self.http_status != 200:
             return httpx.Response(self.http_status, text="down")
-        if self.error is not None:
-            nombre, mensaje = self.error
+        error = self.error_si(model, method, args) if self.error_si is not None else None
+        if self.error is not None or error is not None:
+            nombre, mensaje = error or self.error
             return httpx.Response(
                 200,
                 json={
@@ -325,11 +328,25 @@ class TestLeer:
         assert fila["asignados"] == [{"usuario_id": colega.id, "nombre": None}]
         assert len(odoo.llamadas) == 1
 
-    def test_cust_id_filters_and_reads_the_link_fields(self, client, yo, odoo: FakeOdoo) -> None:
+    def test_cust_id_without_clientes_ver_is_403_and_odoo_is_not_called(self, client, yo, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(client, "GET", yo, "/mias", params={"cust_id": 555})
+
+        assert respuesta.status_code == 403
+        assert respuesta.json()["error"]["message"] == "Permiso requerido: clientes.ver"
+        assert odoo.llamadas == []
+
+    def test_without_cust_id_my_tasks_need_only_the_odoo_permission(self, client, yo, odoo: FakeOdoo) -> None:
+        assert _llamar(client, "GET", yo, "/mias").status_code == 200
+
+    def test_cust_id_filters_and_reads_the_link_fields(
+        self, client, yo, rol_ventas, grant_permiso, odoo: FakeOdoo
+    ) -> None:
+        grant_permiso(rol_ventas, "clientes.ver")
         odoo.resultados[("project.task", "search_read")] = [{**TAREA, "pricing_cust_id": 555, "pricing_ref": "P-1"}]
 
         respuesta = _llamar(client, "GET", yo, "/mias", params={"cust_id": 555})
 
+        assert respuesta.status_code == 200
         _, _, _, _, args, kwargs = odoo.de("project.task", "search_read")[0]
         assert args[0][-1] == ["pricing_cust_id", "=", 555]
         assert kwargs["fields"] == CAMPOS + VINCULO
@@ -466,6 +483,28 @@ class TestEscribir:
         ]
         assert respuesta.json()["nombre"] == "Cotizar"
 
+    def test_ids_below_one_and_too_many_assignees_are_422_without_calling_odoo(
+        self, client, yo, odoo: FakeOdoo
+    ) -> None:
+        demasiados = list(range(1, 22))
+        casos: list[tuple[str, str, dict]] = [
+            ("GET", "/mias", {"params": {"cust_id": 0}}),
+            ("POST", "", {"json": {"proyecto_id": 3, "nombre": "x", "cust_id": 0}}),
+            ("POST", "", {"json": {"proyecto_id": 3, "nombre": "x", "asignados": [0]}}),
+            ("POST", "", {"json": {"proyecto_id": 3, "nombre": "x", "asignados": demasiados}}),
+            ("PATCH", "/9", {"json": {"cust_id": -1}}),
+            ("PATCH", "/9", {"json": {"asignados": [-1]}}),
+            ("PATCH", "/9", {"json": {"asignados": demasiados}}),
+        ]
+        for metodo, ruta, kwargs in casos:
+            assert _llamar(client, metodo, yo, ruta, **kwargs).status_code == 422, (metodo, ruta, kwargs)
+        assert odoo.llamadas == []
+
+    def test_patch_can_still_clear_cust_id(self, client, yo, odoo: FakeOdoo) -> None:
+        assert _llamar(client, "PATCH", yo, "/9", json={"cust_id": None}).status_code == 200
+
+        assert odoo.de("project.task", "write")[0][4] == [[9], {"pricing_cust_id": False}]
+
     def test_patch_cannot_clear_the_name_stage_or_project(self, client, yo, odoo: FakeOdoo) -> None:
         for cuerpo in ({"nombre": None}, {"nombre": ""}, {"etapa_id": None}, {"proyecto_id": None}, {"prioridad": 2}):
             assert _llamar(client, "PATCH", yo, "/9", json=cuerpo).status_code == 422, cuerpo
@@ -483,30 +522,62 @@ class TestMover:
         respuesta = _llamar(client, "POST", yo, "/9/mover", json={"etapa_id": 11, "despues_de_id": 20})
 
         assert respuesta.status_code == 200
-        assert odoo.llamadas[:2] == [
+        assert odoo.llamadas[:3] == [
             (41, KEY_A, "project.task", "read", [[9]], {"fields": ["project_id"]}),
+            (
+                41,
+                KEY_A,
+                "project.task.type",
+                "search",
+                [[["id", "=", 11], ["project_ids", "in", 3]]],
+                {"limit": 1},
+            ),
             (
                 41,
                 KEY_A,
                 "project.task",
                 "search_read",
                 [[["project_id", "=", 3], ["stage_id", "=", 11], ["id", "!=", 9]]],
-                {"fields": ["sequence"], "order": "sequence, id"},
+                {"fields": ["sequence"], "order": "sequence, id", "limit": 500},
             ),
         ]
         assert [c[4] for c in odoo.de("project.task", "write")] == [[[9], {"stage_id": 11, "sequence": 6}]]
         assert respuesta.json()["id"] == 9
 
-    def test_a_collision_shifts_the_later_cards_by_one(self, client, yo, odoo: FakeOdoo) -> None:
+    def test_a_collision_writes_the_card_first_then_shifts_the_later_cards(self, client, yo, odoo: FakeOdoo) -> None:
         odoo.resultados[("project.task", "search_read")] = _tarjetas((20, 5), (21, 6), (22, 6), (23, 9))
 
         assert _llamar(client, "POST", yo, "/9/mover", json={"etapa_id": 11, "despues_de_id": 20}).status_code == 200
 
         assert [c[4] for c in odoo.de("project.task", "write")] == [
+            [[9], {"stage_id": 11, "sequence": 6}],
             [[21, 22], {"sequence": 7}],
             [[23], {"sequence": 10}],
-            [[9], {"stage_id": 11, "sequence": 6}],
         ]
+
+    def test_a_neighbour_write_refused_midway_leaves_the_card_already_moved(self, client, yo, odoo: FakeOdoo) -> None:
+        odoo.resultados[("project.task", "search_read")] = _tarjetas((20, 5), (21, 6), (22, 6), (23, 9))
+        odoo.error_si = lambda modelo, metodo, args: (
+            ("odoo.exceptions.AccessError", "x") if metodo == "write" and args[0] == [21, 22] else None
+        )
+
+        respuesta = _llamar(client, "POST", yo, "/9/mover", json={"etapa_id": 11, "despues_de_id": 20})
+
+        assert respuesta.status_code == 403
+        assert [c[4] for c in odoo.de("project.task", "write")] == [
+            [[9], {"stage_id": 11, "sequence": 6}],
+            [[21, 22], {"sequence": 7}],
+        ]
+
+    def test_a_stage_of_another_project_is_422_and_nothing_is_written(self, client, yo, odoo: FakeOdoo) -> None:
+        odoo.resultados[("project.task.type", "search")] = []
+
+        respuesta = _llamar(client, "POST", yo, "/9/mover", json={"etapa_id": 99})
+
+        assert respuesta.status_code == 422
+        assert respuesta.json()["error"]["message"] == "La columna no es de este proyecto."
+        assert odoo.de("project.task", "search_read") == []
+        assert odoo.de("project.task", "write") == []
 
     def test_without_a_neighbour_the_card_goes_first(self, client, yo, odoo: FakeOdoo) -> None:
         odoo.resultados[("project.task", "search_read")] = _tarjetas((20, 5), (21, 10))

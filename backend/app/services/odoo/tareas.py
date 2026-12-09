@@ -11,7 +11,8 @@ here widens them.
   the request itself uses `cust_id` / `ref`, as in the calendar.
 - "mover": the card takes its neighbour's sequence + 1; the cards after the neighbour are shifted only when one of them
   would collide. Without a neighbour the card goes first: one below the column's smallest sequence (0 in an empty
-  column), so no other card is written.
+  column), so no other card is written. The target column must belong to the task's project; the moved card is
+  written before any shift, and the column read is capped at the board's 500 cards.
 """
 
 from __future__ import annotations
@@ -70,6 +71,13 @@ class VecinoAjeno(OdooValidacion):
 
     def __init__(self) -> None:
         super().__init__(f"{TAREA}.mover", "La tarea de referencia no está en esa columna.")
+
+
+class EtapaAjena(OdooValidacion):
+    """`etapa_id` is not a column of the task's project (answers 422 like Odoo's own validation)."""
+
+    def __init__(self) -> None:
+        super().__init__(f"{TAREA}.mover", "La columna no es de este proyecto.")
 
 
 # --- pure mapping -----------------------------------------------------------------------------------------------
@@ -306,15 +314,19 @@ def mover_tarea(
     if not propia:
         raise OdooNoExiste(f"{TAREA}.read", "missing")
     proyecto_id = _id_m2o(propia[0].get("project_id"))
+    if not cliente.call(ETAPA, "search", [("id", "=", etapa_id), ("project_ids", "in", proyecto_id)], limit=1):
+        raise EtapaAjena()
     otras = cliente.call(
         TAREA,
         "search_read",
         [("project_id", "=", proyecto_id), ("stage_id", "=", etapa_id), ("id", "!=", tarea_id)],
         fields=["sequence"],
         order="sequence, id",
+        limit=LIMITE,
     )
     nueva, desplazar = calcular_orden([(t["id"], t.get("sequence") or 0) for t in otras or []], despues_de_id)
+    # the card first: a refusal mid-way can only leave a stale neighbour order, never a half-moved card
+    cliente.call(TAREA, "write", [tarea_id], {"stage_id": etapa_id, "sequence": nueva})
     for ids, secuencia in desplazar:
         cliente.call(TAREA, "write", ids, {"sequence": secuencia})
-    cliente.call(TAREA, "write", [tarea_id], {"stage_id": etapa_id, "sequence": nueva})
     return _leer(db, cliente, tarea_id, False)
