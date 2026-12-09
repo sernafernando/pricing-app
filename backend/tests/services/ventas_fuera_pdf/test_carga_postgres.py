@@ -322,6 +322,45 @@ class TestControlConElResumen:
 
         assert _ops(db) == []
 
+    def test_regression_a_shorter_summary_still_replaces_the_whole_detailed_header_range(
+        self, db: Session, detallada, resumen
+    ) -> None:
+        # The detailed's header range (01-31), not its documents' dates nor the summary's range, decides what is
+        # replaced: an operation of the same salesperson on day 20 that the new detailed does not hold is deleted.
+        corte = date(2025, 3, 5)
+        hasta_el_5 = dataclasses.replace(detallada, documentos=[d for d in detallada.documentos if d.fecha <= corte])
+        resumen_corto = dataclasses.replace(
+            resumen, hasta=corte, documentos=[d for d in resumen.documentos if d.fecha <= corte]
+        )
+        primera = _cargar(db, detallada, resumen)
+        _otra(db, primera.carga_id, numero=20, fecha=date(2025, 3, 20))
+
+        _cargar(db, hasta_el_5, resumen_corto)
+        db.expire_all()
+
+        assert [op for op in _ops(db) if op.punto_venta == 99] == []
+        assert all(op.fecha <= corte for op in _ops(db))
+
+    def test_the_refusal_names_the_document_outside_the_other_report_range(
+        self, db: Session, detallada, resumen
+    ) -> None:
+        corto = dataclasses.replace(resumen, hasta=date(2025, 3, 30))
+        fuera = next(d for d in detallada.documentos if d.fecha == date(2025, 3, 31))
+        nombre = f"{fuera.tipo} {fuera.letra} {fuera.punto_venta:05d}-{fuera.numero:08d}"
+
+        with pytest.raises(CargaInvalida) as detallado_fuera:
+            _cargar(db, detallada, corto)
+
+        tarde = dataclasses.replace(resumen.documentos[0], numero=99999999, fecha=date(2025, 4, 2))
+        largo = dataclasses.replace(resumen, hasta=date(2025, 4, 30), documentos=[*resumen.documentos, tarde])
+        with pytest.raises(CargaInvalida) as resumen_fuera:
+            _cargar(db, detallada, largo)
+
+        assert f"el comprobante {nombre} del 31/03/2025 está fuera del rango del resumen" in str(detallado_fuera.value)
+        assert "el comprobante Fc A 00008-99999999 del 02/04/2025 está fuera del rango del detallado" in str(
+            resumen_fuera.value
+        )
+
     def test_an_empty_summary_of_another_range_is_refused(self, db: Session, detallada, resumen) -> None:
         vacio = dataclasses.replace(resumen, desde=date(2025, 4, 1), hasta=date(2025, 4, 30), documentos=[])
 
