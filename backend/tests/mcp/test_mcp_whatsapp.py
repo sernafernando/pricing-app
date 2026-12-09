@@ -11,7 +11,10 @@ from app.main import app
 from app.mcp import lectura, tools
 
 APP = Path(__file__).resolve().parents[2] / "app"
-LECTORES = re.compile(r"\b(WhatsappChat|WhatsappMessage|whatsapp_chats|whatsapp_messages)\b")
+LECTORES = re.compile(
+    r"\b(WhatsappChat|WhatsappMessage|WhatsappEnvio|WhatsappFamiliar"
+    r"|whatsapp_chats|whatsapp_messages|whatsapp_envios|whatsapp_familiares)\b"
+)
 # The modules that read WhatsApp chats or messages: all of them apply `whatsapp_accesos.visible` / `oculto_familiar`,
 # or they are the ingest, the models, or the customer's last contact (which always leaves familiar chats out).
 CONOCIDOS = {

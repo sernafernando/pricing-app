@@ -341,3 +341,37 @@ def test_the_list_says_which_marks_are_inherited_and_shows_whole_only_the_owners
         for i in client.get(FAMILIARES.format(phone.id), headers=config_h).json()["items"]
     }
     assert config == {"0001": (True, None), "0002": (False, None)}
+
+
+def _ultima_auditoria(db):
+    return db.query(Auditoria).order_by(Auditoria.id.desc()).first().valores_nuevos
+
+
+def test_a_preload_audit_traces_the_chats_it_hid_without_a_number(client, db, gente):
+    duenio, _ = gente["duenio"]
+    phone = _linea(db, owner=duenio.id)
+    chat = _chat(db, phone, UNO)
+    _, h = gente["config"]
+    assert client.post(FAMILIARES.format(phone.id), json={"numeros": [UNO, DOS]}, headers=h).json()["agregados"] == 2
+    assert _ultima_auditoria(db) == {"numeros": 2, "chats": 1, "chat_ids": [chat.id]}
+    _sin_numeros_en_auditoria(db)
+
+
+def test_a_mark_audit_traces_its_chat(client, db, gente):
+    duenio, h = gente["duenio"]
+    phone = _linea(db, owner=duenio.id, active=True)
+    chat = _chat(db, phone, TRES)
+    assert client.post(MARCA.format(chat.id), headers=h).status_code == 200
+    assert _ultima_auditoria(db) == {"numeros": 1, "chats": 1, "chat_ids": [chat.id]}
+
+
+def test_a_preload_skips_internal_numbers(client, db, gente):
+    from app.models.whatsapp import WhatsappNumeroInterno
+
+    phone = _linea(db, owner=gente["duenio"][0].id)
+    db.add(WhatsappNumeroInterno(phone=UNO, label="Depósito", active=True))
+    db.commit()
+    _, h = gente["config"]
+    r = client.post(FAMILIARES.format(phone.id), json={"numeros": [UNO, DOS]}, headers=h)
+    assert r.json() == {"agregados": 1, "ya_estaban": 0, "invalidos": 1, "vinculados": 0}
+    assert [f.numero for f in db.query(WhatsappFamiliar).all()] == [DOS]
