@@ -47,7 +47,10 @@ describe('conteoDe', () => {
 
   it('is null when the list does not bring counts', () => {
     expect(conteoDe(undefined, 7)).toBeNull();
-    expect(conteoDe(carpetas, 99)).toBeNull();
+  });
+
+  it('is 0 for a folder the counts do not name yet (new, so empty)', () => {
+    expect(conteoDe(carpetas, 99)).toEqual({ total: 0, sin_responder: 0 });
   });
 });
 
@@ -102,13 +105,30 @@ describe('intercambio', () => {
     ]);
   });
 
-  it('moves past a folder that shares its order (ties go by name)', () => {
+  it('past a folder that shares its order (ties go by name), numbers them all 0..n in the new order', () => {
     const empatadas = [
       { id: 1, nombre: 'A', orden: 1 },
       { id: 2, nombre: 'B', orden: 1 },
+      { id: 3, nombre: 'C', orden: 4 },
     ];
-    expect(intercambio(empatadas, 2, -1)).toEqual([{ id: 2, orden: 0 }]);
-    expect(intercambio(empatadas, 1, 1)).toEqual([{ id: 1, orden: 2 }]);
+    expect(intercambio(empatadas, 2, -1)).toEqual([
+      { id: 2, orden: 0 },
+      { id: 3, orden: 2 },
+    ]);
+    expect(intercambio(empatadas, 1, 1)).toEqual([
+      { id: 2, orden: 0 },
+      { id: 3, orden: 2 },
+    ]);
+  });
+
+  it('never sends a negative order (the backend refuses it)', () => {
+    const arriba = [
+      { id: 1, nombre: 'A', orden: 0 },
+      { id: 2, nombre: 'B', orden: 0 },
+    ];
+    const cambios = intercambio(arriba, 2, -1);
+    expect(cambios).toEqual([{ id: 1, orden: 1 }]); // B keeps 0 and now goes first; A steps down to 1
+    expect(cambios.every((c) => c.orden >= 0)).toBe(true);
   });
 
   it('does nothing at either end', () => {

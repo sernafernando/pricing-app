@@ -32,8 +32,10 @@ export function paramsOrganizacion(carpeta, etiqueta) {
 /** `{total, sin_responder}` of the inbox (BANDEJA) or a folder in the list's `carpetas` counts; null if absent. */
 export function conteoDe(carpetas, carpeta) {
   const id = carpeta === BANDEJA ? null : carpeta;
-  const fila = (carpetas ?? []).find((c) => c.carpeta_id === id);
-  return fila ? { total: fila.total, sin_responder: fila.sin_responder } : null;
+  if (!Array.isArray(carpetas)) return null;
+  // A folder the counts do not name yet was just created: it is empty.
+  const fila = carpetas.find((c) => c.carpeta_id === id);
+  return fila ? { total: fila.total, sin_responder: fila.sin_responder } : { total: 0, sin_responder: 0 };
 }
 
 const comparar = (a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' });
@@ -69,7 +71,8 @@ export function ordenarCarpetas(carpetas) {
 
 /**
  * The `{id, orden}` changes that move folder `id` one place up (`paso` -1) or down (+1): it swaps orders with its
- * neighbour, or steps past it when both share an order. Empty at either end.
+ * neighbour; when both share an order (ties go by name), the folders are numbered 0..n in the new order and only the
+ * ones whose order changes are sent. Never a negative order (the backend refuses it). Empty at either end.
  */
 export function intercambio(carpetas, id, paso) {
   const orden = ordenarCarpetas(carpetas);
@@ -77,9 +80,13 @@ export function intercambio(carpetas, id, paso) {
   const vecina = orden[i + paso];
   if (i < 0 || !vecina) return [];
   const actual = orden[i];
-  if (actual.orden === vecina.orden) return [{ id, orden: vecina.orden + paso }];
-  return [
-    { id, orden: vecina.orden },
-    { id: vecina.id, orden: actual.orden },
-  ];
+  if (actual.orden !== vecina.orden) {
+    return [
+      { id, orden: vecina.orden },
+      { id: vecina.id, orden: actual.orden },
+    ];
+  }
+  const nuevo = [...orden];
+  [nuevo[i], nuevo[i + paso]] = [vecina, actual];
+  return nuevo.flatMap((c, posicion) => (c.orden === posicion ? [] : [{ id: c.id, orden: posicion }]));
 }

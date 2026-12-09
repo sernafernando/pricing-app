@@ -110,10 +110,18 @@ export function tamano(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
 }
 
-// The API's error envelope is `{error: {code, message}}` (app/core/exceptions.py).
+// The API's error envelope is `{error: {code, message}}` (app/core/exceptions.py); a FastAPI `detail` is text, or a
+// list of `{loc, msg}` for a body validation 422 (no envelope handler wraps those). Always text, never an object.
 export const motivo = (error, porDefecto) => {
   const data = error?.response?.data;
-  return data?.error?.message || data?.detail || porDefecto;
+  if (typeof data?.error?.message === 'string' && data.error.message) return data.error.message;
+  const detail = data?.detail;
+  if (typeof detail === 'string' && detail) return detail;
+  if (Array.isArray(detail)) {
+    const textos = detail.map((d) => d?.msg).filter((m) => typeof m === 'string' && m);
+    if (textos.length) return textos.join('. ');
+  }
+  return porDefecto;
 };
 
 // http(s) links only: any other scheme (javascript:, data:, file:) stays plain text.

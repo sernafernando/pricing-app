@@ -41,6 +41,8 @@ export default function OrganizarChat({ chatId, carpetas, etiquetas, onCambio, o
   const moverId = useId();
   const marcarId = useId();
 
+  // Read again when the chat changes or the manager renames, recolors or deletes a flag: the chips follow.
+  const claveEtiquetas = etiquetas.map((e) => `${e.id}:${e.nombre}:${e.color}:${e.global}`).join('|');
   useEffect(() => {
     let vigente = true;
     Promise.resolve()
@@ -50,7 +52,7 @@ export default function OrganizarChat({ chatId, carpetas, etiquetas, onCambio, o
     return () => {
       vigente = false;
     };
-  }, [chatId]);
+  }, [chatId, claveEtiquetas]);
 
   if (!estado) return null;
 

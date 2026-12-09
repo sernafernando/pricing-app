@@ -48,6 +48,46 @@ beforeEach(() => {
   api.get.mockResolvedValue({ data: { carpeta_id: 10, etiquetas: [URGENTE] } });
 });
 
+describe('OrganizarChat after the manager changes the flags', () => {
+  it('reads the chat again when a flag is renamed or deleted, so its chips follow', async () => {
+    const { rerender } = montar();
+    await screen.findByRole('button', { name: 'Urgente' });
+    api.get.mockResolvedValue({ data: { carpeta_id: 10, etiquetas: [{ ...URGENTE, nombre: 'Muy urgente' }] } });
+
+    rerender(
+      <OrganizarChat
+        chatId={5}
+        carpetas={CARPETAS}
+        etiquetas={[COTIZAR, { ...URGENTE, nombre: 'Muy urgente' }, MAYORISTA]}
+        onCambio={onCambio}
+        onEtiqueta={onEtiqueta}
+        onOrganizar={onOrganizar}
+      />,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Muy urgente' })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not read it again when the flags are the same', async () => {
+    const { rerender } = montar();
+    await screen.findByRole('button', { name: 'Urgente' });
+
+    rerender(
+      <OrganizarChat
+        chatId={5}
+        carpetas={CARPETAS}
+        etiquetas={ETIQUETAS.map((e) => ({ ...e }))}
+        onCambio={onCambio}
+        onEtiqueta={onEtiqueta}
+        onOrganizar={onOrganizar}
+      />,
+    );
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+  });
+});
+
 describe('OrganizarChat', () => {
   it("shows the chat's folder for me and its flags", async () => {
     montar();

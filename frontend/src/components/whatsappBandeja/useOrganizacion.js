@@ -1,42 +1,45 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../../services/api';
 import { intercambio, ordenarCarpetas, ordenarEtiquetas } from './organizacion';
 
 /**
  * My WhatsApp folders and the flags I see (global ones, then mine), with their changes (handoffs/whatsapp-carpetas-plan
- * §Frontend contract). `disponible` is false until both lists arrive, and stays false if either fails: the inbox then
- * works as before folders, without the rail or the flag filter. Each change returns a promise; a refused one rejects
- * with the API error for the caller to show, and the lists are reloaded so the screen never keeps a stale guess.
+ * §Frontend contract). `disponible` is false until both lists arrive, and stays false if the first read fails: the
+ * inbox then works as before folders, without the rail or the flag filter. A later read that fails keeps the last
+ * good lists. Each change returns a promise that settles only once the lists were read again (so a second click never
+ * works on a stale order); a refused one rejects with the API error for the caller to show.
  */
 export function useOrganizacion() {
   const [carpetas, setCarpetas] = useState([]);
   const [etiquetas, setEtiquetas] = useState([]);
   const [disponible, setDisponible] = useState(false);
-  const [version, setVersion] = useState(0);
+  const lectura = useRef(0); // only the latest read writes the lists
+  const montado = useRef(true);
 
-  useEffect(() => {
-    let vigente = true;
-    // Inside `then`: whatever fails, even before a request leaves, lands in `catch` and the inbox goes on without them.
-    Promise.resolve()
+  // Never rejects. Inside `then`: whatever fails, even before a request leaves, lands in `catch`.
+  const recargar = useCallback(() => {
+    const esta = ++lectura.current;
+    return Promise.resolve()
       .then(() => Promise.all([api.get('/whatsapp/carpetas'), api.get('/whatsapp/etiquetas')]))
       .then(([c, e]) => {
-        if (!vigente) return;
-        const ok = Array.isArray(c.data) && Array.isArray(e.data);
-        setDisponible(ok);
-        if (ok) {
-          setCarpetas(ordenarCarpetas(c.data));
-          setEtiquetas(ordenarEtiquetas(e.data));
-        }
+        if (!montado.current || esta !== lectura.current) return;
+        if (!Array.isArray(c.data) || !Array.isArray(e.data)) return;
+        setCarpetas(ordenarCarpetas(c.data));
+        setEtiquetas(ordenarEtiquetas(e.data));
+        setDisponible(true);
       })
-      .catch(() => vigente && setDisponible(false));
+      .catch(() => {}); // the first read failing leaves `disponible` false; a later one keeps the last lists
+  }, []);
+
+  useEffect(() => {
+    montado.current = true;
+    recargar();
     return () => {
-      vigente = false;
+      montado.current = false;
     };
-  }, [version]);
+  }, [recargar]);
 
-  const recargar = useCallback(() => setVersion((n) => n + 1), []);
-
-  // Every change reloads both lists, whether it went through or not.
+  // Every change reloads both lists, whether it went through or not, and settles after that read.
   const cambio = useCallback((pedido) => pedido.finally(recargar), [recargar]);
 
   const crearCarpeta = useCallback((nombre) => cambio(api.post('/whatsapp/carpetas', { nombre })), [cambio]);
