@@ -312,7 +312,8 @@ class TestProductosListingGolden:
 # and the date of the page's USD rate. The packs on the page (owner 2026-12-02, "d.": a pack shows its components'
 # sell out) add one: the bill of materials of the page's products (`productos_sell_in_out._packs`). The banlist (#2438)
 # drops two: the banned item ids and EANs are no longer read up front, a NOT EXISTS in the main query excludes them.
-EXPECTED_DEFAULT_STATEMENTS = 21
+# D3d adds three: the page's units pending on open purchase orders, one read inside its own SAVEPOINT (fail-open).
+EXPECTED_DEFAULT_STATEMENTS = 24
 
 
 class TestProductosListingStatementCount:

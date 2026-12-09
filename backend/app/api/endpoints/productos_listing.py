@@ -79,6 +79,7 @@ from app.services.pvp_precios_ml import fetch_pvp_precios_ml, pvp_precios_mostra
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
+    poner_oc_pendiente,
     validar_ingreso,
     ProductoResponse,
     ProductoListResponse,
@@ -1594,6 +1595,7 @@ def listar_productos(
         # Si no hay filtros dinámicos, usar el total pre-calculado
         total = total_productos if total_productos is not None else len(productos)
 
+    poner_oc_pendiente(db, productos)
     return ProductoListResponse(total=total, page=page, page_size=page_size, productos=productos)
 
 
@@ -2569,6 +2571,7 @@ def listar_productos_tienda(
                 producto.tn_promotional_price = tn_dict[producto.item_id]["promotional_price"]
                 producto.tn_has_promotion = tn_dict[producto.item_id]["has_promotion"]
 
+    poner_oc_pendiente(db, productos)
     if not ver_costos:
         for producto in productos:
             sin_costos_no_si(producto)

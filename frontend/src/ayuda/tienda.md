@@ -58,6 +58,8 @@ En **Markups por marca** se puede poner el mismo **Markup Gremio** a varias marc
 
 Columnas principales: código, descripción, marca, stock, costo, precio gremio (ARS o USD según el toggle), cuotas y web/transferencia. En vista cuotas se muestran las cuotas.
 
+Junto al stock (en la tabla de siempre, en la nueva y en las tarjetas del celular), un producto con una orden de compra abierta muestra un recuadro verde **+N en OC**: las N unidades que todavía faltan entrar por esa orden. El número de stock no cambia (no las suma); al pasar el mouse dice «N unidades pendientes de ingresar por orden de compra abierta». Sirve para saber si algo que está en 0 va a ingresar.
+
 **Ingresos** (en **Avanzados**, en la vista de siempre y en la nueva) muestra lo que entró al depósito en los últimos días: **Nuevos ingresos** son los productos cuyo primer stock de la historia llegó en ese período; **Reingresos** son los productos que estaban en 0 y volvieron a tener stock en ese período. El período se elige en **Período de ingresos** (7, 15, 30, 60 o 90 días; 7 de entrada). Se combina con los demás filtros, queda en el enlace de la página y lo borra **Limpiar**; **Exportar** y los cálculos masivos trabajan sobre los mismos productos. Los combos no aparecen en este filtro porque no tienen movimientos propios en el ERP.
 
 **Altas en el ERP** (antes **Productos Nuevos**) es otro filtro: los productos dados de alta en el ERP en los últimos 7 días, tengan stock o no. La tarjeta **✨ Altas (7 días)** (antes **Nuevos (7 días)**) cuenta esos mismos productos.

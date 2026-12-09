@@ -32,6 +32,16 @@ from app.schemas.sell_in_out_producto import SellInOutProducto, SellInOutTienda
 logger = logging.getLogger(__name__)
 
 
+def poner_oc_pendiente(db: Session, productos: list) -> None:
+    """Fill each response row's `oc_pendiente` with its units pending on open purchase orders (one query per page)."""
+    from app.services.oc_pendiente import oc_pendiente_por_item
+
+    pendientes = oc_pendiente_por_item(db, [p.item_id for p in productos])
+    for p in productos:
+        pendiente = pendientes.get(p.item_id)
+        p.oc_pendiente = float(pendiente) if pendiente is not None else None
+
+
 def validar_ingreso(ingreso: Optional[str]) -> Optional[str]:
     """D3d's "Ingresos" filter kind (`nuevos` | `reingresos`); anything else is a 400, never a silent no-op."""
     from app.services.ingresos_stock import TIPOS
@@ -56,6 +66,8 @@ class ProductoResponse(BaseModel):
     costo_ars: Optional[float]
     iva: float
     stock: int
+    # D3d: units still pending on open purchase orders ("va a ingresar"); None when nothing is pending
+    oc_pendiente: Optional[float] = None
     precio_lista_ml: Optional[float]
     markup: Optional[float]
     usuario_modifico: Optional[str]
@@ -165,6 +177,8 @@ class ProductoTiendaResponse(BaseModel):
     costo_ars: Optional[float]
     iva: float
     stock: int
+    # D3d: units still pending on open purchase orders ("va a ingresar"); None when nothing is pending
+    oc_pendiente: Optional[float] = None
     precio_lista_ml: Optional[float]
     markup: Optional[float]
     usuario_modifico: Optional[str]
