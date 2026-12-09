@@ -110,13 +110,14 @@ class TipoAccion(str, enum.Enum):
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
-# (a GBP customer's cust_id, a WhatsApp chat or internal number id, a pricing user id). Rows written before those
+# (a GBP customer's cust_id, a WhatsApp chat or internal number id, a pricing user id, a Tienda Nube product id). Rows written before those
 # columns carry the id in `item_id` until `app.scripts.backfill_auditoria_entidad` moves it, so a product's history
 # must still never match these actions by id alone.
 ENTIDAD_CLIENTE = "cliente"
 ENTIDAD_WHATSAPP_CHAT = "whatsapp_chat"
 ENTIDAD_WHATSAPP_INTERNO = "whatsapp_interno"
 ENTIDAD_USUARIO = "usuario"
+ENTIDAD_TN_PRODUCTO = "tn_producto"  # Tienda Nube's own product id, not ours
 ENTIDAD_POR_TIPO = {
     TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
@@ -129,6 +130,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.WHATSAPP_INTERNO_EDITADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.WHATSAPP_INTERNO_BORRADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.USUARIO_VENDEDOR_VINCULADO: ENTIDAD_USUARIO,
+    TipoAccion.TN_DESPUBLICAR: ENTIDAD_TN_PRODUCTO,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.
@@ -146,7 +148,6 @@ TIPOS_DE_PRODUCTO = frozenset(
         TipoAccion.ACTIVAR_WEB_TRANSFERENCIA,
         TipoAccion.DESACTIVAR_WEB_TRANSFERENCIA,
         TipoAccion.MODIFICACION_MASIVA,
-        TipoAccion.TN_DESPUBLICAR,
         TipoAccion.TN_PUBLICAR,
         TipoAccion.PXQ_PRECIO_PUBLICADO,
         TipoAccion.ML_VINCULO_MANUAL,

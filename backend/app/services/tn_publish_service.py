@@ -42,7 +42,7 @@ import nh3
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.tn_category_profile_hint import TnCategoryProfileHint
 from app.models.usuario import Usuario
@@ -218,7 +218,7 @@ def _audit(db: Session, usuario: Usuario, product_id: int, outcome: Dict[str, An
     try:
         db.add(
             Auditoria(
-                item_id=product_id,
+                **de_entidad(TipoAccion.TN_DESPUBLICAR, product_id),  # a TN product id, never ours
                 usuario_id=usuario.id,
                 tipo_accion=TipoAccion.TN_DESPUBLICAR,
                 valores_anteriores={"published": True} if changed else None,
