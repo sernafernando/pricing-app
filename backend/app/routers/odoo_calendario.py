@@ -71,6 +71,9 @@ def _errores_odoo() -> Iterator[None]:
         yield
     except servicio.InvitadosSinCuenta as error:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+    except OdooSinAcceso as error:
+        # e.g. a key re-issue disabled the user mid-request (P2): no usable key now
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SIN_CLAVE) from error
     except OdooPermiso as error:
         raise HTTPException(status.HTTP_403_FORBIDDEN, SIN_PERMISO_ODOO) from error
     except OdooNoExiste as error:
@@ -111,13 +114,18 @@ def listar_eventos(
 ) -> List[EventoCalendarioOut]:
     """Events overlapping [desde, hasta) that the person may see in Odoo (at most 500).
 
-    `usuarios` narrows to those users' events; naming anyone other than oneself needs `odoo.ver_equipo`, and Odoo
-    still hides other people's private events. `cust_id` narrows to events linked to that customer.
+    Without `odoo.ver_equipo` only the person's own events (those they attend) are returned, whatever the filters;
+    naming anyone else in `usuarios` answers 403. With it, `usuarios` narrows to those users' events and leaving it
+    out returns every event the person's twin may read; Odoo still hides other people's private events. `cust_id`
+    narrows to events linked to that customer.
     """
     usuario_ids = _usuarios(usuarios)
-    if usuario_ids and any(u != current_user.id for u in usuario_ids):
-        if not verificar_permiso(db, current_user, PERMISO_EQUIPO):
+    if not verificar_permiso(db, current_user, PERMISO_EQUIPO):
+        # Without the team view the person only ever sees events they attend: naming anyone else is refused, and
+        # leaving `usuarios` out (or filtering only by `cust_id`) still narrows to their own partner.
+        if usuario_ids and any(u != current_user.id for u in usuario_ids):
             raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {PERMISO_EQUIPO}")
+        usuario_ids = [current_user.id]
     with _errores_odoo():
         return servicio.listar_eventos(db, cliente, desde, hasta, usuario_ids, cust_id)
 

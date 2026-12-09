@@ -230,7 +230,13 @@ class TestListar:
                 KEY_A,
                 "calendar.event",
                 "search_read",
-                [[["start", "<", "2026-12-08 03:00:00"], ["stop", ">", "2026-12-01 03:00:00"]]],
+                [
+                    [
+                        ["start", "<", "2026-12-08 03:00:00"],
+                        ["stop", ">", "2026-12-01 03:00:00"],
+                        ["partner_ids", "in", [141]],
+                    ]
+                ],
                 {"fields": CAMPOS, "limit": 500, "order": "start asc"},
             )
         ]
@@ -267,6 +273,28 @@ class TestListar:
         assert respuesta.status_code == 403
         assert "odoo.ver_equipo" in respuesta.text
         assert odoo.llamadas == []
+
+    @pytest.mark.parametrize("extra", [{}, {"cust_id": 555}, {"usuarios": ""}])
+    def test_without_ver_equipo_leaving_usuarios_out_still_shows_only_my_events(
+        self, client, yo, odoo: FakeOdoo, extra: dict
+    ) -> None:
+        respuesta = _llamar(client, "GET", yo, "/eventos", params={**RANGO, **extra})
+
+        assert respuesta.status_code == 200
+        dominio = odoo.de("calendar.event", "search_read")[0][4][0]
+        assert ["partner_ids", "in", [141]] in dominio
+        assert [c for c in dominio if c[0] == "partner_ids"] == [["partner_ids", "in", [141]]]
+
+    def test_with_ver_equipo_leaving_usuarios_out_has_no_partner_filter(
+        self, client, yo, rol_ventas, grant_permiso, odoo: FakeOdoo
+    ) -> None:
+        grant_permiso(rol_ventas, "odoo.ver_equipo")
+
+        respuesta = _llamar(client, "GET", yo, "/eventos", params=RANGO)
+
+        assert respuesta.status_code == 200
+        dominio = odoo.de("calendar.event", "search_read")[0][4][0]
+        assert [c for c in dominio if c[0] == "partner_ids"] == []
 
     def test_another_users_events_with_ver_equipo_filter_by_their_partners(
         self, client, yo, colega, rol_ventas, grant_permiso, odoo: FakeOdoo
@@ -482,6 +510,29 @@ class TestErrores:
 
         assert respuesta.status_code == estado
         assert respuesta.json()["error"]["message"] == mensaje
+
+    @pytest.mark.parametrize(("metodo", "ruta", "kwargs"), ENDPOINTS)
+    def test_losing_access_mid_request_is_403_not_500(
+        self,
+        client,
+        yo,
+        odoo: FakeOdoo,
+        monkeypatch: pytest.MonkeyPatch,
+        metodo: str,
+        ruta: str,
+        kwargs: dict,
+    ) -> None:
+        from app.services.odoo import credenciales
+
+        def sin_clave(self: Any, *args: Any, **kw: Any) -> Any:
+            raise credenciales.SinCredencialOdoo("no Odoo key")  # e.g. a key re-issue disabled the user meanwhile
+
+        monkeypatch.setattr(credenciales.OdooCliente, "call", sin_clave)
+
+        respuesta = _llamar(client, metodo, yo, ruta, **kwargs)
+
+        assert respuesta.status_code == 403
+        assert respuesta.json()["error"]["message"] == "No tenés una clave de Odoo activa."
 
     def test_odoo_down_is_503(self, client, yo, odoo: FakeOdoo) -> None:
         odoo.http_status = 502
