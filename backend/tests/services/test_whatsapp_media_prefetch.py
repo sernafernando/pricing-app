@@ -247,3 +247,48 @@ def test_backfill_function_validates_bounds(db, kwargs):
 
     with pytest.raises(ValueError):
         whatsapp_media_backfill.backfill(_factory(db), **kwargs)
+
+
+def test_prefetch_and_dry_run_match_gows_protobuf_media_kinds_and_skip_video_and_sticker(db, bandeja, waha):
+    """WAHA GOWS stores protobuf Message field names (`imageMessage`, `documentMessage`, `audioMessage`, etc.),
+    not short names: both dry-run and prefetch must match them while still skipping `videoMessage`/`stickerMessage`."""
+    from app.services.whatsapp_media import planificar_prefetch, prefetch
+
+    h = timedelta(hours=1)
+    suelto = bandeja["suelto"]
+    _msg(db, suelto, "gows_img", h, "imageMessage", media_mimetype="image/jpeg", media_size=500_000)
+    _msg(db, suelto, "gows_doc", 2 * h, "documentMessage", media_mimetype="application/pdf", media_size=300_000)
+    _msg(
+        db,
+        suelto,
+        "gows_doc_cap",
+        3 * h,
+        "documentWithCaptionMessage",
+        media_mimetype="application/pdf",
+        media_size=200_000,
+    )
+    _msg(db, suelto, "gows_aud", 4 * h, "audioMessage", media_mimetype="audio/ogg", media_size=100_000)
+    _msg(db, suelto, "gows_vid", h, "videoMessage", media_mimetype="video/mp4", media_size=2_000_000)
+    _msg(db, suelto, "gows_stk", h, "stickerMessage", media_mimetype="image/webp", media_size=50_000)
+    for clave, tipo in (
+        ("gows_img", "image/jpeg"),
+        ("gows_doc", "application/pdf"),
+        ("gows_doc_cap", "application/pdf"),
+        ("gows_aud", "audio/ogg"),
+    ):
+        waha["archivos"][clave] = (tipo, b"x" * 16)
+
+    plan = planificar_prefetch(_factory(db), AHORA - 24 * h)
+    # 4 GOWS media + fixture m4 (image) = 5 pending; videoMessage and stickerMessage excluded.
+    assert plan["pendientes"] == 5
+    assert plan["bytes_estimados"] == 1_100_000
+
+    r = prefetch(_factory(db), AHORA - 24 * h, limite=10, pausa=0, dormir=lambda s: None)
+    archivos = [p for p in waha["pedidos"] if p.startswith("/api/files/")]
+    assert archivos == [
+        "/api/files/gows_img",
+        "/api/files/gows_doc",
+        "/api/files/gows_doc_cap",
+        "/api/files/gows_aud",
+    ]
+    assert r["traidos"] == 4 and r["vencidos"] == 1 and r["errores"] == 0
