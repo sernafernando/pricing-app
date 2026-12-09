@@ -27,7 +27,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Iterable, Optional, Union
+from typing import Any, Iterable, Optional, Sequence, Union
 
 from sqlalchemy import String, and_, case, cast, delete, exists, func, literal, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import JSONB
@@ -65,7 +65,8 @@ CENTAVO = Decimal("0.01")
 
 
 class CargaInvalida(ValueError):
-    """The summary report does not belong to the same company, salesperson and range as the detailed one."""
+    """The summary report does not belong to the same company and salesperson as the detailed one, or a document of
+    one report falls outside the other's range."""
 
 
 @dataclass
@@ -99,16 +100,36 @@ class ResultadoCarga:
     overrides_revisar: int = 0
 
 
+def _primero_fuera(
+    documentos: Sequence[DocumentoDetallado | DocumentoResumen], desde: date, hasta: date
+) -> Optional[DocumentoDetallado | DocumentoResumen]:
+    return next((documento for documento in documentos if not desde <= documento.fecha <= hasta), None)
+
+
 def _validar_par(detallada: ReporteDetallado, resumen: ReporteResumen) -> None:
-    propio = (detallada.empresa, detallada.vendedor, detallada.desde, detallada.hasta)
-    otro = (resumen.empresa, resumen.vendedor, resumen.desde, resumen.hasta)
-    if propio != otro:
-        raise CargaInvalida(
-            "El reporte de ventas no corresponde al detallado: "
-            f"detallado {detallada.empresa} / {detallada.vendedor or 'Todos'} / {detallada.desde:%d/%m/%Y}-"
-            f"{detallada.hasta:%d/%m/%Y}, resumen {resumen.empresa} / {resumen.vendedor or 'Todos'} / "
-            f"{resumen.desde:%d/%m/%Y}-{resumen.hasta:%d/%m/%Y}"
-        )
+    """Same company and salesperson, and the same documents by date: GBP may print each report with its own range
+    (owner 09/12: detailed 01/12-31/12, summary 01/12-05/12), so the pair matches when every document of each report
+    falls inside the other's range. The detailed's declared range still decides what the upload replaces, and the
+    summary is stored under it: it holds the same documents a summary of that range exported the same day would. The
+    detailed always has documents (the parser refuses an empty one), so an empty summary of another range is refused."""
+    encabezados = (
+        "El reporte de ventas no corresponde al detallado: "
+        f"detallado {detallada.empresa} / {detallada.vendedor or 'Todos'} / {detallada.desde:%d/%m/%Y}-"
+        f"{detallada.hasta:%d/%m/%Y}, resumen {resumen.empresa} / {resumen.vendedor or 'Todos'} / "
+        f"{resumen.desde:%d/%m/%Y}-{resumen.hasta:%d/%m/%Y}"
+    )
+    if (detallada.empresa, detallada.vendedor) != (resumen.empresa, resumen.vendedor):
+        raise CargaInvalida(encabezados)
+    for documentos, otro, desde, hasta in (
+        (detallada.documentos, "resumen", resumen.desde, resumen.hasta),
+        (resumen.documentos, "detallado", detallada.desde, detallada.hasta),
+    ):
+        fuera = _primero_fuera(documentos, desde, hasta)
+        if fuera is not None:
+            nombre = nombre_comprobante(fuera.tipo, fuera.letra, fuera.punto_venta, fuera.numero)
+            raise CargaInvalida(
+                f"{encabezados}; el comprobante {nombre} del {fuera.fecha:%d/%m/%Y} está fuera del rango del {otro}"
+            )
 
 
 # GBP prints the salesperson on each document cut to this many characters ("Carla Ejempl").

@@ -46,7 +46,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import aliased, join as orm_join
 from sqlalchemy.sql import ColumnElement, Select
 
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import TIPOS_DE_PRODUCTO, Auditoria, TipoAccion
 from app.models.item_sin_mla_banlist import ItemSinMLABanlist
 from app.models.ml_publications import (
     MlItem,
@@ -1172,7 +1172,7 @@ def _markup_sign(column: str, positive: bool, p: Any) -> ColumnElement:
 
 def _audited(f: PublicationFilter, p: Any) -> ColumnElement:
     a = aliased(Auditoria, name="a")
-    where = [a.item_id == p.item_id]
+    where = [a.item_id == p.item_id, a.tipo_accion.in_(TIPOS_DE_PRODUCTO)]  # item_id is a product only for these
     if f.audit_users:
         where.append(a.usuario_id.in_(f.audit_users))
     if f.audit_kinds:
