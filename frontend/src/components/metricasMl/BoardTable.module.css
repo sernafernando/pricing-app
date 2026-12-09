@@ -175,6 +175,18 @@ thead .colProducto {
   background: var(--metricas-open-bg);
 }
 
+/* buscar-en-tabla: the row the in-table find landed on, like a browser's find highlight (over hover and open). */
+.table tbody tr[data-find-match] td {
+  /* Opaque (dark mode's tone is translucent): pinned cells must not show what scrolls under them. */
+  background: linear-gradient(var(--tone-warning-bg), var(--tone-warning-bg)), var(--cf-bg-card);
+}
+
+.table tbody tr[data-find-match] td.colProducto {
+  box-shadow:
+    inset 3px 0 0 var(--tone-warning-border),
+    inset -1px 0 0 var(--ventas-divider);
+}
+
 .subRow td {
   padding-top: 7px;
   padding-bottom: 7px;
