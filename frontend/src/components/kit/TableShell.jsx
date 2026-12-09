@@ -19,13 +19,15 @@
  * spanning header cell above the leaf row), `align`, `render(row)`.
  * The first column is pinned.
  *
- * Sizing (pubml-tabla-columnas S1/S5): a column with `fill` takes the room the
- * others leave (its `width` is then its minimum); with `columnWidths` and
- * `onColumnResize`, a `resizable` column gets a grip in its header (drag, or
- * ←/→ by 10 px; a double click goes back to the default) and the width the user
- * chose replaces the fill: the table is then exactly as wide as its columns. A `fit` column is as wide as its
- * header and widest cell need, measured in the browser (`useFitColumnWidths`), its `width` the least it takes: a
- * figure never pokes out of its cell, whatever font the browser has.
+ * Sizing (pubml-tabla-columnas S1/S5): the table is exactly as wide as its columns added up -- never stretched to
+ * its container: narrower, it leaves room on the right; wider, it scrolls inside its scroller. So every column, the
+ * last one too, narrows down to its own minimum and the table narrows with it. With `columnWidths` and
+ * `onColumnResize`, a `resizable` column gets a grip in its header (drag, or ←/→ by 10 px; a double click goes back
+ * to the default). `fill` marks the main column (the title): it takes its default `width` like any other and no
+ * longer soaks up the container's slack, which was what kept the last column from narrowing. A `fit` column is as
+ * wide as its header and widest cell need, measured in the browser (`useFitColumnWidths`), its `width` the least it
+ * takes: a figure never pokes out of its cell, whatever font the browser has. A column with no px width (unset, or
+ * a CSS string like `12%`) leaves nothing to add up: that table keeps the stylesheet's full width.
  *
  * Grouped, it reads like Métricas ML's board: a labelled group spans its
  * columns, a column of no group spans both header rows, and the first column
@@ -96,23 +98,19 @@ export function ResizeGrip({ column, onResize }) {
 }
 
 /**
- * The `<col>` widths and the table's own width: a `fill` column has no width (it takes what is left) unless the user
- * sized it, and the table is at least as wide as every column at its width (the fill at its minimum). With the fill
- * sized by hand, the table is exactly that wide, so no column is stretched past what was chosen.
+ * The `<col>` widths and the table's own width: each column at the width the user gave it, else its measured `fit`
+ * width, else its default `width` (a `fill` column included). When every width is in px the table is their sum, so
+ * no column is stretched past its width and narrowing any of them narrows the table.
  */
 function layoutOf(columns, columnWidths, fitWidths = {}) {
-  const widthOf = (column) => {
+  const colWidths = columns.map((column) => {
     if (columnWidths?.[column.key] != null) return columnWidths[column.key];
     const measured = column.fit ? fitWidths[column.key] : undefined;
     return measured ? Math.max(column.width ?? 0, measured) : column.width;
-  };
-  const fill = columns.find((column) => column.fill);
-  const sized = fill && columnWidths?.[fill.key] != null;
-  const colWidths = columns.map((column) => (column === fill && !sized ? undefined : widthOf(column)));
-  const widths = columns.map(widthOf);
-  if (!fill || widths.some((width) => typeof width !== 'number')) return { colWidths, tableStyle: undefined };
-  const total = widths.reduce((sum, width) => sum + width, 0);
-  return { colWidths, tableStyle: sized ? { width: total, minWidth: total } : { minWidth: total } };
+  });
+  if (colWidths.some((width) => typeof width !== 'number')) return { colWidths, tableStyle: undefined };
+  const total = colWidths.reduce((sum, width) => sum + width, 0);
+  return { colWidths, tableStyle: { width: total, minWidth: total } };
 }
 
 /**

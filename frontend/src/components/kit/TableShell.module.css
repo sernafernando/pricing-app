@@ -18,7 +18,10 @@
 
 /* Columns carry explicit widths through <colgroup>; `max-content` lets the
    table grow wider than the scroller (horizontal scroll) instead of
-   squeezing cells to nothing. */
+   squeezing cells to nothing. `width: 100%` is only the fallback for a
+   table whose widths cannot be added up (a column with no px width):
+   TableShell sets the sum of its px columns inline, so it is never
+   stretched to the scroller and its last column can be narrowed. */
 .table {
   width: 100%;
   min-width: max-content;

@@ -95,10 +95,33 @@ describe('column sizing (fill, resizable)', () => {
   ];
   const cols = (container) => [...container.querySelectorAll('col')].map((col) => col.style.width);
 
-  it('leaves the fill column without a width and makes the table at least as wide as every column', () => {
+  // Owner 2026-12-10: "si quiero achicar la última columna no me deja por que la tabla está clavada al borde".
+  it('gives a fill column without a user width its default width, and the table the sum of its columns', () => {
     const { container } = renderShell({ columns: SIZED });
-    expect(cols(container)).toEqual(['', '120px', '60px']);
+    expect(cols(container)).toEqual(['300px', '120px', '60px']);
+    expect(container.querySelector('table').style.width).toBe('480px');
     expect(container.querySelector('table').style.minWidth).toBe('480px');
+  });
+
+  it('makes a table of plain px columns exactly their sum, and narrower when the last column is narrowed', () => {
+    const PLAIN = SIZED.map(({ fill, ...column }) => ({ ...column, resizable: true }));
+    const { container, rerender } = renderShell({ columns: PLAIN, onColumnResize: vi.fn() });
+    expect(container.querySelector('table').style.width).toBe('480px');
+    rerender(
+      <TableShell
+        columns={PLAIN}
+        rows={ROWS}
+        getRowKey={(r) => r.id}
+        columnWidths={{ stock: 40 }}
+        onColumnResize={vi.fn()}
+      />,
+    );
+    expect(cols(container)).toEqual(['300px', '120px', '40px']);
+    expect(container.querySelector('table').style.width).toBe('460px');
+  });
+
+  it('leaves the table to the stylesheet when a column has no px width (nothing to add up)', () => {
+    const { container } = renderShell();
     expect(container.querySelector('table').style.width).toBe('');
   });
 

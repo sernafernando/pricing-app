@@ -10,9 +10,10 @@
  *
  *   pnpm exec vitest run --project=visual kit
  */
+import { useState } from 'react';
 import { beforeEach, describe, it, expect } from 'vitest';
 import { render } from 'vitest-browser-react';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { setTheme, tokenPx } from './visualHelpers';
 import SplitPanelLayout, { PANEL_MIN_WIDTH, TABLE_MIN_WIDTH } from '../../components/kit/SplitPanelLayout';
 import TableShell from '../../components/kit/TableShell';
@@ -371,4 +372,49 @@ describe('TableShell (visual)', () => {
     expect(Math.abs(rect(scroller.querySelector('thead th')).top - rect(scroller).top)).toBeLessThanOrEqual(2);
     screen.unmount();
   });
+});
+
+// Owner 2026-12-10: "si quiero achicar la última columna no me deja por que la tabla está clavada al borde".
+describe('TableShell width = sum of its columns (visual)', () => {
+  const NARROW = [
+    { key: 'a', header: 'A', width: 200, resizable: true, render: (r) => r.title },
+    { key: 'b', header: 'B', width: 150, resizable: true, render: (r) => r.id },
+    { key: 'c', header: 'C', width: 180, minWidth: 60, resizable: true, render: (r) => r.id },
+  ];
+  const Resizable = ({ columns }) => {
+    const [widths, setWidths] = useState({});
+    return (
+      <div style={{ width: 1200 }}>
+        <TableShell
+          columns={columns}
+          rows={ROWS.slice(0, 5)}
+          getRowKey={(r) => r.id}
+          ariaLabel="Angosta"
+          columnWidths={widths}
+          onColumnResize={(key, width) => setWidths((previous) => ({ ...previous, [key]: width }))}
+        />
+      </div>
+    );
+  };
+
+  for (const [name, columns] of [
+    ['plain', NARROW],
+    ['with a fill column', NARROW.map((column, i) => (i === 0 ? { ...column, fill: true } : column))],
+  ]) {
+    it(`${name}: never stretched to the container, and the last column narrows the table`, async () => {
+      await page.viewport(1366, 700);
+      const screen = await render(<Resizable columns={columns} />);
+      await frame();
+      const table = document.querySelector('table');
+      expect(rect(table).width).toBeCloseTo(530, 0);
+      expect(rect(table).width).toBeLessThan(rect(scrollerOf()).width - 100);
+      const grip = document.querySelector('th[data-column="c"] [role="separator"]');
+      grip.focus();
+      for (let i = 0; i < 5; i += 1) await userEvent.keyboard('{ArrowLeft}');
+      await frame();
+      expect(rect(document.querySelector('th[data-column="c"]')).width).toBeCloseTo(130, 0);
+      expect(rect(table).width).toBeCloseTo(480, 0);
+      screen.unmount();
+    });
+  }
 });
