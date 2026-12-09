@@ -40,7 +40,11 @@ const groupHeads = () => [...document.querySelectorAll('thead tr:first-child th'
 describe('BoardTable: a cut header says its whole text in a tooltip', () => {
   it('every leaf header without an explanation carries its plain header text as its title', () => {
     renderBoard();
-    const plain = leafHeads().filter((th) => th.textContent !== 'Costo SI unit.');
+    // A column with its own explanation (`title`) says "Header — explanation" instead: the next case.
+    const explained = new Set(
+      buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product' }).filter((c) => c.title).map((c) => c.header),
+    );
+    const plain = leafHeads().filter((th) => !explained.has(th.textContent));
     expect(plain.length).toBeGreaterThan(5);
     for (const th of plain) expect(th).toHaveAttribute('title', th.textContent);
     expect(screen.getByRole('columnheader', { name: 'Markup c/ SO' })).toHaveAttribute('title', 'Markup c/ SO');
@@ -50,6 +54,8 @@ describe('BoardTable: a cut header says its whole text in a tooltip', () => {
     renderBoard({ tpOn: true });
     expect(screen.getByRole('columnheader', { name: 'Costo SI unit.' })).toHaveAttribute('title', `Costo SI unit. — ${COSTO_SI_HINT}`);
     expect(screen.getByRole('columnheader', { name: 'Markup act.' })).toHaveAttribute('title', `Markup act. — ${TP_MARKUP_HINT}`);
+    const cobertura = screen.getByRole('columnheader', { name: 'Cobertura 30D a hoy' });
+    expect(cobertura.getAttribute('title')).toMatch(/^Cobertura 30D a hoy — \S/);
   });
 
   it('every group header with a label carries it as its title, inside its own label span', () => {
