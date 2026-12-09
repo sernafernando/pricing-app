@@ -7,7 +7,8 @@ structured JSON (`structuredContent`). A tool's refusal is `isError: true` with 
 
 Quota care, since the limit is the account's and insisting brings stricter moderation: at most one call every
 `NUBIMETRICS_SEGUNDOS_ENTRE_LLAMADAS` from this process, a rate limit is retried at most twice after the time it asks
-for, and one that persists pauses every call for `PAUSA_TRAS_LIMITE`. The key never appears in an error.
+for (never more than `ESPERA_MAXIMA` each, so no request hangs on it), and one that persists or asks for longer
+pauses every call for `PAUSA_TRAS_LIMITE` (or the time asked, if longer), answering at once meanwhile. The key never appears in an error.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ PROTOCOLO = "2025-06-18"
 TIMEOUT = httpx.Timeout(120.0, connect=10.0)  # 120 s: the server's own limit for its heaviest call
 REINTENTOS = 2
 PAUSA_TRAS_LIMITE = 15 * 60.0
+ESPERA_MAXIMA = 10.0
 _RETRY_AFTER = re.compile(r"Retry after (\d+(?:\.\d+)?)s", re.IGNORECASE)
 
 # Tests replace these: the HTTP transport (None = the network) and the wait.
@@ -80,10 +82,11 @@ class NubimetricsCliente:
                 espera = _RETRY_AFTER.search(texto)
                 if espera is None:
                     raise NubimetricsError(f"Nubimetrics rechazó {tool}: {texto}")
-                if intento == REINTENTOS:
-                    _estado["pausado_hasta"] = time.monotonic() + PAUSA_TRAS_LIMITE
+                segundos = float(espera.group(1)) * (1 + 0.5 * intento)
+                if intento == REINTENTOS or segundos > ESPERA_MAXIMA:
+                    _estado["pausado_hasta"] = time.monotonic() + max(segundos, PAUSA_TRAS_LIMITE)
                     raise NubimetricsLimite(f"Nubimetrics limitó las consultas: {texto}")
-                _dormir(float(espera.group(1)) * (1 + 0.5 * intento))
+                _dormir(segundos)
         raise NubimetricsError("unreachable")  # pragma: no cover
 
     def _texto(self, resultado: Dict[str, Any]) -> str:
@@ -135,11 +138,18 @@ class NubimetricsCliente:
 
     @staticmethod
     def _esperar_turno() -> None:
+        """Take the next turn (one every NUBIMETRICS_SEGUNDOS_ENTRE_LLAMADAS) and wait for it outside the lock, so
+        waiting never blocks the other requests from taking theirs."""
         with _candado:
-            espera = _estado["ultima"] + settings.NUBIMETRICS_SEGUNDOS_ENTRE_LLAMADAS - time.monotonic()
-            if espera > 0 and _estado["ultima"]:
-                _dormir(espera)
-            _estado["ultima"] = time.monotonic()
+            ahora = time.monotonic()
+            turno = (
+                max(ahora, _estado["ultima"] + settings.NUBIMETRICS_SEGUNDOS_ENTRE_LLAMADAS)
+                if _estado["ultima"]
+                else ahora
+            )
+            _estado["ultima"] = turno
+        if turno > ahora:
+            _dormir(turno - ahora)
 
 
 def _mensaje(r: httpx.Response) -> Dict[str, Any]:

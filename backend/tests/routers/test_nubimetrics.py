@@ -13,12 +13,18 @@ import httpx
 import pytest
 
 from app.core.config import settings
-from app.models.nubimetrics import NubimetricsCache
+from app.models.nubimetrics import NubimetricsCache, NubimetricsLlamada
 from app.services import nubimetrics_cliente as nc
-from tests.unit.test_nubimetrics_cliente import Servidor, _sse
+from tests._nubimetrics_servidor import Servidor, _sse
 
 MERCADO = "/api/nubimetrics/mercado"
 HEX_S = {"titulo": "hex s", "marca": "MIKROTIK"}
+
+
+@pytest.fixture(autouse=True)
+def _sin_esperas(monkeypatch):
+    monkeypatch.setattr(nc, "_dormir", lambda _s: None)
+    nc.reiniciar_estado()
 
 
 @pytest.fixture()
@@ -107,6 +113,44 @@ def test_the_daily_budget_is_kept_new_searches_wait_cached_ones_still_answer(
     assert "cupo" in r.json()["error"]["message"]
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
     assert _llamadas(servidor) == 1
+
+
+def test_the_budget_counts_every_call_refreshes_and_failures_included(
+    client, auth_headers, servidor, ver, db, monkeypatch
+):
+    monkeypatch.setattr(settings, "NUBIMETRICS_LLAMADAS_POR_DIA", 2)
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
+    fila = db.query(NubimetricsCache).one()
+    fila.obtenido_en = datetime.now(timezone.utc) - timedelta(hours=2)
+    db.commit()
+    assert client.get(MERCADO, headers=auth_headers, params={**HEX_S, "actualizar": True}).status_code == 200
+    fila = db.query(NubimetricsCache).one()
+    fila.obtenido_en = datetime.now(timezone.utc) - timedelta(hours=2)
+    db.commit()
+    # Same row refreshed twice: two calls, so the budget of 2 is used up.
+    assert client.get(MERCADO, headers=auth_headers, params={**HEX_S, "actualizar": True}).status_code == 429
+    assert _llamadas(servidor) == 2
+    assert db.query(NubimetricsLlamada).count() == 2
+
+
+def test_a_failed_call_counts_too(client, auth_headers, ver, db, monkeypatch):
+    s = Servidor(_sse("invalid_credentials.sse"))
+    monkeypatch.setattr(settings, "NUBIMETRICS_API_KEY", "test-key")
+    monkeypatch.setattr(nc, "TRANSPORTE", httpx.MockTransport(s))
+    nc.reiniciar_estado()
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 502
+    assert db.query(NubimetricsLlamada).count() == 1
+    assert db.query(NubimetricsCache).count() == 0
+
+
+def test_no_database_transaction_is_held_while_nubimetrics_answers(client, auth_headers, ver, db, monkeypatch):
+    abiertas = []
+    s = Servidor(_sse("explorer_hex_s.sse"), al_llamar=lambda: abiertas.append(db.in_transaction()))
+    monkeypatch.setattr(settings, "NUBIMETRICS_API_KEY", "test-key")
+    monkeypatch.setattr(nc, "TRANSPORTE", httpx.MockTransport(s))
+    nc.reiniciar_estado()
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
+    assert abiertas == [False]
 
 
 def test_without_the_key_it_says_so_and_calls_nothing(client, auth_headers, servidor, ver, monkeypatch):

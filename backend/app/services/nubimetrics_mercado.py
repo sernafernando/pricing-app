@@ -2,7 +2,7 @@
 
 Every tool answer is stored under tool + arguments until its TTL ends, so the same search never costs the company's
 quota twice; a refresh asked within the hour is served from the cache too. New searches stop at
-`NUBIMETRICS_LLAMADAS_POR_DIA` answers fetched in the last 24 h. Competitor figures are Nubimetrics' estimates
+`NUBIMETRICS_LLAMADAS_POR_DIA` calls sent in the last 24 h (`nubimetrics_llamadas`, failed ones included). Competitor figures are Nubimetrics' estimates
 (nubi://nubi_rules/obfuscation): the screens label them as approximate.
 """
 
@@ -14,14 +14,16 @@ from datetime import date, datetime, timedelta, timezone
 from statistics import median
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.nubimetrics import NubimetricsCache
+from app.models.nubimetrics import NubimetricsCache, NubimetricsLlamada
 from app.services import nubimetrics_cliente as nc
 
 TTL_EXPLORADOR = timedelta(hours=24)  # its window grows every day
 REFRESCO_MINIMO = timedelta(hours=1)
+PURGA = timedelta(days=7)  # expired answers and old call records are dropped after this
 
 
 class SinCupo(nc.NubimetricsError):
@@ -48,19 +50,48 @@ def consultar(
 
     if not settings.NUBIMETRICS_API_KEY:
         raise nc.NubimetricsNoConfigurado("Nubimetrics no está configurado")
-    hoy = db.query(NubimetricsCache).filter(NubimetricsCache.obtenido_en >= ahora - timedelta(days=1)).count()
-    if hoy >= settings.NUBIMETRICS_LLAMADAS_POR_DIA:
+    usadas = db.query(NubimetricsLlamada).filter(NubimetricsLlamada.en >= ahora - timedelta(days=1)).count()
+    if usadas >= settings.NUBIMETRICS_LLAMADAS_POR_DIA:
         raise SinCupo("Se usó el cupo diario de consultas a Nubimetrics; las búsquedas ya hechas siguen disponibles")
+    # Counted before it is sent (a failed call spends the quota too); the commit also ends the transaction, so no
+    # database connection is held while Nubimetrics answers (up to 120 s).
+    db.add(NubimetricsLlamada(tool=tool, en=ahora))
+    db.commit()
 
     respuesta = nc.cliente().llamar(tool, argumentos)
-    if fila is None:
-        fila = NubimetricsCache(clave=clave, tool=tool, argumentos=argumentos)
-        db.add(fila)
-    fila.respuesta = respuesta
-    fila.obtenido_en = ahora
-    fila.vence_en = ahora + ttl
-    db.commit()
+    _guardar(db, clave, tool, argumentos, respuesta, ahora, ttl)
     return respuesta, ahora
+
+
+def _guardar(
+    db: Session,
+    clave: str,
+    tool: str,
+    argumentos: Dict[str, Any],
+    respuesta: Dict[str, Any],
+    ahora: datetime,
+    ttl: timedelta,
+) -> None:
+    """Store the answer (a concurrent request may have stored the same one meanwhile: then it is overwritten) and
+    drop what is long expired."""
+    for intento in range(2):
+        fila = db.get(NubimetricsCache, clave)
+        if fila is None:
+            fila = NubimetricsCache(clave=clave, tool=tool, argumentos=argumentos)
+            db.add(fila)
+        fila.respuesta = respuesta
+        fila.obtenido_en = ahora
+        fila.vence_en = ahora + ttl
+        try:
+            db.commit()
+            break
+        except IntegrityError:
+            db.rollback()
+            if intento:
+                raise
+    db.query(NubimetricsCache).filter(NubimetricsCache.vence_en < ahora - PURGA).delete(synchronize_session=False)
+    db.query(NubimetricsLlamada).filter(NubimetricsLlamada.en < ahora - PURGA).delete(synchronize_session=False)
+    db.commit()
 
 
 def _fecha(texto: Optional[str]) -> Optional[date]:
