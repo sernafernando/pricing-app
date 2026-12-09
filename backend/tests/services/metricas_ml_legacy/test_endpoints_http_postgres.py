@@ -21,6 +21,7 @@ from app.api.endpoints import dashboard_ml, ventas_ml, ventas_tienda_nube
 from app.api.endpoints.offsets_ganancia import _utilidades
 from app.core.database import get_async_db, get_db
 from app.scripts import agregar_metricas_ml_incremental as incremental
+from app.models.metodo_pago_tn import MetodoPagoTN
 from app.models.venta_override import VentaTiendaNubeOverride
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from tests.api.test_ventas_ml_legacy_permisos import VENTAS_PROD
@@ -43,6 +44,7 @@ def engine() -> Iterator[Engine]:
     with w.world("metricas_ml_http") as engine:
         # What Tienda Nube's operations join besides the metrics (throwaway schema: dropped with it).
         VentaTiendaNubeOverride.__table__.create(engine, checkfirst=True)
+        MetodoPagoTN.__table__.create(engine, checkfirst=True)
         w.run(engine, "CREATE TABLE IF NOT EXISTS tb_customer (comp_id INTEGER, cust_id INTEGER, cust_name TEXT)")
         yield engine
 
@@ -50,6 +52,9 @@ def engine() -> Iterator[Engine]:
 @pytest.fixture(autouse=True)
 def _clean(engine: Engine) -> Iterator[None]:
     yield
+    # Before the world's own tables: they reference `usuarios`.
+    w.run(engine, "DELETE FROM ventas_tienda_nube_override")
+    w.run(engine, "DELETE FROM metodos_pago_tienda_nube")
     w.clean(engine)
 
 
@@ -130,6 +135,7 @@ def test_buscar_productos_erp_keeps_the_cost_for_the_screens_that_read_it(engine
 # ── Tienda Nube's dashboard (`/ventas-tienda-nube/*`): its screen's permission; cost only with ver_ganancia ──
 
 TN_DASHBOARD, TN_GANANCIA = "ventas_tn.ver_dashboard", "ventas_tn.ver_ganancia"
+TN_EDITAR = "ventas_tn.editar_overrides"
 JUNIO = {"from_date": "2026-06-01", "to_date": "2026-06-30"}
 COSTO_TN_OPERACION = ("costo_unitario", "costo_pesos_sin_iva", "ganancia", "markup")
 COSTO_TN_STATS = ("costo_total", "ganancia_total", "markup_promedio")
@@ -217,7 +223,7 @@ def test_tn_editing_a_sale_answers_without_its_cost_without_ver_ganancia(engine:
     _venta_tn(engine)
     (metrica_id,) = w.rows(engine, "SELECT id FROM ventas_tienda_nube_metricas WHERE it_transaction = 990001")[0]
 
-    resp = _client(engine, {TN_DASHBOARD}).patch(
+    resp = _client(engine, {TN_DASHBOARD, TN_EDITAR}).patch(
         f"/api/ventas-tienda-nube/metricas/{metrica_id}", json={"marca": "Otra", "motivo": "Marca mal cargada"}
     )
 
@@ -226,3 +232,110 @@ def test_tn_editing_a_sale_answers_without_its_cost_without_ver_ganancia(engine:
     costo = {k: v for k, v in metrica.items() if k in ventas_tienda_nube.COSTO_TN}
     assert metrica["marca"] == "Otra"
     assert costo and set(costo.values()) == {None}, metrica
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/ventas-tienda-nube/por-marca",
+        "/api/ventas-tienda-nube/por-categoria",
+    ],
+)
+def test_tn_aggregates_blank_their_cost_without_ver_ganancia(engine: Engine, path: str) -> None:
+    _venta_tn(engine)
+
+    sin = _client(engine, {TN_DASHBOARD}).get(path, params=JUNIO)
+    con = _client(engine, {TN_DASHBOARD, TN_GANANCIA}).get(path, params=JUNIO).json()
+
+    assert sin.status_code == 200, sin.text
+    (fila,) = sin.json()
+    costo = {k: v for k, v in fila.items() if k in ventas_tienda_nube.COSTO_TN}
+    assert costo and set(costo.values()) == {None}, fila
+    (con_fila,) = con
+    assert {k: v for k, v in con_fila.items() if k in ventas_tienda_nube.COSTO_TN and v is not None}, con_fila
+
+
+# Its writes (the overrides, the payment method, a sale's brand/category): `ventas_tn.editar_overrides`; a cost
+# alone keeps asking `ventas.editar_costo` only (tests/routers/test_ventas_costo_permiso_postgres.py).
+def _escrituras(metrica_id: int) -> list:
+    return [
+        ("patch", f"/api/ventas-tienda-nube/metricas/{metrica_id}", {"json": {"marca": "Otra"}}),
+        ("post", "/api/ventas-tienda-nube/override", {"json": {"it_transaction": 990001, "marca": "Otra"}}),
+        ("delete", "/api/ventas-tienda-nube/override/990001", {}),
+        ("post", "/api/ventas-tienda-nube/metodo-pago", {"json": {"it_transaction": 990001, "metodo_pago": "tarjeta"}}),
+        (
+            "post",
+            "/api/ventas-tienda-nube/metodos-pago/bulk",
+            {"json": {"operaciones": [{"it_transaction": 990001, "metodo_pago": "tarjeta"}]}},
+        ),
+    ]
+
+
+ESCRITURAS = ["patch-metrica", "post-override", "delete-override", "post-metodo-pago", "post-metodos-pago-bulk"]
+
+
+def _con_override(engine: Engine) -> int:
+    """The June sale with a brand override, and the user 7 the writes record as their author."""
+    _venta_tn(engine)
+    w.run(engine, "INSERT INTO usuarios (id, nombre, activo) VALUES (7, 'Usuaria Ejemplo', true)")
+    w.run(engine, "INSERT INTO ventas_tienda_nube_override (it_transaction, marca) VALUES (990001, 'Previa')")
+    return w.rows(engine, "SELECT id FROM ventas_tienda_nube_metricas WHERE it_transaction = 990001")[0][0]
+
+
+@pytest.mark.parametrize("i", range(5), ids=ESCRITURAS)
+def test_tn_writes_without_editar_overrides_are_403(engine: Engine, i: int) -> None:
+    metodo, path, kwargs = _escrituras(_con_override(engine))[i]
+
+    resp = getattr(_client(engine, {TN_DASHBOARD, TN_GANANCIA}), metodo)(path, **kwargs)
+
+    assert resp.status_code == 403, resp.text
+    assert TN_EDITAR in resp.text
+
+
+@pytest.mark.parametrize("i", range(5), ids=ESCRITURAS)
+def test_tn_writes_with_editar_overrides_pass(engine: Engine, i: int) -> None:
+    metodo, path, kwargs = _escrituras(_con_override(engine))[i]
+
+    resp = getattr(_client(engine, {TN_DASHBOARD, TN_EDITAR}), metodo)(path, **kwargs)
+
+    assert resp.status_code == 200, resp.text
+
+
+def test_tn_live_listing_blanks_its_cost_and_leaks_no_extra_column(engine: Engine, monkeypatch) -> None:
+    """GET /ventas-tienda-nube (GBP live: its query stubbed, its rows as `filas_listado` hands them): without
+    ver_ganancia the cost, ganancia and markup are blank, and the blanked answer still goes through the response
+    model, so a column the model drops never leaks."""
+    fila = {
+        **dict.fromkeys(ventas_tienda_nube.VentaTiendaNubeResponse.model_fields),
+        "id_operacion": 1,
+        "metrica_id": None,
+        "sucursal": "Sucursal Ejemplo",
+        "cliente": "Cliente Ejemplo",
+        "fecha": datetime(2026, 6, 15, 12),
+        "precio_final_sin_iva": 1000,
+        "costo_pesos_sin_iva": 600,
+        "markup": 0.65,
+        "columna_interna": "no sale",
+    }
+    monkeypatch.setattr(ventas_tienda_nube, "get_ventas_tienda_nube_query", lambda: "SELECT 1")
+    monkeypatch.setattr(ventas_tienda_nube, "filas_listado", lambda *_a: [dict(fila)])
+
+    (sin,) = _client(engine, {TN_DASHBOARD}).get("/api/ventas-tienda-nube", params=JUNIO).json()
+    (con,) = _client(engine, {TN_DASHBOARD, TN_GANANCIA}).get("/api/ventas-tienda-nube", params=JUNIO).json()
+
+    assert (sin["costo_pesos_sin_iva"], sin["ganancia"], sin["markup"]) == (None, None, None)
+    assert float(sin["precio_final_sin_iva"]) == 1000.0
+    assert "columna_interna" not in sin and "columna_interna" not in con
+    assert float(con["costo_pesos_sin_iva"]) == 600.0 and con["ganancia"] is not None
+
+
+def test_tn_an_empty_override_is_not_a_cost_and_needs_editar_overrides(engine: Engine) -> None:
+    """Only a manual cost ALONE skips `ventas_tn.editar_overrides`: a request with nothing set still writes a row."""
+    _con_override(engine)
+
+    resp = _client(engine, {TN_DASHBOARD, "ventas.editar_costo"}).post(
+        "/api/ventas-tienda-nube/override", json={"it_transaction": 990001}
+    )
+
+    assert resp.status_code == 403, resp.text
+    assert TN_EDITAR in resp.text

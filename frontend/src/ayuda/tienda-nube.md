@@ -16,6 +16,8 @@ La barra de filtros permite elegir rango de fechas, filtrar por vendedores y rec
 
 En las tres pestañas, el costo, la ganancia y el markup se ven solo con el permiso de ver la ganancia de Tienda Nube; sin ese permiso se ven como **\*\*\*** (las ventas, la comisión y el monto limpio se ven igual).
 
+En **Detalle de Operaciones**, corregir los datos de una venta (cliente, código, descripción, marca, categoría, subcategoría, cantidad, precio) o su método de pago requiere el permiso de editar las ventas de Tienda Nube; sin ese permiso las celdas se ven pero no se pueden editar. El costo manual sigue pidiendo su propio permiso.
+
 Si hay productos sin costo, se muestra un aviso en la pestaña Resumen.
 
 ## Filtros y columnas

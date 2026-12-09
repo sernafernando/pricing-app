@@ -16,6 +16,7 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from app.core.database import get_db
 from app.api.deps import get_current_user, require_permiso
+from app.core.exceptions import ErrorCode, api_error
 from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.permisos_service import PermisosService
 from app.services import ventas_costo_manual as costo_manual
@@ -29,6 +30,19 @@ from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, met
 # without it (metricas-vendedor-scope, 09/12).
 VER_DASHBOARD_TN = "ventas_tn.ver_dashboard"
 VER_GANANCIA_TN = "ventas_tn.ver_ganancia"
+# Its writes (a sale's brand, category, customer... as an override or on the metric, its payment method): their own
+# permission; a manual cost alone keeps asking `ventas.editar_costo` only (`costo_manual`).
+EDITAR_OVERRIDES_TN = "ventas_tn.editar_overrides"
+_CAMPOS_SIN_COSTO = (
+    "codigo",
+    "descripcion",
+    "marca",
+    "categoria",
+    "subcategoria",
+    "cliente",
+    "cantidad",
+    "precio_unitario",
+)
 COSTO_TN = frozenset(
     {
         "costo_unitario",
@@ -42,6 +56,16 @@ COSTO_TN = frozenset(
     }
 )
 router = APIRouter(dependencies=[Depends(require_permiso(VER_DASHBOARD_TN))])
+
+
+def _exigir_editar_overrides(db: Session, usuario: Any, cambio: Any) -> None:
+    """403 (INSUFFICIENT_PERMISSIONS, like `require_permiso`) without `ventas_tn.editar_overrides`, unless `cambio` (a
+    request or a stored override) is a manual cost alone, which only `ventas.editar_costo` guards."""
+    solo_costo = getattr(cambio, "costo_unitario", None) is not None and all(
+        getattr(cambio, campo, None) is None for campo in _CAMPOS_SIN_COSTO
+    )
+    if not solo_costo and not PermisosService(db).tiene_permiso(usuario, EDITAR_OVERRIDES_TN):
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Permiso requerido: {EDITAR_OVERRIDES_TN}")
 
 
 def _sin_costo(modelo: Any = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
@@ -1184,13 +1208,15 @@ def actualizar_metrica_tn(
     Actualiza campos de una métrica de venta de Tienda Nube.
     Permite actualizar: costo_unitario, marca, categoria, subcategoria, descripcion, codigo.
     Si se actualiza el costo, recalcula automáticamente: costo_total, ganancia, markup_porcentaje; el costo requiere
-    `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
+    `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción. Los demás campos requieren
+    `ventas_tn.editar_overrides`.
     """
     from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
     from fastapi import HTTPException
 
     if request.costo_unitario is not None:
         costo_manual.exigir_permiso(db, current_user)
+    _exigir_editar_overrides(db, current_user, request)
 
     metrica = db.query(VentaTiendaNubeMetrica).filter(VentaTiendaNubeMetrica.id == metrica_id).first()
 
@@ -1336,7 +1362,7 @@ def get_metodos_pago_tn(
     return {m.it_transaction: m.metodo_pago for m in metodos}
 
 
-@router.post("/ventas-tienda-nube/metodo-pago")
+@router.post("/ventas-tienda-nube/metodo-pago", dependencies=[Depends(require_permiso(EDITAR_OVERRIDES_TN))])
 def set_metodo_pago_tn(
     request: MetodoPagoRequest, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
 ):
@@ -1368,7 +1394,7 @@ def set_metodo_pago_tn(
     return {"success": True, "it_transaction": request.it_transaction, "metodo_pago": request.metodo_pago}
 
 
-@router.post("/ventas-tienda-nube/metodos-pago/bulk")
+@router.post("/ventas-tienda-nube/metodos-pago/bulk", dependencies=[Depends(require_permiso(EDITAR_OVERRIDES_TN))])
 def set_metodos_pago_bulk_tn(
     request: MetodoPagoBulkRequest, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
 ):
@@ -1592,12 +1618,14 @@ def set_override_tn(
     """
     Guarda o actualiza el override de datos para una venta TN.
     Usa UPSERT para manejar concurrencia cuando se hacen múltiples llamadas simultáneas.
-    Un costo requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción.
+    Un costo requiere `ventas.editar_costo` y deja una fila en `auditoria` en la misma transacción; cualquier otro
+    campo, `ventas_tn.editar_overrides`.
     """
     from sqlalchemy.dialects.postgresql import insert
     from app.models.venta_override import VentaTiendaNubeOverride
 
     usuario_id = current_user.id if hasattr(current_user, "id") else None
+    _exigir_editar_overrides(db, current_user, request)
     costo_anterior = None
     if request.costo_unitario is not None:
         costo_manual.exigir_permiso(db, current_user)
@@ -1667,7 +1695,7 @@ def delete_override_tn(
     current_user: dict = Depends(get_current_user),
 ):
     """Elimina un override de venta TN. Si tenía un costo manual, requiere `ventas.editar_costo` y deja una fila en
-    `auditoria` en la misma transacción."""
+    `auditoria` en la misma transacción; si tenía otros campos, `ventas_tn.editar_overrides`."""
     from app.models.venta_override import VentaTiendaNubeOverride
     from fastapi import HTTPException
 
@@ -1681,6 +1709,7 @@ def delete_override_tn(
     if not override:
         raise HTTPException(status_code=404, detail="Override no encontrado")
 
+    _exigir_editar_overrides(db, current_user, override)
     if override.costo_unitario is not None:
         costo_manual.exigir_permiso(db, current_user)
         _auditar_override_tn(db, current_user.id, it_transaction, override.costo_unitario, None, motivo)

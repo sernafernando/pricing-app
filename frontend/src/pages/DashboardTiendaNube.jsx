@@ -28,6 +28,8 @@ export default function DashboardTiendaNube() {
   const puedeVerGanancia = tienePermiso('ventas_tn.ver_ganancia');
   // A manual sale cost is permission-gated and audited (owner L0212-gbp-14): read-only without it.
   const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO);
+  // A sale's data (customer, product, brand, category, quantity, price) and its payment method; the cost has its own.
+  const puedeEditarOverrides = tienePermiso('ventas_tn.editar_overrides');
 
   const [loading, setLoading] = useState(true);
   const [filtroRapidoActivo, setFiltroRapidoActivo] = useState('mesActual');
@@ -674,6 +676,7 @@ export default function DashboardTiendaNube() {
                           onChange={(val) => guardarOverride(op.id_operacion, 'cliente', val)}
                           placeholder="Cliente"
                           className={getClaseConOverride('cliente') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td>
@@ -683,6 +686,7 @@ export default function DashboardTiendaNube() {
                           onChange={(val) => guardarOverride(op.id_operacion, 'codigo', val)}
                           placeholder="Código"
                           className={getClaseConOverride('codigo') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td className={styles.descripcion}>
@@ -692,6 +696,7 @@ export default function DashboardTiendaNube() {
                           onChange={(val) => guardarOverride(op.id_operacion, 'descripcion', val)}
                           placeholder="Descripción"
                           className={getClaseConOverride('descripcion') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td>
@@ -712,6 +717,7 @@ export default function DashboardTiendaNube() {
                           ]}
                           placeholder="Sin marca"
                           className={getClaseConOverride('marca') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td>
@@ -732,6 +738,7 @@ export default function DashboardTiendaNube() {
                           placeholder={marcaEfectiva ? 'Sin categoría' : 'Seleccione marca primero'}
                           disabled={!marcaEfectiva}
                           className={getClaseConOverride('categoria') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                         <div className={local.apilado}>
                           <EditableCell
@@ -745,6 +752,7 @@ export default function DashboardTiendaNube() {
                             placeholder={categoriaEfectiva ? 'Sin subcategoría' : 'Seleccione categoría primero'}
                             disabled={!categoriaEfectiva}
                             className={getClaseConOverride('subcategoria') ? styles.hasOverride : ''}
+                            readOnly={!puedeEditarOverrides}
                           />
                         </div>
                       </td>
@@ -755,6 +763,7 @@ export default function DashboardTiendaNube() {
                           onChange={(val) => guardarOverride(op.id_operacion, 'cantidad', val)}
                           step={0.01}
                           className={getClaseConOverride('cantidad') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td className={`${styles.monto} ${local.importe}`}>
@@ -765,6 +774,7 @@ export default function DashboardTiendaNube() {
                           onChange={(val) => guardarOverride(op.id_operacion, 'precio_unitario', val)}
                           step={0.01}
                           className={getClaseConOverride('precio_unitario') ? styles.hasOverride : ''}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td className={styles.centrado}>{op.iva_porcentaje}%</td>
@@ -779,6 +789,7 @@ export default function DashboardTiendaNube() {
                             { value: 'tarjeta', label: `Tarjeta (${comisionTarjeta}%)` }
                           ]}
                           className={metodoPagoActual === 'tarjeta' ? styles.metodoPagoTarjeta : styles.metodoPagoEfectivo}
+                          readOnly={!puedeEditarOverrides}
                         />
                       </td>
                       <td className={`${styles.monto} ${styles.asteriscoModificado} ${local.importe}`}>

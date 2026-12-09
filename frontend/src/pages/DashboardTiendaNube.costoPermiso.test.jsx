@@ -113,3 +113,26 @@ describe('Tienda Nube operations without ventas_tn.ver_ganancia', () => {
     expect(screen.queryByLabelText('Solo sin costo')).not.toBeInTheDocument();
   });
 });
+
+describe('Tienda Nube operations: editing a sale needs ventas_tn.editar_overrides', () => {
+  async function clicCliente(codigos) {
+    permisos.actuales = new Set(codigos);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/dashboard-tienda-nube?tab=operaciones&fecha_desde=2026-11-01&fecha_hasta=2026-11-20']}>
+        <DashboardTiendaNube />
+      </MemoryRouter>,
+    );
+    await user.click(await screen.findByText('Cliente Ejemplo SA'));
+  }
+
+  it('without it the customer cell does not open an input', async () => {
+    await clicCliente(['ventas_tn.ver_dashboard', 'ventas_tn.ver_ganancia']);
+    expect(screen.queryByDisplayValue('Cliente Ejemplo SA')).not.toBeInTheDocument();
+  });
+
+  it('with it a click on the customer opens its input', async () => {
+    await clicCliente(['ventas_tn.ver_dashboard', 'ventas_tn.ver_ganancia', 'ventas_tn.editar_overrides']);
+    expect(await screen.findByDisplayValue('Cliente Ejemplo SA')).toBeInTheDocument();
+  });
+});

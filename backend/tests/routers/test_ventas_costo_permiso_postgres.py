@@ -320,10 +320,11 @@ class TestTiendaNube:
         assert _costos_tn(engine) == antes
         assert _auditoria(engine) == []
 
-    def test_edits_without_a_cost_keep_needing_only_a_login(self, engine: Engine) -> None:
+    def test_edits_without_a_cost_need_editar_overrides_but_not_editar_costo(self, engine: Engine) -> None:
+        # A sale's other fields are guarded by `ventas_tn.editar_overrides` (orchestrator 09/12), never by the cost's.
         metrica_id = _metrica_tn(engine)
         _override_tn(engine, None)
-        client = _client(engine, set())
+        client = _client(engine, {"ventas_tn.editar_overrides"})
 
         assert client.patch(f"{TN}/metricas/{metrica_id}", json={"marca": "Otra Marca"}).status_code == 200
         assert client.post(f"{TN}/override", json={"it_transaction": IT_TN, "marca": "Otra"}).status_code == 200
