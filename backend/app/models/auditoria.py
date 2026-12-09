@@ -109,6 +109,10 @@ class TipoAccion(str, enum.Enum):
     WHATSAPP_ACCESO_REVOCADO = "whatsapp_acceso_revocado"
     # Pricing user <-> GBP vendedor (usuario-vendedor S1): entidad_id = the user's id, values {"sm_id": ...}
     USUARIO_VENDEDOR_VINCULADO = "usuario_vendedor_vinculado"
+    # Odoo twin of a Pricing user (odoo P2, study §4): entidad_id = the Pricing user's id; values never hold the key
+    ODOO_CUENTA_SINCRONIZADA = "odoo_cuenta_sincronizada"
+    ODOO_CLAVE_EMITIDA = "odoo_clave_emitida"
+    ODOO_ACCESO_REVOCADO = "odoo_acceso_revocado"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -134,6 +138,9 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.WHATSAPP_INTERNO_EDITADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.WHATSAPP_INTERNO_BORRADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.USUARIO_VENDEDOR_VINCULADO: ENTIDAD_USUARIO,
+    TipoAccion.ODOO_CUENTA_SINCRONIZADA: ENTIDAD_USUARIO,
+    TipoAccion.ODOO_CLAVE_EMITIDA: ENTIDAD_USUARIO,
+    TipoAccion.ODOO_ACCESO_REVOCADO: ENTIDAD_USUARIO,
     TipoAccion.TN_DESPUBLICAR: ENTIDAD_TN_PRODUCTO,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)

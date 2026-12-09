@@ -147,6 +147,11 @@ class Settings(BaseSettings):
     ODOO_CA_BUNDLE: Optional[str] = None
     ODOO_CREDENTIALS_KEYS: Optional[str] = None
     ODOO_TIMEOUT_SEGUNDOS: float = 15.0
+    # The provisioning credential (study §2.1): uid and API key of a member of `pricing_bridge.group_key_issuer`.
+    # Used ONLY by `app.services.odoo.provision` to create/disable twins and mint/revoke their keys; never logged,
+    # never in the database. Unset: the user sync is off (the worker skips).
+    ODOO_PROVISION_UID: Optional[int] = None
+    ODOO_PROVISION_KEY: Optional[str] = None
 
     # ML Webhook Database (para consultar ml_previews directamente)
     ML_WEBHOOK_DB_URL: Optional[str] = None

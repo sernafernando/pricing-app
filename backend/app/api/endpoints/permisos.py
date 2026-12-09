@@ -11,6 +11,8 @@ from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models.usuario import Usuario
 from app.models.permiso import Permiso, RolPermisoBase
+from app.services.odoo import sync as odoo_sync
+from app.services.odoo.credenciales import PERMISO_USAR as PERMISO_ODOO
 from app.services.permisos_service import PermisosService, verificar_permiso
 
 router = APIRouter(prefix="/permisos", tags=["permisos"])
@@ -171,6 +173,9 @@ def crear_override(
             otorgado_por_id=current_user.id,
             motivo=request.motivo,
         )
+        if request.permiso_codigo == PERMISO_ODOO:
+            odoo_sync.al_cambiar_usuarios(db, [request.usuario_id], current_user.id)
+            db.commit()
         return {
             "success": True,
             "message": f"Override {'agregado' if request.concedido else 'quitado'} correctamente",
@@ -207,6 +212,9 @@ def eliminar_override(
 
     service = PermisosService(db)
     eliminado = service.eliminar_override(usuario_id, permiso_codigo)
+    if eliminado and permiso_codigo == PERMISO_ODOO:
+        odoo_sync.al_cambiar_usuarios(db, [usuario_id], current_user.id)
+        db.commit()
 
     if eliminado:
         return {"success": True, "message": "Override eliminado, permiso vuelve al estado base del rol"}

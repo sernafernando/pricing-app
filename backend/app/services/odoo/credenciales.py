@@ -10,17 +10,20 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from app.core.secretos import cifrador_odoo
+from app.core.secretos import SecretosNoConfigurados, cifrador_odoo
 from app.models.odoo_credencial import OdooCredencial
 from app.models.usuario import Usuario
-from app.services.odoo.rpc import Identidad, cliente
+from app.services.odoo.rpc import Identidad, OdooCredencialesInvalidas, OdooError, OdooNoConfigurado, cliente
 from app.services.permisos_service import verificar_permiso
+
+logger = logging.getLogger(__name__)
 
 PERMISO_USAR = "odoo.calendario_tareas"
 PERMISO_GESTIONAR = "usuarios.gestionar_odoo"
@@ -129,8 +132,41 @@ class OdooCliente:
         self.partner_id = partner_id
 
     def call(self, model: str, method: str, *args: Any, **kwargs: Any) -> Any:
-        """`execute_kw(model, method, args, kwargs)` as this user; raises the typed errors of `rpc`."""
+        """`execute_kw(model, method, args, kwargs)` as this user; raises the typed errors of `rpc`.
+
+        When Odoo refuses the key (study §4 "Odoo answers invalid credentials"), the key is re-issued ONCE and the
+        call retried once with the new one; a second refusal, or a failed re-issue, raises the refusal.
+        """
+        rechazo: Optional[OdooCredencialesInvalidas] = None
+        try:
+            return ejecutar(self._db, self._usuario, model, method, args, kwargs)
+        except OdooCredencialesInvalidas as exc:
+            rechazo = exc
+        if not self._reemitir_clave():
+            raise rechazo
         return ejecutar(self._db, self._usuario, model, method, args, kwargs)
+
+    def _reemitir_clave(self) -> bool:
+        """Re-issue this user's key now and commit it (the old one is already dead in Odoo). On failure the user is
+        queued for the worker, which retries with backoff and warns the admins when it gives up."""
+        from app.services.odoo import sync  # lazy: sync imports this module
+
+        fallo: Optional[str] = None
+        try:
+            with self._db.begin_nested():
+                sync.sincronizar_usuario(self._db, self._usuario.id, forzar_clave=True, actor_id=self._usuario.id)
+        except (OdooError, OdooNoConfigurado, SecretosNoConfigurados) as exc:
+            fallo = type(exc).__name__
+        if fallo is not None:
+            logger.warning("odoo key re-issue failed for usuario_id=%s: %s", self._usuario.id, fallo)
+            sync.encolar(self._db, [self._usuario.id])
+            self._db.commit()
+            return False
+        self._db.commit()
+        fila = self._db.get(OdooCredencial, self._usuario.id)
+        if fila is not None:
+            self.uid, self.partner_id = fila.odoo_user_id, fila.odoo_partner_id
+        return True
 
     def __repr__(self) -> str:
         return f"OdooCliente(usuario_id={self._usuario.id}, uid={self.uid})"

@@ -1,0 +1,195 @@
+"""Keep each Pricing user's Odoo twin in line with Pricing (study §4): create it, key it, disable it.
+
+- `al_cambiar_usuarios` is the hook of every user/permission write: it revokes at once (the stored key is erased in
+  the caller's transaction) for a user who must no longer reach Odoo, and enqueues the rest for the worker. It never
+  calls Odoo, so a Pricing save never fails because Odoo is down.
+- `sincronizar_usuario` is the worker's idempotent unit (`odoo_sync_usuario`): upsert the twin, issue a key when there
+  is no usable one, store it encrypted; or disable the twin and erase the key.
+- Audit rows record ids, dates and reasons only: never the key.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Iterable, Optional
+
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
+
+from app.core.constants import SYSTEM_USERNAME, get_system_user_id
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
+from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
+from app.models.usuario import Usuario
+from app.services.odoo import provision
+from app.services.odoo.credenciales import PERMISO_USAR, guardar_credencial, revocar_credencial
+from app.services.odoo.rpc import Identidad, OdooNoExiste, cliente
+from app.services.permisos_service import PermisosService
+
+logger = logging.getLogger(__name__)
+
+CANAL = "odoo_sync"
+DIAS_CLAVE = 90
+DIAS_ROTACION = 15
+
+
+def debe_tener_odoo(db: Session, usuario: Optional[Usuario]) -> bool:
+    """Active and holding `odoo.calendario_tareas`, computed fresh (never from a request's permission cache). The
+    system user never gets a twin."""
+    if usuario is None or not usuario.activo or usuario.username == SYSTEM_USERNAME:
+        return False
+    return PERMISO_USAR in PermisosService(db).obtener_permisos_usuario(usuario)
+
+
+def _utc(valor: Optional[datetime]) -> Optional[datetime]:
+    if valor is None:
+        return None
+    return valor if valor.tzinfo else valor.replace(tzinfo=timezone.utc)
+
+
+def clave_vigente(fila: Optional[OdooCredencial], ahora: Optional[datetime] = None) -> bool:
+    """A stored, unrevoked key that does not expire within `DIAS_ROTACION` days."""
+    if fila is None or fila.key_cifrada is None or fila.revocada_el is not None:
+        return False
+    vence = _utc(fila.vence_el)
+    if vence is None:
+        return True
+    return vence > (ahora or datetime.now(timezone.utc)) + timedelta(days=DIAS_ROTACION)
+
+
+def tiene_gemelo(db: Session, usuario_id: int) -> bool:
+    """Whether Pricing knows of a twin for this user (a credential row, revoked or not)."""
+    return db.get(OdooCredencial, usuario_id) is not None
+
+
+def encolar(db: Session, usuario_ids: Iterable[int]) -> list[int]:
+    """Queue users for `odoo_sync_usuario`, resetting their attempts (idempotent). Does not commit."""
+    ids = sorted(set(int(i) for i in usuario_ids))
+    if not ids:
+        return []
+    ahora = datetime.now(timezone.utc)
+    postgres = db.get_bind().dialect.name == "postgresql"
+    insert = pg_insert if postgres else sqlite_insert
+    stmt = insert(OdooSyncPendiente).values(
+        [
+            {"usuario_id": i, "encolado_el": ahora, "proximo_intento_el": ahora, "intentos": 0, "ultimo_error": None}
+            for i in ids
+        ]
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[OdooSyncPendiente.usuario_id],
+        set_={
+            "encolado_el": stmt.excluded.encolado_el,
+            "proximo_intento_el": stmt.excluded.proximo_intento_el,
+            "intentos": 0,
+            "ultimo_error": None,
+        },
+    )
+    db.execute(stmt)
+    if postgres:
+        db.execute(text("SELECT pg_notify(:canal, '')"), {"canal": CANAL})
+    return ids
+
+
+def _auditar(db: Session, tipo: TipoAccion, usuario_id: int, actor_id: int, valores: dict[str, Any]) -> None:
+    db.add(Auditoria(**de_entidad(tipo, usuario_id), usuario_id=actor_id, tipo_accion=tipo, valores_nuevos=valores))
+
+
+def al_cambiar_usuarios(db: Session, usuario_ids: Iterable[int], actor_id: int) -> list[int]:
+    """The hook of user and permission writes. Revokes now whoever must no longer reach Odoo (missing, inactive, or
+    without the permission), then enqueues every user whose twin must change. Never calls Odoo; does not commit.
+    Returns the enqueued ids."""
+    relevantes: list[int] = []
+    for usuario_id in sorted(set(int(i) for i in usuario_ids)):
+        usuario = db.get(Usuario, usuario_id)
+        if debe_tener_odoo(db, usuario):
+            relevantes.append(usuario_id)
+            continue
+        if usuario is not None and not tiene_gemelo(db, usuario_id):
+            continue  # never had a twin: nothing to revoke or disable
+        relevantes.append(usuario_id)
+        if revocar_credencial(db, usuario_id):
+            _auditar(db, TipoAccion.ODOO_ACCESO_REVOCADO, usuario_id, actor_id, {"clave_borrada": True})
+    encolar(db, relevantes)
+    if relevantes:
+        logger.info("odoo sync: %s user(s) enqueued", len(relevantes))
+    return relevantes
+
+
+def vencimiento(valor: Any) -> Optional[datetime]:
+    if not valor:
+        return None
+    if isinstance(valor, datetime):
+        return _utc(valor)
+    return _utc(datetime.fromisoformat(str(valor)))
+
+
+def _partner_del_gemelo(uid: int, key: str) -> Optional[int]:
+    """The twin's `res.partner`, read with the twin's OWN new key (never with the provisioning one)."""
+    filas = cliente().execute_kw(Identidad(uid, key), "res.users", "read", [[uid], ["partner_id"]])
+    if not filas:
+        return None
+    partner = filas[0].get("partner_id")
+    if isinstance(partner, (list, tuple)):
+        return int(partner[0]) if partner else None
+    return int(partner) if partner else None
+
+
+def sincronizar_usuario(
+    db: Session, usuario_id: int, *, forzar_clave: bool = False, actor_id: Optional[int] = None
+) -> str:
+    """Bring the user's twin in line (idempotent). Flushes; the caller commits. Returns what was done:
+    `"clave_emitida"`, `"sincronizado"`, `"deshabilitado"` or `"nada"`."""
+    usuario = db.get(Usuario, usuario_id)
+    fila = db.get(OdooCredencial, usuario_id)
+
+    def actor() -> int:
+        return actor_id if actor_id is not None else get_system_user_id(db)
+
+    if debe_tener_odoo(db, usuario):
+        uid = provision.pricing_upsert_user(usuario_id, f"pricing-{usuario_id}", usuario.nombre, usuario.email)
+        cuenta_nueva = fila is None or fila.odoo_user_id != uid
+        if cuenta_nueva:
+            _auditar(db, TipoAccion.ODOO_CUENTA_SINCRONIZADA, usuario_id, actor(), {"odoo_user_id": uid})
+        if not forzar_clave and not cuenta_nueva and clave_vigente(fila):
+            db.flush()
+            return "sincronizado"
+        motivo = "forzada" if forzar_clave else ("nueva" if fila is None or fila.key_cifrada is None else "rotacion")
+        emitida = provision.pricing_issue_key(usuario_id, DIAS_CLAVE)
+        key = emitida["key"]
+        vence = vencimiento(emitida.get("expiration"))
+        partner_id = _partner_del_gemelo(uid, key)
+        guardar_credencial(db, usuario_id, uid, key, vence, odoo_partner_id=partner_id)
+        _auditar(
+            db,
+            TipoAccion.ODOO_CLAVE_EMITIDA,
+            usuario_id,
+            actor(),
+            {"odoo_user_id": uid, "vence_el": vence.isoformat() if vence else None, "motivo": motivo},
+        )
+        db.flush()
+        logger.info("odoo sync: key issued for usuario_id=%s (%s)", usuario_id, motivo)
+        return "clave_emitida"
+
+    if usuario is not None and fila is None:
+        return "nada"
+    deshabilitado = True
+    try:
+        provision.pricing_disable_user(usuario_id)
+    except OdooNoExiste:
+        deshabilitado = False  # Odoo has no twin for this user: nothing to disable
+    borrada = revocar_credencial(db, usuario_id)
+    if not deshabilitado and not borrada:
+        return "nada"
+    _auditar(
+        db,
+        TipoAccion.ODOO_ACCESO_REVOCADO,
+        usuario_id,
+        actor(),
+        {"odoo_user_id": fila.odoo_user_id if fila else None, "gemelo_deshabilitado": deshabilitado},
+    )
+    db.flush()
+    logger.info("odoo sync: twin of usuario_id=%s disabled", usuario_id)
+    return "deshabilitado"

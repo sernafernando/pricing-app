@@ -1,0 +1,520 @@
+"""Odoo P2 user sync (handoffs/odoo-calendario-tareas-estudio.md §2.2 bridge methods, §4 lifecycle).
+
+- `provision`: the bridge methods, called only with the provisioning credential; refused when it is unset.
+- `sync.sincronizar_usuario`: twin upsert + key issue + encrypted store + partner id + audit (never the key);
+  idempotent; re-issue when expiring or forced; disable + erase for users who must not reach Odoo.
+- `sync.al_cambiar_usuarios`: revokes at once in the caller's transaction, enqueues, never calls Odoo.
+- `sync.encolar`: one row per user, attempts reset.
+- `OdooCliente.call`: re-issues the key once on AccessDenied and retries once.
+- the keys appear in no log record.
+
+Every key here is INVENTED; Odoo is a fake transport (no network).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Iterator, Optional
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+
+from app.core.config import settings
+from app.core.constants import SYSTEM_USERNAME
+from app.core.secretos import cifrador_odoo
+from app.models.auditoria import Auditoria, TipoAccion
+from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
+from app.models.usuario import Usuario
+from app.services.odoo import credenciales, provision, rpc, sync
+from app.services.odoo.credenciales import PERMISO_USAR, guardar_credencial
+from app.services.odoo.rpc import OdooCredencialesInvalidas, OdooNoConfigurado, OdooRpc
+
+PROV_UID = 2
+PROV_KEY = "provkey-PPPP-0123456789abcdef0123456789abcdef"
+CLAVE_FERNET = Fernet.generate_key().decode()
+URL = "https://odoo.interno.test"
+
+
+class FakeBridge:
+    """Odoo's `/jsonrpc` with the `pricing_bridge` methods on `res.users` and the twins' own data calls.
+
+    Records every call as (uid, key, model, method, args, kwargs). Twins live in `gemelos` by Pricing user id.
+    `fallar[method] = odoo exception name` makes that method fail; a data call with a key that is not the twin's
+    current one gets AccessDenied, like Odoo.
+    """
+
+    def __init__(self) -> None:
+        self.llamadas: list[tuple[int, str, str, str, list, dict]] = []
+        self.gemelos: dict[int, dict[str, Any]] = {}
+        self.emitidas = 0
+        self.proximo_uid = 100
+        self.fallar: dict[str, str] = {}
+        self.rechazar_datos = 0  # how many upcoming data calls (not res.users) answer AccessDenied whatever the key
+
+    def metodos(self) -> list[str]:
+        return [metodo for _, _, _, metodo, _, _ in self.llamadas]
+
+    def _error(self, payload: dict, nombre: str, mensaje: str = "refused") -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "error": {"message": "Odoo Server Error", "data": {"name": nombre, "message": mensaje}},
+            },
+        )
+
+    def _ok(self, payload: dict, resultado: Any) -> httpx.Response:
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": payload["id"], "result": resultado})
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        _db, uid, key, model, method, args, kw = payload["params"]["args"]
+        self.llamadas.append((uid, key, model, method, args, kw))
+        if method in self.fallar:
+            return self._error(payload, self.fallar[method])
+        if method.startswith("pricing_"):
+            if (uid, key) != (PROV_UID, PROV_KEY):
+                return self._error(payload, "odoo.exceptions.AccessError")
+            return self._puente(payload, method, args, kw)
+        gemelo = next((g for g in self.gemelos.values() if g["odoo_user_id"] == uid), None)
+        if self.rechazar_datos and model != "res.users":
+            self.rechazar_datos -= 1
+            return self._error(payload, "odoo.exceptions.AccessDenied", "Access Denied")
+        if gemelo is None or not gemelo["active"] or gemelo["key"] != key:
+            return self._error(payload, "odoo.exceptions.AccessDenied", "Access Denied")
+        if model == "res.users" and method == "read":
+            return self._ok(payload, [{"id": uid, "partner_id": [uid + 1000, "Twin"]}])
+        return self._ok(payload, [{"id": 1}])
+
+    def _puente(self, payload: dict, method: str, args: list, kw: dict) -> httpx.Response:
+        pid = args[0] if args else None
+        if method == "pricing_upsert_user":
+            gemelo = self.gemelos.get(pid)
+            if gemelo is None:
+                gemelo = {"odoo_user_id": self.proximo_uid, "key": None, "expiration": None}
+                self.proximo_uid += 1
+                self.gemelos[pid] = gemelo
+            gemelo.update(active=True, login=args[1], name=args[2], email=kw.get("email"))
+            return self._ok(payload, gemelo["odoo_user_id"])
+        if method == "pricing_issue_key":
+            self.emitidas += 1
+            vence = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=kw.get("days", 90))
+            gemelo = self.gemelos[pid]
+            gemelo["key"] = f"twinkey-{pid}-{self.emitidas}-{'x' * 24}"
+            gemelo["expiration"] = vence.strftime("%Y-%m-%d %H:%M:%S")
+            return self._ok(payload, {"key": gemelo["key"], "expiration": gemelo["expiration"]})
+        if method == "pricing_disable_user":
+            gemelo = self.gemelos.get(pid)
+            if gemelo is None:
+                return self._error(payload, "odoo.exceptions.MissingError")
+            gemelo.update(active=False, key=None, expiration=None)
+            return self._ok(payload, True)
+        if method == "pricing_revoke_keys":
+            self.gemelos[pid]["key"] = None
+            return self._ok(payload, 1)
+        if method == "pricing_list_users":
+            return self._ok(
+                payload,
+                [
+                    {
+                        "pricing_user_id": p,
+                        "odoo_user_id": g["odoo_user_id"],
+                        "login": g.get("login"),
+                        "active": g["active"],
+                        "key_expiration": g["expiration"],
+                    }
+                    for p, g in self.gemelos.items()
+                ],
+            )
+        return self._error(payload, "odoo.exceptions.UserError", "unknown method")
+
+
+def instalar_puente(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeBridge]:
+    """Point the Odoo client at a `FakeBridge` with an invented provisioning credential (shared with other tests)."""
+    fake = FakeBridge()
+    monkeypatch.setattr(settings, "ODOO_CREDENTIALS_KEYS", CLAVE_FERNET)
+    monkeypatch.setattr(settings, "ODOO_PROVISION_UID", PROV_UID)
+    monkeypatch.setattr(settings, "ODOO_PROVISION_KEY", PROV_KEY)
+    cliente = OdooRpc(URL, "erp", transport=httpx.MockTransport(fake))
+    monkeypatch.setattr(rpc, "_cliente", cliente)
+    yield fake
+    cliente.close()
+
+
+def crear_sistema(db) -> Usuario:
+    """The system user `get_system_user_id` resolves (the worker's audit actor)."""
+    usuario = Usuario(username=SYSTEM_USERNAME, nombre="Sistema", activo=True)
+    db.add(usuario)
+    db.flush()
+    return usuario
+
+
+@pytest.fixture
+def bridge(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeBridge]:
+    yield from instalar_puente(monkeypatch)
+
+
+@pytest.fixture
+def sistema(db) -> Usuario:
+    return crear_sistema(db)
+
+
+@pytest.fixture
+def con_permiso(rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, PERMISO_USAR)
+
+
+def nuevo_usuario(db, rol, username: str, activo: bool = True) -> Usuario:
+    from app.core.security import get_password_hash
+    from app.models.usuario import AuthProvider
+
+    usuario = Usuario(
+        username=username,
+        email=f"{username}@example.com",
+        nombre=username.title(),
+        password_hash=get_password_hash("x"),
+        rol=None,
+        rol_id=rol.id,
+        auth_provider=AuthProvider.LOCAL,
+        activo=activo,
+    )
+    db.add(usuario)
+    db.flush()
+    return usuario
+
+
+def auditoria(db, usuario_id: int) -> list[Auditoria]:
+    return (
+        db.query(Auditoria)
+        .filter(Auditoria.entidad_tipo == "usuario", Auditoria.entidad_id == usuario_id)
+        .order_by(Auditoria.id)
+        .all()
+    )
+
+
+def tipos(filas: list[Auditoria]) -> list[TipoAccion]:
+    return [f.tipo_accion for f in filas]
+
+
+def sin_claves(texto: str, bridge: FakeBridge) -> bool:
+    claves = [PROV_KEY] + [g["key"] for g in bridge.gemelos.values() if g.get("key")]
+    claves += [k for _, k, _, _, _, _ in bridge.llamadas if k and k.startswith("twinkey-")]
+    return all(k not in texto for k in claves)
+
+
+class TestProvision:
+    def test_bridge_calls_use_the_provisioning_identity_only(self, bridge: FakeBridge) -> None:
+        uid = provision.pricing_upsert_user(7, "pricing-7", "Ana", "ana@example.com")
+        emitida = provision.pricing_issue_key(7, 90)
+        lista = provision.pricing_list_users()
+        assert provision.pricing_revoke_keys(7) == 1
+        assert provision.pricing_disable_user(7) is True
+
+        assert uid == 100 and emitida["key"].startswith("twinkey-7-")
+        assert lista[0]["pricing_user_id"] == 7 and "key" not in lista[0]
+        assert {(u, k, m) for u, k, m, _, _, _ in bridge.llamadas} == {(PROV_UID, PROV_KEY, "res.users")}
+        assert bridge.llamadas[0][4:] == ([7, "pricing-7", "Ana"], {"email": "ana@example.com"})
+        assert bridge.llamadas[1][5] == {"days": 90}
+
+    @pytest.mark.parametrize("campo", ["ODOO_PROVISION_UID", "ODOO_PROVISION_KEY"])
+    def test_unset_provisioning_credential_is_not_configured(
+        self, bridge: FakeBridge, monkeypatch: pytest.MonkeyPatch, campo: str
+    ) -> None:
+        monkeypatch.setattr(settings, campo, None)
+
+        with pytest.raises(OdooNoConfigurado) as exc:
+            provision.pricing_list_users()
+
+        assert bridge.llamadas == [] and PROV_KEY not in str(exc.value)
+
+
+class TestSincronizar:
+    def test_user_with_permission_gets_twin_key_partner_and_audit(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        resultado = sync.sincronizar_usuario(db, active_user.id)
+
+        gemelo = bridge.gemelos[active_user.id]
+        fila = db.get(OdooCredencial, active_user.id)
+        assert resultado == "clave_emitida"
+        assert (gemelo["login"], gemelo["name"], gemelo["email"]) == (
+            f"pricing-{active_user.id}",
+            active_user.nombre,
+            active_user.email,
+        )
+        assert fila.odoo_user_id == gemelo["odoo_user_id"]
+        assert fila.odoo_partner_id == gemelo["odoo_user_id"] + 1000
+        assert gemelo["key"].encode() not in bytes(fila.key_cifrada)
+        assert cifrador_odoo().descifrar(fila.key_cifrada) == gemelo["key"]
+        assert fila.vence_el is not None and fila.revocada_el is None
+        # the partner is read with the twin's OWN new key, never the provisioning one
+        lectura = [c for c in bridge.llamadas if c[3] == "read"]
+        assert [(u, k) for u, k, _, _, _, _ in lectura] == [(gemelo["odoo_user_id"], gemelo["key"])]
+        filas = auditoria(db, active_user.id)
+        assert tipos(filas) == [TipoAccion.ODOO_CUENTA_SINCRONIZADA, TipoAccion.ODOO_CLAVE_EMITIDA]
+        assert {f.usuario_id for f in filas} == {sistema.id}
+        assert sin_claves(json.dumps([f.valores_nuevos for f in filas]), bridge)
+
+    def test_second_run_is_idempotent(self, db, active_user, con_permiso, sistema, bridge: FakeBridge) -> None:
+        sync.sincronizar_usuario(db, active_user.id)
+        token = bytes(db.get(OdooCredencial, active_user.id).key_cifrada)
+
+        resultado = sync.sincronizar_usuario(db, active_user.id)
+
+        assert resultado == "sincronizado"
+        assert bridge.emitidas == 1
+        assert bytes(db.get(OdooCredencial, active_user.id).key_cifrada) == token
+        assert len(auditoria(db, active_user.id)) == 2
+
+    @pytest.mark.parametrize(("dias", "reemite"), [(10, True), (20, False)])
+    def test_key_expiring_within_15_days_is_reissued(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge, dias: int, reemite: bool
+    ) -> None:
+        sync.sincronizar_usuario(db, active_user.id)
+        fila = db.get(OdooCredencial, active_user.id)
+        fila.vence_el = datetime.now(timezone.utc) + timedelta(days=dias)
+        db.flush()
+
+        sync.sincronizar_usuario(db, active_user.id)
+
+        assert bridge.emitidas == (2 if reemite else 1)
+        if reemite:
+            assert auditoria(db, active_user.id)[-1].valores_nuevos["motivo"] == "rotacion"
+
+    def test_forced_key_is_reissued(self, db, active_user, con_permiso, sistema, bridge: FakeBridge) -> None:
+        sync.sincronizar_usuario(db, active_user.id)
+
+        resultado = sync.sincronizar_usuario(db, active_user.id, forzar_clave=True)
+
+        gemelo = bridge.gemelos[active_user.id]
+        assert resultado == "clave_emitida" and bridge.emitidas == 2
+        assert cifrador_odoo().descifrar(db.get(OdooCredencial, active_user.id).key_cifrada) == gemelo["key"]
+        assert auditoria(db, active_user.id)[-1].valores_nuevos["motivo"] == "forzada"
+
+    @pytest.mark.parametrize("caso", ["sin_permiso", "inactivo"])
+    def test_user_who_must_not_reach_odoo_is_disabled_and_erased(
+        self, db, active_user, rol_ventas, grant_permiso, sistema, bridge: FakeBridge, caso: str
+    ) -> None:
+        provision.pricing_upsert_user(active_user.id, "pricing-x", "X")
+        emitida = provision.pricing_issue_key(active_user.id)
+        guardar_credencial(db, active_user.id, 100, emitida["key"], None)
+        if caso == "inactivo":
+            grant_permiso(rol_ventas, PERMISO_USAR)
+            active_user.activo = False
+            db.flush()
+
+        resultado = sync.sincronizar_usuario(db, active_user.id)
+
+        fila = db.get(OdooCredencial, active_user.id)
+        assert resultado == "deshabilitado"
+        assert bridge.metodos()[-1] == "pricing_disable_user"
+        assert bridge.gemelos[active_user.id]["active"] is False
+        assert fila.key_cifrada is None and fila.revocada_el is not None
+        filas = auditoria(db, active_user.id)
+        assert tipos(filas) == [TipoAccion.ODOO_ACCESO_REVOCADO]
+        assert filas[0].valores_nuevos == {"odoo_user_id": 100, "gemelo_deshabilitado": True}
+
+    def test_deleted_user_twin_is_disabled(self, db, sistema, bridge: FakeBridge) -> None:
+        provision.pricing_upsert_user(9999, "pricing-9999", "Gone")
+
+        resultado = sync.sincronizar_usuario(db, 9999)
+
+        assert resultado == "deshabilitado"
+        assert bridge.gemelos[9999]["active"] is False
+        assert tipos(auditoria(db, 9999)) == [TipoAccion.ODOO_ACCESO_REVOCADO]
+
+    def test_deleted_user_without_twin_is_done(self, db, sistema, bridge: FakeBridge) -> None:
+        assert sync.sincronizar_usuario(db, 9998) == "nada"
+
+        assert bridge.metodos() == ["pricing_disable_user"]
+        assert auditoria(db, 9998) == []
+
+    def test_user_without_permission_and_twin_calls_nothing(self, db, active_user, sistema, bridge: FakeBridge) -> None:
+        assert sync.sincronizar_usuario(db, active_user.id) == "nada"
+
+        assert bridge.llamadas == []
+
+
+class TestAlCambiarUsuarios:
+    def test_revokes_at_once_enqueues_and_calls_nothing(self, db, active_user, admin_user, bridge: FakeBridge) -> None:
+        guardar_credencial(db, active_user.id, 100, "twinkey-local-only", None)
+        active_user.activo = False
+        db.flush()
+
+        encolados = sync.al_cambiar_usuarios(db, [active_user.id], admin_user.id)
+
+        fila = db.get(OdooCredencial, active_user.id)
+        assert encolados == [active_user.id]
+        assert fila.key_cifrada is None and fila.revocada_el is not None
+        assert db.get(OdooSyncPendiente, active_user.id) is not None
+        assert bridge.llamadas == []
+        filas = auditoria(db, active_user.id)
+        assert tipos(filas) == [TipoAccion.ODOO_ACCESO_REVOCADO]
+        assert filas[0].usuario_id == admin_user.id
+        assert filas[0].valores_nuevos == {"clave_borrada": True}
+
+    def test_user_with_permission_is_enqueued_without_revoking(
+        self, db, active_user, admin_user, con_permiso, bridge: FakeBridge
+    ) -> None:
+        assert sync.al_cambiar_usuarios(db, [active_user.id], admin_user.id) == [active_user.id]
+
+        assert db.get(OdooSyncPendiente, active_user.id) is not None
+        assert auditoria(db, active_user.id) == [] and bridge.llamadas == []
+
+    def test_user_who_never_had_odoo_is_not_enqueued(self, db, active_user, admin_user) -> None:
+        assert sync.al_cambiar_usuarios(db, [active_user.id], admin_user.id) == []
+
+        assert db.query(OdooSyncPendiente).count() == 0
+
+    def test_works_when_odoo_is_not_configured(
+        self, db, active_user, admin_user, con_permiso, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "ODOO_URL", None)
+        monkeypatch.setattr(settings, "ODOO_PROVISION_KEY", None)
+        monkeypatch.setattr(rpc, "_cliente", None)
+
+        assert sync.al_cambiar_usuarios(db, [active_user.id], admin_user.id) == [active_user.id]
+
+
+class TestEncolar:
+    def test_enqueue_twice_keeps_one_row_and_resets_attempts(self, db) -> None:
+        sync.encolar(db, [5, 5])
+        fila = db.get(OdooSyncPendiente, 5)
+        fila.intentos, fila.ultimo_error = 4, "OdooNoResponde res.users.pricing_issue_key"
+        db.flush()
+
+        sync.encolar(db, [5])
+
+        db.expire_all()
+        filas = db.query(OdooSyncPendiente).all()
+        assert [(f.usuario_id, f.intentos, f.ultimo_error) for f in filas] == [(5, 0, None)]
+
+
+class TestReemisionUnaVez:
+    def _cliente(self, db, active_user, bridge: FakeBridge) -> credenciales.OdooCliente:
+        sync.sincronizar_usuario(db, active_user.id)
+        return credenciales.cliente_para(db, active_user)
+
+    def test_access_denied_reissues_once_and_retries_with_the_new_key(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        cliente = self._cliente(db, active_user, bridge)
+        vieja = bridge.gemelos[active_user.id]["key"]
+        bridge.gemelos[active_user.id]["key"] = "twinkey-killed-in-odoo"  # Odoo no longer accepts the stored key
+
+        resultado = cliente.call("calendar.event", "search_read", [])
+
+        nueva = bridge.gemelos[active_user.id]["key"]
+        assert resultado == [{"id": 1}]
+        assert bridge.emitidas == 2 and nueva != vieja
+        datos = [(k, m) for _, k, model, m, _, _ in bridge.llamadas if model == "calendar.event"]
+        assert datos == [(vieja, "search_read"), (nueva, "search_read")]
+        assert cifrador_odoo().descifrar(db.get(OdooCredencial, active_user.id).key_cifrada) == nueva
+        assert auditoria(db, active_user.id)[-1].usuario_id == active_user.id
+
+    def test_a_second_refusal_raises_after_one_reissue(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        cliente = self._cliente(db, active_user, bridge)
+        bridge.rechazar_datos = 2
+
+        with pytest.raises(OdooCredencialesInvalidas):
+            cliente.call("calendar.event", "search_read", [])
+
+        assert bridge.emitidas == 2
+        assert [m for _, _, model, m, _, _ in bridge.llamadas if model == "calendar.event"] == ["search_read"] * 2
+
+    def test_a_failed_reissue_raises_the_refusal_and_queues_the_user(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        cliente = self._cliente(db, active_user, bridge)
+        bridge.rechazar_datos = 1
+        bridge.fallar["pricing_issue_key"] = "odoo.exceptions.UserError"
+
+        with pytest.raises(OdooCredencialesInvalidas):
+            cliente.call("calendar.event", "search_read", [])
+
+        assert bridge.emitidas == 1
+        assert db.get(OdooSyncPendiente, active_user.id) is not None
+        assert db.get(OdooCredencial, active_user.id).key_cifrada is not None
+
+
+class TestNuncaEnLosLogs:
+    def test_no_key_in_any_log_record_or_error(
+        self,
+        db,
+        active_user,
+        admin_user,
+        con_permiso,
+        sistema,
+        bridge: FakeBridge,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        caplog.set_level(logging.DEBUG)
+        textos: list[str] = []
+
+        sync.sincronizar_usuario(db, active_user.id)
+        sync.sincronizar_usuario(db, active_user.id, forzar_clave=True)
+        cliente = credenciales.cliente_para(db, active_user)
+        bridge.rechazar_datos = 2
+        error: Optional[Exception] = None
+        try:
+            cliente.call("calendar.event", "search_read", [])
+        except OdooCredencialesInvalidas as exc:
+            error = exc
+        textos += [str(error), repr(error)]
+        bridge.fallar["pricing_issue_key"] = "odoo.exceptions.UserError"
+        with pytest.raises(rpc.OdooError) as exc:
+            sync.sincronizar_usuario(db, active_user.id, forzar_clave=True)
+        textos += [str(exc.value), repr(exc.value)]
+        active_user.activo = False
+        db.flush()
+        sync.al_cambiar_usuarios(db, [active_user.id], admin_user.id)
+        sync.sincronizar_usuario(db, active_user.id)
+
+        textos += [r.getMessage() for r in caplog.records] + [str(r.args) for r in caplog.records]
+        textos += [json.dumps(f.valores_nuevos) for f in auditoria(db, active_user.id)]
+        assert caplog.records
+        assert all(sin_claves(t, bridge) for t in textos)
+
+
+@pytest.mark.postgres
+class TestColaPostgres:
+    """The postgres branch: `INSERT ... ON CONFLICT` + `pg_notify('odoo_sync')`, and the worker's SKIP LOCKED claim."""
+
+    @pytest.fixture
+    def pg(self, pg_db):
+        OdooSyncPendiente.__table__.create(bind=pg_db.connection(), checkfirst=True)
+        return pg_db
+
+    def test_enqueue_twice_keeps_one_row_and_resets_attempts(self, pg) -> None:
+        sync.encolar(pg, [5, 6])
+        pg.query(OdooSyncPendiente).filter(OdooSyncPendiente.usuario_id == 5).update(
+            {OdooSyncPendiente.intentos: 3, OdooSyncPendiente.ultimo_error: "OdooNoResponde"}
+        )
+
+        sync.encolar(pg, [5])
+
+        pg.expire_all()
+        filas = pg.query(OdooSyncPendiente).order_by(OdooSyncPendiente.usuario_id).all()
+        assert [(f.usuario_id, f.intentos, f.ultimo_error) for f in filas] == [(5, 0, None), (6, 0, None)]
+
+    def test_the_worker_claims_due_rows(self, pg) -> None:
+        from contextlib import contextmanager
+        from unittest.mock import patch
+
+        from app.workers.handlers import odoo_sync
+
+        @contextmanager
+        def sesion():
+            yield pg
+
+        sync.encolar(pg, [7])
+        with patch("app.workers.handlers.odoo_sync.get_background_db", sesion):
+            reclamadas = odoo_sync._reclamar(datetime.now(timezone.utc) + timedelta(seconds=1), set())
+
+        assert [usuario_id for usuario_id, _ in reclamadas] == [7]
