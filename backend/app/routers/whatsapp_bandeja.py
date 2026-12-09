@@ -9,12 +9,13 @@ from dataclasses import asdict
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
+from app.models.whatsapp import WhatsappPhone
 from app.schemas.cliente_contacto import datos_out
 from app.schemas.whatsapp_bandeja import (
     AccesoIn,
@@ -25,7 +26,6 @@ from app.schemas.whatsapp_bandeja import (
     ChatsListaOut,
     ConteosOut,
     EnvioIn,
-    EnvioOut,
     LineaOut,
     MensajeOut,
     MensajesOut,
@@ -108,10 +108,14 @@ def ver_chat(
     except ContactoError as error:
         raise _rechazo(error) from error
     datos = cliente_contacto.datos_clientes(db, [actual.cust_id]).get(actual.cust_id) if actual.cust_id else None
+    puede_responder = verificar_permiso(db, usuario, RESPONDER) and (
+        envios.motivo_sin_escritura(db, db.get(WhatsappPhone, actual.phone_id), usuario.sm_id) is None
+    )
     return ChatDetalleOut(
         chat=chat_out(actual),
         cliente=datos_out(datos) if datos else None,
         otros_chats=[chat_out(c) for c in otros],
+        puede_responder=puede_responder,
     )
 
 
@@ -158,22 +162,35 @@ def ver_mensajes(
     return MensajesOut(items=[MensajeOut.model_validate(asdict(m)) for m in items], hay_mas=hay_mas)
 
 
-@router.post("/chats/{chat_id}/mensajes", response_model=EnvioOut)
+@router.post(
+    "/chats/{chat_id}/mensajes",
+    response_model=MensajeOut,
+    status_code=201,
+    responses={200: {"model": MensajeOut, "description": "Replay of a sent `client_id`: nothing sent now"}},
+)
 def enviar_mensaje(
     datos: EnvioIn,
+    response: Response,
     chat_id: int = Path(..., ge=1),
     usuario: Usuario = Depends(require_permiso(RESPONDER)),
     db: Session = Depends(get_db),
-) -> EnvioOut:
-    """Send a text from the line that received the chat, to the chat (W1). Only on the shared line or the user's
-    own line; never the `test` session nor an inactive phone (403). The same `client_id` again returns the first
-    result without sending. 502 when WAHA fails: no message is stored (the send is marked `error` and the same
-    `client_id` may retry; `incierto` after a timeout, never resent by itself). 503 when WAHA is not configured."""
+):
+    """Send a text from the line that received the chat, to the chat (W1); 201 with the stored message. The same
+    `client_id` (same user, chat and text) again: 200 with the same message, nothing sent; reused otherwise: 409.
+    404: not an inbox chat this user reads. 403: another seller's line. 409: inactive line or the `test` session, or
+    a send that may already have gone out (`incierto`, never resent by itself). 502: WAHA failed (no message is
+    stored). 504: WAHA did not answer (`incierto`). 503: WAHA not configured. 202 without a body when WhatsApp took
+    the text but the copy is not stored yet (the reconcile brings it within 5 minutes)."""
     try:
-        r = envios.enviar_texto(db, usuario, chat_id, datos.texto, datos.client_id)
+        r = envios.enviar_texto(db, usuario, _lector(db, usuario), chat_id, datos.texto, datos.client_id)
     except ContactoError as error:
-        raise _rechazo(error) from error
-    return EnvioOut(**asdict(r))
+        # `{"detail": "..."}` at the root (W2's contract): a dict without `code` passes the global handler as is.
+        raise HTTPException(status_code=error.status, detail={"detail": str(error)}) from error
+    if r.mensaje_id is None:
+        return JSONResponse(status_code=202, content={"detail": "Mensaje enviado; aparece en el chat en unos minutos"})
+    if r.repetido:
+        response.status_code = 200
+    return MensajeOut.model_validate(asdict(envios.mensaje(db, r.mensaje_id)))
 
 
 @router.get("/accesos", response_model=List[AccesoOut])

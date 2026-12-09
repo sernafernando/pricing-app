@@ -115,6 +115,8 @@ class ChatDetalleOut(BaseModel):
     chat: ChatOut
     cliente: Optional[DatosClienteOut] = None
     otros_chats: List[ChatOut]
+    # W1: whatsapp.responder and a line the user may write on (the send's own check): the composer is enabled.
+    puede_responder: bool = False
 
 
 MAX_CLIENTES_CHATS = 5000  # customers asked at once: a long period of the Clientes ranking
@@ -169,13 +171,3 @@ class EnvioIn(BaseModel):
         if not texto.strip():
             raise ValueError("El mensaje está vacío")
         return texto
-
-
-class EnvioOut(BaseModel):
-    """The send's result: `estado` enviado; `mensaje_id` is the stored message (None if WAHA gave no id)."""
-
-    envio_id: int
-    client_id: str
-    estado: str
-    waha_id: Optional[str] = None
-    mensaje_id: Optional[int] = None

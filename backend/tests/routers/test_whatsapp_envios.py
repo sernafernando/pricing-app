@@ -62,6 +62,7 @@ def lineas(db):
         "beto": WhatsappPhone(session="Beto_Prueba", label="Beto", sm_id=BETO, active=True),
         "ana": WhatsappPhone(session="Ana_Prueba", label="Ana", sm_id=ANA, active=True),
         "test": WhatsappPhone(session="test", label="Prueba WAHA", active=True),
+        "TEST": WhatsappPhone(session="TEST", label="Prueba WAHA 2", active=True),
         "apagado": WhatsappPhone(session="Viejo_Prueba", label="Viejo", active=False),
     }
     db.add_all(phones.values())
@@ -91,7 +92,7 @@ def _enviar(client, headers, chat, client_id="c-0001-abcd", texto="Hola, te paso
 
 def test_sends_from_the_chats_own_line_to_the_chat(client, auth_headers, lineas, responder, waha):
     r = _enviar(client, auth_headers, lineas["general"])
-    assert r.status_code == 200, r.text
+    assert r.status_code == 201, r.text
     assert waha["pedidos"] == [
         (
             "POST",
@@ -99,22 +100,11 @@ def test_sends_from_the_chats_own_line_to_the_chat(client, auth_headers, lineas,
             {"session": "Ventas_Prueba", "chatId": lineas["general"].jid, "text": "Hola, te paso el precio"},
         )
     ]
-    assert r.json()["estado"] == "enviado"
-    _enviar(client, auth_headers, lineas["beto"], client_id="c-0002-abcd")
+    assert _enviar(client, auth_headers, lineas["beto"], client_id="c-0002-abcd").status_code == 201
     assert waha["pedidos"][1][2]["session"] == "Beto_Prueba"
 
 
-def test_same_client_id_twice_sends_once_and_answers_the_same(client, auth_headers, lineas, responder, waha, db):
-    primero = _enviar(client, auth_headers, lineas["general"])
-    segundo = _enviar(client, auth_headers, lineas["general"])
-    assert segundo.status_code == 200, segundo.text
-    assert segundo.json() == primero.json()
-    assert len(waha["pedidos"]) == 1
-    assert db.query(WhatsappEnvio).count() == 1
-    assert db.query(WhatsappMessage).count() == 1
-
-
-def test_stores_the_sent_message_from_wahas_answer(client, auth_headers, lineas, responder, waha, db):
+def test_answers_the_stored_message_as_the_chat_shows_it(client, auth_headers, lineas, responder, waha, db):
     r = _enviar(client, auth_headers, lineas["general"])
     chat = lineas["general"]
     m = db.query(WhatsappMessage).one()
@@ -125,10 +115,63 @@ def test_stores_the_sent_message_from_wahas_answer(client, auth_headers, lineas,
         True,
         "Hola, te paso el precio",
     )
-    assert r.json()["waha_id"] == m.waha_id
-    assert r.json()["mensaje_id"] == m.id
+    body = r.json()
+    assert (body["id"], body["de_mi"], body["texto"], body["ack"], body["cita"]) == (
+        m.id,
+        True,
+        "Hola, te paso el precio",
+        1,
+        None,
+    )
+    listado = client.get(URL.format(chat.id), headers=auth_headers).json()["items"]
+    assert listado == [body]
     db.refresh(chat)
     assert chat.last_outbound_at is not None
+
+
+def test_same_client_id_twice_sends_once_and_answers_the_same(client, auth_headers, lineas, responder, waha, db):
+    primero = _enviar(client, auth_headers, lineas["general"])
+    segundo = _enviar(client, auth_headers, lineas["general"])
+    assert (primero.status_code, segundo.status_code) == (201, 200)
+    assert segundo.json() == primero.json()
+    assert len(waha["pedidos"]) == 1
+    assert db.query(WhatsappEnvio).count() == 1
+    assert db.query(WhatsappMessage).count() == 1
+
+
+def test_a_client_id_reused_for_another_chat_user_or_text_never_replays_nor_sends(
+    client, auth_headers, lineas, responder, waha, db, rol_ventas
+):
+    from app.core.security import get_password_hash
+    from app.models.usuario import AuthProvider, RolUsuario, Usuario
+
+    otro = Usuario(
+        username="otro",
+        email="otro@example.com",
+        nombre="Otro",
+        password_hash=get_password_hash("x"),
+        rol=RolUsuario.VENTAS,
+        rol_id=rol_ventas.id,
+        auth_provider=AuthProvider.LOCAL,
+        activo=True,
+    )
+    db.add(otro)
+    db.flush()
+    db.add(
+        WhatsappEnvio(
+            client_id="c-ajeno-0001",
+            chat_id=lineas["general"].id,
+            usuario_id=otro.id,
+            texto="Hola, te paso el precio",
+            estado="enviado",
+        )
+    )
+    db.commit()
+    assert _enviar(client, auth_headers, lineas["general"], client_id="c-ajeno-0001").status_code == 409
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 201
+    assert _enviar(client, auth_headers, lineas["beto"]).status_code == 409
+    assert _enviar(client, auth_headers, lineas["general"], texto="Otro texto").status_code == 409
+    assert len(waha["pedidos"]) == 1
 
 
 def test_needs_whatsapp_responder(client, auth_headers, lineas, rol_ventas, grant_permiso, waha):
@@ -141,8 +184,9 @@ def test_needs_whatsapp_responder(client, auth_headers, lineas, rol_ventas, gran
 def test_never_on_another_sellers_line_even_with_a_grant_or_every_line(
     client, auth_headers, lineas, responder, rol_ventas, grant_permiso, active_user, waha, db
 ):
-    grant_permiso(rol_ventas, "whatsapp.ver_todas_lineas")
     ana = lineas["ana"]
+    assert _enviar(client, auth_headers, ana).status_code == 404  # not even read: not his line
+    grant_permiso(rol_ventas, "whatsapp.ver_todas_lineas")
     ana.cust_id, ana.link_status = 100, "vinculado"
     db.add(
         WhatsappAccesoCliente(
@@ -156,10 +200,21 @@ def test_never_on_another_sellers_line_even_with_a_grant_or_every_line(
     assert db.query(WhatsappEnvio).count() == 0
 
 
-@pytest.mark.parametrize("linea", ["test", "apagado"])
+@pytest.mark.parametrize("linea", ["test", "TEST", "apagado"])
 def test_never_the_test_session_nor_an_inactive_phone(client, auth_headers, lineas, responder, waha, linea):
     r = _enviar(client, auth_headers, lineas[linea])
-    assert r.status_code == 403, r.text
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]
+    assert waha["pedidos"] == []
+
+
+@pytest.mark.parametrize("cambio", [{"is_group": True, "jid": "120363@g.us"}, {"peer_phone": None}])
+def test_never_to_a_group_nor_a_chat_without_a_number(client, auth_headers, lineas, responder, waha, db, cambio):
+    chat = lineas["general"]
+    for campo, valor in cambio.items():
+        setattr(chat, campo, valor)
+    db.commit()
+    assert _enviar(client, auth_headers, chat).status_code == 404
     assert waha["pedidos"] == []
 
 
@@ -169,26 +224,50 @@ def test_a_refused_send_stores_nothing_and_the_same_client_id_can_retry(
     waha["falla"] = 400  # refused by WAHA: it surely never left
     r = _enviar(client, auth_headers, lineas["general"])
     assert r.status_code == 502, r.text
+    assert r.json()["detail"]
     assert db.query(WhatsappMessage).count() == 0
     assert db.query(WhatsappEnvio).one().estado == "error"
     waha["falla"] = None
-    r = _enviar(client, auth_headers, lineas["general"])
-    assert r.status_code == 200, r.text
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 201
     assert len(waha["pedidos"]) == 2
     assert db.query(WhatsappMessage).count() == 1
     db.expire_all()
     assert db.query(WhatsappEnvio).one().estado == "enviado"
 
 
-def test_every_send_is_audited(client, auth_headers, lineas, responder, waha, db, active_user):
+def test_a_timeout_answers_504_and_the_replay_is_409_without_sending(client, auth_headers, lineas, responder, waha, db):
+    waha["timeout"] = True
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 504
+    assert db.query(WhatsappEnvio).one().estado == "incierto"
+    waha["timeout"] = False
     r = _enviar(client, auth_headers, lineas["general"])
+    assert r.status_code == 409
+    assert "puede haberse enviado" in r.json()["detail"]
+    assert len(waha["pedidos"]) == 1
+    assert db.query(WhatsappMessage).count() == 0
+
+
+@pytest.mark.parametrize("falla", [500, 504])
+def test_a_waha_server_error_may_have_left_so_it_is_never_resent(
+    client, auth_headers, lineas, responder, waha, db, falla
+):
+    waha["falla"] = falla
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 502
+    assert db.query(WhatsappEnvio).one().estado == "incierto"
+    waha["falla"] = None
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 409
+    assert len(waha["pedidos"]) == 1
+
+
+def test_every_send_is_audited(client, auth_headers, lineas, responder, waha, db, active_user):
+    _enviar(client, auth_headers, lineas["general"])
     fila = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.WHATSAPP_MENSAJE_ENVIADO).one()
     assert (fila.usuario_id, fila.entidad_tipo, fila.entidad_id) == (
         active_user.id,
         "whatsapp_chat",
         lineas["general"].id,
     )
-    assert fila.valores_nuevos["envio_id"] == r.json()["envio_id"]
+    assert fila.valores_nuevos["envio_id"] == db.query(WhatsappEnvio).one().id
 
 
 @pytest.mark.parametrize("texto", ["", "   ", "x" * 4097])
@@ -204,20 +283,7 @@ def test_unconfigured_waha_records_nothing(client, auth_headers, lineas, respond
     assert _enviar(client, auth_headers, lineas["general"]).status_code == 503
     assert db.query(WhatsappEnvio).count() == 0
     monkeypatch.setattr(settings, "WAHA_URL", "http://waha.test")
-    assert _enviar(client, auth_headers, lineas["general"]).status_code == 200
-
-
-@pytest.mark.parametrize("falla", ["timeout", 500, 504])
-def test_a_send_that_may_have_left_is_never_resent_with_the_same_client_id(
-    client, auth_headers, lineas, responder, waha, db, falla
-):
-    waha["timeout"], waha["falla"] = falla == "timeout", None if falla == "timeout" else falla
-    assert _enviar(client, auth_headers, lineas["general"]).status_code == 502
-    assert db.query(WhatsappEnvio).one().estado == "incierto"
-    waha["timeout"], waha["falla"] = False, None
-    assert _enviar(client, auth_headers, lineas["general"]).status_code == 409
-    assert len(waha["pedidos"]) == 1
-    assert db.query(WhatsappMessage).count() == 0
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 201
 
 
 def test_a_failure_storing_the_copy_still_ends_the_send_as_sent(
@@ -229,11 +295,9 @@ def test_a_failure_storing_the_copy_still_ends_the_send_as_sent(
         raise RuntimeError("db hiccup")
 
     monkeypatch.setattr(envios, "_guardar_mensaje", roto)
-    r = _enviar(client, auth_headers, lineas["general"])
-    assert r.status_code == 200, r.text
-    assert (r.json()["estado"], r.json()["mensaje_id"]) == ("enviado", None)
-    assert r.json()["waha_id"] == f"true_{lineas['general'].jid}_ENVIO1"
-    assert _enviar(client, auth_headers, lineas["general"]).json() == r.json()
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 202
+    assert db.query(WhatsappEnvio).one().estado == "enviado"
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 202
     assert len(waha["pedidos"]) == 1
 
 
@@ -248,7 +312,7 @@ def test_a_pending_send_is_not_sent_again_and_a_stale_one_turns_uncertain(
             client_id="c-0001-abcd",
             chat_id=lineas["general"].id,
             usuario_id=active_user.id,
-            texto="Hola",
+            texto="Hola, te paso el precio",
             estado="pendiente",
             updated_at=datetime.now(timezone.utc) - hace,
         )
@@ -258,3 +322,22 @@ def test_a_pending_send_is_not_sent_again_and_a_stale_one_turns_uncertain(
     assert waha["pedidos"] == []
     db.expire_all()
     assert db.query(WhatsappEnvio).one().estado == estado_final
+
+
+def test_chat_detail_says_whether_the_user_may_reply_with_the_sends_own_check(
+    client, auth_headers, lineas, responder, rol_ventas, grant_permiso
+):
+    grant_permiso(rol_ventas, "whatsapp.ver_todas_lineas")
+
+    def puede(chat):
+        r = client.get(f"/api/whatsapp/chats/{chat.id}", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        return r.json()["puede_responder"]
+
+    assert (puede(lineas["general"]), puede(lineas["beto"]), puede(lineas["ana"])) == (True, True, False)
+
+
+def test_chat_detail_without_whatsapp_responder_may_not_reply(client, auth_headers, lineas, rol_ventas, grant_permiso):
+    grant_permiso(rol_ventas, "whatsapp.ver")
+    r = client.get(f"/api/whatsapp/chats/{lineas['general'].id}", headers=auth_headers)
+    assert r.json()["puede_responder"] is False

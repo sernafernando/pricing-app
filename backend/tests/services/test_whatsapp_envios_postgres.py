@@ -17,6 +17,7 @@ from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, Wh
 from app.services.whatsapp import envios
 from app.services.whatsapp.messages import map_message
 from app.services.whatsapp.reconcile import store_messages
+from app.services.whatsapp_accesos import Lector
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
 pytestmark = pytest.mark.postgres
@@ -84,7 +85,7 @@ def test_the_reconcile_does_not_store_the_sent_message_twice(db):
     sender = _Sender()
     usuario = SimpleNamespace(id=1, sm_id=None)
 
-    out = envios.enviar_texto(db, usuario, chat.id, "Hola", "c-pg-0001", sender=sender)
+    out = envios.enviar_texto(db, usuario, Lector(1, None, True), chat.id, "Hola", "c-pg-0001", sender=sender)
     assert out.estado == "enviado"
     assert sender.pedidos == [("Ventas_Prueba", "5491100000001@c.us", "Hola")]
 

@@ -26,14 +26,17 @@ from app.core.config import settings
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.services.cliente_contacto import ContactoError
+from app.services.whatsapp_accesos import Lector, visible
+from app.services.whatsapp_bandeja import Mensaje, _citados, _linea_util, _mensaje
 from app.services.whatsapp.waha_client import WahaError
 from app.services.whatsapp.waha_sender import WahaSender
 
-SESION_PRUEBA = "test"
-_INCIERTO = "No sabemos si el mensaje salió: mirá el chat en unos minutos antes de enviarlo de nuevo"
+_INCIERTO = "El mensaje puede haberse enviado: mirá el chat en unos minutos antes de enviarlo de nuevo"
 # Failures where the request surely never reached WhatsApp: only these may be resent with the same client_id.
 _NO_SALIO = ("ConnectError", "ConnectTimeout", "PoolTimeout", "NotAllowed")
 _PENDIENTE_VENCIDO = timedelta(minutes=2)
+# No answer at all: answered 504 (any other uncertain failure is 502).
+_TIMEOUTS = ("ReadTimeout", "WriteTimeout")
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +52,7 @@ class Resultado:
     estado: str
     waha_id: Optional[str]
     mensaje_id: Optional[int]
+    repetido: bool = False  # True when an already sent `client_id` was replayed: nothing was sent now
 
 
 def _transporte() -> Optional[httpx.BaseTransport]:
@@ -62,18 +66,43 @@ def _sender() -> WahaSender:
     return WahaSender(settings.WAHA_URL, settings.WAHA_API_KEY, transport=_transporte())
 
 
-def _resultado(envio: WhatsappEnvio) -> Resultado:
-    return Resultado(envio.id, envio.client_id, envio.estado, envio.waha_id, envio.mensaje_id)
+def _resultado(envio: WhatsappEnvio, repetido: bool = False) -> Resultado:
+    return Resultado(envio.id, envio.client_id, envio.estado, envio.waha_id, envio.mensaje_id, repetido)
 
 
-def _linea_para_enviar(db: Session, usuario: Any, chat: WhatsappChat) -> WhatsappPhone:
-    phone = db.get(WhatsappPhone, chat.phone_id)
-    if phone.session == SESION_PRUEBA or not phone.active:
-        raise ContactoError("Desde esta línea no se envían mensajes", status=403)
-    propia = phone.sm_id is not None and usuario.sm_id is not None and phone.sm_id == usuario.sm_id
-    if phone.sm_id is not None and not propia:
-        raise ContactoError("Solo podés responder desde la línea compartida o desde tu línea", status=403)
-    return phone
+def motivo_sin_escritura(db: Session, phone: WhatsappPhone, sm_id: Optional[int]) -> Optional[ContactoError]:
+    """Why a user (GBP vendedor `sm_id`) may not send on line `phone`, None when he may. The one write check of the
+    send and of the chat detail's `puede_responder`, so the two never disagree (`whatsapp.responder` apart).
+    409: the line is inactive or the WAHA test session (the inbox's own `_linea_util`, any case). 403: another
+    seller's own line; reading it (a grant, `whatsapp.ver_todas_lineas`) never lets anyone write."""
+    if not db.query(WhatsappPhone.id).filter(WhatsappPhone.id == phone.id, _linea_util()).scalar():
+        return ContactoError("Esta línea de WhatsApp no está activa para enviar mensajes", status=409)
+    if phone.sm_id is not None and phone.sm_id != sm_id:
+        return ContactoError("Solo podés responder desde la línea compartida o desde tu línea", status=403)
+    return None
+
+
+def _chat_y_linea(db: Session, usuario: Any, lector: Lector, chat_id: int) -> tuple[WhatsappChat, WhatsappPhone]:
+    """The chat and its line, if this user may send there. 404: no such chat, not an inbox chat (a group or a chat
+    without a number) or not one this user reads; then `motivo_sin_escritura`."""
+    fila = (
+        db.query(WhatsappChat, WhatsappPhone)
+        .join(WhatsappPhone, WhatsappPhone.id == WhatsappChat.phone_id)
+        .filter(
+            WhatsappChat.id == chat_id,
+            WhatsappChat.is_group.is_(False),
+            WhatsappChat.peer_phone.isnot(None),
+            visible(lector),
+        )
+        .first()
+    )
+    if fila is None:
+        raise ContactoError("Chat no encontrado", status=404)
+    chat, phone = fila
+    motivo = motivo_sin_escritura(db, phone, usuario.sm_id)
+    if motivo is not None:
+        raise motivo
+    return chat, phone
 
 
 def _waha_id(answer: dict[str, Any]) -> Optional[str]:
@@ -160,19 +189,24 @@ def _registrar(
 
 
 def enviar_texto(
-    db: Session, usuario: Any, chat_id: int, texto: str, client_id: str, *, sender: Optional[Sender] = None
+    db: Session,
+    usuario: Any,
+    lector: Lector,
+    chat_id: int,
+    texto: str,
+    client_id: str,
+    *,
+    sender: Optional[Sender] = None,
 ) -> Resultado:
-    """Send `texto` to chat `chat_id` from its own line. Raises `ContactoError` (404/403/409/502/503). Commits."""
-    chat = db.get(WhatsappChat, chat_id)
-    if chat is None:
-        raise ContactoError("Chat no encontrado", status=404)
-    phone = _linea_para_enviar(db, usuario, chat)
+    """Send `texto` to chat `chat_id` from its own line. Raises `ContactoError` (404/403/409/502/503/504). Commits.
+    A `client_id` replays only for the same user, chat and text; any other reuse is 409 and sends nothing."""
+    chat, phone = _chat_y_linea(db, usuario, lector, chat_id)
 
     envio = db.query(WhatsappEnvio).filter(WhatsappEnvio.client_id == client_id).first()
-    if envio is not None and (envio.chat_id != chat.id or envio.usuario_id != usuario.id):
+    if envio is not None and (envio.chat_id != chat.id or envio.usuario_id != usuario.id or envio.texto != texto):
         raise ContactoError("Ese identificador de envío ya se usó para otro mensaje", status=409)
     if envio is not None and envio.estado == "enviado":
-        return _resultado(envio)
+        return _resultado(envio, repetido=True)
     if envio is not None and envio.estado == "pendiente":
         if _aware(envio.updated_at) and datetime.now(UTC) - _aware(envio.updated_at) < _PENDIENTE_VENCIDO:
             raise ContactoError("Ese mensaje se está enviando", status=409)
@@ -194,8 +228,9 @@ def enviar_texto(
             envio.estado = "error" if no_salio else "incierto"
             envio.error, envio.updated_at = str(error)[:200], datetime.now(UTC)
             db.commit()
-            mensaje = "WhatsApp no pudo enviar el mensaje; probá de nuevo" if no_salio else _INCIERTO
-            raise ContactoError(mensaje, status=502) from error
+            if no_salio:
+                raise ContactoError("WhatsApp no pudo enviar el mensaje; probá de nuevo", status=502) from error
+            raise ContactoError(_INCIERTO, status=504 if error.kind in _TIMEOUTS else 502) from error
     finally:
         if propio:
             waha.close()
@@ -228,3 +263,9 @@ def enviar_texto(
     )
     db.commit()
     return _resultado(envio)
+
+
+def mensaje(db: Session, mensaje_id: int) -> Mensaje:
+    """The stored sent message as the chat's message list shows it (same mapping, quote included)."""
+    m = db.get(WhatsappMessage, mensaje_id)
+    return _mensaje(m, _citados(db, m.chat_id, {m.reply_to_waha_id} if m.reply_to_waha_id else set()))
