@@ -82,6 +82,18 @@ describe('Tienda Notebooks / PCs views', () => {
     expect(within(panel()).getByRole('heading', { name: 'NB ASUS R5' })).toBeInTheDocument();
   });
 
+  it('Seleccionar todos selects the visible rows, not the variants of a closed base', async () => {
+    await abrirNotebooks();
+    const todos = screen.getByRole('checkbox', { name: 'Seleccionar todos' });
+    await userEvent.click(todos);
+    expect(todos).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar C10' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar C20' })).toBeChecked();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Ver 1 variante' }));
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar C11' })).not.toBeChecked();
+  });
+
   it('says so when the catalog cannot be loaded', async () => {
     api.get.mockImplementation((url) => (url === '/catalogo-equipos'
       ? Promise.reject(new Error('500'))

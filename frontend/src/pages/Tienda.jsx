@@ -111,6 +111,8 @@ export default function Tienda() {
   });
   const cambiarVistaNueva = (on) => {
     setVistaNueva(on);
+    // Notebooks / PCs page by model: leaving them goes back to the listing's first page.
+    if (vistaEquipos !== 'productos') setPage(1);
     try {
       localStorage.setItem(VISTA_NUEVA_KEY, on ? '1' : '0');
     } catch {
@@ -261,7 +263,8 @@ export default function Tienda() {
     limpiarSeleccion,
     pintarLote,
   } = useTiendaSelection({
-    productos,
+    // "Seleccionar todos" and shift ranges act on the rows shown (closed spoilers hide their variants).
+    productos: filasVisibles,
     setProductos,
     cargarStats,
     showToast,
@@ -859,7 +862,7 @@ export default function Tienda() {
         <>
       {telefono ? (
         <>
-          <TiendaKpiStrip kpis={kpis} />
+          {!tipoEquipos && <TiendaKpiStrip kpis={kpis} />}
           {/* A phone (S13): the search and "Filtros"; the filters and actions open in a bottom sheet. */}
           <section className={toolbarStyles.toolbar} aria-label="Filtros y acciones">
             <div className={toolbarStyles.buscar}>{buscador('sm')}</div>

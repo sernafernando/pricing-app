@@ -75,7 +75,10 @@ export default function FiltrosEquipos({ facetas, unidades, conStock, onToggle, 
       if (!raiz.current?.contains(event.target)) setAbierto(null);
     };
     const esc = (event) => {
-      if (event.key === 'Escape') setAbierto(null);
+      if (event.key !== 'Escape') return;
+      // This Esc closes the popover only, not Tienda's panel or navigation too.
+      event.stopPropagation();
+      setAbierto(null);
     };
     document.addEventListener('mousedown', fuera);
     document.addEventListener('keydown', esc);

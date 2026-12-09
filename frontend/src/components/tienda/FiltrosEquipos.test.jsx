@@ -59,6 +59,18 @@ describe('FiltrosEquipos', () => {
     expect(onToggle).toHaveBeenCalledWith('ram_gb', 16);
   });
 
+  it('Esc closes the open popover without reaching Tienda\'s own Esc (panel, navigation)', async () => {
+    setup();
+    const tienda = vi.fn();
+    window.addEventListener('keydown', tienda);
+    await userEvent.click(screen.getByRole('button', { name: /Procesador/ }));
+    await userEvent.keyboard('{Escape}');
+
+    expect(screen.queryByRole('group', { name: 'Procesador' })).not.toBeInTheDocument();
+    expect(tienda).not.toHaveBeenCalled();
+    window.removeEventListener('keydown', tienda);
+  });
+
   it('has the stock filter and clears every filter', async () => {
     const { onConStock, onLimpiar } = setup();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Con stock' }));
