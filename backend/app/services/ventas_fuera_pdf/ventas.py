@@ -52,11 +52,12 @@ _linea = VentaFueraOperacionLinea.__table__
 _operacion = VentaFueraOperacion.__table__
 
 
-# The GBP items of "Descuento pago tienda nube" (prod `tb_item.item_desc`, Servicios cat 67): 2954 code 3551, 3082
-# code 3540 (10.5% VAT) and 4708 code 3551-10. An explicit list on purpose: the owner's rule names the discount only.
-# PENDING OWNER: 2956 / 4709 "Descuento cupon tienda nube", 2953 "Envio tienda nube" and 460 "Gastos de Envio" (also
-# cat 67) keep the stored-cost rule until the owner says they follow it too; add their ids here then.
-DESCUENTOS_SIN_COSTO: tuple[int, ...] = (2954, 3082, 4708)
+# The GBP discount items (prod `tb_item.item_desc`, Servicios cat 67): "Descuento pago tienda nube" 2954 code 3551, 3082
+# code 3540 (10.5% VAT) and 4708 code 3551-10; "Descuento cupon tienda nube" 2956 and 4709 (owner 09/12: "el descuento
+# es un descuento, no importa lo que diga"). An explicit list on purpose: the owner's rule names the discounts only.
+# PENDING OWNER: 2953 "Envio tienda nube" and 460 "Gastos de Envio" (also cat 67) keep the stored-cost rule; their cost
+# is what the carrier charges per shipment (handoffs/tn-descuentos-envios-tarea.md), not this rule.
+DESCUENTOS_SIN_COSTO: tuple[int, ...] = (2954, 2956, 3082, 4708, 4709)
 
 
 def es_descuento(item_id: Any) -> Any:

@@ -116,7 +116,7 @@ def test_descuentos_recomputes_only_the_discount_items_lines_and_reports_them_pe
 
     script.main(["--descuentos"])
 
-    assert pedidos == [(False, [2954, 3082, 4708])]
+    assert pedidos == [(False, [2954, 2956, 3082, 4708, 4709])]
     salida = capsys.readouterr().out.splitlines()
     assert "item 2954: 2 lineas, precio_costo -827.86 -> 0.00" in salida
     assert "dry run: nothing written" in salida
