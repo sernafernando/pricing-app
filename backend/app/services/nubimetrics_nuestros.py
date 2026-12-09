@@ -10,8 +10,9 @@ Our side is read live on every answer and never stored with Nubimetrics' cached 
 shows at once and no Nubimetrics request is spent on it. If our side cannot be read, every model says `nuestro` =
 None and the market answer (already paid for) still goes out.
 
-Cost: the EAN side goes through the `productos_erp.codigo` index with each EAN's stored forms; the model side compares
-normalized codes, a scan of `productos_erp` with its override and GBP vendor code, only when the answer has models.
+Cost: both sides compare normalized values (trimmed digits without leading zeros; letters and digits of the model),
+so each is one scan of `productos_erp` with its override (and GBP's vendor code for the model), run only when the
+answer has EANs or models. No index can serve a normalized comparison; it is one read per market answer.
 """
 
 from __future__ import annotations
@@ -27,18 +28,20 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 MODELO_MINIMO = 4
-_LARGOS_EAN = (8, 12, 13, 14)
 
-# Our EAN as the ficha shows it, only when it is 8 to 14 digits; prefiltered by the stored forms of the market's EANs.
+# Our EAN as the ficha shows it, trimmed, only when it is 8 to 14 digits, compared without leading zeros: the same
+# normalization as the market's gtins (`_ean`), so no stored form (spaces, zeros, any length) is missed.
 _POR_EAN = text(r"""
-    SELECT p.item_id, p.codigo, COALESCE(pp.nombre, p.descripcion) AS descripcion,
-           ltrim(btrim(COALESCE(pp.ean, p.codigo)), '0') AS ean
-    FROM productos_erp p
-    LEFT JOIN productos_propios pp ON pp.item_id = p.item_id
-    WHERE (p.codigo IN :variantes OR pp.ean IN :variantes)
-      AND btrim(COALESCE(pp.ean, p.codigo)) ~ '^[0-9]{8,14}$'
-    ORDER BY p.item_id
-""").bindparams(bindparam("variantes", expanding=True, type_=String))
+    SELECT item_id, codigo, descripcion, ean FROM (
+        SELECT p.item_id, p.codigo, COALESCE(pp.nombre, p.descripcion) AS descripcion,
+               btrim(COALESCE(pp.ean, p.codigo)) AS valor,
+               ltrim(btrim(COALESCE(pp.ean, p.codigo)), '0') AS ean
+        FROM productos_erp p
+        LEFT JOIN productos_propios pp ON pp.item_id = p.item_id
+    ) nuestros
+    WHERE valor ~ '^[0-9]{8,14}$' AND ean IN :eans
+    ORDER BY item_id
+""").bindparams(bindparam("eans", expanding=True, type_=String))
 
 _POR_MODELO = text(r"""
     SELECT item_id, codigo, descripcion, modelo FROM (
@@ -75,8 +78,7 @@ def _leer(db: Session, eans: set[str], nombres: set[str]) -> tuple[dict[str, Any
     por_ean: dict[str, dict[str, Any]] = {}
     por_modelo: dict[str, dict[str, Any]] = {}
     if eans:
-        variantes = sorted({e.zfill(n) for e in eans for n in _LARGOS_EAN if len(e) <= n} | eans)
-        for fila in db.execute(_POR_EAN, {"variantes": variantes}).mappings():
+        for fila in db.execute(_POR_EAN, {"eans": sorted(eans)}).mappings():
             if fila["ean"] in eans:
                 por_ean.setdefault(fila["ean"], _producto(fila))
     if nombres:

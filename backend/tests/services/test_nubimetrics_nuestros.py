@@ -52,6 +52,10 @@ def db(mlpub_pg):
         conn.execute(text("INSERT INTO productos_propios (item_id, ean) VALUES (104, '0010343960000')"))
         # A code with digits that is not an EAN ("TP-1234-5678" is never 12345678), and a two-letter model.
         _producto(conn, 105, "TP-1234-5678", "SWITCH TP 8 BOCAS", "AX")
+        # A 10-digit EAN with leading zeros in our ficha, and an ERP code stored with spaces around it.
+        _producto(conn, 106, "CABLE-UTP-5", "CABLE UTP CAT 5")
+        conn.execute(text("INSERT INTO productos_propios (item_id, ean) VALUES (106, '0055512345')"))
+        _producto(conn, 107, " 7791234567890 ", "MOUSE OPTICO USB")
     session = sessionmaker(bind=mlpub_pg)()
     yield session
     session.close()
@@ -128,4 +132,12 @@ def test_when_our_side_cannot_be_read_every_model_is_none_and_the_session_still_
 
     assert modelos[0]["nuestro"] is None
     assert "nuestro" in caplog.text
-    assert db.execute(text("SELECT count(*) FROM productos_erp")).scalar() == 5
+    assert db.execute(text("SELECT count(*) FROM productos_erp")).scalar() == 7
+
+
+def test_matches_an_ean_of_any_length_from_8_to_14_with_zeros_and_an_erp_code_with_spaces(db):
+    modelos = [_modelo("CBLUTP5", "55512345"), _modelo("MOUSEUSB", "7791234567890")]
+
+    nuestros.marcar(db, modelos)
+
+    assert [m["nuestro"]["item_id"] for m in modelos] == [106, 107]
