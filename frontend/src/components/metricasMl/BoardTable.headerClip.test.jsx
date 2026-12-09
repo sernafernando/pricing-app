@@ -40,9 +40,12 @@ const groupHeads = () => [...document.querySelectorAll('thead tr:first-child th'
 describe('BoardTable: a cut header says its whole text in a tooltip', () => {
   it('every leaf header without an explanation carries its plain header text as its title', () => {
     renderBoard();
-    const plain = leafHeads().filter((th) => th.textContent !== 'Costo SI unit.');
+    // A header with an explanation (Costo SI unit., the rotation columns) says "Header — explanation" instead.
+    const explicado = (th) => th.getAttribute('title')?.startsWith(`${th.textContent} — `);
+    const plain = leafHeads().filter((th) => !explicado(th));
     expect(plain.length).toBeGreaterThan(5);
     for (const th of plain) expect(th).toHaveAttribute('title', th.textContent);
+    expect(leafHeads().filter(explicado).map((th) => th.textContent)).toContain('Costo SI unit.');
     expect(screen.getByRole('columnheader', { name: 'Markup c/ SO' })).toHaveAttribute('title', 'Markup c/ SO');
   });
 
