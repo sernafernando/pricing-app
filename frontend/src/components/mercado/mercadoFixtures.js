@@ -45,6 +45,8 @@ export const MERCADO_HEX_S = {
       precio_max: 146800,
       precio_mediana: 132070.35,
       gtins: ['0691044647308', '4752224009753'],
+      // Demo: one of our products (same EAN or model as its ficha); the backend reads it live.
+      nuestro: { item_id: 455, codigo: '691044647308', descripcion: 'ROUTER MIKROTIK HEX S' },
     },
     {
       modelo: 'RB5009UGSIN',
@@ -56,6 +58,7 @@ export const MERCADO_HEX_S = {
       precio_max: 431188.02,
       precio_mediana: 431188.02,
       gtins: ['4752224007148'],
+      nuestro: null,
     },
   ],
   obtenido_en: '2026-12-09T15:00:00Z',

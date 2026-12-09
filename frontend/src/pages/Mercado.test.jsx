@@ -219,3 +219,65 @@ describe('Nubimetrics panel (nubimetrics.config)', () => {
     expect(screen.getByRole('button', { name: /buscar/i })).toBeEnabled();
   });
 });
+
+describe('Mercado: what we sell and what we do not (use (a))', () => {
+  const filaDe = (tabla, texto) => within(tabla).getByText(texto).closest('tr');
+
+  it('says per model whether we sell it, linking ours to its product in Publicaciones ML', async () => {
+    permisos.lista = ['nubimetrics.ver', 'productos.ver'];
+    nubimetricsAPI.mercado.mockResolvedValue({ data: MERCADO_HEX_S });
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user);
+
+    const modelos = await screen.findByRole('table', { name: 'Resumen por modelo' });
+    const nuestro = within(filaDe(modelos, 'E60IUGSHEXS2025')).getByRole('link', { name: /Lo vendemos/ });
+    expect(nuestro).toHaveAttribute('href', '/ml-publicaciones?vista=producto&prod=455');
+    expect(nuestro).toHaveAttribute('title', 'ROUTER MIKROTIK HEX S');
+    expect(within(filaDe(modelos, 'RB5009UGSIN')).getByText('No lo vendemos')).toBeInTheDocument();
+    expect(screen.getByText('1 de 2 modelos no los vendemos')).toBeInTheDocument();
+  });
+
+  it('without access to Productos it says we sell it, with our code, but links nowhere', async () => {
+    nubimetricsAPI.mercado.mockResolvedValue({ data: MERCADO_HEX_S });
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user);
+
+    const modelos = await screen.findByRole('table', { name: 'Resumen por modelo' });
+    const fila = filaDe(modelos, 'E60IUGSHEXS2025');
+    expect(within(fila).getByText(/Lo vendemos · 691044647308/)).toBeInTheDocument();
+    expect(within(fila).queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('"Solo los que no vendemos" keeps the models we do not sell and their listings', async () => {
+    nubimetricsAPI.mercado.mockResolvedValue({ data: MERCADO_HEX_S });
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user);
+    await screen.findByRole('table', { name: 'Resumen por modelo' });
+
+    await user.click(screen.getByRole('checkbox', { name: 'Solo los que no vendemos' }));
+
+    const modelos = screen.getByRole('table', { name: 'Resumen por modelo' });
+    expect(within(modelos).queryByText('E60IUGSHEXS2025')).not.toBeInTheDocument();
+    expect(within(modelos).getByText('RB5009UGSIN')).toBeInTheDocument();
+    const publicaciones = screen.getByRole('table', { name: 'Publicaciones del mercado' });
+    expect(within(publicaciones).queryByText(/Hex S/i)).not.toBeInTheDocument();
+    expect(within(publicaciones).getByText('Router Mikrotik Rb5009ug+s+in 7 Gbe 1 Puerto 10g Sfp+')).toBeInTheDocument();
+    // Asking again is not needed to filter.
+    expect(nubimetricsAPI.mercado).toHaveBeenCalledTimes(1);
+  });
+
+  it('an answer that does not say what we sell shows neither the column nor the filter', async () => {
+    const sinNuestro = { ...MERCADO_HEX_S, modelos: MERCADO_HEX_S.modelos.map(({ nuestro: _n, ...m }) => m) };
+    nubimetricsAPI.mercado.mockResolvedValue({ data: sinNuestro });
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user);
+
+    await screen.findByRole('table', { name: 'Resumen por modelo' });
+    expect(screen.queryByText(/lo vendemos/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Solo los que no vendemos' })).not.toBeInTheDocument();
+  });
+});

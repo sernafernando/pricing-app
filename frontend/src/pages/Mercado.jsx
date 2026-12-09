@@ -42,13 +42,30 @@ function SinDatos({ motivo }) {
   );
 }
 
-function Modelos({ modelos }) {
+/** Whether we sell a market model: ours links to its product in Publicaciones ML (panel with its ficha), for who sees
+ * Productos; otherwise our code. */
+function Nosotros({ nuestro, verProductos }) {
+  if (!nuestro) return <span className={styles.secundario}>No lo vendemos</span>;
+  if (!verProductos) return <span className={styles.nuestro}>Lo vendemos · {nuestro.codigo}</span>;
+  return (
+    <a
+      className={styles.nuestro}
+      href={`/ml-publicaciones?vista=producto&prod=${nuestro.item_id}`}
+      title={nuestro.descripcion || undefined}
+    >
+      Lo vendemos · {nuestro.codigo}
+    </a>
+  );
+}
+
+function Modelos({ modelos, conNuestro = false, verProductos = false }) {
   return (
     <div className="table-container-tesla">
       <table className={`table-tesla striped ${styles.tabla}`} aria-label="Resumen por modelo">
         <thead className="table-tesla-head">
           <tr>
             <th>Modelo / EAN</th>
+            {conNuestro && <th>Nosotros</th>}
             <th className={styles.num}>Unidades/mes</th>
             <th className={styles.num} title="Unidades vendidas en toda la ventana que mide Nubimetrics">
               En la ventana
@@ -74,6 +91,11 @@ function Modelos({ modelos }) {
                   </span>
                 ))}
               </td>
+              {conNuestro && (
+                <td className={styles.nowrap}>
+                  <Nosotros nuestro={m.nuestro} verProductos={verProductos} />
+                </td>
+              )}
               <td className={styles.num}>{decimal(porMes(m.unidades_por_dia))}</td>
               <td className={styles.num}>{entero(m.unidades)}</td>
               <td className={styles.nowrap}>{rangoPrecios(m.precio_min, m.precio_max)}</td>
@@ -140,8 +162,18 @@ export default function Mercado() {
   const [motivo, setMotivo] = useState(null);
   const [aviso, setAviso] = useState(null);
   const [cargando, setCargando] = useState(false);
+  const [soloNoVendidos, setSoloNoVendidos] = useState(false);
 
-  const cambiar = (campo) => (event) => setForm((actual) => ({ ...actual, [campo]: event.target.value }));
+  // Use (a): which models we sell (`nuestro`, read live by the backend by EAN/model). An answer without it says
+  // nothing either way, so neither the column nor the filter shows.
+  const conNuestro = Boolean(datos?.modelos.some((m) => 'nuestro' in m));
+  const nuestros = new Set(conNuestro ? datos.modelos.filter((m) => m.nuestro).map((m) => m.modelo) : []);
+  const filtrar = conNuestro && soloNoVendidos;
+  const modelos = datos ? datos.modelos.filter((m) => !filtrar || !m.nuestro) : [];
+  const publicaciones = datos ? datos.publicaciones.filter((p) => !filtrar || !nuestros.has(p.modelo)) : [];
+  const noVendidos = conNuestro ? datos.modelos.filter((m) => !m.nuestro).length : 0;
+
+  const cambiar =(campo) => (event) => setForm((actual) => ({ ...actual, [campo]: event.target.value }));
 
   const buscar = async (actualizar = false) => {
     const titulo = form.titulo.trim();
@@ -260,10 +292,21 @@ export default function Mercado() {
                 que más venden · Datos del {new Date(datos.obtenido_en).toLocaleString('es-AR')}
               </span>
             </p>
+            {conNuestro && (
+              <div className={styles.filtroNuestros}>
+                <label>
+                  <input type="checkbox" checked={soloNoVendidos} onChange={(e) => setSoloNoVendidos(e.target.checked)} />
+                  Solo los que no vendemos
+                </label>
+                <span>
+                  {noVendidos} de {datos.modelos.length} modelos no los vendemos
+                </span>
+              </div>
+            )}
             <h2 className={styles.subtitulo}>Por modelo</h2>
-            <Modelos modelos={datos.modelos} />
+            <Modelos modelos={modelos} conNuestro={conNuestro} verProductos={tienePermiso('productos.ver')} />
             <h2 className={styles.subtitulo}>Publicaciones</h2>
-            <Publicaciones publicaciones={datos.publicaciones} />
+            <Publicaciones publicaciones={publicaciones} />
           </>
         )}
       </section>
