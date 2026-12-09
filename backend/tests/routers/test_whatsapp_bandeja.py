@@ -616,3 +616,91 @@ def test_a_waha_timeout_is_503_and_asked_again_not_marked_gone(client, auth_head
     waha["timeout"] = False
     waha["archivos"]["lento"] = ("image/png", _png())
     assert client.get(MEDIA.format(m.id), headers=auth_headers).status_code == 200
+
+
+def test_a_reply_finds_the_quoted_message_by_its_bare_whatsapp_id(client, auth_headers, bandeja, ver, db):
+    """WAHA (GOWS) gives a reply's `replyTo.id` as the bare WhatsApp message id, while a stored message's `waha_id` is
+    `<fromMe>_<chat jid>_<id>`: an answer sent today quoting the customer's message of yesterday shows that message,
+    never "Mensaje no disponible". The same bare id in another chat is not this chat's quote."""
+    c, otro = bandeja["gbp"], bandeja["suelto"]
+    jid = "5491100000001@c.us"
+    pregunta = WhatsappMessage(
+        waha_id=f"false_{jid}_AC95D61C398F1FB3F0A10F097A691CD7",
+        phone_id=c.phone_id,
+        chat_id=c.id,
+        ts=AHORA - timedelta(days=1),
+        from_me=False,
+        body="¿Tienen la cámara domo en stock?",
+        has_media=False,
+    )
+    ajeno = WhatsappMessage(
+        waha_id="false_5491100000002@c.us_3EB0AAAA0000000000000001",
+        phone_id=otro.phone_id,
+        chat_id=otro.id,
+        ts=AHORA - timedelta(days=1),
+        from_me=False,
+        body="Mensaje de otro chat",
+        has_media=False,
+    )
+    respuesta = WhatsappMessage(
+        waha_id=f"true_{jid}_3EB0662F6C6B8D01AE2E7F",
+        phone_id=c.phone_id,
+        chat_id=c.id,
+        ts=AHORA - timedelta(minutes=5),
+        from_me=True,
+        body="Sí, hay stock",
+        reply_to_waha_id="AC95D61C398F1FB3F0A10F097A691CD7",
+        has_media=False,
+    )
+    cruzada = WhatsappMessage(
+        waha_id=f"true_{jid}_3EB0662F6C6B8D01AE2E80",
+        phone_id=c.phone_id,
+        chat_id=c.id,
+        ts=AHORA - timedelta(minutes=4),
+        from_me=True,
+        body="Como te decía",
+        reply_to_waha_id="3EB0AAAA0000000000000001",
+        has_media=False,
+    )
+    db.add_all([pregunta, ajeno, respuesta, cruzada])
+    db.flush()
+
+    items = client.get(MENSAJES.format(c.id), headers=auth_headers).json()["items"]
+    por_texto = {m["texto"]: m for m in items}
+    assert por_texto["Sí, hay stock"]["cita"] == {"de_mi": False, "texto": "¿Tienen la cámara domo en stock?"}
+    assert por_texto["Como te decía"]["cita"] == {"de_mi": None, "texto": None}
+
+
+def test_two_stored_messages_with_the_same_bare_id_resolve_the_same_way_every_time(
+    client, auth_headers, bandeja, ver, db
+):
+    """When two rows of a chat share a bare WhatsApp id, a quote picks the one sent by the other side of the reply
+    (a reply answers the other party), then the oldest: never whichever row the database returns first."""
+    c = bandeja["gbp"]
+    jid = "5491100000003@c.us"
+
+    def guardar(waha_id, hace, de_mi, texto, cita=None):
+        m = WhatsappMessage(
+            waha_id=waha_id,
+            phone_id=c.phone_id,
+            chat_id=c.id,
+            ts=AHORA - hace,
+            from_me=de_mi,
+            body=texto,
+            reply_to_waha_id=cita,
+            has_media=False,
+        )
+        db.add(m)
+        db.flush()
+
+    # Ours first, so a pick by insertion or heap order would take it for both replies.
+    guardar(f"true_{jid}_3EB0DUPLICADO0001", timedelta(days=2), True, "Nuestro mensaje")
+    guardar(f"false_{jid}_3EB0DUPLICADO0001", timedelta(days=1), False, "Mensaje del cliente")
+    guardar(f"true_{jid}_3EB0RESPUESTA0001", timedelta(minutes=5), True, "Le respondo", "3EB0DUPLICADO0001")
+    guardar(f"false_{jid}_ACRESPUESTA00000002", timedelta(minutes=4), False, "Te contesto", "3EB0DUPLICADO0001")
+
+    for _ in range(3):
+        items = client.get(MENSAJES.format(c.id), headers=auth_headers).json()["items"]
+        por_texto = {m["texto"]: m for m in items}
+        assert por_texto["Le respondo"]["cita"] == {"de_mi": False, "texto": "Mensaje del cliente"}
+        assert por_texto["Te contesto"]["cita"] == {"de_mi": True, "texto": "Nuestro mensaje"}
