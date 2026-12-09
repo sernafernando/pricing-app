@@ -126,6 +126,7 @@ export const FUENTES_COSTO_ENVIO = {
   estimado_localidad: 'costo estimado (envíos previos a la misma localidad)',
   pendiente: 'el costo guardado no es el actual, falta recalcularlo',
   desconocido: 'costo desconocido (todavía no hay etiqueta, cargo ni envíos previos a ese destino)',
+  manual: 'costo cargado a mano, es el de todo el envío',
 };
 
 // The GBP "Descuento cupon tienda nube" items (backend `DESCUENTOS_SIN_COSTO`): a discount, never a product.
@@ -149,6 +150,7 @@ const CHIP_ENVIO = {
   estimado: { texto: 'Envío estimado', tone: 'info' },
   pendiente: { texto: 'Envío a recalcular', tone: 'warning' },
   desconocido: { texto: 'Envío sin costo', tone: 'warning' },
+  manual: { texto: 'Envío manual', tone: 'neutral' },
 };
 
 /**

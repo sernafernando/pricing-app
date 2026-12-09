@@ -133,6 +133,12 @@ describe('tituloCosto', () => {
     expect(tituloCosto({ fuente_costo_envio: 'pendiente' })).toBe('Envío: el costo guardado no es el actual, falta recalcularlo');
   });
 
+  it('says a shipping line costed by hand carries the whole shipment', () => {
+    expect(tituloCosto({ precio_costo_pdf: 40000, fuente_costo_envio: 'manual' })).toBe(
+      'Envío: costo cargado a mano, es el de todo el envío',
+    );
+  });
+
   it('gives no title without PDF cost or shipping source', () => {
     expect(tituloCosto({ precio_costo_pdf: null, fuente_costo_envio: null })).toBeUndefined();
   });
@@ -170,6 +176,11 @@ describe('envioDe', () => {
     });
     expect(envioDe(op('desconocido'))).toMatchObject({ texto: 'Envío sin costo', tone: 'warning' });
     expect(envioDe(op('pendiente'))).toMatchObject({ texto: 'Envío a recalcular', tone: 'warning' });
+    expect(envioDe(op('manual'))).toEqual({
+      texto: 'Envío manual',
+      tone: 'neutral',
+      titulo: 'Envío: costo cargado a mano, es el de todo el envío',
+    });
   });
 
   it('says nothing for an order without a shipment source', () => {

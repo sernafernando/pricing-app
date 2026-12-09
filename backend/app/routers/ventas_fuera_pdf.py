@@ -530,6 +530,7 @@ class LineaListadoResponse(SellOutListado):
             "estimado_localidad",
             "pendiente",
             "desconocido",
+            "manual",
         ]
     ] = None
 

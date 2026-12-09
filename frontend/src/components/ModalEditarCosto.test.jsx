@@ -124,6 +124,8 @@ describe('ModalEditarCosto (restored, vpf-operaciones S4)', () => {
       expect(screen.getByTestId('costo-guardado-preview')).toHaveTextContent(/^Se guarda \$ 10\.000,00$/);
       expect(screen.getByText('Costo Total:').parentElement).toHaveTextContent('$ 10.000');
       expect(screen.getByText('Ganancia:').parentElement).toHaveTextContent('$ 2.000');
+      expect(screen.queryByText(/Costo D x 1,065/)).not.toBeInTheDocument();
+      expect(screen.getByText(/es un envío: va sin Costo D/)).toBeInTheDocument();
     });
 
     it('typing 7.2 -> 10720 saved, Costo D 11.416,80', async () => {

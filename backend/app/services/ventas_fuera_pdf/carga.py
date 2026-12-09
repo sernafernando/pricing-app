@@ -353,7 +353,6 @@ def _crear_operaciones(
         )
     db.add_all(operaciones)
     aplicados, revisar = aplicar_en_carga(db, detallada.empresa, por_doc)
-    db.flush()
     # The TN shipping lines store their shipment's cost (`envios`), once the manual costs are applied; a resolver
     # failure never blocks the load.
     db.flush()

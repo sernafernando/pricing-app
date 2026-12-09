@@ -318,10 +318,9 @@ def guardar(
     aplicar(db, linea, override, _resolucion(db, linea))
     _auditar_costo(db, linea, antes, _foto_costo(linea, override), usuario_id, motivo)
     otras = _recordar(db, linea, override.item_id, usuario_id) if recordar_mapeo else []
-    if override.costo_unitario is None:
-        costear_sin_bloquear(db, [linea, *otras], "fix")
-    else:
-        costear_sin_bloquear(db, otras, "fix")
+    # Always the line's document too: a manual cost on a shipping line is its shipment's cost, so the other shipping
+    # lines go to 0 (`costear_envios` never writes the manual line itself).
+    costear_sin_bloquear(db, [linea, *otras], "fix")
     db.commit()
     return linea
 
@@ -420,5 +419,6 @@ def confirmar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str]
     _tomar_snapshot(override, linea)
     aplicar(db, linea, override, _resolucion(db, linea))
     _auditar_costo(db, linea, antes, _foto_costo(linea, override), usuario_id, motivo)
+    costear_sin_bloquear(db, [linea], "fix confirmed")  # one cost per shipment, as in `guardar`
     db.commit()
     return linea
