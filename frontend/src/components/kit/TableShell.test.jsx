@@ -112,7 +112,7 @@ describe('column sizing (fill, resizable)', () => {
   });
 
   it('makes a table of plain px columns exactly their sum, and narrower when the last column is narrowed', () => {
-    const PLAIN = SIZED.map(({ fill, ...column }) => ({ ...column, resizable: true }));
+    const PLAIN = SIZED.map((column) => ({ ...column, fill: false, resizable: true }));
     const { container, rerender } = renderShell({ columns: PLAIN, onColumnResize: vi.fn() });
     expect(container.querySelector('table').style.width).toBe('480px');
     rerender(
