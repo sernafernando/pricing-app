@@ -1,11 +1,15 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useDebounce } from './useDebounce';
+import {
+  INGRESO_DIAS_DEFAULT, INGRESO_TIPOS, ingresoParams, leerIngresoDias,
+} from '../components/exportFilterParams';
 
 // The URL params of Tienda's filters: what a link carries and what a preset of the new view keeps (vista `tienda`).
 export const TIENDA_PRESET_PARAMS = [
   'search', 'stock', 'precio', 'marcas', 'subcats', 'pms', 'rebate', 'oferta', 'webtransf', 'tiendanube',
-  'mkclasica', 'mkrebate', 'mkoferta', 'mkwebtransf', 'outofcards', 'mla', 'estado_mla', 'nuevos', 'colores',
+  'mkclasica', 'mkrebate', 'mkoferta', 'mkwebtransf', 'outofcards', 'mla', 'estado_mla', 'nuevos', 'ingreso', 'ingreso_dias',
+  'colores',
   'audit_usuarios', 'audit_tipos', 'audit_desde', 'audit_hasta',
 ];
 
@@ -43,6 +47,8 @@ function filtrosDeParams(get) {
     filtroMLA: get('mla') || null,
     filtroEstadoMLA: get('estado_mla') || null,
     filtroNuevos: get('nuevos') || null,
+    filtroIngreso: INGRESO_TIPOS.includes(get('ingreso')) ? get('ingreso') : null,
+    ingresoDias: get('ingreso_dias') ? leerIngresoDias(get('ingreso_dias')) : INGRESO_DIAS_DEFAULT,
     coloresSeleccionados: lista(get('colores')),
     filtrosAuditoria: {
       usuarios: lista(get('audit_usuarios')),
@@ -92,6 +98,9 @@ export function useTiendaFilters() {
   const [filtroMLA, setFiltroMLA] = useState(null);
   const [filtroEstadoMLA, setFiltroEstadoMLA] = useState(null);
   const [filtroNuevos, setFiltroNuevos] = useState(null);
+  // Ingresos (D3d): 'nuevos' (first stock ever arrived) | 'reingresos' (back from 0), within the last ingresoDias days.
+  const [filtroIngreso, setFiltroIngreso] = useState(null);
+  const [ingresoDias, setIngresoDias] = useState(INGRESO_DIAS_DEFAULT);
   
   // Filtros de markup
   const [filtroMarkupClasica, setFiltroMarkupClasica] = useState(null);
@@ -140,6 +149,8 @@ export function useTiendaFilters() {
     filtroMLA,
     filtroEstadoMLA,
     filtroNuevos,
+    filtroIngreso,
+    ingresoDias,
     coloresSeleccionados,
     filtrosAuditoria
   ]);
@@ -164,6 +175,8 @@ export function useTiendaFilters() {
     setFiltroMLA(f.filtroMLA);
     setFiltroEstadoMLA(f.filtroEstadoMLA);
     setFiltroNuevos(f.filtroNuevos);
+    setFiltroIngreso(f.filtroIngreso);
+    setIngresoDias(f.ingresoDias);
     setColoresSeleccionados(f.coloresSeleccionados);
     setFiltrosAuditoria(f.filtrosAuditoria);
   };
@@ -200,6 +213,9 @@ export function useTiendaFilters() {
     if (filtroMLA) params.set('mla', filtroMLA);
     if (filtroEstadoMLA) params.set('estado_mla', filtroEstadoMLA);
     if (filtroNuevos) params.set('nuevos', filtroNuevos);
+    const ingreso = ingresoParams(filtroIngreso, ingresoDias);
+    if (ingreso.ingreso) params.set('ingreso', ingreso.ingreso);
+    if (ingreso.ingreso_dias) params.set('ingreso_dias', String(ingreso.ingreso_dias));
     if (coloresSeleccionados.length > 0) params.set('colores', coloresSeleccionados.join(','));
     if (filtrosAuditoria.usuarios.length > 0) params.set('audit_usuarios', filtrosAuditoria.usuarios.join(','));
     if (filtrosAuditoria.tipos_accion.length > 0) params.set('audit_tipos', filtrosAuditoria.tipos_accion.join(','));
@@ -234,6 +250,8 @@ export function useTiendaFilters() {
     setFiltroMLA(null);
     setFiltroEstadoMLA(null);
     setFiltroNuevos(null);
+    setFiltroIngreso(null);
+    setIngresoDias(INGRESO_DIAS_DEFAULT);
     setColoresSeleccionados([]);
     setSearchParams({}, { replace: true });
   };
@@ -292,6 +310,7 @@ export function useTiendaFilters() {
     if (filtroEstadoMLA === 'activa') params.estado_mla = 'activa';
     if (filtroEstadoMLA === 'pausada') params.estado_mla = 'pausada';
     if (filtroNuevos === 'ultimos_7_dias') params.nuevos_ultimos_7_dias = true;
+    Object.assign(params, ingresoParams(filtroIngreso, ingresoDias));
     if (coloresSeleccionados.length > 0) params.colores = coloresSeleccionados.join(',');
     if (pmsSeleccionados.length > 0) params.pms = pmsSeleccionados.join(',');
     
@@ -316,6 +335,8 @@ export function useTiendaFilters() {
     filtroMLA,
     filtroEstadoMLA,
     filtroNuevos,
+    filtroIngreso,
+    ingresoDias,
     filtroMarkupClasica,
     filtroMarkupRebate,
     filtroMarkupOferta,
@@ -339,6 +360,8 @@ export function useTiendaFilters() {
     setFiltroMLA,
     setFiltroEstadoMLA,
     setFiltroNuevos,
+    setFiltroIngreso,
+    setIngresoDias,
     setFiltroMarkupClasica,
     setFiltroMarkupRebate,
     setFiltroMarkupOferta,

@@ -229,6 +229,38 @@ class TestOperaciones:
         unknown = [ln for o in ops for ln in o["lineas"] if ln["codigo"] == "1210002613118"]
         assert unknown and all(ln["sin_producto"] and ln["item_id"] is None for ln in unknown)
 
+    def test_a_discount_line_has_no_cost_whatever_it_stores(self, engine: Engine) -> None:
+        """Owner 09/12: the Tienda Nube discount "no tiene costo técnicamente, lo que hace es bajar el valor de la
+        factura": a discount line (`ventas.DESCUENTOS_SIN_COSTO`) shows no cost, even the negative placeholder cost a line
+        loaded before #2483 still stores; a product line keeps its stored cost."""
+        _subir(_client(engine, {SUBIR}))
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO tb_item (comp_id, item_id, item_code, item_desc, cat_id) "
+                    "VALUES (1, 2954, '3551', 'Descuento pago tienda nube', 67)"
+                )
+            )
+            conn.execute(
+                text(
+                    "UPDATE ventas_fuera_operacion_lineas SET item_id = 2954, precio_costo = -750 "
+                    "WHERE renglon = 2 AND operacion_id = (SELECT id FROM ventas_fuera_operaciones WHERE numero = 17982)"
+                )
+            )
+        try:
+            response = _client(engine, {VER, TODOS, "ventas_fuera.ver_costo"}).get(
+                "/api/ventas-fuera-pdf/operaciones", params={**RANGO, "page_size": 200}
+            )
+        finally:
+            with engine.begin() as conn:
+                conn.execute(text("DELETE FROM tb_item WHERE item_id = 2954"))
+
+        assert response.status_code == 200, response.text
+        op = next(o for o in response.json() if o["numero"] == 17982)
+        producto, descuento = op["lineas"]
+        assert (descuento["precio_costo"], descuento["precio_costo_pp"]) == (None, None)
+        assert producto["precio_costo"] is not None
+
 
 class TestPaginacion:
     def test_an_inverted_range_is_refused_with_422(self, engine: Engine) -> None:

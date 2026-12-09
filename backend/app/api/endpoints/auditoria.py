@@ -146,6 +146,8 @@ class AuditoriaGeneralResponse(BaseModel):
     productos_afectados: Optional[int]
     comentario: Optional[str]
     fecha: datetime
+    entidad_tipo: Optional[str] = None  # an action about another entity (`ENTIDAD_POR_TIPO`): its kind and id
+    entidad_id: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -222,6 +224,8 @@ def listar_auditoria_general(
             productos_afectados=auditoria.productos_afectados,
             comentario=auditoria.comentario,
             fecha=auditoria.fecha,
+            entidad_tipo=auditoria.entidad_tipo,
+            entidad_id=auditoria.entidad_id,
         )
         for auditoria, usuario in results
     ]

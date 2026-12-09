@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { MessageCircle } from 'lucide-react';
 import api from '../services/api';
 import { useDebounce } from '../hooks/useDebounce';
@@ -23,7 +24,26 @@ export default function WhatsappBandeja() {
   const [lineas, setLineas] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(null);
-  const [elegido, setElegido] = useState(null);
+  // `?chat=<id>`: a link from elsewhere in Pricing (the Métricas por fuera Clientes ranking) opens that chat; one the
+  // user may not read says so, like any chat that cannot be opened.
+  // The link then leaves the address, so going back to the list and reloading does not open it again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [elegido, setElegido] = useState(() => {
+    const chat = searchParams.get('chat');
+    return chat && /^\d+$/.test(chat) ? Number(chat) : null;
+  });
+  const chatLink = searchParams.get('chat');
+  useEffect(() => {
+    if (chatLink === null) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('chat');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [chatLink, setSearchParams]);
   const [ahora] = useState(() => new Date());
   const [refresco, setRefresco] = useState(0); // bumped after a change in the customer panel
 

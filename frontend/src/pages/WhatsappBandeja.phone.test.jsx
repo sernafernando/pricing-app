@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
 
@@ -107,7 +108,7 @@ beforeEach(() => {
 });
 
 async function abrirChat(user) {
-  render(<WhatsappBandeja />);
+  render(<WhatsappBandeja />, { wrapper: MemoryRouter });
   await user.click(await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ }));
   return screen.findByRole('button', { name: /Electricidad Quiroga SRL · Carla Méndez/ });
 }
@@ -166,7 +167,7 @@ describe('WhatsappBandeja on a phone', () => {
       return Promise.reject(new Error(`${url} ${JSON.stringify(config)}`));
     });
     const user = userEvent.setup();
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await user.click(await screen.findByRole('button', { name: /5555-0718/ }));
     await user.click(await screen.findByRole('button', { name: /Sin cliente vinculado/ }));
     const buscar = within(screen.getByRole('dialog', { name: 'Cliente' })).getByRole('searchbox', { name: /Buscar cliente/ });
@@ -197,7 +198,7 @@ describe('WhatsappBandeja on a phone', () => {
       });
     });
     const user = userEvent.setup();
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await user.click(await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ }));
     expect(screen.getByRole('button', { name: 'Volver a los chats' })).toBeInTheDocument();
     rechazos.forEach((fallar) => fallar());

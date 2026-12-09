@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { useProductosFilters } from './useProductosFilters';
 
 function wrapper({ children }) {
@@ -185,6 +185,8 @@ describe('useProductosFilters — limpiarTodosFiltros clears every filter', () =
       result.current.setFiltroMLA('con_mla');
       result.current.setFiltroEstadoMLA('activa');
       result.current.setFiltroNuevos('ultimos_7_dias');
+      result.current.setFiltroIngreso('reingresos');
+      result.current.setIngresoDias(30);
       result.current.setFiltroPromoTipos(['DEAL']);
       result.current.setFiltroPromoEstado('aplicada');
       result.current.setMarcasSeleccionadas(['ACME']);
@@ -232,6 +234,8 @@ describe('useProductosFilters — after clearing, no filter reaches the API', ()
       result.current.setFiltroMLA('con_mla');
       result.current.setFiltroEstadoMLA('activa');
       result.current.setFiltroNuevos('ultimos_7_dias');
+      result.current.setFiltroIngreso('reingresos');
+      result.current.setIngresoDias(30);
       result.current.setFiltroTiendaOficial('2645');
       result.current.setFiltroPromoTipos(['DEAL']);
       result.current.setFiltroPromoEstado('aplicada');
@@ -419,5 +423,104 @@ describe('Productos page — the Filtros Avanzados panel delegates its reset', (
     expect(source).toContain('onClick={limpiarFiltrosAvanzados}');
     expect(source).not.toContain('setFiltroRebate(null);');
     expect(source).not.toContain('setFiltroPromoTipos([]);');
+  });
+});
+
+describe('useProductosFilters — Ingresos (nuevos ingresos / reingresos) filter', () => {
+  const useFiltersWithLocation = () => {
+    const filters = useProductosFilters();
+    const location = useLocation();
+    return { filters, search: location.search };
+  };
+
+  it('defaults to no filter and a 7-day period, and sends nothing', () => {
+    const { result } = renderHook(() => useProductosFilters(), { wrapper });
+    expect(result.current.filtroIngreso).toBeNull();
+    expect(result.current.ingresoDias).toBe(7);
+    const params = result.current.construirFiltrosParams();
+    expect(params.ingreso).toBeUndefined();
+    expect(params.ingreso_dias).toBeUndefined();
+  });
+
+  it('sends ingreso and omits ingreso_dias for the default 7 days', () => {
+    const { result } = renderHook(() => useProductosFilters(), { wrapper });
+    act(() => result.current.setFiltroIngreso('nuevos'));
+    const params = result.current.construirFiltrosParams();
+    expect(params.ingreso).toBe('nuevos');
+    expect(params.ingreso_dias).toBeUndefined();
+  });
+
+  it('sends ingreso_dias when another period is chosen', () => {
+    const { result } = renderHook(() => useProductosFilters(), { wrapper });
+    act(() => {
+      result.current.setFiltroIngreso('reingresos');
+      result.current.setIngresoDias(30);
+    });
+    expect(result.current.construirFiltrosParams()).toMatchObject({ ingreso: 'reingresos', ingreso_dias: 30 });
+  });
+
+  it('does not send the period alone, without a type', () => {
+    const { result } = renderHook(() => useProductosFilters(), { wrapper });
+    act(() => result.current.setIngresoDias(30));
+    expect(result.current.construirFiltrosParams().ingreso_dias).toBeUndefined();
+  });
+
+  it('writes ingreso and ingreso_dias to the URL, and omits ingreso_dias at 7', () => {
+    const { result } = renderHook(useFiltersWithLocation, { wrapper });
+    act(() => result.current.filters.setFiltroIngreso('nuevos'));
+    expect(new URLSearchParams(result.current.search).get('ingreso')).toBe('nuevos');
+    expect(new URLSearchParams(result.current.search).has('ingreso_dias')).toBe(false);
+
+    act(() => result.current.filters.setIngresoDias(60));
+    expect(new URLSearchParams(result.current.search).get('ingreso_dias')).toBe('60');
+  });
+
+  it('reads ingreso and ingreso_dias back from the URL', () => {
+    const { result } = renderHook(() => useProductosFilters(), {
+      wrapper: wrapperWithURL(['/?ingreso=reingresos&ingreso_dias=15']),
+    });
+    expect(result.current.filtroIngreso).toBe('reingresos');
+    expect(result.current.ingresoDias).toBe(15);
+    expect(result.current.construirFiltrosParams()).toMatchObject({ ingreso: 'reingresos', ingreso_dias: 15 });
+  });
+
+  it('ignores an unknown type or an out-of-range period in the URL', () => {
+    const { result } = renderHook(() => useProductosFilters(), {
+      wrapper: wrapperWithURL(['/?ingreso=todo&ingreso_dias=999']),
+    });
+    expect(result.current.filtroIngreso).toBeNull();
+    expect(result.current.ingresoDias).toBe(7);
+  });
+
+  it('Limpiar clears the type and puts the period back to 7', () => {
+    const { result } = renderHook(useFiltersWithLocation, { wrapper });
+    act(() => {
+      result.current.filters.setFiltroIngreso('reingresos');
+      result.current.filters.setIngresoDias(90);
+    });
+    act(() => result.current.filters.limpiarTodosFiltros());
+    expect(result.current.filters.filtroIngreso).toBeNull();
+    expect(result.current.filters.ingresoDias).toBe(7);
+    expect(result.current.search).toBe('');
+  });
+
+  it('the Filtros Avanzados reset clears it too', () => {
+    const { result } = renderHook(() => useProductosFilters(), { wrapper });
+    act(() => {
+      result.current.setFiltroIngreso('nuevos');
+      result.current.setIngresoDias(15);
+    });
+    act(() => result.current.limpiarFiltrosAvanzados());
+    expect(result.current.filtroIngreso).toBeNull();
+    expect(result.current.ingresoDias).toBe(7);
+  });
+
+  it('keeps the old ERP-creation filter working beside it (both are sent)', () => {
+    const { result } = renderHook(() => useProductosFilters(), { wrapper });
+    act(() => {
+      result.current.setFiltroNuevos('ultimos_7_dias');
+      result.current.setFiltroIngreso('nuevos');
+    });
+    expect(result.current.construirFiltrosParams()).toMatchObject({ nuevos_ultimos_7_dias: true, ingreso: 'nuevos' });
   });
 });

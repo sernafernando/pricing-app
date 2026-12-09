@@ -450,6 +450,8 @@ def test_dashboard_totals_follow_the_stored_cost(engine: Engine, db: Session, mo
     w.venta_ml(engine, A, datetime(2026, 10, 5, 15), cantidad=2)
     _cron(db)
     monkeypatch.setattr(dashboard_ml, "aplicar_filtro_marcas_pm", lambda query, *_: query)
+    # a user who may see the cost (without `ventas_ml.ver_rentabilidad` the totals come blank)
+    monkeypatch.setattr(dashboard_ml.PermisosService, "tiene_permiso", lambda *_: True)
 
     r = dashboard_ml.get_metricas_generales(
         fecha_desde="2026-10-01",

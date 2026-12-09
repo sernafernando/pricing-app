@@ -18,7 +18,8 @@ from app.models.offset_individual_consumo import OffsetIndividualConsumo
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
 from app.models.pricing_constants import PricingConstants
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.services.permisos_service import PermisosService
 from app.services.marcas_visibles import filter_visible_brands
 from app.services.ventas_fuera_gbp.borrado_en_gbp import metrica_presente
 from app.services.offset_resumen_service import (
@@ -26,7 +27,13 @@ from app.services.offset_resumen_service import (
     fetch_resumenes_individuales,
 )
 
-router = APIRouter()
+# Tienda Nube's Rentabilidad tab (`/dashboard-tienda-nube`): its screen's permission. Its cost, ganancia and markups
+# only with `ventas_tn.ver_ganancia`, blank otherwise (`_sin_costo`): MARKETING opens the tab without it
+# (metricas-vendedor-scope, 09/12).
+VER_DASHBOARD_TN = "ventas_tn.ver_dashboard"
+VER_GANANCIA_TN = "ventas_tn.ver_ganancia"
+router = APIRouter(dependencies=[Depends(require_permiso(VER_DASHBOARD_TN))])
+_CIFRAS_DE_COSTO = ("costo_total", "ganancia", "markup_promedio", "ganancia_con_offset", "markup_con_offset")
 
 
 def get_comision_tienda_nube(db: Session, fecha: date = None) -> float:
@@ -78,12 +85,12 @@ class DesgloseOffset(BaseModel):
 
 
 class DesgloseMarca(BaseModel):
-    """Desglose por marca dentro de una card"""
+    """Desglose por marca dentro de una card (ganancia y markup None sin `ventas_tn.ver_ganancia`)"""
 
     marca: str
     monto_venta: float
-    ganancia: float
-    markup_promedio: float
+    ganancia: Optional[float]
+    markup_promedio: Optional[float]
 
 
 class CardRentabilidad(BaseModel):
@@ -116,6 +123,14 @@ class RentabilidadResponse(BaseModel):
     cards: List[CardRentabilidad]
     totales: CardRentabilidad
     filtros_aplicados: dict
+
+
+def _sin_costo(card: CardRentabilidad) -> CardRentabilidad:
+    """`card` without its cost, ganancia and markups, its brand breakdown's included."""
+    desglose = card.desglose_marcas and [
+        marca.model_copy(update={"ganancia": None, "markup_promedio": None}) for marca in card.desglose_marcas
+    ]
+    return card.model_copy(update={**dict.fromkeys(_CIFRAS_DE_COSTO), "desglose_marcas": desglose})
 
 
 # ============================================================================
@@ -908,6 +923,10 @@ def obtener_rentabilidad_tienda_nube(
         markup_con_offset=total_markup_con_offset,
         desglose_offsets=list(desglose_agrupado.values()) if desglose_agrupado else None,
     )
+
+    if not PermisosService(db).tiene_permiso(current_user, VER_GANANCIA_TN):
+        cards = [_sin_costo(card) for card in cards]
+        totales = _sin_costo(totales)
 
     return RentabilidadResponse(
         cards=cards,

@@ -22,7 +22,7 @@ from sqlalchemy import and_, exists, false, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappAccesoCliente, WhatsappChat, WhatsappPhone
 from app.services.cliente_contacto import ContactoError, cliente_existente
@@ -185,7 +185,7 @@ def otorgar(
         raise ContactoError("Ese usuario ya tiene acceso a ese cliente en esa línea", status=409) from error
     db.add(
         Auditoria(
-            item_id=cust_id,
+            **de_entidad(TipoAccion.WHATSAPP_ACCESO_OTORGADO, cust_id),
             usuario_id=usuario.id,
             tipo_accion=TipoAccion.WHATSAPP_ACCESO_OTORGADO,
             valores_anteriores=None,
@@ -220,7 +220,7 @@ def revocar(
     acceso.revocado_por = usuario.id
     db.add(
         Auditoria(
-            item_id=acceso.cust_id,
+            **de_entidad(TipoAccion.WHATSAPP_ACCESO_REVOCADO, acceso.cust_id),
             usuario_id=usuario.id,
             tipo_accion=TipoAccion.WHATSAPP_ACCESO_REVOCADO,
             valores_anteriores={"acceso_id": acceso.id, "usuario_id": acceso.usuario_id, "phone_id": acceso.phone_id},
