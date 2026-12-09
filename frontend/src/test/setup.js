@@ -95,10 +95,6 @@ vi.mock('../services/api', () => ({
     deUsuario: vi.fn().mockRejectedValue({ response: { status: 403 } }),
     cambiarDeUsuario: vi.fn(),
   },
-  // The Mercado modal (Nubimetrics, PR4): the product's master never answers unless a test says so; the market is
-  // asked only on Buscar.
-  productoMaestroAPI: { leer: vi.fn(() => new Promise(() => {})) },
-  nubimetricsAPI: { mercado: vi.fn() },
   registerAuthFailureHandler: vi.fn(),
 }));
 
