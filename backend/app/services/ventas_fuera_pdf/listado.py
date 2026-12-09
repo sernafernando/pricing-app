@@ -42,6 +42,7 @@ from app.services.sell_in_out_ventas import MontosVenta, montos_por_venta, sumar
 from app.services.sell_out.resumen import ventas_esperando_base
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE
 from app.services.ventas_fuera_pdf.resolucion import causa_sin_producto
+from app.services.ventas_fuera_pdf.ventas import combo_desglosado
 
 OP = VentaFueraOperacion.__table__
 LN = VentaFueraOperacionLinea.__table__
@@ -145,7 +146,9 @@ def _agrupado(sell: _SellOut, lineas: list) -> tuple[Optional[MontosVenta], int]
 
 
 def _agregados(costo: str) -> Any:
-    """Per document: lines, units, sale, cost, Total Gauss, sin producto lines and sale, lines to review."""
+    """Per document: lines, units, sale, cost, Total Gauss, sin producto lines and sale, lines to review. A combo
+    whose document brings its breakdown is no sale (`combo_desglosado`): listed with its document, never in these
+    figures."""
     ars = LN.c.moneda == "ARS"
     counted = and_(ars, LN.c.precio_costo != 0)
     cost = LN.c.precio_costo * literal(_factor(costo))
@@ -162,6 +165,7 @@ def _agregados(costo: str) -> Any:
             func.sum(case((sin_producto, LN.c.precio), else_=0)).label("sin_producto_venta"),
             func.count().filter(LN.c.override_estado == "revisar").label("revisar_lineas"),
         )
+        .where(~combo_desglosado(LN))
         .group_by(LN.c.operacion_id)
         .subquery("vpf_agregados")
     )

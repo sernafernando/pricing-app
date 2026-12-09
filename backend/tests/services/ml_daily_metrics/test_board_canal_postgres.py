@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.database import get_db
+from app.models.combo_componente import ComboComponente
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.routers import ml_metricas
@@ -70,7 +71,12 @@ class Ln:
 @pytest.fixture(scope="module")
 def fuera_engine(board_pg_engine):
     """The board's tables plus #2291's operations tables and `productos_erp.iva` (the minimal copy lacks it)."""
-    tables = [VentaFueraPdfCarga.__table__, VentaFueraOperacion.__table__, VentaFueraOperacionLinea.__table__]
+    tables = [
+        VentaFueraPdfCarga.__table__,
+        VentaFueraOperacion.__table__,
+        VentaFueraOperacionLinea.__table__,
+        ComboComponente.__table__,
+    ]
     created = [t for t in tables if not sa_inspect(board_pg_engine).has_table(t.name)]
     for table in created:
         table.create(board_pg_engine)
@@ -732,6 +738,37 @@ def test_s2_nc_negative_document(client, db):
     assert _money(rows["Monitor Ejemplo 24"])[:3] == (0, 0.0, 0.0)
     assert _money(rows["Servicio Nc"])[:3] == (-1, -605.0, -100.0)
     assert body["kpis"]["venta_desconocida_lineas"] == 0
+
+
+@pytest.mark.parametrize("signo", ["", "-"])
+def test_combo_header_line_is_no_sold_unit(client, db, signo):
+    """Owner (Corallo bug): "figuran como una unidad vendida de cada uno pero sin precio en las métricas". GBP's
+    detailed report prints a combo as a line at price 0 (resolved by its article prefix to the combo) above its
+    components, which carry the price: a combo whose document brings its breakdown (owner L19) is no sale, Fc or Nc
+    (owner: "pero si es nc no debería figurar en las métricas igualmente")."""
+    _products(db)
+    pack = 503
+    db.execute(
+        text(
+            "INSERT INTO productos_erp (item_id, codigo, descripcion, marca, categoria, subcategoria_id, stock, iva)"
+            " VALUES (:i, '7790000000031X2', 'Pack X2 Monitor', 'MarcaUno', 'Cat', 1, 5, 21.0)"
+        ),
+        {"i": pack},
+    )
+    db.execute(text("INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (503, 501, 2)"))
+    header = Ln("0", "0", articulo="7790000000031X2 PACK X2 MONITOR", cantidad=f"{signo}1", item_id=pack)
+    _doc(
+        db,
+        date(2026, 9, 10),
+        f"{signo}2420",
+        [header, _monitor(f"{signo}2000", f"{signo}1600", cantidad=f"{signo}2")],
+        tipo="Nc" if signo else "Fc",
+    )
+
+    body = _get(client, canal="fuera", costo="costo")
+
+    units = -2 if signo else 2
+    assert [(r["product_item_id"], r["units"]) for r in body["rows"]] == [(MONITOR, units)]
 
 
 def test_s2_nc_alone_costo_d(client, db):

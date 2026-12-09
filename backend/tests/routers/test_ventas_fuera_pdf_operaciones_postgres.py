@@ -29,7 +29,7 @@ from typing import Iterator
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, event, text
+from sqlalchemy import Engine, event, select, text
 from sqlalchemy.orm import sessionmaker
 
 from app.api.deps import get_current_user
@@ -39,12 +39,15 @@ from app.models.tb_salesman import TBSalesman
 from app.routers import ventas_fuera_pdf
 from app.services.sell import queue
 from app.services.ventas_fuera_pdf import overrides
+from app.services.ventas_fuera_pdf.parser import ReporteDetallado
+from app.services.ventas_fuera_pdf.ventas import VENTAS_FUERA_OFFSETS_SQL, VentasPdf
 from tests.services.sell._schema import throwaway_schema
 from tests.services.ventas_fuera_pdf._mundo import (
     EMPRESA,
     STUBS,
     TABLAS,
     TRUNCATE,
+    componente,
     costo_erp,
     doc,
     linea,
@@ -392,6 +395,81 @@ class TestListado:
         for permisos in (set(), {SUBIR}, {GANANCIA}):
             response = _client(engine, permisos).get(f"{BASE}/operaciones/listado", params=RANGO)
             assert response.status_code == 403
+
+
+PACK = "7790000000031X2"  # an invented combo: 2 MONITOR
+
+
+class TestCabeceraCombo:
+    """Owner (Corallo bug): a combo pack showed "una unidad vendida ... pero sin precio" in Métricas and nothing to
+    cost in Operaciones. GBP's detailed report prints a combo as a line at price 0 above its priced components: a combo
+    whose document brings its breakdown (owner L19, `combo_desglosado`) is no sale: no units, no cost, never an
+    offsets / sell in / sell out sale. Owner: "pero si es nc no debería figurar en las métricas igualmente" -- the same
+    for a credit note."""
+
+    @staticmethod
+    def _mundo(engine: Engine, tipo: str = "Fc") -> ReporteDetallado:
+        with engine.begin() as conn:
+            producto(conn, 503, PACK, "Pack X2 Monitor Ejemplo")
+            componente(conn, 503, 501, "2")
+        s = "-" if tipo == "Nc" else ""
+        return reporte(
+            doc(
+                105,
+                [
+                    linea(None, f"{PACK} PACK X2 MONITOR EJEMPLO 24", f"{s}1", "0", "0"),
+                    linea(MONITOR, "MONITOR EJEMPLO 24", f"{s}2", f"{s}2000", f"{s}1600"),
+                ],
+                tipo=tipo,
+            )
+        )
+
+    @pytest.mark.parametrize("tipo, unidades", [("Fc", 2.0), ("Nc", -2.0)])
+    def test_the_header_line_adds_no_units_and_stays_listed(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch, tipo: str, unidades: float
+    ) -> None:
+        _subir(engine, monkeypatch, self._mundo(engine, tipo))
+
+        body = _listado(engine)
+
+        op = _op(body, 105)
+        assert [(ln["renglon"], ln["item_id"]) for ln in op["lineas"]] == [(1, 503), (2, 501)]
+        assert body["totales"]["unidades"] == unidades
+        signo = -1 if tipo == "Nc" else 1
+        # Only the component: Costo D = 1600 x 1.065 = 1704.
+        assert (op["venta"], op["costo"], op["total_gauss"]) == (signo * 2000.0, signo * 1704.0, signo * 296.0)
+        assert body["totales"]["lineas"] == 1
+
+    @pytest.mark.parametrize("tipo", ["Fc", "Nc"])
+    def test_the_header_line_is_no_sale_for_offsets_or_sell(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch, tipo: str
+    ) -> None:
+        _subir(engine, monkeypatch, self._mundo(engine, tipo))
+
+        with engine.connect() as conn:
+            sell = conn.execute(select(VentasPdf.item_id, VentasPdf.cantidad)).all()
+            offsets = conn.execute(text(f"SELECT item_id, cantidad FROM {VENTAS_FUERA_OFFSETS_SQL} v")).all()
+
+        cantidad = Decimal("-2") if tipo == "Nc" else Decimal("2")
+        assert [(i, Decimal(c)) for i, c in sell] == [(501, cantidad)]
+        assert [(i, Decimal(c)) for i, c in offsets] == [(501, cantidad)]
+
+    def test_a_combo_without_its_breakdown_still_counts(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Only a combo whose document brings its components is skipped: a combo sold on its own line is a sale."""
+        with engine.begin() as conn:
+            producto(conn, 503, PACK, "Pack X2 Monitor Ejemplo")
+            componente(conn, 503, 501, "2")
+        _subir(
+            engine,
+            monkeypatch,
+            reporte(doc(106, [linea(None, f"{PACK} PACK X2 MONITOR EJEMPLO 24", "1", "3000", "0")])),
+        )
+
+        body = _listado(engine)
+
+        assert body["totales"]["unidades"] == 1.0
+        with engine.connect() as conn:
+            assert conn.execute(select(VentasPdf.item_id)).scalars().all() == [503]
 
 
 class TestResumenSinProducto:
