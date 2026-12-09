@@ -87,6 +87,8 @@ Stock: el grupo **Stock** tiene tres columnas, **ERP** (el stock del producto vi
 
 Un stock ERP en 0 (o menos) se ve en rojo; al pasar el mouse dice "Sin stock ERP".
 
+En la vista **Producto**, junto al stock **ERP**, un producto con una orden de compra abierta muestra un recuadro verde **+N en OC**: las N unidades que todavía faltan entrar por esa orden. El número de stock no cambia (no las suma); al pasar el mouse dice «N unidades pendientes de ingresar por orden de compra abierta». Sirve para saber si algo que está en 0 va a ingresar.
+
 Columna **Tipo**: una etiqueta con el tipo de cada publicación (**Clásica**, **3 cuotas**, **6 cuotas**, **9 cuotas**, **12 cuotas**). Una Clásica con cuotas cofinanciadas por Mercado Libre dice **Clásica**; al pasar el mouse se aclara. Otros tipos muestran su nombre (por ejemplo, **Gratuita**).
 
 Bajo la columna **Precio** también se ve la lista ERP de esa publicación (**Clásica**, **3 Cuotas**, … o **PVP**), tomada de `publicaciones_ml` (no del tipo de listado de Mercado Libre).

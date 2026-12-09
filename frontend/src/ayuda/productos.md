@@ -37,6 +37,8 @@ Los markups (**Clásica**, **Rebate**, **Oferta**, **Web Transf.**, cuotas y **P
 
 En vista Normal también se ven **Precio Rebate**, **Mejor Oferta** y **Web Transf.**
 
+Junto al stock, un producto con una orden de compra abierta muestra un recuadro verde **+N en OC**: las N unidades que todavía faltan entrar por esa orden. El número de stock no cambia (no las suma); al pasar el mouse dice «N unidades pendientes de ingresar por orden de compra abierta». Sirve para saber si algo que está en 0 va a ingresar.
+
 Filtros avanzados (panel **Filtros Avanzados**): presencia (Rebate, Mejor Oferta, Web Transferencia, Tienda Nube, Out of Cards), markup (Clásica, Rebate, Oferta, Web Transf.), estado (MercadoLibre, Estado MLA, Promos, precios mayoristas, productos nuevos, Tienda Oficial) y marcado por color.
 
 **Contexto de markup (tacticals)** (en **Filtros Avanzados**) elige para qué tiendas se calculan los sell out de los tacticals en las líneas bajo el costo y en el markup **c/ SO** (el sell out sumado a la ganancia, sobre el costo SI; el sell in no se resta del costo, ya está dentro del costo SI, así que no hay markup «c/ sell in» aparte). **Todas (como hoy)** (marcado de entrada) usa todos los tacticals. Al destildarlo aparecen las tiendas oficiales; con una o varias tiendas, **Por fuera** o **Tienda Nube** tildados, entra un tactical si aplica a alguna de las elegidas. Mientras no elijas ninguna, dice «Elegí al menos una tienda o canal; mientras tanto se ve como Todas.» y se ve como **Todas**. No filtra el listado: cambia solo qué tacticals de sell out suman a esas líneas.

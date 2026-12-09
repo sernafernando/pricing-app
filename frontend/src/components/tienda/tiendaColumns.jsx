@@ -9,6 +9,7 @@ import {
 import { SugeridoCell } from './SugeridoCell';
 import { GremioCell } from './GremioCell';
 import { WebTransfCell } from './WebTransfCell';
+import { StockConOc } from '../StockOcChip';
 
 const CUOTAS = ['3', '6', '9', '12'];
 
@@ -100,7 +101,7 @@ export function buildTiendaColumns(ctx) {
     codigo,
     { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} ctx={ctx} /> },
     { key: 'marca', header: 'Marca', group: 'Producto', width: 100, sortable: true, render: (p) => p.marca },
-    { key: 'stock', header: 'Stock', group: 'Producto', width: 70, align: 'right', sortable: true, render: (p) => p.stock },
+    { key: 'stock', header: 'Stock', group: 'Producto', width: 70, align: 'right', sortable: true, render: (p) => <StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /> },
     price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110),
     price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
     price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} ctx={ctx} />, 140),

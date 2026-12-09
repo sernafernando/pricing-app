@@ -9,6 +9,7 @@ import { formatMoney } from '../../utils/formatMoney';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { getMarkupColor, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
 import styles from './TiendaTarjetas.module.css';
+import StockOcChip from '../StockOcChip';
 
 /** A price as the card shows it: the main value, its markup (`decimales` digits), its c/ SO and the manual mark. */
 const precio = (monto, markup, decimales, extra = {}) => ({ monto, markup, decimales, ...extra });
@@ -89,6 +90,7 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
                 <span className={styles.codigo}>{p.codigo}</span>
                 {p.marca && <span>{p.marca}</span>}
                 <span>Stock {p.stock ?? '—'}</span>
+                <StockOcChip ocPendiente={p.oc_pendiente} />
               </span>
               <span className={styles.descripcion}>{p.descripcion}</span>
               {precios.length > 0 && (
