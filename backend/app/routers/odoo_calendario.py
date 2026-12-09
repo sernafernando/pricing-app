@@ -1,0 +1,162 @@
+"""Calendar proxy: `/api/odoo/calendario` (study §8.3, tests §8.5).
+
+Every call goes to Odoo AS the logged-in person, with his own key: `get_odoo_cliente` builds the client from the
+session user only, and no request parameter can name whose key is used. Odoo's own rights and record rules decide
+what he sees and may do. All endpoints need `odoo.calendario_tareas`; seeing other users' events (`usuarios` other
+than oneself) also needs `odoo.ver_equipo`.
+
+`cust_id` / `ref` map to `pricing_cust_id` / `pricing_ref`, fields of the Odoo module `pricing_bridge_links` (§8.2)
+that may not be installed yet: they are sent to Odoo only when the request uses them, so every other call works
+before that module exists. Times are ISO with a timezone in and out (UTC out; the frontend shows Buenos Aires time).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
+from pydantic import AwareDatetime
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user, require_permiso
+from app.core.database import get_db
+from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
+from app.models.usuario import Usuario
+from app.schemas.odoo_calendario import EventoCalendarioCrear, EventoCalendarioEditar, EventoCalendarioOut
+from app.services.odoo import calendario as servicio
+from app.services.odoo.credenciales import PERMISO_USAR, OdooCliente, OdooSinAcceso, cliente_para
+from app.services.odoo.rpc import (
+    OdooCredencialesInvalidas,
+    OdooError,
+    OdooNoConfigurado,
+    OdooNoExiste,
+    OdooNoResponde,
+    OdooPermiso,
+    OdooValidacion,
+)
+from app.services.permisos_service import verificar_permiso
+
+router = APIRouter(prefix="/odoo/calendario", tags=["odoo-calendario"])
+
+PERMISO_EQUIPO = "odoo.ver_equipo"
+
+SIN_CLAVE = "No tenés una clave de Odoo activa."
+SIN_PERMISO_ODOO = "No tenés permiso en Odoo para eso."
+NO_EXISTE = "No existe en Odoo o no lo podés ver."
+NO_RESPONDE = "Odoo no responde, probá en un rato."
+CLAVE_RECHAZADA = "Odoo rechazó tu clave; pedí que la renueven."
+NO_CONFIGURADO = "Odoo no está configurado."
+ERROR_ODOO = "Odoo devolvió un error, probá en un rato."
+
+
+def get_odoo_cliente(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permiso(PERMISO_USAR)),
+) -> OdooCliente:
+    """The session user's own Odoo client (P1 `cliente_para`); 403 without a usable key, 503 if Odoo is off."""
+    try:
+        return cliente_para(db, current_user)
+    except OdooSinAcceso as error:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SIN_CLAVE) from error
+    except (SecretosNoConfigurados, SecretoIlegible) as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, NO_CONFIGURADO) from error
+
+
+@contextmanager
+def _errores_odoo() -> Iterator[None]:
+    """Odoo's typed errors -> HTTP (study §8.1). Only Odoo's own validation message reaches the person."""
+    try:
+        yield
+    except servicio.InvitadosSinCuenta as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+    except OdooPermiso as error:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SIN_PERMISO_ODOO) from error
+    except OdooNoExiste as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_EXISTE) from error
+    except OdooValidacion as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error.mensaje_odoo) from error
+    except OdooNoResponde as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, NO_RESPONDE) from error
+    except OdooCredencialesInvalidas as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, CLAVE_RECHAZADA) from error
+    except OdooNoConfigurado as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, NO_CONFIGURADO) from error
+    except OdooError as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, ERROR_ODOO) from error
+
+
+def _usuarios(texto: Optional[str]) -> Optional[list[int]]:
+    """`"1,2"` -> [1, 2]; 422 when it is not a list of ids."""
+    if texto is None:
+        return None
+    try:
+        return [int(parte) for parte in texto.split(",") if parte.strip()]
+    except ValueError as error:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "usuarios: lista de ids separados por coma"
+        ) from error
+
+
+@router.get("/eventos", response_model=List[EventoCalendarioOut])
+def listar_eventos(
+    desde: AwareDatetime = Query(..., description="ISO con zona horaria"),
+    hasta: AwareDatetime = Query(..., description="ISO con zona horaria"),
+    usuarios: Optional[str] = Query(None, description="usuario_ids separados por coma"),
+    cust_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+    cliente: OdooCliente = Depends(get_odoo_cliente),
+) -> List[EventoCalendarioOut]:
+    """Events overlapping [desde, hasta) that the person may see in Odoo (at most 500).
+
+    `usuarios` narrows to those users' events; naming anyone other than oneself needs `odoo.ver_equipo`, and Odoo
+    still hides other people's private events. `cust_id` narrows to events linked to that customer.
+    """
+    usuario_ids = _usuarios(usuarios)
+    if usuario_ids and any(u != current_user.id for u in usuario_ids):
+        if not verificar_permiso(db, current_user, PERMISO_EQUIPO):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {PERMISO_EQUIPO}")
+    with _errores_odoo():
+        return servicio.listar_eventos(db, cliente, desde, hasta, usuario_ids, cust_id)
+
+
+@router.post("/eventos", response_model=EventoCalendarioOut, status_code=status.HTTP_201_CREATED)
+def crear_evento(
+    datos: EventoCalendarioCrear,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+    cliente: OdooCliente = Depends(get_odoo_cliente),
+) -> EventoCalendarioOut:
+    """Creates an event as the person, who is always an attendee. Odoo sends no invitation mails (bell only in v1).
+
+    `invitados` are Pricing usuario_ids; any without an Odoo twin answers 422 naming them.
+    """
+    with _errores_odoo():
+        return servicio.crear_evento(db, cliente, datos)
+
+
+@router.patch("/eventos/{evento_id}", response_model=EventoCalendarioOut)
+def editar_evento(
+    datos: EventoCalendarioEditar,
+    evento_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+    cliente: OdooCliente = Depends(get_odoo_cliente),
+) -> EventoCalendarioOut:
+    """Changes only the fields sent (a drag sends only `inicio` and `fin`); Odoo decides whether the person may."""
+    with _errores_odoo():
+        return servicio.editar_evento(db, cliente, evento_id, datos)
+
+
+@router.delete("/eventos/{evento_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+def borrar_evento(
+    evento_id: int = Path(..., ge=1),
+    current_user: Usuario = Depends(get_current_user),
+    cliente: OdooCliente = Depends(get_odoo_cliente),
+) -> Response:
+    """Deletes the event; Odoo decides who may."""
+    with _errores_odoo():
+        servicio.borrar_evento(cliente, evento_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

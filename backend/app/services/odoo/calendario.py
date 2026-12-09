@@ -1,0 +1,293 @@
+"""The calendar proxy (study §8.3): Pricing's calendar screens read and write Odoo's `calendar.event` AS the logged-in
+person, with his own key (`OdooCliente` from P1). Odoo's own rights and record rules decide what he sees and may do;
+nothing here widens them.
+
+- Times: Odoo stores naive UTC strings "YYYY-MM-DD HH:MM:SS"; the API takes and returns timezone-aware datetimes
+  (the frontend shows them in America/Argentina/Buenos_Aires).
+- Descriptions: the API speaks plain text; Odoo stores HTML. Text going in is escaped (newlines become <br>), HTML
+  coming out is stripped back to text.
+- `pricing_cust_id` / `pricing_ref` come from the Odoo module `pricing_bridge_links` (§8.2), which may not be installed
+  yet: they are only named (fields, domain, values) when the request itself uses `cust_id` / `ref`, so everything
+  else works without that module.
+- Not in v1: recurrence rules and alarms (recurring events come back as their stored occurrences).
+"""
+
+from __future__ import annotations
+
+import html
+import re
+from datetime import datetime, timezone
+from typing import Any, Iterable, Optional, Sequence
+
+from sqlalchemy.orm import Session
+
+from app.models.odoo_credencial import OdooCredencial
+from app.schemas.odoo_calendario import (
+    EventoCalendarioCrear,
+    EventoCalendarioEditar,
+    EventoCalendarioOut,
+    InvitadoEvento,
+    PersonaEvento,
+)
+from app.services.odoo.credenciales import OdooCliente, partners_de, usuarios_de_partners
+from app.services.odoo.rpc import OdooNoExiste
+
+EVENTO = "calendar.event"
+ASISTENTE = "calendar.attendee"
+LIMITE = 500
+FORMATO_ODOO = "%Y-%m-%d %H:%M:%S"
+SIN_MAILS = {"no_mail_to_attendees": True}
+CAMPOS = [
+    "name",
+    "start",
+    "stop",
+    "allday",
+    "user_id",
+    "attendee_ids",
+    "location",
+    "description",
+    "privacy",
+    "recurrency",
+]
+CAMPOS_VINCULO = ["pricing_cust_id", "pricing_ref"]
+
+
+class InvitadosSinCuenta(ValueError):
+    """Some invited Pricing users have no Odoo twin to invite."""
+
+    def __init__(self, usuario_ids: Sequence[int]) -> None:
+        self.usuario_ids = sorted(usuario_ids)
+        super().__init__(f"Estos usuarios no tienen cuenta en Odoo: {', '.join(str(u) for u in self.usuario_ids)}.")
+
+
+# --- pure mapping -----------------------------------------------------------------------------------------------
+
+
+def a_odoo(momento: datetime) -> str:
+    """Aware datetime -> Odoo's naive UTC string."""
+    return momento.astimezone(timezone.utc).strftime(FORMATO_ODOO)
+
+
+def desde_odoo(valor: Any) -> Optional[datetime]:
+    """Odoo's naive UTC string (or False) -> aware UTC datetime (or None)."""
+    if not valor:
+        return None
+    return datetime.strptime(str(valor), FORMATO_ODOO).replace(tzinfo=timezone.utc)
+
+
+def texto_a_html(texto: str) -> str:
+    """Plain text -> HTML Odoo can store: escaped, newlines as <br>."""
+    return html.escape(texto).replace("\r\n", "\n").replace("\n", "<br>")
+
+
+_SALTOS = re.compile(r"<br\s*/?>|</p\s*>|</div\s*>|</li\s*>", re.IGNORECASE)
+_ETIQUETAS = re.compile(r"<[^>]+>")
+
+
+def html_a_texto(valor: Any) -> Optional[str]:
+    """Odoo's HTML (or False) -> plain text (or None)."""
+    if not valor:
+        return None
+    texto = html.unescape(_ETIQUETAS.sub("", _SALTOS.sub("\n", str(valor)))).strip()
+    return texto or None
+
+
+def _id_m2o(valor: Any) -> Optional[int]:
+    return int(valor[0]) if isinstance(valor, (list, tuple)) and valor else None
+
+
+def _nombre_m2o(valor: Any) -> Optional[str]:
+    return str(valor[1]) if isinstance(valor, (list, tuple)) and len(valor) > 1 else None
+
+
+def dominio_eventos(
+    desde: datetime, hasta: datetime, partner_ids: Optional[Sequence[int]], cust_id: Optional[int]
+) -> list:
+    """Events overlapping [desde, hasta), optionally of some attendees and/or linked to one customer."""
+    dominio: list = [("start", "<", a_odoo(hasta)), ("stop", ">", a_odoo(desde))]
+    if partner_ids is not None:
+        dominio.append(("partner_ids", "in", list(partner_ids)))
+    if cust_id is not None:
+        dominio.append(("pricing_cust_id", "=", cust_id))
+    return dominio
+
+
+def valores_evento(cambios: dict[str, Any], partner_ids: Optional[list[int]]) -> dict[str, Any]:
+    """The API's fields that were sent -> Odoo `calendar.event` values. `partner_ids` replaces the attendees."""
+    valores: dict[str, Any] = {}
+    if "nombre" in cambios:
+        valores["name"] = cambios["nombre"]
+    if "inicio" in cambios:
+        valores["start"] = a_odoo(cambios["inicio"])
+    if "fin" in cambios:
+        valores["stop"] = a_odoo(cambios["fin"])
+    if "todo_el_dia" in cambios:
+        valores["allday"] = bool(cambios["todo_el_dia"])
+    if "ubicacion" in cambios:
+        valores["location"] = cambios["ubicacion"] or False
+    if "descripcion" in cambios:
+        valores["description"] = texto_a_html(cambios["descripcion"]) if cambios["descripcion"] else False
+    if cambios.get("privado") is not None:
+        valores["privacy"] = "private" if cambios["privado"] else "public"
+    if "cust_id" in cambios:
+        valores["pricing_cust_id"] = cambios["cust_id"] if cambios["cust_id"] is not None else False
+    if "ref" in cambios:
+        valores["pricing_ref"] = cambios["ref"] or False
+    if partner_ids is not None:
+        valores["partner_ids"] = [(6, 0, partner_ids)]
+    return valores
+
+
+def _organizadores(db: Session, uids: Iterable[int]) -> dict[int, int]:
+    """Odoo res.users id -> Pricing usuario_id, for the organizers that are twins."""
+    uids = list(set(uids))
+    if not uids:
+        return {}
+    filas = (
+        db.query(OdooCredencial.odoo_user_id, OdooCredencial.usuario_id)
+        .filter(OdooCredencial.odoo_user_id.in_(uids))
+        .all()
+    )
+    return {uid: usuario_id for uid, usuario_id in filas}
+
+
+def filas_evento(
+    db: Session, mi_uid: int, eventos: list[dict], asistentes: list[dict], con_vinculo: bool
+) -> list[EventoCalendarioOut]:
+    """Odoo rows (events + their attendee rows) -> API rows, with twins shown as Pricing usuario_ids."""
+    por_id = {a["id"]: a for a in asistentes}
+    partners = [p for p in (_id_m2o(a.get("partner_id")) for a in asistentes) if p is not None]
+    usuario_de_partner = usuarios_de_partners(db, partners)
+    usuario_de_uid = _organizadores(db, [u for u in (_id_m2o(e.get("user_id")) for e in eventos) if u is not None])
+
+    filas: list[EventoCalendarioOut] = []
+    for evento in eventos:
+        uid = _id_m2o(evento.get("user_id"))
+        organizador = None
+        if uid is not None:
+            organizador = (
+                PersonaEvento(usuario_id=usuario_de_uid[uid])
+                if uid in usuario_de_uid
+                else PersonaEvento(nombre=_nombre_m2o(evento.get("user_id")))
+            )
+        invitados: list[InvitadoEvento] = []
+        for asistente_id in evento.get("attendee_ids") or []:
+            asistente = por_id.get(asistente_id)
+            if asistente is None:
+                continue
+            partner = _id_m2o(asistente.get("partner_id"))
+            estado = asistente.get("state") or None
+            if partner in usuario_de_partner:
+                invitados.append(InvitadoEvento(usuario_id=usuario_de_partner[partner], estado=estado))
+            else:
+                invitados.append(InvitadoEvento(nombre=_nombre_m2o(asistente.get("partner_id")), estado=estado))
+        filas.append(
+            EventoCalendarioOut(
+                id=evento["id"],
+                nombre=evento.get("name") or "",
+                inicio=desde_odoo(evento.get("start")),
+                fin=desde_odoo(evento.get("stop")),
+                todo_el_dia=bool(evento.get("allday")),
+                organizador=organizador,
+                invitados=invitados,
+                ubicacion=evento.get("location") or None,
+                descripcion=html_a_texto(evento.get("description")),
+                privado=evento.get("privacy") == "private",
+                recurrente=bool(evento.get("recurrency")),
+                cust_id=(evento.get("pricing_cust_id") or None) if con_vinculo else None,
+                ref=(evento.get("pricing_ref") or None) if con_vinculo else None,
+                puede_editar=uid is not None and uid == mi_uid,
+            )
+        )
+    return filas
+
+
+# --- Odoo calls -------------------------------------------------------------------------------------------------
+
+
+def _campos(con_vinculo: bool) -> list[str]:
+    return CAMPOS + CAMPOS_VINCULO if con_vinculo else list(CAMPOS)
+
+
+def _con_asistentes(
+    db: Session, cliente: OdooCliente, eventos: list[dict], con_vinculo: bool
+) -> list[EventoCalendarioOut]:
+    """Reads every attendee row of `eventos` in ONE extra call and maps the rows."""
+    ids = sorted({a for e in eventos for a in (e.get("attendee_ids") or [])})
+    asistentes = (
+        cliente.call(ASISTENTE, "search_read", [("id", "in", ids)], fields=["partner_id", "state"]) if ids else []
+    )
+    return filas_evento(db, cliente.uid, eventos, asistentes or [], con_vinculo)
+
+
+def _leer(db: Session, cliente: OdooCliente, evento_id: int, con_vinculo: bool) -> EventoCalendarioOut:
+    eventos = cliente.call(EVENTO, "read", [evento_id], fields=_campos(con_vinculo))
+    if not eventos:
+        raise OdooNoExiste(f"{EVENTO}.read", "missing")
+    return _con_asistentes(db, cliente, eventos, con_vinculo)[0]
+
+
+def _partners_invitados(db: Session, cliente: OdooCliente, invitados: Sequence[int]) -> list[int]:
+    """The person's own partner first, then each invited user's twin partner; refuses users without a twin."""
+    pedidos = list(dict.fromkeys(invitados))
+    mapa = partners_de(db, pedidos)
+    faltan = [u for u in pedidos if u not in mapa]
+    if faltan:
+        raise InvitadosSinCuenta(faltan)
+    partners: list[int] = [cliente.partner_id] if cliente.partner_id is not None else []
+    for usuario_id in pedidos:
+        if mapa[usuario_id] not in partners:
+            partners.append(mapa[usuario_id])
+    return partners
+
+
+def listar_eventos(
+    db: Session,
+    cliente: OdooCliente,
+    desde: datetime,
+    hasta: datetime,
+    usuario_ids: Optional[Sequence[int]] = None,
+    cust_id: Optional[int] = None,
+) -> list[EventoCalendarioOut]:
+    """Events between `desde` and `hasta` the person may see, optionally of some users (their twin partners)."""
+    partners = None
+    if usuario_ids is not None:
+        mapa = partners_de(db, usuario_ids)
+        partners = sorted(set(mapa.values()))
+    con_vinculo = cust_id is not None
+    eventos = cliente.call(
+        EVENTO,
+        "search_read",
+        dominio_eventos(desde, hasta, partners, cust_id),
+        fields=_campos(con_vinculo),
+        limit=LIMITE,
+        order="start asc",
+    )
+    return _con_asistentes(db, cliente, eventos or [], con_vinculo)
+
+
+def crear_evento(db: Session, cliente: OdooCliente, datos: EventoCalendarioCrear) -> EventoCalendarioOut:
+    """Creates the event with the person always invited; Odoo's invitation mails are off (bell only in v1)."""
+    cambios = datos.model_dump(exclude={"invitados"}, exclude_none=True)
+    valores = valores_evento(cambios, _partners_invitados(db, cliente, datos.invitados))
+    creado = cliente.call(EVENTO, "create", valores, context=SIN_MAILS)
+    evento_id = creado[0] if isinstance(creado, list) else creado
+    return _leer(db, cliente, int(evento_id), "cust_id" in cambios or "ref" in cambios)
+
+
+def editar_evento(
+    db: Session, cliente: OdooCliente, evento_id: int, datos: EventoCalendarioEditar
+) -> EventoCalendarioOut:
+    """Writes only the fields that were sent; a new `invitados` list replaces the attendees (the person stays)."""
+    cambios = datos.model_dump(exclude_unset=True)
+    invitados = cambios.pop("invitados", None)
+    partners = _partners_invitados(db, cliente, invitados) if invitados is not None else None
+    valores = valores_evento(cambios, partners)
+    if valores:
+        cliente.call(EVENTO, "write", [evento_id], valores, context=SIN_MAILS)
+    return _leer(db, cliente, evento_id, "cust_id" in cambios or "ref" in cambios)
+
+
+def borrar_evento(cliente: OdooCliente, evento_id: int) -> None:
+    """Deletes the event; Odoo decides whether the person may."""
+    cliente.call(EVENTO, "unlink", [evento_id])

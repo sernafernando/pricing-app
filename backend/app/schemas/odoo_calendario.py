@@ -1,0 +1,84 @@
+"""Calendar proxy schemas (study §8.3). Times are ISO with a timezone in and out.
+
+No schema or field name here contains "odoo": the P1 guard test treats such names as possible key leaks.
+"""
+
+from __future__ import annotations
+
+from typing import List, Optional
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+
+
+class PersonaEvento(BaseModel):
+    """The organizer: the Pricing user when he has an Odoo twin, otherwise Odoo's name."""
+
+    usuario_id: Optional[int] = None
+    nombre: Optional[str] = None
+
+
+class InvitadoEvento(PersonaEvento):
+    """An attendee and his answer (Odoo's `calendar.attendee.state`: needsAction, tentative, declined, accepted)."""
+
+    estado: Optional[str] = None
+
+
+class EventoCalendarioOut(BaseModel):
+    """One calendar event as the logged-in person sees it in Odoo."""
+
+    id: int
+    nombre: str
+    inicio: Optional[AwareDatetime] = None
+    fin: Optional[AwareDatetime] = None
+    todo_el_dia: bool = False
+    organizador: Optional[PersonaEvento] = None
+    invitados: List[InvitadoEvento] = Field(default_factory=list)
+    ubicacion: Optional[str] = None
+    descripcion: Optional[str] = None
+    privado: bool = False
+    recurrente: bool = False
+    cust_id: Optional[int] = None
+    ref: Optional[str] = None
+    puede_editar: bool = False
+
+
+class EventoCalendarioCrear(BaseModel):
+    """A new event. The person is always an attendee; `invitados` are Pricing usuario_ids with an Odoo twin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: str = Field(min_length=1, max_length=500)
+    inicio: AwareDatetime
+    fin: AwareDatetime
+    todo_el_dia: bool = False
+    invitados: List[int] = Field(default_factory=list)
+    ubicacion: Optional[str] = Field(None, max_length=500)
+    descripcion: Optional[str] = Field(None, max_length=20000, description="Plain text; stored as escaped HTML")
+    privado: Optional[bool] = None
+    cust_id: Optional[int] = None
+    ref: Optional[str] = Field(None, max_length=100)
+
+
+class EventoCalendarioEditar(BaseModel):
+    """A change to an event: only the fields sent are written (a drag sends only `inicio` and `fin`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: Optional[str] = Field(None, min_length=1, max_length=500)
+    inicio: Optional[AwareDatetime] = None
+    fin: Optional[AwareDatetime] = None
+    todo_el_dia: Optional[bool] = None
+    invitados: Optional[List[int]] = None
+    ubicacion: Optional[str] = Field(None, max_length=500)
+    descripcion: Optional[str] = Field(None, max_length=20000)
+    privado: Optional[bool] = None
+    cust_id: Optional[int] = None
+    ref: Optional[str] = Field(None, max_length=100)
+
+    @field_validator("nombre", "inicio", "fin", "todo_el_dia", "invitados", "privado", mode="after")
+    @classmethod
+    def _no_null(cls, valor: object) -> object:
+        """These fields can be left out, but not cleared."""
+        if valor is None:
+            raise ValueError("no puede ser null")
+        return valor

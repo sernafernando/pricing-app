@@ -1,0 +1,514 @@
+"""`/api/odoo/calendario` (study §8.3, tests §8.5): a calendar proxy acting in Odoo with each user's OWN key.
+
+Odoo is a fake JSON-RPC transport (no network) that records every call's (uid, key, model, method, args, kwargs);
+the real P1 `cliente_para` builds the client from the session user, so these tests also prove whose key is used.
+Every key here is INVENTED.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Iterator, Optional
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+
+from app.core.config import settings
+from app.core.security import create_access_token, get_password_hash
+from app.models.usuario import AuthProvider, RolUsuario, Usuario
+from app.services.odoo import rpc
+from app.services.odoo.credenciales import PERMISO_USAR, guardar_credencial
+from app.services.odoo.rpc import OdooRpc
+
+KEY_A = "odookey-AAAA-0123456789abcdef0123456789abcdef"
+KEY_B = "odookey-BBBB-fedcba9876543210fedcba9876543210"
+CLAVE = Fernet.generate_key().decode()
+VENCE = datetime.now(timezone.utc) + timedelta(days=90)
+BASE = "/api/odoo/calendario"
+RANGO = {"desde": "2026-12-01T00:00:00-03:00", "hasta": "2026-12-08T00:00:00-03:00"}
+CAMPOS = [
+    "name",
+    "start",
+    "stop",
+    "allday",
+    "user_id",
+    "attendee_ids",
+    "location",
+    "description",
+    "privacy",
+    "recurrency",
+]
+SIN_MAILS = {"context": {"no_mail_to_attendees": True}}
+EVENTO = {
+    "id": 7,
+    "name": "Visita cliente",
+    "start": "2026-12-02 13:00:00",
+    "stop": "2026-12-02 14:00:00",
+    "allday": False,
+    "user_id": [41, "Ana Odoo"],
+    "attendee_ids": [301, 302],
+    "location": "Oficina",
+    "description": "<p>Llevar <b>muestras</b><br>y precios &amp; lista</p>",
+    "privacy": "private",
+    "recurrency": False,
+}
+ASISTENTES = [
+    {"id": 301, "partner_id": [141, "Ana Odoo"], "state": "accepted"},
+    {"id": 302, "partner_id": [900, "Proveedor Externo"], "state": "needsAction"},
+]
+
+Llamada = tuple[int, str, str, str, list, dict]
+
+
+class FakeOdoo:
+    """Answers `/jsonrpc` per (model, method) and records every call."""
+
+    def __init__(self) -> None:
+        self.llamadas: list[Llamada] = []
+        self.resultados: dict[tuple[str, str], Any] = {
+            ("calendar.event", "search_read"): [EVENTO],
+            ("calendar.event", "read"): [EVENTO],
+            ("calendar.event", "create"): 7,
+            ("calendar.event", "write"): True,
+            ("calendar.event", "unlink"): True,
+            ("calendar.attendee", "search_read"): ASISTENTES,
+        }
+        self.error: Optional[tuple[str, str]] = None
+        self.http_status = 200
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        _db, uid, key, model, method, args, kwargs = payload["params"]["args"]
+        self.llamadas.append((uid, key, model, method, args, kwargs))
+        if self.http_status != 200:
+            return httpx.Response(self.http_status, text="down")
+        if self.error is not None:
+            nombre, mensaje = self.error
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": payload["id"],
+                    "error": {"message": "Odoo Server Error", "data": {"name": nombre, "message": mensaje}},
+                },
+            )
+        return httpx.Response(
+            200, json={"jsonrpc": "2.0", "id": payload["id"], "result": self.resultados[(model, method)]}
+        )
+
+    def de(self, model: str, method: str) -> list[Llamada]:
+        return [c for c in self.llamadas if c[2] == model and c[3] == method]
+
+
+@pytest.fixture
+def odoo(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOdoo]:
+    fake = FakeOdoo()
+    monkeypatch.setattr(settings, "ODOO_CREDENTIALS_KEYS", CLAVE)
+    cliente = OdooRpc("https://odoo.interno.test", "erp", transport=httpx.MockTransport(fake))
+    monkeypatch.setattr(rpc, "_cliente", cliente)
+    yield fake
+    cliente.close()
+
+
+def _usuario(db, rol, username: str) -> Usuario:
+    usuario = Usuario(
+        username=username,
+        email=f"{username}@example.com",
+        nombre=username,
+        password_hash=get_password_hash("x"),
+        rol=RolUsuario.VENTAS,
+        rol_id=rol.id,
+        auth_provider=AuthProvider.LOCAL,
+        activo=True,
+    )
+    db.add(usuario)
+    db.flush()
+    return usuario
+
+
+def _headers(usuario: Usuario) -> dict[str, str]:
+    return {"Authorization": f"Bearer {create_access_token(data={'sub': usuario.username})}"}
+
+
+@pytest.fixture
+def yo(db, active_user, rol_ventas, grant_permiso, odoo) -> Usuario:
+    """active_user with the permission and a key: Odoo uid 41, partner 141."""
+    grant_permiso(rol_ventas, PERMISO_USAR)
+    guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+    db.commit()
+    return active_user
+
+
+@pytest.fixture
+def colega(db, rol_ventas, odoo) -> Usuario:
+    """Another user of the same role with his own key: Odoo uid 42, partner 142."""
+    otro = _usuario(db, rol_ventas, "colega")
+    guardar_credencial(db, otro.id, 42, KEY_B, VENCE, odoo_partner_id=142)
+    db.commit()
+    return otro
+
+
+def _llamar(client, metodo: str, usuario: Usuario, ruta: str, **kwargs: Any) -> httpx.Response:
+    return client.request(metodo, f"{BASE}{ruta}", headers=_headers(usuario), **kwargs)
+
+
+ENDPOINTS: list[tuple[str, str, dict]] = [
+    ("GET", "/eventos", {"params": RANGO}),
+    (
+        "POST",
+        "/eventos",
+        {"json": {"nombre": "x", "inicio": "2026-12-02T10:00:00-03:00", "fin": "2026-12-02T11:00:00-03:00"}},
+    ),
+    ("PATCH", "/eventos/7", {"json": {"nombre": "y"}}),
+    ("DELETE", "/eventos/7", {}),
+]
+
+
+class TestAcceso:
+    @pytest.mark.parametrize(("metodo", "ruta", "kwargs"), ENDPOINTS)
+    def test_every_endpoint_is_403_without_the_permission(
+        self, client, db, active_user, odoo: FakeOdoo, metodo: str, ruta: str, kwargs: dict
+    ) -> None:
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+        db.commit()
+
+        respuesta = _llamar(client, metodo, active_user, ruta, **kwargs)
+
+        assert respuesta.status_code == 403
+        assert PERMISO_USAR in respuesta.text
+        assert odoo.llamadas == []
+
+    @pytest.mark.parametrize(("metodo", "ruta", "kwargs"), ENDPOINTS)
+    def test_every_endpoint_is_403_with_the_permission_but_no_key(
+        self, client, active_user, rol_ventas, grant_permiso, odoo: FakeOdoo, metodo: str, ruta: str, kwargs: dict
+    ) -> None:
+        grant_permiso(rol_ventas, PERMISO_USAR)
+
+        respuesta = _llamar(client, metodo, active_user, ruta, **kwargs)
+
+        assert respuesta.status_code == 403
+        assert respuesta.json()["error"]["message"] == "No tenés una clave de Odoo activa."
+        assert odoo.llamadas == []
+
+    def test_two_users_with_keys_each_act_with_only_their_own_uid_and_key(
+        self, client, yo, colega, odoo: FakeOdoo
+    ) -> None:
+        # colega shares rol_ventas, so he holds the permission too
+        assert _llamar(client, "GET", yo, "/eventos", params=RANGO).status_code == 200
+        llamadas_yo = list(odoo.llamadas)
+        odoo.llamadas.clear()
+
+        assert _llamar(client, "DELETE", colega, "/eventos/7").status_code == 204
+
+        assert {(c[0], c[1]) for c in llamadas_yo} == {(41, KEY_A)}
+        assert [(c[0], c[1]) for c in odoo.llamadas] == [(42, KEY_B)]
+
+    def test_no_query_or_body_parameter_can_name_whose_key_is_used(self, client, yo, colega, odoo: FakeOdoo) -> None:
+        params = {**RANGO, "usuario_id": colega.id, "uid": 42, "key": KEY_B}
+        assert _llamar(client, "GET", yo, "/eventos", params=params).status_code == 200
+        cuerpo = {
+            "nombre": "x",
+            "inicio": "2026-12-02T10:00:00-03:00",
+            "fin": "2026-12-02T11:00:00-03:00",
+            "usuario_id": colega.id,
+        }
+        assert _llamar(client, "POST", yo, "/eventos", json=cuerpo).status_code == 422
+        assert {(c[0], c[1]) for c in odoo.llamadas} == {(41, KEY_A)}
+
+
+class TestListar:
+    def test_range_domain_fields_limit_and_one_attendee_read(self, client, yo, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(client, "GET", yo, "/eventos", params=RANGO)
+
+        assert respuesta.status_code == 200
+        assert odoo.de("calendar.event", "search_read") == [
+            (
+                41,
+                KEY_A,
+                "calendar.event",
+                "search_read",
+                [[["start", "<", "2026-12-08 03:00:00"], ["stop", ">", "2026-12-01 03:00:00"]]],
+                {"fields": CAMPOS, "limit": 500, "order": "start asc"},
+            )
+        ]
+        assert odoo.de("calendar.attendee", "search_read") == [
+            (
+                41,
+                KEY_A,
+                "calendar.attendee",
+                "search_read",
+                [[["id", "in", [301, 302]]]],
+                {"fields": ["partner_id", "state"]},
+            )
+        ]
+        assert len(odoo.llamadas) == 2
+
+    def test_a_naive_range_is_refused(self, client, yo, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(
+            client, "GET", yo, "/eventos", params={"desde": "2026-12-01T00:00:00", "hasta": RANGO["hasta"]}
+        )
+
+        assert respuesta.status_code == 422
+        assert odoo.llamadas == []
+
+    def test_my_own_events_need_no_team_permission(self, client, yo, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(client, "GET", yo, "/eventos", params={**RANGO, "usuarios": str(yo.id)})
+
+        assert respuesta.status_code == 200
+        dominio = odoo.de("calendar.event", "search_read")[0][4][0]
+        assert dominio[2] == ["partner_ids", "in", [141]]
+
+    def test_another_users_events_are_403_without_ver_equipo(self, client, yo, colega, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(client, "GET", yo, "/eventos", params={**RANGO, "usuarios": f"{yo.id},{colega.id}"})
+
+        assert respuesta.status_code == 403
+        assert "odoo.ver_equipo" in respuesta.text
+        assert odoo.llamadas == []
+
+    def test_another_users_events_with_ver_equipo_filter_by_their_partners(
+        self, client, yo, colega, rol_ventas, grant_permiso, odoo: FakeOdoo
+    ) -> None:
+        grant_permiso(rol_ventas, "odoo.ver_equipo")
+
+        respuesta = _llamar(client, "GET", yo, "/eventos", params={**RANGO, "usuarios": f"{yo.id},{colega.id}"})
+
+        assert respuesta.status_code == 200
+        dominio = odoo.de("calendar.event", "search_read")[0][4][0]
+        assert dominio == [
+            ["start", "<", "2026-12-08 03:00:00"],
+            ["stop", ">", "2026-12-01 03:00:00"],
+            ["partner_ids", "in", [141, 142]],
+        ]
+        assert {(c[0], c[1]) for c in odoo.llamadas} == {(41, KEY_A)}
+
+    def test_cust_id_filters_and_reads_the_link_fields(self, client, yo, odoo: FakeOdoo) -> None:
+        odoo.resultados[("calendar.event", "search_read")] = [{**EVENTO, "pricing_cust_id": 555, "pricing_ref": "P-1"}]
+
+        respuesta = _llamar(client, "GET", yo, "/eventos", params={**RANGO, "cust_id": 555})
+
+        assert respuesta.status_code == 200
+        _, _, _, _, args, kwargs = odoo.de("calendar.event", "search_read")[0]
+        assert args[0][-1] == ["pricing_cust_id", "=", 555]
+        assert kwargs["fields"] == CAMPOS + ["pricing_cust_id", "pricing_ref"]
+        assert (respuesta.json()[0]["cust_id"], respuesta.json()[0]["ref"]) == (555, "P-1")
+
+    def test_without_cust_id_the_link_fields_are_never_named(self, client, yo, odoo: FakeOdoo) -> None:
+        _llamar(client, "GET", yo, "/eventos", params=RANGO)
+
+        assert "pricing" not in json.dumps([c[4:] for c in odoo.llamadas])
+
+    def test_the_row_maps_twins_to_usuario_ids_and_others_to_names(self, client, yo, colega, odoo: FakeOdoo) -> None:
+        odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTES + [
+            {"id": 303, "partner_id": [142, "Colega Odoo"], "state": "tentative"}
+        ]
+        odoo.resultados[("calendar.event", "search_read")] = [
+            {**EVENTO, "attendee_ids": [301, 302, 303]},
+            {**EVENTO, "id": 8, "user_id": [77, "Gerente Externo"], "attendee_ids": [], "privacy": "public"},
+        ]
+
+        filas = _llamar(client, "GET", yo, "/eventos", params=RANGO).json()
+
+        assert filas[0] == {
+            "id": 7,
+            "nombre": "Visita cliente",
+            "inicio": "2026-12-02T13:00:00Z",
+            "fin": "2026-12-02T14:00:00Z",
+            "todo_el_dia": False,
+            "organizador": {"usuario_id": yo.id, "nombre": None},
+            "invitados": [
+                {"usuario_id": yo.id, "nombre": None, "estado": "accepted"},
+                {"usuario_id": None, "nombre": "Proveedor Externo", "estado": "needsAction"},
+                {"usuario_id": colega.id, "nombre": None, "estado": "tentative"},
+            ],
+            "ubicacion": "Oficina",
+            "descripcion": "Llevar muestras\ny precios & lista",
+            "privado": True,
+            "recurrente": False,
+            "cust_id": None,
+            "ref": None,
+            "puede_editar": True,
+        }
+        assert filas[1]["organizador"] == {"usuario_id": None, "nombre": "Gerente Externo"}
+        assert (filas[1]["puede_editar"], filas[1]["privado"], filas[1]["invitados"]) == (False, False, [])
+
+
+class TestEscribir:
+    def test_create_invites_me_always_turns_mails_off_and_escapes_the_description(
+        self, client, yo, colega, odoo: FakeOdoo
+    ) -> None:
+        cuerpo = {
+            "nombre": "Reunión",
+            "inicio": "2026-12-02T10:00:00-03:00",
+            "fin": "2026-12-02T11:30:00-03:00",
+            "todo_el_dia": False,
+            "invitados": [colega.id],
+            "ubicacion": "Sala 1",
+            "descripcion": "Traer <lista>\n& precios",
+            "privado": True,
+        }
+
+        respuesta = _llamar(client, "POST", yo, "/eventos", json=cuerpo)
+
+        assert respuesta.status_code == 201
+        assert odoo.de("calendar.event", "create") == [
+            (
+                41,
+                KEY_A,
+                "calendar.event",
+                "create",
+                [
+                    {
+                        "name": "Reunión",
+                        "start": "2026-12-02 13:00:00",
+                        "stop": "2026-12-02 14:30:00",
+                        "allday": False,
+                        "location": "Sala 1",
+                        "description": "Traer &lt;lista&gt;<br>&amp; precios",
+                        "privacy": "private",
+                        "partner_ids": [[6, 0, [141, 142]]],
+                    }
+                ],
+                SIN_MAILS,
+            )
+        ]
+        assert odoo.de("calendar.event", "read") == [(41, KEY_A, "calendar.event", "read", [[7]], {"fields": CAMPOS})]
+        assert respuesta.json()["id"] == 7
+
+    def test_create_without_invitados_still_invites_me(self, client, yo, odoo: FakeOdoo) -> None:
+        cuerpo = {"nombre": "Solo", "inicio": "2026-12-02T10:00:00Z", "fin": "2026-12-02T11:00:00Z"}
+
+        assert _llamar(client, "POST", yo, "/eventos", json=cuerpo).status_code == 201
+
+        valores = odoo.de("calendar.event", "create")[0][4][0]
+        assert valores["partner_ids"] == [[6, 0, [141]]]
+        assert "pricing_cust_id" not in valores and "description" not in valores and "privacy" not in valores
+
+    def test_create_with_cust_id_and_ref_writes_and_reads_the_link_fields(self, client, yo, odoo: FakeOdoo) -> None:
+        cuerpo = {
+            "nombre": "Pedido",
+            "inicio": "2026-12-02T10:00:00Z",
+            "fin": "2026-12-02T11:00:00Z",
+            "cust_id": 555,
+            "ref": "P-1",
+        }
+
+        assert _llamar(client, "POST", yo, "/eventos", json=cuerpo).status_code == 201
+
+        valores = odoo.de("calendar.event", "create")[0][4][0]
+        assert (valores["pricing_cust_id"], valores["pricing_ref"]) == (555, "P-1")
+        assert odoo.de("calendar.event", "read")[0][5] == {"fields": CAMPOS + ["pricing_cust_id", "pricing_ref"]}
+
+    def test_inviting_users_without_a_twin_is_422_naming_them(self, client, yo, colega, odoo: FakeOdoo) -> None:
+        cuerpo = {
+            "nombre": "x",
+            "inicio": "2026-12-02T10:00:00Z",
+            "fin": "2026-12-02T11:00:00Z",
+            "invitados": [colega.id, 9001, 9002],
+        }
+
+        respuesta = _llamar(client, "POST", yo, "/eventos", json=cuerpo)
+
+        assert respuesta.status_code == 422
+        assert respuesta.json()["error"]["message"] == "Estos usuarios no tienen cuenta en Odoo: 9001, 9002."
+        assert odoo.llamadas == []
+
+    def test_a_drag_writes_only_start_and_stop(self, client, yo, odoo: FakeOdoo) -> None:
+        cuerpo = {"inicio": "2026-12-03T09:00:00-03:00", "fin": "2026-12-03T10:00:00-03:00"}
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json=cuerpo)
+
+        assert respuesta.status_code == 200
+        assert odoo.de("calendar.event", "write") == [
+            (
+                41,
+                KEY_A,
+                "calendar.event",
+                "write",
+                [[7], {"start": "2026-12-03 12:00:00", "stop": "2026-12-03 13:00:00"}],
+                SIN_MAILS,
+            )
+        ]
+        assert respuesta.json()["nombre"] == "Visita cliente"
+
+    def test_patch_invitados_replaces_attendees_keeping_me(self, client, yo, colega, odoo: FakeOdoo) -> None:
+        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": [colega.id]}).status_code == 200
+
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 142]]]}]
+
+    def test_patch_cannot_clear_the_name_or_the_times(self, client, yo, odoo: FakeOdoo) -> None:
+        for cuerpo in ({"nombre": None}, {"inicio": None}, {"nombre": ""}):
+            assert _llamar(client, "PATCH", yo, "/eventos/7", json=cuerpo).status_code == 422
+        assert odoo.llamadas == []
+
+    def test_delete_unlinks_and_answers_204(self, client, yo, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(client, "DELETE", yo, "/eventos/7")
+
+        assert respuesta.status_code == 204
+        assert respuesta.content == b""
+        assert odoo.llamadas == [(41, KEY_A, "calendar.event", "unlink", [[7]], {})]
+
+
+class TestErrores:
+    @pytest.mark.parametrize(
+        ("nombre", "estado", "mensaje"),
+        [
+            ("odoo.exceptions.AccessError", 403, "No tenés permiso en Odoo para eso."),
+            ("odoo.exceptions.MissingError", 404, "No existe en Odoo o no lo podés ver."),
+            ("odoo.exceptions.ValidationError", 422, "La fecha de fin es anterior al inicio"),
+            ("odoo.exceptions.UserError", 422, "La fecha de fin es anterior al inicio"),
+            ("odoo.exceptions.AccessDenied", 503, "Odoo rechazó tu clave; pedí que la renueven."),
+            ("builtins.KeyError", 503, "Odoo devolvió un error, probá en un rato."),
+        ],
+    )
+    @pytest.mark.parametrize(("metodo", "ruta", "kwargs"), ENDPOINTS)
+    def test_odoo_errors_map_to_http(
+        self,
+        client,
+        yo,
+        odoo: FakeOdoo,
+        nombre: str,
+        estado: int,
+        mensaje: str,
+        metodo: str,
+        ruta: str,
+        kwargs: dict,
+    ) -> None:
+        odoo.error = (nombre, mensaje if estado == 422 else "x")
+
+        respuesta = _llamar(client, metodo, yo, ruta, **kwargs)
+
+        assert respuesta.status_code == estado
+        assert respuesta.json()["error"]["message"] == mensaje
+
+    def test_odoo_down_is_503(self, client, yo, odoo: FakeOdoo) -> None:
+        odoo.http_status = 502
+
+        respuesta = _llamar(client, "GET", yo, "/eventos", params=RANGO)
+
+        assert respuesta.status_code == 503
+        assert respuesta.json()["error"]["message"] == "Odoo no responde, probá en un rato."
+
+
+class TestSinClaveEnRespuestasNiLogs:
+    def test_no_response_and_no_log_record_carries_a_key(
+        self, client, yo, colega, odoo: FakeOdoo, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level(logging.DEBUG)
+        textos: list[str] = []
+        responder: list[Callable[[], None]] = [
+            lambda: None,
+            lambda: setattr(odoo, "error", ("odoo.exceptions.ValidationError", f"echo {KEY_A}")),
+            lambda: setattr(odoo, "error", ("odoo.exceptions.AccessDenied", "Access Denied")),
+            lambda: setattr(odoo, "http_status", 500),
+        ]
+        for preparar in responder:
+            preparar()
+            for metodo, ruta, kwargs in ENDPOINTS:
+                textos.append(_llamar(client, metodo, yo, ruta, **kwargs).text)
+
+        textos += [r.getMessage() for r in caplog.records] + [str(r.args) for r in caplog.records]
+        assert odoo.llamadas
+        assert all(KEY_A not in t and KEY_B not in t for t in textos)
