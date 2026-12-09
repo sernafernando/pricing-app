@@ -120,7 +120,7 @@ def escena(db):
     agus = WhatsappPhone(session="Vendedor_Prueba", label="Vendedor", sm_id=31, owner_usuario_id=1)
     db.add_all([general, agus])
     db.flush()
-    db.add(WhatsappFamiliar(phone_id=agus.id, numero=FAMILIAR, created_by=1))
+    db.add(WhatsappFamiliar(phone_id=agus.id, numero=FAMILIAR, created_by=1, duenio_usuario_id=1))
     db.commit()
 
     cliente = _ingerir(db, agus, CLIENTE, "false_c1", AHORA - 3 * H)
@@ -152,6 +152,27 @@ def test_the_owner_sees_his_familiar_chat_everywhere(db, escena):
     assert wb.chats_de_clientes(db, [100], DUENO, ahora=AHORA) == {100: e.familiar.id}
     otros = wb.chat(db, e.en_general.id, DUENO, ahora=AHORA)[1]
     assert e.familiar.id in [c.chat_id for c in otros]
+
+
+def test_a_new_line_owner_inherits_the_marks_hidden_and_the_old_owner_loses_them(db, escena):
+    """Orchestrator: "familiar marks are bound to the owner who made/received them; when a line's owner changes,
+    existing familiar chats stay hidden from EVERYONE (new owner included) until the new owner re-marks/unmarks;
+    config can never read them." Whoever becomes the owner (a config user appointing himself included) sees nothing."""
+    e = escena
+    e.agus.owner_usuario_id, e.agus.owner_asignado_por = 2, 2
+    db.commit()
+    for lector in (Lector(usuario_id=2, sm_id=None, todas_lineas=True), DUENO):
+        assert e.familiar.id not in _lista(db, lector)[0]
+        with pytest.raises(ContactoError) as error:
+            wb.chat(db, e.familiar.id, lector, ahora=AHORA)
+        assert error.value.status == 404
+
+
+def test_an_unbound_mark_is_hidden_even_from_the_line_owner(db, escena):
+    """A mark bound to nobody (a pre-load on a line without an owner) is inherited by whoever owns the line later."""
+    db.query(WhatsappFamiliar).update({WhatsappFamiliar.duenio_usuario_id: None})
+    db.commit()
+    assert escena.familiar.id not in _lista(db, DUENO)[0]
 
 
 @pytest.mark.parametrize("lector", NO_DUENOS, ids=["admin", "ver_todas_lineas", "grant", "mismo_sm_id"])

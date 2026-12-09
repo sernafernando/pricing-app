@@ -32,7 +32,11 @@ def linea(db, active_user, rol_ventas, grant_permiso):
             phone_id=phone.id, chat_key=numero, jid=f"{numero}@c.us", peer_phone=numero, is_group=False
         )
         db.add(chats[clave])
-    db.add(WhatsappFamiliar(phone_id=propia.id, numero=FAMILIAR, created_by=active_user.id))
+    db.add(
+        WhatsappFamiliar(
+            phone_id=propia.id, numero=FAMILIAR, created_by=active_user.id, duenio_usuario_id=active_user.id
+        )
+    )
     db.commit()
     return propia, chats
 
