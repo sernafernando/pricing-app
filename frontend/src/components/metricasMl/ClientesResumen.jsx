@@ -41,20 +41,24 @@ const DEFAULT_VISIBLE = ['vendedores', 'unidades', 'venta', 'compras', 'ticket',
 // The customer's GBP code as a number (company 1 `cust_id`); a customer known only by name has none.
 const custId = (codigo) => (codigo && /^\d+$/.test(codigo.trim()) ? Number(codigo) : null);
 
+// What the ranking can be by (Daniela D1: "por unidades netas de devoluciones o por importe sin IVA").
+const RANKING_POR = ['venta', 'unidades'];
+
 /**
- * The ranking (metricas-fuera-ranking-clientes L1): each customer's position by the Venta shown (with or without VAT,
- * highest first, ties by name) and its share of the total, so both stay put while the table is sorted by another
- * column.
+ * The ranking (metricas-fuera-ranking-clientes L1, Daniela D1): each customer's position, highest first and ties by
+ * name, by the Venta shown (with or without VAT) or by its units net of returns (`por`: the last of the two the table
+ * was sorted by), and its share of the Venta total; both stay put while the table is sorted by another column.
  */
-function rankear(rows, conIva) {
-  const key = ventaKey(conIva);
-  const total = rows.reduce((sum, row) => sum + (row[key] ?? 0), 0);
+function rankear(rows, conIva, por) {
+  const venta = ventaKey(conIva);
+  const key = por === 'unidades' ? 'unidades' : venta;
+  const total = rows.reduce((sum, row) => sum + (row[venta] ?? 0), 0);
   const orden = [...rows].sort((a, b) => (b[key] ?? 0) - (a[key] ?? 0) || (a.nombre ?? '').localeCompare(b.nombre ?? ''));
   const puesto = new Map(orden.map((row, index) => [row.cliente, index + 1]));
   return rows.map((row) => ({
     ...row,
     posicion: puesto.get(row.cliente),
-    participacion: total ? ((row[key] ?? 0) / total) * 100 : null,
+    participacion: total ? ((row[venta] ?? 0) / total) * 100 : null,
   }));
 }
 
@@ -419,6 +423,7 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
   const [sort, setSort] = useState({ key: 'venta', dir: 'desc' });
+  const [rankingPor, setRankingPor] = useState('venta');
   const [visibles, setVisibles] = useState(DEFAULT_VISIBLE);
   const [abierto, setAbierto] = useState(null);
   // "Mis clientes" (usuario-vendedor S3): only those whose effective vendedor is the GBP vendedor linked to the user.
@@ -476,6 +481,7 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
     rankear(
       data.rows.map((row) => ({ ...row, key: row.cliente, chat_id: chats[custId(row.codigo)] ?? null })),
       conIva,
+      rankingPor,
     ),
     sort,
     todas,
@@ -502,8 +508,11 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
       ),
     }));
   const toggle = (key) => setVisibles((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
-  const onSort = (key) =>
+  const onSort = (key) => {
+    // Sorting by Venta or Unidades also says what the ranking is by; any other column keeps it.
+    if (RANKING_POR.includes(key)) setRankingPor(key);
     setSort((prev) => ({ key, dir: prev.key === key ? (prev.dir === 'desc' ? 'asc' : 'desc') : typeof data.rows[0]?.[key] === 'string' ? 'asc' : 'desc' }));
+  };
 
   return (
     <div className={styles.vista} data-clientes>

@@ -356,6 +356,26 @@ describe('ClientesResumen', () => {
     expect(within(screen.getByTitle('CLIENTE B').closest('tr')).getByLabelText('Puesto 1')).toBeInTheDocument();
   });
 
+  // Daniela D1: "de mayor a menor, por unidades netas de devoluciones o por importe sin IVA".
+  it('ranks by units net of returns once the table is sorted by Unidades, and keeps it when sorting by another column', async () => {
+    api.get.mockResolvedValueOnce({
+      data: { ...RESPUESTA, rows: [RESPUESTA.rows[0], { ...RESPUESTA.rows[1], unidades: 9 }] },
+    });
+    const user = userEvent.setup();
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+    await screen.findByRole('table', { name: 'Clientes' });
+    const fila = (nombre) => screen.getByTitle(nombre).closest('tr');
+    expect(within(fila('CLIENTE A')).getByLabelText('Puesto 1')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Unidades/ }));
+    expect(within(fila('CLIENTE B')).getByLabelText('Puesto 1')).toBeInTheDocument();
+    expect(within(fila('CLIENTE A')).getByLabelText('Puesto 2')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Sin comprar/ }));
+    expect(within(fila('CLIENTE B')).getByLabelText('Puesto 1')).toBeInTheDocument();
+    // Back to Venta: the ranking is by importe again.
+    await user.click(screen.getByRole('button', { name: /^Venta sin IVA/ }));
+    expect(within(fila('CLIENTE A')).getByLabelText('Puesto 1')).toBeInTheDocument();
+  });
+
   // L2: "y eso que linkee con el whatsapp, quiero que el pricing sea un sistema integral, que todo tenga que ver con todo."
   it("with whatsapp.ver, a customer with a chat links to it in the inbox; without one, no icon", async () => {
     perms.granted = ['whatsapp.ver'];
