@@ -109,6 +109,86 @@ class TipoAccion(str, enum.Enum):
     USUARIO_VENDEDOR_VINCULADO = "usuario_vendedor_vinculado"
 
 
+# `auditoria.item_id` is not always a product: these actions write the id of another entity there (a GBP customer, a
+# WhatsApp chat or internal number, a pricing user), so a product's history must never match them by id alone.
+TIPOS_DE_OTRA_ENTIDAD = frozenset(
+    {
+        TipoAccion.CLIENTE_CONTACTO_AGREGADO,
+        TipoAccion.CLIENTE_CONTACTO_BORRADO,
+        TipoAccion.LLAMADA_ESCUCHADA,
+        TipoAccion.CLIENTE_VENDEDOR_ASIGNADO,
+        TipoAccion.WHATSAPP_CHAT_ESTADO,
+        TipoAccion.WHATSAPP_INTERNO_AGREGADO,
+        TipoAccion.WHATSAPP_INTERNO_EDITADO,
+        TipoAccion.WHATSAPP_INTERNO_BORRADO,
+        TipoAccion.WHATSAPP_ACCESO_OTORGADO,
+        TipoAccion.WHATSAPP_ACCESO_REVOCADO,
+        TipoAccion.USUARIO_VENDEDOR_VINCULADO,
+    }
+)
+# The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.
+# Listed one by one, so a new action reads as nobody's product until it is classified here or above
+# (tests/routers/test_productos_auditoria.py fails while an action is in neither set).
+TIPOS_DE_PRODUCTO = frozenset(
+    {
+        TipoAccion.MODIFICAR_PRECIO_CLASICA,
+        TipoAccion.MODIFICAR_PRECIO_WEB,
+        TipoAccion.ACTIVAR_REBATE,
+        TipoAccion.DESACTIVAR_REBATE,
+        TipoAccion.MODIFICAR_PORCENTAJE_REBATE,
+        TipoAccion.MARCAR_OUT_OF_CARDS,
+        TipoAccion.DESMARCAR_OUT_OF_CARDS,
+        TipoAccion.ACTIVAR_WEB_TRANSFERENCIA,
+        TipoAccion.DESACTIVAR_WEB_TRANSFERENCIA,
+        TipoAccion.MODIFICACION_MASIVA,
+        TipoAccion.TN_DESPUBLICAR,
+        TipoAccion.TN_PUBLICAR,
+        TipoAccion.PXQ_PRECIO_PUBLICADO,
+        TipoAccion.ML_VINCULO_MANUAL,
+        TipoAccion.ML_VINCULO_SIN_PRODUCTO,
+        TipoAccion.ML_VINCULO_AUTOMATICO,
+        TipoAccion.SELL_IN_COMPRA_CREADA,
+        TipoAccion.SELL_IN_COMPRA_ANULADA,
+        TipoAccion.SELL_IN_COMPRA_REPARTIDA,
+        TipoAccion.SELL_IN_BONO_CREADO,
+        TipoAccion.SELL_IN_BONO_EDITADO,
+        TipoAccion.SELL_IN_BONO_ANULADO,
+        TipoAccion.SELL_IN_COMPRA_BONO_ACTUALIZADA,
+        TipoAccion.SELL_IN_MODO_CREADO,
+        TipoAccion.SELL_IN_MODO_POR_DEFECTO,
+        TipoAccion.SELL_OUT_CAMPANA_CREADA,
+        TipoAccion.SELL_OUT_CAMPANA_EDITADA,
+        TipoAccion.SELL_OUT_CAMPANA_ANULADA,
+        TipoAccion.SELL_OUT_CAMPANA_TC_DEFINIDO,
+        TipoAccion.SELL_OUT_CAMPANA_PROGRAMA,
+        TipoAccion.TACTICAL_CREADO,
+        TipoAccion.TACTICAL_ANULADO,
+        TipoAccion.TACTICAL_EDITADO,
+        TipoAccion.TACTICAL_APROBADO,
+        TipoAccion.TACTICAL_A_PENDIENTE,
+        TipoAccion.ML_ADS_APORTE_CREADO,
+        TipoAccion.ML_ADS_APORTE_EDITADO,
+        TipoAccion.ML_ADS_APORTE_BORRADO,
+        TipoAccion.ENVIO_PRODUCTO_ELECCION,
+        TipoAccion.GESTION_FULL_OVERRIDE,
+        TipoAccion.GESTION_FULL_PM_READY,
+        TipoAccion.GESTION_FULL_PM_UNLOCK,
+        TipoAccion.GESTION_FULL_LINE_ADD,
+        TipoAccion.GESTION_FULL_LINES_READY,
+        TipoAccion.GESTION_FULL_QTY_EXPORT,
+        TipoAccion.GESTION_FULL_INBOUND_SET,
+        TipoAccion.GESTION_FULL_LINES_REMOVE,
+        TipoAccion.GESTION_FULL_INBOUND_CLEAR,
+        TipoAccion.GESTION_FULL_EXPORTED,
+        TipoAccion.GESTION_FULL_LOCKED,
+        TipoAccion.GESTION_FULL_CAJA,
+        TipoAccion.GESTION_FULL_CAJA_IMPORT,
+        TipoAccion.GESTION_FULL_PLAN_RESET,
+        TipoAccion.VENTA_COSTO_EDITADO,
+    }
+)
+
+
 class Auditoria(Base):
     __tablename__ = "auditoria"
 
@@ -127,3 +207,8 @@ class Auditoria(Base):
 
     # Relación
     usuario = relationship("Usuario", back_populates="auditorias")
+
+
+def es_de_producto():
+    """SQL condition: the row's `item_id` is a product id (see TIPOS_DE_PRODUCTO)."""
+    return Auditoria.tipo_accion.in_(TIPOS_DE_PRODUCTO)
