@@ -108,7 +108,7 @@ Columnas: definidas por el selector de columnas (incluye métricas de ventas, ma
 
 Orden de columnas: en el selector de columnas, arrastrá el ícono de la izquierda de una columna para llevarla a cualquier lugar, también fuera de su grupo (por ejemplo **Costo** justo después del producto); al lado de cada columna, en gris, figura su grupo. Si un grupo queda partido, su título se repite arriba de cada parte. Con el teclado, **Espacio** levanta, las flechas mueven y **Espacio** suelta. La columna de producto queda siempre primera y fija. **Restablecer** vuelve al orden, las columnas y los anchos originales.
 
-Ancho de columnas: pasá el mouse por el borde derecho del título de una columna y arrastralo; con el teclado, tabulá hasta ese borde y usá **←** y **→**. Doble clic en el borde la devuelve a su ancho original. La columna de producto no baja de 200 px; si se achica, sus datos (SKU, marca, publicaciones) se cortan con "…" y se ven completos al pasar el mouse.
+Ancho de columnas: pasá el mouse por el borde derecho del título de una columna y arrastralo; con el teclado, tabulá hasta ese borde y usá **←** y **→**. Doble clic en el borde la devuelve a su ancho original. La columna de producto no baja de 200 px; si se achica, sus datos (SKU, marca, publicaciones) se cortan con "…" y se ven completos al pasar el mouse. La tabla mide lo que suman sus columnas: en una pantalla ancha sobra lugar a la derecha, y al achicar cualquier columna (también la última) la tabla se achica lo mismo. Si no entra en la pantalla, se desplaza de costado.
 
 ### Presets
 
