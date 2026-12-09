@@ -12,6 +12,7 @@ const findOf = (overrides = {}) => ({
   setText: vi.fn(),
   inputRef: { current: null },
   focusTick: 0,
+  ctrlF: true,
   status: 'idle',
   total: 0,
   listed: 0,
@@ -35,6 +36,12 @@ describe('TableFind (buscar-en-tabla)', () => {
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
     await userEvent.click(button);
     expect(find.openFind).toHaveBeenCalled();
+  });
+
+  it('closed, where the page keeps Ctrl+F for itself: the tooltip does not promise it', () => {
+    render(<TableFind find={findOf({ open: false, ctrlF: false })} />);
+
+    expect(screen.getByRole('button', { name: /buscar en la tabla/i })).toHaveAttribute('title', 'Buscar en toda la tabla');
   });
 
   it('open: the box reports what is typed; Enter submits, Shift+Enter backwards, Esc closes', async () => {
@@ -65,6 +72,19 @@ describe('TableFind (buscar-en-tabla)', () => {
   it('says, visibly and in its tooltip, when only the first matches are walked', () => {
     render(<TableFind find={findOf({ status: 'done', total: 900, listed: 500 })} />);
     expect(screen.getByText('1 de 500 (de 900)')).toHaveAttribute('title', expect.stringMatching(/primeras 500/));
+  });
+
+  it('its Enter and Esc stay its own: the window shortcuts of the page never see them', async () => {
+    const pageKeys = vi.fn();
+    window.addEventListener('keydown', pageKeys);
+    try {
+      render(<TableFind find={findOf({ text: 'epson' })} />);
+      await userEvent.type(box(), '{Enter}');
+      await userEvent.keyboard('{Escape}');
+      expect(pageKeys.mock.calls.map(([event]) => event.key)).toEqual([]);
+    } finally {
+      window.removeEventListener('keydown', pageKeys);
+    }
   });
 
   it('Esc closes it from the previous / next buttons too', async () => {
