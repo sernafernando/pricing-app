@@ -211,6 +211,27 @@ class TestGuardar:
         assert db.get(Usuario, datos["ana"].usuario_id).sm_id == 5
         assert _historial(db, datos["beto"])[-1] == ("vendedor", "Vendedora Uno (5)", None)
 
+    def test_a_seller_held_by_a_user_without_legajo_is_409_naming_the_user_then_moved(
+        self, client, db, admin_auth_headers, datos, unificar
+    ):
+        # Linked from Admin > Usuarios to a user that has no legajo: never silently shared.
+        beto, l1 = datos["beto_user"], datos["l1"]
+        datos["beto"].usuario_id = None
+        beto.sm_id = 5
+        l1.sm_id = 5  # that seller's line moves with it
+        db.flush()
+        r = _put(client, admin_auth_headers, datos["ana"], sm_id=5)
+        assert r.status_code == 409
+        assert "el usuario beto" in r.json()["error"]["message"]
+        assert db.get(Usuario, datos["ana"].usuario_id).sm_id is None
+        movido = _put(client, admin_auth_headers, datos["ana"], sm_id=5, phone_ids=[l1.id], mover=True)
+        assert movido.status_code == 200, movido.text
+        db.refresh(beto)
+        assert beto.sm_id is None
+        assert db.get(Usuario, datos["ana"].usuario_id).sm_id == 5
+        assert movido.json()["whatsapp"] == [{"phone_id": l1.id, "label": "Línea 1", "session": "Linea1"}]
+        assert _historial(db, datos["ana"])[-1] == ("whatsapp", None, "Línea 1")
+
     def test_a_taken_number_is_409_naming_its_owner_then_moved(self, client, db, admin_auth_headers, datos, unificar):
         l1 = datos["l1"]
         assert _put(client, admin_auth_headers, datos["beto"], sm_id=6, phone_ids=[l1.id]).status_code == 200

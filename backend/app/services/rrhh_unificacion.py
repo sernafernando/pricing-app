@@ -51,6 +51,14 @@ def _texto_dueno(empleado: RRHHEmpleado) -> str:
     return f"legajo {empleado.legajo} ({empleado.nombre_completo})"
 
 
+def _legajos_de_usuarios(db: Session, usuario_ids: Iterable[int]) -> Dict[int, RRHHEmpleado]:
+    """The legajo of each user that has one."""
+    ids = set(usuario_ids)
+    if not ids:
+        return {}
+    return {e.usuario_id: e for e in db.scalars(select(RRHHEmpleado).where(RRHHEmpleado.usuario_id.in_(ids)))}
+
+
 def _legajos_por_vendedor(db: Session, sm_ids: Iterable[Optional[int]]) -> Dict[int, RRHHEmpleado]:
     """The legajo whose user is each vendedor."""
     ids = {i for i in sm_ids if i}
@@ -189,11 +197,17 @@ def guardar(
     nombres = usuario_vendedor.nombres(db, ajenos_sm | propios)
 
     conflictos: List[str] = []
-    titular_vendedor = por_vendedor.get(sm_id) if sm_id else None
-    if titular_vendedor is not None and titular_vendedor.id == empleado.id:
-        titular_vendedor = None
-    if titular_vendedor is not None:
-        conflictos.append(f"el vendedor {nombres.get(sm_id, sm_id)} lo tiene el {_texto_dueno(titular_vendedor)}")
+    # Every other user holding the vendedor, with or without a legajo (Admin > Usuarios links users too): never
+    # silently shared. Only when the vendedor changes, so a save of the other links never trips on old data.
+    titulares_vendedor: List[Usuario] = []
+    if sm_id is not None and sm_id != anterior:
+        titulares_vendedor = list(
+            db.scalars(select(Usuario).where(Usuario.sm_id == sm_id, Usuario.id != empleado.usuario_id))
+        )
+    legajo_de = _legajos_de_usuarios(db, [u.id for u in titulares_vendedor])
+    for u in titulares_vendedor:
+        quien = _texto_dueno(legajo_de[u.id]) if u.id in legajo_de else f"usuario {u.username}"
+        conflictos.append(f"el vendedor {nombres.get(sm_id, sm_id)} lo tiene el {quien}")
     for p in phones.values():
         if p.sm_id in ajenos_sm:
             titular = por_vendedor.get(p.sm_id)
@@ -208,7 +222,7 @@ def guardar(
         raise UnificacionError("Ya asignado a otro legajo: " + "; ".join(conflictos) + ".", status=409)
 
     try:
-        _guardar_vendedor(db, empleado, titular_vendedor, anterior, sm_id, actor)
+        _guardar_vendedor(db, empleado, titulares_vendedor, legajo_de, anterior, sm_id, actor)
     except usuario_vendedor.VinculoError as error:
         db.rollback()
         raise UnificacionError(str(error), status=error.status) from error
@@ -228,7 +242,10 @@ def guardar(
         if phone.sm_id == anterior:
             return empleado
         if phone.sm_id == sm_id:
-            return titular_vendedor or empleado
+            if not titulares_vendedor:
+                return empleado
+            # The vendedor's previous holder: its legajo, or none when that user has no legajo.
+            return next((legajo_de[u.id] for u in titulares_vendedor if u.id in legajo_de), None)
         return por_vendedor.get(phone.sm_id)
 
     # Inactive lines are never offered nor touched.
@@ -264,12 +281,14 @@ def _activa():
 def _guardar_vendedor(
     db: Session,
     empleado: RRHHEmpleado,
-    titular: Optional[RRHHEmpleado],
+    titulares: List[Usuario],
+    legajo_de: Dict[int, RRHHEmpleado],
     anterior: Optional[int],
     sm_id: Optional[int],
     actor: Usuario,
 ) -> None:
-    """The vendedor through `usuario_vendedor.aplicar` (validated and audited), taking it from `titular` first."""
+    """The vendedor through `usuario_vendedor.aplicar` (validated and audited), taking it from every other user that
+    held it first (their legajo's history records it, when they have one)."""
     if empleado.usuario is None or anterior == sm_id:
         return
     nombres = usuario_vendedor.nombres(db, [anterior, sm_id])
@@ -277,8 +296,9 @@ def _guardar_vendedor(
     def texto(i: Optional[int]) -> Optional[str]:
         return None if i is None else f"{nombres.get(i, f'Vendedor {i}')} ({i})"
 
-    if titular is not None:
-        usuario_vendedor.aplicar(db, titular.usuario, None, actor)
-        _historial(db, titular, "vendedor", texto(sm_id), None, actor)
+    for usuario in titulares:
+        usuario_vendedor.aplicar(db, usuario, None, actor)
+        if usuario.id in legajo_de:
+            _historial(db, legajo_de[usuario.id], "vendedor", texto(sm_id), None, actor)
     usuario_vendedor.aplicar(db, empleado.usuario, sm_id, actor)
     _historial(db, empleado, "vendedor", texto(anterior), texto(sm_id), actor)
