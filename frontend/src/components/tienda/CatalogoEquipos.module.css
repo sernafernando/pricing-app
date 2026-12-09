@@ -74,7 +74,7 @@
   border: 1px solid var(--cf-border-default);
   border-radius: var(--radius-md, 8px);
   background: var(--cf-bg-card);
-  box-shadow: var(--shadow-md, 0 4px 12px rgba(0, 0, 0, 0.15));
+  box-shadow: var(--shadow-md);
 }
 
 .campo {
@@ -110,7 +110,7 @@
   padding: 0 6px;
   border-radius: 999px;
   background: var(--cf-accent-blue);
-  color: var(--text-inverse, #fff);
+  color: var(--text-inverse);
   font-size: var(--font-xs, 12px);
 }
 
@@ -132,5 +132,5 @@
 
 .vistas button[aria-pressed='true'] {
   background: var(--cf-accent-blue);
-  color: var(--text-inverse, #fff);
+  color: var(--text-inverse);
 }
