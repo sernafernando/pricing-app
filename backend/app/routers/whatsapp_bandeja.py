@@ -1,6 +1,7 @@
 """The WhatsApp inbox (WAHA bandeja B1; owner L7 Q3 "por ahora ponelo con un permiso", L9, L20-L21): the chats the
 reconcile stored, for users with `whatsapp.ver`, limited to the lines each one may read (B1b, owner L-owner-0312-2/4:
-`services/whatsapp_accesos`), plus the read-only customer grants. Nothing here calls WAHA or sends a message."""
+`services/whatsapp_accesos`), plus the read-only customer grants. The only send is `POST /chats/{id}/mensajes` (W1),
+from the chat's own line, through `services/whatsapp/envios`."""
 
 from __future__ import annotations
 
@@ -8,12 +9,13 @@ from dataclasses import asdict
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
+from app.models.whatsapp import WhatsappPhone
 from app.schemas.cliente_contacto import datos_out
 from app.schemas.whatsapp_bandeja import (
     AccesoIn,
@@ -23,6 +25,7 @@ from app.schemas.whatsapp_bandeja import (
     ChatsDeClientesOut,
     ChatsListaOut,
     ConteosOut,
+    EnvioIn,
     LineaOut,
     MensajeOut,
     MensajesOut,
@@ -32,6 +35,7 @@ from app.services import cliente_contacto
 from app.services import whatsapp_bandeja as servicio
 from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_media
+from app.services.whatsapp import envios
 from app.services.cliente_contacto import ContactoError
 from app.services.permisos_service import verificar_permiso
 
@@ -40,6 +44,7 @@ router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 PERMISO = "whatsapp.ver"
 TODAS_LINEAS = "whatsapp.ver_todas_lineas"
 CONFIG = "whatsapp.config"
+RESPONDER = "whatsapp.responder"
 
 
 def _lector(db: Session, usuario: Usuario) -> accesos.Lector:
@@ -103,10 +108,16 @@ def ver_chat(
     except ContactoError as error:
         raise _rechazo(error) from error
     datos = cliente_contacto.datos_clientes(db, [actual.cust_id]).get(actual.cust_id) if actual.cust_id else None
+    phone = db.get(WhatsappPhone, actual.phone_id)
+    puede_responder = verificar_permiso(db, usuario, RESPONDER) and (
+        envios.motivo_sin_escritura(db, phone, usuario.sm_id) is None
+    )
     return ChatDetalleOut(
         chat=chat_out(actual),
         cliente=datos_out(datos) if datos else None,
         otros_chats=[chat_out(c) for c in otros],
+        puede_responder=puede_responder,
+        cliente_de_otro_vendedor=envios.cliente_de_otro_vendedor(db, usuario.sm_id, actual.cust_id, phone, datos),
     )
 
 
@@ -150,7 +161,55 @@ def ver_mensajes(
         items, hay_mas = servicio.mensajes(db, chat_id, _lector(db, usuario), antes_de=antes_de, limit=limit)
     except ContactoError as error:
         raise _rechazo(error) from error
-    return MensajesOut(items=[MensajeOut.model_validate(asdict(m)) for m in items], hay_mas=hay_mas)
+    por = envios.enviados_por(db, chat_id, [m.id for m in items])
+    return MensajesOut(
+        items=[MensajeOut.model_validate({**asdict(m), "enviado_por": por.get(m.id)}) for m in items], hay_mas=hay_mas
+    )
+
+
+@router.post(
+    "/chats/{chat_id}/mensajes",
+    response_model=MensajeOut,
+    status_code=201,
+    responses={200: {"model": MensajeOut, "description": "Replay of a sent `client_id`: nothing sent now"}},
+)
+def enviar_mensaje(
+    datos: EnvioIn,
+    response: Response,
+    chat_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
+    db: Session = Depends(get_db),
+):
+    """Send a text from the line that received the chat, to the chat (W1); 201 with the stored message. The same
+    `client_id` (same user, chat, text and `cita_id`) again: 200 with the same message, nothing sent; reused otherwise: 409.
+    404: not an inbox chat this user reads. 403: another seller's line. 409: inactive line or the `test` session, or
+    a send that may already have gone out (`incierto`, never resent by itself), or another seller's customer on the
+    shared line (`codigo` cliente_de_otro_vendedor: resend with `confirmar_cliente_ajeno`). 502: WAHA failed (no message is
+    stored). 504: WAHA did not answer (`incierto`). 503: WAHA not configured. 202 without a body when WhatsApp took
+    the text but the copy is not stored yet (the reconcile brings it within 5 minutes)."""
+    try:
+        r = envios.enviar_texto(
+            db,
+            usuario,
+            _lector(db, usuario),
+            chat_id,
+            datos.texto,
+            datos.client_id,
+            cita_id=datos.cita_id,
+            confirmar_cliente_ajeno=datos.confirmar_cliente_ajeno,
+        )
+    except envios.ClienteAjeno as error:
+        cuerpo = {"codigo": "cliente_de_otro_vendedor", "vendedor": error.vendedor, "detail": str(error)}
+        raise HTTPException(status_code=409, detail=cuerpo) from error
+    except ContactoError as error:
+        # `{"detail": "..."}` at the root (W2's contract): a dict without `code` passes the global handler as is.
+        raise HTTPException(status_code=error.status, detail={"detail": str(error)}) from error
+    if r.mensaje_id is None:
+        return JSONResponse(status_code=202, content={"detail": "Mensaje enviado; aparece en el chat en unos minutos"})
+    if r.repetido:
+        response.status_code = 200
+    por = envios.enviados_por(db, chat_id, [r.mensaje_id])
+    return MensajeOut.model_validate({**asdict(envios.mensaje(db, r.mensaje_id)), "enviado_por": por.get(r.mensaje_id)})
 
 
 @router.get("/accesos", response_model=List[AccesoOut])

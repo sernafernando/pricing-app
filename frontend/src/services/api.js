@@ -363,6 +363,8 @@ export const promocionesAPI = {
   // The sellers list the side panel read from ML's `/p/{cpid}/s` page (owner L54/L55): stored for every catalog
   // publication of ours in that catalog. Sent by `useSidePanelCatalogCapture`.
   guardarCompetenciaSidePanel: (body) => api.post('/promociones/catalogo-competencia/side-panel', body),
+  enviarDiagnosticoSidePanel: (diagnostico) =>
+    api.post('/promociones/catalogo-competencia/side-panel/diagnostico', diagnostico),
 };
 
 // PxQ (wholesale, price-by-quantity) tiers.
