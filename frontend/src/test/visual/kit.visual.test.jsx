@@ -439,4 +439,69 @@ describe('TableShell width = sum of its columns (visual)', () => {
     expect(visibleRight).toBeLessThanOrEqual(rect(head).right + 1);
     screen.unmount();
   });
+
+  // #2532 verifier: a narrowed sortable header shows "…" on its label and keeps its sort arrow whole, inside the cell.
+  it('a narrowed sortable header ellipsizes its label and keeps its sort arrow visible', async () => {
+    await page.viewport(1366, 700);
+    const columns = NARROW.map((column) =>
+      column.key === 'c' ? { ...column, header: 'Encabezado largo ordenable', sortable: true } : column,
+    );
+    const Sorted = () => {
+      const [widths, setWidths] = useState({ c: 60 });
+      return (
+        <div style={{ width: 1200 }}>
+          <TableShell
+            columns={columns}
+            rows={ROWS.slice(0, 5)}
+            getRowKey={(r) => r.id}
+            ariaLabel="Ordenada"
+            sort={{ key: 'c', dir: 'asc' }}
+            columnWidths={widths}
+            onColumnResize={(key, width) => setWidths((previous) => ({ ...previous, [key]: width }))}
+          />
+        </div>
+      );
+    };
+    const screen = await render(<Sorted />);
+    await frame();
+    const head = document.querySelector('th[data-column="c"]');
+    expect(rect(head).width).toBeCloseTo(60, 0);
+    const button = head.querySelector('button');
+    const label = button.firstElementChild;
+    expect(label.textContent).toBe('Encabezado largo ordenable');
+    expect(getComputedStyle(label).textOverflow).toBe('ellipsis');
+    expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+    const arrow = rect(head.querySelector('[data-testid="sort-arrow-asc"]'));
+    expect(arrow.width).toBeGreaterThan(0);
+    expect(arrow.left).toBeGreaterThanOrEqual(rect(head).left - 0.5);
+    expect(arrow.right).toBeLessThanOrEqual(rect(head).right + 0.5);
+    expect(arrow.right).toBeLessThanOrEqual(rect(button).right + 0.5);
+    screen.unmount();
+  });
+
+  // A table the user cannot resize (Ventas por fuera) never cuts a header: its cells keep main's `overflow: visible`
+  // and a long label is drawn whole, exactly as before #2532.
+  it('a table the user cannot resize never cuts a header', async () => {
+    await page.viewport(1366, 700);
+    const columns = [
+      { key: 'a', header: 'A', width: 200, render: (r) => r.title },
+      { key: 'c', header: 'Encabezado larguísimo que no entra', width: 60, sortable: true, render: (r) => r.id },
+    ];
+    const screen = await render(
+      <div style={{ width: 1200 }}>
+        <TableShell columns={columns} rows={ROWS.slice(0, 5)} getRowKey={(r) => r.id} ariaLabel="Fija" sort={{ key: 'c', dir: 'asc' }} />
+      </div>,
+    );
+    await frame();
+    const head = document.querySelector('th[data-column="c"]');
+    const button = head.querySelector('button');
+    expect(getComputedStyle(head).overflow).toBe('visible');
+    expect(getComputedStyle(head).textOverflow).toBe('clip');
+    expect(getComputedStyle(button).overflow).toBe('visible');
+    expect(getComputedStyle(button.firstElementChild).overflow).toBe('visible');
+    const label = button.firstElementChild;
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1);
+    expect(head.hasAttribute('title')).toBe(false);
+    screen.unmount();
+  });
 });

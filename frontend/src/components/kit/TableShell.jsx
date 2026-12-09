@@ -16,8 +16,16 @@
  *
  * Column fields: `key`, `header`, `width` (number = px, string verbatim; goes
  * to `<colgroup>`), `sortable`, `group` (consecutive equal groups share one
- * spanning header cell above the leaf row), `align`, `render(row)`.
- * The first column is pinned.
+ * spanning header cell above the leaf row), `align`, `render(row)`, `label`
+ * (the column's name in words when `header` is not plain text), `title` (an
+ * explanation shown as the header's tooltip). The first column is pinned.
+ *
+ * Header tooltips: only a resizable table (`onColumnResize`, marked
+ * `data-resizable`) cuts a narrowed header with "…", so there every header --
+ * group headers too -- always carries its full text as `title` ("Header —
+ * explanation" when the column has a `title`), clipped or not: simpler and
+ * steadier than measuring which ones are cut. A table the user cannot resize
+ * never cuts a header and shows only a column's explanation, as before.
  *
  * Sizing (pubml-tabla-columnas S1/S5): the table is exactly as wide as its columns added up -- never stretched to
  * its container: narrower, it leaves room on the right; wider, it scrolls inside its scroller. So every column, the
@@ -151,6 +159,13 @@ function activateOnClick(event, row, onRowClick) {
   onRowClick(row, event);
 }
 
+/** A header's tooltip in a resizable table: its full name, then its explanation (`title`) after a dash. */
+function headerTitle(column) {
+  const name = typeof column.header === 'string' ? column.header : column.label;
+  if (name && column.title) return `${name} — ${column.title}`;
+  return name || column.title || undefined;
+}
+
 /** Consecutive columns with the same `group` collapse into one spanning cell; a column of no group stands alone. */
 function buildGroups(columns) {
   const groups = [];
@@ -171,6 +186,7 @@ function startsGroup(columns, index) {
 }
 
 function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, className }) {
+  const resizable = Boolean(onResize);
   const active = sort?.key === column.key;
   // A sort by several keys (`sort.keys`) numbers its columns, each with its own arrow.
   const keys = sort?.keys ?? (sort ? [sort] : []);
@@ -187,6 +203,7 @@ function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, 
       data-align={column.align}
       data-fit={column.fit ? '' : undefined}
       data-group-start={groupStart ? '' : undefined}
+      title={resizable ? headerTitle(column) : column.title}
       aria-sort={active ? ARIA_SORT[sort.dir] : undefined}
       // The grip's own label would join the header's name ("Tienda Ajustar ancho de Tienda"): the title alone names it.
       aria-label={grip && typeof column.header === 'string' ? column.header : undefined}
@@ -194,7 +211,7 @@ function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, 
       {column.headerControl}
       {column.sortable ? (
         <button type="button" className={styles.sortButton} onClick={(event) => onSort?.(column.key, event)}>
-          {column.header}
+          <span className={styles.headLabel}>{column.header}</span>
           {entry && (
             <span aria-hidden="true" className={styles.sortMark}>
               {entry.dir === 'asc' ? (
@@ -356,7 +373,14 @@ export default function TableShell({
 
   return (
     <div ref={scrollerRef} className={styles.scroller} style={scrollerStyle} data-table-shell-scroller data-density={density}>
-      <table ref={tableRef} className={styles.table} style={tableStyle} aria-label={ariaLabel} data-virtual={virtual ? '' : undefined}>
+      <table
+        ref={tableRef}
+        className={styles.table}
+        style={tableStyle}
+        aria-label={ariaLabel}
+        data-virtual={virtual ? '' : undefined}
+        data-resizable={onColumnResize ? '' : undefined}
+      >
         <colgroup>
           {columns.map((column, index) => (
             <col key={column.key} style={colWidths[index] ? { width: toCssWidth(colWidths[index]) } : undefined} />
@@ -374,6 +398,7 @@ export default function TableShell({
                       className={styles.groupCell}
                       scope="colgroup"
                       data-group-start={startsGroup(columns, group.index) ? '' : undefined}
+                      title={onColumnResize ? group.label : undefined}
                     >
                       {group.label}
                     </th>

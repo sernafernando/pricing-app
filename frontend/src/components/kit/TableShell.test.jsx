@@ -558,3 +558,59 @@ describe('markedKey', () => {
     expect(container.querySelector('[data-find-match]')).toBeNull();
   });
 });
+
+// #2532 verifier: a resizable table cuts a narrowed header with "…", so every header there names itself in full as
+// its tooltip; a table the user cannot resize never cuts one and stays as it was (no tooltip, no clipping mark).
+describe('header tooltips (resizable tables)', () => {
+  const HEADERS = [
+    { key: 'title', header: 'Publicación', width: 200, resizable: true, render: (r) => r.title },
+    { key: 'price', header: 'Precio', title: 'Precio de lista', width: 100, sortable: true, render: (r) => r.price },
+    { key: 'cov', header: <span>Cob.</span>, label: 'Días de cobertura', width: 80, render: () => '' },
+    { key: 'rot', header: <span>Veces</span>, label: 'Rotación', title: 'Ventas sobre stock', width: 80, render: () => '' },
+    { key: 'icon', header: <span>?</span>, title: 'Solo explicación', width: 40, render: () => '' },
+    { key: 'u7', header: '7D', group: 'Ventas', width: 60, render: () => '1' },
+    { key: 'u30', header: '30D', group: 'Ventas', width: 60, render: () => '2' },
+  ];
+  const head = (container, key) => container.querySelector(`thead th[data-column="${key}"]`);
+
+  it('marks a resizable table so only it cuts its headers', () => {
+    const { container, unmount } = renderShell({ columns: HEADERS, onColumnResize: vi.fn() });
+    expect(container.querySelector('table')).toHaveAttribute('data-resizable');
+    unmount();
+    expect(renderShell({ columns: HEADERS }).container.querySelector('table')).not.toHaveAttribute('data-resizable');
+  });
+
+  it('gives every leaf header its full text as a tooltip, with its explanation after a dash', () => {
+    const { container } = renderShell({ columns: HEADERS, onColumnResize: vi.fn() });
+    expect(head(container, 'title')).toHaveAttribute('title', 'Publicación');
+    expect(head(container, 'price')).toHaveAttribute('title', 'Precio — Precio de lista');
+    expect(head(container, 'cov')).toHaveAttribute('title', 'Días de cobertura');
+    expect(head(container, 'rot')).toHaveAttribute('title', 'Rotación — Ventas sobre stock');
+    expect(head(container, 'icon')).toHaveAttribute('title', 'Solo explicación');
+    expect(head(container, 'u7')).toHaveAttribute('title', '7D');
+  });
+
+  it('gives a group header its label as a tooltip', () => {
+    const { container } = renderShell({ columns: HEADERS, onColumnResize: vi.fn() });
+    expect(container.querySelector('thead th[scope="colgroup"]')).toHaveAttribute('title', 'Ventas');
+  });
+
+  it('puts a sortable label in its own span inside the sort button, the arrow after it', () => {
+    renderShell({ columns: HEADERS, onColumnResize: vi.fn(), sort: { key: 'price', dir: 'asc' } });
+    const button = screen.getByRole('button', { name: /Precio/ });
+    const label = within(button).getByText('Precio');
+    expect(label.tagName).toBe('SPAN');
+    expect(label.parentElement).toBe(button);
+    expect(button.firstElementChild).toBe(label);
+    expect(within(button).getByTestId('sort-arrow-asc')).toBeInTheDocument();
+  });
+
+  it('shows only the explanation as a tooltip in a table the user cannot resize (it never cuts a header)', () => {
+    const { container } = renderShell({ columns: HEADERS });
+    expect([...container.querySelectorAll('thead th[title]')].map((th) => [th.dataset.column, th.title])).toEqual([
+      ['price', 'Precio de lista'],
+      ['rot', 'Ventas sobre stock'],
+      ['icon', 'Solo explicación'],
+    ]);
+  });
+});
