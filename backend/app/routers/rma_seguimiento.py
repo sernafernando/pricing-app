@@ -20,9 +20,7 @@ from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.core.database import get_db
 from app.api.deps import get_current_user
-from app.api.endpoints.productos_shared import aplicar_busqueda_productos
 from app.models.etiqueta_envio import EtiquetaEnvio
-from app.models.producto import ProductoERP, ProductoPricing
 from app.models.rma_caso import RmaCaso
 from app.models.rma_caso_historial import RmaCasoHistorial
 from app.models.rma_caso_item import RmaCasoItem
@@ -601,57 +599,6 @@ def listar_depositos(
     """Lista depósitos activos desde tb_storage. Para el dropdown de destino."""
     depositos = db.query(TbStorage).filter(TbStorage.stor_disabled.is_(False)).order_by(TbStorage.stor_desc).all()
     return depositos
-
-
-# ──────────────────────────────────────────────
-# PRODUCTOS (búsqueda para cargar items en un caso)
-# ──────────────────────────────────────────────
-
-
-class ProductoRmaResponse(BaseModel):
-    item_id: int
-    codigo: Optional[str] = None
-    descripcion: Optional[str] = None
-    marca: Optional[str] = None
-    stock: Optional[int] = None
-    precio_lista_ml: Optional[float] = None
-    costo: Optional[float] = None
-    moneda_costo: Optional[str] = None
-
-
-@router.get("/productos/buscar", response_model=list[ProductoRmaResponse])
-def buscar_productos_rma(
-    search: str = Query(..., min_length=1, description="Operadores del listado de Productos, salvo mla: y promo:"),
-    limite: int = Query(10, ge=1, le=50),
-    db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
-) -> list[ProductoRmaResponse]:
-    """Busca productos para cargar items en un caso RMA, con su costo del ERP.
-
-    `GET /productos` deja el costo de lista vacío sin `productos.ver_costos`, pero RMA lo usa para prellenar el precio
-    de un item (owner: "RMA tiene que ver los costos"): esta búsqueda lo devuelve a quien tiene `rma.ver`, sin
-    calcular precios. La búsqueda es la de los exports (`aplicar_busqueda_productos`): los operadores del listado salvo
-    `mla:` y `promo:`.
-    """
-    _check_permiso(db, current_user, "rma.ver")
-
-    query = db.query(ProductoERP, ProductoPricing.precio_lista_ml).outerjoin(
-        ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id
-    )
-    filas = aplicar_busqueda_productos(query, search).order_by(ProductoERP.item_id).limit(limite).all()
-    return [
-        ProductoRmaResponse(
-            item_id=producto.item_id,
-            codigo=producto.codigo,
-            descripcion=producto.descripcion,
-            marca=producto.marca,
-            stock=producto.stock,
-            precio_lista_ml=precio_lista_ml,
-            costo=producto.costo,
-            moneda_costo=producto.moneda_costo,
-        )
-        for producto, precio_lista_ml in filas
-    ]
 
 
 # ──────────────────────────────────────────────

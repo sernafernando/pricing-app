@@ -86,6 +86,17 @@ def test_the_listing_blanks_the_list_cost_and_ppp_but_keeps_costo_si(client, aut
     assert fila["markup"] == 30.0
 
 
+def test_an_rma_user_without_productos_ver_costos_gets_no_list_cost_from_the_listing(
+    client, auth_headers, catalogo, vendedor, rol_ventas, grant_permiso
+):
+    """RMA keeps the raw cost only through its own search (#2543, owner: 'RMA tiene que ver los costos')."""
+    grant_permiso(rol_ventas, "rma.ver")
+
+    fila = _filas(client, auth_headers)[CARO]
+
+    assert (fila["costo"], fila["costo_ars"], fila["ppp"]) == (None, None, None)
+
+
 def test_the_listing_has_every_cost_with_productos_ver_costos(
     client, auth_headers, catalogo, vendedor, rol_ventas, grant_permiso
 ):
