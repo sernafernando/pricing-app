@@ -204,6 +204,14 @@ class TestProductosAuditFilter:
         seed.add_auditoria(conn, "WHATSAPP_INTERNO_AGREGADO", {}, utc(2026, 10, 20, 15, 0), caro, item_id=71)
         assert listed(db, audit_usuarios=str(caro)) == []
 
+    def test_a_row_of_another_entity_that_also_names_our_product_is_that_products(self, db, conn) -> None:
+        # a Tienda Nube unpublish: TN product 555 (its entity) is a variant of our product 71
+        caro = seed.add_user(conn, "Caro", "caro")
+        seed.add_auditoria(
+            conn, "TN_DESPUBLICAR", {}, utc(2026, 10, 20, 15, 0), caro, item_id=71, entidad=("tn_producto", 555)
+        )
+        assert listed(db, audit_usuarios=str(caro)) == ["MLA2"]
+
     def test_by_date_in_buenos_aires_time(self, db) -> None:
         assert listed(db, audit_fecha_desde="2026-10-21") == ["MLA2"]  # 23:30 on the 21st in BA
         assert listed(db, audit_fecha_hasta="2026-10-21") == ["MLA1", "MLA2", "MLA5"]  # the whole day
