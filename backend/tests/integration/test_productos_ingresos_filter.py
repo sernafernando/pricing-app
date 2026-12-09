@@ -21,7 +21,8 @@ pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
 
 def _usuario() -> SimpleNamespace:
-    return SimpleNamespace(id=1)
+    # No permissions: the Tienda list asks for `productos.ver_costos` (PermisosService reads these two attributes).
+    return SimpleNamespace(id=1, es_superadmin=False, _permisos_cache=set())
 
 
 @pytest.fixture

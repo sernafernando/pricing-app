@@ -43,7 +43,8 @@ def _oc(db, pod_id: int, item_id: int, pedido: str, confirmado: str | None = Non
 
 
 def _usuario() -> SimpleNamespace:
-    return SimpleNamespace(id=1)
+    # No permissions: the Tienda list asks for `productos.ver_costos` (PermisosService reads these two attributes).
+    return SimpleNamespace(id=1, es_superadmin=False, _permisos_cache=set())
 
 
 def test_each_productos_row_carries_its_units_pending_on_open_purchase_orders(db, tres) -> None:

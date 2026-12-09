@@ -42,7 +42,7 @@ export function columnasNavegablesDe(columnasVisibles) {
 export function buildTiendaColumns(ctx) {
   const {
     productos, productosSeleccionados, seleccionarTodos, toggleSeleccion,
-    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, navegacion, densa,
+    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, navegacion, densa, puedeVerCostos,
   } = ctx;
 
   // A navigable cell carries its keyboard column, and the active one says so (Tienda.css paints its cell and row).
@@ -102,7 +102,8 @@ export function buildTiendaColumns(ctx) {
     { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} ctx={ctx} /> },
     { key: 'marca', header: 'Marca', group: 'Producto', width: 100, sortable: true, render: (p) => p.marca },
     { key: 'stock', header: 'Stock', group: 'Producto', width: 130, align: 'right', sortable: true, render: (p) => <StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /> },
-    price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110),
+    // The list cost is not costo SI: without `productos.ver_costos` the endpoint ignores sorting by it.
+    { ...price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110), sortable: puedeVerCostos !== false },
     price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
     price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} ctx={ctx} />, 140),
     price('precio_sugerido', 'Precio Sugerido', 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),

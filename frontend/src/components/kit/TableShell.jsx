@@ -228,6 +228,8 @@ function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, 
  * @param {(key: string, width: number|null) => void} [props.onColumnResize] A grip moved (null: back to default).
  * @param {() => void} [props.onEndReached] A virtualized table calls it when its last rows come into view, once per
  *   `rows` (`useVirtualRows`): a page that loads its list in parts asks the next one.
+ * @param {string|number} [props.markedKey] buscar-en-tabla: the row the in-table find lands on, marked
+ *   (`data-find-match`) and brought into view (`useVirtualRows`).
  * @param {'normal'|'dense'} [props.density] "Filas finas": `dense` gives thin rows (`useRowDensity`). Only spacing
  *   changes; colors stay the theme's tokens. Unset, the table carries no density mark, so a page that marks a box
  *   around it (Publicaciones ML's `tableDensity`) keeps deciding.
@@ -251,6 +253,7 @@ export default function TableShell({
   columnWidths,
   onColumnResize,
   density,
+  markedKey,
 }) {
   const hasGroups = columns.some((column) => column.group);
   const scrollerStyle = offset ? { '--table-shell-offset': offset } : undefined;
@@ -262,6 +265,7 @@ export default function TableShell({
     virtualizeFrom,
     onEndReached,
     scrollerRef,
+    markedKey,
   });
   // The rows in the DOM, by key: `items` is a new array on every render, its keys change only when the window moves.
   const windowKeys = virtual ? items.map((item) => item.key).join(',') : '';
@@ -288,6 +292,7 @@ export default function TableShell({
           data-selected={selected ? '' : undefined}
           data-clickable={onRowClick ? '' : undefined}
           data-row-key={key}
+          data-find-match={markedKey != null && String(markedKey) === String(key) ? '' : undefined}
           tabIndex={onRowClick ? 0 : undefined}
           onClick={onRowClick ? (e) => activateOnClick(e, row, onRowClick) : undefined}
           onKeyDown={onRowClick ? (e) => activateOnKey(e, row, onRowClick) : undefined}

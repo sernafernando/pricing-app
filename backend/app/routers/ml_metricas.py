@@ -585,6 +585,30 @@ def _ads_level(publicidad: Optional[str], restar_publicidad: Optional[bool]) -> 
     return publicidad
 
 
+def _board_search(q: Optional[str]) -> Any:
+    """The board's search text, parsed with Publicaciones ML's grammar and its `promo:` resolved: what the `q` filter
+    and the find (`/board/find`) both read, so a text means the same rows in both."""
+    try:
+        search = normalize_q(q)
+    except FilterError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        # Publicaciones ML's `promo:`: the same shared resolver, injected with this module's readers (patchable here)
+        return resolve_promo_term(
+            search,
+            by_type=fetch_mlas_with_active_promo_type,
+            by_name=fetch_mlas_by_promo_name,
+            known_types=KNOWN_PROMOTION_TYPES,
+        )
+    except (RuntimeError, SQLAlchemyError) as exc:
+        logger.warning("Operador promo: no disponible en Métricas ML: %s", exc)
+        raise api_error(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            PROMO_SEARCH_UNAVAILABLE,
+            "Búsqueda por promoción no disponible temporalmente",
+        ) from exc
+
+
 def board_filter(
     date_from: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hace 29 días)"),
     date_to: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hoy)"),
@@ -700,25 +724,7 @@ def board_filter(
     ageing_in = _parse_choices(ageing, "ageing", board.AGEING_BUCKETS)
     ageing_out = _parse_choices(ageing_exclude, "ageing_exclude", board.AGEING_BUCKETS)
     _no_overlap(ageing_in, ageing_out, "ageing")
-    try:
-        search = normalize_q(q)
-    except FilterError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    try:
-        # Publicaciones ML's `promo:`: the same shared resolver, injected with this module's readers (patchable here)
-        search = resolve_promo_term(
-            search,
-            by_type=fetch_mlas_with_active_promo_type,
-            by_name=fetch_mlas_by_promo_name,
-            known_types=KNOWN_PROMOTION_TYPES,
-        )
-    except (RuntimeError, SQLAlchemyError) as exc:
-        logger.warning("Operador promo: no disponible en Métricas ML: %s", exc)
-        raise api_error(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            PROMO_SEARCH_UNAVAILABLE,
-            "Búsqueda por promoción no disponible temporalmente",
-        ) from exc
+    search = _board_search(q)
     return board.BoardFilter(
         date_from=desde,
         date_to=hasta,
@@ -1233,6 +1239,65 @@ def get_board(
         # Its extra fields are not `BoardResponse`'s: answered as they are (the ML board keeps its response model).
         return _visible(fuera_body(response), _ocultas(db, current_user, f.canal))
     return response
+
+
+# buscar-en-tabla: the most matches one find answers (their positions; `total` still counts every match).
+FIND_MAX_MATCHES = 500
+
+
+class FindMatch(BaseModel):
+    index: int
+    key: str
+
+
+class FindResponse(BaseModel):
+    total: int
+    matches: List[FindMatch]
+
+
+@router.get("/board/find", response_model=FindResponse)
+def find_in_board(
+    f: board.BoardFilter = Depends(board_filter_tp),
+    find: str = Query(min_length=1, max_length=200),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> FindResponse:
+    """Where the rows matching `find` sit in the WHOLE board (buscar-en-tabla S1/S2): their 0-based index in the
+    board's own order (same filters, search, sort and scope as `/board`), so the page jumps to them instead of
+    filtering. A row matches when any of its publications matches `find` with the board's search grammar (name,
+    EAN/code, MLA, brand...). At most `FIND_MAX_MATCHES` positions; `total` counts them all. Not in the grouped view
+    (its rows are groups, not products)."""
+    if f.group_by == "group":
+        raise HTTPException(status_code=422, detail="La búsqueda en la tabla no está disponible en la vista agrupada")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    f = _margin_gate(f, can_see_margin)
+    # The rows with a publication matching `find`: the board's PAIR filters with `find` as its search. The row filters
+    # (alerts, stock, ageing, "solo con ventas") are left out here: `q` narrows the pairs BEFORE a row is summed, so
+    # they would judge only the matching publications; the intersection with the real board's ordered keys applies
+    # them to the whole row, and keeps the board's own search.
+    search = _board_search(find)
+    if search is None:  # blank text is no search: it would match every row
+        raise HTTPException(status_code=422, detail="Escribí qué buscar")
+    matching_f = replace(
+        f,
+        q=search,
+        alerts=(),
+        stock=(),
+        stock_exclude=(),
+        ageing=(),
+        ageing_exclude=(),
+        solo_con_ventas=False,
+    )
+    with board.Board(db, matching_f, scope_pairs=scope_pairs) as b:
+        matching = set(b.ordered_keys(None))
+    if not matching:
+        return FindResponse(total=0, matches=[])
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        ordered = b.ordered_keys(None)
+    positions = [FindMatch(index=i, key=key) for i, key in enumerate(ordered) if key in matching]
+    return FindResponse(total=len(positions), matches=positions[:FIND_MAX_MATCHES])
 
 
 @router.get("/board/products/{product_item_id}/publications", response_model=PublicationsResponse)

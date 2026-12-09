@@ -655,4 +655,44 @@ describe('Métricas ML resizable columns (visual, L60)', () => {
       screen.unmount();
     });
   }
+
+  // The table is as wide as its columns, never stretched to the card: a wide screen leaves room on the right, and
+  // narrowing any column (the last one too) narrows the table by the same amount instead of handing it to the rest.
+  it('2560x1200 light: the table is the sum of its columns, and narrowing the last or the product column shrinks it', async () => {
+    const screen = await renderPage({ width: 2560, height: 1200, theme: 'light' });
+    const table = document.querySelector('table');
+    const scroller = document.querySelector('[data-table-scroll]');
+    const tableWidth = () => table.getBoundingClientRect().width;
+    const leafHeads = () => [...document.querySelectorAll('thead tr:last-child th')];
+    const columnsSum = () => leafHeads().reduce((sum, th) => sum + th.getBoundingClientRect().width, 0);
+    // Cells sit on sub-pixel edges: a width is "the same" within a pixel.
+    const expectNear = (actual, expected) => expect(Math.abs(actual - expected), `${actual} vs ${expected}`).toBeLessThanOrEqual(1);
+
+    expectNear(tableWidth(), columnsSum());
+    expect(tableWidth()).toBeLessThan(scroller.clientWidth);
+
+    // The last column: widened, then narrowed back part of the way; the table follows each step exactly.
+    const lastHead = leafHeads().at(-1);
+    const lastGrip = lastHead.querySelector('[role="separator"]');
+    const lastBefore = Math.round(lastHead.getBoundingClientRect().width);
+    const tableBefore = tableWidth();
+    drag(lastGrip, 80);
+    await expect.poll(() => Math.round(lastHead.getBoundingClientRect().width)).toBe(lastBefore + 80);
+    expectNear(tableWidth(), tableBefore + 80);
+    drag(lastGrip, -50);
+    await expect.poll(() => Math.round(lastHead.getBoundingClientRect().width)).toBe(lastBefore + 30);
+    expectNear(tableWidth(), tableBefore + 30);
+
+    // The product column goes under its default (420 at this width) and takes the table with it.
+    const productBefore = widthOf('tbody td[data-col-id="producto"]');
+    const tableAtProduct = tableWidth();
+    drag(screen.getByRole('separator', { name: 'Ajustar ancho de Detalle / SKU / Marca' }).element(), -150);
+    await expect.poll(() => widthOf('tbody td[data-col-id="producto"]')).toBe(productBefore - 150);
+    expect(widthOf('tbody td[data-col-id="producto"]')).toBeLessThan(360);
+    expectNear(tableWidth(), tableAtProduct - 150);
+    expectNear(tableWidth(), columnsSum());
+    expect(overflowingCells(table)).toEqual([]);
+    await shot('board-2560-light-sum', { width: 2560, height: 1200 });
+    screen.unmount();
+  });
 });

@@ -35,6 +35,7 @@ from app.services.tienda_sell_in_out import (
     resolver_tienda_batches,
     sell_in_out_tienda,
 )
+from app.services.permisos_service import PermisosService
 from app.services.costo_ppp_service import (
     resolver_ppp_batch,
     PppMarkups,
@@ -1720,6 +1721,19 @@ def tienda_pricing_context(
     )
 
 
+# Tienda's costs that are NOT costo SI (found reviewing #2505): the ERP list cost (`costo`, `costo_ars`) and the ERP
+# weighted-average cost (`ppp`), only with this permission. Costo SI, `moneda_costo` and every markup (all over costo
+# SI) stay for every `productos.ver_tienda` user (owner 09/12: "los vendedores deben ver el costo SI").
+VER_COSTOS = "productos.ver_costos"
+
+
+def sin_costos_no_si(producto: ProductoTiendaResponse) -> None:
+    """Blank a Tienda row's costs that are not costo SI, for a caller without `VER_COSTOS`."""
+    producto.costo = None
+    producto.costo_ars = None
+    producto.ppp = None
+
+
 def filtros_tienda_query(
     search: Optional[str] = None,
     categoria: Optional[str] = None,
@@ -1803,6 +1817,7 @@ def consulta_tienda(
     only_item_ids: Optional[list],
     orden_campos: Optional[str],
     orden_direcciones: Optional[str],
+    ver_costos: bool,
 ) -> Optional[ConsultaTienda]:
     """The products of the Tienda list for `filtros`, in the list's order (`orden_campos` / `orden_direcciones`, then
     `item_id`): what `/productos/tienda` pages and `/productos/tienda/find` positions. None when a filter matched
@@ -1895,6 +1910,9 @@ def consulta_tienda(
             elif campo == "stock":
                 col = ProductoERP.stock
             elif campo == "costo":
+                # The list cost is not costo SI: without `productos.ver_costos` its order would reveal it.
+                if not ver_costos:
+                    continue
                 col = ProductoERP.costo
             elif campo == "costo_si":
                 # The costo SI column (display only), as in `listar_productos`.
@@ -2019,7 +2037,11 @@ def buscar_en_tienda(
     if not find.replace("-", "").strip():  # the search drops dashes and spaces: blank would match every product
         raise HTTPException(status_code=422, detail="Escribí qué buscar")
     only_item_ids = parse_listing_item_ids(item_ids)
-    buscados = consulta_tienda(db, current_user, dc_replace(filtros, search=find), equipo_id, only_item_ids, None, None)
+    # Same gate as the list: without it the list-cost sort is ignored, so the positions cannot reveal that cost.
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
+    buscados = consulta_tienda(
+        db, current_user, dc_replace(filtros, search=find), equipo_id, only_item_ids, None, None, ver_costos
+    )
     matching = (
         {item_id for (item_id,) in buscados.query.order_by(None).with_entities(ProductoERP.item_id)}
         if buscados
@@ -2027,7 +2049,9 @@ def buscar_en_tienda(
     )
     if not matching:
         return TiendaFindResponse(total=0, matches=[])
-    consulta = consulta_tienda(db, current_user, filtros, equipo_id, only_item_ids, orden_campos, orden_direcciones)
+    consulta = consulta_tienda(
+        db, current_user, filtros, equipo_id, only_item_ids, orden_campos, orden_direcciones, ver_costos
+    )
     ordenados = [item_id for (item_id,) in consulta.query.with_entities(ProductoERP.item_id)] if consulta else []
     found = [TiendaFindMatch(index=i, key=str(item_id)) for i, item_id in enumerate(ordenados) if item_id in matching]
     return TiendaFindResponse(total=len(found), matches=found[:FIND_MAX_MATCHES])
@@ -2053,6 +2077,9 @@ def listar_productos_tienda(
     current_user: Usuario = Depends(get_current_user),
 ):
     """Endpoint específico para la página de Tienda con precio_gremio."""
+    # Owner 09/12: "los vendedores deben ver el costo SI, ya te lo dije": costo SI and the markups over it go to every
+    # Tienda user; the costs that are not costo SI only with `productos.ver_costos` (`sin_costos_no_si`).
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
     only_item_ids = parse_listing_item_ids(item_ids)
     from app.models.markup_tienda import MarkupTiendaBrand, MarkupTiendaProducto
     from app.services.pricing_calculator import (
@@ -2061,7 +2088,9 @@ def listar_productos_tienda(
     )
     from sqlalchemy import text
 
-    consulta = consulta_tienda(db, current_user, filtros, equipo_id, only_item_ids, orden_campos, orden_direcciones)
+    consulta = consulta_tienda(
+        db, current_user, filtros, equipo_id, only_item_ids, orden_campos, orden_direcciones, ver_costos
+    )
     if consulta is None:  # the audit filter or the PMs matched nothing
         return ProductoTiendaListResponse(total=0, page=page, page_size=page_size, productos=[])
     query, query_total = consulta.query, consulta.query_total
@@ -2650,6 +2679,9 @@ def listar_productos_tienda(
                 producto.tn_has_promotion = tn_dict[producto.item_id]["has_promotion"]
 
     poner_oc_pendiente(db, productos)
+    if not ver_costos:
+        for producto in productos:
+            sin_costos_no_si(producto)
     return ProductoTiendaListResponse(total=total, page=page, page_size=page_size, productos=productos)
 
 

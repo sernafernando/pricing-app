@@ -8,6 +8,10 @@
  * page itself scrolls (unit mounts): then `listRef` is the table, whose distance from the top of the page is the
  * virtualizer's scroll margin.
  *
+ * `markedKey` (buscar-en-tabla): the row the in-table find lands on is brought into view -- scrolled to by index when
+ * virtualized (it may not be in the DOM), else its `[data-find-match]` row is scrolled into view. A key given as text
+ * matches a numeric row key.
+ *
  * `onEndReached` is called when the last rows come into view (the last rendered row within `OVERSCAN` of the end),
  * once per `rows`: a page that loads its list in parts asks the next one. A table that renders every row never calls it.
  */
@@ -28,7 +32,7 @@ const windowOptions = (listRef) => ({
   scrollMargin: listRef?.current ? listRef.current.getBoundingClientRect().top + window.scrollY : 0,
 });
 
-export function useVirtualRows({ rows, getRowKey, virtualizeFrom, onEndReached, scrollerRef, listRef }) {
+export function useVirtualRows({ rows, getRowKey, virtualizeFrom, onEndReached, scrollerRef, listRef, markedKey }) {
   const virtual = virtualizeFrom != null && rows.length > virtualizeFrom;
   const virtualizer = useVirtualizer({
     count: virtual ? rows.length : 0,
@@ -48,6 +52,18 @@ export function useVirtualRows({ rows, getRowKey, virtualizeFrom, onEndReached, 
     endReachedFor.current = rows;
     onEndReached();
   }, [virtual, onEndReached, lastInView, rows]);
+
+  const markedIndex = markedKey == null ? -1 : rows.findIndex((row) => String(getRowKey(row)) === String(markedKey));
+  useEffect(() => {
+    if (markedIndex < 0) return;
+    if (virtual) {
+      virtualizer.scrollToIndex(markedIndex, { align: 'center' });
+      return;
+    }
+    const root = scrollerRef?.current ?? listRef?.current ?? document;
+    root.querySelector('[data-find-match]')?.scrollIntoView({ block: 'center' });
+    // Only when the find lands on another row (or that row arrives): never on a re-render of the same one.
+  }, [markedKey, markedIndex, virtual]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The items' offsets count the scroll margin (the page above a window-scrolled table); the spacers do not.
   const margin = virtualizer.options?.scrollMargin ?? 0;
