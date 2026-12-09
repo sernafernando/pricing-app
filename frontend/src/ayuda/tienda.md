@@ -108,6 +108,7 @@ Cada precio web que cambia queda registrado con el precio anterior, el nuevo y p
 ## Botones y acciones
 
 - **Exportar**: exporta el listado.
+- **Buscar en la tabla** (arriba de la tabla, en la vista de siempre y en la nueva): busca en **todo** el listado, no solo en la página que se ve (el Ctrl+F del navegador solo encuentra lo que está en pantalla). Escribí descripción, código, EAN o marca y apretá **Enter**: el listado va a la página donde está el producto, lo trae a la vista y marca la fila en amarillo. Al lado dice en cuál vas (por ejemplo **2 de 7**). **Enter** va al siguiente, **Shift+Enter** al anterior, **Esc** cierra. No filtra: el listado sigue igual, con sus filtros y su orden. **Ctrl+F** sigue llevando a la búsqueda de arriba, como siempre. No está en las vistas **Notebooks** y **PCs** (sus filas son los grupos del catálogo) ni en el celular. Si hay más de 500 coincidencias se recorren las primeras 500.
 - **Calcular Web Transf.**: cálculo masivo (si tenés permiso): pone el adicional elegido (salvo en los productos con 🔒) y calcula el precio con la clásica de hoy, el piso y el redondeo.
 - **Resetear Precios Gremio**: elimina todos los precios gremio manuales (si tenés permiso).
 - Editar en línea: precios gremio, cuotas, web/transferencia, markup sugerido; ✓ guarda, ✗ cancela. Con Ctrl + clic en el Gremio se carga un markup y el precio se arma sobre el costo SI con el % de varios vigente (el de **Constantes de pricing**); sin costo SI en pesos, o si no se pudieron leer las constantes, no se puede: cargá el precio.

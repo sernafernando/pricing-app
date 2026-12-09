@@ -12,7 +12,7 @@ import '../styles/table-tesla.css';
 import '../styles/buttons-tesla.css';
 import '../styles/utilities.css';
 import '../styles/tabla-productos-shared.css';
-import api from '../services/api';
+import api, { productosAPI } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { usePermisos } from '../contexts/PermisosContext';
 import ExportModal from '../components/ExportModal';
@@ -30,6 +30,7 @@ import { WebTransfCell } from '../components/tienda/WebTransfCell';
 import { AccionesCell } from '../components/tienda/AccionesCell';
 import { COLORES_DISPONIBLES, sinEdicionDe } from '../components/tienda/tiendaCellUtils';
 import TiendaTabla from '../components/tienda/TiendaTabla';
+import { TableFind, useFindNavigation, useTableFind } from '../components/kit';
 import TiendaPanel from '../components/tienda/TiendaPanel';
 import FiltrosEquipos from '../components/tienda/FiltrosEquipos';
 import { abiertosDe, filasDeEquipos, idsDeEquipos } from '../components/tienda/catalogoEquipos';
@@ -195,6 +196,26 @@ export default function Tienda() {
     const abierto = abiertosDe(grupo ? [grupo] : [], spoilers, hayFiltroEquipos).has(itemId);
     setSpoilers((previos) => new Map(previos).set(itemId, !abierto));
   }, [catalogo.datos.grupos, spoilers, hayFiltroEquipos]);
+  // buscar-en-tabla: find a text in the WHOLE list (every page), asked with the list's own filters and sort; the page
+  // goes to the match and the table marks its row. Ctrl+F already goes to this page's search: the bar's button opens it.
+  const findParams = {
+    ...construirFiltrosParams(),
+    ...(ordenColumnas.length > 0 && {
+      orden_campos: ordenColumnas.map((o) => o.columna).join(','),
+      orden_direcciones: ordenColumnas.map((o) => o.direccion).join(','),
+    }),
+  };
+  const find = useTableFind({
+    fetchMatches: (text) => productosAPI.buscarEnTienda({ ...findParams, find: text }).then(({ data }) => data),
+    resetKey: JSON.stringify(findParams),
+    enabled: false,
+  });
+  useFindNavigation({
+    marked: find.marked,
+    offset: (page - 1) * pageSize,
+    pageSize,
+    setOffset: (next) => setPage(Math.floor(next / pageSize) + 1),
+  });
 
 
   // === PRICING HOOK: edición de precios, toggles, colores ===
@@ -252,7 +273,12 @@ export default function Tienda() {
   // The new view's toolbar spot where TiendaTabla puts its preset / Columnas / Filas finas (S10).
   const [herramientasTabla, setHerramientasTabla] = useState(null);
   // The new view on a phone (S13): cards, and the filters and actions in a bottom sheet. The old view is untouched.
-  const telefono = useIsPhone() && vistaNueva;
+  const esTelefono = useIsPhone();
+  const telefono = esTelefono && vistaNueva;
+  // Not on a phone (either view) nor in the Notebooks / PCs views: their rows are the catalog's groups, not the
+  // listing's order the find counts in.
+  const findOn = !esTelefono && !tipoEquipos;
+  const markedKey = findOn ? find.marked?.key : undefined;
   const [hojaFiltros, setHojaFiltros] = useState(false);
   // Where the sheet hosts the filters' own panels (Marcas, Avanzados, ...), so they open in it and not behind it.
   const [panelesEnHoja, setPanelesEnHoja] = useState(null);
@@ -452,6 +478,12 @@ export default function Tienda() {
 
   // Los productos ya vienen ordenados desde el backend
   const productosOrdenados = productos;
+
+  // buscar-en-tabla, today's table (no TableShell): bring the marked row into view once it is on the page.
+  useEffect(() => {
+    if (vistaNueva || markedKey == null) return;
+    document.querySelector('.table-tesla tr[data-find-match]')?.scrollIntoView?.({ block: 'center' });
+  }, [vistaNueva, markedKey, productos]);
 
   // Filtrar marcas por búsqueda y por PM seleccionado
   const marcasFiltradas = marcas.filter(m => {
@@ -1671,6 +1703,12 @@ export default function Tienda() {
         {!telefono && vistaYMostrar}
       </div>
 
+      {findOn && (
+        <div className="tienda-find-bar">
+          <TableFind find={find} />
+        </div>
+      )}
+
       {/* The new table brings its own scroller (TableShell): its wrapper must not scroll too. It stays mounted while
           the rows load (it shows its own "Cargando..."), so its saved columns and presets are asked once. */}
       <div
@@ -1702,6 +1740,7 @@ export default function Tienda() {
             )}
             filaPanel={productoPanel?.item_id}
             onAbrirFila={abrirPanel}
+            markedKey={markedKey}
             ctx={{
               ...(productoPanel && edicionEnPanel ? sinEdicionDe(cellCtx, productoPanel.item_id) : cellCtx),
               productosSeleccionados, seleccionarTodos, toggleSeleccion,
@@ -1810,6 +1849,7 @@ export default function Tienda() {
                   <tr
                     key={p.item_id}
                     className={`${colorClass} ${p.color_marcado_tienda ? 'row-colored' : ''} ${isRowActive ? 'keyboard-row-active' : ''}`}
+                    data-find-match={markedKey === String(p.item_id) || undefined}
                   >
                     <td className="text-center">
                       <input
