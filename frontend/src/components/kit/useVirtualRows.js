@@ -60,8 +60,9 @@ export function useVirtualRows({ rows, getRowKey, virtualizeFrom, onEndReached, 
       virtualizer.scrollToIndex(markedIndex, { align: 'center' });
       return;
     }
-    const root = scrollerRef?.current ?? listRef?.current ?? document;
-    root.querySelector('[data-find-match]')?.scrollIntoView({ block: 'center' });
+    // Only inside this table's own container: another table on the page may mark a row too.
+    const root = scrollerRef?.current ?? listRef?.current;
+    root?.querySelector('[data-find-match]')?.scrollIntoView({ block: 'center' });
     // Only when the find lands on another row (or that row arrives): never on a re-render of the same one.
   }, [markedKey, markedIndex, virtual]); // eslint-disable-line react-hooks/exhaustive-deps
 

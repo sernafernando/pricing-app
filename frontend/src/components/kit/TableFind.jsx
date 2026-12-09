@@ -12,12 +12,12 @@ function counterOf(find) {
   if (find.status === 'error') return { label: 'No se pudo buscar', tone: 'error' };
   if (find.status !== 'done') return null;
   if (find.total === 0) return { label: 'Sin coincidencias', tone: 'empty' };
+  const at = (find.position + 1).toLocaleString('es-AR');
+  if (find.total <= find.listed) return { label: `${at} de ${find.total.toLocaleString('es-AR')}` };
+  // Capped: say it on the counter itself, not only in its tooltip.
   return {
-    label: `${(find.position + 1).toLocaleString('es-AR')} de ${find.total.toLocaleString('es-AR')}`,
-    title:
-      find.total > find.listed
-        ? `Se recorren las primeras ${find.listed.toLocaleString('es-AR')}: escribí algo más preciso para ver el resto`
-        : undefined,
+    label: `${at} de ${find.listed.toLocaleString('es-AR')} (de ${find.total.toLocaleString('es-AR')})`,
+    title: `Se recorren las primeras ${find.listed.toLocaleString('es-AR')}: escribí algo más preciso para ver el resto`,
   };
 }
 
@@ -45,18 +45,20 @@ export default function TableFind({ find, placeholder = 'Nombre, EAN, código, M
 
   const counter = counterOf(find);
   const canMove = find.status === 'done' && find.listed > 1;
-  const onKeyDown = (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      find.submit(event.shiftKey);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      find.close();
-    }
+  // Enter in the box asks / moves; Esc anywhere in the bar (the box or its buttons) closes it.
+  const onInputKeyDown = (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    find.submit(event.shiftKey);
+  };
+  const onBarKeyDown = (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    find.close();
   };
 
   return (
-    <div className={styles.bar} role="search" aria-label="Buscar en la tabla">
+    <div className={styles.bar} role="search" aria-label="Buscar en la tabla" onKeyDown={onBarKeyDown}>
       <Search size={14} className={styles.icon} aria-hidden="true" />
       <input
         ref={inputRef}
@@ -64,7 +66,7 @@ export default function TableFind({ find, placeholder = 'Nombre, EAN, código, M
         className={styles.input}
         value={find.text}
         onChange={(event) => find.setText(event.target.value)}
-        onKeyDown={onKeyDown}
+        onKeyDown={onInputKeyDown}
         placeholder={placeholder}
         aria-label="Buscar en toda la tabla"
         title="Enter: siguiente · Shift+Enter: anterior · Esc: cerrar"

@@ -55,15 +55,26 @@ describe('TableFind (buscar-en-tabla)', () => {
     [{ status: 'loading' }, 'Buscando…'],
     [{ status: 'error' }, 'No se pudo buscar'],
     [{ status: 'done', total: 0 }, 'Sin coincidencias'],
-    [{ status: 'done', total: 1234, listed: 500, position: 1 }, '2 de 1.234'],
+    [{ status: 'done', total: 12, listed: 12, position: 1 }, '2 de 12'],
+    [{ status: 'done', total: 1234, listed: 500, position: 1 }, '2 de 500 (de 1.234)'],
   ])('the counter says where the find is (%o)', (state, label) => {
     render(<TableFind find={findOf(state)} />);
     expect(screen.getByText(label)).toBeInTheDocument();
   });
 
-  it('says when only the first matches are walked', () => {
+  it('says, visibly and in its tooltip, when only the first matches are walked', () => {
     render(<TableFind find={findOf({ status: 'done', total: 900, listed: 500 })} />);
-    expect(screen.getByText('1 de 900')).toHaveAttribute('title', expect.stringMatching(/primeras 500/));
+    expect(screen.getByText('1 de 500 (de 900)')).toHaveAttribute('title', expect.stringMatching(/primeras 500/));
+  });
+
+  it('Esc closes it from the previous / next buttons too', async () => {
+    const find = findOf({ status: 'done', total: 3, listed: 3 });
+    render(<TableFind find={find} />);
+
+    screen.getByRole('button', { name: 'Coincidencia siguiente' }).focus();
+    await userEvent.keyboard('{Escape}');
+
+    expect(find.close).toHaveBeenCalledTimes(1);
   });
 
   it('previous / next move between matches; off with fewer than two', async () => {
