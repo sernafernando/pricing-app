@@ -96,3 +96,35 @@ def test_the_precios_listas_search_takes_percent_and_underscore_literally(
 
     assert response.status_code == 200, response.text
     assert {p["item_id"] for p in response.json()["productos"]} & set(NOMBRES) == esperados
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperados"),
+    [
+        # The desc: operator ("contains" over the description).
+        ("desc:100%", {PORCENTAJE}),
+        ("desc:A_B", {GUION_BAJO}),
+        # *x / x*: the user's own `*` stays the wildcard; `%` and `_` in the rest are literal.
+        ("*A_B", {GUION_BAJO}),
+        ("ALGODON 100%*", {PORCENTAJE}),
+    ],
+)
+def test_the_productos_operators_take_percent_and_underscore_literally(
+    client, auth_headers, db, productos, texto, esperados
+) -> None:
+    _guard_incompatible_raw_sql(db)
+
+    response = client.get(f"/api/productos?page=1&page_size=50&search={quote(texto)}", headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    assert {p["item_id"] for p in response.json()["productos"]} & set(NOMBRES) == esperados
+
+
+@pytest.mark.parametrize(("texto", "esperados"), [("*PURO", {PORCENTAJE, MIL}), ("TINTA*", {GUION_BAJO, EQUIS})])
+def test_the_star_wildcard_still_works(client, auth_headers, db, productos, texto, esperados) -> None:
+    _guard_incompatible_raw_sql(db)
+
+    response = client.get(f"/api/productos?page=1&page_size=50&search={quote(texto)}", headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    assert {p["item_id"] for p in response.json()["productos"]} & set(NOMBRES) == esperados

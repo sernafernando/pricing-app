@@ -76,7 +76,7 @@ from app.services.productos_pricing_view import (
     mejor_oferta_out_of_cards,
 )
 from app.services.pvp_precios_ml import fetch_pvp_precios_ml, pvp_precios_mostrados
-from app.utils.text import LIKE_ESCAPE, like_contains
+from app.utils.text import LIKE_ESCAPE, like_contains, like_literal
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -549,7 +549,7 @@ def listar_productos(
                     search_filter = and_(
                         ProductoERP.descripcion.isnot(None),
                         func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                            f"%{value_normalized}%"
+                            like_contains(value_normalized), escape=LIKE_ESCAPE
                         ),
                     )
                 elif field == "mla":
@@ -583,17 +583,35 @@ def listar_productos(
             value = search[1:].upper()
             logger.debug(f"Filtrando por TERMINA EN: '{value}'")
             search_filter = or_(
-                and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"%{value}")),
-                and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"%{value}")),
-                and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"%{value}")),
+                and_(
+                    ProductoERP.descripcion.isnot(None),
+                    func.upper(ProductoERP.descripcion).like(f"%{like_literal(value)}", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.marca.isnot(None),
+                    func.upper(ProductoERP.marca).like(f"%{like_literal(value)}", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.codigo.isnot(None),
+                    func.upper(ProductoERP.codigo).like(f"%{like_literal(value)}", escape=LIKE_ESCAPE),
+                ),
             )
         elif search.endswith("*") and not search.startswith("*"):
             # Comienza con
             value = search[:-1].upper()
             search_filter = or_(
-                and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"{value}%")),
-                and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"{value}%")),
-                and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"{value}%")),
+                and_(
+                    ProductoERP.descripcion.isnot(None),
+                    func.upper(ProductoERP.descripcion).like(f"{like_literal(value)}%", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.marca.isnot(None),
+                    func.upper(ProductoERP.marca).like(f"{like_literal(value)}%", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.codigo.isnot(None),
+                    func.upper(ProductoERP.codigo).like(f"{like_literal(value)}%", escape=LIKE_ESCAPE),
+                ),
             )
         else:
             # Búsqueda normal (contiene)

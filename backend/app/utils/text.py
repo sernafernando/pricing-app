@@ -30,5 +30,10 @@ def like_contains(texto: str) -> str:
     Typed text goes inside `%...%`: unescaped, "100%" would also find "1000" and "A_B" would find "AXB". Pair it
     with `escape=LIKE_ESCAPE`.
     """
-    literal = texto.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2).replace("%", "\\%").replace("_", "\\_")
-    return f"%{literal}%"
+    return f"%{like_literal(texto)}%"
+
+
+def like_literal(texto: str) -> str:
+    """`texto` for a `LIKE` pattern, its `%` and `_` (and the escape itself) taken literally: the caller adds its own
+    wildcards (`f"%{like_literal(x)}"` ends with `x`). Pair it with `escape=LIKE_ESCAPE`."""
+    return texto.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2).replace("%", "\\%").replace("_", "\\_")
