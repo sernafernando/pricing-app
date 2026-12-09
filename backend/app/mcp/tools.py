@@ -58,6 +58,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     ),
     "/api/pxq/{item_id}/live": "live call to the ml-webhook proxy on every request (inventario §3.1 rule 3)",
     "/api/extension/ml-sidepanel/descargar": "zip file of the Chrome extension, not data",
+    "/api/productos/tienda/find": "row positions for the screen's in-table find (UI navigation); same rows as the Tienda list",
     "/api/extension/ml-sidepanel/version": "extension update check (manifest version), not data",
     "/api/asignaciones/mis-asignaciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/gestion-full/envios/{inbound_id}/export/ops": "file export",

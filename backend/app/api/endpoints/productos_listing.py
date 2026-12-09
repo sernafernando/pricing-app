@@ -2009,6 +2009,8 @@ def buscar_en_tienda(
     the list's order (`consulta_tienda`: same filters, search and sort as `/productos/tienda`), so the page jumps to
     them instead of filtering. A product matches as the list's search does (código/EAN, descripción, marca). At most
     `FIND_MAX_MATCHES` positions; `total` counts them all."""
+    if not find.replace("-", "").strip():  # the search drops dashes and spaces: blank would match every product
+        raise HTTPException(status_code=422, detail="Escribí qué buscar")
     buscados = consulta_tienda(db, current_user, dc_replace(filtros, search=find), equipo_id, None, None, None)
     matching = (
         {item_id for (item_id,) in buscados.query.order_by(None).with_entities(ProductoERP.item_id)}

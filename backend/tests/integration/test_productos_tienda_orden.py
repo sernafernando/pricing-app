@@ -1089,8 +1089,10 @@ class TestFind:
         assert body["total"] == 6
         assert [m["key"] for m in body["matches"]] == ["101", "102"]
 
-    def test_an_empty_text_is_422(self, client, auth_headers, db, catalogo):
-        assert client.get(FIND_ENDPOINT, params={"find": ""}, headers=auth_headers).status_code == 422
+    @pytest.mark.parametrize("text", ["", "   ", " - "])
+    def test_an_empty_text_is_422(self, client, auth_headers, db, catalogo, text):
+        # Blank text (the search drops spaces and dashes) is no search at all: it would match every product.
+        assert client.get(FIND_ENDPOINT, params={"find": text}, headers=auth_headers).status_code == 422
 
     def test_needs_a_session(self, client, db, catalogo):
         assert client.get(FIND_ENDPOINT, params={"find": "P-01"}).status_code in (401, 403)
