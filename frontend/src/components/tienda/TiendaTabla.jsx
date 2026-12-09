@@ -100,6 +100,7 @@ export default function TiendaTabla({
   productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets,
   onColumnasNavegables, onPresetPendiente, panel = null, filaPanel, onAbrirFila, herramientasEn, telefono = false,
   equipos = null,
+  markedKey,
 }) {
   const layoutStore = useLayoutStore(TIENDA_VISTA);
   const presets = usePresets(TIENDA_VISTA);
@@ -190,6 +191,7 @@ export default function TiendaTabla({
             density={dense ? 'dense' : 'normal'}
             ariaLabel="Productos de Tienda"
             emptyMessage="No hay productos para mostrar"
+            markedKey={markedKey}
           />
         )}
       </SplitPanelLayout>
