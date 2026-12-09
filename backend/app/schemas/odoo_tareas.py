@@ -1,0 +1,115 @@
+"""Tasks proxy schemas (study §8.4). Deadlines are ISO with a timezone in and out.
+
+No schema or field name here contains "odoo": the P1 guard test treats such names as possible key leaks.
+"""
+
+from __future__ import annotations
+
+from typing import List, Literal, Optional
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+
+
+class PersonaTarea(BaseModel):
+    """An assignee: the Pricing user when he has an Odoo twin, otherwise Odoo's name."""
+
+    usuario_id: Optional[int] = None
+    nombre: Optional[str] = None
+
+
+class ProyectoTarea(BaseModel):
+    """The project a task belongs to."""
+
+    id: int
+    nombre: Optional[str] = None
+
+
+class TareaOut(BaseModel):
+    """One task as the logged-in person sees it in Odoo."""
+
+    id: int
+    nombre: str
+    proyecto: Optional[ProyectoTarea] = None
+    etapa_id: Optional[int] = None
+    asignados: List[PersonaTarea] = Field(default_factory=list)
+    vence: Optional[AwareDatetime] = None
+    vencida: bool = False
+    prioridad: int = 0
+    estado: Optional[str] = None
+    etiquetas: List[str] = Field(default_factory=list)
+    descripcion: Optional[str] = None
+    cust_id: Optional[int] = None
+    ref: Optional[str] = None
+    orden: int = 0
+
+
+class ProyectoOut(BaseModel):
+    """An active project and how many of the person's open tasks it holds."""
+
+    id: int
+    nombre: str
+    mis_abiertas: int = 0
+
+
+class EtapaOut(BaseModel):
+    """A board column (Odoo stage); `plegada` is Odoo's folded flag."""
+
+    id: int
+    nombre: str
+    plegada: bool = False
+
+
+class TableroOut(BaseModel):
+    """A project's board: its columns in order and its tasks (those in folded columns only when asked)."""
+
+    etapas: List[EtapaOut]
+    tareas: List[TareaOut]
+
+
+class TareaCrear(BaseModel):
+    """A new task. `asignados` are Pricing usuario_ids with an Odoo twin; `etapa_id` defaults to the first column."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    proyecto_id: int = Field(ge=1)
+    nombre: str = Field(min_length=1, max_length=500)
+    etapa_id: Optional[int] = Field(None, ge=1)
+    asignados: List[int] = Field(default_factory=list)
+    vence: Optional[AwareDatetime] = None
+    prioridad: Optional[Literal[0, 1]] = None
+    descripcion: Optional[str] = Field(None, max_length=20000, description="Plain text; stored as escaped HTML")
+    cust_id: Optional[int] = None
+    ref: Optional[str] = Field(None, max_length=100)
+
+
+class TareaEditar(BaseModel):
+    """A change to a task: only the fields sent are written; `vence`, `descripcion`, `cust_id`, `ref` may be cleared."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    proyecto_id: Optional[int] = Field(None, ge=1)
+    nombre: Optional[str] = Field(None, min_length=1, max_length=500)
+    etapa_id: Optional[int] = Field(None, ge=1)
+    asignados: Optional[List[int]] = None
+    vence: Optional[AwareDatetime] = None
+    prioridad: Optional[Literal[0, 1]] = None
+    descripcion: Optional[str] = Field(None, max_length=20000)
+    cust_id: Optional[int] = None
+    ref: Optional[str] = Field(None, max_length=100)
+
+    @field_validator("proyecto_id", "nombre", "etapa_id", "asignados", "prioridad", mode="after")
+    @classmethod
+    def _no_null(cls, valor: object) -> object:
+        """These fields can be left out, but not cleared."""
+        if valor is None:
+            raise ValueError("no puede ser null")
+        return valor
+
+
+class TareaMover(BaseModel):
+    """A drag on the board: the target column and the card it lands after (none = first in the column)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    etapa_id: int = Field(ge=1)
+    despues_de_id: Optional[int] = Field(None, ge=1)

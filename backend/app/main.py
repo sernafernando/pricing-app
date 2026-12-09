@@ -99,6 +99,7 @@ from app.routers import (
     whatsapp_vinculos,
     whatsapp_bandeja,
     odoo_calendario,
+    odoo_tareas,
     nubimetrics,
     producto_specs,
     catalogo_equipos,
@@ -456,6 +457,7 @@ app.include_router(cliente_contacto.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
 app.include_router(odoo_calendario.router, prefix="/api")
+app.include_router(odoo_tareas.router, prefix="/api")
 app.include_router(nubimetrics.router, prefix="/api")
 app.include_router(producto_specs.router, prefix="/api")
 app.include_router(catalogo_equipos.router, prefix="/api")
