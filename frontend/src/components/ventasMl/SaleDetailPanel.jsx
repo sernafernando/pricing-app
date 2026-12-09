@@ -119,6 +119,11 @@ function chainFrom(data) {
   return { ...gauss, total: gauss.total_gauss, label: 'Total Gauss', markupLabel: 'Markup' };
 }
 
+// A LIST-cost sale for a user without `productos.ver_costos` (#2496): the server nulls its list cost, the goods cost,
+// the markup and the Total Gauss and says so with `costo_oculto` (the chain's, and each item's). Only those render as
+// hidden; a costo SI sale renders as for anyone.
+const OCULTO = '***';
+
 function formatAlicuota(value) {
   if (value === null || value === undefined) return 'Sin alícuota';
   return `${formatAmount(value)}%`;
@@ -303,6 +308,8 @@ export default function SaleDetailPanel({
   const lineasGauss = cadenaTotal?.lineas || [];
   const itemLines = breakdown?.item_lines || [];
   const costoItems = cadenaTotal?.costo_mercaderia_items || [];
+  const costosOcultos = Boolean(cadenaTotal?.costo_oculto);
+  const costoOculto = (linea) => costosOcultos && linea.code === 'costo_mercaderia';
   const mlUrl = mlSaleUrl({ orderId, packId: orderInfo?.pack_id });
 
   const montoOperacion = breakdown?.monto_operacion;
@@ -593,7 +600,7 @@ export default function SaleDetailPanel({
                         <span
                           className={`${styles.lineMonto} ${deduction.tone ? styles[`money_${deduction.tone}`] : ''}`}
                         >
-                          {linea.monto === null ? '—' : deduction.text}
+                          {costoOculto(linea) ? OCULTO : linea.monto === null ? '—' : deduction.text}
                         </span>
                       </li>
                     );
@@ -628,6 +635,8 @@ export default function SaleDetailPanel({
                               replicated, which is why this panel exists. */}
                           {!item.conocido ? (
                             'Costo desconocido'
+                          ) : item.costo_oculto ? (
+                            OCULTO
                           ) : (
                             <>
                               {item.moneda === 'USD'
@@ -646,7 +655,12 @@ export default function SaleDetailPanel({
                   </ul>
                 )}
 
-                {cadenaTotal.total === null ? (
+                {costosOcultos ? (
+                  <div className={styles.total}>
+                    <span className={styles.totalLabel}>{cadenaTotal.label}</span>
+                    <span className={styles.totalMonto}>{OCULTO}</span>
+                  </div>
+                ) : cadenaTotal.total === null ? (
                   <div>
                     <div className={`${styles.total} ${styles.totalIncomplete}`}>
                       <span className={styles.totalLabel}>{cadenaTotal.label}</span>
@@ -657,7 +671,8 @@ export default function SaleDetailPanel({
                     <p className={styles.stateText}>
                       {(() => {
                         if (cadenaTotal.tp_incompleto) return 'Total TP incompleto: falta el costo TP.';
-                        const unresolved = lineasGauss.find((linea) => linea.monto === null);
+                        // A hidden cost is not an unknown one: it never names the missing link.
+                        const unresolved = lineasGauss.find((linea) => linea.monto === null && !costoOculto(linea));
                         if (unresolved) {
                           return `Sin ${(DEDUCCION_LABELS[unresolved.code] || unresolved.code).toLowerCase()} conocido.`;
                         }
@@ -700,9 +715,11 @@ export default function SaleDetailPanel({
                       markupTone(cadenaTotal.markup) ? styles[`markup_${markupTone(cadenaTotal.markup)}`] : ''
                     }`}
                   >
-                    {cadenaTotal.markup === null || cadenaTotal.markup === undefined
-                      ? '—'
-                      : `${formatAmount(cadenaTotal.markup)}%`}
+                    {costosOcultos
+                      ? OCULTO
+                      : cadenaTotal.markup === null || cadenaTotal.markup === undefined
+                        ? '—'
+                        : `${formatAmount(cadenaTotal.markup)}%`}
                   </span>
                 </div>
               </section>
