@@ -125,7 +125,7 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     if args.envios:
         with SessionLocal() as db:
-            cambios = costear_envios(db, args.desde, args.hasta, aplicar=args.aplicar, respaldo=respaldo)
+            cambios = costear_envios(db, desde=args.desde, hasta=args.hasta, aplicar=args.aplicar, respaldo=respaldo)
             print(resumen_envios(cambios))
             print(
                 f"written: {len(cambios)} lines; backup {args.backup}" if args.aplicar else "dry run: nothing written"

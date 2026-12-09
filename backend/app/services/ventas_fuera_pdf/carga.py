@@ -21,9 +21,8 @@ Rules (spec vpf-pdf-metricas, T1):
 from __future__ import annotations
 
 import dataclasses
-import re
-
 import logging
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta

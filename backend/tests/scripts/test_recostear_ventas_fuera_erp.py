@@ -159,7 +159,7 @@ def test_envios_dry_run_recomputes_only_the_shipping_lines_and_reports_the_carri
     the changed lines and their cost before -> after AS IS (no Costo D factor), and how many end unknown (0)."""
     pedidos = []
 
-    def costear_envios(db, desde=None, hasta=None, *, aplicar=False, respaldo=None):
+    def costear_envios(db, operacion_ids=None, desde=None, hasta=None, *, aplicar=False, respaldo=None):
         pedidos.append((desde, hasta, aplicar))
         return [_cambio("5500", "6000", "9000", item_id=2953), _cambio("795.75", "0", "5000", item_id=460)]
 
@@ -170,6 +170,10 @@ def test_envios_dry_run_recomputes_only_the_shipping_lines_and_reports_the_carri
     script.main(["--envios", "--desde", "2026-11-01"])
 
     assert pedidos == [(date(2026, 11, 1), None, False)]
+    pedidos.clear()
+    capsys.readouterr()
+    script.main(["--envios", "--hasta", "2026-11-30"])
+    assert pedidos == [(None, date(2026, 11, 30), False)]
     salida = capsys.readouterr().out.splitlines()
     assert salida == [
         "lineas de envio que cambian: 2",
@@ -184,7 +188,7 @@ def test_envios_aplicar_backs_up_the_same_changes_it_writes(
 ) -> None:
     cambios = [_cambio("5500", "6000", "9000", item_id=2953)]
 
-    def costear_envios(db, desde=None, hasta=None, *, aplicar=False, respaldo=None):
+    def costear_envios(db, operacion_ids=None, desde=None, hasta=None, *, aplicar=False, respaldo=None):
         assert aplicar
         respaldo(cambios)
         return cambios

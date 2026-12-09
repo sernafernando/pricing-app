@@ -19,11 +19,10 @@ any time: an estimate is replaced by the real cost once the Flex label shows up 
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable, Iterable, Optional
-
-import logging
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -45,20 +44,30 @@ FUENTE_PENDIENTE = "pendiente"
 def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int, Optional[str]]:
     """Read time, for the list's tooltip: `{linea_id: fuente}` of the shipping lines among `lineas` that carry their
     document's shipment cost: the resolver's source (real / estimado) when the stored cost is today's, else
-    `FUENTE_PENDIENTE`. A line without cost (0) or not carrying the shipment is left out. One resolver call; if it
-    fails the list still shows (no source), in a savepoint."""
-    portadoras: dict[int, VentaFueraOperacionLinea] = {}
-    for linea in lineas:
-        if linea.item_id in ENVIOS:
-            actual = portadoras.get(linea.operacion_id)
-            if actual is None or _orden(linea) < _orden(actual):
-                portadoras[linea.operacion_id] = linea
-    con_costo = {op: ln for op, ln in portadoras.items() if Decimal(ln.precio_costo) != 0}
-    if not con_costo:
+    `FUENTE_PENDIENTE`. A line without cost (0), with a manual cost or not carrying the shipment is left out. One
+    resolver call; if it fails the list still shows (no source), in a savepoint."""
+    de_envio = [linea for linea in lineas if linea.item_id in ENVIOS]
+    if not de_envio:
         return {}
     try:
         with db.begin_nested():
-            costos = costos_envio(db, list(con_costo))
+            # The carrier line is picked as `costear_envios` picks it: never one with a manual cost.
+            manuales = set(
+                db.scalars(
+                    select(VentaFueraOperacionLinea.id)
+                    .join(VentaFueraOperacion, VentaFueraOperacion.id == VentaFueraOperacionLinea.operacion_id)
+                    .where(VentaFueraOperacionLinea.id.in_([ln.id for ln in de_envio]), costo_manual_aplicado())
+                )
+            )
+            portadoras: dict[int, VentaFueraOperacionLinea] = {}
+            for linea in de_envio:
+                if linea.id in manuales:
+                    continue
+                actual = portadoras.get(linea.operacion_id)
+                if actual is None or _orden(linea) < _orden(actual):
+                    portadoras[linea.operacion_id] = linea
+            con_costo = {op: ln for op, ln in portadoras.items() if Decimal(ln.precio_costo) != 0}
+            costos = costos_envio(db, list(con_costo)) if con_costo else {}
     except SQLAlchemyError:
         logger.warning("ventas por fuera: shipping cost source not resolved for the list", exc_info=True)
         return {}

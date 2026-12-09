@@ -331,6 +331,35 @@ class TestFuenteEnElListado:
 
         assert self._fuentes(db)[(2, 2)] == envios.FUENTE_PENDIENTE
 
+    def test_a_manual_cost_line_never_carries_the_source_the_other_shipping_line_does(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        """Document 3 has 460 (renglon 2) and 2953 (renglon 3). With a manual cost on 2953 the shipment goes to 460, as
+        `costear_envios` puts it there: the tooltip follows it, and the manual line shows no source."""
+        resolver.por_numero = {3: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO ventas_fuera_linea_overrides (empresa, tipo, letra, punto_venta, numero, renglon, "
+                    "item_id, costo_unitario, articulo, cantidad, precio, estado) "
+                    "VALUES (:e, 'Fc', 'A', 9, 3, 3, :i, 7000, 'Envio tienda nube', 1, 9000, 'aplicado')"
+                ),
+                {"e": EMPRESA, "i": ITEM_ENVIO},
+            )
+            conn.execute(
+                text(
+                    "UPDATE ventas_fuera_operacion_lineas SET precio_costo = 7000, override_estado = 'aplicado' "
+                    "WHERE renglon = 3 AND operacion_id = (SELECT id FROM ventas_fuera_operaciones WHERE numero = 3)"
+                ),
+            )
+        envios.costear_envios(db, aplicar=True)
+
+        fuentes = self._fuentes(db)
+
+        assert _costo(engine, 3, 2) == REAL
+        assert (fuentes[(3, 2)], fuentes[(3, 3)]) == (FUENTE_REAL_FLEX, None)
+
     def test_the_list_asks_the_resolver_once_per_page_only_for_the_shipments_with_a_cost(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
     ) -> None:
