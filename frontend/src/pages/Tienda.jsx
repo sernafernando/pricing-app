@@ -37,7 +37,7 @@ import TiendaKpiStrip from '../components/tienda/TiendaKpiStrip';
 import { kpisTienda } from '../components/tienda/tiendaKpis';
 import toolbarStyles from '../components/tienda/TiendaToolbar.module.css';
 import { Keyboard, Package, PackageCheck, Settings, SlidersHorizontal } from 'lucide-react';
-import { opcionesIngresoDias } from '../components/exportFilterParams';
+import { INGRESO_DIAS_DEFAULT, opcionesIngresoDias } from '../components/exportFilterParams';
 import { createPortal } from 'react-dom';
 import useIsPhone from '../hooks/useIsPhone';
 import PhoneSheet from '../components/publicacionesMl/mobile/PhoneSheet';
@@ -651,12 +651,12 @@ export default function Tienda() {
 
       <button
         onClick={() => setMostrarFiltrosAvanzados(!mostrarFiltrosAvanzados)}
-        className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0) ? 'active' : ''}`}
+        className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroIngreso) ? 'active' : ''}`}
       >
         Avanzados
-        {(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0) && (
+        {(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroIngreso) && (
           <span className="filter-badge">
-            {[filtroRebate, filtroOferta, filtroWebTransfFiltro, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards].filter(Boolean).length + coloresSeleccionados.length}
+            {[filtroRebate, filtroOferta, filtroWebTransfFiltro, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards, filtroIngreso].filter(Boolean).length + coloresSeleccionados.length}
           </span>
         )}
       </button>
@@ -1319,6 +1319,8 @@ export default function Tienda() {
                 setFiltroMLA(null);
                 setFiltroEstadoMLA(null);
                 setFiltroNuevos(null);
+                setFiltroIngreso(null);
+                setIngresoDias(INGRESO_DIAS_DEFAULT);
                 setColoresSeleccionados([]);
                 setPage(1);
               }}

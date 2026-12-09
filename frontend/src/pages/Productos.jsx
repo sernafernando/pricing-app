@@ -704,12 +704,12 @@ export default function Productos() {
 
           <button
             onClick={() => setMostrarFiltrosAvanzados(!mostrarFiltrosAvanzados)}
-            className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransf || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroPromoTipos.length > 0 || filtroPxq) ? 'active' : ''}`}
+            className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransf || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroPromoTipos.length > 0 || filtroPxq || filtroIngreso) ? 'active' : ''}`}
           >
             Avanzados
-            {(filtroRebate || filtroOferta || filtroWebTransf || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroPromoTipos.length > 0 || filtroPxq) && (
+            {(filtroRebate || filtroOferta || filtroWebTransf || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroPromoTipos.length > 0 || filtroPxq || filtroIngreso) && (
               <span className="filter-badge">
-                {[filtroRebate, filtroOferta, filtroWebTransf, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards, filtroPxq].filter(Boolean).length + coloresSeleccionados.length + filtroPromoTipos.length}
+                {[filtroRebate, filtroOferta, filtroWebTransf, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards, filtroPxq, filtroIngreso].filter(Boolean).length + coloresSeleccionados.length + filtroPromoTipos.length}
               </span>
             )}
           </button>
@@ -2789,6 +2789,11 @@ export default function Productos() {
             equipoActivoId,
             equipoActivoNombre,
             filtroTiendaOficial,
+            filtroMLA,
+            filtroEstadoMLA,
+            filtroNuevos,
+            filtroIngreso,
+            ingresoDias,
             promo_tipos: filtroPromoTipos.length > 0 ? filtroPromoTipos.join(',') : null,
             promo_estado: filtroPromoTipos.length > 0 ? filtroPromoEstado : null,
             con_promo_aplicada: filtroPromoTipos.length === 0 && filtroPromoEstado === 'aplicada' ? true : null,

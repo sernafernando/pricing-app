@@ -137,3 +137,36 @@ describe('Productos — bulk instalment recalculation narrows by Ingresos', () =
     expect(body.filtros).toMatchObject({ ingreso: 'reingresos', ingreso_dias: 30, nuevos_ultimos_7_dias: true });
   });
 });
+
+describe('Productos — bulk PVP calculation narrows by the list\'s filters', () => {
+  it('sends Ingresos, Altas en el ERP and MLA filters in its filtros', async () => {
+    setupApiMocks();
+    api.post.mockResolvedValue({ data: { procesados: 1 } });
+    const user = userEvent.setup();
+    await renderPage('/productos?ingreso=reingresos&ingreso_dias=30&nuevos=ultimos_7_dias&mla=sin_mla');
+
+    await act(async () => {
+      await user.click(screen.getByRole('button', { name: 'Calcular PVP' }));
+    });
+    await act(async () => {
+      await user.click(screen.getByRole('button', { name: /Calcular Precios PVP/ }));
+    });
+    await act(async () => {
+      await user.click(screen.getByRole('button', { name: 'Confirmar' }));
+    });
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/productos/calcular-pvp-masivo', expect.anything()));
+    const body = api.post.mock.calls.find(([url]) => url === '/productos/calcular-pvp-masivo')[1];
+    expect(body.filtros).toMatchObject({ ingreso: 'reingresos', ingreso_dias: 30, nuevos_ultimos_7_dias: true, con_mla: false });
+  });
+});
+
+describe('Productos — the "Avanzados" button counts Ingresos', () => {
+  it('marks the button with Ingresos alone on', async () => {
+    setupApiMocks();
+    await renderPage('/productos?ingreso=nuevos');
+    const boton = screen.getAllByRole('button', { name: /avanzados/i })[0];
+    expect(boton).toHaveClass('active');
+    expect(boton).toHaveTextContent('1');
+  });
+});

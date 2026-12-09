@@ -63,6 +63,33 @@ describe('Tienda — Ingresos filter', () => {
     );
   });
 
+  it('"Limpiar Todos" of the advanced panel clears it and resets the period', async () => {
+    setupApiMocks();
+    const user = userEvent.setup();
+    await renderPage('/tienda?ingreso=reingresos&ingreso_dias=30');
+    await act(async () => {
+      await user.click(screen.getAllByRole('button', { name: /avanzados/i })[0]);
+    });
+    await act(async () => {
+      await user.click(screen.getByRole('button', { name: 'Limpiar Todos' }));
+    });
+
+    await waitFor(() => {
+      const params = productosAPI.listarTienda.mock.calls.at(-1)[0];
+      expect(params.ingreso).toBeUndefined();
+      expect(params.ingreso_dias).toBeUndefined();
+    });
+    expect(screen.getByRole('combobox', { name: 'Período de ingresos' })).toHaveValue('7');
+  });
+
+  it('counts it in the "Avanzados" button', async () => {
+    setupApiMocks();
+    await renderPage('/tienda?ingreso=nuevos');
+    const boton = screen.getAllByRole('button', { name: /avanzados/i })[0];
+    expect(boton).toHaveClass('active');
+    expect(boton).toHaveTextContent('1');
+  });
+
   it('opens a shared link with the filter on', async () => {
     setupApiMocks();
     await renderPage('/tienda?ingreso=reingresos&ingreso_dias=30');
