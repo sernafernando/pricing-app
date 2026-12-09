@@ -380,6 +380,11 @@ class TestCuponTiendaNube:
 
         assert filas[ITEM_CUPON] == (0, Decimal("-60000.00"), 0)
         assert filas[ITEM_CUPON_10] == (0, Decimal("-40000.00"), 0)
+        # The invoice's totals: 1 unit (the notebook), its Costo D only, Total Gauss 102,500 - 100,000 of coupons.
+        unidades = sum(q for q, _, _ in filas.values())
+        total_gauss = sum(tg for _, tg, _ in filas.values())
+        costo = sum(c for _, _, c in filas.values())
+        assert (unidades, total_gauss, costo) == (1, Decimal("2500.00"), Decimal("1597500.00"))
 
     def test_the_repair_covers_the_coupon_lines(self, engine: Engine, db: Session, con_cupon: None) -> None:
         with engine.begin() as conn:

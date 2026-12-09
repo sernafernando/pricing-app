@@ -20,8 +20,9 @@ consumptions the GBP sync produced under `fuera` were purged by `20261119_vpf_of
 - `monto_total`: the line's price without VAT; `costo_total`: Costo D = 'Precio Costo' x 1.065 (owner, L14).
 
 `es_descuento(item_id)` is THE predicate the por fuera readers (Métricas board, operations list, `GET /operaciones`)
-use for a Tienda Nube payment discount line (`DESCUENTOS_SIN_COSTO`). Owner 09/12: "El ítem "Descuento pago tienda
-nube" es un descuento, no tiene costo técnicamente, lo que hace es bajar el valor de la factura." Such a line has no
+use for a Tienda Nube discount line, payment or coupon (`DESCUENTOS_SIN_COSTO`). Owner 09/12: "El ítem "Descuento pago
+tienda nube" es un descuento, no tiene costo técnicamente, lo que hace es bajar el valor de la factura." and, for the
+coupon, "el descuento es un descuento, no importa lo que diga". Such a line has no
 cost whatever `precio_costo` it stores (a line loaded before #2483 kept the placeholder list cost, NEGATIVE on a -1
 discount), its precio counts in Venta and Total Gauss (like the stored metrics, #2483 decision 2), and it is not a
 product unit: a -1 discount never subtracts one.
@@ -61,7 +62,7 @@ DESCUENTOS_SIN_COSTO: tuple[int, ...] = (2954, 2956, 3082, 4708, 4709)
 
 
 def es_descuento(item_id: Any) -> Any:
-    """SQL: a line of product `item_id` is a Tienda Nube payment discount (`DESCUENTOS_SIN_COSTO`, module docstring);
+    """SQL: a line of product `item_id` is a Tienda Nube discount, payment or coupon (`DESCUENTOS_SIN_COSTO`, module docstring);
     never NULL (a line without product is not one)."""
     return and_(item_id.isnot(None), item_id.in_(DESCUENTOS_SIN_COSTO))
 

@@ -71,7 +71,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument("--hasta", type=date.fromisoformat)
     parser.add_argument("--aplicar", action="store_true", help="write the changes (default: dry run)")
     parser.add_argument(
-        "--descuentos", action="store_true", help="only the Tienda Nube payment discount lines: no cost"
+        "--descuentos", action="store_true", help="only the Tienda Nube discount lines (payment and coupon): no cost"
     )
     parser.add_argument("--restaurar", type=Path, help="undo: write back the previous cost of a --backup file")
     parser.add_argument(
