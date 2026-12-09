@@ -20,7 +20,7 @@ from app.models.alerta import Alerta
 from app.models.configuracion import Configuracion
 from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
 from app.services import nubimetrics_cliente as nc
-from app.services import nubimetrics_estado
+from app.services import nubimetrics_estado, nubimetrics_mercado
 from app.routers.nubimetrics import CREDENCIALES, FALLA, LIMITE
 from tests._nubimetrics_servidor import Servidor, _explorador, _limite, _sse, _sse_de
 
@@ -341,6 +341,22 @@ def test_a_rate_limit_reads_plainly(client, auth_headers, ver, monkeypatch):
 
 # ---------------------------------------------------------------- per-user cap (PR-MCP, owner L5)
 
+# The cap is per Argentina hour: these tests run at a fixed instant, mid-hour, so they cannot cross an hour.
+RELOJ = datetime(2026, 12, 9, 15, 30, tzinfo=timezone.utc)
+
+
+class _Reloj(datetime):
+    @classmethod
+    def now(cls, tz=None):  # noqa: ANN001, ANN206 - mirrors datetime.now
+        return RELOJ if tz is not None else RELOJ.replace(tzinfo=None)
+
+
+@pytest.fixture()
+def reloj(monkeypatch) -> datetime:
+    """The market service's clock (cache, per-user cap, company budget) stopped at RELOJ."""
+    monkeypatch.setattr(nubimetrics_mercado, "datetime", _Reloj)
+    return RELOJ
+
 
 def _otro_usuario(db, rol) -> dict:
     otro = Usuario(
@@ -359,7 +375,7 @@ def _otro_usuario(db, rol) -> dict:
 
 
 def test_each_user_has_an_hourly_cap_of_new_searches_cached_ones_are_free(
-    client, auth_headers, servidor, ver, db, rol_ventas
+    client, auth_headers, servidor, ver, db, rol_ventas, reloj
 ):
     _cupo(db, 1, "nubimetrics_consultas_por_usuario_hora")
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
@@ -377,7 +393,9 @@ def test_each_user_has_an_hourly_cap_of_new_searches_cached_ones_are_free(
     assert _llamadas(servidor) == 2
 
 
-def test_a_search_refused_by_the_switch_does_not_spend_the_users_cap(client, auth_headers, servidor, ver, config, db):
+def test_a_search_refused_by_the_switch_does_not_spend_the_users_cap(
+    client, auth_headers, servidor, ver, config, db, reloj
+):
     _cupo(db, 1, "nubimetrics_consultas_por_usuario_hora")
     cambio = {"activo": False, "llamadas_por_dia": 100, "llamadas_por_hora": 15}
     assert client.put(ESTADO, headers=auth_headers, json=cambio).status_code == 200
@@ -387,13 +405,13 @@ def test_a_search_refused_by_the_switch_does_not_spend_the_users_cap(client, aut
 
 
 def _busquedas_del_usuario(db, usuario) -> int:
-    fila = db.get(NubimetricsCupo, nubimetrics_estado.periodo_usuario(usuario.id, datetime.now(timezone.utc)))
     db.expire_all()
+    fila = db.get(NubimetricsCupo, nubimetrics_estado.periodo_usuario(usuario.id, RELOJ))
     return fila.usadas if fila is not None else 0
 
 
 def test_a_search_refused_by_the_companys_budget_does_not_spend_the_users_cap(
-    client, auth_headers, servidor, ver, db, active_user
+    client, auth_headers, servidor, ver, db, active_user, reloj
 ):
     _cupo(db, 2)  # a new search needs 3 requests: initialize, notification, call
     r = client.get(MERCADO, headers=auth_headers, params=HEX_S)
@@ -402,14 +420,14 @@ def test_a_search_refused_by_the_companys_budget_does_not_spend_the_users_cap(
 
 
 def test_a_search_nubimetrics_fails_does_not_spend_the_users_cap(
-    client, auth_headers, ver, db, active_user, monkeypatch
+    client, auth_headers, ver, db, active_user, monkeypatch, reloj
 ):
     _con(monkeypatch, _sse_de({"jsonrpc": "2.0", "id": 2, "error": {"message": "boom"}}))
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 502
     assert _busquedas_del_usuario(db, active_user) == 0
 
 
-def test_an_answered_search_spends_one_of_the_users_cap(client, auth_headers, servidor, ver, db, active_user):
+def test_an_answered_search_spends_one_of_the_users_cap(client, auth_headers, servidor, ver, db, active_user, reloj):
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200  # cached: free
     assert _busquedas_del_usuario(db, active_user) == 1
