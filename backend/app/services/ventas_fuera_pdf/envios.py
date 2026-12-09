@@ -9,8 +9,8 @@ gives each document ONE shipment cost (real Flex label, real EnvioPack charge or
   renglon; any other shipping line of the document stores 0 (the shipment is counted once);
 - with the line's sign: a credit note line (negative quantity) reverses it;
 - 0 when the resolver has no cost: an UNKNOWN cost (`precio_costo` is NOT NULL), out of Total Gauss and markup like any
-  line without cost, never a cost of 0. On a rerun with no cost found, the line keeps what it has: a real cost is
-  never downgraded to 0;
+  line without cost, never a cost of 0. On a rerun with no cost found, the line keeps a carrier cost stored before
+  (never downgraded to 0), but GBP's placeholder from before this rule (the PDF's cost, `_heredado`) goes to 0;
 - never on a line with a manual cost applied (`costo_erp.costo_manual_aplicado`), and a manual cost on ANY shipping
   line of the document is its shipment's cost: the other shipping lines then store 0.
 
@@ -27,12 +27,17 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable, Iterable, Optional
 
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea
-from app.services.ventas_fuera_pdf.costo_erp import CENTAVO, CERO, Recosteo, costo_manual_aplicado, escribir
-from app.services.ventas_fuera_pdf.tn_envio import costos_envio
+from app.services.ventas_fuera_pdf.costo_erp import (
+    CENTAVO,
+    CERO,
+    Recosteo,
+    costo_manual_aplicado,
+    escribir,
+)
+from app.services.ventas_fuera_pdf.tn_envio import CostoEnvio, costos_envio
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
 logger = logging.getLogger(__name__)
@@ -75,7 +80,7 @@ def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int
                     portadoras[linea.operacion_id] = linea
             con_costo = {op: ln for op, ln in portadoras.items() if Decimal(ln.precio_costo) != 0}
             costos = costos_envio(db, list(con_costo)) if con_costo else {}
-    except SQLAlchemyError:
+    except Exception:  # noqa: BLE001 - as in `costear_sin_bloquear`: a tooltip never breaks the list
         logger.warning("ventas por fuera: shipping cost source not resolved for the list", exc_info=True)
         return {}
     resultado: dict[int, Optional[str]] = dict.fromkeys(manuales, FUENTE_MANUAL)
@@ -92,6 +97,17 @@ def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int
 
 def _orden(linea: VentaFueraOperacionLinea) -> tuple:
     return (linea.item_id != ENVIO_TIENDA_NUBE, linea.renglon)
+
+
+def _sin_fuente(envio: Optional[CostoEnvio]) -> bool:
+    return envio is None or envio.fuente is None
+
+
+def _heredado(linea: VentaFueraOperacionLinea) -> bool:
+    """The shipping line's stored cost is GBP's placeholder from before this rule, never a carrier charge: the PDF's
+    Precio Costo (equal to `precio_costo_pdf`, or every line stored before that column). The ERP list cost cannot be
+    one: costo SI has no cost for a Servicios item (`costo_si.lote`), so the ERP recompute stored 0 on them."""
+    return linea.precio_costo_pdf is None or Decimal(linea.precio_costo) == Decimal(linea.precio_costo_pdf)
 
 
 def _con_signo(costo: Optional[Decimal], cantidad: Decimal) -> Decimal:
@@ -165,10 +181,10 @@ def costear_envios(
     cambios = []
     for linea, fecha in filas:
         envio = costos.get(linea.operacion_id)
-        if portadoras.get(linea.operacion_id) != linea.id:
+        if portadoras.get(linea.operacion_id) != linea.id or (_sin_fuente(envio) and _heredado(linea)):
             despues = CERO
-        elif envio is None or envio.fuente is None:
-            # The resolver found nothing today: keep what the line has (a real cost is never downgraded to 0).
+        elif _sin_fuente(envio):
+            # The resolver found nothing today: keep a carrier cost stored before (never downgraded to 0).
             continue
         else:
             despues = _con_signo(envio.costo, linea.cantidad)

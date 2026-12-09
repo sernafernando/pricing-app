@@ -312,6 +312,36 @@ class TestRecostearEnvios:
         assert envios.costear_envios(db, aplicar=True) == []
         assert _costo(engine, 1, 2) == REAL
 
+    @pytest.mark.parametrize(
+        ("precio_costo", "precio_costo_pdf"),
+        [("795.75", "795.75"), ("4321.00", None)],
+        ids=["the-pdf-cost", "a-line-from-before-the-pdf-column"],
+    )
+    def test_an_inherited_placeholder_cost_without_a_resolved_one_goes_to_unknown(
+        self,
+        engine: Engine,
+        db: Session,
+        catalogo: None,
+        resolver: Resolver,
+        precio_costo: str,
+        precio_costo_pdf: str | None,
+    ) -> None:
+        """A shipping line stored before this rule with GBP's placeholder (the PDF's Precio Costo, as #2483 left them)
+        is never taken for a carrier charge: with no resolved cost it goes to 0 (unknown)."""
+        _cargar(db)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE ventas_fuera_operacion_lineas SET precio_costo = :c, precio_costo_pdf = :p "
+                    "WHERE renglon = 2 AND operacion_id = (SELECT id FROM ventas_fuera_operaciones WHERE numero = 1)"
+                ),
+                {"c": precio_costo, "p": precio_costo_pdf},
+            )
+
+        envios.costear_envios(db, aplicar=True)
+
+        assert _costo(engine, 1, 2) == Decimal("0.00")
+
     def test_the_erp_cost_recompute_leaves_the_shipping_lines_alone(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
     ) -> None:
@@ -371,6 +401,19 @@ class TestFuenteEnElListado:
         _cargar(db)
 
         assert self._fuentes(db)[(1, 2)] is None
+
+    def test_a_resolver_error_of_any_kind_leaves_the_list_without_sources(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+
+        def falla(db: Session, operacion_ids) -> dict:
+            raise KeyError("tn order")
+
+        monkeypatch.setattr(envios, "costos_envio", falla)
+
+        assert set(self._fuentes(db).values()) == {None}
 
     def test_a_stored_cost_that_is_not_todays_says_pendiente(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
