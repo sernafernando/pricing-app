@@ -67,6 +67,9 @@ class RRHHEmpleado(Base):
     longitud = Column(Numeric(11, 8), nullable=True)
 
     telefono = Column(String(50), nullable=True)
+    # The seller's personal WhatsApp, digits with the country code (549...): where "Pasar a mi WhatsApp" sends the
+    # customer (W4). The company's lines live in whatsapp_phones.
+    whatsapp = Column(String(20), nullable=True)
     email_personal = Column(String(255), nullable=True)
     contacto_emergencia = Column(String(255), nullable=True)
     contacto_emergencia_tel = Column(String(50), nullable=True)

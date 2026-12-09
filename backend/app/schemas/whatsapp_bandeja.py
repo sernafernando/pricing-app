@@ -117,6 +117,21 @@ class MensajesOut(BaseModel):
     hay_mas: bool
 
 
+class DerivacionOut(BaseModel):
+    """A chat's hand-off to a seller's own WhatsApp (W4): to whom and when."""
+
+    vendedor: str
+    usuario_id: int
+    fecha: datetime
+
+
+class DerivarEstadoOut(BaseModel):
+    """Whether the user may hand this chat off now; `motivo` says why not (database only, WAHA is not asked)."""
+
+    puede: bool = False
+    motivo: Optional[str] = None
+
+
 class ChatDetalleOut(BaseModel):
     """One chat, the linked customer's effective contacts and vendedor, and the customer's other chats (same
     customer on any line, or the same number on another line)."""
@@ -128,6 +143,9 @@ class ChatDetalleOut(BaseModel):
     puede_responder: bool = False
     # The other seller's name when this customer is not the user's (owner L3): the composer asks before sending.
     cliente_de_otro_vendedor: Optional[str] = None
+    # W4: "Pasar a mi WhatsApp" (whether the user may, and why not) and the chat's latest hand-off.
+    derivar: DerivarEstadoOut = DerivarEstadoOut()
+    derivacion: Optional[DerivacionOut] = None
 
 
 MAX_CLIENTES_CHATS = 5000  # customers asked at once: a long period of the Clientes ranking
@@ -186,3 +204,23 @@ class EnvioIn(BaseModel):
         if not texto.strip():
             raise ValueError("El mensaje está vacío")
         return texto
+
+
+class DerivarIn(BaseModel):
+    """Hand the chat off to the user's own WhatsApp (W4). `client_id`: as in a send, one per hand-off."""
+
+    client_id: str = Field(..., min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    confirmar_cliente_ajeno: bool = False
+
+
+class DerivarOut(BaseModel):
+    """The hand-off and the message the customer got (None while its copy is not stored: the reconcile brings it)."""
+
+    derivacion: Optional[DerivacionOut] = None
+    mensaje: Optional[MensajeOut] = None
+
+
+class VistaPreviaOut(BaseModel):
+    """The exact text a hand-off sends now."""
+
+    texto: str
