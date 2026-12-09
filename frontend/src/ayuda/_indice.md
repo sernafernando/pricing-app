@@ -20,6 +20,8 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 11 | Turbo | `turbo.md` | `/turbo-routing` | Operaciones → Turbo | Permiso para gestionar el ruteo Turbo |
 | 12 | Clientes | `clientes.md` | `/clientes` | Operaciones → Clientes | Acceso a Clientes |
 | 12b | WhatsApp | `whatsapp.md` | `/whatsapp` | Operaciones → WhatsApp | Ver chats de WhatsApp (whatsapp.ver) |
+| 12d | Oportunidades | `oportunidades.md` | `/crm/oportunidades` | Operaciones → Oportunidades | Cargar y ver tus oportunidades (crm.oportunidades); las de todos: crm.ver_equipo |
+| 12e | Etapas del pipeline | `etapas-del-pipeline.md` | `/crm/etapas` | Operaciones → Etapas del pipeline | Configurar las etapas del pipeline (crm.configurar_etapas) |
 | 13 | Configuración | `configuracion.md` | `/config-operaciones` | Operaciones → Configuración | Permiso para configurar envíos Flex |
 | 14 | Reescribir ^LH | `reescribir-lh.md` | `/etiquetas/reescribir-lh` | Operaciones → Reescribir ^LH | Permiso para reescribir etiquetas ^LH |
 | 14b | Gestión Full | `gestion-full.md` | `/gestion-full` | Operaciones → Gestión Full | Ver Gestión Full (gestion_full.ver); override solo PM/sub-PM o admin |

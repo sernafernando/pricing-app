@@ -50,6 +50,8 @@ const PrearmadasDisponibles = lazy(() => import('./pages/PrearmadasDisponibles')
 const Clientes = lazy(() => import('./pages/Clientes'));
 const WhatsappNumeros = lazy(() => import('./pages/WhatsappNumeros'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
+const CrmOportunidades = lazy(() => import('./pages/CrmOportunidades'));
+const CrmEtapas = lazy(() => import('./pages/CrmEtapas'));
 const Mercado = lazy(() => import('./pages/Mercado'));
 const TurboRouting = lazy(() => import('./pages/TurboRouting'));
 const CuentasCorrientes = lazy(() => import('./pages/CuentasCorrientes'));
@@ -180,6 +182,9 @@ const protectedRoutes = [
   { path: '/whatsapp', component: WhatsappBandeja, permiso: 'whatsapp.ver' },
   { path: '/mercado', component: Mercado, permiso: 'nubimetrics.ver' },
   { path: '/whatsapp/numeros', component: WhatsappNumeros, permisos: ['whatsapp.vincular', 'whatsapp.config'] },
+  // CRM D4b pipeline: your opportunities (crm.oportunidades; crm.ver_equipo sees every seller's) and its stages.
+  { path: '/crm/oportunidades', component: CrmOportunidades, permiso: 'crm.oportunidades' },
+  { path: '/crm/etapas', component: CrmEtapas, permiso: 'crm.configurar_etapas' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },
   { path: '/config-operaciones', component: ConfigOperaciones, permiso: 'envios_flex.config' },
