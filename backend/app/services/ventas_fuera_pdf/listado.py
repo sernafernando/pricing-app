@@ -45,7 +45,7 @@ from app.services.sell_in_out_ventas import MontosVenta, montos_por_venta, sumar
 from app.services.sell_out.resumen import ventas_esperando_base
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE
 from app.services.ventas_fuera_pdf.resolucion import causa_sin_producto
-from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO, es_descuento
+from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO, combo_desglosado, es_descuento
 
 OP = VentaFueraOperacion.__table__
 LN = VentaFueraOperacionLinea.__table__
@@ -149,8 +149,12 @@ def _agrupado(sell: _SellOut, lineas: list) -> tuple[Optional[MontosVenta], int]
 
 
 def _agregados(costo: str) -> Any:
-    """Per document: lines, units, sale, cost, Total Gauss, sin producto lines and sale, lines to review."""
-    ars = LN.c.moneda == "ARS"
+    """Per document: lines, units, sale, cost, Total Gauss, sin producto lines and sale, lines to review. A combo
+    whose document brings its breakdown is no sale (`combo_desglosado`): it counts as a line and as a line to review,
+    never in units, sale, cost or Total Gauss. A discount line (`es_descuento`) has no cost and no unit; its precio
+    counts."""
+    venta_linea = ~combo_desglosado(LN)
+    ars = and_(LN.c.moneda == "ARS", venta_linea)
     descuento = es_descuento(LN.c.item_id)
     counted = and_(ars, or_(LN.c.precio_costo != 0, descuento))
     cost = case((descuento, 0), else_=LN.c.precio_costo) * literal(_factor(costo))
@@ -159,7 +163,7 @@ def _agregados(costo: str) -> Any:
         select(
             LN.c.operacion_id,
             func.count().label("lineas"),
-            func.sum(case((descuento, 0), else_=LN.c.cantidad)).label("unidades"),
+            func.sum(case((descuento, 0), (venta_linea, LN.c.cantidad), else_=0)).label("unidades"),
             func.sum(case((ars, LN.c.precio), else_=0)).label("venta"),
             func.sum(case((counted, cost), else_=0)).label("costo"),
             func.sum(case((counted, LN.c.precio - cost), else_=0)).label("total_gauss"),

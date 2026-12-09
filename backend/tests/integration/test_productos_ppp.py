@@ -191,6 +191,7 @@ class TestNoDataGoldenNoRegression:
         pre_existing_keys = {k for k in data.keys() if k != "ppp"}
         expected_pre_existing_keys = {
             "item_id",
+            "oc_pendiente",  # D3d: units pending on open purchase orders (null on the detail)
             "codigo",
             "descripcion",
             "marca",

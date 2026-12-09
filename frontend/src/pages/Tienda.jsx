@@ -41,6 +41,7 @@ import { INGRESO_DIAS_DEFAULT, opcionesIngresoDias } from '../components/exportF
 import { createPortal } from 'react-dom';
 import useIsPhone from '../hooks/useIsPhone';
 import PhoneSheet from '../components/publicacionesMl/mobile/PhoneSheet';
+import { StockConOc } from '../components/StockOcChip';
 
 const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
 const SIN_COLUMNAS = [];
@@ -1733,7 +1734,7 @@ export default function Tienda() {
                       <DescripcionCell p={p} />
                     </td>
                     <td>{p.marca}</td>
-                    <td>{p.stock}</td>
+                    <td><StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /></td>
                     <td>
                       <CostoListaCell p={p} />
                     </td>

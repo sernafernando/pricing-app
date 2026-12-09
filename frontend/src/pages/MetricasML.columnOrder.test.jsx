@@ -1,7 +1,7 @@
 /**
  * Métricas ML column order (owner L75: "a métricas falta agregarle el mover columnas que tiene publicaciones ml"):
- * the picker drags columns like Publicaciones ML's -- a header group moves as a block, a column only inside its
- * group -- and the order is saved with the shown columns and widths (`/ml-publications/layouts/metricas`), so a
+ * the picker drags columns like Publicaciones ML's -- every column but the product one goes anywhere, across groups
+ * (owner 09/12), a split group repeating its header -- and the order is saved with the shown columns and widths (`/ml-publications/layouts/metricas`), so a
  * preset keeps it. A layout or preset saved before (no order, or the default one) keeps the default order.
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
@@ -76,51 +76,49 @@ async function page() {
 }
 
 describe('MetricasML column order (L75)', () => {
-  it('the picker has the drag handles of Publicaciones ML: groups and their columns, never the product column', async () => {
+  it('the picker has a handle per column, never for the product column nor for a whole group', async () => {
     await page();
     await openPicker();
 
-    expect(screen.getByRole('button', { name: 'Mover grupo Rotación' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Mover grupo Ventas (unidades)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Mover Stock' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mover Última venta' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Mover grupo/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Mover Detalle/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Restablecer' })).toBeInTheDocument();
   });
 
-  it('a group dropped before another moves as a block, its header with it, and the order is saved', async () => {
+  it('a column dropped right after the product column stays there, its group header repeated, and the order is saved', async () => {
     await page();
-    expect(before('units', 'last_sale')).toBe(true);
-    await openPicker();
-
-    act(() => dragEnd['column-blocks']({ active: { id: 'group:Rotación' }, over: { id: 'group:Ventas (unidades)' } }));
-
-    await waitFor(() => expect(before('stock', 'units')).toBe(true));
-    expect(leaves().slice(0, 4)).toEqual(['producto', 'last_sale', 'ageing', 'stock']);
-    expect(groups().slice(0, 3)).toEqual(['Producto', 'Rotación', 'Ventas (unidades)']);
-    await waitFor(() => expect(lastOrder()?.slice(0, 5)).toEqual(['producto', 'last_sale', 'ageing', 'stock', 'units']), {
-      timeout: 2000,
-    });
-  });
-
-  it('a column moves only inside its group', async () => {
-    await page();
-    await openPicker();
-
-    act(() => dragEnd['column-group-Rotación']({ active: { id: 'stock' }, over: { id: 'last_sale' } }));
-    await waitFor(() => expect(before('stock', 'last_sale')).toBe(true));
-
-    act(() => dragEnd['column-group-Rotación']({ active: { id: 'stock' }, over: { id: 'units' } }));
     expect(before('units', 'stock')).toBe(true);
-    expect(groups().filter((name) => name === 'Rotación')).toHaveLength(1);
+    await openPicker();
+
+    act(() => dragEnd['column-order']({ active: { id: 'stock' }, over: { id: 'units' } }));
+
+    await waitFor(() => expect(leaves().slice(0, 3)).toEqual(['producto', 'stock', 'units']));
+    expect(groups().slice(0, 3)).toEqual(['Producto', 'Rotación', 'Ventas (unidades)']);
+    expect(groups().filter((name) => name === 'Rotación')).toHaveLength(2);
+    await waitFor(() => expect(lastOrder()?.slice(0, 3)).toEqual(['producto', 'stock', 'units']), { timeout: 2000 });
   });
 
-  it('a saved order is shown; a layout saved before the order existed keeps the default one', async () => {
-    savedLayout = { columns: { visibility: {}, order: ['producto', 'stock', 'ageing', 'last_sale', 'units'] }, preset_activo_id: null };
+  it('a column dropped inside another group stays there; the product column never moves', async () => {
+    await page();
+    await openPicker();
+
+    act(() => dragEnd['column-order']({ active: { id: 'stock' }, over: { id: 'units_7d' } }));
+    await waitFor(() => expect(before('units_3d', 'stock') && before('stock', 'units_7d')).toBe(true));
+    expect(groups().filter((name) => name === 'Ventas (unidades)')).toHaveLength(2);
+
+    act(() => dragEnd['column-order']({ active: { id: 'producto' }, over: { id: 'stock' } }));
+    expect(leaves()[0]).toBe('producto');
+  });
+
+  it('a saved order is shown as saved, across groups; a layout saved before the order existed keeps the default one', async () => {
+    savedLayout = { columns: { visibility: {}, order: ['producto', 'stock', 'units', 'ageing', 'last_sale'] }, preset_activo_id: null };
     const { unmount } = await renderWithRouter(<MetricasML />);
     await screen.findByRole('columnheader', { name: 'Ageing' });
     await waitFor(() => expect(firstRow()).toBeTruthy());
-    // A saved group ranks by its first column there and keeps its columns together.
-    expect(leaves().slice(0, 4)).toEqual(['producto', 'stock', 'ageing', 'last_sale']);
+    expect(leaves().slice(0, 2)).toEqual(['producto', 'stock']);
+    expect(before('stock', 'units') && before('units', 'ageing') && before('ageing', 'last_sale')).toBe(true);
     unmount();
 
     savedLayout = { columns: { visibility: { ageing: false }, order: [], widths: { stock: 150 } }, preset_activo_id: null };

@@ -27,7 +27,7 @@ Con la vista nueva, la parte de arriba se ordena como en **Publicaciones ML**:
 
 En la tabla nueva, al final de la barra:
 
-- **Columnas** elige qué columnas ves y en qué orden (arrastrá un grupo o una columna dentro de su grupo); **Restablecer** vuelve a las de siempre. Las de **Cuotas** (3, 6, 9 y 12) arrancan apagadas: prendelas acá. El botón **Normal / 📊 Cuotas** es solo de la tabla de siempre. Para cambiar el ancho de una columna, arrastrá el borde de su encabezado (doble clic lo devuelve a su ancho).
+- **Columnas** elige qué columnas ves y en qué orden (arrastrá cualquier columna a cualquier lugar, también fuera de su grupo; la primera queda fija); **Restablecer** vuelve a las de siempre. Las de **Cuotas** (3, 6, 9 y 12) arrancan apagadas: prendelas acá. El botón **Normal / 📊 Cuotas** es solo de la tabla de siempre. Para cambiar el ancho de una columna, arrastrá el borde de su encabezado (doble clic lo devuelve a su ancho).
 - **Preset** guarda las columnas, sus anchos y los filtros que tenés puestos con un nombre, para volver a ellos con un clic. **Predeterminado** son las columnas de siempre sin filtros. Los presets son tuyos; quien tiene permiso también puede guardarlos **compartidos**, para todos.
 - **Filas finas** achica las filas, como la vista compacta de antes, para ver más productos a la vez: cada precio muestra el importe, su markup y, si el producto tiene sell out hoy, su **c/ SO** justo debajo; lo demás (c/IVA, el Rebate, Out of Cards / En cards, el "(+x%)" y los topes de campaña) se ve al pasar el mouse sobre el precio. Lo que no entra se corta con "…" (la descripción completa también se ve al pasar el mouse). Un clic en el precio lo edita igual que siempre.
 
@@ -57,6 +57,8 @@ En **⚙️ Setup Markups** tampoco aparece una marca sin stock, salvo que ya te
 En **Markups por marca** se puede poner el mismo **Markup Gremio** a varias marcas juntas: tildá las marcas (o usá **Seleccionar filtradas** para las de la búsqueda actual, o **Seleccionar todas**), escribí el % y tocá **Aplicar a N marcas**. La app pide confirmar diciendo cuántas marcas cambian. La selección se mantiene aunque cambies la búsqueda. Solo cambia el Markup Gremio: el Sugerido de cada marca queda como estaba.
 
 Columnas principales: código, descripción, marca, stock, costo, precio gremio (ARS o USD según el toggle), cuotas y web/transferencia. En vista cuotas se muestran las cuotas.
+
+Junto al stock (en la tabla de siempre, en la nueva y en las tarjetas del celular), un producto con una orden de compra abierta muestra un recuadro verde **+N en OC**: las N unidades que todavía faltan entrar por esa orden. El número de stock no cambia (no las suma); al pasar el mouse dice «N unidades pendientes de ingresar por orden de compra abierta». Sirve para saber si algo que está en 0 va a ingresar.
 
 **Ingresos** (en **Avanzados**, en la vista de siempre y en la nueva) muestra lo que entró al depósito en los últimos días: **Nuevos ingresos** son los productos cuyo primer stock de la historia llegó en ese período; **Reingresos** son los productos que estaban en 0 y volvieron a tener stock en ese período. El período se elige en **Período de ingresos** (7, 15, 30, 60 o 90 días; 7 de entrada). Se combina con los demás filtros, queda en el enlace de la página y lo borra **Limpiar**; **Exportar** y los cálculos masivos trabajan sobre los mismos productos. Los combos no aparecen en este filtro porque no tienen movimientos propios en el ERP.
 

@@ -62,7 +62,7 @@ Markup con sell out (las columnas **c/ SO**): en el grupo **Markup**, al lado de
 ### Ordenar columnas y guardar la vista
 
 - **Columnas** muestra cada columna con su casilla y, a la izquierda, una manija para arrastrarla. Arrastrá para cambiar el orden; la tabla se reordena al soltar. Con teclado: Tab hasta la manija, **espacio** para levantarla, flechas para moverla y **espacio** para soltarla (**Esc** cancela).
-- Los grupos (**Ventas**, **Markup**, **Resultado**, **Rotación**, **Stock**, **Precios**…) se mueven enteros con la manija de su nombre; sus columnas solo se reordenan dentro del grupo. La primera columna (**Publicación** o **Producto**) queda siempre primera.
+- Cada columna se mueve sola y a cualquier lugar, también fuera de su grupo (**Ventas**, **Markup**, **Resultado**, **Rotación**, **Stock**, **Precios**…): al lado de cada una, en gris, figura su grupo. Por ejemplo, **Stock total** puede ir justo después de **Publicación**. Si un grupo queda partido, su título se repite arriba de cada parte. La primera columna (**Publicación** o **Producto**) queda siempre primera y fija.
 - Lo que mostrás, ocultás y el orden quedan guardados **en tu usuario**, para cada vista por separado (**Producto**, **Publicaciones**, **Precios**, **Agrupado**, **Auditoría de stock**): al recargar o entrar desde otra PC ves la tabla como la dejaste. Si más adelante aparece una columna nueva, se suma en su lugar de siempre.
 - **Restablecer**, al pie de **Columnas**, vuelve la vista a sus columnas y su orden originales.
 
@@ -85,6 +85,8 @@ Etiquetas de un producto (vista **Producto**): las prearmadas (**2 listas**, o *
 Stock: el grupo **Stock** tiene tres columnas, **ERP** (el stock del producto vinculado en el ERP), **Full** (lo que hay en Full de Mercado Libre) y **Total** (ERP + Full; si falta uno, suma el que hay, y muestra "—" solo si faltan los dos). Las tres se ordenan con un clic en su título. La cantidad publicada en Mercado Libre no es un stock real y no aparece como columna. Los botones de stock son **Full sin stock**, **Sin stock ERP** y **Con stock ERP**; un enlace guardado con el viejo **Sin stock propio** abre igual, sin ese filtro.
 
 Un stock ERP en 0 (o menos) se ve en rojo; al pasar el mouse dice "Sin stock ERP".
+
+En la vista **Producto**, junto al stock **ERP**, un producto con una orden de compra abierta muestra un recuadro verde **+N en OC**: las N unidades que todavía faltan entrar por esa orden. El número de stock no cambia (no las suma); al pasar el mouse dice «N unidades pendientes de ingresar por orden de compra abierta». Sirve para saber si algo que está en 0 va a ingresar.
 
 **Ingresos** (en **Presencia**) muestra lo que entró al depósito en los últimos días: **Nuevos ingresos** son los productos cuyo primer stock de la historia llegó en ese período; **Reingresos** son los productos que estaban en 0 y volvieron a tener stock en ese período. El período se elige en **Período de ingresos** (7, 15, 30, 60 o 90 días; 7 de entrada). Se combina con los demás filtros, queda en el enlace de la página y lo borra **Limpiar presencia** (o su chip, **Ingresos: … (N días)**); **Exportar** y los cálculos masivos trabajan sobre los mismos productos. Los combos no aparecen en este filtro porque no tienen movimientos propios en el ERP.
 

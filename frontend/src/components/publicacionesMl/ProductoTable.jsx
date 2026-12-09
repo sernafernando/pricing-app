@@ -55,7 +55,7 @@ const NO_LISTING = new Map();
 function productAsItem(node) {
   return {
     link: { codigo: node.codigo, marca: node.marca },
-    erp_stock: node.stock == null ? null : { quantity: node.stock },
+    erp_stock: node.stock == null ? null : { quantity: node.stock, ocPendiente: node.ocPendiente },
     costo: node.costo,
     ppp: node.ppp,
     sell_in_out: node.sellInOut,
