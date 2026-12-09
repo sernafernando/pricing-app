@@ -273,6 +273,52 @@
   color: var(--cf-text-tertiary);
 }
 
+.filtroCliente {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.tipo {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+  color: var(--cf-text-primary);
+}
+
+.resultados {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.resultados button {
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--cf-text-primary);
+  cursor: pointer;
+}
+
+.resultados button:hover,
+.resultados button:focus-visible {
+  background: var(--cf-bg-hover);
+}
+
 .tituloPagina {
   margin: 0;
   font-size: 22px;

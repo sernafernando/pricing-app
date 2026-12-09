@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { DndContext, KeyboardSensor, PointerSensor, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { Plus } from 'lucide-react';
 import api from '../services/api';
@@ -79,7 +80,20 @@ export default function CrmOportunidades() {
   const [etapas, setEtapas] = useState(null);
   const [items, setItems] = useState(null);
   const [vendedor, setVendedor] = useState('');
-  const [vendedores, setVendedores] = useState([]); // sellers seen so far: the filter keeps them once one is chosen
+  const [vendedores, setVendedores] = useState([]); // GET /crm/vendedores, only with crm.ver_equipo
+  // `?cliente=<cust_id>`: the cliente ficha and the WhatsApp panel link here for one customer's opportunities.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const clienteParam = searchParams.get('cliente');
+  const cliente = clienteParam && /^\d+$/.test(clienteParam) ? Number(clienteParam) : null;
+  const quitarCliente = () =>
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('cliente');
+        return next;
+      },
+      { replace: true },
+    );
   const [error, setError] = useState(null);
   const [aviso, setAviso] = useState(null);
   const [ocupado, setOcupado] = useState(false);
@@ -94,23 +108,26 @@ export default function CrmOportunidades() {
       .catch((e) => setError(motivo(e, 'No se pudieron leer las etapas.')));
   }, []);
   useEffect(() => {
-    let vigente = true;
+    if (!equipo) return;
     api
-      .get('/crm/oportunidades', { params: vendedor ? { usuario_id: Number(vendedor) } : {} })
-      .then(({ data }) => {
-        if (!vigente) return;
-        setItems(data.items);
-        setVendedores((previos) => {
-          const todos = new Map(previos.map((v) => [v.usuario_id, v]));
-          for (const o of data.items) todos.set(o.usuario_id, { usuario_id: o.usuario_id, nombre: o.vendedor ?? `Usuario ${o.usuario_id}` });
-          return [...todos.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-        });
-      })
+      .get('/crm/vendedores')
+      .then(({ data }) => setVendedores(data.items))
+      .catch(() => setVendedores([]));
+  }, [equipo]);
+  useEffect(() => {
+    let vigente = true;
+    const params = {};
+    if (vendedor) params.usuario_id = Number(vendedor);
+    if (cliente) params.cust_id = cliente;
+    api
+      .get('/crm/oportunidades', { params })
+      .then(({ data }) => vigente && setItems(data.items))
       .catch((e) => vigente && setError(motivo(e, 'No se pudieron leer las oportunidades.')));
     return () => {
       vigente = false;
     };
-  }, [vendedor]);
+  }, [vendedor, cliente]);
+  const nombreCliente = cliente ? (items?.find((o) => o.cust_id === cliente)?.cliente ?? `el cliente ${cliente}`) : null;
 
   const reemplazar = (fila) => setItems((actuales) => (actuales.some((o) => o.id === fila.id) ? actuales.map((o) => (o.id === fila.id ? fila : o)) : [fila, ...actuales]));
   const guardar = async (o, cambios, mensaje) => {
@@ -169,6 +186,14 @@ export default function CrmOportunidades() {
         </div>
       </header>
 
+      {cliente && (
+        <p className={styles.filtroCliente}>
+          <span>Solo {nombreCliente}</span>
+          <button type="button" className="btn-tesla ghost sm" onClick={quitarCliente}>
+            Ver todas
+          </button>
+        </p>
+      )}
       {error && (
         <p role="alert" className={styles.error}>
           {error}
@@ -214,6 +239,7 @@ export default function CrmOportunidades() {
         <OportunidadModal
           oportunidad={modal.oportunidad}
           etapas={etapas}
+          vendedores={equipo ? vendedores : null}
           onCerrar={() => setModal(null)}
           onGuardada={(fila) => {
             reemplazar(fila);

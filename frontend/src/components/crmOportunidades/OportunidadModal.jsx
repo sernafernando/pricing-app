@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../../services/api';
+import { useDebounce } from '../../hooks/useDebounce';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import { etapasActivas, fecha, motivo, nombre, pesos } from './formato';
 import styles from './Oportunidades.module.css';
@@ -16,7 +17,60 @@ const CAMPOS = [
   ['proxima_accion', 'texto'],
   ['fecha_proxima_accion', 'texto'],
   ['observaciones', 'texto'],
+  ['usuario_id', 'numero'],
 ];
+
+/** The new opportunity's GBP customer: search `GET /crm/clientes` (2+ letters) and pick one. */
+function ElegirCliente({ elegido, onElegir }) {
+  const [q, setQ] = useState('');
+  const buscado = useDebounce(q.trim(), 300);
+  const [resultados, setResultados] = useState(null);
+  useEffect(() => {
+    if (buscado.length < 2) {
+      setResultados(null);
+      return undefined;
+    }
+    let vigente = true;
+    api
+      .get('/crm/clientes', { params: { q: buscado } })
+      .then(({ data }) => vigente && setResultados(data.items))
+      .catch(() => vigente && setResultados([]));
+    return () => {
+      vigente = false;
+    };
+  }, [buscado]);
+
+  if (elegido) {
+    return (
+      <p className={styles.filtroCliente}>
+        <span>
+          Cliente: {elegido.nombre ?? 'Sin nombre'} ({elegido.cust_id})
+        </span>
+        <button type="button" className="btn-tesla ghost sm" onClick={() => onElegir(null)}>
+          Cambiar
+        </button>
+      </p>
+    );
+  }
+  return (
+    <div className={`${styles.campo} ${styles.ancho}`}>
+      <label htmlFor="op-cliente">Buscar cliente</label>
+      <input id="op-cliente" type="search" className={styles.entrada} placeholder="Nombre, CUIT o código" value={q} onChange={(e) => setQ(e.target.value)} />
+      {resultados && resultados.length === 0 && <p className={styles.nota}>Sin resultados.</p>}
+      {resultados && resultados.length > 0 && (
+        <ul className={styles.resultados}>
+          {resultados.map((c) => (
+            <li key={c.cust_id}>
+              <button type="button" onClick={() => onElegir(c)}>
+                {[c.nombre ?? 'Sin nombre', c.ciudad, c.cust_id].filter(Boolean).join(' · ')}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 const texto = (v) => (v == null ? '' : String(v));
 const valor = (campo, tipo, form) => {
   const v = form[campo].trim();
@@ -29,13 +83,16 @@ const valor = (campo, tipo, form) => {
  * history and the customer's last contact (`GET /crm/oportunidades/{id}`). A new one is for a prospect's company;
  * one tied to a GBP customer shows the customer and keeps it. An empty probability takes the stage's default.
  */
-export default function OportunidadModal({ oportunidad, etapas, onCerrar, onGuardada }) {
+export default function OportunidadModal({ oportunidad, etapas, vendedores, onCerrar, onGuardada }) {
   const nueva = oportunidad == null;
   const activas = etapasActivas(etapas);
   const inicial = Object.fromEntries(CAMPOS.map(([c]) => [c, texto(oportunidad?.[c])]));
   if (nueva) inicial.etapa_id = texto(activas[0]?.id);
   if (nueva) inicial.probabilidad = '';
   const [form, setForm] = useState(inicial);
+  // A new one is for a prospect's company or for a GBP customer picked from the CRM search.
+  const [tipo, setTipo] = useState('empresa');
+  const [clienteElegido, setClienteElegido] = useState(null);
   const [detalle, setDetalle] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState(null);
@@ -55,13 +112,17 @@ export default function OportunidadModal({ oportunidad, etapas, onCerrar, onGuar
   const cambiar = (campo) => (e) => setForm({ ...form, [campo]: e.target.value });
   const cuerpo = () => {
     const datos = {};
-    for (const [campo, tipo] of CAMPOS) {
-      const v = valor(campo, tipo, form);
+    for (const [campo, clase] of CAMPOS) {
+      const v = valor(campo, clase, form);
       if (nueva) {
         if (v != null) datos[campo] = v;
       } else if (form[campo] !== inicial[campo]) {
         datos[campo] = v;
       }
+    }
+    if (nueva && tipo === 'cliente') {
+      delete datos.empresa;
+      datos.cust_id = clienteElegido.cust_id;
     }
     return datos;
   };
@@ -85,7 +146,13 @@ export default function OportunidadModal({ oportunidad, etapas, onCerrar, onGuar
 
   const opcionesEtapa = nueva || activas.some((e) => e.id === oportunidad.etapa_id) ? activas : [...activas, etapas.find((e) => e.id === oportunidad.etapa_id)].filter(Boolean);
   const etapaElegida = etapas.find((e) => String(e.id) === form.etapa_id);
-  const incompleta = !form.segmento || form.monto_estimado.trim() === '' || !form.etapa_id || (nueva && !form.empresa.trim());
+  const sinQuien = nueva && (tipo === 'cliente' ? !clienteElegido : !form.empresa.trim());
+  const incompleta = !form.segmento || form.monto_estimado.trim() === '' || !form.etapa_id || sinQuien;
+  // The seller in charge (crm.ver_equipo only): empty = yourself on a new one; the current one is always offered.
+  const opcionesVendedor =
+    vendedores && oportunidad && !vendedores.some((v) => v.usuario_id === oportunidad.usuario_id)
+      ? [...vendedores, { usuario_id: oportunidad.usuario_id, nombre: oportunidad.vendedor ?? `Usuario ${oportunidad.usuario_id}` }]
+      : vendedores;
 
   return (
     <ModalTesla
@@ -102,12 +169,39 @@ export default function OportunidadModal({ oportunidad, etapas, onCerrar, onGuar
         </p>
       )}
       <div className={styles.formulario}>
+        {nueva && (
+          <fieldset className={`${styles.tipo} ${styles.ancho}`} aria-label="Para quién">
+            {[
+              ['empresa', 'Empresa (prospecto)'],
+              ['cliente', 'Cliente'],
+            ].map(([clave, etiqueta]) => (
+              <label key={clave}>
+                <input type="radio" name="op-tipo" value={clave} checked={tipo === clave} onChange={() => setTipo(clave)} /> {etiqueta}
+              </label>
+            ))}
+          </fieldset>
+        )}
         {oportunidad?.cust_id ? (
           <p className={styles.nota}>Cliente: {oportunidad.cliente}</p>
+        ) : nueva && tipo === 'cliente' ? (
+          <ElegirCliente elegido={clienteElegido} onElegir={setClienteElegido} />
         ) : (
           <div className={styles.campo}>
             <label htmlFor="op-empresa">Empresa</label>
             <input id="op-empresa" className={styles.entrada} maxLength={200} value={form.empresa} onChange={cambiar('empresa')} />
+          </div>
+        )}
+        {opcionesVendedor && (
+          <div className={styles.campo}>
+            <label htmlFor="op-vendedor">Vendedor a cargo</label>
+            <select id="op-vendedor" className={styles.select} value={form.usuario_id} onChange={cambiar('usuario_id')}>
+              {nueva && <option value="">Vos</option>}
+              {opcionesVendedor.map((v) => (
+                <option key={v.usuario_id} value={v.usuario_id}>
+                  {v.nombre}
+                </option>
+              ))}
+            </select>
           </div>
         )}
         <div className={styles.campo}>

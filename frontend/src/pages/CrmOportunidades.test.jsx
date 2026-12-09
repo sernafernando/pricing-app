@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import CrmOportunidades from './CrmOportunidades';
 
@@ -66,6 +66,12 @@ const ITEMS = [
   op({ id: 4, empresa: 'Ya Cerrado SRL', etapa_id: 4, etapa: 'Ganado', estado: 'ganada', probabilidad: 100, monto_estimado: 300000, monto_ponderado: 300000 }),
   op({ id: 5, empresa: 'Quedó Atrás SA', etapa_id: 5, etapa: 'Viejo', probabilidad: 20, monto_estimado: 100000, monto_ponderado: 20000 }),
 ];
+// The sellers come from GET /crm/vendedores (crm.ver_equipo): Ana has no opportunity yet and is still offered.
+const VENDEDORES = [
+  { usuario_id: 9, nombre: 'Ana Ruiz' },
+  { usuario_id: 7, nombre: 'Beto Sosa' },
+  { usuario_id: 5, nombre: 'Carla Méndez' },
+];
 const falla = (status, message) => Object.assign(new Error(String(status)), { response: { status, data: { error: { code: 'x', message } } } });
 
 beforeEach(() => {
@@ -75,6 +81,8 @@ beforeEach(() => {
   api.get.mockImplementation((url) => {
     if (url === '/crm/etapas') return Promise.resolve({ data: { etapas: ETAPAS } });
     if (url === '/crm/oportunidades') return Promise.resolve({ data: { items: ITEMS } });
+    if (url === '/crm/vendedores') return Promise.resolve({ data: { items: VENDEDORES } });
+    if (url === '/crm/clientes') return Promise.resolve({ data: { items: [{ cust_id: 48213, nombre: 'Electricidad Quiroga SRL', ciudad: 'Rosario' }] } });
     if (url === '/crm/oportunidades/1')
       return Promise.resolve({
         data: {
@@ -92,9 +100,9 @@ beforeEach(() => {
   });
 });
 
-const pagina = () =>
+const pagina = (ruta = '/crm/oportunidades') =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[ruta]}>
       <CrmOportunidades />
     </MemoryRouter>,
   );
@@ -176,12 +184,39 @@ describe('CrmOportunidades — totals and sellers', () => {
     expect(filas).toEqual(['Beto Sosa1$ 1.400.000', 'Carla Méndez3$ 470.000', 'Total4$ 1.870.000']);
   });
 
-  it('with crm.ver_equipo the board can show one seller', async () => {
+  it('with crm.ver_equipo the board can show one seller, any of /crm/vendedores', async () => {
     perms.granted = ['crm.oportunidades', 'crm.ver_equipo'];
     const user = userEvent.setup();
     pagina();
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'Vendedor' }), '7');
+    const filtro = await screen.findByRole('combobox', { name: 'Vendedor' });
+    await waitFor(() => expect(within(filtro).getAllByRole('option').map((o) => o.textContent)).toEqual(['Todos', 'Ana Ruiz', 'Beto Sosa', 'Carla Méndez']));
+    await user.selectOptions(filtro, '7');
     await waitFor(() => expect(api.get).toHaveBeenLastCalledWith('/crm/oportunidades', { params: { usuario_id: 7 } }));
+  });
+
+  // The cliente ficha and the WhatsApp panel link here with ?cliente=<cust_id> (buscar's open opportunities badge).
+  it('?cliente= shows that customer only, and the filter can be dropped', async () => {
+    function Ubicacion() {
+      return <output aria-label="ubicacion">{useLocation().search}</output>;
+    }
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/crm/oportunidades?cliente=48213']}>
+        <CrmOportunidades />
+        <Ubicacion />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/crm/oportunidades', { params: { cust_id: 48213 } }));
+    expect(await screen.findByText('Solo Electricidad Quiroga SRL')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ver todas' }));
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith('/crm/oportunidades', { params: {} }));
+    expect(screen.getByLabelText('ubicacion')).not.toHaveTextContent('cliente=');
+  });
+
+  it('an invalid ?cliente= is ignored', async () => {
+    pagina('/crm/oportunidades?cliente=abc');
+    await tarjeta('Estudio Ficticio SA');
+    expect(api.get).toHaveBeenCalledWith('/crm/oportunidades', { params: {} });
   });
 
   it('without crm.ver_equipo there is no seller filter nor seller on the cards', async () => {
@@ -217,6 +252,49 @@ describe('CrmOportunidades — load and edit', () => {
       }),
     );
     expect(within(await columna('Contacto')).getByRole('article', { name: 'Nueva Empresa SA' })).toBeInTheDocument();
+  });
+
+  it('loads one for a GBP customer picked from /crm/clientes', async () => {
+    api.post.mockResolvedValueOnce({ status: 201, data: { ...op({ id: 9, empresa: null, cust_id: 48213, cliente: 'Electricidad Quiroga SRL', etapa_id: 1, etapa: 'Contacto' }), historial: [] } });
+    const user = userEvent.setup();
+    pagina();
+    await user.click(await screen.findByRole('button', { name: 'Nueva oportunidad' }));
+    const modal = (await screen.findByRole('heading', { name: 'Nueva oportunidad' })).closest('.modal-tesla');
+    await user.click(within(modal).getByRole('radio', { name: 'Cliente' }));
+    await user.type(within(modal).getByRole('searchbox', { name: 'Buscar cliente' }), 'quir');
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/crm/clientes', { params: { q: 'quir' } }));
+    await user.click(await within(modal).findByRole('button', { name: /Electricidad Quiroga SRL/ }));
+    expect(within(modal).getByText('Cliente: Electricidad Quiroga SRL (48213)')).toBeInTheDocument();
+    await user.selectOptions(within(modal).getByLabelText('Segmento'), 'CORPO');
+    await user.type(within(modal).getByLabelText('Monto estimado'), '90000');
+    await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/crm/oportunidades', { cust_id: 48213, segmento: 'CORPO', monto_estimado: 90000, etapa_id: 1 }));
+  });
+
+  it('with crm.ver_equipo a new one can be assigned to another seller', async () => {
+    perms.granted = ['crm.oportunidades', 'crm.ver_equipo'];
+    api.post.mockResolvedValueOnce({ status: 201, data: { ...op({ id: 9, usuario_id: 9, vendedor: 'Ana Ruiz', empresa: 'Otra SA', etapa_id: 1, etapa: 'Contacto' }), historial: [] } });
+    const user = userEvent.setup();
+    pagina();
+    await user.click(await screen.findByRole('button', { name: 'Nueva oportunidad' }));
+    const modal = (await screen.findByRole('heading', { name: 'Nueva oportunidad' })).closest('.modal-tesla');
+    await user.type(within(modal).getByLabelText('Empresa'), 'Otra SA');
+    await user.selectOptions(within(modal).getByLabelText('Segmento'), 'CF');
+    await user.type(within(modal).getByLabelText('Monto estimado'), '1000');
+    await user.selectOptions(within(modal).getByLabelText('Vendedor a cargo'), '9');
+    await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/crm/oportunidades', { empresa: 'Otra SA', segmento: 'CF', monto_estimado: 1000, etapa_id: 1, usuario_id: 9 }),
+    );
+  });
+
+  it('without crm.ver_equipo there is no seller to pick and no sellers list is asked', async () => {
+    const user = userEvent.setup();
+    pagina();
+    await user.click(await screen.findByRole('button', { name: 'Nueva oportunidad' }));
+    const modal = (await screen.findByRole('heading', { name: 'Nueva oportunidad' })).closest('.modal-tesla');
+    expect(within(modal).queryByLabelText('Vendedor a cargo')).toBeNull();
+    expect(api.get).not.toHaveBeenCalledWith('/crm/vendedores');
   });
 
   it('opens one with its history and last contact, and saves only what changed', async () => {
