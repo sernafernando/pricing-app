@@ -26,6 +26,7 @@ from app.schemas.whatsapp_bandeja import (
     ChatsListaOut,
     ConteosOut,
     EnvioIn,
+    EstadoOut,
     LineaOut,
     MensajeOut,
     MensajesOut,
@@ -35,7 +36,7 @@ from app.services import cliente_contacto
 from app.services import whatsapp_bandeja as servicio
 from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_media
-from app.services.whatsapp import envios
+from app.services.whatsapp import envios, estado
 from app.services.cliente_contacto import ContactoError
 from app.services.permisos_service import verificar_permiso
 
@@ -238,6 +239,14 @@ def otorgar_acceso(
         raise _rechazo(error) from error
     (creado,) = accesos.listar(db, usuario, es_config=True, acceso_id=acceso.id)
     return AccesoOut.model_validate(asdict(creado))
+
+
+@router.get("/estado", response_model=EstadoOut)
+def estado_lineas(_: Usuario = Depends(require_permiso(CONFIG)), db: Session = Depends(get_db)) -> EstadoOut:
+    """Each line's health for the "Estado de WhatsApp" panel (`whatsapp.config`): active, its vendedor, WAHA's
+    session status, the last webhook event, how it is polled now (`webhook` every 30 min, `cada_5_min`, `apagada`),
+    the last poll and the last message stored. Read-only: WAHA is only asked each session's status."""
+    return EstadoOut(lineas=[asdict(linea) for linea in estado.lineas(db)])
 
 
 @router.delete("/accesos/{acceso_id}", status_code=204)
