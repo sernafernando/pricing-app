@@ -1947,7 +1947,8 @@ def exportar_vista_actual(
     # costo SI, which stays in its own column).
     from app.services.permisos_service import verificar_permiso
 
-    ver_costos = verificar_permiso(db, current_user, "productos.ver_costos")
+    # Only Tienda's export (`vista=tienda`): Productos keeps its own rules for this column.
+    ver_costos = vista != VISTA_TIENDA or verificar_permiso(db, current_user, "productos.ver_costos")
     try:
         import logging
 

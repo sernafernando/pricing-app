@@ -115,8 +115,9 @@ def test_sorting_by_the_list_cost_works_with_productos_ver_costos(
     assert _orden(client, auth_headers, "desc") == [CARO, BARATO]
 
 
-def _costo_exportado(client, headers) -> dict:
-    response = client.get("/api/exportar-vista-actual", headers=headers)
+def _costo_exportado(client, headers, vista: str = "tienda") -> dict:
+    query = f"?vista={vista}" if vista else ""
+    response = client.get(f"/api/exportar-vista-actual{query}", headers=headers)
     assert response.status_code == 200, response.text
     hoja = load_workbook(BytesIO(response.content)).active
     encabezados = [c.value for c in hoja[1]]
@@ -136,3 +137,12 @@ def test_the_current_view_export_leaves_the_list_cost_empty_without_productos_ve
 
     grant_permiso(rol_ventas, VER_COSTOS)
     assert _costo_exportado(client, auth_headers)[f"TCLP-{CARO}"] == 50_000.0
+
+
+def test_the_productos_current_view_export_keeps_the_list_cost(
+    client, auth_headers, catalogo, rol_ventas, grant_permiso
+):
+    """Only Tienda's export (`vista=tienda`) is gated: Productos' current view keeps its Costo column as before."""
+    grant_permiso(rol_ventas, "productos.exportar_vista_actual")
+
+    assert _costo_exportado(client, auth_headers, vista="")[f"TCLP-{CARO}"] == 50_000.0
