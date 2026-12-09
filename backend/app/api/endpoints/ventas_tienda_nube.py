@@ -1136,6 +1136,7 @@ def _aplicar_costo_metrica_tn(db: Session, metrica, costo: float, usuario_id: in
 
 
 @router.put("/ventas-tienda-nube/metricas/{metrica_id}/costo")
+@_sin_costo()
 def actualizar_costo_operacion_tn(
     metrica_id: int,
     request: ActualizarCostoTNRequest,
@@ -1172,6 +1173,7 @@ def actualizar_costo_operacion_tn(
 
 
 @router.patch("/ventas-tienda-nube/metricas/{metrica_id}")
+@_sin_costo()
 def actualizar_metrica_tn(
     metrica_id: int,
     request: ActualizarMetricaTNRequest,
@@ -1535,6 +1537,7 @@ def get_jerarquia_productos_tn(db: Session = Depends(get_db), current_user: dict
 
 
 @router.get("/ventas-tienda-nube/overrides")
+@_sin_costo()
 def get_overrides_tn(
     from_date: str = Query(...),
     to_date: str = Query(...),

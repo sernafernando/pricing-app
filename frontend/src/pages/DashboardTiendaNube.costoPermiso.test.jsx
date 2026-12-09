@@ -106,8 +106,10 @@ describe('Tienda Nube operations without ventas_tn.ver_ganancia', () => {
     );
     const fila = (await screen.findByText('NOTEBOOK EJEMPLO 15')).closest('tr');
 
-    expect(fila.querySelectorAll('td')).toBeTruthy();
     expect([...fila.querySelectorAll('td')].filter((td) => td.textContent === '***')).toHaveLength(3);
     expect(fila.textContent).not.toContain('Sin costo');
+    // Not flagged as without cost, and no "Solo sin costo" filter (every cost is hidden, not missing).
+    expect(fila.className).not.toMatch(/SinCosto/);
+    expect(screen.queryByLabelText('Solo sin costo')).not.toBeInTheDocument();
   });
 });

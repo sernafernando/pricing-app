@@ -195,3 +195,34 @@ def test_tn_sales_keep_their_cost_with_ver_ganancia(engine: Engine) -> None:
 
     assert float(stats["costo_total"]) == 600.0
     assert op["costo_unitario"] == 600.0 and op["ganancia"] is not None
+
+
+def test_tn_overrides_blank_the_manual_cost_without_ver_ganancia(engine: Engine) -> None:
+    """The overrides carry the manual cost: blank without the permission, the rest of the override stays."""
+    _venta_tn(engine)
+    w.run(
+        engine,
+        "INSERT INTO ventas_tienda_nube_override (it_transaction, marca, costo_unitario) VALUES (990001, 'Otra', 650)",
+    )
+
+    sin = _client(engine, {TN_DASHBOARD}).get("/api/ventas-tienda-nube/overrides", params=JUNIO).json()
+    con = _client(engine, {TN_DASHBOARD, TN_GANANCIA}).get("/api/ventas-tienda-nube/overrides", params=JUNIO).json()
+
+    assert (sin["990001"]["marca"], sin["990001"]["costo_unitario"]) == ("Otra", None)
+    assert con["990001"]["costo_unitario"] == 650.0
+
+
+def test_tn_editing_a_sale_answers_without_its_cost_without_ver_ganancia(engine: Engine) -> None:
+    """Editing the brand (no cost permission needed) must not hand back the sale's cost, ganancia or markup."""
+    _venta_tn(engine)
+    (metrica_id,) = w.rows(engine, "SELECT id FROM ventas_tienda_nube_metricas WHERE it_transaction = 990001")[0]
+
+    resp = _client(engine, {TN_DASHBOARD}).patch(
+        f"/api/ventas-tienda-nube/metricas/{metrica_id}", json={"marca": "Otra", "motivo": "Marca mal cargada"}
+    )
+
+    assert resp.status_code == 200, resp.text
+    metrica = resp.json()["metrica"]
+    costo = {k: v for k, v in metrica.items() if k in ventas_tienda_nube.COSTO_TN}
+    assert metrica["marca"] == "Otra"
+    assert costo and set(costo.values()) == {None}, metrica

@@ -540,7 +540,8 @@ export default function DashboardTiendaNube() {
             </div>
           )}
 
-          {tabActivo === 'operaciones' && (
+          {/* Without ventas_tn.ver_ganancia every cost comes blank: no "Solo sin costo" to filter by */}
+          {tabActivo === 'operaciones' && puedeVerGanancia && (
             <label className={styles.checkboxLabel}>
               <input
                 type="checkbox"
@@ -657,7 +658,7 @@ export default function DashboardTiendaNube() {
                   };
 
                   return (
-                    <tr key={`${op.id_operacion}-${idx}`} className={sinCosto ? styles.rowSinCosto : ''}>
+                    <tr key={`${op.id_operacion}-${idx}`} className={sinCosto && puedeVerGanancia ? styles.rowSinCosto : ''}>
                       <td>
                         <div>{formatearFecha(op.fecha)}</div>
                         <div className={local.secundario}>{op.tipo_comprobante} {op.numero_comprobante}</div>
@@ -899,8 +900,8 @@ export default function DashboardTiendaNube() {
             </div>
             <div className={styles.metricMini}>
               <span className={styles.metricMiniLabel}>Margen Bruto</span>
-              <span className={styles.metricMiniValue} style={{ color: calcularGanancia() > 0 ? '#10b981' : '#ef4444' }}>
-                {((calcularGanancia() / stats.monto_limpio_total) * 100).toFixed(1)}%
+              <span className={styles.metricMiniValue} style={{ color: !puedeVerGanancia ? undefined : calcularGanancia() > 0 ? '#10b981' : '#ef4444' }}>
+                {puedeVerGanancia ? `${((calcularGanancia() / stats.monto_limpio_total) * 100).toFixed(1)}%` : '***'}
               </span>
             </div>
           </div>
