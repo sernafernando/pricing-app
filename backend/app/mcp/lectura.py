@@ -472,6 +472,10 @@ LECTURA.update(
         "productos_ml_item_overrides": Entrada(
             "/api/ml-item-overrides/{item_id}", "Productos y precios", "Get Override", ("productos.ver", "ml_ops.ver")
         ),
+        # Notebooks / PCs views of Tienda: specs and item-base groups, no prices nor costs.
+        "catalogo_equipos": Entrada(
+            "/api/catalogo-equipos", "Productos y precios", "Listar Notebooks y PCs", ("productos.ver_tienda",)
+        ),
         "producto_categorias": Entrada("/api/producto-categorias", "Productos y precios", "Listar", ("productos.ver",)),
         "producto_categorias_tn_categorias": Entrada(
             "/api/producto-categorias/tn-categorias", "Productos y precios", "Listar Tn", ("productos.ver",)
