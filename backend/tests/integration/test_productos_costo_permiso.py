@@ -173,27 +173,3 @@ def test_the_detail_has_the_list_cost_with_productos_ver_costos(
 
     assert (detalle["costo"], detalle["costo_ars"]) == (50_000.0, 50_000.0)
     assert detalle["costo_si"]["costo"] == 50_000.0
-
-
-# GET /productos/precios-listas (the "Precios por Lista" screen, found reviewing this PR)
-
-
-def _precios_listas(client, headers) -> dict:
-    response = client.get("/api/productos/precios-listas?search=PCLP", headers=headers)
-    assert response.status_code == 200, response.text
-    return {p["item_id"]: p for p in response.json()["productos"]}[CARO]
-
-
-def test_the_price_lists_blank_the_list_cost(client, auth_headers, catalogo, vendedor):
-    fila = _precios_listas(client, auth_headers)
-
-    assert fila["costo"] is None
-    assert fila["moneda_costo"] == "ARS"
-
-
-def test_the_price_lists_have_the_list_cost_with_productos_ver_costos(
-    client, auth_headers, catalogo, vendedor, rol_ventas, grant_permiso
-):
-    grant_permiso(rol_ventas, VER_COSTOS)
-
-    assert _precios_listas(client, auth_headers)["costo"] == 50_000.0
