@@ -14,6 +14,10 @@ Arriba dice **Tienda Nube** con tres pestañas: **Resumen**, **Detalle de Operac
 
 La barra de filtros permite elegir rango de fechas, filtrar por vendedores y recargar. En **Resumen** se ven KPIs y gráficos. En **Detalle de Operaciones** se listan las operaciones con búsqueda. En **Rentabilidad** se muestra la rentabilidad. Las ventas de productos sin costo conocido suman al monto, la comisión y el monto limpio, pero no al costo, la ganancia ni el markup; la tarjeta (y el total) avisa cuántas son con «N ventas sin costo». Si ninguna venta de la tarjeta tiene costo, Costo, Ganancia y Markup dicen «Sin costo» en lugar de $0.
 
+En las tres pestañas, el costo, la ganancia y el markup se ven solo con el permiso de ver la ganancia de Tienda Nube; sin ese permiso se ven como **\*\*\*** (las ventas, la comisión y el monto limpio se ven igual).
+
+En **Detalle de Operaciones**, corregir los datos de una venta (cliente, código, descripción, marca, categoría, subcategoría, cantidad, precio) o su método de pago requiere el permiso de editar las ventas de Tienda Nube; sin ese permiso las celdas se ven pero no se pueden editar. El costo manual sigue pidiendo su propio permiso.
+
 Si hay productos sin costo, se muestra un aviso en la pestaña Resumen.
 
 ## Filtros y columnas

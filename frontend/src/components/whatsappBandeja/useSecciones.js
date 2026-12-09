@@ -89,23 +89,37 @@ export function useSecciones(activo, usuarioId) {
 
   useEffect(() => {
     if (!activo) return undefined;
-    if (usuarioId != null && localStorage.getItem(clavePendiente(usuarioId))) {
-      subir(leerColumnasLocales(usuarioId)); // this user's change that never reached the server: it wins
-      return undefined;
-    }
     let vigente = true;
-    api
-      .get(URL_LAYOUT)
-      .then(({ data }) => {
-        if (!vigente || tocado.current || !data?.columns) return;
-        poner(desdeColumnas(data.columns));
-        guardarLocal(claveLocal(usuarioId), JSON.stringify(data.columns));
-      })
-      .catch(() => {}); // the browser's copy (or the defaults) stays
+    const traerDelServidor = () =>
+      api
+        .get(URL_LAYOUT)
+        .then(({ data }) => {
+          if (!vigente || tocado.current || !data?.columns) return;
+          poner(desdeColumnas(data.columns));
+          guardarLocal(claveLocal(usuarioId), JSON.stringify(data.columns));
+        })
+        .catch(() => {}); // the browser's copy (or the defaults) stays
+
+    if (usuarioId != null && localStorage.getItem(clavePendiente(usuarioId))) {
+      // This user's change that never reached the server wins, unless the server refuses it (422): then it is
+      // dropped and the server copy is used, instead of being sent again on every visit.
+      const columns = leerColumnasLocales(usuarioId);
+      api
+        .put(URL_LAYOUT, { columns, preset_activo_id: null })
+        .then(() => !pendiente.current && guardarLocal(clavePendiente(usuarioId), null))
+        .catch((e) => {
+          if (e?.response?.status !== 422) return; // offline or failing: kept for the next visit
+          guardarLocal(clavePendiente(usuarioId), null);
+          guardarLocal(claveLocal(usuarioId), null);
+          traerDelServidor();
+        });
+    } else {
+      traerDelServidor();
+    }
     return () => {
       vigente = false;
     };
-  }, [activo, usuarioId, poner, subir]);
+  }, [activo, usuarioId, poner]);
 
   // Leaving the page sends the change still waiting, instead of dropping it.
   useEffect(

@@ -33,7 +33,9 @@ from pydantic import (
 
 # The Publicaciones ML views, Métricas ML's board (one view: its columns do not change with the grouping) and
 # Tienda's product table (handoffs/tienda-a-pubml-plan.md).
+# Views with a saved column layout per user. "whatsapp" (the inbox's sections) keeps only its layout: no presets.
 Vista = Literal["publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda", "whatsapp"]
+PresetVista = Literal["publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda"]
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
 ParamValue = Annotated[str, StringConstraints(max_length=2000)]
@@ -133,7 +135,7 @@ class PresetCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    vista: Vista
+    vista: PresetVista
     nombre: Nombre
     compartido: bool = False
     payload: PresetPayload
@@ -152,7 +154,7 @@ class PresetItem(BaseModel):
     """One preset as the list shows it; `editable` = the caller may rename, overwrite or delete it."""
 
     id: int
-    vista: Vista
+    vista: PresetVista
     nombre: str
     compartido: bool
     editable: bool
