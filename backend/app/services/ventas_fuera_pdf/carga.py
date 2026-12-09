@@ -27,7 +27,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Iterable, Optional, Union
+from typing import Any, Iterable, Optional, Sequence, Union
 
 from sqlalchemy import String, and_, case, cast, delete, exists, func, literal, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import JSONB
@@ -100,7 +100,9 @@ class ResultadoCarga:
     overrides_revisar: int = 0
 
 
-def _primero_fuera(documentos, desde: date, hasta: date):
+def _primero_fuera(
+    documentos: Sequence[DocumentoDetallado | DocumentoResumen], desde: date, hasta: date
+) -> Optional[DocumentoDetallado | DocumentoResumen]:
     return next((documento for documento in documentos if not desde <= documento.fecha <= hasta), None)
 
 
