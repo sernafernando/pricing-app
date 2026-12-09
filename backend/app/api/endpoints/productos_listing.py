@@ -32,6 +32,7 @@ from app.services.tienda_sell_in_out import (
     resolver_tienda_batches,
     sell_in_out_tienda,
 )
+from app.services.permisos_service import PermisosService
 from app.services.costo_ppp_service import (
     resolver_ppp_batch,
     PppMarkups,
@@ -1708,6 +1709,19 @@ def tienda_pricing_context(
     )
 
 
+# Tienda's costs that are NOT costo SI (found reviewing #2505): the ERP list cost (`costo`, `costo_ars`) and the ERP
+# weighted-average cost (`ppp`), only with this permission. Costo SI, `moneda_costo` and every markup (all over costo
+# SI) stay for every `productos.ver_tienda` user (owner 09/12: "los vendedores deben ver el costo SI").
+VER_COSTOS = "productos.ver_costos"
+
+
+def sin_costos_no_si(producto: ProductoTiendaResponse) -> None:
+    """Blank a Tienda row's costs that are not costo SI, for a caller without `VER_COSTOS`."""
+    producto.costo = None
+    producto.costo_ars = None
+    producto.ppp = None
+
+
 @router.get("/productos/tienda", response_model=ProductoTiendaListResponse)
 def listar_productos_tienda(
     page: int = Query(1, ge=1),
@@ -1748,6 +1762,9 @@ def listar_productos_tienda(
     current_user: Usuario = Depends(get_current_user),
 ):
     """Endpoint específico para la página de Tienda con precio_gremio."""
+    # Owner 09/12: "los vendedores deben ver el costo SI, ya te lo dije": costo SI and the markups over it go to every
+    # Tienda user; the costs that are not costo SI only with `productos.ver_costos` (`sin_costos_no_si`).
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
     from app.models.markup_tienda import MarkupTiendaBrand, MarkupTiendaProducto
     from app.services.pricing_calculator import (
         limpio_web_transferencia,
@@ -1869,6 +1886,9 @@ def listar_productos_tienda(
             elif campo == "stock":
                 col = ProductoERP.stock
             elif campo == "costo":
+                # The list cost is not costo SI: without `productos.ver_costos` its order would reveal it.
+                if not ver_costos:
+                    continue
                 col = ProductoERP.costo
             elif campo == "costo_si":
                 # The costo SI column (display only), as in `listar_productos`.
@@ -2529,6 +2549,9 @@ def listar_productos_tienda(
                 producto.tn_promotional_price = tn_dict[producto.item_id]["promotional_price"]
                 producto.tn_has_promotion = tn_dict[producto.item_id]["has_promotion"]
 
+    if not ver_costos:
+        for producto in productos:
+            sin_costos_no_si(producto)
     return ProductoTiendaListResponse(total=total, page=page, page_size=page_size, productos=productos)
 
 

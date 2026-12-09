@@ -1921,6 +1921,11 @@ def exportar_vista_actual(
     """Exporta la vista actual de productos a Excel con todos los datos. Por POST, `body.item_ids` acota a esos
     productos (`ExportItemIdsBody`)."""
     _requerir_permiso_exportar(db, current_user, "vista_actual")
+    # The "Costo" column is the ERP list cost, not costo SI: only with `productos.ver_costos` (owner 09/12: sellers see
+    # costo SI, which stays in its own column).
+    from app.services.permisos_service import verificar_permiso
+
+    ver_costos = verificar_permiso(db, current_user, "productos.ver_costos")
     try:
         import logging
 
@@ -2201,7 +2206,8 @@ def exportar_vista_actual(
             ws.cell(row=row_num, column=2, value=producto_erp.descripcion or "")
             ws.cell(row=row_num, column=3, value=producto_erp.marca or "")
             ws.cell(row=row_num, column=4, value=producto_erp.stock or 0)
-            ws.cell(row=row_num, column=5, value=float(producto_erp.costo) if producto_erp.costo else 0)
+            if ver_costos:
+                ws.cell(row=row_num, column=5, value=float(producto_erp.costo) if producto_erp.costo else 0)
             _costo_si = costo_si_export.get(producto_erp.item_id)
             _con_costo_si = _costo_si is not None and _costo_si.costo is not None
             ws.cell(row=row_num, column=6, value=float(_costo_si.costo) if _con_costo_si else None)

@@ -33,6 +33,13 @@ from tests.costo_si_lista import costo_si_lista  # noqa: F401 (the costo SI read
 
 pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
+
+@pytest.fixture(autouse=True)
+def ve_costos(rol_ventas, grant_permiso):
+    """These tests read the list cost and the PPP, which Tienda shows only with `productos.ver_costos`."""
+    grant_permiso(rol_ventas, "productos.ver_costos")
+
+
 CON_SELL_IN, SIN_SELL_IN = 9611, 9612
 
 
