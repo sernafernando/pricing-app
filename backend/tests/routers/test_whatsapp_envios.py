@@ -27,11 +27,13 @@ def waha(monkeypatch):
     from app.core.config import settings
     from app.services.whatsapp import envios
 
-    estado = {"pedidos": [], "falla": None}
+    estado = {"pedidos": [], "falla": None, "timeout": False}
 
     def responder(request: httpx.Request) -> httpx.Response:
         cuerpo = json.loads(request.content)
         estado["pedidos"].append((request.method, request.url.path, cuerpo))
+        if estado["timeout"]:
+            raise httpx.ReadTimeout("WAHA is slow", request=request)
         if estado["falla"]:
             return httpx.Response(estado["falla"], json={"error": "boom"})
         n = len(estado["pedidos"])
@@ -191,3 +193,40 @@ def test_every_send_is_audited(client, auth_headers, lineas, responder, waha, db
 def test_empty_or_oversized_text_is_refused(client, auth_headers, lineas, responder, waha, texto):
     assert _enviar(client, auth_headers, lineas["general"], texto=texto).status_code == 422
     assert waha["pedidos"] == []
+
+
+def test_unconfigured_waha_records_nothing(client, auth_headers, lineas, responder, waha, db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "WAHA_URL", None)
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 503
+    assert db.query(WhatsappEnvio).count() == 0
+    monkeypatch.setattr(settings, "WAHA_URL", "http://waha.test")
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 200
+
+
+def test_no_answer_from_waha_is_never_resent_with_the_same_client_id(client, auth_headers, lineas, responder, waha, db):
+    waha["timeout"] = True
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 502
+    assert db.query(WhatsappEnvio).one().estado == "incierto"
+    waha["timeout"] = False
+    assert _enviar(client, auth_headers, lineas["general"]).status_code == 409
+    assert len(waha["pedidos"]) == 1
+    assert db.query(WhatsappMessage).count() == 0
+
+
+def test_a_failure_storing_the_copy_still_ends_the_send_as_sent(
+    client, auth_headers, lineas, responder, waha, db, monkeypatch
+):
+    from app.services.whatsapp import envios
+
+    def roto(*args, **kwargs):
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(envios, "_guardar_mensaje", roto)
+    r = _enviar(client, auth_headers, lineas["general"])
+    assert r.status_code == 200, r.text
+    assert (r.json()["estado"], r.json()["mensaje_id"]) == ("enviado", None)
+    assert r.json()["waha_id"] == f"true_{lineas['general'].jid}_ENVIO1"
+    assert _enviar(client, auth_headers, lineas["general"]).json() == r.json()
+    assert len(waha["pedidos"]) == 1

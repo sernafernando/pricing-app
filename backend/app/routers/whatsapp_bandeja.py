@@ -167,7 +167,8 @@ def enviar_mensaje(
 ) -> EnvioOut:
     """Send a text from the line that received the chat, to the chat (W1). Only on the shared line or the user's
     own line; never the `test` session nor an inactive phone (403). The same `client_id` again returns the first
-    result without sending. 502 when WAHA fails: nothing is stored and the same `client_id` may retry."""
+    result without sending. 502 when WAHA fails: no message is stored (the send is marked `error` and the same
+    `client_id` may retry; `incierto` after a timeout, never resent by itself). 503 when WAHA is not configured."""
     try:
         r = envios.enviar_texto(db, usuario, chat_id, datos.texto, datos.client_id)
     except ContactoError as error:

@@ -168,7 +168,8 @@ class WhatsappAccesoCliente(Base):
 
 class WhatsappEnvio(Base):
     """One send from the inbox (W1), keyed by the browser's `client_id`: a retry with the same id returns the first
-    result and never sends twice. `estado`: pendiente (WAHA called), enviado, or error (a retry may send again).
+    result and never sends twice. `estado`: pendiente (WAHA called), enviado, error (WAHA refused: a retry may send
+    again) or incierto (no answer, it may have gone out: never resent by itself).
     `waha_id` is the sent message's id: the 5-minute reconcile dedups the stored message on it."""
 
     __tablename__ = "whatsapp_envios"
@@ -185,4 +186,6 @@ class WhatsappEnvio(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=True)
 
-    __table_args__ = (CheckConstraint("estado IN ('pendiente', 'enviado', 'error')", name="ck_whatsapp_envios_estado"),)
+    __table_args__ = (
+        CheckConstraint("estado IN ('pendiente', 'enviado', 'error', 'incierto')", name="ck_whatsapp_envios_estado"),
+    )

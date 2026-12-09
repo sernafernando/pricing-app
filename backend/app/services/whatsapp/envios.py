@@ -5,7 +5,9 @@ the session is the chat's own phone and the recipient is the chat's `jid`.
 
 Who may send: `whatsapp.responder` (checked by the router) on the shared line or the user's own line. Never through a
 read-only grant nor `whatsapp.ver_todas_lineas`, never the WAHA `test` session, never an inactive phone.
-Idempotent by `client_id` (`whatsapp_envios`): a sent one returns its first result; an errored one may send again.
+Idempotent by `client_id` (`whatsapp_envios`): a sent one returns its first result; one WAHA refused may send
+again; one whose answer never came (a read/write timeout: it may have gone out) is `incierto` and never resent by
+itself, the user checks the chat and sends anew.
 The sent message is stored right away from WAHA's answer; the reconcile later matches it by `waha_id`."""
 
 from __future__ import annotations
@@ -26,6 +28,9 @@ from app.services.whatsapp.waha_client import WahaError
 from app.services.whatsapp.waha_sender import WahaSender
 
 SESION_PRUEBA = "test"
+_INCIERTO = "No sabemos si el mensaje salió: mirá el chat en unos minutos antes de enviarlo de nuevo"
+# The request may have reached WhatsApp: a retry could send the text twice.
+_SIN_RESPUESTA = ("ReadTimeout", "WriteTimeout")
 
 
 class Sender(Protocol):
@@ -74,9 +79,9 @@ def _waha_id(answer: dict[str, Any]) -> Optional[str]:
 
 
 def _guardar_mensaje(db: Session, chat: WhatsappChat, texto: str, waha_id: str, answer: dict[str, Any]) -> int:
-    existente = db.query(WhatsappMessage).filter(WhatsappMessage.waha_id == waha_id).first()
+    existente = db.query(WhatsappMessage.id).filter(WhatsappMessage.waha_id == waha_id).scalar()
     if existente is not None:  # the reconcile got there first
-        return existente.id
+        return existente
     ts = answer.get("timestamp")
     cuando = datetime.fromtimestamp(int(ts), UTC) if isinstance(ts, (int, float)) and ts > 0 else datetime.now(UTC)
     ack = answer.get("ack")
@@ -91,8 +96,11 @@ def _guardar_mensaje(db: Session, chat: WhatsappChat, texto: str, waha_id: str, 
         ack=ack if isinstance(ack, int) else None,
         has_media=False,
     )
-    db.add(mensaje)
-    db.flush()
+    try:
+        with db.begin_nested():  # the reconcile may store the same waha_id meanwhile: then that row is the message
+            db.add(mensaje)
+    except IntegrityError:
+        return db.query(WhatsappMessage.id).filter(WhatsappMessage.waha_id == waha_id).scalar()
     for campo in ("last_message_at", "last_outbound_at"):
         actual = getattr(chat, campo)
         if actual is None or actual.replace(tzinfo=actual.tzinfo or UTC) < cuando:
@@ -116,6 +124,9 @@ def enviar_texto(
         return _resultado(envio)
     if envio is not None and envio.estado == "pendiente":
         raise ContactoError("Ese mensaje se está enviando", status=409)
+    if envio is not None and envio.estado == "incierto":
+        raise ContactoError(_INCIERTO, status=409)
+    waha = sender or _sender()  # before anything is recorded: an unconfigured WAHA leaves nothing behind
     if envio is None:
         envio = WhatsappEnvio(client_id=client_id, chat_id=chat.id, usuario_id=usuario.id, texto=texto)
         db.add(envio)
@@ -127,15 +138,24 @@ def enviar_texto(
         raise ContactoError("Ese mensaje se está enviando", status=409) from error
 
     try:
-        answer = (sender or _sender()).send_text(phone.session, chat.jid, texto)
+        answer = waha.send_text(phone.session, chat.jid, texto)
     except WahaError as error:
-        envio.estado, envio.error, envio.updated_at = "error", str(error)[:200], datetime.now(UTC)
+        incierto = error.kind in _SIN_RESPUESTA
+        envio.estado = "incierto" if incierto else "error"
+        envio.error, envio.updated_at = str(error)[:200], datetime.now(UTC)
         db.commit()
-        raise ContactoError("WhatsApp no pudo enviar el mensaje; probá de nuevo", status=502) from error
+        mensaje = _INCIERTO if incierto else "WhatsApp no pudo enviar el mensaje; probá de nuevo"
+        raise ContactoError(mensaje, status=502) from error
 
+    # The text went out: from here on the send ends `enviado` whatever happens to the stored copy.
     envio.waha_id = _waha_id(answer)
     if envio.waha_id:
-        envio.mensaje_id = _guardar_mensaje(db, chat, texto, envio.waha_id, answer)
+        try:
+            envio.mensaje_id = _guardar_mensaje(db, chat, texto, envio.waha_id, answer)
+        except Exception:  # noqa: BLE001 - the reconcile stores the message within 5 minutes anyway
+            db.rollback()
+            envio = db.get(WhatsappEnvio, envio.id)
+            envio.waha_id = _waha_id(answer)
     envio.estado, envio.updated_at = "enviado", datetime.now(UTC)
     db.add(
         Auditoria(

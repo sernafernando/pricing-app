@@ -8,7 +8,8 @@ W1 (handoffs/whatsapp-vendedores-plan.md Design §1; B6 of waha-bandeja-plan.md)
 responder con el número al cuál le llegó el mensaje".
 
 - Table `whatsapp_envios`: one row per send, keyed by the browser's `client_id` (unique), so a retry never sends
-  twice; `estado` pendiente / enviado / error; `waha_id` and `mensaje_id` point at the stored sent message.
+  twice; `estado` pendiente / enviado / error / incierto (no answer: never resent by itself); `waha_id` and
+  `mensaje_id` point at the stored sent message.
 - No permission seed: `whatsapp.responder` was seeded by `20270102_whatsapp_responder_accesos`.
 """
 
@@ -39,7 +40,7 @@ def upgrade() -> None:
         sa.Column("error", sa.String(200), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True),
-        sa.CheckConstraint("estado IN ('pendiente', 'enviado', 'error')", name="ck_whatsapp_envios_estado"),
+        sa.CheckConstraint("estado IN ('pendiente', 'enviado', 'error', 'incierto')", name="ck_whatsapp_envios_estado"),
     )
     op.create_index("ix_whatsapp_envios_chat_id", "whatsapp_envios", ["chat_id"])
 
