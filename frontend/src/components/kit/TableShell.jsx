@@ -16,16 +16,29 @@
  *
  * Column fields: `key`, `header`, `width` (number = px, string verbatim; goes
  * to `<colgroup>`), `sortable`, `group` (consecutive equal groups share one
- * spanning header cell above the leaf row), `align`, `render(row)`.
- * The first column is pinned.
+ * spanning header cell above the leaf row), `align`, `render(row)`, `label`
+ * (the column's name in words when `header` is not plain text), `title` (an
+ * explanation shown as the header's tooltip). The first column is pinned.
  *
- * Sizing (pubml-tabla-columnas S1/S5): a column with `fill` takes the room the
- * others leave (its `width` is then its minimum); with `columnWidths` and
- * `onColumnResize`, a `resizable` column gets a grip in its header (drag, or
- * ←/→ by 10 px; a double click goes back to the default) and the width the user
- * chose replaces the fill: the table is then exactly as wide as its columns. A `fit` column is as wide as its
- * header and widest cell need, measured in the browser (`useFitColumnWidths`), its `width` the least it takes: a
- * figure never pokes out of its cell, whatever font the browser has.
+ * Header tooltips: only a resizable table (`onColumnResize`, marked
+ * `data-resizable`) cuts a narrowed header with "…", so there every header --
+ * group headers too -- always carries its full text as `title` ("Header —
+ * explanation" when the column has a `title`), clipped or not: simpler and
+ * steadier than measuring which ones are cut. A table the user cannot resize
+ * never cuts a header and shows only a column's explanation, as before.
+ *
+ * Sizing (pubml-tabla-columnas S1/S5): the table is exactly as wide as its columns added up -- never stretched to
+ * its container: narrower, it leaves room on the right; wider, it scrolls inside its scroller. So every column, the
+ * last one too, narrows down to its own minimum and the table narrows with it. With `columnWidths` and
+ * `onColumnResize`, a `resizable` column gets a grip in its header (drag, or ←/→ by 10 px; a double click goes back
+ * to the default). `fill` marks the main column (the title): it takes its default `width` like any other and no
+ * longer soaks up the container's slack, which was what kept the last column from narrowing. A `fit` column is as
+ * wide as its header and widest cell need, measured in the browser (`useFitColumnWidths`), its `width` the least it
+ * takes: a figure never pokes out of its cell, whatever font the browser has. A column with no px width yet (unset
+ * and not measured, or a CSS string like `12%`) leaves nothing to add up: until then the table keeps the
+ * stylesheet's full width -- so give a `fit` column a `width` (its minimum) or it jumps to the sum once measured. All this is for a
+ * table the user can resize (`onColumnResize`); one that cannot (Ventas por fuera) keeps filling its container, its
+ * `fill` column taking the room left (`fixedLayoutOf`).
  *
  * Grouped, it reads like Métricas ML's board: a labelled group spans its
  * columns, a column of no group spans both header rows, and the first column
@@ -96,23 +109,34 @@ export function ResizeGrip({ column, onResize }) {
 }
 
 /**
- * The `<col>` widths and the table's own width: a `fill` column has no width (it takes what is left) unless the user
- * sized it, and the table is at least as wide as every column at its width (the fill at its minimum). With the fill
- * sized by hand, the table is exactly that wide, so no column is stretched past what was chosen.
+ * The `<col>` widths and the table's own width. Resizable: each column at the width the user gave it, else its
+ * measured `fit` width, else its default `width` (a `fill` column included). When every width is in px the table is their sum, so
+ * no column is stretched past its width and narrowing any of them narrows the table.
  */
-function layoutOf(columns, columnWidths, fitWidths = {}) {
+function layoutOf(columns, columnWidths, fitWidths = {}, resizable = false) {
   const widthOf = (column) => {
     if (columnWidths?.[column.key] != null) return columnWidths[column.key];
     const measured = column.fit ? fitWidths[column.key] : undefined;
     return measured ? Math.max(column.width ?? 0, measured) : column.width;
   };
+  if (!resizable) return fixedLayoutOf(columns, widthOf);
+  const colWidths = columns.map(widthOf);
+  if (colWidths.some((width) => typeof width !== 'number')) return { colWidths, tableStyle: undefined };
+  const total = colWidths.reduce((sum, width) => sum + width, 0);
+  return { colWidths, tableStyle: { width: total, minWidth: total } };
+}
+
+/**
+ * A table the user cannot resize (no `onColumnResize`) keeps filling its container: nothing can be narrowed there,
+ * so the room a `fill` column takes (it has no `<col>` width) is only a gain. The table is at least as wide as every
+ * column at its width, the fill at its minimum.
+ */
+function fixedLayoutOf(columns, widthOf) {
   const fill = columns.find((column) => column.fill);
-  const sized = fill && columnWidths?.[fill.key] != null;
-  const colWidths = columns.map((column) => (column === fill && !sized ? undefined : widthOf(column)));
+  const colWidths = columns.map((column) => (column === fill ? undefined : widthOf(column)));
   const widths = columns.map(widthOf);
   if (!fill || widths.some((width) => typeof width !== 'number')) return { colWidths, tableStyle: undefined };
-  const total = widths.reduce((sum, width) => sum + width, 0);
-  return { colWidths, tableStyle: sized ? { width: total, minWidth: total } : { minWidth: total } };
+  return { colWidths, tableStyle: { minWidth: widths.reduce((sum, width) => sum + width, 0) } };
 }
 
 /**
@@ -135,6 +159,13 @@ function activateOnClick(event, row, onRowClick) {
   onRowClick(row, event);
 }
 
+/** A header's tooltip in a resizable table: its full name, then its explanation (`title`) after a dash. */
+function headerTitle(column) {
+  const name = typeof column.header === 'string' ? column.header : column.label;
+  if (name && column.title) return `${name} — ${column.title}`;
+  return name || column.title || undefined;
+}
+
 /** Consecutive columns with the same `group` collapse into one spanning cell; a column of no group stands alone. */
 function buildGroups(columns) {
   const groups = [];
@@ -155,6 +186,7 @@ function startsGroup(columns, index) {
 }
 
 function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, className }) {
+  const resizable = Boolean(onResize);
   const active = sort?.key === column.key;
   // A sort by several keys (`sort.keys`) numbers its columns, each with its own arrow.
   const keys = sort?.keys ?? (sort ? [sort] : []);
@@ -171,6 +203,7 @@ function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, 
       data-align={column.align}
       data-fit={column.fit ? '' : undefined}
       data-group-start={groupStart ? '' : undefined}
+      title={resizable ? headerTitle(column) : column.title}
       aria-sort={active ? ARIA_SORT[sort.dir] : undefined}
       // The grip's own label would join the header's name ("Tienda Ajustar ancho de Tienda"): the title alone names it.
       aria-label={grip && typeof column.header === 'string' ? column.header : undefined}
@@ -178,7 +211,7 @@ function HeadCell({ column, index, sort, onSort, onResize, groupStart, rowSpan, 
       {column.headerControl}
       {column.sortable ? (
         <button type="button" className={styles.sortButton} onClick={(event) => onSort?.(column.key, event)}>
-          {column.header}
+          <span className={styles.headLabel}>{column.header}</span>
           {entry && (
             <span aria-hidden="true" className={styles.sortMark}>
               {entry.dir === 'asc' ? (
@@ -270,7 +303,7 @@ export default function TableShell({
   // The rows in the DOM, by key: `items` is a new array on every render, its keys change only when the window moves.
   const windowKeys = virtual ? items.map((item) => item.key).join(',') : '';
   const fitWidths = useFitColumnWidths(tableRef, columns, [rows, windowKeys]);
-  const { colWidths, tableStyle } = layoutOf(columns, columnWidths, fitWidths);
+  const { colWidths, tableStyle } = layoutOf(columns, columnWidths, fitWidths, Boolean(onColumnResize));
 
   const renderRow = (row) => {
     const key = getRowKey(row);
@@ -340,7 +373,14 @@ export default function TableShell({
 
   return (
     <div ref={scrollerRef} className={styles.scroller} style={scrollerStyle} data-table-shell-scroller data-density={density}>
-      <table ref={tableRef} className={styles.table} style={tableStyle} aria-label={ariaLabel} data-virtual={virtual ? '' : undefined}>
+      <table
+        ref={tableRef}
+        className={styles.table}
+        style={tableStyle}
+        aria-label={ariaLabel}
+        data-virtual={virtual ? '' : undefined}
+        data-resizable={onColumnResize ? '' : undefined}
+      >
         <colgroup>
           {columns.map((column, index) => (
             <col key={column.key} style={colWidths[index] ? { width: toCssWidth(colWidths[index]) } : undefined} />
@@ -358,6 +398,7 @@ export default function TableShell({
                       className={styles.groupCell}
                       scope="colgroup"
                       data-group-start={startsGroup(columns, group.index) ? '' : undefined}
+                      title={onColumnResize ? group.label : undefined}
                     >
                       {group.label}
                     </th>
