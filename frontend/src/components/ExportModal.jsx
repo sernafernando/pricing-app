@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import api from '../services/api';
 import { toLocalTimestamp } from '../utils/dateUtils';
 import styles from './ExportModal.module.css';
-import { buildFilterQueryString } from './exportFilterParams';
+import { buildFilterQueryString, ingresoParams, INGRESO_DIAS_DEFAULT } from './exportFilterParams';
 import { serializarTiendasOficiales } from './exportTiendas';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useTiendasOficiales } from '../hooks/useTiendasOficiales';
@@ -78,7 +78,14 @@ const FiltrosActivosDisplay = ({ filtrosActivos }) => {
       {filtrosActivos?.filtroMLA === 'sin_mla' && <div>• Sin MLA</div>}
       {filtrosActivos?.filtroEstadoMLA === 'activa' && <div>• Estado MLA: Activas</div>}
       {filtrosActivos?.filtroEstadoMLA === 'pausada' && <div>• Estado MLA: Pausadas</div>}
-      {filtrosActivos?.filtroNuevos === 'ultimos_7_dias' && <div>• Nuevos (últimos 7 días)</div>}
+      {filtrosActivos?.filtroNuevos === 'ultimos_7_dias' && <div>• Altas en el ERP (últimos 7 días)</div>}
+      {filtrosActivos?.filtroIngreso && (
+        <div>
+          {`• Ingresos: ${filtrosActivos.filtroIngreso === 'reingresos' ? 'Reingresos' : 'Nuevos ingresos'} (${
+            filtrosActivos.ingresoDias || INGRESO_DIAS_DEFAULT
+          } días)`}
+        </div>
+      )}
       {filtrosActivos?.filtroTiendaOficial && filtrosActivos.filtroTiendaOficial !== 'todos' && (
         <div>• Tienda Oficial: {getLabelForIds(filtrosActivos.filtroTiendaOficial)}</div>
       )}
@@ -289,6 +296,7 @@ export default function ExportModal({
       filtrosActivos?.filtroMLA !== null ||
       filtrosActivos?.filtroEstadoMLA !== null ||
       filtrosActivos?.filtroNuevos !== null ||
+      !!filtrosActivos?.filtroIngreso ||
       filtrosActivos?.filtroTiendaOficial !== null
   );
 
@@ -323,6 +331,7 @@ export default function ExportModal({
     if (filtrosActivos.filtroEstadoMLA === 'activa') params.estado_mla = 'activa';
     if (filtrosActivos.filtroEstadoMLA === 'pausada') params.estado_mla = 'pausada';
     if (filtrosActivos.filtroNuevos === 'ultimos_7_dias') params.nuevos_ultimos_7_dias = true;
+    Object.assign(params, ingresoParams(filtrosActivos.filtroIngreso, filtrosActivos.ingresoDias));
     if (filtrosActivos.filtroTiendaOficial) params.tienda_oficial = filtrosActivos.filtroTiendaOficial;
     // Ver comentario en buildFilterQueryString: la capa de colores viaja aparte.
     if (filtrosActivos.equipoActivoId) params.equipo_id = filtrosActivos.equipoActivoId;

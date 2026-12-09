@@ -16,7 +16,7 @@ import { usePrearmadasStats, PREARMADAS_LIMITE } from '../hooks/usePrearmadasSta
 import PrearmadaBadge from '../components/PrearmadaBadge';
 import PxqTramosBadge from '../components/PxqTramosBadge';
 import { NEUTRAL_TONE, catalogState, catalogTooltip } from '../components/catalogStatus';
-import { ChevronDown, ChevronRight, Pin, Users } from 'lucide-react';
+import { ChevronDown, ChevronRight, PackageCheck, Pin, Users } from 'lucide-react';
 import { useExpandedSet } from '../hooks/useExpandedSet';
 import ProductoMLAsPanel from '../components/promociones/ProductoMLAsPanel';
 import EquiposModal from '../components/EquiposModal';
@@ -44,6 +44,7 @@ import { useProductosToggles } from '../hooks/useProductosToggles';
 import { useProductosInlineEditing } from '../hooks/useProductosInlineEditing';
 
 import { useProductosFilters } from '../hooks/useProductosFilters';
+import { opcionesIngresoDias } from '../components/exportFilterParams';
 import { useEquipos } from '../hooks/useEquipos';
 
 import { useProductosData } from '../hooks/useProductosData';
@@ -97,6 +98,7 @@ export default function Productos() {
     filtroOutOfCards, setFiltroOutOfCards,
     filtroMLA, setFiltroMLA, filtroEstadoMLA, setFiltroEstadoMLA,
     filtroNuevos, setFiltroNuevos, filtroTiendaOficial, setFiltroTiendaOficial,
+    filtroIngreso, setFiltroIngreso, ingresoDias, setIngresoDias,
     markupContextos, setMarkupContextos,
     coloresSeleccionados, setColoresSeleccionados,
     equipoActivoId, setEquipoActivoId,
@@ -427,6 +429,8 @@ export default function Productos() {
       filtroMLA,
       filtroEstadoMLA,
       filtroNuevos,
+      filtroIngreso,
+      ingresoDias,
       equipoActivoId,
     },
   });
@@ -536,7 +540,7 @@ export default function Productos() {
         />
 
         <StatCard
-          label="✨ Nuevos (7 días)"
+          label="✨ Altas (7 días)"
           subItems={[
             {
               label: 'Total:',
@@ -1478,7 +1482,7 @@ export default function Productos() {
                 </div>
 
                 <div className="filter-item">
-                  <label>✨ Productos Nuevos</label>
+                  <label>✨ Altas en el ERP</label>
                   <select
                     value={filtroNuevos || 'todos'}
                     onChange={(e) => { setFiltroNuevos(e.target.value === 'todos' ? null : e.target.value); setPage(1); }}
@@ -1486,6 +1490,32 @@ export default function Productos() {
                   >
                     <option value="todos">Todos</option>
                     <option value="ultimos_7_dias">Últimos 7 días</option>
+                  </select>
+                </div>
+
+                <div className="filter-item">
+                  <label htmlFor="productos-filtro-ingreso">
+                    <PackageCheck size={14} aria-hidden="true" /> Ingresos
+                  </label>
+                  <select
+                    id="productos-filtro-ingreso"
+                    value={filtroIngreso || 'todos'}
+                    onChange={(e) => { setFiltroIngreso(e.target.value === 'todos' ? null : e.target.value); setPage(1); }}
+                    className="filter-select-compact"
+                  >
+                    <option value="todos">Todos</option>
+                    <option value="nuevos">Nuevos ingresos</option>
+                    <option value="reingresos">Reingresos</option>
+                  </select>
+                  <select
+                    aria-label="Período de ingresos"
+                    value={String(ingresoDias)}
+                    onChange={(e) => { setIngresoDias(Number(e.target.value)); setPage(1); }}
+                    className="filter-select-compact"
+                  >
+                    {opcionesIngresoDias(ingresoDias).map((dias) => (
+                      <option key={dias} value={dias}>{dias} días</option>
+                    ))}
                   </select>
                 </div>
 
@@ -2713,6 +2743,8 @@ export default function Productos() {
             filtroMLA,
             filtroEstadoMLA,
             filtroNuevos,
+            filtroIngreso,
+            ingresoDias,
             coloresSeleccionados,
             equipoActivoId,
             equipoActivoNombre,
@@ -2807,6 +2839,8 @@ export default function Productos() {
             filtroMLA,
             filtroEstadoMLA,
             filtroNuevos,
+            filtroIngreso,
+            ingresoDias,
             coloresSeleccionados,
             equipoActivoId,
             equipoActivoNombre,
