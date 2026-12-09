@@ -33,10 +33,12 @@ MAX_STRING_CHARS = 4_000
 # Every GET route under these prefixes must be a tool or be excluded below (parity test).
 PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones")
 
+WHATSAPP_PRIVADO = "WhatsApp chats and numbers are private conversations (familiar chats: the line owner only)"
+
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/nubimetrics/mercado": (
-        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
-        "MCP tools (handoffs/nubimetrics-plan.md, owner L5)"
+        "live call to Nubimetrics that spends the company's request budget; reached only through the curated, "
+        "capped mercado_* tools (app/mcp/mercado.py, owner L5)"
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
@@ -121,6 +123,21 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
+    # WhatsApp (whatsapp-familiar-plan F2): customers' and sellers' private conversations, familiar chats that only a
+    # line's owner may see, and their numbers. Never read through the MCP.
+    "/api/whatsapp/accesos": WHATSAPP_PRIVADO,
+    "/api/whatsapp/chats": WHATSAPP_PRIVADO,
+    "/api/whatsapp/chats/{chat_id}": WHATSAPP_PRIVADO,
+    "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PRIVADO,
+    "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PRIVADO,
+    "/api/whatsapp/clientes": WHATSAPP_PRIVADO,
+    "/api/whatsapp/internos": WHATSAPP_PRIVADO,
+    "/api/whatsapp/lineas": WHATSAPP_PRIVADO,
+    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PRIVADO,
+    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PRIVADO,
+    "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PRIVADO,
+    "/api/whatsapp/numeros": WHATSAPP_PRIVADO,
+    "/api/whatsapp/numeros-para-vincular": WHATSAPP_PRIVADO,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
@@ -143,6 +160,8 @@ class ToolSpec:
     # Composite tools: arguments on top of `path`'s and the coroutine that answers instead of a plain GET.
     extra_properties: dict[str, Any] = field(default_factory=dict)
     runner: Callable[[BuiltTool, dict[str, Any], str], Awaitable[Any]] | None = None
+    # Endpoint parameters the tool does not offer (e.g. a refresh that would spend a paid quota).
+    omit: tuple[str, ...] = ()
 
 
 CATALOG: tuple[ToolSpec, ...] = (
@@ -504,6 +523,8 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
         if param.get("in") not in ("path", "query"):
             continue
         name = param["name"]
+        if name in spec.omit:
+            continue
         prop = dict(param.get("schema", {}))
         prop.pop("title", None)
         if param.get("description"):
@@ -540,9 +561,9 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
 
 def all_specs() -> tuple[ToolSpec, ...]:
     """The endpoint tools plus the composite ones (imported here: they build on this module)."""
-    from app.mcp import promos_bulk
+    from app.mcp import mercado, promos_bulk
 
-    return CATALOG + promos_bulk.SPECS
+    return CATALOG + promos_bulk.SPECS + mercado.SPECS
 
 
 def build_catalog(openapi: dict[str, Any]) -> dict[str, BuiltTool]:

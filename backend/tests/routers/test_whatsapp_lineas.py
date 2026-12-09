@@ -1,0 +1,212 @@
+"""WhatsApp lines and their familiar numbers (handoffs/whatsapp-familiar-plan.md F3; owner L10, L12): `whatsapp.config`
+creates lines (always inactive), sets their owner and activates them; the owner or config pre-loads familiar numbers,
+config sees them masked to the last 4 digits and only the owner removes one; the owner marks and unmarks a chat.
+Every write is audited without a full number. Invented numbers and names."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from app.core.security import get_password_hash
+from app.models.auditoria import Auditoria
+from app.models.rol import Rol
+from app.models.usuario import AuthProvider, RolUsuario, Usuario
+from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappPhone
+from tests.conftest import make_access_token
+
+LINEAS = "/api/whatsapp/lineas"
+FAMILIARES = "/api/whatsapp/lineas/{}/familiares"
+MARCA = "/api/whatsapp/chats/{}/familiar"
+UNO, DOS, TRES = "5491100000001", "5491100000002", "5491100000003"
+
+
+def _usuario(db, grant_permiso, nombre, permisos):
+    rol = Rol(codigo=nombre.upper(), nombre=nombre, es_sistema=False, orden=50, activo=True)
+    db.add(rol)
+    db.flush()
+    for codigo in permisos:
+        grant_permiso(rol, codigo)
+    user = Usuario(
+        username=nombre,
+        email=f"{nombre}@example.com",
+        nombre=nombre.capitalize(),
+        password_hash=get_password_hash("x"),
+        rol=RolUsuario.VENTAS,
+        rol_id=rol.id,
+        auth_provider=AuthProvider.LOCAL,
+        activo=True,
+    )
+    db.add(user)
+    db.flush()
+    return user, {"Authorization": f"Bearer {make_access_token(user)}"}
+
+
+@pytest.fixture()
+def gente(db, active_user, auth_headers, rol_ventas, grant_permiso):
+    """The owner (the logged test user, `whatsapp.ver`), a config user and a plain reader."""
+    grant_permiso(rol_ventas, "whatsapp.ver")
+    config, config_h = _usuario(db, grant_permiso, "config", ["whatsapp.ver", "whatsapp.config"])
+    lector, lector_h = _usuario(db, grant_permiso, "lector", ["whatsapp.ver"])
+    db.commit()
+    return {"duenio": (active_user, auth_headers), "config": (config, config_h), "lector": (lector, lector_h)}
+
+
+def _linea(db, owner=None, active=False, session="Vendedor_Prueba"):
+    phone = WhatsappPhone(session=session, label="Vendedor", owner_usuario_id=owner, active=active)
+    db.add(phone)
+    db.commit()
+    return phone
+
+
+def _chat(db, phone, numero, **extra):
+    chat = WhatsappChat(
+        phone_id=phone.id, chat_key=numero, jid=f"{numero}@c.us", peer_phone=numero, is_group=False, **extra
+    )
+    db.add(chat)
+    db.commit()
+    return chat
+
+
+def _sin_numeros_en_auditoria(db):
+    for fila in db.query(Auditoria).all():
+        texto = json.dumps([fila.valores_anteriores, fila.valores_nuevos, fila.comentario], default=str)
+        assert "11000000" not in texto, texto
+
+
+def test_a_new_line_is_always_created_inactive_and_audited(client, db, gente):
+    duenio, _ = gente["duenio"]
+    _, h = gente["config"]
+    r = client.post(
+        LINEAS, json={"session": "Vendedor_Prueba", "label": "Vendedor", "owner_usuario_id": duenio.id}, headers=h
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["activa"] is False and body["owner"] == {"usuario_id": duenio.id, "nombre": duenio.nombre}
+    assert body["familiares"] == 0 and body["session"] == "Vendedor_Prueba"
+    assert db.query(WhatsappPhone).one().active is False
+    assert db.query(Auditoria).count() == 1
+
+
+def test_a_duplicate_session_is_409(client, db, gente):
+    _linea(db)
+    _, h = gente["config"]
+    r = client.post(LINEAS, json={"session": "Vendedor_Prueba", "label": "Otra", "owner_usuario_id": None}, headers=h)
+    assert r.status_code == 409 and r.json()["codigo"] == "sesion_existente"
+
+
+def test_activating_without_familiares_needs_a_confirmation(client, db, gente):
+    duenio, _ = gente["duenio"]
+    phone = _linea(db, owner=duenio.id)
+    _, h = gente["config"]
+    r = client.patch(f"{LINEAS}/{phone.id}", json={"activa": True}, headers=h)
+    assert r.status_code == 409 and r.json()["codigo"] == "sin_familiares"
+    db.expire_all()
+    assert db.get(WhatsappPhone, phone.id).active is False
+    r = client.patch(f"{LINEAS}/{phone.id}", json={"activa": True, "confirmar_sin_familiares": True}, headers=h)
+    assert r.status_code == 200 and r.json()["activa"] is True
+    db.expire_all()
+    assert db.get(WhatsappPhone, phone.id).active is True
+
+
+def test_line_endpoints_are_403_for_a_user_who_is_neither_config_nor_owner(client, db, gente):
+    phone = _linea(db, owner=gente["duenio"][0].id)
+    _, h = gente["lector"]
+    assert client.get(LINEAS, headers=h).status_code == 403
+    assert client.get(f"{LINEAS}/duenios-posibles", headers=h).status_code == 403
+    assert client.post(LINEAS, json={"session": "X", "label": "X"}, headers=h).status_code == 403
+    assert client.patch(f"{LINEAS}/{phone.id}", json={"label": "X"}, headers=h).status_code == 403
+    assert client.get(FAMILIARES.format(phone.id), headers=h).status_code == 403
+    assert client.post(FAMILIARES.format(phone.id), json={"numeros": [UNO]}, headers=h).status_code == 403
+
+
+def test_config_preloads_an_inactive_line_and_sees_the_numbers_masked(client, db, gente):
+    duenio, duenio_h = gente["duenio"]
+    phone = _linea(db, owner=duenio.id)
+    _, h = gente["config"]
+    r = client.post(
+        FAMILIARES.format(phone.id), json={"numeros": ["11 0000-0001", UNO, "123", "+54 9 11 0000-0002"]}, headers=h
+    )
+    assert r.status_code == 200 and r.json() == {"agregados": 2, "ya_estaban": 1, "invalidos": 1}
+    lista = client.get(FAMILIARES.format(phone.id), headers=h).json()
+    assert lista["total"] == 2
+    assert sorted((i["numero"], i["ultimos4"]) for i in lista["items"]) == [(None, "0001"), (None, "0002")]
+    assert lista["items"][0]["cargado_por"] == {"nombre": "Config"}
+    propia = client.get(FAMILIARES.format(phone.id), headers=duenio_h).json()
+    assert sorted(i["numero"] for i in propia["items"]) == [UNO, DOS]
+    assert client.get(LINEAS, headers=h).json()[0]["familiares"] == 2
+    _sin_numeros_en_auditoria(db)
+
+
+def test_only_the_owner_removes_a_familiar_number(client, db, gente):
+    duenio, duenio_h = gente["duenio"]
+    phone = _linea(db, owner=duenio.id)
+    fila = WhatsappFamiliar(phone_id=phone.id, numero=UNO)
+    db.add(fila)
+    db.commit()
+    _, h = gente["config"]
+    assert client.delete(f"{FAMILIARES.format(phone.id)}/{fila.id}", headers=h).status_code == 403
+    assert client.delete(f"{FAMILIARES.format(phone.id)}/{fila.id}", headers=duenio_h).status_code == 204
+    assert db.query(WhatsappFamiliar).count() == 0
+    _sin_numeros_en_auditoria(db)
+
+
+def test_the_owner_marks_and_unmarks_a_chat_idempotently(client, db, gente):
+    duenio, h = gente["duenio"]
+    phone = _linea(db, owner=duenio.id, active=True)
+    chat = _chat(db, phone, TRES)
+    for _ in range(2):
+        r = client.post(MARCA.format(chat.id), headers=h)
+        assert r.status_code == 200 and r.json() == {"familiar": True}
+    assert db.query(WhatsappFamiliar).one().numero == TRES
+    # Another user (here config) does not even find the chat now.
+    _, config_h = gente["config"]
+    assert client.delete(MARCA.format(chat.id), headers=config_h).status_code == 404
+    r = client.delete(MARCA.format(chat.id), headers=h)
+    assert r.status_code == 200 and r.json() == {"familiar": False}
+    assert db.query(WhatsappFamiliar).count() == 0
+    _sin_numeros_en_auditoria(db)
+
+
+def test_a_non_owner_cannot_mark(client, db, gente):
+    phone = _linea(db, owner=gente["duenio"][0].id, active=True)
+    chat = _chat(db, phone, TRES)
+    _, h = gente["config"]
+    assert client.post(MARCA.format(chat.id), headers=h).status_code == 404
+
+
+def test_marking_a_linked_chat_is_409(client, db, gente):
+    duenio, h = gente["duenio"]
+    phone = _linea(db, owner=duenio.id, active=True)
+    chat = _chat(db, phone, TRES, link_status="vinculado", cust_id=100)
+    r = client.post(MARCA.format(chat.id), headers=h)
+    assert r.status_code == 409 and r.json()["codigo"] == "chat_vinculado"
+    assert db.query(WhatsappFamiliar).count() == 0
+
+
+def test_marking_on_a_line_without_owner_is_409(client, db, gente):
+    phone = _linea(db, active=True)
+    chat = _chat(db, phone, TRES)
+    r = client.post(MARCA.format(chat.id), headers=gente["duenio"][1])
+    assert r.status_code == 409 and r.json()["codigo"] == "linea_sin_duenio"
+
+
+def test_possible_owners_are_the_active_users(client, db, gente, inactive_user):
+    _, h = gente["config"]
+    nombres = {u["nombre"] for u in client.get(f"{LINEAS}/duenios-posibles", headers=h).json()}
+    assert {"Test User", "Config", "Lector"} <= nombres and inactive_user.nombre not in nombres
+
+
+def test_marking_a_familiar_chat_as_internal_is_409_for_its_owner(client, db, gente, grant_permiso, rol_ventas):
+    grant_permiso(rol_ventas, "whatsapp.config")
+    duenio, h = gente["duenio"]
+    phone = _linea(db, owner=duenio.id, active=True)
+    chat = _chat(db, phone, TRES)
+    db.add(WhatsappFamiliar(phone_id=phone.id, numero=TRES))
+    db.commit()
+    r = client.post(f"/api/whatsapp/chats/{chat.id}/interno", json={}, headers=h)
+    assert r.status_code == 409
+    # Anyone else does not even find the chat: the route checks who may see it first.
+    _, config_h = gente["config"]
+    assert client.post(f"/api/whatsapp/chats/{chat.id}/interno", json={}, headers=config_h).status_code == 404

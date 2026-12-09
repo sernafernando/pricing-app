@@ -19,6 +19,7 @@ from app.models.tb_salesman import TBSalesman
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
+    WhatsappFamiliar,
     WhatsappMessage,
     WhatsappNumeroInterno,
     WhatsappPhone,
@@ -39,6 +40,7 @@ _TABLES = [
     WhatsappMessage.__table__,
     WhatsappNumeroInterno.__table__,
     WhatsappAccesoCliente.__table__,
+    WhatsappFamiliar.__table__,
 ]
 BETO = Lector(usuario_id=1, sm_id=31)  # owns the `beto` line
 OTRO = Lector(usuario_id=2, sm_id=None)  # no line of his own

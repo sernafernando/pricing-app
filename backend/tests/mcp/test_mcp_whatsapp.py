@@ -1,0 +1,40 @@
+"""WhatsApp never reaches the MCP nor an export (whatsapp-familiar-plan F2): every /api/whatsapp GET is excluded from
+the MCP with a reason, and only the known WhatsApp modules read the chat and message tables, so a new reader (an
+export, an MCP tool, a report) has to be reviewed against the familiar-chat rule before it can exist."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from app.main import app
+from app.mcp import lectura, tools
+
+APP = Path(__file__).resolve().parents[2] / "app"
+LECTORES = re.compile(r"\b(WhatsappChat|WhatsappMessage|whatsapp_chats|whatsapp_messages)\b")
+# The modules that read WhatsApp chats or messages: all of them apply `whatsapp_accesos.visible` / `oculto_familiar`,
+# or they are the ingest, the models, or the customer's last contact (which always leaves familiar chats out).
+CONOCIDOS = {
+    "models/__init__.py",
+    "models/whatsapp.py",
+    "services/anura/contacto_cliente.py",
+    "services/whatsapp/derivar.py",
+    "services/whatsapp/envios.py",
+    "services/whatsapp/reconcile.py",
+    "services/whatsapp_accesos.py",
+    "services/whatsapp_bandeja.py",
+    "services/whatsapp_lineas.py",
+    "services/whatsapp_vinculos.py",
+}
+
+
+def test_every_whatsapp_get_is_excluded_from_the_mcp():
+    gets = {p for p, ops in app.openapi()["paths"].items() if "get" in ops and p.startswith("/api/whatsapp")}
+    assert gets and gets <= set(tools.EXCLUDED_ROUTES), sorted(gets - set(tools.EXCLUDED_ROUTES))
+    assert "/api/whatsapp" not in lectura.PENDIENTES
+
+
+def test_only_the_known_modules_read_whatsapp_chats_or_messages():
+    lectores = {str(p.relative_to(APP)) for p in APP.rglob("*.py") if LECTORES.search(p.read_text(encoding="utf-8"))}
+    assert not any(x.startswith("mcp/") or "export" in x for x in lectores), lectores
+    assert lectores == CONOCIDOS, (sorted(lectores - CONOCIDOS), sorted(CONOCIDOS - lectores))

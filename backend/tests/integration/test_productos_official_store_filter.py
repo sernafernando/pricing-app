@@ -65,7 +65,8 @@ def _make_publicacion(item_id: int, mla: str, official_store_id) -> MercadoLibre
 
 
 def _current_user() -> SimpleNamespace:
-    return SimpleNamespace(id=1)
+    # PermisosService reads `es_superadmin` and the cache `get_current_user` preloads.
+    return SimpleNamespace(id=1, es_superadmin=False, _permisos_cache=set())
 
 
 class TestOfficialStoreFilterCsv:

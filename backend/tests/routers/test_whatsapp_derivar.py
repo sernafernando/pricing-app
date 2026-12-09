@@ -11,7 +11,7 @@ import pytest
 
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.rrhh_empleado import RRHHEmpleado
-from app.models.whatsapp import WhatsappDerivacion, WhatsappEnvio
+from app.models.whatsapp import WhatsappDerivacion, WhatsappEnvio, WhatsappFamiliar
 from tests.routers import test_whatsapp_envios as w1
 
 # W1's fixtures (fake WAHA, the lines, a responder user, a linked customer) and constants, reused as they are.
@@ -138,6 +138,18 @@ def test_permission_and_line_rules_are_w1s(client, auth_headers, lineas, respond
     assert _derivar(client, auth_headers, lineas["test"]).status_code == 409
     assert _derivar(client, auth_headers, lineas["ana"]).status_code == 404
     assert waha["pedidos"] == []
+
+
+def test_a_familiar_chat_is_never_handed_off_by_someone_else(client, auth_headers, lineas, responder, waha, legajo, db):
+    """Familiar chats (whatsapp-familiar-plan): the general line has no owner, so its familiar chat is nobody's to read,
+    preview or hand off; nothing reaches WAHA and no hand-off is recorded."""
+    legajo()
+    chat = lineas["general"]
+    db.add(WhatsappFamiliar(phone_id=chat.phone_id, numero=chat.peer_phone))
+    db.commit()
+    assert client.get(VISTA.format(chat.id), headers=auth_headers).status_code == 404
+    assert _derivar(client, auth_headers, chat).status_code == 404
+    assert waha["pedidos"] == [] and db.query(WhatsappDerivacion).count() == 0
 
 
 def test_needs_whatsapp_responder(client, auth_headers, lineas, rol_ventas, grant_permiso, waha, legajo):

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- The groups (XML ids, comma-separated) a twin may be given, besides base.group_user (always).
+         Admin groups and the key issuer group are refused even if listed here. -->
+    <record id="param_allowed_groups" model="ir.config_parameter">
+        <field name="key">pricing_bridge.allowed_groups</field>
+        <field name="value">base.group_user</field>
+    </record>
+</odoo>
