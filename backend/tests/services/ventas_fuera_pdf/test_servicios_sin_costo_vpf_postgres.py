@@ -28,7 +28,7 @@ from app.services.ml_daily_metrics.fuera import FueraScope, fuera_lines
 from app.services.ventas_fuera_pdf import listado
 from app.services.ventas_fuera_pdf.carga import cargar
 from app.services.ventas_fuera_pdf.costo_erp import recostear, restaurar
-from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO
+from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO, VentasPdf
 from tests.services.sell._schema import throwaway_schema
 from tests.services.ventas_fuera_pdf._mundo import (
     DESDE,
@@ -37,6 +37,7 @@ from tests.services.ventas_fuera_pdf._mundo import (
     TABLAS,
     TRUNCATE,
     cambio,
+    componente,
     costo_erp,
     doc,
     item,
@@ -194,6 +195,70 @@ class TestMetricasBoard:
 
         assert unidades[ITEM_DESCUENTO] == 0
         assert (unidades[701], unidades[703], unidades[ITEM_ENVIO]) == (1, 1, 1)
+
+
+COMBO = "7790000000102X1"  # an invented combo of one NOTEBOOK EJEMPLO
+
+
+@pytest.fixture
+def con_combo(engine: Engine, db: Session) -> None:
+    """One invoice with the three kinds of line at once: a combo printed at $0 above its component (owner L19, #2512
+    `ventas.combo_desglosado`), the component with the price and the Tienda Nube payment discount (-1)."""
+    with engine.begin() as conn:
+        producto(conn, 701, NB, "NOTEBOOK EJEMPLO")
+        producto(conn, 702, COMBO, "COMBO NOTEBOOK EJEMPLO")
+        componente(conn, 702, 701, "1")
+        item(conn, ITEM_DESCUENTO, DESCUENTO, descripcion="Descuento pago tienda nube", cat_id=CATEGORIA_SERVICIOS)
+        costo_erp(conn, 701, "1000", datetime(2026, 10, 1))
+        costo_erp(conn, ITEM_DESCUENTO, "0.50", datetime(2026, 10, 1))
+        cambio(conn, date(2026, 10, 4), 1500)
+    cargar(
+        db,
+        reporte(
+            doc(
+                3,
+                [
+                    linea(None, f"{COMBO} COMBO NOTEBOOK EJEMPLO", precio="0", costo="0"),
+                    linea(NB, "NOTEBOOK EJEMPLO", precio="1700000"),
+                    linea(DESCUENTO, "Descuento pago tienda nube", cantidad="-1", precio="-100000", costo="-750"),
+                ],
+                fecha=VENTA,
+            )
+        ),
+        None,
+        "detallada.pdf",
+        None,
+        usuario_id=7,
+    )
+
+
+class TestDescuentoYComboEnUnDocumento:
+    """The discount rule (`es_descuento`) and the $0 combo rule (`combo_desglosado`) on the same document: the combo
+    is no sale at all, the discount lowers Venta and Total Gauss with no cost and no unit, the notebook is the only
+    unit and the only cost."""
+
+    def test_the_operations_list(self, engine: Engine, db: Session, con_combo: None) -> None:
+        resultado = listado.listar(db, listado.Filtros(desde=DESDE, hasta=HASTA), ver_ganancia=True)
+
+        [operacion] = resultado.operaciones
+        # Venta = 1,700,000 - 100,000; cost = the notebook's Costo D only (1,500,000 x 1.065).
+        assert (operacion["venta"], operacion["costo"], operacion["total_gauss"]) == (1600000.0, 1597500.0, 2500.0)
+        assert resultado.totales["unidades"] == 1.0
+        assert resultado.totales["lineas"] == 3  # the combo line is still listed
+
+    def test_the_metricas_board(self, engine: Engine, db: Session, con_combo: None) -> None:
+        lines = fuera_lines(FueraScope(), sqlite=False).subquery()
+
+        filas = {p: (q, tg) for p, q, tg in db.execute(select(lines.c.product, lines.c.qty, lines.c.tg)).all()}
+
+        assert filas == {701: (1, Decimal("102500.00")), ITEM_DESCUENTO: (0, Decimal("-100000.00"))}
+
+    def test_sell_and_offsets_read_the_notebook_and_the_discount_never_the_combo(
+        self, engine: Engine, db: Session, con_combo: None
+    ) -> None:
+        items = sorted(db.execute(select(VentasPdf.item_id)).scalars().all())
+
+        assert items == sorted([701, ITEM_DESCUENTO])
 
 
 class TestRepair:
