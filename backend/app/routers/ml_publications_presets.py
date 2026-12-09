@@ -118,7 +118,9 @@ def _permiso_compartidos(vista: str) -> Optional[str]:
 
 def _check_compartidos(db: Session, user: Usuario, vista: str) -> None:
     codigo = _permiso_compartidos(vista)
-    if codigo is None:  # a view without presets: nobody writes shared ones there (fail closed)
+    # Not reachable today (`PresetVista` already refuses the inbox view, 422); kept so a view without presets fails
+    # closed if it is ever let through.
+    if codigo is None:
         raise _forbidden(["presets de esta vista"])
     if not _tiene(db, user, codigo):
         raise _forbidden([codigo])

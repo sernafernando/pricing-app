@@ -6,8 +6,8 @@ import { useAuthStore } from '../store/authStore';
 import { useDebounce } from '../hooks/useDebounce';
 import ChatLista from '../components/whatsappBandeja/ChatLista';
 import { SeccionesMenu, SeccionesSeparadores } from '../components/whatsappBandeja/Secciones';
-import { columnasGrilla } from '../components/whatsappBandeja/secciones';
-import { useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
+import { ajustar, columnasGrilla } from '../components/whatsappBandeja/secciones';
+import { useAncho, useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
 import Conversacion from '../components/whatsappBandeja/Conversacion';
 import { motivo } from '../components/whatsappBandeja/formato';
 import styles from '../components/whatsappBandeja/WhatsappBandeja.module.css';
@@ -97,7 +97,12 @@ export default function WhatsappBandeja() {
   };
 
   // Without an open chat there is no customer panel: its column is left out so the empty conversation fills the rest.
-  const enGrilla = elegido ? secciones : { ...secciones, orden: secciones.orden.filter((k) => k !== 'panel') };
+  const anchoPagina = useAncho(paginaRef, escritorio);
+  // The sections shown (no panel without an open chat), as they fit on the page: the conversation keeps 360 px.
+  const enGrilla = ajustar(
+    elegido ? secciones : { ...secciones, orden: secciones.orden.filter((k) => k !== 'panel') },
+    anchoPagina,
+  );
   const estilo = escritorio
     ? {
         '--wa-columnas': columnasGrilla(enGrilla),

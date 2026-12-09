@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import api from '../../services/api';
 import { SECCIONES_PREDETERMINADAS, aColumnas, desdeColumnas } from './secciones';
 
@@ -155,4 +155,24 @@ export function useSecciones(activo, usuarioId) {
   }, [poner, programar, usuarioId]);
 
   return { secciones, cambiar, restablecer };
+}
+
+/** The width of the element in `ref`, followed as the window or the layout changes; Infinity while unknown (not
+ * mounted, not laid out, or `activo` false). */
+export function useAncho(ref, activo) {
+  const [ancho, setAncho] = useState(Infinity);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!activo || !el) return undefined;
+    const medir = () => setAncho(el.clientWidth || Infinity);
+    medir();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', medir);
+      return () => window.removeEventListener('resize', medir);
+    }
+    const observador = new ResizeObserver(medir);
+    observador.observe(el);
+    return () => observador.disconnect();
+  }, [ref, activo]);
+  return ancho;
 }

@@ -95,7 +95,9 @@ export function SeccionesSeparadores({ secciones, onCambiar, contenedor }) {
       ? orden.slice(0, i + 1).reduce((s, k) => s + anchos[k], 0)
       : orden.slice(i).reduce((s, k) => s + anchos[k], 0);
     const signo = izquierda ? 1 : -1;
-    const ancho = (valor) => onCambiar((s) => redimensionar(s, clave, valor, total(), orden));
+    // Resizing starts from what is painted: the other sections keep the width they show (they may have given way).
+    const ancho = (valor) =>
+      onCambiar((s) => redimensionar({ ...s, anchos: { ...anchos, [clave]: s.anchos[clave] } }, clave, valor, total(), orden));
 
     const alArrastrar = (e) => {
       e.preventDefault();

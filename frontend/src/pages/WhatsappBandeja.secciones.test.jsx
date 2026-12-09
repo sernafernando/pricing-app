@@ -5,7 +5,7 @@
  * through `/ml-publications/layouts/whatsapp`, with a copy in the browser for when the server cannot be reached).
  * On a phone nothing changes.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -54,7 +54,6 @@ beforeEach(() => {
   api.put.mockImplementation((url, body) => Promise.resolve({ data: body }));
 });
 
-afterEach(() => vi.useRealTimers());
 
 const CHAT = {
   chat_id: 1,
@@ -149,6 +148,24 @@ describe('WhatsApp inbox sections', () => {
     expect(separador).toHaveAttribute('aria-valuemax', '440');
     expect(separador).toHaveAttribute('aria-valuenow', '440');
     expect(columnas()).toBe('440px minmax(0, 1fr)');
+    ancho.mockRestore();
+  });
+
+  it('a wide list set without an open chat gives way when a chat opens: the conversation keeps 360 px', async () => {
+    const user = userEvent.setup();
+    guardado = {
+      columns: { visibility: { lista: true, conversacion: true, panel: true }, order: ['lista', 'conversacion', 'panel'], widths: { lista: 560, panel: 600 } },
+      preset_activo_id: null,
+    };
+    abrirUnChat();
+    const ancho = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    await waitFor(() => expect(columnas()).toBe('560px minmax(0, 1fr)'));
+    await user.click(await screen.findByText('Electricidad Demo SRL'));
+    // 560 + 600 + 360 does not fit in 1200: the panel is painted at 280, what was saved stays as it was.
+    await waitFor(() => expect(columnas()).toBe('560px minmax(0, 1fr) 280px'));
+    expect(screen.getByRole('separator', { name: 'Ancho de Cliente' })).toHaveAttribute('aria-valuenow', '280');
+    expect(api.put).not.toHaveBeenCalled();
     ancho.mockRestore();
   });
 

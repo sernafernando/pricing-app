@@ -62,3 +62,18 @@ export function redimensionar(s, clave, ancho, total, visibles = s.orden) {
   const nuevo = acotar(ancho, [LIMITES[clave][0], maximo(s, clave, total, visibles)]);
   return nuevo === s.anchos[clave] ? s : { ...s, anchos: { ...s.anchos, [clave]: nuevo } };
 }
+
+/** `s` as painted on a `total` px wide page: when the sections shown do not leave the conversation CONVERSACION_MIN px
+ * (a wide list set while the panel was hidden, or a narrower window), the panel gives way first and then the list,
+ * never below their minimums. What the user saved is not changed; `s` itself when nothing has to give way. */
+export function ajustar(s, total) {
+  let sobra = s.orden.filter((k) => LIMITES[k]).reduce((suma, k) => suma + s.anchos[k], 0) + CONVERSACION_MIN - total;
+  if (!(sobra > 0)) return s;
+  const anchos = { ...s.anchos };
+  for (const k of ['panel', 'lista'].filter((c) => s.orden.includes(c))) {
+    const cede = Math.min(sobra, anchos[k] - LIMITES[k][0]);
+    anchos[k] -= cede;
+    sobra -= cede;
+  }
+  return { ...s, anchos };
+}
