@@ -381,14 +381,21 @@ def add_write_log(
 
 
 def add_auditoria(
-    conn, tipo_accion: str, valores_nuevos: dict, at: datetime, usuario_id: int, *, item_id: Optional[int] = None
+    conn,
+    tipo_accion: str,
+    valores_nuevos: dict,
+    at: datetime,
+    usuario_id: int,
+    *,
+    item_id: Optional[int] = None,
+    entidad: Optional[tuple[str, int]] = None,
 ) -> None:
     """One `auditoria` row (`item_id`: the product changed, None for a bulk row); `fecha` naive UTC like
-    `registrar_auditoria` and `links._record_audit` leave it."""
+    `registrar_auditoria` and `links._record_audit` leave it; `entidad`: (entidad_tipo, entidad_id)."""
     conn.execute(
         text(
-            "INSERT INTO auditoria (item_id, usuario_id, tipo_accion, valores_nuevos, fecha) "
-            "VALUES (:item, :user, :tipo, CAST(:nuevos AS jsonb), :fecha)"
+            "INSERT INTO auditoria (item_id, usuario_id, tipo_accion, valores_nuevos, fecha, entidad_tipo, entidad_id) "
+            "VALUES (:item, :user, :tipo, CAST(:nuevos AS jsonb), :fecha, :entidad_tipo, :entidad_id)"
         ),
         {
             "item": item_id,
@@ -396,6 +403,8 @@ def add_auditoria(
             "tipo": tipo_accion,
             "nuevos": json.dumps(valores_nuevos),
             "fecha": at.astimezone(timezone.utc).replace(tzinfo=None),
+            "entidad_tipo": entidad[0] if entidad else None,
+            "entidad_id": entidad[1] if entidad else None,
         },
     )
 
