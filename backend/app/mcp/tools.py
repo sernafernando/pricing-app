@@ -39,6 +39,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "MCP tools (handoffs/nubimetrics-plan.md, owner L5)"
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
+    "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
     "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
     "/api/rrhh/cumpleanos": "monthly birthday details are outside the login-only badge exception",
     "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",
@@ -101,8 +102,13 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/administracion/compras/health": "unauthenticated health check, no data",
     "/api/ml-publications/view/items/export": "xlsx file; same rows as pubml_items",
     "/api/ml-publications/view/products/export": "xlsx file; same rows as pubml_products",
+    "/api/ml-publications/view/items/find": "row positions for the screen's in-table find (UI navigation); same rows as pubml_items",
+    "/api/ml-publications/view/products/find": (
+        "row positions for the screen's in-table find (UI navigation); same rows as pubml_products"
+    ),
     "/api/ml-publications/view/stock-audit/export": "xlsx file; same rows as pubml_stock_audit",
     "/api/ml-metricas/board/export": "xlsx file; same rows as metricas_board",
+    "/api/ml-metricas/board/find": "row positions for the screen's in-table find (UI navigation); same rows as metricas_board",
     "/api/ml-metricas/board/clientes/llamadas/{anura_id}/grabacion": (
         "audio stream of a call recording for a person to listen to (clientes.escuchar_llamadas, every play "
         "audited); the call's data, recorded or not, is metricas_board_cliente_llamadas"
