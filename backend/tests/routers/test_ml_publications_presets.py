@@ -878,3 +878,27 @@ class TestTienda:
         nadie = tienda_cast["nadie"]
         assert client.get(f"{LAYOUTS}/tienda", headers=nadie).status_code == 403
         assert client.get(PRESETS, headers=nadie, params={"vista": "tienda"}).status_code == 403
+
+
+# Métricas por fuera "Clientes" ranking (metricas-fuera-ranking-clientes, owner L3 "hacé que las columnas se pueda
+# resizear"): its own view `metricas_clientes` keeps each user's column widths, opened with the por fuera screen.
+FUERA_VER = "ventas_fuera.ver_metricas_pdf"
+CLIENTES_COLUMNS = {"visibility": {"cuit": True}, "order": ["nombre", "venta"], "widths": {"nombre": 320}}
+
+
+class TestMetricasClientes:
+    def test_a_por_fuera_user_saves_the_ranking_column_widths(self, client, db, cast, rol_ventas, grant_permiso):
+        grant_permiso(rol_ventas, FUERA_VER)
+        db.commit()
+        body = {"columns": CLIENTES_COLUMNS, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/metricas_clientes", headers=cast["ana"], json=body).status_code == 200
+        assert client.get(f"{LAYOUTS}/metricas_clientes", headers=cast["ana"]).json() == body
+        assert _layout(db, cast["ids"]["ana"], "metricas_clientes").column_layout == CLIENTES_COLUMNS
+
+    def test_only_the_por_fuera_screen_reaches_it(self, client, db, cast, rol_ventas, grant_permiso):
+        # ML metrics alone do not open the por fuera ranking's layout.
+        grant_permiso(rol_ventas, "ml_metricas.ver")
+        db.commit()
+        assert client.get(f"{LAYOUTS}/metricas_clientes", headers=cast["ana"]).status_code == 403
+        assert client.get(f"{LAYOUTS}/metricas_clientes", headers=cast["nadie"]).status_code == 403
+        assert _count(db, MlPublicacionesLayout) == 0

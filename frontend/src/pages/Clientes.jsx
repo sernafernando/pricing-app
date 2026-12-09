@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Download,
   Trash2,
@@ -15,7 +16,6 @@ import {
 } from 'lucide-react';
 import { useDebounce } from '../hooks/useDebounce';
 import { useQueryFilters } from '../hooks/useQueryFilters';
-import { Link } from 'react-router-dom';
 import { usePermisos } from '../contexts/PermisosContext';
 import styles from './Clientes.module.css';
 import api from '../services/api';
@@ -25,6 +25,9 @@ import SearchInput from '../components/SearchInput';
 // Daniela D1 "Ver ranking" (metricas-fuera-ranking-marcas S2): the por fuera customers ranking, for who can open it.
 const RANKING_URL = '/metricas-ml?canal=fuera&resumen=clientes';
 const PERMISO_RANKING = 'ventas_fuera.ver_metricas_pdf';
+// A customer's ficha (the detail modal's data), for a row click and for a `?cliente=` link alike.
+const obtenerCliente = (custId, compId) =>
+  api.get(`/clientes/${custId}?comp_id=${compId}`).then(({ data }) => data);
 
 export default function Clientes() {
   const { tienePermiso } = usePermisos();
@@ -90,11 +93,37 @@ export default function Clientes() {
 
   const debouncedSearch = useDebounce(searchInput, 500);
 
+  // `?cliente=<cust_id>`: a link from elsewhere in Pricing (the Métricas por fuera Clientes ranking) opens that
+  // customer's ficha on arrival; the link leaves the address so a reload does not open it again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const clienteLink = searchParams.get('cliente');
+
   // Cargar filtros iniciales
   useEffect(() => {
     cargarFiltros();
     cargarCamposDisponibles();
   }, []);
+
+  useEffect(() => {
+    if (clienteLink === null) return;
+    if (/^\d+$/.test(clienteLink)) {
+      // Not cancelled when the link leaves the address below: that change is this same arrival.
+      obtenerCliente(Number(clienteLink), 1)
+        .then((cliente) => {
+          setClienteSeleccionado(cliente);
+          setMostrarModalDetalle(true);
+        })
+        .catch(() => setError('Error al cargar detalle del cliente'));
+    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('cliente');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [clienteLink, setSearchParams]);
 
   // Cargar clientes cuando cambian los filtros
   useEffect(() => {
@@ -262,10 +291,7 @@ export default function Clientes() {
 
   const handleVerDetalle = async (cliente) => {
     try {
-      const response = await api.get(
-        `/clientes/${cliente.cust_id}?comp_id=${cliente.comp_id}`
-      );
-      setClienteSeleccionado(response.data);
+      setClienteSeleccionado(await obtenerCliente(cliente.cust_id, cliente.comp_id));
       setMostrarModalDetalle(true);
     } catch {
       setError('Error al cargar detalle del cliente');

@@ -50,7 +50,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_permiso
 from app.core.exceptions import api_error
 from app.core.database import get_background_db, get_db
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
@@ -1761,7 +1761,7 @@ def get_board_cliente_llamada_grabacion(
     try:
         db.add(
             Auditoria(
-                item_id=cust_id,
+                **de_entidad(TipoAccion.LLAMADA_ESCUCHADA, cust_id),
                 usuario_id=current_user.id,
                 tipo_accion=TipoAccion.LLAMADA_ESCUCHADA,
                 valores_nuevos={"anura_id": anura_id, "cliente": cliente},
