@@ -1407,3 +1407,69 @@ class TestRowsSkipAxes:
         with self._board(db) as b:
             with pytest.raises(ValueError):
                 b.rows(**kwargs)
+
+
+FIND_URL = "/api/ml-metricas/board/find"
+
+
+def _find(client, headers, **params):
+    resp = client.get(FIND_URL, params=params, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+class TestFind:
+    """buscar-en-tabla S1/S2: where the rows matching a text sit in the WHOLE board (every page), under the board's
+    own filters, sort and permissions -- the page jumps to them instead of filtering."""
+
+    def test_finds_the_position_of_a_row_in_the_default_order(self, client, admin_auth_headers, board_data):
+        # Default order (gross desc, ties by key): 11, 14, 12, 13.
+        body = _find(client, admin_auth_headers, find="lenovo")
+
+        assert body == {"total": 1, "matches": [{"index": 2, "key": "12"}]}
+
+    def test_every_match_in_board_order(self, client, admin_auth_headers, board_data):
+        body = _find(client, admin_auth_headers, find="título")
+
+        assert body["total"] == 4
+        assert body["matches"] == [
+            {"index": 0, "key": "11"},
+            {"index": 1, "key": "14"},
+            {"index": 2, "key": "12"},
+            {"index": 3, "key": "13"},
+        ]
+
+    def test_follows_the_requested_sort(self, client, admin_auth_headers, board_data):
+        body = _find(client, admin_auth_headers, find="epson", sort="gross", sort_dir="asc")
+
+        assert body["matches"] == [{"index": 3, "key": "11"}]
+
+    def test_keeps_the_board_filters_and_its_search(self, client, admin_auth_headers, board_data):
+        # The board already searched "lenovo": one row, at index 0; "epson" is not on it.
+        assert _find(client, admin_auth_headers, q="lenovo", find="título")["matches"] == [{"index": 0, "key": "12"}]
+        assert _find(client, admin_auth_headers, q="lenovo", find="epson") == {"total": 0, "matches": []}
+
+    def test_uses_the_board_search_grammar(self, client, admin_auth_headers, board_data):
+        assert _find(client, admin_auth_headers, find="MLA5")["matches"] == [{"index": 1, "key": "14"}]
+        assert _find(client, admin_auth_headers, find="ean:SKU-13")["matches"] == [{"index": 3, "key": "13"}]
+
+    def test_the_answer_is_bounded(self, client, admin_auth_headers, board_data, monkeypatch):
+        monkeypatch.setattr(ml_metricas, "FIND_MAX_MATCHES", 2)
+
+        body = _find(client, admin_auth_headers, find="título")
+
+        assert body["total"] == 4
+        assert [m["key"] for m in body["matches"]] == ["11", "14"]
+
+    def test_an_empty_text_is_422(self, client, admin_auth_headers, board_data):
+        assert client.get(FIND_URL, params={"find": ""}, headers=admin_auth_headers).status_code == 422
+
+    def test_the_grouped_view_has_no_find(self, client, admin_auth_headers, board_data):
+        resp = client.get(
+            FIND_URL, params={"find": "epson", "group_by": "group", "dimension": "marca"}, headers=admin_auth_headers
+        )
+
+        assert resp.status_code == 422
+
+    def test_without_ver_is_403(self, client, admin_auth_headers, db):
+        assert client.get(FIND_URL, params={"find": "x"}, headers=admin_auth_headers).status_code == 403
