@@ -342,9 +342,10 @@ def _like_literal(texto: str) -> str:
     return texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _citados(db: Session, chat_id: int, ids: Set[str]) -> Dict[str, WhatsappMessage]:
-    """The chat's stored messages quoted by `ids`, keyed by the quoted id: a reply carries the bare WhatsApp id (WAHA
-    GOWS), older rows may carry the full `waha_id`. Resolved on read, so the stored quotes need no rewrite."""
+def _citados(db: Session, chat_id: int, ids: Set[str]) -> Dict[str, List[WhatsappMessage]]:
+    """The chat's stored messages that may be quoted by `ids`, keyed by the quoted id, oldest first: a reply carries
+    the bare WhatsApp id (WAHA GOWS), older rows may carry the full `waha_id`. Resolved on read, so the stored quotes
+    need no rewrite. Two rows may share a bare id; `_cita_de` picks one of them."""
     if not ids:
         return {}
     condiciones = []
@@ -355,12 +356,22 @@ def _citados(db: Session, chat_id: int, ids: Set[str]) -> Dict[str, WhatsappMess
             M.waha_id.like(f"%\\_{lit}", escape="\\"),
             M.waha_id.like(f"%\\_{lit}\\_%", escape="\\"),
         ]
-    citados: Dict[str, WhatsappMessage] = {}
-    for q in db.scalars(select(M).where(M.chat_id == chat_id, or_(*condiciones))):
-        for clave in (q.waha_id, _id_whatsapp(q.waha_id)):
-            if clave in ids:
-                citados.setdefault(clave, q)
+    citados: Dict[str, List[WhatsappMessage]] = {}
+    consulta = select(M).where(M.chat_id == chat_id, or_(*condiciones)).order_by(M.ts, M.id)
+    for q in db.scalars(consulta):
+        for clave in {q.waha_id, _id_whatsapp(q.waha_id)} & ids:
+            citados.setdefault(clave, []).append(q)
     return citados
+
+
+def _cita_de(m: WhatsappMessage, candidatos: List[WhatsappMessage]) -> Optional[WhatsappMessage]:
+    """The quoted row among `candidatos` (oldest first), the same on every read: the one whose full `waha_id` is the
+    quote, else the oldest sent by the other side of the reply (a reply answers the other party), else the oldest."""
+    exacto = next((q for q in candidatos if q.waha_id == m.reply_to_waha_id), None)
+    if exacto is not None:
+        return exacto
+    otro_lado = next((q for q in candidatos if bool(q.from_me) != bool(m.from_me)), None)
+    return otro_lado or (candidatos[0] if candidatos else None)
 
 
 def mensajes_con_media_desde(
@@ -396,11 +407,11 @@ def mensaje_con_media(db: Session, mensaje_id: int, lector: Lector) -> Optional[
     return tuple(fila) if fila else None
 
 
-def _mensaje(m: WhatsappMessage, citados: Dict[str, WhatsappMessage]) -> Mensaje:
+def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> Mensaje:
     eliminado = m.revoked_at is not None
     cita = None
     if m.reply_to_waha_id:
-        q = citados.get(m.reply_to_waha_id)
+        q = _cita_de(m, citados.get(m.reply_to_waha_id, []))
         cita = (
             Cita(de_mi=bool(q.from_me), texto=None if q.revoked_at or not q.body else q.body[:LARGO_VISTA])
             if q is not None

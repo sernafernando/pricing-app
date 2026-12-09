@@ -669,3 +669,38 @@ def test_a_reply_finds_the_quoted_message_by_its_bare_whatsapp_id(client, auth_h
     por_texto = {m["texto"]: m for m in items}
     assert por_texto["Sí, hay stock"]["cita"] == {"de_mi": False, "texto": "¿Tienen la cámara domo en stock?"}
     assert por_texto["Como te decía"]["cita"] == {"de_mi": None, "texto": None}
+
+
+def test_two_stored_messages_with_the_same_bare_id_resolve_the_same_way_every_time(
+    client, auth_headers, bandeja, ver, db
+):
+    """When two rows of a chat share a bare WhatsApp id, a quote picks the one sent by the other side of the reply
+    (a reply answers the other party), then the oldest: never whichever row the database returns first."""
+    c = bandeja["gbp"]
+    jid = "5491100000003@c.us"
+
+    def guardar(waha_id, hace, de_mi, texto, cita=None):
+        m = WhatsappMessage(
+            waha_id=waha_id,
+            phone_id=c.phone_id,
+            chat_id=c.id,
+            ts=AHORA - hace,
+            from_me=de_mi,
+            body=texto,
+            reply_to_waha_id=cita,
+            has_media=False,
+        )
+        db.add(m)
+        db.flush()
+
+    # Ours first, so a pick by insertion or heap order would take it for both replies.
+    guardar(f"true_{jid}_3EB0DUPLICADO0001", timedelta(days=2), True, "Nuestro mensaje")
+    guardar(f"false_{jid}_3EB0DUPLICADO0001", timedelta(days=1), False, "Mensaje del cliente")
+    guardar(f"true_{jid}_3EB0RESPUESTA0001", timedelta(minutes=5), True, "Le respondo", "3EB0DUPLICADO0001")
+    guardar(f"false_{jid}_ACRESPUESTA00000002", timedelta(minutes=4), False, "Te contesto", "3EB0DUPLICADO0001")
+
+    for _ in range(3):
+        items = client.get(MENSAJES.format(c.id), headers=auth_headers).json()["items"]
+        por_texto = {m["texto"]: m for m in items}
+        assert por_texto["Le respondo"]["cita"] == {"de_mi": False, "texto": "Mensaje del cliente"}
+        assert por_texto["Te contesto"]["cita"] == {"de_mi": True, "texto": "Nuestro mensaje"}
