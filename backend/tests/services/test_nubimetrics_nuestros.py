@@ -56,6 +56,14 @@ def db(mlpub_pg):
         _producto(conn, 106, "CABLE-UTP-5", "CABLE UTP CAT 5")
         conn.execute(text("INSERT INTO productos_propios (item_id, ean) VALUES (106, '0055512345')"))
         _producto(conn, 107, " 7791234567890 ", "MOUSE OPTICO USB")
+        # GBP's vendor code from the item's lowest company when two companies list it.
+        _producto(conn, 108, "PARLANTE-BT", "PARLANTE BLUETOOTH", "PARLUNO")
+        conn.execute(
+            text(
+                "INSERT INTO tb_item (comp_id, item_id, item_code, item_desc, raw) "
+                "VALUES (2, 108, 'C108B', 'PARLANTE', CAST('{\"item_vendorCode\": \"PARLDOS\"}' AS jsonb))"
+            )
+        )
     session = sessionmaker(bind=mlpub_pg)()
     yield session
     session.close()
@@ -132,7 +140,7 @@ def test_when_our_side_cannot_be_read_every_model_is_none_and_the_session_still_
 
     assert modelos[0]["nuestro"] is None
     assert "nuestro" in caplog.text
-    assert db.execute(text("SELECT count(*) FROM productos_erp")).scalar() == 7
+    assert db.execute(text("SELECT count(*) FROM productos_erp")).scalar() == 8
 
 
 def test_matches_an_ean_of_any_length_from_8_to_14_with_zeros_and_an_erp_code_with_spaces(db):
@@ -141,3 +149,20 @@ def test_matches_an_ean_of_any_length_from_8_to_14_with_zeros_and_an_erp_code_wi
     nuestros.marcar(db, modelos)
 
     assert [m["nuestro"]["item_id"] for m in modelos] == [106, 107]
+
+
+def test_the_vendor_code_comes_from_the_items_lowest_company(db):
+    modelos = [_modelo("PARL-UNO"), _modelo("PARLDOS")]
+
+    nuestros.marcar(db, modelos)
+
+    assert [m["nuestro"] and m["nuestro"]["item_id"] for m in modelos] == [108, None]
+
+
+def test_the_model_lookup_reads_tb_item_once_never_once_per_product(db):
+    """A per-row LATERAL (ORDER BY comp_id LIMIT 1) took 28 s at 60k products (CT109, 2026-12-09)."""
+    sql = nuestros._POR_MODELO.bindparams(modelos=["E60IUGS"]).compile(compile_kwargs={"literal_binds": True})
+    plan = "\n".join(db.execute(text(f"EXPLAIN {sql}")).scalars())
+
+    assert "Limit" not in plan
+    assert plan.count("on tb_item") == 1

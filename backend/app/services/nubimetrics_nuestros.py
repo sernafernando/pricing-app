@@ -46,12 +46,17 @@ _POR_EAN = text(r"""
 _POR_MODELO = text(r"""
     SELECT item_id, codigo, descripcion, modelo FROM (
         SELECT p.item_id, p.codigo, COALESCE(pp.nombre, p.descripcion) AS descripcion,
-               upper(regexp_replace(COALESCE(pp.codigo_fabricante, t.raw ->> 'item_vendorCode', ''),
+               upper(regexp_replace(COALESCE(pp.codigo_fabricante, t.vendor_code, ''),
                                     '[^0-9A-Za-z]', '', 'g')) AS modelo
         FROM productos_erp p
         LEFT JOIN productos_propios pp ON pp.item_id = p.item_id
-        LEFT JOIN LATERAL (SELECT ti.raw FROM tb_item ti WHERE ti.item_id = p.item_id ORDER BY ti.comp_id LIMIT 1) t
-               ON true
+        -- GBP's vendor code of each item, from its lowest company: one pass over tb_item joined by hash. A per-row
+        -- LATERAL (ORDER BY comp_id LIMIT 1) walked the (comp_id, item_id) key once per product: 28 s at 60k rows.
+        LEFT JOIN (
+            SELECT DISTINCT ON (ti.item_id) ti.item_id, ti.raw ->> 'item_vendorCode' AS vendor_code
+            FROM tb_item ti
+            ORDER BY ti.item_id, ti.comp_id
+        ) t ON t.item_id = p.item_id
     ) nuestros
     WHERE modelo IN :modelos
     ORDER BY item_id
