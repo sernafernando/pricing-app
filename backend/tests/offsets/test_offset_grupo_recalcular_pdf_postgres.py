@@ -23,6 +23,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api.deps import get_current_user
 from app.api.endpoints.offsets_ganancia import _consumo_grupos
 from app.core.database import get_db
+from app.models.combo_componente import ComboComponente
 from app.models.cur_exch_history import CurExchHistory
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.offset_ganancia import OffsetGanancia
@@ -52,6 +53,8 @@ TABLES = [
     VentaFueraMLMetrica.__table__,
     VentaTiendaNubeMetrica.__table__,  # the script also reads Tienda Nube
     *PDF_TABLES,
+    # A PDF line whose document brings its combo's breakdown is no offsets sale (`ventas.combo_desglosado`).
+    ComboComponente.__table__,
 ]
 DIA = date(2026, 10, 15)
 
