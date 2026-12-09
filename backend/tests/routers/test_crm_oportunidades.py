@@ -280,5 +280,37 @@ class TestListado:
         assert sin_cliente.json()["ultimo_contacto"] is None
 
 
+class TestSelectores:
+    """The new/edit form's pickers: customers (crm.oportunidades) and sellers (crm.ver_equipo)."""
+
+    def test_customer_search_gives_code_name_and_city_only(self, client, db, auth_headers, vendedor, etapas):
+        db.add(TBCustomer(comp_id=1, cust_id=501, cust_name="OBRAS QUINIENTOS", cust_city="Rosario", cust_email="x@y"))
+        db.flush()
+        r = client.get("/api/crm/clientes", params={"q": "quinientos"}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["items"] == [
+            {"cust_id": 500, "nombre": "CLIENTE QUINIENTOS", "ciudad": None},
+            {"cust_id": 501, "nombre": "OBRAS QUINIENTOS", "ciudad": "Rosario"},
+        ]
+        assert client.get("/api/crm/clientes", params={"q": "q"}, headers=auth_headers).status_code == 422
+
+    def test_customer_search_needs_the_crm_permission(self, client, auth_headers, etapas):
+        assert client.get("/api/crm/clientes", params={"q": "quin"}, headers=auth_headers).status_code == 403
+
+    def test_sellers_are_the_active_gbp_sellers_and_whoever_has_opportunities(
+        self, client, db, auth_headers, admin_auth_headers, rol_ventas, vendedor, jefe, etapas
+    ):
+        ana = _usuario(db, rol_ventas, "Ana")
+        ana.sm_id = 30
+        _usuario(db, rol_ventas, "Sinvendedor")
+        ajena = _ajena(db, rol_ventas, etapas["cotizado"])  # Beto: no sm_id, but has an opportunity
+        db.flush()
+        r = client.get("/api/crm/vendedores", headers=admin_auth_headers)
+        assert r.status_code == 200, r.text
+        assert [v["nombre"] for v in r.json()["items"]] == ["Ana", "Beto"]
+        assert {v["usuario_id"] for v in r.json()["items"]} == {ana.id, ajena.usuario_id}
+        assert client.get("/api/crm/vendedores", headers=auth_headers).status_code == 403
+
+
 def test_today_is_buenos_aires():
     assert isinstance(servicio.hoy(), date)

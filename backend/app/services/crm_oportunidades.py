@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,7 @@ from app.models.usuario import Usuario
 from app.services import cliente_contacto
 from app.services.anura import contacto_cliente
 from app.services.cliente_contacto import COMP_ID
+from app.services.clientes_busqueda import condicion_busqueda
 
 E = CrmEtapa
 O = CrmOportunidad  # noqa: E741 -- the module's one table alias, like C/M/P elsewhere
@@ -252,6 +253,31 @@ def historial(db: Session, oportunidad_id: int) -> List[Cambio]:
         )
         for h, nombre in filas
     ]
+
+
+def buscar_clientes(db: Session, q: str, limit: int) -> List[TBCustomer]:
+    """The form's customer picker: the company's customers matching `q` with the Clientes list search, by name."""
+    return list(
+        db.scalars(
+            select(Cu)
+            .where(Cu.comp_id == COMP_ID, condicion_busqueda(q))
+            .order_by(Cu.cust_name, Cu.cust_id)
+            .limit(limit)
+        )
+    )
+
+
+def vendedores(db: Session) -> List[Usuario]:
+    """The sellers to pick or filter by: the active users with a GBP seller, plus whoever has an opportunity (a
+    seller without `sm_id`, or one deactivated since), by name."""
+    con_oportunidad = select(O.usuario_id)
+    return list(
+        db.scalars(
+            select(Usuario)
+            .where(or_(and_(Usuario.activo.is_(True), Usuario.sm_id.isnot(None)), Usuario.id.in_(con_oportunidad)))
+            .order_by(func.lower(Usuario.nombre), Usuario.id)
+        )
+    )
 
 
 def contacto(db: Session, o: CrmOportunidad) -> contacto_cliente.ContactoCliente:

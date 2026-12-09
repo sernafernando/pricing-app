@@ -40,6 +40,8 @@ EXCLUDED_ROUTES: dict[str, str] = {
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
+    "/api/crm/clientes": "the opportunity form's customer picker (code, name, city); the customer data has its own tools",
+    "/api/crm/vendedores": "the opportunity form's seller picker (user id and name); crm_oportunidades already names sellers",
     "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
     "/api/rrhh/cumpleanos": "monthly birthday details are outside the login-only badge exception",
     "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",

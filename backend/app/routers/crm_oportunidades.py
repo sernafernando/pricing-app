@@ -22,7 +22,7 @@ from app.models.usuario import Usuario
 from app.services import crm_oportunidades as servicio
 from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_bandeja as bandeja
-from app.services.cliente_contacto import ContactoError
+from app.services.cliente_contacto import ContactoError, texto
 from app.services.permisos_service import PermisosService, verificar_permiso
 
 router = APIRouter(prefix="/crm", tags=["crm"])
@@ -155,6 +155,25 @@ class OportunidadesOut(BaseModel):
     items: List[OportunidadOut]
 
 
+class ClienteOpcion(BaseModel):
+    cust_id: int
+    nombre: Optional[str] = None
+    ciudad: Optional[str] = None
+
+
+class ClientesOut(BaseModel):
+    items: List[ClienteOpcion]
+
+
+class VendedorOpcion(BaseModel):
+    usuario_id: int
+    nombre: str
+
+
+class VendedoresOut(BaseModel):
+    items: List[VendedorOpcion]
+
+
 def _rechazo(error: servicio.OportunidadError) -> HTTPException:
     return HTTPException(status_code=error.status, detail=str(error))
 
@@ -259,6 +278,37 @@ def editar_etapa(
         raise _rechazo(error) from error
     db.commit()
     return EtapaOut.model_validate(etapa)
+
+
+# --- the form's pickers -----------------------------------------------------------------------------------------
+
+
+@router.get("/clientes", response_model=ClientesOut)
+def buscar_clientes(
+    q: str = Query(..., min_length=2, max_length=100, description="Nombre, CUIT, código o cualquier dato del cliente"),
+    limit: int = Query(20, ge=1, le=50),
+    _usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> ClientesOut:
+    """The opportunity form's customer picker (the Clientes list search, by name): code, name and city only."""
+    return ClientesOut(
+        items=[
+            ClienteOpcion(cust_id=c.cust_id, nombre=texto(c.cust_name), ciudad=texto(c.cust_city))
+            for c in servicio.buscar_clientes(db, q, limit)
+        ]
+    )
+
+
+@router.get("/vendedores", response_model=VendedoresOut)
+def listar_vendedores(
+    _usuario: Usuario = Depends(require_permiso(PERMISO_EQUIPO)),
+    db: Session = Depends(get_db),
+) -> VendedoresOut:
+    """The sellers to filter by or assign an opportunity to: active users with a GBP seller, plus whoever has an
+    opportunity. Only with crm.ver_equipo (without it, everything is the user's own)."""
+    return VendedoresOut(
+        items=[VendedorOpcion(usuario_id=u.id, nombre=u.nombre or u.username) for u in servicio.vendedores(db)]
+    )
 
 
 # --- opportunities ----------------------------------------------------------------------------------------------
