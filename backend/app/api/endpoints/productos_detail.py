@@ -93,6 +93,7 @@ def obtener_detalle_producto(
     shape, because the modal fetches on open for every user that can reach it.
     """
     from app.services.pricing_calculator import (
+        convertir_a_pesos,
         obtener_tipo_cambio_actual,
         obtener_comision_base,
         obtener_grupo_subcategoria,
@@ -139,11 +140,9 @@ def obtener_detalle_producto(
 
     if ver_pricing:
         tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
-        costo_ars = (
-            float(producto.costo) * tipo_cambio
-            if producto.moneda_costo == "USD" and tipo_cambio
-            else float(producto.costo)
-        )
+        # An unknown ERP cost (None) stays unknown, in pesos too: never 0 (owner rule).
+        costo = float(producto.costo) if producto.costo is not None else None
+        costo_ars = convertir_a_pesos(costo, producto.moneda_costo, tipo_cambio)
         # Comisión ML para lista clásica
         grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
         comision_clasica = obtener_comision_base(db, 1, grupo_id) if grupo_id else None
@@ -155,7 +154,7 @@ def obtener_detalle_producto(
         producto_out.update(
             {
                 "moneda_costo": producto.moneda_costo,
-                "costo": float(producto.costo) if ver_costos else None,
+                "costo": costo if ver_costos else None,
                 "costo_ars": costo_ars if ver_costos else None,
                 "iva": float(producto.iva),
                 "costo_envio": costo_envio,

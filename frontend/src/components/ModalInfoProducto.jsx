@@ -10,6 +10,10 @@ import CostoSiCell from './CostoSiCell';
 const formatCostoSi = (monto, moneda) =>
   `${moneda === 'ARS' ? '$' : moneda} ${monto.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+// A list cost as `$30,00`; no ERP cost (null) reads «—», never 0 (owner rule).
+const formatPesos = (monto) =>
+  monto == null ? '—' : `$${monto.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
+
 const ModalInfoProducto = ({ isOpen, onClose, itemId }) => {
   const { overlayRef, handleOverlayMouseDown, handleOverlayClick } = useModalClickOutside(onClose);
   const { tienePermiso } = usePermisos();
@@ -22,10 +26,7 @@ const ModalInfoProducto = ({ isOpen, onClose, itemId }) => {
   const puedeVerInfoCompras = tienePermiso('productos.ver_info_compras');
   // The ERP list cost is not costo SI: only with this permission (the server blanks it otherwise).
   const puedeVerCostos = tienePermiso('productos.ver_costos');
-  const costoLista = (monto) => {
-    if (!puedeVerCostos) return '***';
-    return monto == null ? '-' : `$${monto.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
-  };
+  const costoLista = (monto) => (puedeVerCostos ? formatPesos(monto) : '***');
 
   // Tab info requiere al menos info básica o pricing
   const puedeVerTabInfo = puedeVerInfoBasica || puedeVerInfoPricing;

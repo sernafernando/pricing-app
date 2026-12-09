@@ -10,9 +10,10 @@
  *
  *   pnpm exec vitest run --project=visual kit
  */
+import { useState } from 'react';
 import { beforeEach, describe, it, expect } from 'vitest';
 import { render } from 'vitest-browser-react';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { setTheme, tokenPx } from './visualHelpers';
 import SplitPanelLayout, { PANEL_MIN_WIDTH, TABLE_MIN_WIDTH } from '../../components/kit/SplitPanelLayout';
 import TableShell from '../../components/kit/TableShell';
@@ -369,6 +370,138 @@ describe('TableShell (visual)', () => {
     scroller.scrollTop = 300;
     await frame();
     expect(Math.abs(rect(scroller.querySelector('thead th')).top - rect(scroller).top)).toBeLessThanOrEqual(2);
+    screen.unmount();
+  });
+});
+
+// Owner 2026-12-10: "si quiero achicar la última columna no me deja por que la tabla está clavada al borde".
+describe('TableShell width = sum of its columns (visual)', () => {
+  const NARROW = [
+    { key: 'a', header: 'A', width: 200, resizable: true, render: (r) => r.title },
+    { key: 'b', header: 'B', width: 150, resizable: true, render: (r) => r.id },
+    { key: 'c', header: 'C', width: 180, minWidth: 60, resizable: true, render: (r) => r.id },
+  ];
+  const Resizable = ({ columns }) => {
+    const [widths, setWidths] = useState({});
+    return (
+      <div style={{ width: 1200 }}>
+        <TableShell
+          columns={columns}
+          rows={ROWS.slice(0, 5)}
+          getRowKey={(r) => r.id}
+          ariaLabel="Angosta"
+          columnWidths={widths}
+          onColumnResize={(key, width) => setWidths((previous) => ({ ...previous, [key]: width }))}
+        />
+      </div>
+    );
+  };
+
+  for (const [name, columns] of [
+    ['plain', NARROW],
+    ['with a fill column', NARROW.map((column, i) => (i === 0 ? { ...column, fill: true } : column))],
+  ]) {
+    it(`${name}: never stretched to the container, and the last column narrows the table`, async () => {
+      await page.viewport(1366, 700);
+      const screen = await render(<Resizable columns={columns} />);
+      await frame();
+      const table = document.querySelector('table');
+      expect(rect(table).width).toBeCloseTo(530, 0);
+      expect(rect(table).width).toBeLessThan(rect(scrollerOf()).width - 100);
+      const grip = document.querySelector('th[data-column="c"] [role="separator"]');
+      grip.focus();
+      for (let i = 0; i < 5; i += 1) await userEvent.keyboard('{ArrowLeft}');
+      await frame();
+      expect(rect(document.querySelector('th[data-column="c"]')).width).toBeCloseTo(130, 0);
+      expect(rect(table).width).toBeCloseTo(480, 0);
+      screen.unmount();
+    });
+  }
+
+  // The last column at its minimum ends where the table ends: its label is cut with "…" inside the cell instead of
+  // running into the empty room on the right (as "WEB TARJETA" did in Tienda).
+  it('a header label stays inside its narrowed column, the last one too', async () => {
+    await page.viewport(1366, 700);
+    const columns = NARROW.map((column) => (column.key === 'c' ? { ...column, header: 'Encabezado largo de la última' } : column));
+    const screen = await render(<Resizable columns={columns} />);
+    await frame();
+    const grip = document.querySelector('th[data-column="c"] [role="separator"]');
+    grip.focus();
+    for (let i = 0; i < 12; i += 1) await userEvent.keyboard('{ArrowLeft}');
+    await frame();
+    const head = document.querySelector('th[data-column="c"]');
+    expect(rect(head).width).toBeCloseTo(60, 0);
+    const range = document.createRange();
+    range.selectNodeContents(head.querySelector('button') ?? head);
+    const visibleRight = Math.min(range.getBoundingClientRect().right, ...[...head.querySelectorAll('*'), head]
+      .filter((el) => getComputedStyle(el).overflow !== 'visible')
+      .map((el) => rect(el).right));
+    expect(visibleRight).toBeLessThanOrEqual(rect(head).right + 1);
+    screen.unmount();
+  });
+
+  // #2532 verifier: a narrowed sortable header shows "…" on its label and keeps its sort arrow whole, inside the cell.
+  it('a narrowed sortable header ellipsizes its label and keeps its sort arrow visible', async () => {
+    await page.viewport(1366, 700);
+    const columns = NARROW.map((column) =>
+      column.key === 'c' ? { ...column, header: 'Encabezado largo ordenable', sortable: true } : column,
+    );
+    const Sorted = () => {
+      const [widths, setWidths] = useState({ c: 60 });
+      return (
+        <div style={{ width: 1200 }}>
+          <TableShell
+            columns={columns}
+            rows={ROWS.slice(0, 5)}
+            getRowKey={(r) => r.id}
+            ariaLabel="Ordenada"
+            sort={{ key: 'c', dir: 'asc' }}
+            columnWidths={widths}
+            onColumnResize={(key, width) => setWidths((previous) => ({ ...previous, [key]: width }))}
+          />
+        </div>
+      );
+    };
+    const screen = await render(<Sorted />);
+    await frame();
+    const head = document.querySelector('th[data-column="c"]');
+    expect(rect(head).width).toBeCloseTo(60, 0);
+    const button = head.querySelector('button');
+    const label = button.firstElementChild;
+    expect(label.textContent).toBe('Encabezado largo ordenable');
+    expect(getComputedStyle(label).textOverflow).toBe('ellipsis');
+    expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+    const arrow = rect(head.querySelector('[data-testid="sort-arrow-asc"]'));
+    expect(arrow.width).toBeGreaterThan(0);
+    expect(arrow.left).toBeGreaterThanOrEqual(rect(head).left - 0.5);
+    expect(arrow.right).toBeLessThanOrEqual(rect(head).right + 0.5);
+    expect(arrow.right).toBeLessThanOrEqual(rect(button).right + 0.5);
+    screen.unmount();
+  });
+
+  // A table the user cannot resize (Ventas por fuera) never cuts a header: its cells keep main's `overflow: visible`
+  // and a long label is drawn whole, exactly as before #2532.
+  it('a table the user cannot resize never cuts a header', async () => {
+    await page.viewport(1366, 700);
+    const columns = [
+      { key: 'a', header: 'A', width: 200, render: (r) => r.title },
+      { key: 'c', header: 'Encabezado larguísimo que no entra', width: 60, sortable: true, render: (r) => r.id },
+    ];
+    const screen = await render(
+      <div style={{ width: 1200 }}>
+        <TableShell columns={columns} rows={ROWS.slice(0, 5)} getRowKey={(r) => r.id} ariaLabel="Fija" sort={{ key: 'c', dir: 'asc' }} />
+      </div>,
+    );
+    await frame();
+    const head = document.querySelector('th[data-column="c"]');
+    const button = head.querySelector('button');
+    expect(getComputedStyle(head).overflow).toBe('visible');
+    expect(getComputedStyle(head).textOverflow).toBe('clip');
+    expect(getComputedStyle(button).overflow).toBe('visible');
+    expect(getComputedStyle(button.firstElementChild).overflow).toBe('visible');
+    const label = button.firstElementChild;
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1);
+    expect(head.hasAttribute('title')).toBe(false);
     screen.unmount();
   });
 });

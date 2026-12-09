@@ -52,8 +52,9 @@ import { useProductosKeyboard } from '../hooks/useProductosKeyboard';
 import { useSSEChannel } from '../hooks/useSSEChannel';
 import { StockConOc } from '../components/StockOcChip';
 
-// The list's way to write a cost (`USD $17.04`), for the cost and its cost with sell in alike (S10b).
-const formatCostoLista = (monto, moneda) => `${moneda} $${monto?.toFixed(2)}`;
+// The list's way to write a cost (`USD $17.04`), for the cost and its cost with sell in alike (S10b). No ERP cost
+// (null) reads «—», never 0 (owner rule).
+const formatCostoLista = (monto, moneda) => (monto == null ? '—' : `${moneda} $${monto.toFixed(2)}`);
 
 export default function Productos() {
   const [productoSeleccionado, setProductoSeleccionado] = useState(null);

@@ -18,7 +18,10 @@
 
 /* Columns carry explicit widths through <colgroup>; `max-content` lets the
    table grow wider than the scroller (horizontal scroll) instead of
-   squeezing cells to nothing. */
+   squeezing cells to nothing. `width: 100%` is only the fallback for a
+   table whose widths cannot be added up (a column with no px width):
+   TableShell sets the sum of its px columns inline, so it is never
+   stretched to the scroller and its last column can be narrowed. */
 .table {
   width: 100%;
   min-width: max-content;
@@ -42,6 +45,15 @@
   color: var(--cf-text-tertiary);
   background: var(--cf-bg-card);
   box-shadow: inset 0 -1px 0 var(--cf-border-default);
+}
+
+/* A resizable table is as wide as its columns: a column at its minimum ends where the table ends, so its label is
+   cut with "…" inside the cell instead of running into the empty room on the right (the full text is the header's
+   tooltip). The resize grip sits inside. A table the user cannot resize keeps its headers uncut. */
+.table[data-resizable] .headCell,
+.table[data-resizable] .groupCell {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Grouped, the header reads like Métricas ML's board: the group labels
@@ -139,6 +151,24 @@
   background: none;
   border: 0;
   cursor: pointer;
+}
+
+/* Narrowed, a sortable header cuts its label, never its arrow: the button shrinks to the cell, the label takes the
+   "…", and the arrow keeps its size. */
+.table[data-resizable] .sortButton {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.table[data-resizable] .headLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table[data-resizable] .sortMark {
+  flex: none;
 }
 
 .sortButton:hover,

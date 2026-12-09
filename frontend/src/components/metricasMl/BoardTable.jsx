@@ -383,6 +383,12 @@ function headerGroups(columns) {
   }));
 }
 
+/** A leaf header's tooltip: its whole text (a narrowed column cuts it), then its explanation when it has one. */
+function headerTitle(col) {
+  const header = typeof col.header === 'string' ? col.header : '';
+  return [header, col.title].filter(Boolean).join(' — ') || undefined;
+}
+
 function renderCell(colId, row, ctx) {
   const { isSub } = ctx;
   switch (colId) {
@@ -702,9 +708,15 @@ export default function BoardTable({
               className={`${group.product ? styles.colProducto : styles.groupHead} ${group.soon ? styles.soonHead : ''}`}
               // Over the product column alone it carries the CSS widths too: a hand width must hold it as well.
               style={group.product && group.columns.length === 1 ? sizeOf('producto') : undefined}
+              // Cut with "…" only when its columns are narrower than it: the whole label stays in the tooltip.
+              title={group.label || undefined}
             >
-              {group.label}
-              {group.soon && <span className={styles.soonBadge}>Próximamente</span>}
+              {group.label && (
+                <span className={styles.groupLabel}>
+                  {group.label}
+                  {group.soon && <span className={styles.soonBadge}>Próximamente</span>}
+                </span>
+              )}
             </th>
           ))}
         </tr>
@@ -719,14 +731,15 @@ export default function BoardTable({
                 scope="col"
                 className={colClass(col)}
                 style={sizeOf(col.id)}
-                title={col.title}
+                // A column at its minimum cuts its label with "…": the tooltip says it whole, then what it means.
+                title={headerTitle(col)}
                 // The grip is inside the header: its own name must not become the column's.
                 aria-label={grip && typeof col.header === 'string' ? col.header : undefined}
                 aria-sort={active ? (sortDesc ? 'descending' : 'ascending') : undefined}
               >
                 {sortKey ? (
                   <button type="button" className={styles.sortButton} onClick={() => onSort(sortKey)}>
-                    {col.header}
+                    <span className={styles.headLabel}>{col.header}</span>
                     {active &&
                       (sortDesc ? (
                         <ArrowDown size={11} className={styles.sortArrow} aria-hidden="true" />
@@ -735,7 +748,7 @@ export default function BoardTable({
                       ))}
                   </button>
                 ) : (
-                  col.header
+                  <span className={styles.headLabel}>{col.header}</span>
                 )}
                 {grip && <ResizeGrip column={{ ...col, key: col.id }} onResize={onColumnResize} />}
               </th>

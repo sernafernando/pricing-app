@@ -100,7 +100,7 @@ describe('MetricasML Costos TP toggle', () => {
     expect(screen.getByText('$ 9.850.000,25')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: /Markup act\./ })).toHaveAttribute(
       'title',
-      'Usa el costo TP en las operaciones de la tienda TP-Link',
+      'Markup act. — Usa el costo TP en las operaciones de la tienda TP-Link',
     );
   });
 

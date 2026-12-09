@@ -115,6 +115,33 @@ def test_sorting_by_the_list_cost_works_with_productos_ver_costos(
     assert _orden(client, auth_headers, "desc") == [CARO, BARATO]
 
 
+def _orden_hallado(client, headers, direccion: str) -> list[int]:
+    """The in-table find's order (buscar-en-tabla): the found products by their position in the list."""
+    response = client.get(
+        f"/api/productos/tienda/find?find=TCLP&orden_campos=costo&orden_direcciones={direccion}", headers=headers
+    )
+    assert response.status_code == 200, response.text
+    matches = sorted(response.json()["matches"], key=lambda m: m["index"])
+    return [int(m["key"]) for m in matches if int(m["key"]) in (CARO, BARATO)]
+
+
+def test_the_find_ignores_sorting_by_the_list_cost_without_productos_ver_costos(
+    client, auth_headers, catalogo, vendedor
+):
+    # Its positions must not reveal the list cost either: the list's own order (item_id), whatever the direction.
+    assert _orden_hallado(client, auth_headers, "asc") == [CARO, BARATO]
+    assert _orden_hallado(client, auth_headers, "desc") == [CARO, BARATO]
+
+
+def test_the_find_sorts_by_the_list_cost_with_productos_ver_costos(
+    client, auth_headers, catalogo, vendedor, rol_ventas, grant_permiso
+):
+    grant_permiso(rol_ventas, VER_COSTOS)
+
+    assert _orden_hallado(client, auth_headers, "asc") == [BARATO, CARO]
+    assert _orden_hallado(client, auth_headers, "desc") == [CARO, BARATO]
+
+
 def _costo_exportado(client, headers, vista: str = "tienda") -> dict:
     query = f"?vista={vista}" if vista else ""
     response = client.get(f"/api/exportar-vista-actual{query}", headers=headers)
