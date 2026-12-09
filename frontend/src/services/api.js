@@ -266,6 +266,9 @@ export const productosAPI = {
   // The product's detail for Productos' info modal; `ultimas_compras` are its last five purchases.
   detalle: (itemId) => api.get(`/productos/${itemId}/detalle`),
   listarTienda: (params) => api.get('/productos/tienda', { params }),
+  // buscar-en-tabla: where the products matching `params.find` sit in the whole Tienda list (the list's params
+  // without the page): `{ total, matches: [{ index, key }] }`.
+  buscarEnTienda: (params) => api.get('/productos/tienda/find', { params }),
   stats: (params) => api.get('/stats', { params }),
   statsDinamicos: (params) => api.get('/stats-dinamicos', { params }),
   marcas: (params) => api.get('/marcas', { params }),
@@ -1027,6 +1030,10 @@ export const publicacionesMlAPI = {
   groups: (params, config) => api.get('/ml-publications/view/groups', { params, ...config }),
   // One page of the Producto view: Métricas ML's product rows over the selected publications (see `buildProductsParams`).
   products: (params, config) => api.get('/ml-publications/view/products', { params, ...config }),
+  // buscar-en-tabla: where the rows matching `params.find` sit in the whole Publicación / Producto list (same params as
+  // `items` / `products` without the page): `{ total, matches: [{ index, key }] }`.
+  itemsFind: (params) => api.get('/ml-publications/view/items/find', { params }),
+  productsFind: (params) => api.get('/ml-publications/view/products/find', { params }),
   // One page of the Auditoría de stock view (`ml_publicaciones.ver_auditoria_stock`): base products with what their ERP
   // and Full stock is worth, their variants, and the KPIs over every row (see `buildStockAuditParams`).
   stockAudit: (params, config) => api.get('/ml-publications/view/stock-audit', { params, ...config }),

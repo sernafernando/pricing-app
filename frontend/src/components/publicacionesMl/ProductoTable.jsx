@@ -32,6 +32,7 @@ import CatalogStatusBadge from '../CatalogStatusBadge';
  * A click (or Enter/Space) on a product row opens its panel (`onSelectProduct(key)`); its chevron opens it into
  * its publications. The highlighted row is the selected publication (`selectedKey`) or, with none, the product
  * whose panel is open (`selectedProductKey`). `columnWidths` / `onColumnResize` size the first column (TableShell).
+ * `markedKey` is the row id (`n:<product key>`) the in-table find landed on (TableShell marks and scrolls to it).
  *
  * Beside a product's name, Productos' badges: its prearmadas (`prearmadasStats`, by product id, from the page) and its
  * wholesale (PxQ) tiers (the row's `pxq_tramos` / `pxq_precio_desde`), and its catalog competition (from `listingById`:
@@ -86,6 +87,7 @@ export default function ProductoTable({
   onEndReached,
   columnWidths,
   onColumnResize,
+  markedKey,
 }) {
   const { rows, toggle, loadMore } = tree;
 
@@ -167,6 +169,7 @@ export default function ProductoTable({
       onEndReached={onEndReached}
       columnWidths={columnWidths}
       onColumnResize={onColumnResize}
+      markedKey={markedKey}
     />
   );
 }
