@@ -1016,7 +1016,7 @@ export default function DashboardTiendaNube() {
                           </div>
                           <div className={styles.rankingMeta}>
                             <span>Ganancia: {puedeVerGanancia ? formatearMoneda(ganancia) : '***'}</span>
-                            <span className={item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0.15 ? styles.markupBueno : item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0 ? styles.markupRegular : styles.markupMalo}>
+                            <span className={!puedeVerGanancia ? undefined : item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0.15 ? styles.markupBueno : item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0 ? styles.markupRegular : styles.markupMalo}>
                               {!puedeVerGanancia ? '*** mkp' : item.markup_promedio !== null ? `${(parseFloat(item.markup_promedio) * 100).toFixed(1)}% mkp` : '-'}
                             </span>
                             <span>{item.total_ventas} ops</span>
