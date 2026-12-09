@@ -244,7 +244,11 @@ beforeEach(() => {
   });
 });
 
-afterAll(() => vi.restoreAllMocks());
+afterAll(() => {
+  vi.restoreAllMocks();
+  // The test turns the new view on; leave no view or density choice behind for the next visual file.
+  localStorage.clear();
+});
 
 const shot = async (name) => {
   if (!SHOTS_DIR) return;
