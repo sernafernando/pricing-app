@@ -5,6 +5,7 @@ import useIsPhone from '../../hooks/useIsPhone';
 import ClientePanel from './ClientePanel';
 import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
+import PasarAMiWhatsapp, { BannerDerivacion } from './Derivar';
 import { ESTADOS, claveDia, dia, hora, iniciales, motivo, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
@@ -111,6 +112,16 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
     onCambio();
   };
 
+  // A hand-off (W5): the banner now, its message at the end of the thread when stored, then the list again.
+  const derivado = ({ derivacion, mensaje }) => {
+    setDetalle((actual) => (actual ? { ...actual, derivacion } : actual));
+    if (mensaje) {
+      ancla.current = null;
+      setMensajes((actuales) => [...actuales.filter((x) => x.id !== mensaje.id), mensaje]);
+    }
+    onCambio();
+  };
+
   const anteriores = () => {
     setCargando(true);
     api
@@ -167,6 +178,14 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
                     </span>
                   </div>
                 </div>
+                <PasarAMiWhatsapp
+                  chatId={chatId}
+                  linea={chat.linea}
+                  derivar={detalle.derivar}
+                  esTelefono={esTelefono}
+                  onDerivado={derivado}
+                  onIncierto={recargar}
+                />
                 {!esTelefono && (
                   <button
                     type="button"
@@ -183,6 +202,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
             )}
           </header>
         )}
+        {chat && <BannerDerivacion derivacion={detalle.derivacion} ahora={ahora} />}
         {chat && esTelefono && (
           <button type="button" className={styles.barraCliente} aria-haspopup="dialog" aria-controls={panelId} onClick={() => setPanelAbierto(true)}>
             <Building2 size={14} aria-hidden="true" />

@@ -46,6 +46,19 @@ En la conversación, los mensajes citados muestran el texto original; los editad
 
 Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado de cada uno hay un botón para copiarlo. Los tildes azules indican que el cliente leyó el mensaje.
 
+## Pasar a mi WhatsApp
+
+Sirve para seguir la conversación desde tu propio WhatsApp. Pricing le avisa al cliente desde la línea donde escribió, con un mensaje que lleva tu nombre y el link a tu número.
+
+1. En la conversación, tocar **Pasar a mi WhatsApp** (arriba a la derecha; en el celular, el ícono del teléfono).
+2. Se abre una vista previa con el mensaje **exacto** que va a recibir el cliente.
+3. **Enviar y derivar** lo manda. **Cancelar** no manda nada.
+4. Arriba de la conversación aparece **Derivado a {vendedor}** con la fecha y la hora. Los demás siguen viendo el chat y el aviso.
+
+- Si el botón está apagado, debajo dice por qué. Por ejemplo, **Cargá tu WhatsApp en tu legajo**: falta tu número en el legajo.
+- Si el cliente es de otro vendedor, pregunta **¿Querés derivarlo igual?** antes de enviar.
+- Si no se envió, **Reintentar** lo vuelve a mandar sin que el cliente lo reciba dos veces. Si WhatsApp tardó demasiado, puede haberse enviado: revisá la conversación antes de volver a intentar.
+
 ## Panel del cliente
 
 **Si el chat está vinculado** muestra:
