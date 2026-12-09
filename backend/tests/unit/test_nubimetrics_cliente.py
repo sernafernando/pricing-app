@@ -51,7 +51,7 @@ def test_refused_credentials_are_a_clear_error_that_never_carries_the_key():
         _cliente(Servidor(_sse("invalid_credentials.sse"))).llamar("nubi_seller_info", {})
     assert "Invalid credentials" in str(error.value)
     assert KEY not in str(error.value)
-    assert not isinstance(error.value, nc.NubimetricsLimite)
+    assert isinstance(error.value, nc.NubimetricsCredenciales)
 
 
 def test_a_rate_limit_is_retried_after_the_time_it_asks_then_the_answer_is_returned(_sin_pausa):
@@ -60,26 +60,34 @@ def test_a_rate_limit_is_retried_after_the_time_it_asks_then_the_answer_is_retur
     assert len(_sin_pausa) == 1 and _sin_pausa[0] >= 5
 
 
-def test_a_long_rate_limit_wait_is_not_slept_it_pauses_the_calls_and_answers_at_once(_sin_pausa):
+def test_rate_limits_are_retried_with_exponential_backoff_then_raised(_sin_pausa):
+    servidor = Servidor(_limite(2, 0), _limite(2, 0), _limite(2, 0))
+    with pytest.raises(nc.NubimetricsLimite):
+        _cliente(servidor).llamar("meli_publication_explorer", {"title": "hex s"})
+    assert _sin_pausa == [1.0, 2.0]  # 3 attempts, the waits doubling
+    assert servidor.metodos().count("tools/call") == 3
+
+
+def test_a_long_rate_limit_wait_is_not_slept_it_is_raised_at_once(_sin_pausa):
     servidor = Servidor(_limite(2, 600))
     with pytest.raises(nc.NubimetricsLimite):
         _cliente(servidor).llamar("meli_publication_explorer", {"title": "hex s"})
-    assert all(e <= nc.ESPERA_MAXIMA for e in _sin_pausa)
-    pedidos = len(servidor.pedidos)
-    with pytest.raises(nc.NubimetricsLimite):
-        _cliente(servidor).llamar("meli_publication_explorer", {"title": "otra"})
-    assert len(servidor.pedidos) == pedidos  # paused: nothing sent
+    assert _sin_pausa == []
+    assert servidor.metodos().count("tools/call") == 1
 
 
-def test_a_rate_limit_that_persists_stops_every_call_for_a_while_without_reaching_the_server():
-    servidor = Servidor(_limite(2, 5), _limite(2, 5), _limite(2, 5))
-    with pytest.raises(nc.NubimetricsLimite):
-        _cliente(servidor).llamar("meli_publication_explorer", {"title": "hex s"})
-    pedidos = len(servidor.pedidos)
+def test_a_key_refused_with_http_401_or_403_is_a_credentials_error():
+    for estado in (401, 403):
+        transporte = httpx.MockTransport(lambda request, estado=estado: httpx.Response(estado))
+        with pytest.raises(nc.NubimetricsCredenciales):
+            nc.NubimetricsCliente(KEY, transport=transporte).llamar("nubi_seller_info", {})
 
-    with pytest.raises(nc.NubimetricsLimite):
-        _cliente(servidor).llamar("meli_publication_explorer", {"title": "otra"})
-    assert len(servidor.pedidos) == pedidos  # paused: nothing sent
+
+def test_it_introduces_itself_as_gauss_pricing():
+    servidor = Servidor(_sse("explorer_hex_s.sse"))
+    _cliente(servidor).llamar("meli_publication_explorer", {"title": "hex s"})
+    inicio = json.loads(servidor.pedidos[0].content)
+    assert inicio["params"]["clientInfo"]["name"] == "gauss-pricing"
 
 
 def test_calls_from_this_server_are_spaced_out(_sin_pausa, monkeypatch):

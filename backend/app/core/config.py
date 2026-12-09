@@ -134,8 +134,8 @@ class Settings(BaseSettings):
     ML_USER_ID: Optional[str] = None
 
     # Nubimetrics MCP (handoffs/nubimetrics-plan.md): the company's key; without it the market screens answer 503.
+    # The on/off switch and the daily budget are an admin's, in `configuracion` (app/services/nubimetrics_estado.py).
     NUBIMETRICS_API_KEY: Optional[str] = None
-    NUBIMETRICS_LLAMADAS_POR_DIA: int = 300  # quota care: new searches past it wait until tomorrow
     NUBIMETRICS_SEGUNDOS_ENTRE_LLAMADAS: float = 2.0
 
     # ML Webhook Database (para consultar ml_previews directamente)

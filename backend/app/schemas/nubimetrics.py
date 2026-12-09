@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class PublicacionMercado(BaseModel):
@@ -52,3 +52,25 @@ class MercadoResponse(BaseModel):
     modelos: List[ModeloMercado]
     obtenido_en: datetime
     aproximado: bool
+
+
+class UsoDia(BaseModel):
+    fecha: date
+    llamadas: int
+    fallidas: int
+
+
+class EstadoNubimetrics(BaseModel):
+    """The integration as an admin sees it."""
+
+    activo: bool
+    motivo_apagado: Optional[str]
+    configurado: bool  # the key is set on the server
+    llamadas_por_dia: int
+    usadas_hoy: int
+    uso: List[UsoDia]  # today first, 7 days
+
+
+class EstadoNubimetricsUpdate(BaseModel):
+    activo: bool
+    llamadas_por_dia: int = Field(..., ge=1, le=1000)

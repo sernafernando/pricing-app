@@ -1,8 +1,9 @@
 """Market data from Nubimetrics, kept in `nubimetrics_cache` (handoffs/nubimetrics-plan.md PR1, owner L3 (a)).
 
 Every tool answer is stored under tool + arguments until its TTL ends, so the same search never costs the company's
-quota twice; a refresh asked within the hour is served from the cache too. New searches stop at
-`NUBIMETRICS_LLAMADAS_POR_DIA` calls sent in the last 24 h (`nubimetrics_llamadas`, failed ones included). Competitor figures are Nubimetrics' estimates
+quota twice; a refresh asked within the hour is served from the cache too. New searches stop at the daily budget
+(calls sent today, failed ones included, `nubimetrics_llamadas`) and while the integration is off
+(`nubimetrics_estado`); a refused key or a rate limit that persists turns it off. Competitor figures are Nubimetrics' estimates
 (nubi://nubi_rules/obfuscation): the screens label them as approximate.
 """
 
@@ -20,14 +21,19 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.nubimetrics import NubimetricsCache, NubimetricsLlamada
 from app.services import nubimetrics_cliente as nc
+from app.services import nubimetrics_estado
 
-TTL_EXPLORADOR = timedelta(hours=24)  # its window grows every day
+TTL_EXPLORADOR = timedelta(hours=72)  # long, to spare the quota (owner L4); its window only grows by a day each day
 REFRESCO_MINIMO = timedelta(hours=1)
 PURGA = timedelta(days=7)  # expired answers and old call records are dropped after this
 
 
 class SinCupo(nc.NubimetricsError):
     """Today's budget of calls is used up; cached answers still work."""
+
+
+class Apagado(nc.NubimetricsError):
+    """The integration is off (an admin, or it turned itself off); cached answers still work."""
 
 
 def _con_zona(momento: datetime) -> datetime:
@@ -50,15 +56,31 @@ def consultar(
 
     if not settings.NUBIMETRICS_API_KEY:
         raise nc.NubimetricsNoConfigurado("Nubimetrics no está configurado")
-    usadas = db.query(NubimetricsLlamada).filter(NubimetricsLlamada.en >= ahora - timedelta(days=1)).count()
-    if usadas >= settings.NUBIMETRICS_LLAMADAS_POR_DIA:
+    estado = nubimetrics_estado.leer(db)
+    if not estado["activo"]:
+        motivo = estado["motivo_apagado"] or "lo apagó un administrador"
+        raise Apagado(f"Nubimetrics está apagado ({motivo}); las búsquedas ya hechas siguen disponibles")
+    if nubimetrics_estado.usadas_hoy(db, ahora) >= estado["llamadas_por_dia"]:
         raise SinCupo("Se usó el cupo diario de consultas a Nubimetrics; las búsquedas ya hechas siguen disponibles")
     # Counted before it is sent (a failed call spends the quota too); the commit also ends the transaction, so no
     # database connection is held while Nubimetrics answers (up to 120 s).
-    db.add(NubimetricsLlamada(tool=tool, en=ahora))
+    llamada = NubimetricsLlamada(tool=tool, en=ahora)
+    db.add(llamada)
     db.commit()
 
-    respuesta = nc.cliente().llamar(tool, argumentos)
+    try:
+        respuesta = nc.cliente().llamar(tool, argumentos)
+    except (nc.NubimetricsLimite, nc.NubimetricsCredenciales) as error:
+        # Insisting brings stricter moderation, and a refused key will not fix itself: stop until an admin says so.
+        llamada.resultado = "limite" if isinstance(error, nc.NubimetricsLimite) else "credenciales"
+        db.commit()
+        nubimetrics_estado.apagar(db, str(error))
+        raise
+    except nc.NubimetricsError:
+        llamada.resultado = "error"
+        db.commit()
+        raise
+    llamada.resultado = "ok"
     _guardar(db, clave, tool, argumentos, respuesta, ahora, ttl)
     return respuesta, ahora
 

@@ -5,10 +5,12 @@ then `tools/call`. Answers come framed as SSE (`event: message` / `data: {...}`)
 structured JSON (`structuredContent`). A tool's refusal is `isError: true` with a text, e.g. "Invalid credentials" or
 "Rate limit exceeded: N/hour. Retry after Xs." (nubi://nubi_rules/rate_limits).
 
-Quota care, since the limit is the account's and insisting brings stricter moderation: at most one call every
-`NUBIMETRICS_SEGUNDOS_ENTRE_LLAMADAS` from this process, a rate limit is retried at most twice after the time it asks
-for (never more than `ESPERA_MAXIMA` each, so no request hangs on it), and one that persists or asks for longer
-pauses every call for `PAUSA_TRAS_LIMITE` (or the time asked, if longer), answering at once meanwhile. The key never appears in an error.
+Quota care, since the limit is the account's and insisting brings stricter moderation (owner L4: Nubimetrics does not
+answer support, so we are conservative): at most one call every `NUBIMETRICS_SEGUNDOS_ENTRE_LLAMADAS` from this
+process, and a rate limit is retried at most twice with exponential backoff, never under the time it asks
+for and never more than `ESPERA_MAXIMA` each, so no request hangs on it. One that persists or asks for longer, and a
+refused key, raise at once: the caller (`nubimetrics_mercado`) turns the integration off and alerts the admins. The key
+never appears in an error.
 """
 
 from __future__ import annotations
@@ -27,8 +29,9 @@ URL = "https://mcp.nubimetrics.com/mcp"
 PROTOCOLO = "2025-06-18"
 TIMEOUT = httpx.Timeout(120.0, connect=10.0)  # 120 s: the server's own limit for its heaviest call
 REINTENTOS = 2
-PAUSA_TRAS_LIMITE = 15 * 60.0
+ESPERA_BASE = 1.0  # exponential backoff: 1 s, 2 s, ... never under the time Nubimetrics asks for
 ESPERA_MAXIMA = 10.0
+CLIENTE = {"name": "gauss-pricing", "version": "1"}  # who we are, honestly
 _RETRY_AFTER = re.compile(r"Retry after (\d+(?:\.\d+)?)s", re.IGNORECASE)
 
 # Tests replace these: the HTTP transport (None = the network) and the wait.
@@ -36,12 +39,12 @@ TRANSPORTE: Optional[httpx.BaseTransport] = None
 _dormir: Callable[[float], None] = time.sleep
 
 _candado = threading.Lock()
-_estado = {"ultima": 0.0, "pausado_hasta": 0.0}
+_estado = {"ultima": 0.0}
 
 
 def reiniciar_estado() -> None:
-    """Forget the last call and any pause (tests)."""
-    _estado.update(ultima=0.0, pausado_hasta=0.0)
+    """Forget the last call (tests)."""
+    _estado.update(ultima=0.0)
 
 
 class NubimetricsError(Exception):
@@ -53,7 +56,11 @@ class NubimetricsNoConfigurado(NubimetricsError):
 
 
 class NubimetricsLimite(NubimetricsError):
-    """The account's rate limit, after the retries, or the pause that follows it."""
+    """The account's rate limit, after the retries (or asking for a longer wait than we keep a request hanging)."""
+
+
+class NubimetricsCredenciales(NubimetricsError):
+    """The key was refused (HTTP 401/403 or "Invalid credentials")."""
 
 
 class NubimetricsCliente:
@@ -65,11 +72,10 @@ class NubimetricsCliente:
 
     def llamar(self, tool: str, argumentos: Dict[str, Any]) -> Dict[str, Any]:
         """Run `tool` with `argumentos` (sent inside `inp`, as every Nubimetrics tool expects) and return its
-        structured answer. Raises NubimetricsNoConfigurado, NubimetricsLimite or NubimetricsError."""
+        structured answer. Raises NubimetricsNoConfigurado, NubimetricsLimite, NubimetricsCredenciales or
+        NubimetricsError."""
         if not self._key:
             raise NubimetricsNoConfigurado("Nubimetrics no está configurado")
-        if time.monotonic() < _estado["pausado_hasta"]:
-            raise NubimetricsLimite("Nubimetrics limitó las consultas; se reintenta en unos minutos")
         with httpx.Client(timeout=TIMEOUT, transport=self._transport) as http:
             for intento in range(REINTENTOS + 1):
                 resultado = self._pedir(http, "tools/call", {"name": tool, "arguments": {"inp": argumentos}})
@@ -79,12 +85,13 @@ class NubimetricsCliente:
                         raise NubimetricsError(f"Nubimetrics devolvió una respuesta sin datos para {tool}")
                     return datos
                 texto = self._texto(resultado)
+                if "invalid credentials" in texto.lower():
+                    raise NubimetricsCredenciales(f"Nubimetrics rechazó la clave: {texto}")
                 espera = _RETRY_AFTER.search(texto)
                 if espera is None:
                     raise NubimetricsError(f"Nubimetrics rechazó {tool}: {texto}")
-                segundos = float(espera.group(1)) * (1 + 0.5 * intento)
+                segundos = max(float(espera.group(1)), ESPERA_BASE * 2**intento)
                 if intento == REINTENTOS or segundos > ESPERA_MAXIMA:
-                    _estado["pausado_hasta"] = time.monotonic() + max(segundos, PAUSA_TRAS_LIMITE)
                     raise NubimetricsLimite(f"Nubimetrics limitó las consultas: {texto}")
                 _dormir(segundos)
         raise NubimetricsError("unreachable")  # pragma: no cover
@@ -102,7 +109,7 @@ class NubimetricsCliente:
                 {
                     "protocolVersion": PROTOCOLO,
                     "capabilities": {},
-                    "clientInfo": {"name": "pricing-app", "version": "1"},
+                    "clientInfo": CLIENTE,
                 },
             )
             self._post(http, "notifications/initialized", None)
@@ -125,6 +132,8 @@ class NubimetricsCliente:
             r = http.post(URL, json=cuerpo, headers=headers)
         except httpx.HTTPError as e:
             raise NubimetricsError(f"No se pudo conectar con Nubimetrics ({type(e).__name__})") from None
+        if r.status_code in (401, 403):
+            raise NubimetricsCredenciales(f"Nubimetrics rechazó la clave (HTTP {r.status_code})")
         if r.status_code >= 400:
             raise NubimetricsError(f"Nubimetrics respondió HTTP {r.status_code}")
         if metodo == "initialize":

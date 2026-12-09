@@ -8,7 +8,9 @@ handoffs/nubimetrics-plan.md PR1 (owner L1-L3, 09/12): market data from Nubimetr
 `nubimetrics_cache` keeps each tool answer (tool + arguments) until its TTL ends, so the same search never costs the
 quota twice (`vence_en` indexed for purging); `nubimetrics_llamadas` records every call sent, failed ones too,
 and the daily budget counts them (`en` indexed). New permission
-`nubimetrics.ver` (category `nubimetrics`), granted to ADMIN only; who else gets it is the owner's call.
+`nubimetrics.ver` (category `nubimetrics`) and `nubimetrics.config` (the on/off switch, the daily budget and the
+usage), granted to ADMIN only; who else gets them is the owner's call. Owner L4: the switch and a small daily budget
+(50) are seeded in `configuracion`, editable without a deploy.
 """
 
 from typing import Sequence, Union
@@ -21,6 +23,30 @@ revision: str = "20270107_nubimetrics"
 down_revision: Union[str, None] = "20270106_menu_personal"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
+
+PERMISO_CONFIG = {
+    "codigo": "nubimetrics.config",
+    "nombre": "Configurar Nubimetrics",
+    "descripcion": (
+        "Prender o apagar la integración con Nubimetrics sin deploy, fijar cuántas consultas por día puede hacer y "
+        "ver cuántas hizo cada día."
+    ),
+    "categoria": "nubimetrics",
+    "orden": 96,
+}
+
+# The switch and the daily budget, editable by an admin (owner L4: conservative, small default).
+CONFIGURACION = [
+    ("nubimetrics_activo", "true", "Nubimetrics: se consulta (true) o está apagado (false)"),
+    ("nubimetrics_llamadas_por_dia", "50", "Nubimetrics: llamadas por día como máximo"),
+    ("nubimetrics_motivo_apagado", "", "Nubimetrics: por qué se apagó solo"),
+]
+
+_INSERT_CONFIGURACION = sa.text("""
+    INSERT INTO configuracion (clave, valor, descripcion, tipo)
+    VALUES (:clave, :valor, :descripcion, 'string')
+    ON CONFLICT (clave) DO NOTHING
+""")
 
 PERMISO = {
     "codigo": "nubimetrics.ver",
@@ -69,17 +95,24 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
         sa.Column("tool", sa.Text(), nullable=False),
         sa.Column("en", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("resultado", sa.Text(), nullable=True),
     )
     op.create_index("ix_nubimetrics_llamadas_en", "nubimetrics_llamadas", ["en"])
     conn = op.get_bind()
-    conn.execute(_INSERT_PERMISO, PERMISO)
-    conn.execute(_INSERT_ROL_PERMISO, {"codigo": PERMISO["codigo"]})
+    for permiso in (PERMISO, PERMISO_CONFIG):
+        conn.execute(_INSERT_PERMISO, permiso)
+        conn.execute(_INSERT_ROL_PERMISO, {"codigo": permiso["codigo"]})
+    for clave, valor, descripcion in CONFIGURACION:
+        conn.execute(_INSERT_CONFIGURACION, {"clave": clave, "valor": valor, "descripcion": descripcion})
 
 
 def downgrade() -> None:
     conn = op.get_bind()
-    for sql in _DELETES:
-        conn.execute(sa.text(sql), {"codigo": PERMISO["codigo"]})
+    for permiso in (PERMISO, PERMISO_CONFIG):
+        for sql in _DELETES:
+            conn.execute(sa.text(sql), {"codigo": permiso["codigo"]})
+    for clave, _valor, _descripcion in CONFIGURACION:
+        conn.execute(sa.text("DELETE FROM configuracion WHERE clave = :clave"), {"clave": clave})
     op.drop_index("ix_nubimetrics_llamadas_en", table_name="nubimetrics_llamadas")
     op.drop_table("nubimetrics_llamadas")
     op.drop_index("ix_nubimetrics_cache_vence_en", table_name="nubimetrics_cache")

@@ -31,5 +31,6 @@ class NubimetricsLlamada(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     tool = Column(Text, nullable=False)
     en = Column(DateTime(timezone=True), nullable=False)
+    resultado = Column(Text)  # 'ok', 'error', 'limite', 'credenciales'; NULL while the call is in flight
 
     __table_args__ = (Index("ix_nubimetrics_llamadas_en", "en"),)
