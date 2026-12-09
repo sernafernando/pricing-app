@@ -96,8 +96,16 @@ describe('column sizing (fill, resizable)', () => {
   const cols = (container) => [...container.querySelectorAll('col')].map((col) => col.style.width);
 
   // Owner 2026-12-10: "si quiero achicar la última columna no me deja por que la tabla está clavada al borde".
-  it('gives a fill column without a user width its default width, and the table the sum of its columns', () => {
+  it('in a table the user cannot resize, leaves the fill column without a width so it takes the room left', () => {
+    // Ventas por fuera: nothing there can be narrowed, so filling the container is only a gain.
     const { container } = renderShell({ columns: SIZED });
+    expect(cols(container)).toEqual(['', '120px', '60px']);
+    expect(container.querySelector('table').style.width).toBe('');
+    expect(container.querySelector('table').style.minWidth).toBe('480px');
+  });
+
+  it('gives a fill column without a user width its default width, and the table the sum of its columns', () => {
+    const { container } = renderShell({ columns: SIZED, onColumnResize: vi.fn() });
     expect(cols(container)).toEqual(['300px', '120px', '60px']);
     expect(container.querySelector('table').style.width).toBe('480px');
     expect(container.querySelector('table').style.minWidth).toBe('480px');

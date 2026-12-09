@@ -27,7 +27,9 @@
  * longer soaks up the container's slack, which was what kept the last column from narrowing. A `fit` column is as
  * wide as its header and widest cell need, measured in the browser (`useFitColumnWidths`), its `width` the least it
  * takes: a figure never pokes out of its cell, whatever font the browser has. A column with no px width (unset, or
- * a CSS string like `12%`) leaves nothing to add up: that table keeps the stylesheet's full width.
+ * a CSS string like `12%`) leaves nothing to add up: that table keeps the stylesheet's full width. All this is for a
+ * table the user can resize (`onColumnResize`); one that cannot (Ventas por fuera) keeps filling its container, its
+ * `fill` column taking the room left (`fixedLayoutOf`).
  *
  * Grouped, it reads like Métricas ML's board: a labelled group spans its
  * columns, a column of no group spans both header rows, and the first column
@@ -98,19 +100,34 @@ export function ResizeGrip({ column, onResize }) {
 }
 
 /**
- * The `<col>` widths and the table's own width: each column at the width the user gave it, else its measured `fit`
- * width, else its default `width` (a `fill` column included). When every width is in px the table is their sum, so
+ * The `<col>` widths and the table's own width. Resizable: each column at the width the user gave it, else its
+ * measured `fit` width, else its default `width` (a `fill` column included). When every width is in px the table is their sum, so
  * no column is stretched past its width and narrowing any of them narrows the table.
  */
-function layoutOf(columns, columnWidths, fitWidths = {}) {
-  const colWidths = columns.map((column) => {
+function layoutOf(columns, columnWidths, fitWidths = {}, resizable = false) {
+  const widthOf = (column) => {
     if (columnWidths?.[column.key] != null) return columnWidths[column.key];
     const measured = column.fit ? fitWidths[column.key] : undefined;
     return measured ? Math.max(column.width ?? 0, measured) : column.width;
-  });
+  };
+  if (!resizable) return fixedLayoutOf(columns, widthOf);
+  const colWidths = columns.map(widthOf);
   if (colWidths.some((width) => typeof width !== 'number')) return { colWidths, tableStyle: undefined };
   const total = colWidths.reduce((sum, width) => sum + width, 0);
   return { colWidths, tableStyle: { width: total, minWidth: total } };
+}
+
+/**
+ * A table the user cannot resize (no `onColumnResize`) keeps filling its container: nothing can be narrowed there,
+ * so the room a `fill` column takes (it has no `<col>` width) is only a gain. The table is at least as wide as every
+ * column at its width, the fill at its minimum.
+ */
+function fixedLayoutOf(columns, widthOf) {
+  const fill = columns.find((column) => column.fill);
+  const colWidths = columns.map((column) => (column === fill ? undefined : widthOf(column)));
+  const widths = columns.map(widthOf);
+  if (!fill || widths.some((width) => typeof width !== 'number')) return { colWidths, tableStyle: undefined };
+  return { colWidths, tableStyle: { minWidth: widths.reduce((sum, width) => sum + width, 0) } };
 }
 
 /**
@@ -264,7 +281,7 @@ export default function TableShell({
   // The rows in the DOM, by key: `items` is a new array on every render, its keys change only when the window moves.
   const windowKeys = virtual ? items.map((item) => item.key).join(',') : '';
   const fitWidths = useFitColumnWidths(tableRef, columns, [rows, windowKeys]);
-  const { colWidths, tableStyle } = layoutOf(columns, columnWidths, fitWidths);
+  const { colWidths, tableStyle } = layoutOf(columns, columnWidths, fitWidths, Boolean(onColumnResize));
 
   const renderRow = (row) => {
     const key = getRowKey(row);
