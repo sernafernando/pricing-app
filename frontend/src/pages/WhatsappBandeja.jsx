@@ -3,7 +3,7 @@ import { MessageCircle } from 'lucide-react';
 import api from '../services/api';
 import { useDebounce } from '../hooks/useDebounce';
 import ChatLista from '../components/whatsappBandeja/ChatLista';
-import { SeccionesMenu } from '../components/whatsappBandeja/Secciones';
+import { SeccionesMenu, SeccionesSeparadores } from '../components/whatsappBandeja/Secciones';
 import { columnasGrilla } from '../components/whatsappBandeja/secciones';
 import { useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
 import Conversacion from '../components/whatsappBandeja/Conversacion';
@@ -15,8 +15,8 @@ const POR_PAGINA = 50;
 /**
  * WhatsApp inbox (WAHA bandeja B3; owner L20-L21, artboard design/whatsapp-inbox/01): the stored chats the user may
  * read (`GET /whatsapp/chats`, `whatsapp.ver`, limited to his lines), the selected conversation and its customer panel
- * (B4). Replying from Pricing comes in B6, so the reply box is shown disabled. On a desktop screen each user orders the
- * sections (owner 04/12), saved for him; the phone layout does not change.
+ * (B4). Replying from Pricing comes in B6, so the reply box is shown disabled. On a desktop screen each user orders and
+ * resizes the sections (owner 04/12), saved for him; the phone layout does not change.
  */
 export default function WhatsappBandeja() {
   const [linea, setLinea] = useState(null);
@@ -32,6 +32,7 @@ export default function WhatsappBandeja() {
   const [refresco, setRefresco] = useState(0); // bumped after a change in the customer panel
 
   const consulta = useRef(0); // bumps on every new line / filter / search
+  const paginaRef = useRef(null);
   const escritorio = useEscritorio();
   const { secciones, cambiar, restablecer } = useSecciones(escritorio);
 
@@ -82,6 +83,7 @@ export default function WhatsappBandeja() {
 
   return (
     <div
+      ref={paginaRef}
       data-secciones
       className={`${styles.pagina} ${escritorio ? styles.ajustable : ''} ${elegido ? styles.conChat : ''}`}
       style={estilo}
@@ -114,6 +116,7 @@ export default function WhatsappBandeja() {
           <p>Elegí un chat para ver la conversación</p>
         </section>
       )}
+      {escritorio && <SeccionesSeparadores secciones={secciones} onCambiar={cambiar} contenedor={paginaRef} />}
     </div>
   );
 }

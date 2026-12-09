@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Columns3, RotateCcw } from 'lucide-react';
-import { NOMBRES, mover } from './secciones';
+import { LIMITES, NOMBRES, mover, redimensionar } from './secciones';
 import styles from './WhatsappBandeja.module.css';
+
+const PASO_TECLADO = 20;
 
 /** "Secciones": moves each section of the inbox one place left or right, and Restablecer returns to the defaults. */
 export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
@@ -61,6 +63,7 @@ export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
               </li>
             ))}
           </ol>
+          <p className={styles.seccionesAyuda}>Arrastrá el borde de Chats o de Cliente para cambiar su ancho.</p>
           <button type="button" className={styles.seccionesRestablecer} onClick={onRestablecer}>
             <RotateCcw size={14} aria-hidden="true" />
             Restablecer
@@ -69,4 +72,63 @@ export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
       )}
     </div>
   );
+}
+
+/**
+ * The drag handles of the list and the panel, each on its edge facing the conversation (the conversation takes the
+ * rest). Mouse or touch drag, or the arrow keys once focused; `contenedor` gives the page width for the limits.
+ */
+export function SeccionesSeparadores({ secciones, onCambiar, contenedor }) {
+  const { orden, anchos } = secciones;
+  const centro = orden.indexOf('conversacion');
+  const total = () => contenedor.current?.clientWidth || Infinity;
+
+  return orden.map((clave, i) => {
+    if (clave === 'conversacion') return null;
+    const izquierda = i < centro; // left of the conversation: its right edge moves; otherwise its left edge
+    const borde = izquierda
+      ? orden.slice(0, i + 1).reduce((s, k) => s + anchos[k], 0)
+      : orden.slice(i).reduce((s, k) => s + anchos[k], 0);
+    const signo = izquierda ? 1 : -1;
+    const ancho = (valor) => onCambiar((s) => redimensionar(s, clave, valor, total()));
+
+    const alArrastrar = (e) => {
+      e.preventDefault();
+      const inicio = e.clientX;
+      const desde = anchos[clave];
+      const mover = (ev) => ancho(desde + signo * (ev.clientX - inicio));
+      const soltar = () => {
+        window.removeEventListener('pointermove', mover);
+        window.removeEventListener('pointerup', soltar);
+        document.body.classList.remove(styles.arrastrando);
+      };
+      document.body.classList.add(styles.arrastrando);
+      window.addEventListener('pointermove', mover);
+      window.addEventListener('pointerup', soltar);
+    };
+
+    const alTeclear = (e) => {
+      const paso = { ArrowRight: PASO_TECLADO, ArrowLeft: -PASO_TECLADO }[e.key];
+      if (!paso) return;
+      e.preventDefault();
+      ancho(anchos[clave] + signo * paso);
+    };
+
+    return (
+      <div
+        key={clave}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={`Ancho de ${NOMBRES[clave]}`}
+        aria-valuenow={anchos[clave]}
+        aria-valuemin={LIMITES[clave][0]}
+        aria-valuemax={LIMITES[clave][1]}
+        tabIndex={0}
+        className={`${styles.separador} ${izquierda ? '' : styles.separadorDerecho}`}
+        style={izquierda ? { left: `${borde}px` } : { right: `${borde}px` }}
+        onPointerDown={alArrastrar}
+        onKeyDown={alTeclear}
+      />
+    );
+  });
 }

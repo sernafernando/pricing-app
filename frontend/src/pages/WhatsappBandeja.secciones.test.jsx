@@ -1,12 +1,12 @@
 /**
  * WhatsApp inbox sections (owner 04/12: "la vista de whatsapp tendría que poderse mover cada sección a gusto del que
  * la usa, si querés guardala como cookie, lo que sea"): on a desktop screen each user reorders the chat list, the
- * conversation and the customer panel and finds them as he left them (saved per user
+ * conversation and the customer panel, resizes the list and the panel, and finds them as he left them (saved per user
  * through `/ml-publications/layouts/whatsapp`, with a copy in the browser for when the server cannot be reached).
  * On a phone nothing changes.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
@@ -91,6 +91,28 @@ describe('WhatsApp inbox sections', () => {
     expect(JSON.parse(localStorage.getItem(CLAVE)).order).toEqual(['lista', 'panel', 'conversacion']);
     // The first section cannot move further left.
     expect(screen.getByRole('button', { name: 'Mover Chats a la izquierda' })).toBeDisabled();
+  });
+
+  it('resizes the list with the keyboard on its separator and saves the width', async () => {
+    render(<WhatsappBandeja />);
+    const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
+    expect(separador).toHaveAttribute('aria-valuenow', '320');
+    fireEvent.keyDown(separador, { key: 'ArrowRight' });
+    fireEvent.keyDown(separador, { key: 'ArrowRight' });
+    expect(columnas()).toBe('360px minmax(0, 1fr) 340px');
+    expect(separador).toHaveAttribute('aria-valuenow', '360');
+    await waitFor(() => expect(ultimoGuardado().columns.widths).toEqual({ lista: 360, panel: 340 }));
+  });
+
+  it('resizes the panel by dragging its separator', async () => {
+    render(<WhatsappBandeja />);
+    const separador = await screen.findByRole('separator', { name: 'Ancho de Cliente' });
+    // The panel sits right of the conversation: dragging its left edge 60 px left widens it by 60.
+    fireEvent.pointerDown(separador, { clientX: 1000, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 940, pointerId: 1 });
+    fireEvent.pointerUp(window, { clientX: 940, pointerId: 1 });
+    expect(columnas()).toBe('320px minmax(0, 1fr) 400px');
+    await waitFor(() => expect(ultimoGuardado().columns.widths).toEqual({ lista: 320, panel: 400 }));
   });
 
   it('Restablecer returns to the default sections and clears what was saved', async () => {
