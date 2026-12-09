@@ -15,7 +15,7 @@ import {
   publicationDescriptor,
   weeklySums,
 } from '../../utils/metricasMlFormat';
-import { COLUMN_GROUPS } from './metricasMlColumns';
+import { COLUMN_GROUPS, VENTANA_ROTACION_CELDA } from './metricasMlColumns';
 import { LEVEL_LABELS, LEVEL_NOUNS, nodeId } from '../../utils/metricasMlLevels';
 import { ADS_ROW_BADGES, adsRowKind } from '../../utils/metricasMlAds';
 import { tpCellState, tpIncompleteTitle } from '../../utils/metricasMlTp';
@@ -507,7 +507,11 @@ function renderCell(colId, row, ctx) {
       const id = productoDeFila(row);
       const ventas = id == null ? null : ctx.rotacion?.get(id);
       if (!ventas) return <span className={styles.placeholder}>—</span>;
-      return colId === 'cobertura' ? <CoverageCell ventas={ventas} /> : <RotationCell ventas={ventas} />;
+      return colId === 'cobertura' ? (
+        <CoverageCell ventas={ventas} ventana={VENTANA_ROTACION_CELDA} />
+      ) : (
+        <RotationCell ventas={ventas} ventana={VENTANA_ROTACION_CELDA} />
+      );
     }
     // Sell out (Costo SI T3 D1: the cost is costo SI, the sell out is added to the profit): null (dashes) when
     // the backend sends none, never a made-up zero. A figure that does not apply to the row (no sold line with a

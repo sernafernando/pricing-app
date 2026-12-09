@@ -142,9 +142,11 @@ describe('buildBoardColumns: the Auditoría de stock rotation figures (metricas-
       expect(col.group, id).toBe('rotacion');
       expect(col.sortable, id).toBe(false);
       expect(col.title, id).toMatch(/30 días/);
+      expect(col.title, id).toMatch(/hasta hoy, no del período/);
     }
-    expect(cols[at('cobertura')].header).toBe('Cobertura');
-    expect(cols[at('rotacion')].header).toBe('Veces');
+    // The window is not the board's period: the headers say so.
+    expect(cols[at('cobertura')].header).toBe('Cobertura 30D a hoy');
+    expect(cols[at('rotacion')].header).toBe('Veces 30D a hoy');
   });
 
   it('only on the ML board: they are ML sales over ERP + Full stock', () => {

@@ -85,8 +85,8 @@ describe('MetricasML: the Auditoría de stock rotation columns', () => {
   it('once shown, ask the figures of the rows products and show them as the Auditoría does', async () => {
     await renderWithRouter(<MetricasML />);
     await screen.findByText(EPSON);
-    await showColumn('Cobertura');
-    await showColumn('Veces');
+    await showColumn('Cobertura 30D a hoy');
+    await showColumn('Veces 30D a hoy');
 
     await waitFor(() => expect(cell(EPSON, 'cobertura')).toHaveTextContent('30 d'));
     const ids = rotacionCalls()[0][1].params.item_ids.split(',').map(Number);
@@ -96,14 +96,16 @@ describe('MetricasML: the Auditoría de stock rotation columns', () => {
     // stock and no sale: ∞; no stock photo yet: the stock now stands in, marked approximate
     expect(cell(LENOVO, 'cobertura')).toHaveTextContent('∞');
     expect(cell(LENOVO, 'rotacion')).toHaveTextContent('≈');
-    expect(cell(EPSON, 'cobertura').firstChild).toHaveAttribute('title', expect.stringMatching(/sin filtros/));
+    // The cell's tooltip names the window too: the last 30 days up to today, not the board's period.
+    expect(cell(EPSON, 'cobertura').firstChild).toHaveAttribute('title', expect.stringMatching(/sin filtros.*30 días hasta hoy/));
+    expect(cell(EPSON, 'rotacion').firstChild).toHaveAttribute('title', expect.stringMatching(/30 días hasta hoy/));
   });
 
   it('a product without figures, or a failed read, shows a dash and never breaks the board', async () => {
     rotacion = () => Promise.reject(new Error('Network Error'));
     await renderWithRouter(<MetricasML />);
     await screen.findByText(EPSON);
-    await showColumn('Cobertura');
+    await showColumn('Cobertura 30D a hoy');
 
     await waitFor(() => expect(rotacionCalls().length).toBeGreaterThan(0));
     expect(cell(EPSON, 'cobertura')).toHaveTextContent('—');
@@ -123,7 +125,7 @@ describe('MetricasML: the Auditoría de stock rotation columns', () => {
     await userEvent.click(within(screen.getByRole('group', { name: 'Agrupar por' })).getByRole('button', { name: 'Agrupado' }));
     await screen.findByText('Epson');
     const before = rotacionCalls().length;
-    await showColumn('Cobertura');
+    await showColumn('Cobertura 30D a hoy');
 
     expect(cell('Epson', 'cobertura')).toHaveTextContent('—');
     expect(rotacionCalls()).toHaveLength(before);
@@ -135,7 +137,7 @@ describe('MetricasML: the Auditoría de stock rotation columns', () => {
     await screen.findByText(EPSON);
     await userEvent.click(screen.getByRole('button', { name: /Columnas/ }));
     expect(screen.getByRole('checkbox', { name: 'Stock' })).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: 'Cobertura' })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: 'Veces' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Cobertura 30D a hoy' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Veces 30D a hoy' })).toBeNull();
   });
 });

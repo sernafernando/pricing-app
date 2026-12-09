@@ -83,9 +83,9 @@ Con publicidad restada, arriba de las tarjetas aparece **Publicidad restada**: l
 
 **Costo SI unit.** es informativa: el costo SI **actual** del producto, por unidad y en su moneda (no cambia ningún otro número; **Costo** sigue siendo el total congelado de las ventas del período). Al pasar el mouse dice desde cuándo rige y, si está en dólares, cuánto es en pesos y con qué tipo de cambio. Un producto sin costo dice **sin costo**, nunca 0; si no tiene costo SI y se usa el costo de lista, la celda dice **lista**. El título de la columna lo explica al pasar el mouse. Las filas de grupo y las ventas sin producto muestran "—". No se puede ordenar por ella.
 
-**Cobertura y Veces (Rotación).** Son las mismas columnas de la vista **Auditoría de stock** de Publicaciones ML, con sus mismos números. Vienen ocultas: se prenden desde **Columnas**, en el grupo **Rotación**. Solo están en el canal **ML** y para quien tiene el permiso de ver Métricas ML.
-- **Cobertura**: los días que alcanza el stock al ritmo de venta de los últimos 30 días: stock ÷ (vendidas en 30 días ÷ 30). **∞** quiere decir que hay stock y no hubo ventas.
-- **Veces**: cuántas veces se vendió el stock en 30 días: vendidas en 30 días ÷ stock promedio de los días con foto del stock. **≈** quiere decir que todavía no hay fotos y se usó el stock actual.
+**Cobertura y Veces 30D a hoy (Rotación).** Son las mismas columnas de la vista **Auditoría de stock** de Publicaciones ML, con sus mismos números. Vienen ocultas: se prenden desde **Columnas**, en el grupo **Rotación**. Solo están en el canal **ML** y para quien tiene el permiso de ver Métricas ML.
+- **Cobertura 30D a hoy**: los días que alcanza el stock al ritmo de venta de los últimos 30 días: stock ÷ (vendidas en 30 días ÷ 30). **∞** quiere decir que hay stock y no hubo ventas.
+- **Veces 30D a hoy**: cuántas veces se vendió el stock en 30 días: vendidas en 30 días ÷ stock promedio de los días con foto del stock. **≈** quiere decir que todavía no hay fotos y se usó el stock actual.
 - Son del **producto completo**: stock de ERP + Full, ventas de todas sus publicaciones de los últimos 30 días **hasta hoy**, sin importar el período ni los filtros del tablero. Por eso pueden no coincidir con las columnas de ventas o de **Stock** (que es solo ERP).
 - Una fila agrupada (marca, categoría…) o sin producto muestra **—**. Al pasar el mouse por un número se ve la cuenta.
 

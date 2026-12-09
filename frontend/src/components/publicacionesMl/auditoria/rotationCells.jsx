@@ -20,15 +20,17 @@ export const ROTATION_HINT =
   'Veces que se vendió el stock en 30 días: vendidas en 30 días ÷ stock promedio de los días con foto del stock (sin fotos, el stock actual).';
 const COUNT = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
 
+/* `ventana` (optional): another screen's note of the window, added to each tooltip (Métricas ML: not its period). */
+
 /** Días de cobertura (rotacion S2): the stock now at the last 30 days' pace; "∞" with stock and no sale (L1 Q2). */
-export function CoverageCell({ ventas }) {
+export function CoverageCell({ ventas, ventana }) {
   const known = ventas?.stock_actual != null && ventas?.vendidas_30d != null;
   if (ventas?.cobertura_infinita) {
     const title = known
       ? `${COUNT.format(ventas.stock_actual)} en stock y ninguna venta en 30 días: no se agota al ritmo actual, ${WHOLE_PRODUCT}`
       : `Con stock y sin ventas en 30 días, ${WHOLE_PRODUCT}`;
     return (
-      <span className={`${styles.rotationFigure} ${styles.infinite}`} aria-label="Días de cobertura" title={title}>
+      <span className={`${styles.rotationFigure} ${styles.infinite}`} aria-label="Días de cobertura" title={ventana ? `${title}, ${ventana}` : title}>
         ∞
       </span>
     );
@@ -40,7 +42,7 @@ export function CoverageCell({ ventas }) {
     ? `Días que alcanza el stock al ritmo de venta de 30 días: ${COUNT.format(ventas.stock_actual)} ÷ (${COUNT.format(ventas.vendidas_30d)} ÷ 30) = ${COUNT.format(days)} días (≈ ${COUNT.format(Math.round(days / 30))} ${Math.round(days / 30) === 1 ? 'mes' : 'meses'}), ${WHOLE_PRODUCT}`
     : `Ventas 30D, ${WHOLE_PRODUCT}`;
   return (
-    <span className={styles.rotationFigure} aria-label="Días de cobertura" title={title}>
+    <span className={styles.rotationFigure} aria-label="Días de cobertura" title={ventana ? `${title}, ${ventana}` : title}>
       {`${formatUnits(days)} d`}
     </span>
   );
@@ -48,7 +50,7 @@ export function CoverageCell({ ventas }) {
 
 /** Rotación (veces): units sold in 30 days over the average stock of the days photographed; with no photo yet the
  * stock now stands in, marked "≈" (L1). The tooltip says which. */
-export function RotationCell({ ventas }) {
+export function RotationCell({ ventas, ventana }) {
   if (ventas?.rotacion == null) return dash;
   const days = ventas.stock_promedio_dias;
   const stock = `${STOCK_UNITS.format(ventas.stock_promedio)} u.`;
@@ -66,7 +68,7 @@ export function RotationCell({ ventas }) {
     title = `Veces que se vendió el stock en 30 días: ${COUNT.format(sold)} vendidas ÷ ${base} = ${formatRatio(ventas.rotacion)}, ${WHOLE_PRODUCT}`;
   }
   return (
-    <span className={styles.rotationFigure} aria-label="Rotación (veces)" title={title}>
+    <span className={styles.rotationFigure} aria-label="Rotación (veces)" title={ventana ? `${title}, ${ventana}` : title}>
       {`${approximate ? '≈ ' : ''}${formatRatio(ventas.rotacion)}×/30d`}
     </span>
   );
