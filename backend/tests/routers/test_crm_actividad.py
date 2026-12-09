@@ -4,12 +4,15 @@ future is never pending. Invented data; today is pinned to Wednesday 2026-12-09.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from app.core.security import get_password_hash
+from app.models.anura import AnuraLlamada
 from app.models.crm_actividad import CrmActividadDiaria
+from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.services import crm_actividad as servicio
 from tests.conftest import TEST_PASSWORD
@@ -253,3 +256,100 @@ class TestListado:
             otro = _usuario(db, rol_ventas, f"Vendedor {i}", sm_id=20 + i)
             _cargado(db, otro, date(2026, 12, 3))
         assert leer() == antes
+
+
+# D4a 2b: `llamadas` is never typed; it is the day's Anura calls of the seller's extension (legajo → anura_cuenta_id).
+_ART = ZoneInfo("America/Argentina/Buenos_Aires")
+_llamada_ids = iter(range(9000, 10000))
+
+
+def _legajo(db, usuario: Usuario, cuenta: int | None) -> None:
+    e = RRHHEmpleado(
+        nombre="N",
+        apellido=usuario.username,
+        dni=f"d{usuario.id}",
+        legajo=f"L{usuario.id}",
+        fecha_ingreso=date(2024, 1, 1),
+        usuario_id=usuario.id,
+    )
+    e.anura_cuenta_id = cuenta
+    db.add(e)
+    db.flush()
+
+
+def _llamada(db, cuenta: int | None, local: datetime, direccion: str = "saliente") -> None:
+    db.add(
+        AnuraLlamada(
+            anura_id=next(_llamada_ids),
+            fecha=local.replace(tzinfo=_ART).astimezone(UTC),
+            direccion=direccion,
+            cuenta_id=cuenta,
+        )
+    )
+    db.flush()
+
+
+class TestLlamadas:
+    def test_each_day_counts_the_calls_of_the_sellers_extension_by_business_day(
+        self, client, db, admin_auth_headers, rol_ventas, equipo
+    ):
+        uno = _usuario(db, rol_ventas, "Vendedora Uno", sm_id=5)
+        _legajo(db, uno, 4343)
+        _cargado(db, uno, date(2026, 12, 8), cotizaciones=1)
+        _llamada(db, 4343, datetime(2026, 12, 7, 9, 0))
+        _llamada(db, 4343, datetime(2026, 12, 7, 23, 30), "entrante")  # 02:30 UTC on the 8th: still the 7th here
+        _llamada(db, 4343, datetime(2026, 12, 8, 0, 10))
+        _llamada(db, 4343, datetime(2026, 12, 6, 11, 0))  # Sunday, not loaded: not listed
+        _llamada(db, 5555, datetime(2026, 12, 7, 10, 0))  # another extension
+        _llamada(db, None, datetime(2026, 12, 7, 10, 0))  # no extension at all
+        r = client.get(LISTA, params={"desde": "2026-12-06", "hasta": "2026-12-09"}, headers=admin_auth_headers)
+        assert r.status_code == 200, r.text
+        (vendedor,) = [v for v in r.json()["vendedores"] if v["usuario_id"] == uno.id]
+        assert [(d["fecha"], d["estado"], d["llamadas"]) for d in vendedor["dias"]] == [
+            ("2026-12-07", "sin_cargar", 2),
+            ("2026-12-08", "cargado", 1),
+            ("2026-12-09", "sin_cargar", 0),
+        ]
+
+    def test_a_seller_without_legajo_or_extension_has_no_llamadas(
+        self, client, db, admin_auth_headers, rol_ventas, equipo
+    ):
+        sin_legajo = _usuario(db, rol_ventas, "Sin Legajo", sm_id=5)
+        sin_interno = _usuario(db, rol_ventas, "Sin Interno", sm_id=6)
+        _legajo(db, sin_interno, None)
+        _llamada(db, None, datetime(2026, 12, 7, 9, 0))
+        r = client.get(LISTA, params={"desde": "2026-12-07", "hasta": "2026-12-07"}, headers=admin_auth_headers)
+        for v in r.json()["vendedores"]:
+            if v["usuario_id"] in (sin_legajo.id, sin_interno.id):
+                assert v["dias"] == [{"fecha": "2026-12-07", "estado": "sin_cargar"}], v["nombre"]
+
+    def test_the_own_day_carries_its_calls_and_a_typed_value_is_ignored(
+        self, client, db, auth_headers, active_user, cargar
+    ):
+        _legajo(db, active_user, 4343)
+        _llamada(db, 4343, datetime(2026, 12, 8, 15, 0))
+        assert client.get(DIA.format("2026-12-08"), headers=auth_headers).json() == {
+            "fecha": "2026-12-08",
+            "estado": "sin_cargar",
+            "llamadas": 1,
+        }
+        r = client.put(DIA.format("2026-12-08"), json={**CUERPO, "llamadas": 99}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["llamadas"] == 1
+
+    def test_call_queries_do_not_grow_with_sellers(
+        self, client, db, admin_auth_headers, rol_ventas, equipo, query_counter
+    ):
+        def leer() -> int:
+            with query_counter() as counter:
+                client.get(LISTA, params={"desde": "2026-12-01", "hasta": "2026-12-09"}, headers=admin_auth_headers)
+            return counter.matching("anura_llamadas")
+
+        uno = _usuario(db, rol_ventas, "Vendedora Uno", sm_id=5)
+        _legajo(db, uno, 4343)
+        antes = leer()
+        for i in range(4):
+            otro = _usuario(db, rol_ventas, f"Vendedor {i}", sm_id=20 + i)
+            _legajo(db, otro, 5000 + i)
+            _llamada(db, 5000 + i, datetime(2026, 12, 3, 10, 0))
+        assert leer() == antes == 1

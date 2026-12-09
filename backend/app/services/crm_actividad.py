@@ -1,10 +1,13 @@
 """CRM D4a daily activity (handoffs/crm-d4-plan.md §7): each seller loads their own day; the team view lists every
 seller's weekdays, loaded or `sin_cargar`. Weekends appear only when loaded (Saturdays are not required) and days
-after today are never pending. Two queries per listing: the sellers and the loaded rows of the range."""
+after today are never pending. `llamadas` is never typed: each day counts the Anura calls of the seller's extension
+(legajo → `anura_cuenta_id`, D4a 2b). Four queries per listing, whatever the number of sellers: the sellers, the loaded
+rows, their extensions and the range's calls."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from collections import Counter
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,7 +16,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
+from app.models.anura import AnuraLlamada
 from app.models.crm_actividad import CONTADORES, CrmActividadDiaria
+from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
 
 MAX_DIAS = 93
@@ -63,10 +68,55 @@ def _fila(db: Session, usuario_id: int, fecha: date) -> CrmActividadDiaria | Non
     ).scalar_one_or_none()
 
 
+def _cuentas(db: Session, usuario_ids: list[int]) -> dict[int, int]:
+    """Each user's Anura extension, through their legajo (D4 §6); users without legajo or extension are left out."""
+    if not usuario_ids:
+        return {}
+    filas = db.execute(
+        select(RRHHEmpleado.usuario_id, RRHHEmpleado.anura_cuenta_id).where(
+            RRHHEmpleado.usuario_id.in_(usuario_ids), RRHHEmpleado.anura_cuenta_id.isnot(None)
+        )
+    )
+    return {usuario_id: cuenta for usuario_id, cuenta in filas}
+
+
+def _llamadas(db: Session, cuentas: list[int], desde: date, hasta: date) -> dict[tuple[int, date], int]:
+    """How many Anura calls (incoming and outgoing) each extension had on each business day of the range: one query,
+    counted here by the Buenos Aires day so a late call stays on its own day."""
+    if not cuentas:
+        return {}
+    zona = ZoneInfo(BUSINESS_TIMEZONE)
+    inicio = datetime.combine(desde, time.min, zona)
+    fin = datetime.combine(hasta + timedelta(days=1), time.min, zona)
+    filas = db.execute(
+        select(AnuraLlamada.cuenta_id, AnuraLlamada.fecha).where(
+            AnuraLlamada.cuenta_id.in_(cuentas), AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin
+        )
+    )
+    conteo: Counter[tuple[int, date]] = Counter()
+    for cuenta, momento in filas:
+        momento = momento.replace(tzinfo=UTC) if momento.tzinfo is None else momento  # a driver may hand it back naive
+        conteo[(cuenta, momento.astimezone(zona).date())] += 1
+    return conteo
+
+
+def _con_llamadas(dia: dict[str, Any], cuenta: int | None, llamadas: dict[tuple[int, date], int]) -> dict[str, Any]:
+    """The day with its calls; a seller without an extension carries no `llamadas` at all (never typed, D4a 2b)."""
+    if cuenta is not None:
+        dia["llamadas"] = llamadas.get((cuenta, dia["fecha"]), 0)
+    return dia
+
+
+def _propio(db: Session, usuario_id: int, dia: dict[str, Any]) -> dict[str, Any]:
+    cuenta = _cuentas(db, [usuario_id]).get(usuario_id)
+    llamadas = _llamadas(db, [cuenta], dia["fecha"], dia["fecha"]) if cuenta is not None else {}
+    return _con_llamadas(dia, cuenta, llamadas)
+
+
 def leer_dia(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
-    """The user's own day, or `sin_cargar`."""
+    """The user's own day, or `sin_cargar`, with the day's calls of their extension."""
     fila = _fila(db, usuario_id, fecha)
-    return dia_cargado(fila) if fila else dia_sin_cargar(fecha)
+    return _propio(db, usuario_id, dia_cargado(fila) if fila else dia_sin_cargar(fecha))
 
 
 def guardar_dia(db: Session, usuario_id: int, fecha: date, datos: dict[str, Any]) -> dict[str, Any]:
@@ -94,7 +144,7 @@ def guardar_dia(db: Session, usuario_id: int, fecha: date, datos: dict[str, Any]
     completar(fila)
     db.commit()
     db.refresh(fila)
-    return dia_cargado(fila)
+    return _propio(db, usuario_id, dia_cargado(fila))
 
 
 def _vendedores(db: Session, desde: date, hasta: date, usuario_id: int | None) -> list[Usuario]:
@@ -138,6 +188,8 @@ def listar(db: Session, desde: date, hasta: date, usuario_id: int | None) -> dic
     for fila in filas:
         por_usuario.setdefault(fila.usuario_id, {})[fila.fecha] = fila
     tope = hoy()
+    cuentas = _cuentas(db, [v.id for v in vendedores])
+    llamadas = _llamadas(db, sorted(set(cuentas.values())), desde, hasta)
     return {
         "desde": desde,
         "hasta": hasta,
@@ -146,7 +198,10 @@ def listar(db: Session, desde: date, hasta: date, usuario_id: int | None) -> dic
                 "usuario_id": v.id,
                 "nombre": v.nombre,
                 "sm_id": v.sm_id,
-                "dias": _dias(desde, hasta, por_usuario.get(v.id, {}), tope),
+                "dias": [
+                    _con_llamadas(d, cuentas.get(v.id), llamadas)
+                    for d in _dias(desde, hasta, por_usuario.get(v.id, {}), tope)
+                ],
             }
             for v in vendedores
         ],

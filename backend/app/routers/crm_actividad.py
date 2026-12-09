@@ -55,6 +55,8 @@ class DiaActividad(BaseModel):
     nuevos_clientes: Optional[int] = None
     incidentes: Optional[int] = None
     observaciones: Optional[str] = None
+    # Never typed: the day's Anura calls of the seller's extension (legajo); absent when the seller has none.
+    llamadas: Optional[int] = None
 
 
 class VendedorActividad(BaseModel):
