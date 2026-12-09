@@ -238,7 +238,7 @@ export function useTiendaData({
     filters.filtroMarkupOferta, filters.filtroMarkupWebTransf,
     filters.filtroOutOfCards, filters.coloresSeleccionados,
     filters.pmsSeleccionados, filters.filtroMLA, filters.filtroEstadoMLA,
-    filters.filtroNuevos,
+    filters.filtroNuevos, filters.filtroIngreso, filters.ingresoDias,
   ]);
 
   // Cargar stats cuando cambian filtros
@@ -262,7 +262,7 @@ export function useTiendaData({
     filters.filtroMarkupOferta, filters.filtroMarkupWebTransf,
     filters.filtroOutOfCards, filters.coloresSeleccionados,
     filters.pmsSeleccionados, filters.filtroMLA, filters.filtroEstadoMLA,
-    filters.filtroNuevos,
+    filters.filtroNuevos, filters.filtroIngreso, filters.ingresoDias,
   ]);
 
   // The wait is over: the loads it held back go out once, already with the preset's filters.
