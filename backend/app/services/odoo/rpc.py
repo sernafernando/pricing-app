@@ -100,7 +100,19 @@ class OdooRpc:
             raise OdooNoConfigurado("ODOO_DB is not set")
         self._db = db
         self._ids = itertools.count(1)
-        verificacion = ssl.create_default_context(cafile=ca_bundle) if ca_bundle else ssl.create_default_context()
+        # Pinned to the internal CA, fail closed: no CA bundle (or one that cannot be read) means Odoo is off, never a
+        # fallback to the system trust store. Only an injected transport (tests) carries no TLS at all.
+        verificacion: ssl.SSLContext | bool = True
+        if transport is None:
+            if not ca_bundle:
+                raise OdooNoConfigurado("ODOO_CA_BUNDLE is not set")
+            fallo_ca: Optional[str] = None
+            try:
+                verificacion = ssl.create_default_context(cafile=ca_bundle)
+            except (OSError, ssl.SSLError) as exc:
+                fallo_ca = type(exc).__name__
+            if fallo_ca is not None:
+                raise OdooNoConfigurado(f"ODOO_CA_BUNDLE cannot be loaded ({fallo_ca})")
         self._client = httpx.Client(
             base_url=url.rstrip("/"),
             verify=verificacion,
@@ -161,8 +173,11 @@ class OdooRpc:
         if fallo is not None:
             raise OdooNoResponde(operacion, fallo)
         error = cuerpo.get("error")
+        if error and not isinstance(error, dict):
+            raise OdooNoResponde(operacion, "invalid JSON-RPC response")
         if error:
-            datos = error.get("data") or {}
+            datos = error.get("data")
+            datos = datos if isinstance(datos, dict) else {}
             mensaje = str(datos.get("message") or error.get("message") or "error")
             if identidad.key:
                 mensaje = mensaje.replace(identidad.key, "***")
