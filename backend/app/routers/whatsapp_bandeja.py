@@ -1,6 +1,7 @@
 """The WhatsApp inbox (WAHA bandeja B1; owner L7 Q3 "por ahora ponelo con un permiso", L9, L20-L21): the chats the
 reconcile stored, for users with `whatsapp.ver`, limited to the lines each one may read (B1b, owner L-owner-0312-2/4:
-`services/whatsapp_accesos`), plus the read-only customer grants. Nothing here calls WAHA or sends a message."""
+`services/whatsapp_accesos`), plus the read-only customer grants. The only send is `POST /chats/{id}/mensajes` (W1),
+from the chat's own line, through `services/whatsapp/envios`."""
 
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ from app.schemas.whatsapp_bandeja import (
     ChatsDeClientesOut,
     ChatsListaOut,
     ConteosOut,
+    EnvioIn,
+    EnvioOut,
     LineaOut,
     MensajeOut,
     MensajesOut,
@@ -32,6 +35,7 @@ from app.services import cliente_contacto
 from app.services import whatsapp_bandeja as servicio
 from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_media
+from app.services.whatsapp import envios
 from app.services.cliente_contacto import ContactoError
 from app.services.permisos_service import verificar_permiso
 
@@ -40,6 +44,7 @@ router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 PERMISO = "whatsapp.ver"
 TODAS_LINEAS = "whatsapp.ver_todas_lineas"
 CONFIG = "whatsapp.config"
+RESPONDER = "whatsapp.responder"
 
 
 def _lector(db: Session, usuario: Usuario) -> accesos.Lector:
@@ -151,6 +156,23 @@ def ver_mensajes(
     except ContactoError as error:
         raise _rechazo(error) from error
     return MensajesOut(items=[MensajeOut.model_validate(asdict(m)) for m in items], hay_mas=hay_mas)
+
+
+@router.post("/chats/{chat_id}/mensajes", response_model=EnvioOut)
+def enviar_mensaje(
+    datos: EnvioIn,
+    chat_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
+    db: Session = Depends(get_db),
+) -> EnvioOut:
+    """Send a text from the line that received the chat, to the chat (W1). Only on the shared line or the user's
+    own line; never the `test` session nor an inactive phone (403). The same `client_id` again returns the first
+    result without sending. 502 when WAHA fails: nothing is stored and the same `client_id` may retry."""
+    try:
+        r = envios.enviar_texto(db, usuario, chat_id, datos.texto, datos.client_id)
+    except ContactoError as error:
+        raise _rechazo(error) from error
+    return EnvioOut(**asdict(r))
 
 
 @router.get("/accesos", response_model=List[AccesoOut])
