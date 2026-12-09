@@ -209,3 +209,83 @@
     display: flex;
   }
 }
+
+/* Personal menu (ODD menu-personal): edit button and the edit mode's actions, above the pin toggle. */
+.editBtn {
+  flex-shrink: 0;
+  height: 40px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 16px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--cf-border-subtle);
+  color: var(--cf-text-secondary);
+  font-size: 13px;
+  font-weight: var(--font-normal);
+  cursor: pointer;
+  transition: all var(--duration-150) var(--ease-in-out);
+}
+
+.editBtn:hover {
+  background: var(--cf-hover-overlay);
+  color: var(--cf-text-primary);
+}
+
+.editBtn:focus-visible {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: -2px;
+}
+
+.editBtnLabel {
+  white-space: nowrap;
+}
+
+.editPanel {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--cf-border-subtle);
+  background: var(--cf-bg-sidebar);
+}
+
+.editHint {
+  margin: 0;
+  color: var(--cf-text-tertiary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.editError {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--tone-danger-border);
+  border-radius: 6px;
+  background: var(--tone-danger-bg);
+  color: var(--tone-danger-fg);
+  font-size: 12px;
+}
+
+.editActions {
+  display: flex;
+  gap: 6px;
+}
+
+.btnRestablecer {
+  composes: btn-tesla ghost sm from '../styles/buttons-tesla.css';
+  margin-right: auto;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+.btnCancelar {
+  composes: btn-tesla secondary sm from '../styles/buttons-tesla.css';
+}
+
+.btnGuardar {
+  composes: btn-tesla primary sm from '../styles/buttons-tesla.css';
+}
