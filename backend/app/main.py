@@ -99,6 +99,7 @@ from app.routers import (
     whatsapp_vinculos,
     whatsapp_bandeja,
     producto_specs,
+    catalogo_equipos,
     producto_categorias,
     producto_marcas,
     producto_tn_vinculos,
@@ -452,6 +453,7 @@ app.include_router(cliente_contacto.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
 app.include_router(producto_specs.router, prefix="/api")
+app.include_router(catalogo_equipos.router, prefix="/api")
 app.include_router(producto_categorias.router, prefix="/api")
 app.include_router(producto_marcas.router, prefix="/api")
 app.include_router(producto_tn_vinculos.router, prefix="/api")
