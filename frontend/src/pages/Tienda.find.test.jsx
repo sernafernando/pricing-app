@@ -117,6 +117,13 @@ describe.each([
 ])('Tienda: buscar en la tabla (%s)', (_, vista) => {
   beforeEach(() => localStorage.setItem(STORAGE_KEY, vista));
 
+  it('Enter in its box finds; it does not also turn on the table\'s navigation mode', async () => {
+    await buscarEnLaTabla('lejano');
+
+    await waitFor(() => expect(findCalls()).toHaveLength(1));
+    expect(screen.queryByText(/Modo Navegación Activo/)).not.toBeInTheDocument();
+  });
+
   it('asks the whole list with its filters and sort, goes to the match page and marks the row', async () => {
     await buscarEnLaTabla('lejano');
 

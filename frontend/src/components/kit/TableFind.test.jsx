@@ -67,6 +67,19 @@ describe('TableFind (buscar-en-tabla)', () => {
     expect(screen.getByText('1 de 500 (de 900)')).toHaveAttribute('title', expect.stringMatching(/primeras 500/));
   });
 
+  it('its Enter and Esc stay its own: the window shortcuts of the page never see them', async () => {
+    const pageKeys = vi.fn();
+    window.addEventListener('keydown', pageKeys);
+    try {
+      render(<TableFind find={findOf({ text: 'epson' })} />);
+      await userEvent.type(box(), '{Enter}');
+      await userEvent.keyboard('{Escape}');
+      expect(pageKeys.mock.calls.map(([event]) => event.key)).toEqual([]);
+    } finally {
+      window.removeEventListener('keydown', pageKeys);
+    }
+  });
+
   it('Esc closes it from the previous / next buttons too', async () => {
     const find = findOf({ status: 'done', total: 3, listed: 3 });
     render(<TableFind find={find} />);
