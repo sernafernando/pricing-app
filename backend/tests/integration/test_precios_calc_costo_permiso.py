@@ -161,6 +161,38 @@ def test_the_calculators_keep_a_costo_si_cost_without_productos_ver_costos(
         assert calculado is not None, nombre
 
 
+def _variantes(client, headers, monkeypatch) -> dict:
+    from app.services import envio_real_service
+
+    monkeypatch.setattr(envio_real_service, "_query_list_cost_by_mla", lambda mla_ids: {})  # no mlwebhook in tests
+    response = client.get(f"/api/precios/variantes-envio?item_id={ITEM}&precio=120000", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_variantes_envio_blanks_the_list_cost_fallback_without_productos_ver_costos(
+    client, auth_headers, producto, monkeypatch
+):
+    body = _variantes(client, auth_headers, monkeypatch)
+
+    assert body["costo_ars"] is None
+    assert body["actual"]["markup_pct"] is not None  # still computed with the real cost
+
+
+def test_variantes_envio_shows_the_list_cost_with_productos_ver_costos(
+    client, auth_headers, producto, monkeypatch, rol_ventas, grant_permiso
+):
+    grant_permiso(rol_ventas, VER_COSTOS)
+
+    assert _variantes(client, auth_headers, monkeypatch)["costo_ars"] == COSTO_LISTA
+
+
+def test_variantes_envio_keeps_a_costo_si_cost_without_productos_ver_costos(
+    client, auth_headers, producto, con_costo_si, monkeypatch
+):
+    assert _variantes(client, auth_headers, monkeypatch)["costo_ars"] == COSTO_SI
+
+
 @pytest.fixture()
 def editor(producto, db, rol_ventas, grant_permiso):
     """A price editor without `productos.ver_costos` (none active in prod, but the response must not depend on it)."""

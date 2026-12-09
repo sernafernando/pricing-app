@@ -271,7 +271,7 @@ def variantes_envio(
         if not tipo_cambio:
             raise HTTPException(400, "No hay tipo de cambio disponible")
 
-    costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
+    costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
     if costo_ars is None:  # unknown cost (interfaz §7): no variant is priced from a made-up one
         raise HTTPException(400, SIN_COSTO_ERROR)
     resultado = calcular_variantes_envio(db, producto, precio, costo_ars, pricelist_actual=pricelist_id)
@@ -280,7 +280,7 @@ def variantes_envio(
         "codigo": producto.codigo,
         "descripcion": producto.descripcion,
         "precio": precio,
-        "costo_ars": redondear(costo_ars),
+        "costo_ars": _costo_expuesto(db, current_user, redondear(costo_ars), fuente),
         "tipo_cambio": tipo_cambio,
         **resultado,
     }
