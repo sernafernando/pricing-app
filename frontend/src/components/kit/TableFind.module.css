@@ -28,15 +28,11 @@
   outline-offset: 1px;
 }
 
+/* Layout only: the text box is the house field (forms-tesla), the counter and buttons sit beside it. */
 .bar {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 30px;
-  padding: 0 4px 0 8px;
-  background: var(--cf-bg-card);
-  border: 1px solid var(--cf-accent-blue);
-  border-radius: var(--radius-md);
 }
 
 .icon {
@@ -45,20 +41,8 @@
 }
 
 .input {
+  composes: input inputSm from '../../styles/forms-tesla.css';
   width: 220px;
-  min-width: 0;
-  height: 100%;
-  padding: 0 4px;
-  font-family: inherit;
-  font-size: var(--font-sm);
-  color: var(--cf-text-primary);
-  background: transparent;
-  border: none;
-  outline: none;
-}
-
-.input::placeholder {
-  color: var(--cf-text-muted);
 }
 
 .counter {
