@@ -24,7 +24,9 @@ PERMISO_CARGAR = "crm.cargar_actividad"
 PERMISO_VER_EQUIPO = "crm.ver_equipo"
 
 Segmento = Literal["CF", "CORPO"]
-Contador = Annotated[int, Field(ge=0)]
+MAXIMO_CONTADOR = 10_000  # a day's count; above it is a typo, and past INTEGER Postgres would answer a 500
+LARGO_OBSERVACIONES = 2000
+Contador = Annotated[int, Field(ge=0, le=MAXIMO_CONTADOR)]
 
 
 class ActividadCargar(BaseModel):
@@ -38,7 +40,7 @@ class ActividadCargar(BaseModel):
     reuniones: Contador = 0
     nuevos_clientes: Contador = 0
     incidentes: Contador = 0
-    observaciones: Optional[str] = None
+    observaciones: Optional[str] = Field(None, max_length=LARGO_OBSERVACIONES)
 
 
 class DiaActividad(BaseModel):
