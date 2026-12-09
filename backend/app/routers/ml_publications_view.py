@@ -1146,7 +1146,9 @@ def filter_query(
     ingreso: Optional[str] = Query(
         None, description="D3d: the linked product's `nuevos` (first stock ever) or `reingresos` (back from 0) arrival"
     ),
-    ingreso_dias: Optional[int] = Query(None, ge=1, le=365, description="the `ingreso` period in days (7 by default)"),
+    ingreso_dias: Optional[int] = Query(
+        None, description="the `ingreso` period in days: 7 by default, clamped to 1-365 as in Productos"
+    ),
     # Productos' markup filters, its stored markups of the linked product (ver_ganancia)
     markup_clasica_positivo: Optional[bool] = Query(None, description="markup clásica > 0 (false: < 0)"),
     markup_rebate_positivo: Optional[bool] = Query(None, description="markup rebate > 0 (false: < 0)"),

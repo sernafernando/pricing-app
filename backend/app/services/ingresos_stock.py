@@ -45,7 +45,8 @@ WITH tocados AS (
                SELECT 1 FROM tb_item_transactions a
                WHERE a.item_id = c.item_id AND a.stor_id = {DEPOSITO} AND NOT COALESCE(a.it_cancelled, FALSE)
                  AND a.it_cd < LOCALTIMESTAMP - make_interval(days => :dias)
-           ) AND COALESCE((SELECT t.item_cd >= '{INICIO_MOVIMIENTOS}' FROM tb_item t WHERE t.item_id = c.item_id), FALSE)
+           ) AND COALESCE((SELECT t.item_cd >= '{INICIO_MOVIMIENTOS}' FROM tb_item t WHERE t.item_id = c.item_id
+                     ORDER BY t.comp_id LIMIT 1), FALSE)
            AS nuevo
     FROM con_ingreso c
 )
@@ -53,11 +54,13 @@ SELECT item_id FROM clasificados WHERE nuevo = :nuevo
 """
 
 
-def dias_validos(dias: int | None) -> int:
-    """The period in days: 7 by default, at least 1, at most a year."""
-    if dias is None:
+def dias_validos(dias: int | str | None) -> int:
+    """The period in days: 7 by default, at least 1, at most a year. It also arrives untyped (the mass writes' and the
+    Rebate export's `filtros` JSON): anything unreadable is the default, as a missing one, never a 500."""
+    try:
+        return max(1, min(int(dias), DIAS_MAX))
+    except (TypeError, ValueError):
         return DIAS_DEFAULT
-    return max(1, min(int(dias), DIAS_MAX))
 
 
 def items_con_ingreso(tipo: str, dias: int | None = None) -> Subquery:

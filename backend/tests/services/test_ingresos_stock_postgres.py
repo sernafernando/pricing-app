@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.models.item_transaction import ItemTransaction
 from app.models.producto import ProductoERP
 from app.models.tb_item import TBItem
-from app.services.ingresos_stock import NUEVOS, REINGRESOS, items_con_ingreso
+from app.services.ingresos_stock import NUEVOS, REINGRESOS, dias_validos, items_con_ingreso
 from tests.services.sell._schema import throwaway_schema
 
 pytestmark = pytest.mark.postgres
@@ -101,6 +101,16 @@ class TestNuevosIngresos:
         assert _con_ingreso(db, NUEVOS) == set()
         assert _con_ingreso(db, REINGRESOS) == {3}
 
+    def test_a_product_in_two_companies_reads_its_first_company_s_creation(self, db: Session) -> None:
+        # tb_item's key is (comp_id, item_id): the same item in two companies is two rows, read as Categorías reads
+        # them, the first company's.
+        _producto(db, 4, stock=6)
+        db.add(TBItem(comp_id=2, item_id=4, item_code="C4", item_desc="Producto 4", item_cd=datetime(2024, 1, 1)))
+        _mov(db, 4, hace(2), antes=0)
+
+        assert _con_ingreso(db, NUEVOS) == {4}
+        assert _con_ingreso(db, REINGRESOS) == set()
+
     def test_an_arrival_before_the_period_is_not_listed(self, db: Session) -> None:
         _producto(db, 4, stock=6)
         _mov(db, 4, hace(10), antes=0)
@@ -154,3 +164,8 @@ class TestReingresos:
         _mov(db, 10, hace(3), antes=0, anulado=True)
 
         assert _con_ingreso(db, REINGRESOS) == set()
+
+
+@pytest.mark.parametrize(("dias", "esperado"), [(None, 7), ("30", 30), (0, 1), (900, 365), ("abc", 7), ("", 7)])
+def test_the_period_is_clamped_and_anything_unreadable_is_the_default(dias, esperado) -> None:
+    assert dias_validos(dias) == esperado
