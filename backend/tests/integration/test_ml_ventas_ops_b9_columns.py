@@ -168,7 +168,13 @@ class TestListing:
         assert (unknown["costo_mercaderia"], unknown["neto_sin_iva"]) == (None, None)
 
 
-@pytest.mark.usefixtures("ver")
+@pytest.fixture()
+def ver_costos(rol_admin, grant_permiso):
+    # The export's cost columns are filled only with `productos.ver_costos` (test_ml_ventas_ops_costo_permiso.py).
+    grant_permiso(rol_admin, "productos.ver_costos")
+
+
+@pytest.mark.usefixtures("ver", "ver_costos")
 class TestExport:
     def test_the_csv_carries_the_old_tab_figures(self, db, client, admin_auth_headers):
         _venta(

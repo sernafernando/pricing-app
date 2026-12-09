@@ -1331,10 +1331,14 @@ class TestDetailIvaDecompositionAndDeductionChain(TestTotalGaussInListing):
         # number or a zero.
         assert body["cadena_total_gauss"]["markup"] is None
 
-    def test_fully_costed_order_exposes_componentes_and_full_chain(self, db, client, admin_auth_headers, rol_admin):
+    def test_fully_costed_order_exposes_componentes_and_full_chain(
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
+    ):
         """Happy path: payments synced AND frozen cost present -- every
         component reconciles and the chain resolves end to end."""
         _grant_ml_ops_ver(db, rol_admin)
+        # The goods-cost link and the markup are cost figures: only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
         order_id = 90032
         _seed_order(db, order_id, date_created=datetime(2026, 9, 1, tzinfo=timezone.utc))
         _payment(db, order_id, order_id, status="approved", net_received_amount=Decimal("121.00"))

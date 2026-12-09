@@ -138,6 +138,16 @@ def require_permission(permission: str):
     return _check_permission
 
 
+# The cost frozen on a sale (`ml_order_item_costos`: costo SI on the sale date when the product has one, else the ERP
+# list cost) and every figure derived from it (the order's goods cost and its markup) only with this permission
+# (#2496, #2519: the same code `productos_listing.VER_COSTOS` checks).
+VER_COSTOS = "productos.ver_costos"
+
+
+def _ve_costos(db: Session, current_user: Usuario) -> bool:
+    return PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
+
+
 def _require_flag_enabled() -> None:
     if not settings.ML_ORDERS_OPS_ENABLED:
         raise HTTPException(
@@ -1999,20 +2009,25 @@ def _csv_sale_cells(order: "SaleListItem | SaleListItemTP", accreditation_date: 
 
 
 def _csv_order_row(
-    order: SaleListItem, accreditation_date: Optional[datetime], costos: Sequence[CostoItemDetalle] = ()
+    order: SaleListItem,
+    accreditation_date: Optional[datetime],
+    costos: Sequence[CostoItemDetalle] = (),
+    ver_costos: bool = True,
 ) -> List[str]:
     """`costos`: the order's per-item frozen costs (`resolve_costo_mercaderia_detalle`):
     one per item, an unknown one included, ordered by item row id exactly like
     `order.items` (`_items_by_order`), so the per-item cells line up with
-    `producto`. An item without a cost is a blank cell, never zero."""
+    `producto`. An item without a cost is a blank cell, never zero.
+    `ver_costos=False` (no `VER_COSTOS`): `markup_pct`, `costo_unitario` and
+    `costo_total` are empty cells; the columns stay, so the layout never moves."""
     return _csv_sale_cells(order, accreditation_date) + [
         _csv_money(order.total_gauss),
-        _csv_money(order.markup),
+        _csv_money(order.markup) if ver_costos else "",
         "si" if order.total_gauss_provisional else "no",
         order.metrics_state or "",
         order.alert_level,
-        _CSV_ITEM_SEPARATOR.join(_csv_money(_float(c.costo_unitario_ars)) for c in costos),
-        _csv_money(order.costo_mercaderia),
+        _CSV_ITEM_SEPARATOR.join(_csv_money(_float(c.costo_unitario_ars)) for c in costos) if ver_costos else "",
+        _csv_money(order.costo_mercaderia) if ver_costos else "",
         _csv_money(order.neto_sin_iva),
         _csv_money(order.bonificacion_envio),
         _CSV_ITEM_SEPARATOR.join(
@@ -2064,6 +2079,8 @@ def exportar_ventas(
 
     A `tplink.solo` user gets the TP store group only, with `EXPORT_HEADER_TP`."""
     tp_solo = tplink_solo.es_tplink_solo(db, current_user)
+    # Read before `db.close()` below: the streamed pages never see the request session.
+    ver_costos = _ve_costos(db, current_user)
 
     filters = dict(
         operation_status_filter=operation_status_filter,
@@ -2109,7 +2126,7 @@ def exportar_ventas(
         # a pack's day is its LAST member's (MAX), repeated on each of its rows.
         order_ids = [o.order_id for g in response.sales for o in g.orders]
         per_order = member_accreditation_dates(page_db, order_ids)
-        costos = {} if tp_solo else resolve_costo_mercaderia_detalle(page_db, order_ids)
+        costos = resolve_costo_mercaderia_detalle(page_db, order_ids) if ver_costos and not tp_solo else {}
         for group in response.sales:
             dates = [per_order[o.order_id] for o in group.orders if o.order_id in per_order]
             day = max(dates) if dates else None
@@ -2117,7 +2134,7 @@ def exportar_ventas(
                 if tp_solo:
                     writer.writerow(_csv_order_row_tp(order, day))
                 else:
-                    writer.writerow(_csv_order_row(order, day, costos.get(order.order_id, [])))
+                    writer.writerow(_csv_order_row(order, day, costos.get(order.order_id, []), ver_costos))
         return buffer.getvalue()
 
     # The FIRST short transaction fixes the ORDERED list of group keys (and
@@ -2825,7 +2842,23 @@ def obtener_operacion(
         ),
         metrics_state=order_metrics_state,
     )
-    return _tp_json(_tp_operation(db, response)) if tp_solo else response
+    if tp_solo:
+        return _tp_json(_tp_operation(db, response))
+    if not _ve_costos(db, current_user):
+        _sin_costos(response.cadena_total_gauss)
+    return response
+
+
+def _sin_costos(cadena: CadenaTotalGaussSummary) -> None:
+    """Blank the sale's cost figures for a caller without `VER_COSTOS`: each item's frozen cost, the goods-cost link
+    of the chain and the markup over it. The rest stays (quantities, `conocido`, `fuente`, the exchange rate)."""
+    for item in cadena.costo_mercaderia_items:
+        item.costo_origen = None
+        item.costo_unitario_ars = None
+    for linea in cadena.lineas:
+        if linea.code == "costo_mercaderia":
+            linea.monto = None
+    cadena.markup = None
 
 
 def _con_importe_fuera_del_pago(resumen: OperationBreakdownSummary, descomposicion) -> OperationBreakdownSummary:

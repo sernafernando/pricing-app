@@ -25,6 +25,8 @@ En la tabla, cada fila muestra el producto (con SKU y MLA; si hay varios, un car
 
 En el panel de una venta, el detalle del **costo de mercadería** dice de dónde salió el costo de cada producto: **Costo SI (por publicación)**, **Costo SI (por SKU)** o **Costo SI (combo)** cuando es el costo SI vigente el día de la venta; **ERP** o **Histórico** en las ventas que todavía tienen el costo anterior.
 
+El costo de mercadería, el costo de cada producto y el markup del panel solo se ven con el permiso **Ver costos**; sin él aparecen como «***». El Total Gauss se sigue viendo igual.
+
 **Limpiar filtros** vuelve al punto de partida.
 
 ## Filtros y columnas
@@ -41,7 +43,7 @@ Columnas: configurables con el botón de columnas; se pueden redimensionar arras
 - Dentro de un pack abierto, clic en una de sus ventas para ver el detalle puntual.
 - **Ctrl + clic** (o Cmd + clic en Mac) sobre una fila abre esa venta directamente en Mercado Libre.
 - **Columnas**: elige qué columnas mostrar.
-- **Exportar CSV**: baja las ventas filtradas (no solo la página actual).
+- **Exportar CSV**: baja las ventas filtradas (no solo la página actual). Sin el permiso **Ver costos**, las columnas costo_unitario, costo_total y markup_pct quedan vacías.
 - **% de varios**: muestra el historial del porcentaje de varios que se usa para llegar al Total Gauss. Solo quien tiene permiso puede cargar uno nuevo.
 - **Actualizar**: vuelve a cargar la tabla y los totales. Arriba a la derecha ves cuándo se sincronizó por última vez con Mercado Libre.
 - Si tenés permiso (ml_ops.resincronizar), el panel de una venta tiene un botón para resincronizarla con Mercado Libre y recalcular sus números.

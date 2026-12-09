@@ -224,13 +224,17 @@ class TestPacksEndpoint:
 
         assert resp.status_code == 404
 
-    def test_single_order_pack_degenerates_to_that_orders_own_values(self, db, client, admin_auth_headers, rol_admin):
+    def test_single_order_pack_degenerates_to_that_orders_own_values(
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
+    ):
         """R40 scenario 10 -- exercised only if PR18.T15 finds this case
         reachable; see that task's VERIFY note. This fixture is
         defensive-only: it asserts the endpoint's OWN behavior for a
         single-member pack_id, not that ML actually assigns one in
         production data."""
         _grant_ml_ops_ver(db, rol_admin)
+        # The order detail's markup is a cost figure: only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
         when = datetime(2026, 9, 1, tzinfo=timezone.utc)
         _seed_order(db, 3301, pack_id=702, total_amount=150, date_created=when)
         _item(db, 3301, "MLA1", unit_price=Decimal("150.00"))
