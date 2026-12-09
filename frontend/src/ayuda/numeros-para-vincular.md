@@ -2,7 +2,7 @@
 
 Área: Operaciones
 Ruta: Operaciones → Números para vincular
-Permiso: Vincular chats de WhatsApp a clientes (whatsapp.vincular). Para editar la lista de números internos: Configurar números internos de WhatsApp (whatsapp.config); con este permiso solo, se ve únicamente la pestaña **Internos**.
+Permiso: Vincular chats de WhatsApp a clientes (whatsapp.vincular). Para editar la lista de números internos: Configurar números internos de WhatsApp (whatsapp.config); con este permiso solo, se ven únicamente las pestañas **Internos** y **Líneas**.
 
 ## Para qué sirve
 
@@ -35,3 +35,15 @@ En el **celular**, cada número es una tarjeta y las pestañas se deslizan de co
 Cada cambio queda auditado: quién, cuándo, estado anterior y nuevo.
 
 También se vincula desde la ficha de un cliente: **Métricas**, canal **Por fuera**, vista **Clientes**, tocá el cliente y usá **Vincular un chat de WhatsApp**.
+
+## Líneas
+
+Con el permiso de configuración de WhatsApp (whatsapp.config) aparece la pestaña **Líneas**: cada línea de WhatsApp con su estado (**Activa** o **Inactiva**), su dueño y cuántos familiares tiene cargados.
+
+- **Dueño de la línea**: el vendedor dueño. Los chats que él marca como familiares solo los ve él. **Sin dueño (línea compartida)**: los familiares de esa línea no los ve nadie.
+- **Nueva línea**: sesión de WAHA, nombre y dueño. Se crea **inactiva**: no se lee nada hasta activarla.
+- **Cargar familiares**: pegá los números personales del dueño, uno por renglón, con código de área (por ejemplo 11 5555-0101 o +54 9 11 5555-0101), y tocá **Cargar familiares**. Pricing dice cuántos se agregaron, cuántos ya estaban y cuántos no son válidos.
+- **Ver familiares**: la lista muestra solo los últimos 4 dígitos (•••• 0101), quién los cargó y cuándo. Solo el dueño de la línea ve los números completos y puede **Quitar** uno.
+- **Activar**: empieza a leer la línea. Si no tiene familiares cargados, pregunta antes (**Activar igual**). **Desactivar** deja de leerla.
+
+El orden para la línea de un vendedor: crearla con su dueño, cargar sus familiares y recién después activarla.
