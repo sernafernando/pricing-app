@@ -241,3 +241,48 @@ def test_folders_flags_and_the_rail_on_postgres(db):
     assert [e.nombre for e in por_id[dos.id].etiquetas] == ["Llamar"]  # never someone else's personal flag
     with pytest.raises(ContactoError):
         ver(etiqueta=ajena.id)
+
+
+def test_a_familiar_chat_on_an_owned_line_is_only_its_owners_in_folders_and_flags(db):
+    """#2568 on an OWNED line: the owner (user 1) has the familiar chat in his folder, his flag and his rail; an admin
+    reading every line (user 2) never gets it in a folder count, a flag filter or the list, even with his own folder
+    row and flag on it (put there before it was marked familiar)."""
+    db.execute(text("INSERT INTO usuarios (id) VALUES (1), (2)"))
+    propia = WhatsappPhone(session="Duenio_Prueba", label="Línea de Ana", owner_usuario_id=1)
+    db.add(propia)
+    db.flush()
+    familiar = WhatsappChat(
+        phone_id=propia.id,
+        chat_key="5491100000077",
+        jid="5491100000077@c.us",
+        peer_phone="5491100000077",
+        is_group=False,
+        last_message_at=AHORA - 2 * H,
+        last_inbound_at=AHORA - 2 * H,
+    )
+    carpetas = {u: WhatsappCarpeta(usuario_id=u, nombre="Casa", orden=1) for u in (1, 2)}
+    urgente = WhatsappEtiqueta(nombre="Urgente", color="rojo")
+    db.add_all([familiar, *carpetas.values(), urgente])
+    db.flush()
+    db.add_all(
+        [
+            *(WhatsappChatCarpeta(usuario_id=u, chat_id=familiar.id, carpeta_id=c.id) for u, c in carpetas.items()),
+            WhatsappChatEtiqueta(chat_id=familiar.id, etiqueta_id=urgente.id),
+            WhatsappFamiliar(phone_id=propia.id, numero=familiar.peer_phone),
+        ]
+    )
+    db.commit()
+
+    def ver(lector, **filtros):
+        items, total, conteos, _, rail = wb.listar_organizado(
+            db, phone_id=None, filtro=None, q=None, lector=lector, limit=50, offset=0, ahora=AHORA, **filtros
+        )
+        return [i.chat_id for i in items], total, conteos["todos"], [(c.carpeta_id, c.total) for c in rail]
+
+    duenio = Lector(usuario_id=1, sm_id=None)
+    admin = Lector(usuario_id=2, sm_id=None, todas_lineas=True)
+    assert ver(duenio, carpeta=carpetas[1].id) == ([familiar.id], 1, 1, [(None, 0), (carpetas[1].id, 1)])
+    assert ver(duenio, etiqueta=urgente.id)[:3] == ([familiar.id], 1, 1)
+    assert ver(admin) == ([], 0, 0, [(None, 0), (carpetas[2].id, 0)])
+    assert ver(admin, carpeta=carpetas[2].id)[:3] == ([], 0, 0)
+    assert ver(admin, etiqueta=urgente.id)[:3] == ([], 0, 0)
