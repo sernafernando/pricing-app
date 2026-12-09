@@ -11,6 +11,7 @@ import {
   idColumna,
   idTarjeta,
   inputAVence,
+  motivo,
   venceAInput,
 } from './tablero';
 
@@ -81,5 +82,22 @@ describe('deadline and the date input', () => {
   it('a day is sent as its end in Buenos Aires, with the offset', () => {
     expect(inputAVence('2026-12-11')).toBe('2026-12-11T23:59:59-03:00');
     expect(inputAVence('')).toBeNull();
+  });
+});
+
+describe('motivo', () => {
+  const fallo = (data) => ({ response: { status: 503, data } });
+
+  it('reads the proxy envelope {error: {code, message}} first, then {detail}, then FastAPI 422 lists', () => {
+    expect(motivo(fallo({ error: { code: 'odoo_no_responde', message: 'Odoo no responde.' } }), 'x')).toBe('Odoo no responde.');
+    expect(motivo(fallo({ detail: 'Sin clave de Odoo' }), 'x')).toBe('Sin clave de Odoo');
+    expect(motivo(fallo({ detail: [{ msg: 'Value error, no puede ser null' }, { msg: 'nombre muy largo' }] }), 'x')).toBe(
+      'no puede ser null. nombre muy largo',
+    );
+  });
+
+  it('anything else gives the default', () => {
+    expect(motivo(new Error('red'), 'No se pudo.')).toBe('No se pudo.');
+    expect(motivo(fallo({ error: { code: 'x' } }), 'No se pudo.')).toBe('No se pudo.');
   });
 });

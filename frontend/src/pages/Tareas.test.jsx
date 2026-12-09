@@ -197,7 +197,9 @@ describe('Tareas: board', () => {
   it('a refused move puts the card back and says why', async () => {
     renderTareas();
     await screen.findByText('Llamar a Quiroga');
-    api.post.mockRejectedValue({ response: { status: 403, data: { detail: 'No tenés permiso en Odoo para eso' } } });
+    api.post.mockRejectedValue({
+      response: { status: 403, data: { error: { code: 'sin_permiso_odoo', message: 'No tenés permiso en Odoo para eso' } } },
+    });
 
     await act(async () => dnd.onDragEnd({ active: { id: 'tarea-32' }, over: { id: 'etapa-2' } }));
 

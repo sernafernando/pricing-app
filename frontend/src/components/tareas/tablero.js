@@ -99,11 +99,13 @@ export const ESTADOS = {
 };
 
 /**
- * The reason of a failed call for the user: the proxy's `{detail}` text (study §8.1), FastAPI's 422 list, else
- * `porDefecto`. Same rule as the Calendario screen's `motivo`.
+ * The reason of a failed call for the user: the proxy's `{error: {code, message}}` envelope (odoo, 16:27), else a
+ * `{detail}` text, else FastAPI's 422 list, else `porDefecto`. Same rule as the Calendario screen's `motivo`.
  */
 export function motivo(error, porDefecto) {
-  const detail = error?.response?.data?.detail;
+  const data = error?.response?.data;
+  if (typeof data?.error?.message === 'string' && data.error.message) return data.error.message;
+  const detail = data?.detail;
   if (typeof detail === 'string' && detail) return detail;
   if (Array.isArray(detail)) {
     const mensajes = detail.map((d) => d?.msg).filter((m) => typeof m === 'string' && m);
