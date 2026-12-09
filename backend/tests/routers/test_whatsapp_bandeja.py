@@ -379,7 +379,8 @@ def test_a_customer_grant_opens_that_customers_chats_on_that_line_read_only(
     assert c["pricing"].id in ids and c["de_beto"].id not in ids
     assert client.get(MENSAJES.format(c["pricing"].id), headers=auth_headers).status_code == 200
     (alta,) = _auditorias(db, TipoAccion.WHATSAPP_ACCESO_OTORGADO)
-    assert (alta.item_id, alta.valores_nuevos["phone_id"]) == (200, beto_line)
+    assert (alta.item_id, alta.entidad_tipo, alta.entidad_id) == (None, "cliente", 200)
+    assert alta.valores_nuevos["phone_id"] == beto_line
     assert [a["id"] for a in client.get(ACCESOS, headers=auth_headers).json()] == [acceso["id"]]
 
     assert client.post(ACCESOS, json=datos, headers=auth_headers).status_code == 409

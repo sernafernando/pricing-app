@@ -10,7 +10,7 @@ A 1:1 chat with a known number has one effective state, computed at query time:
 
 Linker A searches the pending and prospect numbers by digits or WhatsApp contact name; linker B lists them per state.
 Linking keeps the chat's phone as the customer's contact (source whatsapp) when the customer lacks it. Every change
-is audited in `auditoria` (`item_id` = the chat id) and conditioned on the state read, so a concurrent change of the
+is audited in `auditoria` (`entidad_id` = the chat id) and conditioned on the state read, so a concurrent change of the
 same chat is a 409, never a silent overwrite."""
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import and_, case, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import ENTIDAD_WHATSAPP_CHAT, Auditoria, TipoAccion, de_entidad
 from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappNumeroInterno, WhatsappPhone
 from app.services import cliente_contacto
@@ -225,7 +225,7 @@ def _cambiar(db: Session, chat: WhatsappChat, valores: dict) -> None:
 def _auditar(db: Session, usuario_id: int, chat_id: int, antes: dict, despues: dict) -> None:
     db.add(
         Auditoria(
-            item_id=chat_id,
+            **de_entidad(TipoAccion.WHATSAPP_CHAT_ESTADO, chat_id),
             usuario_id=usuario_id,
             tipo_accion=TipoAccion.WHATSAPP_CHAT_ESTADO,
             valores_anteriores=antes,
@@ -286,7 +286,14 @@ def _contacto_del_vinculo(db: Session, chat: WhatsappChat) -> Optional[int]:
     added none (the customer already had the phone)."""
     ultimo = db.scalar(
         select(Auditoria)
-        .where(Auditoria.item_id == chat.id, Auditoria.tipo_accion == TipoAccion.WHATSAPP_CHAT_ESTADO)
+        .where(
+            Auditoria.tipo_accion == TipoAccion.WHATSAPP_CHAT_ESTADO,
+            or_(
+                and_(Auditoria.entidad_tipo == ENTIDAD_WHATSAPP_CHAT, Auditoria.entidad_id == chat.id),
+                # written before the entity columns and not backfilled yet: the chat id sits in `item_id`
+                and_(Auditoria.entidad_id.is_(None), Auditoria.item_id == chat.id),
+            ),
+        )
         .order_by(Auditoria.id.desc())
         .limit(1)
     )

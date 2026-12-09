@@ -53,7 +53,12 @@ class TestVincular:
         db.refresh(active_user)
         assert active_user.sm_id == 5
         (a,) = _auditorias(db)
-        assert (a.item_id, a.usuario_id) == (active_user.id, admin_user.id)
+        assert (a.item_id, a.entidad_tipo, a.entidad_id, a.usuario_id) == (
+            None,
+            "usuario",
+            active_user.id,
+            admin_user.id,
+        )
         assert (a.valores_anteriores, a.valores_nuevos) == ({"sm_id": None}, {"sm_id": 5})
         # GBP is never written.
         assert db.get(TBSalesman, (1, 5)).sm_name == "Vendedora Uno"

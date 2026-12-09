@@ -2,7 +2,7 @@
 is exactly one of them is `interno` (see `whatsapp_vinculos`): never linked to a customer, never in customer metrics.
 Kept as WhatsApp's full digits (549 + area code + number, as a chat's `peer_phone`). Removing one deactivates its
 row, so its chats return to their own state and adding it again reuses the row. Every change from Pricing is audited
-in `auditoria` (`item_id` = the row id). The numbers are seeded from a local file, never from git."""
+in `auditoria` (`entidad_id` = the row id). The numbers are seeded from a local file, never from git."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.whatsapp import WhatsappNumeroInterno
 from app.services import whatsapp_vinculos
 from app.services import telefonos
@@ -41,7 +41,11 @@ def _etiqueta(valor: Optional[str]) -> str:
 def _auditar(db: Session, usuario_id: int, tipo: TipoAccion, fila: I, antes, despues) -> None:
     db.add(
         Auditoria(
-            item_id=fila.id, usuario_id=usuario_id, tipo_accion=tipo, valores_anteriores=antes, valores_nuevos=despues
+            **de_entidad(tipo, fila.id),
+            usuario_id=usuario_id,
+            tipo_accion=tipo,
+            valores_anteriores=antes,
+            valores_nuevos=despues,
         )
     )
 

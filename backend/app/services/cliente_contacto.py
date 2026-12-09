@@ -8,7 +8,7 @@ to GBP.
 - Vendedor: GBP's when it is a person; when GBP has a generic one (`VENDEDORES_GENERICOS`) or none, the one assigned
   in Pricing; else none ("Sin asignar"). Only those customers can be assigned one.
 
-Every write is audited in `auditoria` (who, when, previous and new value), `item_id` = the customer's cust_id."""
+Every write is audited in `auditoria` (who, when, previous and new value), `entidad_id` = the customer's cust_id."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
@@ -206,7 +206,7 @@ def _auditar(
 ) -> None:
     db.add(
         Auditoria(
-            item_id=cust_id,
+            **de_entidad(tipo, cust_id),
             usuario_id=usuario_id,
             tipo_accion=tipo,
             valores_anteriores=antes,
