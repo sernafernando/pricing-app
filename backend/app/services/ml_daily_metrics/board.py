@@ -2800,8 +2800,8 @@ class Board:
         Filters: the UNFILTERED view (`is_unfiltered`, no node scope, no product) counts every such campaign; any
         filter, PM scope, node or product narrows it to the campaigns whose groups reach a product of the pairs
         that survive the filters (the very pairs the KPI rows sum), so a brand filter keeps its brand's campaigns
-        and drops the others'. A PM scope also narrows the amount: only the "Asignado sin ventas" of the products
-        the PM sees, and the "Sin asignar" (no product's) only of a campaign whose whole reach they see, so one PM
+        and drops the others'. On canal=ml a PM scope also narrows the amount: only the "Asignado sin ventas" of the
+        products the PM sees, and the "Sin asignar" (no product's) only of a campaign whose whole reach they see, so one PM
         never sees another brand's money. One statement when no campaign ends in the period, never one per
         campaign."""
         if not self.sell:
@@ -2811,7 +2811,9 @@ class Board:
             joined, fp = self._members("", narrow=True)
             items = select(fp.c.product).select_from(joined)
         visibles = None
-        if self.scope_pairs is not None:
+        # The brand scope is ML's (owner 09/12): por fuera and Todo are bounded by the seller scope the pairs already
+        # carry (`items`), never by brand, so a seller without brands still sees their campaigns' remainder.
+        if self.scope_pairs is not None and self.canal == "ml":
             # Fail closed like the pairs: an empty scope sees no product.
             visibles = select(P.item_id).where(
                 tuple_(func.upper(P.marca), func.upper(P.categoria)).in_(self.scope_pairs)
