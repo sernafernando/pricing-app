@@ -450,3 +450,8 @@ def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> M
         eliminado=eliminado,
         cita=cita,
     )
+
+
+def chat_legible(db: Session, chat_id: int, lector: Lector) -> bool:
+    """Whether the chat is in this user's inbox (a 1:1 chat on a usable line he may read), as the list shows it."""
+    return db.scalar(_desde(con_ultimo=False)(select(C.id)).where(C.id == chat_id, visible(lector))) is not None

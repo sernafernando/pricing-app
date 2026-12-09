@@ -245,6 +245,12 @@ from app.models.whatsapp import (
     WhatsappNumeroInterno,
     WhatsappPhone,
 )
+from app.models.whatsapp_carpetas import (
+    WhatsappCarpeta,
+    WhatsappChatCarpeta,
+    WhatsappChatEtiqueta,
+    WhatsappEtiqueta,
+)
 from app.models.sell_in import (
     SellInBonoConsumo,
     SellInBonoDirty,
@@ -640,6 +646,10 @@ __all__ = [
     "WhatsappMessage",
     "WhatsappNumeroInterno",
     "WhatsappPhone",
+    "WhatsappCarpeta",
+    "WhatsappChatCarpeta",
+    "WhatsappChatEtiqueta",
+    "WhatsappEtiqueta",
     "NubimetricsCache",
     "NubimetricsCupo",
     "WhatsappAccesoCliente",
