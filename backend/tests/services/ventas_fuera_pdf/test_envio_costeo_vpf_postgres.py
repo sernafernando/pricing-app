@@ -315,12 +315,21 @@ class TestFuenteEnElListado:
         assert fuentes[(1, 1)] is None  # a product line
         assert fuentes[(5, 1)] is None
 
-    def test_an_unresolved_shipment_has_no_source(
+    def test_an_unresolved_shipment_says_its_cost_is_unknown(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
     ) -> None:
         _cargar(db)
 
-        assert self._fuentes(db)[(1, 2)] is None
+        assert _costo(engine, 1, 2) == 0
+        assert self._fuentes(db)[(1, 2)] == envios.FUENTE_DESCONOCIDO
+
+    def test_an_unknown_cost_the_carrier_now_knows_says_pendiente(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        _cargar(db)
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}  # the label showed up, not recomputed yet
+
+        assert self._fuentes(db)[(1, 2)] == envios.FUENTE_PENDIENTE
 
     def test_a_stored_cost_that_is_not_todays_says_pendiente(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
@@ -360,7 +369,7 @@ class TestFuenteEnElListado:
         assert _costo(engine, 3, 2) == REAL
         assert (fuentes[(3, 2)], fuentes[(3, 3)]) == (FUENTE_REAL_FLEX, None)
 
-    def test_the_list_asks_the_resolver_once_per_page_only_for_the_shipments_with_a_cost(
+    def test_the_list_asks_the_resolver_once_per_page_for_every_document_with_a_shipment(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
     ) -> None:
         resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX), 2: CostoEnvio(ESTIMADO, FUENTE_ESTIMADO_CP)}
@@ -370,12 +379,19 @@ class TestFuenteEnElListado:
         self._fuentes(db)
 
         with engine.connect() as conn:
-            con_costo = (
-                conn.execute(text("SELECT id FROM ventas_fuera_operaciones WHERE numero IN (1, 2) ORDER BY id"))
+            con_envio = (
+                conn.execute(
+                    text(
+                        "SELECT DISTINCT o.id FROM ventas_fuera_operaciones o "
+                        "JOIN ventas_fuera_operacion_lineas l ON l.operacion_id = o.id "
+                        "WHERE l.item_id IN (460, 2953) ORDER BY o.id"
+                    )
+                )
                 .scalars()
                 .all()
             )
-        assert resolver.llamadas == [list(con_costo)]
+        assert len(resolver.llamadas) == 1
+        assert sorted(resolver.llamadas[0]) == list(con_envio)
 
 
 class TestCorrecciones:

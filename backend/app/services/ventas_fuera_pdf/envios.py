@@ -39,13 +39,16 @@ logger = logging.getLogger(__name__)
 ENVIO_TIENDA_NUBE = 2953
 # `fuentes`: the line's stored cost is not the resolver's today (recompute with `recostear --envios`).
 FUENTE_PENDIENTE = "pendiente"
+# `fuentes`: nobody knows the shipment's cost yet (stored 0 and the resolver has none either).
+FUENTE_DESCONOCIDO = "desconocido"
 
 
 def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int, Optional[str]]:
-    """Read time, for the list's tooltip: `{linea_id: fuente}` of the shipping lines among `lineas` that carry their
-    document's shipment cost: the resolver's source (real / estimado) when the stored cost is today's, else
-    `FUENTE_PENDIENTE`. A line without cost (0), with a manual cost or not carrying the shipment is left out. One
-    resolver call; if it fails the list still shows (no source), in a savepoint."""
+    """Read time, for the list's order chip and tooltip: `{linea_id: fuente}` of the shipping lines among `lineas` that
+    carry their document's shipment cost: the resolver's source (real / estimado) when the stored cost is today's,
+    `FUENTE_DESCONOCIDO` when it is 0 and the resolver has none, else `FUENTE_PENDIENTE`. A line with a manual cost or
+    not carrying the shipment is left out. One resolver call; if it fails the list still shows (no source), in a
+    savepoint."""
     de_envio = [linea for linea in lineas if linea.item_id in ENVIOS]
     if not de_envio:
         return {}
@@ -66,15 +69,18 @@ def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int
                 actual = portadoras.get(linea.operacion_id)
                 if actual is None or _orden(linea) < _orden(actual):
                     portadoras[linea.operacion_id] = linea
-            con_costo = {op: ln for op, ln in portadoras.items() if Decimal(ln.precio_costo) != 0}
-            costos = costos_envio(db, list(con_costo)) if con_costo else {}
+            costos = costos_envio(db, list(portadoras)) if portadoras else {}
     except SQLAlchemyError:
         logger.warning("ventas por fuera: shipping cost source not resolved for the list", exc_info=True)
         return {}
     resultado: dict[int, Optional[str]] = {}
-    for op, linea in con_costo.items():
+    for op, linea in portadoras.items():
         envio = costos.get(op)
-        if envio is None or envio.fuente is None:
+        sin_fuente = envio is None or envio.fuente is None
+        if Decimal(linea.precio_costo) == 0:
+            # 0 is the unknown cost: still unknown, or known now and waiting for `recostear --envios`.
+            resultado[linea.id] = FUENTE_DESCONOCIDO if sin_fuente or not envio.costo else FUENTE_PENDIENTE
+        elif sin_fuente:
             resultado[linea.id] = FUENTE_PENDIENTE
         elif _con_signo(envio.costo, linea.cantidad) == Decimal(linea.precio_costo):
             resultado[linea.id] = envio.fuente

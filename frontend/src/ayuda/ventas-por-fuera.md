@@ -31,7 +31,7 @@ El Precio Costo de cada línea sale del **costo SI** del producto en el día de 
 - El "Precio Costo" que trae el PDF ya no se usa como costo: ya venía con un recargo y, con el × 1,065 encima, el margen quedaba más bajo de lo real. Se guarda solo como referencia.
 - Una línea sin producto, o con un producto sin costo, queda sin costo y fuera del markup, como en la pantalla anterior. Para darle costo, corregila (ver abajo).
 - **Descuento pago tienda nube** (los ítems 3551, 3540 y 3551-10 de GBP) y **Descuento cupón tienda nube** no son productos: no tienen costo y lo que hacen es bajar el valor de la factura. Su línea se ve **sin costo**, su precio (negativo) resta en la venta y en el Total Gauss del comprobante, y no resta unidades.
-- **Envío tienda nube** y **Gastos de Envío** cuestan lo que cobra el transporte por ese envío: el costo real (etiqueta Flex o cargo EnvioPack) o un estimado por envíos anteriores al mismo código postal, cordón o localidad. Ese costo va en una sola línea por comprobante (Envío tienda nube si están las dos) y **no lleva el 6,5% del Costo D**, porque no es mercadería. En el detalle del comprobante, el tooltip del costo de esa línea dice si es real o estimado. Si todavía no se sabe, la línea queda sin costo y no entra en el Total Gauss. Cuando aparece el costo real de un envío estimado, se actualiza al recalcular los costos de envío; un costo cargado a mano no se toca.
+- **Envío tienda nube** y **Gastos de Envío** cuestan lo que cobra el transporte por ese envío: el costo real (etiqueta Flex o cargo EnvioPack) o un estimado por envíos anteriores al mismo código postal, cordón o localidad. Ese costo va en una sola línea por comprobante (Envío tienda nube si están las dos) y **no lleva el 6,5% del Costo D**, porque no es mercadería. En la lista, la marca de envío del comprobante y, en el detalle, el tooltip del costo de esa línea dicen si es real, estimado o desconocido. Si todavía no se sabe, la línea queda sin costo y no entra en el Total Gauss. Cuando aparece el costo real de un envío estimado, se actualiza al recalcular los costos de envío; un costo cargado a mano no se toca.
 
 ### Qué cambia en Por fuera
 
@@ -62,7 +62,9 @@ El resultado muestra la empresa, los vendedores, el rango, los comprobantes por 
 
 1. Elegí el período. Podés buscar por cliente, artículo, código o número de comprobante, y filtrar por **Empresa**, **Vendedor**, **Tipo** (Fc, Nc, Nd), **Sin producto** y **Revisar**.
 2. Arriba ves los totales de lo filtrado: comprobantes, unidades, venta, costo, Total Gauss, markup, **Sell out**, **Total c/ SO**, **Markup c/ SO**, líneas sin producto y líneas a revisar. Con **Costo D / Costo** elegís qué costo usar, igual que en Métricas.
-3. Cada fila es un comprobante, con sus marcas: **Nc**, **Cheque** (con el recargo financiero), cuántas líneas **sin producto** tiene y cuántas **a revisar**.
+3. Cada fila es un comprobante, con sus marcas: **Nc**, **Cheque** (con el recargo financiero), cuántas líneas **sin producto** tiene y cuántas **a revisar**. Los pedidos de Tienda Nube suman dos marcas más:
+   - el costo del envío: **Envío real** (etiqueta Flex o cargo EnvioPack), **Envío estimado** (por envíos anteriores al mismo código postal, cordón o localidad), **Envío sin costo** (todavía no se sabe cuánto cobra el transporte) o **Envío a recalcular** (el costo guardado ya no es el actual). Con el mouse encima dice de dónde sale. Un envío con costo cargado a mano no lleva marca;
+   - **Cupón**, con lo que descontó el cupón de Tienda Nube. Ya está restado de la venta y no tiene costo.
 4. Tocá un comprobante para ver sus líneas al costado: artículo, producto, cantidad, precio, costo, Total Gauss, markup, **Sell out**, **Total c/ SO** y **Markup c/ SO**.
 
 ### Sell out de las ventas por fuera
