@@ -3,7 +3,7 @@
  * auditoría de stock y ponerselas a métricas ml". The Auditoría's Cobertura and Veces on the board: hidden until the
  * column picker shows them, then read for the rows' products from the Auditoría's own figures.
  */
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
@@ -11,6 +11,13 @@ import MetricasML from './MetricasML';
 import api, { productosAPI } from '../services/api';
 import { BOARD_RESPONSE, GROUP_BOARD_RESPONSE } from '../test/visual/metricasMlFixtures';
 import { seedTiendasOficiales, resetTiendasOficiales } from '../test/tiendasOficialesFixtures';
+
+// Every permission, unless a test takes one away.
+const permisos = { sin: new Set() };
+vi.mock('../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ permisos: [], tienePermiso: (p) => !permisos.sin.has(p), cargandoPermisos: false }),
+  PermisosProvider: ({ children }) => children,
+}));
 
 const ROTACION_URL = '/ml-publications/view/rotacion';
 const EPSON = 'Impresora Multifunción Epson EcoTank L3250 Color Negro';
@@ -42,6 +49,7 @@ const FIGURES = {
 let rotacion;
 
 beforeEach(() => {
+  permisos.sin = new Set();
   seedTiendasOficiales();
   rotacion = (ids) => Promise.resolve({ data: { rows: ids.map((id) => FIGURES[id]).filter(Boolean) } });
   api.get.mockReset();
@@ -119,5 +127,15 @@ describe('MetricasML: the Auditoría de stock rotation columns', () => {
 
     expect(cell('Epson', 'cobertura')).toHaveTextContent('—');
     expect(rotacionCalls()).toHaveLength(before);
+  });
+
+  it('are not offered without ml_metricas.ver (the ML board also opens with the old dashboard permission)', async () => {
+    permisos.sin = new Set(['ml_metricas.ver']);
+    await renderWithRouter(<MetricasML />);
+    await screen.findByText(EPSON);
+    await userEvent.click(screen.getByRole('button', { name: /Columnas/ }));
+    expect(screen.getByRole('checkbox', { name: 'Stock' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Cobertura' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Veces' })).toBeNull();
   });
 });

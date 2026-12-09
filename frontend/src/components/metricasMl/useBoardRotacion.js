@@ -14,8 +14,8 @@ export const productoDeFila = (row) =>
 /**
  * The Auditoría de stock's Rotación figures (Cobertura, Veces) of the products on the board (metricas-rotacion L1),
  * by product id, read only while one of those columns is shown (`enabled`): the rows and the rows they opened into
- * (`subRows`), each product asked once per visit. A failed read leaves its products without figures (a dash), never
- * the board broken.
+ * (`subRows`), each product asked once per visit. A failed read leaves its products without figures (a dash) until
+ * the rows change, never the board broken.
  *
  * @param {Array<object>} rows The board's rows.
  * @param {Record<string, {rows?: Array<object>}>} subRows What open rows opened into.
@@ -47,7 +47,8 @@ export default function useBoardRotacion(rows, subRows, enabled) {
           }),
         )
         .catch(() => {
-          // Without figures: the cells read "—", like a product the Auditoría does not build.
+          // Without figures for now (the cells read "—"); asked again the next time the rows change.
+          for (const id of parte) pedidos.current.delete(id);
         });
     }
   }, [ids]);

@@ -329,6 +329,7 @@ export default function MetricasML() {
   const esMl = canal === 'ml';
   // The Por fuera figures the user lacks (fuera and todo): their columns, KPIs, sorts and Publicidad stay out.
   const ocultas = useMemo(() => figurasOcultas(canal, tienePermiso), [canal, tienePermiso]);
+  const verRotacion = tienePermiso('ml_metricas.ver');
   // "Restar publicidad" moves Total Gauss: in todo it needs the por fuera ganancia too (the API answers 403).
   const adsPermitido = puedeVerGanancia && !esFuera && !ocultas.has('total_gauss');
   const [offset, setOffset] = useState(0);
@@ -807,9 +808,11 @@ export default function MetricasML() {
     // `null` while Por fuera's VAT choice is unknown: the header names neither until the layout answers.
     () =>
       buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva: esperaIva ? null : conIva }).filter(
-        (col) => !ocultas.has(col.id),
+        // The rotation figures are read with `ml_metricas.ver` (the Auditoría's own gate), which the ML board does
+        // not need (the old dashboard's permission opens it too): without it they are not offered.
+        (col) => !ocultas.has(col.id) && (verRotacion || !(col.id in ROTACION_OCULTAS)),
       ),
-    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva, ocultas],
+    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva, ocultas, verRotacion],
   );
   // The saved layout over the board's columns: the picker lists them by header group and moves them like Publicaciones
   // ML's (L75): a group as a block, a column only inside its group, so the header groups keep their columns together.
