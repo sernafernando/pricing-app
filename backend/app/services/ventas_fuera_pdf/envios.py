@@ -59,19 +59,21 @@ def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int
     `FUENTE_DESCONOCIDO` when it is 0 and the resolver has none, or `FUENTE_PENDIENTE` when it differs. A line not
     carrying the shipment, or whose stored cost the resolver no longer finds (`costear_envios` keeps it), is left out.
     One resolver call; if it fails the list still shows (no source), in a savepoint."""
-    de_envio = [linea for linea in lineas if linea.item_id in ENVIOS]
-    if not de_envio:
+    operaciones = {linea.operacion_id for linea in lineas if linea.item_id in ENVIOS}
+    if not operaciones:
         return {}
     try:
         with db.begin_nested():
-            # The carrier line is picked as `costear_envios` picks it: none in a document costed by hand.
-            manuales = set(
-                db.scalars(
-                    select(VentaFueraOperacionLinea.id)
-                    .join(VentaFueraOperacion, VentaFueraOperacion.id == VentaFueraOperacionLinea.operacion_id)
-                    .where(VentaFueraOperacionLinea.id.in_([ln.id for ln in de_envio]), costo_manual_aplicado())
-                )
-            )
+            # Per document, never per page: every shipping line of those documents (a fix's answer reads one line),
+            # the carrier picked as `costear_envios` picks it: none in a document costed by hand.
+            LN, OP = VentaFueraOperacionLinea, VentaFueraOperacion
+            todas = db.execute(
+                select(LN, costo_manual_aplicado().label("manual"))
+                .join(OP, OP.id == LN.operacion_id)
+                .where(LN.operacion_id.in_(sorted(operaciones)), LN.item_id.in_(ENVIOS))
+            ).all()
+            de_envio = [linea for linea, _ in todas]
+            manuales = {linea.id for linea, manual in todas if manual}
             a_mano = {linea.operacion_id for linea in de_envio if linea.id in manuales}
             portadoras: dict[int, VentaFueraOperacionLinea] = {}
             for linea in de_envio:
@@ -206,5 +208,12 @@ def costear_envios(
                 )
             )
     if aplicar and cambios:
-        escribir(db, cambios, {linea.id: linea for linea, _ in filas}, respaldo, commit)
+        lineas = {linea.id: linea for linea, _ in filas}
+        for cambio in cambios:
+            # A line from before `precio_costo_pdf` (NULL: the PDF's cost IS `precio_costo`) keeps that cost as the
+            # PDF's, so `_heredado` never takes the carrier's charge written now for GBP's placeholder. Same reading
+            # for every reader (NULL and the old cost both mean "the PDF's").
+            if lineas[cambio.linea_id].precio_costo_pdf is None:
+                lineas[cambio.linea_id].precio_costo_pdf = cambio.antes
+        escribir(db, cambios, lineas, respaldo, commit)
     return cambios
