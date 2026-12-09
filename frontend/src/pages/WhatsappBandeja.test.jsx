@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
 
@@ -190,15 +190,21 @@ describe('WhatsappBandeja', () => {
   });
 
   // metricas-fuera-ranking-clientes L2: the Clientes ranking links a customer to its chat (`/whatsapp?chat=<id>`).
-  it('opens the chat the link names', async () => {
+  it('opens the chat the link names and drops the link from the address', async () => {
+    function Ubicacion() {
+      return <output aria-label="ubicacion">{useLocation().search}</output>;
+    }
     render(
       <MemoryRouter initialEntries={['/whatsapp?chat=1']}>
         <WhatsappBandeja />
+        <Ubicacion />
       </MemoryRouter>,
     );
     const conv = await screen.findByRole('region', { name: 'Conversación' });
     expect(await within(conv).findByRole('heading', { name: 'Martín · Electricidad Quiroga SRL' })).toBeInTheDocument();
     expect(screen.queryByText('Elegí un chat para ver la conversación')).toBeNull();
+    // Back to the list and reloading does not open it again.
+    expect(screen.getByLabelText('ubicacion')).not.toHaveTextContent('chat=');
   });
 
   it("a linked chat the user may not read says so, like any chat that cannot be opened", async () => {
