@@ -9,25 +9,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.services import rrhh_unificacion
-from app.services.permisos_service import PermisosService
 
 router = APIRouter(prefix="/rrhh", tags=["rrhh-unificacion"])
 
 PERMISO_VER = "rrhh.ver"
 PERMISO_UNIFICAR = "rrhh.unificar"
-
-
-def _requiere(permiso: str):
-    def _check(current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)) -> Usuario:
-        if not PermisosService(db).tiene_permiso(current_user, permiso):
-            raise HTTPException(status_code=403, detail=f"Sin permiso: {permiso}")
-        return current_user
-
-    return _check
 
 
 class WhatsappLinea(BaseModel):
@@ -88,7 +78,7 @@ class UnificacionOpciones(BaseModel):
 def leer_unificacion(
     empleado_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(_requiere(PERMISO_VER)),
+    _: Usuario = Depends(require_permiso(PERMISO_VER)),
 ) -> UnificacionOut:
     """The legajo's vendedor, WhatsApp numbers and Anura extension, with their names. 404 unknown legajo."""
     try:
@@ -100,7 +90,7 @@ def leer_unificacion(
 @router.get("/unificacion/opciones", response_model=UnificacionOpciones)
 def opciones_unificacion(
     db: Session = Depends(get_db),
-    _: Usuario = Depends(_requiere(PERMISO_VER)),
+    _: Usuario = Depends(require_permiso(PERMISO_VER)),
 ) -> UnificacionOpciones:
     """The enabled vendedores, the active WhatsApp numbers and the Anura extensions seen in the last 90 days (plus
     the assigned ones), each with the legajo that holds it."""
@@ -112,7 +102,7 @@ def guardar_unificacion(
     empleado_id: int,
     datos: UnificacionIn,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(_requiere(PERMISO_UNIFICAR)),
+    current_user: Usuario = Depends(require_permiso(PERMISO_UNIFICAR)),
 ) -> UnificacionOut:
     """Save the three links in one transaction. 404 unknown legajo; 422 seller or numbers on a legajo without user,
     unknown or inactive number, unknown seller; 409 taken by another legajo without `mover` (names the holder)."""

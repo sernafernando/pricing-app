@@ -17,6 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraLlamada
@@ -274,7 +275,7 @@ def guardar(
     return leer(db, empleado.id)
 
 
-def _activa():
+def _activa() -> ColumnElement[bool]:
     return WhatsappPhone.active.is_(True)
 
 

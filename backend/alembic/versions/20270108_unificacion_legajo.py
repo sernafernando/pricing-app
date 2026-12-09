@@ -28,7 +28,7 @@ PERMISO = (
     False,
 )
 ROLES = ("ADMIN",)
-INDEX = "uq_rrhh_empleados_anura_cuenta_id"
+INDEX = "ix_rrhh_empleados_anura_cuenta_id"  # the name the model's index=True, unique=True gives it
 
 _INSERT_PERMISO = sa.text("""
     INSERT INTO permisos (codigo, nombre, descripcion, categoria, orden, es_critico, created_at)

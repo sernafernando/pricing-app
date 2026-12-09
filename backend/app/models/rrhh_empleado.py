@@ -94,7 +94,7 @@ class RRHHEmpleado(Base):
     hikvision_employee_no = Column(String(20), unique=True, nullable=True, index=True)
 
     # --- Anura extension (`anura_llamadas.cuenta_id`; CRM D4 §6): at most one legajo per extension ---
-    anura_cuenta_id = Column(BigInteger, unique=True, nullable=True)
+    anura_cuenta_id = Column(BigInteger, index=True, unique=True, nullable=True)
 
     # --- Link a usuario del sistema (opcional, one-to-one) ---
     usuario_id = Column(

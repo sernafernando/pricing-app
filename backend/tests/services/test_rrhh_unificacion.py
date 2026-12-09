@@ -41,7 +41,7 @@ def test_a_save_that_loses_a_race_for_the_extension_is_a_409_not_a_500(db, admin
     db.flush()
 
     def carrera() -> None:
-        raise IntegrityError("UPDATE rrhh_empleados", {}, Exception("uq_rrhh_empleados_anura_cuenta_id"))
+        raise IntegrityError("UPDATE rrhh_empleados", {}, Exception("ix_rrhh_empleados_anura_cuenta_id"))
 
     monkeypatch.setattr(db, "commit", carrera)
     with pytest.raises(rrhh_unificacion.UnificacionError) as error:
