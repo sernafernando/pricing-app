@@ -34,6 +34,11 @@ MAX_STRING_CHARS = 4_000
 PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones")
 
 EXCLUDED_ROUTES: dict[str, str] = {
+    "/api/nubimetrics/mercado": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "MCP tools (handoffs/nubimetrics-plan.md, owner L5)"
+    ),
+    "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
     "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
     "/api/rrhh/cumpleanos": "monthly birthday details are outside the login-only badge exception",
@@ -59,6 +64,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     ),
     "/api/pxq/{item_id}/live": "live call to the ml-webhook proxy on every request (inventario §3.1 rule 3)",
     "/api/extension/ml-sidepanel/descargar": "zip file of the Chrome extension, not data",
+    "/api/productos/tienda/find": "row positions for the screen's in-table find (UI navigation); same rows as the Tienda list",
     "/api/extension/ml-sidepanel/version": "extension update check (manifest version), not data",
     "/api/asignaciones/mis-asignaciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/gestion-full/envios/{inbound_id}/export/ops": "file export",

@@ -10,6 +10,10 @@ import CostoSiCell from './CostoSiCell';
 const formatCostoSi = (monto, moneda) =>
   `${moneda === 'ARS' ? '$' : moneda} ${monto.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+// A list cost as `$30,00`; no ERP cost (null) reads «—», never 0 (owner rule).
+const formatPesos = (monto) =>
+  monto == null ? '—' : `$${monto.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
+
 const ModalInfoProducto = ({ isOpen, onClose, itemId }) => {
   const { overlayRef, handleOverlayMouseDown, handleOverlayClick } = useModalClickOutside(onClose);
   const { tienePermiso } = usePermisos();
@@ -230,7 +234,7 @@ const ModalInfoProducto = ({ isOpen, onClose, itemId }) => {
                   <div className="info-item">
                     <span className="info-label">Costo ({detalle.producto.moneda_costo}):</span>
                     <span className="info-value highlight">
-                      ${detalle.producto.costo.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                      {formatPesos(detalle.producto.costo)}
                     </span>
                   </div>
                   <div className="info-item">
@@ -253,7 +257,7 @@ const ModalInfoProducto = ({ isOpen, onClose, itemId }) => {
                       <div className="info-item">
                         <span className="info-label">Costo ARS:</span>
                         <span className="info-value highlight">
-                          ${detalle.producto.costo_ars.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                          {formatPesos(detalle.producto.costo_ars)}
                         </span>
                       </div>
                     </>

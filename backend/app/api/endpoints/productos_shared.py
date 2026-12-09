@@ -62,7 +62,7 @@ class ProductoResponse(BaseModel):
     categoria: Optional[str]
     subcategoria_id: Optional[int]
     moneda_costo: Optional[str]
-    costo: float
+    costo: Optional[float]  # None = the ERP has no cost for it (never 0)
     costo_ars: Optional[float]
     iva: float
     stock: int

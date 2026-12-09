@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from sqlalchemy.orm import sessionmaker
 
+from app.models.auditoria import Auditoria, TipoAccion
 from app.core.security import create_access_token, get_password_hash
 from app.models.permiso import Permiso, UsuarioPermisoOverride
 from app.models.producto import ProductoERP, ProductoPricing
@@ -710,6 +711,53 @@ class TestDespublicarEndpoint:
             )
         assert response.status_code == 200
         assert response.json()["status"] == "rejected_not_found"
+
+    def test_the_unpublish_shows_in_the_history_of_each_of_our_products_on_that_tn_product(
+        self, client, db, user_publicacion, admin_auth_headers
+    ):
+        # TN product 555 has a variant per ERP item 4509 and 4510; our own product 555 is another product
+        for variante, item in ((1, 4509), (2, 4510)):
+            db.add(TiendaNubeProducto(product_id=555, variant_id=variante, item_id=item, published=True))
+        db.commit()
+
+        class _TnOk:
+            async def set_published(self, product_id, published):
+                return {"ok": True, "status_code": 200, "ambiguous": False, "body": {}}
+
+        with patch("app.services.tn_publish_service.TiendaNubeProductClient", _TnOk):
+            response = client.post(
+                "/api/tienda-nube-reconcile/despublicar", json={"product_id": 555}, headers=_bearer(user_publicacion)
+            )
+        assert response.json()["status"] == "submitted"
+
+        def historia(item_id):
+            resp = client.get(f"/api/productos/{item_id}/auditoria", headers=admin_auth_headers)
+            assert resp.status_code == 200
+            return [(r["item_id"], r["tipo_accion"], r["valores_nuevos"]) for r in resp.json()]
+
+        despublicado = {"published": False}
+        assert historia(4509) == [(4509, "tn_despublicar", despublicado)]
+        assert historia(4510) == [(4510, "tn_despublicar", despublicado)]
+        assert historia(555) == []
+        filas = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.TN_DESPUBLICAR).all()
+        assert sorted((f.item_id, f.entidad_tipo, f.entidad_id) for f in filas) == [
+            (4509, "tn_producto", 555),
+            (4510, "tn_producto", 555),
+        ]
+
+    def test_an_unpublish_of_a_tn_product_not_linked_to_ours_is_in_no_products_history(
+        self, client, db, user_publicacion, admin_auth_headers
+    ):
+        db.add(TiendaNubeProducto(product_id=556, variant_id=1, item_id=None, published=False))
+        db.commit()
+
+        client.post(
+            "/api/tienda-nube-reconcile/despublicar", json={"product_id": 556}, headers=_bearer(user_publicacion)
+        )
+
+        [fila] = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.TN_DESPUBLICAR).all()
+        assert (fila.item_id, fila.entidad_tipo, fila.entidad_id) == (None, "tn_producto", 556)
+        assert client.get("/api/productos/556/auditoria", headers=admin_auth_headers).json() == []
 
 
 class TestPublicarEndpoint:
