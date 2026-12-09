@@ -154,7 +154,7 @@ def test_the_backup_holds_every_row_it_changes_as_it_was_before(db, filas, filas
 
     run(lambda: db, apply=True, backup=backup)
 
-    guardadas = {fila["id"]: fila for fila in json.loads(backup.read_text())["filas"]}
+    guardadas = {fila["id"]: fila for fila in json.loads(backup.read_text())["updated_rows"]}
     movidas = ("interno", "chat", "cliente", "usuario")
     assert set(guardadas) == {filas[n] for n in movidas} | {filas_tn["vinculada"], filas_tn["suelta"]}
     assert guardadas[filas["interno"]] == {
@@ -173,6 +173,29 @@ def test_the_backup_holds_every_row_it_changes_as_it_was_before(db, filas, filas
     }
     tn = guardadas[filas_tn["vinculada"]]
     assert (tn["item_id"], tn["entidad_id"], tn["valores_anteriores"]) == (555, None, {"published": True})
+
+
+def test_the_backup_lists_the_ids_of_the_rows_it_inserts(db, filas_tn, tmp_path):
+    backup = tmp_path / "backup.json"
+
+    run(lambda: db, apply=True, backup=backup)
+
+    copias = db.query(Auditoria.id).filter(Auditoria.tipo_accion == TipoAccion.TN_DESPUBLICAR)
+    copias = {id_ for (id_,) in copias} - set(filas_tn.values())
+    assert len(copias) == 1  # the copy of TN product 555's row for our second linked item, 4510
+    assert json.loads(backup.read_text())["inserted_ids"] == sorted(copias)
+
+
+def test_a_dry_run_with_a_backup_is_refused(db, filas, tmp_path):
+    backup = tmp_path / "backup.json"
+
+    with pytest.raises(SystemExit):
+        main(["--backup", str(backup)])
+    with pytest.raises(ValueError, match="--backup"):
+        run(lambda: db, apply=False, backup=backup)
+
+    assert not backup.exists()
+    assert _estado(db, filas["interno"]) == (12, None, None)
 
 
 def test_every_other_entity_action_names_its_entity():
