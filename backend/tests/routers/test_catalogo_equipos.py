@@ -222,6 +222,14 @@ class TestFilters:
         assert client.get(f"{URL}?tipo=notebook&filtro=ram_gb:NaN", headers=seller).status_code == 422
         assert client.get(f"{URL}?tipo=notebook&filtro=ram_gb:Infinity", headers=seller).status_code == 422
 
+    def test_a_number_outside_the_fields_range_or_an_oversized_filter_is_rejected(self, client, notebooks, seller):
+        # 1e999999999 is finite: turning it into an int would build a billion-digit number
+        assert client.get(f"{URL}?tipo=notebook&filtro=ram_gb:1e999999999", headers=seller).status_code == 422
+        assert client.get(f"{URL}?tipo=notebook&filtro=ram_gb:0", headers=seller).status_code == 422
+        assert client.get(f"{URL}?tipo=notebook&filtro=cpu_marca:{'x' * 121}", headers=seller).status_code == 422
+        many = "".join(f"&filtro=ram_gb:{n}" for n in range(1, 102))
+        assert client.get(f"{URL}?tipo=notebook{many}", headers=seller).status_code == 422
+
 
 class TestPagingAndPermission:
     def test_pages_count_groups(self, client, notebooks, seller):

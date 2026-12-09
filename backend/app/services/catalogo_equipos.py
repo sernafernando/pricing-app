@@ -20,7 +20,7 @@ listing for these products (`GET /productos/tienda?item_ids=`).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any, Iterable, Optional
 
 from sqlalchemy import bindparam, text
@@ -29,7 +29,10 @@ from sqlalchemy.orm import Session
 from app.services.ml_publications.view.filters import erp_categories_select
 from app.services.ml_publications.view.stock_audit import VARIANTE, classify_combos
 from app.services.producto_specs import store
-from app.services.producto_specs.campos import NOTEBOOK, NUMERICO, Campo, campos_de, clave
+from app.models.producto_spec import MAX_VALOR_LENGTH
+from app.services.producto_specs.campos import NOTEBOOK, NUMERICO, Campo, campos_de, clave, en_rango
+
+MAX_FILTROS = 100
 
 
 class FiltroNoValido(ValueError):
@@ -148,19 +151,23 @@ def parsear_filtros(tipo: str, filtros: Iterable[str]) -> dict[str, dict]:
     """`campo:valor` strings -> {field: {value identity: value as picked}}; a field the type lacks or a non-number
     is FiltroNoValido."""
     por_nombre = {c.nombre: c for c in campos_de(tipo)}
+    filtros = list(filtros)
+    if len(filtros) > MAX_FILTROS:
+        raise FiltroNoValido(f"como máximo {MAX_FILTROS} filtros")
     out: dict[str, dict] = {}
     for f in filtros:
         nombre, sep, valor = f.partition(":")
         campo = por_nombre.get(nombre)
-        if campo is None or not sep or not valor.strip():
-            raise FiltroNoValido(f"filtro inválido: {f}")
+        if campo is None or not sep or not valor.strip() or len(valor) > MAX_VALOR_LENGTH:
+            raise FiltroNoValido(f"filtro inválido: {f[:60]}")
         try:
             ident = _ident(campo, valor.strip())
-            if campo.tipo == NUMERICO and not ident.is_finite():
-                raise InvalidOperation
+            # the field's own range (as the ABM stores it): never a value no product can have, nor a huge exponent
+            if campo.tipo == NUMERICO and not (ident.is_finite() and en_rango(campo, ident)):
+                raise FiltroNoValido(f"filtro inválido: {f[:60]} fuera del rango de {campo.etiqueta}")
             out.setdefault(nombre, {})[ident] = _json(ident) if campo.tipo == NUMERICO else valor.strip()
-        except InvalidOperation:
-            raise FiltroNoValido(f"filtro inválido: {f} no es un número") from None
+        except ArithmeticError:  # every decimal error (InvalidOperation, Overflow of a huge exponent, ...)
+            raise FiltroNoValido(f"filtro inválido: {f[:60]} no es un número") from None
     return out
 
 
