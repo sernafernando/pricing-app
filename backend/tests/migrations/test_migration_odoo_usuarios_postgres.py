@@ -39,14 +39,14 @@ def _build(eng) -> None:
     run_migration(eng, "upgrade", _PATH)
 
 
-def test_chains_after_the_legajo_unification() -> None:
-    """Assigned by the orchestrator: after #2555 (merged after W1)."""
+def test_chains_after_the_whatsapp_familiares_revision() -> None:
+    """Assigned by the orchestrator: after 20270115_whatsapp_familiares, which lands right after #2555."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(_PATH.stem, _PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert (module.revision, module.down_revision) == (REVISION, "20270109_unificacion_legajo")
+    assert (module.revision, module.down_revision) == (REVISION, "20270115_whatsapp_familiares")
 
 
 @pytest.mark.postgres
