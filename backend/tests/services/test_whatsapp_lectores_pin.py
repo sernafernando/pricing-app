@@ -24,6 +24,10 @@ PERMITIDOS = {
     "services/whatsapp/reconcile.py": "ingest (writes, no user)",
     "services/whatsapp_vinculos.py": "linker: familiar chats excluded (plan #16-#21)",
 }
+# Readers in open PRs, allowed before they land: remove from here once on main (they then sit in PERMITIDOS).
+EN_CAMINO = {
+    "services/whatsapp_productos.py": "#2569: products a chat mentions, only after the chat passes `visible`",
+}
 
 
 def _lectores() -> set[str]:
@@ -32,8 +36,9 @@ def _lectores() -> set[str]:
 
 def test_only_the_listed_modules_read_whatsapp_chats():
     lectores = _lectores()
-    assert lectores - set(PERMITIDOS) == set(), "new reader of WhatsApp chats: filter familiar chats, then list it"
+    assert lectores - set(PERMITIDOS) - set(EN_CAMINO) == set(), "new reader: filter familiar chats, then list it"
     assert set(PERMITIDOS) - lectores == set(), "listed module no longer reads them: remove it"
+    assert not set(EN_CAMINO) & set(PERMITIDOS), "landed: keep it only in PERMITIDOS"
 
 
 def test_no_mcp_tool_or_export_reads_whatsapp_chats():
