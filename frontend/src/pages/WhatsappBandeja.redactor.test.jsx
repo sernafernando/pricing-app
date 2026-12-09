@@ -1,0 +1,197 @@
+/**
+ * WhatsApp inbox, reply box (W2): the user answers from the chat's line through
+ * `POST /whatsapp/chats/{id}/mensajes` (W1 contract, mocked here). The box shows sending / sent / error, keeps the
+ * text after an error so the same attempt (same `client_id`) can be retried, quotes a message, and is replaced by a
+ * note when the user cannot answer on this line. Invented numbers and names.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import api from '../services/api';
+import WhatsappBandeja from './WhatsappBandeja';
+
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
+vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => false }) }));
+const telefono = vi.hoisted(() => ({ es: false }));
+vi.mock('../hooks/useIsPhone', () => ({ default: () => telefono.es }));
+
+const CHAT = {
+  chat_id: 1,
+  telefono: '5491155550142',
+  nombre: 'Martín',
+  phone_id: 1,
+  linea: 'Ventas general',
+  estado: 'pendiente',
+  volvio_a_escribir: false,
+  ultimo_mensaje: '2026-12-03T13:42:00Z',
+  sin_responder_desde: '2026-12-03T13:42:00Z',
+  ultimo: { de_mi: false, tipo: 'chat', texto: '¿Tienen stock?', tiene_media: false, eliminado: false },
+  cust_id: null,
+  cliente: null,
+  vendedor: { sm_id: null, nombre: null, fuente: null },
+};
+const mensaje = (extra) => ({
+  de_mi: false,
+  tipo: 'chat',
+  texto: null,
+  ack: null,
+  tiene_media: false,
+  media_tipo: null,
+  media_bytes: null,
+  editado: false,
+  eliminado: false,
+  cita: null,
+  ...extra,
+});
+const MENSAJES = [mensaje({ id: 10, ts: '2026-12-03T13:42:00Z', texto: '¿Tienen stock del router?' })];
+const ENVIADO = mensaje({ id: 11, ts: '2026-12-03T13:50:00Z', de_mi: true, ack: 1, texto: 'Sí, hay 4 unidades' });
+
+function respuestas({ puede = true } = {}) {
+  api.get.mockImplementation((url) => {
+    if (url === '/whatsapp/chats') {
+      return Promise.resolve({
+        data: {
+          items: [CHAT],
+          total: 1,
+          conteos: { todos: 1, mios: null, sin_responder: 1, por_vincular: 1, internos: 0 },
+          lineas: [{ phone_id: 1, linea: 'Ventas general' }],
+        },
+      });
+    }
+    if (url === '/whatsapp/chats/1') return Promise.resolve({ data: { chat: CHAT, cliente: null, otros_chats: [], puede_responder: puede } });
+    if (url === '/whatsapp/chats/1/mensajes') return Promise.resolve({ data: { items: MENSAJES, hay_mas: false } });
+    return Promise.reject(new Error(url));
+  });
+}
+
+const falla = (status, detail) => Object.assign(new Error(String(status)), { response: { status, data: { detail } } });
+const envios = () => api.post.mock.calls.map(([url, body]) => ({ url, ...body }));
+
+async function abrir() {
+  const user = userEvent.setup();
+  render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+  await user.click(await screen.findByRole('button', { name: /Martín/ }));
+  const conv = await screen.findByRole('region', { name: 'Conversación' });
+  await within(conv).findByText('¿Tienen stock del router?');
+  return { user, conv };
+}
+
+beforeEach(() => {
+  telefono.es = false;
+  api.get.mockReset();
+  api.post.mockReset();
+  respuestas();
+});
+
+describe('WhatsappBandeja reply box', () => {
+  it('sends the text: "Enviando…", then the message in the thread, the box empty and "Enviado"', async () => {
+    let resolver;
+    api.post.mockReturnValue(new Promise((r) => (resolver = r)));
+    const { user, conv } = await abrir();
+    const caja = within(conv).getByRole('textbox', { name: 'Responder' });
+    expect(caja).toBeEnabled();
+    expect(within(conv).queryByText(/próxima entrega/)).not.toBeInTheDocument();
+    await user.type(caja, '  Sí, hay 4 unidades  ');
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    expect(within(conv).getByRole('status')).toHaveTextContent('Enviando…');
+    expect(within(conv).getByRole('button', { name: 'Enviar' })).toBeDisabled();
+    expect(envios()).toEqual([{ url: '/whatsapp/chats/1/mensajes', texto: 'Sí, hay 4 unidades', client_id: expect.any(String) }]);
+    resolver({ status: 201, data: ENVIADO });
+    expect(await within(conv).findByText('Sí, hay 4 unidades')).toBeInTheDocument();
+    expect(within(conv).getByRole('status')).toHaveTextContent('Enviado');
+    expect(caja).toHaveValue('');
+  });
+
+  it('Enter sends and Shift+Enter adds a line on the computer; an empty box cannot send', async () => {
+    api.post.mockResolvedValue({ status: 201, data: ENVIADO });
+    const { user, conv } = await abrir();
+    const caja = within(conv).getByRole('textbox', { name: 'Responder' });
+    expect(within(conv).getByRole('button', { name: 'Enviar' })).toBeDisabled();
+    await user.type(caja, '   ');
+    expect(within(conv).getByRole('button', { name: 'Enviar' })).toBeDisabled();
+    await user.keyboard('{Enter}');
+    expect(api.post).not.toHaveBeenCalled();
+    await user.clear(caja);
+    await user.type(caja, 'Sí,{Shift>}{Enter}{/Shift}hay 4');
+    expect(caja).toHaveValue('Sí,\nhay 4');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(envios()).toEqual([expect.objectContaining({ texto: 'Sí,\nhay 4' })]));
+  });
+
+  it('keeps the text after a failure and retries the same attempt; an edited text is a new attempt', async () => {
+    api.post
+      .mockRejectedValueOnce(falla(502, 'WhatsApp no respondió. No se envió nada.'))
+      .mockRejectedValueOnce(falla(502, 'WhatsApp no respondió. No se envió nada.'))
+      .mockResolvedValueOnce({ status: 201, data: ENVIADO });
+    const { user, conv } = await abrir();
+    const caja = within(conv).getByRole('textbox', { name: 'Responder' });
+    await user.type(caja, 'Sí, hay 4 unidades');
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    expect(await within(conv).findByRole('alert')).toHaveTextContent('No se envió: WhatsApp no respondió. No se envió nada.');
+    expect(caja).toHaveValue('Sí, hay 4 unidades');
+    await user.click(within(conv).getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    const [primero, segundo] = envios();
+    expect(segundo.client_id).toBe(primero.client_id);
+    await within(conv).findByRole('alert');
+    await user.type(caja, '!');
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    expect(await within(conv).findByText('Sí, hay 4 unidades')).toBeInTheDocument();
+    const tercero = envios()[2];
+    expect(tercero.texto).toBe('Sí, hay 4 unidades!');
+    expect(tercero.client_id).not.toBe(primero.client_id);
+    expect(within(conv).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('after an uncertain send (504) says it may have gone out and reloads the thread', async () => {
+    api.post.mockRejectedValueOnce(falla(504, 'WhatsApp tardó demasiado.'));
+    const { user, conv } = await abrir();
+    await user.type(within(conv).getByRole('textbox', { name: 'Responder' }), 'Sí, hay 4 unidades');
+    const pedidosAntes = api.get.mock.calls.filter(([url]) => url === '/whatsapp/chats/1/mensajes').length;
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    expect(await within(conv).findByRole('alert')).toHaveTextContent('Puede que se haya enviado. Revisá el chat antes de reintentar.');
+    await waitFor(() =>
+      expect(api.get.mock.calls.filter(([url]) => url === '/whatsapp/chats/1/mensajes').length).toBe(pedidosAntes + 1),
+    );
+    expect(within(conv).getByRole('textbox', { name: 'Responder' })).toHaveValue('Sí, hay 4 unidades');
+  });
+
+  it('quotes a message: the quote shows above the box, goes with the send and can be removed', async () => {
+    api.post.mockResolvedValue({ status: 201, data: { ...ENVIADO, cita: { de_mi: false, texto: '¿Tienen stock del router?' } } });
+    const { user, conv } = await abrir();
+    await user.click(within(conv).getByRole('button', { name: 'Citar este mensaje' }));
+    const cita = within(conv).getByRole('group', { name: 'Respondiendo a' });
+    expect(cita).toHaveTextContent('Cliente');
+    expect(cita).toHaveTextContent('¿Tienen stock del router?');
+    await user.click(within(cita).getByRole('button', { name: 'Quitar cita' }));
+    expect(within(conv).queryByRole('group', { name: 'Respondiendo a' })).not.toBeInTheDocument();
+    await user.click(within(conv).getByRole('button', { name: 'Citar este mensaje' }));
+    await user.type(within(conv).getByRole('textbox', { name: 'Responder' }), 'Sí, hay 4 unidades');
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    await waitFor(() => expect(envios()).toEqual([expect.objectContaining({ texto: 'Sí, hay 4 unidades', cita_id: 10 })]));
+    expect(await within(conv).findByText('Sí, hay 4 unidades')).toBeInTheDocument();
+    expect(within(conv).queryByRole('group', { name: 'Respondiendo a' })).not.toBeInTheDocument();
+  });
+
+  it('without permission on this line: a note instead of the box', async () => {
+    respuestas({ puede: false });
+    const { conv } = await abrir();
+    expect(within(conv).queryByRole('textbox', { name: 'Responder' })).not.toBeInTheDocument();
+    expect(within(conv).queryByRole('button', { name: 'Citar este mensaje' })).not.toBeInTheDocument();
+    expect(within(conv).getByText('No podés responder desde esta línea.')).toBeInTheDocument();
+  });
+
+  it('on the phone Enter adds a line and the button sends', async () => {
+    telefono.es = true;
+    api.post.mockResolvedValue({ status: 201, data: ENVIADO });
+    const { user, conv } = await abrir();
+    const caja = within(conv).getByRole('textbox', { name: 'Responder' });
+    await user.type(caja, 'Sí,{Enter}hay 4');
+    expect(api.post).not.toHaveBeenCalled();
+    expect(caja).toHaveValue('Sí,\nhay 4');
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    await waitFor(() => expect(envios()).toEqual([expect.objectContaining({ texto: 'Sí,\nhay 4' })]));
+  });
+});
