@@ -4,7 +4,8 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { rrhhAPI } from '../services/api';
 import Empleados from './Empleados';
 
-// `/rrhh/empleados?legajo=<empleado id>`: a link from elsewhere in Pricing (a vendedor's name) opens that legajo.
+// `/rrhh/empleados?empleado=<empleado id>` (the internal id, not the legajo number): a link from elsewhere in Pricing
+// (a vendedor's name) opens that employee's ficha.
 
 vi.mock('../services/api', () => {
   const lista = (data) => vi.fn().mockResolvedValue({ data });
@@ -23,8 +24,9 @@ vi.mock('../services/api', () => {
     empresasAPI: { listar: lista([]) },
   };
 });
+const permisos = vi.hoisted(() => ({ gestionar: true }));
 vi.mock('../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ tienePermiso: () => true, cargandoPermisos: false }),
+  usePermisos: () => ({ tienePermiso: (c) => c !== 'rrhh.gestionar' || permisos.gestionar, cargandoPermisos: false }),
 }));
 vi.mock('react-leaflet', () => ({ MapContainer: () => null, TileLayer: () => null, Marker: () => null, Popup: () => null }));
 
@@ -44,13 +46,14 @@ const renderEn = (url) =>
     </MemoryRouter>,
   );
 
-describe('Empleados: ?legajo= deep link', () => {
+describe('Empleados: ?empleado= deep link', () => {
   beforeEach(() => {
+    permisos.gestionar = true;
     rrhhAPI.obtenerEmpleado.mockReset().mockResolvedValue({ data: EMPLEADO });
   });
 
   it("opens that legajo's ficha and leaves the address clean", async () => {
-    renderEn('/rrhh/empleados?legajo=9');
+    renderEn('/rrhh/empleados?empleado=9');
 
     expect(await screen.findByRole('heading', { name: 'Editar Empleado' })).toBeInTheDocument();
     expect(rrhhAPI.obtenerEmpleado).toHaveBeenCalledWith(9);
@@ -58,16 +61,25 @@ describe('Empleados: ?legajo= deep link', () => {
     expect(screen.getByLabelText('search')).toHaveTextContent(/^$/);
   });
 
-  it('an unknown legajo says so and opens nothing', async () => {
+  it('an unknown employee says so and opens nothing', async () => {
     rrhhAPI.obtenerEmpleado.mockRejectedValue({ response: { status: 404, data: { detail: 'Empleado no encontrado' } } });
-    renderEn('/rrhh/empleados?legajo=999');
+    renderEn('/rrhh/empleados?empleado=999');
 
     expect(await screen.findByText('Empleado no encontrado')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Editar Empleado' })).not.toBeInTheDocument();
   });
 
+  it('without rrhh.gestionar it does not open the editable ficha and says why', async () => {
+    permisos.gestionar = false;
+    renderEn('/rrhh/empleados?empleado=9');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Para abrir la ficha hace falta el permiso para gestionar empleados');
+    expect(rrhhAPI.obtenerEmpleado).not.toHaveBeenCalled();
+    expect(screen.queryByRole('heading', { name: 'Editar Empleado' })).not.toBeInTheDocument();
+  });
+
   it('a non-numeric value is ignored', async () => {
-    renderEn('/rrhh/empleados?legajo=abc');
+    renderEn('/rrhh/empleados?empleado=abc');
     await screen.findByLabelText('search');
     expect(rrhhAPI.obtenerEmpleado).not.toHaveBeenCalled();
   });

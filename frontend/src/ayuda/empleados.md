@@ -33,8 +33,8 @@ Columnas: Legajo, Nombre, DNI, Puesto, Área, Estado e Ingreso.
 
 ## Preguntas frecuentes
 
-**¿Se puede abrir el legajo de alguien desde otra pantalla?**
-Sí. Un enlace a **Empleados** con el legajo (por ejemplo, desde el nombre de un vendedor) abre directamente su ficha. Si el legajo no existe, arriba lo avisa y no abre nada.
+**¿Se puede abrir la ficha de alguien desde otra pantalla?**
+Sí. Un enlace desde otra pantalla (por ejemplo, el nombre de un vendedor) abre directamente su ficha en **Empleados**. Hace falta el permiso para gestionar empleados; sin él, arriba lo avisa y no abre nada. Si el empleado no existe, también lo avisa.
 
 **¿Qué pestañas tiene la ficha de un empleado?**
 Datos, Dirección, Turnos, Documentos, Banco y Baja.

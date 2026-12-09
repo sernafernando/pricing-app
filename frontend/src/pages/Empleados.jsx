@@ -117,11 +117,11 @@ export default function Empleados() {
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState(null);
-  // `?legajo=<empleado id>`: a link from elsewhere in Pricing (a vendedor's name) opens that legajo on arrival.
+  // `?empleado=<empleado id>` (the internal id, not the legajo number): a link from elsewhere in Pricing (a vendedor's
+  // name) opens that employee's ficha on arrival. The ficha is the editable form, so it needs rrhh.gestionar.
   const [searchParams, setSearchParams] = useSearchParams();
-  const legajoLink = searchParams.get('legajo');
-  const [legajoAbrir, setLegajoAbrir] = useState(null);
-  const [legajoError, setLegajoError] = useState(null);
+  const empleadoLink = searchParams.get('empleado');
+  const [empleadoLinkError, setEmpleadoLinkError] = useState(null);
 
   // Turnos asignados (en modal de edición)
   const [turnosEmpleado, setTurnosEmpleado] = useState([]);
@@ -362,30 +362,29 @@ export default function Empleados() {
   };
 
   useEffect(() => {
-    if (legajoLink === null) return;
-    if (/^\d+$/.test(legajoLink)) {
-      // Not cancelled when the link leaves the address below: that change is this same arrival.
-      setLegajoError(null);
-      rrhhAPI
-        .obtenerEmpleado(Number(legajoLink))
-        .then(({ data }) => setLegajoAbrir(data))
-        .catch((err) => setLegajoError(apiErrorMessage(err, 'No se pudo abrir el legajo')));
+    if (empleadoLink === null) return;
+    setEmpleadoLinkError(null);
+    if (/^\d+$/.test(empleadoLink)) {
+      if (!puedeGestionar) {
+        setEmpleadoLinkError('Para abrir la ficha hace falta el permiso para gestionar empleados');
+      } else {
+        // Not cancelled when the link leaves the address below: that change is this same arrival.
+        rrhhAPI
+          .obtenerEmpleado(Number(empleadoLink))
+          .then(({ data }) => handleEditar(data))
+          .catch((err) => setEmpleadoLinkError(apiErrorMessage(err, 'No se pudo abrir la ficha del empleado')));
+      }
     }
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        next.delete('legajo');
+        next.delete('empleado');
         return next;
       },
       { replace: true },
     );
-  }, [legajoLink, setSearchParams]);
-
-  useEffect(() => {
-    if (!legajoAbrir) return;
-    handleEditar(legajoAbrir);
-    setLegajoAbrir(null);
-  }, [legajoAbrir]);
+    // Runs once per arrival: handleEditar only fills the form from the employee it is given.
+  }, [empleadoLink, puedeGestionar, setSearchParams]);
 
   const handleGuardar = async () => {
     setSaving(true);
@@ -876,7 +875,7 @@ export default function Empleados() {
         </div>
       </div>
 
-      {legajoError && <div className={styles.formError} role="alert">{legajoError}</div>}
+      {empleadoLinkError && <div className={styles.formError} role="alert">{empleadoLinkError}</div>}
 
       {/* Page tabs */}
       {puedeConfig && (
