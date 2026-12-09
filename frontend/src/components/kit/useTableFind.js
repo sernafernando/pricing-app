@@ -8,9 +8,9 @@
  *   match; Shift+Enter to the previous one; both wrap around. Esc closes and drops the mark.
  * - Ctrl+F (Cmd+F) opens it focused; a second Ctrl+F inside it is left to the browser.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-const IDLE = { status: 'idle', text: null, resetKey: null, total: 0, matches: [], position: 0 };
+const IDLE = { status: 'idle', text: null, resetKey: null, total: 0, matches: [], position: 0, visit: 0 };
 
 /**
  * @param {object} options
@@ -46,7 +46,8 @@ export function useTableFind({ fetchMatches, resetKey, enabled = true }) {
     setResult((current) => {
       const count = current.matches.length;
       if (count === 0) return current;
-      return { ...current, position: (current.position + step + count) % count };
+      // `visit` counts every landing, so a single match is gone back to after the user paged away by hand.
+      return { ...current, position: (current.position + step + count) % count, visit: current.visit + 1 };
     });
 
   const submit = async (backwards = false) => {
@@ -80,7 +81,9 @@ export function useTableFind({ fetchMatches, resetKey, enabled = true }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [enabled, open, openFind]);
 
-  const marked = result.status === 'done' ? result.matches[result.position] ?? null : null;
+  const match = result.status === 'done' ? result.matches[result.position] ?? null : null;
+  // A new object per landing (`visit`): Enter on the same match still takes the page back to it.
+  const marked = useMemo(() => (match ? { ...match, visit: result.visit } : null), [match, result.visit]);
   return {
     open,
     openFind,
@@ -107,6 +110,7 @@ export function useTableFind({ fetchMatches, resetKey, enabled = true }) {
  */
 export function useFindNavigation({ marked, offset, pageSize, setOffset, loaded, loadMore }) {
   const index = marked?.index ?? -1;
+  const visit = marked?.visit;
   useEffect(() => {
     if (index < 0) return;
     if (loadMore) {
@@ -116,6 +120,6 @@ export function useFindNavigation({ marked, offset, pageSize, setOffset, loaded,
     if (!setOffset || !pageSize) return;
     const start = Math.floor(index / pageSize) * pageSize;
     if (start !== offset) setOffset(start);
-    // Only when the find lands on another match or more rows arrive, never when the user pages away by hand.
-  }, [index, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Only when the find lands on a match (again, too) or more rows arrive, never when the user pages away by hand.
+  }, [index, visit, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 }
