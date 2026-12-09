@@ -417,4 +417,26 @@ describe('TableShell width = sum of its columns (visual)', () => {
       screen.unmount();
     });
   }
+
+  // The last column at its minimum ends where the table ends: its label is cut with "…" inside the cell instead of
+  // running into the empty room on the right (as "WEB TARJETA" did in Tienda).
+  it('a header label stays inside its narrowed column, the last one too', async () => {
+    await page.viewport(1366, 700);
+    const columns = NARROW.map((column) => (column.key === 'c' ? { ...column, header: 'Encabezado largo de la última' } : column));
+    const screen = await render(<Resizable columns={columns} />);
+    await frame();
+    const grip = document.querySelector('th[data-column="c"] [role="separator"]');
+    grip.focus();
+    for (let i = 0; i < 12; i += 1) await userEvent.keyboard('{ArrowLeft}');
+    await frame();
+    const head = document.querySelector('th[data-column="c"]');
+    expect(rect(head).width).toBeCloseTo(60, 0);
+    const range = document.createRange();
+    range.selectNodeContents(head.querySelector('button') ?? head);
+    const visibleRight = Math.min(range.getBoundingClientRect().right, ...[...head.querySelectorAll('*'), head]
+      .filter((el) => getComputedStyle(el).overflow !== 'visible')
+      .map((el) => rect(el).right));
+    expect(visibleRight).toBeLessThanOrEqual(rect(head).right + 1);
+    screen.unmount();
+  });
 });

@@ -45,6 +45,10 @@
   color: var(--cf-text-tertiary);
   background: var(--cf-bg-card);
   box-shadow: inset 0 -1px 0 var(--cf-border-default);
+  /* A resizable table is as wide as its columns: a column at its minimum ends where the table ends, so its label is
+     cut with "…" inside the cell instead of running into the empty room on the right. The resize grip sits inside. */
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Grouped, the header reads like Métricas ML's board: the group labels
@@ -142,6 +146,8 @@
   background: none;
   border: 0;
   cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .sortButton:hover,
