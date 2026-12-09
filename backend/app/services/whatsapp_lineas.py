@@ -7,6 +7,12 @@
 - The line's owner or `whatsapp.config` pre-loads familiar numbers (also while the line is inactive). Config sees them
   masked to their last 4 digits; only the owner sees them whole, and only the owner removes one.
 - The owner marks or unmarks one of his chats as familiar (its number on that line).
+- A mark is bound to the owner who made or received it (`duenio_usuario_id`, orchestrator's rule: "familiar marks are
+  bound to the owner who made/received them; when a line's owner changes, existing familiar chats stay hidden from
+  EVERYONE (new owner included) until the new owner re-marks/unmarks; config can never read them"). A new owner adopts
+  or releases each inherited mark, unless he appointed himself (409 `duenio_autoasignado`): otherwise a config user
+  could appoint himself, adopt and read.
+- A number whose chat on the line is linked to a customer is never pre-loaded (`vinculados`).
 
 Every write is audited with the line, the user and how many numbers: never a number, a name or a chat."""
 
@@ -63,6 +69,7 @@ class Familiar:
     ultimos4: str
     cargado_por: Optional[str]
     creado_en: datetime
+    heredado: bool
 
 
 def _nombre(u: Usuario) -> str:
@@ -129,8 +136,13 @@ def crear(db: Session, usuario: Usuario, session: str, label: str, owner_usuario
         raise LineaError("La sesión de prueba de WAHA no es una línea", status=422)
     if db.scalar(select(P.id).where(func.lower(P.session) == session.lower())) is not None:
         raise LineaError("Ya hay una línea con esa sesión", status=409, codigo="sesion_existente")
+    owner = _owner_valido(db, owner_usuario_id)
     phone = WhatsappPhone(
-        session=session, label=label, owner_usuario_id=_owner_valido(db, owner_usuario_id), active=False
+        session=session,
+        label=label,
+        owner_usuario_id=owner,
+        owner_asignado_por=usuario.id if owner is not None else None,
+        active=False,
     )
     db.add(phone)
     db.flush()
@@ -152,7 +164,11 @@ def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirma
             raise LineaError("Falta el nombre", status=422)
         phone.label = label
     if "owner_usuario_id" in cambios:
-        phone.owner_usuario_id = _owner_valido(db, cambios["owner_usuario_id"])
+        nuevo = _owner_valido(db, cambios["owner_usuario_id"])
+        if nuevo != phone.owner_usuario_id:
+            # The marks keep their owner: the new one inherits them, hidden, until he adopts or releases each.
+            phone.owner_usuario_id = nuevo
+            phone.owner_asignado_por = usuario.id
     if cambios.get("activa") is not None:
         if cambios["activa"] and not phone.active and not confirmar_sin_familiares:
             if not db.scalar(select(F.id).where(F.phone_id == phone.id).limit(1)):
@@ -194,14 +210,31 @@ def precargar(db: Session, usuario: Usuario, phone_id: int, numeros: List[str], 
         except ContactoError:
             invalidos += 1
     existentes = set(db.scalars(select(F.numero).where(F.phone_id == phone.id, F.numero.in_(set(validos)))))
-    agregados = 0
+    vinculados = set(
+        db.scalars(
+            select(WhatsappChat.peer_phone).where(
+                WhatsappChat.phone_id == phone.id,
+                WhatsappChat.peer_phone.in_(set(validos)),
+                WhatsappChat.cust_id.isnot(None),
+            )
+        )
+    )
+    agregados = ya_estaban = de_clientes = 0
     for numero in validos:
         if numero in existentes:
-            continue
-        existentes.add(numero)
-        db.add(WhatsappFamiliar(phone_id=phone.id, numero=numero, created_by=usuario.id))
-        agregados += 1
-    resultado = {"agregados": agregados, "ya_estaban": len(validos) - agregados, "invalidos": invalidos}
+            ya_estaban += 1
+        elif numero in vinculados:  # its number is already among a customer's contacts: unlink first
+            de_clientes += 1
+        else:
+            existentes.add(numero)
+            # Bound to the line's owner now; none = bound to nobody, hidden from everyone until an owner adopts it.
+            db.add(
+                WhatsappFamiliar(
+                    phone_id=phone.id, numero=numero, created_by=usuario.id, duenio_usuario_id=phone.owner_usuario_id
+                )
+            )
+            agregados += 1
+    resultado = {"agregados": agregados, "ya_estaban": ya_estaban, "invalidos": invalidos, "vinculados": de_clientes}
     if agregados:
         _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIARES_CARGADOS, phone.id, None, {"numeros": agregados})
     db.commit()
@@ -209,7 +242,8 @@ def precargar(db: Session, usuario: Usuario, phone_id: int, numeros: List[str], 
 
 
 def familiares(db: Session, usuario: Usuario, phone_id: int, *, es_config: bool) -> List[Familiar]:
-    """The line's familiar numbers, newest first: whole only for the owner, else only the last 4 digits."""
+    """The line's familiar numbers, newest first. `heredado`: not bound to the current owner. Whole only for the owner
+    and only on his own marks; else only the last 4 digits."""
     phone = _linea(db, phone_id)
     _puede_cargar(phone, usuario, es_config)
     duenio = _es_duenio(phone, usuario)
@@ -219,22 +253,54 @@ def familiares(db: Session, usuario: Usuario, phone_id: int, *, es_config: bool)
         .where(F.phone_id == phone.id)
         .order_by(F.created_at.desc(), F.id.desc())
     ).all()
-    return [
-        Familiar(f.id, f.numero if duenio else None, f.numero[-4:], _nombre(u) if u else None, f.created_at)
-        for f, u in filas
-    ]
+    salida = []
+    for f, u in filas:
+        heredado = _heredado(phone, f)
+        numero = f.numero if duenio and not heredado else None
+        salida.append(Familiar(f.id, numero, f.numero[-4:], _nombre(u) if u else None, f.created_at, heredado))
+    return salida
 
 
-def borrar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int) -> None:
-    """Remove one familiar number: only the line's owner (removing it shows its chat to everyone)."""
+def _heredado(phone: WhatsappPhone, fila: WhatsappFamiliar) -> bool:
+    return fila.duenio_usuario_id is None or fila.duenio_usuario_id != phone.owner_usuario_id
+
+
+def _marca_del_duenio(db: Session, usuario: Usuario, phone_id: int, familiar_id: int):
+    """The line and one of its marks, for its owner (403 otherwise). An inherited mark needs an owner someone else
+    appointed: 409 `duenio_autoasignado`."""
     phone = _linea(db, phone_id)
     if not _es_duenio(phone, usuario):
-        raise LineaError("Solo el dueño de la línea quita un número familiar", status=403)
+        raise LineaError("Solo el dueño de la línea", status=403)
     fila = db.scalar(select(F).where(F.id == familiar_id, F.phone_id == phone.id))
     if fila is None:
         raise LineaError("Número no encontrado", status=404)
+    heredado = _heredado(phone, fila)
+    if heredado and phone.owner_asignado_por == phone.owner_usuario_id:
+        raise LineaError(
+            "Te asignaste la línea vos: otra persona con whatsapp.config tiene que asignártela para que puedas revisar "
+            "los familiares heredados.",
+            status=409,
+            codigo="duenio_autoasignado",
+        )
+    return phone, fila, heredado
+
+
+def adoptar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int) -> bool:
+    """Bind an inherited mark to the line's owner: from now on he sees its chat (and nobody else). Idempotent."""
+    phone, fila, heredado = _marca_del_duenio(db, usuario, phone_id, familiar_id)
+    if heredado:
+        fila.duenio_usuario_id = usuario.id
+        _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIAR_ADOPTADO, phone.id, None, {"numeros": 1})
+    db.commit()
+    return True
+
+
+def borrar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int) -> None:
+    """Remove one familiar number (or release an inherited one): only the line's owner; removing it shows its chat to
+    everyone who reads the line."""
+    phone, fila, heredado = _marca_del_duenio(db, usuario, phone_id, familiar_id)
     db.delete(fila)
-    _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIAR_BORRADO, phone.id, {"numeros": 1}, None)
+    _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIAR_BORRADO, phone.id, {"numeros": 1, "heredado": heredado}, None)
     db.commit()
 
 
@@ -266,7 +332,11 @@ def marcar(db: Session, usuario: Usuario, lector: Lector, chat_id: int, familiar
             raise LineaError(
                 "Desvinculalo primero: el chat está vinculado a un cliente.", status=409, codigo="chat_vinculado"
             )
-        db.add(WhatsappFamiliar(phone_id=phone.id, numero=chat.peer_phone, created_by=usuario.id))
+        db.add(
+            WhatsappFamiliar(
+                phone_id=phone.id, numero=chat.peer_phone, created_by=usuario.id, duenio_usuario_id=usuario.id
+            )
+        )
         _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIAR_MARCADO, phone.id, None, {"numeros": 1})
     elif not familiar and fila is not None:
         db.delete(fila)

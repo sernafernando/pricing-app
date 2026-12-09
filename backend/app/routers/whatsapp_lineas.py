@@ -124,10 +124,26 @@ def listar_familiares(
                 ultimos4=f.ultimos4,
                 cargado_por=CargadoPorOut(nombre=f.cargado_por) if f.cargado_por else None,
                 creado_en=f.creado_en,
+                heredado=f.heredado,
             )
             for f in items
         ],
     )
+
+
+@router.post("/lineas/{phone_id}/familiares/{familiar_id}/adoptar", response_model=MarcaOut)
+def adoptar_familiar(
+    phone_id: int = Path(..., ge=1),
+    familiar_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MarcaOut:
+    """Adopt an inherited mark: the line's owner sees its chat from now on. Owner only (403); 409
+    `duenio_autoasignado` when he appointed himself."""
+    try:
+        return MarcaOut(familiar=servicio.adoptar(db, usuario, phone_id, familiar_id))
+    except ContactoError as error:
+        raise _rechazo(error) from error
 
 
 @router.delete("/lineas/{phone_id}/familiares/{familiar_id}", status_code=204)
@@ -137,7 +153,8 @@ def borrar_familiar(
     usuario: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Remove one familiar number: only the line's owner (config included: 403)."""
+    """Remove one familiar number, or release an inherited one (its chat becomes a normal chat): only the line's owner
+    (config included: 403); 409 `duenio_autoasignado` for an inherited mark when he appointed himself."""
     try:
         servicio.borrar(db, usuario, phone_id, familiar_id)
     except ContactoError as error:

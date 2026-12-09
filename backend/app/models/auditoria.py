@@ -116,6 +116,7 @@ class TipoAccion(str, enum.Enum):
     WHATSAPP_FAMILIARES_CARGADOS = "whatsapp_familiares_cargados"
     WHATSAPP_FAMILIAR_MARCADO = "whatsapp_familiar_marcado"
     WHATSAPP_FAMILIAR_BORRADO = "whatsapp_familiar_borrado"
+    WHATSAPP_FAMILIAR_ADOPTADO = "whatsapp_familiar_adoptado"
     # Pricing user <-> GBP vendedor (usuario-vendedor S1): entidad_id = the user's id, values {"sm_id": ...}
     USUARIO_VENDEDOR_VINCULADO = "usuario_vendedor_vinculado"
 
@@ -150,6 +151,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.WHATSAPP_FAMILIARES_CARGADOS: ENTIDAD_WHATSAPP_LINEA,
     TipoAccion.WHATSAPP_FAMILIAR_MARCADO: ENTIDAD_WHATSAPP_LINEA,
     TipoAccion.WHATSAPP_FAMILIAR_BORRADO: ENTIDAD_WHATSAPP_LINEA,
+    TipoAccion.WHATSAPP_FAMILIAR_ADOPTADO: ENTIDAD_WHATSAPP_LINEA,
     TipoAccion.USUARIO_VENDEDOR_VINCULADO: ENTIDAD_USUARIO,
     TipoAccion.TN_DESPUBLICAR: ENTIDAD_TN_PRODUCTO,
 }

@@ -6,6 +6,7 @@ Every write is audited without a full number. Invented numbers and names."""
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 
@@ -128,7 +129,7 @@ def test_config_preloads_an_inactive_line_and_sees_the_numbers_masked(client, db
     r = client.post(
         FAMILIARES.format(phone.id), json={"numeros": ["11 0000-0001", UNO, "123", "+54 9 11 0000-0002"]}, headers=h
     )
-    assert r.status_code == 200 and r.json() == {"agregados": 2, "ya_estaban": 1, "invalidos": 1}
+    assert r.status_code == 200 and r.json() == {"agregados": 2, "ya_estaban": 1, "invalidos": 1, "vinculados": 0}
     lista = client.get(FAMILIARES.format(phone.id), headers=h).json()
     assert lista["total"] == 2
     assert sorted((i["numero"], i["ultimos4"]) for i in lista["items"]) == [(None, "0001"), (None, "0002")]
@@ -203,10 +204,140 @@ def test_marking_a_familiar_chat_as_internal_is_409_for_its_owner(client, db, ge
     duenio, h = gente["duenio"]
     phone = _linea(db, owner=duenio.id, active=True)
     chat = _chat(db, phone, TRES)
-    db.add(WhatsappFamiliar(phone_id=phone.id, numero=TRES))
+    db.add(WhatsappFamiliar(phone_id=phone.id, numero=TRES, duenio_usuario_id=duenio.id))
     db.commit()
     r = client.post(f"/api/whatsapp/chats/{chat.id}/interno", json={}, headers=h)
     assert r.status_code == 409
     # Anyone else does not even find the chat: the route checks who may see it first.
     _, config_h = gente["config"]
     assert client.post(f"/api/whatsapp/chats/{chat.id}/interno", json={}, headers=config_h).status_code == 404
+
+
+# ---- marks bound to their owner (ecc2's finding: config could appoint himself owner and read the familiar chats)
+
+CHATS = "/api/whatsapp/chats"
+
+
+@pytest.fixture()
+def heredable(db, gente):
+    """An active line owned by the test user, with his own familiar chat (with a message) and a normal chat."""
+    from app.models.whatsapp import WhatsappMessage
+
+    duenio, _ = gente["duenio"]
+    phone = _linea(db, owner=duenio.id, active=True)
+    familiar = _chat(db, phone, UNO, contact_name="Mamá")
+    normal = _chat(db, phone, DOS)
+    db.add(
+        WhatsappMessage(
+            waha_id="false_f1", phone_id=phone.id, chat_id=familiar.id, ts=datetime.now(UTC), from_me=False, body="x"
+        )
+    )
+    marca = WhatsappFamiliar(phone_id=phone.id, numero=UNO, created_by=duenio.id, duenio_usuario_id=duenio.id)
+    db.add(marca)
+    db.commit()
+    return phone, familiar, normal, marca
+
+
+def _no_lo_ve(client, headers, chat):
+    assert client.get(f"{CHATS}/{chat.id}", headers=headers).status_code == 404
+    assert client.get(f"{CHATS}/{chat.id}/mensajes", headers=headers).status_code == 404
+    for params in ({}, {"q": "00000001"}, {"q": "Mamá"}):
+        r = client.get(CHATS, params=params, headers=headers)
+        assert r.status_code == 200 and chat.id not in [i["chat_id"] for i in r.json()["items"]], params
+    return client.get(CHATS, headers=headers).json()["conteos"]["todos"]
+
+
+def _asignar(client, headers, phone, owner):
+    r = client.patch(f"{LINEAS}/{phone.id}", json={"owner_usuario_id": owner}, headers=headers)
+    assert r.status_code == 200, r.text
+
+
+def test_config_appointing_himself_owner_never_reads_the_familiar_chats(client, db, gente, heredable):
+    phone, familiar, normal, _ = heredable
+    config, h = gente["config"]
+    _asignar(client, h, phone, config.id)
+    assert _no_lo_ve(client, h, familiar) == 1  # the counters leave it out: only the normal chat
+    assert client.get(f"{CHATS}/{normal.id}", headers=h).status_code == 200
+
+
+def test_after_an_owner_change_nobody_sees_the_inherited_chat(client, db, gente, heredable):
+    phone, familiar, _, _ = heredable
+    _, config_h = gente["config"]
+    _, b_h = gente["lector"]
+    _asignar(client, config_h, phone, gente["lector"][0].id)
+    for headers in (b_h, gente["duenio"][1], config_h):  # the new owner, the old owner, config
+        _no_lo_ve(client, headers, familiar)
+
+
+def test_a_new_owner_appointed_by_someone_else_adopts_and_sees_it(client, db, gente, heredable):
+    phone, familiar, _, marca = heredable
+    b, b_h = gente["lector"]
+    _, config_h = gente["config"]
+    _asignar(client, config_h, phone, b.id)
+    r = client.post(f"{FAMILIARES.format(phone.id)}/{marca.id}/adoptar", headers=b_h)
+    assert r.status_code == 200 and r.json() == {"familiar": True}
+    assert client.get(f"{CHATS}/{familiar.id}", headers=b_h).json()["familiar"] is True
+    _no_lo_ve(client, config_h, familiar)
+    _sin_numeros_en_auditoria(db)
+
+
+def test_a_new_owner_appointed_by_someone_else_releases_it_and_the_chat_is_normal(client, db, gente, heredable):
+    phone, familiar, _, marca = heredable
+    b, b_h = gente["lector"]
+    _, config_h = gente["config"]
+    _asignar(client, config_h, phone, b.id)
+    assert client.delete(f"{FAMILIARES.format(phone.id)}/{marca.id}", headers=b_h).status_code == 204
+    assert client.get(f"{CHATS}/{familiar.id}", headers=config_h).status_code == 200
+    _sin_numeros_en_auditoria(db)
+
+
+def test_a_self_appointed_owner_cannot_adopt_nor_release_inherited_marks(client, db, gente, heredable):
+    phone, familiar, _, marca = heredable
+    config, h = gente["config"]
+    _asignar(client, h, phone, config.id)
+    for r in (
+        client.post(f"{FAMILIARES.format(phone.id)}/{marca.id}/adoptar", headers=h),
+        client.delete(f"{FAMILIARES.format(phone.id)}/{marca.id}", headers=h),
+    ):
+        assert r.status_code == 409 and r.json()["codigo"] == "duenio_autoasignado"
+    assert db.query(WhatsappFamiliar).count() == 1
+    _no_lo_ve(client, h, familiar)
+
+
+def test_a_preload_on_a_line_without_owner_stays_hidden_even_after_config_appoints_himself(client, db, gente):
+    config, h = gente["config"]
+    phone = _linea(db, active=True)
+    chat = _chat(db, phone, UNO)
+    r = client.post(FAMILIARES.format(phone.id), json={"numeros": [UNO]}, headers=h)
+    assert r.status_code == 200 and r.json()["agregados"] == 1
+    _no_lo_ve(client, h, chat)
+    _asignar(client, h, phone, config.id)
+    _no_lo_ve(client, h, chat)
+
+
+def test_a_preload_never_stores_the_number_of_a_linked_chat(client, db, gente):
+    duenio, _ = gente["duenio"]
+    phone = _linea(db, owner=duenio.id)
+    _chat(db, phone, UNO, link_status="vinculado", cust_id=100)
+    _, h = gente["config"]
+    r = client.post(FAMILIARES.format(phone.id), json={"numeros": [UNO, DOS]}, headers=h)
+    assert r.json() == {"agregados": 1, "ya_estaban": 0, "invalidos": 0, "vinculados": 1}
+    assert [f.numero for f in db.query(WhatsappFamiliar).all()] == [DOS]
+
+
+def test_the_list_says_which_marks_are_inherited_and_shows_whole_only_the_owners_own(client, db, gente, heredable):
+    phone, _, normal, _ = heredable
+    b, b_h = gente["lector"]
+    _, config_h = gente["config"]
+    _asignar(client, config_h, phone, b.id)
+    assert client.post(MARCA.format(normal.id), headers=b_h).status_code == 200  # B's own mark
+    propia = {
+        i["ultimos4"]: (i["heredado"], i["numero"])
+        for i in client.get(FAMILIARES.format(phone.id), headers=b_h).json()["items"]
+    }
+    assert propia == {"0001": (True, None), "0002": (False, DOS)}
+    config = {
+        i["ultimos4"]: (i["heredado"], i["numero"])
+        for i in client.get(FAMILIARES.format(phone.id), headers=config_h).json()["items"]
+    }
+    assert config == {"0001": (True, None), "0002": (False, None)}
