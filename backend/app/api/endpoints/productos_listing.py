@@ -1744,10 +1744,16 @@ def listar_productos_tienda(
     # slice A scope (different query shape) — see design section 1.2.
     tienda_oficial: Optional[str] = None,
     equipo_id: Optional[int] = None,
+    # The Notebooks / PCs views list their rows from `/catalogo-equipos` and ask for those products' Tienda figures.
+    item_ids: Annotated[
+        Optional[str],
+        Query(description=f"csv of product item_ids (at most {MAX_LISTING_ITEM_IDS}): only those products"),
+    ] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
     """Endpoint específico para la página de Tienda con precio_gremio."""
+    only_item_ids = parse_listing_item_ids(item_ids)
     from app.models.markup_tienda import MarkupTiendaBrand, MarkupTiendaProducto
     from app.services.pricing_calculator import (
         limpio_web_transferencia,
@@ -1801,6 +1807,8 @@ def listar_productos_tienda(
     )
     if query is None:  # the audit filter or the PMs matched nothing
         return ProductoTiendaListResponse(total=0, page=page, page_size=page_size, productos=[])
+    if only_item_ids is not None:
+        query = query.filter(ProductoERP.item_id.in_(only_item_ids))
 
     # ── Ordenamiento ────────────────────────────────────────────────────
     # Mismo patrón que `listar_productos` (arriba en este mismo módulo):
