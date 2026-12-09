@@ -10,13 +10,13 @@ from sqlalchemy.exc import IntegrityError
 
 from tests.unit.test_migration_ml_publicaciones_pausar_perm import _run, _script, pg_schema  # noqa: F401
 
-_REVISION = "20270105_menu_personal"
+_REVISION = "20270106_menu_personal"
 TABLE = "usuario_menu_preferencias"
 
 
 def test_the_revision_is_on_the_single_line() -> None:
     script = _script()
-    assert script.get_revision(_REVISION).down_revision == "20270104_ventas_fuera_todos_vendedores"
+    assert script.get_revision(_REVISION).down_revision == "20270105_auditoria_entidad"
     heads = script.get_heads()
     assert len(heads) == 1, f"alembic forked: {heads}"
     assert any(rev.revision == _REVISION for rev in script.walk_revisions("base", heads[0]))

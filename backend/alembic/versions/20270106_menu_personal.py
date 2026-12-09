@@ -1,7 +1,7 @@
 """Personal sidebar menu: usuario_menu_preferencias
 
-Revision ID: 20270105_menu_personal
-Revises: 20270104_ventas_fuera_todos_vendedores
+Revision ID: 20270106_menu_personal
+Revises: 20270105_auditoria_entidad
 Create Date: 2026-12-09
 
 - `usuario_menu_preferencias`: one row per user (removed with the user) with the sidebar entries the user hid
@@ -15,8 +15,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "20270105_menu_personal"
-down_revision: Union[str, None] = "20270104_ventas_fuera_todos_vendedores"
+revision: str = "20270106_menu_personal"
+down_revision: Union[str, None] = "20270105_auditoria_entidad"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
