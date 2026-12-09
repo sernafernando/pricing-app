@@ -19,6 +19,8 @@ Muestra tu calendario de Odoo dentro de Pricing: reuniones, visitas y llamadas. 
 
 La dirección de la página guarda la vista y el día, así que podés compartir el enlace.
 
+Desde la campana de notificaciones, un aviso de evento ("En 15 min: …", "Te invitaron: …") abre el calendario en el día del evento, con el evento abierto. Si el evento ya no existe o no lo podés ver, arriba aparece **No se pudo abrir el evento:** con el motivo.
+
 ## Eventos de otras personas
 
 Los eventos que organiza otra persona aparecen en gris y se abren solo para mirar: dice quién lo organiza y no se pueden cambiar, mover ni borrar. Al abrir un evento con invitados ves la respuesta de cada uno: **Va**, **No va**, **Tal vez** o **Sin responder**.

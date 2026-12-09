@@ -7,7 +7,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import EventoModal from '../components/odooCalendario/EventoModal';
 import { VistaMes, VistaTiempo } from '../components/odooCalendario/Vistas';
 import { motivo } from '../components/odooCalendario/errores';
-import { diasDeVista, hoy as hoyBA, moverEvento, paso, rango, titulo } from '../components/odooCalendario/fechas';
+import { diasDelEvento, diasDeVista, hoy as hoyBA, moverEvento, paso, rango, titulo } from '../components/odooCalendario/fechas';
 import styles from '../components/odooCalendario/Calendario.module.css';
 
 const VISTAS = [
@@ -63,6 +63,35 @@ export default function OdooCalendario() {
       .then(({ data }) => setPersonas(data))
       .catch(() => setPersonas([]));
   }, []);
+
+  // A bell link (`?evento=<id>`, study §9.5): open that event on its day, then drop the parameter so a reload or a
+  // shared link of the page does not reopen it.
+  const eventoPedido = params.get('evento');
+  useEffect(() => {
+    if (!eventoPedido) return;
+    // One address change per outcome: setParams' updater sees this render's params, so two calls would undo each other.
+    const sinEvento = (fecha) => {
+      const siguiente = new URLSearchParams(params);
+      siguiente.delete('evento');
+      if (fecha) siguiente.set('fecha', fecha);
+      setParams(siguiente, { replace: true });
+    };
+    if (!/^\d+$/.test(eventoPedido)) {
+      sinEvento();
+      return;
+    }
+    api
+      .get(`/odoo/calendario/eventos/${eventoPedido}`)
+      .then(({ data }) => {
+        sinEvento(diasDelEvento(data).desde);
+        setModal({ evento: data });
+      })
+      .catch((e) => {
+        sinEvento();
+        setAviso(`No se pudo abrir el evento: ${motivo(e, 'Odoo no lo devolvió.')}`);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventoPedido]);
 
   useEffect(() => {
     let vigente = true;

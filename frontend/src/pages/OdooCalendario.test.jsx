@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import OdooCalendario from './OdooCalendario';
 
@@ -77,13 +77,21 @@ function respuestas() {
   });
 }
 const pedidosEventos = () => api.get.mock.calls.filter(([url]) => url === '/odoo/calendario/eventos').map(([, c]) => c.params);
-const falla = (status, detail) => Object.assign(new Error(String(status)), { response: { status, data: { detail } } });
+// The app-wide handler's shape for 403/404/422/503 (study §8.3, corrected 16:35).
+const falla = (status, message) =>
+  Object.assign(new Error(String(status)), { response: { status, data: { error: { code: `http_${status}`, message } } } });
+
+function Donde() {
+  const { search } = useLocation();
+  return <output aria-label="Ruta">{search}</output>;
+}
 
 async function abrir(query = 'fecha=2026-12-09&vista=semana') {
   const user = userEvent.setup();
   render(
     <MemoryRouter initialEntries={[`/calendario?${query}`]}>
       <OdooCalendario />
+      <Donde />
     </MemoryRouter>,
   );
   await waitFor(() => expect(pedidosEventos().length).toBeGreaterThan(0));
@@ -282,6 +290,36 @@ describe('OdooCalendario', () => {
     await abrir();
     expect(screen.queryByRole('button', { name: /Equipo/ })).not.toBeInTheDocument();
     expect(pedidosEventos().every((p) => p.usuarios === undefined)).toBe(true);
+  });
+
+  it('?evento= (bell link) opens that event on its day and drops the parameter', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/odoo/calendario/eventos/1') return Promise.resolve({ data: VISITA });
+      if (url === '/odoo/calendario/eventos') return Promise.resolve({ data: eventos });
+      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+      return Promise.reject(new Error(url));
+    });
+    await abrir('fecha=2026-11-02&vista=mes&evento=1');
+    const modal = await dialogo('Editar evento');
+    expect(within(modal).getByLabelText('Nombre')).toHaveValue('Visita Quiroga');
+    expect(await screen.findByRole('heading', { name: 'Diciembre de 2026' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(pedidosEventos().at(-1)).toEqual({ desde: '2026-11-30T00:00:00-03:00', hasta: '2027-01-04T00:00:00-03:00' }),
+    );
+    expect(screen.getByRole('status', { name: 'Ruta' })).not.toHaveTextContent('evento=');
+  });
+
+  it('?evento= of an event that is gone says so and stays on the calendar', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/odoo/calendario/eventos/9') return Promise.reject(falla(404, 'El evento no existe o no lo podés ver.'));
+      if (url === '/odoo/calendario/eventos') return Promise.resolve({ data: eventos });
+      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+      return Promise.reject(new Error(url));
+    });
+    await abrir('fecha=2026-12-09&vista=semana&evento=9');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo abrir el evento: El evento no existe o no lo podés ver.');
+    sinDialogo();
+    expect(screen.getByRole('heading', { name: '7 al 13 de diciembre de 2026' })).toBeInTheDocument();
   });
 
   it('says why when the events cannot be read', async () => {
