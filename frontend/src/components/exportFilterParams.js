@@ -2,6 +2,31 @@
 // so react-refresh only sees component exports there (same reason as
 // `promociones/treeNodeUtils.js`).
 
+export const INGRESO_TIPOS = ['nuevos', 'reingresos'];
+export const INGRESO_DIAS_DEFAULT = 7;
+export const INGRESO_DIAS_OPCIONES = [7, 15, 30, 60, 90];
+
+/** The period choices, plus `actual` when a link brought another one (so the select still shows it). */
+export const opcionesIngresoDias = (actual) =>
+  [...new Set([...INGRESO_DIAS_OPCIONES, Number(actual) || INGRESO_DIAS_DEFAULT])].sort((a, b) => a - b);
+
+/** A period read from a URL or a preset: an integer of 1..365 days, else the default 7. */
+export const leerIngresoDias = (value) => {
+  const dias = Number(value);
+  return Number.isInteger(dias) && dias >= 1 && dias <= 365 ? dias : INGRESO_DIAS_DEFAULT;
+};
+
+/**
+ * The "Ingresos" filter (D3d) as the backend takes it: `ingreso` (`nuevos` = first stock ever arrived in the period,
+ * `reingresos` = back from 0 in the period) and `ingreso_dias`, sent only when it is not the backend's default 7.
+ * The period alone is no filter.
+ */
+export const ingresoParams = (filtroIngreso, ingresoDias) => {
+  if (!INGRESO_TIPOS.includes(filtroIngreso)) return {};
+  const dias = Number(ingresoDias);
+  return dias && dias !== INGRESO_DIAS_DEFAULT ? { ingreso: filtroIngreso, ingreso_dias: dias } : { ingreso: filtroIngreso };
+};
+
 /**
  * Cross-DB filters (promos, wholesale tiers) travel with the rest: the export
  * must cover the SAME set the listing shows, and the backend already folds
@@ -48,6 +73,9 @@ export const buildFilterQueryString = (filtrosActivos) => {
   if (filtrosActivos.filtroEstadoMLA === 'activa') params += `&estado_mla=activa`;
   if (filtrosActivos.filtroEstadoMLA === 'pausada') params += `&estado_mla=pausada`;
   if (filtrosActivos.filtroNuevos === 'ultimos_7_dias') params += `&nuevos_ultimos_7_dias=true`;
+  for (const [key, value] of Object.entries(ingresoParams(filtrosActivos.filtroIngreso, filtrosActivos.ingresoDias))) {
+    params += `&${key}=${value}`;
+  }
   if (filtrosActivos.filtroTiendaOficial) params += `&tienda_oficial=${filtrosActivos.filtroTiendaOficial}`;
   // Sin equipo_id el backend resuelve la capa global y `colores` filtraría sobre
   // una capa distinta a la de la vista (ver resolver_layer_activo en el backend).
