@@ -12,6 +12,7 @@ import { EDITS_VACIOS, bodySpecs, completos, contarCambios, patchMaestro } from 
 import FichaGeneral from './FichaGeneral';
 import FichaSpecs from './FichaSpecs';
 import MercadoProducto from '../mercado/MercadoProducto';
+import { productoDelMaestro } from '../mercado/mercadoFormato';
 import { flechasTabs } from './tabs';
 import m from './maestro.module.css';
 import f from './Ficha.module.css';
@@ -295,14 +296,7 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
 
       <div role="tabpanel" id={panelId} aria-labelledby={enSpecs ? tabSpecsId : enMercado ? tabMercadoId : tabGeneralId}>
         {enMercado ? (
-          <MercadoProducto
-            ean={maestro.campos.ean?.valor || maestro.codigo}
-            modelo={maestro.campos.codigo_fabricante?.valor}
-            nombre={maestro.campos.nombre?.valor}
-            marca={maestro.campos.marca_id?.nombre}
-            stock={maestro.lectura.stock}
-            precioLista={maestro.lectura.precio_lista_ml}
-          />
+          <MercadoProducto {...productoDelMaestro(maestro)} />
         ) : enSpecs ? (
           <FichaSpecs
             specs={specs}
