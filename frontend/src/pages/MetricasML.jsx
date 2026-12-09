@@ -46,7 +46,8 @@ import { PAGE_SIZE_OPTIONS } from './ventasMlTableHelpers';
 import { adsRequestParams } from '../utils/metricasMlAds';
 import { TP_SOLO_DIMENSION, tpErrorMessage, tpRequestParams, tpSoloSortKey } from '../utils/metricasMlTp';
 import { isTpSolo } from '../components/ventasMl/tpMode';
-import { COLUMN_GROUPS, DIMENSION_OPTIONS, MARGIN_COLUMNS, buildBoardColumns } from '../components/metricasMl/metricasMlColumns';
+import { COLUMN_GROUPS, DIMENSION_OPTIONS, MARGIN_COLUMNS, ROTACION_OCULTAS, buildBoardColumns } from '../components/metricasMl/metricasMlColumns';
+import useBoardRotacion from '../components/metricasMl/useBoardRotacion';
 import { buildStoreChips } from '../constants/tiendasOficiales';
 import { useTiendasOficiales } from '../hooks/useTiendasOficiales';
 import { buildMetricasMLParams } from '../utils/metricasMlParams';
@@ -821,7 +822,7 @@ export default function MetricasML() {
     () => boardColumns.map((col) => ({ ...col, group: GROUP_LABELS.get(col.group) ?? null })),
     [boardColumns],
   );
-  const columnLayout = layoutView(layoutStore, pickerColumns);
+  const columnLayout = layoutView(layoutStore, pickerColumns, ROTACION_OCULTAS);
   const visibleColumns = columnLayout.arrange(boardColumns);
 
   const facets = board?.facets;
@@ -856,6 +857,12 @@ export default function MetricasML() {
   const shownBoard = useMemo(() => ivaView(board, sinIva), [board, sinIva]);
   const shownSubRows = useMemo(() => ivaSubRows(subRows, sinIva), [subRows, sinIva]);
   const rows = shownBoard?.rows || [];
+  // The Auditoría de stock's Cobertura and Veces (metricas-rotacion L1): read only while one of them is shown.
+  const rotacion = useBoardRotacion(
+    rows,
+    subRows,
+    visibleColumns.some((col) => col.id === 'cobertura' || col.id === 'rotacion'),
+  );
   const total = board?.total ?? 0;
   const freshness = timeAgo(board?.refreshed_at);
   // Todo and Por fuera also say when the last PDF came in (`kpis.fuera.ultimo_pdf`, C3).
@@ -1459,6 +1466,7 @@ export default function MetricasML() {
             scrollerRef={tableScrollerRef}
             columnWidths={columnLayout.widths}
             onColumnResize={columnLayout.resize}
+            rotacion={rotacion}
           />
         </div>
         {allRows && moreError && (

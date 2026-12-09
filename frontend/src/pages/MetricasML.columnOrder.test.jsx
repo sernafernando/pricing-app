@@ -97,7 +97,8 @@ describe('MetricasML column order (L75)', () => {
     await waitFor(() => expect(before('stock', 'units')).toBe(true));
     expect(leaves().slice(0, 4)).toEqual(['producto', 'last_sale', 'ageing', 'stock']);
     expect(groups().slice(0, 3)).toEqual(['Producto', 'Rotación', 'Ventas (unidades)']);
-    await waitFor(() => expect(lastOrder()?.slice(0, 5)).toEqual(['producto', 'last_sale', 'ageing', 'stock', 'units']), {
+    // The saved order also keeps the group's hidden columns (Cobertura, Veces) in their place.
+    await waitFor(() => expect(lastOrder()?.slice(0, 7)).toEqual(['producto', 'last_sale', 'ageing', 'stock', 'cobertura', 'rotacion', 'units']), {
       timeout: 2000,
     });
   });

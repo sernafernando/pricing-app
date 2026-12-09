@@ -25,6 +25,8 @@ import { useVirtualRows } from '../kit/useVirtualRows';
 import { ResizeGrip } from '../kit/TableShell';
 import CostoSiCell from '../CostoSiCell';
 import { formatAmount } from '../../utils/ventasMlFormat';
+import { CoverageCell, RotationCell } from '../publicacionesMl/auditoria/rotationCells';
+import { productoDeFila } from './useBoardRotacion';
 import styles from './BoardTable.module.css';
 
 const rowKey = (row) => row.key;
@@ -498,6 +500,15 @@ function renderCell(colId, row, ctx) {
     case 'stock':
       // `productos_erp.stock` of the row's product; "—" when the ERP has none.
       return <StockCell value={row.stock} />;
+    // The Auditoría de stock's own figures of the row's product (metricas-rotacion L1); "—" for a group row, "sin
+    // producto", or a product without figures (not read yet, a kit, a failed read).
+    case 'cobertura':
+    case 'rotacion': {
+      const id = productoDeFila(row);
+      const ventas = id == null ? null : ctx.rotacion?.get(id);
+      if (!ventas) return <span className={styles.placeholder}>—</span>;
+      return colId === 'cobertura' ? <CoverageCell ventas={ventas} /> : <RotationCell ventas={ventas} />;
+    }
     // Sell out (Costo SI T3 D1: the cost is costo SI, the sell out is added to the profit): null (dashes) when
     // the backend sends none, never a made-up zero. A figure that does not apply to the row (no sold line with a
     // sell out) is left empty so it does not add noise.
@@ -550,6 +561,8 @@ const NUMERIC = new Set([
   'markup_range',
   'ageing',
   'stock',
+  'cobertura',
+  'rotacion',
 ]);
 const CENTERED = new Set(['units_trend', 'markup_trend']);
 
@@ -583,6 +596,7 @@ export default function BoardTable({
   scrollerRef,
   columnWidths = {},
   onColumnResize,
+  rotacion,
 }) {
   // "Todos" (filas-sin-limite S3): past `virtualizeFrom` rows only the rows in view are in the DOM, each board row
   // with what it opened into in its own measured `<tbody>`. With `scrollerRef` (the page's `.tableScroll`) the
@@ -603,7 +617,7 @@ export default function BoardTable({
     const lastId = group.columns.at(-1).id;
     edges.set(lastId, { ...(edges.get(lastId) || {}), end: true, soon: group.soon });
   }
-  const ctxBase = { groupBy, canSeeMargin, now };
+  const ctxBase = { groupBy, canSeeMargin, now, rotacion };
   // A width the user gave a column (L60, px) holds every cell of it, over the CSS widths; without one the column
   // keeps its own. `columns[].resizable` columns get the header grip (`onColumnResize(id, px | null)`).
   const sizeOf = (colId) => {
