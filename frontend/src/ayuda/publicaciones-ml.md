@@ -86,6 +86,8 @@ Stock: el grupo **Stock** tiene tres columnas, **ERP** (el stock del producto vi
 
 Un stock ERP en 0 (o menos) se ve en rojo; al pasar el mouse dice "Sin stock ERP".
 
+En la vista **Producto**, junto al stock **ERP**, un producto con una orden de compra abierta muestra un recuadro verde **+N en OC**: las N unidades que todavía faltan entrar por esa orden. El número de stock no cambia (no las suma); al pasar el mouse dice «N unidades pendientes de ingresar por orden de compra abierta». Sirve para saber si algo que está en 0 va a ingresar.
+
 **Ingresos** (en **Presencia**) muestra lo que entró al depósito en los últimos días: **Nuevos ingresos** son los productos cuyo primer stock de la historia llegó en ese período; **Reingresos** son los productos que estaban en 0 y volvieron a tener stock en ese período. El período se elige en **Período de ingresos** (7, 15, 30, 60 o 90 días; 7 de entrada). Se combina con los demás filtros, queda en el enlace de la página y lo borra **Limpiar presencia** (o su chip, **Ingresos: … (N días)**); **Exportar** y los cálculos masivos trabajan sobre los mismos productos. Los combos no aparecen en este filtro porque no tienen movimientos propios en el ERP.
 
 **Altas en el ERP** (antes **Productos Nuevos**) es otro filtro: los productos dados de alta en el ERP en los últimos 7 días, tengan stock o no. La tarjeta **Altas (7 días)** (antes **Nuevos (7 días)**) cuenta esos mismos productos.

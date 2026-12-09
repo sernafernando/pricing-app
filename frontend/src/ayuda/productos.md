@@ -36,6 +36,8 @@ Los markups (**Clásica**, **Rebate**, **Oferta**, **Web Transf.**, cuotas y **P
 
 En vista Normal también se ven **Precio Rebate**, **Mejor Oferta** y **Web Transf.**
 
+Junto al stock, un producto con una orden de compra abierta muestra un recuadro verde **+N en OC**: las N unidades que todavía faltan entrar por esa orden. El número de stock no cambia (no las suma); al pasar el mouse dice «N unidades pendientes de ingresar por orden de compra abierta». Sirve para saber si algo que está en 0 va a ingresar.
+
 Filtros avanzados (panel **Filtros Avanzados**): presencia (Rebate, Mejor Oferta, Web Transferencia, Tienda Nube, Out of Cards), markup (Clásica, Rebate, Oferta, Web Transf.), estado (MercadoLibre, Estado MLA, Promos, precios mayoristas, Altas en el ERP, Ingresos, Tienda Oficial) y marcado por color.
 
 **Ingresos** (en **Filtros Avanzados**) muestra lo que entró al depósito en los últimos días: **Nuevos ingresos** son los productos cuyo primer stock de la historia llegó en ese período; **Reingresos** son los productos que estaban en 0 y volvieron a tener stock en ese período. El período se elige en **Período de ingresos** (7, 15, 30, 60 o 90 días; 7 de entrada). Se combina con los demás filtros, queda en el enlace de la página y lo borra **Limpiar**; **Exportar** y los cálculos masivos trabajan sobre los mismos productos. Los combos no aparecen en este filtro porque no tienen movimientos propios en el ERP.
