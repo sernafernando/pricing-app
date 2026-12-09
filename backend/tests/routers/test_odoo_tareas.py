@@ -166,6 +166,7 @@ ENDPOINTS: list[tuple[str, str, dict]] = [
     ("POST", "", {"json": {"proyecto_id": 3, "nombre": "x"}}),
     ("PATCH", "/9", {"json": {"nombre": "y"}}),
     ("POST", "/9/mover", {"json": {"etapa_id": 11}}),
+    ("GET", "/9", {}),
 ]
 
 
@@ -340,6 +341,34 @@ class TestLeer:
 
         assert odoo.llamadas
         assert "pricing" not in json.dumps([c[4:] for c in odoo.llamadas])
+
+
+class TestObtener:
+    """`GET /{id}` (study §9.5): one task's §8.4 row, for a bell notice's link."""
+
+    def test_one_task_by_id_reads_only_that_task_and_returns_its_row(self, client, yo, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(client, "GET", yo, "/9")
+
+        assert respuesta.status_code == 200
+        assert odoo.de("project.task", "search_read") == [
+            (41, KEY_A, "project.task", "search_read", [[["id", "=", 9]]], {"fields": CAMPOS, "limit": 1})
+        ]
+        fila = respuesta.json()
+        assert (fila["id"], fila["nombre"], fila["etapa_id"], fila["proyecto"]) == (
+            9,
+            "Cotizar",
+            11,
+            {"id": 3, "nombre": "Ventas"},
+        )
+        assert fila["asignados"] == [{"usuario_id": yo.id, "nombre": None}, {"usuario_id": None, "nombre": "Externo"}]
+
+    def test_a_task_gone_or_not_visible_is_404(self, client, yo, odoo: FakeOdoo) -> None:
+        odoo.resultados[("project.task", "search_read")] = []
+
+        respuesta = _llamar(client, "GET", yo, "/9")
+
+        assert respuesta.status_code == 404
+        assert respuesta.json()["error"]["message"] == "No existe en Odoo o no lo podés ver."
 
 
 class TestEscribir:

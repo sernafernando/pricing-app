@@ -104,7 +104,7 @@ class TestFamiliaFilter:
 
         assert r.status_code == 200
         body = r.json()
-        assert body["no_leidas_por_familia"] == {"compras": 1, "markup": 150, "tecnicas": 1, "otras": 1}
+        assert body["no_leidas_por_familia"] == {"compras": 1, "markup": 150, "tecnicas": 1, "otras": 1, "agenda": 0}
         assert body["no_leidas"] == 153
         assert body["por_tipo"]["markup_bajo"] == 150
 

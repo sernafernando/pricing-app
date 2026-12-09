@@ -64,6 +64,18 @@ def mis_tareas(
         return servicio.mis_tareas(db, cliente, cust_id)
 
 
+@router.get("/{tarea_id}", response_model=TareaOut)
+def obtener_tarea(
+    tarea_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+    cliente: OdooCliente = Depends(get_odoo_cliente),
+) -> TareaOut:
+    """One task (a bell notice's link); 404 when it is gone or the person may not see it."""
+    with _errores_odoo():
+        return servicio.obtener_tarea(db, cliente, tarea_id)
+
+
 @router.post("", response_model=TareaOut, status_code=status.HTTP_201_CREATED)
 def crear_tarea(
     datos: TareaCrear,
