@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Columns3, IdCard, MessageCircle, X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
+import { pedirChats } from './clientesChats';
 import TableShell from '../kit/TableShell';
 import ClienteContacto from './ClienteContacto';
 import ClienteLlamadas from './ClienteLlamadas';
@@ -15,7 +16,6 @@ import styles from './ClientesResumen.module.css';
 
 const URL = '/ml-metricas/board/clientes';
 const COMPRAS_URL = '/ml-metricas/board/clientes/compras';
-const CHATS_URL = '/whatsapp/chats/de-clientes';
 const INT_FORMAT = new Intl.NumberFormat('es-AR');
 const DAYS_FORMAT = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
 const DATE = { day: '2-digit', month: '2-digit', year: 'numeric' };
@@ -432,6 +432,7 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
   const verChats = tienePermiso('whatsapp.ver');
   // `{cust_id: chat_id}`: each customer's newest WhatsApp chat the user may read (L2); only with `whatsapp.ver`.
   const [chats, setChats] = useState({});
+  const [chatsError, setChatsError] = useState(false);
   const custIds = data ? [...new Set(data.rows.map((row) => custId(row.codigo)).filter(Boolean))].join(',') : '';
 
   useEffect(() => {
@@ -449,12 +450,12 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
   useEffect(() => {
     let vigente = true;
     setChats({});
+    setChatsError(false);
     if (verChats && custIds) {
-      api
-        .post(CHATS_URL, { cust_ids: custIds.split(',').map(Number) })
-        .then(({ data: body }) => vigente && setChats(body.chats ?? {}))
-        // Without the chats the ranking still works: the rows just carry no WhatsApp link.
-        .catch(() => {});
+      pedirChats(custIds.split(',').map(Number))
+        .then((encontrados) => vigente && setChats(encontrados))
+        // The ranking still works without them; a quiet note says why the WhatsApp icons are missing.
+        .catch(() => vigente && setChatsError(true));
     }
     return () => {
       vigente = false;
@@ -525,6 +526,11 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
           </span>
           <span>{`${formatUnits(unidades)} unidades`}</span>
           {cf > 0 && <span className={styles.secondary}>{`Además ${INT_FORMAT.format(cf)} comprobantes a consumidor final (no son clientes)`}</span>}
+          {chatsError && (
+            <span role="status" className={styles.secondary}>
+              No se pudieron cargar los chats de WhatsApp: los clientes se ven sin su ícono.
+            </span>
+          )}
         </section>
         <div className={styles.acciones}>
           <label className={styles.mios} title="Los clientes cuyo vendedor es el vendedor de GBP vinculado a tu usuario">

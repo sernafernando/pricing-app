@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../../services/api';
 import ClientesResumen from './ClientesResumen';
+import { pedirChats } from './clientesChats';
 
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 const perms = vi.hoisted(() => ({ granted: [] }));
@@ -389,6 +390,29 @@ describe('ClientesResumen', () => {
     // Following the link does not open the row's detail.
     await user.click(link);
     expect(screen.queryByRole('region', { name: 'Cliente CLIENTE A' })).toBeNull();
+  });
+
+  // Verify advisory A1: a long period can have more customers than one request takes (5000).
+  it('asks the chats in batches and merges them', async () => {
+    api.post
+      .mockResolvedValueOnce({ data: { chats: { 1: 11, 3: 13 } } })
+      .mockResolvedValueOnce({ data: { chats: { 5: 15 } } })
+      .mockResolvedValueOnce({ data: { chats: {} } });
+    expect(await pedirChats([1, 2, 3, 4, 5, 6, 7], 3)).toEqual({ 1: 11, 3: 13, 5: 15 });
+    expect(api.post.mock.calls).toEqual([
+      ['/whatsapp/chats/de-clientes', { cust_ids: [1, 2, 3] }],
+      ['/whatsapp/chats/de-clientes', { cust_ids: [4, 5, 6] }],
+      ['/whatsapp/chats/de-clientes', { cust_ids: [7] }],
+    ]);
+  });
+
+  it('says so, discreetly, when the WhatsApp chats could not be loaded; the ranking still shows', async () => {
+    perms.granted = ['whatsapp.ver'];
+    api.post.mockRejectedValue(new Error('boom'));
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+    expect(await screen.findByRole('status')).toHaveTextContent('No se pudieron cargar los chats de WhatsApp');
+    expect(screen.getByRole('table', { name: 'Clientes' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /WhatsApp de/ })).toBeNull();
   });
 
   it('without whatsapp.ver it never asks for chats nor shows the icon', async () => {

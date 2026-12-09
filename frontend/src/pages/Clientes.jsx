@@ -20,6 +20,10 @@ import api from '../services/api';
 import ModalDetalleCliente from '../components/ModalDetalleCliente';
 import SearchInput from '../components/SearchInput';
 
+// A customer's ficha (the detail modal's data), for a row click and for a `?cliente=` link alike.
+const obtenerCliente = (custId, compId) =>
+  api.get(`/clientes/${custId}?comp_id=${compId}`).then(({ data }) => data);
+
 export default function Clientes() {
   const [clientes, setClientes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -96,7 +100,15 @@ export default function Clientes() {
 
   useEffect(() => {
     if (clienteLink === null) return;
-    if (/^\d+$/.test(clienteLink)) handleVerDetalle({ cust_id: Number(clienteLink), comp_id: 1 });
+    if (/^\d+$/.test(clienteLink)) {
+      // Not cancelled when the link leaves the address below: that change is this same arrival.
+      obtenerCliente(Number(clienteLink), 1)
+        .then((cliente) => {
+          setClienteSeleccionado(cliente);
+          setMostrarModalDetalle(true);
+        })
+        .catch(() => setError('Error al cargar detalle del cliente'));
+    }
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -105,7 +117,6 @@ export default function Clientes() {
       },
       { replace: true },
     );
-    // Open only when a link arrives (handleVerDetalle is recreated every render).
   }, [clienteLink, setSearchParams]);
 
   // Cargar clientes cuando cambian los filtros
@@ -274,10 +285,7 @@ export default function Clientes() {
 
   const handleVerDetalle = async (cliente) => {
     try {
-      const response = await api.get(
-        `/clientes/${cliente.cust_id}?comp_id=${cliente.comp_id}`
-      );
-      setClienteSeleccionado(response.data);
+      setClienteSeleccionado(await obtenerCliente(cliente.cust_id, cliente.comp_id));
       setMostrarModalDetalle(true);
     } catch {
       setError('Error al cargar detalle del cliente');
