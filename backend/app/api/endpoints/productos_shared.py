@@ -252,6 +252,80 @@ class ProductoTiendaListResponse(BaseModel):
     productos: List[ProductoTiendaResponse]
 
 
+def aplicar_busqueda_productos(query: Query, search: Optional[str]) -> Query:
+    """Aplica el texto de búsqueda sobre ProductoERP (descripcion, marca, codigo); lo usan los exports y la búsqueda
+    de productos de RMA.
+
+    Operadores (los del listado de productos, salvo `mla:` y `promo:`, que no aplica):
+      - `*valor`       → termina en `valor`
+      - `valor*`       → comienza con `valor`
+      - `campo:valor`  → match sobre `ean`/`codigo`/`marca` (exacto) o `desc`/`descripcion` (normalizado)
+      - texto plano    → contiene (normalizado: sin guiones ni espacios, case-insensitive)
+
+    Retorna el query con el filtro aplicado, o el query original si `search` es vacío.
+    """
+    from sqlalchemy import func
+
+    from app.models.producto import ProductoERP
+
+    if not search:
+        return query
+
+    search_filter = None
+
+    if ":" in search and not search.startswith("*") and not search.endswith("*"):
+        parts = search.split(":", 1)
+        if len(parts) == 2:
+            field, value = parts[0].strip().lower(), parts[1].strip()
+            if field in ("ean", "codigo"):
+                search_filter = and_(
+                    ProductoERP.codigo.isnot(None),
+                    ProductoERP.codigo != "",
+                    func.upper(ProductoERP.codigo) == value.upper(),
+                )
+            elif field == "marca":
+                search_filter = and_(
+                    ProductoERP.marca.isnot(None),
+                    ProductoERP.marca != "",
+                    func.upper(ProductoERP.marca) == value.upper(),
+                )
+            elif field in ("desc", "descripcion"):
+                value_normalized = value.replace("-", "").replace(" ", "").upper()
+                search_filter = and_(
+                    ProductoERP.descripcion.isnot(None),
+                    func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
+                        f"%{value_normalized}%"
+                    ),
+                )
+    elif search.startswith("*") and not search.endswith("*"):
+        value = search[1:].upper()
+        search_filter = or_(
+            and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"%{value}")),
+            and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"%{value}")),
+            and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"%{value}")),
+        )
+    elif search.endswith("*") and not search.startswith("*"):
+        value = search[:-1].upper()
+        search_filter = or_(
+            and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"{value}%")),
+            and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"{value}%")),
+            and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"{value}%")),
+        )
+    else:
+        search_normalized = search.replace("-", "").replace(" ", "").upper()
+        search_filter = or_(
+            func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
+                f"%{search_normalized}%"
+            ),
+            func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(f"%{search_normalized}%"),
+            func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+        )
+
+    if search_filter is not None:
+        query = query.filter(search_filter)
+    return query
+
+
 # =============================================================================
 # SHARED PRICING HELPERS
 # =============================================================================
