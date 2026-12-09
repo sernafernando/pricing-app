@@ -74,6 +74,19 @@ El markup de **Web Transf.** se calcula en el momento con el dólar, el % de var
 
 Filtros avanzados: presencia (Rebate, Mejor Oferta, Web Transferencia, Tienda Nube, Out of Cards), markup y estado. Filtro de auditoría por usuario, tipo y rango de fechas.
 
+## Notebooks y PCs
+
+En la vista nueva (**Probar vista nueva**), el selector **Todos / Notebooks / PCs**, al lado de **Mostrar**, cambia el catálogo:
+
+- **Notebooks** muestra una fila por **modelo base**: la notebook sobre la que se arman las variantes en el ERP. El botón con la flecha y un número, en la celda del código, abre sus **variantes**: los combos armados sobre ella, por ejemplo con más memoria, otro disco o Windows. Una variante armada sobre otra variante queda bajo la misma notebook base.
+- **PCs** muestra cada PC en una fila, aunque esté armada como combo de componentes.
+- Después de la descripción hay **una columna por característica**, agrupadas por componente: **Procesador** (marca, línea, modelo), **Memoria**, **Pantalla** (solo notebooks), **Almacenamiento**, **Sistema operativo**, **Placa de video** y, en las PCs, **Gabinete**, **Fuente**, **Mother** y **Refrigeración**. Se cargan en la ficha del producto.
+- En una variante, lo que cambia respecto de su modelo base se ve **resaltado**; lo que es igual aparece más tenue.
+- Los precios, el **c/ SO**, los costos y el panel del producto (con sus **Publicaciones ML**) son los de siempre de Tienda, con los mismos permisos. Un clic en una fila, sea base o variante, abre su panel.
+- **Filtros**: **Con stock** y un botón por componente. Cada botón abre sus campos en cascada: por ejemplo, Procesador muestra Marca, Línea y Modelo. Cada opción dice cuántos productos la tienen con los demás filtros puestos. Si elegís **Intel**, en Modelo quedan solo los modelos Intel. Podés tildar varios valores del mismo campo (Intel y AMD); filtros de campos distintos se suman (Intel y 16 GB). **Limpiar filtros** los saca todos. La búsqueda de arriba también filtra.
+- Un modelo aparece si él o alguna de sus variantes cumple la búsqueda y los filtros; en ese caso su spoiler se abre solo y muestra las variantes. Se pagina por modelos, de a 20.
+- **Todos** vuelve al listado de siempre, con todos sus filtros.
+
 ## Web Transferencia sigue a la clásica
 
 El precio **Web Transf.** se calcula para ganar el markup de la clásica **más** el adicional del producto (el «+n %»). Si la clásica gana 5 % y el adicional es +15 %, la web transferencia gana 20 %. El markup de la clásica es el de hoy: su precio sobre el **costo SI** al dólar del día.

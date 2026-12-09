@@ -18,6 +18,7 @@ import { layoutView, useLayoutStore } from '../../hooks/useColumnLayout';
 import useRowDensity from '../../hooks/useRowDensity';
 import { normalizeTiendaPresetParams } from '../../hooks/useTiendaFilters';
 import { buildTiendaColumns, columnasNavegablesDe } from './tiendaColumns';
+import { columnasDeSpecs, conSpoiler } from './catalogoEquipos';
 import { tonoDeFila } from './tiendaCellUtils';
 import TiendaTarjetas from './TiendaTarjetas';
 import styles from './TiendaTabla.module.css';
@@ -38,6 +39,24 @@ function sortDeOrden(ordenColumnas) {
   const keys = ordenColumnas.map((o) => ({ key: o.columna, dir: o.direccion }));
   return { ...keys[0], keys };
 }
+
+/**
+ * The Notebooks / PCs views (catalogo-notebooks-pcs L3): the spec columns right after Descripción (or after the first
+ * column when it is hidden), the item base's spoiler in the Código cell, and no header sort (the rows keep the
+ * catalog's base -> variants order). The column picker keeps deciding the Tienda columns; the specs are always shown.
+ */
+function conEquipos(columnas, equipos) {
+  const specs = columnasDeSpecs(equipos.columnas);
+  const tienda = columnas.map((c) => ({
+    ...(c.key === 'codigo' ? conSpoiler(c, equipos.onAlternar) : c),
+    sortable: false,
+  }));
+  const despues = Math.max(tienda.findIndex((c) => c.key === 'descripcion'), 0) + 1;
+  return [...tienda.slice(0, despues), ...specs, ...tienda.slice(despues)];
+}
+
+/** A variant row sits one level under its base. */
+const profundidadEquipo = (fila) => (fila._equipo && !fila._equipo.esBase ? 1 : 0);
 
 /**
  * A click on a row opens its panel, except on a price cell: there the click is the price's (its inline editor, as in
@@ -70,6 +89,8 @@ function abrirFila(producto, event, onAbrirFila) {
  * @param {boolean} [props.telefono] A phone (S13): simple cards (`TiendaTarjetas`) instead of the table; the panel
  *   takes the whole screen (SplitPanelLayout). Presets still set the page's filters; the picker's shown columns
  *   decide which prices a card shows.
+ * @param {{columnas: Array<object>, onAlternar: (itemId: number) => void}} [props.equipos] The Notebooks / PCs view
+ *   is on: `productos` are its rows (`filasDeEquipos`), `columnas` its spec columns (`GET /catalogo-equipos`).
  *
  * The layout gets no `onClose`: Esc on the panel belongs to Tienda's keyboard hook alone (`useTiendaKeyboard`), which
  * knows the cell editors, the navigation and the page's modals. Two window listeners closing it would make one key's
@@ -78,6 +99,7 @@ function abrirFila(producto, event, onAbrirFila) {
 export default function TiendaTabla({
   productos, loading, ordenColumnas, onOrdenar, ctx, presetParams, aplicarPresetParams, puedeCompartirPresets,
   onColumnasNavegables, onPresetPendiente, panel = null, filaPanel, onAbrirFila, herramientasEn, telefono = false,
+  equipos = null,
 }) {
   const layoutStore = useLayoutStore(TIENDA_VISTA);
   const presets = usePresets(TIENDA_VISTA);
@@ -97,7 +119,8 @@ export default function TiendaTabla({
   const columns = buildTiendaColumns({ ...ctx, productos, densa: dense });
   // "Predeterminado": today's Normal columns; the instalments are listed but off.
   const columnLayout = layoutView(layoutStore, columns, CUOTAS_OCULTAS);
-  const shown = columnLayout.arrange(columns);
+  const arranged = columnLayout.arrange(columns);
+  const shown = equipos ? conEquipos(arranged, equipos) : arranged;
 
   // The keyboard walks the price columns as shown: the page hears of them whenever the picker changes them.
   const navegables = columnasNavegablesDe(shown);
@@ -155,8 +178,9 @@ export default function TiendaTabla({
             columns={shown}
             rows={productos}
             getRowKey={(p) => p.item_id}
-            sort={sortDeOrden(ordenColumnas)}
-            onSort={onOrdenar}
+            sort={equipos ? undefined : sortDeOrden(ordenColumnas)}
+            onSort={equipos ? undefined : onOrdenar}
+            getRowDepth={equipos ? profundidadEquipo : undefined}
             getRowTone={tonoDeFila}
             onRowClick={onAbrirFila ? (p, event) => abrirFila(p, event, onAbrirFila) : undefined}
             selectedKey={filaPanel ?? undefined}
