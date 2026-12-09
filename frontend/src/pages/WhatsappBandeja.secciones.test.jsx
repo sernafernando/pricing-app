@@ -55,6 +55,33 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
+const CHAT = {
+  chat_id: 1,
+  telefono: '5491100000142',
+  nombre: 'Martín',
+  phone_id: 1,
+  linea: 'Ventas general',
+  estado: 'vinculado',
+  volvio_a_escribir: false,
+  ultimo_mensaje: '2026-12-09T13:42:00Z',
+  sin_responder_desde: null,
+  ultimo: { de_mi: false, tipo: 'chat', texto: 'Hola', tiene_media: false, eliminado: false },
+  cust_id: 100,
+  cliente: 'Electricidad Demo SRL',
+  vendedor: { sm_id: null, nombre: null, fuente: null },
+};
+
+/** The list holds one chat, with its detail and messages, so it can be opened. */
+function abrirUnChat() {
+  api.get.mockImplementation((url) => {
+    if (url === LAYOUT) return Promise.resolve({ data: guardado });
+    if (url === '/whatsapp/chats') return Promise.resolve({ data: { ...LISTA, items: [CHAT] } });
+    if (url === '/whatsapp/chats/1') return Promise.resolve({ data: { chat: CHAT, cliente: null, otros_chats: [] } });
+    if (url === '/whatsapp/chats/1/mensajes') return Promise.resolve({ data: { items: [], hay_mas: false } });
+    return Promise.resolve({ data: {} });
+  });
+}
+
 const pagina = () => document.querySelector('[data-secciones]');
 const columnas = () => pagina().style.getPropertyValue('--wa-columnas');
 const ultimoGuardado = () => api.put.mock.calls.filter(([url]) => url === LAYOUT).at(-1)?.[1];
@@ -107,13 +134,19 @@ describe('WhatsApp inbox sections', () => {
     expect(separador).toHaveAttribute('aria-valuenow', '320');
     fireEvent.keyDown(separador, { key: 'ArrowRight' });
     fireEvent.keyDown(separador, { key: 'ArrowRight' });
-    expect(columnas()).toBe('360px minmax(0, 1fr) 340px');
+    expect(columnas()).toBe('360px minmax(0, 1fr)');
     expect(separador).toHaveAttribute('aria-valuenow', '360');
     await waitFor(() => expect(ultimoGuardado().columns.widths).toEqual({ lista: 360, panel: 340 }));
   });
 
-  it('resizes the panel by dragging its separator', async () => {
+  it('resizes the panel by dragging its separator, once a chat is open', async () => {
+    const user = userEvent.setup();
+    abrirUnChat();
     render(<WhatsappBandeja />);
+    // No chat open: no customer panel, so no handle for it.
+    await screen.findByRole('separator', { name: 'Ancho de Chats' });
+    expect(screen.queryByRole('separator', { name: 'Ancho de Cliente' })).toBeNull();
+    await user.click(await screen.findByText('Electricidad Demo SRL'));
     const separador = await screen.findByRole('separator', { name: 'Ancho de Cliente' });
     // The panel sits right of the conversation: dragging its left edge 60 px left widens it by 60.
     fireEvent.pointerDown(separador, { clientX: 1000, pointerId: 1 });
@@ -184,11 +217,12 @@ describe('WhatsApp inbox sections', () => {
     await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 300px'));
   });
 
-  it('on a phone there is no Secciones menu and no saved layout request', async () => {
+  it('on a phone there is no Secciones menu, no separator and no saved layout request', async () => {
     escritorio = false;
     render(<WhatsappBandeja />);
     await screen.findByLabelText('Chats');
     expect(screen.queryByRole('button', { name: 'Secciones' })).toBeNull();
+    expect(screen.queryByRole('separator')).toBeNull();
     expect(pagina().style.getPropertyValue('--wa-columnas')).toBe('');
     expect(api.get).not.toHaveBeenCalledWith(LAYOUT);
   });

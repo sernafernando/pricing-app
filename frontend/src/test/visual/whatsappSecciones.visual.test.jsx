@@ -163,4 +163,19 @@ describe.each(['light', 'dark'])('WhatsApp inbox sections at 1440, %s theme', (t
     await expect.element(page.getByRole('button', { name: 'Restablecer' })).toBeVisible();
     await shot(`03-menu-secciones-1440-${theme}`);
   });
+
+  it('without an open chat the saved order holds: the empty conversation takes the rest, the list keeps its place', async () => {
+    guardado = { columns: PERSONALIZADO, preset_activo_id: null };
+    renderBandeja();
+    await expect.element(page.getByText('Elegí un chat para ver la conversación')).toBeVisible();
+    await vi.waitFor(() => {
+      if (Math.round(caja('section[aria-label="Chats"]').width) !== 380) throw new Error('saved layout not applied yet');
+    });
+    const vacia = caja('section[aria-label="Conversación"]');
+    const lista = caja('section[aria-label="Chats"]');
+    expect(vacia.right).toBeLessThanOrEqual(lista.left + 0.5);
+    expect(vacia.width).toBeGreaterThan(lista.width);
+    expect(document.querySelector('[role="separator"][aria-label="Ancho de Cliente"]')).toBeNull();
+    await shot(`04-sin-chat-1440-${theme}`);
+  });
 });

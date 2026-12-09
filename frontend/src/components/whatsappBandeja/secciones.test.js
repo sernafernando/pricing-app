@@ -5,6 +5,7 @@ import {
   columnasGrilla,
   desdeColumnas,
   mover,
+  redimensionar,
 } from './secciones';
 
 describe('WhatsApp inbox sections', () => {
@@ -40,5 +41,15 @@ describe('WhatsApp inbox sections', () => {
     expect(mover(s, 'lista', 1).orden).toEqual(['conversacion', 'lista', 'panel']);
     expect(mover(s, 'lista', -1)).toBe(s);
     expect(mover(s, 'panel', 1)).toBe(s);
+  });
+
+  it('resizes the list and the panel within their limits; the conversation keeps at least 360 px', () => {
+    const s = SECCIONES_PREDETERMINADAS;
+    expect(redimensionar(s, 'lista', 400, 1440).anchos.lista).toBe(400);
+    expect(redimensionar(s, 'lista', 100, 1440).anchos.lista).toBe(240);
+    expect(redimensionar(s, 'panel', 5000, 1440).anchos.panel).toBe(600);
+    // 1000 px wide: 1000 - 340 (panel) - 360 (conversation) leaves 300 for the list.
+    expect(redimensionar(s, 'lista', 500, 1000).anchos.lista).toBe(300);
+    expect(redimensionar(s, 'conversacion', 500, 1440)).toBe(s);
   });
 });

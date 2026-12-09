@@ -120,7 +120,7 @@ export default function WhatsappBandeja() {
           <p>Elegí un chat para ver la conversación</p>
         </section>
       )}
-      {escritorio && <SeccionesSeparadores secciones={secciones} onCambiar={cambiar} contenedor={paginaRef} />}
+      {escritorio && <SeccionesSeparadores secciones={enGrilla} onCambiar={cambiar} contenedor={paginaRef} />}
     </div>
   );
 }
