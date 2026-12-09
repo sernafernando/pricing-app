@@ -313,6 +313,8 @@ UI_FILTERS: dict[str, ToolFilters] = {
         (("Días", "dias"), ("Empresa", "empresa"), ("Vendedor", "vendedor")),
     ),
     "pms": ToolFilters("Selector de PM", (("Solo PMs con marcas", "solo_con_marcas"),)),
+    "rrhh_unificacion": ToolFilters("RRHH › Empleados › legajo › Unificación", (("Legajo", "empleado_id"),)),
+    "rrhh_unificacion_opciones": ToolFilters("RRHH › Empleados › legajo › Unificación (selectores)"),
 }
 
 

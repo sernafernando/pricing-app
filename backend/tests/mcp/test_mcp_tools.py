@@ -47,6 +47,8 @@ def recorder(monkeypatch):
         ("ventas_por_fuera", {}, "ventas_fuera.ver_metricas_pdf"),
         ("pubml_stock_audit", {}, "ml_publicaciones.ver_auditoria_stock"),
         ("pubml_rotacion", {"item_ids": "1,2"}, "ml_metricas.ver"),
+        ("rrhh_unificacion", {"empleado_id": 1}, "rrhh.ver"),
+        ("rrhh_unificacion_opciones", {}, "rrhh.ver"),
     ],
 )
 def test_a_user_without_the_app_permission_is_denied_by_the_app_endpoint(
@@ -99,6 +101,8 @@ def test_the_in_process_call_runs_as_the_connected_user(mcp_client, mcp_user, re
         ("pubml_item", {"item_id": "MLA123"}, "/api/ml-publications/view/items/MLA123", {}),
         ("pubml_kpis", {"q": "x"}, "/api/ml-publications/view/kpis", {"q": "x"}),
         ("pubml_rotacion", {"item_ids": "1,2"}, "/api/ml-publications/view/rotacion", {"item_ids": "1,2"}),
+        ("rrhh_unificacion", {"empleado_id": 7}, "/api/rrhh/empleados/7/unificacion", {}),
+        ("rrhh_unificacion_opciones", {}, "/api/rrhh/unificacion/opciones", {}),
         (
             "metricas_board",
             {"canal": "todo", "costo": "costo", "date_from": "2026-11-01", "date_to": "2026-11-17"},
