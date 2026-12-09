@@ -30,7 +30,7 @@ El Precio Costo de cada línea sale del **costo SI** del producto en el día de 
 
 - El "Precio Costo" que trae el PDF ya no se usa como costo: ya venía con un recargo y, con el × 1,065 encima, el margen quedaba más bajo de lo real. Se guarda solo como referencia.
 - Una línea sin producto, o con un producto sin costo, queda sin costo y fuera del markup, como en la pantalla anterior. Para darle costo, corregila (ver abajo).
-- **Descuento pago tienda nube** (los ítems 3551, 3540 y 3551-10 de GBP) no es un producto: no tiene costo y lo que hace es bajar el valor de la factura. Su línea se ve **sin costo**, su precio (negativo) resta en la venta y en el Total Gauss del comprobante, y no resta unidades. El envío de Tienda Nube y el descuento por cupón siguen como antes hasta que se defina su regla.
+- **Descuento pago tienda nube** (los ítems 3551, 3540 y 3551-10 de GBP) y **Descuento cupón tienda nube** no son productos: no tienen costo y lo que hacen es bajar el valor de la factura. Su línea se ve **sin costo**, su precio (negativo) resta en la venta y en el Total Gauss del comprobante, y no resta unidades. El envío de Tienda Nube sigue como antes hasta que se defina su costo.
 
 ### Qué cambia en Por fuera
 
