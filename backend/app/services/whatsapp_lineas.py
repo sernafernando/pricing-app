@@ -23,11 +23,12 @@ from datetime import datetime
 from typing import Any, List, Optional
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.usuario import Usuario
-from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappNumeroInterno, WhatsappPhone
 from app.services import whatsapp_internos
 from app.services.cliente_contacto import ContactoError
 from app.services.whatsapp_accesos import Lector, visible
@@ -209,36 +210,73 @@ def precargar(db: Session, usuario: Usuario, phone_id: int, numeros: List[str], 
             validos.append(whatsapp_internos.telefono(crudo or ""))
         except ContactoError:
             invalidos += 1
-    existentes = set(db.scalars(select(F.numero).where(F.phone_id == phone.id, F.numero.in_(set(validos)))))
+    pedidos = set(validos)
+    # Our staff's numbers (the global internos list, whose labels config reads) are never familiares.
+    internos = set(
+        db.scalars(
+            select(WhatsappNumeroInterno.phone).where(
+                WhatsappNumeroInterno.active.is_(True), WhatsappNumeroInterno.phone.in_(pedidos)
+            )
+        )
+    )
+    existentes = _ya_cargados(db, phone.id, pedidos)
     vinculados = set(
         db.scalars(
             select(WhatsappChat.peer_phone).where(
                 WhatsappChat.phone_id == phone.id,
-                WhatsappChat.peer_phone.in_(set(validos)),
+                WhatsappChat.peer_phone.in_(pedidos),
                 WhatsappChat.cust_id.isnot(None),
             )
         )
     )
-    agregados = ya_estaban = de_clientes = 0
+    nuevos: List[str] = []
+    ya_estaban = de_clientes = 0
     for numero in validos:
-        if numero in existentes:
+        if numero in internos:
+            invalidos += 1
+        elif numero in existentes:
             ya_estaban += 1
         elif numero in vinculados:  # its number is already among a customer's contacts: unlink first
             de_clientes += 1
-        else:
+        elif _insertar(db, phone, numero, usuario.id):
             existentes.add(numero)
-            # Bound to the line's owner now; none = bound to nobody, hidden from everyone until an owner adopts it.
-            db.add(
-                WhatsappFamiliar(
-                    phone_id=phone.id, numero=numero, created_by=usuario.id, duenio_usuario_id=phone.owner_usuario_id
-                )
-            )
-            agregados += 1
-    resultado = {"agregados": agregados, "ya_estaban": ya_estaban, "invalidos": invalidos, "vinculados": de_clientes}
-    if agregados:
-        _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIARES_CARGADOS, phone.id, None, {"numeros": agregados})
+            nuevos.append(numero)
+        else:  # another pre-load stored it meanwhile
+            existentes.add(numero)
+            ya_estaban += 1
+    resultado = {"agregados": len(nuevos), "ya_estaban": ya_estaban, "invalidos": invalidos, "vinculados": de_clientes}
+    if nuevos:
+        _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIARES_CARGADOS, phone.id, None, _rastro(db, phone.id, nuevos))
     db.commit()
     return resultado
+
+
+def _ya_cargados(db: Session, phone_id: int, numeros: set) -> set:
+    return set(db.scalars(select(F.numero).where(F.phone_id == phone_id, F.numero.in_(numeros))))
+
+
+def _insertar(db: Session, phone: WhatsappPhone, numero: str, usuario_id: int) -> bool:
+    """Store one mark bound to the line's owner now (none = bound to nobody, hidden from everyone until an owner adopts
+    it). ON CONFLICT DO NOTHING on (phone_id, numero): False when a concurrent pre-load stored it first."""
+    dialecto = postgresql if db.get_bind().dialect.name == "postgresql" else sqlite
+    valores = {
+        "phone_id": phone.id,
+        "numero": numero,
+        "created_by": usuario_id,
+        "duenio_usuario_id": phone.owner_usuario_id,
+    }
+    sentencia = dialecto.insert(F).values(**valores).on_conflict_do_nothing(index_elements=["phone_id", "numero"])
+    return db.execute(sentencia).rowcount == 1
+
+
+def _rastro(db: Session, phone_id: int, numeros: List[str]) -> dict:
+    """What an audit row records of marks: how many numbers and the chats they hid on the line, never a number."""
+    chat_ids = sorted(
+        db.scalars(
+            select(WhatsappChat.id).where(WhatsappChat.phone_id == phone_id, WhatsappChat.peer_phone.in_(numeros))
+        )
+    )
+    return {"numeros": len(numeros), "chats": len(chat_ids), "chat_ids": chat_ids}
 
 
 def familiares(db: Session, usuario: Usuario, phone_id: int, *, es_config: bool) -> List[Familiar]:
@@ -337,7 +375,14 @@ def marcar(db: Session, usuario: Usuario, lector: Lector, chat_id: int, familiar
                 phone_id=phone.id, numero=chat.peer_phone, created_by=usuario.id, duenio_usuario_id=usuario.id
             )
         )
-        _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIAR_MARCADO, phone.id, None, {"numeros": 1})
+        _auditar(
+            db,
+            usuario.id,
+            TipoAccion.WHATSAPP_FAMILIAR_MARCADO,
+            phone.id,
+            None,
+            _rastro(db, phone.id, [chat.peer_phone]),
+        )
     elif not familiar and fila is not None:
         db.delete(fila)
         _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIAR_BORRADO, phone.id, {"numeros": 1}, None)

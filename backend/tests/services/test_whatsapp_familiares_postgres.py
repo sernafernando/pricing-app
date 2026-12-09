@@ -282,3 +282,36 @@ def test_a_grant_holder_or_a_same_vendedor_user_never_unlinks_nor_sees_it_among_
     otros = wb.chat(db, e.cliente.id, lector, ahora=AHORA)[1]  # same customer: the familiar chat would be "otro"
     assert e.familiar.id not in [c.chat_id for c in otros]
     assert e.familiar.id in [c.chat_id for c in wb.chat(db, e.cliente.id, DUENO, ahora=AHORA)[1]]
+
+
+def test_a_concurrent_preload_of_the_same_number_counts_it_as_already_there(db):
+    """Two pre-loads race: the other one stores the number after this one read the line's numbers and before it
+    inserts. No 500: the number counts as `ya_estaban` and is stored once."""
+    from sqlalchemy import event
+
+    from app.services import whatsapp_lineas
+
+    agus = WhatsappPhone(session="Vendedor_Prueba", label="Vendedor", owner_usuario_id=1, active=False)
+    db.add(agus)
+    db.commit()
+    engine = db.get_bind()
+    otra = {"hecho": False}
+
+    def antes(conn, cursor, statement, parameters, context, executemany):
+        if not otra["hecho"] and statement.lstrip().upper().startswith("INSERT INTO WHATSAPP_FAMILIARES"):
+            otra["hecho"] = True
+            with engine.connect() as c:
+                c.execute(
+                    text("INSERT INTO whatsapp_familiares (phone_id, numero) VALUES (:p, :n)"),
+                    {"p": agus.id, "n": FAMILIAR},
+                )
+                c.commit()
+
+    event.listen(engine, "before_cursor_execute", antes)
+    try:
+        r = whatsapp_lineas.precargar(db, SimpleNamespace(id=2), agus.id, ["11 0000-0001"], es_config=True)
+    finally:
+        event.remove(engine, "before_cursor_execute", antes)
+    assert otra["hecho"]
+    assert r == {"agregados": 0, "ya_estaban": 1, "invalidos": 0, "vinculados": 0}
+    assert db.query(WhatsappFamiliar).count() == 1
