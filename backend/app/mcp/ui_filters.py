@@ -312,6 +312,11 @@ UI_FILTERS: dict[str, ToolFilters] = {
         "Ventas por fuera › cargas de PDF",
         (("Días", "dias"), ("Empresa", "empresa"), ("Vendedor", "vendedor")),
     ),
+    "crm_actividad": ToolFilters(
+        "CRM › Actividad diaria",
+        (("Desde", "desde"), ("Hasta", "hasta"), ("Vendedor", "usuario_id")),
+    ),
+    "crm_actividad_dia": ToolFilters("CRM › Actividad diaria › mi día", (("Fecha", "fecha"),)),
     "pms": ToolFilters("Selector de PM", (("Solo PMs con marcas", "solo_con_marcas"),)),
 }
 

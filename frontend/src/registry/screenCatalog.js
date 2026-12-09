@@ -311,6 +311,7 @@ export const CATEGORIAS_PERMISO = {
   ventas_fuera: 'Ventas fuera de ML',
   ventas_tn: 'Ventas Tienda Nube',
   clientes: 'Clientes',
+  crm: 'CRM',
   administracion: 'Administración del sistema',
   administracion_sector: 'Administración (sector)',
   reportes: 'Reportes',
