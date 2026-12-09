@@ -76,6 +76,7 @@ from app.services.productos_pricing_view import (
     mejor_oferta_out_of_cards,
 )
 from app.services.pvp_precios_ml import fetch_pvp_precios_ml, pvp_precios_mostrados
+from app.utils.text import LIKE_ESCAPE, like_contains
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -566,12 +567,14 @@ def listar_productos(
                     search_normalized = search.replace("-", "").replace(" ", "").upper()
                     search_filter = or_(
                         func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                            f"%{search_normalized}%"
+                            like_contains(search_normalized), escape=LIKE_ESCAPE
                         ),
                         func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                            f"%{search_normalized}%"
+                            like_contains(search_normalized), escape=LIKE_ESCAPE
                         ),
-                        func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                        func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                            like_contains(search_normalized), escape=LIKE_ESCAPE
+                        ),
                     )
 
         # Detectar wildcards: *valor (termina en) o valor* (comienza con)
@@ -597,12 +600,14 @@ def listar_productos(
             search_normalized = search.replace("-", "").replace(" ", "").upper()
             search_filter = or_(
                 func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
                 func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
-                func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
+                ),
             )
 
         # Aplicar filtro de búsqueda
@@ -1622,12 +1627,14 @@ def listar_productos_con_precios_listas(
         query = query.filter(
             or_(
                 func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
                 func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
-                func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
+                ),
             )
         )
 
