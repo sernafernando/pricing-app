@@ -175,6 +175,70 @@ class TestPricingBridge(TransactionCase):
             self.env.flush_all()
         self.assertFalse(self.plain.pricing_user_id)
 
+    def test_the_superuser_is_never_a_target(self):
+        root = self.env.ref("base.user_root")
+        root.sudo().write({"pricing_user_id": 88})
+        for call in (
+            lambda: self.bridge.pricing_issue_key(88),
+            lambda: self.bridge.pricing_revoke_keys(88),
+            lambda: self.bridge.pricing_disable_user(88),
+            lambda: self.bridge.pricing_upsert_user(88, "pricing-88", "Root"),
+        ):
+            with self.assertRaises(AccessError):
+                call()
+        self.assertFalse(self._keys(root))
+
+    def test_an_erp_manager_twin_is_never_touched(self):
+        twin = self._twin()
+        twin.sudo().write({"groups_id": [(4, self.env.ref("base.group_erp_manager").id)]})
+        self.assertFalse(twin.has_group("base.group_system"))  # the Access Rights group alone, not Settings
+        for call in (
+            lambda: self.bridge.pricing_issue_key(41),
+            lambda: self.bridge.pricing_disable_user(41),
+            lambda: self.bridge.pricing_upsert_user(41, "pricing-41", "Ana"),
+        ):
+            with self.assertRaises(AccessError):
+                call()
+        self.assertTrue(twin.active)
+
+    def test_an_allowed_group_that_implies_admin_rights_is_refused(self):
+        escalating = self.env["res.groups"].create(
+            {"name": "Ventas con todo", "implied_ids": [(4, self.env.ref("base.group_system").id)]}
+        )
+        self.env["ir.model.data"].create(
+            {"module": "pricing_bridge_test", "name": "group_escalating", "model": "res.groups", "res_id": escalating.id}
+        )
+        self.env["ir.config_parameter"].sudo().set_param(
+            "pricing_bridge.allowed_groups", "base.group_user,pricing_bridge_test.group_escalating"
+        )
+        with self.assertRaises(AccessError):
+            self.bridge.pricing_upsert_user(47, "pricing-47", "Escalador", group_xmlids=["pricing_bridge_test.group_escalating"])
+        self.assertFalse(self.env["res.users"].with_context(active_test=False).search([("pricing_user_id", "=", 47)]))
+
+    def test_an_unknown_or_non_group_xmlid_is_refused(self):
+        self.env["ir.config_parameter"].sudo().set_param(
+            "pricing_bridge.allowed_groups", "base.group_user,pricing_bridge_test.no_such_group,base.main_company"
+        )
+        for xmlid in ("pricing_bridge_test.no_such_group", "base.main_company"):
+            with self.assertRaises(ValidationError):
+                self.bridge.pricing_upsert_user(48, "pricing-48", "Uno", group_xmlids=[xmlid])
+
+    def test_the_pricing_user_id_must_be_a_positive_integer(self):
+        self._twin()
+        for bad in (True, False, 0, -1, "41", 4.1, None):
+            with self.assertRaises(ValidationError):
+                self.bridge.pricing_upsert_user(bad, "pricing-x", "Uno")
+            with self.assertRaises(ValidationError):
+                self.bridge.pricing_issue_key(bad)
+            with self.assertRaises(ValidationError):
+                self.bridge.pricing_disable_user(bad)
+
+    def test_a_login_and_a_name_are_required(self):
+        for login, name in (("", "Uno"), ("   ", "Uno"), (None, "Uno"), ("pricing-49", ""), ("pricing-49", "  "), ("pricing-49", None)):
+            with self.assertRaises(ValidationError):
+                self.bridge.pricing_upsert_user(49, login, name)
+        self.assertFalse(self.env["res.users"].with_context(active_test=False).search([("pricing_user_id", "=", 49)]))
+
 
 @tagged("post_install", "-at_install", "pricing_bridge")
 class TestPricingBridgeOverRpc(HttpCase):
