@@ -50,7 +50,9 @@ FUENTE_ESTIMADO_CP = "estimado_cp"
 FUENTE_ESTIMADO_CORDON = "estimado_cordon"
 FUENTE_ESTIMADO_LOCALIDAD = "estimado_localidad"
 
-IVA = Decimal("1.21")
+# PENDING OWNER OK: TN's `shipping_cost_owner` equals the checkout quote, so it is read as VAT included and netted.
+# The single switch for that rule: `Decimal("1")` takes the TN amount as it comes.
+IVA_ENVIOPACK = Decimal("1.21")
 VENTANA_COMPROBANTE = 3  # days between the por fuera date and the ERP transaction date
 VENTANA_ETIQUETA = (timedelta(days=20), timedelta(days=15))  # label shipped from 20 days before to 15 after
 VENTANA_HISTORIA = 90
@@ -213,7 +215,7 @@ def _real(
     if orden is not None and ENVIOPACK in (orden.shipping_option_code or "").lower():
         owner = orden.shipping_cost_owner
         if owner is not None and Decimal(str(owner)) > 0:
-            return CostoEnvio((Decimal(str(owner)) / IVA).quantize(_CENTAVO), FUENTE_REAL_ENVIOPACK)
+            return CostoEnvio((Decimal(str(owner)) / IVA_ENVIOPACK).quantize(_CENTAVO), FUENTE_REAL_ENVIOPACK)
     return None
 
 
