@@ -229,9 +229,9 @@ class TestOperaciones:
         unknown = [ln for o in ops for ln in o["lineas"] if ln["codigo"] == "1210002613118"]
         assert unknown and all(ln["sin_producto"] and ln["item_id"] is None for ln in unknown)
 
-    def test_a_servicios_line_has_no_cost_whatever_it_stores(self, engine: Engine) -> None:
+    def test_a_discount_line_has_no_cost_whatever_it_stores(self, engine: Engine) -> None:
         """Owner 09/12: the Tienda Nube discount "no tiene costo técnicamente, lo que hace es bajar el valor de la
-        factura": a GBP Servicios line (`ventas.es_servicio`) shows no cost, even the negative placeholder cost a line
+        factura": a discount line (`ventas.DESCUENTOS_SIN_COSTO`) shows no cost, even the negative placeholder cost a line
         loaded before #2483 still stores; a product line keeps its stored cost."""
         _subir(_client(engine, {SUBIR}))
         with engine.begin() as conn:

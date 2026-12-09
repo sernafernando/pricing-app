@@ -146,6 +146,7 @@ class TestOperacionesList:
         descuento = next(ln for ln in operacion["lineas"] if ln["item_id"] == ITEM_DESCUENTO)
         assert descuento["costo"] is None
         assert descuento["precio_costo"] is None
+        assert descuento["precio_costo_pdf"] is None  # never the old placeholder cost as a reference
         assert descuento["total_gauss"] == -100000.0
         assert descuento["markup"] is None
         sin_costo = next(ln for ln in operacion["lineas"] if ln["codigo"] == OTRO)
@@ -206,7 +207,7 @@ class TestRepair:
         assert [(c.item_id, c.antes, c.despues) for c in cambios] == [(ITEM_DESCUENTO, COSTO_VIEJO, Decimal("0"))]
         assert lineas(engine)[(1, 3)]["precio_costo"] == COSTO_VIEJO
 
-    def test_aplicar_writes_only_service_lines(self, engine: Engine, db: Session, documento: None) -> None:
+    def test_aplicar_writes_only_the_discount_lines(self, engine: Engine, db: Session, documento: None) -> None:
         """Only the discount lines: neither the shipping line (pending owner) nor a product line whose stored cost
         differs from today's ERP cost."""
         _costos_viejos(engine)

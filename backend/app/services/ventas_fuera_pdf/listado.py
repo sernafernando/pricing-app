@@ -411,7 +411,9 @@ def linea_dict(
         "moneda": ln.moneda,
         "precio": _num(ln.precio),
         "precio_costo": None if descuento else _num(ln.precio_costo),
-        "precio_costo_pdf": _num(ln.precio_costo_pdf if ln.precio_costo_pdf is not None else ln.precio_costo),
+        "precio_costo_pdf": None
+        if descuento
+        else _num(ln.precio_costo_pdf if ln.precio_costo_pdf is not None else ln.precio_costo),
         "costo": None if descuento else _num(costo_linea),
         "total_gauss": _num(tg),
         "markup": _markup(tg, costo_linea) if tg is not None else None,

@@ -143,3 +143,10 @@ def test_restaurar_takes_no_other_option(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
     with pytest.raises(SystemExit):
         script.main(["--restaurar", str(tmp_path / "b.json"), "--aplicar", "--backup", str(tmp_path / "c.json")])
+
+
+def test_restaurar_refuses_a_backup_option_too(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.setattr(script, "SessionLocal", lambda: pytest.fail("no session on a refused call"))
+
+    with pytest.raises(SystemExit):
+        script.main(["--restaurar", str(tmp_path / "b.json"), "--backup", str(tmp_path / "c.json")])

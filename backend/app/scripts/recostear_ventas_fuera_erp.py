@@ -79,7 +79,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     )
     args = parser.parse_args(argv)
     if args.restaurar is not None:
-        if args.aplicar or args.descuentos or args.desde or args.hasta:
+        if args.aplicar or args.descuentos or args.desde or args.hasta or args.backup:
             parser.error("--restaurar takes no other option")
         filas = json.loads(args.restaurar.read_text())
         with SessionLocal() as db:
