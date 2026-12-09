@@ -125,6 +125,12 @@ describe('useTableFind (buscar-en-tabla)', () => {
     });
     expect(event.defaultPrevented).toBe(false);
     expect(result.current.open).toBe(false);
+    expect(result.current.ctrlF).toBe(false);
+  });
+
+  it('says whether it takes Ctrl+F, so the bar names the shortcut only when it works', () => {
+    const { result } = renderHook(() => useTableFind({ fetchMatches: vi.fn(), resetKey: 'q' }));
+    expect(result.current.ctrlF).toBe(true);
   });
 
   it('closing drops the mark', async () => {
