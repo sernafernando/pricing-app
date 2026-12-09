@@ -152,10 +152,19 @@ def producto(
     )
 
 
-def item(conn: Connection, item_id: int, item_code: str, comp_id: int = 1, descripcion: str = "Item Ejemplo") -> None:
+def item(
+    conn: Connection,
+    item_id: int,
+    item_code: str,
+    comp_id: int = 1,
+    descripcion: str = "Item Ejemplo",
+    *,
+    cat_id: Optional[int] = None,
+) -> None:
+    """A GBP item (`tb_item`); `cat_id` = its GBP category (`costo_si.lote.CATEGORIA_SERVICIOS`: a Servicios item)."""
     conn.execute(
-        text("INSERT INTO tb_item (comp_id, item_id, item_code, item_desc) VALUES (:co, :i, :c, :d)"),
-        {"co": comp_id, "i": item_id, "c": item_code, "d": descripcion},
+        text("INSERT INTO tb_item (comp_id, item_id, item_code, item_desc, cat_id) VALUES (:co, :i, :c, :d, :cat)"),
+        {"co": comp_id, "i": item_id, "c": item_code, "d": descripcion, "cat": cat_id},
     )
 
 

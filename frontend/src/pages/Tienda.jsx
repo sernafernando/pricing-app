@@ -36,10 +36,12 @@ import { SwitchChip } from '../components/kit';
 import TiendaKpiStrip from '../components/tienda/TiendaKpiStrip';
 import { kpisTienda } from '../components/tienda/tiendaKpis';
 import toolbarStyles from '../components/tienda/TiendaToolbar.module.css';
-import { Keyboard, Package, Settings, SlidersHorizontal } from 'lucide-react';
+import { Keyboard, Package, PackageCheck, Settings, SlidersHorizontal } from 'lucide-react';
+import { INGRESO_DIAS_DEFAULT, opcionesIngresoDias } from '../components/exportFilterParams';
 import { createPortal } from 'react-dom';
 import useIsPhone from '../hooks/useIsPhone';
 import PhoneSheet from '../components/publicacionesMl/mobile/PhoneSheet';
+import { StockConOc } from '../components/StockOcChip';
 
 const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
 const SIN_COLUMNAS = [];
@@ -73,6 +75,8 @@ export default function Tienda() {
     filtroMLA, setFiltroMLA,
     filtroEstadoMLA, setFiltroEstadoMLA,
     filtroNuevos, setFiltroNuevos,
+    filtroIngreso, setFiltroIngreso,
+    ingresoDias, setIngresoDias,
     filtroMarkupClasica, setFiltroMarkupClasica,
     filtroMarkupRebate, setFiltroMarkupRebate,
     filtroMarkupOferta, setFiltroMarkupOferta,
@@ -648,12 +652,12 @@ export default function Tienda() {
 
       <button
         onClick={() => setMostrarFiltrosAvanzados(!mostrarFiltrosAvanzados)}
-        className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0) ? 'active' : ''}`}
+        className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroIngreso) ? 'active' : ''}`}
       >
         Avanzados
-        {(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0) && (
+        {(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroIngreso) && (
           <span className="filter-badge">
-            {[filtroRebate, filtroOferta, filtroWebTransfFiltro, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards].filter(Boolean).length + coloresSeleccionados.length}
+            {[filtroRebate, filtroOferta, filtroWebTransfFiltro, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards, filtroIngreso].filter(Boolean).length + coloresSeleccionados.length}
           </span>
         )}
       </button>
@@ -1316,6 +1320,8 @@ export default function Tienda() {
                 setFiltroMLA(null);
                 setFiltroEstadoMLA(null);
                 setFiltroNuevos(null);
+                setFiltroIngreso(null);
+                setIngresoDias(INGRESO_DIAS_DEFAULT);
                 setColoresSeleccionados([]);
                 setPage(1);
               }}
@@ -1491,7 +1497,7 @@ export default function Tienda() {
                 </div>
 
                 <div className="filter-item">
-                  <label>✨ Productos Nuevos</label>
+                  <label>✨ Altas en el ERP</label>
                   <select
                     value={filtroNuevos || 'todos'}
                     onChange={(e) => { setFiltroNuevos(e.target.value === 'todos' ? null : e.target.value); setPage(1); }}
@@ -1499,6 +1505,32 @@ export default function Tienda() {
                   >
                     <option value="todos">Todos</option>
                     <option value="ultimos_7_dias">Últimos 7 días</option>
+                  </select>
+                </div>
+
+                <div className="filter-item">
+                  <label htmlFor="tienda-filtro-ingreso">
+                    <PackageCheck size={14} aria-hidden="true" /> Ingresos
+                  </label>
+                  <select
+                    id="tienda-filtro-ingreso"
+                    value={filtroIngreso || 'todos'}
+                    onChange={(e) => { setFiltroIngreso(e.target.value === 'todos' ? null : e.target.value); setPage(1); }}
+                    className="filter-select-compact"
+                  >
+                    <option value="todos">Todos</option>
+                    <option value="nuevos">Nuevos ingresos</option>
+                    <option value="reingresos">Reingresos</option>
+                  </select>
+                  <select
+                    aria-label="Período de ingresos"
+                    value={String(ingresoDias)}
+                    onChange={(e) => { setIngresoDias(Number(e.target.value)); setPage(1); }}
+                    className="filter-select-compact"
+                  >
+                    {opcionesIngresoDias(ingresoDias).map((dias) => (
+                      <option key={dias} value={dias}>{dias} días</option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -1702,7 +1734,7 @@ export default function Tienda() {
                       <DescripcionCell p={p} />
                     </td>
                     <td>{p.marca}</td>
-                    <td>{p.stock}</td>
+                    <td><StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /></td>
                     <td>
                       <CostoListaCell p={p} />
                     </td>
@@ -1856,6 +1888,8 @@ export default function Tienda() {
             filtroMLA,
             filtroEstadoMLA,
             filtroNuevos,
+            filtroIngreso,
+            ingresoDias,
             coloresSeleccionados,
             audit_usuarios: filtrosAuditoria.usuarios,
             audit_tipos_accion: filtrosAuditoria.tipos_accion,
@@ -1888,6 +1922,8 @@ export default function Tienda() {
             filtroMLA,
             filtroEstadoMLA,
             filtroNuevos,
+            filtroIngreso,
+            ingresoDias,
             coloresSeleccionados,
             audit_usuarios: filtrosAuditoria.usuarios,
             audit_tipos_accion: filtrosAuditoria.tipos_accion,

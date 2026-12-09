@@ -75,6 +75,7 @@ from app.schemas.costo_ppp import PppPayload
 from app.schemas.costo_si import CostoSiPayload
 from app.schemas.ml_publications_view import OpcionesEnvioResponse
 from app.schemas.sell_in_out_producto import SellInOutProducto
+from app.services import oc_pendiente
 from app.services.costo_si import lote
 from app.services.ml_daily_metrics import board, kpi_strip
 from app.services.ml_daily_metrics.sales import NO_PRODUCT
@@ -774,6 +775,8 @@ class ProductRowOut(BaseModel):
     # publications and the lowest tier price of any; present only when the product has tiers (fail-open).
     pxq_tramos: Optional[int] = None
     pxq_precio_desde: Optional[float] = None
+    # D3d: units still pending on open purchase orders; present only when some are
+    oc_pendiente: Optional[float] = None
     # S6: the row's Tipo, Estado and Precio, over ALL its publications under the filters (`listing.Summary`)
     kind_counts: dict[str, int] = {}  # listing kind -> publications (one with no listing type is left out)
     status_counts: dict[str, int] = {}  # status token -> publications (`gone` for a deleted one)
@@ -1069,6 +1072,15 @@ def _attach_colors(
         raise
 
 
+def _attach_oc_pendiente(db: Session, rows: list[dict[str, Any]]) -> None:
+    """D3d: the units of each row's product still pending on open purchase orders ("va a ingresar"), only on the rows
+    with something pending; one read for the page, fail-open (`oc_pendiente.oc_pendiente_por_item`)."""
+    pendientes = oc_pendiente.oc_pendiente_por_item(db, [row["product_item_id"] for row in rows])
+    for row in rows:
+        if row["product_item_id"] in pendientes:
+            row["oc_pendiente"] = float(pendientes[row["product_item_id"]])
+
+
 def _attach_pxq(db: Session, rows: list[dict[str, Any]]) -> None:
     """Productos' PxQ quick view on each product row, over every publication linked to the product
     (`products.mlas_by_product`, whatever the filter shows): one tier read for the page. FAIL-OPEN like Productos: the
@@ -1142,6 +1154,12 @@ def filter_query(
     con_precio: Optional[bool] = Query(None, description="the linked product has a list price (false: it has none)"),
     nuevos_ultimos_7_dias: Optional[bool] = Query(
         None, description="the linked product was synced from the ERP in the last 7 days"
+    ),
+    ingreso: Optional[str] = Query(
+        None, description="D3d: the linked product's `nuevos` (first stock ever) or `reingresos` (back from 0) arrival"
+    ),
+    ingreso_dias: Optional[int] = Query(
+        None, description="the `ingreso` period in days: 7 by default, clamped to 1-365 as in Productos"
     ),
     # Productos' markup filters, its stored markups of the linked product (ver_ganancia)
     markup_clasica_positivo: Optional[bool] = Query(None, description="markup clásica > 0 (false: < 0)"),
@@ -1230,6 +1248,8 @@ def filter_query(
             color_por_producto=color_por_producto,
             con_precio=con_precio,
             nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+            ingreso=ingreso,
+            ingreso_dias=ingreso_dias,
             markup_clasica_positivo=markup_clasica_positivo,
             markup_rebate_positivo=markup_rebate_positivo,
             markup_oferta_positivo=markup_oferta_positivo,
@@ -2297,6 +2317,7 @@ def get_products(
     ]
     _attach_colors(auth_db, layer, rows, lambda row: row["product_item_id"])
     _attach_pxq(db, rows)
+    _attach_oc_pendiente(db, rows)
     applied = products.applied_sort(f, sort_name, sort_dir == "desc", ask.then)
     applied_keys = ((applied[0], applied[1]), *applied[2])
     return {

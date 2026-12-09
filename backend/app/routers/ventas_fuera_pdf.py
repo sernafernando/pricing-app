@@ -56,6 +56,7 @@ from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ventas_fuera_pdf import listado as listado_svc
 from app.services.ventas_fuera_pdf import overrides as overrides_svc
 from app.services.ventas_fuera_pdf.parser import ReporteInvalido, parse_detallada, parse_resumen
+from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO
 
 PERMISO_SUBIR = "ventas_fuera.subir_pdf"
 PERMISO_VER = "ventas_fuera.ver_metricas_pdf"
@@ -450,7 +451,11 @@ def operaciones(
     respuesta = []
     for op in ops:
         item = OperacionResponse.model_validate(op)
-        for linea in item.lineas:
+        for guardada, linea in zip(op.lineas, item.lineas):
+            # A Tienda Nube payment discount has no cost, whatever it stores (owner 09/12: "no tiene costo
+            # técnicamente, lo que hace es bajar el valor de la factura"; `ventas_fuera_pdf.ventas.es_descuento`).
+            if guardada.item_id in DESCUENTOS_SIN_COSTO:
+                linea.precio_costo = linea.precio_costo_pp = None
             producto = productos.get(linea.codigo) if linea.codigo else None
             if producto is not None:
                 linea.item_id, linea.marca, linea.categoria = producto.item_id, producto.marca, producto.categoria
