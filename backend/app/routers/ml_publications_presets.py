@@ -62,11 +62,17 @@ VISTA_TIENDA = "tienda"
 PERMISOS_TIENDA = ["productos.ver_tienda"]
 PERMISO_PRESETS_COMPARTIDOS_TIENDA = "tienda.presets_compartidos"
 
+# The Métricas por fuera "Clientes" ranking (metricas-fuera-ranking-clientes L3: its column widths per user): the por
+# fuera screen only, like the view itself (its data is canal=fuera).
+VISTA_METRICAS_CLIENTES = "metricas_clientes"
+PERMISOS_METRICAS_CLIENTES = ["ventas_fuera.ver_metricas_pdf"]
+
 # Each screen's views: the permissions that open them and the one that writes their shared presets. A view not
 # listed here is a Publicaciones ML one.
 _PANTALLAS = {
     VISTA_METRICAS: (PERMISOS_METRICAS_ML, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
+    VISTA_METRICAS_CLIENTES: (PERMISOS_METRICAS_CLIENTES, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
 }
 _PUBLICACIONES_ML = (PERMISOS_PUBLICACIONES_ML, PERMISO_PRESETS_COMPARTIDOS)
 

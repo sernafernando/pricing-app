@@ -5,14 +5,19 @@
  * backend sends them; a row opens the customer's detail.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../../services/api';
 import ClientesResumen from './ClientesResumen';
 import { pedirChats } from './clientesChats';
+import { mlPublicationsPresetsAPI } from '../../services/mlPublicationsPresets';
 
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+// The column widths, per user on the server (owner L3 "hacé que las columnas se pueda resizear").
+vi.mock('../../services/mlPublicationsPresets', () => ({
+  mlPublicationsPresetsAPI: { getLayout: vi.fn(), saveLayout: vi.fn() },
+}));
 const perms = vi.hoisted(() => ({ granted: [] }));
 vi.mock('../../contexts/PermisosContext', () => ({
   usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
@@ -124,6 +129,8 @@ const LLAMADAS = { llamadas: [], ultimo_contacto: null, ultimo_contacto_canal: n
 
 beforeEach(() => {
   perms.granted = [];
+  mlPublicationsPresetsAPI.getLayout.mockReset().mockResolvedValue({ columns: null, preset_activo_id: null });
+  mlPublicationsPresetsAPI.saveLayout.mockReset().mockResolvedValue({});
   api.post.mockReset();
   api.get.mockReset();
   api.get.mockImplementation((url) => {
@@ -413,6 +420,40 @@ describe('ClientesResumen', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('No se pudieron cargar los chats de WhatsApp');
     expect(screen.getByRole('table', { name: 'Clientes' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /WhatsApp de/ })).toBeNull();
+  });
+
+  // Owner L3: "hacé que las columnas se pueda resizear" (the customer's name cut by the icons).
+  describe('resizable columns, widths saved per user', () => {
+    const colWidth = (index) => screen.getByRole('table', { name: 'Clientes' }).querySelectorAll('colgroup col')[index].style.width;
+    const grip = (label) => screen.getByRole('separator', { name: `Ajustar ancho de ${label}` });
+
+    it('every shown column has a grip; the width the user left comes back from the server', async () => {
+      mlPublicationsPresetsAPI.getLayout.mockResolvedValue({ columns: { widths: { nombre: 320 } }, preset_activo_id: null });
+      render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+      const table = await screen.findByRole('table', { name: 'Clientes' });
+      expect(mlPublicationsPresetsAPI.getLayout).toHaveBeenCalledWith('metricas_clientes');
+      const headers = table.querySelectorAll('thead th[data-column]');
+      expect(screen.getAllByRole('separator', { name: /^Ajustar ancho de / })).toHaveLength(headers.length);
+      await waitFor(() => expect(colWidth(0)).toBe('320px'));
+    });
+
+    it('a width the user sets is saved for this view; a double click goes back to the default', async () => {
+      render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+      await screen.findByRole('table', { name: 'Clientes' });
+      // jsdom has no layout: the header measures 200 px when the arrow starts from it.
+      const rect = vi
+        .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+        .mockReturnValue({ width: 200, height: 20, top: 0, left: 0, right: 200, bottom: 20, x: 0, y: 0 });
+      grip('Cliente').focus();
+      await userEvent.keyboard('{ArrowRight}');
+      rect.mockRestore();
+      const ultimo = () => mlPublicationsPresetsAPI.saveLayout.mock.calls.at(-1);
+      await waitFor(() => expect(ultimo()?.[1].columns.widths).toEqual({ nombre: 210 }), { timeout: 2000 });
+      expect(ultimo()[0]).toBe('metricas_clientes');
+      expect(colWidth(0)).toBe('210px');
+      fireEvent.doubleClick(grip('Cliente'));
+      await waitFor(() => expect(ultimo()[1].columns).not.toHaveProperty('widths'), { timeout: 2000 });
+    });
   });
 
   it('without whatsapp.ver it never asks for chats nor shows the icon', async () => {

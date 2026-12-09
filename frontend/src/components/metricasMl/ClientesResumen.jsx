@@ -4,6 +4,7 @@ import { Columns3, IdCard, MessageCircle, X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
 import { pedirChats } from './clientesChats';
+import { MIN_RESIZE_WIDTH, layoutView, useLayoutStore } from '../../hooks/useColumnLayout';
 import TableShell from '../kit/TableShell';
 import ClienteContacto from './ClienteContacto';
 import ClienteLlamadas from './ClienteLlamadas';
@@ -105,6 +106,9 @@ function ClienteCelda({ row, conFicha }) {
   );
 }
 const PROFIT = ['costo', 'total_gauss', 'markup_pct'];
+// The view's column widths, per user on the server like the other tables (owner L3: "hacé que las columnas se pueda
+// resizear").
+const CLIENTES_VISTA = 'metricas_clientes';
 
 function Desde({ label, desde }) {
   if (!desde) return label;
@@ -425,6 +429,7 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
   const [sort, setSort] = useState({ key: 'venta', dir: 'desc' });
   const [rankingPor, setRankingPor] = useState('venta');
   const [visibles, setVisibles] = useState(DEFAULT_VISIBLE);
+  const layoutStore = useLayoutStore(CLIENTES_VISTA);
   const [abierto, setAbierto] = useState(null);
   // "Mis clientes" (usuario-vendedor S3): only those whose effective vendedor is the GBP vendedor linked to the user.
   const [mios, setMios] = useState(false);
@@ -477,7 +482,17 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
     (c) => !PROFIT.includes(c.key) || (calculadas && !ocultas.has(FIGURA[c.key])),
   );
   const [cliente, ...resto] = todas;
-  const shown = [cliente, ...resto.filter((c) => visibles.includes(c.key))];
+  // Widths only (the shared layout of Métricas / Tienda): which columns show stays the picker's choice below.
+  const columnLayout = layoutView(
+    layoutStore,
+    todas,
+    Object.fromEntries(resto.map((c) => [c.key, DEFAULT_VISIBLE.includes(c.key)])),
+  );
+  const shown = [cliente, ...resto.filter((c) => visibles.includes(c.key))].map((c) => ({
+    ...c,
+    resizable: true,
+    minWidth: Math.max(c.minWidth ?? 0, MIN_RESIZE_WIDTH),
+  }));
   const rows = ordenar(
     rankear(
       data.rows.map((row) => ({ ...row, key: row.cliente, chat_id: chats[custId(row.codigo)] ?? null })),
@@ -526,11 +541,6 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
           </span>
           <span>{`${formatUnits(unidades)} unidades`}</span>
           {cf > 0 && <span className={styles.secondary}>{`Además ${INT_FORMAT.format(cf)} comprobantes a consumidor final (no son clientes)`}</span>}
-          {chatsError && (
-            <span role="status" className={styles.secondary}>
-              No se pudieron cargar los chats de WhatsApp: los clientes se ven sin su ícono.
-            </span>
-          )}
         </section>
         <div className={styles.acciones}>
           <label className={styles.mios} title="Los clientes cuyo vendedor es el vendedor de GBP vinculado a tu usuario">
@@ -540,6 +550,11 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
           <Selector columns={resto} visibles={visibles} onToggle={toggle} />
         </div>
       </div>
+      {chatsError && (
+        <p role="status" className={styles.aviso}>
+          No se pudieron cargar los chats de WhatsApp: los clientes se ven sin su ícono.
+        </p>
+      )}
       {detalle && (
         <Detalle
           row={detalle}
@@ -551,6 +566,8 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
       )}
       <TableShell
         columns={shown}
+        columnWidths={columnLayout.widths}
+        onColumnResize={columnLayout.resize}
         rows={rows}
         getRowKey={(row) => row.key}
         sort={sort}

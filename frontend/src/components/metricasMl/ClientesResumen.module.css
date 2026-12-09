@@ -46,6 +46,13 @@
   font-size: var(--font-xs, 12px);
 }
 
+/* A quiet note under the totals (the WhatsApp chats could not be loaded): its own line, the bar keeps its layout. */
+.aviso {
+  margin: 0 0 var(--space-2, 8px);
+  color: var(--cf-text-tertiary);
+  font-size: var(--font-xs, 12px);
+}
+
 /* The column picker opens towards the page, not past its right edge. */
 .dropdown {
   left: auto;
