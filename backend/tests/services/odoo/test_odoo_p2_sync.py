@@ -518,3 +518,10 @@ class TestColaPostgres:
             reclamadas = odoo_sync._reclamar(datetime.now(timezone.utc) + timedelta(seconds=1), set())
 
         assert [usuario_id for usuario_id, _ in reclamadas] == [7]
+
+
+def test_odoo_bell_notices_are_technical() -> None:
+    from app.services.notificacion_familias import familia_de_tipo
+
+    assert familia_de_tipo("odoo.sync_error") == "tecnicas"
+    assert familia_de_tipo("odoo.reconcile_drift") == "tecnicas"
