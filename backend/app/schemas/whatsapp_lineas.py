@@ -47,6 +47,7 @@ class PrecargaOut(BaseModel):
     agregados: int
     ya_estaban: int
     invalidos: int
+    vinculados: int  # numbers whose chat on the line is linked to a customer: not loaded
 
 
 class CargadoPorOut(BaseModel):
@@ -59,6 +60,7 @@ class FamiliarOut(BaseModel):
     ultimos4: str
     cargado_por: Optional[CargadoPorOut] = None
     creado_en: datetime
+    heredado: bool  # not bound to the line's current owner: its chat is hidden from everyone
 
 
 class FamiliaresOut(BaseModel):

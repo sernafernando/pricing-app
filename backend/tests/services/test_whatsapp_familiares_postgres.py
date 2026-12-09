@@ -120,7 +120,7 @@ def escena(db):
     agus = WhatsappPhone(session="Vendedor_Prueba", label="Vendedor", sm_id=31, owner_usuario_id=1)
     db.add_all([general, agus])
     db.flush()
-    db.add(WhatsappFamiliar(phone_id=agus.id, numero=FAMILIAR, created_by=1))
+    db.add(WhatsappFamiliar(phone_id=agus.id, numero=FAMILIAR, created_by=1, duenio_usuario_id=1))
     db.commit()
 
     cliente = _ingerir(db, agus, CLIENTE, "false_c1", AHORA - 3 * H)
@@ -229,7 +229,7 @@ def test_config_preloads_a_number_then_never_reads_its_chat(db):
     db.commit()
     config = SimpleNamespace(id=2)
     r = whatsapp_lineas.precargar(db, config, agus.id, ["11 0000-0001"], es_config=True)
-    assert r == {"agregados": 1, "ya_estaban": 0, "invalidos": 0}
+    assert r == {"agregados": 1, "ya_estaban": 0, "invalidos": 0, "vinculados": 0}
     agus.active = True
     db.commit()
     chat = _ingerir(db, agus, FAMILIAR, "false_f9", AHORA - H)
