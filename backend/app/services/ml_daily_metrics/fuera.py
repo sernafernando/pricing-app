@@ -18,7 +18,7 @@ Rules (owner, vpf-metricas-canal S2-S12):
 - COST = Costo D (`precio_costo` x `COSTO_D_FACTOR`, default) or `precio_costo` (`costo=costo`); `precio_costo_pp` is
   never read. Total Gauss = precio - cost, markup = Total Gauss / cost: monto / costo - 1, no commission nor shipping
   (S2). A line with cost 0 counts in Venta and units, never in Total Gauss nor markup (S8); a non-ARS line counts
-  units only (S9). A Tienda Nube payment discount line (`ventas.es_descuento`) has no cost, whatever it stores, its
+  units only (S9). A Tienda Nube discount line, payment or coupon (`ventas.es_descuento`), has no cost, whatever it stores, its
   precio counts in Total Gauss (owner 09/12: "lo que hace es bajar el valor de la factura") and it counts no unit.
 - VENTA (gross) carries VAT like the ML Venta: `gross_with_vat` (S11). The cheque surcharge (`recargo_financiero`)
   never enters it (parent S12).

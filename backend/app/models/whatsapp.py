@@ -164,3 +164,32 @@ class WhatsappAccesoCliente(Base):
         ),
         Index("ix_whatsapp_accesos_cliente_cust_phone", "cust_id", "phone_id"),
     )
+
+
+class WhatsappEnvio(Base):
+    """One send from the inbox (W1), keyed by the browser's `client_id`: a retry with the same id returns the first
+    result and never sends twice. `estado`: pendiente (WAHA called), enviado, error (WAHA refused: a retry may send
+    again) or incierto (no answer, it may have gone out: never resent by itself).
+    `waha_id` is the sent message's id: the 5-minute reconcile dedups the stored message on it."""
+
+    __tablename__ = "whatsapp_envios"
+
+    id = Column(BigInteger, primary_key=True)
+    client_id = Column(String(64), nullable=False, unique=True)
+    chat_id = Column(BigInteger, ForeignKey("whatsapp_chats.id"), nullable=False, index=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
+    texto = Column(Text, nullable=False)
+    estado = Column(String(10), nullable=False)
+    waha_id = Column(String(255), nullable=True, index=True)
+    mensaje_id = Column(BigInteger, ForeignKey("whatsapp_messages.id", ondelete="SET NULL"), nullable=True, index=True)
+    error = Column(String(200), nullable=True)
+    # The quoted message (`cita_id`), as WAHA's `reply_to`: a replay must quote the same one.
+    reply_to_waha_id = Column(String(255), nullable=True)
+    # Another seller's customer on the shared line: who confirmed writing anyway (owner L3).
+    cliente_ajeno_confirmado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("estado IN ('pendiente', 'enviado', 'error', 'incierto')", name="ck_whatsapp_envios_estado"),
+    )

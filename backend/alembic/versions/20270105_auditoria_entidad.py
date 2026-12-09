@@ -8,8 +8,10 @@ Create Date: 2026-12-09
 call recordings) and pricing users wrote their own ids there, so WhatsApp internal number 12 showed in product 12's
 history (owner bug 09/12). Those actions now record their entity in `entidad_tipo` / `entidad_id` and leave `item_id`
 NULL. DDL only: two nullable columns and their index. Moving the existing rows is
-`python -m app.scripts.backfill_auditoria_entidad` (dry run unless `--apply`). The downgrade first puts every entity
-id back in `item_id` (where it lived before, so nothing is lost after the backfill), then drops both columns.
+`python -m app.scripts.backfill_auditoria_entidad` (dry run unless `--apply --backup <new file>`; the backup holds the
+rows it updates as they were and the ids of the rows it inserts, for an exact restore). The downgrade first puts
+every entity id back in `item_id` (where it lived before, so nothing is lost after the backfill), then drops both
+columns.
 """
 
 from typing import Sequence, Union

@@ -7,7 +7,7 @@ ganancia, cost and markup "sin costo"), a discount line of a por fuera document:
 - has no cost, whatever `precio_costo` a line loaded before #2483 still stores (the placeholder list cost x -1 gave a
   NEGATIVE cost);
 - lowers the document's Venta and its Total Gauss by its precio, never its cost or the markup's cost, and is no unit;
-- shipping and the other Servicios items keep the stored-cost rule until the owner decides (pending);
+- shipping takes its stored carrier cost as is (no Costo D); the other Servicios items keep the stored-cost rule;
 - a real product without cost keeps the old rule: out of Total Gauss and markup (S8), never a 0 cost counted.
 
 Real Postgres, documents built in code; every code, article and amount is INVENTED.
@@ -115,10 +115,11 @@ def _costos_viejos(engine: Engine) -> None:
             )
 
 
-def test_the_discount_list_is_explicit_and_leaves_shipping_pending() -> None:
-    """Owner 09/12 names the discount only: the "Descuento pago tienda nube" items. Shipping (2953, 460) and the coupon
-    discount (2956, 4709) wait for the owner."""
-    assert DESCUENTOS_SIN_COSTO == (2954, 3082, 4708)
+def test_the_discount_list_is_explicit_and_leaves_shipping_out() -> None:
+    """Owner 09/12 names the discounts only: the "Descuento pago tienda nube" items and, later the same day ("el
+    descuento es un descuento, no importa lo que diga"), the "Descuento cupon tienda nube" items 2956 / 4709. Shipping
+    (2953, 460) has its own rule: what the carrier charges (`test_envio_costo_vpf_postgres`)."""
+    assert DESCUENTOS_SIN_COSTO == (2954, 2956, 3082, 4708, 4709)
 
 
 def test_the_load_stores_a_discount_line_without_cost(engine: Engine, documento: None) -> None:
@@ -167,7 +168,7 @@ class TestOperacionesList:
     def test_discount_line_not_counted_in_units(self, engine: Engine, db: Session, documento: None) -> None:
         resultado = listado.listar(db, listado.Filtros(desde=DESDE, hasta=HASTA), ver_ganancia=True)
 
-        # The notebook, the other product and the shipping line (pending owner); the -1 discount is no unit.
+        # The notebook, the other product and the shipping line; the -1 discount is no unit.
         assert resultado.totales["unidades"] == 3.0
 
 
@@ -273,7 +274,7 @@ class TestRepair:
         assert lineas(engine)[(1, 3)]["precio_costo"] == COSTO_VIEJO
 
     def test_aplicar_writes_only_the_discount_lines(self, engine: Engine, db: Session, documento: None) -> None:
-        """Only the discount lines: neither the shipping line (pending owner) nor a product line whose stored cost
+        """Only the discount lines: neither the shipping line nor a product line whose stored cost
         differs from today's ERP cost."""
         _costos_viejos(engine)
         with engine.begin() as conn:
@@ -307,3 +308,97 @@ class TestRepair:
             restaurar(db, [{"id": descuento["id"], "precio_costo": "-750"}, {"id": 999999, "precio_costo": "1"}])
 
         assert lineas(engine)[(1, 3)]["precio_costo"] == Decimal("0.00")
+
+
+CUPON, CUPON_10 = "3552", "3552-10"  # invented codes of the two coupon items
+ITEM_CUPON, ITEM_CUPON_10 = 2956, 4709
+
+
+@pytest.fixture
+def con_cupon(engine: Engine, db: Session) -> None:
+    """One invoice: a notebook and the two Tienda Nube coupon discount items (-1 each), both with the USD 0.50
+    placeholder list cost."""
+    with engine.begin() as conn:
+        producto(conn, 701, NB, "NOTEBOOK EJEMPLO")
+        for item_id, codigo in ((ITEM_CUPON, CUPON), (ITEM_CUPON_10, CUPON_10)):
+            item(conn, item_id, codigo, descripcion="Descuento cupon tienda nube", cat_id=CATEGORIA_SERVICIOS)
+            costo_erp(conn, item_id, "0.50", datetime(2026, 10, 1))
+        costo_erp(conn, 701, "1000", datetime(2026, 10, 1))
+        cambio(conn, date(2026, 10, 4), 1500)
+    cargar(
+        db,
+        reporte(
+            doc(
+                4,
+                [
+                    linea(NB, "NOTEBOOK EJEMPLO", precio="1700000"),
+                    linea(CUPON, "Descuento cupon tienda nube", cantidad="-1", precio="-60000", costo="-750"),
+                    linea(CUPON_10, "Descuento cupon tienda nube", cantidad="-1", precio="-40000", costo="-750"),
+                ],
+                fecha=VENTA,
+            )
+        ),
+        None,
+        "detallada.pdf",
+        None,
+        usuario_id=7,
+    )
+
+
+class TestCuponTiendaNube:
+    """Owner 09/12: "el descuento es un descuento, no importa lo que diga". The coupon discount lines (2956, 4709)
+    follow the payment discount rule: no cost, no unit, they only lower Venta and Total Gauss."""
+
+    def test_the_load_stores_the_coupon_lines_without_cost(self, engine: Engine, con_cupon: None) -> None:
+        filas = lineas(engine)
+
+        assert (filas[(4, 2)]["precio_costo"], filas[(4, 3)]["precio_costo"]) == (Decimal("0.00"), Decimal("0.00"))
+
+    def test_the_operations_list(self, engine: Engine, db: Session, con_cupon: None) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE ventas_fuera_operacion_lineas SET precio_costo = :c WHERE item_id IN (2956, 4709)"),
+                {"c": COSTO_VIEJO},
+            )
+
+        resultado = listado.listar(db, listado.Filtros(desde=DESDE, hasta=HASTA), ver_ganancia=True)
+
+        [operacion] = resultado.operaciones
+        # Venta = 1,700,000 - 60,000 - 40,000; cost = the notebook's Costo D only (1,500,000 x 1.065).
+        assert (operacion["venta"], operacion["costo"], operacion["total_gauss"]) == (1600000.0, 1597500.0, 2500.0)
+        cupones = [ln for ln in operacion["lineas"] if ln["item_id"] in (ITEM_CUPON, ITEM_CUPON_10)]
+        assert [(ln["costo"], ln["total_gauss"]) for ln in cupones] == [(None, -60000.0), (None, -40000.0)]
+        assert resultado.totales["unidades"] == 1.0
+
+    def test_the_metricas_board(self, engine: Engine, db: Session, con_cupon: None) -> None:
+        lines = fuera_lines(FueraScope(), sqlite=False).subquery()
+
+        filas = {
+            p: (q, tg, c)
+            for p, q, tg, c in db.execute(select(lines.c.product, lines.c.qty, lines.c.tg, lines.c.mcosto)).all()
+        }
+
+        assert filas[ITEM_CUPON] == (0, Decimal("-60000.00"), 0)
+        assert filas[ITEM_CUPON_10] == (0, Decimal("-40000.00"), 0)
+        # The invoice's totals: 1 unit (the notebook), its Costo D only, Total Gauss 102,500 - 100,000 of coupons.
+        unidades = sum(q for q, _, _ in filas.values())
+        total_gauss = sum(tg for _, tg, _ in filas.values())
+        costo = sum(c for _, _, c in filas.values())
+        assert (unidades, total_gauss, costo) == (1, Decimal("2500.00"), Decimal("1597500.00"))
+
+    def test_the_repair_covers_the_coupon_lines(self, engine: Engine, db: Session, con_cupon: None) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE ventas_fuera_operacion_lineas SET precio_costo = :c WHERE item_id IN (2956, 4709)"),
+                {"c": COSTO_VIEJO},
+            )
+
+        cambios = recostear(db, items=DESCUENTOS_SIN_COSTO, aplicar=True)
+
+        assert sorted((c.item_id, c.antes, c.despues) for c in cambios) == [
+            (ITEM_CUPON, COSTO_VIEJO, Decimal("0")),
+            (ITEM_CUPON_10, COSTO_VIEJO, Decimal("0")),
+        ]
+        filas = lineas(engine)
+        assert (filas[(4, 2)]["precio_costo"], filas[(4, 3)]["precio_costo"]) == (Decimal("0.00"), Decimal("0.00"))
+        assert filas[(4, 1)]["precio_costo"] == Decimal("1500000.00")

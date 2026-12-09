@@ -452,7 +452,7 @@ def operaciones(
     for op in ops:
         item = OperacionResponse.model_validate(op)
         for guardada, linea in zip(op.lineas, item.lineas):
-            # A Tienda Nube payment discount has no cost, whatever it stores (owner 09/12: "no tiene costo
+            # A Tienda Nube discount (payment or coupon) has no cost, whatever it stores (owner 09/12: "no tiene costo
             # técnicamente, lo que hace es bajar el valor de la factura"; `ventas_fuera_pdf.ventas.es_descuento`).
             if guardada.item_id in DESCUENTOS_SIN_COSTO:
                 linea.precio_costo = linea.precio_costo_pp = None

@@ -35,6 +35,7 @@ from app.services.ml_publication_tree_service import assemble_publication_tree
 from app.services.ml_publications.view.products import mlas_by_product
 from app.schemas.productos_tree import ProductTreeResponse
 from app.api.endpoints.productos_shared import (
+    VER_COSTOS,
     parsear_tiendas_oficiales_mla,
     build_filtro_tiendas_oficiales_mla,
 )
@@ -106,6 +107,8 @@ def obtener_detalle_producto(
     ver_basica = permisos.tiene_permiso(current_user, "productos.ver_info_basica")
     ver_pricing = permisos.tiene_permiso(current_user, "productos.ver_info_pricing")
     ver_compras = permisos.tiene_permiso(current_user, "productos.ver_info_compras")
+    # The ERP list cost (`costo`, `costo_ars`) is not costo SI: only with `productos.ver_costos`; costo SI stays.
+    ver_costos = permisos.tiene_permiso(current_user, VER_COSTOS)
 
     producto_out: dict = {"item_id": producto.item_id}
     pricing_out: dict = {}
@@ -145,14 +148,14 @@ def obtener_detalle_producto(
         comision_clasica = obtener_comision_base(db, 1, grupo_id) if grupo_id else None
         # Costo de envío — resolved from mlwebhook DB (falls back to ERP on any error)
         costo_envio = resolver_costo_envio(db, producto)
-        # The costo SI beside the list cost (display only), hidden exactly where `costo` is.
+        # The costo SI beside the list cost (display only): with `ver_info_pricing`, whether or not `ver_costos`.
         costo_si = costo_si_columna.payload(costo_si_lote.actuales(db, [item_id], tipo_cambio=tipo_cambio).get(item_id))
 
         producto_out.update(
             {
                 "moneda_costo": producto.moneda_costo,
-                "costo": costo,
-                "costo_ars": costo_ars,
+                "costo": costo if ver_costos else None,
+                "costo_ars": costo_ars if ver_costos else None,
                 "iva": float(producto.iva),
                 "costo_envio": costo_envio,
                 "tipo_cambio_usado": tipo_cambio,

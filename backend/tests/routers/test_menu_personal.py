@@ -69,7 +69,7 @@ def test_requires_a_session(client, db) -> None:
 
 
 def test_put_saves_the_callers_menu_and_get_returns_it(client, db, cast) -> None:
-    body = {"ocultos": ["/rrhh/empleados", "/metricas-ml?canal=fuera"], "inicio": "/tienda"}
+    body = {"ocultos": ["/rrhh/empleados", "/metricas-ml/cargas"], "inicio": "/tienda"}
     response = client.put(URL, headers=cast["ana"], json=body)
     assert response.status_code == 200
     assert response.json() == body
@@ -99,10 +99,19 @@ def test_repeated_hidden_entries_are_stored_once_in_order(client, db, cast) -> N
     assert _rows(db) == [(cast["ids"]["ana"], ["/claims", "/rma"], None)]
 
 
+def test_unknown_hidden_entry_422_names_the_path(client, db, cast) -> None:
+    response = client.put(URL, headers=cast["ana"], json={"ocultos": ["/claims", "/no-existe"], "inicio": None})
+    assert response.status_code == 422
+    assert "/no-existe" in str(response.json()["detail"])
+    assert _rows(db) == []
+
+
 @pytest.mark.parametrize(
     "body",
     [
         {"ocultos": ["rrhh"], "inicio": None},  # not an app path
+        {"ocultos": ["/no-existe"], "inicio": None},  # well-formed path that is no sidebar entry
+        {"ocultos": ["/claims", "/metricas-ml?canal=fuera"], "inicio": None},  # one unknown among known ones
         {"ocultos": [], "inicio": "https://evil.example"},  # absolute URL
         {"ocultos": [], "inicio": "//evil.example"},  # protocol-relative URL
         {"ocultos": [], "inicio": "/\\evil.example"},  # backslash trick

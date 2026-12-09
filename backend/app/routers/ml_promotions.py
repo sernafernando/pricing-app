@@ -16,6 +16,7 @@ cambió en ML; lo corre el handler `promo_price.recompute` del worker ML
 (hilo propio, cada 5 s).
 """
 
+import json
 import re
 from datetime import datetime
 from decimal import Decimal
@@ -23,7 +24,16 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Response, status
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -1395,6 +1405,88 @@ def guardar_competencia_catalogo_side_panel(
         competitor_count=len(competitors),
         c2_eligible=c2_eligible,
     )
+
+
+SidePanelCount = Optional[Annotated[StrictInt, Field(ge=0, le=100_000)]]
+# A stylesheet class name: lowercase words joined by - or _, no long digit run (an id or a price is not one).
+SidePanelClass = Annotated[
+    str, StringConstraints(pattern=r"^[a-z][a-z0-9]*(?:[-_]{1,2}[a-z0-9]+)+$", max_length=60)  # BEM: andes-card--flat
+]
+
+
+class SidePanelParseCounts(BaseModel):
+    """What the reader found on the page, as counts only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    markers: SidePanelCount = None
+    prices: SidePanelCount = None
+    money_amounts: SidePanelCount = None
+    unreadable: SidePanelCount = None
+    missing: SidePanelCount = None
+    item_inputs: SidePanelCount = None
+    data_item_ids: SidePanelCount = None
+    filter_links: SidePanelCount = None
+    listing_links: SidePanelCount = None
+    profile_links: SidePanelCount = None
+
+
+class SidePanelParseRoot(BaseModel):
+    """The list's element: its tag and ML's class names around it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tag: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,19}$")]
+    classes: List[SidePanelClass] = Field(default_factory=list, max_length=8)
+
+    @field_validator("classes")
+    @classmethod
+    def _no_long_digit_runs(cls, classes: List[str]) -> List[str]:
+        if any(re.search(r"\d{5,}", token) for token in classes):
+            raise ValueError("a class name with a long digit run looks like an id or a price")
+        return classes
+
+
+class SidePanelParseFailed(BaseModel):
+    """`POST /catalogo-competencia/side-panel/diagnostico`: why the side panel could not read a sellers list."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    catalog_product_id: Optional[Annotated[str, StringConstraints(pattern=SIDE_PANEL_CATALOG_ID.pattern)]] = None
+    extension_version: Annotated[str, StringConstraints(pattern=r"^\d{1,4}(\.\d{1,4}){0,3}$")]
+    reason: Literal[
+        "paginated",
+        "no_row_markers",
+        "no_prices",
+        "unreadable_rows",
+        "marked_without_price",
+        "empty",
+        "too_many",
+        "unsettled",
+    ]
+    counts: Optional[SidePanelParseCounts] = None
+    root: Optional[SidePanelParseRoot] = None
+
+
+@router.post("/catalogo-competencia/side-panel/diagnostico", status_code=status.HTTP_204_NO_CONTENT)
+def registrar_diagnostico_side_panel(
+    body: SidePanelParseFailed,
+    current_user: Usuario = Depends(require_promos_read()),
+) -> Response:
+    """
+    Registra (solo en el log) por qué el side panel no pudo leer la lista de vendedores de `/p/{cpid}/s` (#2411):
+    la lista sigue sin mandarse, pero así el uso real dice qué se rompe en la página de ML. Lleva solo la forma de
+    la página (motivo, conteos, clases de ML); nunca lo que muestra un vendedor (publicaciones, precios, apodos):
+    el cuerpo está cerrado (`extra="forbid"`) y una clase que parece un id o un precio se rechaza (422).
+
+    Requiere permiso: promos.ver.
+    """
+    logger.warning(
+        "side-panel parse_failed %s (user %s)",
+        json.dumps(body.model_dump(exclude_none=True), ensure_ascii=False, sort_keys=True),
+        current_user.id,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/catalogo-competencia/{mla_id}", response_model=CatalogCompetitionSnapshot)

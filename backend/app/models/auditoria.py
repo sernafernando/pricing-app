@@ -107,6 +107,7 @@ class TipoAccion(str, enum.Enum):
     WHATSAPP_INTERNO_BORRADO = "whatsapp_interno_borrado"
     WHATSAPP_ACCESO_OTORGADO = "whatsapp_acceso_otorgado"
     WHATSAPP_ACCESO_REVOCADO = "whatsapp_acceso_revocado"
+    WHATSAPP_MENSAJE_ENVIADO = "whatsapp_mensaje_enviado"  # W1: one row per send from the inbox
     # Pricing user <-> GBP vendedor (usuario-vendedor S1): entidad_id = the user's id, values {"sm_id": ...}
     USUARIO_VENDEDOR_VINCULADO = "usuario_vendedor_vinculado"
 
@@ -130,6 +131,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.WHATSAPP_ACCESO_OTORGADO: ENTIDAD_CLIENTE,
     TipoAccion.WHATSAPP_ACCESO_REVOCADO: ENTIDAD_CLIENTE,
     TipoAccion.WHATSAPP_CHAT_ESTADO: ENTIDAD_WHATSAPP_CHAT,
+    TipoAccion.WHATSAPP_MENSAJE_ENVIADO: ENTIDAD_WHATSAPP_CHAT,
     TipoAccion.WHATSAPP_INTERNO_AGREGADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.WHATSAPP_INTERNO_EDITADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.WHATSAPP_INTERNO_BORRADO: ENTIDAD_WHATSAPP_INTERNO,
