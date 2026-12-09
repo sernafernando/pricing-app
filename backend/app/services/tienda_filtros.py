@@ -22,6 +22,7 @@ from app.services import ingresos_stock
 from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
+from app.utils.text import LIKE_ESCAPE, like_contains
 
 VISTA_TIENDA = "tienda"
 
@@ -123,12 +124,14 @@ def aplicar_filtros_tienda(query: Query, db: Session, f: FiltrosTienda) -> Optio
         query = query.filter(
             or_(
                 func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
                 func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
-                func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
+                ),
             )
         )
     if f.categoria:

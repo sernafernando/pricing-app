@@ -2162,6 +2162,71 @@ def _stock_audit_out(read: _StockAuditRead, r: Any, orden: str, dir: str) -> dic
     )
 
 
+ROTACION_MAX_ITEMS = 500  # a Métricas ML page (50 by default) with room to spare
+# The longest valid list: that many ids of the product id's 10 digits (below 2**31), each with its comma.
+ROTACION_ID_DIGITS = len(str(2**31 - 1))  # longer is never an id (and `int()` refuses past 4300 digits: a 500)
+ROTACION_MAX_LENGTH = ROTACION_MAX_ITEMS * (ROTACION_ID_DIGITS + 1)
+
+
+class RotacionProducto(BaseModel):
+    """A product's Rotación figures, the Auditoría de stock's own (`stock_audit.rotation_out`): the whole product,
+    its stock now (ERP + Full) and its sales of the last 30 business days up to today."""
+
+    item_id: int
+    dias_cobertura: Optional[float] = None
+    cobertura_infinita: bool
+    rotacion: Optional[float] = None
+    stock_promedio: Optional[float] = None
+    stock_promedio_dias: Optional[int] = None  # 0: no photo yet, the stock now stands in (an approximation)
+    stock_actual: Optional[int] = None
+    vendidas_30d: int
+
+
+class RotacionResponse(BaseModel):
+    rows: list[RotacionProducto]
+
+
+def _item_ids(item_ids: str) -> list[int]:
+    """The asked product ids, each once and in order; a 422 for anything but 1 to `ROTACION_MAX_ITEMS` ASCII ids in
+    the product id's range (as `CheckedProductId`: never a 500 from Python or Postgres)."""
+    parts = item_ids.split(",")
+    ids = [int(p) for p in parts if p.isascii() and p.isdigit() and len(p) <= ROTACION_ID_DIGITS]
+    if not item_ids or len(parts) > ROTACION_MAX_ITEMS or len(ids) < len(parts) or not all(0 < i < 2**31 for i in ids):
+        raise _unprocessable(
+            FilterError("item_ids", f"a comma-separated list of 1 to {ROTACION_MAX_ITEMS} product ids")
+        )
+    return list(dict.fromkeys(ids))
+
+
+@router.get("/rotacion", response_model=RotacionResponse)
+def get_rotacion(
+    item_ids: str = Query(..., max_length=ROTACION_MAX_LENGTH, description="Comma-separated product ids"),
+    user: Usuario = Depends(require_permiso(PERMISO_METRICAS)),
+    db: Session = Depends(get_view_db),
+) -> RotacionResponse:
+    """The Auditoría de stock's Rotación figures (Días de cobertura, Rotación (veces), Stock promedio) of these
+    products, for another screen's rows (metricas-rotacion: Métricas ML). The same permission as the Auditoría's
+    Rotación group (`ml_metricas.ver`); a product the Auditoría does not build is left out."""
+    ids = _item_ids(item_ids)
+    try:
+        listing.bound(db)
+        found = stock_audit.rotation_by_product(db, ids, board.today_business())
+    except DBAPIError as exc:
+        if (slow := _database_error(exc)) is not None:
+            raise slow from exc
+        raise
+    finally:
+        db.rollback()  # ends the read-only work (and its SET LOCAL); nothing was written
+    fields = RotacionProducto.model_fields
+    return RotacionResponse(
+        rows=[
+            RotacionProducto(item_id=item, **{k: v for k, v in found[item].items() if k in fields})
+            for item in ids
+            if item in found
+        ]
+    )
+
+
 @router.get("/stock-audit", response_model=StockAuditResponse, response_model_exclude_unset=True)
 def get_stock_audit(
     user: Usuario = Depends(require_permiso(PERMISO_AUDITORIA_STOCK)),  # first: who may ask

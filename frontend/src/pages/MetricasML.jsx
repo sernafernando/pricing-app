@@ -47,7 +47,8 @@ import { PAGE_SIZE_OPTIONS } from './ventasMlTableHelpers';
 import { adsRequestParams } from '../utils/metricasMlAds';
 import { TP_SOLO_DIMENSION, tpErrorMessage, tpRequestParams, tpSoloSortKey } from '../utils/metricasMlTp';
 import { isTpSolo } from '../components/ventasMl/tpMode';
-import { COLUMN_GROUPS, DIMENSION_OPTIONS, MARGIN_COLUMNS, buildBoardColumns } from '../components/metricasMl/metricasMlColumns';
+import { COLUMN_GROUPS, DIMENSION_OPTIONS, MARGIN_COLUMNS, ROTACION_OCULTAS, buildBoardColumns } from '../components/metricasMl/metricasMlColumns';
+import useBoardRotacion from '../components/metricasMl/useBoardRotacion';
 import { buildStoreChips } from '../constants/tiendasOficiales';
 import { useTiendasOficiales } from '../hooks/useTiendasOficiales';
 import { buildMetricasMLParams } from '../utils/metricasMlParams';
@@ -329,6 +330,7 @@ export default function MetricasML() {
   const esMl = canal === 'ml';
   // The Por fuera figures the user lacks (fuera and todo): their columns, KPIs, sorts and Publicidad stay out.
   const ocultas = useMemo(() => figurasOcultas(canal, tienePermiso), [canal, tienePermiso]);
+  const verRotacion = tienePermiso('ml_metricas.ver');
   // "Restar publicidad" moves Total Gauss: in todo it needs the por fuera ganancia too (the API answers 403).
   const adsPermitido = puedeVerGanancia && !esFuera && !ocultas.has('total_gauss');
   const [offset, setOffset] = useState(0);
@@ -807,9 +809,11 @@ export default function MetricasML() {
     // `null` while Por fuera's VAT choice is unknown: the header names neither until the layout answers.
     () =>
       buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva: esperaIva ? null : conIva }).filter(
-        (col) => !ocultas.has(col.id),
+        // The rotation figures are read with `ml_metricas.ver` (the Auditoría's own gate), which the ML board does
+        // not need (the old dashboard's permission opens it too): without it they are not offered.
+        (col) => !ocultas.has(col.id) && (verRotacion || !(col.id in ROTACION_OCULTAS)),
       ),
-    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva, ocultas],
+    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva, ocultas, verRotacion],
   );
   // The saved layout over the board's columns: the picker moves them like Publicaciones ML's (L75): every column but
   // Producto goes anywhere, out of its group too (owner 09/12), and a split group repeats its header over each run.
@@ -822,7 +826,7 @@ export default function MetricasML() {
     () => boardColumns.map((col) => ({ ...col, group: GROUP_LABELS.get(col.group) ?? null })),
     [boardColumns],
   );
-  const columnLayout = layoutView(layoutStore, pickerColumns);
+  const columnLayout = layoutView(layoutStore, pickerColumns, ROTACION_OCULTAS);
   const visibleColumns = columnLayout.arrange(boardColumns);
 
   const facets = board?.facets;
@@ -857,6 +861,12 @@ export default function MetricasML() {
   const shownBoard = useMemo(() => ivaView(board, sinIva), [board, sinIva]);
   const shownSubRows = useMemo(() => ivaSubRows(subRows, sinIva), [subRows, sinIva]);
   const rows = shownBoard?.rows || [];
+  // The Auditoría de stock's Cobertura and Veces (metricas-rotacion L1): read only while one of them is shown.
+  const rotacion = useBoardRotacion(
+    rows,
+    subRows,
+    visibleColumns.some((col) => col.id === 'cobertura' || col.id === 'rotacion'),
+  );
   const total = board?.total ?? 0;
   const freshness = timeAgo(board?.refreshed_at);
   // Todo and Por fuera also say when the last PDF came in (`kpis.fuera.ultimo_pdf`, C3).
@@ -1495,6 +1505,7 @@ export default function MetricasML() {
             columnWidths={columnLayout.widths}
             onColumnResize={columnLayout.resize}
             markedKey={findOn ? find.marked?.key : undefined}
+            rotacion={rotacion}
           />
         </div>
         {allRows && moreError && (

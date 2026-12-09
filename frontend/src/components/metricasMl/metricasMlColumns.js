@@ -2,6 +2,13 @@ import { chainHeader } from '../../utils/metricasMlLevels';
 import { TP_MARKUP_HINT } from '../../utils/metricasMlTp';
 import { COSTO_LABELS } from '../../utils/metricasMlCanal';
 import { ivaLabel } from '../../utils/metricasMlIva';
+import { COVERAGE_HINT, ROTATION_HINT } from '../publicacionesMl/auditoria/rotationCells';
+
+/** The rotation columns start hidden (metricas-rotacion L1): each shown one costs a read of their own. */
+export const ROTACION_OCULTAS = { cobertura: false, rotacion: false };
+/** Their window, never the board's period: the headers say "30D a hoy", the header and cell tooltips this. */
+export const VENTANA_ROTACION = 'Ventas de los últimos 30 días hasta hoy, no del período elegido en el tablero.';
+export const VENTANA_ROTACION_CELDA = 'ventas de los últimos 30 días hasta hoy, no del período del tablero';
 
 // The picker's dimensions live with the levels, shared with Publicaciones ML.
 export { DIMENSION_OPTIONS } from '../../utils/metricasMlLevels';
@@ -111,6 +118,15 @@ export function buildBoardColumns({
     { id: 'ageing', group: 'rotacion', header: 'Ageing' },
     // Real now (`productos_erp.stock`): out of the "coming soon" group.
     { id: 'stock', group: 'rotacion', header: 'Stock' },
+    // The Auditoría de stock's Cobertura and Veces (metricas-rotacion L1), its own figures: the whole product, ERP +
+    // Full stock, ML sales of the last 30 days up to today (not the period). ML sales only, so never por fuera or in
+    // "todo"; hidden until the picker shows them (`ROTACION_OCULTAS`), and read apart (`useBoardRotacion`).
+    ...(canal === 'fuera' || canal === 'todo'
+      ? []
+      : [
+          { id: 'cobertura', group: 'rotacion', header: 'Cobertura 30D a hoy', title: `${COVERAGE_HINT} ${VENTANA_ROTACION}`, sortable: false },
+          { id: 'rotacion', group: 'rotacion', header: 'Veces 30D a hoy', title: `${ROTATION_HINT} ${VENTANA_ROTACION}`, sortable: false },
+        ]),
     // Costo SI T3 D1: the cost is costo SI (no sell in column, no cost with sell in); the sell out is added to the
     // profit ("c/ SO"), next to the figures without it. On the Gauss basis, so never for `tplink.solo` (the backend
     // sends none).
