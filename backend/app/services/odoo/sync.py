@@ -40,12 +40,32 @@ DIAS_CLAVE = 90
 DIAS_ROTACION = 15
 
 
+# Pricing permission -> the Odoo groups its twin gets besides `base.group_user` (which the bridge always gives and
+# which is enough for the calendar). Tasks need the project user group, or Odoo refuses `project.task.create`
+# (e2e smoke D1). Every group here must be on the bridge's allow-list (`pricing_bridge.allowed_groups`, runbook §5)
+# or the upsert is refused. The bridge SETS the twin's groups, so a group whose permission is gone is taken away on
+# the next sync (the permission hooks enqueue it), and a group added by hand in Odoo does not survive a sync.
+GRUPOS_POR_PERMISO: dict[str, tuple[str, ...]] = {
+    PERMISO_USAR: ("project.group_project_user",),
+}
+
+
+def _permisos(db: Session, usuario: Usuario) -> set[str]:
+    """Computed fresh: never a request's permission cache."""
+    return set(PermisosService(db).obtener_permisos_usuario(usuario))
+
+
 def debe_tener_odoo(db: Session, usuario: Optional[Usuario]) -> bool:
-    """Active and holding `odoo.calendario_tareas`, computed fresh (never from a request's permission cache). The
-    system user never gets a twin."""
+    """Active and holding `odoo.calendario_tareas`. The system user never gets a twin."""
     if usuario is None or not usuario.activo or usuario.username == SYSTEM_USERNAME:
         return False
-    return PERMISO_USAR in PermisosService(db).obtener_permisos_usuario(usuario)
+    return PERMISO_USAR in _permisos(db, usuario)
+
+
+def grupos_odoo(db: Session, usuario: Usuario) -> list[str]:
+    """The Odoo group xmlids the user's twin must have now (sorted, no repeats), from `GRUPOS_POR_PERMISO`."""
+    permisos = _permisos(db, usuario)
+    return sorted({g for permiso, grupos in GRUPOS_POR_PERMISO.items() if permiso in permisos for g in grupos})
 
 
 def _utc(valor: Optional[datetime]) -> Optional[datetime]:
@@ -159,7 +179,9 @@ def sincronizar_usuario(
         return actor_id if actor_id is not None else get_system_user_id(db)
 
     if debe_tener_odoo(db, usuario):
-        uid = provision.pricing_upsert_user(usuario_id, f"pricing-{usuario_id}", usuario.nombre, usuario.email)
+        uid = provision.pricing_upsert_user(
+            usuario_id, f"pricing-{usuario_id}", usuario.nombre, usuario.email, grupos_odoo(db, usuario)
+        )
         cuenta_nueva = fila is None or fila.odoo_user_id != uid
         if cuenta_nueva:
             _auditar(db, TipoAccion.ODOO_CUENTA_SINCRONIZADA, usuario_id, actor(), {"odoo_user_id": uid})

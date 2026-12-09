@@ -98,7 +98,10 @@ class FakeBridge:
                 gemelo = {"odoo_user_id": self.proximo_uid, "key": None, "expiration": None}
                 self.proximo_uid += 1
                 self.gemelos[pid] = gemelo
-            gemelo.update(active=True, login=args[1], name=args[2], email=kw.get("email"))
+            # like the bridge's Command.set: the groups asked for are the twin's whole set (base.group_user aside)
+            gemelo.update(
+                active=True, login=args[1], name=args[2], email=kw.get("email"), groups=kw.get("group_xmlids", [])
+            )
             return self._ok(payload, gemelo["odoo_user_id"])
         if method == "pricing_issue_key":
             self.emitidas += 1
@@ -258,6 +261,37 @@ class TestSincronizar:
         assert tipos(filas) == [TipoAccion.ODOO_CUENTA_SINCRONIZADA, TipoAccion.ODOO_CLAVE_EMITIDA]
         assert {f.usuario_id for f in filas} == {sistema.id}
         assert sin_claves(json.dumps([f.valores_nuevos for f in filas]), bridge)
+
+    def test_the_twin_gets_the_project_user_group_on_every_sync(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        # e2e smoke D1: without project.group_project_user Odoo refuses project.task.create (POST /odoo/tareas -> 403).
+        # The bridge SETS the groups, so every run must ask for them again or a rotation/reconcile would strip them.
+        sync.sincronizar_usuario(db, active_user.id)
+        sync.sincronizar_usuario(db, active_user.id, forzar_clave=True)
+
+        upserts = [kw for _, _, _, method, _, kw in bridge.llamadas if method == "pricing_upsert_user"]
+        assert [kw.get("group_xmlids") for kw in upserts] == [["project.group_project_user"]] * 2
+        assert bridge.gemelos[active_user.id]["groups"] == ["project.group_project_user"]
+
+    def test_groups_follow_the_pricing_permissions_and_a_lost_one_is_taken_away(
+        self, db, active_user, rol_ventas, con_permiso, grant_permiso, sistema, bridge: FakeBridge, monkeypatch
+    ) -> None:
+        monkeypatch.setitem(sync.GRUPOS_POR_PERMISO, "odoo.ver_equipo", ("grupo_demo.equipo",))
+        grant_permiso(rol_ventas, "odoo.ver_equipo")
+        sync.sincronizar_usuario(db, active_user.id)
+        assert bridge.gemelos[active_user.id]["groups"] == ["grupo_demo.equipo", "project.group_project_user"]
+
+        from app.models.permiso import Permiso, RolPermisoBase
+
+        equipo = db.query(Permiso).filter(Permiso.codigo == "odoo.ver_equipo").one()
+        db.query(RolPermisoBase).filter(
+            RolPermisoBase.rol_id == rol_ventas.id, RolPermisoBase.permiso_id == equipo.id
+        ).delete(synchronize_session=False)
+        db.flush()
+        sync.sincronizar_usuario(db, active_user.id)  # the permission hooks enqueue exactly this re-sync
+
+        assert bridge.gemelos[active_user.id]["groups"] == ["project.group_project_user"]
 
     def test_second_run_is_idempotent(self, db, active_user, con_permiso, sistema, bridge: FakeBridge) -> None:
         sync.sincronizar_usuario(db, active_user.id)
