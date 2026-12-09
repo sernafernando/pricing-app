@@ -64,6 +64,12 @@ vi.mock('../services/api', () => ({
   promocionesAPI: {
     getPromocionesItem: vi.fn().mockResolvedValue({ data: { promociones: [] } }),
   },
+  // Personal sidebar menu (ODD menu-personal): nothing saved.
+  menuPersonalAPI: {
+    get: vi.fn().mockResolvedValue({ data: { ocultos: [], inicio: null } }),
+    guardar: vi.fn((menu) => Promise.resolve({ data: menu })),
+    restablecer: vi.fn().mockResolvedValue({ status: 204 }),
+  },
   marcasPmAPI: {
     misTitularidades: vi.fn().mockResolvedValue({ data: { pares: [], total: 0 } }),
     listarTodosLosPares: vi.fn().mockResolvedValue({ data: [] }),
