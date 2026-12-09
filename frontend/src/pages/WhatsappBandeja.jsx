@@ -8,6 +8,8 @@ import ChatLista from '../components/whatsappBandeja/ChatLista';
 import { CarpetasRiel, CarpetasSelect } from '../components/whatsappBandeja/Carpetas';
 import { BANDEJA, TODOS, paramsOrganizacion } from '../components/whatsappBandeja/organizacion';
 import { useOrganizacion } from '../components/whatsappBandeja/useOrganizacion';
+import GestionarOrganizacion from '../components/whatsappBandeja/GestionarOrganizacion';
+import { usePermisos } from '../contexts/PermisosContext';
 import { SeccionesMenu, SeccionesSeparadores } from '../components/whatsappBandeja/Secciones';
 import { ajustar, columnasGrilla } from '../components/whatsappBandeja/secciones';
 import { useAncho, useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
@@ -31,8 +33,9 @@ export default function WhatsappBandeja() {
   const [q, setQ] = useState('');
   const [carpeta, setCarpeta] = useState(TODOS);
   const [etiqueta, setEtiqueta] = useState(null);
-  const [, setOrganizando] = useState(false);
+  const [organizando, setOrganizando] = useState(false);
   const org = useOrganizacion();
+  const { tienePermiso } = usePermisos();
   const buscado = useDebounce(q.trim(), 300);
   const [datos, setDatos] = useState(null);
   const [lineas, setLineas] = useState([]);
@@ -171,7 +174,19 @@ export default function WhatsappBandeja() {
         onEtiqueta={setEtiqueta}
       />
       {elegido ? (
-        <Conversacion key={elegido} chatId={elegido} ahora={ahora} onCambio={() => setRefresco((n) => n + 1)} onElegir={setElegido} onVolver={() => setElegido(null)} />
+        <Conversacion
+          key={elegido}
+          chatId={elegido}
+          ahora={ahora}
+          onCambio={() => setRefresco((n) => n + 1)}
+          onElegir={setElegido}
+          onVolver={() => setElegido(null)}
+          organizacion={
+            org.disponible
+              ? { carpetas: org.carpetas, etiquetas: org.etiquetas, onEtiqueta: setEtiqueta, onOrganizar: () => setOrganizando(true) }
+              : null
+          }
+        />
       ) : (
         <section className={`${styles.conversacion} ${styles.sinChat}`} aria-label="Conversación">
           <MessageCircle size={32} aria-hidden="true" />
@@ -180,6 +195,16 @@ export default function WhatsappBandeja() {
       )}
       {escritorio && <SeccionesSeparadores secciones={enGrilla} onCambiar={cambiar} contenedor={paginaRef} />}
     </div>
+      {organizando && (
+        <GestionarOrganizacion
+          org={org}
+          puedeGlobales={tienePermiso('whatsapp.etiquetas_globales')}
+          onClose={() => {
+            setOrganizando(false);
+            setRefresco((n) => n + 1); // the list's flags and folder counts follow the changes
+          }}
+        />
+      )}
     </div>
   );
 }

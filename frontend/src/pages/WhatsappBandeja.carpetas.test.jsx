@@ -193,3 +193,53 @@ describe('WhatsApp flags as filters', () => {
     expect(screen.getByText('Elegí un chat para ver la conversación')).toBeInTheDocument();
   });
 });
+
+describe('WhatsApp folder and flags of the open chat', () => {
+  beforeEach(() => {
+    api.get.mockImplementation((url) => {
+      if (url === '/whatsapp/chats') return Promise.resolve({ data: LISTA });
+      if (url === '/whatsapp/carpetas') return Promise.resolve({ data: CARPETAS });
+      if (url === '/whatsapp/etiquetas') return Promise.resolve({ data: [URGENTE, MAYORISTA] });
+      if (url === '/whatsapp/chats/1') return Promise.resolve({ data: { chat: LISTA.items[0], cliente: null, otros_chats: [] } });
+      if (url === '/whatsapp/chats/1/mensajes') return Promise.resolve({ data: { items: [], hay_mas: false } });
+      if (url === '/whatsapp/chats/1/organizacion') return Promise.resolve({ data: { carpeta_id: 10, etiquetas: [URGENTE, MAYORISTA] } });
+      return Promise.reject(new Error(url));
+    });
+    api.put.mockImplementation((url, body) =>
+      Promise.resolve({ data: url.endsWith('/carpeta') ? { carpeta_id: body.carpeta_id, etiquetas: [URGENTE, MAYORISTA] } : {} }),
+    );
+  });
+
+  it('shows them under the conversation header; moving the chat refreshes the list and its counts', async () => {
+    const user = userEvent.setup();
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    await user.click(await screen.findByRole('button', { name: /Contacto 1/ }));
+    const conversacion = screen.getByRole('region', { name: 'Conversación' });
+    const grupo = await within(conversacion).findByRole('group', { name: 'Carpeta y etiquetas del chat' });
+    expect(within(grupo).getByRole('button', { name: 'Mover a… (ahora en Clientes grandes)' })).toBeInTheDocument();
+    const antes = pedidosLista().length;
+
+    await user.click(within(grupo).getByRole('button', { name: /Mover a…/ }));
+    await user.click(within(grupo).getByRole('menuitemradio', { name: 'Licitaciones' }));
+
+    expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/1/carpeta', { carpeta_id: 20 });
+    await waitFor(() => expect(pedidosLista().length).toBeGreaterThan(antes));
+  });
+
+  it("filters the list by a flag from the open chat's chip", async () => {
+    const user = userEvent.setup();
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    await user.click(await screen.findByRole('button', { name: /Contacto 1/ }));
+    const grupo = await screen.findByRole('group', { name: 'Carpeta y etiquetas del chat' });
+    await user.click(within(grupo).getByRole('button', { name: 'Mayorista' }));
+    await waitFor(() => expect(ultimoPedido()).toMatchObject({ etiqueta: 9 }));
+  });
+
+  it('opens the manager from the rail', async () => {
+    const user = userEvent.setup();
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    const riel = await screen.findByRole('navigation', { name: 'Carpetas' });
+    await user.click(within(riel).getByRole('button', { name: 'Carpetas y etiquetas' }));
+    expect(screen.getByRole('heading', { name: 'Carpetas y etiquetas' })).toBeInTheDocument();
+  });
+});

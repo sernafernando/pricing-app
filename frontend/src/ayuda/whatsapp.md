@@ -61,6 +61,23 @@ Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado d
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
 - **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
 
+## Carpetas y etiquetas
+
+Ordenás tus chats como en un mail: con **carpetas** que armás vos y con **etiquetas** que sirven de filtro.
+
+**Carpetas**
+- Son tuyas: nadie más las ve, tampoco los administradores. En la computadora están a la izquierda de la lista; en pantallas angostas y en el celular, en el selector de arriba.
+- **Todos los chats** muestra la bandeja completa, como siempre. **Bandeja de entrada** muestra los chats que no pusiste en ninguna carpeta. Al lado de cada carpeta ves cuántos chats tiene y, en rojo, cuántos esperan respuesta.
+- Cada chat va en una sola de tus carpetas. Para moverlo, abrilo y usá el botón de la carpeta, debajo del nombre (**Mover a…**). Moverlo cambia solo tu vista: otro vendedor puede tenerlo en otra carpeta suya.
+
+**Etiquetas**
+- Un chat puede tener varias. Las ves en cada chat de la lista y debajo del nombre en la conversación. Las ponés o sacás desde **Etiquetas**, en la conversación.
+- Filtran la lista estés en la carpeta que estés: tocá una etiqueta arriba de la lista, o la de cualquier chat, para ver solo los chats que la tienen. Otro toque saca el filtro.
+- **Personales**: las creás vos y solo las ves vos.
+- **Globales**: las ven todos. Ya vienen **Urgente**, **Para cotizar**, **Seguimiento** y **Postventa**. Cualquiera que vea el chat puede ponerlas o sacarlas, pero crearlas, cambiarlas o borrarlas pide el permiso **Etiquetas globales de WhatsApp** (de entrada lo tienen los administradores).
+
+**Carpetas y etiquetas** (abajo de las carpetas, o el engranaje al lado del selector) sirve para crear, renombrar, ordenar y borrar tus carpetas, y para crear y cambiar etiquetas. Si borrás una carpeta, sus chats vuelven a la Bandeja de entrada. Si borrás una etiqueta, se quita de los chats.
+
 ## Acomodar las secciones (computadora)
 
 En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra igual la próxima vez, en cualquier computadora:
