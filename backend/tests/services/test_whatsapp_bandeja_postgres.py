@@ -24,6 +24,7 @@ from app.models.whatsapp import (
     WhatsappNumeroInterno,
     WhatsappPhone,
 )
+from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
 from app.services import whatsapp_bandeja as wb
 from app.services.cliente_contacto import ContactoError
 from app.services.whatsapp_accesos import Lector
@@ -41,6 +42,10 @@ _TABLES = [
     WhatsappNumeroInterno.__table__,
     WhatsappAccesoCliente.__table__,
     WhatsappFamiliar.__table__,
+    WhatsappCarpeta.__table__,
+    WhatsappChatCarpeta.__table__,
+    WhatsappEtiqueta.__table__,
+    WhatsappChatEtiqueta.__table__,
 ]
 BETO = Lector(usuario_id=1, sm_id=31)  # owns the `beto` line
 OTRO = Lector(usuario_id=2, sm_id=None)  # no line of his own
@@ -165,3 +170,74 @@ def test_inbox_list_on_postgres(db):
     assert ver(OTRO) == ([pend.id, dos.id, uno.id, interno.id], 4, ["Ventas general", "Beto"])
     with pytest.raises(ContactoError):
         wb.mensajes(db, pend.id, Lector(usuario_id=1, sm_id=None), antes_de=None, limit=1)
+
+
+def test_folders_flags_and_the_rail_on_postgres(db):
+    """Carpetas PR 2 on real SQL: the inbox / folder / flag conditions, the rail grouped by folder (NULL = the inbox,
+    empty folders included) and each chat's folder and flags, all within `visible()` (a familiar chat never counts)."""
+    general = WhatsappPhone(session="Ventas_Prueba", label="Ventas general")
+    db.add(general)
+    db.flush()
+
+    def chat(peer, entrada):
+        c = WhatsappChat(
+            phone_id=general.id,
+            chat_key=peer,
+            jid=f"{peer}@c.us",
+            peer_phone=peer,
+            is_group=False,
+            last_message_at=AHORA - entrada,
+            last_inbound_at=AHORA - entrada,
+        )
+        db.add(c)
+        db.flush()
+        return c
+
+    uno, dos, tres, familiar = (chat(f"549110000000{i}", (i + 1) * H) for i in range(4))
+    db.execute(text("INSERT INTO usuarios (id) VALUES (1), (2)"))
+    obras, vacia = (
+        WhatsappCarpeta(usuario_id=1, nombre="Obras", orden=1),
+        WhatsappCarpeta(usuario_id=1, nombre="Vacía", orden=2),
+    )
+    urgente, mia = (
+        WhatsappEtiqueta(nombre="Urgente", color="rojo"),
+        WhatsappEtiqueta(usuario_id=1, nombre="Llamar", color="verde"),
+    )
+    ajena = WhatsappEtiqueta(usuario_id=2, nombre="Del otro", color="gris")
+    db.add_all([obras, vacia, urgente, mia, ajena])
+    db.flush()
+    db.add_all(
+        [
+            WhatsappChatCarpeta(usuario_id=1, chat_id=uno.id, carpeta_id=obras.id),
+            WhatsappChatCarpeta(usuario_id=1, chat_id=familiar.id, carpeta_id=obras.id),
+            WhatsappChatEtiqueta(chat_id=uno.id, etiqueta_id=urgente.id),
+            WhatsappChatEtiqueta(chat_id=dos.id, etiqueta_id=mia.id),
+            WhatsappChatEtiqueta(chat_id=dos.id, etiqueta_id=ajena.id),
+            WhatsappFamiliar(phone_id=general.id, numero=familiar.peer_phone),  # hidden from everyone (no owner)
+        ]
+    )
+    db.commit()
+    yo = Lector(usuario_id=1, sm_id=None)
+
+    def ver(**filtros):
+        items, total, conteos, _, carpetas = wb.listar_organizado(
+            db, phone_id=None, filtro=None, q=None, lector=yo, limit=50, offset=0, ahora=AHORA, **filtros
+        )
+        return (
+            {i.chat_id for i in items},
+            total,
+            conteos["todos"],
+            [(c.carpeta_id, c.total, c.sin_responder) for c in carpetas],
+        )
+
+    rail = [(None, 2, 2), (obras.id, 1, 1), (vacia.id, 0, 0)]
+    assert ver() == ({uno.id, dos.id, tres.id}, 3, 3, rail)
+    assert ver(carpeta=obras.id) == ({uno.id}, 1, 1, rail)
+    assert ver(carpeta=wb.BANDEJA) == ({dos.id, tres.id}, 2, 2, rail)
+    assert ver(etiqueta=urgente.id)[:3] == ({uno.id}, 1, 1)
+    items = wb.listar_organizado(db, phone_id=None, filtro=None, q=None, lector=yo, limit=50, offset=0, ahora=AHORA)[0]
+    por_id = {i.chat_id: i for i in items}
+    assert por_id[uno.id].carpeta_id == obras.id
+    assert [e.nombre for e in por_id[dos.id].etiquetas] == ["Llamar"]  # never someone else's personal flag
+    with pytest.raises(ContactoError):
+        ver(etiqueta=ajena.id)

@@ -29,6 +29,13 @@ class VendedorOut(BaseModel):
     fuente: Optional[str] = None
 
 
+class EtiquetaChatOut(BaseModel):
+    id: int
+    nombre: str
+    color: str
+    global_: bool = Field(serialization_alias="global")
+
+
 class ChatOut(BaseModel):
     """A 1:1 chat of the inbox. `estado`: pendiente, vinculado, prospecto, no_cliente or interno;
     `sin_responder_desde`: the customer's last message when it waits an answer for more than an hour."""
@@ -46,6 +53,17 @@ class ChatOut(BaseModel):
     cust_id: Optional[int] = None
     cliente: Optional[str] = None
     vendedor: VendedorOut
+    # Carpetas PR 2: my folder (None = the inbox) and the flags I see on it, globals first. Filled by the list.
+    carpeta_id: Optional[int] = None
+    etiquetas: List[EtiquetaChatOut] = []
+
+
+class CarpetaConteoOut(BaseModel):
+    """A folder of the rail (`carpeta_id` None = the inbox): its chats under every filter but the folder."""
+
+    carpeta_id: Optional[int] = None
+    total: int
+    sin_responder: int
 
 
 class ConteosOut(BaseModel):
@@ -68,6 +86,7 @@ class ChatsListaOut(BaseModel):
     total: int
     conteos: ConteosOut
     lineas: List[LineaOut]
+    carpetas: List[CarpetaConteoOut] = []
 
 
 def chat_out(chat: ChatBandeja) -> ChatOut:
