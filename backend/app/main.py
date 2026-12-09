@@ -125,6 +125,7 @@ from app.routers import (
     tiendas_oficiales,
     marcas_visibles,
     rrhh_empleados,
+    rrhh_unificacion,
     rrhh_fichaje_mobile,
     rrhh_presentismo,
     rrhh_sanciones,
@@ -481,6 +482,7 @@ app.include_router(tiendas_oficiales.router, prefix="/api")
 app.include_router(marcas_visibles.router, prefix="/api")
 app.include_router(document_templates.router, prefix="/api", tags=["document-templates"])
 app.include_router(rrhh_empleados.router, prefix="/api", tags=["rrhh"])
+app.include_router(rrhh_unificacion.router, prefix="/api", tags=["rrhh"])
 app.include_router(rrhh_presentismo.router, prefix="/api", tags=["rrhh-presentismo"])
 app.include_router(rrhh_sanciones.router, prefix="/api", tags=["rrhh-sanciones"])
 app.include_router(rrhh_vacaciones.router, prefix="/api", tags=["rrhh-vacaciones"])
