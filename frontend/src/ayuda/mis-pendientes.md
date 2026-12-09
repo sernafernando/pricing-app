@@ -10,9 +10,9 @@ Junta en un solo lugar lo que te espera hoy en otras pantallas. Cada parte muest
 
 ## Qué muestra
 
-- **WhatsApp** (permiso Ver chats de WhatsApp): cuántos chats esperan tu respuesta. Al tocarlo se abre la bandeja con el filtro **Sin responder**.
+- **WhatsApp** (permiso Ver chats de WhatsApp): cuántos chats esperan respuesta en las líneas que leés. Si tenés permiso para leer todas las líneas, cuenta los de toda la empresa. Al tocarlo se abre la bandeja con el filtro **Sin responder**.
 - **Tareas de Odoo** (permiso de Calendario y tareas): cuántas de tus tareas están **vencidas** y cuántas vencen **hoy**. Abre **Tareas**.
-- **Actividad diaria** (permiso para cargar la actividad): si la actividad de hoy todavía está **sin cargar**. Abre **Actividad diaria**.
+- **Actividad diaria** (permiso para cargar la actividad): si la actividad de hoy todavía está **sin cargar**. Abre **Actividad diaria**. Sábados y domingos no aparece, porque la actividad se carga de lunes a viernes.
 
 Cuando una parte no tiene nada pendiente, lo dice (por ejemplo, "Ningún chat sin responder"). Una parte que todavía no está disponible no aparece. Si un dato no se puede leer en ese momento, la parte lo avisa.
 

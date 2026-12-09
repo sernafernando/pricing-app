@@ -71,7 +71,7 @@ describe('Inicio — Mis pendientes', () => {
   it('shows each part as a count and a link', async () => {
     pagina();
     const whatsapp = await parte('WhatsApp');
-    expect(within(whatsapp).getByRole('link', { name: /3 chats sin responder/ })).toHaveAttribute('href', '/whatsapp?filtro=sin_responder');
+    expect(within(whatsapp).getByRole('link', { name: /^3 chats sin responder/ })).toHaveAttribute('href', '/whatsapp?filtro=sin_responder');
     expect(api.get).toHaveBeenCalledWith('/whatsapp/chats', { params: { limit: 1 } });
 
     const tareas = await parte('Tareas de Odoo');
@@ -92,11 +92,25 @@ describe('Inicio — Mis pendientes', () => {
     expect(within(await parte('Actividad diaria')).getByText('Hoy ya está cargada')).toBeInTheDocument();
   });
 
-  it('uses the count of the user own chats when the inbox gives it', async () => {
-    respuestas['/whatsapp/chats'] = () =>
-      Promise.resolve({ data: { items: [], total: 40, conteos: { ...CONTEOS, mios_sin_responder: 2 }, lineas: [] } });
+  // The inbox counts every chat the user reads (all lines with ver_todas_lineas), not only his own: the label says so.
+  it('says the WhatsApp count covers the lines the user reads', async () => {
     pagina();
-    expect(within(await parte('WhatsApp')).getByRole('link', { name: /2 chats tuyos sin responder/ })).toBeInTheDocument();
+    const whatsapp = await parte('WhatsApp');
+    expect(within(whatsapp).getByRole('link', { name: '3 chats sin responder en las líneas que leés' })).toBeInTheDocument();
+    expect(whatsapp).not.toHaveTextContent(/tuyos/);
+  });
+
+  // Actividad diaria is loaded Monday to Friday: on a Buenos Aires weekend the part is not shown nor asked.
+  it.each([
+    ['Saturday', '2026-12-12T14:00:00Z'],
+    ['Sunday', '2026-12-14T02:30:00Z'], // 23:30 on Sunday the 13th in Buenos Aires
+  ])('on %s the daily activity is not asked', async (_dia, instante) => {
+    vi.setSystemTime(new Date(instante));
+    pagina();
+    await parte('WhatsApp');
+    await parte('Tareas de Odoo');
+    expect(screen.queryByRole('region', { name: 'Actividad diaria' })).not.toBeInTheDocument();
+    expect(api.get.mock.calls.map(([url]) => url).filter((url) => url.startsWith('/crm/'))).toEqual([]);
   });
 
   it('hides a part without its permission and never asks its API', async () => {

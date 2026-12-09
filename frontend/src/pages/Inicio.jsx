@@ -9,6 +9,8 @@ import styles from './Inicio.module.css';
 const ZONA = 'America/Argentina/Buenos_Aires';
 // YYYY-MM-DD of an instant in Buenos Aires (en-CA formats dates that way).
 const diaLocal = (fecha) => new Intl.DateTimeFormat('en-CA', { timeZone: ZONA }).format(fecha);
+// Saturday or Sunday for a YYYY-MM-DD calendar day (read at UTC noon, so no zone can move it to another day).
+const esFinDeSemana = (dia) => [0, 6].includes(new Date(`${dia}T12:00:00Z`).getUTCDay());
 
 /**
  * Reads one part: `null` while loading, `{datos}` when it answered, `{fallo: true}` on a server or network failure, and
@@ -65,8 +67,10 @@ export default function Inicio() {
   const hay = (path, permiso) => tienePermiso(permiso) && SCREENS.some((s) => s.path === path);
   const conWhatsapp = hay('/whatsapp', 'whatsapp.ver');
   const conTareas = hay('/tareas', 'odoo.calendario_tareas');
-  const conActividad = hay('/crm/actividad', 'crm.cargar_actividad');
+  // `hoy` is read once: a tab left open past midnight keeps the day it opened on until it is reloaded.
   const [hoy] = useState(() => diaLocal(new Date()));
+  // Actividad diaria is loaded Monday to Friday; on a Buenos Aires weekend there is nothing to nag about.
+  const conActividad = hay('/crm/actividad', 'crm.cargar_actividad') && !esFinDeSemana(hoy);
 
   const whatsapp = useParte(() => api.get('/whatsapp/chats', { params: { limit: 1 } }), conWhatsapp);
   const tareas = useParte(() => api.get('/odoo/tareas/mias'), conTareas);
@@ -84,15 +88,15 @@ export default function Inicio() {
         <div className={styles.partes}>
           <Parte titulo="WhatsApp" icono={MessageCircle} estado={whatsapp}>
             {({ conteos }) => {
-              // `mios_sin_responder` (the user's own chats) when the inbox gives it; else every chat the user reads.
-              const propios = conteos.mios_sin_responder != null;
-              const n = propios ? conteos.mios_sin_responder : conteos.sin_responder;
+              // The inbox counts every chat the user reads (every line with ver_todas_lineas), not only his own, and
+              // over all lines: the inbox opens on all lines too, so the link lands on the same number.
+              const n = conteos.sin_responder;
               if (n === 0) return <p className={styles.nota}>Ningún chat sin responder</p>;
               return (
                 <Pendiente
                   to="/whatsapp?filtro=sin_responder"
                   cantidad={n}
-                  texto={propios ? `${n === 1 ? 'chat tuyo' : 'chats tuyos'} sin responder` : `${n === 1 ? 'chat' : 'chats'} sin responder`}
+                  texto={`${n === 1 ? 'chat' : 'chats'} sin responder en las líneas que leés`}
                 />
               );
             }}
