@@ -1,7 +1,7 @@
 """Pricing user <-> GBP vendedor (usuario-vendedor S1): which company 1 `tb_salesman` a Pricing user is, so "mis
 clientes" and the WhatsApp "Míos" know the logged user's effective vendedor. At most one per user, chosen among the
 same enabled people a customer can be assigned (never a generic placeholder). Every change is audited in `auditoria`
-(`item_id` = the user's id, previous and new `sm_id`). GBP is never written."""
+(`entidad_id` = the user's id, previous and new `sm_id`). GBP is never written."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Dict, Iterable, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.tb_salesman import TBSalesman
 from app.models.usuario import Usuario
 from app.services import cliente_contacto
@@ -54,7 +54,7 @@ def vincular(db: Session, usuario_id: int, sm_id: Optional[int], actor: Usuario)
     usuario.sm_id = sm_id
     db.add(
         Auditoria(
-            item_id=usuario_id,
+            **de_entidad(TipoAccion.USUARIO_VENDEDOR_VINCULADO, usuario_id),
             usuario_id=actor.id,
             tipo_accion=TipoAccion.USUARIO_VENDEDOR_VINCULADO,
             valores_anteriores={"sm_id": anterior},

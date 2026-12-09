@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 from datetime import datetime
-from typing import List, Optional
+from typing import Annotated, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -115,6 +115,21 @@ class ChatDetalleOut(BaseModel):
     chat: ChatOut
     cliente: Optional[DatosClienteOut] = None
     otros_chats: List[ChatOut]
+
+
+MAX_CLIENTES_CHATS = 5000  # customers asked at once: a long period of the Clientes ranking
+
+
+class ChatsDeClientesIn(BaseModel):
+    """The customers (GBP `cust_id`, company 1) whose inbox chat to find."""
+
+    cust_ids: List[Annotated[int, Field(ge=1)]] = Field(..., max_length=MAX_CLIENTES_CHATS)
+
+
+class ChatsDeClientesOut(BaseModel):
+    """`{cust_id: chat_id}`: each customer's newest chat the user may read; customers without one are absent."""
+
+    chats: Dict[int, int]
 
 
 class AccesoIn(BaseModel):

@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
 
@@ -69,7 +70,7 @@ describe('WhatsApp inbox sections', () => {
       },
       preset_activo_id: null,
     };
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     // No chat open yet: no customer panel, so its column is left out and the empty conversation takes the rest.
     await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 360px'));
     expect(pagina().style.getPropertyValue('--wa-orden-conversacion')).toBe('0');
@@ -78,7 +79,7 @@ describe('WhatsApp inbox sections', () => {
 
   it('moves a section from the Secciones menu and saves it for the user', async () => {
     const user = userEvent.setup();
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await waitFor(() => expect(columnas()).toBe('320px minmax(0, 1fr)'));
     await user.click(screen.getByRole('button', { name: 'Secciones' }));
     await user.click(screen.getByRole('button', { name: 'Mover Conversación a la izquierda' }));
@@ -107,7 +108,7 @@ describe('WhatsApp inbox sections', () => {
       columns: { visibility: { lista: true, conversacion: true, panel: true }, order: ['panel', 'conversacion', 'lista'] },
       preset_activo_id: null,
     };
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 320px'));
     await user.click(screen.getByRole('button', { name: 'Secciones' }));
     await user.click(screen.getByRole('button', { name: 'Restablecer' }));
@@ -118,7 +119,7 @@ describe('WhatsApp inbox sections', () => {
 
   it('saves a pending change when the user leaves the page before it was sent', async () => {
     const user = userEvent.setup();
-    const { unmount } = render(<WhatsappBandeja />);
+    const { unmount } = render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await waitFor(() => expect(columnas()).toBe('320px minmax(0, 1fr)'));
     await user.click(screen.getByRole('button', { name: 'Secciones' }));
     await user.click(screen.getByRole('button', { name: 'Mover Chats a la derecha' }));
@@ -131,7 +132,7 @@ describe('WhatsApp inbox sections', () => {
     localStorage.setItem(CLAVE, JSON.stringify(local));
     localStorage.setItem(PENDIENTE, '1');
     guardado = { columns: { ...local, order: ['panel', 'conversacion', 'lista'] }, preset_activo_id: null };
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await waitFor(() => expect(ultimoGuardado()).toEqual({ columns: local, preset_activo_id: null }));
     expect(columnas()).toBe('minmax(0, 1fr) 300px');
     await waitFor(() => expect(localStorage.getItem(PENDIENTE)).toBeNull());
@@ -145,7 +146,7 @@ describe('WhatsApp inbox sections', () => {
       preset_activo_id: null,
     };
     api.put.mockImplementation(() => Promise.reject({ response: { status: 422 } }));
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 300px'));
     expect(localStorage.getItem(PENDIENTE)).toBeNull();
     expect(JSON.parse(localStorage.getItem(CLAVE)).order).toEqual(['conversacion', 'lista', 'panel']);
@@ -157,7 +158,7 @@ describe('WhatsApp inbox sections', () => {
     localStorage.setItem(CLAVE, JSON.stringify(de7));
     localStorage.setItem(PENDIENTE, '1');
     usuario = { id: 9 };
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(LAYOUT));
     expect(columnas()).toBe('320px minmax(0, 1fr)');
     expect(api.put).not.toHaveBeenCalled();
@@ -172,13 +173,13 @@ describe('WhatsApp inbox sections', () => {
     api.get.mockImplementation((url) =>
       url === LAYOUT ? Promise.reject(new Error('offline')) : Promise.resolve({ data: LISTA }),
     );
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 300px'));
   });
 
   it('on a phone there is no Secciones menu and no saved layout request', async () => {
     escritorio = false;
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await screen.findByLabelText('Chats');
     expect(screen.queryByRole('button', { name: 'Secciones' })).toBeNull();
     expect(pagina().style.getPropertyValue('--wa-columnas')).toBe('');

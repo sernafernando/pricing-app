@@ -26,7 +26,6 @@ function leerLocal(usuarioId) {
   return columnas ? desdeColumnas(columnas) : null;
 }
 
-/** Whether the page is on a desktop screen, where the three sections sit side by side (wider than 1180 px). */
 /** Keep (`valor`) or drop (null) a browser entry; nothing without a user (`clave` null). */
 function guardarLocal(clave, valor) {
   if (clave === null) return;
@@ -34,6 +33,7 @@ function guardarLocal(clave, valor) {
   else localStorage.setItem(clave, valor);
 }
 
+/** Whether the page is on a desktop screen, where the three sections sit side by side (wider than 1180 px). */
 export function useEscritorio() {
   const [es, setEs] = useState(() => window.matchMedia?.(CONSULTA_ESCRITORIO)?.matches ?? false);
   useEffect(() => {

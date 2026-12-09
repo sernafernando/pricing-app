@@ -16,8 +16,9 @@ Tienda: handoffs/tienda-a-pubml-plan.md P1).
   Deleting a preset nulls the layouts remembering it.
 
 Access to each view is its screen's: `PERMISOS_PUBLICACIONES_ML` for the Publicaciones ML views, `ml_metricas.ver` or
-`ventas_fuera.ver_metricas_pdf` for `metricas`, `productos.ver_tienda` for `tienda`, `whatsapp.ver` for `whatsapp` (the inbox's sections) (403); the `auditoria` view also needs
-`ml_publicaciones.ver_auditoria_stock`. Payloads are validated by `app.schemas.ml_publicaciones_presets`
+`ventas_fuera.ver_metricas_pdf` for `metricas`, `productos.ver_tienda` for `tienda`,
+`ventas_fuera.ver_metricas_pdf` only for `metricas_clientes`, `whatsapp.ver` for `whatsapp` (the inbox's sections)
+(403); the `auditoria` view also needs `ml_publicaciones.ver_auditoria_stock`. Payloads are validated by `app.schemas.ml_publicaciones_presets`
 (422, nothing stored) and kept opaquely: the backend never interprets the saved filters.
 """
 
@@ -63,6 +64,11 @@ VISTA_TIENDA = "tienda"
 PERMISOS_TIENDA = ["productos.ver_tienda"]
 PERMISO_PRESETS_COMPARTIDOS_TIENDA = "tienda.presets_compartidos"
 
+# The Métricas por fuera "Clientes" ranking (metricas-fuera-ranking-clientes L3: its column widths per user): the por
+# fuera screen only, like the view itself (its data is canal=fuera).
+VISTA_METRICAS_CLIENTES = "metricas_clientes"
+PERMISOS_METRICAS_CLIENTES = ["ventas_fuera.ver_metricas_pdf"]
+
 # The WhatsApp inbox (`/whatsapp`): only its sections' order and widths per user (owner 04/12). It has no presets:
 # `PresetVista` leaves it out, so the presets endpoints refuse it (422) and no shared-presets permission applies.
 VISTA_WHATSAPP = "whatsapp"
@@ -73,6 +79,7 @@ PERMISOS_WHATSAPP = ["whatsapp.ver"]
 _PANTALLAS = {
     VISTA_METRICAS: (PERMISOS_METRICAS_ML, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
+    VISTA_METRICAS_CLIENTES: (PERMISOS_METRICAS_CLIENTES, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_WHATSAPP: (PERMISOS_WHATSAPP, None),  # no presets: never asked for a shared-presets permission
 }
 _PUBLICACIONES_ML = (PERMISOS_PUBLICACIONES_ML, PERMISO_PRESETS_COMPARTIDOS)
