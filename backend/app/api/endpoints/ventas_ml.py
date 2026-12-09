@@ -16,7 +16,7 @@ from app.models.usuario import Usuario
 from app.models.marca_pm import MarcaPM
 from app.services.ml_ventas_metricas_costo import COSTO_SI_JOIN, COSTO_SIN_IVA_SQL, sin_costo
 from app.services.pm_scope import is_full_view
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from pydantic import BaseModel, ConfigDict
 from decimal import Decimal
 from app.utils.ml_metrics_calculator import calcular_metricas_ml
@@ -38,6 +38,13 @@ def get_pares_marca_cat_usuario_ventas(db: Session, usuario: Usuario) -> Optiona
     pares = db.query(MarcaPM.marca, MarcaPM.categoria).filter(MarcaPM.usuario_id == usuario.id).all()
     return {(m.upper(), c.upper()) for m, c in pares} if pares else set()
 
+
+# The old Métricas ML screen's permission (`/dashboard-metricas-ml`): the brand scope (`pm_scope`) bounds WHICH sales
+# a viewer reads, never WHETHER they may read them (metricas-vendedor-scope, 09/12).
+VER_DASHBOARD = "ventas_ml.ver_dashboard"
+# Syncing the sales from ML writes: the sync permission, not the screen's.
+SINCRONIZAR = "admin.sincronizar"
+_SOLO_PANTALLA = [Depends(require_permiso(VER_DASHBOARD))]
 
 router = APIRouter()
 
@@ -87,7 +94,7 @@ class SyncVentasRequest(BaseModel):
 # Endpoints
 
 
-@router.post("/ventas-ml/sync")
+@router.post("/ventas-ml/sync", dependencies=[Depends(require_permiso(SINCRONIZAR))])
 async def sync_ventas_ml(
     request: SyncVentasRequest, db: Session = Depends(get_async_db), current_user: dict = Depends(get_current_user)
 ):
@@ -177,7 +184,7 @@ async def sync_ventas_ml(
         raise HTTPException(status_code=500, detail=f"Error en sincronización: {str(e)}")
 
 
-@router.get("/ventas-ml", response_model=List[VentaMLResponse])
+@router.get("/ventas-ml", response_model=List[VentaMLResponse], dependencies=_SOLO_PANTALLA)
 def get_ventas_ml(
     from_date: Optional[str] = Query(None, description="Fecha desde (YYYY-MM-DD)"),
     to_date: Optional[str] = Query(None, description="Fecha hasta (YYYY-MM-DD)"),
@@ -216,7 +223,7 @@ def get_ventas_ml(
     return ventas
 
 
-@router.get("/ventas-ml/stats")
+@router.get("/ventas-ml/stats", dependencies=_SOLO_PANTALLA)
 def get_ventas_stats(
     from_date: Optional[str] = Query(None, description="Fecha desde (YYYY-MM-DD)"),
     to_date: Optional[str] = Query(None, description="Fecha hasta (YYYY-MM-DD)"),
@@ -266,7 +273,7 @@ def get_ventas_stats(
     }
 
 
-@router.get("/ventas-ml/top-productos")
+@router.get("/ventas-ml/top-productos", dependencies=_SOLO_PANTALLA)
 def get_top_productos(
     from_date: Optional[str] = Query(None),
     to_date: Optional[str] = Query(None),
@@ -311,7 +318,7 @@ def get_top_productos(
     ]
 
 
-@router.get("/ventas-ml/por-marca")
+@router.get("/ventas-ml/por-marca", dependencies=_SOLO_PANTALLA)
 def get_ventas_por_marca(
     from_date: Optional[str] = Query(None),
     to_date: Optional[str] = Query(None),
@@ -363,7 +370,7 @@ class VentaDetalladaResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-@router.get("/ventas-ml/detalladas", response_model=List[VentaDetalladaResponse])
+@router.get("/ventas-ml/detalladas", response_model=List[VentaDetalladaResponse], dependencies=_SOLO_PANTALLA)
 def get_ventas_detalladas(
     from_date: Optional[str] = Query(None, description="Fecha desde (YYYY-MM-DD)"),
     to_date: Optional[str] = Query(None, description="Fecha hasta (YYYY-MM-DD)"),
@@ -985,7 +992,11 @@ def fetch_operaciones_con_metricas(
     return operaciones
 
 
-@router.get("/ventas-ml/operaciones-con-metricas", response_model=List[OperacionConMetricasResponse])
+@router.get(
+    "/ventas-ml/operaciones-con-metricas",
+    response_model=List[OperacionConMetricasResponse],
+    dependencies=_SOLO_PANTALLA,
+)
 def get_operaciones_con_metricas(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -1043,7 +1054,7 @@ def get_operaciones_con_metricas(
     )
 
 
-@router.get("/ventas-ml/exportar-operaciones")
+@router.get("/ventas-ml/exportar-operaciones", dependencies=_SOLO_PANTALLA)
 def exportar_operaciones(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),

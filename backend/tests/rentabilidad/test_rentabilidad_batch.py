@@ -39,6 +39,9 @@ from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica  # noqa:
 def _ve_todos_los_vendedores(rol_admin, grant_permiso) -> None:
     """The admin sees every salesperson's por fuera sales (metricas-vendedor-scope S2 has its own tests)."""
     grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
+    grant_permiso(
+        rol_admin, "ventas_ml.ver_dashboard"
+    )  # the old Métricas ML screen's API (/rentabilidad, /dashboard-ml)
 
 
 FECHA_DESDE = "2026-01-01"

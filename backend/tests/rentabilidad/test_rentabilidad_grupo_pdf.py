@@ -20,6 +20,12 @@ ITEM = 7301
 PARAMS = {"fecha_desde": "2026-06-01", "fecha_hasta": "2026-06-30"}
 
 
+@pytest.fixture(autouse=True)
+def _ve_la_pantalla(rol_admin, grant_permiso) -> None:
+    """`/rentabilidad` answers only with the old Métricas ML screen's permission."""
+    grant_permiso(rol_admin, "ventas_ml.ver_dashboard")
+
+
 def _venta_ml(db) -> None:
     db.add(
         MLVentaMetrica(

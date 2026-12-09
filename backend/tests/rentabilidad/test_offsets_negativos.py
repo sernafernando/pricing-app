@@ -20,6 +20,9 @@ def _ve_todos_los_vendedores(rol_admin, grant_permiso) -> None:
     own tests)."""
     for codigo in ("todos_vendedores", "costo", "ganancia", "markup"):
         grant_permiso(rol_admin, f"ventas_fuera.ver_{codigo}")
+    grant_permiso(
+        rol_admin, "ventas_ml.ver_dashboard"
+    )  # the old Métricas ML screen's API (/rentabilidad, /dashboard-ml)
 
 
 MARCA = "MarcaOffsetNeg"

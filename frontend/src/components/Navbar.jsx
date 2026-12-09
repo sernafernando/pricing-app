@@ -41,9 +41,11 @@ export default function Navbar() {
   const puedeVerClientes = tienePermiso('clientes.ver');
   const puedeVerRma = tienePermiso('rma.ver');
 
-  // Cargar facturado del día para todos los usuarios (el backend filtra por marcas del PM)
+  // "Facturado hoy" links to Métricas ML: only whoever opens it asks (the backend answers 403 to the rest and bounds
+  // the amount by the PM's brands).
+  const puedeVerFacturadoHoy = puedeVerMl(tienePermiso);
   useEffect(() => {
-    if (user) {
+    if (user && puedeVerFacturadoHoy) {
       const hoy = toLocalDateString();
       api.get(`/dashboard-ml/metricas-generales?fecha_desde=${hoy}&fecha_hasta=${hoy}`)
         .then(res => {
@@ -53,7 +55,7 @@ export default function Navbar() {
           console.error('Error cargando facturado:', err);
         });
     }
-  }, [user]);
+  }, [user, puedeVerFacturadoHoy]);
 
   // A path may carry a query (e.g. /page?tab=x): it matches when the URL carries it too.
   const matches = (path) => {

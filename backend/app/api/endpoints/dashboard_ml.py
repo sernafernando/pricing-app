@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from app.core.database import get_db
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso, require_permiso
 from app.services.pm_scope import (
     aplicar_filtro_marcas_pm,
     get_pares_marca_categoria_usuario,
@@ -22,6 +22,13 @@ from app.services.pm_scope import (
 
 # Timezone de Argentina
 ARGENTINA_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+
+# The old Métricas ML screen's permission (`/dashboard-metricas-ml`): the brand scope (`pm_scope`) bounds WHICH sales
+# a viewer reads, never WHETHER they may read them (metricas-vendedor-scope, 09/12).
+VER_DASHBOARD = "ventas_ml.ver_dashboard"
+# The navbar's "facturado hoy" links to Métricas ML: whoever opens it (`puedeVerMl`) reads it.
+VER_ML = "ml_metricas.ver"
+_SOLO_PANTALLA = [Depends(require_permiso(VER_DASHBOARD))]
 
 router = APIRouter()
 
@@ -174,7 +181,11 @@ class TopProductoResponse(BaseModel):
 # Endpoints
 
 
-@router.get("/dashboard-ml/metricas-generales", response_model=MetricasGeneralesResponse)
+@router.get(
+    "/dashboard-ml/metricas-generales",
+    response_model=MetricasGeneralesResponse,
+    dependencies=[Depends(require_algun_permiso([VER_ML, VER_DASHBOARD]))],
+)
 def get_metricas_generales(
     fecha_desde: Optional[str] = Query(None, description="Fecha desde (YYYY-MM-DD)"),
     fecha_hasta: Optional[str] = Query(None, description="Fecha hasta (YYYY-MM-DD)"),
@@ -248,7 +259,7 @@ def get_metricas_generales(
     )
 
 
-@router.get("/dashboard-ml/por-marca", response_model=List[VentaPorMarcaResponse])
+@router.get("/dashboard-ml/por-marca", response_model=List[VentaPorMarcaResponse], dependencies=_SOLO_PANTALLA)
 def get_ventas_por_marca(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),
@@ -296,7 +307,7 @@ def get_ventas_por_marca(
     ]
 
 
-@router.get("/dashboard-ml/por-categoria", response_model=List[VentaPorCategoriaResponse])
+@router.get("/dashboard-ml/por-categoria", response_model=List[VentaPorCategoriaResponse], dependencies=_SOLO_PANTALLA)
 def get_ventas_por_categoria(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),
@@ -342,7 +353,7 @@ def get_ventas_por_categoria(
     ]
 
 
-@router.get("/dashboard-ml/por-logistica", response_model=List[VentaPorLogisticaResponse])
+@router.get("/dashboard-ml/por-logistica", response_model=List[VentaPorLogisticaResponse], dependencies=_SOLO_PANTALLA)
 def get_ventas_por_logistica(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),
@@ -384,7 +395,7 @@ def get_ventas_por_logistica(
     ]
 
 
-@router.get("/dashboard-ml/por-dia", response_model=List[VentaDiariaResponse])
+@router.get("/dashboard-ml/por-dia", response_model=List[VentaDiariaResponse], dependencies=_SOLO_PANTALLA)
 def get_ventas_por_dia(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),
@@ -430,7 +441,7 @@ def get_ventas_por_dia(
     ]
 
 
-@router.get("/dashboard-ml/top-productos", response_model=List[TopProductoResponse])
+@router.get("/dashboard-ml/top-productos", response_model=List[TopProductoResponse], dependencies=_SOLO_PANTALLA)
 def get_top_productos(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),
@@ -491,7 +502,7 @@ def get_top_productos(
     ]
 
 
-@router.get("/dashboard-ml/marcas-disponibles")
+@router.get("/dashboard-ml/marcas-disponibles", dependencies=_SOLO_PANTALLA)
 def get_marcas_disponibles(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),
@@ -529,7 +540,7 @@ def get_marcas_disponibles(
     return [m[0] for m in marcas]
 
 
-@router.get("/dashboard-ml/categorias-disponibles")
+@router.get("/dashboard-ml/categorias-disponibles", dependencies=_SOLO_PANTALLA)
 def get_categorias_disponibles(
     fecha_desde: Optional[str] = Query(None),
     fecha_hasta: Optional[str] = Query(None),
@@ -564,7 +575,7 @@ def get_categorias_disponibles(
     return [c[0] for c in categorias]
 
 
-@router.get("/dashboard-ml/mis-marcas")
+@router.get("/dashboard-ml/mis-marcas", dependencies=_SOLO_PANTALLA)
 def get_mis_marcas(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """
     Obtiene los pares marca+categoría asignados al usuario actual.
