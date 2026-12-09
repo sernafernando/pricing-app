@@ -6,7 +6,7 @@ anywhere else. Only `app.services.odoo.credenciales` decrypts it, right before a
 key, and its repr leaves the key out.
 """
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, LargeBinary, SmallInteger, UniqueConstraint
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, LargeBinary, SmallInteger, String, UniqueConstraint
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -19,6 +19,8 @@ class OdooCredencial(Base):
 
     usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True)
     odoo_user_id = Column(Integer, nullable=False)
+    # The twin's res.partner (attendees, "my tasks"), cached when the key is issued.
+    odoo_partner_id = Column(Integer, nullable=True)
     key_cifrada = Column(LargeBinary, nullable=True)
     emitida_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     vence_el = Column(DateTime(timezone=True), nullable=True)
@@ -30,5 +32,21 @@ class OdooCredencial(Base):
     def __repr__(self) -> str:
         return (
             f"<OdooCredencial(usuario_id={self.usuario_id}, odoo_user_id={self.odoo_user_id}, "
-            f"vence_el={self.vence_el}, revocada_el={self.revocada_el})>"
+            f"odoo_partner_id={self.odoo_partner_id}, vence_el={self.vence_el}, revocada_el={self.revocada_el})>"
         )
+
+
+class OdooSyncPendiente(Base):
+    """A Pricing user whose Odoo twin must be brought in line (create, re-key, disable): the `odoo_sync_usuario` queue.
+
+    No FK to `usuarios`: a deleted user still needs his twin disabled. One row per user; enqueuing again resets the
+    attempts. `proximo_intento_el` is the backoff.
+    """
+
+    __tablename__ = "odoo_sync_pendientes"
+
+    usuario_id = Column(Integer, primary_key=True)
+    encolado_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    proximo_intento_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
+    intentos = Column(SmallInteger, nullable=False, server_default="0")
+    ultimo_error = Column(String(300), nullable=True)

@@ -219,6 +219,45 @@ class TestRpc:
         with pytest.raises(OdooCredencialesInvalidas):
             rpc.cliente().execute_kw(Identidad(41, KEY_A), "res.users", "read", [[41]])
 
+    @pytest.mark.parametrize(
+        ("nombre", "tipo"),
+        [
+            ("odoo.exceptions.AccessError", rpc.OdooPermiso),
+            ("odoo.exceptions.MissingError", rpc.OdooNoExiste),
+            ("odoo.exceptions.UserError", rpc.OdooValidacion),
+            ("odoo.exceptions.ValidationError", rpc.OdooValidacion),
+        ],
+    )
+    def test_each_odoo_exception_has_its_own_type(self, odoo: FakeOdoo, nombre: str, tipo: type) -> None:
+        odoo.responder = _error(nombre, "La fecha de fin es anterior al inicio")
+
+        with pytest.raises(tipo) as exc:
+            rpc.cliente().execute_kw(Identidad(41, KEY_A), "calendar.event", "write", [[1], {}])
+
+        assert type(exc.value) is tipo
+        if tipo is rpc.OdooValidacion:
+            assert exc.value.mensaje_odoo == "La fecha de fin es anterior al inicio"
+
+    def test_an_unknown_odoo_exception_is_a_plain_odoo_error(self, odoo: FakeOdoo) -> None:
+        odoo.responder = _error("builtins.KeyError", "x")
+
+        with pytest.raises(OdooError) as exc:
+            rpc.cliente().execute_kw(Identidad(41, KEY_A), "calendar.event", "read", [[1]])
+
+        assert type(exc.value) is OdooError
+
+    def test_no_answer_is_odoo_no_responde(self, odoo: FakeOdoo) -> None:
+        odoo.responder = lambda payload: httpx.Response(502, text="bad gateway")
+        with pytest.raises(rpc.OdooNoResponde):
+            rpc.cliente().execute_kw(Identidad(41, KEY_A), "calendar.event", "read", [[1]])
+
+        def caida(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("slow")
+
+        rpc._cliente._client._transport = httpx.MockTransport(caida)
+        with pytest.raises(rpc.OdooNoResponde):
+            rpc.cliente().execute_kw(Identidad(41, KEY_A), "calendar.event", "read", [[1]])
+
     def test_a_response_that_is_not_a_json_rpc_object_is_an_odoo_error(self, odoo: FakeOdoo) -> None:
         for respuesta in (httpx.Response(200, json=[1, 2]), httpx.Response(200, text="<html>")):
             odoo.responder = lambda payload, r=respuesta: r
@@ -303,8 +342,30 @@ class TestComoOtroUsuario:
             ejecutar(db, sin_clave, "calendar.event", "search_read", [[]])
         assert odoo.llamadas == []
 
+    def test_the_client_acts_as_its_own_user_and_exposes_the_twin_ids(
+        self, db, active_user, rol_ventas, con_permiso, odoo: FakeOdoo
+    ) -> None:
+        otro = _otro_usuario(db, rol_ventas, "otro2")
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+        guardar_credencial(db, otro.id, 42, KEY_B, VENCE, odoo_partner_id=142)
+
+        mio = credenciales.cliente_para(db, active_user)
+        mio.call("calendar.event", "search_read", [], fields=["name"])
+
+        assert (mio.uid, mio.partner_id) == (41, 141)
+        assert odoo.llamadas == [(41, KEY_A, "calendar.event", "search_read")]
+        assert KEY_A not in repr(mio)
+        assert credenciales.partners_de(db, [active_user.id, otro.id, 999]) == {active_user.id: 141, otro.id: 142}
+        assert credenciales.usuarios_de_partners(db, [142, 7]) == {142: otro.id}
+
+    def test_the_client_is_refused_without_access(self, db, active_user, odoo: FakeOdoo) -> None:
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE)
+
+        with pytest.raises(credenciales.OdooSinAcceso):
+            credenciales.cliente_para(db, active_user)
+
     def test_the_api_has_no_way_to_name_another_user(self) -> None:
-        for funcion in (ejecutar, credenciales._identidad):
+        for funcion in (ejecutar, credenciales._identidad, credenciales.cliente_para):
             parametros = set(inspect.signature(funcion).parameters)
             assert parametros & {"usuario_id", "user_id", "uid", "odoo_user_id", "key"} == set(), funcion.__name__
 

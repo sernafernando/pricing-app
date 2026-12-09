@@ -27,11 +27,15 @@ PERMISO_GESTIONAR = "usuarios.gestionar_odoo"
 VERSION_CIFRADO = 1
 
 
-class SinPermisoOdoo(PermissionError):
+class OdooSinAcceso(PermissionError):
+    """The session user may not act in Odoo: no permission, or no usable key (study §8.1)."""
+
+
+class SinPermisoOdoo(OdooSinAcceso):
     """The user lacks `odoo.calendario_tareas`."""
 
 
-class SinCredencialOdoo(LookupError):
+class SinCredencialOdoo(OdooSinAcceso):
     """The user has no usable Odoo key (none, revoked or expired)."""
 
 
@@ -45,7 +49,14 @@ class EstadoCredencial:
     revocada_el: Optional[datetime]
 
 
-def guardar_credencial(db: Session, usuario_id: int, odoo_user_id: int, key: str, vence_el: Optional[datetime]) -> None:
+def guardar_credencial(
+    db: Session,
+    usuario_id: int,
+    odoo_user_id: int,
+    key: str,
+    vence_el: Optional[datetime],
+    odoo_partner_id: Optional[int] = None,
+) -> None:
     """Store (or replace) the user's Odoo key, encrypted. Flushes; the caller commits."""
     cifrada = cifrador_odoo().cifrar(key)
     fila = db.get(OdooCredencial, usuario_id)
@@ -53,6 +64,8 @@ def guardar_credencial(db: Session, usuario_id: int, odoo_user_id: int, key: str
         fila = OdooCredencial(usuario_id=usuario_id)
         db.add(fila)
     fila.odoo_user_id = odoo_user_id
+    if odoo_partner_id is not None:
+        fila.odoo_partner_id = odoo_partner_id
     fila.key_cifrada = cifrada
     fila.emitida_el = datetime.now(timezone.utc)
     fila.vence_el = vence_el
@@ -104,3 +117,55 @@ def ejecutar(
 ) -> Any:
     """`model.method(*args, **kwargs)` in Odoo AS `usuario` (the session's user), with his own key."""
     return cliente().execute_kw(_identidad(db, usuario), model, method, args, kwargs)
+
+
+class OdooCliente:
+    """The session user's handle on Odoo (study §8.1). Holds no key: each `call` decrypts it for that call only."""
+
+    def __init__(self, db: Session, usuario: Usuario, uid: int, partner_id: Optional[int]) -> None:
+        self._db = db
+        self._usuario = usuario
+        self.uid = uid
+        self.partner_id = partner_id
+
+    def call(self, model: str, method: str, *args: Any, **kwargs: Any) -> Any:
+        """`execute_kw(model, method, args, kwargs)` as this user; raises the typed errors of `rpc`."""
+        return ejecutar(self._db, self._usuario, model, method, args, kwargs)
+
+    def __repr__(self) -> str:
+        return f"OdooCliente(usuario_id={self._usuario.id}, uid={self.uid})"
+
+
+def cliente_para(db: Session, usuario: Usuario) -> OdooCliente:
+    """The session user's Odoo client, or `OdooSinAcceso` (no permission, or no usable key)."""
+    _identidad(db, usuario)  # refuses now rather than on the first call
+    fila = db.get(OdooCredencial, usuario.id)
+    return OdooCliente(db, usuario, fila.odoo_user_id, fila.odoo_partner_id)
+
+
+def partners_de(db: Session, usuario_ids: Sequence[int]) -> dict[int, int]:
+    """Pricing `usuario_id` -> twin `res.partner` id, for the users that have a live twin (to invite or assign them)."""
+    if not usuario_ids:
+        return {}
+    filas = (
+        db.query(OdooCredencial.usuario_id, OdooCredencial.odoo_partner_id)
+        .filter(
+            OdooCredencial.usuario_id.in_(list(usuario_ids)),
+            OdooCredencial.odoo_partner_id.isnot(None),
+            OdooCredencial.revocada_el.is_(None),
+        )
+        .all()
+    )
+    return {usuario_id: partner_id for usuario_id, partner_id in filas}
+
+
+def usuarios_de_partners(db: Session, partner_ids: Sequence[int]) -> dict[int, int]:
+    """The reverse map: twin `res.partner` id -> Pricing `usuario_id` (to show attendees as Pricing users)."""
+    if not partner_ids:
+        return {}
+    filas = (
+        db.query(OdooCredencial.odoo_partner_id, OdooCredencial.usuario_id)
+        .filter(OdooCredencial.odoo_partner_id.in_(list(partner_ids)))
+        .all()
+    )
+    return {partner_id: usuario_id for partner_id, usuario_id in filas}

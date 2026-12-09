@@ -65,6 +65,7 @@ def test_the_table_holds_no_plaintext_and_the_permissions_are_admin_only() -> No
             assert columnas == {
                 "usuario_id": "integer",
                 "odoo_user_id": "integer",
+                "odoo_partner_id": "integer",
                 "key_cifrada": "bytea",
                 "emitida_el": "timestamp with time zone",
                 "vence_el": "timestamp with time zone",
@@ -73,8 +74,13 @@ def test_the_table_holds_no_plaintext_and_the_permissions_are_admin_only() -> No
             }
             assert [tuple(r) for r in conn.execute(text(_GRANTED))] == [
                 ("ADMIN", "odoo.calendario_tareas", "odoo", False),
+                ("ADMIN", "odoo.ver_equipo", "odoo", False),
                 ("ADMIN", "usuarios.gestionar_odoo", "administracion", True),
             ]
+            # the sync queue: no FK to usuarios (a deleted user's twin must still be disabled)
+            conn.execute(text("INSERT INTO odoo_sync_pendientes (usuario_id) VALUES (999)"))
+            fila = conn.execute(text("SELECT intentos, proximo_intento_el IS NOT NULL FROM odoo_sync_pendientes")).one()
+            assert tuple(fila) == (0, True)
             conn.execute(text("INSERT INTO odoo_credenciales (usuario_id, odoo_user_id) VALUES (1, 41)"))
             with pytest.raises(Exception):  # one Odoo twin per Pricing user
                 with conn.begin_nested():
@@ -89,4 +95,5 @@ def test_the_table_holds_no_plaintext_and_the_permissions_are_admin_only() -> No
         with eng.connect() as conn:
             for table in ("permisos", "roles_permisos_base", "usuarios_permisos_override"):
                 assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0, table
-            assert conn.execute(text("SELECT to_regclass('odoo_credenciales')")).scalar_one() is None
+            for table in ("odoo_credenciales", "odoo_sync_pendientes"):
+                assert conn.execute(text(f"SELECT to_regclass('{table}')")).scalar_one() is None, table

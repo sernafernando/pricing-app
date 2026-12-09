@@ -25,7 +25,6 @@ import httpx
 logger = logging.getLogger(__name__)
 
 RUTA_JSONRPC = "/jsonrpc"
-_ACCESO_DENEGADO = ("odoo.exceptions.AccessDenied", "AccessDenied")
 
 
 class OdooNoConfigurado(RuntimeError):
@@ -41,7 +40,39 @@ class OdooError(RuntimeError):
 
 
 class OdooCredencialesInvalidas(OdooError):
-    """Odoo refused the key (expired, revoked, or the twin was archived)."""
+    """Odoo refused the key (expired, revoked, or the twin was archived). Study §8.1 calls it `OdooClaveInvalida`."""
+
+
+class OdooPermiso(OdooError):
+    """Odoo's AccessError: the person's own Odoo rights forbid it (an endpoint answers 403)."""
+
+
+class OdooNoExiste(OdooError):
+    """Odoo's MissingError: the record is gone or not visible to the person (404)."""
+
+
+class OdooValidacion(OdooError):
+    """Odoo's UserError or ValidationError: its own message is meant for the person (422)."""
+
+    def __init__(self, operacion: str, mensaje: str) -> None:
+        super().__init__(operacion, mensaje)
+        self.mensaje_odoo = mensaje
+
+
+class OdooNoResponde(OdooError):
+    """Timeout, connection error, HTTP error or a non JSON-RPC answer (503)."""
+
+
+OdooClaveInvalida = OdooCredencialesInvalidas
+
+# Odoo's exception class (`error.data.name`) -> our error type; anything else is a plain OdooError.
+_ERRORES_ODOO: dict[str, type[OdooError]] = {
+    "odoo.exceptions.AccessDenied": OdooCredencialesInvalidas,
+    "odoo.exceptions.AccessError": OdooPermiso,
+    "odoo.exceptions.MissingError": OdooNoExiste,
+    "odoo.exceptions.UserError": OdooValidacion,
+    "odoo.exceptions.ValidationError": OdooValidacion,
+}
 
 
 @dataclass(frozen=True)
@@ -115,11 +146,11 @@ class OdooRpc:
             fallo = type(exc).__name__
         if fallo is not None:
             logger.warning("odoo %s uid=%s failed: %s", operacion, identidad.uid, fallo)
-            raise OdooError(operacion, f"connection error ({fallo})")
+            raise OdooNoResponde(operacion, f"connection error ({fallo})")
         ms = (time.monotonic() - inicio) * 1000
         if respuesta.status_code != 200:
             logger.warning("odoo %s uid=%s HTTP %s %.0fms", operacion, identidad.uid, respuesta.status_code, ms)
-            raise OdooError(operacion, f"HTTP {respuesta.status_code}")
+            raise OdooNoResponde(operacion, f"HTTP {respuesta.status_code}")
         cuerpo: Any = None
         try:
             cuerpo = respuesta.json()
@@ -128,7 +159,7 @@ class OdooRpc:
         if fallo is None and not isinstance(cuerpo, dict):
             fallo = "invalid JSON-RPC response"
         if fallo is not None:
-            raise OdooError(operacion, fallo)
+            raise OdooNoResponde(operacion, fallo)
         error = cuerpo.get("error")
         if error:
             datos = error.get("data") or {}
@@ -136,9 +167,7 @@ class OdooRpc:
             if identidad.key:
                 mensaje = mensaje.replace(identidad.key, "***")
             logger.warning("odoo %s uid=%s error %.0fms", operacion, identidad.uid, ms)
-            if datos.get("name") in _ACCESO_DENEGADO:
-                raise OdooCredencialesInvalidas(operacion, mensaje)
-            raise OdooError(operacion, mensaje)
+            raise _ERRORES_ODOO.get(str(datos.get("name") or ""), OdooError)(operacion, mensaje)
         logger.info("odoo %s uid=%s %.0fms", operacion, identidad.uid, ms)
         return cuerpo.get("result")
 

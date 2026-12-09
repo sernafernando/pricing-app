@@ -9,7 +9,10 @@ Owner L4 (handoffs/odoo-calendario-tareas-tarea.md): every user acts in Odoo und
   encryption keys live in the environment only, `app.core.secretos`). Nothing in it is plaintext.
 - `odoo.calendario_tareas` (use the Odoo calendar and tasks from Pricing, L5.4 "todos los que tengan permiso") and
   `usuarios.gestionar_odoo` (an admin issues, rotates or revokes a user's Odoo key). Both seeded for ADMIN only: an
-  admin grants them to whoever should have them.
+  admin grants them to whoever should have them. Plus `odoo.ver_equipo` (see other users' events, study §8.3).
+- `odoo_sync_pendientes`: the queue of users whose Odoo twin must be synced (created, re-keyed or disabled), with its
+  attempts and backoff. Filled by the user/permission hooks and the nightly reconcile (P2); one migration for all of
+  it, per study §8.6.
 
 New table and seed only: no existing data changes. The downgrade drops the table (every stored key with it) and the
 two permissions with any grant made later.
@@ -50,6 +53,17 @@ PERMISOS = [
         "orden": 61,
         "es_critico": True,
     },
+    {
+        "codigo": "odoo.ver_equipo",
+        "nombre": "Ver el calendario de otros usuarios en Odoo",
+        "descripcion": (
+            "Ver en el calendario de Odoo los eventos de otros usuarios de Pricing. Odoo sigue ocultando los eventos "
+            "privados de cada uno."
+        ),
+        "categoria": "odoo",
+        "orden": 20,
+        "es_critico": False,
+    },
 ]
 
 _INSERT_PERMISO = sa.text("""
@@ -82,6 +96,7 @@ def upgrade() -> None:
             primary_key=True,
         ),
         sa.Column("odoo_user_id", sa.Integer(), nullable=False),
+        sa.Column("odoo_partner_id", sa.Integer(), nullable=True),
         sa.Column("key_cifrada", sa.LargeBinary(), nullable=True),
         sa.Column("emitida_el", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("vence_el", sa.DateTime(timezone=True), nullable=True),
@@ -89,6 +104,15 @@ def upgrade() -> None:
         sa.Column("version_cifrado", sa.SmallInteger(), nullable=False, server_default="1"),
         sa.UniqueConstraint("odoo_user_id", name="uq_odoo_credenciales_odoo_user_id"),
     )
+    op.create_table(
+        "odoo_sync_pendientes",
+        sa.Column("usuario_id", sa.Integer(), primary_key=True),
+        sa.Column("encolado_el", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("proximo_intento_el", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("intentos", sa.SmallInteger(), nullable=False, server_default="0"),
+        sa.Column("ultimo_error", sa.String(300), nullable=True),
+    )
+    op.create_index("ix_odoo_sync_pendientes_proximo_intento_el", "odoo_sync_pendientes", ["proximo_intento_el"])
     conn = op.get_bind()
     for permiso in PERMISOS:
         conn.execute(_INSERT_PERMISO, permiso)
@@ -100,4 +124,5 @@ def downgrade() -> None:
     for permiso in PERMISOS:
         for statement in _DELETES:
             conn.execute(sa.text(statement), {"codigo": permiso["codigo"]})
+    op.drop_table("odoo_sync_pendientes")
     op.drop_table("odoo_credenciales")
