@@ -23,6 +23,7 @@ from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
 from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.tienda_filtros import FiltrosTienda, aplicar_filtros_tienda, filtrar_markup_web_vivo
+from app.services.ingresos_stock import condicion_ingreso
 from app.services.tienda_sell_in_out import (
     CLAVE_GREMIO,
     CLAVE_SUGERIDO,
@@ -77,6 +78,7 @@ from app.services.pvp_precios_ml import fetch_pvp_precios_ml, pvp_precios_mostra
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
+    validar_ingreso,
     ProductoResponse,
     ProductoListResponse,
     ProductoTiendaResponse,
@@ -373,6 +375,8 @@ def listar_productos(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     tienda_oficial: Optional[str] = None,
     # Annotated so a direct call (tests call the function) still defaults to None, not to the Query marker.
     markup_contextos: Annotated[
@@ -901,6 +905,10 @@ def listar_productos(
 
         fecha_limite = datetime.now(UTC) - timedelta(days=7)
         query = query.filter(ProductoERP.fecha_sync >= fecha_limite)
+
+    # D3d: Nuevos ingresos / Reingresos of the last `ingreso_dias` days (ERP movements of depot 1)
+    if validar_ingreso(ingreso):
+        query = query.filter(condicion_ingreso(ProductoERP.item_id, ingreso, ingreso_dias))
 
     # Filtro de Tienda Oficial (a nivel MLA, vía MercadoLibreItemPublicado).
     # Un producto es visible cuando AL MENOS UNA de sus publicaciones
@@ -1740,6 +1748,8 @@ def listar_productos_tienda(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     # TODO(promos-official-store): param declared, filter not applied. Out of
     # slice A scope (different query shape) — see design section 1.2.
     tienda_oficial: Optional[str] = None,
@@ -1797,6 +1807,8 @@ def listar_productos_tienda(
             con_mla=con_mla,
             estado_mla=estado_mla,
             nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+            ingreso=validar_ingreso(ingreso),
+            ingreso_dias=ingreso_dias,
         ),
     )
     if query is None:  # the audit filter or the PMs matched nothing

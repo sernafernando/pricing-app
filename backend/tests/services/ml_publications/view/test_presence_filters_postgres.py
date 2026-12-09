@@ -126,6 +126,19 @@ class TestProductosMissingFilters:
         assert listed(db, nuevos_ultimos_7_dias=True) == ["MLA2"]
         assert len(listed(db, nuevos_ultimos_7_dias=False)) == 5  # false is no filter, as in Productos
 
+    def test_ingresos_are_the_products_the_arrivals_reader_lists(self, db, conn, ingresos_fijos) -> None:
+        # D3d: the same reader as Productos and Tienda (`ingresos_stock.items_con_ingreso`), on the linked product.
+        ingresos_fijos.reingresos = {72}
+        ingresos_fijos.nuevos = {70}
+
+        assert listed(db, ingreso="reingresos", ingreso_dias=30) == ["MLA3"]
+        assert listed(db, ingreso="nuevos") == ["MLA1", "MLA5"]
+        assert set(ingresos_fijos.pedidos) == {("reingresos", 30), ("nuevos", 7)}  # the list builds it per query
+
+    def test_an_unknown_ingreso_kind_is_refused(self) -> None:
+        with pytest.raises(FilterError):
+            parse_filter(ingreso="todos")
+
 
 class TestProductosMarkupFilters:
     """P6b: Productos' Markup Clásica / Rebate / Oferta / Web Transf. filters, its stored markups of the linked

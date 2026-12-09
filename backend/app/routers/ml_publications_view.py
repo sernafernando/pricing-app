@@ -1143,6 +1143,10 @@ def filter_query(
     nuevos_ultimos_7_dias: Optional[bool] = Query(
         None, description="the linked product was synced from the ERP in the last 7 days"
     ),
+    ingreso: Optional[str] = Query(
+        None, description="D3d: the linked product's `nuevos` (first stock ever) or `reingresos` (back from 0) arrival"
+    ),
+    ingreso_dias: Optional[int] = Query(None, ge=1, le=365, description="the `ingreso` period in days (7 by default)"),
     # Productos' markup filters, its stored markups of the linked product (ver_ganancia)
     markup_clasica_positivo: Optional[bool] = Query(None, description="markup clásica > 0 (false: < 0)"),
     markup_rebate_positivo: Optional[bool] = Query(None, description="markup rebate > 0 (false: < 0)"),
@@ -1230,6 +1234,8 @@ def filter_query(
             color_por_producto=color_por_producto,
             con_precio=con_precio,
             nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+            ingreso=ingreso,
+            ingreso_dias=ingreso_dias,
             markup_clasica_positivo=markup_clasica_positivo,
             markup_rebate_positivo=markup_rebate_positivo,
             markup_oferta_positivo=markup_oferta_positivo,
