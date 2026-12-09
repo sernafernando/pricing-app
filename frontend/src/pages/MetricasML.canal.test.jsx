@@ -558,6 +558,22 @@ describe('MetricasML canal: Clientes (vpf-vendedores-multi PR2)', () => {
     expect(location()).not.toContain('resumen=');
   });
 
+  // Owner L4 (metricas-fuera-ranking-clientes): Daniela's "ranking por marcas" is this ranking filtered by brand.
+  it("the ranking's own Marca filter is the page's: the customers rank by the chosen brands' purchases", async () => {
+    await renderAt('?canal=fuera&resumen=clientes&marcas=MarcaUno');
+    await screen.findByRole('table', { name: 'Clientes' });
+    expect(clientesCalls().at(-1)[1].params).toMatchObject({ marcas: 'MarcaUno' });
+    const filtro = screen.getByRole('group', { name: 'Filtrar el ranking por marca' });
+    expect(within(filtro).getByRole('button', { name: /^Marca/ })).toHaveTextContent('Marca1');
+    expect(screen.getByText('Solo compras de MarcaUno')).toBeInTheDocument();
+    // Un-ticking it in the ranking clears the page filter: the address and the next request.
+    await userEvent.click(within(filtro).getByRole('button', { name: /^Marca/ }));
+    await userEvent.click(within(filtro).getByRole('checkbox', { name: 'MarcaUno' }));
+    await waitFor(() => expect(location()).not.toContain('marcas='));
+    await waitFor(() => expect(clientesCalls().at(-1)[1].params.marcas).toBeUndefined());
+    expect(location()).toContain('resumen=clientes');
+  });
+
   it("a salesperson's row of Resumen por vendedor opens its customers", async () => {
     await renderAt('?canal=fuera&resumen=vendedores');
     await userEvent.click(await screen.findByRole('cell', { name: 'Vendedora Uno' }));

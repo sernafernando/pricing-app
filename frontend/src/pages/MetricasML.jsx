@@ -889,7 +889,16 @@ export default function MetricasML() {
   };
   const resumenVendedores =
     (porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} onVendedor={verClientes} ocultas={ocultas} />) ||
-    (vista === RESUMEN_CLIENTES && <ClientesResumen params={filterParams} costo={costo} conIva={conIva} ocultas={ocultas} />);
+    (vista === RESUMEN_CLIENTES && (
+      <ClientesResumen
+        params={filterParams}
+        costo={costo}
+        conIva={conIva}
+        ocultas={ocultas}
+        // Daniela D1 "ranking por marcas" (owner L4): the page's own Marca filter, also in the ranking's bar.
+        filtroMarcas={{ value: productFilters, onChange: withReset(setProductFilters), options: facets?.product }}
+      />
+    ));
   const groupControl = (
     <SegmentedControl
       label="Agrupar por"

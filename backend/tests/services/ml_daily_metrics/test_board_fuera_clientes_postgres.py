@@ -292,6 +292,20 @@ class TestClientes:
             ["MarcaUno"],
         )
 
+    def test_the_ranking_by_brand_counts_only_the_chosen_brands(self, client, db):
+        """Owner L4 (metricas-fuera-ranking-clientes): Daniela's "ranking por marcas" is this ranking filtered by one
+        or more brands -- units and Venta of those brands only, net of their returns."""
+        _seed(db)
+        # MarcaDos (the books): only customer A bought it -- two, one returned.
+        rows = _by_code(_get(client, CLIENTES, marcas="MarcaDos", **SEPTIEMBRE))
+        assert set(rows) == {"100"}
+        assert (rows["100"]["unidades"], rows["100"]["ventas_sin_iva"], rows["100"]["compras"]) == (1, 2000.0, 1)
+        assert rows["100"]["devoluciones_unidades"] == 1
+        # Both brands: every purchase counts again.
+        rows = _by_code(_get(client, CLIENTES, marcas="MarcaUno,MarcaDos", **SEPTIEMBRE))
+        assert (rows["100"]["unidades"], rows["100"]["ventas_sin_iva"]) == (2, 3000.0)
+        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"]) == (2, 2000.0)
+
     def test_fuera_permission_and_canal(self, conn, db, monkeypatch, client):
         _seed(db)
         assert _client(conn, monkeypatch, NO_FUERA).get(CLIENTES, params=SEPTIEMBRE).status_code == 403

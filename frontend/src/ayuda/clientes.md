@@ -49,7 +49,7 @@ Abajo está la paginación: a la izquierda ves el rango y el total (por ejemplo,
 
 ### Ver ranking
 
-Con el permiso para ver las métricas de ventas por fuera, arriba a la derecha aparece **Ver ranking**: abre **Reportes → Métricas**, canal **Por fuera**, en la vista **Clientes**, el ranking de los clientes que más compran, con sus filtros de período, vendedor y marca. Ahí mismo, la vista **Marcas** muestra el ranking por marca.
+Con el permiso para ver las métricas de ventas por fuera, arriba a la derecha aparece **Ver ranking**: abre **Reportes → Métricas**, canal **Por fuera**, en la vista **Clientes**, el ranking de los clientes que más compran, con sus filtros de período, vendedor y marca. Ahí, con el botón **Marca** de arriba de la tabla, el ranking muestra qué clientes más compran una o varias marcas.
 
 ### Exportar
 

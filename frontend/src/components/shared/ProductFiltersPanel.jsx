@@ -33,6 +33,8 @@ import styles from './ProductFiltersPanel.module.css';
  *   The cross-filtered lists; empty until the screen's first response.
  * @param {boolean} [props.hidePm] Hides the PM button and its panel (a screen that takes no PM filter).
  * @param {boolean} [props.hideSubcategorias] Hides the Subcategoría button and its panel.
+ * @param {boolean} [props.hideCategorias] Hides the Categoría button and its panel (Métricas por fuera's Clientes
+ *   ranking shows only Marca, owner L4 of metricas-fuera-ranking-clientes).
  * @param {boolean} [props.compact] Buttons at the height and size of a filter chip (`FacetChips`), for a screen whose
  *   other filters are chips.
  *
@@ -47,6 +49,7 @@ export default function ProductFiltersPanel({
   options,
   hidePm = false,
   hideSubcategorias = false,
+  hideCategorias = false,
   compact = false,
 }) {
   const buttonClass = compact ? `${styles.filterButton} ${styles.compact}` : styles.filterButton;
@@ -136,17 +139,19 @@ export default function ProductFiltersPanel({
           )}
         </button>
 
-        <button
-          type="button"
-          className={`${buttonClass} ${selectedCategorias.length > 0 ? styles.filterButtonActive : ''}`}
-          data-filter="categorias"
-          onClick={() => togglePanel('categorias')}
-        >
-          Categoría
-          {selectedCategorias.length > 0 && (
-            <span className={styles.filterBadge}>{selectedCategorias.length}</span>
-          )}
-        </button>
+        {!hideCategorias && (
+          <button
+            type="button"
+            className={`${buttonClass} ${selectedCategorias.length > 0 ? styles.filterButtonActive : ''}`}
+            data-filter="categorias"
+            onClick={() => togglePanel('categorias')}
+          >
+            Categoría
+            {selectedCategorias.length > 0 && (
+              <span className={styles.filterBadge}>{selectedCategorias.length}</span>
+            )}
+          </button>
+        )}
 
         {!hideSubcategorias && (
           <button
@@ -210,7 +215,7 @@ export default function ProductFiltersPanel({
             </>
           )}
 
-          {panelAbierto === 'categorias' && (
+          {!hideCategorias && panelAbierto === 'categorias' && (
             <>
               <div className={styles.dropdownHeaderRow}>
                 <h3>Categorías</h3>

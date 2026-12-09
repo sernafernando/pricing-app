@@ -349,7 +349,9 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Métricas: clientes por fuera",
         "Ventas por fuera by customer under the board's filters: units net of returns, sales, purchases, returns, "
         "ticket, change vs the previous period, sale condition, history and rhythm, customer data from the GBP "
-        "mirror; cost, Total Gauss and markup only with the por fuera profit view.",
+        "mirror; cost, Total Gauss and markup only with the por fuera profit view. It is the customers ranking "
+        "(Daniela D1): with `marcas` (one or more brands, comma-separated) every figure counts only those brands' "
+        "lines, so sorting by sales or units gives which customers buy those brands most (the 'ranking por marcas').",
     ),
     ToolSpec(
         "metricas_board_cliente_compras",
