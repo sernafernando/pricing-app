@@ -1,7 +1,7 @@
 """WhatsApp sends from the inbox: whatsapp_envios (idempotency by client_id)
 
-Revision ID: 20270109_whatsapp_envios
-Revises: 20270108_unificacion_legajo
+Revision ID: 20270108_whatsapp_envios
+Revises: 20270107_nubimetrics
 Create Date: 2026-12-09
 
 W1 (handoffs/whatsapp-vendedores-plan.md Design §1; B6 of waha-bandeja-plan.md). Owner 09/12: "Por default debería
@@ -18,8 +18,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270109_whatsapp_envios"
-down_revision: Union[str, None] = "20270108_unificacion_legajo"
+revision: str = "20270108_whatsapp_envios"
+down_revision: Union[str, None] = "20270107_nubimetrics"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
