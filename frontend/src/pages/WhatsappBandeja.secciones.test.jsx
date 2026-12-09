@@ -1,12 +1,13 @@
 /**
  * WhatsApp inbox sections (owner 04/12: "la vista de whatsapp tendría que poderse mover cada sección a gusto del que
- * la usa, si querés guardala como cookie, lo que sea"): on a desktop screen the chat list, the conversation and the
- * customer panel follow the order and widths the user saved (saved per user
+ * la usa, si querés guardala como cookie, lo que sea"): on a desktop screen each user reorders the chat list, the
+ * conversation and the customer panel and finds them as he left them (saved per user
  * through `/ml-publications/layouts/whatsapp`, with a copy in the browser for when the server cannot be reached).
  * On a phone nothing changes.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
 
@@ -52,6 +53,7 @@ afterEach(() => vi.useRealTimers());
 
 const pagina = () => document.querySelector('[data-secciones]');
 const columnas = () => pagina().style.getPropertyValue('--wa-columnas');
+const ultimoGuardado = () => api.put.mock.calls.filter(([url]) => url === LAYOUT).at(-1)?.[1];
 
 describe('WhatsApp inbox sections', () => {
   it('opens with the sections the user saved', async () => {
@@ -67,6 +69,43 @@ describe('WhatsApp inbox sections', () => {
     await waitFor(() => expect(columnas()).toBe('420px minmax(0, 1fr) 360px'));
     expect(pagina().style.getPropertyValue('--wa-orden-panel')).toBe('0');
     expect(pagina().style.getPropertyValue('--wa-orden-lista')).toBe('2');
+  });
+
+  it('moves a section from the Secciones menu and saves it for the user', async () => {
+    const user = userEvent.setup();
+    render(<WhatsappBandeja />);
+    await waitFor(() => expect(columnas()).toBe('320px minmax(0, 1fr) 340px'));
+    await user.click(screen.getByRole('button', { name: 'Secciones' }));
+    await user.click(screen.getByRole('button', { name: 'Mover Cliente a la izquierda' }));
+    expect(columnas()).toBe('320px 340px minmax(0, 1fr)');
+    await waitFor(() =>
+      expect(ultimoGuardado()).toEqual({
+        columns: {
+          visibility: { lista: true, conversacion: true, panel: true },
+          order: ['lista', 'panel', 'conversacion'],
+          widths: { lista: 320, panel: 340 },
+        },
+        preset_activo_id: null,
+      }),
+    );
+    expect(JSON.parse(localStorage.getItem(CLAVE)).order).toEqual(['lista', 'panel', 'conversacion']);
+    // The first section cannot move further left.
+    expect(screen.getByRole('button', { name: 'Mover Chats a la izquierda' })).toBeDisabled();
+  });
+
+  it('Restablecer returns to the default sections and clears what was saved', async () => {
+    const user = userEvent.setup();
+    guardado = {
+      columns: { visibility: { lista: true, conversacion: true, panel: true }, order: ['panel', 'conversacion', 'lista'] },
+      preset_activo_id: null,
+    };
+    render(<WhatsappBandeja />);
+    await waitFor(() => expect(columnas()).toBe('340px minmax(0, 1fr) 320px'));
+    await user.click(screen.getByRole('button', { name: 'Secciones' }));
+    await user.click(screen.getByRole('button', { name: 'Restablecer' }));
+    expect(columnas()).toBe('320px minmax(0, 1fr) 340px');
+    await waitFor(() => expect(ultimoGuardado()).toEqual({ columns: null, preset_activo_id: null }));
+    expect(localStorage.getItem(CLAVE)).toBeNull();
   });
 
   it('uses the copy in the browser when the saved layout cannot be read', async () => {
