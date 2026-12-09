@@ -230,18 +230,26 @@ def test_an_http_429_turns_it_off_and_alerts_once(client, auth_headers, ver, db,
     assert db.query(Alerta).count() == 1
 
 
-def test_a_rate_limit_turns_it_off_and_sets_the_hourly_cap_under_the_limit_it_states(
+def test_a_rate_limit_turns_it_off_and_lowers_the_hourly_cap_under_the_limit_it_states(
     client, auth_headers, ver, config, db, monkeypatch
 ):
-    s = _con(monkeypatch, *[_limite(2, 0)] * 3)  # "Rate limit exceeded: 60/hour. Retry after 0s."
+    _cupo(db, 100, "nubimetrics_llamadas_por_hora")
+    s = _con(monkeypatch, _limite(2, 0), _explorador())  # "Rate limit exceeded: 60/hour. Retry after 0s."
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 429
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 503
-    assert _llamadas(s) == 3
+    assert _llamadas(s) == 1  # never retried
     assert db.query(Alerta).count() == 1
     estado = client.get(ESTADO, headers=auth_headers).json()
     assert estado["limite_aprendido"] == "60/hour"
     assert estado["llamadas_por_hora"] == 48  # 80 % of 60
     assert estado["activo"] is False and "limitó" in estado["motivo_apagado"]
+
+
+def test_a_stated_limit_never_raises_the_hourly_cap(client, auth_headers, ver, config, db, monkeypatch):
+    _con(monkeypatch, _limite(2, 0))  # 60/hour: 80 % is 48, above the default 15
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 429
+    estado = client.get(ESTADO, headers=auth_headers).json()
+    assert (estado["limite_aprendido"], estado["llamadas_por_hora"]) == ("60/hour", 15)
 
 
 def test_switched_off_no_call_is_made_but_cached_answers_still_show(client, auth_headers, servidor, ver, config):

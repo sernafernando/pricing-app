@@ -5,7 +5,7 @@ Kept in `configuracion`: `nubimetrics_activo`, `nubimetrics_llamadas_por_dia` (d
 `nubimetrics_llamadas_por_hora` (default 15, so the calls spread through the day), `nubimetrics_motivo_apagado` and
 `nubimetrics_limite_aprendido` (the "N/hour" a refusal stated). Every request sent takes one unit of today's and this
 hour's budget (`reservar`, atomic in `nubimetrics_cupo`). A refused key or a rate limit turns the integration off by
-itself and alerts the admins once; a refusal that states its limit also sets the hourly cap to 80 % of it. It stays
+itself and alerts the admins once; a refusal that states its limit also lowers the hourly cap to 80 % of it (never raises it). It stays
 off until an admin turns it on again. Periods are Argentina's calendar days and hours. The owner's own Claude uses
 the same Nubimetrics account, so its use counts against the same limit without showing here.
 """
@@ -149,10 +149,11 @@ def fallo(db: Session, ahora: datetime) -> None:
 
 
 def aprender(db: Session, cantidad: int, unidad: str) -> None:
-    """Nubimetrics stated its limit ("N/hour" or "N/minute"): keep it and set the hourly cap to 80 % of it."""
+    """Nubimetrics stated its limit ("N/hour" or "N/minute"): keep it and lower the hourly cap to 80 % of it, never
+    raising it."""
     por_hora = cantidad if unidad == "hour" else cantidad * 60
     _poner(db, APRENDIDO, f"{cantidad}/{unidad}")
-    _poner(db, POR_HORA, str(max(1, int(por_hora * MARGEN))))
+    _poner(db, POR_HORA, str(max(1, min(leer(db)["llamadas_por_hora"], int(por_hora * MARGEN)))))
     db.commit()
 
 

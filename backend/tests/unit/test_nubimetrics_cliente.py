@@ -54,26 +54,56 @@ def test_refused_credentials_are_a_clear_error_that_never_carries_the_key():
     assert isinstance(error.value, nc.NubimetricsCredenciales)
 
 
-def test_a_rate_limit_is_retried_after_the_time_it_asks_then_the_answer_is_returned(_sin_pausa):
-    servidor = Servidor(_limite(2, 5), _explorador())
-    assert _cliente(servidor).llamar("meli_publication_explorer", {"title": "hex s"})["total"] == 98
-    assert len(_sin_pausa) == 1 and _sin_pausa[0] >= 5
-
-
-def test_rate_limits_are_retried_with_exponential_backoff_then_raised(_sin_pausa):
-    servidor = Servidor(_limite(2, 0), _limite(2, 0), _limite(2, 0))
-    with pytest.raises(nc.NubimetricsLimite):
-        _cliente(servidor).llamar("meli_publication_explorer", {"title": "hex s"})
-    assert _sin_pausa == [1.0, 2.0]  # 3 attempts, the waits doubling
-    assert servidor.metodos().count("tools/call") == 3
-
-
-def test_a_long_rate_limit_wait_is_not_slept_it_is_raised_at_once(_sin_pausa):
-    servidor = Servidor(_limite(2, 600))
+@pytest.mark.parametrize("segundos", [0, 5, 600])
+def test_any_rate_limit_is_raised_at_once_never_retried(_sin_pausa, segundos):
+    servidor = Servidor(_limite(2, segundos), _explorador())
     with pytest.raises(nc.NubimetricsLimite):
         _cliente(servidor).llamar("meli_publication_explorer", {"title": "hex s"})
     assert _sin_pausa == []
     assert servidor.metodos().count("tools/call") == 1
+
+
+def test_a_rate_limit_in_a_json_rpc_error_is_a_rate_limit_too():
+    error = _sse_de({"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "Rate limit exceeded: 30/minute"}})
+    cliente = _cliente(Servidor(error))
+    with pytest.raises(nc.NubimetricsLimite):
+        cliente.llamar("meli_publication_explorer", {"title": "hex s"})
+    assert cliente.limite_visto == (30, "minute")
+
+
+def _caido_y_despues(*estados: int) -> tuple[httpx.MockTransport, list[str]]:
+    """Initialize answers; each call answers the next status of `estados` (5xx = down), then the explorer."""
+    pendientes = list(estados)
+    metodos: list[str] = []
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        metodo = json.loads(request.content)["method"]
+        metodos.append(metodo)
+        sse = {"Content-Type": "text/event-stream"}
+        if metodo == "initialize":
+            return httpx.Response(200, headers={**sse, "Mcp-Session-Id": "s-1"}, text=_sse("initialize.sse"))
+        if metodo == "notifications/initialized":
+            return httpx.Response(202)
+        if pendientes:
+            return httpx.Response(pendientes.pop(0))
+        return httpx.Response(200, headers=sse, text=_explorador())
+
+    return httpx.MockTransport(responder), metodos
+
+
+def test_an_outage_is_retried_with_exponential_backoff(_sin_pausa):
+    transporte, metodos = _caido_y_despues(503, 502)
+    datos = nc.NubimetricsCliente(KEY, transport=transporte).llamar("meli_publication_explorer", {"title": "hex s"})
+    assert datos["total"] == 98
+    assert _sin_pausa == [1.0, 2.0]
+    assert metodos.count("tools/call") == 3
+
+
+def test_an_outage_that_persists_is_an_error_after_two_retries(_sin_pausa):
+    transporte, metodos = _caido_y_despues(503, 503, 503)
+    with pytest.raises(nc.NubimetricsError, match="HTTP 503"):
+        nc.NubimetricsCliente(KEY, transport=transporte).llamar("meli_publication_explorer", {"title": "hex s"})
+    assert metodos.count("tools/call") == 3
 
 
 def test_a_key_refused_with_http_401_or_403_is_a_credentials_error():
@@ -132,7 +162,7 @@ def test_a_rate_limit_text_without_retry_after_is_a_rate_limit_and_its_limit_is_
     limite = _sse_de(
         {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": texto}], "isError": True}}
     )
-    cliente = _cliente(Servidor(limite, limite, limite))
+    cliente = _cliente(Servidor(limite))
     with pytest.raises(nc.NubimetricsLimite):
         cliente.llamar("meli_publication_explorer", {"title": "hex s"})
     assert cliente.limite_visto == (120, "hour")
@@ -140,10 +170,37 @@ def test_a_rate_limit_text_without_retry_after_is_a_rate_limit_and_its_limit_is_
 
 def test_every_request_takes_its_unit_of_the_budget_retries_included():
     reservas: list[int] = []
-    servidor = Servidor(_limite(2, 0), _explorador())
-    cliente = nc.NubimetricsCliente(KEY, transport=httpx.MockTransport(servidor), reservar=lambda: reservas.append(1))
+    transporte, metodos = _caido_y_despues(503)
+    cliente = nc.NubimetricsCliente(KEY, transport=transporte, reservar=lambda: reservas.append(1))
     cliente.llamar("meli_publication_explorer", {"title": "hex s"})
-    assert len(reservas) == len(servidor.pedidos) == 4  # initialize, notification, call, retry
+    assert len(reservas) == len(metodos) == 4  # initialize, notification, call, retry
+
+
+def test_a_body_trickled_past_the_request_time_is_cut(monkeypatch):
+    ahora = [0.0]
+
+    def reloj() -> float:
+        ahora[0] += 5.0  # every look at the clock, 5 s went by
+        return ahora[0]
+
+    monkeypatch.setattr(nc, "_reloj", reloj)
+    monkeypatch.setattr(nc, "PLAZO_TOTAL", 1000.0)
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=_Goteo())
+
+    with pytest.raises(nc.NubimetricsError, match="tardó demasiado"):
+        nc.NubimetricsCliente(KEY, transport=httpx.MockTransport(responder)).llamar("x", {})
+
+
+class _Goteo(httpx.SyncByteStream):
+    """A body sent one byte at a time, forever."""
+
+    def __iter__(self):
+        while True:
+            yield b"d"
 
 
 def test_when_the_budget_refuses_nothing_is_sent():
