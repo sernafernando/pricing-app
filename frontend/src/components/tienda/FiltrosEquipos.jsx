@@ -2,7 +2,7 @@
  * The filters of the Notebooks / PCs views (owner L4: "es procesador, marca y eso deriva en modelo también, lo mismo
  * con el resto de componentes disponibles"): one button per component with data, opening its fields side by side in
  * cascade order (Marca, Línea, Modelo). Each option says how many products have it with the other filters applied,
- * so picking Intel leaves only Intel models; values of one field add up. Plus "Con stock" and "Limpiar filtros".
+ * and one no product has is hidden unless picked, so picking Intel leaves only Intel models; values of one field add up. Plus "Con stock" and "Limpiar filtros".
  */
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
@@ -11,10 +11,16 @@ import styles from './CatalogoEquipos.module.css';
 
 const BOTON = 'btn-tesla outline-subtle-primary sm';
 
-/** The facets by component, in the server's (column) order. */
+/**
+ * The facets by component, in the server's (column) order, with only the values some product has under the other
+ * filters, plus the picked ones (so they can be dropped). A field, or a component, left with none is not shown.
+ */
 function porComponente(facetas) {
   const grupos = new Map();
-  for (const faceta of facetas) {
+  for (const completa of facetas) {
+    const opciones = completa.opciones.filter((o) => o.cantidad > 0 || o.seleccionado);
+    if (!opciones.length) continue;
+    const faceta = { ...completa, opciones };
     if (!grupos.has(faceta.grupo)) grupos.set(faceta.grupo, []);
     grupos.get(faceta.grupo).push(faceta);
   }

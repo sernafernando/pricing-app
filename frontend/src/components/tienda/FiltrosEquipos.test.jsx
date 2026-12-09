@@ -10,7 +10,15 @@ const FACETAS = [
   },
   {
     campo: 'cpu_modelo', grupo: 'Procesador', etiqueta: 'Modelo',
-    opciones: [{ valor: 'i5-13420H', cantidad: 3, seleccionado: false }],
+    opciones: [
+      { valor: 'i5-13420H', cantidad: 3, seleccionado: false },
+      { valor: 'R5-7535HS', cantidad: 0, seleccionado: false },
+      { valor: 'i7-1355U', cantidad: 0, seleccionado: true },
+    ],
+  },
+  {
+    campo: 'gpu_marca', grupo: 'Placa de video', etiqueta: 'Marca',
+    opciones: [{ valor: 'NVIDIA', cantidad: 0, seleccionado: false }],
   },
   {
     campo: 'ram_gb', grupo: 'Memoria', etiqueta: 'Capacidad',
@@ -36,7 +44,7 @@ describe('FiltrosEquipos', () => {
   it('has one filter per component, saying how many values are picked', () => {
     setup();
 
-    expect(screen.getByRole('button', { name: /Procesador.*1/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Procesador.*2/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Memoria$/ })).toBeInTheDocument();
   });
 
@@ -49,6 +57,17 @@ describe('FiltrosEquipos', () => {
     expect(campos).toEqual(['Marca', 'Modelo']);
     expect(within(panel).getByRole('checkbox', { name: 'Intel (4)' })).toBeChecked();
     expect(within(panel).getByRole('checkbox', { name: 'AMD (1)' })).not.toBeChecked();
+  });
+
+  it('hides the values no product has with the other filters, unless picked (the cascade)', async () => {
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: /Procesador/ }));
+    const panel = screen.getByRole('group', { name: 'Procesador' });
+
+    expect(within(panel).queryByRole('checkbox', { name: /R5-7535HS/ })).not.toBeInTheDocument();
+    expect(within(panel).getByRole('checkbox', { name: 'i7-1355U (0)' })).toBeChecked();
+    // A component left with no value to offer has no button.
+    expect(screen.queryByRole('button', { name: /Placa de video/ })).not.toBeInTheDocument();
   });
 
   it('a click on an option toggles that value', async () => {
