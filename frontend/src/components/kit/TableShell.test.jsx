@@ -100,10 +100,41 @@ describe('column sizing (fill, resizable)', () => {
   ];
   const cols = (container) => [...container.querySelectorAll('col')].map((col) => col.style.width);
 
-  it('leaves the fill column without a width and makes the table at least as wide as every column', () => {
+  // Owner 2026-12-10: "si quiero achicar la última columna no me deja por que la tabla está clavada al borde".
+  it('in a table the user cannot resize, leaves the fill column without a width so it takes the room left', () => {
+    // Ventas por fuera: nothing there can be narrowed, so filling the container is only a gain.
     const { container } = renderShell({ columns: SIZED });
     expect(cols(container)).toEqual(['', '120px', '60px']);
+    expect(container.querySelector('table').style.width).toBe('');
     expect(container.querySelector('table').style.minWidth).toBe('480px');
+  });
+
+  it('gives a fill column without a user width its default width, and the table the sum of its columns', () => {
+    const { container } = renderShell({ columns: SIZED, onColumnResize: vi.fn() });
+    expect(cols(container)).toEqual(['300px', '120px', '60px']);
+    expect(container.querySelector('table').style.width).toBe('480px');
+    expect(container.querySelector('table').style.minWidth).toBe('480px');
+  });
+
+  it('makes a table of plain px columns exactly their sum, and narrower when the last column is narrowed', () => {
+    const PLAIN = SIZED.map((column) => ({ ...column, fill: false, resizable: true }));
+    const { container, rerender } = renderShell({ columns: PLAIN, onColumnResize: vi.fn() });
+    expect(container.querySelector('table').style.width).toBe('480px');
+    rerender(
+      <TableShell
+        columns={PLAIN}
+        rows={ROWS}
+        getRowKey={(r) => r.id}
+        columnWidths={{ stock: 40 }}
+        onColumnResize={vi.fn()}
+      />,
+    );
+    expect(cols(container)).toEqual(['300px', '120px', '40px']);
+    expect(container.querySelector('table').style.width).toBe('460px');
+  });
+
+  it('leaves the table to the stylesheet when a column has no px width (nothing to add up)', () => {
+    const { container } = renderShell();
     expect(container.querySelector('table').style.width).toBe('');
   });
 
@@ -525,5 +556,61 @@ describe('markedKey', () => {
   it('without markedKey nothing is marked', () => {
     const { container } = renderShell();
     expect(container.querySelector('[data-find-match]')).toBeNull();
+  });
+});
+
+// #2532 verifier: a resizable table cuts a narrowed header with "…", so every header there names itself in full as
+// its tooltip; a table the user cannot resize never cuts one and stays as it was (no tooltip, no clipping mark).
+describe('header tooltips (resizable tables)', () => {
+  const HEADERS = [
+    { key: 'title', header: 'Publicación', width: 200, resizable: true, render: (r) => r.title },
+    { key: 'price', header: 'Precio', title: 'Precio de lista', width: 100, sortable: true, render: (r) => r.price },
+    { key: 'cov', header: <span>Cob.</span>, label: 'Días de cobertura', width: 80, render: () => '' },
+    { key: 'rot', header: <span>Veces</span>, label: 'Rotación', title: 'Ventas sobre stock', width: 80, render: () => '' },
+    { key: 'icon', header: <span>?</span>, title: 'Solo explicación', width: 40, render: () => '' },
+    { key: 'u7', header: '7D', group: 'Ventas', width: 60, render: () => '1' },
+    { key: 'u30', header: '30D', group: 'Ventas', width: 60, render: () => '2' },
+  ];
+  const head = (container, key) => container.querySelector(`thead th[data-column="${key}"]`);
+
+  it('marks a resizable table so only it cuts its headers', () => {
+    const { container, unmount } = renderShell({ columns: HEADERS, onColumnResize: vi.fn() });
+    expect(container.querySelector('table')).toHaveAttribute('data-resizable');
+    unmount();
+    expect(renderShell({ columns: HEADERS }).container.querySelector('table')).not.toHaveAttribute('data-resizable');
+  });
+
+  it('gives every leaf header its full text as a tooltip, with its explanation after a dash', () => {
+    const { container } = renderShell({ columns: HEADERS, onColumnResize: vi.fn() });
+    expect(head(container, 'title')).toHaveAttribute('title', 'Publicación');
+    expect(head(container, 'price')).toHaveAttribute('title', 'Precio — Precio de lista');
+    expect(head(container, 'cov')).toHaveAttribute('title', 'Días de cobertura');
+    expect(head(container, 'rot')).toHaveAttribute('title', 'Rotación — Ventas sobre stock');
+    expect(head(container, 'icon')).toHaveAttribute('title', 'Solo explicación');
+    expect(head(container, 'u7')).toHaveAttribute('title', '7D');
+  });
+
+  it('gives a group header its label as a tooltip', () => {
+    const { container } = renderShell({ columns: HEADERS, onColumnResize: vi.fn() });
+    expect(container.querySelector('thead th[scope="colgroup"]')).toHaveAttribute('title', 'Ventas');
+  });
+
+  it('puts a sortable label in its own span inside the sort button, the arrow after it', () => {
+    renderShell({ columns: HEADERS, onColumnResize: vi.fn(), sort: { key: 'price', dir: 'asc' } });
+    const button = screen.getByRole('button', { name: /Precio/ });
+    const label = within(button).getByText('Precio');
+    expect(label.tagName).toBe('SPAN');
+    expect(label.parentElement).toBe(button);
+    expect(button.firstElementChild).toBe(label);
+    expect(within(button).getByTestId('sort-arrow-asc')).toBeInTheDocument();
+  });
+
+  it('shows only the explanation as a tooltip in a table the user cannot resize (it never cuts a header)', () => {
+    const { container } = renderShell({ columns: HEADERS });
+    expect([...container.querySelectorAll('thead th[title]')].map((th) => [th.dataset.column, th.title])).toEqual([
+      ['price', 'Precio de lista'],
+      ['rot', 'Ventas sobre stock'],
+      ['icon', 'Solo explicación'],
+    ]);
   });
 });

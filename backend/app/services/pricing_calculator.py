@@ -87,8 +87,11 @@ def moneda_de(raw: object) -> str:
     return texto or "ARS"
 
 
-def convertir_a_pesos(costo: float, moneda: str, tipo_cambio: Optional[float]) -> float:
-    """Convierte costo a pesos argentinos (la moneda normalizada con `moneda_de`)."""
+def convertir_a_pesos(costo: Optional[float], moneda: str, tipo_cambio: Optional[float]) -> Optional[float]:
+    """Convierte costo a pesos argentinos (la moneda normalizada con `moneda_de`). An unknown cost (None) stays unknown,
+    never 0 (owner rule)."""
+    if costo is None:
+        return None
     if moneda_de(moneda) == "ARS":
         return costo
     if tipo_cambio:

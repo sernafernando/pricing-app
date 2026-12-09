@@ -68,7 +68,8 @@ describe('MetricasML for a tplink.solo user', () => {
     await renderWithRouter(<MetricasML />);
     expect(await screen.findByRole('columnheader', { name: 'Total TP' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: /Markup TP/ })).toBeInTheDocument();
-    expect(screen.getByText('Markup TP', { selector: 'span' })).toBeInTheDocument();
+    // The KPI card's own label (the column header's label is a span too).
+    expect(within(screen.getByRole('region', { name: 'Indicadores del período' })).getByText('Markup TP', { selector: 'span' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Columnas/ }));
     const picker = within(screen.getByRole('group', { name: 'Elegir columnas visibles' }));
     expect(picker.getByText('Total TP')).toBeInTheDocument();

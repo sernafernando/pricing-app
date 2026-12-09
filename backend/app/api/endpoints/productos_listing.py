@@ -1671,7 +1671,8 @@ def listar_productos_con_precios_listas(
                 "marca": producto_erp.marca,
                 "categoria": producto_erp.categoria,
                 "stock": producto_erp.stock,
-                "costo": float(producto_erp.costo),
+                # None = the ERP has no cost for it (never 0)
+                "costo": float(producto_erp.costo) if producto_erp.costo is not None else None,
                 "moneda_costo": producto_erp.moneda_costo,
                 "precios_listas": precios_listas,
             }
