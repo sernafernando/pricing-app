@@ -926,11 +926,18 @@ class TestWhatsapp:
         assert client.get(f"{LAYOUTS}/publicacion", headers=wanda).status_code == 403
         assert client.get(f"{LAYOUTS}/tienda", headers=wanda).status_code == 403
         assert client.get(f"{LAYOUTS}/metricas", headers=wanda).status_code == 403
-        assert _create(client, wanda, vista="whatsapp", compartido=True).status_code == 403
         # Without whatsapp.ver nobody reaches the inbox's view.
         assert client.put(f"{LAYOUTS}/whatsapp", headers=ana, json=body).status_code == 403
         assert client.get(f"{LAYOUTS}/whatsapp", headers=nadie).status_code == 403
         assert _count(db, MlPublicacionesLayout) == 0
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_the_inbox_view_has_no_presets_personal_or_shared(self, client, db, whatsapp_cast):
+        # Its layout is the only thing kept for the inbox: the presets endpoints refuse the view (422).
+        for quien in (whatsapp_cast["wanda"], whatsapp_cast["admin"]):
+            assert client.get(PRESETS, headers=quien, params={"vista": "whatsapp"}).status_code == 422
+            for compartido in (False, True):
+                assert _create(client, quien, vista="whatsapp", compartido=compartido).status_code == 422
         assert _count(db, MlPublicacionesPreset) == 0
 
     def test_a_section_width_out_of_range_is_refused_and_nothing_is_stored(self, client, db, whatsapp_cast):

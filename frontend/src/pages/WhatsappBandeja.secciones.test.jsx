@@ -137,6 +137,20 @@ describe('WhatsApp inbox sections', () => {
     await waitFor(() => expect(localStorage.getItem(PENDIENTE)).toBeNull());
   });
 
+  it('a browser copy the server refuses is dropped and the server copy is used', async () => {
+    localStorage.setItem(CLAVE, JSON.stringify({ visibility: { lista: true }, order: ['lista'], widths: { lista: 9999 } }));
+    localStorage.setItem(PENDIENTE, '1');
+    guardado = {
+      columns: { visibility: { lista: true, conversacion: true, panel: true }, order: ['conversacion', 'lista', 'panel'], widths: { lista: 300, panel: 340 } },
+      preset_activo_id: null,
+    };
+    api.put.mockImplementation(() => Promise.reject({ response: { status: 422 } }));
+    render(<WhatsappBandeja />);
+    await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 300px'));
+    expect(localStorage.getItem(PENDIENTE)).toBeNull();
+    expect(JSON.parse(localStorage.getItem(CLAVE)).order).toEqual(['conversacion', 'lista', 'panel']);
+  });
+
   it("on a shared computer another user's sections are neither shown nor uploaded", async () => {
     // User 7 left a change in the browser that never reached the server; user 9 signs in on the same computer.
     const de7 = { visibility: { lista: true, conversacion: true, panel: true }, order: ['conversacion', 'lista', 'panel'], widths: { lista: 300, panel: 340 } };

@@ -41,6 +41,7 @@ from app.schemas.ml_publicaciones_presets import (
     PresetCreate,
     PresetItem,
     PresetUpdate,
+    PresetVista,
     Vista,
 )
 from app.services.permisos_service import PermisosService
@@ -62,18 +63,17 @@ VISTA_TIENDA = "tienda"
 PERMISOS_TIENDA = ["productos.ver_tienda"]
 PERMISO_PRESETS_COMPARTIDOS_TIENDA = "tienda.presets_compartidos"
 
-# The WhatsApp inbox (`/whatsapp`): its sections' order and widths per user (owner 04/12). No shared presets are
-# offered there; `whatsapp.config` is the permission that would write them.
+# The WhatsApp inbox (`/whatsapp`): only its sections' order and widths per user (owner 04/12). It has no presets:
+# `PresetVista` leaves it out, so the presets endpoints refuse it (422) and no shared-presets permission applies.
 VISTA_WHATSAPP = "whatsapp"
 PERMISOS_WHATSAPP = ["whatsapp.ver"]
-PERMISO_PRESETS_COMPARTIDOS_WHATSAPP = "whatsapp.config"
 
 # Each screen's views: the permissions that open them and the one that writes their shared presets. A view not
 # listed here is a Publicaciones ML one.
 _PANTALLAS = {
     VISTA_METRICAS: (PERMISOS_METRICAS_ML, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
-    VISTA_WHATSAPP: (PERMISOS_WHATSAPP, PERMISO_PRESETS_COMPARTIDOS_WHATSAPP),
+    VISTA_WHATSAPP: (PERMISOS_WHATSAPP, None),  # no presets: never asked for a shared-presets permission
 }
 _PUBLICACIONES_ML = (PERMISOS_PUBLICACIONES_ML, PERMISO_PRESETS_COMPARTIDOS)
 
@@ -103,13 +103,16 @@ def _check_vista(db: Session, user: Usuario, vista: str) -> None:
         raise _forbidden([PERMISO_AUDITORIA_STOCK])
 
 
-def _permiso_compartidos(vista: str) -> str:
-    """The permission that writes the shared presets of `vista`: each screen has its own."""
+def _permiso_compartidos(vista: str) -> Optional[str]:
+    """The permission that writes the shared presets of `vista`: each screen has its own; None for a view without
+    presets (the inbox)."""
     return _PANTALLAS.get(vista, _PUBLICACIONES_ML)[1]
 
 
 def _check_compartidos(db: Session, user: Usuario, vista: str) -> None:
     codigo = _permiso_compartidos(vista)
+    if codigo is None:  # a view without presets: nobody writes shared ones there (fail closed)
+        raise _forbidden(["presets de esta vista"])
     if not _tiene(db, user, codigo):
         raise _forbidden([codigo])
 
@@ -256,7 +259,7 @@ def put_layout(
 
 @router.get("/presets", response_model=list[PresetItem])
 def list_presets(
-    vista: Vista = Query(...), db: Session = Depends(get_db), user: Usuario = Depends(screen_user)
+    vista: PresetVista = Query(...), db: Session = Depends(get_db), user: Usuario = Depends(screen_user)
 ) -> list[PresetItem]:
     """The caller's personal presets of `vista` plus every shared one; shared first, then by name."""
     _check_vista(db, user, vista)
