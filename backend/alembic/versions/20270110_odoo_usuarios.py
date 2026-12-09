@@ -1,7 +1,7 @@
 """odoo_credenciales + permissions odoo.calendario_tareas and usuarios.gestionar_odoo (Odoo P1)
 
 Revision ID: 20270110_odoo_usuarios
-Revises: 20270109_unificacion_legajo (#2555)
+Revises: 20270115_whatsapp_familiares (lands right after #2555)
 Create Date: 2026-12-09
 
 Owner L4 (handoffs/odoo-calendario-tareas-tarea.md): every user acts in Odoo under his own API key. This creates:
@@ -17,7 +17,7 @@ Owner L4 (handoffs/odoo-calendario-tareas-tarea.md): every user acts in Odoo und
 New table and seed only: no existing data changes. The downgrade drops the table (every stored key with it) and the
 two permissions with any grant made later.
 
-Merge order: after #2555 (20270109_unificacion_legajo).
+Merge order: after 20270115_whatsapp_familiares, which lands right after #2555 (20270109_unificacion_legajo).
 """
 
 from typing import Sequence, Union
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270110_odoo_usuarios"
-down_revision: Union[str, None] = "20270109_unificacion_legajo"
+down_revision: Union[str, None] = "20270115_whatsapp_familiares"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
