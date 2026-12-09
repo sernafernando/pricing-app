@@ -17,7 +17,7 @@ from typing import Any, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from app.core.secretos import SecretosNoConfigurados, cifrador_odoo
+from app.core.secretos import SecretoIlegible, SecretosNoConfigurados, cifrador_odoo
 from app.models.odoo_credencial import OdooCredencial
 from app.models.usuario import Usuario
 from app.services.odoo.rpc import Identidad, OdooCredencialesInvalidas, OdooError, OdooNoConfigurado, cliente
@@ -107,7 +107,14 @@ def _identidad(db: Session, usuario: Usuario) -> Identidad:
         vence = vence if vence.tzinfo else vence.replace(tzinfo=timezone.utc)
         if vence <= datetime.now(timezone.utc):
             raise SinCredencialOdoo("Odoo key expired")
-    return Identidad(fila.odoo_user_id, cifrador_odoo().descifrar(fila.key_cifrada))
+    try:
+        key = cifrador_odoo().descifrar(fila.key_cifrada)
+    except SecretoIlegible:
+        # e.g. the Fernet key that encrypted it was dropped: as good as no key (the sync re-issues it).
+        key = None
+    if key is None:
+        raise SinCredencialOdoo("Odoo key unreadable")
+    return Identidad(fila.odoo_user_id, key)
 
 
 def ejecutar(
@@ -152,11 +159,18 @@ class OdooCliente:
         from app.services.odoo import sync  # lazy: sync imports this module
 
         fallo: Optional[str] = None
+        resultado = ""
         try:
             with self._db.begin_nested():
-                sync.sincronizar_usuario(self._db, self._usuario.id, forzar_clave=True, actor_id=self._usuario.id)
+                resultado = sync.sincronizar_usuario(
+                    self._db, self._usuario.id, forzar_clave=True, actor_id=self._usuario.id
+                )
         except (OdooError, OdooNoConfigurado, SecretosNoConfigurados) as exc:
             fallo = type(exc).__name__
+        if fallo is None and resultado != "clave_emitida":
+            # e.g. the user was disabled meanwhile (the twin is gone now): no new key, so no retry
+            self._db.commit()
+            return False
         if fallo is not None:
             logger.warning("odoo key re-issue failed for usuario_id=%s: %s", self._usuario.id, fallo)
             sync.encolar(self._db, [self._usuario.id])

@@ -6,6 +6,10 @@
 - `sincronizar_usuario` is the worker's idempotent unit (`odoo_sync_usuario`): upsert the twin, issue a key when there
   is no usable one, store it encrypted; or disable the twin and erase the key.
 - Audit rows record ids, dates and reasons only: never the key.
+
+Revocation window: a user disabled or stripped of the permission OUTSIDE these hooks (a direct DB edit, a migration
+backfill) keeps a live key in Odoo until the nightly reconcile (`odoo_reconcile`) disables the twin. Pricing itself
+never uses such a key meanwhile: every call re-checks the permission and the active flag of the session user.
 """
 
 from __future__ import annotations
@@ -20,12 +24,13 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.core.constants import SYSTEM_USERNAME, get_system_user_id
+from app.core.secretos import SecretoIlegible, cifrador_odoo
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.usuario import Usuario
 from app.services.odoo import provision
 from app.services.odoo.credenciales import PERMISO_USAR, guardar_credencial, revocar_credencial
-from app.services.odoo.rpc import Identidad, OdooNoExiste, cliente
+from app.services.odoo.rpc import Identidad, OdooError, OdooNoExiste, cliente
 from app.services.permisos_service import PermisosService
 
 logger = logging.getLogger(__name__)
@@ -50,8 +55,13 @@ def _utc(valor: Optional[datetime]) -> Optional[datetime]:
 
 
 def clave_vigente(fila: Optional[OdooCredencial], ahora: Optional[datetime] = None) -> bool:
-    """A stored, unrevoked key that does not expire within `DIAS_ROTACION` days."""
+    """A stored, unrevoked, READABLE key that does not expire within `DIAS_ROTACION` days. A token the configured
+    encryption keys cannot read (e.g. its Fernet key was dropped) counts as no key, so it gets re-issued."""
     if fila is None or fila.key_cifrada is None or fila.revocada_el is not None:
+        return False
+    try:
+        cifrador_odoo().descifrar(fila.key_cifrada)
+    except SecretoIlegible:
         return False
     vence = _utc(fila.vence_el)
     if vence is None:
@@ -157,11 +167,30 @@ def sincronizar_usuario(
             db.flush()
             return "sincronizado"
         motivo = "forzada" if forzar_clave else ("nueva" if fila is None or fila.key_cifrada is None else "rotacion")
+        inicio = datetime.now(timezone.utc)
         emitida = provision.pricing_issue_key(usuario_id, DIAS_CLAVE)
         key = emitida["key"]
         vence = vencimiento(emitida.get("expiration"))
-        partner_id = _partner_del_gemelo(uid, key)
-        guardar_credencial(db, usuario_id, uid, key, vence, odoo_partner_id=partner_id)
+        # Odoo already killed the previous key: store the new one FIRST (nothing between issuing and storing may fail
+        # and lose it), but only after re-checking, under row locks, that nothing changed while Odoo was called.
+        usuario_bloq, fila_bloq = _bloquear(db, usuario_id)
+        if not debe_tener_odoo(db, usuario_bloq) or _revocada_desde(fila_bloq, inicio):
+            # disabled, deleted, permission removed or revoked meanwhile: the fresh key must not outlive that
+            return _deshabilitar(db, usuario_id, fila_bloq, actor())
+        if fila_bloq is not None and _utc(fila_bloq.emitida_el) is not None and _utc(fila_bloq.emitida_el) > inicio:
+            # a concurrent run stored a key after this one started; keep it (if it is the older, already-killed one,
+            # the next refused call re-issues)
+            db.flush()
+            return "sincronizado"
+        guardar_credencial(db, usuario_id, uid, key, vence)
+        db.flush()
+        try:
+            partner_id = _partner_del_gemelo(uid, key)  # best-effort: the key is safe already
+        except OdooError as exc:
+            partner_id = None
+            logger.warning("odoo sync: partner of usuario_id=%s not read: %s", usuario_id, type(exc).__name__)
+        if partner_id is not None:
+            db.get(OdooCredencial, usuario_id).odoo_partner_id = partner_id
         _auditar(
             db,
             TipoAccion.ODOO_CLAVE_EMITIDA,
@@ -175,6 +204,30 @@ def sincronizar_usuario(
 
     if usuario is not None and fila is None:
         return "nada"
+    return _deshabilitar(db, usuario_id, fila, actor())
+
+
+def _bloquear(db: Session, usuario_id: int) -> tuple[Optional[Usuario], Optional[OdooCredencial]]:
+    """The user and his credential row re-read under row locks (Postgres `FOR UPDATE`; a no-op on SQLite), so a
+    disable or a concurrent store committed meanwhile is seen, and one that comes later waits for this transaction."""
+    usuario = db.query(Usuario).filter(Usuario.id == usuario_id).populate_existing().with_for_update().one_or_none()
+    fila = (
+        db.query(OdooCredencial)
+        .filter(OdooCredencial.usuario_id == usuario_id)
+        .populate_existing()
+        .with_for_update()
+        .one_or_none()
+    )
+    return usuario, fila
+
+
+def _revocada_desde(fila: Optional[OdooCredencial], inicio: datetime) -> bool:
+    revocada = _utc(fila.revocada_el) if fila is not None else None
+    return revocada is not None and revocada >= inicio
+
+
+def _deshabilitar(db: Session, usuario_id: int, fila: Optional[OdooCredencial], actor_id: int) -> str:
+    """Archive the twin in Odoo (which kills every key of it) and erase the stored key."""
     deshabilitado = True
     try:
         provision.pricing_disable_user(usuario_id)
@@ -187,7 +240,7 @@ def sincronizar_usuario(
         db,
         TipoAccion.ODOO_ACCESO_REVOCADO,
         usuario_id,
-        actor(),
+        actor_id,
         {"odoo_user_id": fila.odoo_user_id if fila else None, "gemelo_deshabilitado": deshabilitado},
     )
     db.flush()

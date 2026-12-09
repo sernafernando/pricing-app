@@ -295,6 +295,70 @@ class TestSincronizar:
         assert cifrador_odoo().descifrar(db.get(OdooCredencial, active_user.id).key_cifrada) == gemelo["key"]
         assert auditoria(db, active_user.id)[-1].valores_nuevos["motivo"] == "forzada"
 
+    def test_a_user_disabled_while_the_key_was_issued_gets_no_live_key(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        emitir = sync.provision.pricing_issue_key
+
+        def emitir_y_desactivar(usuario_id: int, dias: int = 90) -> dict:
+            emitida = emitir(usuario_id, dias)
+            active_user.activo = False  # an admin disables the user while Odoo answers
+            db.flush()
+            return emitida
+
+        monkeypatch.setattr(sync.provision, "pricing_issue_key", emitir_y_desactivar)
+
+        resultado = sync.sincronizar_usuario(db, active_user.id)
+
+        assert resultado == "deshabilitado"
+        assert bridge.gemelos[active_user.id]["active"] is False
+        fila = db.get(OdooCredencial, active_user.id)
+        assert fila is None or fila.key_cifrada is None
+        assert "pricing_disable_user" in bridge.metodos()
+
+    def test_a_key_revoked_while_a_new_one_was_issued_is_not_stored(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sync.sincronizar_usuario(db, active_user.id)
+        emitir = sync.provision.pricing_issue_key
+
+        def emitir_y_revocar(usuario_id: int, dias: int = 90) -> dict:
+            emitida = emitir(usuario_id, dias)
+            credenciales.revocar_credencial(db, usuario_id)  # e.g. "revocar todas" meanwhile
+            return emitida
+
+        monkeypatch.setattr(sync.provision, "pricing_issue_key", emitir_y_revocar)
+
+        resultado = sync.sincronizar_usuario(db, active_user.id, forzar_clave=True)
+
+        assert resultado == "deshabilitado"
+        assert db.get(OdooCredencial, active_user.id).key_cifrada is None
+        assert bridge.gemelos[active_user.id]["active"] is False
+
+    def test_the_key_is_stored_even_when_reading_the_partner_fails(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        bridge.fallar["read"] = "odoo.exceptions.AccessError"
+
+        resultado = sync.sincronizar_usuario(db, active_user.id)
+
+        fila = db.get(OdooCredencial, active_user.id)
+        assert resultado == "clave_emitida"
+        assert cifrador_odoo().descifrar(fila.key_cifrada) == bridge.gemelos[active_user.id]["key"]
+        assert fila.odoo_partner_id is None
+
+    def test_an_unreadable_stored_key_is_reissued(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sync.sincronizar_usuario(db, active_user.id)
+        monkeypatch.setattr(settings, "ODOO_CREDENTIALS_KEYS", Fernet.generate_key().decode())  # old key dropped
+
+        resultado = sync.sincronizar_usuario(db, active_user.id)
+
+        assert resultado == "clave_emitida" and bridge.emitidas == 2
+        fila = db.get(OdooCredencial, active_user.id)
+        assert cifrador_odoo().descifrar(fila.key_cifrada) == bridge.gemelos[active_user.id]["key"]
+
     @pytest.mark.parametrize("caso", ["sin_permiso", "inactivo"])
     def test_user_who_must_not_reach_odoo_is_disabled_and_erased(
         self, db, active_user, rol_ventas, grant_permiso, sistema, bridge: FakeBridge, caso: str
@@ -441,6 +505,27 @@ class TestReemisionUnaVez:
         assert bridge.emitidas == 1
         assert db.get(OdooSyncPendiente, active_user.id) is not None
         assert db.get(OdooCredencial, active_user.id).key_cifrada is not None
+
+    def test_a_reissue_that_ends_in_a_disable_does_not_retry(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cliente = self._cliente(db, active_user, bridge)
+        bridge.rechazar_datos = 1
+        emitir = sync.provision.pricing_issue_key
+
+        def emitir_y_desactivar(usuario_id: int, dias: int = 90) -> dict:
+            emitida = emitir(usuario_id, dias)
+            active_user.activo = False
+            db.flush()
+            return emitida
+
+        monkeypatch.setattr(sync.provision, "pricing_issue_key", emitir_y_desactivar)
+
+        with pytest.raises(OdooCredencialesInvalidas):
+            cliente.call("calendar.event", "search_read", [])
+
+        assert [m for _, _, model, m, _, _ in bridge.llamadas if model == "calendar.event"] == ["search_read"]
+        assert db.get(OdooCredencial, active_user.id).key_cifrada is None
 
 
 class TestNuncaEnLosLogs:
