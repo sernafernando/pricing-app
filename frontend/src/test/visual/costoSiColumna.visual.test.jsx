@@ -98,6 +98,8 @@ const PRODUCTOS = [
 ];
 
 beforeEach(() => {
+  // Another visual file may leave Tienda's new view on (`tienda.vistaNueva`); this one checks today's table.
+  localStorage.clear();
   vi.spyOn(api, 'get').mockImplementation((url) => {
     if (url === '/productos' || url === '/productos/tienda') {
       return Promise.resolve({ data: { productos: PRODUCTOS, total: PRODUCTOS.length } });
