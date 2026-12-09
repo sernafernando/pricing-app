@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildListadoParams, facetas, lineaParaModalCosto, tituloCosto, CAUSAS_SIN_PRODUCTO } from './ventasFueraOperaciones';
 import { OPERACION_MIXTA } from '../components/ventasFueraOperaciones/fixtures';
+import { dinero } from '../components/ventasFueraPdf/formato';
 
 const BASE = { desde: '2026-11-01', hasta: '2026-11-18' };
 
@@ -80,7 +81,14 @@ describe('lineaParaModalCosto', () => {
       precio_final_sin_iva: 60000,
       costo_unitario: 21000,
       costo_pesos_sin_iva: 44730,
+      sin_costo_d: false,
     });
+  });
+
+  it('a TN shipping line (460, 2953) has no Costo D: the carrier charge as is', () => {
+    const linea = { cantidad: 1, precio: 9000, precio_costo: 6000, item_id: 2953, codigo: null, articulo: 'Envio tienda nube' };
+    expect(lineaParaModalCosto(linea, { fecha: '2026-12-01' })).toMatchObject({ costo_pesos_sin_iva: 6000, sin_costo_d: true });
+    expect(lineaParaModalCosto({ ...linea, item_id: 460 }, { fecha: '2026-12-01' }).sin_costo_d).toBe(true);
   });
 
   it('never divides by a zero quantity', () => {
@@ -99,7 +107,7 @@ describe('CAUSAS_SIN_PRODUCTO', () => {
 
 describe('tituloCosto', () => {
   it('keeps the PDF cost on a product line', () => {
-    expect(tituloCosto({ precio_costo_pdf: 40000, fuente_costo_envio: null })).toBe('Precio Costo del PDF: $ 40.000,00');
+    expect(tituloCosto({ precio_costo_pdf: 40000, fuente_costo_envio: null }, dinero)).toBe('Precio Costo del PDF: $ 40.000,00');
   });
 
   it('says a shipping cost is real and which carrier charge it is', () => {

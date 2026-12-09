@@ -126,7 +126,7 @@ export default function LineasPanel({
             width: 120,
             align: 'right',
             render: (l) => (
-              <span title={tituloCosto(l)}>
+              <span title={tituloCosto(l, dinero)}>
                 {dinero(l.costo)}
               </span>
             ),

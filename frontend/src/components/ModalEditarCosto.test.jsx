@@ -115,6 +115,17 @@ describe('ModalEditarCosto (restored, vpf-operaciones S4)', () => {
       expect(guardarCosto).toHaveBeenCalledWith(10000);
     });
 
+    it('a TN shipping line (sin_costo_d) takes the cost as is: no Costo D in the preview or the profit', async () => {
+      render(
+        <ModalEditarCosto mostrar operacion={{ ...sinCosto, sin_costo_d: true }} onClose={vi.fn()} onSave={vi.fn()} guardarCosto={vi.fn()} />,
+      );
+      await userEvent.type(screen.getByLabelText(/Costo Unitario Total/), '10000');
+
+      expect(screen.getByTestId('costo-guardado-preview')).toHaveTextContent(/^Se guarda \$ 10\.000,00$/);
+      expect(screen.getByText('Costo Total:').parentElement).toHaveTextContent('$ 10.000');
+      expect(screen.getByText('Ganancia:').parentElement).toHaveTextContent('$ 2.000');
+    });
+
     it('typing 7.2 -> 10720 saved, Costo D 11.416,80', async () => {
       const guardarCosto = vi.fn().mockResolvedValue(undefined);
       abrir(guardarCosto);

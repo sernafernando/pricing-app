@@ -21,7 +21,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.services.costo_si.lote import CATEGORIA_SERVICIOS
-from app.services.ventas_fuera_pdf import envios, listado
+from app.services.ventas_fuera_pdf import envios, listado, overrides
 from app.services.ventas_fuera_pdf.carga import cargar
 from app.services.ventas_fuera_pdf.costo_erp import recostear
 from app.services.ventas_fuera_pdf.tn_envio import FUENTE_ESTIMADO_CP, FUENTE_REAL_FLEX, SIN_COSTO, CostoEnvio
@@ -376,3 +376,55 @@ class TestFuenteEnElListado:
                 .all()
             )
         assert resolver.llamadas == [list(con_costo)]
+
+
+class TestCorrecciones:
+    """A fix on a shipping line never puts the ERP list cost back on it (GBP keeps a placeholder list cost for those
+    items): removing a manual cost, or saving a product-only fix, leaves the shipment's carrier cost."""
+
+    @pytest.fixture(autouse=True)
+    def placeholder(self, engine: Engine, catalogo: None) -> None:
+        with engine.begin() as conn:
+            costo_erp(conn, ITEM_ENVIO, "123", datetime(2026, 10, 1))
+
+    def _id(self, engine: Engine, numero: int, renglon: int) -> int:
+        with engine.connect() as conn:
+            return conn.execute(
+                text(
+                    "SELECT l.id FROM ventas_fuera_operacion_lineas l JOIN ventas_fuera_operaciones o "
+                    "ON o.id = l.operacion_id WHERE o.numero = :n AND l.renglon = :r"
+                ),
+                {"n": numero, "r": renglon},
+            ).scalar_one()
+
+    def test_removing_a_manual_cost_puts_the_carrier_cost_back(
+        self, engine: Engine, db: Session, resolver: Resolver
+    ) -> None:
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+        linea = self._id(engine, 1, 2)
+        overrides.guardar(db, linea, {"costo_unitario": 7000}, False, 7)
+        assert _costo(engine, 1, 2) == Decimal("7000.00")
+
+        overrides.quitar(db, linea, 7)
+
+        assert _costo(engine, 1, 2) == REAL
+
+    def test_a_product_only_fix_keeps_the_carrier_cost(self, engine: Engine, db: Session, resolver: Resolver) -> None:
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+
+        overrides.guardar(db, self._id(engine, 1, 2), {"item_id": ITEM_ENVIO}, False, 7)
+
+        assert _costo(engine, 1, 2) == REAL
+
+    def test_without_a_carrier_cost_the_line_stays_unknown_never_the_erp_cost(
+        self, engine: Engine, db: Session, resolver: Resolver
+    ) -> None:
+        _cargar(db)
+        linea = self._id(engine, 1, 2)
+        overrides.guardar(db, linea, {"costo_unitario": 7000}, False, 7)
+
+        overrides.quitar(db, linea, 7)
+
+        assert _costo(engine, 1, 2) == Decimal("0.00")

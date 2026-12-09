@@ -40,6 +40,7 @@ from app.services.ventas_fuera_pdf.costo_erp import (
     precio_costo,
     precio_costo_erp,
 )
+from app.services.ventas_fuera_pdf.envios import costear_sin_bloquear
 from app.services.ventas_fuera_pdf.resolucion import (
     ORIGEN_MANUAL,
     ORIGEN_MAPEO,
@@ -49,6 +50,7 @@ from app.services.ventas_fuera_pdf.resolucion import (
     item_existe,
     resolver,
 )
+from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
 APLICADO, REVISAR = "aplicado", "revisar"
 CENTAVO = Decimal("0.01")
@@ -111,11 +113,12 @@ def _costo_erp(
     costos: Optional[Costos] = None,
     desglosados: Optional[Desglosados] = None,
 ) -> Decimal:
-    """The line's Precio Costo from the costo SI of its current product and sale date (0 without product, and 0 for a
-    combo whose document brings its breakdown, owner L19). `costos` and `desglosados`: unit costs
-    (`costos_unitarios`) and broken-down combos (`_desglosados`) already fetched in one batch, so a loop does not
-    query per line."""
-    if linea.item_id is None:
+    """The line's Precio Costo from the costo SI of its current product and sale date (0 without product, 0 for a
+    combo whose document brings its breakdown, owner L19, and 0 = unknown for a TN shipping line, whose cost is the
+    carrier's charge, never the ERP list's: `envios.costear_sin_bloquear` puts it back after a fix). `costos` and
+    `desglosados`: unit costs (`costos_unitarios`) and broken-down combos (`_desglosados`) already fetched in one
+    batch, so a loop does not query per line."""
+    if linea.item_id is None or linea.item_id in ENVIOS:
         return precio_costo(None, linea.cantidad)
     if desglosados is None:
         desglosados = _desglosados(db, [linea])
@@ -314,13 +317,18 @@ def guardar(
     _tomar_snapshot(override, linea)
     aplicar(db, linea, override, _resolucion(db, linea))
     _auditar_costo(db, linea, antes, _foto_costo(linea, override), usuario_id, motivo)
-    if recordar_mapeo:
-        _recordar(db, linea, override.item_id, usuario_id)
+    otras = _recordar(db, linea, override.item_id, usuario_id) if recordar_mapeo else []
+    if override.costo_unitario is None:
+        costear_sin_bloquear(db, [linea, *otras], "fix")
+    else:
+        costear_sin_bloquear(db, otras, "fix")
     db.commit()
     return linea
 
 
-def _recordar(db: Session, linea: VentaFueraOperacionLinea, item_id: int, usuario_id: Optional[int]) -> None:
+def _recordar(
+    db: Session, linea: VentaFueraOperacionLinea, item_id: int, usuario_id: Optional[int]
+) -> list[VentaFueraOperacionLinea]:
     clave = clave_mapeo(linea.codigo, linea.articulo)
     db.execute(
         insert(VentaFueraCodigoMapeo)
@@ -345,7 +353,7 @@ def _recordar(db: Session, linea: VentaFueraOperacionLinea, item_id: int, usuari
         .all()
     )
     if not otras:
-        return
+        return []
     # One query for their applied manual costs and one for their costs, not two per line.
     con_costo_manual = {
         tuple(fila)
@@ -379,10 +387,12 @@ def _recordar(db: Session, linea: VentaFueraOperacionLinea, item_id: int, usuari
         # Only an APPLIED manual cost keeps the line's cost; one flagged 'revisar' is not on the line.
         if tuple(_clave(otra).values()) not in con_costo_manual:
             otra.precio_costo = _costo_erp(db, otra, costos, desglosados)
+    return [otra for otra in otras if tuple(_clave(otra).values()) not in con_costo_manual]
 
 
 def quitar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str] = None) -> VentaFueraOperacionLinea:
-    """Delete the fix: the line goes back to the automatic product and its costo SI cost. Removing a manual cost is
+    """Delete the fix: the line goes back to the automatic product and its costo SI cost (a shipping line: its
+    shipment's carrier cost, `envios`). Removing a manual cost is
     audited in the same commit. Commits."""
     linea = _linea(db, linea_id)
     override = override_de(db, linea)
@@ -393,6 +403,7 @@ def quitar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str] = 
     _automatico(linea, _resolucion(db, linea))
     linea.precio_costo = _costo_erp(db, linea)
     linea.override_estado = None
+    costear_sin_bloquear(db, [linea], "fix removed")
     _auditar_costo(db, linea, antes, _foto_costo(linea, None), usuario_id, motivo)
     db.commit()
     return linea

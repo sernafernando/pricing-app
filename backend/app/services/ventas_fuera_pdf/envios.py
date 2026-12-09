@@ -94,6 +94,24 @@ def _con_signo(costo: Optional[Decimal], cantidad: Decimal) -> Decimal:
     return valor.quantize(CENTAVO, rounding=ROUND_HALF_UP)
 
 
+def costear_sin_bloquear(db: Session, lineas: Iterable[VentaFueraOperacionLinea], motivo: str) -> None:
+    """After a load or a fix: `costear_envios` (applied, no commit) for the documents of `lineas` that have a shipping
+    line, in a savepoint. Whatever the resolver raises, the load or fix still goes through: those lines keep what they
+    had (0 = unknown on a new line) and `recostear_ventas_fuera_erp --envios` fills them later. Any exception on
+    purpose: the resolver reads several tables and outside data, and none of its failures may cost the user's upload
+    or fix (logged with `motivo`)."""
+    operacion_ids = sorted({ln.operacion_id for ln in lineas if ln.item_id in ENVIOS and ln.operacion_id is not None})
+    if not operacion_ids:
+        return
+    try:
+        with db.begin_nested():
+            costear_envios(db, operacion_ids, aplicar=True, commit=False)
+    except Exception:  # noqa: BLE001 - see the docstring: a resolver failure never blocks the caller
+        logger.warning(
+            "ventas por fuera: shipping cost not resolved (%s); run recostear --envios", motivo, exc_info=True
+        )
+
+
 def costear_envios(
     db: Session,
     operacion_ids: Optional[Iterable[int]] = None,
