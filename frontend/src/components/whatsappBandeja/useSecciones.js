@@ -4,16 +4,23 @@ import { SECCIONES_PREDETERMINADAS, aColumnas, desdeColumnas } from './secciones
 
 export const URL_LAYOUT = '/ml-publications/layouts/whatsapp';
 export const CLAVE_LOCAL = 'whatsapp.secciones';
+export const CLAVE_PENDIENTE = 'whatsapp.secciones.pendiente';
 const ESPERA_GUARDADO = 500;
 const CONSULTA_ESCRITORIO = '(min-width: 1181px)';
 
-function leerLocal() {
+/** The column layout kept in the browser, or null (nothing kept, or unreadable). */
+function leerColumnasLocales() {
   try {
     const crudo = localStorage.getItem(CLAVE_LOCAL);
-    return crudo ? desdeColumnas(JSON.parse(crudo)) : null;
+    return crudo ? JSON.parse(crudo) : null;
   } catch {
     return null;
   }
+}
+
+function leerLocal() {
+  const columnas = leerColumnasLocales();
+  return columnas ? desdeColumnas(columnas) : null;
 }
 
 /** Whether the page is on a desktop screen, where the three sections sit side by side (wider than 1180 px). */
@@ -31,13 +38,14 @@ export function useEscritorio() {
 
 /**
  * The user's inbox sections on a desktop screen: the browser's copy first, then the one saved for the user on the
- * server, which wins. Every change is kept in the browser at once and saved on the server half a second after the
- * last one; `restablecer` returns to the defaults and clears both. Nothing is read or saved when `activo` is false.
+ * server, which wins unless the browser holds a change that never reached the server (then that change is sent again
+ * and kept). Every change is kept in the browser at once and saved on the server half a second after the last one, or
+ * at once when the page closes; `restablecer` returns to the defaults. Nothing is read or saved when `activo` is false.
  */
 export function useSecciones(activo) {
   const [secciones, setSecciones] = useState(() => leerLocal() ?? SECCIONES_PREDETERMINADAS);
   const actuales = useRef(secciones);
-  const pendiente = useRef(null);
+  const pendiente = useRef(null); // { timer, columns } of the change waiting to be sent
   const tocado = useRef(false); // the user changed something before the server answered: his change wins
 
   const poner = useCallback((s) => {
@@ -45,8 +53,33 @@ export function useSecciones(activo) {
     setSecciones(s);
   }, []);
 
+  /** Send `columns` (null = defaults); the "not sent yet" mark is cleared only once the server took it. */
+  const subir = useCallback((columns) => {
+    api
+      .put(URL_LAYOUT, { columns, preset_activo_id: null })
+      .then(() => !pendiente.current && localStorage.removeItem(CLAVE_PENDIENTE)) // a newer change keeps the mark
+      .catch(() => {}); // the browser keeps it and the mark, so the next visit sends it again
+  }, []);
+
+  const programar = useCallback(
+    (columns) => {
+      localStorage.setItem(CLAVE_PENDIENTE, '1');
+      clearTimeout(pendiente.current?.timer);
+      const timer = setTimeout(() => {
+        pendiente.current = null;
+        subir(columns);
+      }, ESPERA_GUARDADO);
+      pendiente.current = { timer, columns };
+    },
+    [subir],
+  );
+
   useEffect(() => {
     if (!activo) return undefined;
+    if (localStorage.getItem(CLAVE_PENDIENTE)) {
+      subir(leerColumnasLocales()); // a change that never reached the server: it wins
+      return undefined;
+    }
     let vigente = true;
     api
       .get(URL_LAYOUT)
@@ -59,9 +92,18 @@ export function useSecciones(activo) {
     return () => {
       vigente = false;
     };
-  }, [activo, poner]);
+  }, [activo, poner, subir]);
 
-  useEffect(() => () => clearTimeout(pendiente.current), []);
+  // Leaving the page sends the change still waiting, instead of dropping it.
+  useEffect(
+    () => () => {
+      if (!pendiente.current) return;
+      clearTimeout(pendiente.current.timer);
+      subir(pendiente.current.columns);
+      pendiente.current = null;
+    },
+    [subir],
+  );
 
   /** Apply `cambio` (a function of the current sections) and keep the result: at once in the browser, half a second
    * after the last change on the server. */
@@ -73,21 +115,17 @@ export function useSecciones(activo) {
       poner(s);
       const columns = aColumnas(s);
       localStorage.setItem(CLAVE_LOCAL, JSON.stringify(columns));
-      clearTimeout(pendiente.current);
-      pendiente.current = setTimeout(() => {
-        api.put(URL_LAYOUT, { columns, preset_activo_id: null }).catch(() => {}); // the browser keeps it meanwhile
-      }, ESPERA_GUARDADO);
+      programar(columns);
     },
-    [poner],
+    [poner, programar],
   );
 
   const restablecer = useCallback(() => {
     tocado.current = true;
-    clearTimeout(pendiente.current);
     localStorage.removeItem(CLAVE_LOCAL);
     poner(SECCIONES_PREDETERMINADAS);
-    api.put(URL_LAYOUT, { columns: null, preset_activo_id: null }).catch(() => {});
-  }, [poner]);
+    programar(null);
+  }, [poner, programar]);
 
   return { secciones, cambiar, restablecer };
 }

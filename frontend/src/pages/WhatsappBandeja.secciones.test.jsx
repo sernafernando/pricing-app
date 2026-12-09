@@ -112,6 +112,27 @@ describe('WhatsApp inbox sections', () => {
     expect(localStorage.getItem(CLAVE)).toBeNull();
   });
 
+  it('saves a pending change when the user leaves the page before it was sent', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<WhatsappBandeja />);
+    await waitFor(() => expect(columnas()).toBe('320px minmax(0, 1fr)'));
+    await user.click(screen.getByRole('button', { name: 'Secciones' }));
+    await user.click(screen.getByRole('button', { name: 'Mover Chats a la derecha' }));
+    unmount();
+    expect(ultimoGuardado().columns.order).toEqual(['conversacion', 'lista', 'panel']);
+  });
+
+  it('a change that never reached the server wins over the server copy and is sent again', async () => {
+    const local = { visibility: { lista: true, conversacion: true, panel: true }, order: ['conversacion', 'lista', 'panel'], widths: { lista: 300, panel: 340 } };
+    localStorage.setItem(CLAVE, JSON.stringify(local));
+    localStorage.setItem(`${CLAVE}.pendiente`, '1');
+    guardado = { columns: { ...local, order: ['panel', 'conversacion', 'lista'] }, preset_activo_id: null };
+    render(<WhatsappBandeja />);
+    await waitFor(() => expect(ultimoGuardado()).toEqual({ columns: local, preset_activo_id: null }));
+    expect(columnas()).toBe('minmax(0, 1fr) 300px');
+    await waitFor(() => expect(localStorage.getItem(`${CLAVE}.pendiente`)).toBeNull());
+  });
+
   it('uses the copy in the browser when the saved layout cannot be read', async () => {
     localStorage.setItem(
       CLAVE,
