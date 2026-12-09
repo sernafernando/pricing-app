@@ -384,6 +384,24 @@ class TestComoOtroUsuario:
         assert credenciales.partners_de(db, [active_user.id, otro.id, 999]) == {active_user.id: 141, otro.id: 142}
         assert credenciales.usuarios_de_partners(db, [142, 7]) == {142: otro.id}
 
+    def test_usuario_ids_map_to_live_twin_uids_and_back(self, db, active_user, rol_ventas, odoo: FakeOdoo) -> None:
+        otro = _otro_usuario(db, rol_ventas, "otro3")
+        revocado = _otro_usuario(db, rol_ventas, "revocado")
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE)
+        guardar_credencial(db, otro.id, 42, KEY_B, VENCE)
+        guardar_credencial(db, revocado.id, 43, KEY_B, VENCE)
+        revocar_credencial(db, revocado.id)
+
+        assert credenciales.uids_de(db, [active_user.id, otro.id, revocado.id, 999]) == {
+            active_user.id: 41,
+            otro.id: 42,
+        }
+        assert credenciales.uids_de(db, []) == {}
+        # the reverse map is for showing people, so a revoked twin is still recognised
+        assert credenciales.usuarios_de_uids(db, [42, 43, 7]) == {42: otro.id, 43: revocado.id}
+        assert credenciales.usuarios_de_uids(db, []) == {}
+        assert odoo.llamadas == []
+
     def test_the_client_is_refused_without_access(self, db, active_user, odoo: FakeOdoo) -> None:
         guardar_credencial(db, active_user.id, 41, KEY_A, VENCE)
 
