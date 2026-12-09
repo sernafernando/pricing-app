@@ -1273,9 +1273,24 @@ def find_in_board(
     tp_solo = _tp_solo_of(tp_solo, db, current_user)
     can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     f = _margin_gate(f, can_see_margin)
-    # The rows of the board with a publication matching `find`: the board's filters with `find` as its search. The
-    # board's own search (if any) is kept by intersecting with its ordered keys.
-    with board.Board(db, replace(f, q=_board_search(find)), scope_pairs=scope_pairs) as b:
+    # The rows with a publication matching `find`: the board's PAIR filters with `find` as its search. The row filters
+    # (alerts, stock, ageing, "solo con ventas") are left out here: `q` narrows the pairs BEFORE a row is summed, so
+    # they would judge only the matching publications; the intersection with the real board's ordered keys applies
+    # them to the whole row, and keeps the board's own search.
+    search = _board_search(find)
+    if search is None:  # blank text is no search: it would match every row
+        raise HTTPException(status_code=422, detail="Escribí qué buscar")
+    matching_f = replace(
+        f,
+        q=search,
+        alerts=(),
+        stock=(),
+        stock_exclude=(),
+        ageing=(),
+        ageing_exclude=(),
+        solo_con_ventas=False,
+    )
+    with board.Board(db, matching_f, scope_pairs=scope_pairs) as b:
         matching = set(b.ordered_keys(None))
     if not matching:
         return FindResponse(total=0, matches=[])

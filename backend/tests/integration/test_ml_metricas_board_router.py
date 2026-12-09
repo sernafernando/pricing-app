@@ -1453,6 +1453,23 @@ class TestFind:
         assert _find(client, admin_auth_headers, find="MLA5")["matches"] == [{"index": 1, "key": "14"}]
         assert _find(client, admin_auth_headers, find="ean:SKU-13")["matches"] == [{"index": 3, "key": "13"}]
 
+    def test_a_row_matched_by_a_publication_without_sales_is_found_under_the_row_filters(
+        self, client, admin_auth_headers, board_data, db
+    ):
+        # Product 15 sells only through MLA6; its MLA7 (the one `find` names) never sold. "Solo con ventas" keeps the
+        # row (the row as a whole sold), so the find must find it there too: the row filters judge the whole row.
+        _producto(db, 15, "Mouse Logitech", "Logitech")
+        db.flush()
+        _pub(db, 6, "MLA6", 15, 57997)
+        _pub(db, 7, "MLA7", 15, 57997)
+        _day(db, 15, "MLA6", date(2026, 9, 29), 1, "50", "5", "30")
+        db.commit()
+
+        body = _find(client, admin_auth_headers, find="MLA7", **SOLO_CON_VENTAS)
+
+        # With sales only: 11 (600), 14 (150), 15 (50).
+        assert body == {"total": 1, "matches": [{"index": 2, "key": "15"}]}
+
     def test_the_answer_is_bounded(self, client, admin_auth_headers, board_data, monkeypatch):
         monkeypatch.setattr(ml_metricas, "FIND_MAX_MATCHES", 2)
 
@@ -1461,8 +1478,10 @@ class TestFind:
         assert body["total"] == 4
         assert [m["key"] for m in body["matches"]] == ["11", "14"]
 
-    def test_an_empty_text_is_422(self, client, admin_auth_headers, board_data):
-        assert client.get(FIND_URL, params={"find": ""}, headers=admin_auth_headers).status_code == 422
+    @pytest.mark.parametrize("text", ["", "   "])
+    def test_an_empty_text_is_422(self, client, admin_auth_headers, board_data, text):
+        # Blank text is no search at all: it would match every row.
+        assert client.get(FIND_URL, params={"find": text}, headers=admin_auth_headers).status_code == 422
 
     def test_the_grouped_view_has_no_find(self, client, admin_auth_headers, board_data):
         resp = client.get(
@@ -1472,4 +1491,5 @@ class TestFind:
         assert resp.status_code == 422
 
     def test_without_ver_is_403(self, client, admin_auth_headers, db):
+        # No `board_data`: the admin role has no ml_metricas.ver granted here.
         assert client.get(FIND_URL, params={"find": "x"}, headers=admin_auth_headers).status_code == 403
