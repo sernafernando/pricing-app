@@ -49,6 +49,8 @@ def recorder(monkeypatch):
         ("pubml_rotacion", {"item_ids": "1,2"}, "ml_metricas.ver"),
         ("rrhh_unificacion", {"empleado_id": 1}, "rrhh.ver"),
         ("rrhh_unificacion_opciones", {}, "rrhh.ver"),
+        ("mercado_buscar", {"titulo": "hex s"}, "nubimetrics.ver"),
+        ("mercado_producto", {"titulo": "hex s", "ean": "4752224009753"}, "nubimetrics.ver"),
     ],
 )
 def test_a_user_without_the_app_permission_is_denied_by_the_app_endpoint(
