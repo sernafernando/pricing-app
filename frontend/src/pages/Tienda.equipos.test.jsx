@@ -70,6 +70,14 @@ async function abrirNotebooks() {
 }
 
 describe('Tienda Notebooks / PCs views', () => {
+  it('no "Buscar en la tabla": its rows are the catalog\'s groups, not the listing the find counts in', async () => {
+    await abrirNotebooks();
+    expect(screen.queryByRole('button', { name: /buscar en la tabla/i })).not.toBeInTheDocument();
+
+    await userEvent.click(vista('Todos'));
+    expect(await screen.findByRole('button', { name: /buscar en la tabla/i })).toBeInTheDocument();
+  });
+
   it('in navigation mode the panel follows the visible rows, skipping a closed base\'s variants', async () => {
     await abrirNotebooks();
     const tecla = (key) => act(async () => { fireEvent.keyDown(window, { key }); });
