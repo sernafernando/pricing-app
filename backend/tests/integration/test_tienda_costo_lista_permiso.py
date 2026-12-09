@@ -139,10 +139,13 @@ def test_the_current_view_export_leaves_the_list_cost_empty_without_productos_ve
     assert _costo_exportado(client, auth_headers)[f"TCLP-{CARO}"] == 50_000.0
 
 
-def test_the_productos_current_view_export_keeps_the_list_cost(
+def test_the_productos_current_view_export_leaves_the_list_cost_empty_without_productos_ver_costos(
     client, auth_headers, catalogo, rol_ventas, grant_permiso
 ):
-    """Only Tienda's export (`vista=tienda`) is gated: Productos' current view keeps its Costo column as before."""
+    """Every view is gated: Productos' current view (no `vista`) leaves its Costo column empty too."""
     grant_permiso(rol_ventas, "productos.exportar_vista_actual")
 
+    assert _costo_exportado(client, auth_headers, vista="")[f"TCLP-{CARO}"] is None
+
+    grant_permiso(rol_ventas, VER_COSTOS)
     assert _costo_exportado(client, auth_headers, vista="")[f"TCLP-{CARO}"] == 50_000.0

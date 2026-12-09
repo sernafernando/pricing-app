@@ -94,6 +94,8 @@ from app.api.endpoints.productos_shared import (  # noqa: F401
     get_global_equipo_id,
     parsear_tiendas_oficiales_mla,
     build_filtro_tiendas_oficiales_mla,
+    VER_COSTOS,
+    sin_costos_no_si,
 )
 
 logger = logging.getLogger(__name__)
@@ -399,6 +401,8 @@ def listar_productos(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    # Costo SI and the markups go to every user; the costs that are not costo SI only with `productos.ver_costos`.
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
     only_item_ids = parse_listing_item_ids(item_ids)
     if promo_estado is not None and promo_estado not in ("disponible", "aplicada", "sin_aplicar"):
         raise HTTPException(
@@ -946,6 +950,9 @@ def listar_productos(
             elif campo == "moneda_costo":
                 col = ProductoERP.moneda_costo
             elif campo == "costo":
+                # The list cost is not costo SI: without `productos.ver_costos` its order would reveal it.
+                if not ver_costos:
+                    continue
                 col = ProductoERP.costo
             elif campo == "costo_si":
                 # The costo SI column (display only): its pesos, so USD and ARS costs compare as money.
@@ -1596,6 +1603,9 @@ def listar_productos(
         total = total_productos if total_productos is not None else len(productos)
 
     poner_oc_pendiente(db, productos)
+    if not ver_costos:
+        for producto in productos:
+            sin_costos_no_si(producto)
     return ProductoListResponse(total=total, page=page, page_size=page_size, productos=productos)
 
 
@@ -1717,19 +1727,6 @@ def tienda_pricing_context(
         },
         envio_promedio_by_grupo=envio_promedio_by_grupo,
     )
-
-
-# Tienda's costs that are NOT costo SI (found reviewing #2505): the ERP list cost (`costo`, `costo_ars`) and the ERP
-# weighted-average cost (`ppp`), only with this permission. Costo SI, `moneda_costo` and every markup (all over costo
-# SI) stay for every `productos.ver_tienda` user (owner 09/12: "los vendedores deben ver el costo SI").
-VER_COSTOS = "productos.ver_costos"
-
-
-def sin_costos_no_si(producto: ProductoTiendaResponse) -> None:
-    """Blank a Tienda row's costs that are not costo SI, for a caller without `VER_COSTOS`."""
-    producto.costo = None
-    producto.costo_ars = None
-    producto.ppp = None
 
 
 @router.get("/productos/tienda", response_model=ProductoTiendaListResponse)
@@ -2796,7 +2793,7 @@ def obtener_producto(
     markup_pvp_9_cuotas = markups_pvp[20]
     markup_pvp_12_cuotas = markups_pvp[21]
 
-    return ProductoResponse(
+    producto = ProductoResponse(
         item_id=producto_erp.item_id,
         codigo=producto_erp.codigo,
         descripcion=producto_erp.descripcion,
@@ -2887,6 +2884,10 @@ def obtener_producto(
         costo_si=costo_si_columna.payload(costo_si_d.get(item_id)),
         sell_in_out=ppp_d.sell_in_out.payload(),
     )
+    # Costo SI and the markups stay; the costs that are not costo SI only with `productos.ver_costos`.
+    if not PermisosService(db).tiene_permiso(current_user, VER_COSTOS):
+        sin_costos_no_si(producto)
+    return producto
 
 
 @router.get("/productos/{item_id}/pricing-stored")

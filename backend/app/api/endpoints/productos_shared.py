@@ -62,7 +62,7 @@ class ProductoResponse(BaseModel):
     categoria: Optional[str]
     subcategoria_id: Optional[int]
     moneda_costo: Optional[str]
-    costo: float
+    costo: Optional[float]  # None without `productos.ver_costos` (`sin_costos_no_si`)
     costo_ars: Optional[float]
     iva: float
     stock: int
@@ -173,7 +173,7 @@ class ProductoTiendaResponse(BaseModel):
     categoria: Optional[str]
     subcategoria_id: Optional[int]
     moneda_costo: Optional[str]
-    costo: Optional[float]  # None without `productos.ver_costos` (`productos_listing.sin_costos_no_si`)
+    costo: Optional[float]  # None without `productos.ver_costos` (`sin_costos_no_si`)
     costo_ars: Optional[float]
     iva: float
     stock: int
@@ -250,6 +250,21 @@ class ProductoTiendaListResponse(BaseModel):
     page: int
     page_size: int
     productos: List[ProductoTiendaResponse]
+
+
+# The costs that are NOT costo SI (found reviewing #2505, Productos in #2496): the ERP list cost (`costo`, `costo_ars`,
+# that list cost in pesos) and the ERP weighted-average cost (`ppp`), only with this permission, in Tienda and in
+# Productos. Costo SI, `moneda_costo` and every markup (all over costo SI) stay for every user (owner 09/12: "los
+# vendedores deben ver el costo SI"). RMA reads the raw cost through its own search (owner: "RMA tiene que ver los
+# costos"; `rma_seguimiento.buscar_productos_rma`).
+VER_COSTOS = "productos.ver_costos"
+
+
+def sin_costos_no_si(producto: ProductoResponse | ProductoTiendaResponse) -> None:
+    """Blank a Productos or Tienda row's costs that are not costo SI, for a caller without `VER_COSTOS`."""
+    producto.costo = None
+    producto.costo_ars = None
+    producto.ppp = None
 
 
 # =============================================================================

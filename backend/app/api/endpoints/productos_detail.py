@@ -35,6 +35,7 @@ from app.services.ml_publication_tree_service import assemble_publication_tree
 from app.services.ml_publications.view.products import mlas_by_product
 from app.schemas.productos_tree import ProductTreeResponse
 from app.api.endpoints.productos_shared import (
+    VER_COSTOS,
     parsear_tiendas_oficiales_mla,
     build_filtro_tiendas_oficiales_mla,
 )
@@ -105,6 +106,8 @@ def obtener_detalle_producto(
     ver_basica = permisos.tiene_permiso(current_user, "productos.ver_info_basica")
     ver_pricing = permisos.tiene_permiso(current_user, "productos.ver_info_pricing")
     ver_compras = permisos.tiene_permiso(current_user, "productos.ver_info_compras")
+    # The ERP list cost (`costo`, `costo_ars`) is not costo SI: only with `productos.ver_costos`; costo SI stays.
+    ver_costos = permisos.tiene_permiso(current_user, VER_COSTOS)
 
     producto_out: dict = {"item_id": producto.item_id}
     pricing_out: dict = {}
@@ -152,8 +155,8 @@ def obtener_detalle_producto(
         producto_out.update(
             {
                 "moneda_costo": producto.moneda_costo,
-                "costo": float(producto.costo),
-                "costo_ars": costo_ars,
+                "costo": float(producto.costo) if ver_costos else None,
+                "costo_ars": costo_ars if ver_costos else None,
                 "iva": float(producto.iva),
                 "costo_envio": costo_envio,
                 "tipo_cambio_usado": tipo_cambio,

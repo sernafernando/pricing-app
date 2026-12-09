@@ -7,7 +7,7 @@ from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
-from app.api.endpoints.productos_shared import validar_ingreso
+from app.api.endpoints.productos_shared import VER_COSTOS, validar_ingreso
 from app.services.ingresos_stock import condicion_ingreso
 from app.services.costo_si import lote as costo_si_lote
 from app.services.producto_banlist_filtro import excluir_baneados
@@ -1947,8 +1947,8 @@ def exportar_vista_actual(
     # costo SI, which stays in its own column).
     from app.services.permisos_service import verificar_permiso
 
-    # Only Tienda's export (`vista=tienda`): Productos keeps its own rules for this column.
-    ver_costos = vista != VISTA_TIENDA or verificar_permiso(db, current_user, "productos.ver_costos")
+    # Every view (Productos and Tienda): the column is left empty without the permission.
+    ver_costos = verificar_permiso(db, current_user, VER_COSTOS)
     try:
         import logging
 

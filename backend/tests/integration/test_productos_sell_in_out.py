@@ -32,6 +32,7 @@ pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("costo_s
 @pytest.fixture(autouse=True)
 def _ventas_ve_productos(grant_permiso, rol_ventas):
     grant_permiso(rol_ventas, "productos.ver")
+    grant_permiso(rol_ventas, "productos.ver_costos")  # the cost and the PPP (test_productos_costo_permiso.py)
 
 
 @pytest.fixture()
