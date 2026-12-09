@@ -1,9 +1,9 @@
 """Market data from Nubimetrics, kept in `nubimetrics_cache` (handoffs/nubimetrics-plan.md PR1, owner L3 (a)).
 
 Every tool answer is stored under tool + arguments until its TTL ends, so the same search never costs the company's
-quota twice; a refresh asked within the hour is served from the cache too. New searches stop at the daily budget
-(calls sent today, failed ones included, `nubimetrics_llamadas`) and while the integration is off
-(`nubimetrics_estado`); a refused key or a rate limit that persists turns it off. Competitor figures are Nubimetrics' estimates
+quota twice; a refresh asked within the hour is served from the cache too. New searches stop at the day's and the
+hour's budget (every request sent, `nubimetrics_estado.reservar`) and while the integration is off; a refused key or a
+rate limit turns it off. An answer that does not have the expected shape is refused and never stored. Competitor figures are Nubimetrics' estimates
 (nubi://nubi_rules/obfuscation): the screens label them as approximate.
 """
 
@@ -13,27 +13,23 @@ import hashlib
 import json
 from datetime import date, datetime, timedelta, timezone
 from statistics import median
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.nubimetrics import NubimetricsCache, NubimetricsLlamada
+from app.models.nubimetrics import NubimetricsCache
 from app.services import nubimetrics_cliente as nc
 from app.services import nubimetrics_estado
 
 TTL_EXPLORADOR = timedelta(hours=72)  # long, to spare the quota (owner L4); its window only grows by a day each day
 REFRESCO_MINIMO = timedelta(hours=1)
-PURGA = timedelta(days=7)  # expired answers and old call records are dropped after this
+PURGA = timedelta(days=7)  # expired answers are dropped after this
 
 
-class SinCupo(nc.NubimetricsError):
-    """Today's budget of calls is used up; cached answers still work."""
-
-
-class Apagado(nc.NubimetricsError):
-    """The integration is off (an admin, or it turned itself off); cached answers still work."""
+SinCupo = nubimetrics_estado.SinCupo
+Apagado = nubimetrics_estado.Apagado
 
 
 def _con_zona(momento: datetime) -> datetime:
@@ -41,10 +37,16 @@ def _con_zona(momento: datetime) -> datetime:
 
 
 def consultar(
-    db: Session, tool: str, argumentos: Dict[str, Any], ttl: timedelta, actualizar: bool = False
+    db: Session,
+    tool: str,
+    argumentos: Dict[str, Any],
+    ttl: timedelta,
+    actualizar: bool = False,
+    validar: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Tuple[Dict[str, Any], datetime]:
     """`tool`'s answer for `argumentos` and when it was fetched: the stored one while it is valid (or younger than an
-    hour when `actualizar`), otherwise a new call, stored. Raises SinCupo or the client's errors."""
+    hour when `actualizar`), otherwise a new call, stored only if `validar` accepts it. Raises Apagado, SinCupo or the
+    client's errors; a refused key or a rate limit also turns the integration off."""
     clave = hashlib.sha256(f"{tool}|{json.dumps(argumentos, sort_keys=True)}".encode()).hexdigest()
     ahora = datetime.now(timezone.utc)
     fila = db.get(NubimetricsCache, clave)
@@ -56,33 +58,33 @@ def consultar(
 
     if not settings.NUBIMETRICS_API_KEY:
         raise nc.NubimetricsNoConfigurado("Nubimetrics no está configurado")
-    estado = nubimetrics_estado.leer(db)
-    if not estado["activo"]:
-        motivo = estado["motivo_apagado"] or "lo apagó un administrador"
-        raise Apagado(f"Nubimetrics está apagado ({motivo}); las búsquedas ya hechas siguen disponibles")
-    if nubimetrics_estado.usadas_hoy(db, ahora) >= estado["llamadas_por_dia"]:
-        raise SinCupo("Se usó el cupo diario de consultas a Nubimetrics; las búsquedas ya hechas siguen disponibles")
-    # Counted before it is sent (a failed call spends the quota too); the commit also ends the transaction, so no
-    # database connection is held while Nubimetrics answers (up to 120 s).
-    llamada = NubimetricsLlamada(tool=tool, en=ahora)
-    db.add(llamada)
-    db.commit()
-
+    # Every request takes its unit right before it is sent and commits it, so no database transaction is held while
+    # Nubimetrics answers.
+    cliente = nc.cliente(reservar=lambda: nubimetrics_estado.reservar(db, datetime.now(timezone.utc)))
     try:
-        respuesta = nc.cliente().llamar(tool, argumentos)
+        respuesta = cliente.llamar(tool, argumentos)
+        if validar is not None:
+            validar(respuesta)
+    except (Apagado, SinCupo):
+        raise
     except (nc.NubimetricsLimite, nc.NubimetricsCredenciales) as error:
         # Insisting brings stricter moderation, and a refused key will not fix itself: stop until an admin says so.
-        llamada.resultado = "limite" if isinstance(error, nc.NubimetricsLimite) else "credenciales"
-        db.commit()
+        _aprender(db, cliente)
+        nubimetrics_estado.fallo(db, ahora)
         nubimetrics_estado.apagar(db, str(error))
         raise
     except nc.NubimetricsError:
-        llamada.resultado = "error"
-        db.commit()
+        _aprender(db, cliente)
+        nubimetrics_estado.fallo(db, ahora)
         raise
-    llamada.resultado = "ok"
+    _aprender(db, cliente)
     _guardar(db, clave, tool, argumentos, respuesta, ahora, ttl)
     return respuesta, ahora
+
+
+def _aprender(db: Session, cliente: nc.NubimetricsCliente) -> None:
+    if cliente.limite_visto is not None:
+        nubimetrics_estado.aprender(db, *cliente.limite_visto)
 
 
 def _guardar(
@@ -112,13 +114,13 @@ def _guardar(
             if intento:
                 raise
     db.query(NubimetricsCache).filter(NubimetricsCache.vence_en < ahora - PURGA).delete(synchronize_session=False)
-    db.query(NubimetricsLlamada).filter(NubimetricsLlamada.en < ahora - PURGA).delete(synchronize_session=False)
+    nubimetrics_estado.purgar(db, ahora)
     db.commit()
 
 
-def _fecha(texto: Optional[str]) -> Optional[date]:
+def _fecha(texto: Any) -> Optional[date]:
     try:
-        return date.fromisoformat(texto) if texto else None
+        return date.fromisoformat(texto) if isinstance(texto, str) and texto else None
     except ValueError:
         return None
 
@@ -132,22 +134,53 @@ def mercado(
         argumentos["brand"] = marca.strip().upper()
     if categoria and categoria.strip():
         argumentos["category_id"] = categoria.strip().upper()
-    datos, obtenido = consultar(db, "meli_publication_explorer", argumentos, TTL_EXPLORADOR, actualizar)
+    datos, obtenido = consultar(
+        db, "meli_publication_explorer", argumentos, TTL_EXPLORADOR, actualizar, validar=_validar_explorador
+    )
 
     rango = datos.get("data_range") or {}
     desde, hasta = _fecha(rango.get("from_date")), _fecha(rango.get("to_date"))
+    if desde and hasta and hasta < desde:
+        desde = hasta = None
     dias = (hasta - desde).days + 1 if desde and hasta else None
     publicaciones = [_publicacion(p, dias) for p in datos.get("publications") or []]
     return {
         "desde": desde,
         "hasta": hasta,
         "dias": dias,
-        "total_publicaciones": datos.get("total") or 0,
+        "total_publicaciones": int(datos.get("total") or 0),
         "publicaciones": publicaciones,
         "modelos": _por_modelo(publicaciones, dias),
         "obtenido_en": obtenido,
         "aproximado": True,
     }
+
+
+_NUMEROS = ("units", "cum_units", "price")
+_TEXTOS = ("title", "seller", "brand", "model", "sku", "gtin", "category_name", "category_path", "creation_date")
+
+
+def _es_numero(valor: Any) -> bool:
+    return valor is None or (isinstance(valor, (int, float)) and not isinstance(valor, bool) and valor >= 0)
+
+
+def _validar_explorador(datos: Dict[str, Any]) -> None:
+    """The explorer's answer as the screens read it: a list of listings with non-negative numbers and texts."""
+    publicaciones = datos.get("publications")
+    rango = datos.get("data_range")
+    validas = (
+        isinstance(publicaciones, list)
+        and _es_numero(datos.get("total"))
+        and (rango is None or isinstance(rango, dict))
+        and all(
+            isinstance(p, dict)
+            and all(_es_numero(p.get(k)) for k in _NUMEROS)
+            and all(p.get(k) is None or isinstance(p.get(k), str) for k in _TEXTOS)
+            for p in publicaciones
+        )
+    )
+    if not validas:
+        raise nc.NubimetricsError("Nubimetrics devolvió datos con una forma inesperada")
 
 
 def _por_dia(unidades: Optional[float], dias: Optional[int]) -> Optional[float]:

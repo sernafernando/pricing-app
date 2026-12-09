@@ -35,7 +35,9 @@ def _rechazo(error: nc.NubimetricsError) -> HTTPException:
 def mercado(
     titulo: str = Query(..., min_length=2, max_length=100, description="Words of the listing titles"),
     marca: Optional[str] = Query(None, max_length=60),
-    categoria: Optional[str] = Query(None, max_length=20, description="Leaf category id, e.g. MLA430901"),
+    categoria: Optional[str] = Query(
+        None, pattern=r"^\s*[Mm][Ll][Aa][0-9]{1,12}\s*$", description="Leaf category id, e.g. MLA430901"
+    ),
     actualizar: bool = Query(False, description="Fetch again if the stored answer is at least an hour old"),
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
@@ -43,8 +45,12 @@ def mercado(
     """How a product moves in the whole MercadoLibre market, including products we do not sell: each matching
     listing with its units over Nubimetrics' window (about the current and the previous month) and per day, its
     price and seller alias, and the same added up per model. Figures are approximate; answers are kept 3 days.
-    503 without a key or while it is off, 429 when the daily budget or Nubimetrics' rate limit is reached, 502 if
-    Nubimetrics fails (a refused key or a rate limit that persists also turns the integration off)."""
+    422 for a title of fewer than 2 characters once trimmed; 503 without a key or while it is off; 429 when the
+    day's or the hour's budget or Nubimetrics' rate limit is reached; 502 if Nubimetrics fails or answers with an
+    unexpected shape (a refused key or a rate limit also turns the integration off)."""
+    titulo = titulo.strip()
+    if len(titulo) < 2:
+        raise HTTPException(status_code=422, detail="El título tiene que tener al menos 2 caracteres")
     try:
         return servicio.mercado(db, titulo, marca, categoria, actualizar)
     except nc.NubimetricsError as error:
@@ -56,7 +62,7 @@ def _estado(db: Session) -> EstadoNubimetrics:
     return EstadoNubimetrics(
         **nubimetrics_estado.leer(db),
         configurado=bool(settings.NUBIMETRICS_API_KEY),
-        usadas_hoy=nubimetrics_estado.usadas_hoy(db, ahora),
+        **dict(zip(("usadas_hoy", "usadas_esta_hora"), nubimetrics_estado.usadas(db, ahora))),
         uso=nubimetrics_estado.uso(db, ahora),
     )
 
@@ -67,7 +73,9 @@ def estado(
     db: Session = Depends(get_db),
 ) -> EstadoNubimetrics:
     """The integration for an admin: whether it is on (and why it turned itself off), whether the key is set, the
-    daily budget, today's calls and the calls (and failed ones) of each of the last 7 days."""
+    budgets per day and per hour, the limit Nubimetrics stated when it refused (if any), the requests sent today and
+    this hour, and the requests (and failed calls) of each of the last 7 days. The owner's own Claude uses the same
+    Nubimetrics account; its requests do not show here."""
     return _estado(db)
 
 
@@ -77,7 +85,7 @@ def configurar(
     usuario: Usuario = Depends(require_permiso(PERMISO_CONFIG)),
     db: Session = Depends(get_db),
 ) -> EstadoNubimetrics:
-    """Turn the integration on or off without a deploy, and set its daily budget (1-1000 calls). Turning it on
-    clears the reason it turned itself off."""
-    nubimetrics_estado.configurar(db, cambio.activo, cambio.llamadas_por_dia)
+    """Turn the integration on or off without a deploy, and set its budgets (1-10000 requests a day, 1-1000 an
+    hour). Turning it on clears the reason it turned itself off."""
+    nubimetrics_estado.configurar(db, cambio.activo, cambio.llamadas_por_dia, cambio.llamadas_por_hora)
     return _estado(db)

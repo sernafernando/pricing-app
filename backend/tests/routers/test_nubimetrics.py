@@ -8,6 +8,7 @@ The server is mocked at the HTTP layer with the answer it gave on 09/12 for "hex
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
 
 import httpx
 import pytest
@@ -15,17 +16,18 @@ import pytest
 from app.core.config import settings
 from app.models.alerta import Alerta
 from app.models.configuracion import Configuracion
-from app.models.nubimetrics import NubimetricsCache, NubimetricsLlamada
+from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
 from app.services import nubimetrics_cliente as nc
-from tests._nubimetrics_servidor import Servidor, _limite, _sse
+from app.services import nubimetrics_estado
+from tests._nubimetrics_servidor import Servidor, _explorador, _limite, _sse, _sse_de
 
 MERCADO = "/api/nubimetrics/mercado"
 HEX_S = {"titulo": "hex s", "marca": "MIKROTIK"}
 ESTADO = "/api/nubimetrics/estado"
 
 
-def _cupo(db, llamadas: int) -> None:
-    db.merge(Configuracion(clave="nubimetrics_llamadas_por_dia", valor=str(llamadas)))
+def _cupo(db, pedidos: int, clave: str = "nubimetrics_llamadas_por_dia") -> None:
+    db.merge(Configuracion(clave=clave, valor=str(pedidos)))
     db.commit()
 
 
@@ -44,7 +46,7 @@ def _sin_esperas(monkeypatch):
 
 @pytest.fixture()
 def servidor(monkeypatch):
-    s = Servidor(*[_sse("explorer_hex_s.sse")] * 5)
+    s = Servidor(*[_explorador()] * 5)
     monkeypatch.setattr(settings, "NUBIMETRICS_API_KEY", "test-key")
     monkeypatch.setattr(nc, "TRANSPORTE", httpx.MockTransport(s))
     monkeypatch.setattr(nc, "_dormir", lambda _s: None)
@@ -124,44 +126,54 @@ def test_an_expired_or_hour_old_answer_is_fetched_again(client, auth_headers, se
 
 
 def test_the_daily_budget_is_kept_new_searches_wait_cached_ones_still_answer(client, auth_headers, servidor, ver, db):
-    _cupo(db, 1)
+    _cupo(db, 3)  # a first search sends 3 requests: initialize, notification, call
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
     r = client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax", "marca": "MIKROTIK"})
     assert r.status_code == 429
-    assert "cupo" in r.json()["error"]["message"]
+    assert "cupo diario" in r.json()["error"]["message"]
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
-    assert _llamadas(servidor) == 1
+    assert len(servidor.pedidos) == 3
 
 
-def test_the_budget_counts_every_call_refreshes_and_failures_included(client, auth_headers, servidor, ver, db):
-    _cupo(db, 2)
+def test_the_hourly_budget_is_kept_too(client, auth_headers, servidor, ver, db):
+    _cupo(db, 3, "nubimetrics_llamadas_por_hora")
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
+    r = client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax"})
+    assert r.status_code == 429 and "esta hora" in r.json()["error"]["message"]
+    assert len(servidor.pedidos) == 3
+
+
+def test_the_budget_counts_every_request_sent_refreshes_included(client, auth_headers, servidor, ver, config, db):
+    _cupo(db, 4)
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
     fila = db.query(NubimetricsCache).one()
     fila.obtenido_en = datetime.now(timezone.utc) - timedelta(hours=2)
     db.commit()
-    assert client.get(MERCADO, headers=auth_headers, params={**HEX_S, "actualizar": True}).status_code == 200
-    fila = db.query(NubimetricsCache).one()
-    fila.obtenido_en = datetime.now(timezone.utc) - timedelta(hours=2)
-    db.commit()
-    # Same row refreshed twice: two calls, so the budget of 2 is used up.
+    # The refresh's initialize takes the 4th unit; its notification finds none left and is not sent.
     assert client.get(MERCADO, headers=auth_headers, params={**HEX_S, "actualizar": True}).status_code == 429
-    assert _llamadas(servidor) == 2
-    assert db.query(NubimetricsLlamada).count() == 2
+    assert len(servidor.pedidos) == 4
+    assert client.get(ESTADO, headers=auth_headers).json()["usadas_hoy"] == 4
 
 
-def test_a_failed_call_counts_too(client, auth_headers, ver, db, monkeypatch):
-    s = Servidor(_sse("invalid_credentials.sse"))
-    monkeypatch.setattr(settings, "NUBIMETRICS_API_KEY", "test-key")
-    monkeypatch.setattr(nc, "TRANSPORTE", httpx.MockTransport(s))
-    nc.reiniciar_estado()
+def test_a_failed_call_spends_its_requests_and_counts_as_failed(client, auth_headers, ver, config, db, monkeypatch):
+    s = _con(monkeypatch, _sse_de({"jsonrpc": "2.0", "id": 2, "error": {"message": "boom"}}))
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 502
-    assert db.query(NubimetricsLlamada).count() == 1
+    hoy = client.get(ESTADO, headers=auth_headers).json()["uso"][0]
+    assert (hoy["llamadas"], hoy["fallidas"]) == (len(s.pedidos), 1)
+    assert db.query(NubimetricsCache).count() == 0
+
+
+def test_an_answer_with_an_unexpected_shape_is_refused_and_not_stored(client, auth_headers, ver, db, monkeypatch):
+    raro = {"total": 1, "publications": [{"title": "hex s", "units": "muchas"}]}
+    _con(monkeypatch, _sse_de({"jsonrpc": "2.0", "id": 2, "result": {"structuredContent": raro}}))
+    r = client.get(MERCADO, headers=auth_headers, params=HEX_S)
+    assert r.status_code == 502 and "forma inesperada" in r.json()["error"]["message"]
     assert db.query(NubimetricsCache).count() == 0
 
 
 def test_no_database_transaction_is_held_while_nubimetrics_answers(client, auth_headers, ver, db, monkeypatch):
     abiertas = []
-    s = Servidor(_sse("explorer_hex_s.sse"), al_llamar=lambda: abiertas.append(db.in_transaction()))
+    s = Servidor(_explorador(), al_llamar=lambda: abiertas.append(db.in_transaction()))
     monkeypatch.setattr(settings, "NUBIMETRICS_API_KEY", "test-key")
     monkeypatch.setattr(nc, "TRANSPORTE", httpx.MockTransport(s))
     nc.reiniciar_estado()
@@ -182,8 +194,9 @@ def test_a_title_shorter_than_two_letters_is_refused(client, auth_headers, servi
     assert servidor.pedidos == []
 
 
-def test_the_default_budget_is_small(client, auth_headers, servidor, ver, config):
-    assert client.get(ESTADO, headers=auth_headers).json()["llamadas_por_dia"] == 50
+def test_the_default_budgets_are_100_a_day_and_15_an_hour(client, auth_headers, servidor, ver, config):
+    estado = client.get(ESTADO, headers=auth_headers).json()
+    assert (estado["llamadas_por_dia"], estado["llamadas_por_hora"]) == (100, 15)
 
 
 def test_a_refused_key_turns_the_integration_off_alerts_the_admins_and_stops_calling(
@@ -194,53 +207,86 @@ def test_a_refused_key_turns_the_integration_off_alerts_the_admins_and_stops_cal
     r = client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax"})
     assert r.status_code == 503
     assert "apagado" in r.json()["error"]["message"]
-    assert s.metodos().count("tools/call") == 1
+    assert _llamadas(s) == 1
     alerta = db.query(Alerta).one()
     assert alerta.roles_destinatarios == ["ADMIN"] and alerta.activo
     assert "Invalid credentials" in alerta.mensaje
 
 
-def test_a_rate_limit_that_persists_turns_it_off_too_and_alerts_once(client, auth_headers, ver, db, monkeypatch):
-    s = _con(monkeypatch, *[_limite(2, 0)] * 3)
+def test_an_http_429_turns_it_off_and_alerts_once(client, auth_headers, ver, db, monkeypatch):
+    s = Servidor()
+    s.llamadas = []
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["method"] == "tools/call":
+            s.pedidos.append(request)
+            return httpx.Response(429)
+        return s(request)
+
+    monkeypatch.setattr(settings, "NUBIMETRICS_API_KEY", "test-key")
+    monkeypatch.setattr(nc, "TRANSPORTE", httpx.MockTransport(responder))
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 429
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 503
-    assert s.metodos().count("tools/call") == 3
     assert db.query(Alerta).count() == 1
+
+
+def test_a_rate_limit_turns_it_off_and_sets_the_hourly_cap_under_the_limit_it_states(
+    client, auth_headers, ver, config, db, monkeypatch
+):
+    s = _con(monkeypatch, *[_limite(2, 0)] * 3)  # "Rate limit exceeded: 60/hour. Retry after 0s."
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 429
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 503
+    assert _llamadas(s) == 3
+    assert db.query(Alerta).count() == 1
+    estado = client.get(ESTADO, headers=auth_headers).json()
+    assert estado["limite_aprendido"] == "60/hour"
+    assert estado["llamadas_por_hora"] == 48  # 80 % of 60
+    assert estado["activo"] is False and "limitó" in estado["motivo_apagado"]
 
 
 def test_switched_off_no_call_is_made_but_cached_answers_still_show(client, auth_headers, servidor, ver, config):
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
-    r = client.put(ESTADO, headers=auth_headers, json={"activo": False, "llamadas_por_dia": 50})
-    assert r.status_code == 200, r.text
+    apagar = {"activo": False, "llamadas_por_dia": 100, "llamadas_por_hora": 15}
+    assert client.put(ESTADO, headers=auth_headers, json=apagar).status_code == 200
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
     assert client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax"}).status_code == 503
     assert _llamadas(servidor) == 1
 
-    r = client.put(ESTADO, headers=auth_headers, json={"activo": True, "llamadas_por_dia": 50})
+    r = client.put(ESTADO, headers=auth_headers, json={**apagar, "activo": True})
     assert r.json()["activo"] is True and r.json()["motivo_apagado"] is None
     assert client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax"}).status_code == 200
 
 
-def test_admins_see_the_calls_per_day_and_set_the_budget(client, auth_headers, servidor, ver, config, db):
+def test_admins_see_the_requests_per_day_and_set_the_budgets(client, auth_headers, servidor, ver, config, db):
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
-    db.add(NubimetricsLlamada(tool="x", en=datetime.now(timezone.utc) - timedelta(days=1), resultado="error"))
+    ayer = (datetime.now(nubimetrics_estado.ARGENTINA) - timedelta(days=1)).date()
+    db.add(NubimetricsCupo(periodo=f"d:{ayer:%Y-%m-%d}", usadas=5, fallidas=1))
     db.commit()
 
-    r = client.put(ESTADO, headers=auth_headers, json={"activo": True, "llamadas_por_dia": 20})
+    r = client.put(ESTADO, headers=auth_headers, json={"activo": True, "llamadas_por_dia": 20, "llamadas_por_hora": 4})
     assert r.status_code == 200
     estado = r.json()
-    assert estado["llamadas_por_dia"] == 20 and estado["usadas_hoy"] == 1
-    assert estado["configurado"] is True
+    assert (estado["llamadas_por_dia"], estado["llamadas_por_hora"]) == (20, 4)
+    assert (estado["usadas_hoy"], estado["usadas_esta_hora"]) == (3, 3)
+    assert estado["configurado"] is True and estado["limite_aprendido"] is None
     assert len(estado["uso"]) == 7
-    assert (estado["uso"][0]["llamadas"], estado["uso"][0]["fallidas"]) == (1, 0)
-    assert (estado["uso"][1]["llamadas"], estado["uso"][1]["fallidas"]) == (1, 1)
+    assert (estado["uso"][0]["llamadas"], estado["uso"][0]["fallidas"]) == (3, 0)
+    assert (estado["uso"][1]["llamadas"], estado["uso"][1]["fallidas"]) == (5, 1)
 
 
 def test_the_switch_and_the_usage_need_nubimetrics_config(client, auth_headers, servidor, ver):
     assert client.get(ESTADO, headers=auth_headers).status_code == 403
-    assert client.put(ESTADO, headers=auth_headers, json={"activo": False, "llamadas_por_dia": 5}).status_code == 403
+    cambio = {"activo": False, "llamadas_por_dia": 5, "llamadas_por_hora": 1}
+    assert client.put(ESTADO, headers=auth_headers, json=cambio).status_code == 403
 
 
-def test_a_budget_out_of_range_is_refused(client, auth_headers, servidor, config):
-    for n in (0, 1001):
-        assert client.put(ESTADO, headers=auth_headers, json={"activo": True, "llamadas_por_dia": n}).status_code == 422
+@pytest.mark.parametrize("dia,hora", [(0, 15), (10001, 15), (100, 0), (100, 1001)])
+def test_a_budget_out_of_range_is_refused(client, auth_headers, servidor, config, dia, hora):
+    cambio = {"activo": True, "llamadas_por_dia": dia, "llamadas_por_hora": hora}
+    assert client.put(ESTADO, headers=auth_headers, json=cambio).status_code == 422
+
+
+@pytest.mark.parametrize("params", [{"titulo": "   "}, {"titulo": " x "}, {"titulo": "hex s", "categoria": "foo"}])
+def test_blank_titles_and_bad_categories_are_refused(client, auth_headers, servidor, ver, params):
+    assert client.get(MERCADO, headers=auth_headers, params=params).status_code == 422
+    assert servidor.pedidos == []

@@ -23,14 +23,13 @@ class NubimetricsCache(Base):
     __table_args__ = (Index("ix_nubimetrics_cache_vence_en", "vence_en"),)
 
 
-class NubimetricsLlamada(Base):
-    """Every call sent to Nubimetrics, failed ones too (they spend the quota as well): the daily budget counts them."""
+class NubimetricsCupo(Base):
+    """Requests sent to Nubimetrics per period: `periodo` is "d:YYYY-MM-DD" (a day) or "h:YYYY-MM-DDTHH" (an hour),
+    Argentina time. A request takes its unit with one conditional UPDATE (`usadas < limit`), so concurrent requests
+    can never go past the budget. `fallidas`: logical calls that failed (day rows only)."""
 
-    __tablename__ = "nubimetrics_llamadas"
+    __tablename__ = "nubimetrics_cupo"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    tool = Column(Text, nullable=False)
-    en = Column(DateTime(timezone=True), nullable=False)
-    resultado = Column(Text)  # 'ok', 'error', 'limite', 'credenciales'; NULL while the call is in flight
-
-    __table_args__ = (Index("ix_nubimetrics_llamadas_en", "en"),)
+    periodo = Column(Text, primary_key=True)
+    usadas = Column(Integer, nullable=False, default=0, server_default="0")
+    fallidas = Column(Integer, nullable=False, default=0, server_default="0")

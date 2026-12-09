@@ -67,10 +67,14 @@ class EstadoNubimetrics(BaseModel):
     motivo_apagado: Optional[str]
     configurado: bool  # the key is set on the server
     llamadas_por_dia: int
+    llamadas_por_hora: int
+    limite_aprendido: Optional[str]  # "N/hour" or "N/minute", as Nubimetrics stated it when it refused
     usadas_hoy: int
+    usadas_esta_hora: int
     uso: List[UsoDia]  # today first, 7 days
 
 
 class EstadoNubimetricsUpdate(BaseModel):
     activo: bool
-    llamadas_por_dia: int = Field(..., ge=1, le=1000)
+    llamadas_por_dia: int = Field(..., ge=1, le=10000)
+    llamadas_por_hora: int = Field(..., ge=1, le=1000)

@@ -1,5 +1,5 @@
 """A fake Nubimetrics MCP server for the tests, answering with what the real one answered on 09/12
-(tests/fixtures/nubimetrics, captured; the explorer call trimmed to 8 listings). The rate-limit text is the one
+(tests/fixtures/nubimetrics, captured; the explorer answer trimmed to 8 listings and the fields the app reads). The rate-limit text is the one
 documented in the server's resource nubi://nubi_rules/rate_limits."""
 
 from __future__ import annotations
@@ -16,6 +16,12 @@ KEY = "test-key-never-shown"
 
 def _sse(nombre: str) -> str:
     return (FIXTURES / nombre).read_text()
+
+
+def _explorador() -> str:
+    """The explorer's answer for "hex s" + MIKROTIK, as the server frames it."""
+    datos = json.loads((FIXTURES / "explorer_hex_s.json").read_text())
+    return _sse_de({"jsonrpc": "2.0", "id": 2, "result": {"content": [], "structuredContent": datos}})
 
 
 def _sse_de(msg: dict) -> str:
