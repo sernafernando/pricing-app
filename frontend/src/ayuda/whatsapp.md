@@ -54,6 +54,10 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 2. **Enviar** (el botón azul). En la computadora también con **Enter**; **Shift+Enter** agrega una línea. En el celular, Enter agrega una línea y se envía con el botón.
 3. Debajo de la caja se ve **Enviando…** y después **Enviado**, y el mensaje aparece en la conversación. Mientras se envía, la caja no se puede editar. A veces dice **Enviado. Aparece en el chat en unos minutos.**: el cliente ya lo recibió y la copia llega a Pricing un rato después.
 
+**Cliente de otro vendedor**: si el cliente del chat es de otro vendedor, antes de enviar Pricing pregunta **Este cliente es de … ¿Querés escribirle igual?**. **Cancelar** no envía nada y el texto queda en la caja. **Escribir igual** lo envía, y en ese chat no vuelve a preguntar hasta que lo cierres.
+
+**Quién lo mandó**: arriba de cada mensaje que salió de Pricing se ve el nombre de quien lo escribió. Los que se mandaron desde el teléfono no llevan nombre.
+
 **Citar un mensaje**: pasar el mouse sobre el mensaje (en el celular, el botón ya se ve) y tocar la flecha **Citar este mensaje**. La cita aparece arriba de la caja y se quita con la **X**.
 
 **Si no se envía**:

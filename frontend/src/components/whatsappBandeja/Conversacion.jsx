@@ -21,11 +21,17 @@ function Tilde({ ack }) {
 
 function Burbuja({ m, onCitar }) {
   return (
-    <div className={`${styles.burbuja} ${m.de_mi ? styles.burbujaYo : ''}`}>
+    <div className={`${styles.burbuja} ${m.de_mi ? styles.burbujaYo : ''}`} data-mensaje={m.id}>
       {onCitar && !m.eliminado && (
         <button type="button" className={styles.citar} aria-label="Citar este mensaje" onClick={() => onCitar(m)}>
           <Reply size={14} aria-hidden="true" />
         </button>
+      )}
+      {/* Owner L4: who wrote it from Pricing; nothing for one sent from the phone (`enviado_por` null). */}
+      {m.de_mi && m.enviado_por?.nombre && (
+        <span className={styles.remitente} data-remitente>
+          {m.enviado_por.nombre}
+        </span>
       )}
       {m.cita && (
         <div className={styles.cita}>
@@ -256,6 +262,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
               chatId={chatId}
               cita={cita}
               esTelefono={esTelefono}
+              vendedorAjeno={detalle.cliente_de_otro_vendedor || null}
               onQuitarCita={(id) => setCita((actual) => (actual?.id === id ? null : actual))}
               onEnviado={enviado}
               onIncierto={releer}
