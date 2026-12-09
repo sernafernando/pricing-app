@@ -1638,7 +1638,6 @@ export default function PublicacionesML() {
               buttonClassName={quietButton}
             />
           )}
-          {findOn && <TableFind find={find} />}
           <button
             type="button"
             className={`${quietButton} icon-only`}
@@ -1795,6 +1794,12 @@ export default function PublicacionesML() {
             ariaLabel={filters.sel ? 'Detalle de la publicación' : 'Detalle del producto'}
             panel={detailPanel}
           >
+            {/* Over the table, as on Métricas ML: the header's actions have no room left at 1366. */}
+            {findOn && (
+              <div className={styles.findBar}>
+                <TableFind find={find} />
+              </div>
+            )}
             {/* The kit's TableShell takes no density: this box marks the table inside it ("Filas finas"). */}
             <div className={styles.tableDensity} data-density={dense ? 'dense' : 'normal'}>
               {auditoria ? (

@@ -223,7 +223,7 @@ beforeEach(() => {
 });
 
 describe.each(['light', 'dark'])('Publicaciones ML buscar en la tabla at 1440 (%s)', (theme) => {
-  it('the bar fits on one line inside the window and the found row is in view, highlighted', async () => {
+  it('the bar fits on one line over the table and the found row is in view, highlighted', async () => {
     await page.viewport(1440, 900);
     setTheme(theme);
     document.body.style.background = 'var(--cf-bg-app)';
@@ -259,10 +259,8 @@ describe.each(['light', 'dark'])('Publicaciones ML buscar en la tabla at 1440 (%
     expect(getComputedStyle(row.querySelector('td')).backgroundImage).toContain('gradient');
 
     if (SHOTS_DIR) {
-      const table = row.closest('[data-table-shell-scroller]');
-      await page.screenshot({ path: `${SHOTS_DIR}/publicaciones-ml-buscar-1440-${theme}-tabla.png`, element: table });
-      bar.scrollIntoView({ block: 'center' });
-      await page.screenshot({ path: `${SHOTS_DIR}/publicaciones-ml-buscar-1440-${theme}-barra.png`, element: bar.parentElement });
+      const list = bar.closest('[aria-busy]');
+      await page.screenshot({ path: `${SHOTS_DIR}/publicaciones-ml-buscar-1440-${theme}.png`, element: list });
     }
   });
 });

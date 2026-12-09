@@ -12,6 +12,7 @@ const findOf = (overrides = {}) => ({
   setText: vi.fn(),
   inputRef: { current: null },
   focusTick: 0,
+  ctrlF: true,
   status: 'idle',
   total: 0,
   listed: 0,
@@ -35,6 +36,12 @@ describe('TableFind (buscar-en-tabla)', () => {
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
     await userEvent.click(button);
     expect(find.openFind).toHaveBeenCalled();
+  });
+
+  it('closed, where the page keeps Ctrl+F for itself: the tooltip does not promise it', () => {
+    render(<TableFind find={findOf({ open: false, ctrlF: false })} />);
+
+    expect(screen.getByRole('button', { name: /buscar en la tabla/i })).toHaveAttribute('title', 'Buscar en toda la tabla');
   });
 
   it('open: the box reports what is typed; Enter submits, Shift+Enter backwards, Esc closes', async () => {

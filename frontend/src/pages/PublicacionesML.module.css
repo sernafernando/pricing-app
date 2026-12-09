@@ -256,3 +256,10 @@
 .phoneFilters .filterBand[hidden] {
   display: none;
 }
+
+/* Buscar en la tabla: its own row over the list, at the right. */
+.findBar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}

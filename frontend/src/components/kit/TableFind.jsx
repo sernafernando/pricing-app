@@ -36,7 +36,12 @@ export default function TableFind({ find, placeholder = 'Nombre, EAN, código, M
 
   if (!open) {
     return (
-      <button type="button" className={styles.toggle} onClick={find.openFind} title="Buscar en toda la tabla (Ctrl+F)">
+      <button
+        type="button"
+        className={styles.toggle}
+        onClick={find.openFind}
+        title={find.ctrlF === false ? 'Buscar en toda la tabla' : 'Buscar en toda la tabla (Ctrl+F)'}
+      >
         <TextSearch size={14} aria-hidden="true" />
         Buscar en la tabla
       </button>
