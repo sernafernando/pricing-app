@@ -1655,8 +1655,8 @@ def get_board_cliente_llamada_grabacion(
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
 ) -> StreamingResponse:
-    """Play a recorded call from the customer detail of the Clientes view (anura stage 2, S7-S9). Same gates and PM
-    scope as /board/clientes/llamadas, plus `clientes.escuchar_llamadas` (ADMIN only by seed). The call must be a
+    """Play a recorded call from the customer detail of the Clientes view (anura stage 2, S7-S9). Same gates and
+    seller scope as /board/clientes/llamadas, plus `clientes.escuchar_llamadas` (ADMIN only by seed). The call must be a
     recorded one of that customer (linked by its phones), else 404. Pricing asks Anura for the recording's
     short-lived URL and streams the audio through (GET only, nothing stored, `Cache-Control: no-store`); the URL never
     reaches the answer or a log. Every play is audited (who, when, call, customer) before the audio starts. 404 when
