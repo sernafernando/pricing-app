@@ -25,6 +25,7 @@ import usePresets from '../components/publicacionesMl/presets/usePresets';
 import usePresetEntry from '../components/publicacionesMl/presets/usePresetEntry';
 import { layoutView, useLayoutStore } from '../hooks/useColumnLayout';
 import Pagination from '../components/ventasMl/Pagination';
+import { TableFind, useFindNavigation, useTableFind } from '../components/kit';
 import SegmentedControl from '../components/metricasMl/SegmentedControl';
 import ToggleChips from '../components/metricasMl/ToggleChips';
 import SwitchChip from '../components/metricasMl/SwitchChip';
@@ -883,6 +884,26 @@ export default function MetricasML() {
   // Por fuera only: the board's rows, one row per salesperson (vpf-vendedores-multi L1) or one per customer (PR2),
   // under the same filters.
   const vista = esFuera && VISTA_NOMBRES[resumen] ? resumen : '';
+  const findOn = puedeVer && !isPhone && groupBy !== 'group' && !vista;
+  // buscar-en-tabla: find a text in the WHOLE board (every page, every part of "Todos"), with the board's own filters
+  // and sort; the page goes to the match and the table marks its row. Not in the grouped view (its rows are groups),
+  // the phone cards or the summary views (no table).
+  const findQuery = useMemo(
+    () => ({ ...filterParams, sort: requestSortKey, sort_dir: sort.desc ? 'desc' : 'asc' }),
+    [filterParams, requestSortKey, sort.desc],
+  );
+  const find = useTableFind({
+    fetchMatches: (text) => api.get('/ml-metricas/board/find', { params: { ...findQuery, find: text } }).then(({ data }) => data),
+    resetKey: JSON.stringify(findQuery),
+    enabled: findOn,
+  });
+  useFindNavigation({
+    marked: find.marked,
+    offset,
+    pageSize,
+    setOffset,
+    ...(allRows && { loaded: rows.length, loadMore: loadMoreRows }),
+  });
   const porVendedor = vista === RESUMEN_VENDEDORES;
   const vistaControl = esFuera && (
     <SegmentedControl
@@ -1460,6 +1481,11 @@ export default function MetricasML() {
 
       {!vista && (
       <section className={styles.tableCard} aria-label={`Tablero de ${noun}`} aria-busy={loading}>
+        {findOn && (
+          <div className={styles.findBar}>
+            <TableFind find={find} />
+          </div>
+        )}
         <div ref={tableScrollerRef} className={styles.tableScroll} data-table-scroll>
           <BoardTable
             rows={rows}
@@ -1478,6 +1504,7 @@ export default function MetricasML() {
             scrollerRef={tableScrollerRef}
             columnWidths={columnLayout.widths}
             onColumnResize={columnLayout.resize}
+            markedKey={findOn ? find.marked?.key : undefined}
             rotacion={rotacion}
           />
         </div>

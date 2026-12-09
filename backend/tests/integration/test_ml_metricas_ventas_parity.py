@@ -94,7 +94,8 @@ def _seed(db) -> None:
 
 
 def test_board_totals_equal_the_ventas_ml_kpis_for_the_same_period(db, client, admin_auth_headers, rol_admin):
-    _grant(db, rol_admin, "ml_ops.ver", "ml_metricas.ver", "ml_metricas.ver_ganancia")
+    # `productos.ver_costos`: the seeded sales are list-costed, whose Ventas ML Total Gauss needs it.
+    _grant(db, rol_admin, "ml_ops.ver", "ml_metricas.ver", "ml_metricas.ver_ganancia", "productos.ver_costos")
     _seed(db)
     switches = {"include_unknown": "true", "include_in_dispute": "true", "include_cancelled": "false"}
 

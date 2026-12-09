@@ -25,6 +25,8 @@ En la tabla, cada fila muestra el producto (con SKU y MLA; si hay varios, un car
 
 En el panel de una venta, el detalle del **costo de mercadería** dice de dónde salió el costo de cada producto: **Costo SI (por publicación)**, **Costo SI (por SKU)** o **Costo SI (combo)** cuando es el costo SI vigente el día de la venta; **ERP** o **Histórico** en las ventas que todavía tienen el costo anterior.
 
+Las ventas costeadas a **costo SI** se ven completas para todos. Las que tienen algún producto con el costo de lista del ERP (**ERP** o **Histórico**) solo se ven completas con el permiso **Ver costos**: sin él, el costo de ese producto, el costo de mercadería, el markup y el Total Gauss de la venta aparecen como «***» en la tabla, en el panel de la venta y en el del pack. Si el conjunto filtrado tiene alguna de esas ventas, las tarjetas **Total Gauss** y **Markup promedio** también muestran «***». Sin ese permiso tampoco se pueden ordenar las ventas por Total Gauss (por ejemplo, desde la API o una integración): ese orden dejaría estimar el costo de lista.
+
 **Limpiar filtros** vuelve al punto de partida.
 
 ## Filtros y columnas
@@ -41,7 +43,7 @@ Columnas: configurables con el botón de columnas; se pueden redimensionar arras
 - Dentro de un pack abierto, clic en una de sus ventas para ver el detalle puntual.
 - **Ctrl + clic** (o Cmd + clic en Mac) sobre una fila abre esa venta directamente en Mercado Libre.
 - **Columnas**: elige qué columnas mostrar.
-- **Exportar CSV**: baja las ventas filtradas (no solo la página actual).
+- **Exportar CSV**: baja las ventas filtradas (no solo la página actual). Sin el permiso **Ver costos**, en las ventas con costo de lista quedan vacíos el costo_unitario de esos productos y el costo_total, el markup_pct y el total_gauss de la venta.
 - **% de varios**: muestra el historial del porcentaje de varios que se usa para llegar al Total Gauss. Solo quien tiene permiso puede cargar uno nuevo.
 - **Actualizar**: vuelve a cargar la tabla y los totales. Arriba a la derecha ves cuándo se sincronizó por última vez con Mercado Libre.
 - Si tenés permiso (ml_ops.resincronizar), el panel de una venta tiene un botón para resincronizarla con Mercado Libre y recalcular sus números.
