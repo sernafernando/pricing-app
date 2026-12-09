@@ -247,7 +247,8 @@ class TestSort:
         response = _sorted(client, admin_auth_headers, sort)
 
         assert response.status_code == 422
-        assert response.json() == {"detail": f"sort inválido: {sort!r}"}
+        # The app's error envelope, the same one `tplink.solo`'s refusal of this sort goes out in.
+        assert response.json() == {"error": {"code": "VALIDATION_ERROR", "message": f"sort inválido: {sort!r}"}}
 
     def test_total_gauss_is_the_cost_derived_sort(self):
         assert ml_ventas_ops.COST_SORTS == ("total_gauss",)
