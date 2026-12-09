@@ -2160,6 +2160,8 @@ def _stock_audit_out(read: _StockAuditRead, r: Any, orden: str, dir: str) -> dic
 
 
 ROTACION_MAX_ITEMS = 500  # a Métricas ML page (50 by default) with room to spare
+# The longest valid list: that many ids of the product id's 10 digits (below 2**31), each with its comma.
+ROTACION_MAX_LENGTH = ROTACION_MAX_ITEMS * (len(str(2**31 - 1)) + 1)
 
 
 class RotacionProducto(BaseModel):
@@ -2194,7 +2196,7 @@ def _item_ids(item_ids: str) -> list[int]:
 
 @router.get("/rotacion", response_model=RotacionResponse)
 def get_rotacion(
-    item_ids: str = Query(..., max_length=8 * ROTACION_MAX_ITEMS, description="Comma-separated product ids"),
+    item_ids: str = Query(..., max_length=ROTACION_MAX_LENGTH, description="Comma-separated product ids"),
     user: Usuario = Depends(require_permiso(PERMISO_METRICAS)),
     db: Session = Depends(get_view_db),
 ) -> RotacionResponse:

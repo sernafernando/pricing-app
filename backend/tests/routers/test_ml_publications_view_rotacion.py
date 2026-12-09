@@ -81,3 +81,10 @@ class TestItemIds:
     def test_a_repeated_id_answers_once(self, client, mine) -> None:
         response = client.get(URL, headers=mine, params={"item_ids": "160,160"})
         assert [r["item_id"] for r in response.json()["rows"]] == [160]
+
+    def test_the_most_ids_of_the_largest_size_are_accepted(self, client, mine) -> None:
+        # 500 ids of 10 digits (the product id's range): the length cap must never refuse a valid list.
+        ids = ",".join(str(2_000_000_000 + i) for i in range(500))
+        response = client.get(URL, headers=mine, params={"item_ids": f"160,{ids[: ids.rindex(',')]}"})
+        assert response.status_code == 200, response.text
+        assert [r["item_id"] for r in response.json()["rows"]] == [160]
