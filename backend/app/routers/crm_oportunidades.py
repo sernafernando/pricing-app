@@ -22,12 +22,13 @@ from app.models.usuario import Usuario
 from app.services import crm_oportunidades as servicio
 from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_bandeja as bandeja
+from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.cliente_contacto import texto
 from app.services.permisos_service import PermisosService, verificar_permiso
 
 router = APIRouter(prefix="/crm", tags=["crm"])
 
-PERMISO = "crm.oportunidades"
+PERMISO = servicio.PERMISO
 PERMISO_EQUIPO = "crm.ver_equipo"
 PERMISO_ETAPAS = "crm.configurar_etapas"
 WHATSAPP_VER = "whatsapp.ver"
@@ -195,6 +196,16 @@ def _chats_legibles(db: Session, usuario: Usuario, chat_ids) -> set:
     return bandeja.legibles(db, ids, lector)
 
 
+def _alcance_clientes(db: Session, usuario: Usuario):
+    """The customers whose contact this user may see, as Métricas > Clientes (`visibilidad.alcance_vendedor`): None =
+    all, else their own GBP seller's; without a linked seller, none."""
+    permisos = PermisosService(db)
+    try:
+        return vis.alcance_vendedor(db, usuario, lambda codigo: permisos.tiene_permiso(usuario, codigo))
+    except vis.SinVendedor:
+        return ()
+
+
 def _out(f: servicio.Fila, legibles: set) -> OportunidadOut:
     o = f.oportunidad
     monto = Decimal(o.monto_estimado)
@@ -223,7 +234,7 @@ def _out(f: servicio.Fila, legibles: set) -> OportunidadOut:
 
 
 def _detalle(db: Session, f: servicio.Fila, usuario: Usuario) -> OportunidadDetalleOut:
-    contacto = servicio.contacto(db, f.oportunidad)
+    contacto = servicio.contacto(db, f.oportunidad, _alcance_clientes(db, usuario))
     legibles = _chats_legibles(db, usuario, [f.oportunidad.whatsapp_chat_id])
     return OportunidadDetalleOut(
         **_out(f, legibles).model_dump(),
@@ -346,8 +357,13 @@ def crear_oportunidad(
 ) -> OportunidadDetalleOut:
     equipo = _equipo(db, usuario)
     chat_id = datos.whatsapp_chat_id
-    if chat_id is not None and chat_id not in _chats_legibles(db, usuario, [chat_id]):
-        raise HTTPException(status_code=422, detail="Chat de WhatsApp no encontrado")
+    if chat_id is not None:
+        # Whoever links it and the seller who will work it must both read the chat (piconf pre-review N1). A seller
+        # who is not a user is the service's 422.
+        vendedor = db.get(Usuario, datos.usuario_id) if datos.usuario_id not in (None, usuario.id) else usuario
+        lectores = [usuario] if vendedor is None or vendedor is usuario else [usuario, vendedor]
+        if any(chat_id not in _chats_legibles(db, lector, [chat_id]) for lector in lectores):
+            raise HTTPException(status_code=422, detail="Chat de WhatsApp no encontrado")
     try:
         o = servicio.crear(db, datos.model_dump(), lector=usuario.id, equipo=equipo)
         db.commit()

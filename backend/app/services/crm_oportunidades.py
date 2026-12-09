@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, func, or_, select
@@ -19,15 +19,18 @@ from app.core.constants import BUSINESS_TIMEZONE
 from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad, CrmOportunidadHistorial
 from app.models.tb_customer import TBCustomer
 from app.models.usuario import Usuario
+from app.models.venta_fuera_pdf import VentaFueraOperacion
 from app.services import cliente_contacto
 from app.services.anura import contacto_cliente
 from app.services.cliente_contacto import COMP_ID
 from app.services.clientes_busqueda import condicion_busqueda
+from app.services.permisos_service import PermisosService
 
 E = CrmEtapa
 O = CrmOportunidad  # noqa: E741 -- the module's one table alias, like C/M/P elsewhere
 H = CrmOportunidadHistorial
 Cu = TBCustomer
+PERMISO = "crm.oportunidades"  # who has opportunities (the router's gate too)
 # A change of any of these writes a history row (the sheet's stage, probability, amount and next action).
 SEGUIDOS = (
     "etapa_id",
@@ -201,9 +204,13 @@ def _historial(db: Session, o: CrmOportunidad, quien: int) -> None:
 
 
 def _vendedor_activo(db: Session, usuario_id: int) -> None:
-    """Another seller must be a real, active user: a 422, never the foreign key's 500 (ecc2 pre-review)."""
-    if db.scalar(select(Usuario.id).where(Usuario.id == usuario_id, Usuario.activo.is_(True))) is None:
+    """Another seller must be a real, active user who may open opportunities: a 422, never the foreign key's 500
+    nor an opportunity its seller can never see (ecc2 and piconf pre-reviews)."""
+    usuario = db.scalar(select(Usuario).where(Usuario.id == usuario_id, Usuario.activo.is_(True)))
+    if usuario is None:
         raise OportunidadError(422, "El vendedor no existe o está inactivo")
+    if not PermisosService(db).tiene_permiso(usuario, PERMISO):
+        raise OportunidadError(422, f"El vendedor no tiene el permiso {PERMISO}")
 
 
 def crear(db: Session, datos: Dict, *, lector: int, equipo: bool) -> CrmOportunidad:
@@ -233,6 +240,8 @@ def _comparable(campo: str, valor):
 def editar(db: Session, oportunidad_id: int, cambios: Dict, *, lector: int, equipo: bool) -> CrmOportunidad:
     """A partial edit. A new stage without a typed probability takes the stage's default. Any change of a followed
     field writes one history row."""
+    # Two edits at once: the second waits, so the last history row is the row as it stays (piconf pre-review N4).
+    db.execute(select(O.id).where(O.id == oportunidad_id).with_for_update())
     o = fila(db, oportunidad_id, lector=lector, equipo=equipo).oportunidad
     if cambios.get("usuario_id") not in (None, o.usuario_id) and not equipo:
         raise OportunidadError(403, "Permiso requerido: crm.ver_equipo")
@@ -304,8 +313,23 @@ def vendedores(db: Session) -> List[Usuario]:
     )
 
 
-def contacto(db: Session, o: CrmOportunidad) -> contacto_cliente.ContactoCliente:
-    """The customer's last contact by call or WhatsApp (the customer panel's); none for a prospect."""
-    if o.cust_id is None:
+def cliente_en_alcance(db: Session, cust_id: int, alcance: Optional[Tuple[str, ...]]) -> bool:
+    """Whether the viewer may see customer `cust_id`'s contact: Métricas > Clientes' rule (metricas-vendedor-scope
+    S2). `alcance` is `visibilidad.alcance_vendedor`'s: None = every customer, else the seller names whose fuera
+    documents count (empty: none)."""
+    if alcance is None:
+        return True
+    if not alcance:
+        return False
+    propio = select(VentaFueraOperacion.id).where(
+        VentaFueraOperacion.cliente_codigo == str(cust_id), VentaFueraOperacion.vendedor.in_(alcance)
+    )
+    return db.scalar(propio.limit(1)) is not None
+
+
+def contacto(db: Session, o: CrmOportunidad, alcance: Optional[Tuple[str, ...]]) -> contacto_cliente.ContactoCliente:
+    """The customer's last contact by call or WhatsApp (the customer panel's); none for a prospect, and none for a
+    customer outside the viewer's scope: an opportunity on any customer never opens its calls (piconf pre-review S1)."""
+    if o.cust_id is None or not cliente_en_alcance(db, o.cust_id, alcance):
         return contacto_cliente.ContactoCliente()
     return contacto_cliente.contacto(db, o.cust_id, hoy=hoy())

@@ -35,7 +35,7 @@ class CrmEtapa(Base):
 
     id = Column(Integer, primary_key=True)
     nombre = Column(String(LARGO_ETAPA), nullable=False)
-    orden = Column(Integer, nullable=False, default=0)
+    orden = Column(Integer, nullable=False, default=0, server_default="0")
     probabilidad = Column(Integer, nullable=False)
     resultado = Column(String(10), nullable=False)
     activa = Column(Boolean, nullable=False, default=True, server_default=text("true"))

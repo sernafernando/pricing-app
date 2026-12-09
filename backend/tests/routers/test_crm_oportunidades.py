@@ -11,7 +11,9 @@ import pytest
 from app.core.security import get_password_hash
 from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad
 from app.models.tb_customer import TBCustomer
+from app.models.tb_salesman import TBSalesman
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
+from app.models.venta_fuera_pdf import VentaFueraOperacion
 from app.services import crm_oportunidades as servicio
 from app.services.anura.contacto_cliente import ContactoCliente
 from tests.conftest import TEST_PASSWORD
@@ -19,6 +21,7 @@ from tests.conftest import TEST_PASSWORD
 OPORTUNIDADES = "crm.oportunidades"
 EQUIPO = "crm.ver_equipo"
 CONFIGURAR = "crm.configurar_etapas"
+TODOS_VENDEDORES = "ventas_fuera.ver_todos_vendedores"
 ETAPAS = "/api/crm/etapas"
 LISTA = "/api/crm/oportunidades"
 UNA = "/api/crm/oportunidades/{}"
@@ -71,6 +74,35 @@ def _crear(client, headers, etapa_id: int, **campos) -> dict:
     r = client.post(LISTA, json={**cuerpo, **campos}, headers=headers)
     assert r.status_code == 201, r.text
     return r.json()
+
+
+def _contacto_conocido(monkeypatch) -> None:
+    visto = datetime(2026, 12, 5, 13, tzinfo=timezone.utc)
+    monkeypatch.setattr(
+        servicio.contacto_cliente,
+        "contacto",
+        lambda db, cust_id, hoy: ContactoCliente(
+            ultimo_contacto=visto, ultimo_contacto_canal="whatsapp", dias_sin_contacto=4
+        ),
+    )
+
+
+def _documento(vendedor: str, cliente_codigo: str, numero: int) -> VentaFueraOperacion:
+    """A fuera document of `vendedor` to customer `cliente_codigo`, with the required columns only."""
+    return VentaFueraOperacion(
+        empresa="GAUSS",
+        vendedor=vendedor,
+        cliente="CLIENTE QUINIENTOS",
+        cliente_codigo=cliente_codigo,
+        tipo="FC",
+        letra="A",
+        punto_venta=1,
+        numero=numero,
+        fecha=date(2026, 11, 2),
+        importe=100,
+        saldo=0,
+        total_lineas=100,
+    )
 
 
 def _ajena(db, rol_ventas, etapa_id: int) -> CrmOportunidad:
@@ -234,8 +266,18 @@ class TestReasignar:
             r = client.put(UNA.format(creada["id"]), json={"usuario_id": usuario_id}, headers=admin_auth_headers)
             assert r.status_code == 422, usuario_id
 
+    def test_a_seller_without_the_crm_permission_is_422(self, client, db, admin_auth_headers, rol_ventas, jefe, etapas):
+        # piconf pre-review S2: the opportunity would be someone's who can never open it.
+        sin_crm = _usuario(db, rol_ventas, "Sin")
+        cuerpo = {"empresa": "E", "segmento": "CF", "monto_estimado": 1, "etapa_id": etapas["cotizado"]}
+        r = client.post(LISTA, json={**cuerpo, "usuario_id": sin_crm.id}, headers=admin_auth_headers)
+        assert r.status_code == 422
+        creada = _crear(client, admin_auth_headers, etapas["cotizado"])
+        r = client.put(UNA.format(creada["id"]), json={"usuario_id": sin_crm.id}, headers=admin_auth_headers)
+        assert r.status_code == 422
+
     def test_a_new_seller_or_customer_is_a_history_row(
-        self, client, db, admin_auth_headers, admin_user, rol_ventas, jefe, etapas
+        self, client, db, admin_auth_headers, admin_user, rol_ventas, vendedor, jefe, etapas
     ):
         otro = _usuario(db, rol_ventas, "Carla")
         creada = _crear(client, admin_auth_headers, etapas["cotizado"])
@@ -295,15 +337,11 @@ class TestListado:
         assert ids(mes="2026-11") == [ganada["id"]]
         assert client.get(LISTA, params={"mes": "2026-13"}, headers=auth_headers).status_code == 422
 
-    def test_the_detail_brings_the_customers_last_contact(self, client, auth_headers, vendedor, etapas, monkeypatch):
-        visto = datetime(2026, 12, 5, 13, tzinfo=timezone.utc)
-        monkeypatch.setattr(
-            servicio.contacto_cliente,
-            "contacto",
-            lambda db, cust_id, hoy: ContactoCliente(
-                ultimo_contacto=visto, ultimo_contacto_canal="whatsapp", dias_sin_contacto=4
-            ),
-        )
+    def test_the_detail_brings_the_customers_last_contact(
+        self, client, auth_headers, rol_ventas, grant_permiso, vendedor, etapas, monkeypatch
+    ):
+        _contacto_conocido(monkeypatch)
+        grant_permiso(rol_ventas, TODOS_VENDEDORES)
         con_cliente = _crear(client, auth_headers, etapas["cotizado"], cust_id=500, empresa=None)
         detalle = client.get(UNA.format(con_cliente["id"]), headers=auth_headers).json()
         assert (detalle["ultimo_contacto_canal"], detalle["dias_sin_contacto"]) == ("whatsapp", 4)
@@ -311,6 +349,30 @@ class TestListado:
             UNA.format(_crear(client, auth_headers, etapas["cotizado"])["id"]), headers=auth_headers
         )
         assert sin_cliente.json()["ultimo_contacto"] is None
+
+    def test_the_last_contact_follows_the_clientes_view_scope(
+        self, client, db, auth_headers, active_user, vendedor, etapas, monkeypatch
+    ):
+        """piconf pre-review S1: an opportunity on any customer must not reveal that customer's calls and WhatsApp
+        contact. Same rule as Métricas > Clientes (metricas-vendedor-scope S2): every customer with
+        `ventas_fuera.ver_todos_vendedores`, else only the customers among the seller's own fuera documents."""
+        _contacto_conocido(monkeypatch)
+        creada = _crear(client, auth_headers, etapas["cotizado"], cust_id=500, empresa=None)
+        url = UNA.format(creada["id"])
+
+        def contacto() -> tuple:
+            d = client.get(url, headers=auth_headers).json()
+            return d["ultimo_contacto"], d["ultimo_contacto_canal"], d["dias_sin_contacto"]
+
+        assert contacto() == (None, None, None)  # no linked GBP seller: no customer is theirs
+        active_user.sm_id = 7
+        db.add(TBSalesman(comp_id=1, sm_id=7, sm_name="LUCAS GOMEZ"))
+        db.add(_documento("Otra Persona", "500", 1))
+        db.flush()
+        assert contacto() == (None, None, None)  # customer 500 bought, but from someone else
+        db.add(_documento("Lucas Gomez", "500", 2))
+        db.flush()
+        assert contacto()[1:] == ("whatsapp", 4)
 
 
 class TestSelectores:

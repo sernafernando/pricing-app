@@ -50,6 +50,20 @@ def test_a_chat_the_seller_cannot_read_is_422(client, auth_headers, vendedor, et
         assert r.status_code == 422, chat_id
 
 
+def test_the_chat_is_checked_against_the_opportunitys_seller(
+    client, admin_auth_headers, auth_headers, active_user, vendedor, etapas, bandeja, solo_ver, rol_admin, grant_permiso
+):
+    """piconf pre-review N1: a manager reading every line cannot hand a seller a chat that seller cannot open."""
+    for codigo in ("crm.oportunidades", "crm.ver_equipo", "whatsapp.ver", "whatsapp.ver_todas_lineas"):
+        grant_permiso(rol_admin, codigo)
+    de_beto = bandeja["de_beto"].id
+    para_otro = _cuerpo(etapas, whatsapp_chat_id=de_beto, usuario_id=active_user.id)
+    assert client.post(LISTA, json=para_otro, headers=admin_auth_headers).status_code == 422
+    propia = client.post(LISTA, json=_cuerpo(etapas, whatsapp_chat_id=de_beto), headers=admin_auth_headers)
+    assert propia.status_code == 201, propia.text
+    assert propia.json()["whatsapp_chat_id"] == de_beto
+
+
 def test_without_whatsapp_access_no_chat_can_be_the_origin(client, auth_headers, vendedor, etapas, bandeja):
     r = client.post(LISTA, json=_cuerpo(etapas, whatsapp_chat_id=bandeja["gbp"].id), headers=auth_headers)
     assert r.status_code == 422
