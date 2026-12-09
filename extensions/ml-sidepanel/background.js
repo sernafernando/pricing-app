@@ -27,6 +27,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     if (sender.id !== chrome.runtime.id || !inOurPage || !ALLOWED.test(sender.url || '') || !fromPage) return;
     if (msg.type === 'ml-catalog-sellers-unreadable') {
       notify(UNREADABLE_NOTICE);
+      if (msg.diagnostic?.catalog_product_id === fromPage) sendDiagnosticToPricing(msg.diagnostic);
     } else if (msg.catalogId === fromPage && Array.isArray(msg.competitors)) {
       saveInPricing(fromPage, msg.competitors);
     }
@@ -118,6 +119,21 @@ const UNREADABLE_NOTICE =
 
 function notify(text, kind = 'warning') {
   chrome.storage.session.set({ notice: { text, kind, at: Date.now() } });
+}
+
+// A sellers list that could not be read: its parse_failed diagnostic (the page's shape, no seller data) goes to the
+// most recently used Pricing tab, which logs it in the backend (#2411). Quiet when no Pricing tab takes it.
+async function sendDiagnosticToPricing(diagnostic) {
+  const tabs = await chrome.tabs.query({ url: PRICING_TABS });
+  tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+  for (const tab of tabs) {
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: 'ml-catalog-parse-failed', diagnostic }, { frameId: 0 });
+      return;
+    } catch {
+      // Opened before the extension was (re)loaded: no content script there.
+    }
+  }
 }
 
 async function saveInPricing(catalogId, competitors) {
