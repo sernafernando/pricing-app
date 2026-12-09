@@ -9,6 +9,7 @@ only that WAHA did not answer, never the URL, the key or a body."""
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Callable, List, Optional
@@ -25,8 +26,9 @@ from app.workers.handlers.whatsapp_reconcile import WEBHOOK_FALLBACK
 
 SIN_CONFIGURAR = "WAHA no está configurado en este servidor"
 SIN_RESPUESTA = "WAHA no respondió"
-# One status read per line: a WAHA that hangs must not hold the panel.
+# One status read per line: a WAHA that hangs must not hold the panel (and every read together within TOTAL_WAHA).
 TIMEOUT_WAHA = 5.0
+TOTAL_WAHA = 15.0
 
 
 @dataclass
@@ -79,10 +81,18 @@ def _estados_waha(phones: List[WhatsappPhone], cliente: Callable[[], Any]) -> di
     waha = cliente()
     try:
         estados = {}
+        limite = time.monotonic() + TOTAL_WAHA
+        colgado = False
         for p in phones:
+            # A WAHA that does not answer at all (a network error, each after its timeout) or the total budget spent:
+            # the remaining lines are not asked, so a hung WAHA costs one timeout, not one per line.
+            if colgado or time.monotonic() >= limite:
+                estados[p.id] = EstadoWaha(None, SIN_RESPUESTA)
+                continue
             try:
                 estados[p.id] = EstadoWaha(waha.session_status(p.session), None)
-            except WahaError:
+            except WahaError as error:
+                colgado = error.status is None
                 estados[p.id] = EstadoWaha(None, SIN_RESPUESTA)
         return estados
     finally:
@@ -92,19 +102,19 @@ def _estados_waha(phones: List[WhatsappPhone], cliente: Callable[[], Any]) -> di
 
 
 def lineas(db: Session) -> List[EstadoLinea]:
-    """Every line but the WAHA test session, by id. Three queries plus one WAHA GET per line."""
+    """Every line but the WAHA test session, by id. Three queries plus at most one WAHA GET per line (none after the
+    first network error, none past TOTAL_WAHA)."""
     ahora = _ahora()
     phones = list(
         db.scalars(
             select(WhatsappPhone).where(func.lower(WhatsappPhone.session) != SESION_PRUEBA).order_by(WhatsappPhone.id)
         )
     )
+    # One index probe per line (phone_id, ts DESC LIMIT 1), never a scan of every message of the line.
+    M = WhatsappMessage
+    ultimo = select(M.ts).where(M.phone_id == WhatsappPhone.id).order_by(M.ts.desc()).limit(1).scalar_subquery()
     ultimos = dict(
-        db.execute(
-            select(WhatsappMessage.phone_id, func.max(WhatsappMessage.ts))
-            .where(WhatsappMessage.phone_id.in_([p.id for p in phones]))
-            .group_by(WhatsappMessage.phone_id)
-        ).all()
+        db.execute(select(WhatsappPhone.id, ultimo).where(WhatsappPhone.id.in_([p.id for p in phones]))).all()
     )
     sm_ids = {p.sm_id for p in phones if p.sm_id is not None}
     vendedores = dict(

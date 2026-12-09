@@ -23,15 +23,16 @@ MIN = timedelta(minutes=1)
 
 
 class _Waha:
-    """WAHA's read-only client: the session status of each line; one session does not answer."""
+    """WAHA's read-only client: the session status of each line. `falla`: a session WAHA answers with an error for
+    (`red=False`, e.g. a 500) or that never answers at all (`red=True`: a network error, as when WAHA hangs)."""
 
-    def __init__(self, estados: dict[str, str | None], falla: str | None = None) -> None:
-        self.estados, self.falla, self.pedidos, self.cerrado = estados, falla, [], False
+    def __init__(self, estados: dict[str, str | None], falla: str | None = None, red: bool = False) -> None:
+        self.estados, self.falla, self.red, self.pedidos, self.cerrado = estados, falla, red, [], False
 
     def session_status(self, session: str):
         self.pedidos.append(session)
         if session == self.falla:
-            raise WahaError("session", kind="ConnectTimeout")
+            raise WahaError("session", kind="ConnectTimeout") if self.red else WahaError("session", status=500)
         return self.estados.get(session)
 
     def close(self) -> None:
@@ -152,3 +153,35 @@ def test_the_panel_uses_the_read_only_client_which_only_gets_the_session():
     assert cliente.session_status("Ventas_Prueba") == "WORKING"
     assert pedidos == [("GET", "/api/sessions/Ventas_Prueba")]
     assert not hasattr(cliente, "send_text")
+
+
+def test_a_waha_that_does_not_answer_is_asked_once_not_once_per_line(client, auth_headers, lineas, config):
+    """A hung WAHA (a network error, each one after its timeout) must not hold the panel for N x the timeout: after
+    the first one the other lines are not asked."""
+    lineas.falla, lineas.red = "Ventas_Prueba", True
+
+    lineas_ = _por_sesion(client.get(URL, headers=auth_headers))
+
+    assert lineas.pedidos == ["Ventas_Prueba"] and lineas.cerrado
+    assert {x["waha"]["error"] for x in lineas_.values()} == {"WAHA no respondió"}
+    assert [x["sondeo"] for x in lineas_.values()] == ["webhook", "cada_5_min", "apagada"]  # the rest still shows
+
+
+def test_reading_the_panel_changes_nothing_in_the_lines(client, auth_headers, db, lineas, config):
+    columnas = ("active", "webhook_last_at", "last_reconciled_at", "reconciled_until", "status")
+    antes = [tuple(getattr(p, c) for c in columnas) for p in db.query(WhatsappPhone).order_by(WhatsappPhone.id)]
+
+    assert client.get(URL, headers=auth_headers).status_code == 200
+
+    db.expire_all()
+    assert [tuple(getattr(p, c) for c in columnas) for p in db.query(WhatsappPhone).order_by(WhatsappPhone.id)] == antes
+
+
+@pytest.mark.parametrize("raro", [{"nombre": "WORKING"}, 1, ["WORKING"]])
+def test_a_status_that_is_not_text_is_read_as_unknown(raro):
+    def responder(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"name": "Ventas_Prueba", "status": raro})
+
+    cliente = WahaClient("http://waha.test", "clave-de-prueba", transport=httpx.MockTransport(responder))
+
+    assert cliente.session_status("Ventas_Prueba") is None
