@@ -43,10 +43,6 @@
   box-shadow: inset 0 -1px 0 var(--ventas-divider);
   white-space: nowrap;
   text-align: left;
-  /* The table is as wide as its columns: a column at its minimum ends where the table ends, so its label is cut
-     with "…" inside the cell instead of running into the empty room on the right. The resize grip sits inside. */
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .table thead .groupRow th {
@@ -61,6 +57,14 @@
   border-left: 1px solid var(--ventas-divider);
 }
 
+/* The table is as wide as its columns: a group narrower than its label cuts it with "…" in this span (the title
+   says it whole), never in the cell, so a label that fits is never cut and nothing runs past the table's edge. */
+.groupLabel {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Beats `.table thead th { top: 0 }` so the leaf row pins under the group row. */
 .table thead .leafRow th {
   top: var(--table-shell-group-height);
@@ -69,6 +73,21 @@
   font-size: 10px;
   color: var(--cf-text-secondary);
   background: var(--metricas-subhead-bg);
+  /* A column at its minimum ends where the table ends: what the label span below cannot cut stays in the cell. */
+  overflow: hidden;
+}
+
+/* A header's label: cut with "…" when its column is narrower than it (the cell's title says it whole). */
+.headLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The plain (unsortable) label is a block of its cell: the "…" needs a box to cut at. */
+.leafRow th > .headLabel {
+  display: block;
 }
 
 .sortButton {
@@ -81,17 +100,18 @@
   border: none;
   cursor: pointer;
   white-space: nowrap;
+  /* The label shrinks inside it (and is cut with "…"), the arrow never. */
+  display: inline-flex;
+  align-items: center;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
   vertical-align: bottom;
 }
 
-/* The active sort's arrow: inline with the label, never on its own line. */
+/* The active sort's arrow: on the label's line, whole even when the label is cut. */
 .sortArrow {
+  flex: none;
   margin-left: 3px;
-  vertical-align: -1px;
-  flex-shrink: 0;
 }
 
 .sortButton:hover {
