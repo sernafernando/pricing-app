@@ -321,6 +321,9 @@ from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 # Anura call history (anura-etapa1); registered for the same reason.
 from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
 
+# CRM pipeline: stages, opportunities and their history (crm-d4 D4b); registered for the same reason.
+from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad, CrmOportunidadHistorial
+
 __all__ = [
     "ProductoERP",
     "ProductoPricing",
@@ -648,4 +651,7 @@ __all__ = [
     "AnuraCredencial",
     "AnuraLlamada",
     "AnuraSyncEstado",
+    "CrmEtapa",
+    "CrmOportunidad",
+    "CrmOportunidadHistorial",
 ]

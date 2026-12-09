@@ -436,6 +436,30 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Reparaciones: eventos",
         "Events of the Publicaciones ML data repair.",
     ),
+    # CRM pipeline
+    ToolSpec(
+        "crm_etapas",
+        "/api/crm/etapas",
+        "CRM: etapas del pipeline",
+        "The pipeline's stages in funnel order: name, default probability %, result (abierta, ganada or perdida) "
+        "and whether they are active.",
+    ),
+    ToolSpec(
+        "crm_oportunidades",
+        "/api/crm/oportunidades",
+        "CRM: oportunidades",
+        "The pipeline's opportunities (the caller's own; every seller's with crm.ver_equipo), filtered by seller "
+        "`usuario_id`, stage `etapa_id`, `resultado`, month of creation `mes` (YYYY-MM) or customer `cust_id`: "
+        "customer or company, segment, category, estimated amount ARS, probability, weighted amount, stage, next "
+        "action and its date. Overdue next actions first.",
+    ),
+    ToolSpec(
+        "crm_oportunidad",
+        "/api/crm/oportunidades/{oportunidad_id}",
+        "CRM: una oportunidad",
+        "One opportunity with its history of stage, probability, amount and next-action changes (newest first) and "
+        "the customer's last contact by call or WhatsApp.",
+    ),
     # Helpers
     ToolSpec(
         "pms",

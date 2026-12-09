@@ -1,0 +1,311 @@
+"""CRM D4b pipeline (handoffs/crm-d4-plan.md §8), replacing Daniela's CRM_PIPELINE sheet.
+
+`crm.configurar_etapas` edits the stages (each with a default probability and a result); `crm.oportunidades` loads and
+reads your own opportunities; `crm.ver_equipo` reads and edits every seller's. Weighted amount and estado are derived
+from the amount, the probability and the stage."""
+
+from __future__ import annotations
+
+import re
+from datetime import date, datetime
+from decimal import Decimal
+from typing import List, Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.api.deps import require_algun_permiso, require_permiso
+from app.core.database import get_db
+from app.models.crm_oportunidades import LARGO_CATEGORIA, LARGO_EMPRESA, LARGO_ETAPA
+from app.models.usuario import Usuario
+from app.services import crm_oportunidades as servicio
+from app.services.permisos_service import PermisosService
+
+router = APIRouter(prefix="/crm", tags=["crm"])
+
+PERMISO = "crm.oportunidades"
+PERMISO_EQUIPO = "crm.ver_equipo"
+PERMISO_ETAPAS = "crm.configurar_etapas"
+LARGO_OBSERVACIONES = 2000
+LARGO_ACCION = 500
+MES = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+Resultado = Literal["abierta", "ganada", "perdida"]
+Segmento = Literal["CF", "CORPO"]
+Probabilidad = Field(ge=0, le=100)
+Monto = Field(ge=0, le=Decimal("99999999999999.99"), max_digits=16, decimal_places=2)
+Id = Field(ge=1, le=2**31 - 1)
+
+
+class EtapaIn(BaseModel):
+    nombre: str = Field(min_length=1, max_length=LARGO_ETAPA)
+    orden: int = Field(0, ge=0, le=10_000)
+    probabilidad: int = Probabilidad
+    resultado: Resultado
+    activa: bool = True
+
+
+class EtapaCambio(BaseModel):
+    nombre: Optional[str] = Field(None, min_length=1, max_length=LARGO_ETAPA)
+    orden: Optional[int] = Field(None, ge=0, le=10_000)
+    probabilidad: Optional[int] = Field(None, ge=0, le=100)
+    resultado: Optional[Resultado] = None
+    activa: Optional[bool] = None
+
+
+class EtapaOut(BaseModel):
+    id: int
+    nombre: str
+    orden: int
+    probabilidad: int
+    resultado: Resultado
+    activa: bool
+
+    model_config = {"from_attributes": True}
+
+
+class OportunidadIn(BaseModel):
+    """`cust_id` (a GBP customer) or `empresa` (a prospect); `probabilidad` left out = the stage's default;
+    `usuario_id` left out = yourself (another seller needs `crm.ver_equipo`)."""
+
+    usuario_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
+    cust_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
+    empresa: Optional[str] = Field(None, max_length=LARGO_EMPRESA)
+    segmento: Segmento
+    categoria: Optional[str] = Field(None, max_length=LARGO_CATEGORIA)
+    monto_estimado: Decimal = Monto
+    probabilidad: Optional[int] = Field(None, ge=0, le=100)
+    etapa_id: int = Id
+    proxima_accion: Optional[str] = Field(None, max_length=LARGO_ACCION)
+    fecha_proxima_accion: Optional[date] = None
+    observaciones: Optional[str] = Field(None, max_length=LARGO_OBSERVACIONES)
+
+
+class OportunidadCambio(BaseModel):
+    """Only the fields sent change. A new `etapa_id` without `probabilidad` takes the stage's default."""
+
+    usuario_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
+    cust_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
+    empresa: Optional[str] = Field(None, max_length=LARGO_EMPRESA)
+    segmento: Optional[Segmento] = None
+    categoria: Optional[str] = Field(None, max_length=LARGO_CATEGORIA)
+    monto_estimado: Optional[Decimal] = Field(
+        None, ge=0, le=Decimal("99999999999999.99"), max_digits=16, decimal_places=2
+    )
+    probabilidad: Optional[int] = Field(None, ge=0, le=100)
+    etapa_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
+    proxima_accion: Optional[str] = Field(None, max_length=LARGO_ACCION)
+    fecha_proxima_accion: Optional[date] = None
+    observaciones: Optional[str] = Field(None, max_length=LARGO_OBSERVACIONES)
+
+
+class OportunidadOut(BaseModel):
+    id: int
+    usuario_id: int
+    vendedor: Optional[str] = None
+    cust_id: Optional[int] = None
+    cliente: Optional[str] = None
+    empresa: Optional[str] = None
+    segmento: Segmento
+    categoria: Optional[str] = None
+    monto_estimado: float
+    probabilidad: int
+    monto_ponderado: float
+    etapa_id: int
+    etapa: str
+    estado: Resultado
+    proxima_accion: Optional[str] = None
+    fecha_proxima_accion: Optional[date] = None
+    observaciones: Optional[str] = None
+    creado_at: datetime
+    actualizado_at: datetime
+
+
+class CambioOut(BaseModel):
+    etapa: str
+    probabilidad: int
+    monto_estimado: float
+    proxima_accion: Optional[str] = None
+    fecha_proxima_accion: Optional[date] = None
+    usuario_id: Optional[int] = None
+    creado_at: datetime
+
+
+class OportunidadDetalleOut(OportunidadOut):
+    historial: List[CambioOut]
+    ultimo_contacto: Optional[datetime] = None
+    ultimo_contacto_canal: Optional[str] = None
+    dias_sin_contacto: Optional[int] = None
+
+
+class EtapasOut(BaseModel):
+    etapas: List[EtapaOut]
+
+
+class OportunidadesOut(BaseModel):
+    items: List[OportunidadOut]
+
+
+def _rechazo(error: servicio.OportunidadError) -> HTTPException:
+    return HTTPException(status_code=error.status, detail=str(error))
+
+
+def _equipo(db: Session, usuario: Usuario) -> bool:
+    return PermisosService(db).tiene_permiso(usuario, PERMISO_EQUIPO)
+
+
+def _out(f: servicio.Fila) -> OportunidadOut:
+    o = f.oportunidad
+    monto = Decimal(o.monto_estimado)
+    return OportunidadOut(
+        id=o.id,
+        usuario_id=o.usuario_id,
+        vendedor=f.vendedor,
+        cust_id=o.cust_id,
+        cliente=f.cliente,
+        empresa=o.empresa,
+        segmento=o.segmento,
+        categoria=o.categoria,
+        monto_estimado=float(monto),
+        probabilidad=o.probabilidad,
+        monto_ponderado=float((monto * o.probabilidad / 100).quantize(Decimal("0.01"))),
+        etapa_id=o.etapa_id,
+        etapa=f.etapa,
+        estado=f.resultado,
+        proxima_accion=o.proxima_accion,
+        fecha_proxima_accion=o.fecha_proxima_accion,
+        observaciones=o.observaciones,
+        creado_at=o.creado_at,
+        actualizado_at=o.actualizado_at,
+    )
+
+
+def _detalle(db: Session, f: servicio.Fila) -> OportunidadDetalleOut:
+    contacto = servicio.contacto(db, f.oportunidad)
+    return OportunidadDetalleOut(
+        **_out(f).model_dump(),
+        historial=[
+            CambioOut(**{**c.__dict__, "monto_estimado": float(c.monto_estimado)})
+            for c in servicio.historial(db, f.oportunidad.id)
+        ],
+        ultimo_contacto=contacto.ultimo_contacto,
+        ultimo_contacto_canal=contacto.ultimo_contacto_canal,
+        dias_sin_contacto=contacto.dias_sin_contacto,
+    )
+
+
+# --- stages -----------------------------------------------------------------------------------------------------
+
+
+@router.get("/etapas", response_model=EtapasOut)
+def listar_etapas(
+    _usuario: Usuario = Depends(require_algun_permiso([PERMISO, PERMISO_ETAPAS])),
+    db: Session = Depends(get_db),
+) -> EtapasOut:
+    """The pipeline's stages in funnel order, inactive ones included (opportunities may still be in them)."""
+    return EtapasOut(etapas=[EtapaOut.model_validate(e) for e in servicio.etapas(db)])
+
+
+@router.post("/etapas", response_model=EtapaOut, status_code=201)
+def crear_etapa(
+    datos: EtapaIn,
+    _usuario: Usuario = Depends(require_permiso(PERMISO_ETAPAS)),
+    db: Session = Depends(get_db),
+) -> EtapaOut:
+    try:
+        etapa = servicio.crear_etapa(db, datos.model_dump())
+    except servicio.OportunidadError as error:
+        raise _rechazo(error) from error
+    db.commit()
+    return EtapaOut.model_validate(etapa)
+
+
+@router.put("/etapas/{etapa_id}", response_model=EtapaOut)
+def editar_etapa(
+    etapa_id: int,
+    datos: EtapaCambio,
+    _usuario: Usuario = Depends(require_permiso(PERMISO_ETAPAS)),
+    db: Session = Depends(get_db),
+) -> EtapaOut:
+    """Edit a stage; there is no delete (deactivate it). A new default probability applies only to the opportunities
+    that enter the stage from now on."""
+    cambios = {k: v for k, v in datos.model_dump(exclude_unset=True).items() if v is not None}
+    try:
+        etapa = servicio.editar_etapa(db, etapa_id, cambios)
+    except servicio.OportunidadError as error:
+        raise _rechazo(error) from error
+    db.commit()
+    return EtapaOut.model_validate(etapa)
+
+
+# --- opportunities ----------------------------------------------------------------------------------------------
+
+
+@router.get("/oportunidades", response_model=OportunidadesOut)
+def listar_oportunidades(
+    usuario_id: Optional[int] = Query(None, ge=1, le=2**31 - 1, description="Vendedor (requiere crm.ver_equipo)"),
+    etapa_id: Optional[int] = Query(None, ge=1, le=2**31 - 1),
+    resultado: Optional[Resultado] = Query(None, description="abierta, ganada o perdida"),
+    mes: Optional[str] = Query(None, description="Mes de alta, AAAA-MM"),
+    cust_id: Optional[int] = Query(None, ge=1, le=2**31 - 1),
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> OportunidadesOut:
+    """Your opportunities (every seller's with crm.ver_equipo), next action first: overdue on top, then the ones
+    without a date, newest first."""
+    if mes is not None and not MES.match(mes):
+        raise HTTPException(status_code=422, detail="`mes` es AAAA-MM")
+    if not _equipo(db, usuario):
+        if usuario_id is not None and usuario_id != usuario.id:
+            raise HTTPException(status_code=403, detail=f"Permiso requerido: {PERMISO_EQUIPO}")
+        usuario_id = usuario.id
+    filas = servicio.listar(db, usuario_id=usuario_id, etapa_id=etapa_id, resultado=resultado, mes=mes, cust_id=cust_id)
+    return OportunidadesOut(items=[_out(f) for f in filas])
+
+
+@router.post("/oportunidades", response_model=OportunidadDetalleOut, status_code=201)
+def crear_oportunidad(
+    datos: OportunidadIn,
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> OportunidadDetalleOut:
+    equipo = _equipo(db, usuario)
+    try:
+        o = servicio.crear(db, datos.model_dump(), lector=usuario.id, equipo=equipo)
+        db.commit()
+        return _detalle(db, servicio.fila(db, o.id, lector=usuario.id, equipo=True))
+    except servicio.OportunidadError as error:
+        db.rollback()
+        raise _rechazo(error) from error
+
+
+@router.get("/oportunidades/{oportunidad_id}", response_model=OportunidadDetalleOut)
+def ver_oportunidad(
+    oportunidad_id: int,
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> OportunidadDetalleOut:
+    """One opportunity with its history (newest first) and the customer's last contact by call or WhatsApp."""
+    try:
+        f = servicio.fila(db, oportunidad_id, lector=usuario.id, equipo=_equipo(db, usuario))
+    except servicio.OportunidadError as error:
+        raise _rechazo(error) from error
+    return _detalle(db, f)
+
+
+@router.put("/oportunidades/{oportunidad_id}", response_model=OportunidadDetalleOut)
+def editar_oportunidad(
+    oportunidad_id: int,
+    datos: OportunidadCambio,
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> OportunidadDetalleOut:
+    equipo = _equipo(db, usuario)
+    try:
+        servicio.editar(db, oportunidad_id, datos.model_dump(exclude_unset=True), lector=usuario.id, equipo=equipo)
+        db.commit()
+        return _detalle(db, servicio.fila(db, oportunidad_id, lector=usuario.id, equipo=True))
+    except servicio.OportunidadError as error:
+        db.rollback()
+        raise _rechazo(error) from error

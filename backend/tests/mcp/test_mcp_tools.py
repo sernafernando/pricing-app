@@ -47,6 +47,8 @@ def recorder(monkeypatch):
         ("ventas_por_fuera", {}, "ventas_fuera.ver_metricas_pdf"),
         ("pubml_stock_audit", {}, "ml_publicaciones.ver_auditoria_stock"),
         ("pubml_rotacion", {"item_ids": "1,2"}, "ml_metricas.ver"),
+        ("crm_oportunidades", {}, "crm.oportunidades"),
+        ("crm_oportunidad", {"oportunidad_id": 1}, "crm.oportunidades"),
         ("mercado_buscar", {"titulo": "hex s"}, "nubimetrics.ver"),
         ("mercado_producto", {"titulo": "hex s", "ean": "4752224009753"}, "nubimetrics.ver"),
     ],
@@ -135,6 +137,14 @@ def test_the_in_process_call_runs_as_the_connected_user(mcp_client, mcp_user, re
         ),
         ("producto_detalle", {"item_id": 55}, "/api/productos/55/detalle", {}),
         ("promos_item", {"mla_id": "MLA77"}, "/api/promociones/item/MLA77", {}),
+        ("crm_etapas", {}, "/api/crm/etapas", {}),
+        (
+            "crm_oportunidades",
+            {"mes": "2026-12", "etapa_id": 2},
+            "/api/crm/oportunidades",
+            {"mes": "2026-12", "etapa_id": 2},
+        ),
+        ("crm_oportunidad", {"oportunidad_id": 7}, "/api/crm/oportunidades/7", {}),
     ],
 )
 def test_each_tool_calls_its_app_endpoint(mcp_client, mcp_user, recorder, tool, arguments, path, params):
