@@ -25,7 +25,7 @@ COLORES = ("rojo", "naranja", "amarillo", "verde", "azul", "violeta", "gris")
 DEFAULTS = (("Urgente", "rojo"), ("Para cotizar", "amarillo"), ("Seguimiento", "azul"), ("Postventa", "violeta"))
 PERMISO = {
     "codigo": "whatsapp.etiquetas_globales",
-    "nombre": "Crear etiquetas globales de WhatsApp",
+    "nombre": "Etiquetas globales de WhatsApp",
     "descripcion": "Crear, cambiar y borrar las etiquetas de WhatsApp que ve todo el equipo. Las etiquetas personales "
     "las crea cualquiera con acceso a WhatsApp.",
     "orden": 92,
