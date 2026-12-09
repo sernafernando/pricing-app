@@ -52,7 +52,7 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 
 1. Escribir en la caja de abajo de la conversación.
 2. **Enviar** (el botón azul). En la computadora también con **Enter**; **Shift+Enter** agrega una línea. En el celular, Enter agrega una línea y se envía con el botón.
-3. Debajo de la caja se ve **Enviando…** y después **Enviado**, y el mensaje aparece en la conversación.
+3. Debajo de la caja se ve **Enviando…** y después **Enviado**, y el mensaje aparece en la conversación. Mientras se envía, la caja no se puede editar. A veces dice **Enviado. Aparece en el chat en unos minutos.**: el cliente ya lo recibió y la copia llega a Pricing un rato después.
 
 **Citar un mensaje**: pasar el mouse sobre el mensaje (en el celular, el botón ya se ve) y tocar la flecha **Citar este mensaje**. La cita aparece arriba de la caja y se quita con la **X**.
 
