@@ -257,6 +257,7 @@ UI_FILTERS: dict[str, ToolFilters] = {
     "metricas_board_clientes": ToolFilters(
         "Métricas › Por fuera › Vista Clientes", METRICAS_COMMON + (("Mis clientes", "mios"),), has_tienda=True
     ),
+    "metricas_board_marcas": ToolFilters("Métricas › Por fuera › Vista Marcas", METRICAS_COMMON, has_tienda=True),
     "metricas_board_cliente_compras": ToolFilters(
         "Métricas › Por fuera › Vista Clientes › ficha del cliente",
         METRICAS_COMMON + (("Cliente", "cliente"),),

@@ -352,6 +352,14 @@ CATALOG: tuple[ToolSpec, ...] = (
         "mirror; cost, Total Gauss and markup only with the por fuera profit view.",
     ),
     ToolSpec(
+        "metricas_board_marcas",
+        "/api/ml-metricas/board/marcas",
+        "Métricas: marcas por fuera",
+        "Ventas por fuera by brand under the board's filters (ranking por marcas): units and sales net of returns, "
+        "returns, purchases, customers who bought it, last sale, change vs the previous period and its top customers; "
+        "cost, Total Gauss and markup only with the por fuera profit view.",
+    ),
+    ToolSpec(
         "metricas_board_cliente_compras",
         "/api/ml-metricas/board/clientes/compras",
         "Métricas: compras de un cliente por fuera",
