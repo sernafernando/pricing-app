@@ -169,6 +169,6 @@ def test_every_route_gated_by_canal_also_validates_canal() -> None:
     rutas = [r for r in router.routes if isinstance(r, APIRoute)]
     con_gate = [r.path for r in rutas if require_ver in _dependencias(r.dependant)]
     # board, export, envios, group-nodes, publications, vendedores, clientes and a customer's compras
-    # (vpf-vendedores-multi), a customer's calls (anura-etapa1) and marcas (metricas-fuera-ranking-marcas).
-    assert len(con_gate) == 11, con_gate  # + the recording of a customer call (anura stage 2)
+    # (vpf-vendedores-multi), and a customer's calls (anura-etapa1).
+    assert len(con_gate) == 10, con_gate  # + the recording of a customer call (anura stage 2)
     assert [r.path for r in rutas if r.path in con_gate and board_filter not in _dependencias(r.dependant)] == []
