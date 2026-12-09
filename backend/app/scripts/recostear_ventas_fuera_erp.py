@@ -12,8 +12,8 @@ sell out are recomputed. Owner L3: "ask me with the impact before doing it".
     python -m app.scripts.recostear_ventas_fuera_erp --descuentos [--aplicar --backup ...]
     python -m app.scripts.recostear_ventas_fuera_erp --restaurar /root/backup_vpf_costo.json
 
-`--descuentos` narrows it to the lines of the Tienda Nube payment discount items (`ventas.DESCUENTOS_SIN_COSTO`), which
-have no product cost since #2483: a line loaded before it still stores GBP's placeholder list cost, NEGATIVE on a -1
+`--descuentos` narrows it to the lines of the Tienda Nube discount items, payment and coupon (`ventas.DESCUENTOS_SIN_COSTO`),
+which have no product cost: a line loaded before the rule still stores GBP's placeholder list cost, NEGATIVE on a -1
 discount (owner 09/12: "no tiene costo técnicamente, lo que hace es bajar el valor de la factura"). It also prints the
 change per item.
 
@@ -71,7 +71,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument("--hasta", type=date.fromisoformat)
     parser.add_argument("--aplicar", action="store_true", help="write the changes (default: dry run)")
     parser.add_argument(
-        "--descuentos", action="store_true", help="only the Tienda Nube payment discount lines: no cost"
+        "--descuentos", action="store_true", help="only the Tienda Nube discount lines (payment and coupon): no cost"
     )
     parser.add_argument("--restaurar", type=Path, help="undo: write back the previous cost of a --backup file")
     parser.add_argument(

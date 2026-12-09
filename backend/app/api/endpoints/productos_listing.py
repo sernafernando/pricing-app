@@ -97,6 +97,8 @@ from app.api.endpoints.productos_shared import (  # noqa: F401
     get_global_equipo_id,
     parsear_tiendas_oficiales_mla,
     build_filtro_tiendas_oficiales_mla,
+    VER_COSTOS,
+    sin_costos_no_si,
 )
 
 logger = logging.getLogger(__name__)
@@ -402,6 +404,8 @@ def listar_productos(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    # Costo SI and the markups go to every user; the costs that are not costo SI only with `productos.ver_costos`.
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
     only_item_ids = parse_listing_item_ids(item_ids)
     if promo_estado is not None and promo_estado not in ("disponible", "aplicada", "sin_aplicar"):
         raise HTTPException(
@@ -971,6 +975,9 @@ def listar_productos(
             elif campo == "moneda_costo":
                 col = ProductoERP.moneda_costo
             elif campo == "costo":
+                # The list cost is not costo SI: without `productos.ver_costos` its order would reveal it.
+                if not ver_costos:
+                    continue
                 col = ProductoERP.costo
             elif campo == "costo_si":
                 # The costo SI column (display only): its pesos, so USD and ARS costs compare as money.
@@ -1621,6 +1628,9 @@ def listar_productos(
         total = total_productos if total_productos is not None else len(productos)
 
     poner_oc_pendiente(db, productos)
+    if not ver_costos:
+        for producto in productos:
+            sin_costos_no_si(producto)
     return ProductoListResponse(total=total, page=page, page_size=page_size, productos=productos)
 
 
@@ -1751,19 +1761,6 @@ def tienda_pricing_context(
     )
 
 
-# Tienda's costs that are NOT costo SI (found reviewing #2505): the ERP list cost (`costo`, `costo_ars`) and the ERP
-# weighted-average cost (`ppp`), only with this permission. Costo SI, `moneda_costo` and every markup (all over costo
-# SI) stay for every `productos.ver_tienda` user (owner 09/12: "los vendedores deben ver el costo SI").
-VER_COSTOS = "productos.ver_costos"
-
-
-def sin_costos_no_si(producto: ProductoTiendaResponse) -> None:
-    """Blank a Tienda row's costs that are not costo SI, for a caller without `VER_COSTOS`."""
-    producto.costo = None
-    producto.costo_ars = None
-    producto.ppp = None
-
-
 def filtros_tienda_query(
     search: Optional[str] = None,
     categoria: Optional[str] = None,
@@ -1831,6 +1828,8 @@ class ConsultaTienda(NamedTuple):
     """The Tienda list's filtered and ordered query (no page), with what its rows are then computed from."""
 
     query: Any
+    # The ORDER BY of `query`, in order (the `item_id` tiebreaker last): the find numbers the list by it.
+    orden: tuple
     query_total: Any
     constantes_pricing: dict
     varios_porcentaje: float
@@ -1915,6 +1914,7 @@ def consulta_tienda(
     )
 
     expresiones_derivadas = None
+    orden: list = []  # the list's ORDER BY, also what the find numbers the list by (ROW_NUMBER)
     # The total, counted before the sort: the sort's joins are at most one row per product
     # (`construir_orden_precios_derivados`), so they never change it, and the count need not compute the costo SI.
     query_total = query
@@ -2010,18 +2010,17 @@ def consulta_tienda(
             # Sólo "desc" invierte; cualquier otro valor (vacío, basura,
             # mayúsculas raras) cae en ascendente, que es el default del
             # frontend. Nunca lanza.
-            if direccion == "desc":
-                query = query.order_by(col.desc().nullslast())
-            else:
-                query = query.order_by(col.asc().nullslast())
+            orden.append(col.desc().nullslast() if direccion == "desc" else col.asc().nullslast())
 
     # Desempate estable, y el orden por defecto cuando no se pidió ninguno: sin esto, dos filas con el mismo valor de
     # orden (o todas, sin orden) pueden intercambiarse entre llamadas y aparecer duplicadas o ausentes al paginar, y
     # la búsqueda en la tabla (`/productos/tienda/find`) no podría decir en qué posición está cada una. `item_id` es
     # la PK de productos_erp.
-    query = query.order_by(ProductoERP.item_id.asc())
+    orden.append(ProductoERP.item_id.asc())
+    query = query.order_by(*orden)
     return ConsultaTienda(
         query=query,
+        orden=tuple(orden),
         query_total=query_total,
         constantes_pricing=constantes_pricing,
         varios_porcentaje=varios_porcentaje,
@@ -2072,19 +2071,37 @@ def buscar_en_tienda(
     buscados = consulta_tienda(
         db, current_user, dc_replace(filtros, search=find), equipo_id, only_item_ids, None, None, ver_costos
     )
-    matching = (
-        {item_id for (item_id,) in buscados.query.order_by(None).with_entities(ProductoERP.item_id)}
+    consulta = (
+        consulta_tienda(
+            db, current_user, filtros, equipo_id, only_item_ids, orden_campos, orden_direcciones, ver_costos
+        )
         if buscados
-        else set()
+        else None
     )
-    if not matching:
+    if consulta is None:
         return TiendaFindResponse(total=0, matches=[])
-    consulta = consulta_tienda(
-        db, current_user, filtros, equipo_id, only_item_ids, orden_campos, orden_direcciones, ver_costos
+    # The database numbers the whole list in its own order and answers only the matches: their count, and the first
+    # `FIND_MAX_MATCHES` positions. Nothing of the list but those comes to Python.
+    matching = buscados.query.order_by(None).with_entities(ProductoERP.item_id).subquery()
+    numerada = (
+        consulta.query.order_by(None)
+        .with_entities(
+            ProductoERP.item_id.label("item_id"),
+            (func.row_number().over(order_by=consulta.orden) - 1).label("posicion"),
+        )
+        .subquery()
     )
-    ordenados = [item_id for (item_id,) in consulta.query.with_entities(ProductoERP.item_id)] if consulta else []
-    found = [TiendaFindMatch(index=i, key=str(item_id)) for i, item_id in enumerate(ordenados) if item_id in matching]
-    return TiendaFindResponse(total=len(found), matches=found[:FIND_MAX_MATCHES])
+    en_lista = numerada.c.item_id.in_(select(matching.c.item_id))
+    total = db.execute(select(func.count()).select_from(numerada).where(en_lista)).scalar_one()
+    filas = db.execute(
+        select(numerada.c.posicion, numerada.c.item_id)
+        .where(en_lista)
+        .order_by(numerada.c.posicion)
+        .limit(FIND_MAX_MATCHES)
+    ).all()
+    return TiendaFindResponse(
+        total=total, matches=[TiendaFindMatch(index=posicion, key=str(item_id)) for posicion, item_id in filas]
+    )
 
 
 @router.get("/productos/tienda", response_model=ProductoTiendaListResponse)
@@ -2933,7 +2950,7 @@ def obtener_producto(
     markup_pvp_9_cuotas = markups_pvp[20]
     markup_pvp_12_cuotas = markups_pvp[21]
 
-    return ProductoResponse(
+    producto = ProductoResponse(
         item_id=producto_erp.item_id,
         codigo=producto_erp.codigo,
         descripcion=producto_erp.descripcion,
@@ -3024,6 +3041,10 @@ def obtener_producto(
         costo_si=costo_si_columna.payload(costo_si_d.get(item_id)),
         sell_in_out=ppp_d.sell_in_out.payload(),
     )
+    # Costo SI and the markups stay; the costs that are not costo SI only with `productos.ver_costos`.
+    if not PermisosService(db).tiene_permiso(current_user, VER_COSTOS):
+        sin_costos_no_si(producto)
+    return producto
 
 
 @router.get("/productos/{item_id}/pricing-stored")

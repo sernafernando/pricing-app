@@ -473,12 +473,55 @@
 }
 
 .burbuja {
+  position: relative;
   align-self: flex-start;
   max-width: min(560px, 75%);
   padding: 8px 10px 6px;
   background: var(--cf-bg-card);
   border: 1px solid var(--cf-border-default);
   border-radius: 10px;
+}
+
+/* Quote button: on hover or keyboard focus on the computer, always visible on touch screens. */
+.citar {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 50%;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.burbuja:hover .citar,
+.citar:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .citar {
+    position: static;
+    float: right;
+    margin: -2px -4px 0 6px;
+    opacity: 1;
+  }
+}
+
+.remitente {
+  display: block;
+  margin-bottom: 2px;
+  padding-right: 22px; /* room for the quote button */
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cf-accent-blue);
 }
 
 .burbujaYo {
@@ -612,7 +655,6 @@
   color: var(--cf-text-primary);
 }
 
-.adjuntar,
 .enviar {
   flex: none;
   display: inline-flex;
@@ -633,8 +675,6 @@
   color: var(--text-inverse);
 }
 
-.caja:disabled,
-.adjuntar:disabled,
 .enviar:disabled {
   cursor: not-allowed;
   opacity: 0.55;
@@ -644,9 +684,78 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 8px 0 0;
+  margin: 0;
   font-size: 12px;
   color: var(--cf-text-tertiary);
+}
+
+.redactorCita {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.redactorCita .cita {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.quitarCita {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.quitarCita:hover {
+  background: var(--cf-bg-hover);
+}
+
+.redactorEstado {
+  min-height: 16px;
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.redactorError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--cf-accent-red);
+}
+
+.preguntaAjeno {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--cf-text-primary);
+}
+
+.reintentar {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--cf-accent-red) 40%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cf-accent-red);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 /* Customer panel (B4, artboard 01 right pane); a drawer under 1180 px. */
