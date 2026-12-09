@@ -62,6 +62,7 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.models.producto_banlist import ProductoBanlist
 from app.models.tb_item import TBItem
 from app.models.tienda_nube_producto import TiendaNubeProducto
+from app.services import ingresos_stock
 from app.services.ml_daily_metrics.groups import NO_GROUP, pm_pairs
 from app.services.producto_specs.campos import SUBCATEGORIAS_EXCLUIDAS
 from app.services.ml_publications.events import EVENT_TYPES as real_event_types
@@ -168,6 +169,9 @@ class PublicationFilter:
     tienda_nube: Optional[str] = None  # one of `TIENDA_NUBE_STATES`
     precio: Optional[bool] = None  # Productos' "con precio": the product has a `precio_lista_ml`
     nuevos: bool = False  # Productos' "Nuevos (7 días)": the product was synced from the ERP in the last 7 days
+    # D3d "Ingresos": `nuevos` | `reingresos` of the linked product in the last `ingreso_dias` days (`ingresos_stock`)
+    ingreso: Optional[str] = None
+    ingreso_dias: int = ingresos_stock.DIAS_DEFAULT
     # Productos' "Estado MLA" (`estado_mla`): one of `ESTADO_MLA`, or `None` for no filter
     estado_mla: Optional[str] = None
     # Productos' markup filters: (stored `productos_pricing` markup column, positive?) of the linked product. A margin
@@ -432,6 +436,8 @@ def parse_filter(
     color_por_producto: Optional[bool] = None,
     con_precio: Optional[bool] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     markup_clasica_positivo: Optional[bool] = None,
@@ -483,6 +489,8 @@ def parse_filter(
         color_per_product=bool(color_por_producto),
         precio=con_precio,
         nuevos=bool(nuevos_ultimos_7_dias),
+        ingreso=_ingreso(ingreso),
+        ingreso_dias=ingresos_stock.dias_validos(ingreso_dias),
         sin_mla=con_mla is False,  # `true` is every row of this screen already: no filter
         estado_mla=_estado_mla(estado_mla),
         markup_signs=tuple(
@@ -1239,6 +1247,12 @@ def _estado_mla_in(state: str, p: Any) -> ColumnElement:
     return active if state == "activa" else and_(exists(publications), ~active)
 
 
+def _ingreso(valor: Optional[str]) -> Optional[str]:
+    if valor is not None and valor not in ingresos_stock.TIPOS:
+        raise FilterError("ingreso", f"one of {', '.join(ingresos_stock.TIPOS)}")
+    return valor
+
+
 def product_flag_conditions(f: PublicationFilter, p: Any) -> list[ColumnElement]:
     """The presence toggles that are the PRODUCT's (its pricing flags, list price, Tienda Nube, sync date, Productos'
     markup signs, its audit trail), on the catalog row `p`."""
@@ -1255,6 +1269,8 @@ def product_flag_conditions(f: PublicationFilter, p: Any) -> list[ColumnElement]
         where.append(_precio(f.precio, p))
     if f.nuevos:
         where.append(p.fecha_sync >= func.now() - timedelta(days=7))
+    if f.ingreso:
+        where.append(ingresos_stock.condicion_ingreso(p.item_id, f.ingreso, f.ingreso_dias))
     if f.estado_mla is not None:
         where.append(_estado_mla_in(f.estado_mla, p))
     where.extend(_markup_sign(column, positive, p) for column, positive in f.markup_signs)

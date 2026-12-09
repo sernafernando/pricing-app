@@ -5,7 +5,10 @@ Money rules = the Métricas board's (`app.services.ml_daily_metrics.fuera`): a l
 and markup only when it is ARS and has a cost (precio_costo != 0); cost = Costo D (precio_costo x COSTO_D_FACTOR,
 default) or precio_costo (`costo='costo'`); Total Gauss = precio - cost; markup (%) = Total Gauss / cost x 100; the
 sale (`venta`) is the ARS lines' precio (without VAT); credit notes are negative as stored. `markup` is a percentage
-rounded to 2 decimals. Total Gauss and markup are None for a caller without `ventas_fuera.ver_ganancia`.
+rounded to 2 decimals. Total Gauss and markup are None for a caller without `ventas_fuera.ver_ganancia`. A Tienda
+Nube payment discount line (`ventas.es_descuento`; owner 09/12: "no tiene costo técnicamente, lo que hace es bajar el
+valor de la factura") is "sin costo" (cost None, whatever it stores), its precio counts in Venta and Total Gauss and it
+counts no unit, like the board.
 
 Sell out (owner: "Las métricas de ventas por fuera no tienen el sell out, y las operaciones por fuera tampoco lo
 tienen, en ambos lados tienen que aparecer..."): each line carries what the allocator credited to it, read with the
@@ -42,6 +45,7 @@ from app.services.sell_in_out_ventas import MontosVenta, montos_por_venta, sumar
 from app.services.sell_out.resumen import ventas_esperando_base
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE
 from app.services.ventas_fuera_pdf.resolucion import causa_sin_producto
+from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO, es_descuento
 
 OP = VentaFueraOperacion.__table__
 LN = VentaFueraOperacionLinea.__table__
@@ -147,14 +151,15 @@ def _agrupado(sell: _SellOut, lineas: list) -> tuple[Optional[MontosVenta], int]
 def _agregados(costo: str) -> Any:
     """Per document: lines, units, sale, cost, Total Gauss, sin producto lines and sale, lines to review."""
     ars = LN.c.moneda == "ARS"
-    counted = and_(ars, LN.c.precio_costo != 0)
-    cost = LN.c.precio_costo * literal(_factor(costo))
+    descuento = es_descuento(LN.c.item_id)
+    counted = and_(ars, or_(LN.c.precio_costo != 0, descuento))
+    cost = case((descuento, 0), else_=LN.c.precio_costo) * literal(_factor(costo))
     sin_producto = LN.c.item_id.is_(None)
     return (
         select(
             LN.c.operacion_id,
             func.count().label("lineas"),
-            func.sum(LN.c.cantidad).label("unidades"),
+            func.sum(case((descuento, 0), else_=LN.c.cantidad)).label("unidades"),
             func.sum(case((ars, LN.c.precio), else_=0)).label("venta"),
             func.sum(case((counted, cost), else_=0)).label("costo"),
             func.sum(case((counted, LN.c.precio - cost), else_=0)).label("total_gauss"),
@@ -390,8 +395,9 @@ def linea_dict(
     ln: VentaFueraOperacionLinea, detalle: _Detalle, costo: str, ver_ganancia: bool, sell: Optional[_SellOut] = None
 ) -> dict:
     """A line as the list shows it; `sell`: the page's sell out (module docstring), read only with `ver_ganancia`."""
-    counted = _contado(ln)
-    costo_linea = Decimal(ln.precio_costo) * _factor(costo)
+    descuento = ln.item_id in DESCUENTOS_SIN_COSTO
+    counted = (descuento and ln.moneda == "ARS") or _contado(ln)
+    costo_linea = CERO if descuento else Decimal(ln.precio_costo) * _factor(costo)
     tg = Decimal(ln.precio) - costo_linea if counted and ver_ganancia else None
     descripcion, marca, categoria = detalle.productos.get(ln.item_id, (None, None, None))
     override = detalle.overrides.get((ln.operacion_id, ln.renglon))
@@ -404,9 +410,11 @@ def linea_dict(
         "cantidad": _num(ln.cantidad),
         "moneda": ln.moneda,
         "precio": _num(ln.precio),
-        "precio_costo": _num(ln.precio_costo),
-        "precio_costo_pdf": _num(ln.precio_costo_pdf if ln.precio_costo_pdf is not None else ln.precio_costo),
-        "costo": _num(costo_linea),
+        "precio_costo": None if descuento else _num(ln.precio_costo),
+        "precio_costo_pdf": None
+        if descuento
+        else _num(ln.precio_costo_pdf if ln.precio_costo_pdf is not None else ln.precio_costo),
+        "costo": None if descuento else _num(costo_linea),
         "total_gauss": _num(tg),
         "markup": _markup(tg, costo_linea) if tg is not None else None,
         **(_con_so(sell.montos.get(ln.id), tg, costo_linea) if sell is not None else dict(SIN_SELL_OUT)),

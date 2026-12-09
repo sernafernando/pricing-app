@@ -45,7 +45,7 @@ describe('statCardGroups', () => {
     expect(groups.map((group) => group.label)).toEqual([
       'Total Productos',
       'Stock & Precio',
-      'Nuevos (7 días)',
+      'Altas (7 días)',
       'Oferta sin Rebate',
       'Markup Negativo',
     ]);
@@ -94,9 +94,9 @@ describe("the Sin MLA card (S12d4c, Productos')", () => {
   const sinMla = { total: 40, sin_mla: 12, sin_mla_con_stock: 7, sin_mla_sin_stock: 5, sin_mla_nuevos: 2 };
   const sinMlaGroup = (stats) => statCardGroups(stats, { sinMla: true }).find((group) => group.label === 'Sin MLA');
 
-  it("comes after Nuevos, with Productos' sub-counts and filters, only when asked (the Producto view)", () => {
+  it("comes after Altas, with Productos' sub-counts and filters, only when asked (the Producto view)", () => {
     const groups = statCardGroups(sinMla, { sinMla: true }).map((group) => group.label);
-    expect(groups.indexOf('Sin MLA')).toBe(groups.indexOf('Nuevos (7 días)') + 1);
+    expect(groups.indexOf('Sin MLA')).toBe(groups.indexOf('Altas (7 días)') + 1);
     expect(sinMlaGroup(sinMla).items).toEqual([
       { label: 'Total', value: 12, filter: { mla: 'sin_mla' } },
       { label: 'Con Stock', value: 7, filter: { mla: 'sin_mla', stock: ['erp_con_stock'] } },
