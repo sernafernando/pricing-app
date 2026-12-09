@@ -58,7 +58,9 @@ def lector(monkeypatch):
 
 
 @pytest.fixture()
-def mundo(db, lector, monkeypatch):
+def mundo(db, lector, monkeypatch, rol_ventas, grant_permiso):
+    # X (costo SI) and its twin T (list cost) must answer the same, cost included: the list cost needs the permission.
+    grant_permiso(rol_ventas, "productos.ver_costos")
     for item_id, costo, moneda in ((X, 100, "USD"), (T, 80, "USD"), (ARS_SI, 60_000, "ARS"), (OTRO, 90, "USD")):
         db.add(
             ProductoERP(

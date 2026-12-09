@@ -13,6 +13,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Megaphone } from 'lucide-react';
 import api from '../services/api';
+import { usePermisos } from '../contexts/PermisosContext';
 import { formatDateOnly } from '../utils/dateUtils';
 import { formatMoney } from '../utils/formatMoney';
 import ModalTesla, { ModalSection, ModalAlert, ModalFooterButtons } from './ModalTesla';
@@ -33,6 +34,9 @@ function percent2(value) {
 }
 
 export default function PricingModalTesla({ producto, onClose, onSave, isOpen }) {
+  // The ERP list cost is not costo SI: blanked server-side without `productos.ver_costos`, shown hidden here.
+  const { tienePermiso } = usePermisos();
+  const puedeVerCostos = tienePermiso('productos.ver_costos');
   const [modo, setModo] = useState('markup');
   const [markupObjetivo, setMarkupObjetivo] = useState('42.98');
   const [precioManual, setPrecioManual] = useState('');
@@ -190,7 +194,7 @@ export default function PricingModalTesla({ producto, onClose, onSave, isOpen })
     }
   };
 
-  const subtitle = `${producto.marca} · ${producto.categoria} · Stock ${producto.stock} · Costo ${producto.moneda_costo} ${decimal2(producto.costo)}`;
+  const subtitle = `${producto.marca} · ${producto.categoria} · Stock ${producto.stock} · Costo ${producto.moneda_costo} ${puedeVerCostos ? decimal2(producto.costo) : '***'}`;
 
   return (
     <ModalTesla

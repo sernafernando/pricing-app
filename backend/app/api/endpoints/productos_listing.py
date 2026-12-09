@@ -78,6 +78,7 @@ from app.services.productos_pricing_view import (
     mejor_oferta_out_of_cards,
 )
 from app.services.pvp_precios_ml import fetch_pvp_precios_ml, pvp_precios_mostrados
+from app.utils.text import LIKE_ESCAPE, like_contains, like_literal
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -554,7 +555,7 @@ def listar_productos(
                     search_filter = and_(
                         ProductoERP.descripcion.isnot(None),
                         func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                            f"%{value_normalized}%"
+                            like_contains(value_normalized), escape=LIKE_ESCAPE
                         ),
                     )
                 elif field == "mla":
@@ -572,12 +573,14 @@ def listar_productos(
                     search_normalized = search.replace("-", "").replace(" ", "").upper()
                     search_filter = or_(
                         func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                            f"%{search_normalized}%"
+                            like_contains(search_normalized), escape=LIKE_ESCAPE
                         ),
                         func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                            f"%{search_normalized}%"
+                            like_contains(search_normalized), escape=LIKE_ESCAPE
                         ),
-                        func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                        func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                            like_contains(search_normalized), escape=LIKE_ESCAPE
+                        ),
                     )
 
         # Detectar wildcards: *valor (termina en) o valor* (comienza con)
@@ -586,29 +589,49 @@ def listar_productos(
             value = search[1:].upper()
             logger.debug(f"Filtrando por TERMINA EN: '{value}'")
             search_filter = or_(
-                and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"%{value}")),
-                and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"%{value}")),
-                and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"%{value}")),
+                and_(
+                    ProductoERP.descripcion.isnot(None),
+                    func.upper(ProductoERP.descripcion).like(f"%{like_literal(value)}", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.marca.isnot(None),
+                    func.upper(ProductoERP.marca).like(f"%{like_literal(value)}", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.codigo.isnot(None),
+                    func.upper(ProductoERP.codigo).like(f"%{like_literal(value)}", escape=LIKE_ESCAPE),
+                ),
             )
         elif search.endswith("*") and not search.startswith("*"):
             # Comienza con
             value = search[:-1].upper()
             search_filter = or_(
-                and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"{value}%")),
-                and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"{value}%")),
-                and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"{value}%")),
+                and_(
+                    ProductoERP.descripcion.isnot(None),
+                    func.upper(ProductoERP.descripcion).like(f"{like_literal(value)}%", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.marca.isnot(None),
+                    func.upper(ProductoERP.marca).like(f"{like_literal(value)}%", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.codigo.isnot(None),
+                    func.upper(ProductoERP.codigo).like(f"{like_literal(value)}%", escape=LIKE_ESCAPE),
+                ),
             )
         else:
             # Búsqueda normal (contiene)
             search_normalized = search.replace("-", "").replace(" ", "").upper()
             search_filter = or_(
                 func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
                 func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
-                func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
+                ),
             )
 
         # Aplicar filtro de búsqueda
@@ -1622,8 +1645,12 @@ def listar_productos_con_precios_listas(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    """Lista productos con sus precios en todas las listas de ML"""
+    """Lista productos con sus precios en todas las listas de ML.
+
+    The ERP list cost is not costo SI: only with `productos.ver_costos` (as Tienda, #2519); None otherwise."""
     from app.models.precio_ml import PrecioML
+
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
 
     # Query base
     query = db.query(ProductoERP).outerjoin(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
@@ -1634,12 +1661,14 @@ def listar_productos_con_precios_listas(
         query = query.filter(
             or_(
                 func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
                 func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
-                func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
+                ),
             )
         )
 
@@ -1681,8 +1710,8 @@ def listar_productos_con_precios_listas(
                 "marca": producto_erp.marca,
                 "categoria": producto_erp.categoria,
                 "stock": producto_erp.stock,
-                # None = the ERP has no cost for it (never 0)
-                "costo": float(producto_erp.costo) if producto_erp.costo is not None else None,
+                # None without `productos.ver_costos`, or when the ERP has no cost (never 0).
+                "costo": float(producto_erp.costo) if ver_costos and producto_erp.costo is not None else None,
                 "moneda_costo": producto_erp.moneda_costo,
                 "precios_listas": precios_listas,
             }
