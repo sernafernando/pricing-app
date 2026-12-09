@@ -6,6 +6,7 @@ import { usePermisos } from '../../contexts/PermisosContext';
 import { pedirChats } from './clientesChats';
 import { MIN_RESIZE_WIDTH, layoutView, useLayoutStore } from '../../hooks/useColumnLayout';
 import TableShell from '../kit/TableShell';
+import ProductFiltersPanel from '../shared/ProductFiltersPanel';
 import ClienteContacto from './ClienteContacto';
 import ClienteLlamadas from './ClienteLlamadas';
 import { formatMoney } from '../../utils/formatMoney';
@@ -423,7 +424,7 @@ function Detalle({ row, params, conIva, onClose, onContacto }) {
 const FIGURA = { costo: 'costo', total_gauss: 'total_gauss', markup_pct: 'markup' };
 const SIN_OCULTAS = new Set();
 
-export default function ClientesResumen({ params, costo, conIva = false, ocultas = SIN_OCULTAS }) {
+export default function ClientesResumen({ params, costo, conIva = false, ocultas = SIN_OCULTAS, filtroMarcas }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
   const [sort, setSort] = useState({ key: 'venta', dir: 'desc' });
@@ -433,6 +434,9 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
   const [abierto, setAbierto] = useState(null);
   // "Mis clientes" (usuario-vendedor S3): only those whose effective vendedor is the GBP vendedor linked to the user.
   const [mios, setMios] = useState(false);
+  // Daniela D1 "ranking por marcas" (owner L4): the page's Marca filter (`filtroMarcas`, its value / onChange / options),
+  // shown in this bar too; with brands chosen the customers rank by their purchases of those brands only.
+  const marcasElegidas = filtroMarcas?.value?.marcas ?? [];
   const { tienePermiso } = usePermisos();
   const verChats = tienePermiso('whatsapp.ver');
   // `{cust_id: chat_id}`: each customer's newest WhatsApp chat the user may read (L2); only with `whatsapp.ver`.
@@ -540,9 +544,25 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
             <strong>{money(venta)}</strong>
           </span>
           <span>{`${formatUnits(unidades)} unidades`}</span>
+          {marcasElegidas.length > 0 && (
+            <span className={styles.secondary}>{`Solo compras de ${marcasElegidas.join(', ')}`}</span>
+          )}
           {cf > 0 && <span className={styles.secondary}>{`Además ${INT_FORMAT.format(cf)} comprobantes a consumidor final (no son clientes)`}</span>}
         </section>
         <div className={styles.acciones}>
+          {filtroMarcas && (
+            <div role="group" aria-label="Filtrar el ranking por marca">
+              <ProductFiltersPanel
+                value={filtroMarcas.value}
+                onChange={filtroMarcas.onChange}
+                options={filtroMarcas.options}
+                hideCategorias
+                hideSubcategorias
+                hidePm
+                compact
+              />
+            </div>
+          )}
           <label className={styles.mios} title="Los clientes cuyo vendedor es el vendedor de GBP vinculado a tu usuario">
             <input type="checkbox" checked={mios} onChange={(e) => setMios(e.target.checked)} />
             Mis clientes

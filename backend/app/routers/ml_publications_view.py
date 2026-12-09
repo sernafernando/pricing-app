@@ -107,6 +107,9 @@ from app.services.ml_publications.view.filters import (
     FilterError,
     MarkupFilter,
     PublicationFilter,
+    T,
+    build_base_select,
+    normalize_q,
     parse_ads_period,
     parse_filter,
     parse_markup_filter,
@@ -2745,6 +2748,115 @@ def _csv_response(body: Any, name: str) -> StreamingResponse:
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# buscar-en-tabla: the most matches one find answers (their positions; `total` still counts every match).
+FIND_MAX_MATCHES = 500
+
+
+class FindMatch(BaseModel):
+    index: int
+    key: str
+
+
+class FindResponse(BaseModel):
+    total: int
+    matches: list[FindMatch]
+
+
+def _find_filter(f: PublicationFilter, find: str) -> PublicationFilter:
+    """The list's filter with `find` as its search (the list's own grammar, `promo:` resolved): the rows it keeps
+    are the ones `find` matches."""
+    try:
+        search = normalize_q(find)
+        if search is None:  # blank text is no search: it would match every row
+            raise FilterError("find", "Escribí qué buscar")
+        return _resolve_promo_search(replace(f, q=search))
+    except FilterError as exc:
+        raise _unprocessable(exc) from exc
+
+
+def _positions(ordered: Sequence[Any], matching: set[Any]) -> FindResponse:
+    """Where the `matching` keys sit in `ordered` (0-based), at most `FIND_MAX_MATCHES` of them."""
+    found = [FindMatch(index=i, key=str(key)) for i, key in enumerate(ordered) if key in matching]
+    return FindResponse(total=len(found), matches=found[:FIND_MAX_MATCHES])
+
+
+@router.get("/items/find", response_model=FindResponse)
+def find_items(
+    user: Usuario = Depends(
+        require_algun_permiso(PERMISOS_PUBLICACIONES_ML)
+    ),  # first: who may ask comes before what is asked
+    f: PublicationFilter = Depends(filter_query),
+    ask: ItemsAsk = Depends(items_ask),  # the list's own checks and sort
+    find: str = Query(min_length=1, max_length=200),
+    db: Session = Depends(get_view_db),
+    auth_db: Session = Depends(get_db),
+) -> FindResponse:
+    """Where the publications matching `find` sit in the WHOLE current list (buscar-en-tabla S1/S2): their 0-based
+    index in the list's order (`listing.ordered_keys`: same filters, search, sort and markup as `/items`), so the page
+    jumps to them instead of filtering. At most `FIND_MAX_MATCHES` positions; `total` counts them all."""
+    try:
+        events = settings_store.get_setting("events.enabled").value is True
+        listing.bound(db)
+        f = listing.resolve_pm_pairs(db, f)
+        matching = set(db.execute(build_base_select(_find_filter(f, find), T.i.item_id)).scalars())
+        if not matching:
+            return FindResponse(total=0, matches=[])
+        ordered = listing.ordered_keys(
+            db,
+            f,
+            ask.sort,
+            None,  # every row: the positions are over the whole list
+            events=events,
+            markup=ask.markup(auth_db),
+            can_see_margin=ask.can_see_margin,
+        )
+        return _positions(ordered, matching)
+    except FilterError as exc:
+        raise _unprocessable(exc) from exc
+    except DBAPIError as exc:
+        if (slow := _database_error(exc)) is not None:
+            raise slow from exc
+        raise
+    finally:
+        db.rollback()  # ends the read-only work (and its SET LOCAL); nothing was written
+
+
+@router.get("/products/find", response_model=FindResponse)
+def find_products(
+    user: Usuario = Depends(
+        require_algun_permiso(PERMISOS_PUBLICACIONES_ML)
+    ),  # first: who may ask comes before what is asked
+    f: PublicationFilter = Depends(filter_query),
+    ask: ProductsAsk = Depends(products_ask),  # the Producto view's own checks and sort
+    find: str = Query(min_length=1, max_length=200),
+    db: Session = Depends(get_view_db),
+) -> FindResponse:
+    """`/items/find` for the Producto view: where the products matching `find` (by themselves or through one of their
+    publications) sit in its whole list, in its order (`products.ordered_product_keys`)."""
+    descending = ask.sort_dir == "desc"
+    sell = ask.can_see_margin  # the same rows `/products` reads (Real 30D c/ SISO for margin readers)
+    try:
+        if f.needs_events and settings_store.get_setting("events.enabled").value is not True:
+            raise FilterError("evento", "requires the events flag (events.enabled) to be on")
+        listing.bound(db)
+        f = listing.resolve_pm_pairs(db, f)
+        matching = set(
+            products.ordered_product_keys(db, _find_filter(f, find), ask.sort_name, descending, None, then=ask.then)
+        )
+        if not matching:
+            return FindResponse(total=0, matches=[])
+        ordered = products.ordered_product_keys(db, f, ask.sort_name, descending, None, then=ask.then, sell=sell)
+        return _positions(ordered, matching)
+    except FilterError as exc:
+        raise _unprocessable(exc) from exc
+    except DBAPIError as exc:
+        if (slow := _database_error(exc)) is not None:
+            raise slow from exc
+        raise
+    finally:
+        db.rollback()
 
 
 @router.get("/items/export")

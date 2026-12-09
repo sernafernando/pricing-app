@@ -1,13 +1,11 @@
 /**
- * The column layout's merge rules (pubml-columnas-presets S1, S2): a saved order never hides a column nor breaks a
- * group, whatever the server kept.
+ * The column layout's merge rules (pubml-columnas-presets S1, S2): a saved order never hides a column nor moves the
+ * first one, whatever the server kept; every other column goes where the user put it, across groups (owner 09/12).
  */
 import { describe, it, expect } from 'vitest';
 import {
-  columnBlocks,
   layoutMatches,
   layoutPayload,
-  mergeOrder,
   resolveOrder,
   resolveVisibility,
   resolveWidths,
@@ -25,43 +23,40 @@ const COLUMNS = [
   { key: 'codigo' },
 ];
 
-describe('mergeOrder', () => {
-  it('follows the saved order and puts an id the save does not know right after its default predecessor', () => {
-    expect(mergeOrder(['a', 'b', 'c', 'd'], ['c', 'a'])).toEqual(['c', 'd', 'a', 'b']);
-    expect(mergeOrder(['a', 'b', 'c'], [])).toEqual(['a', 'b', 'c']);
-    expect(mergeOrder(['a', 'b', 'c'], ['zz', 'c', 'b'])).toEqual(['a', 'c', 'b']);
-  });
-});
-
-describe('columnBlocks', () => {
-  it('a group is one block, an ungrouped column its own, and the first column none', () => {
-    expect(columnBlocks(COLUMNS).map((block) => block.keys)).toEqual([
-      ['tipo'],
-      ['precio'],
-      ['unidades_7d', 'unidades_30d'],
-      ['stock_erp', 'stock_full'],
-      ['codigo'],
-    ]);
-  });
-});
-
 describe('resolveOrder', () => {
   it('with nothing saved, is the default order', () => {
     expect(resolveOrder(COLUMNS, null)).toEqual(COLUMNS.map((column) => column.key));
   });
 
-  it('keeps the first column first and every group together, whatever the saved order says', () => {
-    expect(resolveOrder(COLUMNS, ['stock_full', 'unidades_7d', 'titulo', 'stock_erp', 'precio', 'unidades_30d'])).toEqual([
+  it('keeps the first column first and every other column where the save puts it, across groups (owner 09/12)', () => {
+    // "si yo quiero poner el costo adelante de todo": a column of a group right after the first one stays there.
+    expect(resolveOrder(COLUMNS, ['titulo', 'stock_full', 'tipo', 'precio', 'unidades_7d', 'unidades_30d', 'stock_erp', 'codigo'])).toEqual([
       'titulo',
-      // Tipo and Código are not in the save: each goes right after the block it follows by default.
-      'tipo',
       'stock_full',
-      'stock_erp',
-      'codigo',
+      'tipo',
+      'precio',
       'unidades_7d',
       'unidades_30d',
-      'precio',
+      'stock_erp',
+      'codigo',
     ]);
+    // A column dropped in the middle of another group stays there; the first column never moves.
+    expect(resolveOrder(COLUMNS, ['stock_full', 'unidades_7d', 'titulo', 'stock_erp', 'precio', 'unidades_30d'])).toEqual([
+      'titulo',
+      // Tipo and Código are not in the save: each goes right after the column it follows by default.
+      'tipo',
+      'stock_full',
+      'codigo',
+      'unidades_7d',
+      'stock_erp',
+      'precio',
+      'unidades_30d',
+    ]);
+  });
+
+  it('loads an order saved while groups moved as a block exactly as before', () => {
+    const grouped = ['titulo', 'stock_erp', 'stock_full', 'tipo', 'codigo', 'precio', 'unidades_30d', 'unidades_7d'];
+    expect(resolveOrder(COLUMNS, grouped)).toEqual(grouped);
   });
 
   it('ignores unknown or removed keys and inserts new columns at their default position', () => {
@@ -74,6 +69,20 @@ describe('resolveOrder', () => {
       'stock_erp',
       'stock_full',
       'tipo',
+    ]);
+  });
+
+  it('a column the save lacks joins its group wherever the group was put', () => {
+    // Stock ERP moved first, Stock Full new: it goes right after Stock ERP, not after Ventas 30D (its default predecessor).
+    expect(resolveOrder(COLUMNS, ['titulo', 'stock_erp', 'tipo', 'precio', 'unidades_7d', 'unidades_30d', 'codigo'])).toEqual([
+      'titulo',
+      'stock_erp',
+      'stock_full',
+      'tipo',
+      'precio',
+      'unidades_7d',
+      'unidades_30d',
+      'codigo',
     ]);
   });
 

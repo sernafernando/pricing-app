@@ -475,3 +475,43 @@ describe('ClientesResumen', () => {
     expect(screen.queryByRole('link', { name: /Ficha de/ })).toBeNull();
   });
 });
+
+// Owner L4 (metricas-fuera-ranking-clientes): Daniela's "ranking por marcas" is THIS ranking filtered by brand -- which
+// customers buy brand X most. The page owns the Marca filter (one state); the ranking shows it next to its own controls.
+describe('ClientesResumen: the ranking by brand (L4)', () => {
+  const MARCAS = { marcas: ['MarcaUno', 'MarcaDos'], categorias: [], subcategorias: [], pms: [] };
+  const VACIO = { marcas: [], categorias: ['Cat'], subcategorias: [], pms: [] };
+
+  it('offers the Marca multi-select in its bar; a pick goes to the page filter, the rest kept', async () => {
+    const onChange = vi.fn();
+    render(
+      <ClientesResumen params={PARAMS} costo="costo_d" filtroMarcas={{ value: VACIO, onChange, options: MARCAS }} />,
+      { wrapper: MemoryRouter },
+    );
+    await screen.findByRole('table', { name: 'Clientes' });
+    const barra = screen.getByRole('group', { name: 'Filtrar el ranking por marca' });
+    expect(within(barra).getAllByRole('button').map((b) => b.textContent)).toEqual(['Marca']);
+    await userEvent.click(within(barra).getByRole('button', { name: 'Marca' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'MarcaDos' }));
+    expect(onChange).toHaveBeenCalledWith({ ...VACIO, marcas: ['MarcaDos'] });
+    expect(screen.queryByText(/^Solo compras de/)).toBeNull();
+  });
+
+  it('with brands chosen the totals say whose purchases rank the customers', async () => {
+    render(
+      <ClientesResumen params={{ ...PARAMS, marcas: 'MarcaUno,MarcaDos' }} costo="costo_d" filtroMarcas={{ value: { ...VACIO, marcas: ['MarcaUno', 'MarcaDos'] }, onChange: vi.fn(), options: MARCAS }} />,
+      { wrapper: MemoryRouter },
+    );
+    await screen.findByRole('table', { name: 'Clientes' });
+    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes', { params: { ...PARAMS, marcas: 'MarcaUno,MarcaDos' } });
+    expect(screen.getByText('Solo compras de MarcaUno, MarcaDos')).toBeInTheDocument();
+    // The button counts the chosen brands, like the page's.
+    expect(within(screen.getByRole('group', { name: 'Filtrar el ranking por marca' })).getByRole('button', { name: /^Marca/ })).toHaveTextContent('Marca2');
+  });
+
+  it('without the page filter it shows no brand control', async () => {
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+    await screen.findByRole('table', { name: 'Clientes' });
+    expect(screen.queryByRole('group', { name: 'Filtrar el ranking por marca' })).toBeNull();
+  });
+});

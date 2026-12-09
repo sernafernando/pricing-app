@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import axios from 'axios';
 import { authAPI, registerAuthFailureHandler } from '../services/api';
+import { reiniciarMenuPersonal } from './menuPersonalStore';
 
 // --- Proactive Token Refresh ---
 // En vez de esperar a que un request falle con 401, decodificamos el JWT
@@ -87,6 +88,7 @@ export const useAuthStore = create((set, get) => {
       refreshTimer = null;
     }
     clearStoredBrand();
+    reiniciarMenuPersonal();
     set({ token: null, user: null, isAuthenticated: false });
   });
 
@@ -102,6 +104,8 @@ export const useAuthStore = create((set, get) => {
 
         localStorage.setItem('token', access_token);
         localStorage.setItem('refresh_token', refresh_token);
+        // The personal menu read so far belonged to the previous session, if any.
+        reiniciarMenuPersonal();
         set({ token: access_token, user: usuario, isAuthenticated: true });
 
         // Arrancar proactive refresh
@@ -138,6 +142,7 @@ export const useAuthStore = create((set, get) => {
       localStorage.removeItem('token');
       localStorage.removeItem('refresh_token');
       clearStoredBrand();
+      reiniciarMenuPersonal();
       set({ token: null, user: null, isAuthenticated: false });
     },
 
