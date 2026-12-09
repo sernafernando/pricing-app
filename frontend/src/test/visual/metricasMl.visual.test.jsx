@@ -695,4 +695,27 @@ describe('Métricas ML resizable columns (visual, L60)', () => {
     await shot('board-2560-light-sum', { width: 2560, height: 1200 });
     screen.unmount();
   });
+
+  // With the table no longer stretched, a column at its minimum ends where the table ends: its header label (and its
+  // group's) must be cut with "…" inside the cell, not run past the table's edge into the empty room.
+  it('2560x1200 light: at its minimum the last column keeps its header label (and its group label) inside the cell', async () => {
+    const screen = await renderPage({ width: 2560, height: 1200, theme: 'light' });
+    const table = document.querySelector('table');
+    const lastHead = [...document.querySelectorAll('thead tr:last-child th')].at(-1);
+    drag(lastHead.querySelector('[role="separator"]'), -600);
+    await expect.poll(() => Math.round(lastHead.getBoundingClientRect().width)).toBeLessThan(80);
+    const spilling = [...table.querySelectorAll('thead th')].filter((th) => {
+      const walker = document.createTreeWalker(th, NodeFilter.SHOW_TEXT);
+      const edge = th.getBoundingClientRect().right + 1;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        if (range.getBoundingClientRect().right > edge && getComputedStyle(node.parentElement).overflow === 'visible'
+          && getComputedStyle(th).overflow === 'visible') return true;
+      }
+      return false;
+    });
+    expect(spilling.map((th) => th.textContent)).toEqual([]);
+    screen.unmount();
+  });
 });

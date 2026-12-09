@@ -43,6 +43,10 @@
   box-shadow: inset 0 -1px 0 var(--ventas-divider);
   white-space: nowrap;
   text-align: left;
+  /* The table is as wide as its columns: a column at its minimum ends where the table ends, so its label is cut
+     with "…" inside the cell instead of running into the empty room on the right. The resize grip sits inside. */
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .table thead .groupRow th {
@@ -77,6 +81,10 @@
   border: none;
   cursor: pointer;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
 }
 
 /* The active sort's arrow: inline with the label, never on its own line. */
@@ -92,7 +100,8 @@
 
 .sortButton:focus-visible {
   outline: 2px solid var(--cf-accent-blue);
-  outline-offset: 2px;
+  /* Inside: the header cell clips what pokes out of it. */
+  outline-offset: -2px;
 }
 
 .soonHead {
