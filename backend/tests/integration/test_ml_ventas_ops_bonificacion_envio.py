@@ -58,10 +58,14 @@ class TestBonificacionEnvioInTheDetail:
         assert breakdown["neto_depositado"] == pytest.approx(13024.45)
         assert breakdown["retenciones_recuperables"] == pytest.approx(56.57)
 
-    def test_it_is_no_longer_a_link_of_the_total_gauss_chain(self, db, client, admin_auth_headers, rol_admin):
+    def test_it_is_no_longer_a_link_of_the_total_gauss_chain(
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
+    ):
         """MUTATION: keeping the deduction as well as the neto counts it twice
         and moves Total Gauss off `neto_sin_iva - costo - flete`."""
         seed_capture(db)
+        # The capture's cost is a list cost: its chain and Total Gauss only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
 
         body = _detail(db, client, admin_auth_headers, rol_admin)
 
@@ -105,10 +109,12 @@ class TestBonificacionEnvioInTheDetail:
 
 class TestBonificacionEnvioInTheListing:
     def test_the_row_neto_includes_it_and_the_tooltip_figures_add_up_to_it(
-        self, db, client, admin_auth_headers, rol_admin
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
     ):
         seed_capture(db)
         _grant_ml_ops_ver(db, rol_admin)
+        # The capture's cost is a list cost: its Total Gauss only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
         recompute_order_metrics(db, [ORDER_ID])
         db.commit()
 
