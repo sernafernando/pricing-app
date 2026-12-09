@@ -446,6 +446,37 @@ class TestCorrecciones:
 
         assert _costo(engine, 1, 2) == REAL
 
+    def test_a_manual_cost_on_the_other_shipping_line_takes_the_shipment_off_the_carrier_line(
+        self, engine: Engine, db: Session, resolver: Resolver
+    ) -> None:
+        """Document 3: 2953 (renglon 3) carries the shipment; a manual cost on 460 (renglon 2) is now its cost."""
+        resolver.por_numero = {3: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+
+        overrides.guardar(db, self._id(engine, 3, 2), {"costo_unitario": 7000}, False, 7)
+
+        assert (_costo(engine, 3, 2), _costo(engine, 3, 3)) == (Decimal("7000.00"), Decimal("0.00"))
+
+    def test_confirming_a_manual_cost_on_the_other_shipping_line_counts_the_shipment_once(
+        self, engine: Engine, db: Session, resolver: Resolver
+    ) -> None:
+        """A fix flagged 'revisar' that puts a manual cost on 460 back: confirming it leaves 2953 at 0."""
+        resolver.por_numero = {3: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO ventas_fuera_linea_overrides (empresa, tipo, letra, punto_venta, numero, renglon, "
+                    "item_id, costo_unitario, articulo, cantidad, precio, estado) "
+                    "VALUES (:e, 'Fc', 'A', 9, 3, 2, :i, 7000, 'Gastos de Envio viejo', 1, 1, 'revisar')"
+                ),
+                {"e": EMPRESA, "i": ITEM_GASTOS},
+            )
+
+        overrides.confirmar(db, self._id(engine, 3, 2), 7)
+
+        assert (_costo(engine, 3, 2), _costo(engine, 3, 3)) == (Decimal("7000.00"), Decimal("0.00"))
+
     def test_a_product_only_fix_keeps_the_carrier_cost(self, engine: Engine, db: Session, resolver: Resolver) -> None:
         resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
         _cargar(db)

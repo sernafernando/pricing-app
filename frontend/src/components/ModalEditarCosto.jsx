@@ -573,9 +573,11 @@ export default function ModalEditarCosto({
                 <label htmlFor={idMarkup}>
                   Markup Costo (%):
                   <span style={{ fontWeight: 'normal', marginLeft: '0.5rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                    {porFuera
+                    {conCostoD
                       ? '(opcional hasta la decisión de gerencia; Costo D x 1,065 se suma en el listado)'
-                      : `(VARIOS - default ${markupCostoOriginal}%)`}
+                      : porFuera
+                        ? '(opcional hasta la decisión de gerencia; es un envío: va sin Costo D)'
+                        : `(VARIOS - default ${markupCostoOriginal}%)`}
                   </span>
                 </label>
                 <input
