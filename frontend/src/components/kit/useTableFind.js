@@ -86,6 +86,8 @@ export function useTableFind({ fetchMatches, resetKey, enabled = true }) {
   const marked = useMemo(() => (match ? { ...match, visit: result.visit } : null), [match, result.visit]);
   return {
     open,
+    // Whether Ctrl+F opens it here: the bar names the shortcut only then.
+    ctrlF: enabled,
     openFind,
     close,
     text,
