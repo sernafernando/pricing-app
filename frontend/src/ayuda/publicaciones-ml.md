@@ -8,14 +8,13 @@ Permiso: Acceso a Productos o a Ventas ML (productos.ver o ml_ops.ver).
 
 Es la pantalla que se abre al entrar al sistema si tenés acceso a Productos o a Ventas ML, y la primera del menú **Productos**.
 
-
 Gestiona todas las publicaciones de Mercado Libre: verlas, filtrarlas, ordenarlas, editar precios en línea, asignar colores, aplicar acciones masivas y exportar. Se puede ver por producto, por publicación, por precios o agrupado.
 
 ## Cómo se usa
 
 Arriba dice **Publicaciones ML**, con el **preset** activo a la derecha del título, y, debajo, la barra de acciones en un solo renglón: a la izquierda la vista (**Producto**, **Publicaciones**, **Precios**, **Agrupado** o, con su permiso, **Auditoría de stock**), **Acciones masivas** y **Pausar / activar**; a la derecha **Columnas**, **Indicadores** y **Filas finas** (solo el ícono: el nombre aparece al pasar el mouse), **Exportar** (CSV), **Exportar a Sheets** (si está habilitado) y **Listas de precios**. Todos los botones tienen un borde gris fino; un botón prendido (**Filas finas**, **Auto-recalcular**) se marca en azul.
 
-Debajo está la barra de filtros: búsqueda por producto/SKU/MLA/marca, vista (Producto/Publicaciones/Precios/Agrupado), dimensión (en agrupado), estado, tienda, presencia (rebate/oferta/web transf/tienda nube/out of cards), tipo, vínculo, stock, color, productos, auditoría, promos, precios mayoristas y markup.
+Debajo está la barra de filtros: búsqueda por producto/SKU/MLA/marca, vista (Producto/Publicaciones/Precios/Agrupado), dimensión (en agrupado), estado, tienda, presencia (rebate/oferta/web transf/tienda nube/out of cards, precio, altas en el ERP, ingresos, estado MLA), tipo, vínculo, stock, color, productos, auditoría, promos, precios mayoristas y markup.
 
 La tabla lista las publicaciones con sus métricas; al expandir una fila se ven las publicaciones del producto. Se pueden editar precios en línea, asignar colores, aplicar acciones masivas (si tenés permiso) y ver el detalle en el panel lateral.
 
@@ -86,6 +85,10 @@ Etiquetas de un producto (vista **Producto**): las prearmadas (**2 listas**, o *
 Stock: el grupo **Stock** tiene tres columnas, **ERP** (el stock del producto vinculado en el ERP), **Full** (lo que hay en Full de Mercado Libre) y **Total** (ERP + Full; si falta uno, suma el que hay, y muestra "—" solo si faltan los dos). Las tres se ordenan con un clic en su título. La cantidad publicada en Mercado Libre no es un stock real y no aparece como columna. Los botones de stock son **Full sin stock**, **Sin stock ERP** y **Con stock ERP**; un enlace guardado con el viejo **Sin stock propio** abre igual, sin ese filtro.
 
 Un stock ERP en 0 (o menos) se ve en rojo; al pasar el mouse dice "Sin stock ERP".
+
+**Ingresos** (en **Presencia**) muestra lo que entró al depósito en los últimos días: **Nuevos ingresos** son los productos cuyo primer stock de la historia llegó en ese período; **Reingresos** son los productos que estaban en 0 y volvieron a tener stock en ese período. El período se elige en **Período de ingresos** (7, 15, 30, 60 o 90 días; 7 de entrada). Se combina con los demás filtros, queda en el enlace de la página y lo borra **Limpiar presencia** (o su chip, **Ingresos: … (N días)**); **Exportar** y los cálculos masivos trabajan sobre los mismos productos. Los combos no aparecen en este filtro porque no tienen movimientos propios en el ERP.
+
+**Altas en el ERP** (antes **Productos Nuevos**) es otro filtro: los productos dados de alta en el ERP en los últimos 7 días, tengan stock o no. La tarjeta **Altas (7 días)** (antes **Nuevos (7 días)**) cuenta esos mismos productos.
 
 Columna **Tipo**: una etiqueta con el tipo de cada publicación (**Clásica**, **3 cuotas**, **6 cuotas**, **9 cuotas**, **12 cuotas**). Una Clásica con cuotas cofinanciadas por Mercado Libre dice **Clásica**; al pasar el mouse se aclara. Otros tipos muestran su nombre (por ejemplo, **Gratuita**).
 

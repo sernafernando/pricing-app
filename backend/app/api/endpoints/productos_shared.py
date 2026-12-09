@@ -31,6 +31,16 @@ from app.schemas.sell_in_out_producto import SellInOutProducto, SellInOutTienda
 
 logger = logging.getLogger(__name__)
 
+
+def validar_ingreso(ingreso: Optional[str]) -> Optional[str]:
+    """D3d's "Ingresos" filter kind (`nuevos` | `reingresos`); anything else is a 400, never a silent no-op."""
+    from app.services.ingresos_stock import TIPOS
+
+    if ingreso is not None and ingreso not in TIPOS:
+        raise HTTPException(status_code=400, detail=f"ingreso debe ser uno de: {', '.join(TIPOS)}")
+    return ingreso
+
+
 __all__ = ["PppPayload"]  # re-exported for backward compatibility; canonical home is app.schemas.costo_ppp
 
 
@@ -697,7 +707,8 @@ def aplicar_filtros_cross_db_masivo(query, db: Session, filtros: Optional[dict])
 
     `filtros` mirrors the listing's param names (`promo_tipos`,
     `promo_estado`, `con_promo_aplicada`, `con_promo_sin_aplicar`,
-    `con_pxq`); an absent key means "filter off" and costs no query.
+    `con_pxq`, and D3d's `ingreso` + `ingreso_dias`); an absent key means
+    "filter off" and costs no query.
     """
     from app.models.producto import ProductoERP
     from app.models.publicacion_ml import PublicacionML
@@ -706,6 +717,12 @@ def aplicar_filtros_cross_db_masivo(query, db: Session, filtros: Optional[dict])
 
     if not filtros:
         return query
+
+    # D3d: "Ingresos" (Nuevos ingresos / Reingresos) narrows the write to the products the list shows.
+    if validar_ingreso(filtros.get("ingreso")):
+        from app.services.ingresos_stock import condicion_ingreso
+
+        query = query.filter(condicion_ingreso(ProductoERP.item_id, filtros["ingreso"], filtros.get("ingreso_dias")))
 
     def _fold(resolver, log_context: str, detail: str):
         nonlocal query

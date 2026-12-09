@@ -8,12 +8,11 @@ Permiso: Pedile a un administrador acceso a Productos.
 
 Publicaciones ML reemplaza a esta pantalla en el menú y es la que se abre al entrar. Productos sigue funcionando igual si entrás por su dirección.
 
-
 Sirve para consultar y gestionar el catálogo de productos: ver precios, stock, costos, markups, asignar colores, filtrar por marca/categoría/PM, editar precios y cuotas en línea, y lanzar acciones masivas sobre el conjunto filtrado.
 
 ## Cómo se usa
 
-Arriba ves las tarjetas de estadísticas (por ejemplo **📦 Total Productos**, **📊 Stock & Precio**, **✨ Nuevos (7 días)**, **Sin MLA**, **💎 Oferta sin Rebate**, **📉 Markup Negativo**). Tocando una tarjeta o su sub-ítem se aplica el filtro correspondiente.
+Arriba ves las tarjetas de estadísticas (por ejemplo **📦 Total Productos**, **📊 Stock & Precio**, **✨ Altas (7 días)**, **Sin MLA**, **💎 Oferta sin Rebate**, **📉 Markup Negativo**). Tocando una tarjeta o su sub-ítem se aplica el filtro correspondiente.
 
 Debajo está el buscador **Buscar productos...** y la barra de filtros. Podés filtrar por **Stock** y **Precio** con los selectores compactos, y abrir paneles para **Marcas**, **Subcategorías**, **PM** y **Auditoría**. El botón **Avanzados** abre más filtros. **Limpiar** borra todos.
 
@@ -37,7 +36,11 @@ Los markups (**Clásica**, **Rebate**, **Oferta**, **Web Transf.**, cuotas y **P
 
 En vista Normal también se ven **Precio Rebate**, **Mejor Oferta** y **Web Transf.**
 
-Filtros avanzados (panel **Filtros Avanzados**): presencia (Rebate, Mejor Oferta, Web Transferencia, Tienda Nube, Out of Cards), markup (Clásica, Rebate, Oferta, Web Transf.), estado (MercadoLibre, Estado MLA, Promos, precios mayoristas, productos nuevos, Tienda Oficial) y marcado por color.
+Filtros avanzados (panel **Filtros Avanzados**): presencia (Rebate, Mejor Oferta, Web Transferencia, Tienda Nube, Out of Cards), markup (Clásica, Rebate, Oferta, Web Transf.), estado (MercadoLibre, Estado MLA, Promos, precios mayoristas, Altas en el ERP, Ingresos, Tienda Oficial) y marcado por color.
+
+**Ingresos** (en **Filtros Avanzados**) muestra lo que entró al depósito en los últimos días: **Nuevos ingresos** son los productos cuyo primer stock de la historia llegó en ese período; **Reingresos** son los productos que estaban en 0 y volvieron a tener stock en ese período. El período se elige en **Período de ingresos** (7, 15, 30, 60 o 90 días; 7 de entrada). Se combina con los demás filtros, queda en el enlace de la página y lo borra **Limpiar**; **Exportar** y los cálculos masivos trabajan sobre los mismos productos. Los combos no aparecen en este filtro porque no tienen movimientos propios en el ERP.
+
+**Altas en el ERP** (antes **Productos Nuevos**) es otro filtro: los productos dados de alta en el ERP en los últimos 7 días, tengan stock o no. La tarjeta **✨ Altas (7 días)** (antes **Nuevos (7 días)**) cuenta esos mismos productos.
 
 **Contexto de markup (tacticals)** (en **Filtros Avanzados**) elige para qué tiendas se calculan los sell out de los tacticals en las líneas bajo el costo y en el markup **c/ SO** (el sell out sumado a la ganancia, sobre el costo SI; el sell in no se resta del costo, ya está dentro del costo SI, así que no hay markup «c/ sell in» aparte). **Todas (como hoy)** (marcado de entrada) usa todos los tacticals. Al destildarlo aparecen las tiendas oficiales; con una o varias tiendas, **Por fuera** o **Tienda Nube** tildados, entra un tactical si aplica a alguna de las elegidas. Mientras no elijas ninguna, dice «Elegí al menos una tienda o canal; mientras tanto se ve como Todas.» y se ve como **Todas**. No filtra el listado: cambia solo qué tacticals de sell out suman a esas líneas.
 
