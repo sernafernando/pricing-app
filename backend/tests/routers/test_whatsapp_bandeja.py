@@ -245,6 +245,66 @@ def test_detail_and_messages_404_outside_the_inbox(client, auth_headers, bandeja
         assert client.get(MENSAJES.format(chat_id), headers=auth_headers).status_code == 404
 
 
+# --- Métricas por fuera "Clientes" ranking (metricas-fuera-ranking-clientes L2): each customer's readable chat ----
+
+DE_CLIENTES = "/api/whatsapp/chats/de-clientes"
+
+
+def test_customer_chats_need_whatsapp_ver(client, auth_headers, bandeja):
+    assert client.post(DE_CLIENTES, json={"cust_ids": [100]}, headers=auth_headers).status_code == 403
+
+
+def test_customer_chats_map_each_customer_to_its_newest_readable_chat(client, auth_headers, bandeja, ver, db):
+    c = bandeja
+    r = client.post(DE_CLIENTES, json={"cust_ids": [100, 200, 999]}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    # A customer with no linked chat is left out: the ranking shows no WhatsApp icon for it.
+    assert r.json() == {"chats": {"100": c["gbp"].id, "200": c["pricing"].id}}
+    # The same customer also on Beto's line, more recent: the newest chat wins.
+    c["de_beto"].link_status, c["de_beto"].cust_id = "vinculado", 100
+    db.flush()
+    r = client.post(DE_CLIENTES, json={"cust_ids": [100]}, headers=auth_headers)
+    assert r.json() == {"chats": {"100": c["de_beto"].id}}
+    assert client.post(DE_CLIENTES, json={"cust_ids": []}, headers=auth_headers).json() == {"chats": {}}
+
+
+def test_customer_chats_only_among_the_lines_the_user_reads(client, auth_headers, bandeja, solo_ver, db):
+    c = bandeja
+    # Customer 200 only writes on Beto's line, and customer 100's newer chat is there too: both hidden.
+    c["de_beto"].link_status, c["de_beto"].cust_id = "vinculado", 100
+    db.flush()
+    r = client.post(DE_CLIENTES, json={"cust_ids": [100, 200]}, headers=auth_headers)
+    assert r.json() == {"chats": {"100": c["gbp"].id}}
+
+
+def test_customer_chats_never_a_group_nor_the_test_session(client, auth_headers, bandeja, ver, db):
+    grupo = db.query(WhatsappChat).filter(WhatsappChat.is_group.is_(True)).one()
+    grupo.cust_id, grupo.link_status = 300, "vinculado"
+    prueba = WhatsappPhone(session="test", label="Prueba", active=True)
+    db.add(prueba)
+    db.flush()
+    db.add(
+        WhatsappChat(
+            phone_id=prueba.id,
+            chat_key="5491100000010",
+            jid="5491100000010@c.us",
+            peer_phone="5491100000010",
+            is_group=False,
+            last_message_at=AHORA,
+            link_status="vinculado",
+            cust_id=400,
+        )
+    )
+    db.flush()
+    r = client.post(DE_CLIENTES, json={"cust_ids": [300, 400]}, headers=auth_headers)
+    assert r.json() == {"chats": {}}
+
+
+def test_customer_chats_refuse_too_many_ids(client, auth_headers, bandeja, ver):
+    r = client.post(DE_CLIENTES, json={"cust_ids": list(range(1, 5002))}, headers=auth_headers)
+    assert r.status_code == 422
+
+
 @pytest.fixture()
 def conversacion(db, bandeja):
     """`gbp` gets a longer thread: an edited answer, a reply quoting it, a reply quoting a message never stored, a
