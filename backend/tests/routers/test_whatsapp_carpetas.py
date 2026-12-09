@@ -185,6 +185,19 @@ class TestEtiquetas:
             == 409
         )
 
+    def test_a_personal_flag_cannot_take_a_global_flags_name(self, client, auth_headers, bandeja, solo_ver, globales):
+        # gbs pre-review: two identical chips on one chat. A global may still take a name someone uses privately:
+        # refusing it would tell the admin about other users' personal flags.
+        _crear(client, auth_headers, ETIQUETAS, nombre="Urgente", color="rojo", **{"global": True})
+        r = client.post(ETIQUETAS, json={"nombre": " urgente ", "color": "azul"}, headers=auth_headers)
+        assert r.status_code == 409
+        propia = _crear(client, auth_headers, ETIQUETAS, nombre="Llamar", color="verde")
+        r = client.put(ETIQUETA.format(propia["id"]), json={"nombre": "URGENTE"}, headers=auth_headers)
+        assert r.status_code == 409
+        assert (
+            client.put(ETIQUETA.format(propia["id"]), json={"color": "azul"}, headers=auth_headers).status_code == 200
+        )
+
     def test_at_most_the_cap_of_personal_flags_per_user(
         self, client, db, auth_headers, bandeja, solo_ver, globales, active_user
     ):

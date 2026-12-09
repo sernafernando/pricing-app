@@ -156,11 +156,20 @@ def _editable(db: Session, usuario: Usuario, etiqueta_id: int, puede_globales: b
     return etiqueta
 
 
+def _no_repite_global(db: Session, nombre: str) -> None:
+    """A personal flag may not take a global flag's name (ignoring case): one chat would show two identical chips.
+    The other way is allowed: refusing a global over a name someone uses privately would reveal that flag."""
+    if db.scalar(select(E.id).where(E.usuario_id.is_(None), func.lower(E.nombre) == nombre.strip().lower())):
+        raise ContactoError("Ya existe una etiqueta global con ese nombre", status=409)
+
+
 def crear_etiqueta(
     db: Session, usuario: Usuario, nombre: str, color: str, es_global: bool, puede_globales: bool
 ) -> Etiqueta:
     if es_global and not puede_globales:
         raise ContactoError(SIN_PERMISO_GLOBAL, status=403)
+    if not es_global:
+        _no_repite_global(db, nombre)
     if not es_global and db.scalar(select(func.count()).select_from(E).where(E.usuario_id == usuario.id)) >= (
         MAX_ETIQUETAS
     ):
@@ -181,6 +190,8 @@ def editar_etiqueta(
 ) -> Etiqueta:
     etiqueta = _editable(db, usuario, etiqueta_id, puede_globales)
     if nombre is not None:
+        if etiqueta.usuario_id is not None:
+            _no_repite_global(db, nombre)
         etiqueta.nombre = nombre
     if color is not None:
         etiqueta.color = color
