@@ -16,8 +16,13 @@ Changes are found without `mail.tracking.value` (internal users may not read it)
 last check (minus a minute) are read and compared with a small per-user snapshot (`odoo_avisos_registros`). A user's
 first run only takes the snapshot. Each notice has a dedupe code, stored once per user and pruned after 30 days.
 
-A user without access (no permission or no usable key) or whose Odoo call fails is skipped for that run, keeping his
-last check; only counts are logged. Every Odoo read of a user happens before anything is written for him.
+Changes are read oldest first; when a read hits the limit, the check only advances to the last change read, so the
+next run continues from there.
+
+A user without access (no permission or no usable key), whose Odoo call fails or whose run fails in any other way is
+skipped for that run, keeping his last check (the others still run); only counts, and for an unexpected failure the
+user id and exception class, are logged. Every Odoo read of a user happens before anything is written for him, and his
+snapshot, notices and check commit together once, so a failure leaves nothing half-written.
 """
 
 from __future__ import annotations
@@ -56,8 +61,10 @@ TIPO_INVITACION = "agenda.evento_invitacion"
 
 CAMPOS_TAREA = ["name", "project_id", "stage_id", "user_ids", "write_uid", "write_date", "state"]
 CAMPOS_VENCE = ["name", "project_id", "date_deadline"]
-CAMPOS_EVENTO = ["name", "start", "stop", "allday", "start_date", "partner_ids", "write_uid"]
+CAMPOS_EVENTO = ["name", "start", "stop", "allday", "start_date", "partner_ids", "write_uid", "write_date"]
 CAMPOS_ASISTENTE = ["event_id", "state", "create_uid"]
+# changes are read oldest first: when a read hits LIMITE, the next run continues from the last change read
+ORDEN_CAMBIOS = "write_date asc, id asc"
 
 ClienteDe = Callable[[Session, Usuario], OdooCliente]
 
@@ -138,7 +145,9 @@ def _revisar_usuario(db: Session, usuario: Usuario, cliente: OdooCliente, ahora:
     else:
         snapshot = sorted(i for modelo, i in previas if modelo == "tarea")
         dominio_tareas = [("write_date", ">", desde)] + _con_snapshot("user_ids", uid, snapshot)
-    tareas = cliente.call(TAREA, "search_read", dominio_tareas, fields=CAMPOS_TAREA, limit=LIMITE) or []
+    tareas = (
+        cliente.call(TAREA, "search_read", dominio_tareas, fields=CAMPOS_TAREA, order=ORDEN_CAMBIOS, limit=LIMITE) or []
+    )
 
     eventos: list[dict] = []
     pronto: list[dict] = []
@@ -150,7 +159,12 @@ def _revisar_usuario(db: Session, usuario: Usuario, cliente: OdooCliente, ahora:
         else:
             snapshot = sorted(i for modelo, i in previas if modelo == "evento")
             dominio_eventos += [("write_date", ">", desde)] + _con_snapshot("partner_ids", partner, snapshot)
-        eventos = cliente.call(EVENTO, "search_read", dominio_eventos, fields=CAMPOS_EVENTO, limit=LIMITE) or []
+        eventos = (
+            cliente.call(
+                EVENTO, "search_read", dominio_eventos, fields=CAMPOS_EVENTO, order=ORDEN_CAMBIOS, limit=LIMITE
+            )
+            or []
+        )
         if not primera:
             pronto = (
                 cliente.call(
@@ -270,6 +284,8 @@ def _revisar_usuario(db: Session, usuario: Usuario, cliente: OdooCliente, ahora:
             texto, inicio = f"Hoy: {nombre}, todo el día", evento.get("start_date")
         else:
             momento = desde_odoo(evento.get("start"))
+            if momento is None:  # Odoo may answer `start: False`: nothing to say when
+                continue
             texto, inicio = f"En 15 min: {nombre}, {momento.astimezone(BA):%H:%M}", evento.get("start")
         avisos.append(_Aviso(TIPO_PRONTO, evento["id"], f"evento_pronto:{evento['id']}:{inicio}", texto))
 
@@ -282,18 +298,30 @@ def _revisar_usuario(db: Session, usuario: Usuario, cliente: OdooCliente, ahora:
         codigo = f"tarea_vence:{tarea['id']}:{local.date().isoformat()}"
         avisos.append(_Aviso(TIPO_VENCE, tarea["id"], codigo, f"{prefijo}: {_tarea_texto(tarea)}"))
 
-    # 3. send (deduped) and close the check
+    # 3. send (deduped) and close the check: snapshot, dedupe rows, notices and the check commit together, once
     creados = sum(1 for aviso in avisos if _avisar(db, usuario.id, aviso, ahora))
     if estado is None:
         estado = OdooAvisoUsuario(usuario_id=usuario.id)
         db.add(estado)
-    estado.revisado_el = ahora
+    estado.revisado_el = ahora if primera else _hasta(ahora, tareas, eventos)
     db.commit()
     return creados
 
 
+def _hasta(ahora: datetime, *cambios: list[dict]) -> datetime:
+    """How far the check advances. A change read that hit LIMITE (oldest first) advances it only to its last
+    change, so the next run reads from that second on (`write_date > hasta - MARGEN`) and nothing is lost."""
+    hasta = ahora
+    for filas in cambios:
+        if len(filas) >= LIMITE:
+            ultimo = desde_odoo(filas[-1].get("write_date"))
+            if ultimo is not None:
+                hasta = min(hasta, ultimo - timedelta(seconds=1) + MARGEN)
+    return hasta
+
+
 def _avisar(db: Session, usuario_id: int, aviso: _Aviso, ahora: datetime) -> bool:
-    """Creates the notice unless this user already got this code. The dedupe row commits with it."""
+    """Adds the notice unless this user already got this code. Nothing commits here: the user's run commits once."""
     ya = db.query(OdooAvisoEnviado.id).filter_by(usuario_id=usuario_id, codigo=aviso.codigo).first()
     if ya is not None:
         return False
@@ -305,6 +333,7 @@ def _avisar(db: Session, usuario_id: int, aviso: _Aviso, ahora: datetime) -> boo
         mensaje=aviso.mensaje,
         severidad=SeveridadNotificacion.INFO,
         item_id=aviso.item_id,
+        commit=False,
     )
     return creada is not None
 
@@ -327,11 +356,17 @@ def revisar_avisos(
     usuarios = resolver_usuarios_con_algun_permiso(db, permisos_requeridos=[PERMISO_USAR])
     omitidos = creados = 0
     for usuario in usuarios:
+        usuario_id = usuario.id
         try:
             creados += _revisar_usuario(db, usuario, cliente_de(db, usuario), ahora)
         except (OdooSinAcceso, OdooError, OdooNoConfigurado):
             db.rollback()
             omitidos += 1
+        except Exception as exc:  # noqa: BLE001 - one user's bad data or setup must not stop the others
+            # only the class: the message may carry Odoo text or a key
+            db.rollback()
+            omitidos += 1
+            logger.warning("Odoo notices: usuario %d skipped (%s)", usuario_id, type(exc).__name__)
     resultado = {"usuarios": len(usuarios), "omitidos": omitidos, "avisos": creados}
     logger.info("Odoo notices: usuarios=%d omitidos=%d avisos=%d", len(usuarios), omitidos, creados)
     return resultado

@@ -393,6 +393,116 @@ class TestUsuariosOmitidos:
         assert revisado.replace(tzinfo=None) == (AHORA - CINCO).replace(tzinfo=None)
 
 
+class TestFallasInesperadas:
+    def test_a_non_odoo_exception_for_one_user_skips_only_him_and_logs_only_its_class(
+        self, db, yo, colega, odoo, correr, caplog: pytest.LogCaptureFixture
+    ):
+        correr(AHORA - CINCO)
+        odoo[YO_UID]["error"] = ValueError(f"bad date {KEY_A}")
+        odoo[COLEGA_UID]["tareas"] = [_tarea(user_ids=[COLEGA_UID], write_uid=[YO_UID, "Yo"])]
+
+        caplog.set_level("DEBUG")
+        resultado = correr(AHORA)
+
+        assert resultado == {"usuarios": 2, "omitidos": 1, "avisos": 1}
+        assert [tipo for tipo, _, _ in _avisos(db, colega)] == ["agenda.tarea_asignada"]
+        logs = [r.getMessage() for r in caplog.records]
+        assert any("ValueError" in m and str(yo.id) in m for m in logs)
+        assert all(KEY_A not in m and "bad date" not in m for m in logs)
+
+    def test_an_event_starting_soon_without_a_start_is_skipped(self, db, yo, odoo, correr):
+        correr(AHORA - CINCO)
+        odoo[YO_UID].update(
+            pronto=[_evento(start=False), _evento(id=71, name="Otra")],
+            asistentes=[_asistente(), _asistente(71)],
+        )
+
+        resultado = correr(AHORA)
+
+        assert resultado["omitidos"] == 0
+        assert _avisos(db, yo) == [("agenda.evento_pronto", 71, "En 15 min: Otra, 12:10")]
+
+
+class TestCambiosPorTandas:
+    def test_changes_are_read_oldest_first(self, db, yo, odoo, correr, clientes):
+        correr(AHORA - CINCO)
+
+        correr(AHORA)
+
+        cambios = [
+            c
+            for c in clientes[YO_UID].de("project.task", "search_read")
+            + clientes[YO_UID].de("calendar.event", "search_read")
+            if ("write_date", ">", "2026-12-09 14:54:00") in c[2][0]
+        ]
+        assert len(cambios) == 2
+        assert all(c[3].get("order") == "write_date asc, id asc" for c in cambios)
+
+    def test_when_the_limit_is_hit_the_check_advances_only_to_the_last_change_read(
+        self, db, yo, colega, odoo, correr, clientes, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(avisos, "LIMITE", 2)
+        correr(AHORA - CINCO)
+        odoo[YO_UID]["tareas"] = [
+            _tarea(id=9, write_date="2026-12-09 14:57:00"),
+            _tarea(id=10, write_date="2026-12-09 14:58:00"),
+        ]
+
+        correr(AHORA)
+
+        assert len(_avisos(db, yo)) == 2
+        revisado = db.get(OdooAvisoUsuario, yo.id).revisado_el
+        # the next run reads from the last change read (inclusive), not from AHORA
+        odoo[YO_UID]["tareas"] = [_tarea(id=11, write_date="2026-12-09 14:59:00")]
+        correr(AHORA + CINCO)
+        dominio = clientes[YO_UID].de("project.task", "search_read")[0][2][0]
+        assert ("write_date", ">", "2026-12-09 14:57:59") in dominio
+        assert revisado.replace(tzinfo=None) < AHORA.replace(tzinfo=None)
+        assert [item for _, item, _ in _avisos(db, yo)] == [9, 10, 11]
+        assert db.get(OdooAvisoUsuario, yo.id).revisado_el.replace(tzinfo=None) == (AHORA + CINCO).replace(tzinfo=None)
+
+
+class TestUnaTransaccionPorUsuario:
+    def test_a_failure_after_the_first_notice_rolls_back_all_of_that_users_run(
+        self, db, yo, colega, odoo, correr, monkeypatch: pytest.MonkeyPatch
+    ):
+        odoo[YO_UID]["tareas"] = [_tarea(id=8)]
+        correr(AHORA - CINCO)
+        odoo[YO_UID].update(
+            tareas=[_tarea(id=8, stage_id=[12, "En curso"]), _tarea()],
+            eventos=[_evento(start="2026-12-10 13:30:00")],
+            asistentes=[_asistente()],
+        )
+        real = avisos.NotificacionService.crear_notificacion
+        llamadas = []
+
+        def falla_la_segunda(self, *args, **kwargs):
+            llamadas.append(kwargs.get("tipo"))
+            if len(llamadas) == 2:
+                raise RuntimeError("boom")
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(avisos.NotificacionService, "crear_notificacion", falla_la_segunda)
+
+        resultado = correr(AHORA)
+
+        assert resultado["omitidos"] == 1
+        assert _avisos(db, yo) == []
+        assert db.query(OdooAvisoEnviado).filter_by(usuario_id=yo.id).count() == 0
+        registros = db.query(OdooAvisoRegistro).filter_by(usuario_id=yo.id).all()
+        assert {(r.modelo, r.registro_id, r.etapa_id) for r in registros} == {("tarea", 8, 11)}
+        revisado = db.get(OdooAvisoUsuario, yo.id).revisado_el
+        assert revisado.replace(tzinfo=None) == (AHORA - CINCO).replace(tzinfo=None)
+
+        monkeypatch.setattr(avisos.NotificacionService, "crear_notificacion", real)
+        correr(AHORA + CINCO)
+        assert sorted(tipo for tipo, _, _ in _avisos(db, yo)) == [
+            "agenda.evento_invitacion",
+            "agenda.tarea_asignada",
+            "agenda.tarea_etapa",
+        ]
+
+
 class TestPoda:
     def test_dedupe_rows_older_than_30_days_are_pruned(self, db, yo, odoo, correr):
         db.add(OdooAvisoEnviado(usuario_id=yo.id, codigo="viejo", creado_el=AHORA - timedelta(days=31)))
