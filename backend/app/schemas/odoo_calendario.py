@@ -39,6 +39,8 @@ class EventoCalendarioOut(BaseModel):
     recurrente: bool = False
     cust_id: Optional[int] = None
     ref: Optional[str] = None
+    # The employee file (`rrhh_empleados.id`) the event is about; read only when the request used `legajo_id`.
+    legajo_id: Optional[int] = None
     puede_editar: bool = False
 
 
@@ -57,6 +59,7 @@ class EventoCalendarioCrear(BaseModel):
     privado: Optional[bool] = None
     cust_id: Optional[int] = None
     ref: Optional[str] = Field(None, max_length=100)
+    legajo_id: Optional[int] = Field(None, ge=1, description="Needs the legajo ficha's permission (rrhh.ver)")
 
 
 class EventoCalendarioEditar(BaseModel):
@@ -74,6 +77,7 @@ class EventoCalendarioEditar(BaseModel):
     privado: Optional[bool] = None
     cust_id: Optional[int] = None
     ref: Optional[str] = Field(None, max_length=100)
+    legajo_id: Optional[int] = Field(None, ge=1, description="null unlinks; needs rrhh.ver")
 
     @field_validator("nombre", "inicio", "fin", "todo_el_dia", "invitados", "privado", mode="after")
     @classmethod

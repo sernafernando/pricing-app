@@ -49,7 +49,13 @@ CAMPOS = [
     "privacy",
     "recurrency",
 ]
-CAMPOS_VINCULO = ["pricing_cust_id", "pricing_ref"]
+CAMPOS_VINCULO = ["pricing_cust_id", "pricing_ref", "pricing_legajo_id"]
+# The API fields that map to `pricing_bridge_links` fields: using any of them makes the call read the link fields.
+VINCULOS = ("cust_id", "ref", "legajo_id")
+
+
+def usa_vinculo(cambios: dict[str, Any]) -> bool:
+    return any(campo in cambios for campo in VINCULOS)
 
 
 class InvitadosSinCuenta(ValueError):
@@ -101,14 +107,20 @@ def _nombre_m2o(valor: Any) -> Optional[str]:
 
 
 def dominio_eventos(
-    desde: datetime, hasta: datetime, partner_ids: Optional[Sequence[int]], cust_id: Optional[int]
+    desde: datetime,
+    hasta: datetime,
+    partner_ids: Optional[Sequence[int]],
+    cust_id: Optional[int],
+    legajo_id: Optional[int] = None,
 ) -> list:
-    """Events overlapping [desde, hasta), optionally of some attendees and/or linked to one customer."""
+    """Events overlapping [desde, hasta), optionally of some attendees and/or linked to a customer or employee."""
     dominio: list = [("start", "<", a_odoo(hasta)), ("stop", ">", a_odoo(desde))]
     if partner_ids is not None:
         dominio.append(("partner_ids", "in", list(partner_ids)))
     if cust_id is not None:
         dominio.append(("pricing_cust_id", "=", cust_id))
+    if legajo_id is not None:
+        dominio.append(("pricing_legajo_id", "=", legajo_id))
     return dominio
 
 
@@ -133,6 +145,8 @@ def valores_evento(cambios: dict[str, Any], partner_ids: Optional[list[int]]) ->
         valores["pricing_cust_id"] = cambios["cust_id"] if cambios["cust_id"] is not None else False
     if "ref" in cambios:
         valores["pricing_ref"] = cambios["ref"] or False
+    if "legajo_id" in cambios:
+        valores["pricing_legajo_id"] = cambios["legajo_id"] if cambios["legajo_id"] is not None else False
     if partner_ids is not None:
         valores["partner_ids"] = [(6, 0, partner_ids)]
     return valores
@@ -196,6 +210,7 @@ def filas_evento(
                 recurrente=bool(evento.get("recurrency")),
                 cust_id=(evento.get("pricing_cust_id") or None) if con_vinculo else None,
                 ref=(evento.get("pricing_ref") or None) if con_vinculo else None,
+                legajo_id=(evento.get("pricing_legajo_id") or None) if con_vinculo else None,
                 puede_editar=uid is not None and uid == mi_uid,
             )
         )
@@ -248,17 +263,18 @@ def listar_eventos(
     hasta: datetime,
     usuario_ids: Optional[Sequence[int]] = None,
     cust_id: Optional[int] = None,
+    legajo_id: Optional[int] = None,
 ) -> list[EventoCalendarioOut]:
     """Events between `desde` and `hasta` the person may see, optionally of some users (their twin partners)."""
     partners = None
     if usuario_ids is not None:
         mapa = partners_de(db, usuario_ids)
         partners = sorted(set(mapa.values()))
-    con_vinculo = cust_id is not None
+    con_vinculo = cust_id is not None or legajo_id is not None
     eventos = cliente.call(
         EVENTO,
         "search_read",
-        dominio_eventos(desde, hasta, partners, cust_id),
+        dominio_eventos(desde, hasta, partners, cust_id, legajo_id),
         fields=_campos(con_vinculo),
         limit=LIMITE,
         order="start asc",
@@ -272,7 +288,7 @@ def crear_evento(db: Session, cliente: OdooCliente, datos: EventoCalendarioCrear
     valores = valores_evento(cambios, _partners_invitados(db, cliente, datos.invitados))
     creado = cliente.call(EVENTO, "create", valores, context=SIN_MAILS)
     evento_id = creado[0] if isinstance(creado, list) else creado
-    return _leer(db, cliente, int(evento_id), "cust_id" in cambios or "ref" in cambios)
+    return _leer(db, cliente, int(evento_id), usa_vinculo(cambios))
 
 
 def editar_evento(
@@ -285,7 +301,19 @@ def editar_evento(
     valores = valores_evento(cambios, partners)
     if valores:
         cliente.call(EVENTO, "write", [evento_id], valores, context=SIN_MAILS)
-    return _leer(db, cliente, evento_id, "cust_id" in cambios or "ref" in cambios)
+    return _leer(db, cliente, evento_id, usa_vinculo(cambios))
+
+
+def leer_evento(db: Session, cliente: OdooCliente, evento_id: int, mio_id: Optional[int]) -> EventoCalendarioOut:
+    """One event as the listing row (no link fields, so it works before `pricing_bridge_links`). With `mio_id`
+    (no team view) an event that person neither organizes nor attends is reported as missing, like the listing,
+    which never shows it either."""
+    fila = _leer(db, cliente, evento_id, False)
+    if mio_id is not None:
+        personas = [fila.organizador] + list(fila.invitados) if fila.organizador else list(fila.invitados)
+        if all(p.usuario_id != mio_id for p in personas):
+            raise OdooNoExiste(f"{EVENTO}.read", "not an event of the person")
+    return fila
 
 
 def borrar_evento(cliente: OdooCliente, evento_id: int) -> None:

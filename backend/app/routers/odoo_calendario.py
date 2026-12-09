@@ -5,7 +5,8 @@ session user only, and no request parameter can name whose key is used. Odoo's o
 what he sees and may do. All endpoints need `odoo.calendario_tareas`; seeing other users' events (`usuarios` other
 than oneself) also needs `odoo.ver_equipo`.
 
-`cust_id` / `ref` map to `pricing_cust_id` / `pricing_ref`, fields of the Odoo module `pricing_bridge_links` (§8.2)
+`cust_id` / `ref` / `legajo_id` map to `pricing_cust_id` / `pricing_ref` / `pricing_legajo_id` (`legajo_id` also
+needs `rrhh.ver`, the legajo ficha's permission), fields of the Odoo module `pricing_bridge_links` (§8.2, §10)
 that may not be installed yet: they are sent to Odoo only when the request uses them, so every other call works
 before that module exists. Times are ISO with a timezone in and out (UTC out; the frontend shows Buenos Aires time).
 """
@@ -41,6 +42,9 @@ from app.services.permisos_service import verificar_permiso
 router = APIRouter(prefix="/odoo/calendario", tags=["odoo-calendario"])
 
 PERMISO_EQUIPO = "odoo.ver_equipo"
+# The permission that opens the legajo ficha (`GET /rrhh/empleados/{id}`): without it nobody may list or link events
+# by employee file (study §10; the same gate as the tasks' `legajo_id`).
+PERMISO_LEGAJO = "rrhh.ver"
 
 SIN_CLAVE = "No tenés una clave de Odoo activa."
 SIN_PERMISO_ODOO = "No tenés permiso en Odoo para eso."
@@ -90,6 +94,12 @@ def _errores_odoo() -> Iterator[None]:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, ERROR_ODOO) from error
 
 
+def _exigir_permiso_legajo(db: Session, usuario: Usuario) -> None:
+    """403 unless the person may open the legajo ficha; checked before any Odoo call."""
+    if not verificar_permiso(db, usuario, PERMISO_LEGAJO):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {PERMISO_LEGAJO}")
+
+
 def _usuarios(texto: Optional[str]) -> Optional[list[int]]:
     """`"1,2"` -> [1, 2]; 422 when it is not a list of ids."""
     if texto is None:
@@ -108,6 +118,7 @@ def listar_eventos(
     hasta: AwareDatetime = Query(..., description="ISO con zona horaria"),
     usuarios: Optional[str] = Query(None, description="usuario_ids separados por coma"),
     cust_id: Optional[int] = Query(None),
+    legajo_id: Optional[int] = Query(None, ge=1, description="Needs rrhh.ver"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
     cliente: OdooCliente = Depends(get_odoo_cliente),
@@ -117,8 +128,10 @@ def listar_eventos(
     Without `odoo.ver_equipo` only the person's own events (those they attend) are returned, whatever the filters;
     naming anyone else in `usuarios` answers 403. With it, `usuarios` narrows to those users' events and leaving it
     out returns every event the person's twin may read; Odoo still hides other people's private events. `cust_id`
-    narrows to events linked to that customer.
+    narrows to events linked to that customer, and `legajo_id` (with the legajo ficha's permission) to an employee file.
     """
+    if legajo_id is not None:
+        _exigir_permiso_legajo(db, current_user)
     usuario_ids = _usuarios(usuarios)
     if not verificar_permiso(db, current_user, PERMISO_EQUIPO):
         # Without the team view the person only ever sees events they attend: naming anyone else is refused, and
@@ -127,7 +140,22 @@ def listar_eventos(
             raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {PERMISO_EQUIPO}")
         usuario_ids = [current_user.id]
     with _errores_odoo():
-        return servicio.listar_eventos(db, cliente, desde, hasta, usuario_ids, cust_id)
+        return servicio.listar_eventos(db, cliente, desde, hasta, usuario_ids, cust_id, legajo_id)
+
+
+@router.get("/eventos/{evento_id}", response_model=EventoCalendarioOut)
+def leer_evento(
+    evento_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+    cliente: OdooCliente = Depends(get_odoo_cliente),
+) -> EventoCalendarioOut:
+    """One event, as its listing row (the bell opens events by id, study §9.5). 404 when it is gone or Odoo hides it;
+    without `odoo.ver_equipo` also when the person neither organizes nor attends it, as the listing would not show it.
+    """
+    mio_id = None if verificar_permiso(db, current_user, PERMISO_EQUIPO) else current_user.id
+    with _errores_odoo():
+        return servicio.leer_evento(db, cliente, evento_id, mio_id)
 
 
 @router.post("/eventos", response_model=EventoCalendarioOut, status_code=status.HTTP_201_CREATED)
@@ -139,8 +167,11 @@ def crear_evento(
 ) -> EventoCalendarioOut:
     """Creates an event as the person, who is always an attendee. Odoo sends no invitation mails (bell only in v1).
 
-    `invitados` are Pricing usuario_ids; any without an Odoo twin answers 422 naming them.
+    `invitados` are Pricing usuario_ids; any without an Odoo twin answers 422 naming them. `legajo_id` needs the legajo
+    ficha's permission.
     """
+    if datos.legajo_id is not None:
+        _exigir_permiso_legajo(db, current_user)
     with _errores_odoo():
         return servicio.crear_evento(db, cliente, datos)
 
@@ -153,7 +184,10 @@ def editar_evento(
     current_user: Usuario = Depends(get_current_user),
     cliente: OdooCliente = Depends(get_odoo_cliente),
 ) -> EventoCalendarioOut:
-    """Changes only the fields sent (a drag sends only `inicio` and `fin`); Odoo decides whether the person may."""
+    """Changes only the fields sent (a drag sends only `inicio` and `fin`); Odoo decides whether the person may.
+    Sending `legajo_id` (even null, to unlink) needs the legajo ficha's permission."""
+    if "legajo_id" in datos.model_fields_set:
+        _exigir_permiso_legajo(db, current_user)
     with _errores_odoo():
         return servicio.editar_evento(db, cliente, evento_id, datos)
 
