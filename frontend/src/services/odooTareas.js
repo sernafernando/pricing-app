@@ -17,6 +17,12 @@ export const odooTareasAPI = {
   /** My open tasks across projects, by deadline; `custId` narrows to one customer. */
   mias: async ({ custId } = {}) => (await api.get(`${TAREAS}/mias`, { params: custId ? { cust_id: custId } : {} })).data,
 
+  /**
+   * One task (`TareaOut`), to open it from a link (`/tareas?tarea=`, the bell). Endpoint proposed by menu for P8,
+   * pending odoo's confirmation.
+   */
+  tarea: async (id) => (await api.get(`${TAREAS}/${id}`)).data,
+
   /** Pricing users with an Odoo twin, to assign: `[{usuario_id, nombre}]`. */
   personas: async () => (await api.get('/odoo/personas')).data,
 

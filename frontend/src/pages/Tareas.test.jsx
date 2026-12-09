@@ -76,6 +76,9 @@ function respuestas() {
     if (url === '/odoo/tareas/proyectos') return Promise.resolve({ data: PROYECTOS });
     if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
     if (url === '/odoo/tareas/mias') return Promise.resolve({ data: [LLAMAR, ENVIAR] });
+    if (url === '/odoo/tareas/31') return Promise.resolve({ data: LLAMAR });
+    if (url === '/odoo/tareas/50') return Promise.resolve({ data: tarea({ id: 50, nombre: 'Ordenar depósito', etapa_id: 1, orden: 1, proyecto: { id: 8, nombre: 'Depósito' } }) });
+    if (url === '/odoo/tareas/99') return Promise.reject({ response: { status: 404, data: { detail: 'Esa tarea no existe o no la podés ver.' } } });
     if (url.startsWith('/odoo/tareas/proyectos/')) {
       const plegadas = config?.params?.plegadas === 1;
       return Promise.resolve({ data: { etapas: ETAPAS, tareas: plegadas ? [...tablero, ARCHIVADA] : tablero } });
@@ -326,3 +329,31 @@ describe('Tareas: Mis tareas', () => {
     expect(await screen.findByRole('region', { name: 'Por hacer' })).toBeInTheDocument();
   });
 });
+
+describe('Tareas: opening one task from a link (?tarea=, the bell)', () => {
+  it('opens the task over its own project’s board', async () => {
+    renderTareas('/tareas?tarea=31');
+
+    const modal = await dialogo('Editar tarea');
+    expect(within(modal).getByLabelText('Nombre')).toHaveValue('Llamar a Quiroga');
+    expect(api.get).toHaveBeenCalledWith('/odoo/tareas/31');
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/odoo/tareas/proyectos/7/tablero', { params: {} }));
+  });
+
+  it('switches to the task’s project, never loading another board first', async () => {
+    renderTareas('/tareas?tarea=50');
+
+    expect(within(await dialogo('Editar tarea')).getByLabelText('Nombre')).toHaveValue('Ordenar depósito');
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/odoo/tareas/proyectos/8/tablero', { params: {} }));
+    expect(llamadasTablero().every(([url]) => url.endsWith('/8/tablero'))).toBe(true);
+  });
+
+  it('says why a task cannot be opened, and still shows the board', async () => {
+    renderTareas('/tareas?tarea=99');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Esa tarea no existe o no la podés ver.');
+    expect(await screen.findByText('Llamar a Quiroga')).toBeInTheDocument();
+    sinDialogo();
+  });
+});
+

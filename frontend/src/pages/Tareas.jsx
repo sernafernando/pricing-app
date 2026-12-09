@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { odooTareasAPI } from '../services/odooTareas';
 import Tablero from '../components/tareas/Tablero';
@@ -33,15 +33,42 @@ export default function Tareas() {
 
   const pedido = Number(params.get('proyecto'));
   const proyectoId = Number.isInteger(pedido) && pedido > 0 ? pedido : proyectos?.[0]?.id;
+  const tareaPedida = Number(params.get('tarea'));
+  const abriendo = Number.isInteger(tareaPedida) && tareaPedida > 0;
 
-  const cambiarParams = (cambios) => {
-    const siguientes = new URLSearchParams(params);
-    for (const [clave, valor] of Object.entries(cambios)) {
-      if (valor == null) siguientes.delete(clave);
-      else siguientes.set(clave, String(valor));
-    }
-    setParams(siguientes);
-  };
+  const cambiarParams = useCallback(
+    (cambios) =>
+      setParams((actuales) => {
+        const siguientes = new URLSearchParams(actuales);
+        for (const [clave, valor] of Object.entries(cambios)) {
+          if (valor == null) siguientes.delete(clave);
+          else siguientes.set(clave, String(valor));
+        }
+        return siguientes;
+      }),
+    [setParams],
+  );
+
+  // `?tarea=` (a link, the bell): open that task over its own project's board, then drop it from the address
+  useEffect(() => {
+    if (!abriendo) return undefined;
+    let activo = true;
+    odooTareasAPI
+      .tarea(tareaPedida)
+      .then((tarea) => {
+        if (!activo) return;
+        setModal({ tarea });
+        cambiarParams({ tarea: null, vista: null, proyecto: tarea.proyecto?.id ?? null });
+      })
+      .catch((e) => {
+        if (!activo) return;
+        setError(motivo(e, 'No se pudo abrir la tarea.'));
+        cambiarParams({ tarea: null });
+      });
+    return () => {
+      activo = false;
+    };
+  }, [abriendo, tareaPedida, cambiarParams]);
 
   const guardada = () => {
     setModal(null);
@@ -107,7 +134,7 @@ export default function Tareas() {
       )}
       {proyectos?.length === 0 && vista === 'tablero' && <p className={styles.vacio}>No hay proyectos activos en Odoo.</p>}
 
-      {vista === 'tablero' && proyectoId != null && (
+      {vista === 'tablero' && proyectoId != null && !abriendo && (
         <Tablero
           key={proyectoId}
           proyectoId={proyectoId}

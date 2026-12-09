@@ -24,7 +24,7 @@ Todo se hace en Odoo con tu propio usuario: ves los proyectos y tareas que Odoo 
 
 1. **Nueva tarea** crea la tarea en el proyecto elegido, en la primera columna. El **+** de una columna la crea directamente en esa columna.
 2. Completá el **Nombre** (obligatorio) y, si querés, los **Asignados**, **Vence**, **Prioritaria**, **Descripción**, el **Cliente (cust_id)** y una **Referencia** (por ejemplo, un número de pedido).
-3. Para editar, hacé clic en la tarjeta. Se guarda solo lo que cambiaste.
+3. Para editar, hacé clic en la tarjeta. Se guarda solo lo que cambiaste. Si llegás desde un enlace a una tarea, se abre su proyecto con la tarea ya abierta.
 4. En **Asignados** aparecen las personas de Pricing que tienen usuario en Odoo. Si la tarea tiene asignada a alguien de Odoo sin usuario en Pricing, se muestra aparte; si cambiás los asignados, esa persona deja de estar asignada.
 
 ### Mis tareas

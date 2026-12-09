@@ -29,6 +29,9 @@ describe('odooTareasAPI', () => {
     await odooTareasAPI.mias({ custId: 4410 });
     expect(api.get).toHaveBeenLastCalledWith('/odoo/tareas/mias', { params: { cust_id: 4410 } });
 
+    await odooTareasAPI.tarea(31);
+    expect(api.get).toHaveBeenLastCalledWith('/odoo/tareas/31');
+
     await odooTareasAPI.personas();
     expect(api.get).toHaveBeenLastCalledWith('/odoo/personas');
   });
