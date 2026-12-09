@@ -42,7 +42,7 @@ El Precio Costo de cada línea sale del **costo SI** del producto en el día de 
 
 ## Subir los PDF
 
-**Subir PDF de ventas** (en Métricas y en **Cargas de PDF**) abre la carga. Hace falta el **Reporte de Ventas Detalladas** de GBP. El **Reporte de Ventas** (resumen) es opcional y sirve para controlar los totales. Los dos se exportan de GBP con "Con Impuestos: No".
+**Subir PDF de ventas** (en Métricas y en **Cargas de PDF**) abre la carga. Hace falta el **Reporte de Ventas Detalladas** de GBP. El **Reporte de Ventas** (resumen) es opcional y sirve para controlar los totales. Los dos se exportan de GBP con "Con Impuestos: No". Tienen que ser de la misma empresa y el mismo vendedor (o los dos de Todos). Las fechas del encabezado pueden ser distintas (por ejemplo, el detallado del 01/12 al 31/12 y el resumen del 01/12 al 05/12): alcanza con que los comprobantes de cada uno caigan dentro del rango del otro. Si no, la carga lo rechaza.
 
 1. Elegí o arrastrá los archivos.
 2. La pantalla lee el PDF y muestra los vendedores que encontró, con sus comprobantes y su monto. Tildá los que querés importar. Los vendedores de la lista de excluidos (por ejemplo, los que en realidad son ventas de Mercado Libre o de Tienda Nube) aparecen sin tildar.
