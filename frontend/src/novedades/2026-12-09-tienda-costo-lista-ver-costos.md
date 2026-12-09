@@ -6,7 +6,7 @@
 
 ## Cómo se usa
 
-- Sin el permiso **Ver costos**, la columna **Costo** y el Costo del panel del producto muestran «***», y ordenar por **Costo** no cambia el orden.
+- Sin el permiso **Ver costos**, la columna **Costo** y el Costo del panel del producto muestran «***», y el encabezado **Costo** no ordena.
 - La columna **Costo SI**, a su lado, sigue igual: es el costo que usan los vendedores y sobre el que se calculan los markups.
 - En **Exportar → Vista actual**, la columna Costo queda vacía sin ese permiso; Costo SI se exporta igual.
 - Si necesitás ver el costo de lista, pedile a un administrador el permiso **Ver costos**.

@@ -51,6 +51,8 @@ export default function Tienda() {
   // useTiendaData lo recibe como parámetro: leerlo después de esa llamada
   // caería en la TDZ del const.
   const puedeVerWebTarjeta = tienePermiso('tienda.ver_web_tarjeta');
+  // The list cost (Costo) is not costo SI: hidden (***) and not sortable without this permission.
+  const puedeVerCostos = tienePermiso('productos.ver_costos');
   const [tabActivo, setTabActivo] = useState('productos'); // 'productos' o 'setup-markups'
   const [productoSeleccionado, setProductoSeleccionado] = useState(null);
   
@@ -1588,6 +1590,7 @@ export default function Tienda() {
               ...(productoPanel && edicionEnPanel ? sinEdicionDe(cellCtx, productoPanel.item_id) : cellCtx),
               productosSeleccionados, seleccionarTodos, toggleSeleccion,
               puedeVerWebTarjeta,
+              puedeVerCostos,
               navegacion: modoNavegacion && celdaActiva
                 ? { itemId: productos[celdaActiva.rowIndex]?.item_id, columna: columnasEditables[celdaActiva.colIndex] }
                 : null,
@@ -1629,9 +1632,13 @@ export default function Tienda() {
                   <th onClick={(e) => handleOrdenar('stock', e)}>
                     Stock {getIconoOrden('stock')} {getNumeroOrden('stock') && <span>{getNumeroOrden('stock')}</span>}
                   </th>
-                  <th onClick={(e) => handleOrdenar('costo', e)}>
-                    Costo {getIconoOrden('costo')} {getNumeroOrden('costo') && <span>{getNumeroOrden('costo')}</span>}
-                  </th>
+                  {puedeVerCostos ? (
+                    <th onClick={(e) => handleOrdenar('costo', e)}>
+                      Costo {getIconoOrden('costo')} {getNumeroOrden('costo') && <span>{getNumeroOrden('costo')}</span>}
+                    </th>
+                  ) : (
+                    <th>Costo</th>
+                  )}
                   <th onClick={(e) => handleOrdenar('costo_si', e)}>
                     Costo SI {getIconoOrden('costo_si')} {getNumeroOrden('costo_si') && <span>{getNumeroOrden('costo_si')}</span>}
                   </th>
