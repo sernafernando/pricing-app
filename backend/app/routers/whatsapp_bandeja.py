@@ -117,7 +117,7 @@ def ver_chat(
         cliente=datos_out(datos) if datos else None,
         otros_chats=[chat_out(c) for c in otros],
         puede_responder=puede_responder,
-        cliente_de_otro_vendedor=envios.cliente_de_otro_vendedor(db, usuario.sm_id, actual.cust_id, phone),
+        cliente_de_otro_vendedor=envios.cliente_de_otro_vendedor(db, usuario.sm_id, actual.cust_id, phone, datos),
     )
 
 

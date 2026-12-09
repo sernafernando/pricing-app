@@ -627,3 +627,16 @@ def test_a_message_the_reconcile_stored_later_is_matched_by_its_whatsapp_id(
     db.commit()
     items = client.get(URL.format(chat.id), headers=auth_headers).json()["items"]
     assert [m["enviado_por"] for m in items] == [{"usuario_id": active_user.id, "nombre": "Test User"}]
+
+
+def test_who_confirmed_survives_a_failure_storing_the_copy(
+    client, auth_headers, cliente_de, responder, waha, db, active_user, monkeypatch
+):
+    from app.services.whatsapp import envios
+
+    chat = cliente_de(ANA)
+    monkeypatch.setattr(envios, "_guardar_mensaje", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db hiccup")))
+    assert _ajeno(client, auth_headers, chat, confirmar=True).status_code == 202
+    db.expire_all()
+    envio = db.query(WhatsappEnvio).one()
+    assert (envio.estado, envio.cliente_ajeno_confirmado_por) == ("enviado", active_user.id)

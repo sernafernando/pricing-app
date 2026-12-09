@@ -27,7 +27,7 @@ from app.core.config import settings
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.models.usuario import Usuario
-from app.services.cliente_contacto import ContactoError, datos_clientes
+from app.services.cliente_contacto import ContactoError, DatosCliente, datos_clientes
 from app.services.whatsapp_accesos import Lector, visible
 from app.services.whatsapp_bandeja import Mensaje, _citados, _linea_util, _mensaje
 from app.services.whatsapp.waha_client import WahaError
@@ -198,16 +198,22 @@ class ClienteAjeno(ContactoError):
 
 
 def cliente_de_otro_vendedor(
-    db: Session, sm_id_usuario: Optional[int], cust_id: Optional[int], phone: WhatsappPhone
+    db: Session,
+    sm_id_usuario: Optional[int],
+    cust_id: Optional[int],
+    phone: WhatsappPhone,
+    datos: Optional[DatosCliente] = None,
 ) -> Optional[str]:
     """The name of the seller whose customer this is, when it is not the user's (owner L3: warn before writing on
     the shared line); None otherwise. The seller is the customer's effective vendedor (`datos_clientes`: GBP's, else
     the one assigned in Pricing). Only on a shared line (a seller's own line has its own rule), and only when that
     seller has an active Pricing user: a seller nobody logs in as owns nobody (no one could answer otherwise).
-    `whatsapp.ver_todas_lineas` does not skip it. The one check of the send and of the chat detail."""
+    `whatsapp.ver_todas_lineas` does not skip it. The one check of the send and of the chat detail.
+    `datos`: the customer's `datos_clientes` when the caller already has them (one cross-DB read less)."""
     if phone.sm_id is not None or cust_id is None:
         return None
-    datos = datos_clientes(db, [cust_id]).get(cust_id)
+    if datos is None:
+        datos = datos_clientes(db, [cust_id]).get(cust_id)
     vendedor = datos.vendedor if datos else None
     if vendedor is None or vendedor.sm_id is None or vendedor.sm_id == sm_id_usuario:
         return None
@@ -330,6 +336,7 @@ def enviar_texto(
             db.rollback()
             envio = db.get(WhatsappEnvio, envio.id)
             envio.waha_id = _waha_id(answer)
+            envio.cliente_ajeno_confirmado_por = usuario.id if ajeno else None
     envio.estado, envio.updated_at = "enviado", datetime.now(UTC)
     db.add(
         Auditoria(

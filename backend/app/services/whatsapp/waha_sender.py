@@ -26,7 +26,7 @@ class WahaSender:
     def session_status(self, session: str) -> Optional[str]:
         """The session's status (WORKING when it can send; STOPPED, STARTING, SCAN_QR_CODE, FAILED otherwise)."""
         try:
-            response = self._http.get(f"/api/sessions/{quote(session)}")
+            response = self._http.get(f"/api/sessions/{quote(session, safe='')}")
         except httpx.HTTPError as exc:
             raise WahaError("session", kind=type(exc).__name__) from None
         if response.status_code != 200:
