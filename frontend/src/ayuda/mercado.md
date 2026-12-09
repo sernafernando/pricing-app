@@ -56,7 +56,7 @@ Cada pedido cuenta: abrir la sesión, la consulta y cada reintento.
 
 Con el permiso **Ver datos de mercado**, el Claude conectado al MCP de Pricing puede usar dos herramientas de solo lectura:
 
-- **mercado_buscar**: lo mismo que esta pantalla (título, marca y categoría): los modelos que más venden y sus publicaciones.
+- **mercado_buscar**: lo mismo que esta pantalla (título, marca y categoría): los modelos que más venden y sus publicaciones. Cada modelo dice si es un producto nuestro (mismo EAN o mismo modelo que su ficha, nunca por el título) o si no lo vendemos, así Claude puede contestar qué vende el mercado que nosotros no.
 - **mercado_producto**: busca y se queda con los modelos que coinciden con el EAN o el modelo de un producto nuestro. Para nuestro stock, ventas y precio usa las herramientas de productos con el mismo EAN.
 
 Usan las búsquedas guardadas primero y nunca piden actualizar. Respetan el mismo cupo, el mismo interruptor y las búsquedas nuevas por usuario por hora. Si no hay datos (apagado, sin cupo, Nubimetrics no responde), contestan **Sin datos de mercado** con el motivo y Claude sigue sin esos datos.
