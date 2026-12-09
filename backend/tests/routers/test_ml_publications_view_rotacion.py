@@ -73,7 +73,7 @@ class TestPermission:
 @pytest.mark.postgres
 class TestItemIds:
     @pytest.mark.parametrize(
-        "ids", ["", "a,b", "160,-1", "0", "²", "2147483648", ",".join(str(i) for i in range(1, 502))]
+        "ids", ["", "a,b", "160,-1", "0", "²", "2147483648", "1" * 5000, ",".join(str(i) for i in range(1, 502))]
     )
     def test_a_bad_or_too_long_list_is_a_422(self, client, mine, ids) -> None:
         assert client.get(URL, headers=mine, params={"item_ids": ids}).status_code == 422

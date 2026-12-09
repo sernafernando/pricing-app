@@ -2161,7 +2161,8 @@ def _stock_audit_out(read: _StockAuditRead, r: Any, orden: str, dir: str) -> dic
 
 ROTACION_MAX_ITEMS = 500  # a Métricas ML page (50 by default) with room to spare
 # The longest valid list: that many ids of the product id's 10 digits (below 2**31), each with its comma.
-ROTACION_MAX_LENGTH = ROTACION_MAX_ITEMS * (len(str(2**31 - 1)) + 1)
+ROTACION_ID_DIGITS = len(str(2**31 - 1))  # longer is never an id (and `int()` refuses past 4300 digits: a 500)
+ROTACION_MAX_LENGTH = ROTACION_MAX_ITEMS * (ROTACION_ID_DIGITS + 1)
 
 
 class RotacionProducto(BaseModel):
@@ -2186,7 +2187,7 @@ def _item_ids(item_ids: str) -> list[int]:
     """The asked product ids, each once and in order; a 422 for anything but 1 to `ROTACION_MAX_ITEMS` ASCII ids in
     the product id's range (as `CheckedProductId`: never a 500 from Python or Postgres)."""
     parts = item_ids.split(",")
-    ids = [int(p) for p in parts if p.isascii() and p.isdigit()]
+    ids = [int(p) for p in parts if p.isascii() and p.isdigit() and len(p) <= ROTACION_ID_DIGITS]
     if not item_ids or len(parts) > ROTACION_MAX_ITEMS or len(ids) < len(parts) or not all(0 < i < 2**31 for i in ids):
         raise _unprocessable(
             FilterError("item_ids", f"a comma-separated list of 1 to {ROTACION_MAX_ITEMS} product ids")
