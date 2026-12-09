@@ -1202,7 +1202,9 @@ class TestTotalGaussInListing:
         # neto_sin_iva(100.00) - costo(10.00) == 90.00
         assert recomputed == pytest.approx(90.00)
 
-    def test_sort_by_total_gauss_actually_orders_and_puts_nulls_last(self, db, client, admin_auth_headers, rol_admin):
+    def test_sort_by_total_gauss_actually_orders_and_puts_nulls_last(
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
+    ):
         """The previous version of this test seeded ONE order and asserted
         only `status_code == 200`. Its name promised an ordering; its body
         proved the query parameter is not rejected. With the materialised
@@ -1219,6 +1221,8 @@ class TestTotalGaussInListing:
         `_stored_metrics`, not the legacy column, so this test pins the new
         reader path rather than the deprecated one PR8 will retire."""
         _grant_ml_ops_ver(db, rol_admin)
+        # Sorting by Total Gauss is refused without `productos.ver_costos` (test_ml_ventas_ops_costo_permiso.py).
+        grant_permiso(rol_admin, "productos.ver_costos")
         when = datetime(2026, 9, 1, tzinfo=timezone.utc)
         _seed_order(db, 90010, date_created=when)
         _seed_order(db, 90011, date_created=when)

@@ -21,6 +21,7 @@ import pytest
 from app.models.ml_group_metrics import MlGroupMetrics
 from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_venta_deduccion import MlVentaDeduccion
+from app.routers import ml_ventas_ops
 
 from .test_ml_ventas_ops_b9_columns import (  # noqa: F401 -- fixtures
     ALL_ON,
@@ -228,6 +229,40 @@ class TestPack:
     def test_with_ver_costos_both_are_visible(self, client, admin_auth_headers):
         assert _pack(client, admin_auth_headers, PACK_SI) == VISIBLE_PACK
         assert _pack(client, admin_auth_headers, PACK_LISTA) == VISIBLE_PACK
+
+
+# ── GET /sales?sort= ──────────────────────────────────────────────────
+
+
+def _sorted(client, headers, sort: str):
+    return client.get("/api/ml-ventas-ops/sales", params={**ALL_ON, "sort": sort}, headers=headers)
+
+
+@pytest.mark.usefixtures("ventas")
+class TestSort:
+    """A hidden row sorted by its real Total Gauss between visible costo SI rows would bracket its list cost."""
+
+    @pytest.mark.parametrize("sort", ["total_gauss"])
+    def test_without_ver_costos_a_cost_derived_sort_is_refused_like_tplink_solo(self, client, admin_auth_headers, sort):
+        response = _sorted(client, admin_auth_headers, sort)
+
+        assert response.status_code == 422
+        assert response.json() == {"detail": f"sort inválido: {sort!r}"}
+
+    def test_total_gauss_is_the_cost_derived_sort(self):
+        assert ml_ventas_ops.COST_SORTS == ("total_gauss",)
+        assert set(ml_ventas_ops.SALE_SORTS) - set(ml_ventas_ops.COST_SORTS) == {"date_created", "ml_last_updated"}
+
+    @pytest.mark.parametrize("sort", ["date_created", "ml_last_updated"])
+    def test_without_ver_costos_a_non_cost_sort_still_works(self, client, admin_auth_headers, sort):
+        assert _sorted(client, admin_auth_headers, sort).status_code == 200
+
+    @pytest.mark.usefixtures("ver_costos")
+    def test_with_ver_costos_sorting_by_total_gauss_works(self, client, admin_auth_headers):
+        response = _sorted(client, admin_auth_headers, "total_gauss")
+
+        assert response.status_code == 200, response.text
+        assert {o["order_id"] for g in response.json()["sales"] for o in g["orders"]} >= {SI, LISTA}
 
 
 # ── GET /sales/kpis ───────────────────────────────────────────────────

@@ -1024,6 +1024,10 @@ SORT_BY_LAST_UPDATE = "ml_last_updated"
 # never read from this column.
 SORT_BY_TOTAL_GAUSS = "total_gauss"
 SALE_SORTS = (SORT_BY_SALE_DATE, SORT_BY_LAST_UPDATE, SORT_BY_TOTAL_GAUSS)
+# The sorts that read a cost-derived figure: refused without `productos.ver_costos`, the way `tplink.solo` refuses
+# them -- a hidden row sorted by its real Total Gauss between visible costo SI rows brackets its list cost. (No sort
+# reads the cost or the markup themselves; the sale date and the last update are not cost-derived.)
+COST_SORTS = (SORT_BY_TOTAL_GAUSS,)
 
 
 def build_key_page_query(scope: SalesScope, sort: str, limit: int, offset: int) -> SAQuery:
@@ -1417,6 +1421,10 @@ def listar_ventas(
     cost, no Gauss figure.
     """
     tp_solo = tplink_solo.es_tplink_solo(db, current_user)
+    ver_costos = _ve_costos(db, current_user)
+    if sort in COST_SORTS and not tp_solo and not ver_costos:
+        # Same refusal (status and shape) as `tplink.solo`'s in `_sales_page`.
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"sort inválido: {sort!r}")
     response = _sales_page(
         db,
         operation_status_filter=operation_status_filter,
@@ -1443,7 +1451,7 @@ def listar_ventas(
     )
     if tp_solo:
         return _tp_json(response)
-    if not _ve_costos(db, current_user):
+    if not ver_costos:
         _listado_sin_costos(db, response)
     return response
 

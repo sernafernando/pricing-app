@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { COLUMNS } from './ventasMlColumns';
+import { buildVentasMLFilterParams } from '../../utils/ventasMlParams';
 
 const totalGauss = COLUMNS.find((c) => c.id === 'total_gauss');
 
@@ -14,6 +15,19 @@ function renderCell(ctx) {
 }
 
 const order = (over) => ({ order_id: 1, currency_id: 'ARS', metrics_state: 'ok', ...over });
+
+// `GET /sales?sort=total_gauss` is refused without `productos.ver_costos` (a hidden row sorted by its real Total
+// Gauss would bracket its list cost). The screen offers no sort at all: no column is sortable and the listing
+// request never carries `sort`, so there is no cost-derived sort control to show or hide.
+describe('Ventas ML offers no sort control', () => {
+  it('has no sortable column', () => {
+    expect(COLUMNS.filter((c) => c.sortable || c.enableSorting)).toEqual([]);
+  });
+
+  it('never sends a sort param with the listing filters', () => {
+    expect(buildVentasMLFilterParams({ productFilters: {} })).not.toHaveProperty('sort');
+  });
+});
 
 describe('Total Gauss cell and costo_oculto', () => {
   it('shows *** for a row the server hid, never a dash, an amount or the cost', () => {

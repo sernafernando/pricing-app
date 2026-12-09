@@ -25,7 +25,7 @@ En la tabla, cada fila muestra el producto (con SKU y MLA; si hay varios, un car
 
 En el panel de una venta, el detalle del **costo de mercadería** dice de dónde salió el costo de cada producto: **Costo SI (por publicación)**, **Costo SI (por SKU)** o **Costo SI (combo)** cuando es el costo SI vigente el día de la venta; **ERP** o **Histórico** en las ventas que todavía tienen el costo anterior.
 
-Las ventas costeadas a **costo SI** se ven completas para todos. Las que tienen algún producto con el costo de lista del ERP (**ERP** o **Histórico**) solo se ven completas con el permiso **Ver costos**: sin él, el costo de ese producto, el costo de mercadería, el markup y el Total Gauss de la venta aparecen como «***» en la tabla, en el panel de la venta y en el del pack. Si el conjunto filtrado tiene alguna de esas ventas, las tarjetas **Total Gauss** y **Markup promedio** también muestran «***».
+Las ventas costeadas a **costo SI** se ven completas para todos. Las que tienen algún producto con el costo de lista del ERP (**ERP** o **Histórico**) solo se ven completas con el permiso **Ver costos**: sin él, el costo de ese producto, el costo de mercadería, el markup y el Total Gauss de la venta aparecen como «***» en la tabla, en el panel de la venta y en el del pack. Si el conjunto filtrado tiene alguna de esas ventas, las tarjetas **Total Gauss** y **Markup promedio** también muestran «***». Sin ese permiso tampoco se pueden ordenar las ventas por Total Gauss (por ejemplo, desde la API o una integración): ese orden dejaría estimar el costo de lista.
 
 **Limpiar filtros** vuelve al punto de partida.
 
