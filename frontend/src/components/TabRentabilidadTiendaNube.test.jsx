@@ -133,3 +133,25 @@ describe('TabRentabilidadTiendaNube without ventas_tn.ver_ganancia', () => {
     expect(texto(acme)).toMatch(/1\.?485/);
   });
 });
+
+describe('TabRentabilidadTiendaNube brand breakdown', () => {
+  it('a brand without a known ganancia shows "Sin costo", never $0', async () => {
+    const conDesglose = {
+      ...RESPUESTA,
+      cards: [
+        card('ACME', {
+          total_ventas: 1, monto_venta: 1000, comision_tn: 10, monto_limpio: 990, costo_total: 600, ganancia: 390, markup_promedio: 65,
+          ventas_sin_costo: 0, ganancia_con_offset: 390, markup_con_offset: 65,
+          desglose_marcas: [{ marca: 'SUBMARCA', monto_venta: 1000, ganancia: null, markup_promedio: null }],
+        }),
+      ],
+    };
+    vi.mocked(api.get).mockImplementation((url) =>
+      Promise.resolve({ data: url.endsWith('/filtros') ? { marcas: [], categorias: [], subcategorias: [] } : conDesglose }),
+    );
+    renderTab();
+    const acme = await cardDe('ACME');
+
+    expect(within(acme).getAllByLabelText('Sin costo')).toHaveLength(2);
+  });
+});

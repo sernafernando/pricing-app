@@ -713,7 +713,7 @@ export default function TabRentabilidadTiendaNube({ fechaDesde, fechaHasta, vend
                           <div className={styles.desgloseValores}>
                             <span>{formatMoney(dm.monto_venta)}</span>
                             <span style={{ color: puedeVerGanancia && dm.ganancia != null ? (dm.ganancia >= 0 ? '#22c55e' : '#ef4444') : undefined }}>
-                              {puedeVerGanancia ? formatMoney(dm.ganancia) : '***'}
+                              {verCosto(dm.ganancia, formatMoney)}
                             </span>
                             <span style={{ color: getMarkupColor(dm.markup_promedio) }}>
                               {verCosto(dm.markup_promedio, formatPercent)}

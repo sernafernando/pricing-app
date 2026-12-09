@@ -17,10 +17,12 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import sessionmaker
 
 from app.api.deps import get_current_user
-from app.api.endpoints import dashboard_ml, ventas_ml
+from app.api.endpoints import dashboard_ml, ventas_ml, ventas_tienda_nube
 from app.api.endpoints.offsets_ganancia import _utilidades
 from app.core.database import get_async_db, get_db
 from app.scripts import agregar_metricas_ml_incremental as incremental
+from app.models.venta_override import VentaTiendaNubeOverride
+from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from tests.api.test_ventas_ml_legacy_permisos import VENTAS_PROD
 from tests.services.metricas_ml_legacy import _world as w
 
@@ -39,6 +41,9 @@ LECTURAS = [
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
     with w.world("metricas_ml_http") as engine:
+        # What Tienda Nube's operations join besides the metrics (throwaway schema: dropped with it).
+        VentaTiendaNubeOverride.__table__.create(engine, checkfirst=True)
+        w.run(engine, "CREATE TABLE IF NOT EXISTS tb_customer (comp_id INTEGER, cust_id INTEGER, cust_name TEXT)")
         yield engine
 
 
@@ -50,7 +55,7 @@ def _clean(engine: Engine) -> Iterator[None]:
 
 def _client(engine: Engine, permisos) -> TestClient:
     app = FastAPI()
-    for router in (dashboard_ml.router, ventas_ml.router, _utilidades.router):
+    for router in (dashboard_ml.router, ventas_ml.router, ventas_tienda_nube.router, _utilidades.router):
         app.include_router(router, prefix="/api")
     factory = sessionmaker(bind=engine)
 
@@ -120,3 +125,73 @@ def test_buscar_productos_erp_keeps_the_cost_for_the_screens_that_read_it(engine
     resp = _client(engine, {codigo}).get("/api/buscar-productos-erp", params={"q": f"C{A}"})
 
     assert [(p["costo_unitario"], p["moneda_costo"]) for p in resp.json()] == [(30.0, "USD")]
+
+
+# ── Tienda Nube's dashboard (`/ventas-tienda-nube/*`): its screen's permission; cost only with ver_ganancia ──
+
+TN_DASHBOARD, TN_GANANCIA = "ventas_tn.ver_dashboard", "ventas_tn.ver_ganancia"
+JUNIO = {"from_date": "2026-06-01", "to_date": "2026-06-30"}
+COSTO_TN_OPERACION = ("costo_unitario", "costo_pesos_sin_iva", "ganancia", "markup")
+COSTO_TN_STATS = ("costo_total", "ganancia_total", "markup_promedio")
+
+
+def _venta_tn(engine: Engine) -> None:
+    """One Tienda Nube sale of 1000 at cost 600 in June 2026."""
+    with sessionmaker(bind=engine)() as session:
+        session.add(
+            VentaTiendaNubeMetrica(
+                it_transaction=990001,
+                item_id=990001,
+                codigo="TN-990001",
+                descripcion="Producto TN",
+                marca="MarcaEj",
+                categoria="CategoriaEj",
+                fecha_venta=datetime(2026, 6, 15, 12),
+                sd_id=1,
+                signo=1,
+                cantidad=1,
+                monto_unitario=1000.0,
+                monto_total=1000.0,
+                costo_unitario=600.0,
+                costo_total=600.0,
+                moneda_costo="ARS",
+                comision_porcentaje=0.0,
+                comision_monto=0.0,
+                ganancia=300.0,
+                markup_porcentaje=50.0,
+            )
+        )
+        session.commit()
+
+
+@pytest.mark.parametrize("path", ["/api/ventas-tienda-nube/stats", "/api/ventas-tienda-nube/operaciones"])
+def test_tn_sales_without_its_screen_permission_are_403(engine: Engine, path: str) -> None:
+    resp = _client(engine, VENTAS_PROD).get(path, params=JUNIO)
+
+    assert resp.status_code == 403, resp.text
+    assert TN_DASHBOARD in resp.text
+
+
+def test_tn_sales_blank_their_cost_without_ver_ganancia(engine: Engine) -> None:
+    """MARKETING opens the dashboard without `ventas_tn.ver_ganancia`: its sales, never their cost."""
+    _venta_tn(engine)
+    c = _client(engine, {TN_DASHBOARD})
+
+    stats = c.get("/api/ventas-tienda-nube/stats", params=JUNIO).json()
+    (op,) = c.get("/api/ventas-tienda-nube/operaciones", params=JUNIO).json()
+
+    assert {k: stats[k] for k in COSTO_TN_STATS} == dict.fromkeys(COSTO_TN_STATS)
+    assert stats["total_ventas"] == 1
+    assert {k: op[k] for k in COSTO_TN_OPERACION} == dict.fromkeys(COSTO_TN_OPERACION)
+    assert op["precio_final_sin_iva"] == 1000.0
+
+
+def test_tn_sales_keep_their_cost_with_ver_ganancia(engine: Engine) -> None:
+    _venta_tn(engine)
+    c = _client(engine, {TN_DASHBOARD, TN_GANANCIA})
+
+    stats = c.get("/api/ventas-tienda-nube/stats", params=JUNIO).json()
+    (op,) = c.get("/api/ventas-tienda-nube/operaciones", params=JUNIO).json()
+
+    assert float(stats["costo_total"]) == 600.0
+    assert op["costo_unitario"] == 600.0 and op["ganancia"] is not None

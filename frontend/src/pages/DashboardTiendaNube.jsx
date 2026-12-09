@@ -785,16 +785,19 @@ export default function DashboardTiendaNube() {
                         <div className={local.secundario}>{comisionAplicada}%</div>
                       </td>
                       <td className={`${styles.monto} ${local.importe}`}>
-                        <EditableCell
-                          type="number"
-                          format={formatearMoneda}
-                          value={getValorEfectivo(op, 'costo_unitario') || op.costo_unitario || ''}
-                          onChange={(val) => guardarOverride(op.id_operacion, 'costo_unitario', val)}
-                          readOnly={!puedeEditarCosto}
-                          step={0.01}
-                          placeholder={sinCosto ? 'Sin costo' : ''}
-                          className={`${getClaseConOverride('costo_unitario') ? styles.hasOverride : ''} ${sinCosto && !tieneOverride?.costo_unitario ? styles.campoSinCostoInput : ''}`}
-                        />
+                        {/* Without ventas_tn.ver_ganancia the endpoint blanks the cost: hidden, not "Sin costo" */}
+                        {!puedeVerGanancia ? '***' : (
+                          <EditableCell
+                            type="number"
+                            format={formatearMoneda}
+                            value={getValorEfectivo(op, 'costo_unitario') || op.costo_unitario || ''}
+                            onChange={(val) => guardarOverride(op.id_operacion, 'costo_unitario', val)}
+                            readOnly={!puedeEditarCosto}
+                            step={0.01}
+                            placeholder={sinCosto ? 'Sin costo' : ''}
+                            className={`${getClaseConOverride('costo_unitario') ? styles.hasOverride : ''} ${sinCosto && !tieneOverride?.costo_unitario ? styles.campoSinCostoInput : ''}`}
+                          />
+                        )}
                       </td>
                       <td
                         className={`${styles.monto} ${local.importe} ${gananciaCalculada === null ? '' : gananciaCalculada >= 0 ? styles.valorPositivo : styles.valorNegativo}`}
@@ -803,7 +806,7 @@ export default function DashboardTiendaNube() {
                         {!puedeVerGanancia ? '***' : gananciaCalculada === null ? '—' : formatearMoneda(gananciaCalculada)}
                       </td>
                       <td className={`${styles.centrado} ${markupCalculado !== null && markupCalculado < 0 ? styles.negativo : ''}`}>
-                        {formatearPorcentaje(markupCalculado)}
+                        {puedeVerGanancia ? formatearPorcentaje(markupCalculado) : '***'}
                       </td>
                     </tr>
                   );
@@ -848,10 +851,10 @@ export default function DashboardTiendaNube() {
                 <div className={styles.kpiValue}>{puedeVerGanancia ? formatearMoneda(calcularGanancia()) : '***'}</div>
                 <div className={styles.kpiStats}>
                   <span className={styles.kpiHighlight}>
-                    {stats.markup_promedio !== null ? `${(stats.markup_promedio * 100).toFixed(1)}% markup` : 'Sin datos'}
+                    {!puedeVerGanancia ? '*** markup' : stats.markup_promedio !== null ? `${(stats.markup_promedio * 100).toFixed(1)}% markup` : 'Sin datos'}
                   </span>
                   <span className={styles.kpiDivider}>•</span>
-                  <span>Costo: {formatearMoneda(stats.costo_total)}</span>
+                  <span>Costo: {puedeVerGanancia ? formatearMoneda(stats.costo_total) : '***'}</span>
                 </div>
               </div>
             </div>
@@ -891,7 +894,7 @@ export default function DashboardTiendaNube() {
             <div className={styles.metricMini}>
               <span className={styles.metricMiniLabel}>Costo Promedio</span>
               <span className={styles.metricMiniValue}>
-                {formatearMoneda(stats.costo_total / stats.total_unidades)}
+                {puedeVerGanancia ? formatearMoneda(stats.costo_total / stats.total_unidades) : '***'}
               </span>
             </div>
             <div className={styles.metricMini}>
@@ -1002,7 +1005,7 @@ export default function DashboardTiendaNube() {
                           <div className={styles.rankingMeta}>
                             <span>Ganancia: {puedeVerGanancia ? formatearMoneda(ganancia) : '***'}</span>
                             <span className={item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0.15 ? styles.markupBueno : item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0 ? styles.markupRegular : styles.markupMalo}>
-                              {item.markup_promedio !== null ? `${(parseFloat(item.markup_promedio) * 100).toFixed(1)}% mkp` : '-'}
+                              {!puedeVerGanancia ? '*** mkp' : item.markup_promedio !== null ? `${(parseFloat(item.markup_promedio) * 100).toFixed(1)}% mkp` : '-'}
                             </span>
                             <span>{item.total_ventas} ops</span>
                           </div>

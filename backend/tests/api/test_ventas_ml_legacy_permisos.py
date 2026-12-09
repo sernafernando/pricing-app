@@ -293,3 +293,28 @@ def test_tn_keeps_its_cost_with_ver_ganancia(client, auth_headers, rol_ventas, g
 
     assert totales["costo_total"] == 600.0
     assert all(totales[clave] is not None for clave in CIFRAS_TN), totales
+
+
+def test_tn_blanking_also_blanks_the_brand_breakdown() -> None:
+    """`desglose_marcas` (no TN card fills it today: guarded for when one does) loses its ganancia and markup too,
+    its sales stay."""
+    from app.api.endpoints.rentabilidad_tienda_nube import CardRentabilidad, DesgloseMarca, _sin_costo
+
+    card = CardRentabilidad(
+        nombre="MarcaEj",
+        tipo="marca",
+        total_ventas=1,
+        monto_venta=1000.0,
+        comision_tn=0.0,
+        monto_limpio=1000.0,
+        costo_total=600.0,
+        ganancia=400.0,
+        markup_promedio=66.7,
+        offset_total=0.0,
+        desglose_marcas=[DesgloseMarca(marca="MarcaEj", monto_venta=1000.0, ganancia=400.0, markup_promedio=66.7)],
+    )
+
+    sin = _sin_costo(card)
+
+    assert [(m.monto_venta, m.ganancia, m.markup_promedio) for m in sin.desglose_marcas] == [(1000.0, None, None)]
+    assert (sin.monto_venta, sin.ganancia, sin.costo_total) == (1000.0, None, None)

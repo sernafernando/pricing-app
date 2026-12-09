@@ -4,22 +4,68 @@ Filtra específicamente por facturas de Tienda Nube (df_id 113, 114)
 Incluye comisión configurable desde pricing_constants
 """
 
+import functools
 from fastapi import APIRouter, Depends, Query
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text, and_, or_
-from typing import List, Optional
+from typing import Any, Callable, List, Optional
 from datetime import datetime, date
 from decimal import Decimal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.services.ml_daily_metrics import visibilidad as vis
+from app.services.permisos_service import PermisosService
 from app.services import ventas_costo_manual as costo_manual
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.ventas_fuera_gbp.listado import filas_listado
 from app.models.pricing_constants import PricingConstants
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
 
-router = APIRouter()
+# Tienda Nube's dashboard (`/dashboard-tienda-nube`, its only consumer): its screen's permission. Its cost, ganancia
+# and markups only with `ventas_tn.ver_ganancia`, blank otherwise (`_sin_costo`): MARKETING opens the dashboard
+# without it (metricas-vendedor-scope, 09/12).
+VER_DASHBOARD_TN = "ventas_tn.ver_dashboard"
+VER_GANANCIA_TN = "ventas_tn.ver_ganancia"
+COSTO_TN = frozenset(
+    {
+        "costo_unitario",
+        "costo_pesos_sin_iva",
+        "costo_total",
+        "ganancia",
+        "ganancia_total",
+        "markup",
+        "markup_porcentaje",
+        "markup_promedio",
+    }
+)
+router = APIRouter(dependencies=[Depends(require_permiso(VER_DASHBOARD_TN))])
+
+
+def _sin_costo(modelo: Any = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """The endpoint's answer with every `COSTO_TN` figure blanked (`visibilidad.ocultar`) for a caller without
+    `ventas_tn.ver_ganancia`. The blanked answer skips FastAPI's response model, so it goes through `modelo` (the
+    route's `response_model`) first: no field the model drops ever leaks. The endpoint takes `db` and `current_user`
+    by keyword, as FastAPI calls it."""
+    adaptador = TypeAdapter(modelo) if modelo is not None else None
+
+    def decorar(endpoint: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(endpoint)
+        def con_permiso(*args: Any, **kwargs: Any) -> Any:
+            respuesta = endpoint(*args, **kwargs)
+            if PermisosService(kwargs["db"]).tiene_permiso(kwargs["current_user"], VER_GANANCIA_TN):
+                return respuesta
+            if adaptador is not None:
+                respuesta = adaptador.dump_python(
+                    adaptador.validate_python(respuesta, from_attributes=True), mode="json"
+                )
+            return JSONResponse(vis.ocultar(jsonable_encoder(respuesta), COSTO_TN))
+
+        return con_permiso
+
+    return decorar
 
 
 def get_comision_tienda_nube(db: Session, fecha: date = None) -> float:
@@ -355,6 +401,7 @@ def get_ventas_tienda_nube_query():
 
 
 @router.get("/ventas-tienda-nube", response_model=List[VentaTiendaNubeResponse])
+@_sin_costo(List[VentaTiendaNubeResponse])
 def get_ventas_tienda_nube(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -420,6 +467,7 @@ def get_ventas_tienda_nube(
 
 
 @router.get("/ventas-tienda-nube/stats")
+@_sin_costo()
 def get_ventas_tienda_nube_stats(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -589,6 +637,7 @@ def get_ventas_tienda_nube_stats(
 
 
 @router.get("/ventas-tienda-nube/operaciones", response_model=List[OperacionTiendaNubeResponse])
+@_sin_costo(List[OperacionTiendaNubeResponse])
 def get_operaciones_tn_desde_metricas(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -758,6 +807,7 @@ def get_operaciones_tn_count(
 
 
 @router.get("/ventas-tienda-nube/por-marca", response_model=List[VentaTiendaNubePorMarcaResponse])
+@_sin_costo(List[VentaTiendaNubePorMarcaResponse])
 def get_ventas_tienda_nube_por_marca(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -832,6 +882,7 @@ def get_ventas_tienda_nube_por_marca(
 
 
 @router.get("/ventas-tienda-nube/top-productos")
+@_sin_costo()
 def get_top_productos_tienda_nube(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -904,6 +955,7 @@ def get_top_productos_tienda_nube(
 
 
 @router.get("/ventas-tienda-nube/por-categoria")
+@_sin_costo()
 def get_ventas_tienda_nube_por_categoria(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -952,6 +1004,7 @@ def get_ventas_tienda_nube_por_categoria(
 
 
 @router.get("/ventas-tienda-nube/por-subcategoria")
+@_sin_costo()
 def get_ventas_tienda_nube_por_subcategoria(
     from_date: str = Query(..., description="Fecha desde (YYYY-MM-DD)"),
     to_date: str = Query(..., description="Fecha hasta (YYYY-MM-DD)"),
@@ -1195,6 +1248,7 @@ def actualizar_metrica_tn(
 
 
 @router.get("/ventas-tienda-nube/metricas/{metrica_id}")
+@_sin_costo()
 def get_metrica_detalle_tn(
     metrica_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
 ):

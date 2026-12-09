@@ -87,3 +87,27 @@ describe('Tienda Nube operations: manual cost needs ventas.editar_costo', () => 
     expect(await screen.findByRole('spinbutton')).toHaveValue(860000);
   });
 });
+
+describe('Tienda Nube operations without ventas_tn.ver_ganancia', () => {
+  // The endpoint blanks the cost, ganancia and markup without it (metricas-vendedor-scope, 09/12): hidden as ***,
+  // never shown as "Sin costo".
+  it('the cost, ganancia and markup cells read *** and the sale stays', async () => {
+    const sinCosto = { ...OPERACION, costo_unitario: null, costo_pesos_sin_iva: null, ganancia: null, markup: null };
+    api.get.mockImplementation((url) => {
+      if (url === '/ventas-tienda-nube') return Promise.resolve({ data: [sinCosto] });
+      if (url === '/pricing-constants/actual') return Promise.resolve({ data: { comision_tienda_nube: 1 } });
+      return Promise.resolve({ data: url.startsWith('/ventas-tienda-nube') && !url.includes('top-productos') && !url.includes('por-marca') ? {} : [] });
+    });
+    permisos.actuales = new Set(['ventas_tn.ver_dashboard']);
+    render(
+      <MemoryRouter initialEntries={['/dashboard-tienda-nube?tab=operaciones&fecha_desde=2026-11-01&fecha_hasta=2026-11-20']}>
+        <DashboardTiendaNube />
+      </MemoryRouter>,
+    );
+    const fila = (await screen.findByText('NOTEBOOK EJEMPLO 15')).closest('tr');
+
+    expect(fila.querySelectorAll('td')).toBeTruthy();
+    expect([...fila.querySelectorAll('td')].filter((td) => td.textContent === '***')).toHaveLength(3);
+    expect(fila.textContent).not.toContain('Sin costo');
+  });
+});
