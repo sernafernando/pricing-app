@@ -14,7 +14,7 @@ Arriba dice **📋 Últimos Cambios** y hay un selector de cantidad (**Últimos 
 
 La tabla muestra Fecha y Hora, Usuario, Producto, Tipo de Cambio, Valores Anteriores, Valores Nuevos y Comentario. Mientras carga dice **Cargando cambios...**; si no hay cambios dice **No hay cambios registrados**.
 
-Los tipos de cambio incluyen precio clásica, precio web, activar/desactivar rebate, modificar porcentaje de rebate, marcar/desmarcar out of cards, activar/desactivar web transferencia y modificación masiva.
+Los tipos de cambio incluyen precio clásica, precio web, activar/desactivar rebate, modificar porcentaje de rebate, marcar/desmarcar out of cards, activar/desactivar web transferencia y modificación masiva. También aparece cuando se despublica un producto en Tienda Nube: en la columna Producto figura el producto nuestro vinculado o, si el producto de Tienda Nube no está vinculado a ninguno nuestro, dice **Producto de Tienda Nube N (sin producto vinculado)**.
 
 ## Filtros y columnas
 
@@ -28,6 +28,9 @@ Sin filtros. Columnas: Fecha y Hora, Usuario, Producto, Tipo de Cambio, Valores 
 
 **¿Qué significa "modificación masiva"?**
 Un cambio aplicado a varios productos a la vez.
+
+**¿Por qué una despublicación de Tienda Nube no muestra código de producto?**
+Porque ese producto de Tienda Nube no está vinculado a ningún producto nuestro; se muestra con su número de Tienda Nube.
 
 **¿Se puede ver quién hizo el cambio?**
 Sí, la columna Usuario muestra nombre y email.

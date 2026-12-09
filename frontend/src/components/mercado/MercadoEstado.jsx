@@ -14,13 +14,17 @@ const FECHA = new Intl.DateTimeFormat('es-AR', { weekday: 'short', day: 'numeric
 
 export default function MercadoEstado() {
   const [estado, setEstado] = useState(null);
-  const [cupos, setCupos] = useState({ dia: '', hora: '' });
+  const [cupos, setCupos] = useState({ dia: '', hora: '', usuario: '' });
   const [error, setError] = useState(null);
   const [guardando, setGuardando] = useState(false);
 
   const aplicar = (data) => {
     setEstado(data);
-    setCupos({ dia: String(data.llamadas_por_dia), hora: String(data.llamadas_por_hora) });
+    setCupos({
+      dia: String(data.llamadas_por_dia),
+      hora: String(data.llamadas_por_hora),
+      usuario: String(data.consultas_por_usuario_hora),
+    });
     setError(null);
   };
 
@@ -38,13 +42,20 @@ export default function MercadoEstado() {
   const guardar = async (activo) => {
     const dia = Number(cupos.dia);
     const hora = Number(cupos.hora);
-    if (!Number.isInteger(dia) || dia < 1 || dia > 10000 || !Number.isInteger(hora) || hora < 1 || hora > 1000) {
-      setError('Por día va de 1 a 10000 pedidos y por hora de 1 a 1000.');
+    const usuario = Number(cupos.usuario);
+    const entre = (n, max) => Number.isInteger(n) && n >= 1 && n <= max;
+    if (!entre(dia, 10000) || !entre(hora, 1000) || !entre(usuario, 1000)) {
+      setError('Por día va de 1 a 10000 pedidos, por hora de 1 a 1000 y las búsquedas por usuario de 1 a 1000.');
       return;
     }
     setGuardando(true);
     try {
-      const { data } = await nubimetricsAPI.guardarEstado({ activo, llamadas_por_dia: dia, llamadas_por_hora: hora });
+      const { data } = await nubimetricsAPI.guardarEstado({
+        activo,
+        llamadas_por_dia: dia,
+        llamadas_por_hora: hora,
+        consultas_por_usuario_hora: usuario,
+      });
       aplicar(data);
     } catch (e) {
       setError(mensajeDeError(e) || 'No se pudo guardar.');
@@ -134,6 +145,17 @@ export default function MercadoEstado() {
               max={1000}
               value={cupos.hora}
               onChange={(e) => setCupos((c) => ({ ...c, hora: e.target.value }))}
+            />
+          </label>
+          <label>
+            <span>Búsquedas nuevas por usuario por hora</span>
+            <input
+              className={styles.inputCupo}
+              type="number"
+              min={1}
+              max={1000}
+              value={cupos.usuario}
+              onChange={(e) => setCupos((c) => ({ ...c, usuario: e.target.value }))}
             />
           </label>
           <button type="submit" className="btn-tesla outline-subtle-primary sm" disabled={guardando}>

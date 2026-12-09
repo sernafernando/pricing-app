@@ -6,7 +6,7 @@ and markup only when it is ARS and has a cost (precio_costo != 0); cost = Costo 
 default) or precio_costo (`costo='costo'`); Total Gauss = precio - cost; markup (%) = Total Gauss / cost x 100; the
 sale (`venta`) is the ARS lines' precio (without VAT); credit notes are negative as stored. `markup` is a percentage
 rounded to 2 decimals. Total Gauss and markup are None for a caller without `ventas_fuera.ver_ganancia`. A Tienda
-Nube payment discount line (`ventas.es_descuento`; owner 09/12: "no tiene costo técnicamente, lo que hace es bajar el
+Nube discount line, payment or coupon (`ventas.es_descuento`; owner 09/12: "no tiene costo técnicamente, lo que hace es bajar el
 valor de la factura") is "sin costo" (cost None, whatever it stores), its precio counts in Venta and Total Gauss and it
 counts no unit, like the board.
 

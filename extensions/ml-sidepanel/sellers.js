@@ -147,18 +147,68 @@ function readRow(row, itemId, priceEl) {
 // Fail-closed: one seller row without exactly one readable item id and price drops the whole list (it is
 // logged with the count), so the Pricing app never ranks against a list with a hole or a fake rival.
 function readCatalogSellers(doc) {
-  const catalogId = sellersCatalogId(doc.location?.pathname);
-  if (!catalogId) return null;
-  if (doc.querySelector('.andes-pagination, nav[aria-label*="pagin" i]')) {
-    console.warn('[ml-panel] sellers list not sent: it is paginated');
+  const parsed = parseCatalogSellers(doc);
+  if (!parsed || parsed.failure) {
+    if (parsed?.failure?.log) console.warn(`[ml-panel] sellers list not sent: ${parsed.failure.log}`);
     return null;
   }
+  return parsed;
+}
+
+// Why a sellers list page could not be read, to learn from real use what breaks on ML's page (#2411): null when
+// the page is not a sellers list or its list was read in full. The list itself is still never sent. Only the page's
+// shape leaves: what failed, counts, and ML's own class names around the list; never what a seller shows (listing
+// ids, prices, nicknames, titles), so a class token is kept only when it reads like a stylesheet class.
+const CLASS_TOKEN = /^[a-z][a-z0-9]*(?:[-_]{1,2}[a-z0-9]+)+$/; // BEM too: andes-card--flat, ui-pdp__title
+const MAX_CLASSES = 8;
+
+function diagnoseCatalogSellers(doc) {
+  const parsed = parseCatalogSellers(doc);
+  if (!parsed?.failure) return null;
+  const { reason, root, unreadable = 0, missing = 0 } = parsed.failure;
+  const carriers = itemIdCarriers(doc, parsed.catalogId);
+  const kind = (test) => carriers.filter(({ el, marker }) => test(el, marker)).length;
+  const counts = {
+    markers: carriers.filter((c) => c.marker).length,
+    prices: currentPrices(root || doc).length,
+    money_amounts: doc.querySelectorAll('.andes-money-amount').length,
+    unreadable,
+    missing,
+    item_inputs: kind((el) => el.matches('input[name="item_id"]')),
+    data_item_ids: kind((el) => el.hasAttribute('data-item-id')),
+    filter_links: kind((el, marker) => marker && el.matches('a[href]')),
+    listing_links: kind((el, marker) => !marker && el.matches('a[href]')),
+    profile_links: doc.querySelectorAll('a[href*="/perfil/"]').length,
+  };
+  return { catalog_product_id: parsed.catalogId, reason, counts, root: root ? describeRoot(root) : null };
+}
+
+// The list's tag and the class names of it and its two nearest ancestors (an ML list is often a bare tbody/ul).
+function describeRoot(root) {
+  const classes = [];
+  for (let el = root, depth = 0; el && depth < 3; el = el.parentElement, depth += 1) {
+    for (const token of el.classList || []) {
+      if (CLASS_TOKEN.test(token) && !/\d{5,}/.test(token) && !classes.includes(token)) classes.push(token);
+    }
+  }
+  return { tag: root.tagName.toLowerCase(), classes: classes.slice(0, MAX_CLASSES) };
+}
+
+// The list of a sellers page: { catalogId, competitors } when read in full, { catalogId, failure } when not (its
+// `reason`, the list `root` when found, counts and a log line), null when the page is not a sellers list.
+function parseCatalogSellers(doc) {
+  const catalogId = sellersCatalogId(doc.location?.pathname);
+  if (!catalogId) return null;
+  const failed = (failure) => ({ catalogId, failure: { root: null, ...failure } });
+  if (doc.querySelector('.andes-pagination, nav[aria-label*="pagin" i]')) {
+    return failed({ reason: 'paginated', log: 'it is paginated' });
+  }
   const markers = itemIdCarriers(doc, catalogId).filter((c) => c.marker);
-  if (markers.length === 0) return null;
+  if (markers.length === 0) return failed({ reason: 'no_row_markers' });
   // The list: the smallest block holding every seller row marker (and at least one price).
   let root = commonAncestor(markers.map((c) => c.el));
   while (root && currentPrices(root).length === 0) root = root.parentElement;
-  if (!root) return null;
+  if (!root) return failed({ reason: 'no_prices' });
   const prices = currentPrices(root);
   const bySeller = new Map();
   let unreadable = 0;
@@ -174,18 +224,19 @@ function readCatalogSellers(doc) {
     }
   }
   if (unreadable > 0) {
-    console.warn(`[ml-panel] sellers list not sent: ${unreadable} of ${prices.length} seller rows unreadable`);
-    return null;
+    const log = `${unreadable} of ${prices.length} seller rows unreadable`;
+    return failed({ reason: 'unreadable_rows', root, unreadable, log });
   }
   // Every marked seller must have come out of a priced row: a row whose price is struck-through only, or in
   // other markup, has no current price to walk from, so it would vanish silently (vpfdiseno, b1263ae).
   const missing = [...new Set(markers.map((c) => c.itemId))].filter((itemId) => !bySeller.has(itemId));
   if (missing.length > 0) {
     const noun = missing.length === 1 ? 'seller' : 'sellers';
-    console.warn(`[ml-panel] sellers list not sent: ${missing.length} marked ${noun} without a readable price (${missing.join(', ')})`);
-    return null;
+    const log = `${missing.length} marked ${noun} without a readable price (${missing.join(', ')})`;
+    return failed({ reason: 'marked_without_price', root, missing: missing.length, log });
   }
   const competitors = [...bySeller.values()];
-  if (competitors.length === 0 || competitors.length > MAX_SELLERS) return null;
+  if (competitors.length === 0) return failed({ reason: 'empty', root });
+  if (competitors.length > MAX_SELLERS) return failed({ reason: 'too_many', root });
   return { catalogId, competitors };
 }

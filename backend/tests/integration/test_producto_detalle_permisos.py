@@ -29,6 +29,13 @@ from tests.costo_si_lista import costo_si_lista  # noqa: F401 (the costo SI read
 
 pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
+
+@pytest.fixture(autouse=True)
+def _ventas_ve_costos(grant_permiso, rol_ventas):
+    """The pricing block's list cost needs `productos.ver_costos` too (test_productos_costo_permiso.py)."""
+    grant_permiso(rol_ventas, "productos.ver_costos")
+
+
 BASICA = "productos.ver_info_basica"
 PRICING = "productos.ver_info_pricing"
 COMPRAS = "productos.ver_info_compras"
