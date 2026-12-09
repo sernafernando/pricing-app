@@ -19,6 +19,8 @@ from app.schemas.whatsapp_bandeja import (
     AccesoIn,
     AccesoOut,
     ChatDetalleOut,
+    ChatsDeClientesIn,
+    ChatsDeClientesOut,
     ChatsListaOut,
     ConteosOut,
     LineaOut,
@@ -76,6 +78,17 @@ def listar_chats(
         conteos=ConteosOut(**conteos),
         lineas=[LineaOut(phone_id=x.phone_id, linea=x.linea) for x in lineas],
     )
+
+
+@router.post("/chats/de-clientes", response_model=ChatsDeClientesOut)
+def chats_de_clientes(
+    datos: ChatsDeClientesIn,
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> ChatsDeClientesOut:
+    """Read-only: each customer's newest inbox chat the user may read (`whatsapp.ver`, same lines as the list), for
+    the Métricas por fuera "Clientes" ranking's WhatsApp link. A POST only to carry a long list of customers."""
+    return ChatsDeClientesOut(chats=servicio.chats_de_clientes(db, datos.cust_ids, _lector(db, usuario)))
 
 
 @router.get("/chats/{chat_id}", response_model=ChatDetalleOut)

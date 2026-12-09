@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, Integer, String, DateTime, JSON, ForeignKey, Enum as SQLEnum
+from sqlalchemy import BigInteger, Boolean, Column, Integer, String, DateTime, JSON, ForeignKey, Index, Enum as SQLEnum
 from sqlalchemy.orm import relationship
 from datetime import datetime
 import enum
@@ -91,41 +91,46 @@ class TipoAccion(str, enum.Enum):
     # L0212-gbp-14). Same VARCHAR(50) column: a pure Python-enum addition, no DDL.
     VENTA_COSTO_EDITADO = "venta_costo_editado"
 
-    # Pricing-side customer data (vpf-vendedores-multi PR3): `item_id` is the GBP cust_id.
+    # Pricing-side customer data (vpf-vendedores-multi PR3): `entidad_id` is the GBP cust_id.
     CLIENTE_CONTACTO_AGREGADO = "cliente_contacto_agregado"
     CLIENTE_CONTACTO_BORRADO = "cliente_contacto_borrado"
-    # An Anura call recording played from the customer panel (anura stage 2 S8): `item_id` is the GBP cust_id and
+    # An Anura call recording played from the customer panel (anura stage 2 S8): `entidad_id` is the GBP cust_id and
     # `valores_nuevos` holds the call id and the customer key. Same VARCHAR(50) column: no DDL.
     LLAMADA_ESCUCHADA = "llamada_escuchada"
     CLIENTE_VENDEDOR_ASIGNADO = "cliente_vendedor_asignado"
-    # WhatsApp (WAHA stage 1 PR3): item_id = the chat id or the internal number id
+    # WhatsApp (WAHA stage 1 PR3): entidad_id = the chat id, the internal number id or the cust_id
     WHATSAPP_CHAT_ESTADO = "whatsapp_chat_estado"
     WHATSAPP_INTERNO_AGREGADO = "whatsapp_interno_agregado"
     WHATSAPP_INTERNO_EDITADO = "whatsapp_interno_editado"
     WHATSAPP_INTERNO_BORRADO = "whatsapp_interno_borrado"
     WHATSAPP_ACCESO_OTORGADO = "whatsapp_acceso_otorgado"
     WHATSAPP_ACCESO_REVOCADO = "whatsapp_acceso_revocado"
-    # Pricing user <-> GBP vendedor (usuario-vendedor S1): item_id = the user's id, values {"sm_id": ...}
+    # Pricing user <-> GBP vendedor (usuario-vendedor S1): entidad_id = the user's id, values {"sm_id": ...}
     USUARIO_VENDEDOR_VINCULADO = "usuario_vendedor_vinculado"
 
 
-# `auditoria.item_id` is not always a product: these actions write the id of another entity there (a GBP customer, a
-# WhatsApp chat or internal number, a pricing user), so a product's history must never match them by id alone.
-TIPOS_DE_OTRA_ENTIDAD = frozenset(
-    {
-        TipoAccion.CLIENTE_CONTACTO_AGREGADO,
-        TipoAccion.CLIENTE_CONTACTO_BORRADO,
-        TipoAccion.LLAMADA_ESCUCHADA,
-        TipoAccion.CLIENTE_VENDEDOR_ASIGNADO,
-        TipoAccion.WHATSAPP_CHAT_ESTADO,
-        TipoAccion.WHATSAPP_INTERNO_AGREGADO,
-        TipoAccion.WHATSAPP_INTERNO_EDITADO,
-        TipoAccion.WHATSAPP_INTERNO_BORRADO,
-        TipoAccion.WHATSAPP_ACCESO_OTORGADO,
-        TipoAccion.WHATSAPP_ACCESO_REVOCADO,
-        TipoAccion.USUARIO_VENDEDOR_VINCULADO,
-    }
-)
+# Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
+# (a GBP customer's cust_id, a WhatsApp chat or internal number id, a pricing user id). Rows written before those
+# columns carry the id in `item_id` until `app.scripts.backfill_auditoria_entidad` moves it, so a product's history
+# must still never match these actions by id alone.
+ENTIDAD_CLIENTE = "cliente"
+ENTIDAD_WHATSAPP_CHAT = "whatsapp_chat"
+ENTIDAD_WHATSAPP_INTERNO = "whatsapp_interno"
+ENTIDAD_USUARIO = "usuario"
+ENTIDAD_POR_TIPO = {
+    TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
+    TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
+    TipoAccion.LLAMADA_ESCUCHADA: ENTIDAD_CLIENTE,
+    TipoAccion.CLIENTE_VENDEDOR_ASIGNADO: ENTIDAD_CLIENTE,
+    TipoAccion.WHATSAPP_ACCESO_OTORGADO: ENTIDAD_CLIENTE,
+    TipoAccion.WHATSAPP_ACCESO_REVOCADO: ENTIDAD_CLIENTE,
+    TipoAccion.WHATSAPP_CHAT_ESTADO: ENTIDAD_WHATSAPP_CHAT,
+    TipoAccion.WHATSAPP_INTERNO_AGREGADO: ENTIDAD_WHATSAPP_INTERNO,
+    TipoAccion.WHATSAPP_INTERNO_EDITADO: ENTIDAD_WHATSAPP_INTERNO,
+    TipoAccion.WHATSAPP_INTERNO_BORRADO: ENTIDAD_WHATSAPP_INTERNO,
+    TipoAccion.USUARIO_VENDEDOR_VINCULADO: ENTIDAD_USUARIO,
+}
+TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.
 # Listed one by one, so a new action reads as nobody's product until it is classified here or above
 # (tests/routers/test_productos_auditoria.py fails while an action is in neither set).
@@ -202,13 +207,23 @@ class Auditoria(Base):
     valores_nuevos = Column(JSON)  # Valores después del cambio
     es_masivo = Column(Boolean, default=False)  # Si afectó a múltiples productos
     productos_afectados = Column(Integer)  # Cantidad de productos si es masivo
+    # The entity an action of ENTIDAD_POR_TIPO is about (`item_id` stays NULL on those rows): its kind and its id.
+    entidad_tipo = Column(String(30))
+    entidad_id = Column(BigInteger)
     comentario = Column(String(500))
     fecha = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
     # Relación
     usuario = relationship("Usuario", back_populates="auditorias")
 
+    __table_args__ = (Index("ix_auditoria_entidad", "entidad_tipo", "entidad_id"),)
+
 
 def es_de_producto():
     """SQL condition: the row's `item_id` is a product id (see TIPOS_DE_PRODUCTO)."""
     return Auditoria.tipo_accion.in_(TIPOS_DE_PRODUCTO)
+
+
+def de_entidad(tipo: TipoAccion, entidad_id: int) -> dict:
+    """The columns that point an audit row of `tipo` (one of ENTIDAD_POR_TIPO) at its entity: `Auditoria(**...)`."""
+    return {"item_id": None, "entidad_tipo": ENTIDAD_POR_TIPO[tipo], "entidad_id": entidad_id}
