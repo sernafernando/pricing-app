@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Columns3, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Columns3, IdCard, MessageCircle, X } from 'lucide-react';
 import api from '../../services/api';
+import { usePermisos } from '../../contexts/PermisosContext';
 import TableShell from '../kit/TableShell';
 import ClienteContacto from './ClienteContacto';
 import ClienteLlamadas from './ClienteLlamadas';
@@ -13,6 +15,7 @@ import styles from './ClientesResumen.module.css';
 
 const URL = '/ml-metricas/board/clientes';
 const COMPRAS_URL = '/ml-metricas/board/clientes/compras';
+const CHATS_URL = '/whatsapp/chats/de-clientes';
 const INT_FORMAT = new Intl.NumberFormat('es-AR');
 const DAYS_FORMAT = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
 const DATE = { day: '2-digit', month: '2-digit', year: 'numeric' };
@@ -34,6 +37,69 @@ const ticket = (row, conIva) => (conIva ? (row.compras ? row.ventas_con_iva / ro
 // A late customer reads in Sin comprar itself (red, with its rhythm in the tooltip): its own column waits in the picker,
 // so the default columns fit a 1440 screen.
 const DEFAULT_VISIBLE = ['vendedores', 'unidades', 'venta', 'compras', 'ticket', 'ultima_compra', 'dias_sin_comprar', 'variacion_pct'];
+
+// The customer's GBP code as a number (company 1 `cust_id`); a customer known only by name has none.
+const custId = (codigo) => (codigo && /^\d+$/.test(codigo.trim()) ? Number(codigo) : null);
+
+/**
+ * The ranking (metricas-fuera-ranking-clientes L1): each customer's position by the Venta shown (with or without VAT,
+ * highest first, ties by name) and its share of the total, so both stay put while the table is sorted by another
+ * column.
+ */
+function rankear(rows, conIva) {
+  const key = ventaKey(conIva);
+  const total = rows.reduce((sum, row) => sum + (row[key] ?? 0), 0);
+  const orden = [...rows].sort((a, b) => (b[key] ?? 0) - (a[key] ?? 0) || (a.nombre ?? '').localeCompare(b.nombre ?? ''));
+  const puesto = new Map(orden.map((row, index) => [row.cliente, index + 1]));
+  return rows.map((row) => ({
+    ...row,
+    posicion: puesto.get(row.cliente),
+    participacion: total ? ((row[key] ?? 0) / total) * 100 : null,
+  }));
+}
+
+// A link inside a row: it goes where it says and never opens the row's detail.
+const sinDetalle = (event) => event.stopPropagation();
+
+/**
+ * The Cliente cell: position, name, and the links that tie the customer to the rest of Pricing (L2: "que todo tenga
+ * que ver con todo"): its WhatsApp chat in the inbox when the user reads one, and its ficha in Clientes.
+ */
+function ClienteCelda({ row, conFicha }) {
+  const cust = custId(row.codigo);
+  return (
+    <span className={styles.clienteCelda}>
+      <span className={styles.puesto} aria-label={`Puesto ${row.posicion}`}>
+        {row.posicion}
+      </span>
+      <span className={styles.nombre} title={row.nombre}>
+        {row.nombre}
+      </span>
+      {row.chat_id && (
+        <Link
+          to={`/whatsapp?chat=${row.chat_id}`}
+          className={styles.enlace}
+          aria-label={`WhatsApp de ${row.nombre}`}
+          title="Abrir el chat de WhatsApp"
+          onClick={sinDetalle}
+        >
+          <MessageCircle size={14} aria-hidden="true" />
+        </Link>
+      )}
+      {conFicha && cust && (
+        <Link
+          to={`/clientes?cliente=${cust}`}
+          className={styles.enlace}
+          aria-label={`Ficha de ${row.nombre}`}
+          title="Abrir la ficha del cliente"
+          onClick={sinDetalle}
+        >
+          <IdCard size={14} aria-hidden="true" />
+        </Link>
+      )}
+    </span>
+  );
+}
 const PROFIT = ['costo', 'total_gauss', 'markup_pct'];
 
 function Desde({ label, desde }) {
@@ -84,7 +150,7 @@ function Condicion({ row }) {
 }
 
 /** Every column of the view; the first (Cliente) is always shown and pinned. */
-function columnas({ costo, conIva, desde }) {
+function columnas({ costo, conIva, desde, conFicha }) {
   const numero = (key, header, render, sortValue) => ({ key, header, sortable: true, align: 'right', fit: true, render, sortValue });
   const dato = (key, header, render = (row) => texto(row[key])) => ({ key, header, sortable: true, fit: true, render });
   return [
@@ -94,15 +160,12 @@ function columnas({ costo, conIva, desde }) {
       sortable: true,
       width: 200,
       // One line: a long name is cut, the whole of it in the tooltip.
-      render: (row) => (
-        <span className={styles.nombre} title={row.nombre}>
-          {row.nombre}
-        </span>
-      ),
+      render: (row) => <ClienteCelda row={row} conFicha={conFicha} />,
     },
     { key: 'vendedores', header: 'Vendedor', sortable: true, width: 135, render: (row) => <Vendedores row={row} /> },
     numero('unidades', 'Unidades', (row) => formatUnits(row.unidades)),
     numero('venta', `Venta ${ivaTexto(conIva)}`, (row) => money(row[ventaKey(conIva)]), (row) => row[ventaKey(conIva)]),
+    numero('participacion', '% del total', (row) => formatPct(row.participacion)),
     numero('compras', 'Compras', (row) => INT_FORMAT.format(row.compras)),
     numero('ticket', 'Ticket prom.', (row) => money(ticket(row, conIva)), (row) => ticket(row, conIva)),
     dato('ultima_compra', 'Última compra', (row) => fecha(row.ultima_compra)),
@@ -360,6 +423,11 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
   const [abierto, setAbierto] = useState(null);
   // "Mis clientes" (usuario-vendedor S3): only those whose effective vendedor is the GBP vendedor linked to the user.
   const [mios, setMios] = useState(false);
+  const { tienePermiso } = usePermisos();
+  const verChats = tienePermiso('whatsapp.ver');
+  // `{cust_id: chat_id}`: each customer's newest WhatsApp chat the user may read (L2); only with `whatsapp.ver`.
+  const [chats, setChats] = useState({});
+  const custIds = data ? [...new Set(data.rows.map((row) => custId(row.codigo)).filter(Boolean))].join(',') : '';
 
   useEffect(() => {
     let vigente = true;
@@ -373,6 +441,21 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
     };
   }, [params, mios]);
 
+  useEffect(() => {
+    let vigente = true;
+    setChats({});
+    if (verChats && custIds) {
+      api
+        .post(CHATS_URL, { cust_ids: custIds.split(',').map(Number) })
+        .then(({ data: body }) => vigente && setChats(body.chats ?? {}))
+        // Without the chats the ranking still works: the rows just carry no WhatsApp link.
+        .catch(() => {});
+    }
+    return () => {
+      vigente = false;
+    };
+  }, [verChats, custIds]);
+
   if (error) {
     return (
       <p role="alert" className={styles.message}>
@@ -384,13 +467,16 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
 
   // The profit view computed (any figure sent), each figure by its own permission (`ocultas`, S3).
   const calculadas = data.rows.some((row) => PROFIT.some((key) => row[key] !== undefined && row[key] !== null));
-  const todas = columnas({ costo, conIva, desde: data.datos_desde }).filter(
+  const todas = columnas({ costo, conIva, desde: data.datos_desde, conFicha: tienePermiso('clientes.ver') }).filter(
     (c) => !PROFIT.includes(c.key) || (calculadas && !ocultas.has(FIGURA[c.key])),
   );
   const [cliente, ...resto] = todas;
   const shown = [cliente, ...resto.filter((c) => visibles.includes(c.key))];
   const rows = ordenar(
-    data.rows.map((row) => ({ ...row, key: row.cliente })),
+    rankear(
+      data.rows.map((row) => ({ ...row, key: row.cliente, chat_id: chats[custId(row.codigo)] ?? null })),
+      conIva,
+    ),
     sort,
     todas,
   );

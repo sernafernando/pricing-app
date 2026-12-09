@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import api from '../../services/api';
 import ClientesResumen from './ClientesResumen';
 
@@ -133,18 +134,19 @@ beforeEach(() => {
 
 describe('ClientesResumen', () => {
   it("asks the customers with the page's filters, shows the default columns and the totals without VAT", async () => {
-    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
     expect(await screen.findByRole('table', { name: 'Clientes' })).toBeInTheDocument();
     expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes', { params: PARAMS });
     // Sorted by Venta, highest first.
-    expect(firstCells()).toEqual(['CLIENTE A', 'CLIENTE B']);
+    // Each with its position in the ranking.
+    expect(firstCells()).toEqual(['1CLIENTE A', '2CLIENTE B']);
     for (const name of ['Cliente', 'Vendedor', 'Unidades', 'Venta sin IVA', 'Compras', 'Ticket prom\\.', 'Última compra', 'Sin comprar', 'Variación']) {
       expect(header(name)).toBeInTheDocument();
     }
     for (const name of ['Atrasado', 'CUIT', 'Teléfono', 'Email', 'Lista de precios', 'Condición de venta', 'Primera compra', 'Devoluciones', 'Total Gauss']) {
       expect(header(name)).toBeNull();
     }
-    const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
+    const a = screen.getByRole('cell', { name: /CLIENTE A/ }).closest('tr');
     // A long name stays on one line, cut, the whole name in its tooltip.
     expect(within(a).getByTitle('CLIENTE A')).toHaveTextContent('CLIENTE A');
     // Several salespeople: the first and how many more, every one in the tooltip.
@@ -153,7 +155,7 @@ describe('ClientesResumen', () => {
     expect(within(a).getByText('▲ +200,0%')).toBeInTheDocument();
     // Without data in the previous period a customer has no change: the header says since when there is data.
     expect(within(header('Variación')).getByTitle('Contra el período anterior. Hay datos desde 20/08/2026')).toBeInTheDocument();
-    const b = screen.getByRole('cell', { name: 'CLIENTE B' }).closest('tr');
+    const b = screen.getByRole('cell', { name: /CLIENTE B/ }).closest('tr');
     // Late for its rhythm: Sin comprar says so (its own Atrasado column is in the picker).
     expect(within(b).getByTitle('Atrasado: suele comprar cada 2 días')).toHaveTextContent('27 d');
 
@@ -165,11 +167,11 @@ describe('ClientesResumen', () => {
   });
 
   it("follows the page's Con IVA switch: Venta, ticket and the totals with VAT", async () => {
-    render(<ClientesResumen params={PARAMS} costo="costo_d" conIva />);
+    render(<ClientesResumen params={PARAMS} costo="costo_d" conIva />, { wrapper: MemoryRouter });
     await screen.findByRole('table', { name: 'Clientes' });
     expect(header('Venta con IVA')).toBeInTheDocument();
     expect(header('Venta sin IVA')).toBeNull();
-    const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
+    const a = screen.getByRole('cell', { name: /CLIENTE A/ }).closest('tr');
     expect(within(a).getByText('$ 3.420,00')).toBeInTheDocument();
     // Returns follow the switch too.
     await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
@@ -183,15 +185,15 @@ describe('ClientesResumen', () => {
   });
 
   it('the column picker shows the other columns; first purchase and returns say since when there is data', async () => {
-    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
     await screen.findByRole('table', { name: 'Clientes' });
     await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
     for (const name of ['Atrasado', 'CUIT', 'Condición de venta', 'Primera compra', 'Devoluciones', 'Teléfono', 'Lista de precios']) {
       await userEvent.click(screen.getByRole('checkbox', { name }));
     }
     expect(header('CUIT')).toBeInTheDocument();
-    expect(within(screen.getByRole('cell', { name: 'CLIENTE B' }).closest('tr')).getByText('Sí')).toBeInTheDocument();
-    const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
+    expect(within(screen.getByRole('cell', { name: /CLIENTE B/ }).closest('tr')).getByText('Sí')).toBeInTheDocument();
+    const a = screen.getByRole('cell', { name: /CLIENTE A/ }).closest('tr');
     expect(within(a).getByText('20000000001')).toBeInTheDocument();
     expect(within(a).getByText('Lista 3')).toBeInTheDocument();
     // The last purchase's condition, the mix (newest first) in its tooltip.
@@ -202,7 +204,7 @@ describe('ClientesResumen', () => {
   });
 
   it('cost, Total Gauss and markup are offered only when the backend sends them', async () => {
-    const { unmount } = render(<ClientesResumen params={PARAMS} costo="costo" />);
+    const { unmount } = render(<ClientesResumen params={PARAMS} costo="costo" />, { wrapper: MemoryRouter });
     await screen.findByRole('table', { name: 'Clientes' });
     await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Costo (Costo)' }));
@@ -216,7 +218,7 @@ describe('ClientesResumen', () => {
       // eslint-disable-next-line no-unused-vars -- dropping the profit keys, as the backend does without the permission
       data: { ...RESPUESTA, rows: RESPUESTA.rows.map(({ costo, total_gauss, markup_pct, ...row }) => row) },
     });
-    render(<ClientesResumen params={PARAMS} costo="costo" />);
+    render(<ClientesResumen params={PARAMS} costo="costo" />, { wrapper: MemoryRouter });
     await screen.findByRole('table', { name: 'Clientes' });
     await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
     expect(screen.getByRole('checkbox', { name: 'CUIT' })).toBeInTheDocument();
@@ -227,7 +229,7 @@ describe('ClientesResumen', () => {
   it('each figure is offered by its own permission: with only the markup, no cost nor Total Gauss', async () => {
     api.get.mockReset();
     api.get.mockResolvedValue({ data: { ...RESPUESTA, rows: RESPUESTA.rows.map((row) => ({ ...row, costo: null, total_gauss: null })) } });
-    render(<ClientesResumen params={PARAMS} costo="costo" ocultas={new Set(['costo', 'total_gauss'])} />);
+    render(<ClientesResumen params={PARAMS} costo="costo" ocultas={new Set(['costo', 'total_gauss'])} />, { wrapper: MemoryRouter });
     await screen.findByRole('table', { name: 'Clientes' });
     await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
     expect(screen.getByRole('checkbox', { name: 'Markup' })).toBeInTheDocument();
@@ -236,8 +238,8 @@ describe('ClientesResumen', () => {
   });
 
   it("a row opens the customer's detail: each purchase of the period, what, how much and when", async () => {
-    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
-    await userEvent.click(await screen.findByRole('cell', { name: 'CLIENTE A' }));
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+    await userEvent.click(await screen.findByRole('cell', { name: /CLIENTE A/ }));
     const detalle = screen.getByRole('region', { name: 'Cliente CLIENTE A' });
     // Asked with the page's filters and the customer.
     expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes/compras', { params: { ...PARAMS, cliente: 'c:100' } });
@@ -262,8 +264,8 @@ describe('ClientesResumen', () => {
   });
 
   it("the purchases follow the page's Con IVA switch", async () => {
-    render(<ClientesResumen params={PARAMS} costo="costo_d" conIva />);
-    await userEvent.click(await screen.findByRole('cell', { name: 'CLIENTE A' }));
+    render(<ClientesResumen params={PARAMS} costo="costo_d" conIva />, { wrapper: MemoryRouter });
+    await userEvent.click(await screen.findByRole('cell', { name: /CLIENTE A/ }));
     const compras = await screen.findByRole('table', { name: 'Compras de CLIENTE A' });
     expect(within(compras).getByRole('columnheader', { name: 'Importe con IVA' })).toBeInTheDocument();
     expect(within(compras).getByText('$ 4.420,00')).toBeInTheDocument();
@@ -279,15 +281,15 @@ describe('ClientesResumen', () => {
         vendedor: { sm_id: null, nombre: null, fuente: null, gbp_sm_id: 10, gbp_nombre: 'Vendedor ML', asignable: true },
       },
     });
-    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
     await userEvent.click(await screen.findByRole('button', { name: 'Columnas' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Teléfono' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Vendedor del cliente' }));
-    const b = () => screen.getByRole('cell', { name: 'CLIENTE B' }).closest('tr');
+    const b = () => screen.getByRole('cell', { name: /CLIENTE B/ }).closest('tr');
     expect(within(b()).getByText('Sin asignar')).toBeInTheDocument();
-    const a = screen.getByRole('cell', { name: 'CLIENTE A' }).closest('tr');
+    const a = screen.getByRole('cell', { name: /CLIENTE A/ }).closest('tr');
     expect(within(a).getByText('Vendedora Uno', { selector: 'td *, td' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('cell', { name: 'CLIENTE B' }));
+    await userEvent.click(screen.getByRole('cell', { name: /CLIENTE B/ }));
     const detalle = screen.getByRole('region', { name: 'Cliente CLIENTE B' });
     await userEvent.type(within(detalle).getByRole('textbox', { name: 'Nuevo contacto' }), '11 2345-6789');
     await userEvent.click(within(detalle).getByRole('button', { name: 'Agregar' }));
@@ -298,16 +300,16 @@ describe('ClientesResumen', () => {
 
   it('says when it could not load, and when there is nothing in the period', async () => {
     api.get.mockRejectedValueOnce(new Error('boom'));
-    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar la vista de clientes');
     api.get.mockResolvedValueOnce({ data: { rows: [], datos_desde: null, consumidor_final_operaciones: 0 } });
-    render(<ClientesResumen params={{ ...PARAMS, marcas: 'Nada' }} costo="costo_d" />);
+    render(<ClientesResumen params={{ ...PARAMS, marcas: 'Nada' }} costo="costo_d" />, { wrapper: MemoryRouter });
     expect(await screen.findByText('Sin clientes con ventas por fuera en el período')).toBeInTheDocument();
   });
 
   it("Mis clientes asks only the user's customers (usuario-vendedor S3) and says why there may be none", async () => {
     const user = userEvent.setup();
-    render(<ClientesResumen params={PARAMS} costo="costo_d" />);
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
     await screen.findByRole('table', { name: 'Clientes' });
     api.get.mockResolvedValueOnce({ data: { rows: [], datos_desde: null, consumidor_final_operaciones: 0 } });
     await user.click(screen.getByRole('checkbox', { name: 'Mis clientes' }));
@@ -319,5 +321,72 @@ describe('ClientesResumen', () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole('checkbox', { name: 'Mis clientes' }));
     expect(api.get).toHaveBeenLastCalledWith('/ml-metricas/board/clientes', { params: PARAMS });
+  });
+
+  // metricas-fuera-ranking-clientes L1: "falta el ranking de clientes como parte de las métricas por fuera."
+  it("is a ranking: each customer's position by Venta and its share of the total, kept when sorting by another column", async () => {
+    const user = userEvent.setup();
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+    await screen.findByRole('table', { name: 'Clientes' });
+    const fila = (nombre) => screen.getByTitle(nombre).closest('tr');
+    expect(within(fila('CLIENTE A')).getByLabelText('Puesto 1')).toHaveTextContent('1');
+    expect(within(fila('CLIENTE B')).getByLabelText('Puesto 2')).toHaveTextContent('2');
+    // Its share of the total waits in the column picker, so the default columns still fit a 1440 screen.
+    expect(header('% del total')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Columnas' }));
+    await user.click(screen.getByRole('checkbox', { name: '% del total' }));
+    expect(header('% del total')).toBeInTheDocument();
+    expect(within(fila('CLIENTE A')).getByText('75,0%')).toBeInTheDocument();
+    expect(within(fila('CLIENTE B')).getByText('25,0%')).toBeInTheDocument();
+    // Sorted by Sin comprar (B first), each keeps its place in the ranking.
+    await user.click(screen.getByRole('button', { name: /Sin comprar/ }));
+    expect(firstCells()[0]).toMatch(/CLIENTE B/);
+    expect(within(fila('CLIENTE B')).getByLabelText('Puesto 2')).toBeInTheDocument();
+  });
+
+  it('the ranking follows the Con IVA switch', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        ...RESPUESTA,
+        rows: [RESPUESTA.rows[0], { ...RESPUESTA.rows[1], ventas_sin_iva: 1000, ventas_con_iva: 6000 }],
+      },
+    });
+    render(<ClientesResumen params={PARAMS} costo="costo_d" conIva />, { wrapper: MemoryRouter });
+    await screen.findByRole('table', { name: 'Clientes' });
+    expect(within(screen.getByTitle('CLIENTE B').closest('tr')).getByLabelText('Puesto 1')).toBeInTheDocument();
+  });
+
+  // L2: "y eso que linkee con el whatsapp, quiero que el pricing sea un sistema integral, que todo tenga que ver con todo."
+  it("with whatsapp.ver, a customer with a chat links to it in the inbox; without one, no icon", async () => {
+    perms.granted = ['whatsapp.ver'];
+    api.post.mockResolvedValue({ data: { chats: { 100: 7 } } });
+    const user = userEvent.setup();
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+    const link = await screen.findByRole('link', { name: 'WhatsApp de CLIENTE A' });
+    expect(api.post).toHaveBeenCalledWith('/whatsapp/chats/de-clientes', { cust_ids: [100, 200] });
+    expect(link).toHaveAttribute('href', '/whatsapp?chat=7');
+    expect(screen.queryByRole('link', { name: 'WhatsApp de CLIENTE B' })).toBeNull();
+    // Following the link does not open the row's detail.
+    await user.click(link);
+    expect(screen.queryByRole('region', { name: 'Cliente CLIENTE A' })).toBeNull();
+  });
+
+  it('without whatsapp.ver it never asks for chats nor shows the icon', async () => {
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+    await screen.findByRole('table', { name: 'Clientes' });
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.queryByRole('link', { name: /WhatsApp de/ })).toBeNull();
+  });
+
+  it("with clientes.ver each customer links to its ficha in Clientes; without it, no link", async () => {
+    perms.granted = ['clientes.ver'];
+    const { unmount } = render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+    expect(await screen.findByRole('link', { name: 'Ficha de CLIENTE A' })).toHaveAttribute('href', '/clientes?cliente=100');
+    expect(screen.getByRole('link', { name: 'Ficha de CLIENTE B' })).toHaveAttribute('href', '/clientes?cliente=200');
+    unmount();
+    perms.granted = [];
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+    await screen.findByRole('table', { name: 'Clientes' });
+    expect(screen.queryByRole('link', { name: /Ficha de/ })).toBeNull();
   });
 });

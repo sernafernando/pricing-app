@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
 
@@ -100,7 +101,7 @@ beforeEach(() => {
 
 describe('WhatsappBandeja', () => {
   it('lists the chats with state, waiting time, vendedor and the filter counts', async () => {
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     const lista = await screen.findByRole('region', { name: 'Chats' });
     const fila = await within(lista).findByRole('button', { name: /Electricidad Quiroga SRL/ });
     expect(fila).toHaveTextContent('Martín · +54 9 11 5555-0142');
@@ -118,7 +119,7 @@ describe('WhatsappBandeja', () => {
 
   it('filters by line, filter and search, and loads the next page', async () => {
     const user = userEvent.setup();
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ });
     await user.click(screen.getByRole('tab', { name: 'Beto' }));
     await user.click(screen.getByRole('button', { name: /Sin responder/ }));
@@ -132,14 +133,14 @@ describe('WhatsappBandeja', () => {
 
   it('hides "Míos" when the user is no GBP vendedor', async () => {
     api.get.mockImplementation(() => Promise.resolve({ data: { ...LISTA, conteos: { ...LISTA.conteos, mios: null } } }));
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ });
     expect(screen.queryByRole('button', { name: /Míos/ })).not.toBeInTheDocument();
   });
 
   it('opens a conversation with day rules, quotes, media, edited, deleted and ticks; reply box disabled', async () => {
     const user = userEvent.setup();
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     expect(await screen.findByText('Elegí un chat para ver la conversación')).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ }));
     const conv = await screen.findByRole('region', { name: 'Conversación' });
@@ -168,7 +169,7 @@ describe('WhatsappBandeja', () => {
   it('brings older messages before the first one', async () => {
     respuestas({ hayMas: true });
     const user = userEvent.setup();
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await user.click(await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ }));
     await user.click(await screen.findByRole('button', { name: 'Ver mensajes anteriores' }));
     expect(await screen.findByText('Primer mensaje')).toBeInTheDocument();
@@ -183,8 +184,34 @@ describe('WhatsappBandeja', () => {
         : Promise.reject({ response: { data: { error: { message: 'Chat no encontrado' } } } }),
     );
     const user = userEvent.setup();
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await user.click(await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Chat no encontrado');
+  });
+
+  // metricas-fuera-ranking-clientes L2: the Clientes ranking links a customer to its chat (`/whatsapp?chat=<id>`).
+  it('opens the chat the link names', async () => {
+    render(
+      <MemoryRouter initialEntries={['/whatsapp?chat=1']}>
+        <WhatsappBandeja />
+      </MemoryRouter>,
+    );
+    const conv = await screen.findByRole('region', { name: 'Conversación' });
+    expect(await within(conv).findByRole('heading', { name: 'Martín · Electricidad Quiroga SRL' })).toBeInTheDocument();
+    expect(screen.queryByText('Elegí un chat para ver la conversación')).toBeNull();
+  });
+
+  it("a linked chat the user may not read says so, like any chat that cannot be opened", async () => {
+    api.get.mockImplementation((url) =>
+      url === '/whatsapp/chats'
+        ? Promise.resolve({ data: LISTA })
+        : Promise.reject({ response: { data: { error: { message: 'Chat no encontrado' } } } }),
+    );
+    render(
+      <MemoryRouter initialEntries={['/whatsapp?chat=99']}>
+        <WhatsappBandeja />
+      </MemoryRouter>,
+    );
     expect(await screen.findByRole('alert')).toHaveTextContent('Chat no encontrado');
   });
 
@@ -195,7 +222,7 @@ describe('WhatsappBandeja', () => {
       return Promise.resolve({ data: LISTA });
     });
     const user = userEvent.setup();
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await user.click(await screen.findByRole('button', { name: /Ver más/ }));
     await user.click(screen.getByRole('button', { name: /Internos/ }));
     await waitFor(() => expect(pedidosLista().at(-1).filtro).toBe('internos'));
@@ -206,7 +233,7 @@ describe('WhatsappBandeja', () => {
 
   it("opens the chat customer panel, a drawer behind 'Ver cliente' on narrow screens", async () => {
     const user = userEvent.setup();
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     await user.click(await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ }));
     const aside = await screen.findByRole('complementary', { name: 'Cliente' });
     expect(within(aside).getByText('Cód. 100')).toBeInTheDocument();

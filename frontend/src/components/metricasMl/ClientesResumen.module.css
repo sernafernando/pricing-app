@@ -127,6 +127,45 @@
   white-space: nowrap;
 }
 
+/* The ranking's Cliente cell: position, name (cut), then the links to the customer's chat and ficha. */
+.clienteCelda {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  min-width: 0;
+}
+
+.clienteCelda .nombre {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.puesto {
+  flex: none;
+  min-width: 2ch;
+  color: var(--cf-text-tertiary);
+  font-size: var(--font-xs, 12px);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.enlace {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm, 4px);
+  color: var(--cf-text-tertiary);
+}
+
+.enlace:hover,
+.enlace:focus-visible {
+  color: var(--cf-accent-blue);
+  background: var(--cf-bg-hover);
+}
+
 /* Cliente is the key column: the figures give it room with a tighter inline padding and header tracking (this table
    only), so the default columns fit a 1440 screen with Cliente at 200 px. */
 .vista :global([data-table-shell-scroller]) th,

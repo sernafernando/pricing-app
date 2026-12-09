@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Download,
   Trash2,
@@ -82,11 +83,30 @@ export default function Clientes() {
 
   const debouncedSearch = useDebounce(searchInput, 500);
 
+  // `?cliente=<cust_id>`: a link from elsewhere in Pricing (the Métricas por fuera Clientes ranking) opens that
+  // customer's ficha on arrival; the link leaves the address so a reload does not open it again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const clienteLink = searchParams.get('cliente');
+
   // Cargar filtros iniciales
   useEffect(() => {
     cargarFiltros();
     cargarCamposDisponibles();
   }, []);
+
+  useEffect(() => {
+    if (clienteLink === null) return;
+    if (/^\d+$/.test(clienteLink)) handleVerDetalle({ cust_id: Number(clienteLink), comp_id: 1 });
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('cliente');
+        return next;
+      },
+      { replace: true },
+    );
+    // Open only when a link arrives (handleVerDetalle is recreated every render).
+  }, [clienteLink, setSearchParams]);
 
   // Cargar clientes cuando cambian los filtros
   useEffect(() => {
