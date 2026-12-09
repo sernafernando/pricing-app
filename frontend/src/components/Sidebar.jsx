@@ -50,6 +50,11 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
   const ocultos = useMenuPersonalStore((s) => s.ocultos);
   const inicio = useMenuPersonalStore((s) => s.inicio);
   const cargarMenu = useMenuPersonalStore((s) => s.cargar);
+  const menuCargado = useMenuPersonalStore((s) => s.cargado);
+  const errorCargaMenu = useMenuPersonalStore((s) => s.errorCarga);
+  // Editing starts from the saved menu: before it is read, or when reading it failed, the defaults on screen are
+  // not the user's menu and Guardar would erase it.
+  const puedeEditar = menuCargado && !errorCargaMenu;
   const guardarMenu = useMenuPersonalStore((s) => s.guardar);
   const restablecerMenu = useMenuPersonalStore((s) => s.restablecer);
   const [borrador, setBorrador] = useState(null);
@@ -446,8 +451,13 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
           type="button"
           onClick={empezarEdicion}
           className={styles.editBtn}
+          disabled={!puedeEditar}
           aria-label="Editar menú"
-          title="Editar menú: ocultar entradas y elegir la página de inicio"
+          title={
+            errorCargaMenu
+              ? 'No se pudo leer tu menú guardado. Recargá la página para editarlo.'
+              : 'Editar menú: ocultar entradas y elegir la página de inicio'
+          }
         >
           <Pencil size={16} aria-hidden="true" />
           {isExpanded && <span className={styles.editBtnLabel}>Editar menú</span>}

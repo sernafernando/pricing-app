@@ -8,7 +8,7 @@ import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
 import Sidebar from './Sidebar';
-import { useMenuPersonalStore, MENU_VACIO } from '../store/menuPersonalStore';
+import { useMenuPersonalStore, reiniciarMenuPersonal } from '../store/menuPersonalStore';
 
 const mockApi = vi.hoisted(() => ({
   get: vi.fn(),
@@ -47,7 +47,7 @@ const link = (name) => screen.queryByRole('link', { name: new RegExp(`^${name}`)
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useMenuPersonalStore.setState({ ...MENU_VACIO, cargado: false });
+  reiniciarMenuPersonal();
   mockApi.guardar.mockImplementation((menu) => Promise.resolve({ data: menu }));
   mockApi.restablecer.mockResolvedValue({ status: 204 });
 });
@@ -158,5 +158,21 @@ describe('Sidebar — edit mode (S2, S5)', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo guardar el menú');
     expect(screen.getByRole('checkbox', { name: 'Mostrar Reclamos ML' })).not.toBeChecked();
+  });
+});
+
+describe('Sidebar — edit mode needs the saved menu (never overwrite it with the defaults)', () => {
+  it('keeps "Editar menú" disabled while the saved menu is loading', async () => {
+    mockApi.get.mockReturnValue(new Promise(() => {}));
+    await renderSidebar();
+    expect(screen.getByRole('button', { name: 'Editar menú' })).toBeDisabled();
+  });
+
+  it('keeps "Editar menú" disabled when the saved menu could not be read, so Guardar cannot erase it', async () => {
+    mockApi.get.mockRejectedValue(new Error('500'));
+    await renderSidebar();
+    await waitFor(() => expect(useMenuPersonalStore.getState().cargado).toBe(true));
+    expect(screen.getByRole('button', { name: 'Editar menú' })).toBeDisabled();
+    expect(mockApi.guardar).not.toHaveBeenCalled();
   });
 });

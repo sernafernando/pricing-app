@@ -29,6 +29,7 @@ describe('menuPersonalStore', () => {
     menuPersonalAPI.get.mockRejectedValue(new Error('500'));
     await useMenuPersonalStore.getState().cargar();
     expect(estado()).toEqual({ ...MENU_VACIO, cargado: true });
+    expect(useMenuPersonalStore.getState().errorCarga).toBe(true);
   });
 
   it('drops a read of the previous session that lands after the session changed', async () => {
