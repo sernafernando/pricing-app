@@ -21,11 +21,11 @@ from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.tb_customer import TBCustomer
 from app.models.usuario import Usuario
-from app.models.whatsapp import WhatsappChat, WhatsappDerivacion, WhatsappEnvio
+from app.models.whatsapp import WhatsappChat, WhatsappDerivacion, WhatsappEnvio, WhatsappPhone
 from app.services import cliente_contacto
 from app.services.cliente_contacto import ContactoError
 from app.services.whatsapp import envios
-from app.services.whatsapp_accesos import Lector
+from app.services.whatsapp_accesos import Lector, es_familiar
 
 # Owner to confirm the wording (plan §2, open question 2).
 TEXTO = (
@@ -33,6 +33,7 @@ TEXTO = (
     "Si preferís, escribime ahí."
 )
 SIN_WHATSAPP = "Cargá tu WhatsApp en tu legajo"
+ES_FAMILIAR = "Es un chat familiar"
 
 
 class SinWhatsappLegajo(ContactoError):
@@ -96,9 +97,18 @@ def _nombre_cliente(db: Session, chat: WhatsappChat) -> Optional[str]:
     return cliente_contacto.texto(chat.contact_name)
 
 
+class EsFamiliar(ContactoError):
+    """A familiar chat (family, not a customer): never handed off, not even by its line's owner."""
+
+    def __init__(self) -> None:
+        super().__init__(ES_FAMILIAR, status=409)
+
+
 def _preparar(db: Session, usuario: Any, lector: Lector, chat_id: int) -> tuple[WhatsappChat, Destino, str]:
-    """W1's chat and line checks (404/403/409), then the legajo's number (422), then the text."""
+    """W1's chat and line checks (404/403/409), a familiar chat (409), then the legajo's number (422), then the text."""
     chat, _ = envios._chat_y_linea(db, usuario, lector, chat_id)
+    if es_familiar(db, chat.phone_id, chat.peer_phone):
+        raise EsFamiliar()
     a = destino(db, usuario.id)
     if a is None:
         raise SinWhatsappLegajo()
@@ -141,11 +151,15 @@ def ultima(db: Session, chat_id: int) -> Optional[Derivacion]:
     return _derivacion(db, WhatsappDerivacion.chat_id == chat_id)
 
 
-def motivo_sin_derivar(db: Session, usuario: Any, puede_responder: bool, motivo_linea: Optional[str]) -> Optional[str]:
-    """Why the user may not hand this chat off (None = he may): the line's own W1 reason, else no WhatsApp in his
-    legajo. Database only: never calls WAHA."""
+def motivo_sin_derivar(
+    db: Session, usuario: Any, puede_responder: bool, motivo_linea: Optional[str], familiar: bool = False
+) -> Optional[str]:
+    """Why the user may not hand this chat off (None = he may): the line's own W1 reason, a familiar chat, else no
+    WhatsApp in his legajo. Database only: never calls WAHA."""
     if motivo_linea:
         return motivo_linea
+    if familiar:
+        return ES_FAMILIAR
     if not puede_responder:
         return "No tenés permiso para responder por WhatsApp"
     return None if destino(db, usuario.id) is not None else SIN_WHATSAPP
@@ -169,6 +183,8 @@ def derivar(
 ) -> Resultado:
     """Send the hand-off text from the chat's own line (W1's send) and record the hand-off once it went out."""
     chat, a, texto = _preparar(db, usuario, lector, chat_id)
+    # Another seller's customer taken with the confirm (owner L3): whose, on the hand-off's audit row.
+    ajeno = envios.cliente_de_otro_vendedor(db, usuario.sm_id, chat.cust_id, db.get(WhatsappPhone, chat.phone_id))
 
     def registrar(envio: WhatsappEnvio) -> None:
         db.add(
@@ -187,7 +203,12 @@ def derivar(
                 usuario_id=usuario.id,
                 tipo_accion=TipoAccion.WHATSAPP_CHAT_DERIVADO,
                 valores_anteriores=None,
-                valores_nuevos={"envio_id": envio.id, "empleado_id": a.empleado_id, "numero_destino": a.numero},
+                valores_nuevos={
+                    "envio_id": envio.id,
+                    "empleado_id": a.empleado_id,
+                    "numero_destino": a.numero,
+                    "cliente_ajeno": ajeno,  # the other seller's name, or None: the customer was the user's or nobody's
+                },
             )
         )
 

@@ -118,14 +118,15 @@ def ver_chat(
     responde = verificar_permiso(db, usuario, RESPONDER)
     linea = envios.motivo_sin_escritura(db, phone, usuario.sm_id)
     puede_responder = responde and linea is None
-    motivo = derivaciones.motivo_sin_derivar(db, usuario, responde, str(linea) if linea else None)
+    familiar = accesos.es_familiar(db, actual.phone_id, actual.telefono)
+    motivo = derivaciones.motivo_sin_derivar(db, usuario, responde, str(linea) if linea else None, familiar)
     return ChatDetalleOut(
         chat=chat_out(actual),
         cliente=datos_out(datos) if datos else None,
         otros_chats=[chat_out(c) for c in otros],
         puede_responder=puede_responder,
         cliente_de_otro_vendedor=envios.cliente_de_otro_vendedor(db, usuario.sm_id, actual.cust_id, phone, datos),
-        familiar=accesos.es_familiar(db, actual.phone_id, actual.telefono),
+        familiar=familiar,
         puede_marcar_familiar=phone.owner_usuario_id is not None and phone.owner_usuario_id == usuario.id,
         derivar=DerivarEstadoOut(puede=motivo is None, motivo=motivo),
         derivacion=_derivacion_out(derivaciones.ultima(db, actual.chat_id)),
@@ -226,6 +227,8 @@ def _rechazo_envio(error: ContactoError) -> HTTPException:
         cuerpo = {"codigo": "cliente_de_otro_vendedor", "vendedor": error.vendedor, "detail": str(error)}
     elif isinstance(error, derivaciones.SinWhatsappLegajo):
         cuerpo = {"codigo": "sin_whatsapp_legajo", "detail": str(error)}
+    elif isinstance(error, derivaciones.EsFamiliar):
+        cuerpo = {"codigo": "es_familiar", "detail": str(error)}
     elif isinstance(error, envios.EnvioIncierto):
         cuerpo = {"codigo": "envio_incierto", "detail": str(error)}
     else:

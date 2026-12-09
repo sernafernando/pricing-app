@@ -11,7 +11,7 @@ import pytest
 
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.rrhh_empleado import RRHHEmpleado
-from app.models.whatsapp import WhatsappDerivacion, WhatsappEnvio, WhatsappFamiliar
+from app.models.whatsapp import WhatsappDerivacion, WhatsappEnvio, WhatsappFamiliar, WhatsappPhone
 from tests.routers import test_whatsapp_envios as w1
 
 # W1's fixtures (fake WAHA, the lines, a responder user, a linked customer) and constants, reused as they are.
@@ -120,6 +120,25 @@ def test_another_sellers_customer_asks_first(client, auth_headers, cliente_de, r
     assert waha["pedidos"] == [] and db.query(WhatsappEnvio).count() == 0
     assert _derivar(client, auth_headers, chat, confirmar_cliente_ajeno=True).status_code == 201
     assert db.query(WhatsappDerivacion).count() == 1
+    auditoria = db.query(Auditoria).filter_by(tipo_accion=TipoAccion.WHATSAPP_CHAT_DERIVADO).one()
+    assert auditoria.valores_nuevos["cliente_ajeno"] == "ANA VENTAS"  # whose customer he took, on the record
+
+
+def test_the_owner_never_hands_off_his_own_familiar_chat(
+    client, auth_headers, lineas, responder, waha, legajo, db, active_user
+):
+    """A familiar chat is family, not a customer: the branded hand-off text never goes to it, even from its owner."""
+    legajo()
+    chat = lineas["beto"]
+    phone = db.get(WhatsappPhone, chat.phone_id)
+    phone.owner_usuario_id = active_user.id
+    db.add(WhatsappFamiliar(phone_id=phone.id, numero=chat.peer_phone, duenio_usuario_id=active_user.id))
+    db.commit()
+    for r in (client.get(VISTA.format(chat.id), headers=auth_headers), _derivar(client, auth_headers, chat)):
+        assert (r.status_code, r.json()["codigo"]) == (409, "es_familiar")
+    assert waha["pedidos"] == [] and db.query(WhatsappEnvio).count() == 0
+    d = client.get(f"{CHATS}/{chat.id}", headers=auth_headers).json()
+    assert d["familiar"] is True and d["derivar"] == {"puede": False, "motivo": "Es un chat familiar"}
 
 
 @pytest.mark.parametrize("falla,codigo", [(400, 502), ("sesion", 409)])
