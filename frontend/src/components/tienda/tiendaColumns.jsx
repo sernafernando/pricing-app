@@ -101,7 +101,7 @@ export function buildTiendaColumns(ctx) {
     codigo,
     { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} ctx={ctx} /> },
     { key: 'marca', header: 'Marca', group: 'Producto', width: 100, sortable: true, render: (p) => p.marca },
-    { key: 'stock', header: 'Stock', group: 'Producto', width: 70, align: 'right', sortable: true, render: (p) => <StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /> },
+    { key: 'stock', header: 'Stock', group: 'Producto', width: 130, align: 'right', sortable: true, render: (p) => <StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /> },
     price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110),
     price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
     price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} ctx={ctx} />, 140),

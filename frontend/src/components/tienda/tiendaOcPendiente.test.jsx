@@ -17,6 +17,10 @@ const ctx = {
 const stockColumn = () => buildTiendaColumns(ctx).find((column) => column.key === 'stock');
 
 describe('Tienda new view — the stock column marks open purchase orders (D3d)', () => {
+  it('is wide enough for the stock and a "+120 en OC" chip side by side (it was cut at 70 px)', () => {
+    expect(stockColumn().width).toBeGreaterThanOrEqual(130);
+  });
+
   it('shows the stock unchanged and a separate "+N en OC" chip', () => {
     render(<>{stockColumn().render({ item_id: 1, stock: 3, oc_pendiente: 1500 })}</>);
     expect(screen.getByText('3')).toBeInTheDocument();
