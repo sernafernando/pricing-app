@@ -112,7 +112,8 @@ describe('buildBoardColumns: sell out c/ SO (Costo SI T3 D1)', () => {
     const columns = buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product' });
     expect(columns.filter((col) => col.group === 'sellin').map((col) => col.id)).toEqual(SELL);
     expect(ids({})).not.toEqual(expect.arrayContaining(['compras_30d']));
-    expect(ids({}).some((id) => ['compras_30d', 'sell_through', 'cobertura'].includes(id))).toBe(false);
+    // The old placeholders are gone (Cobertura is now the Auditoría's own figure, in the Rotación group).
+    expect(ids({}).some((id) => ['compras_30d', 'sell_through'].includes(id))).toBe(false);
   });
 
   it('never shows them without the margin permission nor to tplink.solo', () => {
@@ -128,5 +129,28 @@ describe('buildBoardColumns: units of the period', () => {
 
     expect(ventas.slice(0, 2)).toEqual(['units', 'units_24h']);
     expect(columns.find((col) => col.id === 'units')).toMatchObject({ header: 'Unidades mes' });
+  });
+});
+
+describe('buildBoardColumns: the Auditoría de stock rotation figures (metricas-rotacion L1)', () => {
+  it('adds Cobertura and Veces to the Rotación group, after Stock, explained and never as a sort', () => {
+    const cols = buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product', canal: 'ml' });
+    const at = (id) => cols.findIndex((c) => c.id === id);
+    expect(cols.map((c) => c.id).slice(at('stock'), at('stock') + 3)).toEqual(['stock', 'cobertura', 'rotacion']);
+    for (const id of ['cobertura', 'rotacion']) {
+      const col = cols[at(id)];
+      expect(col.group, id).toBe('rotacion');
+      expect(col.sortable, id).toBe(false);
+      expect(col.title, id).toMatch(/30 días/);
+      expect(col.title, id).toMatch(/hasta hoy, no del período/);
+    }
+    // The window is not the board's period: the headers say so.
+    expect(cols[at('cobertura')].header).toBe('Cobertura 30D a hoy');
+    expect(cols[at('rotacion')].header).toBe('Veces 30D a hoy');
+  });
+
+  it('only on the ML board: they are ML sales over ERP + Full stock', () => {
+    expect(ids({ canal: 'fuera' })).not.toContain('cobertura');
+    expect(ids({ canal: 'todo' })).not.toContain('rotacion');
   });
 });
