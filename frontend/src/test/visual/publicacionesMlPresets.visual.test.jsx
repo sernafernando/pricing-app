@@ -283,15 +283,16 @@ beforeEach(() => {
 
 describe('Publicaciones ML column order and presets (visual)', () => {
   for (const theme of ['light', 'dark']) {
-    it(`${WIDTH}x${HEIGHT} ${theme}: the column picker with its handles and a group lifted by keyboard`, async () => {
+    it(`${WIDTH}x${HEIGHT} ${theme}: the column picker, one flat list with group tags, a column lifted by keyboard`, async () => {
       const screen = await renderPage(theme);
       await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
       const picker = screen.getByRole('group', { name: 'Elegir columnas visibles' });
-      await expect.element(picker.getByRole('button', { name: 'Mover grupo Stock' })).toBeVisible();
+      await expect.element(picker.getByRole('button', { name: 'Mover Stock ERP' })).toBeVisible();
+      expect(picker.getByRole('button', { name: /^Mover grupo/ }).elements()).toHaveLength(0);
       await expect.element(picker.getByRole('button', { name: 'Restablecer' })).toBeVisible();
       expect(inside(picker.element())).toBe(true);
-      // Space lifts the group, an arrow moves it: dnd-kit's keyboard drag, in progress for the screenshot.
-      picker.getByRole('button', { name: 'Mover grupo Stock' }).element().focus();
+      // Space lifts the column, an arrow moves it out of its group: dnd-kit's keyboard drag, in progress for the screenshot.
+      picker.getByRole('button', { name: 'Mover Stock ERP' }).element().focus();
       await userEvent.keyboard(' ');
       await frame();
       await userEvent.keyboard('{ArrowUp}');

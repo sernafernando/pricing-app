@@ -4,11 +4,14 @@
    scroller on BOTH axes (same model as Publicaciones ML's TableShell): the
    header pins at `top: 0` / under the group row, and Producto pins at
    `left: 0`. Money is `white-space: nowrap` everywhere: "$" never sits alone
-   on a line. */
+   on a line.
+
+   The table is exactly as wide as its columns (`max-content`), never stretched to the card: on a wide screen the
+   room left over stays empty on the right, and narrowing any column -- the last one too -- narrows the table by
+   the same amount instead of handing that room to the others. Wider than the card, it scrolls inside it. */
 
 .table {
-  width: 100%;
-  min-width: 1760px;
+  width: max-content;
   border-collapse: separate;
   border-spacing: 0;
   font-size: 12px;
@@ -173,6 +176,18 @@ thead .colProducto {
 
 .openRow td {
   background: var(--metricas-open-bg);
+}
+
+/* buscar-en-tabla: the row the in-table find landed on, like a browser's find highlight (over hover and open). */
+.table tbody tr[data-find-match] td {
+  /* Opaque (dark mode's tone is translucent): pinned cells must not show what scrolls under them. */
+  background: linear-gradient(var(--tone-warning-bg), var(--tone-warning-bg)), var(--cf-bg-card);
+}
+
+.table tbody tr[data-find-match] td.colProducto {
+  box-shadow:
+    inset 3px 0 0 var(--tone-warning-border),
+    inset -1px 0 0 var(--ventas-divider);
 }
 
 .subRow td {

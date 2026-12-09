@@ -44,7 +44,8 @@ pytestmark = pytest.mark.postgres
 
 USD, LISTA, NADA = 6301, 6302, 6303
 TC = 1000.0
-PERMISOS = {"productos.ver", "productos.ver_info_pricing", "productos.exportar_vista_actual"}
+# `productos.ver_costos`: these tests read the list cost beside costo SI (Tienda hides it without it).
+PERMISOS = {"productos.ver", "productos.ver_info_pricing", "productos.exportar_vista_actual", "productos.ver_costos"}
 
 
 def _tables():

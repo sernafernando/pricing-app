@@ -341,18 +341,18 @@ describe('L6: hideable columns and KPI cards, remembered', () => {
     await waitFor(() => expect(savedAudit()?.columns.visibility).toMatchObject({ units_trend: false, descripcion: true }), { timeout: 2000 });
   });
 
-  it('opens with the layout saved for the audit, and its groups reorder as a block (pubml-columnas-presets S1)', async () => {
+  it('opens with the layout saved for the audit, and its columns reorder freely (pubml-columnas-presets S1, owner 09/12)', async () => {
     mlPublicationsPresetsAPI.getLayout.mockResolvedValue({ columns: { visibility: { tipo: false }, order: [] }, preset_activo_id: null });
     await audit();
     expect(mlPublicationsPresetsAPI.getLayout).toHaveBeenCalledWith('auditoria');
     await waitFor(() => expect(headers()).not.toContain('Tipo'));
     await userEvent.click(screen.getByRole('button', { name: /Columnas/ }));
-    act(() => dragEnd['column-blocks']({ active: { id: 'group:Resultado' }, over: { id: 'col:estado' } }));
+    act(() => dragEnd['column-order']({ active: { id: 'facturado_30d' }, over: { id: 'estado' } }));
     await waitFor(() => {
       const keys = [...table().querySelectorAll('th[data-column]')].map((th) => th.getAttribute('data-column'));
       expect(keys.indexOf('facturado_30d')).toBeLessThan(keys.indexOf('unidades_erp'));
     });
-    await waitFor(() => expect(savedAudit()?.columns.order.slice(0, 4)).toEqual(['descripcion', 'tipo', 'facturado_30d', 'total_gauss_30d']), {
+    await waitFor(() => expect(savedAudit()?.columns.order.slice(0, 4)).toEqual(['descripcion', 'tipo', 'facturado_30d', 'estado']), {
       timeout: 2000,
     });
   });
