@@ -36,7 +36,12 @@ export default function TableFind({ find, placeholder = 'Nombre, EAN, código, M
 
   if (!open) {
     return (
-      <button type="button" className={styles.toggle} onClick={find.openFind} title="Buscar en toda la tabla (Ctrl+F)">
+      <button
+        type="button"
+        className={styles.toggle}
+        onClick={find.openFind}
+        title={find.ctrlF === false ? 'Buscar en toda la tabla' : 'Buscar en toda la tabla (Ctrl+F)'}
+      >
         <TextSearch size={14} aria-hidden="true" />
         Buscar en la tabla
       </button>
@@ -46,14 +51,18 @@ export default function TableFind({ find, placeholder = 'Nombre, EAN, código, M
   const counter = counterOf(find);
   const canMove = find.status === 'done' && find.listed > 1;
   // Enter in the box asks / moves; Esc anywhere in the bar (the box or its buttons) closes it.
+  // The keys it handles stop here: pages listen on the window for their own shortcuts (Tienda's Enter turns on the
+  // table's navigation mode), and a find's Enter or Esc must not also drive them.
   const onInputKeyDown = (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
+    event.stopPropagation();
     find.submit(event.shiftKey);
   };
   const onBarKeyDown = (event) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
+    event.stopPropagation();
     find.close();
   };
 
