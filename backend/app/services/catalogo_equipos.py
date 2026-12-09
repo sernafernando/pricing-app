@@ -102,7 +102,7 @@ def _bases(db: Session, ids: set[int]) -> dict[int, int]:
         for combo, kind in kinds.items()
         if kind.kind == VARIANTE and kind.base in ids and kind.base != combo
     }
-    return {combo: _raiz(combo, direct) for combo in direct if _raiz(combo, direct) is not None}
+    return {combo: raiz for combo in direct if (raiz := _raiz(combo, direct)) is not None}
 
 
 def _raiz(combo: int, direct: dict[int, int]) -> Optional[int]:
@@ -156,6 +156,8 @@ def parsear_filtros(tipo: str, filtros: Iterable[str]) -> dict[str, dict]:
             raise FiltroNoValido(f"filtro inválido: {f}")
         try:
             ident = _ident(campo, valor.strip())
+            if campo.tipo == NUMERICO and not ident.is_finite():
+                raise InvalidOperation
             out.setdefault(nombre, {})[ident] = _json(ident) if campo.tipo == NUMERICO else valor.strip()
         except InvalidOperation:
             raise FiltroNoValido(f"filtro inválido: {f} no es un número") from None
@@ -175,6 +177,9 @@ class Consulta:
     con_stock: bool = False
     filtros: dict[str, dict] = field(default_factory=dict)  # {field: {value identity: value as picked}}
 
+    def __post_init__(self) -> None:
+        self._campos = {c.nombre: c for c in campos_de(self.tipo)}
+
     def coincide(self, e: Equipo, *, salvo: Optional[str] = None) -> bool:
         if self.con_stock and not (e.stock or 0) > 0:
             return False
@@ -182,12 +187,11 @@ class Consulta:
             texto = f"{e.codigo or ''} {e.descripcion or ''}".casefold()
             if any(token not in texto for token in self.q.casefold().split()):
                 return False
-        campos = {c.nombre: c for c in campos_de(self.tipo)}
         for nombre, valores in self.filtros.items():
             if nombre == salvo:
                 continue
             valor = e.specs.get(nombre)
-            if valor is None or _ident(campos[nombre], valor) not in valores:
+            if valor is None or _ident(self._campos[nombre], valor) not in valores:
                 return False
         return True
 

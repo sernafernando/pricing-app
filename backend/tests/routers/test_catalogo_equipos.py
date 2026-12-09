@@ -219,6 +219,8 @@ class TestFilters:
         assert client.get(f"{URL}?tipo=notebook&filtro=mother_marca:ASUS", headers=seller).status_code == 422
         assert client.get(f"{URL}?tipo=notebook&filtro=nada:1", headers=seller).status_code == 422
         assert client.get(f"{URL}?tipo=notebook&filtro=ram_gb:muchos", headers=seller).status_code == 422
+        assert client.get(f"{URL}?tipo=notebook&filtro=ram_gb:NaN", headers=seller).status_code == 422
+        assert client.get(f"{URL}?tipo=notebook&filtro=ram_gb:Infinity", headers=seller).status_code == 422
 
 
 class TestPagingAndPermission:
