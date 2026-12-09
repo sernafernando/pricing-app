@@ -29,6 +29,7 @@ export default function Redactor({ chatId, cita, esTelefono, onQuitarCita, onEnv
   const [aviso, setAviso] = useState(null);
   const [reintentable, setReintentable] = useState(false);
   const intento = useRef(null);
+  const enCurso = useRef(false); // set synchronously: a second Enter before the re-render sends nothing
   const enviando = estado === 'enviando';
   const listo = texto.trim().length > 0 && !enviando;
 
@@ -41,21 +42,25 @@ export default function Redactor({ chatId, cita, esTelefono, onQuitarCita, onEnv
   };
 
   const enviar = () => {
-    if (!listo) return;
+    if (!listo || enCurso.current) return;
+    enCurso.current = true;
     const citaId = cita?.id ?? null;
     if (intento.current?.citaId !== citaId) intento.current = { id: nuevoId(), citaId };
     const cuerpo = { texto: texto.trim(), client_id: intento.current.id };
-    if (cita) cuerpo.cita_id = cita.id;
+    if (citaId != null) cuerpo.cita_id = citaId;
     setEstado('enviando');
     setAviso(null);
     api
       .post(`/whatsapp/chats/${chatId}/mensajes`, cuerpo)
-      .then(({ data }) => {
+      .then(({ status, data }) => {
+        // The box is read-only while sending, so clearing it never drops text typed after "Enviar".
         intento.current = null;
         setTexto('');
         setEstado('enviado');
-        onQuitarCita();
-        onEnviado(data);
+        // 202: WhatsApp took it but the copy is not stored yet; the 5-minute reconcile brings it.
+        setAviso(status === 202 ? 'Enviado. Aparece en el chat en unos minutos.' : null);
+        onQuitarCita(citaId);
+        onEnviado(status === 202 ? null : data);
       })
       .catch((e) => {
         const status = e?.response?.status;
@@ -69,6 +74,9 @@ export default function Redactor({ chatId, cita, esTelefono, onQuitarCita, onEnv
         setReintentable(status !== 409 && status !== 403 && status !== 404 && status !== 422);
         const detalle = motivo(e, 'No se pudo enviar el mensaje.');
         setAviso(status === 409 ? detalle : `No se envió: ${detalle}`);
+      })
+      .finally(() => {
+        enCurso.current = false;
       });
   };
 
@@ -91,9 +99,10 @@ export default function Redactor({ chatId, cita, esTelefono, onQuitarCita, onEnv
             type="button"
             className={styles.quitarCita}
             aria-label="Quitar cita"
+            disabled={enviando}
             onClick={() => {
               otroIntento();
-              onQuitarCita();
+              onQuitarCita(cita.id);
             }}
           >
             <X size={16} aria-hidden="true" />
@@ -108,6 +117,8 @@ export default function Redactor({ chatId, cita, esTelefono, onQuitarCita, onEnv
           aria-label="Responder"
           placeholder="Escribí una respuesta…"
           value={texto}
+          readOnly={enviando}
+          aria-busy={enviando}
           onChange={(e) => {
             otroIntento();
             setTexto(e.target.value);
@@ -129,7 +140,7 @@ export default function Redactor({ chatId, cita, esTelefono, onQuitarCita, onEnv
         </div>
       ) : (
         <p className={styles.redactorEstado} role="status">
-          {enviando ? 'Enviando…' : estado === 'enviado' ? 'Enviado' : ''}
+          {enviando ? 'Enviando…' : estado === 'enviado' ? aviso || 'Enviado' : ''}
         </p>
       )}
     </footer>

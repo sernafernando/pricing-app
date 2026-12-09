@@ -156,6 +156,69 @@ describe('WhatsappBandeja reply box', () => {
       expect(api.get.mock.calls.filter(([url]) => url === '/whatsapp/chats/1/mensajes').length).toBe(pedidosAntes + 1),
     );
     expect(within(conv).getByRole('textbox', { name: 'Responder' })).toHaveValue('Sí, hay 4 unidades');
+    expect(within(conv).queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('the box is read-only while sending, so nothing typed then is lost when it clears', async () => {
+    let resolver;
+    api.post.mockReturnValue(new Promise((r) => (resolver = r)));
+    const { user, conv } = await abrir();
+    const caja = within(conv).getByRole('textbox', { name: 'Responder' });
+    await user.type(caja, 'Sí, hay 4 unidades');
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    expect(caja).toHaveAttribute('readonly');
+    await user.type(caja, ' y más');
+    expect(caja).toHaveValue('Sí, hay 4 unidades');
+    resolver({ status: 201, data: ENVIADO });
+    await within(conv).findByText('Sí, hay 4 unidades');
+    expect(caja).toHaveValue('');
+    expect(caja).not.toHaveAttribute('readonly');
+  });
+
+  it('Enter pressed twice sends once', async () => {
+    api.post.mockReturnValue(new Promise(() => {}));
+    const { user, conv } = await abrir();
+    await user.type(within(conv).getByRole('textbox', { name: 'Responder' }), 'Sí, hay 4 unidades');
+    await user.keyboard('{Enter}{Enter}');
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('a 409 shows its reason as is, without "Reintentar"', async () => {
+    api.post.mockRejectedValueOnce(falla(409, 'El mensaje puede haberse enviado. Revisá el chat.'));
+    const { user, conv } = await abrir();
+    await user.type(within(conv).getByRole('textbox', { name: 'Responder' }), 'Sí, hay 4 unidades');
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    expect(await within(conv).findByRole('alert')).toHaveTextContent(/^El mensaje puede haberse enviado\. Revisá el chat\.$/);
+    expect(within(conv).queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('a 422 with FastAPI\'s list shows its messages, not "[object Object]"', async () => {
+    api.post.mockRejectedValueOnce({
+      response: { status: 422, data: { detail: [{ loc: ['body', 'texto'], msg: 'Value error, El mensaje está vacío', type: 'value_error' }] } },
+    });
+    const { user, conv } = await abrir();
+    await user.type(within(conv).getByRole('textbox', { name: 'Responder' }), 'Hola');
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    const alerta = await within(conv).findByRole('alert');
+    expect(alerta).toHaveTextContent('No se envió: El mensaje está vacío');
+    expect(alerta).not.toHaveTextContent('[object Object]');
+    expect(within(conv).queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
+  });
+
+  it('a 202 (sent, not stored yet) clears the box and says it shows up in minutes, with no empty bubble', async () => {
+    api.post.mockResolvedValueOnce({ status: 202, data: { detail: 'Mensaje enviado; aparece en el chat en unos minutos' } });
+    const { user, conv } = await abrir();
+    const caja = within(conv).getByRole('textbox', { name: 'Responder' });
+    await user.type(caja, 'Sí, hay 4 unidades');
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    await waitFor(() =>
+      expect(within(conv).getByRole('status')).toHaveTextContent('Enviado. Aparece en el chat en unos minutos.'),
+    );
+    expect(caja).toHaveValue('');
+    expect(within(conv).queryByText('Sí, hay 4 unidades')).not.toBeInTheDocument();
+    expect(within(conv).queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('quotes a message: the quote shows above the box, goes with the send and can be removed', async () => {

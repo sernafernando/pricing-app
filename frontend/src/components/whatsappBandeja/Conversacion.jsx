@@ -133,9 +133,12 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
   };
 
   // Our sent message, stored by W1: at the end of the thread (once), then the list again (state, last message).
+  // `null`: accepted (202) but not stored yet; the reconcile brings it, so only the list is asked again.
   const enviado = (m) => {
-    ancla.current = null;
-    setMensajes((actuales) => [...actuales.filter((x) => x.id !== m.id), m]);
+    if (m) {
+      ancla.current = null;
+      setMensajes((actuales) => [...actuales.filter((x) => x.id !== m.id), m]);
+    }
     onCambio();
   };
 
@@ -253,7 +256,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
               chatId={chatId}
               cita={cita}
               esTelefono={esTelefono}
-              onQuitarCita={() => setCita(null)}
+              onQuitarCita={(id) => setCita((actual) => (actual?.id === id ? null : actual))}
               onEnviado={enviado}
               onIncierto={releer}
             />
