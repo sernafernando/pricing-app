@@ -2,7 +2,9 @@
  * Números para vincular → Líneas (whatsapp-familiar-plan F4, `whatsapp.config`): each WhatsApp line with its owner,
  * state and familiar count; a new line starts inactive; the familiar numbers are pre-loaded before activating, and
  * activating with none asks first; the admin sees the loaded numbers only by their last 4 digits, and only the line's
- * owner removes one. Mocked API (F3 contract proposed to vpfdiseno); invented numbers and names.
+ * owner removes one. Changing the owner and pre-loading ask first; a mark the new owner inherited is hidden from everyone
+ * until he adopts or releases it. Mocked API: the F3 contract of feat/whatsapp-familiares-lineas @1a363b2d7 (not
+ * #2568, which only flags chats); invented numbers and names.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -15,6 +17,9 @@ const perms = vi.hoisted(() => ({ granted: [] }));
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
 }));
+// The logged-in user: the line's owner (5) sees whole numbers and acts on them; anyone else sees them masked.
+const auth = vi.hoisted(() => ({ id: 1 }));
+vi.mock('../store/authStore', () => ({ useAuthStore: (selector) => selector({ user: { id: auth.id } }) }));
 
 const DUENOS = [
   { usuario_id: 5, nombre: 'Agustina Ríos' },
@@ -44,6 +49,7 @@ let lineas;
 let familiares;
 beforeEach(() => {
   perms.granted = ['whatsapp.vincular', 'whatsapp.config'];
+  auth.id = 1;
   for (const fn of [api.get, api.post, api.put, api.patch, api.delete]) fn.mockReset();
   lineas = LINEAS;
   familiares = ENMASCARADOS;
@@ -86,26 +92,116 @@ describe('WhatsappNumeros — Líneas', () => {
     expect(within(general).getByText(/Sin dueño: los familiares no los ve nadie/)).toBeInTheDocument();
   });
 
-  it('changing the owner saves it', async () => {
+  it('changing the owner asks first and says the familiar chats stay hidden until the new owner reviews them', async () => {
     api.patch.mockResolvedValueOnce({ data: linea({ owner: { usuario_id: 7, nombre: 'Carla Méndez' } }) });
     const user = await abrirLineas();
     const agus = await tarjeta('Agus');
-    await user.selectOptions(await within(agus).findByRole('combobox', { name: 'Dueño de la línea' }), '7');
+    const select = await within(agus).findByRole('combobox', { name: 'Dueño de la línea' });
+    await user.selectOptions(select, '7');
+    const modal = await dialogo('Cambiar el dueño de Agus');
+    expect(within(modal).getByText(/Los 3 familiares de Agus quedan ocultos para todos, también para Carla Méndez/)).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
+    await user.click(within(modal).getByRole('button', { name: 'Cambiar dueño' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/whatsapp/lineas/4', { owner_usuario_id: 7 }));
     expect(await screen.findByRole('status')).toHaveTextContent('Dueño de Agus: Carla Méndez');
   });
 
-  it('pre-loads familiar numbers, one per line, and reports only counts', async () => {
-    api.post.mockResolvedValueOnce({ data: { agregados: 2, ya_estaban: 0, invalidos: 1 } });
+  it('cancelling the owner change keeps the owner', async () => {
     const user = await abrirLineas();
     const agus = await tarjeta('Agus');
-    await user.type(within(agus).getByRole('textbox', { name: 'Cargar familiares de Agus' }), '11 5555-0101{enter}+54 9 11 5555-0102{enter}{enter}abc');
-    await user.click(within(agus).getByRole('button', { name: 'Cargar familiares' }));
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/whatsapp/lineas/4/familiares', { numeros: ['11 5555-0101', '+54 9 11 5555-0102', 'abc'] }),
+    const select = await within(agus).findByRole('combobox', { name: 'Dueño de la línea' });
+    await user.selectOptions(select, '7');
+    await user.click(within(await dialogo('Cambiar el dueño de Agus')).getByRole('button', { name: 'Cancelar' }));
+    expect(select).toHaveValue('5');
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('appointing yourself warns that someone else must appoint you to review the inherited ones', async () => {
+    auth.id = 7;
+    const user = await abrirLineas();
+    await user.selectOptions(await within(await tarjeta('Agus')).findByRole('combobox', { name: 'Dueño de la línea' }), '7');
+    expect(within(await dialogo('Cambiar el dueño de Agus')).getByText(/Si te asignás la línea vos, no vas a poder revisar los heredados/)).toBeInTheDocument();
+  });
+
+  it('pre-loading asks first and reports every count, the linked ones included', async () => {
+    api.post.mockResolvedValueOnce({ data: { agregados: 1, ya_estaban: 1, invalidos: 1, vinculados: 1 } });
+    const user = await abrirLineas();
+    const agus = await tarjeta('Agus');
+    await user.type(
+      within(agus).getByRole('textbox', { name: 'Cargar familiares de Agus' }),
+      '11 5555-0101{enter}+54 9 11 5555-0102{enter}{enter}abc{enter}11 5555-0104',
     );
-    expect(await screen.findByRole('status')).toHaveTextContent('Familiares de Agus: 2 agregados, 0 ya estaban, 1 inválido');
+    await user.click(within(agus).getByRole('button', { name: 'Cargar familiares' }));
+    const modal = await dialogo('Cargar familiares de Agus');
+    expect(within(modal).getByText(/Vas a cargar 4 números/)).toBeInTheDocument();
+    expect(within(modal).getByText(/Solo el dueño de la línea puede quitarlos/)).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+    await user.click(within(modal).getByRole('button', { name: 'Cargar' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/whatsapp/lineas/4/familiares', {
+        numeros: ['11 5555-0101', '+54 9 11 5555-0102', 'abc', '11 5555-0104'],
+      }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Familiares de Agus: 1 agregado, 1 ya estaba, 1 inválido, 1 vinculado a un cliente (desvinculalo primero y volvé a cargarlo)',
+    );
     expect(within(agus).getByRole('textbox', { name: 'Cargar familiares de Agus' })).toHaveValue('');
+  });
+
+  it('deactivating a line asks first', async () => {
+    lineas = [linea({ activa: true })];
+    api.patch.mockResolvedValueOnce({ data: linea({ activa: false }) });
+    const user = await abrirLineas();
+    await user.click(within(await tarjeta('Agus')).getByRole('button', { name: 'Desactivar' }));
+    const modal = await dialogo('Desactivar Agus');
+    expect(api.patch).not.toHaveBeenCalled();
+    await user.click(within(modal).getByRole('button', { name: 'Desactivar' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/whatsapp/lineas/4', { activa: false }));
+  });
+
+  it('an inherited mark says so; its owner adopts or releases it', async () => {
+    auth.id = 5;
+    familiares = {
+      total: 2,
+      items: [
+        { id: 31, numero: null, ultimos4: '0101', cargado_por: null, creado_en: '2026-12-09T12:00:00Z', heredado: true },
+        { id: 32, numero: null, ultimos4: '0102', cargado_por: null, creado_en: '2026-12-09T12:00:00Z', heredado: true },
+      ],
+    };
+    api.post.mockResolvedValueOnce({ data: { familiar: true } });
+    api.delete.mockResolvedValueOnce({ status: 204 });
+    const user = await abrirLineas();
+    const agus = await tarjeta('Agus');
+    await user.click(within(agus).getByRole('button', { name: 'Ver familiares (3)' }));
+    const lista = await within(agus).findByRole('list', { name: 'Familiares de Agus' });
+    expect(within(lista).getAllByText(/Heredado: oculto para todos/)).toHaveLength(2);
+    await user.click(within(lista).getByRole('button', { name: 'Adoptar •••• 0101' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/whatsapp/lineas/4/familiares/31/adoptar', {}));
+    await user.click(within(lista).getByRole('button', { name: 'Liberar •••• 0102' }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/whatsapp/lineas/4/familiares/32'));
+  });
+
+  it('a self-appointed owner is told why he cannot review the inherited ones', async () => {
+    auth.id = 5;
+    familiares = { total: 1, items: [{ id: 31, numero: null, ultimos4: '0101', cargado_por: null, creado_en: '2026-12-09T12:00:00Z', heredado: true }] };
+    api.post.mockRejectedValueOnce(
+      falla(409, { codigo: 'duenio_autoasignado', detail: 'Te asignaste la línea vos: otra persona con whatsapp.config tiene que asignártela.' }),
+    );
+    const user = await abrirLineas();
+    const agus = await tarjeta('Agus');
+    await user.click(within(agus).getByRole('button', { name: 'Ver familiares (3)' }));
+    await user.click(within(await within(agus).findByRole('list', { name: 'Familiares de Agus' })).getByRole('button', { name: 'Adoptar •••• 0101' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Te asignaste la línea vos');
+  });
+
+  it('the admin sees an inherited mark as such and cannot act on it', async () => {
+    familiares = { total: 1, items: [{ id: 31, numero: null, ultimos4: '0101', cargado_por: null, creado_en: '2026-12-09T12:00:00Z', heredado: true }] };
+    const user = await abrirLineas();
+    const agus = await tarjeta('Agus');
+    await user.click(within(agus).getByRole('button', { name: 'Ver familiares (3)' }));
+    const lista = await within(agus).findByRole('list', { name: 'Familiares de Agus' });
+    expect(within(lista).getByText(/Heredado: oculto para todos/)).toBeInTheDocument();
+    expect(within(lista).queryByRole('button')).toBeNull();
   });
 
   it('the admin sees the loaded numbers by their last 4 digits only, and cannot remove them', async () => {

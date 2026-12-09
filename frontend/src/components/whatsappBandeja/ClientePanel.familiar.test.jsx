@@ -1,7 +1,7 @@
 /**
  * "Familiar" chats (whatsapp-familiar-plan F4, owner L10): only the owner of the chat's line marks or unmarks it,
  * after confirming what it does; a familiar chat says so and offers no customer link or "interno"; a linked chat must
- * be unlinked first. The backend decides who sees it (#2568): the frontend only reads `familiar` and
+ * be unlinked first. The backend decides who sees it (#2568 + feat/whatsapp-familiares-lineas @1a363b2d7, which serves /chats/{id}/familiar): the frontend only reads `familiar` and
  * `puede_marcar_familiar`. Invented numbers and names.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';

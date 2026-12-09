@@ -1,14 +1,34 @@
 import { useEffect, useId, useState } from 'react';
 import { Plus } from 'lucide-react';
 import api from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import styles from './Lineas.module.css';
 
 const FECHA = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' });
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
-/** The familiar numbers of a line: the admin gets the last 4 digits; the line's owner the number, and may remove it. */
-function Familiares({ linea, version, guardar, ocupado }) {
+/** The toast of a pre-load: every count the backend answers, the linked numbers (not loaded) included. */
+export function resumenPrecarga(label, data) {
+  const partes = [
+    plural(data.agregados, 'agregado', 'agregados'),
+    `${data.ya_estaban} ${data.ya_estaban === 1 ? 'ya estaba' : 'ya estaban'}`,
+    plural(data.invalidos, 'inválido', 'inválidos'),
+  ];
+  if (data.vinculados > 0) {
+    partes.push(
+      `${data.vinculados} ${data.vinculados === 1 ? 'vinculado a un cliente (desvinculalo primero y volvé a cargarlo)' : 'vinculados a clientes (desvinculalos primero y volvé a cargarlos)'}`,
+    );
+  }
+  return `Familiares de ${label}: ${partes.join(', ')}`;
+}
+
+/**
+ * The familiar numbers of a line: the admin gets the last 4 digits; the line's owner the number, and may remove it.
+ * An inherited mark (`heredado`, made under a previous owner) hides its chat from everyone, the new owner included,
+ * until the owner adopts it (he sees the chat) or releases it (a normal chat again).
+ */
+function Familiares({ linea, esDuenio, version, guardar, ocupado }) {
   const [datos, setDatos] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
@@ -35,7 +55,32 @@ function Familiares({ linea, version, guardar, ocupado }) {
             <span className={styles.nota}>
               {[f.cargado_por?.nombre, f.creado_en && FECHA.format(new Date(f.creado_en))].filter(Boolean).join(' · ')}
             </span>
-            {f.numero && (
+            {f.heredado && <span className={styles.nota}>Heredado: oculto para todos hasta que el dueño lo revise</span>}
+            {f.heredado && esDuenio && (
+              <>
+                <button
+                  type="button"
+                  className="btn-tesla outline-subtle-primary sm"
+                  aria-label={`Adoptar ${numero}`}
+                  disabled={ocupado}
+                  onClick={() =>
+                    guardar(() => api.post(`/whatsapp/lineas/${linea.phone_id}/familiares/${f.id}/adoptar`, {}), `${numero}: ahora es tu familiar`)
+                  }
+                >
+                  Adoptar
+                </button>
+                <button
+                  type="button"
+                  className="btn-tesla ghost sm"
+                  aria-label={`Liberar ${numero}`}
+                  disabled={ocupado}
+                  onClick={() => guardar(() => api.delete(`/whatsapp/lineas/${linea.phone_id}/familiares/${f.id}`), `${numero}: vuelve a ser un chat común`)}
+                >
+                  Liberar
+                </button>
+              </>
+            )}
+            {f.numero && !f.heredado && (
               <button
                 type="button"
                 className="btn-tesla ghost sm"
@@ -55,25 +100,38 @@ function Familiares({ linea, version, guardar, ocupado }) {
 
 function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }) {
   const ids = useId();
+  const usuarioActual = useAuthStore((state) => state.user?.id);
+  const esDuenio = linea.owner != null && linea.owner.usuario_id === usuarioActual;
   const [numeros, setNumeros] = useState('');
   const [verLista, setVerLista] = useState(false);
-
-  const cambiarDuenio = (valor) => {
-    const usuarioId = valor === '' ? null : Number(valor);
-    const nombre = duenios.find((d) => d.usuario_id === usuarioId)?.nombre ?? 'sin dueño';
-    guardar(() => api.patch(`/whatsapp/lineas/${linea.phone_id}`, { owner_usuario_id: usuarioId }), `Dueño de ${linea.label}: ${nombre}`);
-  };
-  const cargar = async () => {
-    const lista = numeros
+  // What asks first: {tipo: 'duenio', usuarioId, nombre} | {tipo: 'cargar', lista} | {tipo: 'desactivar'}.
+  const [pregunta, setPregunta] = useState(null);
+  const listaNumeros = () =>
+    numeros
       .split('\n')
       .map((n) => n.trim())
       .filter(Boolean);
+
+  const preguntarDuenio = (valor) => {
+    const usuarioId = valor === '' ? null : Number(valor);
+    const nombre = duenios.find((d) => d.usuario_id === usuarioId)?.nombre ?? null;
+    setPregunta({ tipo: 'duenio', usuarioId, nombre });
+  };
+  const cambiarDuenio = ({ usuarioId, nombre }) =>
+    guardar(() => api.patch(`/whatsapp/lineas/${linea.phone_id}`, { owner_usuario_id: usuarioId }), `Dueño de ${linea.label}: ${nombre ?? 'sin dueño'}`);
+  const cargar = async (lista) => {
     const ok = await guardar(
       () => api.post(`/whatsapp/lineas/${linea.phone_id}/familiares`, { numeros: lista }),
-      ({ data }) =>
-        `Familiares de ${linea.label}: ${plural(data.agregados, 'agregado', 'agregados')}, ${data.ya_estaban} ya estaban, ${plural(data.invalidos, 'inválido', 'inválidos')}`,
+      ({ data }) => resumenPrecarga(linea.label, data),
     );
     if (ok) setNumeros('');
+  };
+  const confirmar = () => {
+    const actual = pregunta;
+    setPregunta(null);
+    if (actual.tipo === 'duenio') cambiarDuenio(actual);
+    else if (actual.tipo === 'cargar') cargar(actual.lista);
+    else activar(false);
   };
   const activar = (activa) =>
     guardar(
@@ -98,13 +156,18 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
         <h3>{linea.label}</h3>
         <span className={styles.sesion}>{linea.session}</span>
         <span className={linea.activa ? styles.activa : styles.inactiva}>{linea.activa ? 'Activa' : 'Inactiva'}</span>
-        <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => activar(!linea.activa)}>
+        <button
+          type="button"
+          className="btn-tesla outline-subtle-primary sm"
+          disabled={ocupado}
+          onClick={() => (linea.activa ? setPregunta({ tipo: 'desactivar' }) : activar(true))}
+        >
           {linea.activa ? 'Desactivar' : 'Activar'}
         </button>
       </header>
       <div className={styles.campo}>
         <label htmlFor={`${ids}-duenio`}>Dueño de la línea</label>
-        <select id={`${ids}-duenio`} className={styles.select} value={linea.owner?.usuario_id ?? ''} disabled={ocupado} onChange={(e) => cambiarDuenio(e.target.value)}>
+        <select id={`${ids}-duenio`} className={styles.select} value={linea.owner?.usuario_id ?? ''} disabled={ocupado} onChange={(e) => preguntarDuenio(e.target.value)}>
           <option value="">Sin dueño (línea compartida)</option>
           {duenios.map((d) => (
             <option key={d.usuario_id} value={d.usuario_id}>
@@ -129,7 +192,12 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
         <p className={styles.nota}>Solo el dueño los ve completos; acá quedan con los últimos 4 dígitos.</p>
       </div>
       <div className={styles.acciones}>
-        <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado || !numeros.trim()} onClick={cargar}>
+        <button
+          type="button"
+          className="btn-tesla outline-subtle-primary sm"
+          disabled={ocupado || !numeros.trim()}
+          onClick={() => setPregunta({ tipo: 'cargar', lista: listaNumeros() })}
+        >
           Cargar familiares
         </button>
         {linea.familiares > 0 && (
@@ -138,7 +206,52 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
           </button>
         )}
       </div>
-      {verLista && <Familiares linea={linea} version={version} guardar={guardar} ocupado={ocupado} />}
+      {verLista && <Familiares linea={linea} esDuenio={esDuenio} version={version} guardar={guardar} ocupado={ocupado} />}
+      <ModalTesla
+        isOpen={pregunta != null}
+        onClose={() => setPregunta(null)}
+        title={
+          pregunta?.tipo === 'duenio'
+            ? `Cambiar el dueño de ${linea.label}`
+            : pregunta?.tipo === 'cargar'
+              ? `Cargar familiares de ${linea.label}`
+              : `Desactivar ${linea.label}`
+        }
+        size="sm"
+        closeOnOverlay={false}
+        footer={
+          <ModalFooterButtons
+            onCancel={() => setPregunta(null)}
+            onConfirm={confirmar}
+            confirmText={pregunta?.tipo === 'duenio' ? 'Cambiar dueño' : pregunta?.tipo === 'cargar' ? 'Cargar' : 'Desactivar'}
+          />
+        }
+      >
+        {pregunta?.tipo === 'duenio' && (
+          <>
+            <p className={styles.nota}>
+              {linea.familiares > 0
+                ? `Los ${plural(linea.familiares, 'familiar', 'familiares')} de ${linea.label} quedan ocultos para todos, también para ${pregunta.nombre ?? 'el nuevo dueño'}, hasta que el nuevo dueño revise cada uno (Adoptar o Liberar).`
+                : `${pregunta.nombre ?? 'Nadie'} va a ser el dueño de ${linea.label}.`}
+              {pregunta.usuarioId == null && ' Sin dueño, nadie puede marcar ni ver familiares en esta línea.'}
+            </p>
+            {pregunta.usuarioId != null && pregunta.usuarioId === usuarioActual && (
+              <p className={styles.nota}>
+                Si te asignás la línea vos, no vas a poder revisar los heredados: otra persona con permiso de configuración tiene que asignártela.
+              </p>
+            )}
+          </>
+        )}
+        {pregunta?.tipo === 'cargar' && (
+          <p className={styles.nota}>
+            Vas a cargar {plural(pregunta.lista.length, 'número', 'números')} como familiares de {linea.label}: sus chats solo los va a ver el dueño de la
+            línea. Solo el dueño de la línea puede quitarlos, así que revisá que estén bien escritos.
+          </p>
+        )}
+        {pregunta?.tipo === 'desactivar' && (
+          <p className={styles.nota}>Se deja de leer la línea: no entran mensajes nuevos hasta que la actives otra vez.</p>
+        )}
+      </ModalTesla>
     </section>
   );
 }
@@ -228,11 +341,11 @@ export default function Lineas({ guardar, version, ocupado }) {
           <>
             <div className={styles.campo}>
               <label htmlFor="linea-nueva-sesion">Sesión de WAHA</label>
-              <input id="linea-nueva-sesion" className={styles.entrada} value={nueva.session} maxLength={60} onChange={(e) => setNueva({ ...nueva, session: e.target.value })} />
+              <input id="linea-nueva-sesion" className={styles.entrada} value={nueva.session} maxLength={100} onChange={(e) => setNueva({ ...nueva, session: e.target.value })} />
             </div>
             <div className={styles.campo}>
               <label htmlFor="linea-nueva-nombre">Nombre</label>
-              <input id="linea-nueva-nombre" className={styles.entrada} value={nueva.label} maxLength={60} onChange={(e) => setNueva({ ...nueva, label: e.target.value })} />
+              <input id="linea-nueva-nombre" className={styles.entrada} value={nueva.label} maxLength={100} onChange={(e) => setNueva({ ...nueva, label: e.target.value })} />
             </div>
             <div className={styles.campo}>
               <label htmlFor="linea-nueva-duenio">Dueño</label>

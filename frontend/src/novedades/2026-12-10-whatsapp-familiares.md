@@ -4,7 +4,7 @@
 
 ## Resumen ejecutivo
 
-En la línea de WhatsApp de un vendedor, sus chats personales se pueden marcar como **familiares**: esos chats los ve solo el dueño de la línea. Nadie más los ve ni les puede escribir: ni administradores, ni quien lee todas las líneas, ni quien lo cubre por vacaciones. Las líneas arrancan abiertas y el dueño decide qué chats son familiares.
+En la línea de WhatsApp de un vendedor, sus chats personales se pueden marcar como **familiares**: esos chats los ve solo el dueño de la línea. Nadie más los ve ni les puede escribir: ni administradores, ni quien lee todas las líneas, ni quien lo cubre por vacaciones. Ningún chat es familiar hasta que el dueño lo marca o se cargan sus números.
 
 ## Cómo se usa
 
