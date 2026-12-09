@@ -13,7 +13,7 @@ import pytest
 
 from app.core.config import settings
 from app.models.tb_salesman import TBSalesman
-from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp import estado
 from app.services.whatsapp.waha_client import WahaClient, WahaError
 
@@ -109,6 +109,31 @@ def test_each_line_says_whether_it_is_active_its_vendedor_and_how_it_is_polled(c
     assert vieja["activa"] is False
     # Webhook alive in the last 30 min and polled within them: every 30 min. Webhook quiet: every 5. Off: never.
     assert [x["sondeo"] for x in (general, vendedor, vieja)] == ["webhook", "cada_5_min", "apagada"]
+
+
+def test_a_familiar_chats_message_never_becomes_the_lines_last_message(client, auth_headers, db, lineas, config):
+    """Familiar chats (whatsapp-familiar-plan) are seen only by the line's owner: the panel must not even reveal when
+    one of them wrote. The line's newest message here is a familiar's (1 min ago); the panel keeps the other one's."""
+    general = db.query(WhatsappPhone).filter_by(session="Ventas_Prueba").one()
+    familiar = WhatsappChat(phone_id=general.id, chat_key="5491100000009", jid="5491100000009@c.us", is_group=False)
+    familiar.peer_phone = "5491100000009"
+    db.add(familiar)
+    db.flush()
+    db.add(
+        WhatsappMessage(
+            waha_id="false_5491100000009@c.us_F1",
+            phone_id=general.id,
+            chat_id=familiar.id,
+            ts=AHORA - MIN,
+            from_me=False,
+        )
+    )
+    db.add(WhatsappFamiliar(phone_id=general.id, numero="5491100000009"))
+    db.commit()
+
+    lineas_ = _por_sesion(client.get(URL, headers=auth_headers))
+
+    assert lineas_["Ventas_Prueba"]["ultimo_mensaje"] == "2026-12-09T17:53:00Z"  # not 17:59, the familiar's
 
 
 def test_it_shows_the_last_webhook_event_poll_and_message_of_each_line(client, auth_headers, lineas, config):

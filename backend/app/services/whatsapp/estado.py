@@ -14,12 +14,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Callable, List, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, not_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.tb_salesman import TBSalesman
-from app.models.whatsapp import WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.services.whatsapp_accesos import oculto_familiar
 from app.services.whatsapp.waha_client import WahaClient, WahaError
 from app.services.whatsapp_bandeja import SESION_PRUEBA
 from app.workers.handlers.whatsapp_reconcile import WEBHOOK_FALLBACK
@@ -110,9 +111,18 @@ def lineas(db: Session) -> List[EstadoLinea]:
             select(WhatsappPhone).where(func.lower(WhatsappPhone.session) != SESION_PRUEBA).order_by(WhatsappPhone.id)
         )
     )
-    # One index probe per line (phone_id, ts DESC LIMIT 1), never a scan of every message of the line.
+    # The line's newest message, walked newest first per line (phone_id, ts DESC LIMIT 1), never a scan of every
+    # message. Familiar chats are left out for everyone (whatsapp-familiar-plan): not even when one of them wrote
+    # may reach whoever reads this panel; only the line's owner learns anything of them, in his inbox.
     M = WhatsappMessage
-    ultimo = select(M.ts).where(M.phone_id == WhatsappPhone.id).order_by(M.ts.desc()).limit(1).scalar_subquery()
+    ultimo = (
+        select(M.ts)
+        .join(WhatsappChat, WhatsappChat.id == M.chat_id)
+        .where(M.phone_id == WhatsappPhone.id, not_(oculto_familiar(None)))
+        .order_by(M.ts.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
     ultimos = dict(
         db.execute(select(WhatsappPhone.id, ultimo).where(WhatsappPhone.id.in_([p.id for p in phones]))).all()
     )
