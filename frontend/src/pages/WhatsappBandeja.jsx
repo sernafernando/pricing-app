@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import api from '../services/api';
+import { useAuthStore } from '../store/authStore';
 import { useDebounce } from '../hooks/useDebounce';
 import ChatLista from '../components/whatsappBandeja/ChatLista';
 import { SeccionesMenu, SeccionesSeparadores } from '../components/whatsappBandeja/Secciones';
@@ -34,7 +35,8 @@ export default function WhatsappBandeja() {
   const consulta = useRef(0); // bumps on every new line / filter / search
   const paginaRef = useRef(null);
   const escritorio = useEscritorio();
-  const { secciones, cambiar, restablecer } = useSecciones(escritorio);
+  const usuarioId = useAuthStore((state) => state.user?.id);
+  const { secciones, cambiar, restablecer } = useSecciones(escritorio, usuarioId);
 
   useEffect(() => {
     let vigente = true;
@@ -74,10 +76,12 @@ export default function WhatsappBandeja() {
       .finally(() => pedido === consulta.current && setCargando(false));
   };
 
+  // Without an open chat there is no customer panel: its column is left out so the empty conversation fills the rest.
+  const enGrilla = elegido ? secciones : { ...secciones, orden: secciones.orden.filter((k) => k !== 'panel') };
   const estilo = escritorio
     ? {
-        '--wa-columnas': columnasGrilla(secciones),
-        ...Object.fromEntries(secciones.orden.map((k, i) => [`--wa-orden-${k}`, String(i)])),
+        '--wa-columnas': columnasGrilla(enGrilla),
+        ...Object.fromEntries(enGrilla.orden.map((k, i) => [`--wa-orden-${k}`, String(i)])),
       }
     : undefined;
 

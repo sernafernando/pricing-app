@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Columns3, RotateCcw } from 'lucide-react';
 import { LIMITES, NOMBRES, mover, redimensionar } from './secciones';
 import styles from './WhatsappBandeja.module.css';
@@ -9,6 +9,7 @@ const PASO_TECLADO = 20;
 export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
   const [abierto, setAbierto] = useState(false);
   const raiz = useRef(null);
+  const menuId = useId();
 
   useEffect(() => {
     if (!abierto) return undefined;
@@ -29,7 +30,7 @@ export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
         type="button"
         className={styles.seccionesBoton}
         aria-expanded={abierto}
-        aria-haspopup="true"
+        aria-controls={menuId}
         onClick={() => setAbierto((a) => !a)}
         aria-label="Secciones"
         title="Secciones: ordenar y restablecer"
@@ -37,7 +38,7 @@ export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
         <Columns3 size={16} aria-hidden="true" />
       </button>
       {abierto && (
-        <div className={styles.seccionesMenu} role="group" aria-label="Orden de las secciones">
+        <div className={styles.seccionesMenu} id={menuId} role="group" aria-label="Orden de las secciones">
           <ol className={styles.seccionesLista}>
             {secciones.orden.map((clave, i) => (
               <li key={clave} className={styles.seccionesFila}>
