@@ -131,7 +131,7 @@ from app.services.ml_ads.iva import ads_cost_net_of_iva
 from app.services.ml_ads.owner import ads_owner_select
 from app.services.ml_daily_metrics import fuera
 from app.services.ml_daily_metrics import groups as grouping
-from app.services.ml_daily_metrics.groups import DIMENSIONS, NO_GROUP, NO_LABELS
+from app.services.ml_daily_metrics.groups import DIMENSIONS, NO_GROUP
 from app.services.ml_daily_metrics.sales import (
     BUSINESS_TZ,
     NO_PRODUCT,
@@ -769,29 +769,6 @@ class ClienteResumen:
     condiciones: List[str]
     top_marcas: List[str]
     top_rubros: List[str]
-
-
-@dataclass
-class MarcaResumen:
-    """One brand of the "Marcas" view (`Board.fuera_por_marca`, metricas-fuera-ranking-marcas S1, Daniela D1 "ranking
-    por marcas"): period figures of the fuera lines the board keeps, net of returns; `clientes` the customers who bought
-    it (consumidor final is none); `ultima_venta` its last purchase day in the period; `prev_ventas` the previous
-    period's Venta without VAT; `top_clientes` its three biggest customers by Venta."""
-
-    marca: str
-    unidades: Decimal
-    compras: int
-    clientes: int
-    devoluciones_unidades: Decimal
-    devoluciones_importe: Decimal
-    devoluciones_importe_con_iva: Decimal
-    ventas_sin_iva: Decimal
-    ventas_con_iva: Decimal
-    costo: Decimal
-    total_gauss: Decimal
-    prev_ventas: Decimal
-    ultima_venta: Optional[date]
-    top_clientes: List[str]
 
 
 @dataclass
@@ -3415,90 +3392,6 @@ class Board:
                 )
             )
         return rows, self._fuera_desde(), int(cf or 0)
-
-    def fuera_por_marca(self) -> Tuple[List[MarcaResumen], Optional[date]]:
-        """The "Marcas" view of Ventas por fuera (metricas-fuera-ranking-marcas S1, Daniela D1 "ranking por marcas"):
-        one row per brand (`productos_erp.marca`; none is "Sin marca") of the fuera lines of the period of the rows the
-        board keeps -- the "Clientes" view's lines, so the same filters, PM scope and seller scope --, biggest Venta
-        without VAT first. Credit notes (`Nc`) are negative: units and amounts are net of returns; a purchase is a
-        document that is not a credit note. Also returns the first loaded document's day (the history's "desde")."""
-        f = self.f
-        joined, fp = self._members("", narrow=True)
-        period = self._fuera_kept_lines(joined, fp, [day_bounds(f.date_from, f.date_to)], "fuera_marcas_kept")
-        P = ProductoERP.__table__.alias("fuera_marca_producto")
-        marca = func.coalesce(func.nullif(func.trim(P.c.marca), ""), NO_LABELS["marca"])
-        compra = period.c.tipo != fuera.NOTA_CREDITO
-        nc = period.c.tipo == fuera.NOTA_CREDITO
-        totals = self.db.execute(
-            select(
-                marca.label("marca"),
-                func.coalesce(func.sum(period.c.qty), 0).label("unidades"),
-                func.count(func.distinct(case((compra, period.c.operacion_id)))).label("compras"),
-                func.count(func.distinct(period.c.cliente)).label("clientes"),
-                func.coalesce(func.sum(case((nc, -period.c.qty), else_=0)), 0).label("dev_unidades"),
-                func.coalesce(func.sum(case((nc, -period.c.venta_sin_iva), else_=0)), 0).label("dev_importe"),
-                func.coalesce(func.sum(case((nc, -period.c.gross), else_=0)), 0).label("dev_importe_con_iva"),
-                func.max(case((compra, period.c.momento))).label("ultima"),
-                *(
-                    func.coalesce(func.sum(period.c[name]), 0).label(name)
-                    for name in ("venta_sin_iva", "gross", "costo", "margin")
-                ),
-            )
-            .select_from(period)
-            .outerjoin(P, P.c.item_id == period.c.product)
-            .group_by(marca)
-        ).all()
-        if not totals:
-            return [], self._fuera_desde()
-
-        amount = func.sum(period.c.venta_sin_iva)
-        tops: Dict[str, List[str]] = {}
-        for r in self.db.execute(
-            select(marca.label("marca"), func.max(period.c.cliente_nombre).label("nombre"), amount.label("venta"))
-            .select_from(period)
-            .outerjoin(P, P.c.item_id == period.c.product)
-            .where(period.c.cliente.isnot(None))
-            .group_by(marca, period.c.cliente)
-            .having(amount > 0)
-            .order_by(marca, amount.desc(), period.c.cliente)
-        ):
-            names = tops.setdefault(r.marca, [])
-            if len(names) < 3:
-                names.append((r.nombre or "").strip())
-
-        previous = self._fuera_kept_lines(joined, fp, [day_bounds(self.prev_from, self.prev_to)], "fuera_marcas_prev")
-        Q = ProductoERP.__table__.alias("fuera_marca_producto_prev")
-        prev_marca = func.coalesce(func.nullif(func.trim(Q.c.marca), ""), NO_LABELS["marca"])
-        prev = dict(
-            self.db.execute(
-                select(prev_marca, func.coalesce(func.sum(previous.c.venta_sin_iva), 0))
-                .select_from(previous)
-                .outerjoin(Q, Q.c.item_id == previous.c.product)
-                .group_by(prev_marca)
-            ).all()
-        )
-
-        rows = [
-            MarcaResumen(
-                marca=r.marca,
-                unidades=Decimal(str(r.unidades)),
-                compras=int(r.compras),
-                clientes=int(r.clientes),
-                devoluciones_unidades=Decimal(str(r.dev_unidades)),
-                devoluciones_importe=cents(r.dev_importe),
-                devoluciones_importe_con_iva=cents(r.dev_importe_con_iva),
-                ventas_sin_iva=cents(r.venta_sin_iva),
-                ventas_con_iva=cents(r.gross),
-                costo=cents(r.costo),
-                total_gauss=cents(r.margin),
-                prev_ventas=cents(prev.get(r.marca, 0)),
-                ultima_venta=_moment_day(r.ultima),
-                top_clientes=tops.get(r.marca, []),
-            )
-            for r in totals
-        ]
-        rows.sort(key=lambda row: (-row.ventas_sin_iva, row.marca))
-        return rows, self._fuera_desde()
 
     def fuera_compras_cliente(self, cliente: str) -> List[CompraCliente]:
         """A customer's documents (`fuera.cliente_key`) of the period among the fuera lines of the rows the board keeps

@@ -486,32 +486,6 @@ class ClientesResponse(BaseModel):
     consumidor_final_operaciones: int
 
 
-class MarcaRow(BaseModel):
-    """One brand of the "Marcas" view (metricas-fuera-ranking-marcas S1): units and Venta net of returns."""
-
-    marca: str
-    unidades: float
-    compras: int
-    clientes: int
-    devoluciones_unidades: float
-    devoluciones_importe: float
-    devoluciones_importe_con_iva: float
-    ventas_sin_iva: float
-    ventas_con_iva: float
-    variacion_pct: Optional[float] = None
-    ultima_venta: Optional[date] = None
-    top_clientes: List[str] = []
-    # Only with the por fuera profit view, each then blanked by its own permission (absent otherwise).
-    costo: Optional[float] = None
-    total_gauss: Optional[float] = None
-    markup_pct: Optional[float] = None
-
-
-class MarcasResponse(BaseModel):
-    rows: List[MarcaRow]
-    datos_desde: Optional[date] = None
-
-
 class CompraLineaRow(BaseModel):
     articulo: str
     marca: Optional[str] = None
@@ -1531,56 +1505,6 @@ def get_board_clientes(
         datos_desde=desde,
         consumidor_final_operaciones=cf,
     )
-    # `response_model_exclude_unset`: the keys left out without the profit view stay out.
-    return _visible(response.model_dump(mode="json", exclude_unset=True), _ocultas(db, current_user, "fuera"))
-
-
-def _marca_row(r: board.MarcaResumen, can_see_margin: bool) -> MarcaRow:
-    variacion = (r.ventas_sin_iva - r.prev_ventas) / r.prev_ventas * 100 if r.prev_ventas > 0 else None
-    row = MarcaRow(
-        marca=r.marca,
-        unidades=float(r.unidades),
-        compras=r.compras,
-        clientes=r.clientes,
-        devoluciones_unidades=float(r.devoluciones_unidades),
-        devoluciones_importe=round_money(r.devoluciones_importe),
-        devoluciones_importe_con_iva=round_money(r.devoluciones_importe_con_iva),
-        ventas_sin_iva=round_money(r.ventas_sin_iva),
-        ventas_con_iva=round_money(r.ventas_con_iva),
-        variacion_pct=round_pp(variacion) if variacion is not None else None,
-        ultima_venta=r.ultima_venta,
-        top_clientes=r.top_clientes,
-    )
-    if can_see_margin:
-        markup = board.markup_of(r.total_gauss, r.costo)
-        row.costo = round_money(r.costo)
-        row.total_gauss = round_money(r.total_gauss)
-        row.markup_pct = round_pp(markup) if markup is not None else None
-    return row
-
-
-@router.get("/board/marcas", response_model=MarcasResponse, response_model_exclude_unset=True)
-def get_board_marcas(
-    f: board.BoardFilter = Depends(board_filter_tp),
-    current_user: Usuario = Depends(require_ver),
-    db: Session = Depends(get_db),
-    tp_solo: TpSolo = None,
-) -> Union[MarcasResponse, JSONResponse]:
-    """The "Marcas" view of Ventas por fuera (metricas-fuera-ranking-marcas S1, Daniela D1 "ranking por marcas"),
-    read-only: one row per brand of the fuera lines the board keeps under the same filters, PM scope and seller scope as
-    the "Clientes" view -- units and Venta sin and con IVA net of returns, returns, purchases, customers who bought it,
-    its last sale in the period, change vs the previous period and its three biggest customers --, biggest Venta first.
-    Cost, Total Gauss and markup on the board's `costo` basis only with the por fuera profit view, each blanked by its
-    own permission. It reads the por fuera lines only (canal=fuera, or todo); 422 with canal=ml."""
-    if f.canal == "ml":
-        raise HTTPException(status_code=422, detail="La vista de marcas es de las ventas por fuera (canal=fuera)")
-    tp_solo = _tp_solo_of(tp_solo, db, current_user)
-    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
-    can_see_margin = _can_see_margin(db, current_user, "fuera")
-    f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
-    with board.Board(db, f, scope_pairs=scope_pairs) as b:
-        rows, desde = b.fuera_por_marca()
-    response = MarcasResponse(rows=[_marca_row(r, can_see_margin) for r in rows], datos_desde=desde)
     # `response_model_exclude_unset`: the keys left out without the profit view stay out.
     return _visible(response.model_dump(mode="json", exclude_unset=True), _ocultas(db, current_user, "fuera"))
 

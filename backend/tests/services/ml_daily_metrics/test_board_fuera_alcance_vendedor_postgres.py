@@ -93,17 +93,7 @@ def test_the_clients_view_follows_the_same_scope(conn, db, monkeypatch):
     assert {v for row in rows for v in row["vendedores"]} == {DOS}
 
 
-def test_the_brands_view_follows_the_same_scope(conn, db, monkeypatch, client):
-    """metricas-fuera-ranking-marcas S1: a seller's brands are those of their own sales, like a filter on them."""
-    _seed(db)
-    _salesmen(db, (1, "Vendedor Uno Ejemplo"), (2, "Vendedor Dos Ejemplo"))
-    scoped = _get(_vendedor(conn, monkeypatch, 2), f"{URL}/marcas", canal="fuera")["rows"]
-    everyone = _get(client, f"{URL}/marcas", canal="fuera")["rows"]
-    assert scoped == _get(client, f"{URL}/marcas", canal="fuera", vendedores=DOS)["rows"]
-    assert sum(row["ventas_sin_iva"] for row in scoped) < sum(row["ventas_sin_iva"] for row in everyone)
-
-
-@pytest.mark.parametrize("endpoint", [URL, f"{URL}/vendedores", f"{URL}/export", f"{URL}/marcas"])
+@pytest.mark.parametrize("endpoint", [URL, f"{URL}/vendedores", f"{URL}/export"])
 def test_without_a_linked_seller_nothing_is_shown(conn, db, monkeypatch, endpoint):
     _seed(db)
     resp = _vendedor(conn, monkeypatch, None).get(endpoint, params={"canal": "fuera"})
