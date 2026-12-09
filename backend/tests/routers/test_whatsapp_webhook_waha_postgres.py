@@ -179,6 +179,27 @@ def test_without_a_configured_key_nothing_is_accepted(client, sesiones, monkeypa
     assert _mensajes(sesiones) == []
 
 
+def test_a_non_ascii_signature_is_401(client, sesiones) -> None:
+    cuerpo = _evento("message", _entrante())
+
+    no_ascii = "é".encode("latin-1") * 8  # HTTP obs-text: Starlette reads it as latin-1
+    respuesta = client.post(URL, content=cuerpo, headers={"X-Webhook-Hmac": no_ascii})
+
+    assert respuesta.status_code == 401
+    assert _mensajes(sesiones) == []
+
+
+def test_a_signed_event_with_a_timestamp_no_clock_gives_is_401(client, sesiones) -> None:
+    for marca in ("NaN", "1e30"):
+        cuerpo = _evento("message", _entrante()).replace(
+            f'"timestamp": {int(AHORA.timestamp() * 1000)}'.encode(), f'"timestamp": {marca}'.encode()
+        )
+        assert marca.encode() in cuerpo
+
+        assert _post(client, cuerpo).status_code == 401
+    assert _mensajes(sesiones) == []
+
+
 def test_a_body_over_the_limit_is_413_before_its_signature_is_checked(client, sesiones) -> None:
     from app.routers.whatsapp_webhook import MAX_CUERPO
 
@@ -339,27 +360,89 @@ def test_a_message_typed_on_the_phone_links_no_send(client, sesiones) -> None:
     assert _estado_envio(sesiones, otro_texto) == ("incierto", None, None)
 
 
-def test_two_uncertain_sends_with_the_same_text_link_their_messages_in_order(client, sesiones) -> None:
-    primero = _envio(sesiones, texto="Gracias!", estado="incierto", hace=timedelta(seconds=50))
-    with sesiones() as db:  # the second send, in the same chat
-        chat_id = db.get(WhatsappEnvio, primero).chat_id
+def _segundo_envio(sesiones, primero: int, *, texto: str, hace: timedelta) -> int:
+    with sesiones() as db:  # another send in the first one's chat
         segundo = WhatsappEnvio(
-            client_id="c-segundo",
-            chat_id=chat_id,
+            client_id=f"c-{uuid.uuid4().hex[:8]}",
+            chat_id=db.get(WhatsappEnvio, primero).chat_id,
             usuario_id=1,
-            texto="Gracias!",
+            texto=texto,
             estado="incierto",
-            created_at=AHORA - timedelta(seconds=10),
+            created_at=AHORA - hace,
         )
         db.add(segundo)
         db.commit()
-        segundo = segundo.id
+        return segundo.id
+
+
+def test_two_uncertain_sends_with_the_same_text_link_nothing(client, sesiones) -> None:
+    """Which of two equal sends a message belongs to cannot be told: a wrong link is worse than none."""
+    primero = _envio(sesiones, texto="Gracias!", estado="incierto", hace=timedelta(seconds=50))
+    segundo = _segundo_envio(sesiones, primero, texto="Gracias!", hace=timedelta(seconds=10))
 
     assert _post(client, _evento("message.any", _enviado("G1", "Gracias!"))).status_code == 200
     assert _post(client, _evento("message.any", _enviado("G2", "Gracias!"))).status_code == 200
 
-    assert _estado_envio(sesiones, primero)[2] == f"true_{CHAT_JID}_G1"
-    assert _estado_envio(sesiones, segundo)[2] == f"true_{CHAT_JID}_G2"
+    assert _estado_envio(sesiones, primero) == ("incierto", None, None)
+    assert _estado_envio(sesiones, segundo) == ("incierto", None, None)
+    assert len(_mensajes(sesiones)) == 2  # both messages are still stored
+
+
+def test_one_uncertain_send_and_another_stored_message_with_its_text_link_nothing(client, sesiones) -> None:
+    """The same text typed again on the phone, already stored: which one the send was cannot be told."""
+    envio_id = _envio(sesiones, texto="Gracias!", estado="incierto", hace=timedelta(seconds=30))
+    with sesiones() as db:
+        envio = db.get(WhatsappEnvio, envio_id)
+        db.add(
+            WhatsappMessage(
+                waha_id=f"true_{CHAT_JID}_TEL1",
+                phone_id=db.query(WhatsappPhone.id).scalar(),
+                chat_id=envio.chat_id,
+                from_me=True,
+                ts=AHORA - timedelta(seconds=5),
+                body="Gracias!",
+            )
+        )
+        db.commit()
+
+    assert _post(client, _evento("message.any", _enviado("G1", "Gracias!"))).status_code == 200
+
+    assert _estado_envio(sesiones, envio_id) == ("incierto", None, None)
+
+
+def test_a_resend_still_running_keeps_the_older_uncertain_send_unlinked(client, sesiones) -> None:
+    """The user sends again after an uncertain send; WAHA reports the new message before the new send has WAHA's
+    answer. That message is the resend's (its answer links it), never the uncertain one's."""
+    viejo = _envio(sesiones, texto="ok", estado="incierto", hace=timedelta(seconds=60))
+    nuevo = _segundo_envio(sesiones, viejo, texto="ok", hace=timedelta(seconds=1))
+    with sesiones() as db:  # running: the send was touched just now, by the database's clock
+        db.execute(
+            text("UPDATE whatsapp_envios SET estado = 'pendiente', updated_at = now() WHERE id = :i"), {"i": nuevo}
+        )
+        db.commit()
+
+    assert _post(client, _evento("message.any", _enviado("R1", "ok"))).status_code == 200
+
+    assert _estado_envio(sesiones, viejo) == ("incierto", None, None)
+    assert _estado_envio(sesiones, nuevo) == ("pendiente", None, None)
+
+
+def test_an_equal_send_of_another_text_does_not_stop_a_unique_match(client, sesiones) -> None:
+    primero = _envio(sesiones, texto="Gracias!", estado="incierto", hace=timedelta(seconds=50))
+    otro = _segundo_envio(sesiones, primero, texto="Te paso el precio", hace=timedelta(seconds=10))
+
+    assert _post(client, _evento("message.any", _enviado("G1", "Gracias!"))).status_code == 200
+
+    assert _estado_envio(sesiones, primero) == ("enviado", f"true_{CHAT_JID}_G1", f"true_{CHAT_JID}_G1")
+    assert _estado_envio(sesiones, otro) == ("incierto", None, None)
+
+
+def test_the_same_text_3_minutes_after_the_send_links_nothing(client, sesiones) -> None:
+    envio_id = _envio(sesiones, texto="Hola", estado="incierto", hace=timedelta(minutes=3))
+
+    assert _post(client, _evento("message.any", _enviado("TEL3", "Hola"))).status_code == 200
+
+    assert _estado_envio(sesiones, envio_id) == ("incierto", None, None)
 
 
 def test_the_same_text_long_after_the_send_links_nothing(client, sesiones) -> None:

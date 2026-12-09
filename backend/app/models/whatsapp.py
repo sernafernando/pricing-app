@@ -180,7 +180,7 @@ class WhatsappEnvio(Base):
     usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
     texto = Column(Text, nullable=False)
     estado = Column(String(10), nullable=False)
-    # Indexed (20270109_whatsapp_envios_indices): each stored own message is matched to its send by these two.
+    # Indexed (in 20270108_whatsapp_envios, #2560): each stored own message is matched to its send by these two.
     waha_id = Column(String(255), nullable=True, index=True)
     mensaje_id = Column(BigInteger, ForeignKey("whatsapp_messages.id", ondelete="SET NULL"), nullable=True, index=True)
     error = Column(String(200), nullable=True)

@@ -31,8 +31,9 @@ def firma_valida(cuerpo: bytes, firma: Optional[str], clave: str) -> bool:
     """`firma` is the hex HMAC-SHA512 of the raw `cuerpo` with `clave`, compared in constant time."""
     if not clave or not firma:
         return False
-    esperada = hmac.new(clave.encode(), cuerpo, hashlib.sha512).hexdigest()
-    return hmac.compare_digest(esperada, firma.strip().lower())
+    esperada = hmac.new(clave.encode(), cuerpo, hashlib.sha512).hexdigest().encode()
+    # as bytes: a non-ASCII header is a wrong signature (401), not a TypeError (500)
+    return hmac.compare_digest(esperada, firma.strip().lower().encode("utf-8", "replace"))
 
 
 def firmado_hace(evento: Mapping[str, Any], ahora: datetime) -> Optional[timedelta]:
@@ -40,7 +41,10 @@ def firmado_hace(evento: Mapping[str, Any], ahora: datetime) -> Optional[timedel
     ms = evento.get("timestamp")
     if not isinstance(ms, (int, float)) or isinstance(ms, bool):
         return None
-    return ahora - datetime.fromtimestamp(ms / 1000, UTC)
+    try:
+        return ahora - datetime.fromtimestamp(ms / 1000, UTC)
+    except (ValueError, OverflowError, OSError):  # NaN, or a date no clock gives
+        return None
 
 
 def _lid_conocido(db: Any, phone_id: int, jid: str) -> Optional[dict[str, str]]:
