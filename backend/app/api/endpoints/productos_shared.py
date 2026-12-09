@@ -173,7 +173,7 @@ class ProductoTiendaResponse(BaseModel):
     categoria: Optional[str]
     subcategoria_id: Optional[int]
     moneda_costo: Optional[str]
-    costo: float
+    costo: Optional[float]  # None without `productos.ver_costos` (`productos_listing.sin_costos_no_si`)
     costo_ars: Optional[float]
     iva: float
     stock: int
