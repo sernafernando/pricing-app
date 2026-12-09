@@ -17,18 +17,28 @@ consumptions the GBP sync produced under `fuera` were purged by `20261119_vpf_of
   document has one (it comes from the summary report), else the company and the client name as the detailed report
   prints it. Names are cut at about 21 characters, so two clients may share one; codes are exact;
 - `monto_total`: the line's price without VAT; `costo_total`: Costo D = 'Precio Costo' x 1.065 (owner, L14).
+
+`es_servicio(item_id)` is THE predicate the por fuera readers (Métricas board, operations list) use for a GBP Servicios
+line (Tienda Nube discount or shipping, `costo_si.lote.sql_es_servicio`). Owner 09/12: "El ítem "Descuento pago tienda
+nube" es un descuento, no tiene costo técnicamente, lo que hace es bajar el valor de la factura." Such a line has no
+cost whatever `precio_costo` it stores (a line loaded before #2483 kept the placeholder list cost, NEGATIVE on a -1
+discount), and its precio counts in Venta and Total Gauss, like the stored metrics (#2483, owner decision 2).
 """
 
 from __future__ import annotations
 
 from decimal import Decimal
 
-from sqlalchemy import DateTime, case, literal
+from typing import Any
+
+from sqlalchemy import DateTime, and_, case, literal
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.expression import ColumnElement, select
 from sqlalchemy.sql.functions import FunctionElement
 
+from app.models.tb_item import TBItem
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea
+from app.services.costo_si.lote import CATEGORIA_SERVICIOS
 
 CANAL = "fuera"
 # Costo D: 'Precio Costo' x 1.065 (owner, L14: "Costo D (Precio Costo × 1,065)"). The ONE backend constant
@@ -38,6 +48,13 @@ COSTO_D_FACTOR = Decimal("1.065")
 
 _linea = VentaFueraOperacionLinea.__table__
 _operacion = VentaFueraOperacion.__table__
+
+
+def es_servicio(item_id: Any) -> Any:
+    """SQL: a line of product `item_id` is a GBP Servicios line (module docstring); never NULL (a line without product
+    is not one)."""
+    servicios = select(TBItem.item_id).where(TBItem.cat_id == CATEGORIA_SERVICIOS)
+    return and_(item_id.isnot(None), item_id.in_(servicios))
 
 
 class _MedianocheUtc(FunctionElement):

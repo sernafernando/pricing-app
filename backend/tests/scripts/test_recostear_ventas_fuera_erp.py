@@ -98,3 +98,27 @@ def test_by_default_it_is_a_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pyt
 
     assert llamadas == [False]
     assert "dry run: nothing written" in capsys.readouterr().out
+
+
+def test_servicios_recomputes_only_the_service_items_lines_and_reports_them_per_item(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2483 follow-up (owner 09/12: a Tienda Nube discount "no tiene costo"): `--servicios` narrows the dry run to the
+    GBP Servicios items' lines, whose old placeholder cost (negative on a -1 discount) becomes "sin costo"."""
+    pedidos = []
+
+    def recostear(db, desde, hasta, aplicar=False, respaldo=None, *, items=None):
+        pedidos.append((aplicar, items))
+        return [_cambio("-797.86", "0", "-40000", item_id=2954), _cambio("795.75", "0", "9000", item_id=2953)]
+
+    monkeypatch.setattr(script, "SessionLocal", _Sesion)
+    monkeypatch.setattr(script, "items_servicios", lambda db: [2953, 2954])
+    monkeypatch.setattr(script, "recostear", recostear)
+
+    script.main(["--servicios"])
+
+    assert pedidos == [(False, [2953, 2954])]
+    salida = capsys.readouterr().out.splitlines()
+    assert "item 2953: 1 lineas, precio_costo 795.75 -> 0.00" in salida
+    assert "item 2954: 1 lineas, precio_costo -797.86 -> 0.00" in salida
+    assert "dry run: nothing written" in salida

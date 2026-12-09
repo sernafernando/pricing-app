@@ -25,6 +25,7 @@ from typing import Callable, Iterable, Mapping, Optional, TypeVar
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.models.tb_item import TBItem
 from app.models.venta_fuera_pdf import VentaFueraLineaOverride, VentaFueraOperacion, VentaFueraOperacionLinea
 from app.services.costo_si import lote
 
@@ -47,6 +48,20 @@ def costos_unitarios(db: Session, pares: Iterable[tuple[int, date]]) -> dict[tup
                 "ventas_fuera: unknown cost for item %s on %s: Precio Costo stays without cost", item_id, fecha
             )
     return costos
+
+
+def items_servicios(db: Session, entre: Optional[Iterable[int]] = None) -> list[int]:
+    """The GBP Servicios items (`lote.CATEGORIA_SERVICIOS`: Tienda Nube discounts and shipping; of `entre` when given),
+    which have no product cost (`lote.sql_es_servicio`): the readers show their lines "sin costo", and
+    `recostear(items=...)` sets the lines that still store the placeholder list cost of a load before that rule (a
+    NEGATIVE cost on a -1 discount line) to it."""
+    query = select(TBItem.item_id).where(TBItem.cat_id == lote.CATEGORIA_SERVICIOS)
+    if entre is not None:
+        ids = sorted({int(i) for i in entre})
+        if not ids:
+            return []
+        query = query.where(TBItem.item_id.in_(ids))
+    return list(db.execute(query.distinct().order_by(TBItem.item_id)).scalars())
 
 
 def combos_desglosados(

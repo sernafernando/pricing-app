@@ -18,7 +18,8 @@ Rules (owner, vpf-metricas-canal S2-S12):
 - COST = Costo D (`precio_costo` x `COSTO_D_FACTOR`, default) or `precio_costo` (`costo=costo`); `precio_costo_pp` is
   never read. Total Gauss = precio - cost, markup = Total Gauss / cost: monto / costo - 1, no commission nor shipping
   (S2). A line with cost 0 counts in Venta and units, never in Total Gauss nor markup (S8); a non-ARS line counts
-  units only (S9).
+  units only (S9). A GBP Servicios line (`ventas.es_servicio`: Tienda Nube discount or shipping) has no cost, whatever
+  it stores, and its precio counts in Total Gauss (owner 09/12: "lo que hace es bajar el valor de la factura").
 - VENTA (gross) carries VAT like the ML Venta: `gross_with_vat` (S11). The cheque surcharge (`recargo_financiero`)
   never enters it (parent S12).
 - VENTA SIN IVA (`gross_net`, metricas-fuera-iva): the line's `precio` (the PDF's total without VAT), ARS lines only
@@ -57,7 +58,7 @@ from app.models.producto import ProductoERP
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.services.ml_daily_metrics.sales import BUSINESS_TZ, NO_PRODUCT, Range, _in_ranges
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE, LARGO_VENDEDOR_IMPRESO, RECARGO_CHEQUE
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR
+from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR, es_servicio
 
 CANALES = ("ml", "fuera", "todo")
 COSTOS = ("costo_d", "costo")
@@ -142,6 +143,7 @@ def _documents() -> Any:
     with_vat = LN.c.precio * (literal(1, Numeric) + cast(p.c.iva, Numeric) / literal(100, Numeric))
     no_code_article = case((LN.c.codigo.is_(None), LN.c.articulo))
     sin_producto = -func.min(LN.c.id).over(partition_by=(LN.c.codigo, no_code_article))
+    servicio = es_servicio(LN.c.item_id)
     return (
         select(
             LN.c.id.label("linea_id"),
@@ -159,7 +161,9 @@ def _documents() -> Any:
             LN.c.cantidad,
             LN.c.moneda,
             LN.c.precio,
-            LN.c.precio_costo,
+            # A Servicios line has no cost, whatever it stores (module docstring).
+            case((servicio, literal(0, Numeric)), else_=LN.c.precio_costo).label("precio_costo"),
+            servicio.label("es_servicio"),
             # Sin producto = no stored product, as the operations list counts it: a line resolved by
             # `tb_item.item_code` (no productos_erp row) has one and is filed under it.
             func.coalesce(LN.c.item_id, sin_producto).label("product"),
@@ -193,6 +197,11 @@ def _cost(d: Any, costo: str) -> Any:
     return d.c.precio_costo * _money(COSTO_D_FACTOR) if costo == "costo_d" else d.c.precio_costo
 
 
+def _counted(d: Any) -> Any:
+    """A line inside Total Gauss and the markup: ARS with a cost (S8, S9), or a Servicios line (its precio, no cost)."""
+    return and_(d.c.moneda == "ARS", or_(d.c.precio_costo != 0, d.c.es_servicio))
+
+
 def _narrowed(query: Any, d: Any, scope: FueraScope, product: Optional[int]) -> Any:
     query = _en_alcance(query, d.c.vendedor, scope)
     if scope.empresas:
@@ -223,8 +232,8 @@ def fuera_lines(
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
     cost = _cost(d, scope.costo)
-    # In Total Gauss and the markup: ARS and with a cost (S8, S9).
-    counted = and_(ars, d.c.precio_costo != 0)
+    # In Total Gauss and the markup: ARS and with a cost (S8, S9), or a Servicios line.
+    counted = _counted(d)
     margin = case((counted, d.c.precio - cost), else_=0)
     unknown = cast(null(), Numeric)
     query = select(
@@ -309,7 +318,7 @@ def fuera_kpi_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> 
     d = _documents()
     ars = d.c.moneda == "ARS"
     cost = _cost(d, otro_costo(scope.costo))
-    counted = and_(ars, d.c.precio_costo != 0)
+    counted = _counted(d)
     query = select(
         d.c.operacion_id,
         d.c.tipo,
@@ -432,7 +441,7 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
     cost = _cost(d, scope.costo)
-    counted = and_(ars, d.c.precio_costo != 0)
+    counted = _counted(d)
     query = select(
         d.c.product.label("product"),
         literal(FUERA_MLA).label("mla"),
