@@ -20,13 +20,18 @@ from app.core.database import get_db
 from app.models.crm_oportunidades import LARGO_CATEGORIA, LARGO_EMPRESA, LARGO_ETAPA
 from app.models.usuario import Usuario
 from app.services import crm_oportunidades as servicio
-from app.services.permisos_service import PermisosService
+from app.services import whatsapp_accesos as accesos
+from app.services import whatsapp_bandeja as bandeja
+from app.services.cliente_contacto import ContactoError
+from app.services.permisos_service import PermisosService, verificar_permiso
 
 router = APIRouter(prefix="/crm", tags=["crm"])
 
 PERMISO = "crm.oportunidades"
 PERMISO_EQUIPO = "crm.ver_equipo"
 PERMISO_ETAPAS = "crm.configurar_etapas"
+WHATSAPP_VER = "whatsapp.ver"
+WHATSAPP_TODAS_LINEAS = "whatsapp.ver_todas_lineas"
 LARGO_OBSERVACIONES = 2000
 LARGO_ACCION = 500
 MES = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -67,7 +72,8 @@ class EtapaOut(BaseModel):
 
 class OportunidadIn(BaseModel):
     """`cust_id` (a GBP customer) or `empresa` (a prospect); `probabilidad` left out = the stage's default;
-    `usuario_id` left out = yourself (another seller needs `crm.ver_equipo`)."""
+    `usuario_id` left out = yourself (another seller needs `crm.ver_equipo`); `whatsapp_chat_id`: the inbox chat it
+    is created from, one the user may read (set once, never edited)."""
 
     usuario_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
     cust_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
@@ -80,6 +86,7 @@ class OportunidadIn(BaseModel):
     proxima_accion: Optional[str] = Field(None, max_length=LARGO_ACCION)
     fecha_proxima_accion: Optional[date] = None
     observaciones: Optional[str] = Field(None, max_length=LARGO_OBSERVACIONES)
+    whatsapp_chat_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
 
 
 class OportunidadCambio(BaseModel):
@@ -118,6 +125,7 @@ class OportunidadOut(BaseModel):
     proxima_accion: Optional[str] = None
     fecha_proxima_accion: Optional[date] = None
     observaciones: Optional[str] = None
+    whatsapp_chat_id: Optional[int] = None
     creado_at: datetime
     actualizado_at: datetime
 
@@ -155,6 +163,19 @@ def _equipo(db: Session, usuario: Usuario) -> bool:
     return PermisosService(db).tiene_permiso(usuario, PERMISO_EQUIPO)
 
 
+def _chat_legible(db: Session, usuario: Usuario, chat_id: int) -> bool:
+    """The chat is one this user reads in the inbox: `whatsapp.ver` and the inbox's own rule (line access, familiar
+    chats hidden), so an opportunity never links a chat its seller could not open."""
+    if not verificar_permiso(db, usuario, WHATSAPP_VER):
+        return False
+    lector = accesos.Lector(usuario.id, usuario.sm_id, verificar_permiso(db, usuario, WHATSAPP_TODAS_LINEAS))
+    try:
+        bandeja.chat(db, chat_id, lector)
+    except ContactoError:
+        return False
+    return True
+
+
 def _out(f: servicio.Fila) -> OportunidadOut:
     o = f.oportunidad
     monto = Decimal(o.monto_estimado)
@@ -176,6 +197,7 @@ def _out(f: servicio.Fila) -> OportunidadOut:
         proxima_accion=o.proxima_accion,
         fecha_proxima_accion=o.fecha_proxima_accion,
         observaciones=o.observaciones,
+        whatsapp_chat_id=o.whatsapp_chat_id,
         creado_at=o.creado_at,
         actualizado_at=o.actualizado_at,
     )
@@ -271,6 +293,8 @@ def crear_oportunidad(
     db: Session = Depends(get_db),
 ) -> OportunidadDetalleOut:
     equipo = _equipo(db, usuario)
+    if datos.whatsapp_chat_id is not None and not _chat_legible(db, usuario, datos.whatsapp_chat_id):
+        raise HTTPException(status_code=422, detail="Chat de WhatsApp no encontrado")
     try:
         o = servicio.crear(db, datos.model_dump(), lector=usuario.id, equipo=equipo)
         db.commit()

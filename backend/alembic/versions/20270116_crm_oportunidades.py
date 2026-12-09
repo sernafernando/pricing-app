@@ -107,6 +107,10 @@ def upgrade() -> None:
         sa.Column("proxima_accion", sa.Text(), nullable=True),
         sa.Column("fecha_proxima_accion", sa.Date(), nullable=True),
         sa.Column("observaciones", sa.Text(), nullable=True),
+        # The WhatsApp chat it was created from; SET NULL: the opportunity outlives a removed chat.
+        sa.Column(
+            "whatsapp_chat_id", sa.Integer(), sa.ForeignKey("whatsapp_chats.id", ondelete="SET NULL"), nullable=True
+        ),
         sa.Column("creado_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("actualizado_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("actualizado_por", sa.Integer(), sa.ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True),
@@ -116,7 +120,7 @@ def upgrade() -> None:
         sa.CheckConstraint("probabilidad BETWEEN 0 AND 100", name="ck_crm_oportunidades_probabilidad"),
     )
     # The names the model's index=True gives them.
-    for columna in ("usuario_id", "cust_id", "etapa_id"):
+    for columna in ("usuario_id", "cust_id", "etapa_id", "whatsapp_chat_id"):
         op.create_index(f"ix_crm_oportunidades_{columna}", "crm_oportunidades", [columna])
 
     op.create_table(

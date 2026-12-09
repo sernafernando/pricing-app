@@ -62,6 +62,8 @@ class CrmOportunidad(Base):
     proxima_accion = Column(Text, nullable=True)
     fecha_proxima_accion = Column(Date, nullable=True)
     observaciones = Column(Text, nullable=True)
+    # The WhatsApp chat it was created from ("Crear oportunidad" in the inbox); set once, kept if the chat goes.
+    whatsapp_chat_id = Column(Integer, ForeignKey("whatsapp_chats.id", ondelete="SET NULL"), nullable=True, index=True)
     creado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     actualizado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
     actualizado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)

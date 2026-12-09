@@ -27,6 +27,8 @@ _STUBS = [
     "CONSTRAINT uq_usuario_permiso UNIQUE (usuario_id, permiso_id))",
     "INSERT INTO roles (codigo) VALUES ('ADMIN'), ('GERENTE'), ('PRICING'), ('VENTAS')",
     "INSERT INTO usuarios (username) VALUES ('vendedor')",
+    "CREATE TABLE whatsapp_chats (id SERIAL PRIMARY KEY)",
+    "INSERT INTO whatsapp_chats DEFAULT VALUES",
 ]
 _GRANTED = (
     "SELECT r.codigo, p.codigo, p.categoria FROM roles_permisos_base rp "
@@ -103,6 +105,10 @@ def test_seeded_stages_valid_values_only_the_permissions_and_all_removed_on_down
             with pytest.raises(IntegrityError):
                 with eng.begin() as conn:
                     conn.execute(text(invalido))
+        with eng.begin() as conn:  # a removed origin chat leaves the opportunity, without its link
+            conn.execute(text("UPDATE crm_oportunidades SET whatsapp_chat_id = 1"))
+            conn.execute(text("DELETE FROM whatsapp_chats"))
+            assert conn.execute(text("SELECT whatsapp_chat_id FROM crm_oportunidades")).scalar_one() is None
         with eng.begin() as conn:  # the history goes with its opportunity
             conn.execute(text("DELETE FROM crm_oportunidades"))
             assert conn.execute(text("SELECT count(*) FROM crm_oportunidad_historial")).scalar_one() == 0
