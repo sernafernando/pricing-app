@@ -47,6 +47,10 @@ Abajo está la paginación: a la izquierda ves el rango y el total (por ejemplo,
 
 ## Botones y acciones
 
+### Ver ranking
+
+Con el permiso para ver las métricas de ventas por fuera, arriba a la derecha aparece **Ver ranking**: abre **Reportes → Métricas**, canal **Por fuera**, en la vista **Clientes**, el ranking de los clientes que más compran, con sus filtros de período, vendedor y marca. Ahí mismo, la vista **Marcas** muestra el ranking por marca.
+
 ### Exportar
 
 El botón **Exportar** abre la ventana **Exportar Clientes**. Ahí se explica: Seleccioná los campos a incluir. Se exportarán N clientes con los filtros aplicados. Podés usar **Seleccionar todos** o **Deseleccionar todos**, y tildar los campos que quieras incluir.

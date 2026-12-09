@@ -11,15 +11,23 @@ import {
   Users,
   Check,
   AlertCircle,
+  Trophy,
 } from 'lucide-react';
 import { useDebounce } from '../hooks/useDebounce';
 import { useQueryFilters } from '../hooks/useQueryFilters';
+import { Link } from 'react-router-dom';
+import { usePermisos } from '../contexts/PermisosContext';
 import styles from './Clientes.module.css';
 import api from '../services/api';
 import ModalDetalleCliente from '../components/ModalDetalleCliente';
 import SearchInput from '../components/SearchInput';
 
+// Daniela D1 "Ver ranking" (metricas-fuera-ranking-marcas S2): the por fuera customers ranking, for who can open it.
+const RANKING_URL = '/metricas-ml?canal=fuera&resumen=clientes';
+const PERMISO_RANKING = 'ventas_fuera.ver_metricas_pdf';
+
 export default function Clientes() {
+  const { tienePermiso } = usePermisos();
   const [clientes, setClientes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [totalClientes, setTotalClientes] = useState(0);
@@ -289,6 +297,12 @@ export default function Clientes() {
           )}
         </div>
         <div className={styles.headerActions}>
+          {tienePermiso(PERMISO_RANKING) && (
+            <Link to={RANKING_URL} className={styles.btnRanking} title="Ranking de clientes de las ventas por fuera">
+              <Trophy size={14} aria-hidden="true" />
+              Ver ranking
+            </Link>
+          )}
           <button
             className={styles.btnExport}
             onClick={() => setMostrarModalExport(true)}
