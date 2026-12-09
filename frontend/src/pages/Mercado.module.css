@@ -1,0 +1,186 @@
+/* Mercado — Nubimetrics market data (handoffs/nubimetrics-plan.md PR2): header card with the search, then the
+   per-model summary and the listings. Same card language as ML Ads. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  padding: var(--spacing-lg);
+}
+
+.header {
+  padding: 20px 24px 16px;
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--cf-card-shadow);
+}
+
+.title {
+  font-size: 1.4rem;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+  margin: 0;
+}
+
+.description {
+  font-size: 0.85rem;
+  color: var(--cf-text-secondary);
+  margin: var(--spacing-xs) 0 var(--spacing-md);
+  max-width: 72ch;
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-md);
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+  min-width: 180px;
+  flex: 1 1 180px;
+  max-width: 280px;
+}
+
+.input {
+  composes: input from '../styles/forms-tesla.css';
+}
+
+.acciones {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.acciones :global(.btn-tesla) {
+  min-height: var(--input-height-base);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  white-space: nowrap;
+}
+
+.aviso {
+  margin: var(--spacing-sm) 0 0;
+  font-size: var(--font-sm);
+  color: var(--cf-danger);
+}
+
+.resultados {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.sinDatos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-lg);
+  background: var(--cf-bg-card);
+  border: 1px dashed var(--cf-border-default);
+  border-radius: var(--radius-lg);
+  color: var(--cf-text-secondary);
+  font-size: var(--font-sm);
+}
+
+.sinDatos strong {
+  color: var(--cf-text-primary);
+  font-size: var(--font-base);
+}
+
+.resumen {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+.resumen svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.subtitulo {
+  font-size: var(--font-base);
+  font-weight: 600;
+  color: var(--cf-text-primary);
+  margin: var(--spacing-md) 0 0;
+}
+
+.tabla {
+  width: 100%;
+}
+
+.tabla th {
+  white-space: nowrap;
+}
+
+/* Short result lists: no scroll spacer under the last row. */
+.tabla :global(.table-tesla-body)::after {
+  display: none;
+}
+
+.num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.nowrap {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fuerte {
+  display: block;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.titulo {
+  max-width: 240px;
+}
+
+.titulo > span:first-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.secundario {
+  display: block;
+  font-size: var(--font-xs);
+  color: var(--cf-text-muted);
+}
+
+.codigo {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--font-xs);
+  color: var(--cf-text-muted);
+  white-space: nowrap;
+}
+
+.etiquetas {
+  white-space: nowrap;
+}
+
+.etiqueta {
+  display: inline-block;
+  margin-right: var(--spacing-xs);
+  padding: 1px 8px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-full);
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}

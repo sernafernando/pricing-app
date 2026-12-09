@@ -1,0 +1,208 @@
+/**
+ * Mercado (handoffs/nubimetrics-plan.md PR2): search the whole MercadoLibre market through Nubimetrics; "Sin datos de
+ * mercado" with its reason when Nubimetrics is off, out of budget or refuses (owner L7); the admin panel only with
+ * `nubimetrics.config`.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import Mercado from './Mercado';
+import { nubimetricsAPI } from '../services/api';
+import { ESTADO_APAGADO, ESTADO_PRENDIDO, MERCADO_HEX_S } from '../components/mercado/mercadoFixtures';
+
+const permisos = vi.hoisted(() => ({ lista: ['nubimetrics.ver'] }));
+
+vi.mock('../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (codigo) => permisos.lista.includes(codigo), cargandoPermisos: false }),
+}));
+
+vi.mock('../services/api', () => ({
+  nubimetricsAPI: { mercado: vi.fn(), estado: vi.fn(), guardarEstado: vi.fn() },
+}));
+
+const rechazo = (status, message) => Object.assign(new Error(message), { response: { status, data: { error: { message } } } });
+
+async function buscar(user, titulo = 'hex s', marca = 'Mikrotik') {
+  await user.type(screen.getByLabelText('Título'), titulo);
+  if (marca) await user.type(screen.getByLabelText('Marca'), marca);
+  await user.click(screen.getByRole('button', { name: /buscar/i }));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  permisos.lista = ['nubimetrics.ver'];
+});
+
+describe('Mercado', () => {
+  it('searches title + brand and shows the model summary and the listings, labeled approximate', async () => {
+    nubimetricsAPI.mercado.mockResolvedValue({ data: MERCADO_HEX_S });
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user, '  hex s ');
+
+    expect(nubimetricsAPI.mercado).toHaveBeenCalledWith({ titulo: 'hex s', marca: 'Mikrotik' });
+    expect(await screen.findByText(/Ventana 1\/11 – 8\/12 \(38 días\)/)).toBeInTheDocument();
+    expect(screen.getByText('Aprox.')).toBeInTheDocument();
+
+    const modelos = screen.getByRole('table', { name: 'Resumen por modelo' });
+    const hexS = within(modelos).getByText('E60IUGSHEXS2025').closest('tr');
+    // 2.32 units/day ≈ 69.6 a month; 88 units in the window; price range; 4 listings, 3 sellers; both EANs.
+    expect(hexS).toHaveTextContent('69,6');
+    expect(hexS).toHaveTextContent('88');
+    expect(hexS).toHaveTextContent(/127\.750.*146\.800/);
+    expect(hexS).toHaveTextContent('0691044647308');
+    expect(hexS).toHaveTextContent('4752224009753');
+
+    const publicaciones = screen.getByRole('table', { name: 'Publicaciones del mercado' });
+    expect(within(publicaciones).getAllByRole('row')).toHaveLength(1 + MERCADO_HEX_S.publicaciones.length);
+    expect(within(publicaciones).getAllByText('Catálogo')).toHaveLength(3);
+  });
+
+  it('refreshes on demand with actualizar=true', async () => {
+    nubimetricsAPI.mercado.mockResolvedValue({ data: MERCADO_HEX_S });
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: /actualizar/i }));
+    expect(nubimetricsAPI.mercado).toHaveBeenLastCalledWith({ titulo: 'hex s', marca: 'Mikrotik', actualizar: true });
+  });
+
+  // The reasons the backend gives (#2522 app/routers/nubimetrics.py, nubimetrics_estado.py).
+  it.each([
+    [503, 'Nubimetrics no está configurado'],
+    [503, 'Nubimetrics está apagado (lo apagó un administrador); las búsquedas ya hechas siguen disponibles'],
+    [503, 'Nubimetrics está apagado (se apagó solo y se avisó a los administradores); las búsquedas ya hechas siguen disponibles'],
+    [429, 'Se usó el cupo diario de pedidos a Nubimetrics; las búsquedas ya hechas siguen disponibles'],
+    [429, 'Se usó el cupo de esta hora de pedidos a Nubimetrics; las búsquedas ya hechas siguen disponibles'],
+    [
+      429,
+      'Nubimetrics limitó las consultas: se apagó la integración y se avisó a los administradores. Las búsquedas ya hechas siguen disponibles',
+    ],
+    [502, 'Nubimetrics no pudo responder la consulta. Probá de nuevo más tarde; las búsquedas ya hechas siguen disponibles'],
+  ])('says "Sin datos de mercado" and why when the API answers %i', async (status, message) => {
+    nubimetricsAPI.mercado.mockRejectedValue(rechazo(status, message));
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user);
+    const sinDatos = await screen.findByRole('status');
+    expect(sinDatos).toHaveTextContent('Sin datos de mercado');
+    expect(sinDatos).toHaveTextContent(message);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['a FastAPI validation list in error.message', { error: { message: [{ loc: ['query', 'titulo'], msg: 'String should have at least 2 characters' }] } }, 'String should have at least 2 characters'],
+    ['a FastAPI validation list in detail', { detail: [{ loc: ['query', 'categoria'], msg: 'String should match pattern' }] }, 'String should match pattern'],
+    ['an object it cannot read', { error: { message: { raro: true } } }, 'Nubimetrics no respondió.'],
+  ])('reads %s without crashing', async (_caso, data, esperado) => {
+    nubimetricsAPI.mercado.mockRejectedValue(Object.assign(new Error('422'), { response: { status: 422, data } }));
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user);
+    const sinDatos = await screen.findByRole('status');
+    expect(sinDatos).toHaveTextContent('Sin datos de mercado');
+    expect(sinDatos).toHaveTextContent(esperado);
+  });
+
+  it('says "Sin datos de mercado" when the network fails without an answer', async () => {
+    nubimetricsAPI.mercado.mockRejectedValue(new Error('Network Error'));
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user);
+    expect(await screen.findByRole('status')).toHaveTextContent('Sin datos de mercado');
+  });
+
+  it('says so when the market has no listings for the search', async () => {
+    nubimetricsAPI.mercado.mockResolvedValue({ data: { ...MERCADO_HEX_S, publicaciones: [], modelos: [] } });
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user);
+    expect(await screen.findByRole('status')).toHaveTextContent('Nubimetrics no encontró publicaciones');
+  });
+
+  it('checks the title and the category before asking', async () => {
+    const user = userEvent.setup();
+    render(<Mercado />);
+    await buscar(user, ' x ', '');
+    expect(screen.getByRole('alert')).toHaveTextContent('al menos 2 letras');
+    await user.clear(screen.getByLabelText('Título'));
+    await user.type(screen.getByLabelText('Título'), 'hex s');
+    await user.type(screen.getByLabelText('Categoría (opcional)'), 'routers');
+    await user.click(screen.getByRole('button', { name: /buscar/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent('MLA430901');
+    expect(nubimetricsAPI.mercado).not.toHaveBeenCalled();
+  });
+
+  it('shows the Nubimetrics panel only with nubimetrics.config', async () => {
+    render(<Mercado />);
+    expect(screen.queryByRole('region', { name: 'Estado de Nubimetrics' })).not.toBeInTheDocument();
+    expect(nubimetricsAPI.estado).not.toHaveBeenCalled();
+  });
+});
+
+describe('Nubimetrics panel (nubimetrics.config)', () => {
+  beforeEach(() => {
+    permisos.lista = ['nubimetrics.ver', 'nubimetrics.config'];
+  });
+
+  it('shows the switch, today and this hour against the budgets, and the requests per day', async () => {
+    nubimetricsAPI.estado.mockResolvedValue({ data: ESTADO_PRENDIDO });
+    render(<Mercado />);
+    const panel = await screen.findByRole('region', { name: 'Estado de Nubimetrics' });
+    expect(await within(panel).findByText('Prendido')).toBeInTheDocument();
+    expect(within(panel).getByText('9 / 100')).toBeInTheDocument();
+    expect(within(panel).getByText('3 / 15')).toBeInTheDocument();
+    expect(within(panel).getByText('Ninguno todavía')).toBeInTheDocument();
+    const uso = within(panel).getByRole('table', { name: 'Pedidos de los últimos 7 días' });
+    expect(within(uso).getAllByRole('columnheader')).toHaveLength(7);
+    expect(within(uso).getByText('1 con error')).toBeInTheDocument();
+    expect(panel).toHaveTextContent('misma cuenta de Nubimetrics');
+  });
+
+  it('shows why it turned itself off and the limit Nubimetrics stated, and turns it back on', async () => {
+    nubimetricsAPI.estado.mockResolvedValue({ data: ESTADO_APAGADO });
+    nubimetricsAPI.guardarEstado.mockResolvedValue({ data: { ...ESTADO_APAGADO, activo: true, motivo_apagado: null } });
+    const user = userEvent.setup();
+    render(<Mercado />);
+    const panel = await screen.findByRole('region', { name: 'Estado de Nubimetrics' });
+    expect(await within(panel).findByText('Apagado')).toBeInTheDocument();
+    expect(within(panel).getByText(/Se apagó solo: Nubimetrics limitó/)).toBeInTheDocument();
+    expect(within(panel).getByText('60/hour')).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole('button', { name: /prender/i }));
+    expect(nubimetricsAPI.guardarEstado).toHaveBeenCalledWith({ activo: true, llamadas_por_dia: 100, llamadas_por_hora: 15 });
+    expect(await within(panel).findByText('Prendido')).toBeInTheDocument();
+    expect(within(panel).queryByText(/Se apagó solo/)).not.toBeInTheDocument();
+  });
+
+  it('saves the budgets per day and per hour, and refuses values out of range', async () => {
+    nubimetricsAPI.estado.mockResolvedValue({ data: ESTADO_PRENDIDO });
+    nubimetricsAPI.guardarEstado.mockResolvedValue({ data: { ...ESTADO_PRENDIDO, llamadas_por_dia: 50, llamadas_por_hora: 5 } });
+    const user = userEvent.setup();
+    render(<Mercado />);
+    const panel = await screen.findByRole('region', { name: 'Estado de Nubimetrics' });
+    const dia = await within(panel).findByLabelText('Pedidos por día');
+    const hora = within(panel).getByLabelText('Pedidos por hora');
+
+    await user.clear(hora);
+    await user.type(hora, '0');
+    await user.click(within(panel).getByRole('button', { name: /guardar/i }));
+    expect(within(panel).getByRole('alert')).toHaveTextContent('de 1 a 1000');
+    expect(nubimetricsAPI.guardarEstado).not.toHaveBeenCalled();
+
+    await user.clear(dia);
+    await user.type(dia, '50');
+    await user.clear(hora);
+    await user.type(hora, '5');
+    await user.click(within(panel).getByRole('button', { name: /guardar/i }));
+    expect(nubimetricsAPI.guardarEstado).toHaveBeenCalledWith({ activo: true, llamadas_por_dia: 50, llamadas_por_hora: 5 });
+  });
+
+  it('says when the panel cannot be read, without breaking the search', async () => {
+    nubimetricsAPI.estado.mockRejectedValue(rechazo(500, 'Error interno'));
+    render(<Mercado />);
+    const panel = await screen.findByRole('region', { name: 'Estado de Nubimetrics' });
+    expect(await within(panel).findByText('Error interno')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /buscar/i })).toBeEnabled();
+  });
+});
