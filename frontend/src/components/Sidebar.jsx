@@ -208,6 +208,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'Traza', path: '/traza', permiso: 'traza.ver' },
         { label: 'Seguimiento Envíos', path: '/seguimiento-envios', permiso: 'seguimiento_envios.ver' },
         { label: 'Cumpleaños', path: '/cumpleanos' },
+        { label: 'Mis pendientes', path: '/inicio', badge: 'Nuevo' },
       ],
     },
     {
