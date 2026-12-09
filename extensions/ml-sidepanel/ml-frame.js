@@ -50,6 +50,8 @@ function sendSellersOnceSettled() {
       }
     } else if (tries >= 15) {
       clearInterval(timer);
+      // After an extension reload this orphaned script has no runtime (getManifest would throw).
+      if (!chrome.runtime?.id) return;
       // The list is not sent; its parse_failed diagnostic (the page's shape, no seller data) is, so real use tells
       // what breaks on ML's page (#2411).
       // Read in full but never twice alike within the wait: 'unsettled'.
@@ -60,7 +62,7 @@ function sendSellersOnceSettled() {
         root: null,
       };
       const diagnostic = { ...diagnosis, extension_version: chrome.runtime.getManifest().version };
-      if (chrome.runtime?.id) chrome.runtime.sendMessage({ type: 'ml-catalog-sellers-unreadable', diagnostic });
+      chrome.runtime.sendMessage({ type: 'ml-catalog-sellers-unreadable', diagnostic });
     }
     previous = signature;
   }, 1000);
