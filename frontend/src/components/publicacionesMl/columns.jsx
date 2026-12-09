@@ -155,7 +155,7 @@ export function buildColumns({
           ? 'Producto › Publicación'
           : 'Publicación',
       label: 'Publicación',
-      // The room the figure columns leave goes here (`fill`); the user can drag it wider or narrower (`resizable`).
+      // The main column (`fill`) starts at `width` like the rest; the user can drag it wider or narrower (`resizable`).
       width: 440,
       minWidth: 240,
       fill: true,
