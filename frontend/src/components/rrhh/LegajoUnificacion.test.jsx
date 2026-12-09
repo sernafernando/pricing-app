@@ -131,6 +131,13 @@ describe('LegajoUnificacion (CRM D4 PR1b)', () => {
     expect(screen.queryByRole('button', { name: 'Guardar vínculos' })).not.toBeInTheDocument();
   });
 
+  it('a 403 on read says there is no permission, not the generic read error', async () => {
+    rrhhAPI.obtenerUnificacion.mockRejectedValue({ response: { status: 403, data: { detail: 'Sin permiso: rrhh.ver' } } });
+    renderSection();
+    expect(await screen.findByRole('alert')).toHaveTextContent('No tenés permiso para ver los vínculos del legajo');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('No se pudieron leer');
+  });
+
   it('a failed read says so', async () => {
     rrhhAPI.obtenerUnificacion.mockRejectedValue({ response: { status: 500, data: {} } });
     renderSection();

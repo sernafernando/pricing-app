@@ -42,7 +42,14 @@ export default function LegajoUnificacion({ empleadoId, puedeUnificar, onCrearUs
         tomar(actual.data);
         setOpciones(opts.data);
       })
-      .catch(() => vigente && setError('No se pudieron leer los vínculos del legajo'));
+      .catch((err) => {
+        if (!vigente) return;
+        setError(
+          err?.response?.status === 403
+            ? 'No tenés permiso para ver los vínculos del legajo'
+            : 'No se pudieron leer los vínculos del legajo',
+        );
+      });
     return () => {
       vigente = false;
     };
@@ -66,7 +73,7 @@ export default function LegajoUnificacion({ empleadoId, puedeUnificar, onCrearUs
     setConflicto(null);
     setGuardado(false);
     const body = !datos.usuario_id
-      ?{ sm_id: null, phone_ids: [], anura_cuenta_id: form.anura_cuenta_id, mover }
+      ? { sm_id: null, phone_ids: [], anura_cuenta_id: form.anura_cuenta_id, mover }
       : { ...form, mover };
     try {
       const { data } = await rrhhAPI.guardarUnificacion(empleadoId, body);
@@ -167,12 +174,12 @@ export default function LegajoUnificacion({ empleadoId, puedeUnificar, onCrearUs
       )}
 
       {puedeUnificar && (
-      <div className={styles.actions}>
-        {guardado && <span className={styles.saved} role="status">Guardado</span>}
-        <button type="button" className="btn-tesla primary sm" disabled={guardando} onClick={() => guardar(false)}>
-          {guardando ? 'Guardando…' : 'Guardar vínculos'}
-        </button>
-      </div>
+        <div className={styles.actions}>
+          {guardado && <span className={styles.saved} role="status">Guardado</span>}
+          <button type="button" className="btn-tesla primary sm" disabled={guardando} onClick={() => guardar(false)}>
+            {guardando ? 'Guardando…' : 'Guardar vínculos'}
+          </button>
+        </div>
       )}
     </section>
   );
