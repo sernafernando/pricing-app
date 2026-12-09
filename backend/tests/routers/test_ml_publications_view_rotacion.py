@@ -72,6 +72,12 @@ class TestPermission:
 
 @pytest.mark.postgres
 class TestItemIds:
-    @pytest.mark.parametrize("ids", ["", "a,b", "160,-1", "0", ",".join(str(i) for i in range(1, 502))])
+    @pytest.mark.parametrize(
+        "ids", ["", "a,b", "160,-1", "0", "²", "2147483648", ",".join(str(i) for i in range(1, 502))]
+    )
     def test_a_bad_or_too_long_list_is_a_422(self, client, mine, ids) -> None:
         assert client.get(URL, headers=mine, params={"item_ids": ids}).status_code == 422
+
+    def test_a_repeated_id_answers_once(self, client, mine) -> None:
+        response = client.get(URL, headers=mine, params={"item_ids": "160,160"})
+        assert [r["item_id"] for r in response.json()["rows"]] == [160]

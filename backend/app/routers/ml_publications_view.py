@@ -2181,12 +2181,15 @@ class RotacionResponse(BaseModel):
 
 
 def _item_ids(item_ids: str) -> list[int]:
+    """The asked product ids, each once and in order; a 422 for anything but 1 to `ROTACION_MAX_ITEMS` ASCII ids in
+    the product id's range (as `CheckedProductId`: never a 500 from Python or Postgres)."""
     parts = item_ids.split(",")
-    if not item_ids or len(parts) > ROTACION_MAX_ITEMS or not all(p.isdigit() and int(p) > 0 for p in parts):
+    ids = [int(p) for p in parts if p.isascii() and p.isdigit()]
+    if not item_ids or len(parts) > ROTACION_MAX_ITEMS or len(ids) < len(parts) or not all(0 < i < 2**31 for i in ids):
         raise _unprocessable(
             FilterError("item_ids", f"a comma-separated list of 1 to {ROTACION_MAX_ITEMS} product ids")
         )
-    return [int(p) for p in parts]
+    return list(dict.fromkeys(ids))
 
 
 @router.get("/rotacion", response_model=RotacionResponse)
