@@ -26,8 +26,9 @@
  * to the default). `fill` marks the main column (the title): it takes its default `width` like any other and no
  * longer soaks up the container's slack, which was what kept the last column from narrowing. A `fit` column is as
  * wide as its header and widest cell need, measured in the browser (`useFitColumnWidths`), its `width` the least it
- * takes: a figure never pokes out of its cell, whatever font the browser has. A column with no px width (unset, or
- * a CSS string like `12%`) leaves nothing to add up: that table keeps the stylesheet's full width. All this is for a
+ * takes: a figure never pokes out of its cell, whatever font the browser has. A column with no px width yet (unset
+ * and not measured, or a CSS string like `12%`) leaves nothing to add up: until then the table keeps the
+ * stylesheet's full width -- so give a `fit` column a `width` (its minimum) or it jumps to the sum once measured. All this is for a
  * table the user can resize (`onColumnResize`); one that cannot (Ventas por fuera) keeps filling its container, its
  * `fill` column taking the room left (`fixedLayoutOf`).
  *

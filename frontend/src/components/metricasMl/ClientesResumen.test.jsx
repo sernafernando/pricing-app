@@ -174,6 +174,16 @@ describe('ClientesResumen', () => {
     expect(within(totales).getByText(/3 comprobantes a consumidor final/)).toBeInTheDocument();
   });
 
+  // Owner 09/12: "si quiero achicar la última columna no me deja por que la tabla está clavada al borde".
+  it('the table is as wide as its columns from the first paint, so the last column can be narrowed', async () => {
+    render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
+    const table = await screen.findByRole('table', { name: 'Clientes' });
+    const widths = [...table.querySelectorAll('col')].map((col) => col.style.width);
+    expect(widths.every((width) => /^\d+px$/.test(width))).toBe(true);
+    const total = widths.reduce((sum, width) => sum + parseInt(width, 10), 0);
+    expect(table.style.width).toBe(`${total}px`);
+  });
+
   it("follows the page's Con IVA switch: Venta, ticket and the totals with VAT", async () => {
     render(<ClientesResumen params={PARAMS} costo="costo_d" conIva />, { wrapper: MemoryRouter });
     await screen.findByRole('table', { name: 'Clientes' });

@@ -4,7 +4,7 @@
 
 ## Resumen ejecutivo
 
-En **Publicaciones ML** (Lista, Producto, Agrupado y Auditoría de stock), y la vista nueva de **Tienda** (las tablas donde se puede cambiar el ancho de las columnas), la tabla ya no se estira hasta el borde de la pantalla: mide lo que suman sus columnas. Por eso ahora se puede achicar cualquier columna, también la última, y la tabla se achica con ella. En una pantalla ancha puede quedar lugar libre a la derecha; si la tabla es más ancha que la pantalla, se desplaza de costado como siempre.
+En **Publicaciones ML** (Lista, Producto, Agrupado y Auditoría de stock), la vista nueva de **Tienda** y **Métricas ML → Por fuera → Clientes** (las tablas donde se puede cambiar el ancho de las columnas), la tabla ya no se estira hasta el borde de la pantalla: mide lo que suman sus columnas. Por eso ahora se puede achicar cualquier columna, también la última, y la tabla se achica con ella. En una pantalla ancha puede quedar lugar libre a la derecha; si la tabla es más ancha que la pantalla, se desplaza de costado como siempre.
 
 ## Cómo se usa
 
