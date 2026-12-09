@@ -54,26 +54,3 @@ describe('Tienda phone cards — open purchase orders (D3d)', () => {
     expect(screen.queryByText(/en OC/)).not.toBeInTheDocument();
   });
 });
-
-describe('Tienda phone cards — open purchase orders (D3d)', () => {
-  const tarjetas = (producto) =>
-    render(
-      <TiendaTarjetas
-        productos={[{ item_id: 1, codigo: 'SKU1', descripcion: 'Producto', stock: 0, ...producto }]}
-        ctx={ctx}
-        visibles={new Set()}
-        onAbrirFila={vi.fn()}
-      />,
-    );
-
-  it('shows the chip beside the stock', () => {
-    tarjetas({ oc_pendiente: 12 });
-    expect(screen.getByText('Stock 0')).toBeInTheDocument();
-    expect(screen.getByText('+12 en OC')).toBeInTheDocument();
-  });
-
-  it('shows no chip without an open purchase order', () => {
-    tarjetas({});
-    expect(screen.queryByText(/en OC/)).not.toBeInTheDocument();
-  });
-});

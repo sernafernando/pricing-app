@@ -10,12 +10,12 @@
 .chip {
   display: inline-flex;
   align-items: center;
-  padding: 0 6px;
+  padding: 0 var(--spacing-xs);
   border: 1px solid var(--tone-success-border);
   border-radius: var(--radius-full);
   background: var(--tone-success-bg);
   color: var(--tone-success-fg);
-  font-size: 11px;
+  font-size: var(--font-xs);
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
   line-height: 18px;
