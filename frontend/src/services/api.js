@@ -449,6 +449,14 @@ export const preciosAPI = {
   setOutOfCards: (itemId, outOfCards) => api.patch(`/productos/${itemId}/out-of-cards`, { out_of_cards: outOfCards }),
 };
 
+// Personal sidebar menu (ODD menu-personal): the caller's hidden entries and chosen home page.
+// `guardar({ ocultos, inicio })` replaces them; `restablecer()` goes back to the defaults.
+export const menuPersonalAPI = {
+  get: () => api.get('/menu-personal'),
+  guardar: (menu) => api.put('/menu-personal', menu),
+  restablecer: () => api.delete('/menu-personal'),
+};
+
 // Sub-PM scope delegation (sub-pm-scope-marcas PR3). Non-admin titular-only
 // surface: a titular of a (marca, categoria) pair can grant/revoke sub-PMs on
 // their own pairs. `listarUsuariosPM` intentionally hits `/usuarios/pms` (NOT
