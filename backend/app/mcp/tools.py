@@ -98,6 +98,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/products/export": "xlsx file; same rows as pubml_products",
     "/api/ml-publications/view/stock-audit/export": "xlsx file; same rows as pubml_stock_audit",
     "/api/ml-metricas/board/export": "xlsx file; same rows as metricas_board",
+    "/api/ml-metricas/board/find": "row positions for the screen's in-table find (UI navigation); same rows as metricas_board",
     "/api/ml-metricas/board/clientes/llamadas/{anura_id}/grabacion": (
         "audio stream of a call recording for a person to listen to (clientes.escuchar_llamadas, every play "
         "audited); the call's data, recorded or not, is metricas_board_cliente_llamadas"
