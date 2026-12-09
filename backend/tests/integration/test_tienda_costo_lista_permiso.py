@@ -106,6 +106,26 @@ def test_sorting_by_the_list_cost_is_ignored_without_productos_ver_costos(client
     assert _orden(client, auth_headers, "asc") == _orden(client, auth_headers, "desc")
 
 
+@pytest.mark.parametrize("direccion", ["asc", "desc"])
+@pytest.mark.parametrize("con_permiso", [False, True])
+def test_the_find_positions_are_the_lists_with_or_without_productos_ver_costos(
+    client, auth_headers, catalogo, vendedor, rol_ventas, grant_permiso, direccion, con_permiso
+):
+    # Without the permission the list ignores the list-cost sort, and so do the positions: they never reveal it.
+    if con_permiso:
+        grant_permiso(rol_ventas, VER_COSTOS)
+    listado = list(_filas(client, auth_headers, f"&orden_campos=costo&orden_direcciones={direccion}"))
+
+    response = client.get(
+        f"/api/productos/tienda/find?find=TCLP&orden_campos=costo&orden_direcciones={direccion}", headers=auth_headers
+    )
+
+    assert response.status_code == 200, response.text
+    assert [(m["index"], int(m["key"])) for m in response.json()["matches"]] == [
+        (index, item_id) for index, item_id in enumerate(listado) if item_id in (CARO, BARATO)
+    ]
+
+
 def test_sorting_by_the_list_cost_works_with_productos_ver_costos(
     client, auth_headers, catalogo, vendedor, rol_ventas, grant_permiso
 ):
