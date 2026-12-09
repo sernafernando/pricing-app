@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Ban, Building2, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
+import { Ban, Building2, EyeOff, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
+import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import ClienteContacto from '../metricasMl/ClienteContacto';
 import ClienteLlamadas from '../metricasMl/ClienteLlamadas';
 import BuscarCliente from '../whatsappNumeros/BuscarCliente';
@@ -181,6 +182,53 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   };
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);
 
+  // Familiar (owner L10): only the owner of the chat's line marks it; the backend hides it from everyone else.
+  const familiar = detalle.familiar === true;
+  const [preguntaFamiliar, setPreguntaFamiliar] = useState(false);
+  const cambiarFamiliar = () => {
+    setPreguntaFamiliar(false);
+    accion(
+      () => (familiar ? api.delete(`/whatsapp/chats/${chat.chat_id}/familiar`) : api.post(`/whatsapp/chats/${chat.chat_id}/familiar`, {})),
+      familiar ? 'Ya no es familiar.' : 'Marcado como familiar: solo vos lo ves.',
+    );
+  };
+  const seccionFamiliar = detalle.puede_marcar_familiar === true && (
+    <section className={styles.panelSeccion} aria-labelledby={`${ids}-familiar`}>
+      <h3 id={`${ids}-familiar`} className={styles.panelEtiqueta}>
+        <EyeOff size={13} aria-hidden="true" /> Familiar
+      </h3>
+      {familiar && <p className={styles.panelNota}>Familiar: solo lo ves vos.</p>}
+      <button
+        type="button"
+        className="btn-tesla outline-subtle-primary sm"
+        disabled={ocupado || (!familiar && Boolean(chat.cust_id))}
+        aria-describedby={!familiar && chat.cust_id ? `${ids}-familiar-pista` : undefined}
+        onClick={() => setPreguntaFamiliar(true)}
+      >
+        {familiar ? 'Quitar familiar' : 'Marcar como familiar'}
+      </button>
+      {!familiar && chat.cust_id ? (
+        <p id={`${ids}-familiar-pista`} className={styles.panelNota}>
+          Para marcarlo como familiar, primero desvinculalo del cliente.
+        </p>
+      ) : null}
+      <ModalTesla
+        isOpen={preguntaFamiliar}
+        onClose={() => setPreguntaFamiliar(false)}
+        title={familiar ? 'Quitar familiar' : 'Marcar como familiar'}
+        size="sm"
+        closeOnOverlay={false}
+        footer={<ModalFooterButtons onCancel={() => setPreguntaFamiliar(false)} onConfirm={cambiarFamiliar} confirmText={familiar ? 'Quitar' : 'Marcar'} />}
+      >
+        <p className={styles.panelNota}>
+          {familiar
+            ? 'Quien lea esta línea va a poder verlo otra vez: administradores y quien te cubra por vacaciones.'
+            : 'Solo vos vas a ver este chat. Los administradores, quien lea todas las líneas y quien te cubra por vacaciones no lo ven ni pueden escribirle.'}
+        </p>
+      </ModalTesla>
+    </section>
+  );
+
   const verCompras = tienePermiso(PERMISO_COMPRAS);
   const cabecera = chat.cust_id ? (
     <section className={styles.panelSeccion}>
@@ -227,7 +275,9 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
         <Building2 size={13} aria-hidden="true" /> {(ESTADOS[chat.estado] || ESTADOS.pendiente).texto}
       </p>
       <h3 className={styles.panelCliente}>{titulo(chat)}</h3>
-      {chat.estado === 'interno' ? (
+      {familiar ? (
+        <p className={styles.panelNota}>Es un chat familiar: no se vincula a clientes.</p>
+      ) : chat.estado === 'interno' ? (
         <p className={styles.panelNota}>Es un número interno: no se vincula a clientes. Se quita desde Números para vincular.</p>
       ) : puedeVincular ? (
         <>
@@ -352,6 +402,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
             {otros}
           </>
         )}
+        {seccionFamiliar}
         {avisos}
       </div>
     );
@@ -364,6 +415,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       {contacto}
       {historial}
       {sinVincular}
+      {seccionFamiliar}
       {avisos}
       {otros}
     </aside>
