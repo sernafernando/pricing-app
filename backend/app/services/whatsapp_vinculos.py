@@ -31,7 +31,7 @@ from app.services import cliente_contacto
 from app.services.cliente_contacto import COMP_ID, ContactoError
 from app.services import telefonos
 from app.services.clientes_busqueda import condicion_busqueda
-from app.services.whatsapp_accesos import oculto_familiar
+from app.services.whatsapp_accesos import es_familiar, oculto_familiar
 
 ESTADOS = ("pendiente", "prospecto", "no_cliente", "interno")  # linker B's tabs
 ESTADOS_ELEGIBLES = ("pendiente", "prospecto", "no_cliente")  # what a user sets by hand
@@ -82,6 +82,16 @@ def columnas_estado():
     etiqueta = select(I.label).where(_interno()).order_by(I.id).limit(1).scalar_subquery()
     sugerido = and_(estado.in_(LINKER_A), _fold_sql(C.contact_name).like(f"%{SUGERIR_INTERNO}%"))
     return estado, volvio, etiqueta, sugerido
+
+
+class ChatFamiliar(ContactoError):
+    """409 `chat_familiar`: a familiar chat is never linked to a customer (its number would reach the customer's
+    contacts, which everyone reads)."""
+
+    codigo = "chat_familiar"
+
+    def __init__(self) -> None:
+        super().__init__("Es un chat familiar; no se vincula a clientes.", status=409)
 
 
 def _base(estado, volvio, etiqueta, sugerido, usuario_id: Optional[int]):
@@ -247,6 +257,8 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "clien
     the customer's contact (source whatsapp) when the customer lacks it. Audited. Commits and answers the customer's
     effective contact data, read before the commit: a customer gone meanwhile is a 404 with nothing linked."""
     chat = chat_individual(db, chat_id, usuario_id)
+    if es_familiar(db, chat.phone_id, chat.peer_phone):
+        raise ChatFamiliar()
     if _es_interno(db, chat):
         raise ContactoError("Es un número interno: no se vincula a clientes", status=409)
     if chat.link_status == "vinculado":

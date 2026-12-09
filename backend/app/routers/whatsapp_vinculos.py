@@ -111,9 +111,13 @@ def vincular(
 ) -> VinculoOut:
     """Link the chat's number to a GBP customer; its phone is kept as the customer's contact (source whatsapp) when
     the customer lacks it. Answers the chat and the customer's effective contact data. 409 when already linked,
-    internal or changed meanwhile; 404 for an unknown chat or customer."""
+    internal or changed meanwhile, `{codigo: chat_familiar}` for a familiar chat; 404 for an unknown chat or
+    customer, or another owner's familiar chat."""
     try:
         cliente = servicio.vincular(db, chat_id, datos.cust_id, user.id)
+    except servicio.ChatFamiliar as error:
+        # `{codigo, detail}` at the root (W1's shape): a dict without `code` passes the global handler as is.
+        raise HTTPException(status_code=409, detail={"codigo": error.codigo, "detail": str(error)}) from error
     except ContactoError as error:
         raise _rechazo(error) from error
     return VinculoOut(numero=_respuesta(db, chat_id, user.id), cliente=datos_out(cliente))

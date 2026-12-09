@@ -66,6 +66,13 @@ def oculto_familiar(usuario_id: Optional[int]):
     return and_(familiar, or_(P.owner_usuario_id.is_(None), P.owner_usuario_id != usuario_id))
 
 
+def es_familiar(db: Session, phone_id: int, numero: Optional[str]) -> bool:
+    """Whether `numero` is a familiar of line `phone_id`."""
+    if numero is None:
+        return False
+    return db.scalar(select(F.id).where(F.phone_id == phone_id, F.numero == numero).limit(1)) is not None
+
+
 def visible(lector: Lector, ahora: Optional[datetime] = None):
     """SQL condition on a query joining chats (`C`) and their phone (`P`): the chats this user may read. Familiar
     chats are left out for everyone but the line's owner, every-line readers included."""
