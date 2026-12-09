@@ -129,7 +129,7 @@ def ver(db, rol_admin):
     _grant_ml_ops_ver(db, rol_admin)
 
 
-@pytest.mark.usefixtures("ver")
+@pytest.mark.usefixtures("ver", "ver_costos")
 class TestListing:
     def test_an_order_carries_its_stored_cost_and_net_without_vat(self, db, client, admin_auth_headers):
         _venta(db, 93001)
@@ -170,7 +170,7 @@ class TestListing:
 
 @pytest.fixture()
 def ver_costos(rol_admin, grant_permiso):
-    # The export's cost columns are filled only with `productos.ver_costos` (test_ml_ventas_ops_costo_permiso.py).
+    # The listing's costs and the export's cost columns only with `productos.ver_costos` (test_ml_ventas_ops_costo_permiso.py).
     grant_permiso(rol_admin, "productos.ver_costos")
 
 

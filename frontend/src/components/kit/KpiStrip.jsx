@@ -1,4 +1,5 @@
 import { AlertTriangle } from 'lucide-react';
+import { usePermisos } from '../../contexts/PermisosContext';
 import { formatSignedMoney, markupTone, moneyTone } from '../../utils/ventasMlTone';
 import { formatInt, formatOtherCurrencies, formatPct } from './kpiFormat';
 import styles from './KpiStrip.module.css';
@@ -25,6 +26,8 @@ function formatMoneyARS(value) {
 }
 
 export default function KpiStrip({ kpi, loading, error }) {
+  // The weighted markup comes null without `productos.ver_costos` (#2496): shown hidden, never as unknown.
+  const markupOculto = !usePermisos().tienePermiso('productos.ver_costos');
   if (loading) {
     return (
       <div className={styles.strip} role="region" aria-label="Métricas principales">
@@ -133,7 +136,9 @@ export default function KpiStrip({ kpi, loading, error }) {
           <span className={styles.label}>Markup promedio</span>
           {/* Unknown stays a plain dash: a coloured chip would read as a
               judgement on a number that does not exist. */}
-          {markupTone(kpi.markup_weighted_pct) === null ? (
+          {markupOculto ? (
+            <div className={styles.value}>***</div>
+          ) : markupTone(kpi.markup_weighted_pct) === null ? (
             <div className={styles.value}>{formatPct(kpi.markup_weighted_pct)}</div>
           ) : (
             <div className={styles.value}>

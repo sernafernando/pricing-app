@@ -23,6 +23,7 @@
 import { useCallback, useState } from 'react';
 import { Package, X, TriangleAlert } from 'lucide-react';
 import { usePackDetail } from '../../hooks/usePackDetail';
+import { usePermisos } from '../../contexts/PermisosContext';
 import SaleItemThumbnail from './SaleItemThumbnail';
 import saleStyles from './SaleDetailPanel.module.css';
 import styles from './PackDetailPanel.module.css';
@@ -47,6 +48,7 @@ function formatAmount(value) {
 
 export default function PackDetailPanel({ packId, onClose, onSelectOrder }) {
   const { pack, loading, errorKind } = usePackDetail(packId);
+  const verCostos = usePermisos().tienePermiso('productos.ver_costos');
   const [expandedMembers, setExpandedMembers] = useState(true);
   const toggleMembers = useCallback(() => setExpandedMembers((prev) => !prev), []);
 
@@ -58,6 +60,8 @@ export default function PackDetailPanel({ packId, onClose, onSelectOrder }) {
   const label = isTp ? 'Total TP' : 'Total Gauss';
   const total = isTp ? pack.total_tp : pack?.total_gauss;
   const markup = isTp ? pack.markup_tp : pack?.markup;
+  // The pack's markup comes null without `productos.ver_costos` (#2496): shown hidden, never as unknown.
+  const markupOculto = !verCostos && !isTp;
 
   return (
     <>
@@ -141,7 +145,7 @@ export default function PackDetailPanel({ packId, onClose, onSelectOrder }) {
               <div className={saleStyles.total}>
                 <span className={saleStyles.totalLabel}>{isTp ? 'Markup TP' : 'Markup'}</span>
                 <span className={saleStyles.totalMonto}>
-                  {markup === null || markup === undefined ? '—' : `${formatAmount(markup)}%`}
+                  {markupOculto ? '***' : markup === null || markup === undefined ? '—' : `${formatAmount(markup)}%`}
                 </span>
               </div>
             </section>

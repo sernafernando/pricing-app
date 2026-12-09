@@ -25,7 +25,7 @@ En la tabla, cada fila muestra el producto (con SKU y MLA; si hay varios, un car
 
 En el panel de una venta, el detalle del **costo de mercadería** dice de dónde salió el costo de cada producto: **Costo SI (por publicación)**, **Costo SI (por SKU)** o **Costo SI (combo)** cuando es el costo SI vigente el día de la venta; **ERP** o **Histórico** en las ventas que todavía tienen el costo anterior.
 
-El costo de mercadería, el costo de cada producto y el markup del panel solo se ven con el permiso **Ver costos**; sin él aparecen como «***». El Total Gauss se sigue viendo igual.
+El costo de mercadería, el costo de cada producto y el markup solo se ven con el permiso **Ver costos**: sin él aparecen como «***» en el panel de la venta, en el del pack y en la tarjeta **Markup promedio**, y en la tabla no se muestran el markup ni el costo debajo del Total Gauss. El Total Gauss se sigue viendo igual.
 
 **Limpiar filtros** vuelve al punto de partida.
 

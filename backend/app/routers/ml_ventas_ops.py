@@ -1395,7 +1395,21 @@ def listar_ventas(
         offset=offset,
         tp_solo=tp_solo,
     )
-    return _tp_json(response) if tp_solo else response
+    if tp_solo:
+        return _tp_json(response)
+    if not _ve_costos(db, current_user):
+        _listado_sin_costos(response)
+    return response
+
+
+def _listado_sin_costos(response: "SaleListResponse") -> None:
+    """Blank the listing's cost figures for a caller without `VER_COSTOS`: each order's goods cost and markup, and
+    each row's summed goods cost."""
+    for group in response.sales:
+        group.costo_mercaderia = None
+        for order in group.orders:
+            order.costo_mercaderia = None
+            order.markup = None
 
 
 def _sales_page(
@@ -2702,7 +2716,12 @@ def sales_kpis(
             "include_cancelled": applied_switches.include_cancelled,
         },
     )
-    return _tp_json(_tp_kpis(db, scope, members_base, response)) if tp_solo else response
+    if tp_solo:
+        return _tp_json(_tp_kpis(db, scope, members_base, response))
+    if not _ve_costos(db, current_user):
+        # Total Gauss over the summed cost: with `total_gauss_sum` beside it, it gives that cost away.
+        response.markup_weighted_pct = None
+    return response
 
 
 @router.get("/orders/{order_id}", response_model=SaleCentricOperation)
@@ -2975,7 +2994,12 @@ def obtener_pack(
         markup=(float(grupo.markup_pct) if grupo is not None and grupo.markup_pct is not None else None),
         member_order_ids=sorted(member_order_ids),
     )
-    return _tp_json(_tp_pack(db, response)) if tp_solo else response
+    if tp_solo:
+        return _tp_json(_tp_pack(db, response))
+    if not _ve_costos(db, current_user):
+        response.costo_mercaderia = None
+        response.markup = None
+    return response
 
 
 @router.post(

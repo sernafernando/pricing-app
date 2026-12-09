@@ -3,33 +3,62 @@
 The cost frozen on a sale (`ml_order_item_costos`: costo SI on the sale date when the
 product has one, else the ERP list cost) and every figure derived from it -- the
 order's goods cost and its markup -- are blanked server-side for a `ml_ops.ver`
-user without `productos.ver_costos`, in the order detail and in the CSV export.
+user without `productos.ver_costos`: in the order detail, the listing, the pack
+detail, the KPI weighted markup and the CSV export.
 The export keeps its columns (stable layout), only the cells are empty.
 """
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
 
+from app.models.ml_group_metrics import MlGroupMetrics
 from app.models.ml_venta_deduccion import MlVentaDeduccion
 
-from .test_ml_ventas_ops_b9_columns import _bg_sessions, _export, _flag_on, _venta  # noqa: F401 -- fixtures
+from .test_ml_ventas_ops_b9_columns import (  # noqa: F401 -- fixtures
+    ALL_ON,
+    _bg_sessions,
+    _export,
+    _flag_on,
+    _listing,
+    _order,
+    _venta,
+)
+from .test_ml_ventas_ops_sales_router import _group_holding
 
 ORDER = 93901
+PACK = 93990
 
 
 @pytest.fixture()
 def venta(db, rol_admin, grant_permiso):
+    """One sale, the only member of pack `PACK`, with its frozen costs and its stored order and pack metrics."""
     grant_permiso(rol_admin, "ml_ops.ver")
     _venta(
         db,
         ORDER,
+        pack_id=PACK,
         items=(("MLA1", "gold_special", 2, Decimal("1000.00")), ("MLA2", "gold_pro", 1, Decimal("12.50"))),
         costo="2012.50",
     )
     db.add(MlVentaDeduccion(order_id=ORDER, code="costo_mercaderia", orden=1, monto=Decimal("2012.50")))
+    db.add(
+        MlGroupMetrics(
+            group_key=f"p:{PACK}",
+            neto=None,
+            neto_sin_iva=None,
+            costo_mercaderia=Decimal("2012.50"),
+            total_gauss=Decimal("2132.23"),
+            markup_pct=Decimal("106.61"),
+            gauss_status="ok",
+            member_order_ids=[ORDER],
+            formula_version=2,
+            computed_at=datetime.now(timezone.utc),
+        )
+    )
     db.commit()
 
 
@@ -112,3 +141,66 @@ class TestExport:
             "2012,50",
             "106,61",
         )
+
+
+def _listing_figures(db, client, headers) -> tuple:
+    body = _listing(db, client, headers)
+    order = _order(body, ORDER)
+    return order["costo_mercaderia"], order["markup"], _group_holding(body, ORDER)["costo_mercaderia"]
+
+
+@pytest.mark.usefixtures("venta")
+class TestListing:
+    def test_without_ver_costos_the_order_and_row_costs_and_the_markup_are_null(self, db, client, admin_auth_headers):
+        assert _listing_figures(db, client, admin_auth_headers) == (None, None, None)
+
+    def test_without_ver_costos_the_total_gauss_stays(self, db, client, admin_auth_headers):
+        assert _order(_listing(db, client, admin_auth_headers), ORDER)["total_gauss"] == pytest.approx(2132.23)
+
+    def test_with_ver_costos_they_are_present(self, db, client, admin_auth_headers, rol_admin, grant_permiso):
+        grant_permiso(rol_admin, "productos.ver_costos")
+
+        assert _listing_figures(db, client, admin_auth_headers) == (
+            pytest.approx(2012.50),
+            pytest.approx(106.61),
+            pytest.approx(2012.50),
+        )
+
+
+def _pack(client, headers) -> dict:
+    response = client.get(f"/api/ml-ventas-ops/packs/{PACK}", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.usefixtures("venta")
+class TestPack:
+    def test_without_ver_costos_the_cost_and_the_markup_are_null(self, client, admin_auth_headers):
+        body = _pack(client, admin_auth_headers)
+
+        assert (body["costo_mercaderia"], body["markup"]) == (None, None)
+        assert body["total_gauss"] == pytest.approx(2132.23)
+
+    def test_with_ver_costos_they_are_present(self, client, admin_auth_headers, rol_admin, grant_permiso):
+        grant_permiso(rol_admin, "productos.ver_costos")
+
+        body = _pack(client, admin_auth_headers)
+
+        assert (body["costo_mercaderia"], body["markup"]) == (pytest.approx(2012.50), pytest.approx(106.61))
+
+
+def _kpis(client, headers) -> dict:
+    response = client.get("/api/ml-ventas-ops/sales/kpis", params=ALL_ON, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.usefixtures("venta")
+class TestKpis:
+    def test_without_ver_costos_the_weighted_markup_is_null(self, client, admin_auth_headers):
+        assert _kpis(client, admin_auth_headers)["markup_weighted_pct"] is None
+
+    def test_with_ver_costos_the_weighted_markup_is_present(self, client, admin_auth_headers, rol_admin, grant_permiso):
+        grant_permiso(rol_admin, "productos.ver_costos")
+
+        assert _kpis(client, admin_auth_headers)["markup_weighted_pct"] is not None
