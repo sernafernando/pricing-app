@@ -258,3 +258,17 @@ def test_the_sanitizer_tolerates_a_body_without_product_facets() -> None:
     body = json.loads(ml_metricas._tp_solo_response(_NoProductFacets()).body)
 
     assert body == {"facets": {"stores": {"2645": 1}}}
+
+
+def test_the_find_of_a_tp_only_user_sees_only_the_tp_rows_at_their_board_positions(
+    client, admin_auth_headers, tp_solo
+) -> None:
+    """buscar-en-tabla: same rows, same order as the TP-only board; a Gauss-only publication is never matched."""
+    rows = _get(client, admin_auth_headers)["rows"]
+    keys = [row["key"] for row in rows]
+    assert set(keys) == {"11", "12"}
+
+    body = _get(client, admin_auth_headers, "/find", find="tp-link")
+    assert body["matches"] == [{"index": i, "key": key} for i, key in enumerate(keys)]
+    # MLA1 is product 11's Gauss publication: outside the TP group, so it finds nothing.
+    assert _get(client, admin_auth_headers, "/find", find="MLA1") == {"total": 0, "matches": []}
