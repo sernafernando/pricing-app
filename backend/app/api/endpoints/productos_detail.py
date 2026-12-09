@@ -148,7 +148,7 @@ def obtener_detalle_producto(
         comision_clasica = obtener_comision_base(db, 1, grupo_id) if grupo_id else None
         # Costo de envío — resolved from mlwebhook DB (falls back to ERP on any error)
         costo_envio = resolver_costo_envio(db, producto)
-        # The costo SI beside the list cost (display only), hidden exactly where `costo` is.
+        # The costo SI beside the list cost (display only): with `ver_info_pricing`, whether or not `ver_costos`.
         costo_si = costo_si_columna.payload(costo_si_lote.actuales(db, [item_id], tipo_cambio=tipo_cambio).get(item_id))
 
         producto_out.update(

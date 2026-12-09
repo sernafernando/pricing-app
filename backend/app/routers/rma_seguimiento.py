@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.core.database import get_db
 from app.api.deps import get_current_user
-from app.api.endpoints.productos_export import _apply_search_filter
+from app.api.endpoints.productos_shared import aplicar_busqueda_productos
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.rma_caso import RmaCaso
@@ -621,7 +621,7 @@ class ProductoRmaResponse(BaseModel):
 
 @router.get("/productos/buscar", response_model=list[ProductoRmaResponse])
 def buscar_productos_rma(
-    search: str = Query(..., min_length=1, description="Mismos operadores que el listado de Productos"),
+    search: str = Query(..., min_length=1, description="Operadores del listado de Productos, salvo mla: y promo:"),
     limite: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -630,14 +630,15 @@ def buscar_productos_rma(
 
     `GET /productos` deja el costo de lista vacío sin `productos.ver_costos`, pero RMA lo usa para prellenar el precio
     de un item (owner: "RMA tiene que ver los costos"): esta búsqueda lo devuelve a quien tiene `rma.ver`, sin
-    calcular precios. Misma búsqueda que el listado (`_apply_search_filter`).
+    calcular precios. La búsqueda es la de los exports (`aplicar_busqueda_productos`): los operadores del listado salvo
+    `mla:` y `promo:`.
     """
     _check_permiso(db, current_user, "rma.ver")
 
     query = db.query(ProductoERP, ProductoPricing.precio_lista_ml).outerjoin(
         ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id
     )
-    filas = _apply_search_filter(query, search).order_by(ProductoERP.item_id).limit(limite).all()
+    filas = aplicar_busqueda_productos(query, search).order_by(ProductoERP.item_id).limit(limite).all()
     return [
         ProductoRmaResponse(
             item_id=producto.item_id,

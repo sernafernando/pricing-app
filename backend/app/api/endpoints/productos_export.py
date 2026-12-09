@@ -7,7 +7,7 @@ from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
-from app.api.endpoints.productos_shared import VER_COSTOS, validar_ingreso
+from app.api.endpoints.productos_shared import VER_COSTOS, aplicar_busqueda_productos, validar_ingreso
 from app.services.ingresos_stock import condicion_ingreso
 from app.services.costo_si import lote as costo_si_lote
 from app.services.producto_banlist_filtro import excluir_baneados
@@ -102,75 +102,6 @@ def _cargar_precios_mlwebhook(mla_ids: list[str]) -> dict[str, float]:
     except Exception as e:
         logger.warning("No se pudo consultar ml_previews para precios: %s", e)
     return result
-
-
-def _apply_search_filter(query, search: Optional[str]):
-    """Aplica filtro de búsqueda sobre ProductoERP (descripcion, marca, codigo).
-
-    Soporta los mismos operadores que el listado de productos:
-      - `*valor`       → termina en `valor`
-      - `valor*`       → comienza con `valor`
-      - `campo:valor`  → match sobre `ean`/`codigo`/`marca` (exacto) o `desc`/`descripcion` (normalizado)
-      - texto plano    → contiene (normalizado: sin guiones ni espacios, case-insensitive)
-
-    Retorna el query con el filtro aplicado, o el query original si `search` es vacío.
-    """
-    if not search:
-        return query
-
-    search_filter = None
-
-    if ":" in search and not search.startswith("*") and not search.endswith("*"):
-        parts = search.split(":", 1)
-        if len(parts) == 2:
-            field, value = parts[0].strip().lower(), parts[1].strip()
-            if field in ("ean", "codigo"):
-                search_filter = and_(
-                    ProductoERP.codigo.isnot(None),
-                    ProductoERP.codigo != "",
-                    func.upper(ProductoERP.codigo) == value.upper(),
-                )
-            elif field == "marca":
-                search_filter = and_(
-                    ProductoERP.marca.isnot(None),
-                    ProductoERP.marca != "",
-                    func.upper(ProductoERP.marca) == value.upper(),
-                )
-            elif field in ("desc", "descripcion"):
-                value_normalized = value.replace("-", "").replace(" ", "").upper()
-                search_filter = and_(
-                    ProductoERP.descripcion.isnot(None),
-                    func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                        f"%{value_normalized}%"
-                    ),
-                )
-    elif search.startswith("*") and not search.endswith("*"):
-        value = search[1:].upper()
-        search_filter = or_(
-            and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"%{value}")),
-            and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"%{value}")),
-            and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"%{value}")),
-        )
-    elif search.endswith("*") and not search.startswith("*"):
-        value = search[:-1].upper()
-        search_filter = or_(
-            and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"{value}%")),
-            and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"{value}%")),
-            and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"{value}%")),
-        )
-    else:
-        search_normalized = search.replace("-", "").replace(" ", "").upper()
-        search_filter = or_(
-            func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                f"%{search_normalized}%"
-            ),
-            func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(f"%{search_normalized}%"),
-            func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
-        )
-
-    if search_filter is not None:
-        query = query.filter(search_filter)
-    return query
 
 
 def _resolve_and_fold_mlas(query, db: Session, resolver, log_context: str):
@@ -412,7 +343,7 @@ def exportar_rebate(
     if request.filtros:
         filtros = request.filtros
 
-        query = _apply_search_filter(query, filtros.get("search"))
+        query = aplicar_busqueda_productos(query, filtros.get("search"))
 
         if filtros.get("con_stock") is not None:
             query = query.filter(ProductoERP.stock > 0 if filtros["con_stock"] else ProductoERP.stock == 0)
@@ -1028,7 +959,7 @@ def exportar_web_transferencia(
             )
 
     # Aplicar filtros básicos
-    query = _apply_search_filter(query, search)
+    query = aplicar_busqueda_productos(query, search)
 
     if con_stock:
         query = query.filter(ProductoERP.stock > 0)
@@ -1458,7 +1389,7 @@ def exportar_clasica(
             )
 
     # Aplicar filtros básicos (con soporte para operadores *, +, :)
-    query = _apply_search_filter(query, search)
+    query = aplicar_busqueda_productos(query, search)
 
     if con_stock:
         query = query.filter(ProductoERP.stock > 0)
@@ -2020,7 +1951,7 @@ def exportar_vista_actual(
             audit_usuarios = audit_tipos_accion = audit_fecha_desde = audit_fecha_hasta = None
 
         # Aplicar todos los filtros (reutilizar la lógica del endpoint obtener_productos)
-        query = _apply_search_filter(query, search)
+        query = aplicar_busqueda_productos(query, search)
 
         if con_stock is not None:
             query = query.filter(ProductoERP.stock > 0 if con_stock else ProductoERP.stock == 0)
@@ -2414,7 +2345,7 @@ def exportar_lista_gremio(
         query = join_color_layer(query, layer_activo)
 
         # Aplicar filtros
-        query = _apply_search_filter(query, search)
+        query = aplicar_busqueda_productos(query, search)
 
         if con_stock is not None:
             query = query.filter(ProductoERP.stock > 0 if con_stock else ProductoERP.stock == 0)
@@ -2620,7 +2551,7 @@ def exportar_lista_sugerido(
         query = join_color_layer(query, layer_activo)
 
         # Aplicar filtros
-        query = _apply_search_filter(query, search)
+        query = aplicar_busqueda_productos(query, search)
 
         if con_stock is not None:
             query = query.filter(ProductoERP.stock > 0 if con_stock else ProductoERP.stock == 0)
@@ -2823,7 +2754,7 @@ def exportar_lista_web_transferencia(
         query = join_color_layer(query, layer_activo)
 
         # Aplicar filtros
-        query = _apply_search_filter(query, search)
+        query = aplicar_busqueda_productos(query, search)
 
         if con_stock is not None:
             query = query.filter(ProductoERP.stock > 0 if con_stock else ProductoERP.stock == 0)
