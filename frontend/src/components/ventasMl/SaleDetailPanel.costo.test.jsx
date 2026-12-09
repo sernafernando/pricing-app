@@ -1,45 +1,35 @@
 /**
- * The sale's costs without `productos.ver_costos` (#2496): the endpoint sends the goods cost, each item's frozen
- * cost and the markup as null, and the panel shows them hidden (***), never as an unknown, "$undefined", NaN or 0.
+ * The order detail follows the server (#2496): for a list-cost sale and a user without `productos.ver_costos`, the
+ * server nulls the list cost, the goods cost, the markup and the Total Gauss and flags them `costo_oculto`; the
+ * panel shows those as "***" (never "$undefined", NaN, 0 or "unknown"). A costo SI item, or a costo SI sale, renders
+ * exactly as for a permitted user.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
-
-const permisos = { verCostos: true };
-vi.mock('../../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ tienePermiso: (codigo) => codigo === 'productos.ver_costos' && permisos.verCostos }),
-}));
-
 import SaleDetailPanel from './SaleDetailPanel';
 import api from '../../services/api';
 
-const item = (costo) => ({
-  item_id: 'MLA1',
-  title: 'Router',
+const item = (itemId, costo, { oculto = false, fuente = 'costo_si_pub' } = {}) => ({
+  item_id: itemId,
+  title: `Producto ${itemId}`,
   quantity: 2,
   conocido: true,
   moneda: 'USD',
   costo_origen: costo,
   tipo_cambio: 1000,
   costo_unitario_ars: costo === null ? null : costo * 1000,
-  fuente: 'costo_si_pub',
+  fuente,
+  costo_oculto: oculto,
 });
 
-const detail = ({ costo, markup }) => ({
+const detail = (cadena) => ({
   order: { order_id: 3001, pack_id: null },
   items: [],
   shipment: null,
   breakdown: { monto_operacion: 1000, neto: 800, incompleto: false, incomplete_reasons: [], lines: [] },
   iva_decomposicion: { neto_sin_iva: 661.16, componentes: [], razones: [], reconcilia: true },
-  total_gauss: 461.16,
-  cadena_total_gauss: {
-    total_gauss: 461.16,
-    lineas: [{ code: 'costo_mercaderia', monto: costo === null ? null : costo * 2000 }],
-    markup: markup,
-    provisional: false,
-    provisional_falta: null,
-    costo_mercaderia_items: [item(costo)],
-  },
+  total_gauss: cadena.total_gauss,
+  cadena_total_gauss: { provisional: false, provisional_falta: null, ...cadena },
 });
 
 function mockDetail(data) {
@@ -48,31 +38,46 @@ function mockDetail(data) {
 
 beforeEach(() => {
   api.get.mockReset();
-  permisos.verCostos = true;
 });
 
-describe('SaleDetailPanel, sale costs and productos.ver_costos', () => {
-  it('hides the goods cost, each item cost and the markup as *** without the permission', async () => {
-    permisos.verCostos = false;
-    mockDetail(detail({ costo: null, markup: null }));
+async function chain() {
+  render(<SaleDetailPanel orderId={3001} onClose={vi.fn()} />);
+  return screen.findByRole('region', { name: 'Total Gauss' });
+}
 
-    render(<SaleDetailPanel orderId={3001} onClose={vi.fn()} />);
-
-    const section = await screen.findByRole('region', { name: 'Total Gauss' });
-    expect(screen.getAllByText('***')).toHaveLength(3);
-    expect(section).toHaveTextContent('461,16');
-    expect(section).not.toHaveTextContent(/undefined|NaN|USD/);
-    expect(section).not.toHaveTextContent('Costo desconocido');
+describe('SaleDetailPanel and costo_oculto', () => {
+  it('hides a list-cost sale: the list item, the goods cost, the Total Gauss and the markup as ***', async () => {
+    mockDetail(
+      detail({
+        total_gauss: null,
+        markup: null,
+        lineas: [{ code: 'costo_mercaderia', monto: null }],
+        costo_oculto: true,
+        costo_mercaderia_items: [item('MLA1', null, { oculto: true, fuente: 'erp_sku' }), item('MLA2', 0.2)],
+      }),
+    );
+    const region = await chain();
+    // The list item, the goods-cost link, the Total Gauss and the markup.
+    expect(screen.getAllByText('***')).toHaveLength(4);
+    // MLA2 is costo SI: it stays.
+    expect(region).toHaveTextContent('USD 0,20 × 1.000,00 = $ 200,00');
+    expect(region).not.toHaveTextContent(/undefined|NaN|Costo desconocido|Sin costo de mercadería conocido/);
   });
 
-  it('shows the costs and the markup with the permission', async () => {
-    mockDetail(detail({ costo: 0.2, markup: 23.05 }));
-
-    render(<SaleDetailPanel orderId={3001} onClose={vi.fn()} />);
-
-    const section = await screen.findByRole('region', { name: 'Total Gauss' });
+  it('renders a costo SI sale exactly as for a permitted user', async () => {
+    mockDetail(
+      detail({
+        total_gauss: 461.16,
+        markup: 23.05,
+        lineas: [{ code: 'costo_mercaderia', monto: 400 }],
+        costo_oculto: false,
+        costo_mercaderia_items: [item('MLA2', 0.2)],
+      }),
+    );
+    const region = await chain();
     expect(screen.queryByText('***')).not.toBeInTheDocument();
-    expect(section).toHaveTextContent('USD 0,20 × 1.000,00 = $ 200,00');
-    expect(section).toHaveTextContent('23,05%');
+    expect(region).toHaveTextContent('USD 0,20 × 1.000,00 = $ 200,00');
+    expect(region).toHaveTextContent('461,16');
+    expect(region).toHaveTextContent('23,05%');
   });
 });

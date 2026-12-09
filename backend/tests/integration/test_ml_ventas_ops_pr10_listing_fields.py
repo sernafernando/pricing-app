@@ -600,8 +600,10 @@ class TestPR10DoesNotIntroduceNPlusOne:
         assert resp.status_code == 200
 
         # The page's frozen costs + (ODD `metricas-ml-filtros-dinamicos`) the
-        # product option lists' ONE set-based read of the scope's items.
-        assert counter.matching("ml_order_item_costos") <= 2
+        # product option lists' ONE set-based read of the scope's items + (a
+        # caller without `productos.ver_costos`) ONE page-wide read of which
+        # orders hold a list cost (`_ordenes_con_costo_lista`).
+        assert counter.matching("ml_order_item_costos") <= 3
         # read_stored_metrics + metrics_state_for_orders + (ODD
         # `ventas-ml-ui-pendiente` T5) the "Solo con alertas" counter, which
         # reads the stored metrics once per REQUEST through the group alert

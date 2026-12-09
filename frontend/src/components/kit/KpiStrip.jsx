@@ -1,5 +1,4 @@
 import { AlertTriangle } from 'lucide-react';
-import { usePermisos } from '../../contexts/PermisosContext';
 import { formatSignedMoney, markupTone, moneyTone } from '../../utils/ventasMlTone';
 import { formatInt, formatOtherCurrencies, formatPct } from './kpiFormat';
 import styles from './KpiStrip.module.css';
@@ -26,8 +25,6 @@ function formatMoneyARS(value) {
 }
 
 export default function KpiStrip({ kpi, loading, error }) {
-  // The weighted markup comes null without `productos.ver_costos` (#2496): shown hidden, never as unknown.
-  const markupOculto = !usePermisos().tienePermiso('productos.ver_costos');
   if (loading) {
     return (
       <div className={styles.strip} role="region" aria-label="Métricas principales">
@@ -122,9 +119,15 @@ export default function KpiStrip({ kpi, loading, error }) {
 
         <div className={styles.card}>
           <span className={styles.label}>Total Gauss</span>
-          <div className={`${styles.value} ${styles[`money_${moneyTone(kpi.total_gauss_sum)}`] || ''}`.trim()}>
-            {formatMoneyARS(kpi.total_gauss_sum)}
-          </div>
+          {/* A set with a LIST-cost sale, for a user without `productos.ver_costos` (#2496): the server nulls the
+              Total Gauss and the weighted markup and says so with `costo_oculto` -- hidden, never unknown or 0. */}
+          {kpi.costo_oculto ? (
+            <div className={styles.value}>***</div>
+          ) : (
+            <div className={`${styles.value} ${styles[`money_${moneyTone(kpi.total_gauss_sum)}`] || ''}`.trim()}>
+              {formatMoneyARS(kpi.total_gauss_sum)}
+            </div>
+          )}
           <div className={styles.sub}>
             {kpi.total_gauss_provisional_count > 0
               ? `${formatInt(kpi.total_gauss_provisional_count)} provisorios`
@@ -136,7 +139,7 @@ export default function KpiStrip({ kpi, loading, error }) {
           <span className={styles.label}>Markup promedio</span>
           {/* Unknown stays a plain dash: a coloured chip would read as a
               judgement on a number that does not exist. */}
-          {markupOculto ? (
+          {kpi.costo_oculto ? (
             <div className={styles.value}>***</div>
           ) : markupTone(kpi.markup_weighted_pct) === null ? (
             <div className={styles.value}>{formatPct(kpi.markup_weighted_pct)}</div>

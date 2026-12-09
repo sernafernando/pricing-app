@@ -31,12 +31,12 @@ import logging
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, computed_field, create_model
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Query as SAQuery
 from sqlalchemy.orm import Session
 
@@ -103,6 +103,11 @@ from app.services.ml_ventas_desglose.deducciones import CostoItemDetalle, resolv
 from app.services.ml_ventas_desglose.pack_aggregation import aggregate_pack_metrics, sum_all_or_nothing
 from app.services.ml_ventas_desglose.iva import descomponer_neto
 from app.models.ml_order_item_costo import MlOrderItemCosto
+from app.services.ml_orders_ingestion.recongelar_costo_si import (
+    FUENTE_COSTO_SI_COMBO,
+    FUENTE_COSTO_SI_PUB,
+    FUENTE_COSTO_SI_SKU,
+)
 from app.models.ml_group_metrics import MlGroupMetrics
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.producto import ProductoERP
@@ -138,14 +143,40 @@ def require_permission(permission: str):
     return _check_permission
 
 
-# The cost frozen on a sale (`ml_order_item_costos`: costo SI on the sale date when the product has one, else the ERP
-# list cost) and every figure derived from it (the order's goods cost and its markup) only with this permission
-# (#2496, #2519: the same code `productos_listing.VER_COSTOS` checks).
+# Cost security (#2496, #2519; owner 09/12: "los vendedores deben ver el costo SI, ya te lo dije"). The cost frozen on
+# a sale (`ml_order_item_costos`) is costo SI on the sale date when the product has one, else the ERP list cost. A
+# costo SI item stays visible to every `ml_ops.ver` user; a LIST-cost item (any other `fuente`: `erp_publicacion`,
+# `erp_sku`, `combo`, `hist_publicacion`, `hist_sku`, `hist_combo`, or a value unknown here) is shown only with this
+# permission -- the same code `productos_listing.VER_COSTOS` checks.
 VER_COSTOS = "productos.ver_costos"
+FUENTES_COSTO_SI = frozenset({FUENTE_COSTO_SI_PUB, FUENTE_COSTO_SI_SKU, FUENTE_COSTO_SI_COMBO})
 
 
 def _ve_costos(db: Session, current_user: Usuario) -> bool:
     return PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
+
+
+def _costo_lista(fuente: Optional[str]) -> bool:
+    """A frozen cost that is NOT costo SI: an unknown `fuente` counts as list cost."""
+    return fuente not in FUENTES_COSTO_SI
+
+
+def _item_oculto(detalle: CostoItemDetalle) -> bool:
+    """A known list-cost item: hidden without `VER_COSTOS`. An item with no frozen cost has nothing to hide."""
+    return detalle.conocido and _costo_lista(detalle.fuente)
+
+
+def _ordenes_con_costo_lista(db: Session, order_ids: Sequence[int]) -> Set[int]:
+    """The orders with at least one list-cost item: without `VER_COSTOS`, their goods cost, markup and Total Gauss
+    are hidden -- any of them, beside the rest of the sale, gives the list cost away."""
+    if not order_ids:
+        return set()
+    rows = (
+        db.query(MlOrderItemCosto.order_id)
+        .filter(MlOrderItemCosto.order_id.in_(order_ids), MlOrderItemCosto.fuente.notin_(FUENTES_COSTO_SI))
+        .distinct()
+    )
+    return {row.order_id for row in rows}
 
 
 def _require_flag_enabled() -> None:
@@ -581,6 +612,9 @@ class ItemCostoLineSummary(BaseModel):
     costo_unitario_ars: Optional[float] = None
     fuente: Optional[str] = None
     costo_fecha: Optional[date] = None
+    # A list-cost item for a caller without `productos.ver_costos`: `costo_origen`/`costo_unitario_ars` are null
+    # because they are HIDDEN (render "***"), not unknown.
+    costo_oculto: bool = False
 
     @classmethod
     def from_domain(cls, detalle) -> "ItemCostoLineSummary":
@@ -630,6 +664,9 @@ class CadenaTotalGaussSummary(BaseModel):
     provisional: bool = False
     provisional_falta: Optional[str] = None
     costo_mercaderia_items: List[ItemCostoLineSummary] = Field(default_factory=list)
+    # The sale has a list-cost item and the caller lacks `productos.ver_costos`: the `costo_mercaderia` link,
+    # `markup` and `total_gauss` are null because they are HIDDEN (render "***"), not unknown.
+    costo_oculto: bool = False
 
     @classmethod
     def from_stored(
@@ -722,6 +759,9 @@ class PackOperationSummary(BaseModel):
     costo_mercaderia: Optional[float] = None
     markup: Optional[float] = None
     member_order_ids: List[int]
+    # A member has a list-cost item and the caller lacks `productos.ver_costos`: `total_gauss`, `costo_mercaderia`
+    # and `markup` are HIDDEN (render "***"), not unknown.
+    costo_oculto: bool = False
 
 
 class SaleListItem(BaseModel):
@@ -826,6 +866,9 @@ class SaleListItem(BaseModel):
     # read from the same stored `ml_order_metrics` row as `total_gauss`.
     costo_mercaderia: Optional[float] = None
     neto_sin_iva: Optional[float] = None
+    # The order has a list-cost item and the caller lacks `productos.ver_costos`: `total_gauss`,
+    # `costo_mercaderia` and `markup` are HIDDEN (render "***"), not unknown.
+    costo_oculto: bool = False
 
 
 class SaleGroup(BaseModel):
@@ -889,6 +932,9 @@ class SaleGroup(BaseModel):
     # Métricas audit B9: the members' sums, all-or-nothing like `total_gauss` / `neto`.
     costo_mercaderia: Optional[float] = None
     neto_sin_iva: Optional[float] = None
+    # A member has a list-cost item and the caller lacks `productos.ver_costos`: `total_gauss` and
+    # `costo_mercaderia` are HIDDEN (render "***"), not unknown.
+    costo_oculto: bool = False
 
 
 class SaleFacetCounts(BaseModel):
@@ -1398,18 +1444,25 @@ def listar_ventas(
     if tp_solo:
         return _tp_json(response)
     if not _ve_costos(db, current_user):
-        _listado_sin_costos(response)
+        _listado_sin_costos(db, response)
     return response
 
 
-def _listado_sin_costos(response: "SaleListResponse") -> None:
-    """Blank the listing's cost figures for a caller without `VER_COSTOS`: each order's goods cost and markup, and
-    each row's summed goods cost."""
+def _listado_sin_costos(db: Session, response: "SaleListResponse") -> None:
+    """For a caller without `VER_COSTOS`, hide the figures of every order with a list-cost item
+    (`_ordenes_con_costo_lista`): its goods cost, its markup and its Total Gauss (beside its neto sin IVA, the
+    Total Gauss gives the cost back), and the same sums of every row holding one. A costo SI order stays as is."""
+    ocultas = _ordenes_con_costo_lista(db, [o.order_id for g in response.sales for o in g.orders])
     for group in response.sales:
-        group.costo_mercaderia = None
         for order in group.orders:
-            order.costo_mercaderia = None
-            order.markup = None
+            if order.order_id in ocultas:
+                order.costo_mercaderia = None
+                order.markup = None
+                order.total_gauss = None
+                order.costo_oculto = True
+                group.costo_mercaderia = None
+                group.total_gauss = None
+                group.costo_oculto = True
 
 
 def _sales_page(
@@ -2032,16 +2085,19 @@ def _csv_order_row(
     one per item, an unknown one included, ordered by item row id exactly like
     `order.items` (`_items_by_order`), so the per-item cells line up with
     `producto`. An item without a cost is a blank cell, never zero.
-    `ver_costos=False` (no `VER_COSTOS`): `markup_pct`, `costo_unitario` and
-    `costo_total` are empty cells; the columns stay, so the layout never moves."""
+    `ver_costos=False` (no `VER_COSTOS`): a list-cost item's `costo_unitario` is an
+    empty cell, and the order's `total_gauss`/`markup_pct`/`costo_total` arrive
+    already blanked by `_listado_sin_costos`; the columns stay, so the layout never moves."""
     return _csv_sale_cells(order, accreditation_date) + [
         _csv_money(order.total_gauss),
-        _csv_money(order.markup) if ver_costos else "",
+        _csv_money(order.markup),
         "si" if order.total_gauss_provisional else "no",
         order.metrics_state or "",
         order.alert_level,
-        _CSV_ITEM_SEPARATOR.join(_csv_money(_float(c.costo_unitario_ars)) for c in costos) if ver_costos else "",
-        _csv_money(order.costo_mercaderia) if ver_costos else "",
+        _CSV_ITEM_SEPARATOR.join(
+            "" if not ver_costos and _item_oculto(c) else _csv_money(_float(c.costo_unitario_ars)) for c in costos
+        ),
+        _csv_money(order.costo_mercaderia),
         _csv_money(order.neto_sin_iva),
         _csv_money(order.bonificacion_envio),
         _CSV_ITEM_SEPARATOR.join(
@@ -2140,7 +2196,9 @@ def exportar_ventas(
         # a pack's day is its LAST member's (MAX), repeated on each of its rows.
         order_ids = [o.order_id for g in response.sales for o in g.orders]
         per_order = member_accreditation_dates(page_db, order_ids)
-        costos = resolve_costo_mercaderia_detalle(page_db, order_ids) if ver_costos and not tp_solo else {}
+        costos = {} if tp_solo else resolve_costo_mercaderia_detalle(page_db, order_ids)
+        if not tp_solo and not ver_costos:
+            _listado_sin_costos(page_db, response)
         for group in response.sales:
             dates = [per_order[o.order_id] for o in group.orders if o.order_id in per_order]
             day = max(dates) if dates else None
@@ -2231,7 +2289,8 @@ class SalesKpiResponse(BaseModel):
     gross_billed_other: Dict[str, float]
     neto_sum: float
     neto_unknown_count: int
-    total_gauss_sum: float
+    # `None` only when `costo_oculto` (below): never a fabricated zero.
+    total_gauss_sum: Optional[float]
     total_gauss_ok_count: int
     total_gauss_provisional_count: int
     total_gauss_unresolved_count: int
@@ -2259,6 +2318,10 @@ class SalesKpiResponse(BaseModel):
     # confirm what was ACTUALLY applied (K2: this may differ from the raw
     # request params when an explicit facet overrode its switch).
     effective_switches: Dict[str, bool]
+    # Some order of the set has a list-cost item and the caller lacks `productos.ver_costos`: `total_gauss_sum` and
+    # `markup_weighted_pct` are HIDDEN (render "***"), not unknown -- a filter down to one sale would otherwise give
+    # its Total Gauss, and with its neto, its list cost.
+    costo_oculto: bool = False
 
 
 def _toggle_excluded_counts(db: Session, f: SalesFilter) -> SalesKpiExcludedByToggle:
@@ -2718,10 +2781,33 @@ def sales_kpis(
     )
     if tp_solo:
         return _tp_json(_tp_kpis(db, scope, members_base, response))
-    if not _ve_costos(db, current_user):
-        # Total Gauss over the summed cost: with `total_gauss_sum` beside it, it gives that cost away.
+    if not _ve_costos(db, current_user) and _alcance_con_costo_lista(db, scope, members_base):
+        # Nulled, not recomputed over the costo SI orders only: a recompute would need a second aggregation over a
+        # different set, and the cards beside it (counts, neto) would then describe a set the two figures do not.
+        response.total_gauss_sum = None
         response.markup_weighted_pct = None
+        response.costo_oculto = True
     return response
+
+
+def _alcance_con_costo_lista(db: Session, scope: Any, members_base: SAQuery) -> bool:
+    """Whether any order of the KPI set (every member of every group `scope.listing_query` selects, the same set
+    `aggregate_order_metrics` sums) has a list-cost item. One query."""
+    grupos = scope.listing_query.with_entities(scope.group_key.label("group_key")).distinct().subquery()
+    ordenes = (
+        members_base.with_entities(MlOrdersOps.order_id)
+        .filter(scope.group_key.in_(select(grupos.c.group_key)))
+        .subquery()
+    )
+    return (
+        db.query(MlOrderItemCosto.order_id)
+        .filter(
+            MlOrderItemCosto.order_id.in_(select(ordenes.c.order_id)),
+            MlOrderItemCosto.fuente.notin_(FUENTES_COSTO_SI),
+        )
+        .first()
+        is not None
+    )
 
 
 @router.get("/orders/{order_id}", response_model=SaleCentricOperation)
@@ -2864,20 +2950,33 @@ def obtener_operacion(
     if tp_solo:
         return _tp_json(_tp_operation(db, response))
     if not _ve_costos(db, current_user):
-        _sin_costos(response.cadena_total_gauss)
+        _sin_costos(response)
     return response
 
 
-def _sin_costos(cadena: CadenaTotalGaussSummary) -> None:
-    """Blank the sale's cost figures for a caller without `VER_COSTOS`: each item's frozen cost, the goods-cost link
-    of the chain and the markup over it. The rest stays (quantities, `conocido`, `fuente`, the exchange rate)."""
+def _sin_costos(response: SaleCentricOperation) -> None:
+    """For a caller without `VER_COSTOS`, hide the sale's LIST cost (a costo SI sale is left as is).
+
+    Each list-cost item loses `costo_origen`/`costo_unitario_ars` (a costo SI item keeps them). If any item is a
+    list cost, the chain `neto_sin_iva - costo_mercaderia - envio_flex - varios = total_gauss` must not be solvable
+    for the cost: `neto_sin_iva`, `envio_flex` and `varios` are not cost figures and stay, so the goods-cost link,
+    the Total Gauss (the chain's and the top-level one) and the markup (`total_gauss / costo`) are all hidden.
+    With two unknowns left (cost and Total Gauss) the chain no longer gives the cost back."""
+    cadena = response.cadena_total_gauss
     for item in cadena.costo_mercaderia_items:
-        item.costo_origen = None
-        item.costo_unitario_ars = None
+        if item.conocido and _costo_lista(item.fuente):
+            item.costo_origen = None
+            item.costo_unitario_ars = None
+            item.costo_oculto = True
+    if not any(item.costo_oculto for item in cadena.costo_mercaderia_items):
+        return
     for linea in cadena.lineas:
         if linea.code == "costo_mercaderia":
             linea.monto = None
     cadena.markup = None
+    cadena.total_gauss = None
+    cadena.costo_oculto = True
+    response.total_gauss = None
 
 
 def _con_importe_fuera_del_pago(resumen: OperationBreakdownSummary, descomposicion) -> OperationBreakdownSummary:
@@ -2996,9 +3095,12 @@ def obtener_pack(
     )
     if tp_solo:
         return _tp_json(_tp_pack(db, response))
-    if not _ve_costos(db, current_user):
+    if not _ve_costos(db, current_user) and _ordenes_con_costo_lista(db, member_order_ids):
+        # A member's list cost is inside the pack's cost; beside the members' neto, the Total Gauss gives it back.
         response.costo_mercaderia = None
         response.markup = None
+        response.total_gauss = None
+        response.costo_oculto = True
     return response
 
 

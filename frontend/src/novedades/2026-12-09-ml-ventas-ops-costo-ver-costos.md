@@ -1,12 +1,13 @@
-# Ventas ML: el costo de la venta solo con el permiso Ver costos
+# Ventas ML: el costo de lista solo con el permiso Ver costos
 
 Área: Ventas ML
 
-**Resumen ejecutivo:** en Ventas ML, el costo de mercadería de las ventas, el costo de cada producto y el markup ahora solo se ven con el permiso **Ver costos**: en la tabla, en el panel de la venta, en el del pack, en la tarjeta Markup promedio y en el CSV exportado. El Total Gauss y el resto de la venta se siguen viendo igual.
+**Resumen ejecutivo:** en Ventas ML, las ventas costeadas a **costo SI** se siguen viendo completas para todos, vendedores incluidos. En las ventas que tienen algún producto con el costo de lista del ERP, ese costo, el costo de mercadería, el markup y el Total Gauss ahora solo se ven con el permiso **Ver costos**.
 
 ## Cómo se usa
 
-- Sin el permiso **Ver costos**, en el panel de una venta el **Costo de mercadería**, el costo de cada producto y el **Markup** muestran «***»; lo mismo el **Markup** del panel de un pack y la tarjeta **Markup promedio**.
-- En la tabla, debajo del Total Gauss ya no aparecen el markup ni el costo sin ese permiso.
-- En **Exportar CSV**, las columnas costo_unitario, costo_total y markup_pct quedan vacías sin ese permiso; las columnas siguen en su lugar.
-- Si necesitás ver el costo de las ventas, pedile a un administrador el permiso **Ver costos**.
+- Una venta a costo SI se ve igual que siempre: costo, markup y Total Gauss.
+- Sin el permiso **Ver costos**, en una venta con costo de lista (**ERP** o **Histórico** en el detalle del costo) aparecen como «***» el costo de ese producto, el costo de mercadería, el markup y el Total Gauss: en la tabla, en el panel de la venta y en el del pack. El Total Gauss también se oculta porque, junto con el neto, dejaría calcular el costo.
+- Si lo filtrado incluye alguna venta con costo de lista, las tarjetas **Total Gauss** y **Markup promedio** muestran «***».
+- En **Exportar CSV**, en esas ventas quedan vacías las celdas de costo_unitario del producto con costo de lista y las de costo_total, markup_pct y total_gauss; las columnas siguen en su lugar.
+- Si necesitás ver el costo de lista, pedile a un administrador el permiso **Ver costos**.

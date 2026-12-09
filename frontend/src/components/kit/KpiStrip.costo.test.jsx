@@ -1,18 +1,13 @@
 /**
- * The weighted markup without `productos.ver_costos` (#2496): `GET /sales/kpis` sends it null, and the strip shows
- * it hidden (***), never as an unknown "—" or a 0%.
+ * The strip follows the server (#2496): when `GET /sales/kpis` flags `costo_oculto` (the set holds a list-cost sale,
+ * user without `productos.ver_costos`), Total Gauss and Markup promedio show "***", never "—" or 0. Otherwise (a
+ * costo SI set, or a permitted user) they render as usual.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-
-const permisos = { verCostos: true };
-vi.mock('../../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ tienePermiso: (codigo) => codigo === 'productos.ver_costos' && permisos.verCostos }),
-}));
-
 import KpiStrip from './KpiStrip';
 
-const kpi = (markup) => ({
+const kpi = (over) => ({
   groups_count: 1,
   orders_count: 1,
   gross_billed_ars: 1000,
@@ -23,7 +18,7 @@ const kpi = (markup) => ({
   total_gauss_ok_count: 1,
   total_gauss_provisional_count: 0,
   total_gauss_unresolved_count: 0,
-  markup_weighted_pct: markup,
+  markup_weighted_pct: 26.3,
   recalculating_count: 0,
   pending_count: 0,
   failed_count: 0,
@@ -33,22 +28,24 @@ const kpi = (markup) => ({
   worker_alive: true,
   excluded_by_toggle: { a_revisar: 0, en_disputa: 0, mixta: 0, provisorio: 0 },
   effective_switches: {},
+  costo_oculto: false,
+  ...over,
 });
 
-beforeEach(() => {
-  permisos.verCostos = true;
-});
+const card = (label) => screen.getByText(label).parentElement;
 
-describe('KpiStrip, weighted markup and productos.ver_costos', () => {
-  it('hides the weighted markup as *** without the permission', () => {
-    permisos.verCostos = false;
-    render(<KpiStrip kpi={kpi(null)} loading={false} error={null} />);
-    expect(screen.getByText('Markup promedio').parentElement).toHaveTextContent('***');
+describe('KpiStrip and costo_oculto', () => {
+  it('shows *** for Total Gauss and Markup promedio when the server hid them', () => {
+    render(<KpiStrip kpi={kpi({ total_gauss_sum: null, markup_weighted_pct: null, costo_oculto: true })} loading={false} error={null} />);
+    expect(card('Total Gauss')).toHaveTextContent('***');
+    expect(card('Markup promedio')).toHaveTextContent('***');
+    expect(card('Total Gauss')).not.toHaveTextContent('0,00');
   });
 
-  it('shows the weighted markup with the permission', () => {
-    render(<KpiStrip kpi={kpi(26.3)} loading={false} error={null} />);
-    expect(screen.getByText('Markup promedio').parentElement).toHaveTextContent('26,3');
+  it('renders both as usual when the server did not hide them', () => {
+    render(<KpiStrip kpi={kpi({})} loading={false} error={null} />);
+    expect(card('Total Gauss')).toHaveTextContent('400,00');
+    expect(card('Markup promedio')).toHaveTextContent('26,3');
     expect(screen.queryByText('***')).not.toBeInTheDocument();
   });
 });

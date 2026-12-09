@@ -47,7 +47,6 @@
 import { useEffect, useCallback, useState, useRef } from 'react';
 import { X, TriangleAlert, ExternalLink, RefreshCw, ReceiptText } from 'lucide-react';
 import api from '../../services/api';
-import { usePermisos } from '../../contexts/PermisosContext';
 import CopyButton from './CopyButton';
 import StatusPill from './StatusPill';
 import SaleContextSections, { ProductSection } from './SaleContextSections';
@@ -113,22 +112,16 @@ const DEDUCCION_LABELS = {
 function chainFrom(data) {
   const tp = data.cadena_total_tp;
   if (tp) {
-    return {
-      ...tp,
-      total: tp.total_tp ?? null,
-      markup: tp.markup_tp ?? null,
-      label: 'Total TP',
-      markupLabel: 'Markup TP',
-      esTp: true,
-    };
+    return { ...tp, total: tp.total_tp ?? null, markup: tp.markup_tp ?? null, label: 'Total TP', markupLabel: 'Markup TP' };
   }
   const gauss = data.cadena_total_gauss;
   if (!gauss) return null;
-  return { ...gauss, total: gauss.total_gauss, label: 'Total Gauss', markupLabel: 'Markup', esTp: false };
+  return { ...gauss, total: gauss.total_gauss, label: 'Total Gauss', markupLabel: 'Markup' };
 }
 
-// The sale's goods cost, its per-item frozen costs and the markup over them come null from the endpoint without
-// `productos.ver_costos` (#2496): shown hidden, never as an unknown or a zero.
+// A LIST-cost sale for a user without `productos.ver_costos` (#2496): the server nulls its list cost, the goods cost,
+// the markup and the Total Gauss and says so with `costo_oculto` (the chain's, and each item's). Only those render as
+// hidden; a costo SI sale renders as for anyone.
 const OCULTO = '***';
 
 function formatAlicuota(value) {
@@ -204,7 +197,6 @@ export default function SaleDetailPanel({
   onResynced,
   listOrder = null,
 }) {
-  const verCostos = usePermisos().tienePermiso('productos.ver_costos');
   const [breakdown, setBreakdown] = useState(null);
   // ml-ventas-modo-logistico PR6: the IVA split and the Total Gauss chain,
   // both from the SAME detail response. Kept separate from `breakdown`
@@ -316,8 +308,7 @@ export default function SaleDetailPanel({
   const lineasGauss = cadenaTotal?.lineas || [];
   const itemLines = breakdown?.item_lines || [];
   const costoItems = cadenaTotal?.costo_mercaderia_items || [];
-  // The TP chain carries its own TP cost, not this one: only the Gauss chain's costs are hidden.
-  const costosOcultos = !verCostos && cadenaTotal !== null && !cadenaTotal.esTp;
+  const costosOcultos = Boolean(cadenaTotal?.costo_oculto);
   const costoOculto = (linea) => costosOcultos && linea.code === 'costo_mercaderia';
   const mlUrl = mlSaleUrl({ orderId, packId: orderInfo?.pack_id });
 
@@ -644,7 +635,7 @@ export default function SaleDetailPanel({
                               replicated, which is why this panel exists. */}
                           {!item.conocido ? (
                             'Costo desconocido'
-                          ) : costosOcultos ? (
+                          ) : item.costo_oculto ? (
                             OCULTO
                           ) : (
                             <>
@@ -664,7 +655,12 @@ export default function SaleDetailPanel({
                   </ul>
                 )}
 
-                {cadenaTotal.total === null ? (
+                {costosOcultos ? (
+                  <div className={styles.total}>
+                    <span className={styles.totalLabel}>{cadenaTotal.label}</span>
+                    <span className={styles.totalMonto}>{OCULTO}</span>
+                  </div>
+                ) : cadenaTotal.total === null ? (
                   <div>
                     <div className={`${styles.total} ${styles.totalIncomplete}`}>
                       <span className={styles.totalLabel}>{cadenaTotal.label}</span>

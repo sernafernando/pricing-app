@@ -1170,12 +1170,14 @@ class TestTotalGaussInListing:
             )
         )
 
-    def test_stored_total_gauss_agrees_with_recomputed(self, db, client, admin_auth_headers, rol_admin):
+    def test_stored_total_gauss_agrees_with_recomputed(self, db, client, admin_auth_headers, rol_admin, grant_permiso):
         """Pins design D2: even when the LEGACY `MlOrdersOps.total_gauss`
         mirror is stored with a STALE, WRONG value, the listing shows the
         `ml_order_metrics` stored value (PR10.T7), never that legacy
         column."""
         _grant_ml_ops_ver(db, rol_admin)
+        # The frozen cost here is a list cost (`fuente="sku"`): its Total Gauss only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
         order_id = 90001
         when = datetime(2026, 9, 1, tzinfo=timezone.utc)
         _seed_order(db, order_id, date_created=when)
@@ -1372,12 +1374,16 @@ class TestDetailReadsStoredMetrics(TestTotalGaussInListing):
     knows when it cannot trust the invariant.
     """
 
-    def test_detail_never_recomputes_live_even_when_stored_disagrees(self, db, client, admin_auth_headers, rol_admin):
+    def test_detail_never_recomputes_live_even_when_stored_disagrees(
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
+    ):
         """A fully-costed order whose LIVE recompute would answer 90.00,
         but whose STORED row deliberately carries a different number --
         the response must show the STORED one (SM R5: 'none of them
         recompute Total Gauss/neto/markup live')."""
         _grant_ml_ops_ver(db, rol_admin)
+        # The frozen cost here is a list cost (`fuente="sku"`): its Total Gauss only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
         order_id = 90040
         _seed_order(db, order_id, date_created=datetime(2026, 9, 1, tzinfo=timezone.utc))
         _payment(db, order_id, order_id, status="approved", net_received_amount=Decimal("121.00"))

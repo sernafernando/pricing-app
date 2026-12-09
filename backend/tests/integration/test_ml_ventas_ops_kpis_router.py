@@ -324,8 +324,10 @@ class TestExcludedByToggleQueryShape:
         assert resp.status_code == 200
         # Bounded regardless of toggle state: order rows + metrics state +
         # stored metrics + worker heartbeat + ONE excluded-counts
-        # aggregate, never scaling with the number of OFF toggles.
-        assert counter.total <= 10, f"Too many queries ({counter.total}): suspected per-toggle scope re-run."
+        # aggregate + (a caller without `productos.ver_costos`) ONE whole-set
+        # list-cost check (`_alcance_con_costo_lista`), never scaling with the
+        # number of OFF toggles.
+        assert counter.total <= 11, f"Too many queries ({counter.total}): suspected per-toggle scope re-run."
 
 
 class TestWorkerAlive:

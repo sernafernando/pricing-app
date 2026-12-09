@@ -1,28 +1,24 @@
 /**
- * The pack's markup without `productos.ver_costos` (#2496): `GET /packs/{id}` sends it null, and the panel shows
- * it hidden (***), never as an unknown "—" or a 0%. The Total Gauss stays.
+ * The pack panel follows the server (#2496): a pack flagged `costo_oculto` (a list-cost member, user without
+ * `productos.ver_costos`) shows its Total Gauss and markup as "***"; a costo SI pack renders as usual.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
-
-const permisos = { verCostos: true };
-vi.mock('../../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ tienePermiso: (codigo) => codigo === 'productos.ver_costos' && permisos.verCostos }),
-}));
-
 import PackDetailPanel from './PackDetailPanel';
 import api from '../../services/api';
 
-const pack = (markup) => ({
+const pack = (over) => ({
   pack_id: 555,
   monto_operacion: 1000,
   item_lines: [],
   item_lines_reconcilia: true,
   item_lines_razon: null,
   total_gauss: 300,
-  costo_mercaderia: markup === null ? null : 150,
-  markup,
+  costo_mercaderia: 150,
+  markup: 100,
   member_order_ids: [111],
+  costo_oculto: false,
+  ...over,
 });
 
 function mockPack(data) {
@@ -31,24 +27,26 @@ function mockPack(data) {
 
 beforeEach(() => {
   api.get.mockReset();
-  permisos.verCostos = true;
 });
 
-describe('PackDetailPanel, markup and productos.ver_costos', () => {
-  it('hides the markup as *** without the permission, and the Total Gauss stays', async () => {
-    permisos.verCostos = false;
-    mockPack(pack(null));
-    render(<PackDetailPanel packId={555} onClose={vi.fn()} onSelectOrder={vi.fn()} />);
-    const section = await screen.findByRole('region', { name: 'Total Gauss del pack' });
-    expect(section).toHaveTextContent('***');
-    expect(section).toHaveTextContent('300,00');
+async function section() {
+  render(<PackDetailPanel packId={555} onClose={vi.fn()} onSelectOrder={vi.fn()} />);
+  return screen.findByRole('region', { name: 'Total Gauss del pack' });
+}
+
+describe('PackDetailPanel and costo_oculto', () => {
+  it('shows the Total Gauss and the markup as *** when the server hid them', async () => {
+    mockPack(pack({ total_gauss: null, costo_mercaderia: null, markup: null, costo_oculto: true }));
+    const region = await section();
+    expect(region.textContent.match(/\*\*\*/g)).toHaveLength(2);
+    expect(region).not.toHaveTextContent('—');
   });
 
-  it('shows the markup with the permission', async () => {
-    mockPack(pack(100));
-    render(<PackDetailPanel packId={555} onClose={vi.fn()} onSelectOrder={vi.fn()} />);
-    const section = await screen.findByRole('region', { name: 'Total Gauss del pack' });
-    expect(section).toHaveTextContent('100,00%');
-    expect(section).not.toHaveTextContent('***');
+  it('renders a costo SI pack as usual', async () => {
+    mockPack(pack({}));
+    const region = await section();
+    expect(region).toHaveTextContent('300,00');
+    expect(region).toHaveTextContent('100,00%');
+    expect(region).not.toHaveTextContent('***');
   });
 });
