@@ -1,0 +1,60 @@
+.vista {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.message {
+  margin: var(--space-4, 16px) 0;
+  color: var(--cf-text-secondary);
+}
+
+.totales {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2, 8px) var(--space-4, 16px);
+  color: var(--cf-text-primary);
+}
+
+.secondary {
+  color: var(--cf-text-tertiary);
+  font-size: var(--font-xs, 12px);
+}
+
+/* The brand's position before its name, like the "Clientes" ranking. */
+.marcaCelda {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  min-width: 0;
+}
+
+.puesto {
+  flex: none;
+  min-width: 2ch;
+  color: var(--cf-text-tertiary);
+  font-size: var(--font-xs, 12px);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.nombre {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Tighter inline padding and header tracking (this table only), so every column fits a 1440 screen with the sidebar
+   open, like the "Clientes" ranking. */
+.vista :global([data-table-shell-scroller]) th,
+.vista :global([data-table-shell-scroller]) td {
+  padding-left: var(--space-2, 8px);
+  padding-right: var(--space-2, 8px);
+}
+
+.vista :global([data-table-shell-scroller]) th {
+  letter-spacing: 0.02em;
+}
