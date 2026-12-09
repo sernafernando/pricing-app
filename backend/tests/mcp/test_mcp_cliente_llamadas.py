@@ -59,7 +59,8 @@ def test_with_the_permission_it_reads_the_customer_calls(mcp_client, mcp_user, r
 
 
 @pytest.mark.usefixtures("cliente_con_llamada")
-def test_a_pm_without_the_customer_in_scope_gets_no_calls(mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch):
+def test_a_user_without_brands_still_gets_the_calls(mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch):
+    """The Clientes view is por fuera's: the brand scope (ML's) never hides a customer's calls (owner 09/12)."""
     grant_permiso(rol_admin, "ventas_fuera.ver_metricas_pdf")
     grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
     monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [])
@@ -68,4 +69,4 @@ def test_a_pm_without_the_customer_in_scope_gets_no_calls(mcp_client, mcp_user, 
     result = call_tool(mcp_client, conn.headers, TOOL, ARGS)
 
     assert result["isError"] is False, tool_text(result)
-    assert json.loads(tool_text(result))["llamadas"] == []
+    assert [c["duracion_seg"] for c in json.loads(tool_text(result))["llamadas"]] == [125]

@@ -130,6 +130,9 @@ Volvió por un tiempo como **Reportes → Ventas por Fuera (anterior)** (`/dashb
 **Un comprobante que se borró o se rehizo en GBP, ¿sigue contando?**
 No. Cuando en GBP se borra un comprobante (por ejemplo, una factura A que se rehizo como B), nuestra copia queda guardada pero marcada como **borrada en GBP**: deja de contar en Ventas por Fuera (anterior), su Rentabilidad, la búsqueda de productos y los filtros, y tampoco aparece en Tienda Nube. Nunca se borra nada: si el comprobante vuelve a aparecer en GBP, se desmarca solo y vuelve a contar. La marca se pone en la sincronización con GBP de los últimos 7, 30 y 90 días, solo para días en los que GBP devolvió comprobantes; si en un mismo día faltaran más del 20 % de los comprobantes, no se marca nada ese día.
 
+**¿Necesito tener marcas asignadas para ver las ventas por fuera en Métricas?**
+No. Las marcas (como PM, o el permiso de ver todas las marcas) solo limitan las ventas de ML. Las ventas por fuera, también sus clientes y llamadas, se ven según los permisos de ventas por fuera.
+
 **¿Por qué veo solo mis ventas, o el aviso "Tu usuario no tiene un vendedor de GBP vinculado"?**
 Sin el permiso ventas_fuera.ver_todos_vendedores, cada usuario ve solo las ventas por fuera de su vendedor de GBP: en Métricas (Por fuera, Todo, Por vendedor y Clientes, y las llamadas y grabaciones de sus clientes), en Operaciones por fuera, en el dashboard de ventas por fuera (también la pestaña de rentabilidad), en el CSV y en el MCP, y el filtro de vendedor lo muestra solo a él. Ese vendedor se elige en **Admin > Usuarios**. Si no tiene uno vinculado, no ve ninguna venta por fuera y aparece ese aviso. El historial de cargas de PDF pide subir PDF o ver todos los vendedores.
 

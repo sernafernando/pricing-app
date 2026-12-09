@@ -1608,11 +1608,14 @@ class Board:
         if self.scope_pairs is not None:
             # Fail closed: an empty scope matches nothing, and a pair with no
             # product (NULL marca/categoría) never matches a scoped caller.
-            source = source.where(
+            en_marcas = (
                 tuple_(func.upper(P.marca), func.upper(P.categoria)).in_(self.scope_pairs)
                 if self.scope_pairs
                 else false()
             )
+            # The brand scope is ML's (owner 09/12: "los vendedores no debería necesitar el permiso de marca para ver
+            # métricas por fuera"): the fuera pairs are bounded by their seller scope (`fuera_scope`), never by brand.
+            source = source.where(en_marcas if self.canal == "ml" else or_(pairs.c.mla == fuera.FUERA_MLA, en_marcas))
         for dimension in dimensions:
             for target, onclause in dimension.joins:
                 source = source.outerjoin(target, onclause)
