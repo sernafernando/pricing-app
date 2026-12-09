@@ -3,6 +3,8 @@ import { MessageCircle } from 'lucide-react';
 import api from '../services/api';
 import { useDebounce } from '../hooks/useDebounce';
 import ChatLista from '../components/whatsappBandeja/ChatLista';
+import { columnasGrilla } from '../components/whatsappBandeja/secciones';
+import { useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
 import Conversacion from '../components/whatsappBandeja/Conversacion';
 import { motivo } from '../components/whatsappBandeja/formato';
 import styles from '../components/whatsappBandeja/WhatsappBandeja.module.css';
@@ -12,7 +14,8 @@ const POR_PAGINA = 50;
 /**
  * WhatsApp inbox (WAHA bandeja B3; owner L20-L21, artboard design/whatsapp-inbox/01): the stored chats the user may
  * read (`GET /whatsapp/chats`, `whatsapp.ver`, limited to his lines), the selected conversation and its customer panel
- * (B4). Replying from Pricing comes in B6, so the reply box is shown disabled.
+ * (B4). Replying from Pricing comes in B6, so the reply box is shown disabled. On a desktop screen the sections follow the
+ * order and widths saved for the user (owner 04/12); the phone layout does not change.
  */
 export default function WhatsappBandeja() {
   const [linea, setLinea] = useState(null);
@@ -28,6 +31,8 @@ export default function WhatsappBandeja() {
   const [refresco, setRefresco] = useState(0); // bumped after a change in the customer panel
 
   const consulta = useRef(0); // bumps on every new line / filter / search
+  const escritorio = useEscritorio();
+  const { secciones } = useSecciones(escritorio);
 
   useEffect(() => {
     let vigente = true;
@@ -67,8 +72,19 @@ export default function WhatsappBandeja() {
       .finally(() => pedido === consulta.current && setCargando(false));
   };
 
+  const estilo = escritorio
+    ? {
+        '--wa-columnas': columnasGrilla(secciones),
+        ...Object.fromEntries(secciones.orden.map((k, i) => [`--wa-orden-${k}`, String(i)])),
+      }
+    : undefined;
+
   return (
-    <div className={`${styles.pagina} ${elegido ? styles.conChat : ''}`}>
+    <div
+      data-secciones
+      className={`${styles.pagina} ${escritorio ? styles.ajustable : ''} ${elegido ? styles.conChat : ''}`}
+      style={estilo}
+    >
       <h1 className={styles.oculto}>WhatsApp</h1>
       <ChatLista
         lineas={lineas}

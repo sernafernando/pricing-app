@@ -16,7 +16,7 @@ Tienda: handoffs/tienda-a-pubml-plan.md P1).
   Deleting a preset nulls the layouts remembering it.
 
 Access to each view is its screen's: `PERMISOS_PUBLICACIONES_ML` for the Publicaciones ML views, `ml_metricas.ver` or
-`ventas_fuera.ver_metricas_pdf` for `metricas`, `productos.ver_tienda` for `tienda` (403); the `auditoria` view also needs
+`ventas_fuera.ver_metricas_pdf` for `metricas`, `productos.ver_tienda` for `tienda`, `whatsapp.ver` for `whatsapp` (the inbox's sections) (403); the `auditoria` view also needs
 `ml_publicaciones.ver_auditoria_stock`. Payloads are validated by `app.schemas.ml_publicaciones_presets`
 (422, nothing stored) and kept opaquely: the backend never interprets the saved filters.
 """
@@ -62,16 +62,25 @@ VISTA_TIENDA = "tienda"
 PERMISOS_TIENDA = ["productos.ver_tienda"]
 PERMISO_PRESETS_COMPARTIDOS_TIENDA = "tienda.presets_compartidos"
 
+# The WhatsApp inbox (`/whatsapp`): its sections' order and widths per user (owner 04/12). No shared presets are
+# offered there; `whatsapp.config` is the permission that would write them.
+VISTA_WHATSAPP = "whatsapp"
+PERMISOS_WHATSAPP = ["whatsapp.ver"]
+PERMISO_PRESETS_COMPARTIDOS_WHATSAPP = "whatsapp.config"
+
 # Each screen's views: the permissions that open them and the one that writes their shared presets. A view not
 # listed here is a Publicaciones ML one.
 _PANTALLAS = {
     VISTA_METRICAS: (PERMISOS_METRICAS_ML, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
+    VISTA_WHATSAPP: (PERMISOS_WHATSAPP, PERMISO_PRESETS_COMPARTIDOS_WHATSAPP),
 }
 _PUBLICACIONES_ML = (PERMISOS_PUBLICACIONES_ML, PERMISO_PRESETS_COMPARTIDOS)
 
 # Every endpoint needs one of the screens; each view then needs its own (`_check_vista`).
-screen_user = require_algun_permiso([*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML, *PERMISOS_TIENDA])
+screen_user = require_algun_permiso(
+    [*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML, *PERMISOS_TIENDA, *PERMISOS_WHATSAPP]
+)
 
 
 def _tiene(db: Session, user: Usuario, codigo: str) -> bool:

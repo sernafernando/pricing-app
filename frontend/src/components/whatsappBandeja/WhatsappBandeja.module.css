@@ -1,6 +1,7 @@
 /* WhatsApp inbox (artboard design/whatsapp-inbox/01): chat list + conversation, full height under the top bar. */
 
 .pagina {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(280px, 320px) minmax(0, 1fr) minmax(300px, 340px);
   /* Edge to edge: cancels AppLayout's .mainContent padding so the panes fill the viewport under the top bar. */
@@ -1141,4 +1142,24 @@
 
 .hoja[hidden] {
   display: none;
+}
+
+/* --- Sections the user orders and resizes (desktop only, owner 04/12) -------------------------------------- */
+
+@media (min-width: 1181px) {
+  .ajustable {
+    grid-template-columns: var(--wa-columnas, minmax(280px, 320px) minmax(0, 1fr) minmax(300px, 340px));
+  }
+
+  .ajustable .lista {
+    order: var(--wa-orden-lista, 0);
+  }
+
+  .ajustable .conversacion {
+    order: var(--wa-orden-conversacion, 1);
+  }
+
+  .ajustable .panel {
+    order: var(--wa-orden-panel, 2);
+  }
 }

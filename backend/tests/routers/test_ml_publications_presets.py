@@ -878,3 +878,63 @@ class TestTienda:
         nadie = tienda_cast["nadie"]
         assert client.get(f"{LAYOUTS}/tienda", headers=nadie).status_code == 403
         assert client.get(PRESETS, headers=nadie, params={"vista": "tienda"}).status_code == 403
+
+
+WHATSAPP_VER = "whatsapp.ver"
+# The inbox's sections (owner 04/12: "la vista de whatsapp tendría que poderse mover cada sección a gusto del que la
+# usa"): their order and the width in px of the chat list and the customer panel; the conversation takes the rest.
+WHATSAPP_COLUMNS = {
+    "visibility": {"lista": True, "conversacion": True, "panel": True},
+    "order": ["panel", "conversacion", "lista"],
+    "widths": {"lista": 360, "panel": 420},
+}
+
+
+@pytest.fixture()
+def whatsapp_cast(db, cast, rol_admin, grant_permiso):
+    """`wanda` reads the WhatsApp inbox only; the admin also has it."""
+    from app.models.rol import Rol
+
+    grant_permiso(rol_admin, WHATSAPP_VER)
+    rol = Rol(codigo="WVENTAS", nombre="Wventas", es_sistema=False, orden=91, activo=True)
+    db.add(rol)
+    db.flush()
+    grant_permiso(rol, WHATSAPP_VER)
+    wanda = _user(db, rol, "wanda")
+    db.commit()
+    return {**cast, "wanda": _headers(wanda), "wanda_id": wanda.id}
+
+
+class TestWhatsapp:
+    def test_an_inbox_user_saves_and_resets_the_sections_of_his_own_inbox(self, client, db, whatsapp_cast):
+        wanda = whatsapp_cast["wanda"]
+        assert client.get(f"{LAYOUTS}/whatsapp", headers=wanda).json() == {"columns": None, "preset_activo_id": None}
+        body = {"columns": WHATSAPP_COLUMNS, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/whatsapp", headers=wanda, json=body).status_code == 200
+        assert client.get(f"{LAYOUTS}/whatsapp", headers=wanda).json() == body
+        assert _layout(db, whatsapp_cast["wanda_id"], "whatsapp").column_layout == WHATSAPP_COLUMNS
+        # Each user keeps his own: the admin's inbox is untouched.
+        assert client.get(f"{LAYOUTS}/whatsapp", headers=whatsapp_cast["admin"]).json()["columns"] is None
+        reset = {"columns": None, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/whatsapp", headers=wanda, json=reset).status_code == 200
+        assert _layout(db, whatsapp_cast["wanda_id"], "whatsapp").column_layout is None
+
+    def test_whatsapp_and_the_other_screens_do_not_cross(self, client, db, whatsapp_cast):
+        wanda, ana, nadie = whatsapp_cast["wanda"], whatsapp_cast["ana"], whatsapp_cast["nadie"]
+        body = {"columns": WHATSAPP_COLUMNS, "preset_activo_id": None}
+        # An inbox-only user does not reach the other screens' views, nor writes presets of his own view's screen.
+        assert client.get(f"{LAYOUTS}/publicacion", headers=wanda).status_code == 403
+        assert client.get(f"{LAYOUTS}/tienda", headers=wanda).status_code == 403
+        assert client.get(f"{LAYOUTS}/metricas", headers=wanda).status_code == 403
+        assert _create(client, wanda, vista="whatsapp", compartido=True).status_code == 403
+        # Without whatsapp.ver nobody reaches the inbox's view.
+        assert client.put(f"{LAYOUTS}/whatsapp", headers=ana, json=body).status_code == 403
+        assert client.get(f"{LAYOUTS}/whatsapp", headers=nadie).status_code == 403
+        assert _count(db, MlPublicacionesLayout) == 0
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_a_section_width_out_of_range_is_refused_and_nothing_is_stored(self, client, db, whatsapp_cast):
+        malo = {**WHATSAPP_COLUMNS, "widths": {"lista": 20}}
+        response = client.put(f"{LAYOUTS}/whatsapp", headers=whatsapp_cast["wanda"], json={"columns": malo})
+        assert response.status_code == 422
+        assert _count(db, MlPublicacionesLayout) == 0

@@ -33,7 +33,7 @@ from pydantic import (
 
 # The Publicaciones ML views, Métricas ML's board (one view: its columns do not change with the grouping) and
 # Tienda's product table (handoffs/tienda-a-pubml-plan.md).
-Vista = Literal["publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda"]
+Vista = Literal["publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda", "whatsapp"]
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
 ParamValue = Annotated[str, StringConstraints(max_length=2000)]
