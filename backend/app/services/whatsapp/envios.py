@@ -189,6 +189,14 @@ def _linea_conectada(db: Session, waha: Sender, phone: WhatsappPhone, envio: Wha
         raise ContactoError(_DESCONECTADA, status=409)
 
 
+class EnvioIncierto(ContactoError):
+    """The text may have gone out (WAHA failed after taking the request, or a retry of such a send): answered with
+    `codigo` envio_incierto so the composer says "maybe sent", never "not sent". Never resent by itself."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(_INCIERTO, status=status)
+
+
 class ClienteAjeno(ContactoError):
     """The customer is another seller's: the user must confirm before writing (owner L3)."""
 
@@ -301,7 +309,7 @@ def enviar_texto(
         envio.estado = "incierto"
         db.commit()
     if envio is not None and envio.estado == "incierto":
-        raise ContactoError(_INCIERTO, status=409)
+        raise EnvioIncierto(409)
     ajeno = cliente_de_otro_vendedor(db, usuario.sm_id, chat.cust_id, phone)
     if ajeno and not confirmar_cliente_ajeno:
         raise ClienteAjeno(ajeno)  # before the client_id is claimed: the same one + the flag sends
@@ -323,7 +331,7 @@ def enviar_texto(
             db.commit()
             if no_salio:
                 raise ContactoError("WhatsApp no pudo enviar el mensaje; probá de nuevo", status=502) from error
-            raise ContactoError(_INCIERTO, status=504 if error.kind in _TIMEOUTS else 502) from error
+            raise EnvioIncierto(504 if error.kind in _TIMEOUTS else 502) from error
     finally:
         if propio:
             waha.close()

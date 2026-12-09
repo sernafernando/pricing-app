@@ -133,6 +133,30 @@ def test_a_failed_send_records_no_hand_off(client, auth_headers, lineas, respond
     assert db.query(WhatsappDerivacion).count() == 0
 
 
+@pytest.mark.parametrize("falla,status", [("timeout", 504), (500, 502)])
+def test_an_uncertain_hand_off_is_recorded_as_uncertain_and_never_resent(
+    client, auth_headers, lineas, responder, waha, legajo, db, falla, status
+):
+    """A hand-off that may have gone out is recorded (the chat is the user's, and the detail says it is uncertain),
+    so a reopened composer does not send the customer a second text without the seller seeing the first."""
+    legajo()
+    chat = lineas["general"]
+    if falla == "timeout":
+        waha["timeout"] = True
+    else:
+        waha["falla"] = falla
+    r = _derivar(client, auth_headers, chat)
+    assert (r.status_code, r.json()["codigo"]) == (status, "envio_incierto")
+    envio = db.query(WhatsappEnvio).one()
+    assert envio.estado == "incierto" and db.query(WhatsappDerivacion).one().envio_id == envio.id
+    waha["timeout"], waha["falla"] = False, None
+    r = _derivar(client, auth_headers, chat)  # the same client_id: never resent, never recorded twice
+    assert (r.status_code, r.json()["codigo"]) == (409, "envio_incierto")
+    assert len(waha["pedidos"]) == 1 and db.query(WhatsappDerivacion).count() == 1
+    d = client.get(f"{CHATS}/{chat.id}", headers=auth_headers).json()["derivacion"]
+    assert d["incierta"] is True
+
+
 def test_permission_and_line_rules_are_w1s(client, auth_headers, lineas, responder, waha, legajo):
     legajo()
     assert _derivar(client, auth_headers, lineas["test"]).status_code == 409
@@ -198,6 +222,7 @@ def test_chat_detail_says_whether_the_user_may_hand_off_and_the_latest_hand_off(
     _derivar(client, auth_headers, chat)
     d = detalle()["derivacion"]
     assert (d["usuario_id"], d["vendedor"]) == (active_user.id, "Test User") and d["fecha"]
+    assert d["incierta"] is False
     assert waha["estados"] == ["/api/sessions/Ventas_Prueba"]  # only the send read it, never the detail
 
 

@@ -117,21 +117,23 @@ class Derivacion:
     usuario_id: int
     vendedor: str
     fecha: datetime
+    incierta: bool = False  # its text may not have gone out (the send is `incierto`)
 
 
 def _derivacion(db: Session, *condiciones) -> Optional[Derivacion]:
     D = WhatsappDerivacion
     fila = (
-        db.query(D.usuario_id, Usuario.nombre, Usuario.username, D.created_at)
+        db.query(D.usuario_id, Usuario.nombre, Usuario.username, D.created_at, WhatsappEnvio.estado)
         .join(Usuario, Usuario.id == D.usuario_id)
+        .join(WhatsappEnvio, WhatsappEnvio.id == D.envio_id)
         .filter(*condiciones)
         .order_by(D.created_at.desc(), D.id.desc())
         .first()
     )
     if fila is None:
         return None
-    usuario_id, nombre, username, fecha = fila
-    return Derivacion(usuario_id, nombre or username or f"Usuario {usuario_id}", fecha)
+    usuario_id, nombre, username, fecha, estado = fila
+    return Derivacion(usuario_id, nombre or username or f"Usuario {usuario_id}", fecha, estado != "enviado")
 
 
 def ultima(db: Session, chat_id: int) -> Optional[Derivacion]:
@@ -189,15 +191,27 @@ def derivar(
             )
         )
 
-    r = envios.enviar_texto(
-        db,
-        usuario,
-        lector,
-        chat_id,
-        texto,
-        client_id,
-        sender=sender,
-        confirmar_cliente_ajeno=confirmar_cliente_ajeno,
-        al_enviar=registrar,
-    )
+    try:
+        r = envios.enviar_texto(
+            db,
+            usuario,
+            lector,
+            chat_id,
+            texto,
+            client_id,
+            sender=sender,
+            confirmar_cliente_ajeno=confirmar_cliente_ajeno,
+            al_enviar=registrar,
+        )
+    except envios.EnvioIncierto:
+        # It may have gone out: record the hand-off now (once per send), so the chat is the user's and the detail
+        # shows it, uncertain, instead of a reopened composer sending the customer a second text.
+        envio = db.query(WhatsappEnvio).filter(WhatsappEnvio.client_id == client_id).first()
+        sin_registrar = envio is not None and (
+            db.query(WhatsappDerivacion.id).filter(WhatsappDerivacion.envio_id == envio.id).first() is None
+        )
+        if sin_registrar and envio.estado == "incierto" and envio.usuario_id == usuario.id:
+            registrar(envio)
+            db.commit()
+        raise
     return Resultado(r, _derivacion(db, WhatsappDerivacion.envio_id == r.envio_id))

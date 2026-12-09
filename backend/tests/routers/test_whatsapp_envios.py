@@ -233,7 +233,7 @@ def test_a_refused_send_stores_nothing_and_the_same_client_id_can_retry(
     waha["falla"] = 400  # refused by WAHA: it surely never left
     r = _enviar(client, auth_headers, lineas["general"])
     assert r.status_code == 502, r.text
-    assert r.json()["detail"]
+    assert r.json()["detail"] and "codigo" not in r.json()  # surely not sent: no `envio_incierto`
     assert db.query(WhatsappMessage).count() == 0
     assert db.query(WhatsappEnvio).one().estado == "error"
     waha["falla"] = None
@@ -246,11 +246,12 @@ def test_a_refused_send_stores_nothing_and_the_same_client_id_can_retry(
 
 def test_a_timeout_answers_504_and_the_replay_is_409_without_sending(client, auth_headers, lineas, responder, waha, db):
     waha["timeout"] = True
-    assert _enviar(client, auth_headers, lineas["general"]).status_code == 504
+    r = _enviar(client, auth_headers, lineas["general"])
+    assert (r.status_code, r.json()["codigo"]) == (504, "envio_incierto")  # "maybe sent", not "not sent"
     assert db.query(WhatsappEnvio).one().estado == "incierto"
     waha["timeout"] = False
     r = _enviar(client, auth_headers, lineas["general"])
-    assert r.status_code == 409
+    assert (r.status_code, r.json()["codigo"]) == (409, "envio_incierto")
     assert "puede haberse enviado" in r.json()["detail"]
     assert len(waha["pedidos"]) == 1
     assert db.query(WhatsappMessage).count() == 0
@@ -261,7 +262,8 @@ def test_a_waha_server_error_may_have_left_so_it_is_never_resent(
     client, auth_headers, lineas, responder, waha, db, falla
 ):
     waha["falla"] = falla
-    assert _enviar(client, auth_headers, lineas["general"]).status_code == 502
+    r = _enviar(client, auth_headers, lineas["general"])
+    assert (r.status_code, r.json()["codigo"]) == (502, "envio_incierto")
     assert db.query(WhatsappEnvio).one().estado == "incierto"
     waha["falla"] = None
     assert _enviar(client, auth_headers, lineas["general"]).status_code == 409

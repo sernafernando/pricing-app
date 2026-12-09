@@ -194,9 +194,10 @@ def enviar_mensaje(
     """Send a text from the line that received the chat, to the chat (W1); 201 with the stored message. The same
     `client_id` (same user, chat, text and `cita_id`) again: 200 with the same message, nothing sent; reused otherwise: 409.
     404: not an inbox chat this user reads. 403: another seller's line. 409: inactive line or the `test` session, or
-    a send that may already have gone out (`incierto`, never resent by itself), or another seller's customer on the
-    shared line (`codigo` cliente_de_otro_vendedor: resend with `confirmar_cliente_ajeno`). 502: WAHA failed (no message is
-    stored). 504: WAHA did not answer (`incierto`). 503: WAHA not configured. 202 without a body when WhatsApp took
+    a send that may already have gone out (`codigo` envio_incierto, never resent by itself), or another seller's
+    customer on the shared line (`codigo` cliente_de_otro_vendedor: resend with `confirmar_cliente_ajeno`). 502: WAHA
+    failed (no message is stored; `codigo` envio_incierto when it may have gone out anyway). 504: WAHA did not answer
+    (`codigo` envio_incierto). 503: WAHA not configured. 202 without a body when WhatsApp took
     the text but the copy is not stored yet (the reconcile brings it within 5 minutes)."""
     try:
         r = envios.enviar_texto(
@@ -225,6 +226,8 @@ def _rechazo_envio(error: ContactoError) -> HTTPException:
         cuerpo = {"codigo": "cliente_de_otro_vendedor", "vendedor": error.vendedor, "detail": str(error)}
     elif isinstance(error, derivaciones.SinWhatsappLegajo):
         cuerpo = {"codigo": "sin_whatsapp_legajo", "detail": str(error)}
+    elif isinstance(error, envios.EnvioIncierto):
+        cuerpo = {"codigo": "envio_incierto", "detail": str(error)}
     else:
         cuerpo = {"detail": str(error)}
     return HTTPException(status_code=error.status, detail=cuerpo)
@@ -236,7 +239,9 @@ def _mensaje_enviado(db: Session, chat_id: int, mensaje_id: int) -> MensajeOut:
 
 
 def _derivacion_out(d: Optional[derivaciones.Derivacion]) -> Optional[DerivacionOut]:
-    return DerivacionOut(vendedor=d.vendedor, usuario_id=d.usuario_id, fecha=d.fecha) if d else None
+    return (
+        DerivacionOut(vendedor=d.vendedor, usuario_id=d.usuario_id, fecha=d.fecha, incierta=d.incierta) if d else None
+    )
 
 
 @router.get("/chats/{chat_id}/derivar/vista-previa", response_model=VistaPreviaOut)

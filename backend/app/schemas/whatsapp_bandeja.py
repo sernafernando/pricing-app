@@ -125,6 +125,7 @@ class DerivacionOut(BaseModel):
     vendedor: str
     usuario_id: int
     fecha: datetime
+    incierta: bool = False  # its text may not have gone out: WhatsApp did not confirm the send
 
 
 class DerivarEstadoOut(BaseModel):
