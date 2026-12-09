@@ -4,7 +4,7 @@
  * an unlinked one shows the customer search, Prospecto, Descartar and Marcar como interno. Invented data.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import api from '../../services/api';
 import ClientePanel from './ClientePanel';
@@ -40,6 +40,16 @@ const VINCULADO = {
   },
   otros_chats: [chat({ chat_id: 7, telefono: '5491155550999', nombre: 'Seba', linea: 'Beto', cust_id: 48213, cliente: 'Electricidad Quiroga SRL' })],
 };
+const PRODUCTO = {
+  item_id: 456,
+  codigo: 'ARCHER-AX55',
+  descripcion: 'ROUTER ARCHER AX55',
+  precio_lista_ml: 129900,
+  stock: 3,
+  mlas: ['MLA1100000001'],
+  menciones: 1,
+  ultima_mencion: '2026-12-03T13:00:00Z',
+};
 const SIN_VINCULAR = { chat: chat(), cliente: null, otros_chats: [] };
 const compra = (extra) => ({
   operacion_id: 1,
@@ -71,6 +81,7 @@ beforeEach(() => {
   api.get.mockImplementation((url) => {
     if (url === '/ml-metricas/board/clientes/compras') return Promise.resolve({ data: { compras: COMPRAS } });
     if (url === '/ml-metricas/board/clientes/llamadas') return Promise.resolve({ data: { llamadas: [], ultimo_contacto: null, dias_sin_contacto: null } });
+    if (url === '/whatsapp/chats/1/productos') return Promise.resolve({ data: { items: [PRODUCTO] } });
     if (url === '/whatsapp/clientes') return Promise.resolve({ data: [{ cust_id: 48213, cust_name: 'Electricidad Quiroga SRL' }] });
     return Promise.reject(new Error(url));
   });
@@ -163,5 +174,21 @@ describe('ClientePanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Prospecto' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('El chat cambió mientras tanto');
     expect(onCambio).not.toHaveBeenCalled();
+  });
+
+  it("shows the products the chat mentions only with productos.ver, linked or not, also in the phone sheet", async () => {
+    panel(VINCULADO);
+    expect(screen.queryByRole('region', { name: 'Productos mencionados' })).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith('/whatsapp/chats/1/productos');
+    cleanup();
+
+    perms.granted = ['productos.ver'];
+    panel(SIN_VINCULAR);
+    const seccion = await screen.findByRole('region', { name: 'Productos mencionados' });
+    expect(within(seccion).getByRole('link', { name: 'ROUTER ARCHER AX55' })).toHaveAttribute('href', '/ml-publicaciones?vista=producto&prod=456');
+    cleanup();
+
+    panel(VINCULADO, { hoja: true, abierto: true });
+    expect(await screen.findByRole('region', { name: 'Productos mencionados' })).toBeInTheDocument();
   });
 });

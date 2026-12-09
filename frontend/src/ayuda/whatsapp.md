@@ -81,6 +81,13 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
 - **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
 
+**Productos mencionados** (con el permiso para ver productos, esté o no vinculado el chat): los productos nuestros que aparecen en los últimos 200 mensajes del chat, el más reciente primero. Un producto aparece cuando el mensaje tiene:
+
+- una publicación de MercadoLibre vinculada a ese producto, como link o como código (`MLA…`);
+- su EAN (los ceros adelante no importan).
+
+De cada uno se ve el precio de lista ML, el stock, las publicaciones nombradas y cuántos mensajes lo mencionaron. Al tocar el nombre se abre el producto en **Publicaciones ML**, con su ficha. Si el chat no nombra ningún producto, la sección no aparece. Los mensajes eliminados no cuentan.
+
 ## Acomodar las secciones (computadora)
 
 En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra igual la próxima vez, en cualquier computadora:
