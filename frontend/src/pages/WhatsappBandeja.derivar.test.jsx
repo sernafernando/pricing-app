@@ -173,6 +173,29 @@ describe('WhatsappBandeja: Pasar a mi WhatsApp', () => {
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 
+  // W1 answers 502 too when the send may have gone out: the body's `codigo` says so, not the status.
+  it('an uncertain send (502 envio_incierto) says it may have been sent, asks the chat again and offers no retry', async () => {
+    api.post.mockRejectedValueOnce(
+      falla(502, { codigo: 'envio_incierto', detail: 'El mensaje puede haberse enviado: mirá el chat en unos minutos antes de enviarlo de nuevo' }),
+    );
+    const { user } = await abrirVistaPrevia();
+    const antes = pedidos('/whatsapp/chats/1');
+    await user.click(screen.getByRole('button', { name: 'Enviar y derivar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Puede que se haya enviado. Revisá el chat antes de reintentar.');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('No se envió');
+    await waitFor(() => expect(pedidos('/whatsapp/chats/1')).toBe(antes + 1));
+    expect(screen.queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('on the phone the reason of a disabled button is shown, not only as a tooltip', async () => {
+    telefono.es = true;
+    respuestas({ derivar: { puede: false, motivo: 'Cargá tu WhatsApp en tu legajo' } });
+    const { conv } = await abrir();
+    // jsdom applies no CSS module: the visually hidden class is what hid it.
+    for (const pista of within(conv).getAllByText('Cargá tu WhatsApp en tu legajo')) expect(pista.className).not.toMatch(/oculto/);
+  });
+
   it('another seller\'s customer: asks, and "Derivar igual" resends the same client_id with the confirmation', async () => {
     api.post
       .mockRejectedValueOnce(

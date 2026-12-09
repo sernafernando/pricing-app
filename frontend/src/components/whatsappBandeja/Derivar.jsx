@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react';
 import { ArrowRightLeft, Smartphone } from 'lucide-react';
 import api from '../../services/api';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
-import { cuando, hora, motivo } from './formato';
+import { cuando, envioIncierto, hora, motivo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const INCIERTO = 'Puede que se haya enviado. Revisá el chat antes de reintentar.';
@@ -98,7 +98,7 @@ export default function PasarAMiWhatsapp({ chatId, linea, derivar, esTelefono, o
           setAjeno(data.vendedor || 'otro vendedor');
           return;
         }
-        if (status === 504) {
+        if (envioIncierto(e)) {
           setEstado('incierto');
           setAviso(INCIERTO);
           onIncierto();
@@ -131,7 +131,7 @@ export default function PasarAMiWhatsapp({ chatId, linea, derivar, esTelefono, o
           {!esTelefono && <span>Pasar a mi WhatsApp</span>}
         </button>
         {!derivar.puede && derivar.motivo && (
-          <span id={pistaId} className={esTelefono ? styles.oculto : styles.derivarPista}>
+          <span id={pistaId} className={styles.derivarPista}>
             {derivar.motivo}
           </span>
         )}
