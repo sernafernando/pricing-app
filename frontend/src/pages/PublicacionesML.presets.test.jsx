@@ -322,29 +322,29 @@ describe('S1: dragging in the picker reorders the table, in every view', () => {
     ['precios', '/ml-publicaciones?vista=precios'],
     ['producto', '/ml-publicaciones?vista=producto'],
     ['agrupado', '/ml-publicaciones?vista=agrupado'],
-  ])('%s: a group dropped before Tipo moves as a block, and the order is saved for that view', async (vista, entry) => {
+  ])('%s: a column of a group dropped before Tipo stays there alone, and the order is saved for that view', async (vista, entry) => {
     await page(entry);
     await waitFor(() => expect(mlPublicationsPresetsAPI.getLayout).toHaveBeenCalledWith(vista));
-    expect(before('tipo', 'stock_erp')).toBe(true);
+    expect(before('tipo', 'stock_total')).toBe(true);
     await openPicker();
-    act(() => dragEnd['column-blocks']({ active: { id: 'group:Stock' }, over: { id: 'col:tipo' } }));
-    await waitFor(() => expect(before('stock_erp', 'tipo')).toBe(true));
-    expect(before('stock_erp', 'stock_full')).toBe(true);
-    expect(before('stock_full', 'stock_total')).toBe(true);
+    act(() => dragEnd['column-order']({ active: { id: 'stock_total' }, over: { id: 'tipo' } }));
+    await waitFor(() => expect(before('stock_total', 'tipo')).toBe(true));
+    // The rest of its group stays where it was (owner 09/12: columns move freely, out of their group too).
+    expect(before('tipo', 'stock_erp')).toBe(true);
     // The first column stays first.
     expect(order()[0]).toBe('titulo');
     await waitFor(() => expect(lastSave()?.[0]).toBe(vista), { timeout: 2000 });
-    expect(lastSave()[1].columns.order.slice(0, 5)).toEqual(['titulo', 'stock_erp', 'stock_full', 'stock_total', 'tipo']);
+    expect(lastSave()[1].columns.order.slice(0, 3)).toEqual(['titulo', 'stock_total', 'tipo']);
   });
 
-  it('a column moves only inside its group', async () => {
+  it('a column dropped inside another group stays there', async () => {
     await page();
     await openPicker();
-    act(() => dragEnd['column-group-Stock']({ active: { id: 'stock_total' }, over: { id: 'stock_erp' } }));
-    await waitFor(() => expect(before('stock_total', 'stock_erp')).toBe(true));
-    act(() => dragEnd['column-group-Stock']({ active: { id: 'stock_total' }, over: { id: 'tipo' } }));
-    expect(before('stock_total', 'stock_erp')).toBe(true);
+    act(() => dragEnd['column-order']({ active: { id: 'tipo' }, over: { id: 'stock_full' } }));
+    // Dragged down onto Stock Full, it lands right after it, before Stock total.
+    await waitFor(() => expect(before('stock_full', 'tipo')).toBe(true));
     expect(before('tipo', 'stock_total')).toBe(true);
+    expect(order()[0]).toBe('titulo');
   });
 });
 

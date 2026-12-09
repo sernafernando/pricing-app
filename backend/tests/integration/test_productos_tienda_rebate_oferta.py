@@ -43,6 +43,13 @@ from tests.costo_si_lista import costo_si_lista  # noqa: F401 (the costo SI read
 
 pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
+
+@pytest.fixture(autouse=True)
+def ve_costos(rol_ventas, grant_permiso):
+    """These tests read the list cost and the PPP, which Tienda shows only with `productos.ver_costos`."""
+    grant_permiso(rol_ventas, "productos.ver_costos")
+
+
 KEYS = (
     "precio_rebate",
     "markup_rebate",
@@ -250,8 +257,9 @@ RECORDED_ROWS = json.loads(
 # statements: the payload no longer reads the sell in (`get_costing().vigentes` and the cost bonuses), which is inside
 # costo SI. Plus one for the packs on the page (owner 2026-12-02, "d."): the bill of materials of the page's products
 # (`productos_sell_in_out._packs`). The banlist (#2438) dropped two: the banned item ids and EANs are no longer read
-# up front, the list excludes them with a NOT EXISTS inside its own query (`producto_banlist_filtro`).
-RECORDED_STATEMENTS = 29
+# up front, the list excludes them with a NOT EXISTS inside its own query (`producto_banlist_filtro`). D3d adds three:
+# the page's units pending on open purchase orders, one read inside its own SAVEPOINT (fail-open).
+RECORDED_STATEMENTS = 32
 
 
 def _snapshot() -> dict:

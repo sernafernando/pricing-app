@@ -81,6 +81,21 @@ def test_a_linked_seller_sees_only_their_own_sales_everywhere(conn, db, monkeypa
     assert len(rows) > 1
 
 
+def test_the_find_of_a_linked_seller_answers_their_own_board_positions(conn, db, monkeypatch):
+    """buscar-en-tabla: the find reads the seller's own board (their sales only), so each row is found at the index
+    their board shows it, and nothing beyond it."""
+    _seed(db)
+    _salesmen(db, (1, "Vendedor Uno Ejemplo"), (2, "Vendedor Dos Ejemplo"))
+    c = _vendedor(conn, monkeypatch, 1)
+    rows = _get(c, canal="fuera", group_by="product")["rows"]
+    assert rows
+
+    for index, row in enumerate(rows):
+        body = _get(c, f"{URL}/find", canal="fuera", group_by="product", find=row["title"])
+        assert {"index": index, "key": row["key"]} in body["matches"]
+        assert all(rows[m["index"]]["key"] == m["key"] for m in body["matches"])
+
+
 def test_the_clients_view_follows_the_same_scope(conn, db, monkeypatch):
     _seed(db)
     _salesmen(db, (1, "Vendedor Uno Ejemplo"), (2, "Vendedor Dos Ejemplo"))

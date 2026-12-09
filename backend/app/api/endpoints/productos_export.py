@@ -7,6 +7,8 @@ from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
+from app.api.endpoints.productos_shared import validar_ingreso
+from app.services.ingresos_stock import condicion_ingreso
 from app.services.costo_si import lote as costo_si_lote
 from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
@@ -331,6 +333,13 @@ def _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias: Optional[bool]):
     return query.filter(ProductoERP.fecha_sync >= fecha_limite)
 
 
+def _apply_ingreso_filter(query, ingreso: Optional[str], ingreso_dias: Optional[int]):
+    """D3d: Nuevos ingresos / Reingresos of the last `ingreso_dias` days, as the list (`listar_productos`)."""
+    if not validar_ingreso(ingreso):
+        return query
+    return query.filter(condicion_ingreso(ProductoERP.item_id, ingreso, ingreso_dias))
+
+
 @router.post("/productos/exportar-rebate")
 def exportar_rebate(
     request: ExportRebateRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
@@ -577,6 +586,7 @@ def exportar_rebate(
         query = _apply_pxq_filter(query, db, filtros.get("con_pxq"))
         query = _apply_con_mla_filter(query, db, filtros.get("con_mla"))
         query = _apply_nuevos_7_dias_filter(query, filtros.get("nuevos_ultimos_7_dias"))
+        query = _apply_ingreso_filter(query, filtros.get("ingreso"), filtros.get("ingreso_dias"))
 
     # Filtro de estado_mla directo del request (fuera del dict filtros) — el
     # helper compartido reemplaza la segunda copia inline de este mismo bloque.
@@ -857,6 +867,8 @@ def exportar_web_transferencia(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     con_pxq: Optional[bool] = None,
     promo_tipos: Optional[str] = None,
     promo_estado: Optional[str] = None,
@@ -923,6 +935,8 @@ def exportar_web_transferencia(
                     con_mla=con_mla,
                     estado_mla=estado_mla,
                     nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+                    ingreso=validar_ingreso(ingreso),
+                    ingreso_dias=ingreso_dias,
                 )
             ),
             equipo_id,
@@ -931,7 +945,7 @@ def exportar_web_transferencia(
         con_rebate = con_oferta = con_web_transf = out_of_cards = colores = pms = None
         tiendanube_con_descuento = tiendanube_sin_descuento = tiendanube_no_publicado = None
         markup_clasica_positivo = markup_rebate_positivo = markup_oferta_positivo = None
-        markup_web_transf_positivo = con_mla = estado_mla = nuevos_ultimos_7_dias = None
+        markup_web_transf_positivo = con_mla = estado_mla = nuevos_ultimos_7_dias = ingreso = None
         audit_usuarios = audit_tipos_accion = audit_fecha_desde = audit_fecha_hasta = None
 
     # FILTRADO POR AUDITORÍA (igual que en el listado principal)
@@ -1094,6 +1108,7 @@ def exportar_web_transferencia(
     query = _apply_pxq_filter(query, db, con_pxq)
     query = _apply_con_mla_filter(query, db, con_mla)
     query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
+    query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
     productos = query.all()
 
@@ -1256,6 +1271,8 @@ def exportar_clasica(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     con_pxq: Optional[bool] = None,
     promo_tipos: Optional[str] = None,
     promo_estado: Optional[str] = None,
@@ -1345,6 +1362,8 @@ def exportar_clasica(
                     con_mla=con_mla,
                     estado_mla=estado_mla,
                     nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+                    ingreso=validar_ingreso(ingreso),
+                    ingreso_dias=ingreso_dias,
                 )
             ),
             equipo_id,
@@ -1353,7 +1372,7 @@ def exportar_clasica(
         con_rebate = con_oferta = con_web_transf = out_of_cards = colores = pms = None
         tiendanube_con_descuento = tiendanube_sin_descuento = tiendanube_no_publicado = None
         markup_clasica_positivo = markup_rebate_positivo = markup_oferta_positivo = None
-        markup_web_transf_positivo = con_mla = estado_mla = nuevos_ultimos_7_dias = None
+        markup_web_transf_positivo = con_mla = estado_mla = nuevos_ultimos_7_dias = ingreso = None
         audit_usuarios = audit_tipos_accion = audit_fecha_desde = audit_fecha_hasta = None
 
     # FILTRADO POR AUDITORÍA (igual que en el listado principal)
@@ -1525,6 +1544,7 @@ def exportar_clasica(
     query = _apply_estado_mla_filter(query, db, estado_mla)
     query = _apply_con_mla_filter(query, db, con_mla)
     query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
+    query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
     # FF-2 bugfix: promo_tipos/promo_estado/con_promo_aplicada/
     # con_promo_sin_aplicar faltaban por completo en este endpoint.
@@ -1907,6 +1927,8 @@ def exportar_vista_actual(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     con_pxq: Optional[bool] = None,
     promo_tipos: Optional[str] = None,
     promo_estado: Optional[str] = None,
@@ -1921,6 +1943,12 @@ def exportar_vista_actual(
     """Exporta la vista actual de productos a Excel con todos los datos. Por POST, `body.item_ids` acota a esos
     productos (`ExportItemIdsBody`)."""
     _requerir_permiso_exportar(db, current_user, "vista_actual")
+    # The "Costo" column is the ERP list cost, not costo SI: only with `productos.ver_costos` (owner 09/12: sellers see
+    # costo SI, which stays in its own column).
+    from app.services.permisos_service import verificar_permiso
+
+    # Only Tienda's export (`vista=tienda`): Productos keeps its own rules for this column.
+    ver_costos = vista != VISTA_TIENDA or verificar_permiso(db, current_user, "productos.ver_costos")
     try:
         import logging
 
@@ -1978,6 +2006,8 @@ def exportar_vista_actual(
                         con_mla=con_mla,
                         estado_mla=estado_mla,
                         nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+                        ingreso=validar_ingreso(ingreso),
+                        ingreso_dias=ingreso_dias,
                     )
                 ),
                 equipo_id,
@@ -1986,7 +2016,7 @@ def exportar_vista_actual(
             con_rebate = con_oferta = con_web_transf = out_of_cards = colores = pms = None
             tiendanube_con_descuento = tiendanube_sin_descuento = tiendanube_no_publicado = None
             markup_clasica_positivo = markup_rebate_positivo = markup_oferta_positivo = None
-            markup_web_transf_positivo = con_mla = estado_mla = nuevos_ultimos_7_dias = None
+            markup_web_transf_positivo = con_mla = estado_mla = nuevos_ultimos_7_dias = ingreso = None
             audit_usuarios = audit_tipos_accion = audit_fecha_desde = audit_fecha_hasta = None
 
         # Aplicar todos los filtros (reutilizar la lógica del endpoint obtener_productos)
@@ -2143,6 +2173,7 @@ def exportar_vista_actual(
         query = _apply_pxq_filter(query, db, con_pxq)
         query = _apply_con_mla_filter(query, db, con_mla)
         query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
+        query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
         # Ejecutar query
         productos = query.limit(page_size).offset((page - 1) * page_size).all()
@@ -2201,7 +2232,8 @@ def exportar_vista_actual(
             ws.cell(row=row_num, column=2, value=producto_erp.descripcion or "")
             ws.cell(row=row_num, column=3, value=producto_erp.marca or "")
             ws.cell(row=row_num, column=4, value=producto_erp.stock or 0)
-            ws.cell(row=row_num, column=5, value=float(producto_erp.costo) if producto_erp.costo else 0)
+            if ver_costos:
+                ws.cell(row=row_num, column=5, value=float(producto_erp.costo) if producto_erp.costo else 0)
             _costo_si = costo_si_export.get(producto_erp.item_id)
             _con_costo_si = _costo_si is not None and _costo_si.costo is not None
             ws.cell(row=row_num, column=6, value=float(_costo_si.costo) if _con_costo_si else None)
@@ -2319,6 +2351,8 @@ def exportar_lista_gremio(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     con_pxq: Optional[bool] = None,
     promo_tipos: Optional[str] = None,
     promo_estado: Optional[str] = None,
@@ -2403,6 +2437,7 @@ def exportar_lista_gremio(
         query = _apply_pxq_filter(query, db, con_pxq)
         query = _apply_con_mla_filter(query, db, con_mla)
         query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
+        query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
         # Ejecutar query
         results = query.order_by(ProductoERP.marca, ProductoERP.codigo).all()
@@ -2523,6 +2558,8 @@ def exportar_lista_sugerido(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     con_pxq: Optional[bool] = None,
     promo_tipos: Optional[str] = None,
     promo_estado: Optional[str] = None,
@@ -2606,6 +2643,7 @@ def exportar_lista_sugerido(
         query = _apply_pxq_filter(query, db, con_pxq)
         query = _apply_con_mla_filter(query, db, con_mla)
         query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
+        query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
         # Ejecutar query
         results = query.order_by(ProductoERP.marca, ProductoERP.codigo).all()
@@ -2737,6 +2775,8 @@ def exportar_lista_web_transferencia(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     con_pxq: Optional[bool] = None,
     promo_tipos: Optional[str] = None,
     promo_estado: Optional[str] = None,
@@ -2806,6 +2846,7 @@ def exportar_lista_web_transferencia(
         query = _apply_pxq_filter(query, db, con_pxq)
         query = _apply_con_mla_filter(query, db, con_mla)
         query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
+        query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
         # Ejecutar query
         results = query.order_by(ProductoERP.marca, ProductoERP.codigo).all()

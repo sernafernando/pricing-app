@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useDebounce } from './useDebounce';
+import {
+  INGRESO_DIAS_DEFAULT, INGRESO_TIPOS, ingresoParams, leerIngresoDias,
+} from '../components/exportFilterParams';
 
 /**
  * Owns all filter state + URL-sync loop for the Productos page.
@@ -44,7 +47,10 @@ export function useProductosFilters() {
   const [filtroOutOfCards, setFiltroOutOfCards] = useState(null);
   const [filtroMLA, setFiltroMLA] = useState(null); // con_mla, sin_mla
   const [filtroEstadoMLA, setFiltroEstadoMLA] = useState(null); // 'activa', 'pausada'
-  const [filtroNuevos, setFiltroNuevos] = useState(null); // ultimos_7_dias
+  const [filtroNuevos, setFiltroNuevos] = useState(null); // ultimos_7_dias (ERP creation: "Altas en el ERP")
+  // Ingresos (D3d): 'nuevos' (first stock ever arrived) | 'reingresos' (back from 0), within the last ingresoDias days.
+  const [filtroIngreso, setFiltroIngreso] = useState(null);
+  const [ingresoDias, setIngresoDias] = useState(INGRESO_DIAS_DEFAULT);
   const [filtroTiendaOficial, setFiltroTiendaOficial] = useState(null); // '57997', '2645', '144', '191942'
   // Sell-in/out companion context (independent of tienda_oficial listing filter). null = Todas/global.
   const [markupContextos, setMarkupContextos] = useState(null);
@@ -121,6 +127,11 @@ export function useProductosFilters() {
     // Nuevos
     if (filtroNuevos) params.set('nuevos', filtroNuevos);
 
+    // Ingresos (the period only with its type, and only when it is not the default)
+    const ingreso = ingresoParams(filtroIngreso, ingresoDias);
+    if (ingreso.ingreso) params.set('ingreso', ingreso.ingreso);
+    if (ingreso.ingreso_dias) params.set('ingreso_dias', String(ingreso.ingreso_dias));
+
     // Tienda Oficial
     if (filtroTiendaOficial) params.set('tienda_oficial', filtroTiendaOficial);
 
@@ -172,6 +183,8 @@ export function useProductosFilters() {
     const mla = searchParams.get('mla');
     const estado_mla = searchParams.get('estado_mla');
     const nuevos = searchParams.get('nuevos');
+    const ingreso = searchParams.get('ingreso');
+    const ingresoDiasParam = searchParams.get('ingreso_dias');
     const tienda_oficial = searchParams.get('tienda_oficial');
     const markup_ctx = searchParams.get('markup_ctx');
     const colores = searchParams.get('colores');
@@ -204,6 +217,8 @@ export function useProductosFilters() {
     if (mla) setFiltroMLA(mla);
     if (estado_mla) setFiltroEstadoMLA(estado_mla);
     if (nuevos) setFiltroNuevos(nuevos);
+    if (INGRESO_TIPOS.includes(ingreso)) setFiltroIngreso(ingreso);
+    if (ingresoDiasParam) setIngresoDias(leerIngresoDias(ingresoDiasParam));
     if (tienda_oficial) setFiltroTiendaOficial(tienda_oficial);
     if (markup_ctx) setMarkupContextos(markup_ctx);
     if (colores) setColoresSeleccionados(colores.split(',').map(c => c.trim()).filter(Boolean));
@@ -260,6 +275,8 @@ export function useProductosFilters() {
     filtroMLA,
     filtroEstadoMLA,
     filtroNuevos,
+    filtroIngreso,
+    ingresoDias,
     filtroTiendaOficial,
     markupContextos,
     coloresSeleccionados,
@@ -336,6 +353,8 @@ export function useProductosFilters() {
     setFiltroMLA(null);
     setFiltroEstadoMLA(null);
     setFiltroNuevos(null);
+    setFiltroIngreso(null);
+    setIngresoDias(INGRESO_DIAS_DEFAULT);
     setFiltroTiendaOficial(null);
     setMarkupContextos(null);
     setFiltroPxq(null);
@@ -476,6 +495,7 @@ export function useProductosFilters() {
     if (filtroEstadoMLA === 'activa') params.estado_mla = 'activa';
     if (filtroEstadoMLA === 'pausada') params.estado_mla = 'pausada';
     if (filtroNuevos === 'ultimos_7_dias') params.nuevos_ultimos_7_dias = true;
+    Object.assign(params, ingresoParams(filtroIngreso, ingresoDias));
     if (filtroTiendaOficial) params.tienda_oficial = filtroTiendaOficial;
     if (markupContextos) params.markup_contextos = markupContextos;
     if (coloresSeleccionados.length > 0) params.colores = coloresSeleccionados.join(',');
@@ -503,7 +523,7 @@ export function useProductosFilters() {
     debouncedSearch, filtroStock, filtroPrecio, marcasSeleccionadas, subcategoriasSeleccionadas,
     filtrosAuditoria, filtroRebate, filtroOferta, filtroWebTransf, filtroTiendaNube,
     filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf,
-    filtroOutOfCards, filtroMLA, filtroEstadoMLA, filtroNuevos, filtroTiendaOficial,
+    filtroOutOfCards, filtroMLA, filtroEstadoMLA, filtroNuevos, filtroIngreso, ingresoDias, filtroTiendaOficial,
     markupContextos, coloresSeleccionados, equipoActivoId, pmsSeleccionados, filtroPromoTipos,
     filtroPromoEstado, filtroPxq,
   ]);
@@ -540,6 +560,8 @@ export function useProductosFilters() {
     filtroMLA, setFiltroMLA,
     filtroEstadoMLA, setFiltroEstadoMLA,
     filtroNuevos, setFiltroNuevos,
+    filtroIngreso, setFiltroIngreso,
+    ingresoDias, setIngresoDias,
     filtroTiendaOficial, setFiltroTiendaOficial,
     markupContextos, setMarkupContextos,
     // Audit filters

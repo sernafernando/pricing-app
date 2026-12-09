@@ -141,7 +141,8 @@ export default function TopBar({ sidebarExpanded = true, sidebarHidden = false, 
           <Menu size={24} />
         </button>
         
-        <Link to="/productos" className={styles.logoLink}>
+        {/* Home: SmartRedirect lands on the user's chosen home page, else where login does, by permissions. */}
+        <Link to="/" className={styles.logoLink}>
           {brand === 'tplink' ? (
             // Global class from brand-tplink.css: the module's .logoIcon inverts
             // the logo in light mode, which the brand header must not do.

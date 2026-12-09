@@ -26,10 +26,11 @@ Si tenés acceso a Métricas ML también podés pasar a **ML** o a **Todo** (las
 El Precio Costo de cada línea sale del **costo SI** del producto en el día de la venta (el costo promedio que ya descuenta los sell in de cada factura de compra y el loyalty de la marca; si el producto todavía no tiene costo SI, el de la lista de costos del ERP). Si está en dólares, se pasa a pesos con el dólar de la app de ese día; si ese día no hay dólar cargado, la línea queda sin costo. El Costo D es ese Precio Costo × 1,065.
 
 - Cuando cambia el costo SI de un producto (por ejemplo, entra una compra con fecha anterior), el Precio Costo de sus ventas desde esa fecha se recalcula solo. Las líneas con costo manual no se tocan.
-- **Combos**: si el comprobante trae el combo y también **todos** sus componentes, el combo va con costo 0 y el costo lo llevan los componentes. Si trae el combo con solo algunos componentes, el combo se costea entero.
+- **Combos**: si el comprobante trae el combo y también **todos** sus componentes, el combo va con costo 0 y el costo lo llevan los componentes. Si trae el combo con solo algunos componentes, el combo se costea entero. Esa línea del combo (el PDF la trae en $0 arriba de sus componentes) tampoco cuenta como venta: no suma unidades en Métricas ni en los totales de Operaciones, ni entra en offsets, sell in o sell out, también en una nota de crédito. Sigue apareciendo dentro de su comprobante en Operaciones.
 
 - El "Precio Costo" que trae el PDF ya no se usa como costo: ya venía con un recargo y, con el × 1,065 encima, el margen quedaba más bajo de lo real. Se guarda solo como referencia.
 - Una línea sin producto, o con un producto sin costo, queda sin costo y fuera del markup, como en la pantalla anterior. Para darle costo, corregila (ver abajo).
+- **Descuento pago tienda nube** (los ítems 3551, 3540 y 3551-10 de GBP) no es un producto: no tiene costo y lo que hace es bajar el valor de la factura. Su línea se ve **sin costo**, su precio (negativo) resta en la venta y en el Total Gauss del comprobante, y no resta unidades. El envío de Tienda Nube y el descuento por cupón siguen como antes hasta que se defina su regla.
 
 ### Qué cambia en Por fuera
 
@@ -129,6 +130,9 @@ Volvió por un tiempo como **Reportes → Ventas por Fuera (anterior)** (`/dashb
 
 **Un comprobante que se borró o se rehizo en GBP, ¿sigue contando?**
 No. Cuando en GBP se borra un comprobante (por ejemplo, una factura A que se rehizo como B), nuestra copia queda guardada pero marcada como **borrada en GBP**: deja de contar en Ventas por Fuera (anterior), su Rentabilidad, la búsqueda de productos y los filtros, y tampoco aparece en Tienda Nube. Nunca se borra nada: si el comprobante vuelve a aparecer en GBP, se desmarca solo y vuelve a contar. La marca se pone en la sincronización con GBP de los últimos 7, 30 y 90 días, solo para días en los que GBP devolvió comprobantes; si en un mismo día faltaran más del 20 % de los comprobantes, no se marca nada ese día.
+
+**¿Necesito tener marcas asignadas para ver las ventas por fuera en Métricas?**
+No. Las marcas (como PM, o el permiso de ver todas las marcas) solo limitan las ventas de ML. Las ventas por fuera, también sus clientes y llamadas, se ven según los permisos de ventas por fuera.
 
 **¿Por qué veo solo mis ventas, o el aviso "Tu usuario no tiene un vendedor de GBP vinculado"?**
 Sin el permiso ventas_fuera.ver_todos_vendedores, cada usuario ve solo las ventas por fuera de su vendedor de GBP: en Métricas (Por fuera, Todo, Por vendedor y Clientes, y las llamadas y grabaciones de sus clientes), en Operaciones por fuera, en el dashboard de ventas por fuera (también la pestaña de rentabilidad), en el CSV y en el MCP, y el filtro de vendedor lo muestra solo a él. Ese vendedor se elige en **Admin > Usuarios**. Si no tiene uno vinculado, no ve ninguna venta por fuera y aparece ese aviso. El historial de cargas de PDF pide subir PDF o ver todos los vendedores.

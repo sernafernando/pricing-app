@@ -12,6 +12,7 @@ import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { Ban, CreditCard } from 'lucide-react';
 import { formatCostoLista, getMarkupColor } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
+import { usePermisos } from '../../contexts/PermisosContext';
 
 const pesos = (monto) => `$${monto.toLocaleString('es-AR')}`;
 const soResumenDe = (p, key) => sellOutResumen(tiendaSellInOutDe(p.sell_in_out, key), key);
@@ -67,8 +68,13 @@ function CatalogBadge({ p }) {
   );
 }
 
-/** The list cost in its own currency, "-" without one. */
+/**
+ * The list cost in its own currency, "-" without one. It is not costo SI: without `productos.ver_costos` the endpoint
+ * blanks it and the cell shows it hidden (***), not as "no cost" (owner 09/12: sellers see costo SI, its own column).
+ */
 export function CostoListaCell({ p }) {
+  const { tienePermiso } = usePermisos();
+  if (!tienePermiso('productos.ver_costos')) return <span className="text-muted">***</span>;
   return (
     <>
       {p.costo === null || p.costo === undefined ? (

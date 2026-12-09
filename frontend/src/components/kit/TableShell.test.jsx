@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event';
 import TableShell from './TableShell';
 
 // jsdom lays nothing out, so the virtualizer is told which rows the scroller shows: the first `view.last + 1`.
-const view = vi.hoisted(() => ({ last: 19 }));
+const view = vi.hoisted(() => ({ last: 19, scrollToIndex: () => {} }));
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }) => {
     const items = Array.from({ length: Math.min(count, view.last + 1) }, (_, index) => ({
@@ -18,7 +18,12 @@ vi.mock('@tanstack/react-virtual', () => ({
       start: index * 56,
       end: (index + 1) * 56,
     }));
-    return { getVirtualItems: () => items, getTotalSize: () => count * 56, measureElement: () => {} };
+    return {
+      getVirtualItems: () => items,
+      getTotalSize: () => count * 56,
+      measureElement: () => {},
+      scrollToIndex: (...args) => view.scrollToIndex(...args),
+    };
   },
 }));
 
@@ -220,6 +225,20 @@ describe('column groups', () => {
     const [groupRow, leafRow] = container.querySelectorAll('thead tr');
     expect(startsOf(groupRow.querySelectorAll('th'))).toEqual([false, false, true, true, true]);
     expect(startsOf(leafRow.querySelectorAll('th'))).toEqual([true, false, true]);
+  });
+
+  it('repeats a group header for each run when its columns are split by another column (owner 09/12)', () => {
+    const split = [GROUPED[0], GROUPED[2], GROUPED[4], GROUPED[3], GROUPED[1]];
+    const { container } = renderShell({ columns: split });
+    const [groupRow, leafRow] = container.querySelectorAll('thead tr');
+    expect([...groupRow.querySelectorAll('th')].map((c) => [c.textContent, c.colSpan])).toEqual([
+      ['Publicación', 1],
+      ['Ventas', 1],
+      ['Stock', 1],
+      ['Ventas', 1],
+      ['Precio', 1],
+    ]);
+    expect([...leafRow.querySelectorAll('th')].map((c) => c.textContent)).toEqual(['7D', 'Propio', '30D']);
   });
 
   it('has a single header row and no dividers when no column declares a group', () => {
@@ -468,5 +487,43 @@ describe('density', () => {
     rerender(<TableShell columns={COLUMNS} rows={ROWS} getRowKey={(r) => r.id} ariaLabel="Publicaciones" density="dense" />);
     expect(scroller()).toHaveAttribute('data-density', 'dense');
     expect(screen.getByText('Router AX').closest('[data-density]')).toBe(scroller());
+  });
+});
+
+// buscar-en-tabla: the row the in-table find lands on is marked and brought into view, rendered or not.
+describe('markedKey', () => {
+  const many = (count) => Array.from({ length: count }, (_, i) => ({ id: `R${i}`, title: `Row ${i}`, price: i, stock: i }));
+  afterEach(() => {
+    view.scrollToIndex = () => {};
+  });
+
+  it('marks the row and scrolls it into view; no other row is marked', () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const { container } = renderShell({ markedKey: 'B' });
+
+    const marked = container.querySelectorAll('[data-find-match]');
+    expect(marked).toHaveLength(1);
+    expect(within(marked[0]).getByText('Switch 8p')).toBeInTheDocument();
+    expect(scroll.mock.contexts.at(-1)).toBe(marked[0]);
+    scroll.mockRestore();
+  });
+
+  it('matches a key given as text to a numeric row key', () => {
+    const { container } = render(
+      <TableShell columns={COLUMNS} rows={[{ id: 7, title: 'Siete' }]} getRowKey={(r) => r.id} markedKey="7" />,
+    );
+    expect(container.querySelector('[data-find-match]')).not.toBeNull();
+  });
+
+  it('a virtualized table scrolls to the row even when it is not in the DOM', () => {
+    view.scrollToIndex = vi.fn();
+    renderShell({ rows: many(300), virtualizeFrom: 100, markedKey: 'R250' });
+
+    expect(view.scrollToIndex).toHaveBeenCalledWith(250, { align: 'center' });
+  });
+
+  it('without markedKey nothing is marked', () => {
+    const { container } = renderShell();
+    expect(container.querySelector('[data-find-match]')).toBeNull();
   });
 });

@@ -10,24 +10,36 @@ consumptions the GBP sync produced under `fuera` were purged by `20261119_vpf_of
 
 - `it_transaction`: the line id. A re-upload replaces the lines of its scope with new ids; the `sell_dirty` row
   triggers queue the old and the new ones, so the allocation follows (`app.services.sell.queue`);
-- `item_id`: the product of the line's code, set on load; a line "sin producto" (NULL) is never a sale here;
+- `item_id`: the product of the line's code, set on load; a line "sin producto" (NULL) is never a sale here, nor a
+  combo whose document brings its breakdown (`combo_desglosado`);
 - `fecha_venta`: the document date at midnight UTC, like the synced tables;
 - `signo` 1 and `cantidad` with GBP's sign: a credit note (Nc) line has a negative quantity, so it is a return;
 - `cust_id`, the customer a return is matched with (`costing.resolver_objetivos`): the client code when the
   document has one (it comes from the summary report), else the company and the client name as the detailed report
   prints it. Names are cut at about 21 characters, so two clients may share one; codes are exact;
 - `monto_total`: the line's price without VAT; `costo_total`: Costo D = 'Precio Costo' x 1.065 (owner, L14).
+
+`es_descuento(item_id)` is THE predicate the por fuera readers (Métricas board, operations list, `GET /operaciones`)
+use for a Tienda Nube payment discount line (`DESCUENTOS_SIN_COSTO`). Owner 09/12: "El ítem "Descuento pago tienda
+nube" es un descuento, no tiene costo técnicamente, lo que hace es bajar el valor de la factura." Such a line has no
+cost whatever `precio_costo` it stores (a line loaded before #2483 kept the placeholder list cost, NEGATIVE on a -1
+discount), its precio counts in Venta and Total Gauss (like the stored metrics, #2483 decision 2), and it is not a
+product unit: a -1 discount never subtracts one.
 """
 
 from __future__ import annotations
 
 from decimal import Decimal
 
-from sqlalchemy import DateTime, case, literal
+from typing import Any
+
+from sqlalchemy import DateTime, Table, and_, case, exists, literal, not_
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.expression import ColumnElement, select
 from sqlalchemy.sql.functions import FunctionElement
 
+from app.models.combo_componente import ComboComponente
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea
 
 CANAL = "fuera"
@@ -38,6 +50,19 @@ COSTO_D_FACTOR = Decimal("1.065")
 
 _linea = VentaFueraOperacionLinea.__table__
 _operacion = VentaFueraOperacion.__table__
+
+
+# The GBP items of "Descuento pago tienda nube" (prod `tb_item.item_desc`, Servicios cat 67): 2954 code 3551, 3082
+# code 3540 (10.5% VAT) and 4708 code 3551-10. An explicit list on purpose: the owner's rule names the discount only.
+# PENDING OWNER: 2956 / 4709 "Descuento cupon tienda nube", 2953 "Envio tienda nube" and 460 "Gastos de Envio" (also
+# cat 67) keep the stored-cost rule until the owner says they follow it too; add their ids here then.
+DESCUENTOS_SIN_COSTO: tuple[int, ...] = (2954, 3082, 4708)
+
+
+def es_descuento(item_id: Any) -> Any:
+    """SQL: a line of product `item_id` is a Tienda Nube payment discount (`DESCUENTOS_SIN_COSTO`, module docstring);
+    never NULL (a line without product is not one)."""
+    return and_(item_id.isnot(None), item_id.in_(DESCUENTOS_SIN_COSTO))
 
 
 class _MedianocheUtc(FunctionElement):
@@ -61,6 +86,52 @@ def _medianoche_utc_pg(element: _MedianocheUtc, compiler, **kw) -> str:
 
 def medianoche_utc(fecha) -> ColumnElement:
     return _MedianocheUtc(fecha)
+
+
+def combo_desglosado(linea: Table) -> ColumnElement:
+    """A line whose product is a combo (a PC too) and whose document brings its breakdown: EVERY positive component
+    of the combo is another line of the same document. Owner L19 ("claro si el combo trae el desglose no tomarlo, si
+    no lo trae sí"): such a combo line costs 0 and its components carry the cost (`costo_erp.combos_desglosados`, the
+    load) and it counts no units in sell out (`costo_erp.lineas_de_combo_desglosado`). It is not a sale either: GBP's
+    detailed report prints the combo as a line at price 0 above its priced components, so counting it added a unit
+    without price nor cost (owner, Corallo: "figuran como una unidad vendida de cada uno pero sin precio en las
+    métricas"), for an Nc too ("pero si es nc no debería figurar en las métricas igualmente"). So the board, the
+    operations list's figures, offsets, sell in and sell out never read it; the list still shows the line. A combo
+    without its breakdown (or with part of it) is a sale as usual, and so is a PRICED combo line even beside its
+    components: only the price-0 combo line is skipped, so no sale amount is ever dropped (#2512 verify). This is `combos_desglosados`'s rule as SQL (one
+    level of the bill of materials, quantities not compared); `COMBO_DESGLOSADO_SQL` is the same over lines aliased
+    `l`: keep the three in step."""
+    otra = aliased(VentaFueraOperacionLinea)
+    parte = aliased(ComboComponente)
+    falta = (
+        select(literal(1))
+        .where(
+            parte.combo_item_id == linea.c.item_id,
+            parte.cantidad > 0,
+            ~exists().where(
+                otra.operacion_id == linea.c.operacion_id,
+                otra.id != linea.c.id,
+                otra.item_id == parte.componente_item_id,
+            ),
+        )
+        .exists()
+    )
+    tiene = exists().where(ComboComponente.combo_item_id == linea.c.item_id, ComboComponente.cantidad > 0)
+    return and_(linea.c.precio == 0, tiene, ~falta)
+
+
+COMBO_DESGLOSADO_SQL = """(
+    l.precio = 0
+    AND EXISTS (SELECT 1 FROM combo_componentes cd WHERE cd.combo_item_id = l.item_id AND cd.cantidad > 0)
+    AND NOT EXISTS (
+        SELECT 1 FROM combo_componentes cd
+        WHERE cd.combo_item_id = l.item_id AND cd.cantidad > 0
+          AND NOT EXISTS (
+              SELECT 1 FROM ventas_fuera_operacion_lineas l2
+              WHERE l2.operacion_id = l.operacion_id AND l2.id <> l.id AND l2.item_id = cd.componente_item_id
+          )
+    )
+)"""
 
 
 def costo_d(precio_costo):
@@ -88,7 +159,7 @@ _ventas = (
         costo_d(_linea.c.precio_costo).label("costo_total"),
     )
     .select_from(_linea.join(_operacion, _operacion.c.id == _linea.c.operacion_id))
-    .where(_linea.c.item_id.isnot(None))
+    .where(_linea.c.item_id.isnot(None), not_(combo_desglosado(_linea)))
     .subquery("ventas_pdf")
 )
 
@@ -130,6 +201,7 @@ VENTAS_FUERA_OFFSETS_SQL = f"""(
     FROM ventas_fuera_operacion_lineas l
     JOIN ventas_fuera_operaciones o ON o.id = l.operacion_id
     JOIN productos_erp p ON p.item_id = l.item_id
+    WHERE NOT {COMBO_DESGLOSADO_SQL}
 )"""
 
 

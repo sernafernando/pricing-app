@@ -99,6 +99,7 @@ from app.routers import (
     whatsapp_vinculos,
     whatsapp_bandeja,
     producto_specs,
+    catalogo_equipos,
     producto_categorias,
     producto_marcas,
     producto_tn_vinculos,
@@ -113,6 +114,7 @@ from app.routers import (
     ml_publications_view,
     ml_publications_envio,
     ml_publications_presets,
+    menu_personal,
     ml_publication_color,
     prearmado,
     prearmado_stats,
@@ -452,6 +454,7 @@ app.include_router(cliente_contacto.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
 app.include_router(producto_specs.router, prefix="/api")
+app.include_router(catalogo_equipos.router, prefix="/api")
 app.include_router(producto_categorias.router, prefix="/api")
 app.include_router(producto_marcas.router, prefix="/api")
 app.include_router(producto_tn_vinculos.router, prefix="/api")
@@ -465,6 +468,7 @@ app.include_router(tacticals.router, prefix="/api")
 app.include_router(ml_publications_view.router, prefix="/api")
 app.include_router(ml_publications_envio.router, prefix="/api")
 app.include_router(ml_publications_presets.router, prefix="/api")
+app.include_router(menu_personal.router, prefix="/api")
 app.include_router(ml_publication_color.router, prefix="/api")
 app.include_router(ml_ads.router, prefix="/api")
 app.include_router(pxq.router, prefix="/api")

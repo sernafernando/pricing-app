@@ -18,6 +18,8 @@ Arriba de los filtros, **Canal** elige qué ventas se ven:
 
 Solo ves los canales que tu permiso deja ver. Con acceso solo a ventas por fuera, el tablero queda en **Por fuera**. **Todo** pide los dos accesos.
 
+Las ventas de ML se limitan a las marcas que tenés asignadas como PM (todas, con el permiso de ver todas las marcas). Las ventas por fuera no dependen de las marcas: se ven según los permisos de ventas por fuera (de qué vendedores y qué cifras). En **Todo** ves todas tus ventas por fuera y, de ML, solo las de tus marcas.
+
 Con **Por fuera** o **Todo** aparecen:
 
 - **Costo por fuera**: **Costo D** (por defecto, Precio Costo × 1,065) o **Costo** (el Precio Costo del PDF). Cambia el costo, el Total Gauss y el markup de las ventas por fuera. ML usa su costo de siempre.
@@ -104,9 +106,9 @@ En el filtro de **Marca** una marca sin ningún producto en stock solo aparece s
 
 Columnas: definidas por el selector de columnas (incluye métricas de ventas, margen, ads, etc.; las de margen solo si tenés permiso de ganancia). Las columnas que ocultás, su orden y sus anchos quedan guardados para tu usuario: se mantienen al recargar y en otra computadora.
 
-Orden de columnas: en el selector de columnas, arrastrá el ícono de la izquierda de un grupo (por ejemplo **Rotación**) para moverlo entero, o el de una columna para moverla dentro de su grupo; con el teclado, **Espacio** levanta, las flechas mueven y **Espacio** suelta. La columna de producto queda siempre primera. **Restablecer** vuelve al orden, las columnas y los anchos originales.
+Orden de columnas: en el selector de columnas, arrastrá el ícono de la izquierda de una columna para llevarla a cualquier lugar, también fuera de su grupo (por ejemplo **Costo** justo después del producto); al lado de cada columna, en gris, figura su grupo. Si un grupo queda partido, su título se repite arriba de cada parte. Con el teclado, **Espacio** levanta, las flechas mueven y **Espacio** suelta. La columna de producto queda siempre primera y fija. **Restablecer** vuelve al orden, las columnas y los anchos originales.
 
-Ancho de columnas: pasá el mouse por el borde derecho del título de una columna y arrastralo; con el teclado, tabulá hasta ese borde y usá **←** y **→**. Doble clic en el borde la devuelve a su ancho original. La columna de producto no baja de 200 px; si se achica, sus datos (SKU, marca, publicaciones) se cortan con "…" y se ven completos al pasar el mouse.
+Ancho de columnas: pasá el mouse por el borde derecho del título de una columna y arrastralo; con el teclado, tabulá hasta ese borde y usá **←** y **→**. Doble clic en el borde la devuelve a su ancho original. La columna de producto no baja de 200 px; si se achica, sus datos (SKU, marca, publicaciones) se cortan con "…" y se ven completos al pasar el mouse. La tabla mide lo que suman sus columnas: en una pantalla ancha sobra lugar a la derecha, y al achicar cualquier columna (también la última) la tabla se achica lo mismo. Si no entra en la pantalla, se desplaza de costado.
 
 ### Presets
 
@@ -123,7 +125,7 @@ Un preset guarda el tablero entero para volver a él con un clic: qué columnas 
 - **Exportar CSV**: descarga el tablero filtrado; con permiso de ganancia trae **Sell out**, **Sell out pendientes**, **Total Gauss c/ SO** y **Markup c/ SO %** (no hay columna de sell in). Si alguna campaña de **Monto total** termina en el período, el archivo cierra con una línea **Sell out de montos totales sin producto (Sin asignar y Asignado sin ventas)** con ese monto en la columna **Sell out**.
 - **Exportar a Sheets**: crea una hoja de Google Sheets (si está habilitado).
 - **Preset**: aplica, guarda, sobrescribe, renombra o borra presets (ver **Presets**).
-- Selector de columnas: elige qué columnas mostrar y en qué orden (arrastrando grupos o columnas); **Restablecer** vuelve a las originales.
+- Selector de columnas: elige qué columnas mostrar y en qué orden (arrastrando cada columna a cualquier lugar); **Restablecer** vuelve a las originales.
 - **Indicadores**: elige qué tarjetas de KPI mostrar (todas visibles por defecto). Lista solo las que se ven en la pantalla; ocultar una no cambia ningún número. La elección queda guardada en este navegador.
 - **Filas finas**: muestra la tabla con filas más bajas, al estilo de una planilla, para ver muchos productos a la vez. Cada fila queda en una sola línea: el nombre del producto o de la publicación y sus datos (SKU, marca, cantidad de publicaciones, tipo y estado) se cortan con "…" si no entran y se ven completos al pasar el mouse sobre ellos. Se apaga con el mismo botón y la elección queda guardada en este navegador.
 - **Limpiar filtros**: vuelve a los valores por defecto.

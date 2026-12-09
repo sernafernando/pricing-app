@@ -22,6 +22,7 @@ vi.mock('../contexts/PermisosContext', () => ({
 
 vi.mock('../services/api', () => ({
   marcasPmAPI: { misTitularidades: vi.fn(() => Promise.resolve({ data: { total: 0 } })) },
+  menuPersonalAPI: { get: vi.fn(() => Promise.resolve({ data: { ocultos: [], inicio: null } })) },
 }));
 
 beforeEach(() => {

@@ -95,6 +95,7 @@ export default function ChatLista({
   onElegir,
   onMas,
   ahora,
+  acciones = null,
 }) {
   const conteos = datos?.conteos;
   const items = datos?.items ?? [];
@@ -117,17 +118,20 @@ export default function ChatLista({
             ))}
           </div>
         )}
-        <label className={styles.buscar}>
-          <Search size={16} aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Buscar por nombre, número, cliente o CUIT"
-            placeholder="Nombre, número, cliente, CUIT"
-            value={q}
-            maxLength={100}
-            onChange={(e) => onQ(e.target.value)}
-          />
-        </label>
+        <div className={styles.buscarFila}>
+          <label className={styles.buscar}>
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Buscar por nombre, número, cliente o CUIT"
+              placeholder="Nombre, número, cliente, CUIT"
+              value={q}
+              maxLength={100}
+              onChange={(e) => onQ(e.target.value)}
+            />
+          </label>
+          {acciones}
+        </div>
         <div className={styles.filtros} role="group" aria-label="Filtros">
           {FILTROS.filter((f) => f.key !== 'mios' || conteos?.mios != null).map(({ key, label, icono }) => {
             const Icono = icono;

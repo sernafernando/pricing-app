@@ -585,6 +585,30 @@ def _ads_level(publicidad: Optional[str], restar_publicidad: Optional[bool]) -> 
     return publicidad
 
 
+def _board_search(q: Optional[str]) -> Any:
+    """The board's search text, parsed with Publicaciones ML's grammar and its `promo:` resolved: what the `q` filter
+    and the find (`/board/find`) both read, so a text means the same rows in both."""
+    try:
+        search = normalize_q(q)
+    except FilterError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        # Publicaciones ML's `promo:`: the same shared resolver, injected with this module's readers (patchable here)
+        return resolve_promo_term(
+            search,
+            by_type=fetch_mlas_with_active_promo_type,
+            by_name=fetch_mlas_by_promo_name,
+            known_types=KNOWN_PROMOTION_TYPES,
+        )
+    except (RuntimeError, SQLAlchemyError) as exc:
+        logger.warning("Operador promo: no disponible en Métricas ML: %s", exc)
+        raise api_error(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            PROMO_SEARCH_UNAVAILABLE,
+            "Búsqueda por promoción no disponible temporalmente",
+        ) from exc
+
+
 def board_filter(
     date_from: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hace 29 días)"),
     date_to: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hoy)"),
@@ -700,25 +724,7 @@ def board_filter(
     ageing_in = _parse_choices(ageing, "ageing", board.AGEING_BUCKETS)
     ageing_out = _parse_choices(ageing_exclude, "ageing_exclude", board.AGEING_BUCKETS)
     _no_overlap(ageing_in, ageing_out, "ageing")
-    try:
-        search = normalize_q(q)
-    except FilterError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    try:
-        # Publicaciones ML's `promo:`: the same shared resolver, injected with this module's readers (patchable here)
-        search = resolve_promo_term(
-            search,
-            by_type=fetch_mlas_with_active_promo_type,
-            by_name=fetch_mlas_by_promo_name,
-            known_types=KNOWN_PROMOTION_TYPES,
-        )
-    except (RuntimeError, SQLAlchemyError) as exc:
-        logger.warning("Operador promo: no disponible en Métricas ML: %s", exc)
-        raise api_error(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            PROMO_SEARCH_UNAVAILABLE,
-            "Búsqueda por promoción no disponible temporalmente",
-        ) from exc
+    search = _board_search(q)
     return board.BoardFilter(
         date_from=desde,
         date_to=hasta,
@@ -1235,6 +1241,65 @@ def get_board(
     return response
 
 
+# buscar-en-tabla: the most matches one find answers (their positions; `total` still counts every match).
+FIND_MAX_MATCHES = 500
+
+
+class FindMatch(BaseModel):
+    index: int
+    key: str
+
+
+class FindResponse(BaseModel):
+    total: int
+    matches: List[FindMatch]
+
+
+@router.get("/board/find", response_model=FindResponse)
+def find_in_board(
+    f: board.BoardFilter = Depends(board_filter_tp),
+    find: str = Query(min_length=1, max_length=200),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> FindResponse:
+    """Where the rows matching `find` sit in the WHOLE board (buscar-en-tabla S1/S2): their 0-based index in the
+    board's own order (same filters, search, sort and scope as `/board`), so the page jumps to them instead of
+    filtering. A row matches when any of its publications matches `find` with the board's search grammar (name,
+    EAN/code, MLA, brand...). At most `FIND_MAX_MATCHES` positions; `total` counts them all. Not in the grouped view
+    (its rows are groups, not products)."""
+    if f.group_by == "group":
+        raise HTTPException(status_code=422, detail="La búsqueda en la tabla no está disponible en la vista agrupada")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    f = _margin_gate(f, can_see_margin)
+    # The rows with a publication matching `find`: the board's PAIR filters with `find` as its search. The row filters
+    # (alerts, stock, ageing, "solo con ventas") are left out here: `q` narrows the pairs BEFORE a row is summed, so
+    # they would judge only the matching publications; the intersection with the real board's ordered keys applies
+    # them to the whole row, and keeps the board's own search.
+    search = _board_search(find)
+    if search is None:  # blank text is no search: it would match every row
+        raise HTTPException(status_code=422, detail="Escribí qué buscar")
+    matching_f = replace(
+        f,
+        q=search,
+        alerts=(),
+        stock=(),
+        stock_exclude=(),
+        ageing=(),
+        ageing_exclude=(),
+        solo_con_ventas=False,
+    )
+    with board.Board(db, matching_f, scope_pairs=scope_pairs) as b:
+        matching = set(b.ordered_keys(None))
+    if not matching:
+        return FindResponse(total=0, matches=[])
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        ordered = b.ordered_keys(None)
+    positions = [FindMatch(index=i, key=key) for i, key in enumerate(ordered) if key in matching]
+    return FindResponse(total=len(positions), matches=positions[:FIND_MAX_MATCHES])
+
+
 @router.get("/board/products/{product_item_id}/publications", response_model=PublicationsResponse)
 def get_product_publications(
     product_item_id: int,
@@ -1565,18 +1630,18 @@ def _hoy_contacto() -> date:
     return board.today_business()
 
 
-# Contact is the whole history: a scoped PM's visibility of a customer is checked over every date since this one.
+# Contact is the whole history: a seller's visibility of a customer is checked over every date since this one.
 HISTORIA_CONTACTO_DESDE = date(2000, 1, 1)
 
 
-def _cliente_en_alcance(
-    db: Session, f: board.BoardFilter, scope_pairs: Optional[List[Tuple[str, str]]], cliente: str
-) -> bool:
-    """Whether a scoped user sees `cliente`: it has a fuera purchase in the PM's brand scope and among the seller's own
-    documents (`f.alcance_vendedores`, metricas-vendedor-scope S2) on any date -- the same lines and scope
-    /board/clientes/compras applies, over the whole history instead of the period."""
+def _cliente_en_alcance(db: Session, f: board.BoardFilter, cliente: str) -> bool:
+    """Whether a seller who sees only their own sales sees `cliente`: it has a fuera purchase among their own documents
+    (`f.alcance_vendedores`, metricas-vendedor-scope S2) on any date -- the same lines /board/clientes/compras reads,
+    over the whole history instead of the period. The brand scope is ML's (owner 09/12: "los vendedores no debería
+    necesitar el permiso de marca para ver métricas por fuera"), so it is not asked: the board would not apply it to
+    fuera lines anyway."""
     historia = replace(f, date_from=HISTORIA_CONTACTO_DESDE, date_to=_hoy_contacto())
-    with board.Board(db, historia, scope_pairs=scope_pairs) as b:
+    with board.Board(db, historia, scope_pairs=None) as b:
         return bool(b.fuera_compras_cliente(cliente))
 
 
@@ -1597,10 +1662,10 @@ def get_board_cliente_llamadas(
     Calls are linked by the customer's phones (GBP's and ours). A customer without a GBP code has none. No number or
     name is returned. Por fuera only, like /board/clientes/compras: 422 without canal or with canal=ml, so the ML
     permission alone never reads a customer's calls. The period filters do not apply: contact is the whole history.
-    PM visibility as in /board/clientes/compras (`_viewer`): a PM with a brand scope sees the calls only of a customer
-    that bought something in that scope (any date); otherwise the answer is empty, as its purchases would be. A seller
-    who sees only their own sales (metricas-vendedor-scope S2) likewise: only a customer of their own documents."""
-    cust_id = _cliente_visible(db, f, current_user, tp_solo, cliente)
+    A seller who sees only their own sales (metricas-vendedor-scope S2) sees the calls only of a customer of their own
+    documents (any date); otherwise the answer is empty, as its purchases would be. The brand scope (ML's) never
+    applies: the Clientes view is por fuera's."""
+    cust_id = _cliente_visible(db, f, cliente)
     if cust_id is None:
         return LlamadasClienteResponse(llamadas=[])
     datos = contacto_cliente.contacto(db, cust_id, hoy=_hoy_contacto())
@@ -1623,18 +1688,17 @@ def get_board_cliente_llamadas(
     )
 
 
-def _cliente_visible(db: Session, f: board.BoardFilter, user: Usuario, tp_solo: TpSolo, cliente: str) -> Optional[int]:
+def _cliente_visible(db: Session, f: board.BoardFilter, cliente: str) -> Optional[int]:
     """The GBP cust_id of `cliente` when the caller may see its calls, else None: 422 on canal=ml (the Clientes view
-    is por fuera only), None for a customer without a GBP code or, for a scoped PM or a seller who sees only their own
-    sales (`f.alcance_vendedores`, S2), one that never bought in that scope (as /board/clientes/compras)."""
+    is por fuera only), None for a customer without a GBP code or, for a seller who sees only their own sales
+    (`f.alcance_vendedores`, S2), one that never bought from them (as /board/clientes/compras). No brand scope: it is
+    ML's."""
     if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
     codigo = cliente[2:] if cliente.startswith("c:") else ""
     if not codigo.strip().isdigit():
         return None
-    _, scope_pairs = _viewer(db, user, _tp_solo_of(tp_solo, db, user), f.canal)
-    acotado = scope_pairs is not None or f.alcance_vendedores is not None
-    if acotado and not _cliente_en_alcance(db, f, scope_pairs, cliente):
+    if f.alcance_vendedores is not None and not _cliente_en_alcance(db, f, cliente):
         return None
     return int(codigo)
 
@@ -1656,13 +1720,13 @@ def get_board_cliente_llamada_grabacion(
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
 ) -> StreamingResponse:
-    """Play a recorded call from the customer detail of the Clientes view (anura stage 2, S7-S9). Same gates and PM
-    scope as /board/clientes/llamadas, plus `clientes.escuchar_llamadas` (ADMIN only by seed). The call must be a
+    """Play a recorded call from the customer detail of the Clientes view (anura stage 2, S7-S9). Same gates and
+    seller scope as /board/clientes/llamadas, plus `clientes.escuchar_llamadas` (ADMIN only by seed). The call must be a
     recorded one of that customer (linked by its phones), else 404. Pricing asks Anura for the recording's
     short-lived URL and streams the audio through (GET only, nothing stored, `Cache-Control: no-store`); the URL never
     reaches the answer or a log. Every play is audited (who, when, call, customer) before the audio starts. 404 when
     Anura has no recording, 502 when Anura fails, 503 when Anura is not configured."""
-    cust_id = _cliente_visible(db, f, current_user, tp_solo, cliente)
+    cust_id = _cliente_visible(db, f, cliente)
     if cust_id is None or not contacto_cliente.llamada_grabada(db, cust_id, anura_id):
         raise HTTPException(status_code=404, detail="Grabación no encontrada")
     if not anura_acceso.configurado():

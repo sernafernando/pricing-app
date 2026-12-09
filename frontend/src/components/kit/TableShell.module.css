@@ -289,3 +289,16 @@
   padding-top: var(--space-1);
   padding-bottom: var(--space-1);
 }
+
+/* buscar-en-tabla: the row the in-table find landed on, like a browser's find highlight; over a row's color too. */
+.row[data-find-match] .cell {
+  /* Opaque (dark mode's tone is translucent): pinned cells must not show what scrolls under them. */
+  background: linear-gradient(var(--tone-warning-bg), var(--tone-warning-bg)), var(--cf-bg-card);
+  color: var(--cf-text-primary);
+}
+
+.row[data-find-match] .cell[data-pinned] {
+  box-shadow:
+    inset 3px 0 0 var(--tone-warning-border),
+    inset -1px 0 0 var(--cf-border-default);
+}

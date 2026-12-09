@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { usePermisos } from '../contexts/PermisosContext';
 import { marcasPmAPI } from '../services/api';
+import { useMenuPersonalStore } from '../store/menuPersonalStore';
 import SidebarSection from './SidebarSection';
-import { Package, ClipboardList, BarChart3, Settings, PanelLeftClose, PanelLeft, ChevronsDown, ChevronsUp, X, Search, Headset, Truck, Users, Ticket, FileText, Building2, Wallet, HelpCircle } from 'lucide-react';
+import { Package, ClipboardList, BarChart3, Settings, PanelLeftClose, PanelLeft, ChevronsDown, ChevronsUp, X, Search, Headset, Truck, Users, Ticket, FileText, Building2, Wallet, HelpCircle, Pencil } from 'lucide-react';
 import styles from './Sidebar.module.css';
 
 /**
@@ -43,6 +44,73 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
   
   const { tienePermiso, tieneAlgunPermiso } = usePermisos();
   const location = useLocation();
+
+  // Personal menu (ODD menu-personal): entries the user hid and the chosen home page, saved in the backend. Hiding
+  // only shortens the sidebar; the routes keep their permissions. `borrador` is the edit mode's working copy.
+  const ocultos = useMenuPersonalStore((s) => s.ocultos);
+  const inicio = useMenuPersonalStore((s) => s.inicio);
+  const cargarMenu = useMenuPersonalStore((s) => s.cargar);
+  const menuCargado = useMenuPersonalStore((s) => s.cargado);
+  const errorCargaMenu = useMenuPersonalStore((s) => s.errorCarga);
+  // Editing starts from the saved menu: before it is read, or when reading it failed, the defaults on screen are
+  // not the user's menu and Guardar would erase it.
+  const puedeEditar = menuCargado && !errorCargaMenu;
+  const guardarMenu = useMenuPersonalStore((s) => s.guardar);
+  const restablecerMenu = useMenuPersonalStore((s) => s.restablecer);
+  const [borrador, setBorrador] = useState(null);
+  const [guardando, setGuardando] = useState(false);
+  const [errorMenu, setErrorMenu] = useState(null);
+  const editando = borrador !== null;
+
+  useEffect(() => {
+    cargarMenu();
+  }, [cargarMenu]);
+
+  const empezarEdicion = () => {
+    setErrorMenu(null);
+    setBorrador({ ocultos: new Set(ocultos), inicio });
+  };
+
+  const cancelarEdicion = () => {
+    setErrorMenu(null);
+    setBorrador(null);
+  };
+
+  const toggleOculto = (path) => {
+    setBorrador((actual) => {
+      const siguientes = new Set(actual.ocultos);
+      if (siguientes.has(path)) siguientes.delete(path);
+      else siguientes.add(path);
+      return { ...actual, ocultos: siguientes };
+    });
+  };
+
+  // One home page at a time; choosing the current one again clears it (back to the first permitted page).
+  const elegirInicio = (path) => {
+    setBorrador((actual) => ({ ...actual, inicio: actual.inicio === path ? null : path }));
+  };
+
+  const ejecutar = async (accion, mensaje) => {
+    setGuardando(true);
+    setErrorMenu(null);
+    try {
+      await accion();
+      setBorrador(null);
+    } catch {
+      setErrorMenu(mensaje);
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const guardarEdicion = () =>
+    ejecutar(
+      () => guardarMenu({ ocultos: [...borrador.ocultos], inicio: borrador.inicio }),
+      'No se pudo guardar el menú. Probá de nuevo.',
+    );
+
+  const restablecerEdicion = () =>
+    ejecutar(() => restablecerMenu(), 'No se pudo restablecer el menú. Probá de nuevo.');
 
   // Sub-PM delegation (sub-pm-scope-marcas): "Mis Sub-PMs" is data-scoped for
   // regular users — only shown to titulares of ≥1 (marca, categoria) pair,
@@ -91,7 +159,8 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
 
   // Determina si el sidebar está efectivamente expandido
   // En mobile, siempre expandido cuando está abierto (no hay hover)
-  const isExpanded = isPinned || isHovering || mobileOpen;
+  // While editing the menu it stays expanded, so the choices never vanish on mouse leave.
+  const isExpanded = isPinned || isHovering || mobileOpen || editando;
 
   // Menú de navegación estructurado
   const menuSections = [
@@ -275,8 +344,12 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
     return tienePermiso(item.permiso);
   };
 
+  // Outside the edit mode, the entries the user hid are left out of the sidebar (they stay reachable by URL).
+  const ocultosSet = new Set(ocultos);
+  const enMenu = (item) => esVisible(item) && (editando || !ocultosSet.has(item.path));
+
   const currentPath = rutaActiva(
-    menuSections.flatMap((section) => section.items.filter(esVisible).map((item) => item.path)),
+    menuSections.flatMap((section) => section.items.filter(enMenu).map((item) => item.path)),
     location,
   );
 
@@ -324,7 +397,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       <nav className={styles.nav}>
         {menuSections.map((section) => {
           // Filtrar ítems con permisos
-          const visibleItems = section.items.filter(esVisible);
+          const visibleItems = section.items.filter(enMenu);
 
           // Solo mostrar sección si tiene ítems visibles
           if (visibleItems.length === 0) return null;
@@ -340,10 +413,56 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
               currentPath={currentPath}
               forceOpen={expandAll}
               onItemClick={onMobileClose}
+              inicio={editando ? borrador.inicio : inicio}
+              editando={editando}
+              ocultos={editando ? borrador.ocultos : ocultosSet}
+              onToggleOculto={toggleOculto}
+              onElegirInicio={elegirInicio}
             />
           );
         })}
       </nav>
+
+      {/* Personal menu: edit button, or the edit mode's actions */}
+      {editando ? (
+        <div className={styles.editPanel}>
+          <p className={styles.editHint}>
+            Tildá lo que querés ver y tocá la casita para elegir tu página de inicio.
+          </p>
+          {errorMenu && (
+            <p className={styles.editError} role="alert">
+              {errorMenu}
+            </p>
+          )}
+          <div className={styles.editActions}>
+            <button type="button" className={styles.btnRestablecer} onClick={restablecerEdicion} disabled={guardando}>
+              Restablecer
+            </button>
+            <button type="button" className={styles.btnCancelar} onClick={cancelarEdicion} disabled={guardando}>
+              Cancelar
+            </button>
+            <button type="button" className={styles.btnGuardar} onClick={guardarEdicion} disabled={guardando}>
+              {guardando ? 'Guardando…' : 'Guardar'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={empezarEdicion}
+          className={styles.editBtn}
+          disabled={!puedeEditar}
+          aria-label="Editar menú"
+          title={
+            errorCargaMenu
+              ? 'No se pudo leer tu menú guardado. Recargá la página para editarlo.'
+              : 'Editar menú: ocultar entradas y elegir la página de inicio'
+          }
+        >
+          <Pencil size={16} aria-hidden="true" />
+          {isExpanded && <span className={styles.editBtnLabel}>Editar menú</span>}
+        </button>
+      )}
 
       {/* Toggle Sidebar - Abajo */}
       <button

@@ -298,6 +298,20 @@ class TestConMlaEstadoMlaNuevos7DiasAllEndpoints:
         assert codigos == {"COD1"}
 
 
+class TestIngresosAllExportEndpoints:
+    """D3d: the "Ingresos" filter (`ingreso` + `ingreso_dias`) narrows every export like the list does."""
+
+    @pytest.mark.parametrize("caller,codigo_col", _GET_ENDPOINTS)
+    def test_ingreso_narrows_to_the_reader_s_products(self, db, caller, codigo_col, ingresos_fijos) -> None:
+        _seed_products(db)
+        ingresos_fijos.reingresos = {2}
+
+        response = caller(db, ingreso="reingresos", ingreso_dias=30)
+
+        assert _codigos_in_workbook(_response_bytes(response), codigo_col) == {"COD2"}
+        assert ingresos_fijos.pedidos == [("reingresos", 30)]
+
+
 class TestTiendaOficialNotSilentlyNoop:
     """FF-3: `tienda_oficial` is dead code on the list side
     (`listar_productos:701`) — the export must not silently accept it as a

@@ -583,6 +583,7 @@ export default function BoardTable({
   scrollerRef,
   columnWidths = {},
   onColumnResize,
+  markedKey,
 }) {
   // "Todos" (filas-sin-limite S3): past `virtualizeFrom` rows only the rows in view are in the DOM, each board row
   // with what it opened into in its own measured `<tbody>`. With `scrollerRef` (the page's `.tableScroll`) the
@@ -595,6 +596,7 @@ export default function BoardTable({
     onEndReached,
     scrollerRef,
     listRef: tableRef,
+    markedKey,
   });
   const groups = headerGroups(columns);
   const edges = new Map();
@@ -625,6 +627,7 @@ export default function BoardTable({
       <tr
         key={isSub ? `sub-${id}` : row.key}
         data-depth={depth}
+        data-find-match={!isSub && markedKey != null && String(markedKey) === String(row.key) ? '' : undefined}
         className={isSub ? `${styles.subRow} ${expanded.has(id) ? styles.openRow : ''}` : expanded.has(id) ? styles.openRow : ''}
       >
         {columns.map((col) => (

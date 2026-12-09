@@ -23,6 +23,7 @@ from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
 from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.tienda_filtros import FiltrosTienda, aplicar_filtros_tienda, filtrar_markup_web_vivo
+from app.services.ingresos_stock import condicion_ingreso
 from app.services.tienda_sell_in_out import (
     CLAVE_GREMIO,
     CLAVE_SUGERIDO,
@@ -32,6 +33,7 @@ from app.services.tienda_sell_in_out import (
     resolver_tienda_batches,
     sell_in_out_tienda,
 )
+from app.services.permisos_service import PermisosService
 from app.services.costo_ppp_service import (
     resolver_ppp_batch,
     PppMarkups,
@@ -77,6 +79,8 @@ from app.services.pvp_precios_ml import fetch_pvp_precios_ml, pvp_precios_mostra
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
+    poner_oc_pendiente,
+    validar_ingreso,
     ProductoResponse,
     ProductoListResponse,
     ProductoTiendaResponse,
@@ -373,6 +377,8 @@ def listar_productos(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     tienda_oficial: Optional[str] = None,
     # Annotated so a direct call (tests call the function) still defaults to None, not to the Query marker.
     markup_contextos: Annotated[
@@ -901,6 +907,10 @@ def listar_productos(
 
         fecha_limite = datetime.now(UTC) - timedelta(days=7)
         query = query.filter(ProductoERP.fecha_sync >= fecha_limite)
+
+    # D3d: Nuevos ingresos / Reingresos of the last `ingreso_dias` days (ERP movements of depot 1)
+    if validar_ingreso(ingreso):
+        query = query.filter(condicion_ingreso(ProductoERP.item_id, ingreso, ingreso_dias))
 
     # Filtro de Tienda Oficial (a nivel MLA, vía MercadoLibreItemPublicado).
     # Un producto es visible cuando AL MENOS UNA de sus publicaciones
@@ -1585,6 +1595,7 @@ def listar_productos(
         # Si no hay filtros dinámicos, usar el total pre-calculado
         total = total_productos if total_productos is not None else len(productos)
 
+    poner_oc_pendiente(db, productos)
     return ProductoListResponse(total=total, page=page, page_size=page_size, productos=productos)
 
 
@@ -1708,6 +1719,19 @@ def tienda_pricing_context(
     )
 
 
+# Tienda's costs that are NOT costo SI (found reviewing #2505): the ERP list cost (`costo`, `costo_ars`) and the ERP
+# weighted-average cost (`ppp`), only with this permission. Costo SI, `moneda_costo` and every markup (all over costo
+# SI) stay for every `productos.ver_tienda` user (owner 09/12: "los vendedores deben ver el costo SI").
+VER_COSTOS = "productos.ver_costos"
+
+
+def sin_costos_no_si(producto: ProductoTiendaResponse) -> None:
+    """Blank a Tienda row's costs that are not costo SI, for a caller without `VER_COSTOS`."""
+    producto.costo = None
+    producto.costo_ars = None
+    producto.ppp = None
+
+
 @router.get("/productos/tienda", response_model=ProductoTiendaListResponse)
 def listar_productos_tienda(
     page: int = Query(1, ge=1),
@@ -1740,14 +1764,25 @@ def listar_productos_tienda(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     # TODO(promos-official-store): param declared, filter not applied. Out of
     # slice A scope (different query shape) — see design section 1.2.
     tienda_oficial: Optional[str] = None,
     equipo_id: Optional[int] = None,
+    # The Notebooks / PCs views list their rows from `/catalogo-equipos` and ask for those products' Tienda figures.
+    item_ids: Annotated[
+        Optional[str],
+        Query(description=f"csv of product item_ids (at most {MAX_LISTING_ITEM_IDS}): only those products"),
+    ] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
     """Endpoint específico para la página de Tienda con precio_gremio."""
+    # Owner 09/12: "los vendedores deben ver el costo SI, ya te lo dije": costo SI and the markups over it go to every
+    # Tienda user; the costs that are not costo SI only with `productos.ver_costos` (`sin_costos_no_si`).
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
+    only_item_ids = parse_listing_item_ids(item_ids)
     from app.models.markup_tienda import MarkupTiendaBrand, MarkupTiendaProducto
     from app.services.pricing_calculator import (
         limpio_web_transferencia,
@@ -1797,10 +1832,14 @@ def listar_productos_tienda(
             con_mla=con_mla,
             estado_mla=estado_mla,
             nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+            ingreso=validar_ingreso(ingreso),
+            ingreso_dias=ingreso_dias,
         ),
     )
     if query is None:  # the audit filter or the PMs matched nothing
         return ProductoTiendaListResponse(total=0, page=page, page_size=page_size, productos=[])
+    if only_item_ids is not None:
+        query = query.filter(ProductoERP.item_id.in_(only_item_ids))
 
     # ── Ordenamiento ────────────────────────────────────────────────────
     # Mismo patrón que `listar_productos` (arriba en este mismo módulo):
@@ -1869,6 +1908,9 @@ def listar_productos_tienda(
             elif campo == "stock":
                 col = ProductoERP.stock
             elif campo == "costo":
+                # The list cost is not costo SI: without `productos.ver_costos` its order would reveal it.
+                if not ver_costos:
+                    continue
                 col = ProductoERP.costo
             elif campo == "costo_si":
                 # The costo SI column (display only), as in `listar_productos`.
@@ -2529,6 +2571,10 @@ def listar_productos_tienda(
                 producto.tn_promotional_price = tn_dict[producto.item_id]["promotional_price"]
                 producto.tn_has_promotion = tn_dict[producto.item_id]["has_promotion"]
 
+    poner_oc_pendiente(db, productos)
+    if not ver_costos:
+        for producto in productos:
+            sin_costos_no_si(producto)
     return ProductoTiendaListResponse(total=total, page=page, page_size=page_size, productos=productos)
 
 
