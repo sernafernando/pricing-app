@@ -441,6 +441,7 @@ describe("Productos' presence filters (S5)", () => {
       precio: ['con_precio', 'sin_precio'],
       nuevos: ['ultimos_7_dias'],
       estado_mla: ['activa', 'pausada'],
+      ingreso: ['nuevos', 'reingresos'],
     });
     expect(FILTER_KEYS).toEqual(expect.arrayContaining(Object.keys(PRESENCE_VALUES)));
   });
@@ -960,5 +961,61 @@ describe('the Auditoría de stock levels (auditoria-stock-niveles S1, S5)', () =
     const { result } = setup('/?vista=auditoria&nivel=producto&grupo_categoria=INSUMOS&q=x');
     act(() => result.current.hook.resetFilters());
     expect(Object.fromEntries(new URLSearchParams(result.current.search))).toEqual({ vista: 'auditoria', nivel: 'producto' });
+  });
+});
+
+describe('Ingresos filter (nuevos ingresos / reingresos, D3d)', () => {
+  const base = setup('/').result.current.hook.filters;
+
+  it('is a filter of the list, off by default', () => {
+    expect(FILTER_KEYS).toEqual(expect.arrayContaining(['ingreso', 'ingreso_dias']));
+    expect(base.ingreso).toBe('');
+    expect(base.ingreso_dias).toBe('');
+    expect(buildItemsParams(base, 50).ingreso).toBeUndefined();
+  });
+
+  it('sends ingreso, and ingreso_dias only when a period other than 7 is chosen', () => {
+    expect(buildItemsParams({ ...base, ingreso: 'nuevos' }, 50)).toMatchObject({ ingreso: 'nuevos' });
+    expect(buildItemsParams({ ...base, ingreso: 'nuevos' }, 50).ingreso_dias).toBeUndefined();
+    expect(buildItemsParams({ ...base, ingreso: 'reingresos', ingreso_dias: '30' }, 50)).toMatchObject({
+      ingreso: 'reingresos',
+      ingreso_dias: 30,
+    });
+    // The period alone is not a filter.
+    expect(buildItemsParams({ ...base, ingreso_dias: '30' }, 50).ingreso_dias).toBeUndefined();
+  });
+
+  it('every read of the list carries it: products, KPIs, stats, bulk set and export', () => {
+    const filters = { ...base, ingreso: 'reingresos', ingreso_dias: '15' };
+    const expected = { ingreso: 'reingresos', ingreso_dias: 15 };
+    expect(buildProductsParams({ ...filters, vista: 'producto' }, 50)).toMatchObject(expected);
+    expect(buildKpiParams(filters, '30d')).toMatchObject(expected);
+    expect(buildStatsParams(filters)).toMatchObject(expected);
+    expect(buildProductIdsParams(filters)).toMatchObject(expected);
+    expect(buildExportParams(filters)).toMatchObject(expected);
+  });
+
+  it('reads it from the URL and drops an unknown type or an out-of-range period', () => {
+    const f = setup('/?ingreso=reingresos&ingreso_dias=60').result.current.hook.filters;
+    expect([f.ingreso, f.ingreso_dias]).toEqual(['reingresos', '60']);
+    const bad = setup('/?ingreso=todos&ingreso_dias=0').result.current.hook.filters;
+    expect([bad.ingreso, bad.ingreso_dias]).toEqual(['', '']);
+  });
+
+  it('a change goes back to page 1 and counts as a change of the filter set; reset clears it', () => {
+    const { result } = setup('/?pagina=3');
+    const before = result.current.hook.filterKey;
+    act(() => result.current.hook.setFilters({ ingreso: 'nuevos', ingreso_dias: '30' }));
+    expect(result.current.search).toBe('?ingreso=nuevos&ingreso_dias=30');
+    expect(result.current.hook.filterKey).not.toBe(before);
+    act(() => result.current.hook.resetFilters());
+    expect(result.current.search).toBe('');
+  });
+
+  it('keeps the old ERP-creation filter working beside it', () => {
+    expect(buildItemsParams({ ...base, nuevos: 'ultimos_7_dias', ingreso: 'nuevos' }, 50)).toMatchObject({
+      nuevos_ultimos_7_dias: true,
+      ingreso: 'nuevos',
+    });
   });
 });

@@ -69,7 +69,7 @@ export function statCardGroups(stats, { canSeeMargin = false, sinMla = false } =
       ],
     },
     {
-      label: 'Nuevos (7 días)',
+      label: 'Altas (7 días)',
       items: [
         { label: 'Total', value: value('nuevos'), filter: { nuevos: 'ultimos_7_dias' } },
         { label: 'Sin Precio', value: value('nuevos_sin_precio'), filter: { nuevos: 'ultimos_7_dias', precio: 'sin_precio' } },
