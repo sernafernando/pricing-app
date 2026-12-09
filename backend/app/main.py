@@ -114,6 +114,7 @@ from app.routers import (
     ml_publications_view,
     ml_publications_envio,
     ml_publications_presets,
+    menu_personal,
     ml_publication_color,
     prearmado,
     prearmado_stats,
@@ -467,6 +468,7 @@ app.include_router(tacticals.router, prefix="/api")
 app.include_router(ml_publications_view.router, prefix="/api")
 app.include_router(ml_publications_envio.router, prefix="/api")
 app.include_router(ml_publications_presets.router, prefix="/api")
+app.include_router(menu_personal.router, prefix="/api")
 app.include_router(ml_publication_color.router, prefix="/api")
 app.include_router(ml_ads.router, prefix="/api")
 app.include_router(pxq.router, prefix="/api")

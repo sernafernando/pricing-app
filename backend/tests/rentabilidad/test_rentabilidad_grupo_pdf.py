@@ -9,6 +9,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.models.combo_componente import ComboComponente
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
 from app.models.producto import ProductoERP
@@ -138,3 +139,30 @@ def test_a_gbp_synced_sale_adds_nothing(client, db, admin_auth_headers, mundo) -
     db.commit()
 
     assert _offset_total(client, admin_auth_headers) == pytest.approx(1 * 10.0)
+
+
+def test_a_combo_with_its_breakdown_adds_only_its_components(client, db, admin_auth_headers, mundo) -> None:
+    """#2512: GBP's detailed report prints a combo at price 0 above its components (owner L19, `combo_desglosado`).
+    The combo line is no sale: a per-unit offset counts the component once, never the combo too."""
+    combo = ITEM + 1
+    db.add(ProductoERP(item_id=combo, codigo="C7302", descripcion="Combo demo", marca=MARCA, categoria="CategoriaDemo"))
+    db.add(ComboComponente(combo_item_id=combo, componente_item_id=ITEM, cantidad=Decimal("1")))
+    _linea_pdf(db, mundo, 1, 1)
+    operacion_id = db.query(VentaFueraOperacionLinea.operacion_id).filter_by(item_id=ITEM).scalar()
+    db.add(
+        VentaFueraOperacionLinea(
+            operacion_id=operacion_id,
+            renglon=2,
+            codigo=None,
+            articulo="C7302 COMBO DEMO",
+            cantidad=Decimal(1),
+            moneda="ARS",
+            precio=Decimal(0),
+            precio_costo=Decimal(0),
+            precio_costo_pp=Decimal(0),
+            item_id=combo,
+        )
+    )
+    db.commit()
+
+    assert _offset_total(client, admin_auth_headers) == pytest.approx((1 + 1) * 10.0)
