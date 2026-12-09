@@ -130,7 +130,7 @@ describe('WhatsApp inbox sections', () => {
   });
 
   it('resizes the list with the keyboard on its separator and saves the width', async () => {
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
     expect(separador).toHaveAttribute('aria-valuenow', '320');
     fireEvent.keyDown(separador, { key: 'ArrowRight' });
@@ -142,7 +142,7 @@ describe('WhatsApp inbox sections', () => {
 
   it("the list's separator announces its real maximum: the page width minus the conversation's 360 px", async () => {
     const ancho = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
     // No chat open, so the hidden panel does not count: 800 - 360 = 440.
     for (let i = 0; i < 10; i += 1) fireEvent.keyDown(separador, { key: 'ArrowRight' });
@@ -153,7 +153,7 @@ describe('WhatsApp inbox sections', () => {
   });
 
   it('a cancelled drag releases the handle: later pointer moves change nothing', async () => {
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
     fireEvent.pointerDown(separador, { clientX: 320, pointerId: 1 });
     fireEvent.pointerMove(window, { clientX: 340, pointerId: 1 });
@@ -164,7 +164,7 @@ describe('WhatsApp inbox sections', () => {
   });
 
   it('leaving the page in the middle of a drag releases the handle', async () => {
-    const { unmount } = render(<WhatsappBandeja />);
+    const { unmount } = render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     const separador = await screen.findByRole('separator', { name: 'Ancho de Chats' });
     fireEvent.pointerDown(separador, { clientX: 320, pointerId: 1 });
     unmount();
@@ -174,7 +174,7 @@ describe('WhatsApp inbox sections', () => {
   it('resizes the panel by dragging its separator, once a chat is open', async () => {
     const user = userEvent.setup();
     abrirUnChat();
-    render(<WhatsappBandeja />);
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     // No chat open: no customer panel, so no handle for it.
     await screen.findByRole('separator', { name: 'Ancho de Chats' });
     expect(screen.queryByRole('separator', { name: 'Ancho de Cliente' })).toBeNull();
