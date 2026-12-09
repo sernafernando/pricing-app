@@ -16,7 +16,8 @@ const IDLE = { status: 'idle', text: null, resetKey: null, total: 0, matches: []
  * @param {object} options
  * @param {(text: string) => Promise<{total: number, matches: Array<{index: number, key: string}>}>} options.fetchMatches
  * @param {string} options.resetKey Identity of the current list (its filters and sort): a change forgets the matches.
- * @param {boolean} [options.enabled=true] Off: no Ctrl+F capture (a page or view without the find).
+ * @param {boolean} [options.enabled=true] Off: Ctrl+F is not captured -- a view without the find, or a page whose
+ *   Ctrl+F already means something else (the bar still opens from its button).
  */
 export function useTableFind({ fetchMatches, resetKey, enabled = true }) {
   const [open, setOpen] = useState(false);
