@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import SmartRedirect from './SmartRedirect';
@@ -12,6 +12,18 @@ vi.mock('../contexts/PermisosContext', () => ({
     initialized: true,
   }),
 }));
+
+// The saved personal menu (ODD menu-personal S3): already loaded, no home chosen unless a test sets one.
+const menu = { ocultos: [], inicio: null, cargado: true, cargar: vi.fn() };
+vi.mock('../store/menuPersonalStore', () => ({
+  useMenuPersonalStore: (selector) => selector(menu),
+}));
+
+beforeEach(() => {
+  menu.inicio = null;
+  menu.cargado = true;
+  menu.cargar.mockClear();
+});
 
 function Donde() {
   const location = useLocation();
@@ -31,6 +43,9 @@ function renderAt() {
         <Route path="/metricas-ml" element={<Donde />} />
         <Route path="/dashboard-ventas-fuera" element={<Donde />} />
         <Route path="/dashboard-tienda-nube" element={<Donde />} />
+        <Route path="/rma" element={<Donde />} />
+        <Route path="/admin" element={<Donde />} />
+        <Route path="/cumpleanos" element={<Donde />} />
       </Routes>
     </MemoryRouter>
   );
@@ -81,5 +96,50 @@ describe('SmartRedirect — Ventas por fuera (ODD vpf-metricas-canal-fe S4)', ()
     permisos = new Set(['ventas_fuera.ver_dashboard', 'ventas_tn.ver_dashboard']);
     renderAt();
     expect(screen.getByText('EN /dashboard-ventas-fuera')).toBeInTheDocument();
+  });
+});
+
+describe('SmartRedirect — chosen home page (ODD menu-personal S3)', () => {
+  it('lands on the home page the user chose instead of the first permitted one', () => {
+    permisos = new Set(['productos.ver', 'rma.ver']);
+    menu.inicio = '/rma';
+    renderAt();
+    expect(screen.getByText('EN /rma')).toBeInTheDocument();
+  });
+
+  it('keeps the query of a chosen view', () => {
+    permisos = new Set(['productos.ver', 'ventas_fuera.ver_metricas_pdf']);
+    menu.inicio = '/metricas-ml?canal=fuera';
+    renderAt();
+    expect(screen.getByText('EN /metricas-ml?canal=fuera')).toBeInTheDocument();
+  });
+
+  it('lands on a chosen home any logged-in user may open', () => {
+    permisos = new Set(['productos.ver']);
+    menu.inicio = '/cumpleanos';
+    renderAt();
+    expect(screen.getByText('EN /cumpleanos')).toBeInTheDocument();
+  });
+
+  it('falls back to the first permitted page when the chosen home is no longer permitted', () => {
+    permisos = new Set(['productos.ver']);
+    menu.inicio = '/admin';
+    renderAt();
+    expect(screen.getByText('PUBLICACIONES')).toBeInTheDocument();
+  });
+
+  it('falls back to the first permitted page when the chosen home is not a screen of the app', () => {
+    permisos = new Set(['productos.ver']);
+    menu.inicio = '/no-existe';
+    renderAt();
+    expect(screen.getByText('PUBLICACIONES')).toBeInTheDocument();
+  });
+
+  it('waits for the saved menu before choosing, and asks for it', () => {
+    permisos = new Set(['productos.ver', 'rma.ver']);
+    menu.cargado = false;
+    renderAt();
+    expect(screen.queryByText('PUBLICACIONES')).not.toBeInTheDocument();
+    expect(menu.cargar).toHaveBeenCalled();
   });
 });

@@ -61,6 +61,14 @@ Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado d
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
 - **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
 
+## Acomodar las secciones (computadora)
+
+En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra igual la próxima vez, en cualquier computadora:
+
+- **Secciones** (el botón con el ícono de columnas, al lado del buscador): mueve **Chats**, **Conversación** y **Cliente** un lugar a la izquierda o a la derecha. **Restablecer** vuelve al orden y los anchos de siempre.
+- **Ancho**: arrastrar el borde de **Chats** o de **Cliente** que da a la conversación. También se puede hacer con el teclado: Tab hasta el borde y las flechas izquierda y derecha. La conversación ocupa el resto y nunca queda más angosta que 360 px.
+- En pantallas angostas y en el celular la bandeja se ve como siempre.
+
 ## En el celular
 
 - Primero se ve la lista de chats. Al tocar uno, la conversación ocupa toda la pantalla; la flecha de arriba a la izquierda vuelve a la lista.

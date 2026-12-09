@@ -33,8 +33,11 @@ from pydantic import (
 
 # The Publicaciones ML views, Métricas ML's board (one view: its columns do not change with the grouping) and
 # Tienda's product table (handoffs/tienda-a-pubml-plan.md) and the Métricas por fuera "Clientes" ranking (its column
-# widths, metricas-fuera-ranking-clientes L3).
+# widths, metricas-fuera-ranking-clientes L3). "whatsapp" (the inbox's sections) keeps only its layout: no presets.
 Vista = Literal[
+    "publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda", "metricas_clientes", "whatsapp"
+]
+PresetVista = Literal[
     "publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda", "metricas_clientes"
 ]
 
@@ -136,7 +139,7 @@ class PresetCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    vista: Vista
+    vista: PresetVista
     nombre: Nombre
     compartido: bool = False
     payload: PresetPayload
@@ -155,7 +158,7 @@ class PresetItem(BaseModel):
     """One preset as the list shows it; `editable` = the caller may rename, overwrite or delete it."""
 
     id: int
-    vista: Vista
+    vista: PresetVista
     nombre: str
     compartido: bool
     editable: bool
