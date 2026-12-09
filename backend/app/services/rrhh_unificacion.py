@@ -178,7 +178,24 @@ def guardar(
     the numbers carrying the legajo's vendedor are exactly `phone_ids`; a number dropped from the list becomes
     shared, and only if it was this legajo's. 404 unknown legajo; 422 seller or numbers without a user, numbers
     without a seller, an unknown or inactive number, an unknown seller; 409 an extension, number or seller held by
-    another legajo while `mover` is false (the detail names the holder); with `mover` the holder loses it."""
+    another legajo while `mover` is false (the detail names the holder); with `mover` the holder loses it. A save that
+    loses a race for the extension (its unique index, at any flush or the commit) is a 409 too, never a 500."""
+    try:
+        return _guardar(db, empleado_id, sm_id, phone_ids, anura_cuenta_id, mover, actor)
+    except IntegrityError as error:
+        db.rollback()
+        raise UnificacionError(CONCURRENTE, status=409) from error
+
+
+def _guardar(
+    db: Session,
+    empleado_id: int,
+    sm_id: Optional[int],
+    phone_ids: List[int],
+    anura_cuenta_id: Optional[int],
+    mover: bool,
+    actor: Usuario,
+) -> Dict[str, Any]:
     empleado = _empleado(db, empleado_id)
     usuario = empleado.usuario
     pedidos = list(dict.fromkeys(phone_ids))
@@ -266,12 +283,7 @@ def guardar(
             _historial(db, empleado, "whatsapp", None, p.label, actor)
         p.sm_id = sm_id
 
-    try:
-        db.commit()
-    except IntegrityError as error:
-        # Another save took the same extension between our check and our commit (its unique index): a 409, not a 500.
-        db.rollback()
-        raise UnificacionError(CONCURRENTE, status=409) from error
+    db.commit()
     return leer(db, empleado.id)
 
 

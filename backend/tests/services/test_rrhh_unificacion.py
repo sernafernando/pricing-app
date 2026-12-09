@@ -50,6 +50,27 @@ def test_a_save_that_loses_a_race_for_the_extension_is_a_409_not_a_500(db, admin
     assert str(error.value) == rrhh_unificacion.CONCURRENTE
 
 
+def test_a_race_while_freeing_the_previous_holders_extension_is_a_409_not_a_500(db, admin_user, monkeypatch):
+    # Moving an extension flushes its release first; a concurrent save colliding there is the same 409.
+    def legajo(numero: str, cuenta=None) -> RRHHEmpleado:
+        e = RRHHEmpleado(nombre="N", apellido=numero, dni=f"dni{numero}", legajo=numero, fecha_ingreso=date(2024, 1, 1))
+        e.anura_cuenta_id = cuenta
+        db.add(e)
+        return e
+
+    previo, nuevo = legajo("71", 4343), legajo("72")
+    db.flush()
+
+    def carrera() -> None:
+        raise IntegrityError("UPDATE rrhh_empleados", {}, Exception("ix_rrhh_empleados_anura_cuenta_id"))
+
+    monkeypatch.setattr(db, "flush", carrera)
+    with pytest.raises(rrhh_unificacion.UnificacionError) as error:
+        rrhh_unificacion.guardar(db, nuevo.id, None, [], 4343, True, admin_user)
+    assert error.value.status == 409
+    assert previo.legajo == "71"
+
+
 def test_aplicar_refuses_an_unknown_seller(db, active_user, admin_user, vendedor):
     with pytest.raises(usuario_vendedor.VinculoError) as error:
         usuario_vendedor.aplicar(db, active_user, 999, admin_user)
