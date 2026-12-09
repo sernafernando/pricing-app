@@ -20,7 +20,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Callable, Iterable, Mapping, Optional, TypeVar
+from typing import Any, Callable, Iterable, Mapping, Optional, TypeVar
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -228,3 +228,28 @@ def recostear(
             db.rollback()
         raise
     return cambios
+
+
+def restaurar(db: Session, respaldo: Iterable[Mapping[str, Any]]) -> int:
+    """Undo a `recostear(aplicar=True)`: set each backed-up line (`{"id", "precio_costo"}`, the `--backup` file) back
+    to its previous `precio_costo`, in one transaction, the lines locked (FOR UPDATE). Every line of the backup must
+    still exist, otherwise nothing is written (`LookupError`). The trigger on the lines queues each one in
+    `sell_dirty` again. Returns how many lines were written."""
+    previos = {int(fila["id"]): Decimal(str(fila["precio_costo"])) for fila in respaldo}
+    if not previos:
+        return 0
+    LN = VentaFueraOperacionLinea
+    try:
+        lineas = {
+            ln.id: ln for ln in db.execute(select(LN).where(LN.id.in_(sorted(previos))).with_for_update()).scalars()
+        }
+        faltan = sorted(set(previos) - set(lineas))
+        if faltan:
+            raise LookupError(f"backup lines no longer stored: {faltan}")
+        for linea_id, precio_costo in previos.items():
+            lineas[linea_id].precio_costo = precio_costo
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return len(previos)
