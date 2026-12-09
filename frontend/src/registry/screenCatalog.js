@@ -48,6 +48,7 @@ export const SCREENS = [
   { path: '/clientes', label: 'Clientes', section: 'Operaciones', permisos: ['clientes.ver'], scope: 'permiso' },
   { path: '/whatsapp', label: 'WhatsApp', section: 'Operaciones', permisos: ['whatsapp.ver'], scope: 'permiso' },
   { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'Operaciones', permisos: ['whatsapp.vincular', 'whatsapp.config'], scope: 'permiso' },
+  { path: '/whatsapp/estado', label: 'Estado de WhatsApp', section: 'Operaciones', permisos: ['whatsapp.config'], scope: 'permiso' },
   { path: '/config-operaciones', label: 'Configuración', section: 'Operaciones', permisos: ['envios_flex.config'], scope: 'permiso' },
   { path: '/etiquetas/reescribir-lh', label: 'Reescribir ^LH', section: 'Operaciones', permisos: ['etiquetas.reescribir_lh'], scope: 'permiso' },
   { path: '/gestion-full', label: 'Gestión Full', section: 'Operaciones', permisos: ['gestion_full.ver'], scope: 'permiso' },
