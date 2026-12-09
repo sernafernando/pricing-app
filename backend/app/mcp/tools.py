@@ -175,6 +175,14 @@ CATALOG: tuple[ToolSpec, ...] = (
         "and rotation split into ERP and Full.",
     ),
     ToolSpec(
+        "pubml_rotacion",
+        "/api/ml-publications/view/rotacion",
+        "Rotación de productos",
+        "The Auditoría de stock's rotation figures of the products in `item_ids` (comma-separated, up to 500): "
+        "Días de cobertura, Rotación (veces) and Stock promedio of the whole product (ERP + Full stock, ML sales "
+        "of the last 30 days up to today). Needs ml_metricas.ver.",
+    ),
+    ToolSpec(
         "pubml_mejores_ofertas_count",
         "/api/ml-publications/view/mejores-ofertas/count",
         "Hay mejores ofertas: total",
