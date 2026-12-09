@@ -20,10 +20,14 @@ class WahaSender:
     def close(self) -> None:
         self._http.close()
 
-    def send_text(self, session: str, chat_id: str, text: str) -> dict[str, Any]:
-        """Send `text` to `chat_id` from `session`; returns WAHA's answer (the sent message, its `id` included)."""
+    def send_text(self, session: str, chat_id: str, text: str, reply_to: Optional[str] = None) -> dict[str, Any]:
+        """Send `text` to `chat_id` from `session`, quoting message `reply_to` (a WhatsApp message id) if given;
+        returns WAHA's answer (the sent message, its `id` included)."""
+        body: dict[str, Any] = {"session": session, "chatId": chat_id, "text": text}
+        if reply_to:
+            body["reply_to"] = reply_to
         try:
-            response = self._http.post("/api/sendText", json={"session": session, "chatId": chat_id, "text": text})
+            response = self._http.post("/api/sendText", json=body)
         except httpx.HTTPError as exc:
             raise WahaError("sendText", kind=type(exc).__name__) from None
         if response.status_code not in (200, 201):

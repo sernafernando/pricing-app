@@ -341,3 +341,56 @@ def test_chat_detail_without_whatsapp_responder_may_not_reply(client, auth_heade
     grant_permiso(rol_ventas, "whatsapp.ver")
     r = client.get(f"/api/whatsapp/chats/{lineas['general'].id}", headers=auth_headers)
     assert r.json()["puede_responder"] is False
+
+
+# --- cita_id: reply quoting a stored message of the same chat (WAHA `reply_to`) ---
+
+
+def _citable(db, chat, waha_id="false_5491100000000@c.us_CITA1", body="¿Tienen stock?"):
+    m = WhatsappMessage(
+        waha_id=waha_id, phone_id=chat.phone_id, chat_id=chat.id, ts=AHORA, from_me=False, body=body, has_media=False
+    )
+    db.add(m)
+    db.commit()
+    return m
+
+
+def _citar(client, headers, chat, cita_id, client_id="c-0001-abcd"):
+    return client.post(
+        URL.format(chat.id), headers=headers, json={"texto": "Sí, hay", "client_id": client_id, "cita_id": cita_id}
+    )
+
+
+def test_a_quote_is_sent_as_reply_to_and_comes_back_in_the_message(client, auth_headers, lineas, responder, waha, db):
+    citado = _citable(db, lineas["general"])
+    r = _citar(client, auth_headers, lineas["general"], citado.id)
+    assert r.status_code == 201, r.text
+    assert waha["pedidos"][0][2]["reply_to"] == citado.waha_id
+    assert r.json()["cita"] == {"de_mi": False, "texto": "¿Tienen stock?"}
+    enviado = db.query(WhatsappMessage).filter(WhatsappMessage.id == r.json()["id"]).one()
+    assert enviado.reply_to_waha_id == citado.waha_id
+
+
+def test_without_a_quote_no_reply_to_is_sent(client, auth_headers, lineas, responder, waha):
+    _enviar(client, auth_headers, lineas["general"])
+    assert "reply_to" not in waha["pedidos"][0][2]
+
+
+@pytest.mark.parametrize("cual", ["otro_chat", "inexistente"])
+def test_a_quote_must_be_a_message_of_the_same_chat(client, auth_headers, lineas, responder, waha, db, cual):
+    ajeno = _citable(db, lineas["beto"])
+    cita_id = ajeno.id if cual == "otro_chat" else 999999
+    r = _citar(client, auth_headers, lineas["general"], cita_id)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]
+    assert waha["pedidos"] == []
+
+
+def test_a_replay_must_carry_the_same_quote(client, auth_headers, lineas, responder, waha, db):
+    citado = _citable(db, lineas["general"])
+    otro = _citable(db, lineas["general"], waha_id="false_5491100000000@c.us_CITA2", body="¿Y el precio?")
+    assert _citar(client, auth_headers, lineas["general"], citado.id).status_code == 201
+    assert _citar(client, auth_headers, lineas["general"], citado.id).status_code == 200
+    assert _citar(client, auth_headers, lineas["general"], otro.id).status_code == 409
+    assert _citar(client, auth_headers, lineas["general"], None).status_code == 409
+    assert len(waha["pedidos"]) == 1

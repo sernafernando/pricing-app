@@ -164,6 +164,8 @@ class EnvioIn(BaseModel):
 
     texto: str = Field(..., min_length=1, max_length=4096)
     client_id: str = Field(..., min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    # The quoted message: a MensajeOut.id of this same chat (422 otherwise).
+    cita_id: Optional[int] = Field(None, ge=1)
 
     @field_validator("texto")
     @classmethod

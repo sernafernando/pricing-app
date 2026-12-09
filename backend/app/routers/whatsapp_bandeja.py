@@ -176,13 +176,15 @@ def enviar_mensaje(
     db: Session = Depends(get_db),
 ):
     """Send a text from the line that received the chat, to the chat (W1); 201 with the stored message. The same
-    `client_id` (same user, chat and text) again: 200 with the same message, nothing sent; reused otherwise: 409.
+    `client_id` (same user, chat, text and `cita_id`) again: 200 with the same message, nothing sent; reused otherwise: 409.
     404: not an inbox chat this user reads. 403: another seller's line. 409: inactive line or the `test` session, or
     a send that may already have gone out (`incierto`, never resent by itself). 502: WAHA failed (no message is
     stored). 504: WAHA did not answer (`incierto`). 503: WAHA not configured. 202 without a body when WhatsApp took
     the text but the copy is not stored yet (the reconcile brings it within 5 minutes)."""
     try:
-        r = envios.enviar_texto(db, usuario, _lector(db, usuario), chat_id, datos.texto, datos.client_id)
+        r = envios.enviar_texto(
+            db, usuario, _lector(db, usuario), chat_id, datos.texto, datos.client_id, cita_id=datos.cita_id
+        )
     except ContactoError as error:
         # `{"detail": "..."}` at the root (W2's contract): a dict without `code` passes the global handler as is.
         raise HTTPException(status_code=error.status, detail={"detail": str(error)}) from error

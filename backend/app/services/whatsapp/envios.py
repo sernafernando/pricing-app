@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 
 class Sender(Protocol):
-    def send_text(self, session: str, chat_id: str, text: str) -> dict[str, Any]: ...
+    def send_text(self, session: str, chat_id: str, text: str, reply_to: Optional[str] = None) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True)
@@ -112,7 +112,9 @@ def _waha_id(answer: dict[str, Any]) -> Optional[str]:
     return raw if isinstance(raw, str) and raw else None
 
 
-def _guardar_mensaje(db: Session, chat: WhatsappChat, texto: str, waha_id: str, answer: dict[str, Any]) -> int:
+def _guardar_mensaje(
+    db: Session, chat: WhatsappChat, texto: str, waha_id: str, answer: dict[str, Any], reply_to: Optional[str]
+) -> int:
     existente = db.query(WhatsappMessage.id).filter(WhatsappMessage.waha_id == waha_id).scalar()
     if existente is not None:  # the reconcile got there first
         return existente
@@ -129,6 +131,7 @@ def _guardar_mensaje(db: Session, chat: WhatsappChat, texto: str, waha_id: str, 
         body=texto,
         ack=ack if isinstance(ack, int) else None,
         has_media=False,
+        reply_to_waha_id=reply_to,
     )
     try:
         with db.begin_nested():  # the reconcile may store the same waha_id meanwhile: then that row is the message
@@ -165,8 +168,28 @@ def _reclamar(db: Session, envio: WhatsappEnvio, texto: str) -> bool:
     return filas == 1
 
 
+def _cita(db: Session, chat: WhatsappChat, cita_id: Optional[int]) -> Optional[str]:
+    """The WhatsApp id of the quoted message (sent as WAHA's `reply_to`): only a stored message of this same chat."""
+    if cita_id is None:
+        return None
+    waha_id = (
+        db.query(WhatsappMessage.waha_id)
+        .filter(WhatsappMessage.id == cita_id, WhatsappMessage.chat_id == chat.id)
+        .scalar()
+    )
+    if not waha_id:
+        raise ContactoError("El mensaje citado no es de este chat", status=422)
+    return waha_id
+
+
 def _registrar(
-    db: Session, envio: Optional[WhatsappEnvio], usuario: Any, chat: WhatsappChat, texto: str, client_id: str
+    db: Session,
+    envio: Optional[WhatsappEnvio],
+    usuario: Any,
+    chat: WhatsappChat,
+    texto: str,
+    client_id: str,
+    reply_to: Optional[str],
 ):
     """Record the send as `pendiente` before WAHA is called; None when another request holds it (409)."""
     if envio is not None:
@@ -176,6 +199,7 @@ def _registrar(
         chat_id=chat.id,
         usuario_id=usuario.id,
         texto=texto,
+        reply_to_waha_id=reply_to,
         estado="pendiente",
         updated_at=datetime.now(UTC),
     )
@@ -197,13 +221,16 @@ def enviar_texto(
     client_id: str,
     *,
     sender: Optional[Sender] = None,
+    cita_id: Optional[int] = None,
 ) -> Resultado:
     """Send `texto` to chat `chat_id` from its own line. Raises `ContactoError` (404/403/409/502/503/504). Commits.
-    A `client_id` replays only for the same user, chat and text; any other reuse is 409 and sends nothing."""
+    A `client_id` replays only for the same user, chat, text and quote; any other reuse is 409 and sends nothing."""
     chat, phone = _chat_y_linea(db, usuario, lector, chat_id)
+    reply_to = _cita(db, chat, cita_id)
 
     envio = db.query(WhatsappEnvio).filter(WhatsappEnvio.client_id == client_id).first()
-    if envio is not None and (envio.chat_id != chat.id or envio.usuario_id != usuario.id or envio.texto != texto):
+    otro = (chat.id, usuario.id, texto, reply_to)
+    if envio is not None and (envio.chat_id, envio.usuario_id, envio.texto, envio.reply_to_waha_id) != otro:
         raise ContactoError("Ese identificador de envío ya se usó para otro mensaje", status=409)
     if envio is not None and envio.estado == "enviado":
         return _resultado(envio, repetido=True)
@@ -218,11 +245,11 @@ def enviar_texto(
     propio = sender is None
     waha = sender or _sender()  # before anything is recorded: an unconfigured WAHA leaves nothing behind
     try:
-        envio = _registrar(db, envio, usuario, chat, texto, client_id)
+        envio = _registrar(db, envio, usuario, chat, texto, client_id, reply_to)
         if envio is None:
             raise ContactoError("Ese mensaje se está enviando", status=409)
         try:
-            answer = waha.send_text(phone.session, chat.jid, texto)
+            answer = waha.send_text(phone.session, chat.jid, texto, reply_to=reply_to)
         except WahaError as error:
             no_salio = _no_salio(error)
             envio.estado = "error" if no_salio else "incierto"
@@ -239,7 +266,7 @@ def enviar_texto(
     envio.waha_id = _waha_id(answer)
     if envio.waha_id:
         try:
-            envio.mensaje_id = _guardar_mensaje(db, chat, texto, envio.waha_id, answer)
+            envio.mensaje_id = _guardar_mensaje(db, chat, texto, envio.waha_id, answer, reply_to)
         except Exception:  # noqa: BLE001 - the reconcile stores the message within 5 minutes anyway
             logger.exception("whatsapp envio %s: sent, but storing its copy failed", envio.id)
             db.rollback()
