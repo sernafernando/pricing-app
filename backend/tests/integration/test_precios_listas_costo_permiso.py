@@ -53,3 +53,17 @@ def test_with_productos_ver_costos_the_list_cost_is_there(client, auth_headers, 
     grant_permiso(rol_ventas, VER_COSTOS)
 
     assert _fila(client, auth_headers)["costo"] == 123.45
+
+
+def test_with_productos_ver_costos_an_unknown_erp_cost_stays_null(
+    client, auth_headers, producto, db, rol_ventas, grant_permiso
+):
+    """The ERP has no cost for it: null, never 0 and never an error (#2534's case, with the permission)."""
+    grant_permiso(rol_ventas, VER_COSTOS)
+    db.query(ProductoERP).filter(ProductoERP.item_id == ITEM).update({ProductoERP.costo: None})
+    db.flush()
+
+    fila = _fila(client, auth_headers)
+
+    assert fila["costo"] is None
+    assert fila["moneda_costo"] == "USD"
