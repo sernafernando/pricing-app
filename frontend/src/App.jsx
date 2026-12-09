@@ -48,6 +48,7 @@ const Produccion = lazy(() => import('./pages/Produccion'));
 const Prearmado = lazy(() => import('./pages/Prearmado'));
 const PrearmadasDisponibles = lazy(() => import('./pages/PrearmadasDisponibles'));
 const Clientes = lazy(() => import('./pages/Clientes'));
+const Tareas = lazy(() => import('./pages/Tareas'));
 const WhatsappNumeros = lazy(() => import('./pages/WhatsappNumeros'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
 const Mercado = lazy(() => import('./pages/Mercado'));
@@ -177,6 +178,7 @@ const protectedRoutes = [
   { path: '/prearmado', component: Prearmado, permiso: 'produccion.prearmar_combos' },
   { path: '/prearmadas-disponibles', component: PrearmadasDisponibles, permiso: 'produccion.ver_prearmadas_stats' },
   { path: '/clientes', component: Clientes, permiso: 'clientes.ver' },
+  { path: '/tareas', component: Tareas, permiso: 'odoo.calendario_tareas' },
   { path: '/whatsapp', component: WhatsappBandeja, permiso: 'whatsapp.ver' },
   { path: '/mercado', component: Mercado, permiso: 'nubimetrics.ver' },
   { path: '/whatsapp/numeros', component: WhatsappNumeros, permisos: ['whatsapp.vincular', 'whatsapp.config'] },
