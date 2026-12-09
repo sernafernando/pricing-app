@@ -160,6 +160,13 @@ class TestGrouping:
 
         assert (70, [72]) in groups(get(client, seller))
 
+    def test_a_variant_built_on_another_variant_goes_under_the_root_base(self, client, notebooks, seller):
+        # 13 = variant 11 (16 GB) + Windows: a combo of a combo still belongs to the base notebook 10
+        with notebooks.begin() as conn:
+            variant(conn, 13, "NB LENOVO V15 I5 16GB 512GB W11", 11, (50, 1), ram_gb=16)
+
+        assert (10, [11, 13, 12]) in groups(get(client, seller))
+
 
 class TestSearchAndStock:
     def test_a_group_is_listed_when_a_variant_matches_and_says_which_matched(self, client, notebooks, seller):
@@ -199,6 +206,11 @@ class TestFilters:
         assert sorted(groups(both)) == [(10, [11, 12]), (20, []), (30, [])]
         assert sorted(groups(narrowed)) == [(10, [11, 12]), (30, [])]
         assert matched(narrowed, 10) == {11: True, 12: False}
+
+    def test_a_picked_value_emptied_by_other_filters_keeps_its_spelling(self, client, notebooks, seller):
+        body = get(client, seller, "&filtro=cpu_marca:AMD&filtro=ram_gb:16")
+
+        assert facet(body, "cpu_marca") == {"AMD": (0, True), "Intel": (2, False)}
 
     def test_a_field_without_data_has_no_filter_block(self, client, notebooks, seller):
         assert "gpu_marca" not in {f["campo"] for f in get(client, seller)["facetas"]}

@@ -97,11 +97,25 @@ def _bases(db: Session, ids: set[int]) -> dict[int, int]:
         ).all()
     )
     kinds = classify_combos(components, categories, costs)
-    return {
+    direct = {
         combo: kind.base
         for combo, kind in kinds.items()
         if kind.kind == VARIANTE and kind.base in ids and kind.base != combo
     }
+    return {combo: _raiz(combo, direct) for combo in direct if _raiz(combo, direct) is not None}
+
+
+def _raiz(combo: int, direct: dict[int, int]) -> Optional[int]:
+    """The root base of a variant: a combo built on another variant (the 16 GB one plus Windows) belongs to the
+    notebook that one is built on. None for a cycle, which then stays a row of its own."""
+    seen = {combo}
+    base = direct[combo]
+    while base in direct:
+        if base in seen:
+            return None
+        seen.add(base)
+        base = direct[base]
+    return base
 
 
 def cargar(db: Session, tipo: str) -> list[Grupo]:
@@ -130,17 +144,19 @@ def _ident(campo: Campo, valor: Any) -> Any:
     return _numero(valor) if campo.tipo == NUMERICO else clave(str(valor))
 
 
-def parsear_filtros(tipo: str, filtros: Iterable[str]) -> dict[str, set]:
-    """`campo:valor` strings -> {field: {value identity}}; a field the type lacks or a non-number is FiltroNoValido."""
+def parsear_filtros(tipo: str, filtros: Iterable[str]) -> dict[str, dict]:
+    """`campo:valor` strings -> {field: {value identity: value as picked}}; a field the type lacks or a non-number
+    is FiltroNoValido."""
     por_nombre = {c.nombre: c for c in campos_de(tipo)}
-    out: dict[str, set] = {}
+    out: dict[str, dict] = {}
     for f in filtros:
         nombre, sep, valor = f.partition(":")
         campo = por_nombre.get(nombre)
         if campo is None or not sep or not valor.strip():
             raise FiltroNoValido(f"filtro inválido: {f}")
         try:
-            out.setdefault(nombre, set()).add(_ident(campo, valor.strip()))
+            ident = _ident(campo, valor.strip())
+            out.setdefault(nombre, {})[ident] = _json(ident) if campo.tipo == NUMERICO else valor.strip()
         except InvalidOperation:
             raise FiltroNoValido(f"filtro inválido: {f} no es un número") from None
     return out
@@ -157,7 +173,7 @@ class Consulta:
     tipo: str
     q: Optional[str] = None
     con_stock: bool = False
-    filtros: dict[str, set] = field(default_factory=dict)
+    filtros: dict[str, dict] = field(default_factory=dict)  # {field: {value identity: value as picked}}
 
     def coincide(self, e: Equipo, *, salvo: Optional[str] = None) -> bool:
         if self.con_stock and not (e.stock or 0) > 0:
@@ -192,7 +208,7 @@ def _facetas(grupos: list[Grupo], consulta: Consulta) -> list[dict]:
     items = [e for g in grupos for e in g.miembros()]
     out = []
     for campo in campos_de(consulta.tipo):
-        elegidos = consulta.filtros.get(campo.nombre, set())
+        elegidos = consulta.filtros.get(campo.nombre, {})
         opciones: dict[Any, dict] = {}
         for e in items:
             valor = e.specs.get(campo.nombre)
@@ -203,8 +219,8 @@ def _facetas(grupos: list[Grupo], consulta: Consulta) -> list[dict]:
             opcion["cantidad"] += 1
         if not opciones and not elegidos:
             continue  # a component without data in the visible set has no filter block
-        for ident in elegidos - set(opciones):  # a picked value the other filters emptied stays, at 0
-            opciones[ident] = {"valor": _json(ident), "cantidad": 0}
+        for ident in set(elegidos) - set(opciones):  # a picked value the other filters emptied stays, at 0
+            opciones[ident] = {"valor": elegidos[ident], "cantidad": 0}
         listado = [{**o, "seleccionado": ident in elegidos} for ident, o in opciones.items()]
         listado.sort(key=lambda o: (o["valor"],) if campo.tipo == NUMERICO else (str(o["valor"]).casefold(),))
         out.append({"campo": campo.nombre, "grupo": campo.grupo, "etiqueta": campo.etiqueta, "opciones": listado})
