@@ -35,7 +35,7 @@ class CarpetaIn(BaseModel):
 
 class CarpetaCambio(BaseModel):
     nombre: Optional[Nombre] = None
-    orden: Optional[int] = Field(None, ge=0)
+    orden: Optional[int] = Field(None, ge=0, le=10_000)  # bounded: never an INTEGER overflow (500)
 
 
 class CarpetaOut(BaseModel):

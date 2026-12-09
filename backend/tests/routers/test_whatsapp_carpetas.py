@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.models.whatsapp_carpetas import WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
+from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
+from app.services import whatsapp_carpetas as servicio
 from tests.routers.test_whatsapp_bandeja import bandeja, solo_ver, ver  # noqa: F401 -- shared fixtures
 
 CARPETAS = "/api/whatsapp/carpetas"
@@ -73,6 +74,44 @@ class TestCarpetas:
     @pytest.mark.parametrize("nombre", ["", "   ", "x" * 41])
     def test_an_empty_or_long_name_is_422(self, client, auth_headers, bandeja, solo_ver, nombre):
         assert client.post(CARPETAS, json={"nombre": nombre}, headers=auth_headers).status_code == 422
+
+    def test_an_order_beyond_the_cap_is_422_not_an_overflow(self, client, auth_headers, bandeja, solo_ver):
+        carpeta = _crear(client, auth_headers, CARPETAS, nombre="Obras")
+        for orden in (-1, 2**31):
+            r = client.put(CARPETA.format(carpeta["id"]), json={"orden": orden}, headers=auth_headers)
+            assert r.status_code == 422, (orden, r.text)
+
+    def test_at_most_the_cap_of_folders_per_user(self, client, db, auth_headers, bandeja, solo_ver, active_user):
+        db.add_all(
+            WhatsappCarpeta(usuario_id=active_user.id, nombre=f"C{i}", orden=i) for i in range(servicio.MAX_CARPETAS)
+        )
+        db.flush()
+        r = client.post(CARPETAS, json={"nombre": "Una más"}, headers=auth_headers)
+        assert r.status_code == 422, r.text
+        assert db.query(WhatsappCarpeta).count() == servicio.MAX_CARPETAS
+
+    def test_a_move_racing_the_folders_deletion_is_404_not_a_500(
+        self, client, db, auth_headers, bandeja, ver, monkeypatch
+    ):
+        # The folder passes the check, then another tab deletes it before this move commits (its FK fails).
+        chat = bandeja["gbp"].id
+        obras = _crear(client, auth_headers, CARPETAS, nombre="Obras")
+        verificar = servicio._carpeta
+        vistas = []
+
+        def borrada_despues(db_, usuario, carpeta_id):
+            vistas.append(carpeta_id)
+            if len(vistas) == 1:
+                carpeta = verificar(db_, usuario, carpeta_id)
+                db_.delete(carpeta)
+                db_.commit()  # the other tab's deletion is already committed
+                return carpeta
+            return verificar(db_, usuario, carpeta_id)
+
+        monkeypatch.setattr(servicio, "_carpeta", borrada_despues)
+        r = client.put(MOVER.format(chat), json={"carpeta_id": obras["id"]}, headers=auth_headers)
+        assert r.status_code == 404, r.text
+        assert db.query(WhatsappChatCarpeta).count() == 0
 
     def test_a_chat_sits_in_one_folder_per_user_and_back_to_the_inbox(
         self, client, db, auth_headers, admin_auth_headers, bandeja, ver, admin_ver, active_user
@@ -145,6 +184,19 @@ class TestEtiquetas:
             ).status_code
             == 409
         )
+
+    def test_at_most_the_cap_of_personal_flags_per_user(
+        self, client, db, auth_headers, bandeja, solo_ver, globales, active_user
+    ):
+        db.add_all(
+            WhatsappEtiqueta(usuario_id=active_user.id, nombre=f"E{i}", color="gris")
+            for i in range(servicio.MAX_ETIQUETAS)
+        )
+        db.flush()
+        assert client.post(ETIQUETAS, json={"nombre": "Otra", "color": "rojo"}, headers=auth_headers).status_code == 422
+        # The cap is on personal flags: a global one still goes in.
+        g = client.post(ETIQUETAS, json={"nombre": "Otra", "color": "rojo", "global": True}, headers=auth_headers)
+        assert g.status_code == 201, g.text
 
     def test_an_unknown_color_is_422(self, client, auth_headers, bandeja, solo_ver):
         assert client.post(ETIQUETAS, json={"nombre": "X", "color": "fucsia"}, headers=auth_headers).status_code == 422

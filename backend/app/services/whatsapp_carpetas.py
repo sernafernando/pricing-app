@@ -19,6 +19,9 @@ from app.services.whatsapp_accesos import Lector
 from app.services.whatsapp_bandeja import chat_legible
 
 E = WhatsappEtiqueta
+# Generous caps per user, so nobody fills the tables by mistake or by script (a 422 past them).
+MAX_CARPETAS = 50
+MAX_ETIQUETAS = 100
 SIN_PERMISO_GLOBAL = "Solo quien tiene el permiso de etiquetas globales puede crearlas, cambiarlas o borrarlas"
 
 
@@ -64,7 +67,10 @@ def _carpeta(db: Session, usuario: Usuario, carpeta_id: int) -> WhatsappCarpeta:
 
 
 def crear_carpeta(db: Session, usuario: Usuario, nombre: str) -> WhatsappCarpeta:
-    ultimo = db.scalar(select(func.max(WhatsappCarpeta.orden)).where(WhatsappCarpeta.usuario_id == usuario.id))
+    propias = WhatsappCarpeta.usuario_id == usuario.id
+    if db.scalar(select(func.count()).select_from(WhatsappCarpeta).where(propias)) >= MAX_CARPETAS:
+        raise ContactoError(f"Podés tener hasta {MAX_CARPETAS} carpetas", status=422)
+    ultimo = db.scalar(select(func.max(WhatsappCarpeta.orden)).where(propias))
     carpeta = WhatsappCarpeta(usuario_id=usuario.id, nombre=nombre, orden=(ultimo or 0) + 1)
     db.add(carpeta)
     _guardar(db, "Ya tenés una carpeta con ese nombre")
@@ -107,9 +113,19 @@ def mover(db: Session, usuario: Usuario, lector: Lector, chat_id: int, carpeta_i
         fila.movido_at = func.now()
     try:
         db.commit()
-    except IntegrityError:  # a double click moved it first: the last move wins
+    except IntegrityError:
+        # A double click moved it first (the primary key), or another tab deleted the folder meanwhile (its FK).
         db.rollback()
-        db.get(WhatsappChatCarpeta, (usuario.id, chat_id)).carpeta_id = carpeta_id
+        if carpeta_id is not None:
+            _carpeta(db, usuario, carpeta_id)  # gone meanwhile: a 404
+        fila = db.get(WhatsappChatCarpeta, (usuario.id, chat_id))
+        if carpeta_id is None:
+            if fila is not None:
+                db.delete(fila)
+        elif fila is None:
+            db.add(WhatsappChatCarpeta(usuario_id=usuario.id, chat_id=chat_id, carpeta_id=carpeta_id))
+        else:
+            fila.carpeta_id = carpeta_id  # the last move wins
         db.commit()
 
 
@@ -145,6 +161,10 @@ def crear_etiqueta(
 ) -> Etiqueta:
     if es_global and not puede_globales:
         raise ContactoError(SIN_PERMISO_GLOBAL, status=403)
+    if not es_global and db.scalar(select(func.count()).select_from(E).where(E.usuario_id == usuario.id)) >= (
+        MAX_ETIQUETAS
+    ):
+        raise ContactoError(f"Podés tener hasta {MAX_ETIQUETAS} etiquetas personales", status=422)
     etiqueta = E(usuario_id=None if es_global else usuario.id, nombre=nombre, color=color, creado_por=usuario.id)
     db.add(etiqueta)
     _guardar(db, "Ya existe una etiqueta con ese nombre")
