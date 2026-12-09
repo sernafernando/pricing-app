@@ -17,6 +17,7 @@ describe('kit/index named exports', () => {
         'SplitPanelLayout',
         'StatusPill',
         'SwitchChip',
+        'TableFind',
         'TableShell',
         'ToggleChips',
         'useColumnResize',
