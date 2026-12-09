@@ -4,7 +4,8 @@ does not publish its limits; L7: "nos van a cortar ellos directamente", so the i
 Kept in `configuracion`: `nubimetrics_activo`, `nubimetrics_llamadas_por_dia` (default 100),
 `nubimetrics_llamadas_por_hora` (default 15, so the calls spread through the day), `nubimetrics_motivo_apagado` and
 `nubimetrics_limite_aprendido` (the "N/hour" a refusal stated). Every request sent takes one unit of today's and this
-hour's budget (`reservar`, atomic in `nubimetrics_cupo`). A refused key or a rate limit turns the integration off by
+hour's budget (`reservar`, atomic in `nubimetrics_cupo`), and every search not in the cache one of its user's
+`nubimetrics_consultas_por_usuario_hora` (default 10, `reservar_usuario`; owner L5: an LLM loop in the Pricing MCP). A refused key or a rate limit turns the integration off by
 itself and alerts the admins once; a refusal that states its limit also lowers the hourly cap to 80 % of it (never raises it). It stays
 off until an admin turns it on again. Periods are Argentina's calendar days and hours. The owner's own Claude uses
 the same Nubimetrics account, so its use counts against the same limit without showing here.
@@ -32,12 +33,15 @@ MOTIVO = "nubimetrics_motivo_apagado"
 APRENDIDO = "nubimetrics_limite_aprendido"
 POR_DIA_PREDETERMINADO = 100
 POR_HORA_PREDETERMINADO = 15
+POR_USUARIO = "nubimetrics_consultas_por_usuario_hora"
+POR_USUARIO_PREDETERMINADO = 10
 MARGEN = 0.8  # hourly cap = 80 % of a limit Nubimetrics states
 DIAS_DE_USO = 7
 DESCRIPCIONES = {
     ACTIVO: "Nubimetrics: se consulta (true) o está apagado (false)",
     POR_DIA: "Nubimetrics: pedidos por día como máximo",
     POR_HORA: "Nubimetrics: pedidos por hora como máximo",
+    POR_USUARIO: "Nubimetrics: búsquedas nuevas (no guardadas) por usuario por hora como máximo",
     MOTIVO: "Nubimetrics: por qué se apagó solo",
     APRENDIDO: "Nubimetrics: el límite que informó al rechazar (N/hour o N/minute)",
 }
@@ -76,6 +80,7 @@ def leer(db: Session) -> Dict[str, Any]:
         "motivo_apagado": _valor(db, MOTIVO) or None,
         "llamadas_por_dia": _entero(db, POR_DIA, POR_DIA_PREDETERMINADO),
         "llamadas_por_hora": _entero(db, POR_HORA, POR_HORA_PREDETERMINADO),
+        "consultas_por_usuario_hora": _entero(db, POR_USUARIO, POR_USUARIO_PREDETERMINADO),
         "limite_aprendido": _valor(db, APRENDIDO) or None,
     }
 
@@ -118,11 +123,7 @@ def _tomar(db: Session, periodo: str, limite: int) -> bool:
     return filas.rowcount == 1
 
 
-def reservar(db: Session, ahora: datetime) -> None:
-    """Take one unit of today's and this hour's budget for a request about to be sent, or raise Apagado / SinCupo.
-    Committed at once: no transaction stays open while Nubimetrics answers."""
-    estado = leer(db)
-    db.rollback()  # end the read; the units are taken in a transaction of their own
+def _encendido(estado: Dict[str, Any]) -> None:
     if not estado["activo"]:
         # Why (Nubimetrics' own text, possibly) is for the admins' panel; users read a plain reason.
         quien = (
@@ -131,6 +132,36 @@ def reservar(db: Session, ahora: datetime) -> None:
             else "lo apagó un administrador"
         )
         raise Apagado(f"Nubimetrics está apagado ({quien}); las búsquedas ya hechas siguen disponibles")
+
+
+def periodo_usuario(usuario_id: int, ahora: datetime) -> str:
+    """This hour's key of one user's new searches: date first, so old keys sort before `purgar`'s limit."""
+    return f"u:{ahora.astimezone(ARGENTINA):%Y-%m-%dT%H}:{usuario_id}"
+
+
+def reservar_usuario(db: Session, usuario_id: int, ahora: datetime) -> None:
+    """Take one of the user's new searches this hour (a search not in the cache), or raise Apagado / SinCupo. A loop
+    (the Pricing MCP's tools are an LLM's) cannot spend the company's whole budget; a cached search costs nothing.
+    Checked before the switch would refuse anyway, so a search that is not sent does not count."""
+    estado = leer(db)
+    db.rollback()
+    _encendido(estado)
+    tope = estado["consultas_por_usuario_hora"]
+    if not _tomar(db, periodo_usuario(usuario_id, ahora), tope):
+        db.rollback()
+        raise SinCupo(
+            f"Llegaste a {tope} búsquedas nuevas en Nubimetrics por usuario en esta hora; las búsquedas ya hechas "
+            "siguen disponibles"
+        )
+    db.commit()
+
+
+def reservar(db: Session, ahora: datetime) -> None:
+    """Take one unit of today's and this hour's budget for a request about to be sent, or raise Apagado / SinCupo.
+    Committed at once: no transaction stays open while Nubimetrics answers."""
+    estado = leer(db)
+    db.rollback()  # end the read; the units are taken in a transaction of their own
+    _encendido(estado)
     dia, hora = periodos(ahora)
     if not _tomar(db, dia, estado["llamadas_por_dia"]):
         db.rollback()
@@ -162,11 +193,20 @@ def aprender(db: Session, cantidad: int, unidad: str) -> None:
     db.commit()
 
 
-def configurar(db: Session, activo: bool, llamadas_por_dia: int, llamadas_por_hora: int) -> None:
-    """An admin turns the integration on or off and sets the budgets; turning it on clears the reason."""
+def configurar(
+    db: Session,
+    activo: bool,
+    llamadas_por_dia: int,
+    llamadas_por_hora: int,
+    consultas_por_usuario_hora: Optional[int] = None,
+) -> None:
+    """An admin turns the integration on or off and sets the budgets (the per-user cap only when given); turning it
+    on clears the reason."""
     _poner(db, ACTIVO, "true" if activo else "false")
     _poner(db, POR_DIA, str(llamadas_por_dia))
     _poner(db, POR_HORA, str(llamadas_por_hora))
+    if consultas_por_usuario_hora is not None:
+        _poner(db, POR_USUARIO, str(consultas_por_usuario_hora))
     if activo:
         _poner(db, MOTIVO, "")
     db.commit()
@@ -211,4 +251,5 @@ def purgar(db: Session, ahora: datetime) -> None:
     db.query(NubimetricsCupo).filter(
         ((NubimetricsCupo.periodo.like("d:%")) & (NubimetricsCupo.periodo < f"d:{desde:%Y-%m-%d}"))
         | ((NubimetricsCupo.periodo.like("h:%")) & (NubimetricsCupo.periodo < f"h:{desde:%Y-%m-%d}"))
+        | ((NubimetricsCupo.periodo.like("u:%")) & (NubimetricsCupo.periodo < f"u:{desde:%Y-%m-%d}"))
     ).delete(synchronize_session=False)

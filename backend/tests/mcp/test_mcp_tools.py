@@ -47,6 +47,8 @@ def recorder(monkeypatch):
         ("ventas_por_fuera", {}, "ventas_fuera.ver_metricas_pdf"),
         ("pubml_stock_audit", {}, "ml_publicaciones.ver_auditoria_stock"),
         ("pubml_rotacion", {"item_ids": "1,2"}, "ml_metricas.ver"),
+        ("mercado_buscar", {"titulo": "hex s"}, "nubimetrics.ver"),
+        ("mercado_producto", {"titulo": "hex s", "ean": "4752224009753"}, "nubimetrics.ver"),
     ],
 )
 def test_a_user_without_the_app_permission_is_denied_by_the_app_endpoint(

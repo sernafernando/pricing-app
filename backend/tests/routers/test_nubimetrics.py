@@ -14,6 +14,8 @@ import httpx
 import pytest
 
 from app.core.config import settings
+from app.core.security import create_access_token
+from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.models.alerta import Alerta
 from app.models.configuracion import Configuracion
 from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
@@ -335,3 +337,66 @@ def test_a_rate_limit_reads_plainly(client, auth_headers, ver, monkeypatch):
     _con(monkeypatch, _limite(2, 0))
     r = client.get(MERCADO, headers=auth_headers, params=HEX_S)
     assert r.status_code == 429 and r.json()["error"]["message"] == LIMITE
+
+
+# ---------------------------------------------------------------- per-user cap (PR-MCP, owner L5)
+
+
+def _otro_usuario(db, rol) -> dict:
+    otro = Usuario(
+        username="otro",
+        email="otro@example.com",
+        nombre="Otro",
+        password_hash="x",
+        rol=RolUsuario.VENTAS,
+        rol_id=rol.id,
+        auth_provider=AuthProvider.LOCAL,
+        activo=True,
+    )
+    db.add(otro)
+    db.flush()
+    return {"Authorization": f"Bearer {create_access_token(data={'sub': otro.username})}"}
+
+
+def test_each_user_has_an_hourly_cap_of_new_searches_cached_ones_are_free(
+    client, auth_headers, servidor, ver, db, rol_ventas
+):
+    _cupo(db, 1, "nubimetrics_consultas_por_usuario_hora")
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
+    r = client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax"})
+    assert r.status_code == 429
+    assert r.json()["error"]["message"] == (
+        "Llegaste a 1 búsquedas nuevas en Nubimetrics por usuario en esta hora; las búsquedas ya hechas siguen "
+        "disponibles"
+    )
+    # A cached search costs nothing and is not capped.
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
+    assert _llamadas(servidor) == 1
+    # The cap is per user: someone else still searches.
+    assert client.get(MERCADO, headers=_otro_usuario(db, rol_ventas), params={"titulo": "hap ax"}).status_code == 200
+    assert _llamadas(servidor) == 2
+
+
+def test_a_search_refused_by_the_switch_does_not_spend_the_users_cap(client, auth_headers, servidor, ver, config, db):
+    _cupo(db, 1, "nubimetrics_consultas_por_usuario_hora")
+    cambio = {"activo": False, "llamadas_por_dia": 100, "llamadas_por_hora": 15}
+    assert client.put(ESTADO, headers=auth_headers, json=cambio).status_code == 200
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 503
+    assert client.put(ESTADO, headers=auth_headers, json={**cambio, "activo": True}).status_code == 200
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
+
+
+def test_the_per_user_cap_defaults_to_10_and_admins_set_it(client, auth_headers, servidor, config):
+    assert client.get(ESTADO, headers=auth_headers).json()["consultas_por_usuario_hora"] == 10
+    cambio = {"activo": True, "llamadas_por_dia": 100, "llamadas_por_hora": 15, "consultas_por_usuario_hora": 3}
+    r = client.put(ESTADO, headers=auth_headers, json=cambio)
+    assert r.status_code == 200 and r.json()["consultas_por_usuario_hora"] == 3
+    # Left out, it keeps its value.
+    del cambio["consultas_por_usuario_hora"]
+    assert client.put(ESTADO, headers=auth_headers, json=cambio).json()["consultas_por_usuario_hora"] == 3
+
+
+@pytest.mark.parametrize("valor", [0, 1001])
+def test_a_per_user_cap_out_of_range_is_refused(client, auth_headers, servidor, config, valor):
+    cambio = {"activo": True, "llamadas_por_dia": 100, "llamadas_por_hora": 15, "consultas_por_usuario_hora": valor}
+    assert client.put(ESTADO, headers=auth_headers, json=cambio).status_code == 422

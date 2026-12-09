@@ -68,6 +68,7 @@ class EstadoNubimetrics(BaseModel):
     configurado: bool  # the key is set on the server
     llamadas_por_dia: int
     llamadas_por_hora: int
+    consultas_por_usuario_hora: int  # new searches (not cached) each user may make an hour
     limite_aprendido: Optional[str]  # "N/hour" or "N/minute", as Nubimetrics stated it when it refused
     usadas_hoy: int
     usadas_esta_hora: int
@@ -78,3 +79,4 @@ class EstadoNubimetricsUpdate(BaseModel):
     activo: bool
     llamadas_por_dia: int = Field(..., ge=1, le=10000)
     llamadas_por_hora: int = Field(..., ge=1, le=1000)
+    consultas_por_usuario_hora: Optional[int] = Field(None, ge=1, le=1000)  # left out: unchanged
