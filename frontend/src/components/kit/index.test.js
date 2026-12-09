@@ -20,6 +20,8 @@ describe('kit/index named exports', () => {
         'TableShell',
         'ToggleChips',
         'useColumnResize',
+        'useFindNavigation',
+        'useTableFind',
       ].sort(),
     );
   });
