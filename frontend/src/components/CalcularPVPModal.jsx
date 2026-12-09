@@ -3,6 +3,7 @@ import { Sparkles, Loader2 } from 'lucide-react';
 import api from '../services/api';
 import ModalTesla, { ModalFooterButtons } from './ModalTesla';
 import styles from './CalcularWebModal.module.css'; // Reutilizar el mismo CSS
+import { ingresoParams } from './exportFilterParams';
 
 export default function CalcularPVPModal({ onClose, onSuccess, filtrosActivos, showToast, itemIds, itemIdsNota }) {
   // An explicit write set (Publicaciones ML): exactly these products, never `filtros` nor "all products".
@@ -179,6 +180,7 @@ export default function CalcularPVPModal({ onClose, onSuccess, filtrosActivos, s
         if (filtrosActivos.filtroEstadoMLA === 'activa') body.filtros.estado_mla = 'activa';
         if (filtrosActivos.filtroEstadoMLA === 'pausada') body.filtros.estado_mla = 'pausada';
         if (filtrosActivos.filtroNuevos === 'ultimos_7_dias') body.filtros.nuevos_ultimos_7_dias = true;
+        Object.assign(body.filtros, ingresoParams(filtrosActivos.filtroIngreso, filtrosActivos.ingresoDias));
         // Cross-DB filters (promos, precios mayoristas): el backend los
         // resuelve fail-CLOSED, así que la operación corre exactamente sobre
         // el conjunto del listado o no corre.

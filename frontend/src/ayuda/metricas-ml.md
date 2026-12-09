@@ -18,6 +18,8 @@ Arriba de los filtros, **Canal** elige qué ventas se ven:
 
 Solo ves los canales que tu permiso deja ver. Con acceso solo a ventas por fuera, el tablero queda en **Por fuera**. **Todo** pide los dos accesos.
 
+Las ventas de ML se limitan a las marcas que tenés asignadas como PM (todas, con el permiso de ver todas las marcas). Las ventas por fuera no dependen de las marcas: se ven según los permisos de ventas por fuera (de qué vendedores y qué cifras). En **Todo** ves todas tus ventas por fuera y, de ML, solo las de tus marcas.
+
 Con **Por fuera** o **Todo** aparecen:
 
 - **Costo por fuera**: **Costo D** (por defecto, Precio Costo × 1,065) o **Costo** (el Precio Costo del PDF). Cambia el costo, el Total Gauss y el markup de las ventas por fuera. ML usa su costo de siempre.
