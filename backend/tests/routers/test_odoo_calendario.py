@@ -923,13 +923,43 @@ class TestQuienEdita:
             assert "organizador" in respuesta.json()["error"]["message"]
         assert odoo.de("calendar.event", "write") == [] and odoo.de("calendar.event", "unlink") == []
 
-    def test_an_attendee_allowed_to_edit_cannot_change_who_attends(self, client, yo, colega, de_colega) -> None:
-        # the new list is built around the caller, so an attendee could drop the organizer from their own event
+    @pytest.mark.parametrize("lista", ["vacia", "con_el_organizador"])
+    def test_an_attendee_allowed_to_edit_changes_who_attends_and_the_organizer_always_stays(
+        self, client, yo, colega, de_colega, lista: str
+    ) -> None:
         odoo = de_colega("invitados")
+        odoo.resultados[("res.users", "read")] = [{"id": 42, "partner_id": [142, "Colega"]}]
+        invitados = [] if lista == "vacia" else [colega.id]
 
-        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": [colega.id]})
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": invitados})
+
+        assert respuesta.status_code == 200
+        # the caller first (current rule), then the organizer's partner, added once
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 142]]]}]
+        assert odoo.de("res.users", "read")[0][4][0] == [42]
+
+    def test_the_organizer_listing_himself_is_not_added_twice(self, client, yo, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": [yo.id]})
+
+        assert respuesta.status_code == 200
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141]]]}]
+        assert odoo.de("res.users", "read") == []
+
+    def test_an_attendee_without_permission_cannot_change_who_attends(self, client, yo, colega, de_colega) -> None:
+        odoo = de_colega("organizador")
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []})
 
         assert respuesta.status_code == 403
+        assert odoo.de("calendar.event", "write") == []
+
+    def test_an_organizer_whose_partner_odoo_hides_is_never_dropped(self, client, yo, colega, de_colega) -> None:
+        odoo = de_colega("invitados")
+        odoo.resultados[("res.users", "read")] = []
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []})
+
+        assert respuesta.status_code == 422
         assert "organizador" in respuesta.json()["error"]["message"]
         assert odoo.de("calendar.event", "write") == []
 

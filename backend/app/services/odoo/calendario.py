@@ -31,7 +31,7 @@ from app.schemas.odoo_calendario import (
     PersonaEvento,
 )
 from app.services.odoo.credenciales import OdooCliente, partners_de, usuarios_de_partners
-from app.services.odoo.rpc import OdooNoExiste
+from app.services.odoo.rpc import OdooNoExiste, OdooValidacion
 
 EVENTO = "calendar.event"
 ASISTENTE = "calendar.attendee"
@@ -294,6 +294,22 @@ def _partners_invitados(db: Session, cliente: OdooCliente, invitados: Sequence[i
     return partners
 
 
+def _partner_organizador(cliente: OdooCliente, evento_id: int) -> Optional[int]:
+    """The partner of the event's organizer (its `user_id`), which an attendee's new list must keep; None when the
+    event has no organizer. Odoo answering no partner for an organizer is refused (422), never a silent drop."""
+    eventos = cliente.call(EVENTO, "read", [evento_id], fields=["user_id"])
+    uid = _id_m2o(eventos[0].get("user_id")) if eventos else None
+    if uid is None:
+        return None
+    usuarios = cliente.call("res.users", "read", [uid], fields=["partner_id"])
+    partner = _id_m2o(usuarios[0].get("partner_id")) if usuarios else None
+    if partner is None:
+        raise OdooValidacion(
+            "res.users.read", "No se pudo leer el contacto del organizador; no se cambiaron los asistentes."
+        )
+    return partner
+
+
 def listar_eventos(
     db: Session,
     cliente: OdooCliente,
@@ -336,22 +352,24 @@ def editar_evento(
     datos: EventoCalendarioEditar,
     mio_id: Optional[int] = None,
 ) -> EventoCalendarioOut:
-    """Writes only the fields that were sent; a new `invitados` list replaces the attendees (the person stays).
-    With `mio_id` (no team view) someone else's event is missing before anything is written. Changing
-    `invitados_editan` or the `invitados` list is the organizer's alone (the list is built around the caller, so an
-    attendee would drop the organizer); any other change needs `puede_editar` (the organizer, or an attendee when the
-    organizer allowed it), else `SoloOrganizador`. Pricing enforces this itself: Odoo keeps its native rules
-    (owner 10/12)."""
+    """Writes only the fields that were sent; a new `invitados` list replaces the attendees (the person stays, and so
+    does the organizer when an attendee sends it). With `mio_id` (no team view) someone else's event is missing before
+    anything is written. Changing `invitados_editan` is the organizer's alone; any other change, the attendee list
+    included, needs `puede_editar` (the organizer, or an attendee when the organizer allowed it), else
+    `SoloOrganizador`. Pricing enforces this itself: Odoo keeps its native rules (owner 10/12)."""
     cambios = datos.model_dump(exclude_unset=True)
     fila = leer_evento(db, cliente, evento_id, mio_id)
     if "invitados_editan" in cambios and not fila.puede_borrar:
         raise SoloOrganizador("Solo el organizador elige si los invitados pueden editar el evento.")
-    if "invitados" in cambios and not fila.puede_borrar:
-        raise SoloOrganizador("Solo el organizador cambia quiénes asisten al evento.")
     if not fila.puede_editar:
         raise SoloOrganizador("Solo el organizador (o los invitados, si él lo permite) puede editar el evento.")
     invitados = cambios.pop("invitados", None)
-    partners = _partners_invitados(db, cliente, invitados) if invitados is not None else None
+    partners = None
+    if invitados is not None:
+        partners = _partners_invitados(db, cliente, invitados)
+        organizador = None if fila.puede_borrar else _partner_organizador(cliente, evento_id)
+        if organizador is not None and organizador not in partners:
+            partners.append(organizador)
     valores = valores_evento(cambios, partners)
     if valores:
         cliente.call(EVENTO, "write", [evento_id], valores, context=SIN_MAILS)

@@ -208,7 +208,8 @@ def editar_evento(
     """Changes only the fields sent (a drag sends only `inicio` and `fin`). Only the organizer edits, or an attendee
     when the organizer let attendees edit (403 otherwise, a rule of Pricing's own: Odoo keeps its native rules).
     Without `odoo.ver_equipo` an event the person neither organizes nor attends is 404, as in GET. Only the organizer
-    changes `invitados_editan` or the `invitados` list (403 otherwise).
+    changes `invitados_editan` (403 otherwise). A new `invitados` list from an attendee always keeps the organizer
+    (422 if Odoo hides the organizer's contact).
     Sending `cust_id`/`ref` (even null) needs `clientes.ver`; `legajo_id` (even null, to unlink) the legajo ficha's."""
     if {"cust_id", "ref"} & datos.model_fields_set:
         _exigir_permiso(db, current_user, PERMISO_CLIENTES)
