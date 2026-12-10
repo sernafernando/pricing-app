@@ -119,7 +119,9 @@ SPECS: tuple[ToolSpec, ...] = (
         PATH,
         "Mercado (Nubimetrics): buscar",
         _COMUN + " Returns the top models (units, units per day, price min/median/max, sellers, EANs) and the top "
-        "listings. Needs nubimetrics.ver.",
+        "listings. Each model's `nuestro` is our product (item_id, codigo, descripcion) when one of its EANs or its "
+        "model is ours, or null when we do not sell it: use it to find what the market sells that we do not. Needs "
+        "nubimetrics.ver.",
         omit=("actualizar",),
         runner=_buscar,
     ),
