@@ -1,0 +1,127 @@
+/* The Mercado tab of a product: the Mercado screen's look (pages/Mercado.module.css), reused, plus the comparison. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md) 0;
+}
+
+.form {
+  composes: form from '../../pages/Mercado.module.css';
+}
+
+.campo {
+  composes: campo from '../../pages/Mercado.module.css';
+}
+
+.input {
+  composes: input from '../../pages/Mercado.module.css';
+}
+
+.acciones {
+  composes: acciones from '../../pages/Mercado.module.css';
+  flex-wrap: wrap;
+}
+
+.acciones a {
+  text-decoration: none;
+}
+
+.aviso {
+  composes: aviso from '../../pages/Mercado.module.css';
+}
+
+.sinDatos {
+  composes: sinDatos from '../../pages/Mercado.module.css';
+}
+
+.resumen {
+  composes: resumen from '../../pages/Mercado.module.css';
+}
+
+.tabla {
+  composes: tabla from '../../pages/Mercado.module.css';
+}
+
+.num {
+  composes: num from '../../pages/Mercado.module.css';
+}
+
+.nowrap {
+  composes: nowrap from '../../pages/Mercado.module.css';
+}
+
+.fuerte {
+  composes: fuerte from '../../pages/Mercado.module.css';
+}
+
+.codigo {
+  composes: codigo from '../../pages/Mercado.module.css';
+}
+
+.nota {
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--cf-text-muted);
+}
+
+.sinCoincidencia {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+.comparacion {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  align-items: start;
+  gap: var(--spacing-md);
+}
+
+.bloque {
+  padding: var(--spacing-md);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg);
+}
+
+.bloqueTitulo {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--font-base);
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.aprox {
+  font-size: var(--font-xs);
+  font-weight: 500;
+  color: var(--cf-text-muted);
+}
+
+.modelos {
+  margin: 0 0 var(--spacing-sm);
+}
+
+.datos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-md) var(--spacing-lg);
+  margin: 0;
+}
+
+.datos dt {
+  font-size: var(--font-xs);
+  color: var(--cf-text-muted);
+}
+
+.datos dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

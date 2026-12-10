@@ -121,6 +121,9 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
+    "/api/whatsapp/chats/{chat_id}/productos": (
+        "WhatsApp chats and numbers: personal data, familiar chats only for the line's owner"
+    ),
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
@@ -443,6 +446,21 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Product managers",
         "Product managers (id, nombre) to resolve a PM by name for the `pms` filters. If a name matches "
         "several PMs, ask the user which one.",
+    ),
+    # RRHH: the legajo's identity links (CRM D4 §6); the endpoints need rrhh.ver
+    ToolSpec(
+        "rrhh_unificacion",
+        "/api/rrhh/empleados/{empleado_id}/unificacion",
+        "Legajo: vendedor, WhatsApp e interno de Anura",
+        "The legajo's GBP vendedor (sm_id and name), its company WhatsApp numbers and its Anura extension. "
+        "Needs rrhh.ver.",
+    ),
+    ToolSpec(
+        "rrhh_unificacion_opciones",
+        "/api/rrhh/unificacion/opciones",
+        "Legajo: vendedores, números e internos asignables",
+        "The enabled GBP vendedores, the active company WhatsApp numbers and the Anura extensions seen in the last "
+        "90 days (plus the assigned ones), each with the legajo that holds it. Needs rrhh.ver.",
     ),
 )
 

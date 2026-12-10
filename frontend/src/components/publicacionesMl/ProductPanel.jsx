@@ -272,7 +272,11 @@ export default function ProductPanel({
           {activeKey === CAMBIOS.key ? (
             <ProductChangesTab key={productItemId} productItemId={productItemId} />
           ) : activeKey === FICHA.key ? (
-            <FichaProducto key={`ficha-${productItemId}`} itemId={productItemId} />
+            <FichaProducto
+              key={`ficha-${productItemId}`}
+              itemId={productItemId}
+              verMercado={tienePermiso('nubimetrics.ver')}
+            />
           ) : activeKey === PROMOS.key ? (
             <>
               <ProductPromos key={`promos-${productKey}`} publications={items} onPromoApplied={onListReload} />
