@@ -204,3 +204,21 @@ def test_a_prospecto_followed_on_whatsapp_converts_on_the_first_invoice(db) -> N
     dia = actividad.leer_dia(db, ANA, DIA)
     assert (dia["prospectos_nuevos"], dia["nuevos_clientes"], dia["conversiones"]) == (1, 1, 1)
     assert (actividad.leer_dia(db, ANA, date(2026, 12, 8))["nuevos_clientes"]) == 0
+
+
+def test_a_prospecto_on_a_chat_now_familiar_converts_nothing(db) -> None:
+    """#2598 verify, privacy: a chat marked familiar is nobody's item, so its prospecto neither converts nor follows
+    up; the first invoice still makes a new customer."""
+    chat = _chat_con_mensajes(db, cust_id=55)
+    db.commit()
+    clasificaciones.clasificar(db, ANA, DIA, "whatsapp", chat.id, "prospecto_nuevo", None)
+    _documento(db, DIA, ct=9101)
+    db.commit()
+    assert (actividad.leer_dia(db, ANA, DIA)["conversiones"]) == 1
+
+    db.add(WhatsappFamiliar(phone_id=chat.phone_id, numero=chat.peer_phone, duenio_usuario_id=ANA, created_by=ANA))
+    db.commit()
+
+    dia = actividad.leer_dia(db, ANA, DIA)
+    assert (dia["nuevos_clientes"], dia["conversiones"]) == (1, 0)
+    assert db.query(CrmClasificacion).count() == 1

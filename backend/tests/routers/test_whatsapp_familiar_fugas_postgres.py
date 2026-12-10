@@ -432,6 +432,7 @@ _LECTORES = {
     "app/models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
     "app/services/anura/contacto_cliente.py",
     # CRM daily activity: familiar and internal chats excluded, reads only a message's time and side
+    "app/services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "app/services/crm_whatsapp_conversaciones.py",
     "app/services/whatsapp_accesos.py",
     "app/services/whatsapp_bandeja.py",

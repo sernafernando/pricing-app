@@ -5,7 +5,7 @@ customer was still followed up within the 90 days before. Invented data."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import count
 
@@ -15,6 +15,7 @@ from app.models.anura import AnuraLlamada
 from app.models.commercial_transaction import CommercialTransaction
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.venta_fuera_pdf import VentaFueraOperacion
+from app.models.whatsapp import WhatsappChat, WhatsappPhone
 from app.services import crm_actividad as servicio
 from tests.routers.test_crm_actividad import (
     _ART,
@@ -57,15 +58,21 @@ def vendedor(db, active_user):
 
 
 def _documento(
-    db, fecha: date, tipo: str = "Fc", sm_id: int | None = VENDEDOR_GBP, cliente: str = "Cliente Uno", **extra
+    db,
+    fecha: date,
+    tipo: str = "Fc",
+    sm_id: int | None = VENDEDOR_GBP,
+    cliente: str = "Cliente Uno",
+    cust: int = CLIENTE,
+    ct: int | None = None,
 ) -> VentaFueraOperacion:
-    """A por fuera document of the customer; with `sm_id`, loaded from GBP with that seller on its header."""
+    """A por fuera document of customer `cust`; with `sm_id`, loaded from GBP (header `ct`, by default a fresh one)
+    with that seller on its header."""
     n = next(_ids)
-    ct = None
     if sm_id is not None:
-        ct = n
-        db.add(CommercialTransaction(ct_transaction=ct, comp_id=1, cust_id=CLIENTE, sm_id=sm_id))
-    datos = {"cliente_codigo": str(CLIENTE), **extra}
+        ct = ct if ct is not None else n
+        db.add(CommercialTransaction(ct_transaction=ct, comp_id=1, cust_id=cust, sm_id=sm_id))
+    datos = {"cliente_codigo": str(cust)}
     doc = VentaFueraOperacion(
         origen="gbp" if ct else "pdf",
         ct_transaction=ct,
@@ -208,3 +215,59 @@ class TestNuevosClientes:
         assert r.status_code == 200, r.text
         (dia,) = r.json()["vendedores"][0]["dias"]
         assert _contadores(dia) == (1, 0)
+
+    def test_no_correspondia_alone_does_not_keep_a_prospecto_alive(self, client, db, auth_headers, vendedor, cargar):
+        """A chat marked no_correspondia was no follow-up: the prospecto of 100 days ago lapsed."""
+        _clase(db, vendedor.id, COMPRA - timedelta(days=100), "prospecto_nuevo")
+        linea = WhatsappPhone(session="Linea_nc", label="Linea", owner_usuario_id=vendedor.id)
+        db.add(linea)
+        db.flush()
+        chat = WhatsappChat(
+            phone_id=linea.id, chat_key="5491177", jid="5491177@c.us", peer_phone="5491177", is_group=False
+        )
+        db.add(chat)
+        db.flush()
+        db.add(
+            CrmClasificacion(
+                usuario_id=vendedor.id,
+                fecha=COMPRA - timedelta(days=10),
+                origen="whatsapp",
+                whatsapp_chat_id=chat.id,
+                tipo="no_correspondia",
+                cust_id=CLIENTE,
+            )
+        )
+        _documento(db, COMPRA)
+        db.commit()
+        assert _contadores(_dia(client, auth_headers)) == (1, 0)
+
+    def test_several_invoices_on_the_first_day_the_oldest_document_decides_the_seller(
+        self, client, db, auth_headers, vendedor, rol_ventas, cargar
+    ):
+        """The lowest document id decides, whatever the order of the GBP headers."""
+        otro = _usuario(db, rol_ventas, "Vendedor Otro", sm_id=77)
+        _documento(db, COMPRA, ct=9_500)  # loaded first, seller 31 (the logged-in one)
+        _documento(db, COMPRA, sm_id=77, ct=9_400)  # loaded later, with a lower GBP header
+        db.commit()
+        assert _contadores(_dia(client, auth_headers)) == (1, 0)
+        assert otro.id != vendedor.id
+
+    def test_the_team_listing_queries_do_not_grow_with_new_customers(
+        self, client, db, admin_auth_headers, rol_ventas, rol_admin, grant_permiso, cargar, query_counter
+    ):
+        grant_permiso(rol_admin, VER_EQUIPO)
+        _usuario(db, rol_ventas, "Vendedora Ana", sm_id=VENDEDOR_GBP)
+
+        def leer() -> int:
+            with query_counter() as counter:
+                r = client.get(LISTA, params={"desde": "2026-12-06", "hasta": "2026-12-08"}, headers=admin_auth_headers)
+            assert r.status_code == 200, r.text
+            return len(counter.statements)
+
+        _documento(db, date(2026, 12, 6), cust=601)
+        db.commit()
+        uno = leer()
+        for i, fecha in enumerate([date(2026, 12, 6), date(2026, 12, 7), date(2026, 12, 7), date(2026, 12, 8)]):
+            _documento(db, fecha, cust=602 + i)
+        db.commit()
+        assert leer() == uno
