@@ -115,7 +115,14 @@ def test_lists_every_one_to_one_chat_newest_first_with_counts_and_lines(
     assert _ids(r) == [c[k].id for k in ("de_beto", "pricing", "gbp", "suelto", "interno", "descartado")]
     body = r.json()
     assert body["total"] == 6
-    assert body["conteos"] == {"todos": 6, "mios": 2, "sin_responder": 2, "por_vincular": 2, "internos": 1}
+    assert body["conteos"] == {
+        "todos": 6,
+        "mios": 2,
+        "sin_responder": 2,
+        "mios_sin_responder": 0,
+        "por_vincular": 2,
+        "internos": 1,
+    }
     assert [x["linea"] for x in body["lineas"]] == ["Ventas general", "Beto"]
 
 

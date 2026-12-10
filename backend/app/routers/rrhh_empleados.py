@@ -18,8 +18,9 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
@@ -34,7 +35,9 @@ from app.models.rrhh_motivo_baja import RRHHMotivoBaja
 from app.models.rrhh_schema_legajo import RRHHSchemaLegajo
 from app.models.rrhh_tipo_documento import RRHHTipoDocumento
 from app.models.usuario import Usuario
+from app.services.odoo import sync as odoo_sync
 from app.services.permisos_service import PermisosService
+from app.services.whatsapp.derivar import normalizar_whatsapp
 
 router = APIRouter(prefix="/rrhh", tags=["rrhh"])
 
@@ -151,6 +154,18 @@ class EmpleadoUpdate(BaseModel):
     banco_alias: Optional[str] = Field(default=None, max_length=100)
     banco_tipo_cuenta: Optional[str] = Field(default=None, max_length=20)
     banco_nro_cuenta: Optional[str] = Field(default=None, max_length=50)
+    # W4: the seller's personal WhatsApp, where "Pasar a mi WhatsApp" sends the customer; stored normalized.
+    whatsapp: Optional[str] = Field(default=None, max_length=40)
+
+    @field_validator("whatsapp")
+    @classmethod
+    def whatsapp_normalizado(cls, valor: Optional[str]) -> Optional[str]:
+        if valor is None:
+            return None
+        numero = normalizar_whatsapp(valor)
+        if numero is None:
+            raise ValueError("No es un número de WhatsApp: escribilo con la característica, por ejemplo 11 2345 6789")
+        return numero
 
     @model_validator(mode="before")
     @classmethod
@@ -212,6 +227,7 @@ class EmpleadoResponse(BaseModel):
     latitud: Optional[float] = None
     longitud: Optional[float] = None
     telefono: Optional[str] = None
+    whatsapp: Optional[str] = None
     email_personal: Optional[str] = None
     contacto_emergencia: Optional[str] = None
     contacto_emergencia_tel: Optional[str] = None
@@ -886,6 +902,30 @@ def crear_empleado(
     return EmpleadoResponse.model_validate(empleado)
 
 
+def _whatsapp_libre(db: Session, empleado: RRHHEmpleado, cambios: dict) -> None:
+    """W4 (plan §3): a WhatsApp number sits on one active legajo only (`activo` and not `baja`; one on leave keeps
+    it). Checked on the values the legajo will have, so bringing back a legajo whose number was taken meanwhile is
+    refused too. A 409 that names the other legajo."""
+    whatsapp = cambios.get("whatsapp", empleado.whatsapp)
+    estado = cambios.get("estado", empleado.estado)
+    if not whatsapp or not empleado.activo or estado == EstadoEmpleado.BAJA.value:
+        return
+    otro = (
+        db.query(RRHHEmpleado)
+        .filter(
+            RRHHEmpleado.whatsapp == whatsapp,
+            RRHHEmpleado.id != empleado.id,
+            RRHHEmpleado.activo.is_(True),
+            RRHHEmpleado.estado != EstadoEmpleado.BAJA.value,
+        )
+        .first()
+    )
+    if otro is not None:
+        raise HTTPException(
+            status_code=409, detail=f"Ese WhatsApp ya está en el legajo {otro.legajo} ({otro.nombre_completo})"
+        )
+
+
 @router.put("/empleados/{empleado_id}", response_model=EmpleadoResponse)
 def actualizar_empleado(
     empleado_id: int,
@@ -966,6 +1006,8 @@ def actualizar_empleado(
                 detail="Ese usuario ya está asignado a otro empleado",
             )
 
+    _whatsapp_libre(db, empleado, update_data)
+
     # Registrar cambios en historial
     for campo, nuevo_valor in update_data.items():
         anterior = getattr(empleado, campo, None)
@@ -977,7 +1019,17 @@ def actualizar_empleado(
         setattr(empleado, campo, valor)
 
     empleado.updated_at = datetime.now(UTC)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as error:
+        # Another save took the number between the check and the commit: the partial unique index refused it.
+        db.rollback()
+        # Postgres names the index; SQLite names the column.
+        if not any(
+            marca in str(error.orig) for marca in ("uq_rrhh_empleados_whatsapp_activo", "rrhh_empleados.whatsapp")
+        ):
+            raise
+        raise HTTPException(status_code=409, detail="Ese WhatsApp ya está en otro legajo activo") from error
     db.refresh(empleado)
     return EmpleadoResponse.model_validate(empleado)
 
@@ -1860,6 +1912,8 @@ def crear_usuario_fichaje(
 
     db.commit()
     db.refresh(new_user)
+    odoo_sync.al_cambiar_usuarios(db, [new_user.id], current_user.id)
+    db.commit()
 
     return CrearUsuarioFichajeResponse(
         usuario_id=new_user.id,

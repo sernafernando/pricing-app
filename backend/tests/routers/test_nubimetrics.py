@@ -20,7 +20,7 @@ from app.models.alerta import Alerta
 from app.models.configuracion import Configuracion
 from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
 from app.services import nubimetrics_cliente as nc
-from app.services import nubimetrics_estado, nubimetrics_mercado
+from app.services import nubimetrics_estado, nubimetrics_mercado, nubimetrics_nuestros
 from app.routers.nubimetrics import CREDENCIALES, FALLA, LIMITE
 from tests._nubimetrics_servidor import Servidor, _explorador, _limite, _sse, _sse_de
 
@@ -45,6 +45,24 @@ def _con(monkeypatch, *respuestas: str) -> Servidor:
 def _sin_esperas(monkeypatch):
     monkeypatch.setattr(nc, "_dormir", lambda _s: None)
     nc.reiniciar_estado()
+
+
+# Our products by EAN/model (`nubimetrics_nuestros`): its SQL is Postgres' and pinned in
+# tests/services/test_nubimetrics_nuestros.py; here, products 455 (the hEX S, by EAN) and none else.
+NUESTRO_HEX_S = {"item_id": 455, "codigo": "691044647308", "descripcion": "ROUTER MIKROTIK HEX S"}
+
+
+@pytest.fixture(autouse=True)
+def nuestros(monkeypatch) -> list:
+    leidos: list = []
+
+    def marcar(_db, modelos):
+        leidos.append([m["modelo"] for m in modelos])
+        for m in modelos:
+            m["nuestro"] = NUESTRO_HEX_S if "0691044647308" in m["gtins"] else None
+
+    monkeypatch.setattr(nubimetrics_nuestros, "marcar", marcar)
+    return leidos
 
 
 @pytest.fixture()
@@ -100,6 +118,21 @@ def test_returns_each_listing_and_a_summary_per_model_with_units_per_day(client,
 
     pedido = servidor.pedidos[-1].read()
     assert b'"sort_by":"units"' in pedido.replace(b" ", b"")
+
+
+def test_each_model_says_whether_it_is_one_of_our_products_read_live_never_cached(
+    client, auth_headers, servidor, ver, db, nuestros
+):
+    for _ in range(2):
+        datos = client.get(MERCADO, headers=auth_headers, params=HEX_S).json()
+        por_modelo = {m["modelo"]: m["nuestro"] for m in datos["modelos"]}
+        assert por_modelo["E60IUGSHEXS2025"] == NUESTRO_HEX_S
+        assert por_modelo["RB5009UGSIN"] is None
+
+    # Read on both answers, the second one from the cache; only Nubimetrics' answer is stored.
+    assert len(nuestros) == 2 and _llamadas(servidor) == 1
+    guardado = db.query(NubimetricsCache).one()
+    assert "nuestro" not in json.dumps(guardado.respuesta)
 
 
 def test_the_same_search_is_served_from_the_cache_even_when_asked_to_refresh_within_the_hour(

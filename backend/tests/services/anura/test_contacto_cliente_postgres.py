@@ -24,7 +24,10 @@ CONTACTOS = """CREATE TABLE clientes_contactos (
     id serial PRIMARY KEY, cust_id integer NOT NULL, tipo varchar(16) NOT NULL, valor varchar(200) NOT NULL,
     valor_normalizado varchar(200) NOT NULL, fuente varchar(16) NOT NULL, borrado_at timestamptz)"""
 CHATS = """CREATE TABLE whatsapp_chats (
-    id bigserial PRIMARY KEY, peer_phone varchar(20), is_group boolean NOT NULL, last_message_at timestamptz)"""
+    id bigserial PRIMARY KEY, phone_id integer, peer_phone varchar(20), is_group boolean NOT NULL,
+    last_message_at timestamptz)"""
+# The familiar numbers (whatsapp-familiar-plan F1): the reader always leaves their chats out.
+FAMILIARES = "CREATE TABLE whatsapp_familiares (id serial PRIMARY KEY, phone_id integer, numero varchar(20))"
 
 HOY = date(2026, 12, 3)
 
@@ -40,7 +43,7 @@ def _clean(pg: Engine) -> Iterator[None]:
     yield
     with pg.begin() as conn:
         conn.execute(text("TRUNCATE tb_customer, anura_llamadas"))
-        conn.execute(text("DROP TABLE IF EXISTS clientes_contactos, whatsapp_chats"))
+        conn.execute(text("DROP TABLE IF EXISTS clientes_contactos, whatsapp_chats, whatsapp_familiares"))
 
 
 def _run(pg: Engine, sql: str, **params) -> None:
@@ -131,6 +134,7 @@ def test_a_phone_matches_only_its_exact_normalized_digits_never_a_suffix(pg: Eng
     _llamada(pg, 1, "1143210000", datetime(2026, 12, 1, 13, 0, tzinfo=UTC))
     _llamada(pg, 2, "2214321000", datetime(2026, 12, 1, 14, 0, tzinfo=UTC))
     _run(pg, CHATS)
+    _run(pg, FAMILIARES)
     _run(
         pg,
         "INSERT INTO whatsapp_chats (peer_phone, is_group, last_message_at) VALUES"
@@ -178,6 +182,7 @@ def test_the_last_contact_combines_calls_and_whatsapp_chats_with_the_same_phones
     _cliente(pg, 100, cell="11 2345-6789")
     _llamada(pg, 1, "1123456789", datetime(2026, 11, 20, 13, 0, tzinfo=UTC))
     _run(pg, CHATS)
+    _run(pg, FAMILIARES)
     _run(
         pg,
         "INSERT INTO whatsapp_chats (peer_phone, is_group, last_message_at) VALUES"
