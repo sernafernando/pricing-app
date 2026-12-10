@@ -132,6 +132,7 @@ def _response(view: ProductoPropioView, can_edit: bool) -> ProductoPropioRespons
 PERMISO_VER_MAESTRO = "productos.ver"
 PERMISO_EDITAR_MAESTRO = "productos.editar_maestro"
 PERMISO_UNIDADES_CAJA = "gestion_full.depositos"
+PERMISO_VER_COSTOS = "productos.ver_costos"
 
 FuenteTexto = Literal["ml", "tn", "gbp", "nombre", "propio"]
 
@@ -198,6 +199,10 @@ class MaestroRequest(BaseModel):
 
 def _maestro(body: dict, auth_db: Session, user: Usuario) -> MaestroResponse:
     permisos = PermisosService(auth_db)
+    # The raw ERP list cost needs `productos.ver_costos`: null without it, never 0. The costo SI stays for anyone who
+    # reads the master, as in the product detail.
+    if not permisos.tiene_permiso(user, PERMISO_VER_COSTOS):
+        body = {**body, "lectura": {**body["lectura"], "costo": None}}
     return MaestroResponse(
         **body,
         can_edit=permisos.tiene_permiso(user, PERMISO_EDITAR_MAESTRO),

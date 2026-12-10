@@ -327,7 +327,14 @@ UI_FILTERS: dict[str, ToolFilters] = {
         ),
     ),
     "crm_oportunidad": ToolFilters("CRM › Pipeline › oportunidad", (("Oportunidad", "oportunidad_id"),)),
+    "crm_actividad": ToolFilters(
+        "CRM › Actividad diaria",
+        (("Desde", "desde"), ("Hasta", "hasta"), ("Vendedor", "usuario_id")),
+    ),
+    "crm_actividad_dia": ToolFilters("CRM › Actividad diaria › mi día", (("Fecha", "fecha"),)),
     "pms": ToolFilters("Selector de PM", (("Solo PMs con marcas", "solo_con_marcas"),)),
+    "rrhh_unificacion": ToolFilters("RRHH › Empleados › legajo › Unificación", (("Legajo", "empleado_id"),)),
+    "rrhh_unificacion_opciones": ToolFilters("RRHH › Empleados › legajo › Unificación (selectores)"),
     # Mercado (Nubimetrics); its "Actualizar" button is left out on purpose: it would spend the paid quota.
     "mercado_buscar": ToolFilters("Reportes › Mercado", MERCADO),
     "mercado_producto": ToolFilters(

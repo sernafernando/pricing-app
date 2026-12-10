@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
 import VincularWhatsapp from './VincularWhatsapp';
+import VendedorLegajo from '../rrhh/VendedorLegajo';
 import styles from './ClienteContacto.module.css';
 
 const FUENTES = { gbp: 'GBP', manual: 'Manual', whatsapp: 'WhatsApp' };
@@ -68,7 +69,9 @@ function Vendedor({ cust, vendedor, puedeAsignar, guardar, guardando }) {
   return (
     <div className={styles.grupo}>
       <h5>Vendedor del cliente</h5>
-      <p className={styles.vendedor}>{vendedor.nombre ?? 'Sin asignar'}</p>
+      <p className={styles.vendedor}>
+        {vendedor.nombre ? <VendedorLegajo smId={vendedor.sm_id}>{vendedor.nombre}</VendedorLegajo> : 'Sin asignar'}
+      </p>
       <p className={styles.origen}>{origenVendedor(vendedor)}</p>
       {asignable && (
         <select

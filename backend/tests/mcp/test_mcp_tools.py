@@ -49,8 +49,12 @@ def recorder(monkeypatch):
         ("pubml_rotacion", {"item_ids": "1,2"}, "ml_metricas.ver"),
         ("crm_oportunidades", {}, "crm.oportunidades"),
         ("crm_oportunidad", {"oportunidad_id": 1}, "crm.oportunidades"),
+        ("rrhh_unificacion", {"empleado_id": 1}, "rrhh.ver"),
+        ("rrhh_unificacion_opciones", {}, "rrhh.ver"),
         ("mercado_buscar", {"titulo": "hex s"}, "nubimetrics.ver"),
         ("mercado_producto", {"titulo": "hex s", "ean": "4752224009753"}, "nubimetrics.ver"),
+        ("crm_actividad", {"desde": "2026-12-01", "hasta": "2026-12-09"}, "crm.cargar_actividad"),
+        ("crm_actividad_dia", {"fecha": "2026-12-09"}, "crm.cargar_actividad"),
     ],
 )
 def test_a_user_without_the_app_permission_is_denied_by_the_app_endpoint(
@@ -103,6 +107,8 @@ def test_the_in_process_call_runs_as_the_connected_user(mcp_client, mcp_user, re
         ("pubml_item", {"item_id": "MLA123"}, "/api/ml-publications/view/items/MLA123", {}),
         ("pubml_kpis", {"q": "x"}, "/api/ml-publications/view/kpis", {"q": "x"}),
         ("pubml_rotacion", {"item_ids": "1,2"}, "/api/ml-publications/view/rotacion", {"item_ids": "1,2"}),
+        ("rrhh_unificacion", {"empleado_id": 7}, "/api/rrhh/empleados/7/unificacion", {}),
+        ("rrhh_unificacion_opciones", {}, "/api/rrhh/unificacion/opciones", {}),
         (
             "metricas_board",
             {"canal": "todo", "costo": "costo", "date_from": "2026-11-01", "date_to": "2026-11-17"},
@@ -145,6 +151,13 @@ def test_the_in_process_call_runs_as_the_connected_user(mcp_client, mcp_user, re
             {"mes": "2026-12", "etapa_id": 2},
         ),
         ("crm_oportunidad", {"oportunidad_id": 7}, "/api/crm/oportunidades/7", {}),
+        (
+            "crm_actividad",
+            {"desde": "2026-12-01", "hasta": "2026-12-09", "usuario_id": 7},
+            "/api/crm/actividad",
+            {"desde": "2026-12-01", "hasta": "2026-12-09", "usuario_id": 7},
+        ),
+        ("crm_actividad_dia", {"fecha": "2026-12-09"}, "/api/crm/actividad/2026-12-09", {}),
     ],
 )
 def test_each_tool_calls_its_app_endpoint(mcp_client, mcp_user, recorder, tool, arguments, path, params):

@@ -1,0 +1,190 @@
+/* "Estado de WhatsApp": the page frame of "Números para vincular", one read-only table. */
+.pagina {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-6, 24px) var(--space-6, 24px) 40px;
+}
+
+.encabezado {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-4, 16px);
+}
+
+.encabezado h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.crece {
+  flex: 1;
+  min-width: 0;
+}
+
+.bajada {
+  margin: 4px 0 0;
+  max-width: 720px;
+  font-size: 13px;
+  color: var(--cf-text-tertiary);
+}
+
+.error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--cf-danger);
+}
+
+/* The table scrolls inside its own box on a narrow screen; the page never scrolls sideways. */
+.caja {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--cf-border-subtle);
+  border-radius: var(--radius-md, 8px);
+  background: var(--cf-bg-card);
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--cf-text-primary);
+}
+
+.tabla th,
+.tabla td {
+  padding: 10px 12px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--cf-border-subtle);
+}
+
+.tabla thead th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cf-text-secondary);
+  background: var(--cf-bg-hover);
+}
+
+.tabla tbody tr:last-child th,
+.tabla tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.tabla tbody th {
+  font-weight: 400;
+}
+
+.nombre {
+  display: block;
+  font-weight: 600;
+}
+
+.sesion {
+  display: block;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.apagado {
+  color: var(--cf-text-tertiary);
+}
+
+/* Status words carry a dot of their tone; the word itself says it, the color only helps. */
+.bien,
+.alerta,
+.mal,
+.neutro {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bien::before,
+.alerta::before,
+.mal::before,
+.neutro::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.bien::before {
+  background: var(--cf-accent-green);
+}
+
+.alerta::before {
+  background: var(--cf-warning);
+}
+
+.mal::before {
+  background: var(--cf-danger);
+}
+
+.neutro::before {
+  background: var(--cf-text-tertiary);
+}
+
+/* Phone: each line is a card (its name, then one "column: value" row per cell), so nothing hides behind a sideways
+   scroll. The column headers are only hidden visually: the table keeps them for screen readers. */
+@media (max-width: 640px) {
+  .pagina {
+    padding: var(--space-4, 16px);
+  }
+
+  .caja {
+    overflow-x: visible;
+    border: 0;
+    background: transparent;
+  }
+
+  .tabla thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .tabla tbody tr {
+    display: block;
+    margin-bottom: var(--space-3, 12px);
+    border: 1px solid var(--cf-border-subtle);
+    border-radius: var(--radius-md, 8px);
+    background: var(--cf-bg-card);
+  }
+
+  .tabla tbody th,
+  .tabla tbody td {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3, 12px);
+    white-space: normal;
+  }
+
+  .tabla tbody th {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .tabla tbody td::before {
+    content: attr(data-label);
+    color: var(--cf-text-tertiary);
+  }
+
+  .tabla tbody tr:last-child td {
+    border-bottom: 1px solid var(--cf-border-subtle);
+  }
+
+  .tabla tbody tr td:last-child {
+    border-bottom: 0;
+  }
+}

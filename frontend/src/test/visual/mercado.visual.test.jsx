@@ -10,6 +10,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
+import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import styles from '../../pages/Mercado.module.css';
 import Mercado from '../../pages/Mercado';
@@ -54,7 +55,7 @@ async function abrir({ width, height, theme, panel, falla = false }) {
   document.body.style.background = 'var(--cf-bg-app)';
   estado.actual = panel;
   estado.falla = falla;
-  const screen = await render(<Mercado />);
+  const screen = await render(<Mercado />, { wrapper: MemoryRouter });
   await expect.element(screen.getByText(panel.activo ? 'Prendido' : 'Apagado')).toBeVisible();
   await userEvent.fill(screen.getByLabelText('Título').element(), 'hex s');
   await userEvent.fill(screen.getByLabelText('Marca').element(), 'Mikrotik');

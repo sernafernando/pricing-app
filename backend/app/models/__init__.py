@@ -242,6 +242,7 @@ from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
     WhatsappEnvio,
+    WhatsappFamiliar,
     WhatsappMessage,
     WhatsappNumeroInterno,
     WhatsappPhone,
@@ -320,6 +321,11 @@ from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 
 # Anura call history (anura-etapa1); registered for the same reason.
 from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
+from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
+
+# CRM daily activity per seller (crm-d4 D4a); registered for the same reason.
+from app.models.crm_actividad import CrmActividadDiaria
+from app.models.crm_clasificacion import CrmClasificacion
 
 # CRM pipeline: stages, opportunities and their history (crm-d4 D4b); registered for the same reason.
 from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad, CrmOportunidadHistorial
@@ -642,6 +648,7 @@ __all__ = [
     "WebTransferenciaEstado",
     "WhatsappChat",
     "WhatsappEnvio",
+    "WhatsappFamiliar",
     "WhatsappMessage",
     "WhatsappNumeroInterno",
     "WhatsappPhone",
@@ -654,4 +661,8 @@ __all__ = [
     "CrmEtapa",
     "CrmOportunidad",
     "CrmOportunidadHistorial",
+    "CrmActividadDiaria",
+    "CrmClasificacion",
+    "OdooCredencial",
+    "OdooSyncPendiente",
 ]
