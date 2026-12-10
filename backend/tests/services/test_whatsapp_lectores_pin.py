@@ -22,7 +22,7 @@ PERMITIDOS = {
     "services/whatsapp_bandeja.py": "inbox reads, all through `visible` (plan #1-#12)",
     "services/whatsapp/envios.py": "send: chat checked through `visible` (plan #13)",
     "services/whatsapp/reconcile.py": "ingest (writes, no user)",
-    "services/whatsapp/estado.py": "#2581 Estado panel: line activity with familiar chats left out for everyone",
+    "services/whatsapp/estado.py": "line status panel: a line's newest message leaves out every familiar chat",
     "services/whatsapp/webhook.py": "WAHA webhook ingest (#2563: writes, no user)",
     "services/whatsapp_productos.py": "#2569: products a chat mentions, only after the chat passes `visible`",
     "services/whatsapp_vinculos.py": "linker: familiar chats excluded (plan #16-#21)",

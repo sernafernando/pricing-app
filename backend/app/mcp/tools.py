@@ -125,6 +125,9 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
+    "/api/whatsapp/lineas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
@@ -136,9 +139,6 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/internos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
     "/api/whatsapp/estado": WHATSAPP_PERSONAL,
-    "/api/whatsapp/lineas": WHATSAPP_PERSONAL,
-    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PERSONAL,
-    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
