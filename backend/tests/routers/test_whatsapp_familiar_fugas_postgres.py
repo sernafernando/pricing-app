@@ -185,7 +185,8 @@ def escena(pg):
     vinculado = chat(linea, FAM_VINCULADO, "Familiar Prueba Tres", H, link_status="vinculado", cust_id=100)
     en_general = chat(general, FAM_PENDIENTE, "Contacto General", 6 * H)
     for numero in FAMILIARES:
-        pg.add(WhatsappFamiliar(phone_id=linea.id, numero=numero, created_by=1))
+        # bound to the line's owner: a mark shows its chat only to the owner it is bound to (#2568)
+        pg.add(WhatsappFamiliar(phone_id=linea.id, numero=numero, created_by=1, duenio_usuario_id=1))
     pg.add(WhatsappAccesoCliente(usuario_id=5, cust_id=100, phone_id=linea.id, desde=AHORA - 30 * 24 * H))
     pg.commit()
     media = pg.query(WhatsappMessage.id).filter_by(chat_id=pendiente.id).scalar()
@@ -288,7 +289,11 @@ def test_the_inbox_search_never_finds_a_familiar_chat(como, escena, persona, q):
 def test_a_familiar_chat_its_messages_and_its_media_are_refused_by_id(como, escena, persona, sin_waha):
     cliente = como(NO_DUENOS[persona])
     for chat_id in escena.familiares:
-        for ruta in (f"/api/whatsapp/chats/{chat_id}", f"/api/whatsapp/chats/{chat_id}/mensajes"):
+        for ruta in (
+            f"/api/whatsapp/chats/{chat_id}",
+            f"/api/whatsapp/chats/{chat_id}/mensajes",
+            f"/api/whatsapp/chats/{chat_id}/productos",
+        ):
             respuesta = cliente.get(ruta)
             assert _negado(respuesta), (ruta, respuesta.status_code)
             _sin_rastro(respuesta)
@@ -428,8 +433,14 @@ _LECTORES = {
     "app/services/whatsapp_accesos.py",
     "app/services/whatsapp_bandeja.py",
     "app/services/whatsapp/envios.py",
+    # the "Estado de WhatsApp" panel: only the line's newest timestamp, familiar chats left out (its own test)
+    "app/services/whatsapp/estado.py",
+    # a chat's products: its router reads the chat through `servicio.chat` first, so a familiar chat is a 404
+    "app/services/whatsapp_productos.py",
     "app/services/whatsapp/reconcile.py",
     "app/services/whatsapp_vinculos.py",
+    # the WAHA webhook: ingest only (a LID's stored phone, an ack), it answers nobody with chat data
+    "app/services/whatsapp/webhook.py",
 }
 _NOMBRES = ("WhatsappChat", "WhatsappMessage", "WhatsappFamiliar", "whatsapp_chats", "whatsapp_messages")
 
@@ -504,3 +515,21 @@ def test_the_owner_sees_and_answers_his_familiar_chats(como, pg, escena, monkeyp
         f"/api/whatsapp/chats/{escena.pendiente}/mensajes", json={"texto": "Hola", "client_id": "fuga-dueno-1"}
     )
     assert envio.status_code == 201 and len(enviados) == 1
+
+
+def test_a_new_line_owner_does_not_inherit_the_previous_owners_familiar_chats(como, pg, escena, sin_waha):
+    """The line changes hands (owner 1 -> 6, same vendedor): the marks stay bound to 1, so the new owner reads none of
+    those chats, by list, by id or by search, and the previous one no longer does either (#2568)."""
+    escena.linea.owner_usuario_id = 6
+    pg.commit()
+    for usuario in (NO_DUENOS["mismo_vendedor"], DUENO):
+        cliente = como(usuario)
+        lista = cliente.get("/api/whatsapp/chats", params={"limit": 100})
+        assert not escena.familiares & _ids(lista)
+        _sin_rastro(lista)
+        for chat_id in escena.familiares:
+            respuesta = cliente.get(f"/api/whatsapp/chats/{chat_id}/mensajes")
+            assert _negado(respuesta)
+            _sin_rastro(respuesta)
+        busqueda = cliente.get("/api/whatsapp/chats", params={"q": "texto familiar"})
+        assert not escena.familiares & _ids(busqueda)
