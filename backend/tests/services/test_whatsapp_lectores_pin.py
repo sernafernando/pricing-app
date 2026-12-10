@@ -17,8 +17,10 @@ APP = Path(__file__).resolve().parents[2] / "app"
 LEE_CHATS = re.compile(
     r"\bWhatsappChat\b|\bWhatsappMessage\b|\bWhatsappEnvio\b|\bwhatsapp_chats\b|\bwhatsapp_messages\b|\bwhatsapp_envios\b"
 )
-# a query over the audit model, or raw SQL over its table
-LEE_AUDITORIA = re.compile(r"(?:query|select|select_from)\([^)]*\bAuditoria\b|\b(?:FROM|JOIN|from|join)\s+auditoria\b")
+# a query over the audit model (or an alias of it), or raw SQL over its table
+LEE_AUDITORIA = re.compile(
+    r"(?:query|select|select_from|aliased)\([^)]*\bAuditoria\b|\b(?:FROM|JOIN|from|join)\s+auditoria\b"
+)
 
 # module -> why it may read the chat tables
 PERMITIDOS = {
@@ -29,6 +31,7 @@ PERMITIDOS = {
     "services/whatsapp_bandeja.py": "inbox reads, all through `visible` (plan #1-#12)",
     "services/whatsapp/envios.py": "send: chat checked through `visible` (plan #13)",
     "services/whatsapp/reconcile.py": "ingest (writes, no user)",
+    "services/whatsapp/estado.py": "line status panel: a line's newest message leaves out every familiar chat",
     "services/whatsapp/webhook.py": "WAHA webhook ingest (#2563: writes, no user)",
     "services/whatsapp_productos.py": "#2569: products a chat mentions, only after the chat passes `visible`",
     "services/whatsapp_vinculos.py": "linker: familiar chats excluded (plan #16-#21)",
@@ -42,6 +45,7 @@ AUDITORIA_PERMITIDOS = {
     "scripts/backfill_auditoria_entidad.py": "maintenance script, no user: moves ids into the entity columns",
     "scripts/fresh_start_sell_out.py": "maintenance script, no user: counts and deletes its own sell-out actions",
     "services/ml_ads/contributions.py": "ad contribution actions only",
+    "services/ml_publications/view/filters.py": "product filter: es_de_producto only",
     "services/ml_publications/view/origin.py": "PxQ price and ML link actions only",
     "services/tienda_filtros.py": "product filters: `es_de_producto` only",
     "services/whatsapp_vinculos.py": "a chat's last link row, read for a chat already through `oculto_familiar`",

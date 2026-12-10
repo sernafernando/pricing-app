@@ -14,9 +14,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.endpoints.auditoria import listar_auditoria_general
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
+from app.models.permiso import Permiso, RolPermisoBase, UsuarioPermisoOverride
 from app.models.rol import Rol
-from app.models.usuario import Usuario
+from app.models.usuario import RolUsuario, Usuario
+from app.models.usuario_rol_adicional import UsuarioRolAdicional
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappPhone
+from app.services.permisos_service import verificar_permiso
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
 pytestmark = pytest.mark.postgres
@@ -24,6 +27,10 @@ pytestmark = pytest.mark.postgres
 _TABLES = [
     Rol.__table__,
     Usuario.__table__,
+    Permiso.__table__,
+    RolPermisoBase.__table__,
+    UsuarioPermisoOverride.__table__,
+    UsuarioRolAdicional.__table__,
     WhatsappPhone.__table__,
     WhatsappChat.__table__,
     WhatsappFamiliar.__table__,
@@ -158,3 +165,33 @@ def test_a_line_without_owner_hides_its_familiar_rows_from_everyone(db, escena):
         ids, _ = _auditoria(db, usuario_id)
         assert escena["familiar_envio"] not in ids
         assert escena["familiar_estado_viejo"] not in ids
+
+
+def test_an_admin_reading_every_line_does_not_see_them(db, escena):
+    """User 2 with the real ADMIN role, holding `whatsapp.ver_todas_lineas` through it: still not the line's owner."""
+    rol = Rol(codigo="ADMIN", nombre="Administrador")
+    permiso = Permiso(codigo="whatsapp.ver_todas_lineas", nombre="Ver todas las líneas", categoria="whatsapp")
+    db.add_all([rol, permiso])
+    db.flush()
+    db.add(RolPermisoBase(rol_id=rol.id, permiso_id=permiso.id))
+    admin = db.get(Usuario, 2)
+    admin.rol_id, admin.rol = rol.id, RolUsuario.ADMIN
+    db.commit()
+    assert verificar_permiso(db, admin, "whatsapp.ver_todas_lineas")
+
+    ids, total = _auditoria(db, 2)
+    assert escena["familiar_envio"] not in ids
+    assert escena["familiar_estado_viejo"] not in ids
+    assert total == 3
+
+
+def test_a_mark_bound_to_a_previous_owner_hides_them_from_everyone(db, escena):
+    """The mark is bound to user 3, the line's owner is now user 1: hidden from both and from everyone else, until the
+    new owner adopts or releases it."""
+    db.query(WhatsappFamiliar).update({"duenio_usuario_id": 3})
+    db.commit()
+    for usuario_id in (1, 2, 3):
+        ids, total = _auditoria(db, usuario_id)
+        assert escena["familiar_envio"] not in ids
+        assert escena["familiar_estado_viejo"] not in ids
+        assert total == 3
