@@ -33,7 +33,9 @@ MAX_STRING_CHARS = 4_000
 # Every GET route under these prefixes must be a tool or be excluded below (parity test).
 PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones")
 
-WHATSAPP_PRIVADO = "WhatsApp chats and numbers are private conversations (familiar chats: the line owner only)"
+# WhatsApp chats are personal data, and a familiar chat is seen only by its line's owner
+# (handoffs/whatsapp-familiar-plan.md #27): no MCP read, generic or curated.
+WHATSAPP_PERSONAL = "WhatsApp chats and numbers: personal data, familiar chats only for the line's owner"
 
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/nubimetrics/mercado": (
@@ -123,21 +125,19 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
-    # WhatsApp (whatsapp-familiar-plan F2): customers' and sellers' private conversations, familiar chats that only a
-    # line's owner may see, and their numbers. Never read through the MCP.
-    "/api/whatsapp/accesos": WHATSAPP_PRIVADO,
-    "/api/whatsapp/chats": WHATSAPP_PRIVADO,
-    "/api/whatsapp/chats/{chat_id}": WHATSAPP_PRIVADO,
-    "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PRIVADO,
-    "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PRIVADO,
-    "/api/whatsapp/clientes": WHATSAPP_PRIVADO,
-    "/api/whatsapp/internos": WHATSAPP_PRIVADO,
-    "/api/whatsapp/lineas": WHATSAPP_PRIVADO,
-    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PRIVADO,
-    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PRIVADO,
-    "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PRIVADO,
-    "/api/whatsapp/numeros": WHATSAPP_PRIVADO,
-    "/api/whatsapp/numeros-para-vincular": WHATSAPP_PRIVADO,
+    "/api/whatsapp/chats": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
+    "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PERSONAL,
+    "/api/whatsapp/accesos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/numeros": WHATSAPP_PERSONAL,
+    "/api/whatsapp/clientes": WHATSAPP_PERSONAL,
+    "/api/whatsapp/numeros-para-vincular": WHATSAPP_PERSONAL,
+    "/api/whatsapp/internos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})

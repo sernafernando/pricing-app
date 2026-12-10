@@ -6,6 +6,7 @@ import { usePermisos } from '../../contexts/PermisosContext';
 import ClienteContacto from '../metricasMl/ClienteContacto';
 import ClienteLlamadas from '../metricasMl/ClienteLlamadas';
 import BuscarCliente from '../whatsappNumeros/BuscarCliente';
+import ProductosMencionados from './ProductosMencionados';
 import { ESTADOS, claveDia, cuando, motivo, pesos, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
@@ -303,6 +304,8 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     </p>
   );
   const otros = <OtrosChats chats={detalle.otros_chats} onElegir={onElegir} />;
+  // Our products the chat names (WhatsApp <-> producto), with the product permission.
+  const productos = tienePermiso('productos.ver') && <ProductosMencionados chatId={chat.chat_id} ahora={ahora} version={chat.ultimo_mensaje} />;
   const cerrar = (
     <button type="button" className={styles.panelCerrar} aria-label="Cerrar panel del cliente" onClick={onCerrar}>
       <X size={18} aria-hidden="true" />
@@ -366,6 +369,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
             {otros}
           </>
         )}
+        {productos}
         {avisos}
       </div>
     );
@@ -378,6 +382,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       {contacto}
       {historial}
       {sinVincular}
+      {productos}
       {avisos}
       {otros}
     </aside>
