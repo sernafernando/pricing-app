@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import api from '../../services/api';
 import ClientePanel from './ClientePanel';
+import { olvidarLegajos } from '../rrhh/legajosPorVendedor';
 
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 vi.mock('../../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
@@ -102,6 +103,30 @@ describe('ClientePanel', () => {
     expect(aside).toHaveTextContent('Carla Méndez');
     await userEvent.click(within(aside).getByRole('button', { name: /5555-0999/ }));
     expect(onElegir).toHaveBeenCalledWith(7);
+  });
+
+  it("the customer's vendedor opens their legajo (with rrhh.gestionar, when it hangs from one)", async () => {
+    olvidarLegajos();
+    perms.granted = ['whatsapp.vincular', 'rrhh.gestionar'];
+    const get = api.get.getMockImplementation();
+    api.get.mockImplementation((url) =>
+      url === '/rrhh/unificacion/opciones'
+        ? Promise.resolve({
+            data: {
+              vendedores: [{ sm_id: 30, nombre: 'MENDEZ CARLA', legajo: { empleado_id: 8, legajo: '0008', nombre: 'Méndez, Carla' } }],
+              whatsapp: [],
+              anura: [],
+            },
+          })
+        : get(url),
+    );
+    render(
+      <MemoryRouter>
+        <ClientePanel detalle={VINCULADO} abierto={false} onCerrar={vi.fn()} onCambio={vi.fn()} onElegir={vi.fn()} ahora={AHORA} />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('link', { name: 'Carla Méndez' })).toHaveAttribute('href', '/rrhh/empleados?empleado=8');
   });
 
   it('shows the last 12 months of purchases por fuera only with the Métricas permission', async () => {
