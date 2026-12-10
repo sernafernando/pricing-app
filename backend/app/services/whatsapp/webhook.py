@@ -20,6 +20,7 @@ from sqlalchemy import update
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp.messages import chat_jid, map_message
 from app.services.whatsapp.reconcile import SessionFactory, store_messages
+from app.services.whatsapp_accesos import es_familiar
 
 EVENTOS_MENSAJE = frozenset({"message", "message.any"})
 EVENTO_ACK = "message.ack"
@@ -76,6 +77,20 @@ def _guardar_mensaje(db: Any, phone: WhatsappPhone, raw: Mapping[str, Any], clie
     return "nuevo" if store_messages(db, phone.id, [mensaje]) else "repetido"
 
 
+def _de_familiar(db: Any, phone_id: int, waha_id: Any) -> bool:
+    """Whether the event's message (stored by now, or already there for an ack) belongs to a familiar chat of the line.
+    An ack of a message not stored yet is not known to be one: it stamps the line, as before."""
+    if not isinstance(waha_id, str) or not waha_id:
+        return False
+    numero = (
+        db.query(WhatsappChat.peer_phone)
+        .join(WhatsappMessage, WhatsappMessage.chat_id == WhatsappChat.id)
+        .filter(WhatsappMessage.phone_id == phone_id, WhatsappMessage.waha_id == waha_id)
+        .scalar()
+    )
+    return es_familiar(db, phone_id, numero)
+
+
 def _subir_ack(db: Any, phone: WhatsappPhone, payload: Mapping[str, Any]) -> str:
     waha_id, ack = payload.get("id"), payload.get("ack")
     if not waha_id or not isinstance(ack, int) or isinstance(ack, bool):
@@ -114,7 +129,9 @@ def procesar_evento(
             if tipo in EVENTOS_MENSAJE
             else _subir_ack(db, phone, payload)
         )
-        # The poll reads this: a line fed by the webhook is polled every 30 minutes instead of 5.
-        phone.webhook_last_at = ahora
+        # The poll reads this: a line fed by the webhook is polled every 30 minutes instead of 5. Not for a familiar
+        # chat's event: the line's webhook time (and so its poll mode) must never tell anyone a familiar was active.
+        if not _de_familiar(db, phone.id, payload.get("id")):
+            phone.webhook_last_at = ahora
         db.commit()
         return resultado

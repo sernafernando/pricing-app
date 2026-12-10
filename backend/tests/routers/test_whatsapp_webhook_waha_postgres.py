@@ -24,7 +24,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
 from app.main import app
-from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappFamiliar, WhatsappMessage, WhatsappPhone
 from app.routers.whatsapp_webhook import Ingesta, get_ingesta
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 from tests.services.whatsapp import waha_payloads as p
@@ -36,7 +36,13 @@ CLAVE = "clave-de-prueba"
 SESION = "Ventas_General"
 AHORA = datetime(2026, 12, 9, 18, 0, tzinfo=UTC)
 TS = int(AHORA.timestamp())
-TABLES = [WhatsappPhone.__table__, WhatsappChat.__table__, WhatsappMessage.__table__, WhatsappEnvio.__table__]
+TABLES = [
+    WhatsappPhone.__table__,
+    WhatsappChat.__table__,
+    WhatsappMessage.__table__,
+    WhatsappEnvio.__table__,
+    WhatsappFamiliar.__table__,  # the webhook asks whether an event's chat is a familiar one
+]
 
 
 class _Waha:
@@ -232,6 +238,23 @@ def test_a_message_is_stored_after_a_200_under_the_customers_phone(client, sesio
         assert (chat.chat_key, chat.peer_phone) == (p.CUSTOMER_PHONE, p.CUSTOMER_PHONE)
         assert phone.webhook_last_at == AHORA
     assert waha.lids_pedidos == 1
+
+
+def test_a_familiar_chats_events_are_stored_but_never_stamp_the_line(client, sesiones, waha) -> None:
+    """Familiar activity must never be inferable by anyone but the line's owner: a familiar chat's message and its ack
+    are stored, but the line's `webhook_last_at` (shown as "webhook in the last 30 min" and the poll mode) stays put."""
+    with sesiones() as db:
+        phone = db.query(WhatsappPhone).one()
+        db.add(WhatsappFamiliar(phone_id=phone.id, numero=p.CUSTOMER_PHONE))
+        db.commit()
+
+    assert _post(client, _evento("message.any", _entrante())).status_code == 200
+    ack = {"id": f"false_{p.CUSTOMER_LID}_IN1", "ack": 3}
+    assert _post(client, _evento("message.ack", ack)).status_code == 200
+
+    assert _mensajes(sesiones) == [(f"false_{p.CUSTOMER_LID}_IN1", 3, False)]
+    with sesiones() as db:
+        assert db.query(WhatsappPhone).one().webhook_last_at is None
 
 
 def test_a_repeated_event_stores_one_row(client, sesiones) -> None:

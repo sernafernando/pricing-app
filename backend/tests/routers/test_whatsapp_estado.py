@@ -138,11 +138,14 @@ def test_a_familiar_chats_message_never_becomes_the_lines_last_message(client, a
     assert lineas_["Ventas_Prueba"]["ultimo_mensaje"] == "2026-12-09T17:53:00Z"  # not 17:59, the familiar's
 
 
-def test_a_webhook_event_of_a_familiar_chat_changes_nothing_the_panel_shows(client, auth_headers, db, lineas, config):
-    """Every webhook event stamps its line (`webhook_last_at`, the poll's rule), a familiar chat's too: the panel must
-    not turn that into when a familiar was active. On a line whose webhook is alive, a familiar-only event (here the
-    ack of a message to a familiar) leaves the whole answer as it was."""
-    general = db.query(WhatsappPhone).filter_by(session="Ventas_Prueba").one()
+@pytest.mark.parametrize("sesion_linea", ["Ventas_Prueba", "Vendedor_Prueba"], ids=["webhook_alive", "quiet_line"])
+def test_a_webhook_event_of_a_familiar_chat_changes_nothing_the_panel_shows(
+    client, auth_headers, db, lineas, config, sesion_linea
+):
+    """Familiar activity must never be inferable by anyone but the line's owner: a familiar-only webhook event (here the
+    ack of a message to a familiar) does not stamp its line, so the panel answers exactly as before, on a line whose
+    webhook is alive and on a quiet one (where a stamp would flip `webhook_reciente` and `sondeo`)."""
+    general = db.query(WhatsappPhone).filter_by(session=sesion_linea).one()
     # stored as 1: SQLite keeps the server default as the text 'true', which the webhook's `IS 1` misses
     db.execute(update(WhatsappPhone).where(WhatsappPhone.id == general.id).values(active=True))
     familiar = WhatsappChat(phone_id=general.id, chat_key="5491100000009", jid="5491100000009@c.us", is_group=False)
@@ -161,11 +164,35 @@ def test_a_webhook_event_of_a_familiar_chat_changes_nothing_the_panel_shows(clie
     def sesion():
         yield db
 
-    evento = {"event": "message.ack", "session": "Ventas_Prueba", "payload": {"id": waha_id, "ack": 3}}
+    evento = {"event": "message.ack", "session": sesion_linea, "payload": {"id": waha_id, "ack": 3}}
     assert webhook.procesar_evento(sesion, lambda: None, evento, AHORA - MIN) == "ack"
     db.expire_all()
 
     assert client.get(URL, headers=auth_headers).json() == antes
+    assert db.query(WhatsappMessage.ack).filter_by(waha_id=waha_id).scalar() == 3  # the ack itself is stored
+
+
+def test_any_other_chats_webhook_event_still_marks_the_webhook_alive(client, auth_headers, db, lineas, config):
+    """#2563 unchanged for every other chat: an ack of a customer's message on the quiet line stamps it."""
+    linea = db.query(WhatsappPhone).filter_by(session="Vendedor_Prueba").one()
+    db.execute(update(WhatsappPhone).where(WhatsappPhone.id == linea.id).values(active=True))
+    chat = WhatsappChat(phone_id=linea.id, chat_key="5491100000002", jid="5491100000002@c.us", is_group=False)
+    chat.peer_phone = "5491100000002"
+    db.add(chat)
+    db.flush()
+    waha_id = "true_5491100000002@c.us_C1"
+    db.add(WhatsappMessage(waha_id=waha_id, phone_id=linea.id, chat_id=chat.id, ts=AHORA - 50 * MIN, from_me=True))
+    db.commit()
+
+    @contextmanager
+    def sesion():
+        yield db
+
+    evento = {"event": "message.ack", "session": "Vendedor_Prueba", "payload": {"id": waha_id, "ack": 3}}
+    assert webhook.procesar_evento(sesion, lambda: None, evento, AHORA - MIN) == "ack"
+    db.expire_all()
+
+    assert _por_sesion(client.get(URL, headers=auth_headers))["Vendedor_Prueba"]["webhook_reciente"] is True
 
 
 def test_it_shows_whether_the_webhook_is_alive_and_the_last_poll_and_message_of_each_line(
