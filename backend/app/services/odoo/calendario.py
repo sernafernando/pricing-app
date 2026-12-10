@@ -261,18 +261,34 @@ def _con_asistentes(
     db: Session, cliente: OdooCliente, eventos: list[dict], vinculo: Sequence[str]
 ) -> list[EventoCalendarioOut]:
     """Reads every attendee row of `eventos` in ONE extra call and maps the rows."""
+    return filas_evento(db, cliente.uid, eventos, _asistentes(cliente, eventos), vinculo, cliente.partner_id)
+
+
+def _asistentes(cliente: OdooCliente, eventos: list[dict]) -> list[dict]:
+    """The attendee rows (`partner_id`, `state`) of `eventos`, in one call."""
     ids = sorted({a for e in eventos for a in (e.get("attendee_ids") or [])})
-    asistentes = (
-        cliente.call(ASISTENTE, "search_read", [("id", "in", ids)], fields=["partner_id", "state"]) if ids else []
-    )
-    return filas_evento(db, cliente.uid, eventos, asistentes or [], vinculo, cliente.partner_id)
+    if not ids:
+        return []
+    return cliente.call(ASISTENTE, "search_read", [("id", "in", ids)], fields=["partner_id", "state"]) or []
 
 
-def _leer(db: Session, cliente: OdooCliente, evento_id: int, vinculo: Sequence[str]) -> EventoCalendarioOut:
+def _fuera_de_pricing(db: Session, asistentes: list[dict]) -> list[int]:
+    """The attendees' partners with no Pricing user: the API cannot name them, so a new list keeps them."""
+    partners = list(dict.fromkeys(p for p in (_id_m2o(a.get("partner_id")) for a in asistentes) if p is not None))
+    de_pricing = usuarios_de_partners(db, partners)
+    return [p for p in partners if p not in de_pricing]
+
+
+def _leer_odoo(cliente: OdooCliente, evento_id: int, vinculo: Sequence[str]) -> dict:
+    """The raw Odoo row of one event (with its `user_id`), or `OdooNoExiste`."""
     eventos = cliente.call(EVENTO, "read", [evento_id], fields=CAMPOS + list(vinculo))
     if not eventos:
         raise OdooNoExiste(f"{EVENTO}.read", "missing")
-    return _con_asistentes(db, cliente, eventos, vinculo)[0]
+    return eventos[0]
+
+
+def _leer(db: Session, cliente: OdooCliente, evento_id: int, vinculo: Sequence[str]) -> EventoCalendarioOut:
+    return _con_asistentes(db, cliente, [_leer_odoo(cliente, evento_id, vinculo)], vinculo)[0]
 
 
 def _exigir_mio(fila: EventoCalendarioOut, mio_id: Optional[int]) -> None:
@@ -299,11 +315,10 @@ def _partners_invitados(db: Session, cliente: OdooCliente, invitados: Sequence[i
     return partners
 
 
-def _partner_organizador(cliente: OdooCliente, evento_id: int) -> Optional[int]:
-    """The partner of the event's organizer (its `user_id`), which an attendee's new list must keep; None when the
-    event has no organizer. Odoo answering no partner for an organizer is refused (422), never a silent drop."""
-    eventos = cliente.call(EVENTO, "read", [evento_id], fields=["user_id"])
-    uid = _id_m2o(eventos[0].get("user_id")) if eventos else None
+def _partner_organizador(cliente: OdooCliente, uid: Optional[int]) -> Optional[int]:
+    """The partner of the event's organizer (`uid`, the event's `user_id`), which an attendee's new list must keep;
+    None when the event has no organizer. Odoo answering no partner for an organizer is refused (422), never a silent
+    drop."""
     if uid is None:
         return None
     usuarios = cliente.call("res.users", "read", [uid], fields=["partner_id"])
@@ -358,13 +373,16 @@ def editar_evento(
     datos: EventoCalendarioEditar,
     mio_id: Optional[int] = None,
 ) -> EventoCalendarioOut:
-    """Writes only the fields that were sent; a new `invitados` list replaces the attendees (the person stays, and so
-    does the organizer when an attendee sends it). With `mio_id` (no team view) someone else's event is missing before
+    """Writes only the fields that were sent; a new `invitados` list replaces the Pricing attendees (the person stays,
+    so does the organizer when an attendee sends it, and so do the guests outside Pricing, whom the API cannot name). With `mio_id` (no team view) someone else's event is missing before
     anything is written. Changing `invitados_editan` is the organizer's alone; any other change, the attendee list
     included, needs `puede_editar` (the organizer, or an attendee when the organizer allowed it), else
     `SoloOrganizador`. Pricing enforces this itself: Odoo keeps its native rules (owner 10/12)."""
     cambios = datos.model_dump(exclude_unset=True)
-    fila = leer_evento(db, cliente, evento_id, mio_id)
+    evento = _leer_odoo(cliente, evento_id, ())
+    asistentes = _asistentes(cliente, [evento])
+    fila = filas_evento(db, cliente.uid, [evento], asistentes, (), cliente.partner_id)[0]
+    _exigir_mio(fila, mio_id)
     if "invitados_editan" in cambios and not fila.puede_borrar:
         raise SoloOrganizador("Solo el organizador elige si los invitados pueden editar el evento.")
     if not fila.puede_editar:
@@ -373,9 +391,10 @@ def editar_evento(
     partners = None
     if invitados is not None:
         partners = _partners_invitados(db, cliente, invitados)
-        organizador = None if fila.puede_borrar else _partner_organizador(cliente, evento_id)
+        organizador = None if fila.puede_borrar else _partner_organizador(cliente, _id_m2o(evento.get("user_id")))
         if organizador is not None and organizador not in partners:
             partners.append(organizador)
+        partners += [p for p in _fuera_de_pricing(db, asistentes) if p not in partners]
     valores = valores_evento(cambios, partners)
     if valores:
         cliente.call(EVENTO, "write", [evento_id], valores, context=SIN_MAILS)
@@ -398,3 +417,21 @@ def borrar_evento(db: Session, cliente: OdooCliente, evento_id: int, mio_id: Opt
     if not fila.puede_borrar:
         raise SoloOrganizador("Solo el organizador puede borrar el evento.")
     cliente.call(EVENTO, "unlink", [evento_id])
+
+
+# Odoo's own attendee actions: they set the state on the attendee row and post the answer on the event, as in Odoo.
+ACCION_RESPUESTA = {"accepted": "do_accept", "declined": "do_decline", "tentative": "do_tentative"}
+
+
+def responder_evento(db: Session, cliente: OdooCliente, evento_id: int, estado: str) -> EventoCalendarioOut:
+    """The person accepts, declines or answers "maybe": Odoo's native action on HIS OWN attendee row of the event,
+    with his key (no Pricing rule, no Odoo override). Not an attendee -> `OdooNoExiste` and nothing is answered."""
+    mios = (
+        cliente.call(ASISTENTE, "search", [("event_id", "=", evento_id), ("partner_id", "=", cliente.partner_id)])
+        if cliente.partner_id is not None
+        else []
+    )
+    if not mios:
+        raise OdooNoExiste(f"{ASISTENTE}.search", "not an attendee of the event")
+    cliente.call(ASISTENTE, ACCION_RESPUESTA[estado], list(mios))
+    return _leer(db, cliente, evento_id, ())
