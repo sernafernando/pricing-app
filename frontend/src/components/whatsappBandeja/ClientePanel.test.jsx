@@ -8,7 +8,6 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../../services/api';
-import { MemoryRouter } from 'react-router-dom';
 import ClientePanel from './ClientePanel';
 import { olvidarLegajos } from '../rrhh/legajosPorVendedor';
 
