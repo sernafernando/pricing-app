@@ -151,7 +151,9 @@ def clasificar(
         if conversacion is None:
             raise _no_esta()
         if tipo == NO_CORRESPONDIA and conversacion.tuvo_respuesta:
-            raise actividad.ActividadError(422, "Solo un chat sin responder se marca como que no correspondía responder")
+            raise actividad.ActividadError(
+                422, "Solo un chat sin responder se marca como que no correspondía responder"
+            )
         if tipo is not None and tipo != NO_CORRESPONDIA and not conversacion.tuvo_respuesta:
             raise actividad.ActividadError(422, "Solo se clasifican los chats respondidos")
 

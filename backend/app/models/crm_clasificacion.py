@@ -44,7 +44,8 @@ class CrmClasificacion(Base):
             name="ck_crm_clasificaciones_origen",
         ),
         CheckConstraint(
-            f"tipo <> '{NO_CORRESPONDIA}' OR origen = 'whatsapp'", name="ck_crm_clasificaciones_no_correspondia_whatsapp"
+            f"tipo <> '{NO_CORRESPONDIA}' OR origen = 'whatsapp'",
+            name="ck_crm_clasificaciones_no_correspondia_whatsapp",
         ),
         Index("ix_crm_clasificaciones_usuario_fecha", "usuario_id", "fecha"),
     )

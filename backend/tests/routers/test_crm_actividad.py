@@ -42,6 +42,10 @@ DERIVADOS = {
     "incidentes": 0,
     "conversaciones": 0,
     "sin_clasificar": 0,
+    "requerian_respuesta": 0,
+    "respondidas": 0,
+    "sin_responder": 0,
+    "mediana_respuesta_min": None,
 }
 
 

@@ -192,7 +192,7 @@ class EstadoChat:
     requiere_respuesta: bool
     respondida: bool
     pendiente: bool
-    minutos_respuesta: float | None
+    minutos_respuesta: int | None
 
 
 def estado_chat(conversacion: whatsapp.Conversacion, tipo: str | None) -> EstadoChat:
@@ -205,8 +205,7 @@ def estado_chat(conversacion: whatsapp.Conversacion, tipo: str | None) -> Estado
         pendiente = tipo is None
     else:
         pendiente = not no_correspondia
-    minutos = round((respuesta - entrante).total_seconds() / 60, 1) if respondida else None
-    return EstadoChat(tipo, requiere, respondida, pendiente, minutos)
+    return EstadoChat(tipo, requiere, respondida, pendiente, conversacion.minutos_respuesta)
 
 
 class _Derivados:
@@ -221,7 +220,7 @@ class _Derivados:
         self.chats_pendientes: Counter[tuple[int, date]] = Counter()
         self.requerian: Counter[tuple[int, date]] = Counter()
         self.respondidas: Counter[tuple[int, date]] = Counter()
-        self.minutos: dict[tuple[int, date], list[float]] = {}
+        self.minutos: dict[tuple[int, date], list[int]] = {}
         # Every chat with a message that day is an item: answered ones take a class, unanswered ones stay pending
         # until answered or marked `no_correspondia` (owner L5).
         for c in whatsapp.conversaciones(db, usuario_ids, desde, hasta):

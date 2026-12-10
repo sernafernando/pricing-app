@@ -5,7 +5,8 @@ is pinned to Wednesday 2026-12-09."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -202,8 +203,26 @@ class TestContadores:
         assert leer() == antes
 
 
+BA = ZoneInfo("America/Argentina/Buenos_Aires")
+ENTRANTE = datetime(2026, 12, 8, 10, 0, tzinfo=BA)
+
+
+def _respondida(minutos: int) -> dict:
+    """The customer wrote at 10:00 and the seller answered `minutos` later."""
+    return {"primer_entrante": ENTRANTE, "primera_respuesta": ENTRANTE + timedelta(minutes=minutos)}
+
+
+SIN_RESPONDER = {"tuvo_respuesta": False, "primer_entrante": ENTRANTE, "primera_respuesta": None}
+SOLO_VENDEDOR = {
+    "tuvo_respuesta": True,
+    "primer_entrante": None,
+    "primera_respuesta": None,
+}  # only the seller wrote that day: nothing to answer
+
+
 def _conversacion(db, usuario_id: int, fecha: date = date(2026, 12, 8), **extra) -> Conversacion:
-    """A real chat (the class row references it) and the conversation the WhatsApp reader would list for it."""
+    """A real chat (the class row references it) and the conversation the WhatsApp reader would list for it; answered
+    10 minutes after the customer's first message unless `extra` says otherwise."""
     n = next(_ids)
     linea = WhatsappPhone(session=f"Linea_{n}", label=f"Linea {n}", owner_usuario_id=usuario_id)
     db.add(linea)
@@ -213,7 +232,7 @@ def _conversacion(db, usuario_id: int, fecha: date = date(2026, 12, 8), **extra)
     )
     db.add(chat)
     db.flush()
-    datos = {"cust_id": None, "nombre": "Cliente Prueba", "tuvo_respuesta": True, **extra}
+    datos = {"cust_id": None, "nombre": "Cliente Prueba", "tuvo_respuesta": True, **_respondida(10), **extra}
     return Conversacion(usuario_id=usuario_id, fecha=fecha, whatsapp_chat_id=chat.id, **datos)
 
 
@@ -222,15 +241,15 @@ def _clasificar_chat(client, headers, fecha: str, chat_id: int, tipo: str | None
 
 
 class TestConversaciones:
-    """Plan §9: one conversation is one chat on one day; every one with a message that day takes a class
-    (orchestrator default 10/12, pending the owner). The chat's linked customer is the default."""
+    """Plan §9: one conversation is one chat on one day; an answered one takes a class. The chat's linked customer is
+    the default."""
 
     def test_the_day_lists_the_conversations_after_the_calls(
         self, client, db, auth_headers, active_user, cargar, chats
     ):
         _legajo(db, active_user, 4343)
         llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
-        conversacion = _conversacion(db, active_user.id, cust_id=55, tuvo_respuesta=False)
+        conversacion = _conversacion(db, active_user.id, cust_id=55)
         chats.append(conversacion)
         cuerpo = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()
         assert [(i["origen"], i["id"]) for i in cuerpo["items"]] == [
@@ -240,10 +259,16 @@ class TestConversaciones:
         chat = cuerpo["items"][1]
         assert (chat["contacto"], chat["atendida"], chat["clasificable"], chat["tipo"], chat["cust_id"]) == (
             "Cliente Prueba",
-            False,
+            True,
             True,
             None,
             55,
+        )
+        assert (chat["pendiente"], chat["requiere_respuesta"], chat["respondida"], chat["minutos_respuesta"]) == (
+            True,
+            True,
+            True,
+            10,
         )
 
     def test_classify_a_conversation_with_the_chats_customer_by_default_then_clear_it(
@@ -289,3 +314,122 @@ class TestConversaciones:
         dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
         assert (dia["conversaciones"], dia["cotizaciones"], dia["sin_clasificar"]) == (2, 1, 1)
         assert "llamadas" not in dia  # no extension: no calls, the conversations still count
+
+
+class TestSinResponder:
+    """Owner L5: "es que hay que setear también cuales no respondió, y si no respondió porque no correspondía
+    responder tendrían que marcarlo, porque sino el tiempo de respuesta no se puede medir." Every chat with a message
+    that day is listed; an unanswered one stays pending until answered or marked no_correspondia, and response time
+    is measured only over the chats that required an answer."""
+
+    def test_an_unanswered_chat_is_pending_and_takes_no_class(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["atendida"], item["clasificable"], item["pendiente"], item["tipo"]) == (False, False, True, None)
+        assert (item["requiere_respuesta"], item["respondida"], item["minutos_respuesta"]) == (True, False, None)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, "cotizacion")
+        assert r.status_code == 422
+        assert r.json()["error"]["message"] == "Solo se clasifican los chats respondidos"
+        assert db.query(CrmClasificacion).count() == 0
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["sin_clasificar"], dia["sin_responder"], dia["requerian_respuesta"]) == (1, 1, 1)
+        assert (dia["respondidas"], dia["mediana_respuesta_min"]) == (0, None)
+
+    def test_no_correspondia_takes_it_out_of_pending_and_response_time_until_cleared(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, "no_correspondia")
+        assert r.status_code == 200, r.text
+        assert (r.json()["tipo"], r.json()["pendiente"], r.json()["requiere_respuesta"]) == (
+            "no_correspondia",
+            False,
+            False,
+        )
+        (fila,) = db.query(CrmClasificacion).all()
+        assert (fila.origen, fila.tipo, fila.whatsapp_chat_id) == ("whatsapp", "no_correspondia", chat.whatsapp_chat_id)
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["sin_clasificar"], dia["sin_responder"], dia["requerian_respuesta"], dia["conversaciones"]) == (
+            0,
+            0,
+            0,
+            1,
+        )
+        assert all(dia[c] == 0 for c in ("contactos_efectivos", "prospectos_nuevos", "cotizaciones", "seguimientos"))
+        assert dia["incidentes"] == 0
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, None)
+        assert (r.json()["tipo"], r.json()["pendiente"]) == (None, True)
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_no_correspondia_is_only_for_an_unanswered_chat(self, client, db, auth_headers, active_user, cargar, chats):
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        respondida, solo_vendedor = (
+            _conversacion(db, active_user.id),
+            _conversacion(db, active_user.id, **SOLO_VENDEDOR),
+        )
+        chats.extend([respondida, solo_vendedor])
+        mensaje = "Solo un chat sin responder se marca como que no correspondía responder"
+        r = client.put(
+            CLASIFICAR.format("2026-12-08", "llamada", llamada.id),
+            json={"tipo": "no_correspondia"},
+            headers=auth_headers,
+        )
+        assert (r.status_code, r.json()["error"]["message"]) == (422, mensaje)
+        for c in (respondida, solo_vendedor):
+            r = _clasificar_chat(client, auth_headers, "2026-12-08", c.whatsapp_chat_id, "no_correspondia")
+            assert (r.status_code, r.json()["error"]["message"]) == (422, mensaje)
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_a_reply_after_the_mark_wins_and_the_chat_asks_for_a_class(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        chat = _conversacion(db, active_user.id)  # answered at 10:10, after the seller had marked it
+        chats.append(chat)
+        db.add(
+            CrmClasificacion(
+                usuario_id=active_user.id,
+                fecha=date(2026, 12, 8),
+                origen="whatsapp",
+                whatsapp_chat_id=chat.whatsapp_chat_id,
+                tipo="no_correspondia",
+            )
+        )
+        db.commit()
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["tipo"], item["pendiente"], item["requiere_respuesta"], item["respondida"]) == (
+            None,
+            True,
+            True,
+            True,
+        )
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["requerian_respuesta"], dia["respondidas"], dia["sin_clasificar"]) == (1, 1, 1)
+        assert dia["mediana_respuesta_min"] == 10
+
+    def test_response_time_is_the_median_over_chats_that_required_an_answer(
+        self, client, db, auth_headers, active_user, admin_user, cargar, equipo, chats
+    ):
+        mios = [
+            _conversacion(db, active_user.id, **_respondida(5)),
+            _conversacion(db, active_user.id, **_respondida(40)),
+            _conversacion(db, active_user.id, **SIN_RESPONDER),  # pending: counted, never timed
+            _conversacion(db, active_user.id, **SOLO_VENDEDOR),  # nothing to answer
+        ]
+        callado = _conversacion(db, active_user.id, **SIN_RESPONDER)  # marked: out of everything
+        chats.extend([*mios, callado])
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", callado.whatsapp_chat_id, "no_correspondia")
+        assert r.status_code == 200, r.text
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["conversaciones"], dia["requerian_respuesta"], dia["respondidas"], dia["sin_responder"]) == (
+            5,
+            3,
+            2,
+            1,
+        )
+        assert dia["mediana_respuesta_min"] == 22.5
+        assert dia["sin_clasificar"] == 4  # two answered + the seller's own, unclassified, and the unanswered one
