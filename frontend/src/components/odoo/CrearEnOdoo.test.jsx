@@ -92,11 +92,29 @@ describe('CrearEnOdoo', () => {
       fin: new Date('2026-12-09T17:00').toISOString(),
       todo_el_dia: false,
       invitados: [],
+      invitados_editan: false,
       descripcion: `Chat de WhatsApp con Ferretería Sur (Ventas 1)\nAbrir en Pricing: ${ENLACE}`,
       cust_id: 4512,
       ref: '/whatsapp?chat=77',
     });
     expect(await screen.findByRole('status')).toHaveTextContent('Evento creado en Odoo');
+  });
+
+  it("the organizer may let the attendees edit the event; it is off by default and tasks don't have it", async () => {
+    const user = userEvent.setup();
+    render(<CrearEnOdoo {...CONTEXTO} />);
+    await abrir(user);
+
+    expect(screen.queryByRole('switch', { name: 'Los invitados pueden editar' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Evento' }));
+    const interruptor = screen.getByRole('switch', { name: 'Los invitados pueden editar' });
+    expect(interruptor).not.toBeChecked();
+    await user.click(interruptor);
+    expect(interruptor).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Crear evento' }));
+
+    expect(api.post.mock.calls[0][0]).toBe('/odoo/calendario/eventos');
+    expect(api.post.mock.calls[0][1].invitados_editan).toBe(true);
   });
 
   it('an event ending before it starts is not sent', async () => {

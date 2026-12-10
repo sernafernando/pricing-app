@@ -37,6 +37,7 @@ function Formulario({ nombre, ruta, custId, detalle, onClose }) {
     descripcion: [detalle, enlace && `Abrir en Pricing: ${enlace}`].filter(Boolean).join('\n'),
     proyecto: '',
     vence: '',
+    invitadosEditan: false,
     ...proximaHora(),
   }));
   const [proyectos, setProyectos] = useState(null);
@@ -81,6 +82,7 @@ function Formulario({ nombre, ruta, custId, detalle, onClose }) {
         fin: new Date(form.fin).toISOString(),
         todo_el_dia: false,
         invitados: [],
+        invitados_editan: form.invitadosEditan,
       };
     }
     setEnviando(true);
@@ -138,16 +140,27 @@ function Formulario({ nombre, ruta, custId, detalle, onClose }) {
                   </label>
                 </div>
               ) : (
-                <div className={styles.fila}>
-                  <label className={styles.field}>
-                    <span>Inicio</span>
-                    <input type="datetime-local" className={styles.input} value={form.inicio} onChange={cambiar('inicio')} />
+                <>
+                  <div className={styles.fila}>
+                    <label className={styles.field}>
+                      <span>Inicio</span>
+                      <input type="datetime-local" className={styles.input} value={form.inicio} onChange={cambiar('inicio')} />
+                    </label>
+                    <label className={styles.field}>
+                      <span>Fin</span>
+                      <input type="datetime-local" className={styles.input} value={form.fin} onChange={cambiar('fin')} />
+                    </label>
+                  </div>
+                  <label className={styles.tipo}>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={form.invitadosEditan}
+                      onChange={(e) => setForm((previo) => ({ ...previo, invitadosEditan: e.target.checked }))}
+                    />
+                    Los invitados pueden editar
                   </label>
-                  <label className={styles.field}>
-                    <span>Fin</span>
-                    <input type="datetime-local" className={styles.input} value={form.fin} onChange={cambiar('fin')} />
-                  </label>
-                </div>
+                </>
               )}
               <label className={styles.field}>
                 <span>Descripción</span>
