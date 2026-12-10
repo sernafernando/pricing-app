@@ -1,0 +1,98 @@
+"""`odoo.cumpleanos` (L-cumple): woken by a file change (`pg_notify('odoo_cumpleanos')`) and every day at 03:25 as the
+full reconcile. Invented data; Odoo is never reached (the sync is injected)."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import UTC, date, datetime, time, timedelta
+
+import pytest
+
+from app.core.config import settings
+from app.services.odoo import cumpleanos
+from app.services.odoo.rpc import OdooNoResponde
+from app.workers.context import WorkerContext
+from app.workers.handlers.odoo_cumpleanos import OdooCumpleanosHandler
+from app.workers.registry import REGISTRY
+
+KEY = "odookey-SYS-11111111111111111111111111111111"
+
+
+class _Sesion:
+    """A fake background session that records whether it is still open."""
+
+    abierta = False
+
+    @contextmanager
+    def __call__(self):
+        _Sesion.abierta = True
+        try:
+            yield "db"
+        finally:
+            _Sesion.abierta = False
+
+
+_sesion = _Sesion()
+GENTE = [(10, "Ana", "Demo", date(1990, 3, 15))]
+
+
+def _ctx() -> WorkerContext:
+    return WorkerContext(deadline=datetime.now(UTC) + timedelta(seconds=60))
+
+
+@pytest.fixture()
+def sistema(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "ODOO_SISTEMA_UID", 77)
+    monkeypatch.setattr(settings, "ODOO_SISTEMA_KEY", KEY)
+
+
+def test_it_is_registered_on_its_channel_and_daily_slot() -> None:
+    handler = next(h for h in REGISTRY if h.name == "odoo.cumpleanos")
+    assert handler.channels == (cumpleanos.CANAL,)
+    assert handler.run_at_local == time(3, 25)
+    assert handler.interval is None
+
+
+def test_it_reads_the_files_then_syncs_odoo_with_the_session_closed(sistema) -> None:
+    leidos, sincronizados = [], []
+
+    def personas(db):
+        assert _Sesion.abierta
+        leidos.append(db)
+        return GENTE
+
+    def sincronizar(gente, hoy):
+        assert not _Sesion.abierta, "the DB session must be closed during the Odoo calls"
+        sincronizados.append((gente, hoy))
+        return {"creados": 2, "editados": 1, "borrados": 0}
+
+    handler = OdooCumpleanosHandler(
+        personas=personas, sincronizar=sincronizar, session_factory=_sesion, hoy=lambda: date(2026, 12, 10)
+    )
+    resultado = handler.run(_ctx())
+    assert (resultado.success, resultado.detail) == (True, {"creados": 2, "editados": 1, "borrados": 0})
+    assert leidos == ["db"]
+    assert sincronizados == [(GENTE, date(2026, 12, 10))]
+
+
+def test_without_the_system_key_it_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "ODOO_SISTEMA_KEY", None)
+    handler = OdooCumpleanosHandler(
+        personas=lambda db: pytest.fail("must not read"),
+        sincronizar=lambda gente, hoy: pytest.fail("must not sync"),
+        session_factory=_sesion,
+    )
+    resultado = handler.run(_ctx())
+    assert (resultado.success, resultado.detail) == (True, {"skipped": "odoo_sistema_not_configured"})
+
+
+def test_an_odoo_failure_is_reported_by_type_and_operation_only(sistema) -> None:
+    def sincronizar(gente, hoy):
+        raise OdooNoResponde("calendar.event.search_read", f"connection error {KEY}")
+
+    resultado = OdooCumpleanosHandler(personas=lambda db: GENTE, sincronizar=sincronizar, session_factory=_sesion).run(
+        _ctx()
+    )
+    assert resultado.success is False
+    assert resultado.error == "OdooNoResponde: calendar.event.search_read"
+    assert KEY not in str(resultado)
