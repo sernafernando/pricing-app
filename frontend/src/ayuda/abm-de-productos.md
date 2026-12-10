@@ -48,6 +48,16 @@ El **Costo SI** se puede pisar desde la ficha, como una carga manual de costo en
 - Marcá **No aplica** en un campo que no corresponde (por ejemplo, la placa de video dedicada de una notebook que no tiene): queda vacío pero cuenta como completo.
 - **Precargar de nuevo** vuelve a leer el producto de Mercado Libre, del nombre del ERP y del combo. Lo cargado a mano y lo marcado como **No aplica** no se pisa.
 
+### Pestaña Mercado (con permiso Ver datos de mercado)
+
+- Muestra cuánto vende **todo MercadoLibre** de este producto según Nubimetrics, al lado de nuestro **Stock** y **Precio lista ML**. Las cifras son aproximadas (**Aprox.**) y dicen la ventana que miden.
+- La búsqueda viene cargada con el modelo (código de fabricante) y la marca; si el producto no tiene modelo, con el nombre. Se puede cambiar antes de buscar.
+- No pide nada hasta tocar **Buscar en el mercado**. Repetir una búsqueda ya hecha no gasta cupo.
+- **En el mercado** suma los modelos del mercado que son este producto: mismo EAN (sin importar los ceros adelante) o mismo modelo. Nunca se compara por el título.
+- Si ningún modelo coincide, lo dice y muestra los que más venden en esa búsqueda: probá otro título o la marca.
+- Si no hay datos (Nubimetrics apagado, sin cupo, sin respuesta, o la búsqueda no trae ninguna publicación), aparece **Sin datos de mercado** con el motivo. La ficha sigue funcionando igual.
+- **Ver en Mercado** abre **Reportes → Mercado** con la misma búsqueda cargada; se busca al tocar **Buscar**.
+
 ## Preguntas frecuentes
 
 - **¿Cambiar un dato acá lo cambia en GBP?** No. GBP no se toca: el maestro guarda su propio valor y muestra el de GBP al lado.

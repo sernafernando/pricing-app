@@ -1,0 +1,50 @@
+/**
+ * The customer's ficha links to his newest WhatsApp chat the user may read ("que todo tenga que ver con todo"): only
+ * with `whatsapp.ver` and only when he has one, found with the same request as the Métricas Clientes ranking
+ * (`POST /whatsapp/chats/de-clientes`). Invented customer.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import api from '../services/api';
+import ModalDetalleCliente from './ModalDetalleCliente';
+
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
+const perms = vi.hoisted(() => ({ granted: [] }));
+vi.mock('../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
+}));
+
+const CLIENTE = { comp_id: 1, cust_id: 48213, cust_name: 'Electricidad Quiroga SRL' };
+
+function ficha() {
+  render(<ModalDetalleCliente cliente={CLIENTE} onClose={vi.fn()} onActualizar={vi.fn()} />, { wrapper: MemoryRouter });
+}
+
+beforeEach(() => {
+  perms.granted = ['whatsapp.ver'];
+  api.post.mockReset();
+  api.post.mockResolvedValue({ data: { chats: { 48213: 7 } } });
+});
+
+describe('ModalDetalleCliente WhatsApp link', () => {
+  it("links to the customer's newest readable chat", async () => {
+    ficha();
+    expect(await screen.findByRole('link', { name: /Chats de WhatsApp/ })).toHaveAttribute('href', '/whatsapp?chat=7');
+    expect(api.post).toHaveBeenCalledWith('/whatsapp/chats/de-clientes', { cust_ids: [48213] });
+  });
+
+  it('shows nothing when the customer has no chat the user may read', async () => {
+    api.post.mockResolvedValue({ data: { chats: {} } });
+    ficha();
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(screen.queryByRole('link', { name: /Chats de WhatsApp/ })).not.toBeInTheDocument();
+  });
+
+  it('neither asks nor links without whatsapp.ver', () => {
+    perms.granted = [];
+    ficha();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.queryByRole('link', { name: /Chats de WhatsApp/ })).not.toBeInTheDocument();
+  });
+});
