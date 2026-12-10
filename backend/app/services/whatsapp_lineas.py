@@ -14,7 +14,8 @@
   could appoint himself, adopt and read.
 - A number whose chat on the line is linked to a customer is never pre-loaded (`vinculados`).
 
-Every write is audited with the line, the user and how many numbers: never a number, a name or a chat."""
+Every write is audited with the line, the user, how many numbers and the ids of the chats they hid: never a number
+or a name."""
 
 from __future__ import annotations
 
@@ -32,11 +33,14 @@ from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappNumeroIn
 from app.services import whatsapp_internos
 from app.services.cliente_contacto import ContactoError
 from app.services.whatsapp_accesos import Lector, visible
-from app.services.whatsapp_bandeja import SESION_PRUEBA, _desde
+from app.services.whatsapp_bandeja import SESION_PRUEBA, desde_chats
 
 F = WhatsappFamiliar
 P = WhatsappPhone
 MAX_NUMEROS = 500  # one pre-load
+# A chat linked to a customer: its number is among the customer's contacts, so it is never a familiar (pre-load and
+# mark alike).
+_VINCULADO = WhatsappChat.link_status == "vinculado"
 
 
 class LineaError(ContactoError):
@@ -100,23 +104,29 @@ def _es_duenio(phone: WhatsappPhone, usuario: Usuario) -> bool:
     return phone.owner_usuario_id is not None and phone.owner_usuario_id == usuario.id
 
 
+def _lineas(db: Session, *condiciones) -> List[Linea]:
+    """The lines with their owner and how many familiar numbers each has: one query."""
+    cuantos = select(F.phone_id, func.count(F.id).label("n")).group_by(F.phone_id).subquery()
+    filas = db.execute(
+        select(P, Usuario, cuantos.c.n)
+        .outerjoin(Usuario, Usuario.id == P.owner_usuario_id)
+        .outerjoin(cuantos, cuantos.c.phone_id == P.id)
+        .where(*condiciones)
+        .order_by(P.id)
+    ).all()
+    return [
+        Linea(p.id, p.session, p.label, bool(p.active), Dueno(u.id, _nombre(u)) if u else None, n or 0)
+        for p, u, n in filas
+    ]
+
+
 def _salida(db: Session, phone: WhatsappPhone) -> Linea:
-    owner = db.get(Usuario, phone.owner_usuario_id) if phone.owner_usuario_id else None
-    cuantos = db.scalar(select(func.count(F.id)).where(F.phone_id == phone.id)) or 0
-    return Linea(
-        phone.id,
-        phone.session,
-        phone.label,
-        bool(phone.active),
-        Dueno(owner.id, _nombre(owner)) if owner else None,
-        cuantos,
-    )
+    return _lineas(db, P.id == phone.id)[0]
 
 
 def listar(db: Session) -> List[Linea]:
     """Every line except the WAHA test session, by id."""
-    phones = db.scalars(select(P).where(func.lower(P.session) != SESION_PRUEBA).order_by(P.id))
-    return [_salida(db, p) for p in phones]
+    return _lineas(db, func.lower(P.session) != SESION_PRUEBA)
 
 
 def _owner_valido(db: Session, owner_usuario_id: Optional[int]) -> Optional[int]:
@@ -225,11 +235,11 @@ def precargar(db: Session, usuario: Usuario, phone_id: int, numeros: List[str], 
             select(WhatsappChat.peer_phone).where(
                 WhatsappChat.phone_id == phone.id,
                 WhatsappChat.peer_phone.in_(pedidos),
-                WhatsappChat.cust_id.isnot(None),
+                _VINCULADO,
             )
         )
     )
-    nuevos: List[str] = []
+    candidatos: List[str] = []
     ya_estaban = de_clientes = 0
     for numero in validos:
         if numero in internos:
@@ -238,12 +248,12 @@ def precargar(db: Session, usuario: Usuario, phone_id: int, numeros: List[str], 
             ya_estaban += 1
         elif numero in vinculados:  # its number is already among a customer's contacts: unlink first
             de_clientes += 1
-        elif _insertar(db, phone, numero, usuario.id):
+        else:
             existentes.add(numero)
-            nuevos.append(numero)
-        else:  # another pre-load stored it meanwhile
-            existentes.add(numero)
-            ya_estaban += 1
+            candidatos.append(numero)
+    guardados = _insertar(db, phone, candidatos, usuario.id)
+    nuevos = [n for n in candidatos if n in guardados]
+    ya_estaban += len(candidatos) - len(nuevos)  # another pre-load or mark stored them meanwhile
     resultado = {"agregados": len(nuevos), "ya_estaban": ya_estaban, "invalidos": invalidos, "vinculados": de_clientes}
     if nuevos:
         _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIARES_CARGADOS, phone.id, None, _rastro(db, phone.id, nuevos))
@@ -255,18 +265,24 @@ def _ya_cargados(db: Session, phone_id: int, numeros: set) -> set:
     return set(db.scalars(select(F.numero).where(F.phone_id == phone_id, F.numero.in_(numeros))))
 
 
-def _insertar(db: Session, phone: WhatsappPhone, numero: str, usuario_id: int) -> bool:
-    """Store one mark bound to the line's owner now (none = bound to nobody, hidden from everyone until an owner adopts
-    it). ON CONFLICT DO NOTHING on (phone_id, numero): False when a concurrent pre-load stored it first."""
+def _insertar(db: Session, phone: WhatsappPhone, numeros: List[str], usuario_id: int) -> set:
+    """Store marks bound to the line's owner now (none = bound to nobody, hidden from everyone until an owner adopts
+    them), in one statement. ON CONFLICT DO NOTHING on (phone_id, numero): returns the numbers stored, without the ones
+    a concurrent pre-load or mark stored first."""
+    if not numeros:
+        return set()
     dialecto = postgresql if db.get_bind().dialect.name == "postgresql" else sqlite
-    valores = {
-        "phone_id": phone.id,
-        "numero": numero,
-        "created_by": usuario_id,
-        "duenio_usuario_id": phone.owner_usuario_id,
-    }
-    sentencia = dialecto.insert(F).values(**valores).on_conflict_do_nothing(index_elements=["phone_id", "numero"])
-    return db.execute(sentencia).rowcount == 1
+    valores = [
+        {"phone_id": phone.id, "numero": n, "created_by": usuario_id, "duenio_usuario_id": phone.owner_usuario_id}
+        for n in numeros
+    ]
+    sentencia = (
+        dialecto.insert(F)
+        .values(valores)
+        .on_conflict_do_nothing(index_elements=["phone_id", "numero"])
+        .returning(F.numero)
+    )
+    return set(db.scalars(sentencia))
 
 
 def _rastro(db: Session, phone_id: int, numeros: List[str]) -> dict:
@@ -346,7 +362,7 @@ def _chat_propio(db: Session, usuario: Usuario, lector: Lector, chat_id: int) ->
     """The inbox chat (one the user reads) and its line, if the user owns that line. 404: not a chat he reads or not
     his line; 409 `linea_sin_duenio`: nobody owns the line."""
     fila = db.execute(
-        _desde(con_ultimo=False)(select(WhatsappChat, P)).where(WhatsappChat.id == chat_id, visible(lector))
+        desde_chats(con_ultimo=False)(select(WhatsappChat, P)).where(WhatsappChat.id == chat_id, visible(lector))
     ).first()
     if fila is None:
         raise LineaError("Chat no encontrado", status=404)
@@ -366,23 +382,21 @@ def marcar(db: Session, usuario: Usuario, lector: Lector, chat_id: int, familiar
     chat, phone = _chat_propio(db, usuario, lector, chat_id)
     fila = db.scalar(select(F).where(F.phone_id == phone.id, F.numero == chat.peer_phone))
     if familiar and fila is None:
-        if chat.link_status == "vinculado":
+        if db.scalar(select(WhatsappChat.id).where(WhatsappChat.id == chat.id, _VINCULADO)) is not None:
             raise LineaError(
                 "Desvinculalo primero: el chat está vinculado a un cliente.", status=409, codigo="chat_vinculado"
             )
-        db.add(
-            WhatsappFamiliar(
-                phone_id=phone.id, numero=chat.peer_phone, created_by=usuario.id, duenio_usuario_id=usuario.id
+        # The line's owner is the user (checked above): the mark is bound to him. A concurrent pre-load or mark of
+        # the same number leaves it stored once, already familiar.
+        if _insertar(db, phone, [chat.peer_phone], usuario.id):
+            _auditar(
+                db,
+                usuario.id,
+                TipoAccion.WHATSAPP_FAMILIAR_MARCADO,
+                phone.id,
+                None,
+                _rastro(db, phone.id, [chat.peer_phone]),
             )
-        )
-        _auditar(
-            db,
-            usuario.id,
-            TipoAccion.WHATSAPP_FAMILIAR_MARCADO,
-            phone.id,
-            None,
-            _rastro(db, phone.id, [chat.peer_phone]),
-        )
     elif not familiar and fila is not None:
         db.delete(fila)
         _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIAR_BORRADO, phone.id, {"numeros": 1}, None)

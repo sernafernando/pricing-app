@@ -308,3 +308,37 @@ def test_a_concurrent_preload_of_the_same_number_counts_it_as_already_there(db):
     assert otra["hecho"]
     assert r == {"agregados": 0, "ya_estaban": 1, "invalidos": 0, "vinculados": 0}
     assert db.query(WhatsappFamiliar).count() == 1
+
+
+def test_a_mark_racing_a_preload_of_the_same_number_is_no_500(db):
+    """The owner marks a chat while a pre-load stores its number: the mark stays idempotent (no IntegrityError), the
+    number is stored once and the chat ends up familiar."""
+    from sqlalchemy import event
+
+    from app.services import whatsapp_lineas
+
+    agus = WhatsappPhone(session="Vendedor_Prueba", label="Vendedor", sm_id=31, owner_usuario_id=1)
+    db.add(agus)
+    db.commit()
+    chat = _ingerir(db, agus, FAMILIAR, "false_m1", AHORA - H)
+    engine = db.get_bind()
+    otra = {"hecho": False}
+
+    def antes(conn, cursor, statement, parameters, context, executemany):
+        if not otra["hecho"] and statement.lstrip().upper().startswith("INSERT INTO WHATSAPP_FAMILIARES"):
+            otra["hecho"] = True
+            with engine.connect() as c:
+                c.execute(
+                    text("INSERT INTO whatsapp_familiares (phone_id, numero, duenio_usuario_id) VALUES (:p, :n, 1)"),
+                    {"p": agus.id, "n": FAMILIAR},
+                )
+                c.commit()
+
+    event.listen(engine, "before_cursor_execute", antes)
+    try:
+        assert whatsapp_lineas.marcar(db, SimpleNamespace(id=1), DUENO, chat.id, True) is True
+    finally:
+        event.remove(engine, "before_cursor_execute", antes)
+    assert otra["hecho"]
+    assert db.query(WhatsappFamiliar).count() == 1
+    assert chat.id not in _lista(db, MISMO_SM)[0]
