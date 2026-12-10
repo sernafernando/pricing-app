@@ -20,6 +20,7 @@ LECTORES = re.compile(
 CONOCIDOS = {
     "models/__init__.py",
     "models/whatsapp.py",
+    "models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
     "services/anura/contacto_cliente.py",
     "services/crm_whatsapp_conversaciones.py",  # CRM daily activity: familiar and internal chats out, ts/from_me only
     "services/whatsapp/envios.py",
