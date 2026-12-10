@@ -14,7 +14,9 @@ a grant nor `whatsapp.ver_todas_lineas`.
 
 Familiar chats (owner L10, L12; handoffs/whatsapp-familiar-plan.md): a number in `whatsapp_familiares` for a line hides
 its chat on that line from everyone but the line's owner (`whatsapp_phones.owner_usuario_id`), every-line readers and
-grant holders included. A line without an owner hides them from everyone."""
+grant holders included, and only while the mark is bound to him (`whatsapp_familiares.duenio_usuario_id`). A mark bound
+to nobody or to a previous owner is inherited: its chat is hidden from everyone, the new owner included, until he
+adopts or releases it. A line without an owner hides them from everyone."""
 
 from __future__ import annotations
 
@@ -59,11 +61,25 @@ def _linea_abierta(lector: Lector):
 
 def oculto_familiar(usuario_id: Optional[int]):
     """SQL condition on a query joining chats (`C`) and their phone (`P`): a familiar chat this user may not see, i.e.
-    its number is a familiar of its line and the user is not the line's owner. None = no user: every familiar chat."""
-    familiar = exists().where(F.phone_id == C.phone_id, F.numero == C.peer_phone)
+    its number is a familiar of its line and the user is not BOTH the line's owner and the owner the mark is bound to.
+    NULL-safe: a mark or a line without an owner hides the chat from everyone. None = no user: every familiar chat."""
+    marca = [F.phone_id == C.phone_id, F.numero == C.peer_phone]
     if usuario_id is None:
-        return familiar
-    return and_(familiar, or_(P.owner_usuario_id.is_(None), P.owner_usuario_id != usuario_id))
+        return exists().where(*marca)
+    ajena = or_(
+        F.duenio_usuario_id.is_(None),
+        F.duenio_usuario_id != usuario_id,
+        P.owner_usuario_id.is_(None),
+        P.owner_usuario_id != usuario_id,
+    )
+    return exists().where(*marca, ajena)
+
+
+def es_familiar(db: Session, phone_id: int, numero: Optional[str]) -> bool:
+    """Whether `numero` is a familiar of line `phone_id`."""
+    if numero is None:
+        return False
+    return db.scalar(select(F.id).where(F.phone_id == phone_id, F.numero == numero).limit(1)) is not None
 
 
 def visible(lector: Lector, ahora: Optional[datetime] = None):
