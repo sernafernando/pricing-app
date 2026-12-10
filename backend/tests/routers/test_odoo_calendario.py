@@ -76,6 +76,10 @@ class FakeOdoo:
             ("calendar.event", "write"): True,
             ("calendar.event", "unlink"): True,
             ("calendar.attendee", "search_read"): ASISTENTES,
+            ("calendar.attendee", "search"): [302],
+            ("calendar.attendee", "do_accept"): True,
+            ("calendar.attendee", "do_decline"): True,
+            ("calendar.attendee", "do_tentative"): True,
         }
         self.error: Optional[tuple[str, str]] = None
         self.http_status = 200
@@ -172,6 +176,7 @@ ENDPOINTS: list[tuple[str, str, dict]] = [
     ),
     ("PATCH", "/eventos/7", {"json": {"nombre": "y"}}),
     ("DELETE", "/eventos/7", {}),
+    ("PATCH", "/eventos/7/respuesta", {"json": {"estado": "accepted"}}),
 ]
 
 
@@ -1022,4 +1027,44 @@ class TestQuienEdita:
 
     def test_invitados_editan_cannot_be_null(self, client, yo, odoo: FakeOdoo) -> None:
         assert _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados_editan": None}).status_code == 422
+        assert odoo.llamadas == []
+
+
+class TestResponder:
+    """The person answers an invitation: Odoo's own `calendar.attendee` actions on HIS attendee row, with his key."""
+
+    @pytest.mark.parametrize(
+        ("estado", "metodo"),
+        [("accepted", "do_accept"), ("declined", "do_decline"), ("tentative", "do_tentative")],
+    )
+    def test_answers_with_odoo_own_action_on_my_attendee_row(
+        self, client, yo, colega, odoo: FakeOdoo, estado: str, metodo: str
+    ) -> None:
+        odoo.resultados[("calendar.event", "read")] = [DE_COLEGA]
+        odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTES_DE_COLEGA
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7/respuesta", json={"estado": estado})
+
+        assert respuesta.status_code == 200
+        assert respuesta.json()["id"] == 7
+        uid, key, _model, _metodo, args, _kwargs = odoo.de("calendar.attendee", "search")[0]
+        assert (uid, key) == (41, KEY_A)
+        assert args == [[["event_id", "=", 7], ["partner_id", "=", 141]]]
+        llamada = odoo.de("calendar.attendee", metodo)
+        assert len(llamada) == 1 and llamada[0][:2] == (41, KEY_A) and llamada[0][4] == [[302]]
+        assert odoo.de("calendar.event", "write") == []
+
+    def test_not_an_attendee_is_404_and_nothing_is_answered(self, client, yo, odoo: FakeOdoo) -> None:
+        odoo.resultados[("calendar.attendee", "search")] = []
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7/respuesta", json={"estado": "accepted"})
+
+        assert respuesta.status_code == 404
+        assert not any(c[3].startswith("do_") for c in odoo.llamadas)
+
+    @pytest.mark.parametrize(
+        "cuerpo", [{"estado": "needsAction"}, {"estado": None}, {}, {"estado": "accepted", "x": 1}]
+    )
+    def test_only_accepted_declined_or_tentative(self, client, yo, odoo: FakeOdoo, cuerpo: dict) -> None:
+        assert _llamar(client, "PATCH", yo, "/eventos/7/respuesta", json=cuerpo).status_code == 422
         assert odoo.llamadas == []

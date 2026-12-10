@@ -398,3 +398,21 @@ def borrar_evento(db: Session, cliente: OdooCliente, evento_id: int, mio_id: Opt
     if not fila.puede_borrar:
         raise SoloOrganizador("Solo el organizador puede borrar el evento.")
     cliente.call(EVENTO, "unlink", [evento_id])
+
+
+# Odoo's own attendee actions: they set the state on the attendee row and post the answer on the event, as in Odoo.
+ACCION_RESPUESTA = {"accepted": "do_accept", "declined": "do_decline", "tentative": "do_tentative"}
+
+
+def responder_evento(db: Session, cliente: OdooCliente, evento_id: int, estado: str) -> EventoCalendarioOut:
+    """The person accepts, declines or answers "maybe": Odoo's native action on HIS OWN attendee row of the event,
+    with his key (no Pricing rule, no Odoo override). Not an attendee -> `OdooNoExiste` and nothing is answered."""
+    mios = (
+        cliente.call(ASISTENTE, "search", [("event_id", "=", evento_id), ("partner_id", "=", cliente.partner_id)])
+        if cliente.partner_id is not None
+        else []
+    )
+    if not mios:
+        raise OdooNoExiste(f"{ASISTENTE}.search", "not an attendee of the event")
+    cliente.call(ASISTENTE, ACCION_RESPUESTA[estado], list(mios))
+    return _leer(db, cliente, evento_id, ())
