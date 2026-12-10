@@ -12,7 +12,7 @@ export const FAMILIAS_NOTIFICACION = [
   { key: 'otras', label: 'Otras' },
 ];
 
-const PREFIJOS_TECNICAS = ['ml_bot.', 'tickets.'];
+const PREFIJOS_TECNICAS = ['ml_bot.', 'tickets.', 'odoo.'];
 
 const TITULOS_POR_TIPO = {
   'compras.factura_cargada': 'Factura cargada',
@@ -21,6 +21,8 @@ const TITULOS_POR_TIPO = {
   'compras.faltantes_resuelto': 'Faltantes resueltos',
   'ml_bot.llm_failover': 'Bot ML: falla de proveedor LLM',
   'tickets.vikunja_sync_error': 'Tickets: error de sincronización',
+  'odoo.sync_error': 'Odoo: no se pudo sincronizar un usuario',
+  'odoo.reconcile_drift': 'Odoo: usuarios desalineados',
   stock_bajo: 'Stock bajo',
   precio_desactualizado: 'Precio desactualizado',
 };
