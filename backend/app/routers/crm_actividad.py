@@ -114,7 +114,7 @@ def cargar_actividad(
     user: Usuario = Depends(require_permiso(PERMISO_CARGAR)),
     db: Session = Depends(get_db),
 ) -> DiaActividad:
-    """Load or correct your own day (any past date; a future one is a 422). Answers the saved day."""
+    """Load or correct your own day (up to one year back; an older or future date is a 422). Answers the saved day."""
     try:
         return DiaActividad.model_validate(servicio.guardar_dia(db, user.id, fecha, datos.model_dump()))
     except servicio.ActividadError as error:
