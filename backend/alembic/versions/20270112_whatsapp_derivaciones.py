@@ -1,7 +1,7 @@
 """WhatsApp hand-off to the seller's own WhatsApp: whatsapp_derivaciones and rrhh_empleados.whatsapp
 
 Revision ID: 20270112_whatsapp_derivaciones
-Revises: 20270111_crm_actividad_diaria
+Revises: 20270119_crm_clasificaciones
 Create Date: 2026-12-09
 
 W4 (handoffs/whatsapp-vendedores-plan.md §2-§3). Owner L1: "si aprieta un botón le avise al cliente y le hable con
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270112_whatsapp_derivaciones"
-down_revision: Union[str, None] = "20270111_crm_actividad_diaria"
+down_revision: Union[str, None] = "20270119_crm_clasificaciones"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
