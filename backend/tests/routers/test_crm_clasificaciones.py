@@ -13,6 +13,7 @@ import pytest
 from app.mcp import tools as mcp_tools
 from app.models.anura import AnuraLlamada
 from app.models.crm_clasificacion import CrmClasificacion
+from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.whatsapp import WhatsappChat, WhatsappPhone
 
 from app.services import crm_actividad as servicio
@@ -160,6 +161,13 @@ class TestClasificar:
         llamada = _llamada(db, 4343, datetime(2026, 12, 2, 9, 0))
         assert _clasificar(client, auth_headers, "2026-12-02", llamada, "cotizacion").status_code == 200
 
+    def test_a_future_day_takes_no_class(self, client, db, auth_headers, active_user, cargar):
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 10, 9, 0))  # tomorrow
+        r = _clasificar(client, auth_headers, "2026-12-10", llamada, "cotizacion")
+        assert r.status_code == 422, r.text
+        assert db.query(CrmClasificacion).count() == 0
+
 
 class TestContadores:
     def test_each_day_counts_its_classes_and_what_is_left_unclassified(
@@ -185,6 +193,29 @@ class TestContadores:
         assert (miercoles["llamadas"], miercoles["cotizaciones"], miercoles["sin_clasificar"]) == (0, 0, 0)
         dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
         assert (dia["contactos_efectivos"], dia["cotizaciones"], dia["sin_clasificar"]) == (0, 2, 1)
+
+    def test_a_call_counts_for_whoever_now_has_its_extension(
+        self, client, db, auth_headers, admin_auth_headers, active_user, admin_user, cargar, equipo
+    ):
+        """The counters follow the item list: once the extension moves to another seller, the call and its class are
+        theirs, and leave the seller who classified it."""
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        assert _clasificar(client, auth_headers, "2026-12-08", llamada, "cotizacion").status_code == 200
+        db.query(RRHHEmpleado).filter_by(usuario_id=active_user.id).one().anura_cuenta_id = 9999
+        _legajo(db, admin_user, 4343)
+        db.commit()
+        antes = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (antes["llamadas"], antes["cotizaciones"], antes["sin_clasificar"]) == (0, 0, 0)
+        assert client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"] == []
+        r = client.get(
+            LISTA,
+            params={"desde": "2026-12-08", "hasta": "2026-12-08", "usuario_id": admin_user.id},
+            headers=admin_auth_headers,
+        )
+        assert r.status_code == 200, r.text
+        (dia,) = r.json()["vendedores"][0]["dias"]
+        assert (dia["llamadas"], dia["cotizaciones"], dia["sin_clasificar"]) == (1, 1, 0)
 
     def test_class_queries_do_not_grow_with_sellers(
         self, client, db, admin_auth_headers, rol_ventas, equipo, query_counter
@@ -293,6 +324,41 @@ class TestConversaciones:
         assert _clasificar_chat(client, auth_headers, "2026-12-08", chat_id, None).json()["tipo"] is None
         assert db.query(CrmClasificacion).count() == 0
 
+    def test_a_chat_no_longer_listed_takes_its_class_out_of_the_counters(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        """A chat that became familiar or left the seller's lines is no longer one of their items: its class stays
+        stored but counts for nothing, like the item list."""
+        conversacion = _conversacion(db, active_user.id)
+        chats.append(conversacion)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", conversacion.whatsapp_chat_id, "cotizacion")
+        assert r.status_code == 200, r.text
+        assert client.get(DIA.format("2026-12-08"), headers=auth_headers).json()["cotizaciones"] == 1
+        chats.clear()  # the WhatsApp reader no longer lists it for this seller
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["conversaciones"], dia["cotizaciones"], dia["sin_clasificar"]) == (0, 0, 0)
+        assert client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"] == []
+        assert db.query(CrmClasificacion).count() == 1
+
+    def test_another_sellers_class_of_a_chat_now_on_your_line_is_not_yours(
+        self, client, db, auth_headers, active_user, admin_user, cargar, chats
+    ):
+        conversacion = _conversacion(db, active_user.id)
+        chats.append(conversacion)
+        db.add(
+            CrmClasificacion(
+                usuario_id=admin_user.id,  # set while the chat was on the admin's line
+                fecha=date(2026, 12, 8),
+                origen="whatsapp",
+                whatsapp_chat_id=conversacion.whatsapp_chat_id,
+                tipo="cotizacion",
+            )
+        )
+        db.commit()
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (item["tipo"], dia["cotizaciones"], dia["sin_clasificar"]) == (None, 0, 1)
+
     def test_a_conversation_not_on_your_day_is_404(
         self, client, db, auth_headers, active_user, admin_user, cargar, chats
     ):
@@ -363,6 +429,16 @@ class TestSinResponder:
         assert all(dia[c] == 0 for c in ("contactos_efectivos", "prospectos_nuevos", "cotizaciones", "seguimientos"))
         assert dia["incidentes"] == 0
         r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, None)
+        assert (r.json()["tipo"], r.json()["pendiente"]) == (None, True)
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_clearing_an_unmarked_unanswered_chat_keeps_it_pending(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, None)
+        assert r.status_code == 200, r.text
         assert (r.json()["tipo"], r.json()["pendiente"]) == (None, True)
         assert db.query(CrmClasificacion).count() == 0
 

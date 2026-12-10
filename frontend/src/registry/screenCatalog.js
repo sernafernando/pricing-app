@@ -332,6 +332,7 @@ export const CATEGORIAS_PERMISO = {
   deposito_sector: 'Depósito',
   tesoreria: 'Tesorería',
   etiquetas: 'Etiquetas',
+  odoo: 'Odoo (calendario y tareas)',
 };
 
 /** Label for a category key, humanizing keys this file does not know yet. */

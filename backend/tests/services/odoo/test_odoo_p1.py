@@ -166,6 +166,57 @@ class TestAlmacenamiento:
         assert (estado.tiene_clave, estado.odoo_user_id, estado.revocada_el) == (True, 41, None)
         assert KEY_A not in repr(estado)
 
+    def test_a_new_twin_without_a_partner_drops_the_old_partner(self, db, active_user, odoo) -> None:
+        """menu pre-review S1: re-keying onto another Odoo user must not keep inviting the previous twin's partner."""
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+        guardar_credencial(db, active_user.id, 41, KEY_B, VENCE)  # same twin, re-keyed: the partner stays
+
+        assert credenciales.partners_de(db, [active_user.id]) == {active_user.id: 141}
+
+        guardar_credencial(db, active_user.id, 51, KEY_A, VENCE)  # another twin, partner unknown yet
+
+        assert db.get(OdooCredencial, active_user.id).odoo_partner_id is None
+        assert credenciales.partners_de(db, [active_user.id]) == {}
+
+    def test_a_revoked_twin_can_be_issued_to_another_user(self, db, active_user, rol_ventas, odoo) -> None:
+        """menu pre-review S2: the unique odoo_user_id of a revoked credential does not block a later reassignment."""
+        otro = _otro_usuario(db, rol_ventas, "heredero")
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+        revocar_credencial(db, active_user.id)
+
+        guardar_credencial(db, otro.id, 41, KEY_B, VENCE, odoo_partner_id=141)
+
+        assert db.get(OdooCredencial, active_user.id) is None
+        assert estado_credencial(db, otro.id).odoo_user_id == 41
+
+    def test_a_live_twin_of_another_user_is_a_typed_refusal(self, db, active_user, rol_ventas, odoo) -> None:
+        otro = _otro_usuario(db, rol_ventas, "intruso")
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE)
+
+        with pytest.raises(credenciales.TwinDeOtroUsuario):
+            guardar_credencial(db, otro.id, 41, KEY_B, VENCE)
+        assert db.get(OdooCredencial, otro.id) is None
+        assert estado_credencial(db, active_user.id).usable is True
+
+    def test_both_twin_maps_skip_revoked_credentials(self, db, active_user, odoo) -> None:
+        """#2578 verify follow-up: usuarios_de_partners filters revoked twins like partners_de."""
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+
+        assert credenciales.usuarios_de_partners(db, [141]) == {141: active_user.id}
+
+        revocar_credencial(db, active_user.id)
+
+        assert credenciales.usuarios_de_partners(db, [141]) == {}
+        assert credenciales.partners_de(db, [active_user.id]) == {}
+
+    def test_an_expired_key_is_kept_but_not_usable(self, db, active_user, odoo) -> None:
+        guardar_credencial(db, active_user.id, 41, KEY_A, datetime.now(timezone.utc) - timedelta(minutes=1))
+
+        estado = estado_credencial(db, active_user.id)
+
+        assert (estado.tiene_clave, estado.usable) == (True, False)
+        assert estado_credencial(db, 999_999).usable is False
+
     def test_revoking_erases_the_key(self, db, active_user, odoo) -> None:
         guardar_credencial(db, active_user.id, 41, KEY_A, VENCE)
 
