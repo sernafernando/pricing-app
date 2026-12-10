@@ -187,8 +187,9 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);
 
   const verCompras = tienePermiso(PERMISO_COMPRAS);
-  // "Crear en Odoo" from this chat: back to it by its link, tied to the customer when there is one.
-  const odoo = (
+  // "Crear en Odoo" from this chat: back to it by its link, tied to the customer when there is one. Never from a
+  // familiar chat: its name and number must not leave for Odoo.
+  const odoo = !detalle.familiar && (
     <CrearEnOdoo
       nombre={`Seguir a ${titulo(chat)}`}
       ruta={`/whatsapp?chat=${chat.chat_id}`}

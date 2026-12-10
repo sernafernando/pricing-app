@@ -35,7 +35,7 @@ const abrir = async (user) => {
 describe('CrearEnOdoo', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-09T15:20:00-03:00') });
-    permisos.codigos = ['odoo.calendario_tareas'];
+    permisos.codigos = ['odoo.calendario_tareas', 'clientes.ver'];
     api.get.mockReset().mockImplementation((url) =>
       Promise.resolve({ data: url === '/odoo/tareas/proyectos' ? PROYECTOS : [] }),
     );
@@ -153,6 +153,62 @@ describe('CrearEnOdoo', () => {
     await user.click(screen.getByRole('button', { name: 'Crear tarea' }));
 
     expect(api.post).toHaveBeenCalledWith('/odoo/tareas', { proyecto_id: 3, nombre: 'Llamar al proveedor', asignados: [1] });
+  });
+
+  it('without clientes.ver the record is not tied to the customer: no cust_id nor ref', async () => {
+    const user = userEvent.setup();
+    permisos.codigos = ['odoo.calendario_tareas'];
+    render(<CrearEnOdoo {...CONTEXTO} />);
+    await abrir(user);
+    await user.selectOptions(await screen.findByLabelText('Proyecto'), '3');
+    await user.click(screen.getByRole('button', { name: 'Crear tarea' }));
+
+    expect(api.post).toHaveBeenCalledWith('/odoo/tareas', {
+      proyecto_id: 3,
+      nombre: 'Seguir a Ferretería Sur',
+      asignados: [1],
+      descripcion: `Chat de WhatsApp con Ferretería Sur (Ventas 1)\nAbrir en Pricing: ${ENLACE}`,
+    });
+  });
+
+  it("a 422 shows Pricing's validation messages, not a generic error", async () => {
+    const user = userEvent.setup();
+    api.post.mockRejectedValueOnce({
+      response: { status: 422, data: { detail: [{ loc: ['body', 'nombre'], msg: 'Value error, El título es demasiado largo' }] } },
+    });
+    render(<CrearEnOdoo {...CONTEXTO} />);
+    await abrir(user);
+    await user.selectOptions(await screen.findByLabelText('Proyecto'), '3');
+    await user.click(screen.getByRole('button', { name: 'Crear tarea' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^El título es demasiado largo$/);
+  });
+
+  it('switching between task and event clears the previous error', async () => {
+    const user = userEvent.setup();
+    render(<CrearEnOdoo {...CONTEXTO} />);
+    await abrir(user);
+    await user.click(screen.getByRole('button', { name: 'Crear tarea' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Elegí el proyecto');
+
+    await user.click(screen.getByRole('radio', { name: 'Evento' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('Escape closes only the Odoo dialog: it does not reach what contains it', async () => {
+    const user = userEvent.setup();
+    const alTeclear = vi.fn();
+    render(
+      <div onKeyDown={alTeclear}>
+        <CrearEnOdoo {...CONTEXTO} />
+      </div>,
+    );
+    const dialogo = await abrir(user);
+    expect(dialogo).toHaveFocus();
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
+    expect(alTeclear).not.toHaveBeenCalled();
   });
 
   it('without odoo.calendario_tareas there is no button', () => {

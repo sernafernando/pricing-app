@@ -105,6 +105,28 @@ describe('ClientePanel', () => {
     expect(onElegir).toHaveBeenCalledWith(7);
   });
 
+  it('there is no "Crear en Odoo" in a familiar chat: nothing of it goes to Odoo', () => {
+    perms.granted = ['whatsapp.vincular', 'odoo.calendario_tareas', 'clientes.ver'];
+    panel({ ...VINCULADO, familiar: true });
+    expect(screen.queryByRole('button', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
+    cleanup();
+
+    panel({ ...SIN_VINCULAR, familiar: true });
+    expect(screen.queryByRole('button', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
+  });
+
+  it('Escape in the Odoo dialog closes the dialog, not the WhatsApp sheet', async () => {
+    const user = userEvent.setup();
+    perms.granted = ['whatsapp.vincular', 'odoo.calendario_tareas'];
+    const props = panel(VINCULADO, { hoja: true, abierto: true });
+    await user.click(screen.getByRole('button', { name: 'Crear en Odoo' }));
+    await screen.findByRole('dialog', { name: 'Crear en Odoo' });
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
+    expect(props.onCerrar).not.toHaveBeenCalled();
+  });
+
   it('there is no "Crear en Odoo" without odoo.calendario_tareas', () => {
     panel(VINCULADO);
     expect(screen.queryByRole('button', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
@@ -112,7 +134,7 @@ describe('ClientePanel', () => {
 
   it('"Crear en Odoo" creates a task tied to the chat customer, with the chat link', async () => {
     const user = userEvent.setup();
-    perms.granted = ['whatsapp.vincular', 'odoo.calendario_tareas'];
+    perms.granted = ['whatsapp.vincular', 'odoo.calendario_tareas', 'clientes.ver'];
     const get = api.get.getMockImplementation();
     api.get.mockImplementation((url) =>
       url === '/odoo/tareas/proyectos' ? Promise.resolve({ data: [{ id: 3, nombre: 'Ventas', mis_abiertas: 0 }] }) : get(url),
