@@ -548,3 +548,29 @@ def test_a_new_line_owner_does_not_inherit_the_previous_owners_familiar_chats(co
             _sin_rastro(respuesta)
         busqueda = cliente.get("/api/whatsapp/chats", params={"q": "texto familiar"})
         assert not escena.familiares & _ids(busqueda)
+
+
+# --- W4: a chat handed off, then marked familiar by the line's owner ---------------------------------------------------
+
+
+def test_a_chat_handed_off_then_marked_familiar_leaves_the_sellers_mine(pg, como, escena):
+    """The admin (no GBP vendedor, so "míos" is only what was handed off to him) handed off the customer chat and the
+    pending familiar's chat before the owner marked it familiar: "míos" keeps the customer chat only, its count is 1,
+    and the familiar chat is a 404."""
+    admin = NO_DUENOS["admin"]
+    for n, chat_id in enumerate((escena.cliente, escena.pendiente)):
+        envio = WhatsappEnvio(client_id=f"deriv-{n}", chat_id=chat_id, usuario_id=admin.id, texto="x", estado="enviado")
+        pg.add(envio)
+        pg.flush()
+        pg.add(
+            WhatsappDerivacion(chat_id=chat_id, usuario_id=admin.id, numero_destino="5491100000099", envio_id=envio.id)
+        )
+    pg.commit()
+    cliente = como(admin)
+
+    mios = cliente.get("/api/whatsapp/chats", params={"filtro": "mios", "limit": 100})
+    assert mios.status_code == 200
+    assert _ids(mios) == {escena.cliente}
+    assert mios.json()["conteos"]["mios"] == 1
+    _sin_rastro(mios)
+    assert cliente.get(f"/api/whatsapp/chats/{escena.pendiente}").status_code == 404
