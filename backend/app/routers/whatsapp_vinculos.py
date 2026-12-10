@@ -214,7 +214,8 @@ def marcar_interno(
     db: Session = Depends(get_db),
 ) -> InternoOut:
     """ "Marcar como interno": add the chat's number to the internal list (label: the WhatsApp contact name unless
-    given). 409 when it is already internal."""
+    given). 409 when it is already internal. A familiar chat is a 404 for anyone but its line's owner and a 409 for
+    the owner (familiar plan #21)."""
     try:
         return interno_out(whatsapp_internos.marcar_chat(db, chat_id, datos.etiqueta, user.id))
     except ContactoError as error:

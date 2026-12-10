@@ -200,4 +200,11 @@ def test_a_dry_run_with_a_backup_is_refused(db, filas, tmp_path):
 
 def test_every_other_entity_action_names_its_entity():
     assert set(ENTIDAD_POR_TIPO) == TIPOS_DE_OTRA_ENTIDAD
-    assert set(ENTIDAD_POR_TIPO.values()) == {"cliente", "whatsapp_chat", "whatsapp_interno", "usuario", "tn_producto"}
+    assert set(ENTIDAD_POR_TIPO.values()) == {
+        "cliente",
+        "whatsapp_chat",
+        "whatsapp_interno",
+        "whatsapp_linea",
+        "usuario",
+        "tn_producto",
+    }

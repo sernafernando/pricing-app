@@ -108,6 +108,14 @@ class TipoAccion(str, enum.Enum):
     WHATSAPP_ACCESO_OTORGADO = "whatsapp_acceso_otorgado"
     WHATSAPP_ACCESO_REVOCADO = "whatsapp_acceso_revocado"
     WHATSAPP_MENSAJE_ENVIADO = "whatsapp_mensaje_enviado"  # W1: one row per send from the inbox
+    # Lines and familiar numbers (whatsapp-familiar-plan F3): entidad_id = the line (phone) id; values hold the owner,
+    # label, state or how many numbers, never a number.
+    WHATSAPP_LINEA_CREADA = "whatsapp_linea_creada"
+    WHATSAPP_LINEA_EDITADA = "whatsapp_linea_editada"
+    WHATSAPP_FAMILIARES_CARGADOS = "whatsapp_familiares_cargados"
+    WHATSAPP_FAMILIAR_MARCADO = "whatsapp_familiar_marcado"
+    WHATSAPP_FAMILIAR_BORRADO = "whatsapp_familiar_borrado"
+    WHATSAPP_FAMILIAR_ADOPTADO = "whatsapp_familiar_adoptado"
     # Pricing user <-> GBP vendedor (usuario-vendedor S1): entidad_id = the user's id, values {"sm_id": ...}
     USUARIO_VENDEDOR_VINCULADO = "usuario_vendedor_vinculado"
 
@@ -121,6 +129,7 @@ class TipoAccion(str, enum.Enum):
 ENTIDAD_CLIENTE = "cliente"
 ENTIDAD_WHATSAPP_CHAT = "whatsapp_chat"
 ENTIDAD_WHATSAPP_INTERNO = "whatsapp_interno"
+ENTIDAD_WHATSAPP_LINEA = "whatsapp_linea"
 ENTIDAD_USUARIO = "usuario"
 ENTIDAD_TN_PRODUCTO = "tn_producto"  # Tienda Nube's own product id, not ours
 ENTIDAD_POR_TIPO = {
@@ -135,6 +144,12 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.WHATSAPP_INTERNO_AGREGADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.WHATSAPP_INTERNO_EDITADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.WHATSAPP_INTERNO_BORRADO: ENTIDAD_WHATSAPP_INTERNO,
+    TipoAccion.WHATSAPP_LINEA_CREADA: ENTIDAD_WHATSAPP_LINEA,
+    TipoAccion.WHATSAPP_LINEA_EDITADA: ENTIDAD_WHATSAPP_LINEA,
+    TipoAccion.WHATSAPP_FAMILIARES_CARGADOS: ENTIDAD_WHATSAPP_LINEA,
+    TipoAccion.WHATSAPP_FAMILIAR_MARCADO: ENTIDAD_WHATSAPP_LINEA,
+    TipoAccion.WHATSAPP_FAMILIAR_BORRADO: ENTIDAD_WHATSAPP_LINEA,
+    TipoAccion.WHATSAPP_FAMILIAR_ADOPTADO: ENTIDAD_WHATSAPP_LINEA,
     TipoAccion.USUARIO_VENDEDOR_VINCULADO: ENTIDAD_USUARIO,
     TipoAccion.TN_DESPUBLICAR: ENTIDAD_TN_PRODUCTO,
 }
