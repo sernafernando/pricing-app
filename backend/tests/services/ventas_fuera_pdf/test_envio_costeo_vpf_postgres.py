@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.models.venta_fuera_pdf import VentaFueraOperacionLinea
 from app.services.costo_si.lote import CATEGORIA_SERVICIOS
 from app.services.ventas_fuera_pdf import envios, listado, overrides
 from app.services.ventas_fuera_pdf.carga import cargar
@@ -342,6 +343,28 @@ class TestRecostearEnvios:
 
         assert _costo(engine, 1, 2) == Decimal("0.00")
 
+    def test_a_carrier_cost_written_on_a_line_from_before_the_pdf_column_survives_a_rerun_without_one(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        """A line stored before `precio_costo_pdf` (NULL) gets the carrier's charge: its old cost is kept as the PDF's,
+        so a later rerun that finds nothing never takes the real cost for GBP's placeholder."""
+        _cargar(db)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE ventas_fuera_operacion_lineas SET precio_costo = 4321, precio_costo_pdf = NULL "
+                    "WHERE renglon = 2 AND operacion_id = (SELECT id FROM ventas_fuera_operaciones WHERE numero = 1)"
+                )
+            )
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        envios.costear_envios(db, aplicar=True)
+        assert _costo(engine, 1, 2) == REAL
+        resolver.por_numero = {}
+
+        envios.costear_envios(db, aplicar=True)
+
+        assert _costo(engine, 1, 2) == REAL
+
     def test_the_erp_cost_recompute_leaves_the_shipping_lines_alone(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
     ) -> None:
@@ -395,12 +418,42 @@ class TestFuenteEnElListado:
         assert fuentes[(1, 1)] is None  # a product line
         assert fuentes[(5, 1)] is None
 
-    def test_an_unresolved_shipment_has_no_source(
+    def test_an_unresolved_shipment_says_its_cost_is_unknown(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
     ) -> None:
         _cargar(db)
 
-        assert self._fuentes(db)[(1, 2)] is None
+        assert _costo(engine, 1, 2) == 0
+        assert self._fuentes(db)[(1, 2)] == envios.FUENTE_DESCONOCIDO
+
+    def test_an_unknown_cost_the_carrier_now_knows_says_pendiente(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        _cargar(db)
+        resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX)}  # the label showed up, not recomputed yet
+
+        assert self._fuentes(db)[(1, 2)] == envios.FUENTE_PENDIENTE
+
+    def test_the_source_of_one_line_alone_reads_its_whole_document(
+        self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
+    ) -> None:
+        """A fix's answer reads one line (`linea_listado`): with a manual cost on 2953 (renglon 3), the 460 line alone
+        still carries nothing, as in the list, never a shipment of its own."""
+        resolver.por_numero = {3: CostoEnvio(REAL, FUENTE_REAL_FLEX)}
+        _cargar(db)
+        _manual(engine, 3, 3, ITEM_ENVIO)
+        envios.costear_envios(db, aplicar=True)
+        with engine.connect() as conn:
+            gastos = conn.execute(
+                text(
+                    "SELECT l.id FROM ventas_fuera_operacion_lineas l JOIN ventas_fuera_operaciones o "
+                    "ON o.id = l.operacion_id WHERE o.numero = 3 AND l.renglon = 2"
+                )
+            ).scalar_one()
+
+        sola = listado.linea_listado(db, db.get(VentaFueraOperacionLinea, gastos), ver_ganancia=False)
+
+        assert sola["fuente_costo_envio"] is None
 
     def test_a_resolver_error_of_any_kind_leaves_the_list_without_sources(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver, monkeypatch: pytest.MonkeyPatch
@@ -439,7 +492,7 @@ class TestFuenteEnElListado:
         assert _costo(engine, 3, 2) == Decimal("0.00")
         assert (fuentes[(3, 2)], fuentes[(3, 3)]) == (None, envios.FUENTE_MANUAL)
 
-    def test_the_list_asks_the_resolver_once_per_page_only_for_the_shipments_with_a_cost(
+    def test_the_list_asks_the_resolver_once_per_page_for_every_document_with_a_shipment(
         self, engine: Engine, db: Session, catalogo: None, resolver: Resolver
     ) -> None:
         resolver.por_numero = {1: CostoEnvio(REAL, FUENTE_REAL_FLEX), 2: CostoEnvio(ESTIMADO, FUENTE_ESTIMADO_CP)}
@@ -449,12 +502,19 @@ class TestFuenteEnElListado:
         self._fuentes(db)
 
         with engine.connect() as conn:
-            con_costo = (
-                conn.execute(text("SELECT id FROM ventas_fuera_operaciones WHERE numero IN (1, 2) ORDER BY id"))
+            con_envio = (
+                conn.execute(
+                    text(
+                        "SELECT DISTINCT o.id FROM ventas_fuera_operaciones o "
+                        "JOIN ventas_fuera_operacion_lineas l ON l.operacion_id = o.id "
+                        "WHERE l.item_id IN (460, 2953) ORDER BY o.id"
+                    )
+                )
                 .scalars()
                 .all()
             )
-        assert resolver.llamadas == [list(con_costo)]
+        assert len(resolver.llamadas) == 1
+        assert sorted(resolver.llamadas[0]) == list(con_envio)
 
 
 class TestCorrecciones:
