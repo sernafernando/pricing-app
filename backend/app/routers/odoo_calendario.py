@@ -45,6 +45,8 @@ PERMISO_EQUIPO = "odoo.ver_equipo"
 # The permission that opens the legajo ficha (`GET /rrhh/empleados/{id}`): without it nobody may list or link events
 # by employee file (study §10; the same gate as the tasks' `legajo_id`).
 PERMISO_LEGAJO = "rrhh.ver"
+# The customer file's permission: listing events by customer (`?cust_id=`) needs it, like the tasks' `?cust_id=`.
+PERMISO_CLIENTES = "clientes.ver"
 
 SIN_CLAVE = "No tenés una clave de Odoo activa."
 SIN_PERMISO_ODOO = "No tenés permiso en Odoo para eso."
@@ -94,10 +96,15 @@ def _errores_odoo() -> Iterator[None]:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, ERROR_ODOO) from error
 
 
+def _exigir_permiso(db: Session, usuario: Usuario, permiso: str) -> None:
+    """403 naming the permission unless the person has it; checked before any Odoo call."""
+    if not verificar_permiso(db, usuario, permiso):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {permiso}")
+
+
 def _exigir_permiso_legajo(db: Session, usuario: Usuario) -> None:
     """403 unless the person may open the legajo ficha; checked before any Odoo call."""
-    if not verificar_permiso(db, usuario, PERMISO_LEGAJO):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {PERMISO_LEGAJO}")
+    _exigir_permiso(db, usuario, PERMISO_LEGAJO)
 
 
 def _mio_id(db: Session, usuario: Usuario) -> Optional[int]:
@@ -122,7 +129,7 @@ def listar_eventos(
     desde: AwareDatetime = Query(..., description="ISO con zona horaria"),
     hasta: AwareDatetime = Query(..., description="ISO con zona horaria"),
     usuarios: Optional[str] = Query(None, description="usuario_ids separados por coma"),
-    cust_id: Optional[int] = Query(None, ge=1),
+    cust_id: Optional[int] = Query(None, ge=1, description="Needs clientes.ver"),
     legajo_id: Optional[int] = Query(None, ge=1, description="Needs rrhh.ver"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -133,8 +140,11 @@ def listar_eventos(
     Without `odoo.ver_equipo` only the person's own events (those they attend) are returned, whatever the filters;
     naming anyone else in `usuarios` answers 403. With it, `usuarios` narrows to those users' events and leaving it
     out returns every event the person's twin may read; Odoo still hides other people's private events. `cust_id`
-    narrows to events linked to that customer, and `legajo_id` (with the legajo ficha's permission) to an employee file.
+    narrows to events linked to that customer (with the customer file's permission, `clientes.ver`), and `legajo_id`
+    (with the legajo ficha's permission) to an employee file.
     """
+    if cust_id is not None:
+        _exigir_permiso(db, current_user, PERMISO_CLIENTES)
     if legajo_id is not None:
         _exigir_permiso_legajo(db, current_user)
     usuario_ids = _usuarios(usuarios)

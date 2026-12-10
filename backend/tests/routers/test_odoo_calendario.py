@@ -143,6 +143,13 @@ def yo(db, active_user, rol_ventas, grant_permiso, odoo) -> Usuario:
 
 
 @pytest.fixture
+def con_clientes(rol_ventas, grant_permiso, yo) -> Usuario:
+    """yo, also allowed to open the customer file (`clientes.ver`), which listing by `cust_id` needs."""
+    grant_permiso(rol_ventas, "clientes.ver")
+    return yo
+
+
+@pytest.fixture
 def colega(db, rol_ventas, odoo) -> Usuario:
     """Another user of the same role with his own key: Odoo uid 42, partner 142."""
     otro = _usuario(db, rol_ventas, "colega")
@@ -280,9 +287,9 @@ class TestListar:
 
     @pytest.mark.parametrize("extra", [{}, {"cust_id": 555}, {"usuarios": ""}])
     def test_without_ver_equipo_leaving_usuarios_out_still_shows_only_my_events(
-        self, client, yo, odoo: FakeOdoo, extra: dict
+        self, client, con_clientes, odoo: FakeOdoo, extra: dict
     ) -> None:
-        respuesta = _llamar(client, "GET", yo, "/eventos", params={**RANGO, **extra})
+        respuesta = _llamar(client, "GET", con_clientes, "/eventos", params={**RANGO, **extra})
 
         assert respuesta.status_code == 200
         dominio = odoo.de("calendar.event", "search_read")[0][4][0]
@@ -316,12 +323,12 @@ class TestListar:
         ]
         assert {(c[0], c[1]) for c in odoo.llamadas} == {(41, KEY_A)}
 
-    def test_cust_id_filters_and_reads_the_link_fields(self, client, yo, odoo: FakeOdoo) -> None:
+    def test_cust_id_filters_and_reads_the_link_fields(self, client, con_clientes, odoo: FakeOdoo) -> None:
         odoo.resultados[("calendar.event", "search_read")] = [
             {**EVENTO, "pricing_cust_id": 555, "pricing_ref": "P-1", "pricing_legajo_id": 12}
         ]
 
-        respuesta = _llamar(client, "GET", yo, "/eventos", params={**RANGO, "cust_id": 555})
+        respuesta = _llamar(client, "GET", con_clientes, "/eventos", params={**RANGO, "cust_id": 555})
 
         assert respuesta.status_code == 200
         _, _, _, _, args, kwargs = odoo.de("calendar.event", "search_read")[0]
@@ -330,6 +337,17 @@ class TestListar:
         assert kwargs["fields"] == CAMPOS + VINCULO_CLIENTE
         assert (respuesta.json()[0]["cust_id"], respuesta.json()[0]["ref"]) == (555, "P-1")
         assert respuesta.json()[0]["legajo_id"] is None
+
+    def test_cust_id_without_the_customer_permission_is_403_before_odoo(self, client, yo, odoo: FakeOdoo) -> None:
+        # same gate as the tasks' ?cust_id= (owner decision): listing a customer's events needs clientes.ver
+        respuesta = _llamar(client, "GET", yo, "/eventos", params={**RANGO, "cust_id": 555})
+
+        assert respuesta.status_code == 403
+        assert "clientes.ver" in respuesta.text
+        assert odoo.llamadas == []
+
+    def test_without_cust_id_the_customer_permission_is_not_needed(self, client, yo, odoo: FakeOdoo) -> None:
+        assert _llamar(client, "GET", yo, "/eventos", params=RANGO).status_code == 200
 
     def test_without_cust_id_the_link_fields_are_never_named(self, client, yo, odoo: FakeOdoo) -> None:
         _llamar(client, "GET", yo, "/eventos", params=RANGO)
@@ -522,7 +540,7 @@ class TestLegajo:
         assert kwargs["fields"] == CAMPOS + VINCULO_LEGAJO
         assert respuesta.json()[0]["legajo_id"] == 12
 
-    def test_both_filters_read_both_links(self, client, con_legajo, odoo: FakeOdoo) -> None:
+    def test_both_filters_read_both_links(self, client, con_legajo, con_clientes, odoo: FakeOdoo) -> None:
         _llamar(client, "GET", con_legajo, "/eventos", params={**RANGO, "cust_id": 555, "legajo_id": 12})
 
         assert odoo.de("calendar.event", "search_read")[0][5]["fields"] == CAMPOS + VINCULO_CLIENTE + VINCULO_LEGAJO
