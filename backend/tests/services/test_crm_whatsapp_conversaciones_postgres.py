@@ -1,0 +1,204 @@
+"""The seller's WhatsApp conversations for Actividad diaria (handoffs/crm-d4-plan.md §9, owner L3): one item per chat
+and Buenos Aires day when the chat has at least one message that day on a line the seller owns
+(`whatsapp_phones.owner_usuario_id`). Internal numbers and familiar chats are left out. Invented numbers and names."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from itertools import count
+from types import SimpleNamespace
+from typing import Iterator
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.models.whatsapp import (
+    WhatsappChat,
+    WhatsappFamiliar,
+    WhatsappMessage,
+    WhatsappNumeroInterno,
+    WhatsappPhone,
+)
+from app.services.crm_whatsapp_conversaciones import Conversacion, conteo_por_dia, conversaciones
+from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
+
+pytestmark = pytest.mark.postgres
+
+_TABLES = [
+    WhatsappPhone.__table__,
+    WhatsappChat.__table__,
+    WhatsappMessage.__table__,
+    WhatsappNumeroInterno.__table__,
+    WhatsappFamiliar.__table__,
+]
+ANA, BETO = 1, 2
+DIA = date(2026, 12, 9)
+# Noon in Buenos Aires (UTC-3) on DIA.
+MEDIODIA = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
+_ids = count(1)
+
+
+@pytest.fixture()
+def db() -> Iterator[Session]:
+    if not _postgres_reachable():
+        pytest.skip(f"PostgreSQL not reachable at {POSTGRES_TEST_URL}")
+    _restore_pristine_pg_types(_TABLES)
+    schema = f"crm_wa_{uuid.uuid4().hex[:8]}"
+    admin = create_engine(POSTGRES_TEST_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f"CREATE SCHEMA {schema}"))
+    engine = create_engine(POSTGRES_TEST_URL, connect_args={"options": f"-csearch_path={schema}"})
+    session = None
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
+            conn.execute(text("INSERT INTO usuarios (id) VALUES (1), (2)"))
+            for table in _TABLES:
+                table.create(bind=conn)
+        session = sessionmaker(bind=engine)()
+        yield session
+    finally:
+        if session is not None:
+            session.close()
+        engine.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        admin.dispose()
+
+
+@pytest.fixture()
+def lineas(db):
+    ana = WhatsappPhone(session="Ana_Prueba", label="Ana", sm_id=31, owner_usuario_id=ANA)
+    beto = WhatsappPhone(session="Beto_Prueba", label="Beto", sm_id=32, owner_usuario_id=BETO)
+    general = WhatsappPhone(session="General_Prueba", label="General")
+    db.add_all([ana, beto, general])
+    db.flush()
+    return SimpleNamespace(ana=ana, beto=beto, general=general)
+
+
+def _chat(db, phone, numero, nombre=None, cust_id=None):
+    chat = WhatsappChat(
+        phone_id=phone.id,
+        chat_key=numero,
+        jid=f"{numero}@c.us",
+        peer_phone=numero,
+        contact_name=nombre,
+        is_group=False,
+        cust_id=cust_id,
+        link_status="vinculado" if cust_id else "pendiente",
+    )
+    db.add(chat)
+    db.flush()
+    return chat
+
+
+def _mensaje(db, chat, ts, from_me=False):
+    db.add(
+        WhatsappMessage(
+            waha_id=f"w-{next(_ids):05d}",
+            phone_id=chat.phone_id,
+            chat_id=chat.id,
+            from_me=from_me,
+            ts=ts,
+            body="hola",
+        )
+    )
+    db.flush()
+
+
+def test_a_chat_with_messages_on_the_sellers_line_is_one_conversation_that_day(db, lineas):
+    chat = _chat(db, lineas.ana, "5491100000001", "Cliente Uno", cust_id=501)
+    _mensaje(db, chat, MEDIODIA)
+    _mensaje(db, chat, MEDIODIA + timedelta(minutes=5), from_me=True)
+    _mensaje(db, chat, MEDIODIA + timedelta(hours=2))
+
+    assert conversaciones(db, [ANA], DIA, DIA) == [
+        Conversacion(
+            usuario_id=ANA,
+            fecha=DIA,
+            whatsapp_chat_id=chat.id,
+            cust_id=501,
+            nombre="Cliente Uno",
+            tuvo_respuesta=True,
+        )
+    ]
+
+
+def test_an_unanswered_chat_counts_without_a_reply_and_shows_its_number_without_a_name(db, lineas):
+    chat = _chat(db, lineas.ana, "5491100000002")
+    _mensaje(db, chat, MEDIODIA)
+
+    [item] = conversaciones(db, [ANA], DIA, DIA)
+    assert (item.tuvo_respuesta, item.nombre, item.cust_id) == (False, "5491100000002", None)
+
+
+def test_the_day_is_the_buenos_aires_day(db, lineas):
+    chat = _chat(db, lineas.ana, "5491100000003")
+    _mensaje(db, chat, datetime(2026, 12, 10, 2, 59, tzinfo=UTC))  # 23:59 on the 9th in Buenos Aires
+    _mensaje(db, chat, datetime(2026, 12, 10, 3, 0, tzinfo=UTC), from_me=True)  # 00:00 on the 10th
+
+    items = conversaciones(db, [ANA], DIA, date(2026, 12, 10))
+    assert [(i.fecha, i.tuvo_respuesta) for i in items] == [(DIA, False), (date(2026, 12, 10), True)]
+
+
+def test_only_days_between_desde_and_hasta_both_included(db, lineas):
+    chat = _chat(db, lineas.ana, "5491100000004")
+    for dias in (-1, 0, 1, 2):
+        _mensaje(db, chat, MEDIODIA + timedelta(days=dias))
+
+    items = conversaciones(db, [ANA], DIA, DIA + timedelta(days=1))
+    assert [i.fecha for i in items] == [DIA, DIA + timedelta(days=1)]
+
+
+def test_only_lines_the_seller_owns_count(db, lineas):
+    propio = _chat(db, lineas.ana, "5491100000005")
+    ajeno = _chat(db, lineas.beto, "5491100000005")
+    compartido = _chat(db, lineas.general, "5491100000005")
+    for chat in (propio, ajeno, compartido):
+        _mensaje(db, chat, MEDIODIA, from_me=True)
+
+    assert [i.whatsapp_chat_id for i in conversaciones(db, [ANA], DIA, DIA)] == [propio.id]
+    assert [(i.usuario_id, i.whatsapp_chat_id) for i in conversaciones(db, [ANA, BETO], DIA, DIA)] == [
+        (ANA, propio.id),
+        (BETO, ajeno.id),
+    ]
+
+
+def test_internal_numbers_never_count_while_active(db, lineas):
+    interno = _chat(db, lineas.ana, "5491100000006", "Depósito")
+    baja = _chat(db, lineas.ana, "5491100000007", "Ex interno")
+    db.add_all(
+        [
+            WhatsappNumeroInterno(phone="5491100000006", label="Depósito", active=True),
+            WhatsappNumeroInterno(phone="5491100000007", label="Ex interno", active=False),
+        ]
+    )
+    _mensaje(db, interno, MEDIODIA)
+    _mensaje(db, baja, MEDIODIA)
+
+    assert [i.whatsapp_chat_id for i in conversaciones(db, [ANA], DIA, DIA)] == [baja.id]
+
+
+def test_familiar_chats_never_count_not_even_for_the_lines_owner(db, lineas):
+    familiar = _chat(db, lineas.ana, "5491100000008", "Mamá")
+    db.add(WhatsappFamiliar(phone_id=lineas.ana.id, numero="5491100000008", duenio_usuario_id=ANA))
+    _mensaje(db, familiar, MEDIODIA, from_me=True)
+
+    assert conversaciones(db, [ANA], DIA, DIA) == []
+
+
+def test_conteo_por_dia_counts_conversations_per_seller_and_day(db, lineas):
+    for n in range(3):
+        _mensaje(db, _chat(db, lineas.ana, f"549110000001{n}"), MEDIODIA)
+    _mensaje(db, _chat(db, lineas.beto, "5491100000020"), MEDIODIA + timedelta(days=1))
+
+    items = conversaciones(db, [ANA, BETO], DIA, DIA + timedelta(days=1))
+    assert conteo_por_dia(items) == {(ANA, DIA): 3, (BETO, DIA + timedelta(days=1)): 1}
+
+
+def test_no_sellers_means_no_conversations(db, lineas):
+    _mensaje(db, _chat(db, lineas.ana, "5491100000009"), MEDIODIA)
+
+    assert conversaciones(db, [], DIA, DIA) == []
