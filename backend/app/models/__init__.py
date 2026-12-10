@@ -321,6 +321,7 @@ from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 
 # Anura call history (anura-etapa1); registered for the same reason.
 from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
+from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 
 __all__ = [
     "ProductoERP",
@@ -650,4 +651,6 @@ __all__ = [
     "AnuraCredencial",
     "AnuraLlamada",
     "AnuraSyncEstado",
+    "OdooCredencial",
+    "OdooSyncPendiente",
 ]
