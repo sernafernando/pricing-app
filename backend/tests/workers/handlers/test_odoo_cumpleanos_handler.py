@@ -4,7 +4,7 @@ changes (the runtime's `requested` flag, see test_odoo_cumpleanos_runtime.py). I
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
@@ -12,6 +12,7 @@ import pytest
 from app.core.config import settings
 from app.services.odoo.rpc import OdooNoResponde
 from app.workers.context import WorkerContext
+from app.workers.handlers import odoo_cumpleanos as odoo_cumpleanos_handler
 from app.workers.handlers.odoo_cumpleanos import OdooCumpleanosHandler
 from app.workers.registry import REGISTRY
 
@@ -44,6 +45,8 @@ def _ctx() -> WorkerContext:
 def sistema(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "ODOO_SISTEMA_UID", 77)
     monkeypatch.setattr(settings, "ODOO_SISTEMA_KEY", KEY)
+    # No database in these unit tests: the run lock is free (the real one is in test_odoo_cumpleanos_runtime.py).
+    monkeypatch.setattr(odoo_cumpleanos_handler, "_bloqueo_pg", lambda: nullcontext(True))
 
 
 def test_it_is_registered_daily_and_without_a_channel_of_its_own() -> None:

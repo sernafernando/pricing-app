@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, time, timedelta
-from typing import Any, Callable, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Callable, ContextManager, Iterator, Optional, Tuple
+
+from sqlalchemy import text
 
 from app.core import database
 from app.core.config import settings
@@ -28,6 +31,25 @@ HANDLER_NAME = cumpleanos.JOB
 # A run repeats while new requests arrived during its Odoo calls (the runtime clears `requested` after the run, so a
 # change made meanwhile would otherwise wait for tomorrow's slot); bounded so a flood of edits cannot pin the worker.
 MAX_VUELTAS = 3
+# Session advisory lock: one run at a time across workers sharing the operator key, so a second worker cannot sweep a
+# series another one is still linking (next free key of the 84_217_xxx family; 006 is ml_hay_mejores).
+RUN_LOCK_KEY = 84_217_007
+
+
+@contextmanager
+def _bloqueo_pg() -> Iterator[bool]:
+    """Yields whether this run got the lock. The lock's session keeps its connection until the unlock, on that same
+    connection, before it goes back to the pool. Not Postgres (SQLite unit tests): no other process to exclude."""
+    with database.get_background_db() as db:
+        if db.get_bind().dialect.name != "postgresql":
+            yield True
+            return
+        tomado = bool(db.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": RUN_LOCK_KEY}).scalar())
+        try:
+            yield tomado
+        finally:
+            if tomado:
+                db.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": RUN_LOCK_KEY})
 
 
 class OdooCumpleanosHandler:
@@ -48,16 +70,26 @@ class OdooCumpleanosHandler:
         sincronizar: Optional[Callable[[list, date], dict[str, int]]] = None,
         session_factory: Optional[Callable[[], Any]] = None,
         hoy: Optional[Callable[[], date]] = None,
+        bloqueo: Optional[Callable[[], ContextManager[bool]]] = None,
     ) -> None:
         self._pedidos = pedidos or cumpleanos.pedidos
         self._personas = personas or cumpleanos.personas
         self._sincronizar = sincronizar or cumpleanos.sincronizar
         self._session_factory = session_factory or database.get_background_db
         self._hoy = hoy or (lambda: datetime.now(ARGENTINA_TZ).date())
+        self._bloqueo = bloqueo or _bloqueo_pg
 
     def run(self, ctx: WorkerContext) -> JobResult:
         if not settings.ODOO_SISTEMA_UID or not settings.ODOO_SISTEMA_KEY:
             return JobResult(success=True, detail={"skipped": "odoo_sistema_not_configured"})
+        with self._bloqueo() as tomado:
+            if not tomado:
+                # The run holding it re-checks the request counter after its Odoo calls, so nothing is lost.
+                logger.info("%s: another run holds the lock, skipped", HANDLER_NAME)
+                return JobResult(success=True, detail={"skipped": "locked"})
+            return self._run(ctx)
+
+    def _run(self, ctx: WorkerContext) -> JobResult:
         try:
             resumen: dict[str, int] = {}
             for _vuelta in range(MAX_VUELTAS):

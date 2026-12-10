@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
 from app.services.odoo import cumpleanos
-from app.workers.handlers.odoo_cumpleanos import OdooCumpleanosHandler
+from app.workers.handlers.odoo_cumpleanos import RUN_LOCK_KEY, OdooCumpleanosHandler
 from app.workers.runtime import WorkerRuntime
 
 # 15:00 in Buenos Aires: today's 03:25 slot already passed.
@@ -96,3 +96,29 @@ def test_a_legajo_change_during_the_odoo_calls_is_not_lost(monkeypatch, pg_worke
     runtime.drain_once(AHORA)
 
     assert len(rondas) == 2  # the change during round 1 got its own round in the same pass
+
+
+@pytest.mark.postgres
+def test_a_second_worker_skips_while_another_run_holds_the_lock(monkeypatch, pg_worker_engine) -> None:
+    # Two workers share the operator key: the second must not sweep a series the first is still linking.
+    session_factory = sessionmaker(bind=pg_worker_engine, autocommit=False, autoflush=False)
+    monkeypatch.setattr("app.core.database.SessionLocal", session_factory)
+    monkeypatch.setattr(settings, "ODOO_SISTEMA_UID", 77)
+    monkeypatch.setattr(settings, "ODOO_SISTEMA_KEY", "odookey-SYS-test")
+    rondas: list[int] = []
+    handler = OdooCumpleanosHandler(
+        personas=lambda db: [],
+        sincronizar=lambda gente, hoy: rondas.append(1) or {"creados": 0, "borrados": 0},
+        hoy=lambda: date(2026, 12, 10),
+    )
+    with pg_worker_engine.connect() as otro:
+        otro.execute(text("SELECT pg_advisory_lock(:key)"), {"key": RUN_LOCK_KEY})
+        resultado = handler.run(None)
+        otro.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": RUN_LOCK_KEY})
+    assert (resultado.success, resultado.detail, rondas) == (True, {"skipped": "locked"}, [])
+
+    assert handler.run(None).success  # free again: it runs and releases the lock
+    assert rondas == [1]
+    with pg_worker_engine.connect() as otro:
+        assert otro.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": RUN_LOCK_KEY}).scalar()
+        otro.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": RUN_LOCK_KEY})
