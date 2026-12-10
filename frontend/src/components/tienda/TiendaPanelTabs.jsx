@@ -20,9 +20,9 @@ import { AccionesCell } from './AccionesCell';
 import ProductChangesTab from '../publicacionesMl/panel/ProductChangesTab';
 import { COLORES_DISPONIBLES } from './tiendaCellUtils';
 import styles from './TiendaPanel.module.css';
+import { enDolares, montoOtraMoneda } from '../../utils/tiendaMoneda';
 
 const CUOTAS = ['3', '6', '9', '12'];
-const DOS_DECIMALES = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
 
 /** One price line: its name on the left, the table's cell (full detail, never "Filas finas") on the right. */
 function Precio({ label, children }) {
@@ -34,13 +34,10 @@ function Precio({ label, children }) {
   );
 }
 
-/** The Gremio price in the currency the table is not showing, so the panel has both (ARS and USD). */
-function GremioOtraMoneda({ p, ctx }) {
-  const { vistaModoPrecioGremioUSD, dolarVenta } = ctx;
-  if (!p.precio_gremio_sin_iva || !dolarVenta) return null;
-  const texto = vistaModoPrecioGremioUSD
-    ? `$ ${p.precio_gremio_sin_iva.toLocaleString('es-AR', DOS_DECIMALES)}`
-    : `U$S ${(p.precio_gremio_sin_iva / dolarVenta).toLocaleString('es-AR', DOS_DECIMALES)}`;
+/** A price in the currency the table is not showing, so the panel has both (ARS and USD), for Gremio and Sugerido. */
+function OtraMoneda({ valor, toggle, dolarVenta }) {
+  const texto = valor ? montoOtraMoneda(valor, enDolares(toggle, dolarVenta), dolarVenta) : null;
+  if (!texto) return null;
   return <div className={styles.secundario}>{texto} sin IVA</div>;
 }
 
@@ -49,10 +46,13 @@ export function PreciosTab({ p, ctx, puedeVerWebTarjeta }) {
   return (
     <div className={styles.precios}>
       <Precio label="Precio Clásica"><ClasicaCell p={p} ctx={ctx} /></Precio>
-      <Precio label="Precio Sugerido"><SugeridoCell p={p} ctx={ctx} /></Precio>
+      <Precio label="Precio Sugerido">
+        <SugeridoCell p={p} ctx={ctx} />
+        <OtraMoneda valor={p.precio_sugerido_sin_iva} toggle={ctx.vistaModoPrecioSugeridoUSD} dolarVenta={ctx.dolarVenta} />
+      </Precio>
       <Precio label="Precio Gremio">
         <GremioCell p={p} ctx={ctx} />
-        <GremioOtraMoneda p={p} ctx={ctx} />
+        <OtraMoneda valor={p.precio_gremio_sin_iva} toggle={ctx.vistaModoPrecioGremioUSD} dolarVenta={ctx.dolarVenta} />
       </Precio>
       <Precio label="Web Transf."><WebTransfCell p={p} ctx={ctx} /></Precio>
       {/* Same gate as the table's column: without the permission it is not there. */}
