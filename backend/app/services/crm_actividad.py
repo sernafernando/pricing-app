@@ -6,7 +6,9 @@ seller's day lists (`crm_clasificaciones`): a class whose chat is now familiar o
 is now on another seller's extension, no longer counts for them. `conversaciones` the seller's WhatsApp conversations (one chat on one day) and
 `sin_clasificar` the answered calls and conversations still without a class plus the chats still unanswered (owner L5:
 an unanswered chat stays pending until answered or marked `no_correspondia`). Response time counts only the chats that
-required an answer: `requerian_respuesta`, `respondidas`, `sin_responder` and `mediana_respuesta_min`. A fixed number of
+required an answer: `requerian_respuesta`, `respondidas`, `sin_responder` and `mediana_respuesta_min`. `nuevos_clientes`
+and `conversiones` count the customers whose first purchase is that day, for the seller on that invoice
+(`crm_nuevos_clientes`, owner L6). A fixed number of
 queries per listing, whatever the number of sellers: sellers, loaded rows, extensions, calls (with their classes),
 conversations and the chats' classes."""
 
@@ -29,6 +31,7 @@ from app.models.crm_actividad import CONTADORES, CrmActividadDiaria
 from app.models.crm_clasificacion import NO_CORRESPONDIA, TIPOS, WHATSAPP, CrmClasificacion
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
+from app.services import crm_nuevos_clientes as nuevos
 from app.services import crm_whatsapp_conversaciones as whatsapp
 from app.services.anura.llamadas import atendida
 
@@ -219,6 +222,7 @@ class _Derivados:
         self.cuentas = cuentas(db, usuario_ids)
         self.llamadas = _llamadas(db, sorted(set(self.cuentas.values())), desde, hasta)
         self.clases_chats: dict[tuple[int, date], Counter[str]] = {}
+        self.nuevos, self.conversiones_clientes = nuevos.conteo(nuevos.primeras_compras(db, desde, hasta))
         clasificados = _chats_clasificados(db, usuario_ids, desde, hasta)
         self.conversaciones: Counter[tuple[int, date]] = Counter()
         self.chats_pendientes: Counter[tuple[int, date]] = Counter()
@@ -259,6 +263,9 @@ class _Derivados:
         dia["sin_responder"] = self.requerian[clave] - self.respondidas[clave]
         minutos = self.minutos.get(clave)
         dia["mediana_respuesta_min"] = round(median(minutos), 1) if minutos else None
+        # Owner L6: first purchases that day on the seller's invoices, and those that converted a live prospecto.
+        dia["nuevos_clientes"] = self.nuevos[clave]
+        dia["conversiones"] = self.conversiones_clientes[clave]
         return dia
 
 

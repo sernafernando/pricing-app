@@ -46,6 +46,8 @@ DERIVADOS = {
     "respondidas": 0,
     "sin_responder": 0,
     "mediana_respuesta_min": None,
+    "nuevos_clientes": 0,
+    "conversiones": 0,
 }
 
 

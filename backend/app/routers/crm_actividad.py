@@ -70,6 +70,10 @@ class DiaActividad(BaseModel):
     respondidas: int = 0
     sin_responder: int = 0
     mediana_respuesta_min: Optional[float] = None  # median minutes to the first reply; null without answered chats
+    # Owner L6: customers whose first purchase is that day on the seller's invoices, and those of them that converted
+    # a prospecto still followed up within 90 days.
+    nuevos_clientes: int = 0
+    conversiones: int = 0
 
 
 class VendedorActividad(BaseModel):
