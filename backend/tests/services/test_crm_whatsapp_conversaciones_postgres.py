@@ -249,7 +249,11 @@ def test_response_minutes_only_for_answered_chats_that_needed_an_answer(db, line
 
 def test_group_chats_never_count(db, lineas):
     grupo = WhatsappChat(
-        phone_id=lineas.ana.id, chat_key="120363000000000001", jid="120363000000000001@g.us", is_group=True
+        phone_id=lineas.ana.id,
+        chat_key="120363000000000001",
+        jid="120363000000000001@g.us",
+        peer_phone="5491100000018",
+        is_group=True,
     )
     db.add(grupo)
     db.flush()
