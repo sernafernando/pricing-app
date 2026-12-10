@@ -121,6 +121,8 @@ def ver_chat(
         otros_chats=[chat_out(c) for c in otros],
         puede_responder=puede_responder,
         cliente_de_otro_vendedor=envios.cliente_de_otro_vendedor(db, usuario.sm_id, actual.cust_id, phone, datos),
+        familiar=accesos.es_familiar(db, actual.phone_id, actual.telefono),
+        puede_marcar_familiar=phone.owner_usuario_id is not None and phone.owner_usuario_id == usuario.id,
     )
 
 
