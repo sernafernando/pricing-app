@@ -510,6 +510,15 @@ CATALOG: tuple[ToolSpec, ...] = (
         "the customer's last contact by call or WhatsApp.",
         drop_keys=("whatsapp_chat_id",),
     ),
+    ToolSpec(
+        "crm_pipeline_metricas",
+        "/api/crm/pipeline/metricas",
+        "CRM: métricas del pipeline",
+        "Close rate and funnel per seller and creation month between `desde` and `hasta` (YYYY-MM, at most 12 months; "
+        "the caller's own, every seller's with crm.ver_equipo): opportunities open, won and lost, close rate "
+        "(won / closed, null with none closed), total, won and open weighted amounts ARS, and the count and amount "
+        "per current stage in funnel order; plus the team total per month.",
+    ),
     # Helpers
     ToolSpec(
         "pms",

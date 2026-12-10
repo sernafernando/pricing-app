@@ -20,6 +20,7 @@ from app.core.database import get_db
 from app.models.crm_oportunidades import LARGO_CATEGORIA, LARGO_EMPRESA, LARGO_ETAPA
 from app.models.usuario import Usuario
 from app.services import crm_oportunidades as servicio
+from app.services import crm_pipeline_metricas as metricas
 from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_bandeja as bandeja
 from app.services.ml_daily_metrics import visibilidad as vis
@@ -156,6 +157,40 @@ class OportunidadDetalleOut(OportunidadOut):
 
 class EtapasOut(BaseModel):
     etapas: List[EtapaOut]
+
+
+class EtapaConteo(BaseModel):
+    etapa_id: int
+    cantidad: int
+    monto: Decimal
+
+
+class ConteoPipeline(BaseModel):
+    """A seller's (or the team's) opportunities created in one month, by their current stage's result (PR 6)."""
+
+    mes: str
+    total: int
+    abiertas: int
+    ganadas: int
+    perdidas: int
+    tasa_cierre: Optional[float]  # ganadas / (ganadas + perdidas); null with nothing closed
+    monto_total: Decimal
+    monto_ganado: Decimal
+    monto_ponderado_abierto: Decimal  # the open ones' monto × probabilidad / 100
+    por_etapa: List[EtapaConteo]  # the funnel: current stage, in stage order
+
+
+class ConteoVendedor(ConteoPipeline):
+    usuario_id: int
+    vendedor: str
+
+
+class MetricasOut(BaseModel):
+    desde: str
+    hasta: str
+    etapas: List[EtapaOut]
+    filas: List[ConteoVendedor]
+    totales: List[ConteoPipeline]
 
 
 class OportunidadesOut(BaseModel):
@@ -328,6 +363,28 @@ def listar_vendedores(
 
 
 # --- opportunities ----------------------------------------------------------------------------------------------
+
+
+@router.get("/pipeline/metricas", response_model=MetricasOut)
+def metricas_pipeline(
+    desde: str = Query(..., description="Primer mes de alta, AAAA-MM"),
+    hasta: str = Query(..., description="Último mes de alta, AAAA-MM; a lo sumo 12 meses"),
+    usuario_id: Optional[int] = Query(None, ge=1, le=2**31 - 1, description="Vendedor (requiere crm.ver_equipo)"),
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> MetricasOut:
+    """Close rate and funnel per seller and creation month (crm-d4-plan.md §8b): your own, every seller's with
+    crm.ver_equipo, plus the team total per month."""
+    if not (MES.match(desde) and MES.match(hasta)):
+        raise HTTPException(status_code=422, detail="`desde` y `hasta` son AAAA-MM")
+    if not _equipo(db, usuario):
+        if usuario_id is not None and usuario_id != usuario.id:
+            raise HTTPException(status_code=403, detail=f"Permiso requerido: {PERMISO_EQUIPO}")
+        usuario_id = usuario.id
+    try:
+        return MetricasOut.model_validate(metricas.metricas(db, desde, hasta, usuario_id), from_attributes=True)
+    except metricas.RangoInvalido as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/oportunidades", response_model=OportunidadesOut)
