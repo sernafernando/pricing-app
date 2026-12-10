@@ -953,15 +953,39 @@ class TestQuienEdita:
         assert respuesta.status_code == 403
         assert odoo.de("calendar.event", "write") == []
 
-    def test_an_organizer_whose_partner_odoo_hides_is_never_dropped(self, client, yo, colega, de_colega) -> None:
+    @pytest.mark.parametrize("usuarios", [[], [{"id": 42, "partner_id": False}]], ids=["hidden", "partner_false"])
+    def test_an_organizer_whose_partner_odoo_hides_is_never_dropped(
+        self, client, yo, colega, de_colega, usuarios: list
+    ) -> None:
         odoo = de_colega("invitados")
-        odoo.resultados[("res.users", "read")] = []
+        odoo.resultados[("res.users", "read")] = usuarios
 
         respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []})
 
         assert respuesta.status_code == 422
         assert "organizador" in respuesta.json()["error"]["message"]
         assert odoo.de("calendar.event", "write") == []
+
+    def test_with_team_view_an_attendee_allowed_to_edit_changes_who_attends_and_keeps_the_organizer(
+        self, client, yo, colega, rol_ventas, grant_permiso, de_colega
+    ) -> None:
+        grant_permiso(rol_ventas, "odoo.ver_equipo")
+        odoo = de_colega("invitados")
+        odoo.resultados[("res.users", "read")] = [{"id": 42, "partner_id": [142, "Colega"]}]
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []})
+
+        assert respuesta.status_code == 200
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 142]]]}]
+
+    def test_the_organizer_comes_from_the_event_already_read(self, client, yo, colega, de_colega) -> None:
+        odoo = de_colega("invitados")
+        odoo.resultados[("res.users", "read")] = [{"id": 42, "partner_id": [142, "Colega"]}]
+
+        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []}).status_code == 200
+
+        # one read to check who may edit, one to answer with the saved event; no extra read for the organizer
+        assert len(odoo.de("calendar.event", "read")) == 2
 
     def test_an_attendee_allowed_to_edit_cannot_resend_the_choice_or_delete(
         self, client, yo, colega, de_colega

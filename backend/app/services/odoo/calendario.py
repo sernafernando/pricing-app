@@ -263,11 +263,16 @@ def _con_asistentes(
     return filas_evento(db, cliente.uid, eventos, asistentes or [], vinculo, cliente.partner_id)
 
 
-def _leer(db: Session, cliente: OdooCliente, evento_id: int, vinculo: Sequence[str]) -> EventoCalendarioOut:
+def _leer_odoo(cliente: OdooCliente, evento_id: int, vinculo: Sequence[str]) -> dict:
+    """The raw Odoo row of one event (with its `user_id`), or `OdooNoExiste`."""
     eventos = cliente.call(EVENTO, "read", [evento_id], fields=CAMPOS + list(vinculo))
     if not eventos:
         raise OdooNoExiste(f"{EVENTO}.read", "missing")
-    return _con_asistentes(db, cliente, eventos, vinculo)[0]
+    return eventos[0]
+
+
+def _leer(db: Session, cliente: OdooCliente, evento_id: int, vinculo: Sequence[str]) -> EventoCalendarioOut:
+    return _con_asistentes(db, cliente, [_leer_odoo(cliente, evento_id, vinculo)], vinculo)[0]
 
 
 def _exigir_mio(fila: EventoCalendarioOut, mio_id: Optional[int]) -> None:
@@ -294,11 +299,10 @@ def _partners_invitados(db: Session, cliente: OdooCliente, invitados: Sequence[i
     return partners
 
 
-def _partner_organizador(cliente: OdooCliente, evento_id: int) -> Optional[int]:
-    """The partner of the event's organizer (its `user_id`), which an attendee's new list must keep; None when the
-    event has no organizer. Odoo answering no partner for an organizer is refused (422), never a silent drop."""
-    eventos = cliente.call(EVENTO, "read", [evento_id], fields=["user_id"])
-    uid = _id_m2o(eventos[0].get("user_id")) if eventos else None
+def _partner_organizador(cliente: OdooCliente, uid: Optional[int]) -> Optional[int]:
+    """The partner of the event's organizer (`uid`, the event's `user_id`), which an attendee's new list must keep;
+    None when the event has no organizer. Odoo answering no partner for an organizer is refused (422), never a silent
+    drop."""
     if uid is None:
         return None
     usuarios = cliente.call("res.users", "read", [uid], fields=["partner_id"])
@@ -358,7 +362,9 @@ def editar_evento(
     included, needs `puede_editar` (the organizer, or an attendee when the organizer allowed it), else
     `SoloOrganizador`. Pricing enforces this itself: Odoo keeps its native rules (owner 10/12)."""
     cambios = datos.model_dump(exclude_unset=True)
-    fila = leer_evento(db, cliente, evento_id, mio_id)
+    evento = _leer_odoo(cliente, evento_id, ())
+    fila = _con_asistentes(db, cliente, [evento], ())[0]
+    _exigir_mio(fila, mio_id)
     if "invitados_editan" in cambios and not fila.puede_borrar:
         raise SoloOrganizador("Solo el organizador elige si los invitados pueden editar el evento.")
     if not fila.puede_editar:
@@ -367,7 +373,7 @@ def editar_evento(
     partners = None
     if invitados is not None:
         partners = _partners_invitados(db, cliente, invitados)
-        organizador = None if fila.puede_borrar else _partner_organizador(cliente, evento_id)
+        organizador = None if fila.puede_borrar else _partner_organizador(cliente, _id_m2o(evento.get("user_id")))
         if organizador is not None and organizador not in partners:
             partners.append(organizador)
     valores = valores_evento(cambios, partners)
