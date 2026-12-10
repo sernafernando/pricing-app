@@ -220,4 +220,30 @@ describe('CrmMiDia', () => {
     await user.keyboard('0');
     expect(api.put).not.toHaveBeenCalled();
   });
+  it('a class answered after a day change leaves the new day on screen', async () => {
+    const user = userEvent.setup();
+    const ayer = [chat({ id: 99, contacto: 'Contacto de Ayer' })];
+    api.get.mockImplementation((url) => {
+      if (url.endsWith('/items')) {
+        const deAyer = url.includes('2026-12-09');
+        return Promise.resolve({ data: { fecha: deAyer ? '2026-12-09' : '2026-12-10', editable: true, items: deAyer ? ayer : items } });
+      }
+      return Promise.resolve({ data: DIA });
+    });
+    let soltar;
+    api.put.mockImplementationOnce(() => new Promise((resolve) => (soltar = resolve)));
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    await user.click(screen.getByText('54911000000 01'));
+    await user.keyboard('3');
+    await user.click(screen.getByRole('button', { name: 'Día anterior' }));
+    await screen.findByText('Contacto de Ayer');
+    const lecturas = api.get.mock.calls.length;
+    soltar({ data: { ...items[0], tipo: 'cotizacion', pendiente: false } });
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText('Contacto de Ayer')).toBeInTheDocument();
+    expect(screen.queryByText('54911000000 01')).not.toBeInTheDocument();
+    expect(api.get.mock.calls.slice(lecturas).some(([url]) => url === '/crm/actividad/2026-12-10')).toBe(false);
+  });
 });
