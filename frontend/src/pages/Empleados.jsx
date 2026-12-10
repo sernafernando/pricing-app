@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useDebounce } from '../hooks/useDebounce';
 import { rrhhAPI, empresasAPI } from '../services/api';
@@ -44,6 +45,7 @@ import ExportEmpleadosModal from '../components/ExportEmpleadosModal';
 import FichajeModal from '../components/FichajeModal';
 import LegajoUnificacion from '../components/rrhh/LegajoUnificacion';
 import CBU_BANCOS from '../utils/cbuBancos';
+import { apiErrorMessage } from '../utils/apiErrorMessage';
 import styles from './Empleados.module.css';
 
 // Fix Leaflet default marker icon — use bundled assets instead of CDN
@@ -119,6 +121,11 @@ export default function Empleados() {
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState(null);
+  // `?empleado=<empleado id>` (the internal id, not the legajo number): a link from elsewhere in Pricing (a vendedor's
+  // name) opens that employee's ficha on arrival. The ficha is the editable form, so it needs rrhh.gestionar.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const empleadoLink = searchParams.get('empleado');
+  const [empleadoLinkError, setEmpleadoLinkError] = useState(null);
 
   // Turnos asignados (en modal de edición)
   const [turnosEmpleado, setTurnosEmpleado] = useState([]);
@@ -359,6 +366,31 @@ export default function Empleados() {
     setFormError(null);
     setModalOpen(true);
   };
+
+  useEffect(() => {
+    if (empleadoLink === null) return;
+    setEmpleadoLinkError(null);
+    if (/^\d+$/.test(empleadoLink)) {
+      if (!puedeGestionar) {
+        setEmpleadoLinkError('Para abrir la ficha hace falta el permiso para gestionar empleados');
+      } else {
+        // Not cancelled when the link leaves the address below: that change is this same arrival.
+        rrhhAPI
+          .obtenerEmpleado(Number(empleadoLink))
+          .then(({ data }) => handleEditar(data))
+          .catch((err) => setEmpleadoLinkError(apiErrorMessage(err, 'No se pudo abrir la ficha del empleado')));
+      }
+    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('empleado');
+        return next;
+      },
+      { replace: true },
+    );
+    // Runs once per arrival: handleEditar only fills the form from the employee it is given.
+  }, [empleadoLink, puedeGestionar, setSearchParams]);
 
   const handleGuardar = async () => {
     setSaving(true);
@@ -848,6 +880,8 @@ export default function Empleados() {
           )}
         </div>
       </div>
+
+      {empleadoLinkError && <div className={styles.formError} role="alert">{empleadoLinkError}</div>}
 
       {/* Page tabs */}
       {puedeConfig && (
