@@ -150,15 +150,20 @@ class TestCargar:
         assert r.status_code == 200, r.text
         assert r.json()["reuniones"] == 0 and r.json()["emails"] == 0
 
-    def test_a_typed_classified_counter_is_ignored(self, client, db, auth_headers, cargar):
-        # Rediseño L3 (plan §9): contacts, prospects, quotes, follow-ups, incidents and new customers are derived
-        # from the classified calls and conversations, never typed.
-        cuerpo = {**CUERPO, "cotizaciones": 5, "contactos_efectivos": 2, "nuevos_clientes": 1}
-        r = client.put(DIA.format("2026-12-08"), json=cuerpo, headers=auth_headers)
-        assert r.status_code == 200, r.text
-        assert r.json() == {**CUERPO, **DERIVADOS, "fecha": "2026-12-08", "estado": "cargado"}
-        (fila,) = db.query(CrmActividadDiaria).all()
-        assert not hasattr(fila, "cotizaciones")
+    @pytest.mark.parametrize("campo", ["cotizaciones", "contactos_efectivos", "nuevos_clientes", "llamadas"])
+    def test_a_typed_derived_counter_is_422_and_nothing_is_stored(self, client, db, auth_headers, cargar, campo):
+        # Rediseño L3 (plan §9): contacts, prospects, quotes, follow-ups, incidents, new customers and calls are
+        # derived, never typed; a typed one must not look accepted.
+        r = client.put(DIA.format("2026-12-08"), json={**CUERPO, campo: 5}, headers=auth_headers)
+        assert r.status_code == 422, r.text
+        assert db.query(CrmActividadDiaria).count() == 0
+
+    def test_the_day_answers_the_typed_fields_and_the_derived_ones(self, client, auth_headers, cargar):
+        # 2b: the derived counters join the typed fields; `llamadas` only for a seller with an extension.
+        campos = {"fecha", "estado", "segmento", "reuniones", "emails", "observaciones", *DERIVADOS}
+        r = client.put(DIA.format("2026-12-08"), json=CUERPO, headers=auth_headers)
+        assert set(r.json()) == campos
+        assert set(client.get(DIA.format("2026-12-08"), headers=auth_headers).json()) == campos
 
     def test_today_loads_a_future_date_is_422(self, client, db, auth_headers, cargar):
         assert client.put(DIA.format("2026-12-09"), json=CUERPO, headers=auth_headers).status_code == 200
@@ -168,10 +173,10 @@ class TestCargar:
 
     def test_corrections_go_back_a_rolling_seven_days_at_most(self, client, db, auth_headers, cargar):
         # Owner 10/12: corrections are allowed for a rolling 7 days (today is 2026-12-09).
-        assert client.put(DIA.format("2026-12-02"), json=CUERPO, headers=auth_headers).status_code == 200
-        r = client.put(DIA.format("2026-12-01"), json=CUERPO, headers=auth_headers)
+        assert client.put(DIA.format("2026-12-02"), json=CUERPO, headers=auth_headers).status_code == 200  # 7 back
+        r = client.put(DIA.format("2026-12-01"), json=CUERPO, headers=auth_headers)  # 8 back
         assert r.status_code == 422
-        assert "últimos 7 días" in r.text
+        assert r.json()["error"]["message"] == "Solo se puede corregir la actividad de los últimos 7 días"
         assert db.query(CrmActividadDiaria).count() == 1
 
     @pytest.mark.parametrize(
@@ -358,14 +363,18 @@ class TestLlamadas:
             if v["usuario_id"] in (sin_legajo.id, sin_interno.id):
                 assert "llamadas" not in v["dias"][0], v["nombre"]
 
-    def test_the_own_day_carries_its_calls_and_a_typed_value_is_ignored(
+    def test_the_own_day_carries_its_calls_and_a_typed_value_is_refused(
         self, client, db, auth_headers, active_user, cargar
     ):
         _legajo(db, active_user, 4343)
         _llamada(db, 4343, datetime(2026, 12, 8, 15, 0))
         dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
         assert (dia["fecha"], dia["estado"], dia["llamadas"]) == ("2026-12-08", "sin_cargar", 1)
-        r = client.put(DIA.format("2026-12-08"), json={**CUERPO, "llamadas": 99}, headers=auth_headers)
+        assert (
+            client.put(DIA.format("2026-12-08"), json={**CUERPO, "llamadas": 99}, headers=auth_headers).status_code
+            == 422
+        )
+        r = client.put(DIA.format("2026-12-08"), json=CUERPO, headers=auth_headers)
         assert r.status_code == 200, r.text
         assert r.json()["llamadas"] == 1
 
