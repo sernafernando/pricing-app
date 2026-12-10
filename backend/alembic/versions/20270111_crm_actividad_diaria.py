@@ -1,5 +1,6 @@
 """CRM D4a daily activity (D4 CRM PR 2a, handoffs/crm-d4-plan.md §7): Daniela's ACTIVIDAD_DIARIA sheet as the table
-`crm_actividad_diaria` (one row per seller and day, segment CF/CORPO, non-negative counters, observaciones), plus the
+`crm_actividad_diaria` (one row per seller and day, segment CF/CORPO, the manual counters reuniones and emails,
+observaciones; the classified counters are derived, plan §9), plus the
 permissions `crm.cargar_actividad` (VENTAS, ADMIN: load your own days) and `crm.ver_equipo` (ADMIN: every seller's
 days). A new table only; no existing data changes.
 
@@ -18,22 +19,14 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 TABLE = "crm_actividad_diaria"
-CONTADORES = (
-    "contactos_efectivos",
-    "prospectos_nuevos",
-    "cotizaciones",
-    "seguimientos",
-    "reuniones",
-    "nuevos_clientes",
-    "incidentes",
-)
+CONTADORES = ("reuniones", "emails")  # manual only; the classified counters are derived (plan §9)
 # (codigo, nombre, descripcion, categoria, orden, es_critico, roles)
 PERMISOS = (
     (
         "crm.cargar_actividad",
         "Cargar mi actividad diaria",
-        "Completar al cierre de cada jornada la actividad propia: contactos efectivos, prospectos nuevos, "
-        "cotizaciones, seguimientos, reuniones, nuevos clientes, incidentes y observaciones.",
+        "Clasificar las llamadas y conversaciones del día y cargar lo que no se ve solo: reuniones, visitas, "
+        "emails y observaciones.",
         "crm",
         10,
         False,

@@ -33,7 +33,7 @@ class MappedMessage:
     media_size: Optional[int]
 
 
-def _chat_jid(raw: Mapping[str, Any]) -> Optional[str]:
+def chat_jid(raw: Mapping[str, Any]) -> Optional[str]:
     info = (raw.get("_data") or {}).get("Info") or {}
     return info.get("Chat") or raw.get("from")
 
@@ -59,12 +59,12 @@ def chat_identity(jid: str, lid_to_phone: Mapping[str, str]) -> tuple[str, Optio
 
 
 def unresolved_lids(page: Iterable[Mapping[str, Any]], lid_to_phone: Mapping[str, str]) -> set[str]:
-    return {j for j in (_chat_jid(m) for m in page) if j and j.endswith("@lid") and j not in lid_to_phone}
+    return {j for j in (chat_jid(m) for m in page) if j and j.endswith("@lid") and j not in lid_to_phone}
 
 
 def map_message(raw: Mapping[str, Any], lid_to_phone: Mapping[str, str]) -> Optional[MappedMessage]:
     """None when the item lacks an id, a timestamp or a chat (nothing to key it by)."""
-    jid = _chat_jid(raw)
+    jid = chat_jid(raw)
     if not raw.get("id") or not raw.get("timestamp") or not jid:
         return None
     chat_key, peer_phone, is_group = chat_identity(jid, lid_to_phone)

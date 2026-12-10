@@ -22,7 +22,7 @@ from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
 
 MAX_DIAS = 93
-DIAS_CORRECCION = 365  # how far back a day may still be loaded or corrected (ecc2 pre-review: no 1900 rows)
+DIAS_CORRECCION = 7  # rolling window for loading or correcting a past day (owner 10/12)
 CARGADO = "cargado"
 SIN_CARGAR = "sin_cargar"
 
@@ -121,12 +121,12 @@ def leer_dia(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
 
 
 def guardar_dia(db: Session, usuario_id: int, fecha: date, datos: dict[str, Any]) -> dict[str, Any]:
-    """Upsert the user's own day (up to a year back, for corrections); a future date is refused. The audit keeps who
+    """Upsert the user's own day (up to DIAS_CORRECCION days back, for corrections); a future date is refused. The audit keeps who
     changed it last and when."""
     if fecha > hoy():
         raise ActividadError(422, "No se puede cargar actividad de un día futuro")
     if fecha < hoy() - timedelta(days=DIAS_CORRECCION):
-        raise ActividadError(422, "Solo se puede corregir la actividad del último año")
+        raise ActividadError(422, f"Solo se puede corregir la actividad de los últimos {DIAS_CORRECCION} días")
 
     def completar(fila: CrmActividadDiaria) -> CrmActividadDiaria:
         for campo, valor in datos.items():

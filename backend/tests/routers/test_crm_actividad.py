@@ -25,13 +25,8 @@ HOY = date(2026, 12, 9)  # Wednesday
 
 CUERPO = {
     "segmento": "CORPO",
-    "contactos_efectivos": 5,
-    "prospectos_nuevos": 2,
-    "cotizaciones": 3,
-    "seguimientos": 4,
     "reuniones": 1,
-    "nuevos_clientes": 1,
-    "incidentes": 0,
+    "emails": 3,
     "observaciones": "Cliente pidió cotización de notebooks",
 }
 
@@ -102,11 +97,11 @@ class TestCargar:
         assert creado.status_code == 200, creado.text
         assert creado.json() == {**CUERPO, "fecha": "2026-12-07", "estado": "cargado"}
         cambio = client.put(
-            DIA.format("2026-12-07"), json={**CUERPO, "cotizaciones": 7, "observaciones": None}, headers=auth_headers
+            DIA.format("2026-12-07"), json={**CUERPO, "emails": 7, "observaciones": None}, headers=auth_headers
         )
-        assert (cambio.json()["cotizaciones"], cambio.json()["observaciones"]) == (7, None)
+        assert (cambio.json()["emails"], cambio.json()["observaciones"]) == (7, None)
         (fila,) = db.query(CrmActividadDiaria).all()
-        assert (fila.usuario_id, fila.fecha, fila.cotizaciones, fila.actualizado_por) == (
+        assert (fila.usuario_id, fila.fecha, fila.emails, fila.actualizado_por) == (
             active_user.id,
             date(2026, 12, 7),
             7,
@@ -124,7 +119,7 @@ class TestCargar:
         self, client, db, auth_headers, active_user, cargar, monkeypatch
     ):
         # A double click: the other request inserted the day between this one's lookup and its commit.
-        _cargado(db, active_user, date(2026, 12, 4), cotizaciones=1)
+        _cargado(db, active_user, date(2026, 12, 4), emails=1)
         buscar = servicio._fila
         llamadas = []
 
@@ -133,16 +128,26 @@ class TestCargar:
             return None if len(llamadas) == 1 else buscar(*args)
 
         monkeypatch.setattr(servicio, "_fila", tarde)
-        r = client.put(DIA.format("2026-12-04"), json={**CUERPO, "cotizaciones": 9}, headers=auth_headers)
+        r = client.put(DIA.format("2026-12-04"), json={**CUERPO, "emails": 9}, headers=auth_headers)
         assert r.status_code == 200, r.text
-        assert r.json()["cotizaciones"] == 9
+        assert r.json()["emails"] == 9
         (fila,) = db.query(CrmActividadDiaria).all()
-        assert fila.cotizaciones == 9
+        assert fila.emails == 9
 
     def test_counters_left_out_are_zero(self, client, auth_headers, cargar):
         r = client.put(DIA.format("2026-12-08"), json={"segmento": "CF"}, headers=auth_headers)
         assert r.status_code == 200, r.text
-        assert r.json()["contactos_efectivos"] == 0 and r.json()["incidentes"] == 0
+        assert r.json()["reuniones"] == 0 and r.json()["emails"] == 0
+
+    def test_a_typed_classified_counter_is_ignored(self, client, db, auth_headers, cargar):
+        # Rediseño L3 (plan §9): contacts, prospects, quotes, follow-ups, incidents and new customers are derived
+        # from the classified calls and conversations, never typed.
+        cuerpo = {**CUERPO, "cotizaciones": 5, "contactos_efectivos": 2, "nuevos_clientes": 1}
+        r = client.put(DIA.format("2026-12-08"), json=cuerpo, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json() == {**CUERPO, "fecha": "2026-12-08", "estado": "cargado"}
+        (fila,) = db.query(CrmActividadDiaria).all()
+        assert not hasattr(fila, "cotizaciones")
 
     def test_today_loads_a_future_date_is_422(self, client, db, auth_headers, cargar):
         assert client.put(DIA.format("2026-12-09"), json=CUERPO, headers=auth_headers).status_code == 200
@@ -150,23 +155,24 @@ class TestCargar:
         assert r.status_code == 422
         assert db.query(CrmActividadDiaria).count() == 1
 
-    def test_corrections_go_back_a_year_at_most(self, client, db, auth_headers, cargar):
-        # ecc2 pre-review: "any past date" let 1900-01-01 in. A year back covers late corrections.
-        assert client.put(DIA.format("2025-12-09"), json=CUERPO, headers=auth_headers).status_code == 200
-        r = client.put(DIA.format("2025-12-08"), json=CUERPO, headers=auth_headers)
+    def test_corrections_go_back_a_rolling_seven_days_at_most(self, client, db, auth_headers, cargar):
+        # Owner 10/12: corrections are allowed for a rolling 7 days (today is 2026-12-09).
+        assert client.put(DIA.format("2026-12-02"), json=CUERPO, headers=auth_headers).status_code == 200
+        r = client.put(DIA.format("2026-12-01"), json=CUERPO, headers=auth_headers)
         assert r.status_code == 422
+        assert "últimos 7 días" in r.text
         assert db.query(CrmActividadDiaria).count() == 1
 
     @pytest.mark.parametrize(
         "cambio",
         [
             {"reuniones": -1},
-            {"incidentes": -3},
+            {"emails": -3},
             {"segmento": "PYME"},
             {"segmento": None},
             # ecc2 pre-review: past INTEGER a 500 from Postgres; a realistic cap answers 422 first.
-            {"contactos_efectivos": 10_001},
-            {"cotizaciones": 9_999_999_999},
+            {"reuniones": 10_001},
+            {"emails": 9_999_999_999},
             {"observaciones": "x" * 2001},
         ],
     )
@@ -178,14 +184,14 @@ class TestCargar:
 
 class TestDia:
     def test_own_day_loaded_or_sin_cargar(self, client, db, auth_headers, active_user, admin_user, cargar):
-        _cargado(db, admin_user, date(2026, 12, 7), cotizaciones=9)
+        _cargado(db, admin_user, date(2026, 12, 7), emails=9)
         assert client.get(DIA.format("2026-12-07"), headers=auth_headers).json() == {
             "fecha": "2026-12-07",
             "estado": "sin_cargar",
         }
-        _cargado(db, active_user, date(2026, 12, 7), cotizaciones=2)
+        _cargado(db, active_user, date(2026, 12, 7), emails=2)
         propio = client.get(DIA.format("2026-12-07"), headers=auth_headers).json()
-        assert (propio["estado"], propio["cotizaciones"], propio["segmento"]) == ("cargado", 2, "CF")
+        assert (propio["estado"], propio["emails"], propio["segmento"]) == ("cargado", 2, "CF")
 
 
 class TestListado:
@@ -217,7 +223,7 @@ class TestListado:
         dos = _usuario(db, rol_ventas, "Vendedor Dos", sm_id=6)
         _usuario(db, rol_ventas, "Vendedor Baja", sm_id=7, activo=False)
         _usuario(db, rol_ventas, "Sin Vendedor", sm_id=None)
-        _cargado(db, uno, date(2026, 12, 8), cotizaciones=4)
+        _cargado(db, uno, date(2026, 12, 8), emails=4)
         _cargado(db, admin_user, date(2026, 12, 7))
         r = client.get(LISTA, params={"desde": "2026-12-07", "hasta": "2026-12-09"}, headers=admin_auth_headers)
         assert r.status_code == 200, r.text
@@ -236,7 +242,7 @@ class TestListado:
         ] == [uno.id]
 
     def test_weekend_days_appear_only_when_loaded(self, client, db, auth_headers, active_user, cargar):
-        _cargado(db, active_user, date(2026, 12, 5), seguimientos=1)  # Saturday
+        _cargado(db, active_user, date(2026, 12, 5), emails=1)  # Saturday
         r = client.get(LISTA, params={"desde": "2026-12-04", "hasta": "2026-12-07"}, headers=auth_headers)
         (vendedor,) = r.json()["vendedores"]
         assert _dias(vendedor) == [

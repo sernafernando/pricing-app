@@ -61,14 +61,22 @@ def test_a_race_while_freeing_the_previous_holders_extension_is_a_409_not_a_500(
     previo, nuevo = legajo("71", 4343), legajo("72")
     db.flush()
 
-    def carrera() -> None:
-        raise IntegrityError("UPDATE rrhh_empleados", {}, Exception("ix_rrhh_empleados_anura_cuenta_id"))
+    real = db.flush
+    fallidos = []
+
+    def carrera(*args, **kwargs) -> None:
+        # Only the flush that writes the previous holder's release collides; any other flush (autoflush) runs.
+        if previo in db.dirty and previo.anura_cuenta_id is None:
+            fallidos.append(nuevo.anura_cuenta_id)
+            raise IntegrityError("UPDATE rrhh_empleados", {}, Exception("ix_rrhh_empleados_anura_cuenta_id"))
+        real(*args, **kwargs)
 
     monkeypatch.setattr(db, "flush", carrera)
     with pytest.raises(rrhh_unificacion.UnificacionError) as error:
         rrhh_unificacion.guardar(db, nuevo.id, None, [], 4343, True, admin_user)
-    assert error.value.status == 409
-    assert previo.legajo == "71"
+    assert (error.value.status, str(error.value)) == (409, rrhh_unificacion.CONCURRENTE)
+    # It failed at the release, before the new legajo took the extension.
+    assert fallidos == [None]
 
 
 def test_aplicar_refuses_an_unknown_seller(db, active_user, admin_user, vendedor):

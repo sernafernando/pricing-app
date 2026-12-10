@@ -33,13 +33,8 @@ class ActividadCargar(BaseModel):
     """One day of a seller's activity; counters left out are 0."""
 
     segmento: Segmento
-    contactos_efectivos: Contador = 0
-    prospectos_nuevos: Contador = 0
-    cotizaciones: Contador = 0
-    seguimientos: Contador = 0
     reuniones: Contador = 0
-    nuevos_clientes: Contador = 0
-    incidentes: Contador = 0
+    emails: Contador = 0
     observaciones: Optional[str] = Field(None, max_length=LARGO_OBSERVACIONES)
 
 
@@ -49,13 +44,8 @@ class DiaActividad(BaseModel):
     fecha: date
     estado: Literal["cargado", "sin_cargar"]
     segmento: Optional[Segmento] = None
-    contactos_efectivos: Optional[int] = None
-    prospectos_nuevos: Optional[int] = None
-    cotizaciones: Optional[int] = None
-    seguimientos: Optional[int] = None
     reuniones: Optional[int] = None
-    nuevos_clientes: Optional[int] = None
-    incidentes: Optional[int] = None
+    emails: Optional[int] = None
     observaciones: Optional[str] = None
     # Never typed: the day's Anura calls of the seller's extension (legajo); absent when the seller has none.
     llamadas: Optional[int] = None
@@ -116,7 +106,7 @@ def cargar_actividad(
     user: Usuario = Depends(require_permiso(PERMISO_CARGAR)),
     db: Session = Depends(get_db),
 ) -> DiaActividad:
-    """Load or correct your own day (any past date; a future one is a 422). Answers the saved day."""
+    """Load or correct your own day (up to 7 days back; an older or future date is a 422). Answers the saved day."""
     try:
         return DiaActividad.model_validate(servicio.guardar_dia(db, user.id, fecha, datos.model_dump()))
     except servicio.ActividadError as error:

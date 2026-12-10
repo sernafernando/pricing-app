@@ -1,0 +1,133 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { CheckSquare, ClipboardList, MessageCircle } from 'lucide-react';
+import api from '../services/api';
+import { usePermisos } from '../contexts/PermisosContext';
+import { SCREENS } from '../registry/screenCatalog';
+import styles from './Inicio.module.css';
+
+const ZONA = 'America/Argentina/Buenos_Aires';
+// YYYY-MM-DD of an instant in Buenos Aires (en-CA formats dates that way).
+const diaLocal = (fecha) => new Intl.DateTimeFormat('en-CA', { timeZone: ZONA }).format(fecha);
+// Saturday or Sunday for a YYYY-MM-DD calendar day (read at UTC noon, so no zone can move it to another day).
+const esFinDeSemana = (dia) => [0, 6].includes(new Date(`${dia}T12:00:00Z`).getUTCDay());
+
+/**
+ * Reads one part: `null` while loading, `{datos}` when it answered, `{fallo: true}` on a server or network failure, and
+ * `{oculto: true}` when the API refuses or does not exist yet (any 4xx: not deployed, no permission, no Odoo key).
+ */
+function useParte(pedir, activa) {
+  const [estado, setEstado] = useState(null);
+  useEffect(() => {
+    if (!activa) return undefined;
+    let vigente = true;
+    pedir()
+      .then(({ data }) => vigente && setEstado({ datos: data }))
+      .catch((e) => {
+        if (!vigente) return;
+        const status = e?.response?.status;
+        setEstado(status >= 400 && status < 500 ? { oculto: true } : { fallo: true });
+      });
+    return () => {
+      vigente = false;
+    };
+    // The request is fixed for the page's life.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activa]);
+  return estado;
+}
+
+function Parte({ titulo, icono, estado, children }) {
+  if (!estado || estado.oculto) return null;
+  const Icono = icono;
+  return (
+    <section className={styles.parte} aria-label={titulo}>
+      <h2 className={styles.titulo}>
+        <Icono size={16} aria-hidden="true" /> {titulo}
+      </h2>
+      {estado.fallo ? <p className={styles.nota}>No se pudo leer. Probá de nuevo en un rato.</p> : children(estado.datos)}
+    </section>
+  );
+}
+
+function Pendiente({ to, cantidad, texto }) {
+  return (
+    <Link to={to} className={styles.pendiente}>
+      <span className={styles.cantidad}>{cantidad}</span> {texto}
+    </Link>
+  );
+}
+
+/**
+ * Inicio → Mis pendientes: what waits on the user today, each a count that opens its screen. A part shows only with
+ * its permission and its screen in this build; its API decides the rest (see `useParte`), so parts whose backend is
+ * not deployed yet stay hidden without errors.
+ */
+export default function Inicio() {
+  const { tienePermiso } = usePermisos();
+  const hay = (path, permiso) => tienePermiso(permiso) && SCREENS.some((s) => s.path === path);
+  const conWhatsapp = hay('/whatsapp', 'whatsapp.ver');
+  const conTareas = hay('/tareas', 'odoo.calendario_tareas');
+  // `hoy` is read once: a tab left open past midnight keeps the day it opened on until it is reloaded.
+  const [hoy] = useState(() => diaLocal(new Date()));
+  // Actividad diaria is loaded Monday to Friday; on a Buenos Aires weekend there is nothing to nag about.
+  const conActividad = hay('/crm/actividad', 'crm.cargar_actividad') && !esFinDeSemana(hoy);
+
+  const whatsapp = useParte(() => api.get('/whatsapp/chats', { params: { limit: 1 } }), conWhatsapp);
+  const tareas = useParte(() => api.get('/odoo/tareas/mias'), conTareas);
+  const actividad = useParte(() => api.get(`/crm/actividad/${hoy}`), conActividad);
+
+  return (
+    <div className={styles.pagina}>
+      <header>
+        <h1 className={styles.encabezado}>Mis pendientes</h1>
+        <p className={styles.nota}>Lo que te espera hoy. Tocá cada número para ir a resolverlo.</p>
+      </header>
+      {!conWhatsapp && !conTareas && !conActividad ? (
+        <p className={styles.nota}>No hay pendientes para mostrarte con tus permisos.</p>
+      ) : (
+        <div className={styles.partes}>
+          <Parte titulo="WhatsApp" icono={MessageCircle} estado={whatsapp}>
+            {({ conteos }) => {
+              // The inbox counts every chat the user reads (every line with ver_todas_lineas), not only his own, and
+              // over all lines: the inbox opens on all lines too, so the link lands on the same number.
+              const n = conteos.sin_responder;
+              if (n === 0) return <p className={styles.nota}>Ningún chat sin responder</p>;
+              return (
+                <Pendiente
+                  to="/whatsapp?filtro=sin_responder"
+                  cantidad={n}
+                  texto={`${n === 1 ? 'chat' : 'chats'} sin responder en las líneas que leés`}
+                />
+              );
+            }}
+          </Parte>
+          <Parte titulo="Tareas de Odoo" icono={CheckSquare} estado={tareas}>
+            {(lista) => {
+              const vencidas = lista.filter((t) => t.vencida).length;
+              const paraHoy = lista.filter((t) => !t.vencida && t.vence && diaLocal(new Date(t.vence)) === hoy).length;
+              if (vencidas === 0 && paraHoy === 0) return <p className={styles.nota}>Nada vencido ni para hoy</p>;
+              return (
+                <div className={styles.lista}>
+                  {vencidas > 0 && <Pendiente to="/tareas" cantidad={vencidas} texto={vencidas === 1 ? 'vencida' : 'vencidas'} />}
+                  {paraHoy > 0 && <Pendiente to="/tareas" cantidad={paraHoy} texto="para hoy" />}
+                </div>
+              );
+            }}
+          </Parte>
+          <Parte titulo="Actividad diaria" icono={ClipboardList} estado={actividad}>
+            {(dia) =>
+              dia.estado === 'sin_cargar' ? (
+                <Link to="/crm/actividad" className={styles.pendiente}>
+                  Hoy sin cargar
+                </Link>
+              ) : (
+                <p className={styles.nota}>Hoy ya está cargada</p>
+              )
+            }
+          </Parte>
+        </div>
+      )}
+    </div>
+  );
+}
