@@ -41,6 +41,12 @@ window.addEventListener('message', (event) => {
 const CAPTURE_TIMEOUT_MS = 20000;
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // A sellers list the panel could not read: its diagnostic goes to the page, which logs it in the backend (#2411).
+  if (sender.id === chrome.runtime.id && msg?.type === 'ml-catalog-parse-failed') {
+    window.postMessage({ type: 'ml-catalog-parse-failed', diagnostic: msg.diagnostic }, window.location.origin);
+    sendResponse({ ok: true });
+    return;
+  }
   if (sender.id !== chrome.runtime.id || msg?.type !== 'ml-catalog-capture') return;
   relayCapture(msg.catalogId, msg.competitors).then(sendResponse);
   return true; // answered asynchronously

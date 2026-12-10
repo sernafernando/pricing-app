@@ -1,0 +1,77 @@
+"""The WAHA key Pricing uses is an admin key, so every request to WAHA goes through one allowlist (owner, W1): the
+GET paths the read client uses plus `POST /api/sendText`. Anything else is refused before any network I/O.
+`WahaClient` stays read-only: it has no way to POST."""
+
+from __future__ import annotations
+
+import inspect
+
+import httpx
+import pytest
+
+from app.services.whatsapp import waha_client
+from app.services.whatsapp.waha_client import WahaBloqueado, WahaClient
+from app.services.whatsapp.waha_sender import WahaSender
+
+
+def _transporte(pedidos):
+    def responder(request: httpx.Request) -> httpx.Response:
+        pedidos.append((request.method, request.url.path))
+        if request.method == "POST":
+            return httpx.Response(201, json={"id": "true_1@c.us_X"})
+        return httpx.Response(200, json=[])
+
+    return httpx.MockTransport(responder)
+
+
+@pytest.mark.parametrize(
+    "metodo,ruta",
+    [
+        ("POST", "/api/sessions/Ventas_General/stop"),
+        ("POST", "/api/sessions/Ventas_General/logout"),
+        ("DELETE", "/api/sessions/Ventas_General"),
+        ("POST", "/api/sessions"),
+        ("PUT", "/api/sessions/Ventas_General"),
+        ("POST", "/api/server/stop"),
+        ("GET", "/api/sessions"),
+        ("GET", "/api/sessions/Ventas_General/me"),
+        ("PATCH", "/api/sessions/Ventas_General"),
+        ("POST", "/api/sessions/Ventas_General/start"),
+        ("POST", "/api/sessions/Ventas_General/restart"),
+        ("GET", "/api/server/environment"),
+        ("POST", "/api/sendImage"),
+        ("POST", "/api/Ventas_General/chats/all/messages"),
+        ("GET", "/api/files/../server/stop"),
+    ],
+)
+def test_requests_outside_the_allowlist_never_leave(metodo, ruta):
+    pedidos = []
+    for cliente in (
+        WahaClient("http://waha.test", "clave", transport=_transporte(pedidos)),
+        WahaSender("http://waha.test", "clave", transport=_transporte(pedidos)),
+    ):
+        with pytest.raises(WahaBloqueado):
+            cliente._http.request(metodo, ruta)
+    assert pedidos == []
+
+
+def test_allowlisted_calls_still_go_through():
+    pedidos = []
+    cliente = WahaClient("http://waha.test", "clave", transport=_transporte(pedidos))
+    cliente.messages_page("Ventas_General", since=None, limit=10, offset=0)
+    cliente.lids("Ventas_General")
+    cliente.contacts("Ventas_General")
+    cliente._http.get("/api/Ventas_General/chats/5491100000001%40c.us/messages/true_X")
+    cliente._http.get("/api/files/Ventas_General/archivo.jpeg")
+    sender = WahaSender("http://waha.test", "clave", transport=_transporte(pedidos))
+    sender.session_status("Ventas_General")
+    sender.send_text("Ventas_General", "5491100000001@c.us", "Hola")
+    assert [m for m, _ in pedidos] == ["GET"] * 6 + ["POST"]
+    assert pedidos[-2] == ("GET", "/api/sessions/Ventas_General")
+    assert pedidos[-1] == ("POST", "/api/sendText")
+
+
+def test_the_read_client_has_no_way_to_post():
+    fuente = inspect.getsource(waha_client.WahaClient)
+    assert ".post(" not in fuente and '"POST"' not in fuente
+    assert not any(hasattr(WahaClient, n) for n in ("send_text", "post", "_post", "send"))

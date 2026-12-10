@@ -57,7 +57,8 @@ def _make_producto(item_id: int, marca: str = "Epson") -> ProductoERP:
 
 
 def _current_user() -> SimpleNamespace:
-    return SimpleNamespace(id=1)
+    # PermisosService reads `es_superadmin` and the cache `get_current_user` preloads.
+    return SimpleNamespace(id=1, es_superadmin=False, _permisos_cache=set())
 
 
 class TestConPxqAbsentIsNoOp:

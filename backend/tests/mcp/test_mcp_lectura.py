@@ -889,3 +889,12 @@ def test_rrhh_mobile_status_only_reads_the_connected_users_employee(
     for key, value in (("empleado_id", other.id), ("usuario_id", active_user.id)):
         denied = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {**args, "argumentos": {key: value}})
         assert denied["isError"] is True and "Argumentos inválidos" in tool_text(denied)
+
+
+def test_whatsapp_chats_are_never_read_by_the_mcp():
+    """Chats are personal data and some are familiar (handoffs/whatsapp-familiar-plan.md #27): every /api/whatsapp GET
+    is excluded with a reason, none is a generic-reader entry, and the module is no longer pending."""
+    whatsapp = {p for p in GETS if p.startswith("/api/whatsapp/")}
+    assert whatsapp and not any(_pendiente(p) for p in whatsapp)
+    assert whatsapp <= set(tools.EXCLUDED_ROUTES), sorted(whatsapp - set(tools.EXCLUDED_ROUTES))
+    assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith("/api/whatsapp")]
