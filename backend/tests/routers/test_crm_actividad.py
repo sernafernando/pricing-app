@@ -147,11 +147,12 @@ class TestCargar:
         assert r.status_code == 422
         assert db.query(CrmActividadDiaria).count() == 1
 
-    def test_corrections_go_back_a_year_at_most(self, client, db, auth_headers, cargar):
-        # ecc2 pre-review: "any past date" let 1900-01-01 in. A year back covers late corrections.
-        assert client.put(DIA.format("2025-12-09"), json=CUERPO, headers=auth_headers).status_code == 200
-        r = client.put(DIA.format("2025-12-08"), json=CUERPO, headers=auth_headers)
+    def test_corrections_go_back_a_rolling_seven_days_at_most(self, client, db, auth_headers, cargar):
+        # Owner 10/12: corrections are allowed for a rolling 7 days (today is 2026-12-09).
+        assert client.put(DIA.format("2026-12-02"), json=CUERPO, headers=auth_headers).status_code == 200
+        r = client.put(DIA.format("2026-12-01"), json=CUERPO, headers=auth_headers)
         assert r.status_code == 422
+        assert "últimos 7 días" in r.text
         assert db.query(CrmActividadDiaria).count() == 1
 
     @pytest.mark.parametrize(
