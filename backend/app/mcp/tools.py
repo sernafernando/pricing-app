@@ -121,6 +121,9 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
+    "/api/whatsapp/chats/{chat_id}/productos": (
+        "WhatsApp chats and numbers: personal data, familiar chats only for the line's owner"
+    ),
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
