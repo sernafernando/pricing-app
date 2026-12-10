@@ -7,6 +7,9 @@
 /** Costo D = Precio Costo × 1,065, the backend's COSTO_D_FACTOR (ventas_fuera_pdf/ventas.py); change both together. */
 export const COSTO_D_FACTOR = 1.065;
 
+/** The TN shipping items (backend `ventas.ENVIOS`): their cost is the carrier's charge, taken as is, never × Costo D. */
+export const ITEMS_ENVIO = [460, 2953];
+
 export const PAGE_SIZE = 50;
 
 /** Why a line has no product, as the listado and /sin-producto/resumen name it. */
@@ -96,6 +99,7 @@ export function lineaParaModalCosto(linea, operacion) {
   const precio = Number(linea.precio) || 0;
   const sinCosto = linea.precio_costo === null || linea.precio_costo === undefined;
   const precioCosto = Number(linea.precio_costo) || 0;
+  const envio = ITEMS_ENVIO.includes(linea.item_id);
   return {
     codigo_item: linea.codigo,
     fecha: operacion.fecha,
@@ -104,8 +108,31 @@ export function lineaParaModalCosto(linea, operacion) {
     precio_unitario_sin_iva: precio / divisor,
     precio_final_sin_iva: precio,
     costo_unitario: sinCosto ? null : precioCosto / divisor,
-    costo_pesos_sin_iva: sinCosto ? null : Math.round(precioCosto * COSTO_D_FACTOR * 100) / 100,
+    costo_pesos_sin_iva: sinCosto ? null : Math.round(precioCosto * (envio ? 1 : COSTO_D_FACTOR) * 100) / 100,
+    // The modal's preview then shows the cost as is, without Costo D.
+    sin_costo_d: envio,
   };
+}
+
+/**
+ * Where a Tienda Nube shipping line's cost comes from (`fuente_costo_envio` of the list, computed at read time): the
+ * carrier's real charge or an estimate from earlier shipments; `pendiente` when the stored cost is not today's.
+ */
+export const FUENTES_COSTO_ENVIO = {
+  real_flex: 'costo real (etiqueta Flex)',
+  real_enviopack: 'costo real (cargo EnvioPack)',
+  estimado_cp: 'costo estimado (envíos previos al mismo código postal)',
+  estimado_cordon: 'costo estimado (envíos previos al mismo cordón)',
+  estimado_localidad: 'costo estimado (envíos previos a la misma localidad)',
+  pendiente: 'el costo guardado no es el actual, falta recalcularlo',
+  manual: 'costo cargado a mano, es el de todo el envío',
+};
+
+/** The cost cell's tooltip: the shipping cost's source on a shipping line, else the PDF's Precio Costo (`formato`). */
+export function tituloCosto(linea, formato) {
+  const fuente = FUENTES_COSTO_ENVIO[linea.fuente_costo_envio];
+  if (fuente) return `Envío: ${fuente}`;
+  return linea.precio_costo_pdf != null ? `Precio Costo del PDF: ${formato(linea.precio_costo_pdf)}` : undefined;
 }
 
 /** Why a line's sell out is pending (`sell_out_pendiente`): a percentage campaign waits for its cost. */

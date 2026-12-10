@@ -23,9 +23,11 @@ CONOCIDOS = {
     "services/anura/contacto_cliente.py",
     "services/whatsapp/envios.py",
     "services/whatsapp/reconcile.py",
+    "services/whatsapp/webhook.py",  # the ingest
     "services/whatsapp_accesos.py",
     "services/whatsapp_bandeja.py",
     "services/whatsapp_lineas.py",
+    "services/whatsapp_productos.py",  # only after the router's visible() check on the chat
     "services/whatsapp_vinculos.py",
 }
 

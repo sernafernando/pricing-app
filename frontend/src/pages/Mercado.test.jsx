@@ -34,6 +34,19 @@ beforeEach(() => {
 });
 
 describe('Mercado', () => {
+  it('opens with the search a product link brings (?titulo&marca&categoria), without asking until Buscar', () => {
+    window.history.pushState({}, '', '/mercado?titulo=hex+s&marca=MIKROTIK&categoria=MLA430901');
+    try {
+      render(<Mercado />);
+      expect(screen.getByLabelText(/título/i)).toHaveValue('hex s');
+      expect(screen.getByLabelText(/marca/i)).toHaveValue('MIKROTIK');
+      expect(screen.getByLabelText(/categoría/i)).toHaveValue('MLA430901');
+      expect(nubimetricsAPI.mercado).not.toHaveBeenCalled();
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
   it('searches title + brand and shows the model summary and the listings, labeled approximate', async () => {
     nubimetricsAPI.mercado.mockResolvedValue({ data: MERCADO_HEX_S });
     const user = userEvent.setup();

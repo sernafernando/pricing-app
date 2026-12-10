@@ -30,6 +30,10 @@ def _modelo(modelo: str, unidades: int, gtins: list[str]) -> dict:
         "precio_max": 120.0,
         "precio_mediana": 110.0,
         "gtins": gtins,
+        # The hEX S is ours (the endpoint reads our products by EAN/model); the rest we do not sell.
+        "nuestro": {"item_id": 455, "codigo": "691044647308", "descripcion": "ROUTER MIKROTIK HEX S"}
+        if modelo == "E60IUGSHEXS2025"
+        else None,
     }
 
 
@@ -109,6 +113,14 @@ def test_mercado_buscar_answers_the_window_and_the_top_models_and_listings_as_ap
     assert len(r["modelos"]) == 15 and r["modelos"][0]["modelo"] == "E60IUGSHEXS2025"
     assert len(r["publicaciones"]) == 15 and r["publicaciones"][0]["unidades"] == 27
     assert r["obtenido_en"] == "2026-12-09T12:00:00Z"
+
+
+def test_mercado_buscar_says_which_models_we_sell_and_its_description_tells_the_model_so(endpoint):
+    r = _run("mercado_buscar", {"titulo": "hex s"})
+    assert r["modelos"][0]["nuestro"]["item_id"] == 455
+    assert r["modelos"][1]["nuestro"] is None
+    descripcion = CATALOG["mercado_buscar"].spec.description
+    assert "`nuestro`" in descripcion and "do not sell" in descripcion
 
 
 @pytest.mark.parametrize(
