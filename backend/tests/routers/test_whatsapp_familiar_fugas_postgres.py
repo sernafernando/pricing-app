@@ -439,6 +439,8 @@ _LECTORES = {
     "app/services/whatsapp_productos.py",
     "app/services/whatsapp/reconcile.py",
     "app/services/whatsapp_vinculos.py",
+    # the lines screen (F3): marks a chat only after `visible`; pre-load and audit read chat ids, never content
+    "app/services/whatsapp_lineas.py",
     # the WAHA webhook: ingest only (a LID's stored phone, an ack), it answers nobody with chat data
     "app/services/whatsapp/webhook.py",
 }
