@@ -256,11 +256,22 @@ def _con_asistentes(
     db: Session, cliente: OdooCliente, eventos: list[dict], vinculo: Sequence[str]
 ) -> list[EventoCalendarioOut]:
     """Reads every attendee row of `eventos` in ONE extra call and maps the rows."""
+    return filas_evento(db, cliente.uid, eventos, _asistentes(cliente, eventos), vinculo, cliente.partner_id)
+
+
+def _asistentes(cliente: OdooCliente, eventos: list[dict]) -> list[dict]:
+    """The attendee rows (`partner_id`, `state`) of `eventos`, in one call."""
     ids = sorted({a for e in eventos for a in (e.get("attendee_ids") or [])})
-    asistentes = (
-        cliente.call(ASISTENTE, "search_read", [("id", "in", ids)], fields=["partner_id", "state"]) if ids else []
-    )
-    return filas_evento(db, cliente.uid, eventos, asistentes or [], vinculo, cliente.partner_id)
+    if not ids:
+        return []
+    return cliente.call(ASISTENTE, "search_read", [("id", "in", ids)], fields=["partner_id", "state"]) or []
+
+
+def _fuera_de_pricing(db: Session, asistentes: list[dict]) -> list[int]:
+    """The attendees' partners with no Pricing user: the API cannot name them, so a new list keeps them."""
+    partners = list(dict.fromkeys(p for p in (_id_m2o(a.get("partner_id")) for a in asistentes) if p is not None))
+    de_pricing = usuarios_de_partners(db, partners)
+    return [p for p in partners if p not in de_pricing]
 
 
 def _leer_odoo(cliente: OdooCliente, evento_id: int, vinculo: Sequence[str]) -> dict:
@@ -356,14 +367,15 @@ def editar_evento(
     datos: EventoCalendarioEditar,
     mio_id: Optional[int] = None,
 ) -> EventoCalendarioOut:
-    """Writes only the fields that were sent; a new `invitados` list replaces the attendees (the person stays, and so
-    does the organizer when an attendee sends it). With `mio_id` (no team view) someone else's event is missing before
+    """Writes only the fields that were sent; a new `invitados` list replaces the Pricing attendees (the person stays,
+    so does the organizer when an attendee sends it, and so do the guests outside Pricing, whom the API cannot name). With `mio_id` (no team view) someone else's event is missing before
     anything is written. Changing `invitados_editan` is the organizer's alone; any other change, the attendee list
     included, needs `puede_editar` (the organizer, or an attendee when the organizer allowed it), else
     `SoloOrganizador`. Pricing enforces this itself: Odoo keeps its native rules (owner 10/12)."""
     cambios = datos.model_dump(exclude_unset=True)
     evento = _leer_odoo(cliente, evento_id, ())
-    fila = _con_asistentes(db, cliente, [evento], ())[0]
+    asistentes = _asistentes(cliente, [evento])
+    fila = filas_evento(db, cliente.uid, [evento], asistentes, (), cliente.partner_id)[0]
     _exigir_mio(fila, mio_id)
     if "invitados_editan" in cambios and not fila.puede_borrar:
         raise SoloOrganizador("Solo el organizador elige si los invitados pueden editar el evento.")
@@ -376,6 +388,7 @@ def editar_evento(
         organizador = None if fila.puede_borrar else _partner_organizador(cliente, _id_m2o(evento.get("user_id")))
         if organizador is not None and organizador not in partners:
             partners.append(organizador)
+        partners += [p for p in _fuera_de_pricing(db, asistentes) if p not in partners]
     valores = valores_evento(cambios, partners)
     if valores:
         cliente.call(EVENTO, "write", [evento_id], valores, context=SIN_MAILS)
