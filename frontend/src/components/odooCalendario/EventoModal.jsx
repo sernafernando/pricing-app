@@ -46,7 +46,7 @@ const mismoMomento = (a, b, todoElDia) => (todoElDia ? a.slice(0, 10) === b.slic
 /**
  * Create, edit or delete an Odoo event (study §8.3). New: POST with every field. Edit: PATCH with only what changed,
  * so guests outside Pricing (no user to map) are never dropped. Someone else's event (`puede_editar` false) opens
- * read-only. Delete asks first. Odoo's refusals stay in the form with their reason.
+ * read-only. Only the organizer (`puede_borrar`) gets Eliminar, and it asks first. Odoo's refusals stay in the form with their reason.
  */
 export default function EventoModal({ evento, inicial, personas, onCerrar, onGuardado, onEliminado }) {
   const id = useId();
@@ -148,7 +148,7 @@ export default function EventoModal({ evento, inicial, personas, onCerrar, onGua
     </div>
   ) : (
     <div className={styles.pie}>
-      {!nuevo && (
+      {!nuevo && evento.puede_borrar && (
         <button type="button" className="btn-tesla outline-subtle-danger" onClick={() => setConfirmarBorrado(true)} disabled={guardando}>
           Eliminar
         </button>

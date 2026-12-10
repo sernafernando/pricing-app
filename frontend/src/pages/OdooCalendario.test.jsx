@@ -43,6 +43,7 @@ const evento = (extra) => ({
   cust_id: null,
   ref: null,
   puede_editar: true,
+  puede_borrar: true,
   ...extra,
 });
 // Wednesday 9/12 10:00-11:30 in Buenos Aires.
@@ -66,6 +67,7 @@ const INVENTARIO = evento({
   todo_el_dia: true,
   organizador: { usuario_id: 7, nombre: 'Carla Méndez' },
   puede_editar: false,
+  puede_borrar: false,
 });
 
 let eventos;
@@ -234,6 +236,27 @@ describe('OdooCalendario', () => {
     expect(within(modal).getByLabelText('Nombre')).toHaveAttribute('readonly');
     expect(within(modal).queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument();
     expect(within(modal).queryByRole('button', { name: 'Eliminar' })).not.toBeInTheDocument();
+  });
+
+  it('an attendee the organizer lets edit does not get Eliminar (only the organizer deletes)', async () => {
+    eventos = [{ ...VISITA, organizador: { usuario_id: 7, nombre: 'Carla Méndez' }, puede_borrar: false }];
+    const user = await abrir();
+    await user.click(await screen.findByRole('button', { name: /Visita Quiroga, 10:00/ }));
+    const modal = await dialogo('Editar evento');
+    expect(within(modal).getByRole('button', { name: 'Guardar' })).toBeInTheDocument();
+    expect(within(modal).queryByRole('button', { name: 'Eliminar' })).not.toBeInTheDocument();
+  });
+
+  it('shows both a read error and an event that could not be opened', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+      if (url === '/odoo/calendario/eventos') return Promise.reject(falla(503, 'Odoo no responde.'));
+      return Promise.reject(falla(404, 'No existe.'));
+    });
+    await abrir('fecha=2026-12-09&vista=semana&evento=99');
+    const alerta = await screen.findByRole('alert');
+    await waitFor(() => expect(alerta).toHaveTextContent('Odoo no responde.'));
+    await waitFor(() => expect(alerta).toHaveTextContent('No se pudo abrir el evento: No existe.'));
   });
 
   it('deletes after confirming', async () => {

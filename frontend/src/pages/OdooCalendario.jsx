@@ -196,9 +196,13 @@ export default function OdooCalendario() {
         </button>
       </div>
       {(error || aviso) && (
-        <p className={styles.error} role="alert">
-          {error || aviso}
-        </p>
+        <div role="alert">
+          {[error, aviso].filter(Boolean).map((mensaje) => (
+            <p key={mensaje} className={styles.error}>
+              {mensaje}
+            </p>
+          ))}
+        </div>
       )}
       <DndContext sensors={sensors} onDragEnd={alSoltar}>
         {vista === 'mes' ? (

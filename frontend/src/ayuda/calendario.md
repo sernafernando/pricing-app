@@ -15,7 +15,9 @@ Muestra tu calendario de Odoo dentro de Pricing: reuniones, visitas y llamadas. 
 3. En el formulario completá **Nombre**, el **Día** y el horario (**Desde** y **Hasta**), o tildá **Todo el día** y elegí **Desde el día** y **Hasta el día**. Podés invitar a otras personas, poner **Ubicación** y **Descripción**, y marcarlo **Privado**. Después tocá **Guardar**.
 4. Para cambiar un evento hacé clic sobre él, modificá lo que quieras y tocá **Guardar**. Solo se manda lo que cambiaste.
 5. Para moverlo, arrastralo a otro día o a otro horario. La duración no cambia.
-6. Para borrarlo, abrilo, tocá **Eliminar** y confirmá con **Sí, eliminar**. Se borra para todos los invitados.
+6. Para borrarlo, abrilo, tocá **Eliminar** y confirmá con **Sí, eliminar**. Se borra para todos los invitados. Solo quien organiza el evento puede borrarlo.
+
+Si cambiás los invitados, los que no usan Pricing (por ejemplo, un proveedor invitado desde Odoo) siguen invitados.
 
 La dirección de la página guarda la vista y el día, así que podés compartir el enlace.
 
