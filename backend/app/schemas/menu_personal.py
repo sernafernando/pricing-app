@@ -41,6 +41,7 @@ RUTAS_SIDEBAR: frozenset[str] = frozenset(
         "/traza",
         "/seguimiento-envios",
         "/cumpleanos",
+        "/inicio",
         "/rma",
         "/control-deposito",
         "/claims",

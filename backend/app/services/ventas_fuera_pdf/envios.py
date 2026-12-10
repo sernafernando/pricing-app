@@ -46,30 +46,34 @@ logger = logging.getLogger(__name__)
 ENVIO_TIENDA_NUBE = 2953
 # `fuentes`: the line's stored cost is not the resolver's today (recompute with `recostear --envios`).
 FUENTE_PENDIENTE = "pendiente"
+# `fuentes`: nobody knows the shipment's cost yet (stored 0 and the resolver has none either).
+FUENTE_DESCONOCIDO = "desconocido"
 # `fuentes`: the shipment is costed by hand on this line (a manual cost), so no other shipping line carries it.
 FUENTE_MANUAL = "manual"
 
 
 def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int, Optional[str]]:
-    """Read time, for the list's tooltip: `{linea_id: fuente}` of the shipping lines among `lineas` that carry their
-    document's shipment cost: `FUENTE_MANUAL` on a line with a manual cost (its document's other shipping lines carry
-    nothing), else the resolver's source (real / estimado) when the stored cost is today's, or `FUENTE_PENDIENTE`
-    when it differs. A line without cost (0), not carrying the shipment, or whose cost the resolver no longer finds
-    (`costear_envios` keeps it) is left out. One resolver call; if it fails the list still shows (no source), in a
-    savepoint."""
-    de_envio = [linea for linea in lineas if linea.item_id in ENVIOS]
-    if not de_envio:
+    """Read time, for the list's order chip and tooltip: `{linea_id: fuente}` of the shipping lines among `lineas` that
+    carry their document's shipment cost: `FUENTE_MANUAL` on a line with a manual cost (its document's other shipping
+    lines carry nothing); else the resolver's source (real / estimado) when the stored cost is today's,
+    `FUENTE_DESCONOCIDO` when it is 0 and the resolver has none, or `FUENTE_PENDIENTE` when it differs. A line not
+    carrying the shipment, or whose stored cost the resolver no longer finds (`costear_envios` keeps it), is left out.
+    One resolver call; if it fails the list still shows (no source), in a savepoint."""
+    operaciones = {linea.operacion_id for linea in lineas if linea.item_id in ENVIOS}
+    if not operaciones:
         return {}
     try:
         with db.begin_nested():
-            # The carrier line is picked as `costear_envios` picks it: none in a document costed by hand.
-            manuales = set(
-                db.scalars(
-                    select(VentaFueraOperacionLinea.id)
-                    .join(VentaFueraOperacion, VentaFueraOperacion.id == VentaFueraOperacionLinea.operacion_id)
-                    .where(VentaFueraOperacionLinea.id.in_([ln.id for ln in de_envio]), costo_manual_aplicado())
-                )
-            )
+            # Per document, never per page: every shipping line of those documents (a fix's answer reads one line),
+            # the carrier picked as `costear_envios` picks it: none in a document costed by hand.
+            LN, OP = VentaFueraOperacionLinea, VentaFueraOperacion
+            todas = db.execute(
+                select(LN, costo_manual_aplicado().label("manual"))
+                .join(OP, OP.id == LN.operacion_id)
+                .where(LN.operacion_id.in_(sorted(operaciones)), LN.item_id.in_(ENVIOS))
+            ).all()
+            de_envio = [linea for linea, _ in todas]
+            manuales = {linea.id for linea, manual in todas if manual}
             a_mano = {linea.operacion_id for linea in de_envio if linea.id in manuales}
             portadoras: dict[int, VentaFueraOperacionLinea] = {}
             for linea in de_envio:
@@ -78,17 +82,20 @@ def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int
                 actual = portadoras.get(linea.operacion_id)
                 if actual is None or _orden(linea) < _orden(actual):
                     portadoras[linea.operacion_id] = linea
-            con_costo = {op: ln for op, ln in portadoras.items() if Decimal(ln.precio_costo) != 0}
-            costos = costos_envio(db, list(con_costo)) if con_costo else {}
+            costos = costos_envio(db, list(portadoras)) if portadoras else {}
     except Exception:  # noqa: BLE001 - as in `costear_sin_bloquear`: a tooltip never breaks the list
         logger.warning("ventas por fuera: shipping cost source not resolved for the list", exc_info=True)
         return {}
     resultado: dict[int, Optional[str]] = dict.fromkeys(manuales, FUENTE_MANUAL)
-    for op, linea in con_costo.items():
+    for op, linea in portadoras.items():
         envio = costos.get(op)
-        if envio is None or envio.fuente is None:
+        sin_fuente = envio is None or envio.fuente is None
+        if Decimal(linea.precio_costo) == 0:
+            # 0 is the unknown cost: still unknown, or known now and waiting for `recostear --envios`.
+            resultado[linea.id] = FUENTE_DESCONOCIDO if sin_fuente or not envio.costo else FUENTE_PENDIENTE
+        elif sin_fuente:
             continue  # kept by `costear_envios`, its source unknown today
-        if _con_signo(envio.costo, linea.cantidad) == Decimal(linea.precio_costo):
+        elif _con_signo(envio.costo, linea.cantidad) == Decimal(linea.precio_costo):
             resultado[linea.id] = envio.fuente
         else:
             resultado[linea.id] = FUENTE_PENDIENTE
@@ -201,5 +208,12 @@ def costear_envios(
                 )
             )
     if aplicar and cambios:
-        escribir(db, cambios, {linea.id: linea for linea, _ in filas}, respaldo, commit)
+        lineas = {linea.id: linea for linea, _ in filas}
+        for cambio in cambios:
+            # A line from before `precio_costo_pdf` (NULL: the PDF's cost IS `precio_costo`) keeps that cost as the
+            # PDF's, so `_heredado` never takes the carrier's charge written now for GBP's placeholder. Same reading
+            # for every reader (NULL and the old cost both mean "the PDF's").
+            if lineas[cambio.linea_id].precio_costo_pdf is None:
+                lineas[cambio.linea_id].precio_costo_pdf = cambio.antes
+        escribir(db, cambios, lineas, respaldo, commit)
     return cambios

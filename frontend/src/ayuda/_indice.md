@@ -26,6 +26,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 15 | Traza | `traza.md` | `/traza` | Consultas → Traza | Acceso a Traza |
 | 16 | Seguimiento Envíos | `seguimiento-envios.md` | `/seguimiento-envios` | Consultas → Seguimiento Envíos | Acceso a Seguimiento Envíos |
 | 17 | Cumpleaños | `cumpleanos.md` | `/cumpleanos` | Consultas → Cumpleaños | Sin permiso especial: la ve cualquier usuario con sesión iniciada |
+| 17b | Mis pendientes | `mis-pendientes.md` | `/inicio` | Consultas → Mis pendientes | Sin permiso especial; cada parte pide el permiso de su pantalla |
 | 18 | RMA Seguimiento | `rma-seguimiento.md` | `/rma` | Soporte → RMA Seguimiento | Acceso a RMA |
 | 19 | Control Depósito | `control-deposito.md` | `/control-deposito` | Soporte → Control Depósito | Permiso para controlar el depósito |
 | 20 | Reclamos ML | `reclamos-ml.md` | `/claims` | Soporte → Reclamos ML | Acceso a RMA |

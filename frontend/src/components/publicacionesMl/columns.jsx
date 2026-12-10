@@ -8,6 +8,7 @@ import SkuDivergenceCell from './SkuDivergenceCell';
 import LastEventCell from './LastEventCell';
 import ActivityCell from './ActivityCell';
 import StoreCell from './StoreCell';
+import MarketButton from './MarketButton';
 import MarkupCell, { SisoMarkupCell } from './MarkupCell';
 import CostoCell from '../CostoCell';
 import CostoSiCell from '../CostoSiCell';
@@ -123,7 +124,7 @@ export function columnChoicesOver(visibility, defaults) {
  * of `priceMode` ('normal' | 'cuotas' | 'pvp', S11); the tree has none. `priceEdit` makes them editable (S11c);
  * `onCalculatePrice` adds Productos' Calcular button (P3c); `priceOffsets` (`useListOffsets`) Productos' "markup con
  * offsets" under the clásica markup; `tnCardPercent`, the Tienda Nube card surcharge for the Web Transf. column's
- * transfer hint (S3).
+ * transfer hint (S3). `onOpenMarket` (who sees market data) adds the Mercado button last (Nubimetrics, PR4).
  */
 export function buildColumns({
   eventsEnabled,
@@ -142,6 +143,7 @@ export function buildColumns({
   onCalculatePrice = null,
   priceOffsets = null,
   tnCardPercent = null,
+  onOpenMarket = null,
 }) {
   const withSales = (columns) => (canSeeSales ? columns : []);
   const withMargin = (columns) => (canSeeMargin ? columns : []);
@@ -375,5 +377,26 @@ export function buildColumns({
   if (eventsEnabled) {
     columns.push({ key: 'evento', header: 'Último evento', width: 200, render: (item) => <LastEventCell event={item.last_event} /> });
   }
+  if (onOpenMarket) columns.push(marketColumn(onOpenMarket));
   return columns;
+}
+
+// Nubimetrics' market of the row's product (PR4), for who sees market data: a publication with a linked product and
+// every product row of the Producto view.
+function marketColumn(onOpenMarket) {
+  const renderProduct = (productId) =>
+    productId == null ? null : <MarketButton itemId={productId} onOpenMarket={onOpenMarket} />;
+  return {
+    key: 'mercado',
+    header: 'Mercado',
+    width: 84,
+    align: 'center',
+    render: (item) => {
+      const link = item.link;
+      if (link?.producto_item_id == null) return null;
+      const producto = { ean: link.codigo, nombre: link.descripcion, marca: link.marca };
+      return <MarketButton itemId={link.producto_item_id} producto={producto} onOpenMarket={onOpenMarket} />;
+    },
+    renderProduct,
+  };
 }

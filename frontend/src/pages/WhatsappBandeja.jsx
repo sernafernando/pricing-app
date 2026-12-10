@@ -13,6 +13,8 @@ import { motivo } from '../components/whatsappBandeja/formato';
 import styles from '../components/whatsappBandeja/WhatsappBandeja.module.css';
 
 const POR_PAGINA = 50;
+// Filters a link may open the inbox on (the backend's `filtro`).
+const FILTROS_LINK = ['mios', 'sin_responder', 'por_vincular', 'internos'];
 
 /**
  * WhatsApp inbox (WAHA bandeja B3; owner L20-L21, artboard design/whatsapp-inbox/01): the stored chats the user may
@@ -22,7 +24,9 @@ const POR_PAGINA = 50;
  */
 export default function WhatsappBandeja() {
   const [linea, setLinea] = useState(null);
-  const [filtro, setFiltro] = useState(null);
+  // `?filtro=<key>` (Inicio → Mis pendientes): start on that filter; like `?chat=` it then leaves the address.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [filtro, setFiltro] = useState(() => (FILTROS_LINK.includes(searchParams.get('filtro')) ? searchParams.get('filtro') : null));
   const [q, setQ] = useState('');
   const buscado = useDebounce(q.trim(), 300);
   const [datos, setDatos] = useState(null);
@@ -32,23 +36,24 @@ export default function WhatsappBandeja() {
   // `?chat=<id>`: a link from elsewhere in Pricing (the Métricas por fuera Clientes ranking) opens that chat; one the
   // user may not read says so, like any chat that cannot be opened.
   // The link then leaves the address, so going back to the list and reloading does not open it again.
-  const [searchParams, setSearchParams] = useSearchParams();
   const [elegido, setElegido] = useState(() => {
     const chat = searchParams.get('chat');
     return chat && /^\d+$/.test(chat) ? Number(chat) : null;
   });
   const chatLink = searchParams.get('chat');
+  const filtroLink = searchParams.get('filtro');
   useEffect(() => {
-    if (chatLink === null) return;
+    if (chatLink === null && filtroLink === null) return;
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
         next.delete('chat');
+        next.delete('filtro');
         return next;
       },
       { replace: true },
     );
-  }, [chatLink, setSearchParams]);
+  }, [chatLink, filtroLink, setSearchParams]);
   const [ahora] = useState(() => new Date());
   const [refresco, setRefresco] = useState(0); // bumped after a change in the customer panel
 

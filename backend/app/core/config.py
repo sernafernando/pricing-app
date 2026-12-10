@@ -138,6 +138,16 @@ class Settings(BaseSettings):
     NUBIMETRICS_API_KEY: Optional[str] = None
     NUBIMETRICS_SEGUNDOS_ENTRE_LLAMADAS: float = 2.0
 
+    # Odoo (handoffs/odoo-calendario-tareas-estudio.md): every user acts in Odoo with his OWN API key (owner L4).
+    # ODOO_URL is the internal TLS endpoint (https only), verified against the internal CA in ODOO_CA_BUNDLE.
+    # ODOO_CREDENTIALS_KEYS: comma-separated Fernet keys, newest first, that encrypt the stored per-user keys
+    # (`app.core.secretos`); separate from SECRET_KEY and never in the database. Unset: Odoo is off (503).
+    ODOO_URL: Optional[str] = None
+    ODOO_DB: Optional[str] = None
+    ODOO_CA_BUNDLE: Optional[str] = None
+    ODOO_CREDENTIALS_KEYS: Optional[str] = None
+    ODOO_TIMEOUT_SEGUNDOS: float = 15.0
+
     # ML Webhook Database (para consultar ml_previews directamente)
     ML_WEBHOOK_DB_URL: Optional[str] = None
     # Base host of the internal ml-webhook microservice (render/preview API).
