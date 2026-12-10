@@ -254,3 +254,32 @@ def usuarios_de_partners(db: Session, partner_ids: Sequence[int]) -> dict[int, i
         .all()
     )
     return {partner_id: usuario_id for partner_id, usuario_id in filas}
+
+
+def uids_de(db: Session, usuario_ids: Sequence[int]) -> dict[int, int]:
+    """Pricing `usuario_id` -> twin `res.users` id, for the users that have a live twin (to assign them tasks)."""
+    if not usuario_ids:
+        return {}
+    filas = (
+        db.query(OdooCredencial.usuario_id, OdooCredencial.odoo_user_id)
+        .filter(
+            OdooCredencial.usuario_id.in_(list(usuario_ids)),
+            OdooCredencial.odoo_user_id.isnot(None),
+            OdooCredencial.revocada_el.is_(None),
+        )
+        .all()
+    )
+    return {usuario_id: uid for usuario_id, uid in filas}
+
+
+def usuarios_de_uids(db: Session, uids: Sequence[int]) -> dict[int, int]:
+    """The reverse map: twin `res.users` id -> Pricing `usuario_id` (to show assignees as Pricing users). Like
+    `uids_de` and `usuarios_de_partners`, only live (not revoked) twins: a revoked twin is shown with Odoo's name."""
+    if not uids:
+        return {}
+    filas = (
+        db.query(OdooCredencial.odoo_user_id, OdooCredencial.usuario_id)
+        .filter(OdooCredencial.odoo_user_id.in_(list(uids)), OdooCredencial.revocada_el.is_(None))
+        .all()
+    )
+    return {uid: usuario_id for uid, usuario_id in filas}

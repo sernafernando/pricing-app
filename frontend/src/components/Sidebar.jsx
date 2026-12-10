@@ -194,6 +194,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'Clientes', path: '/clientes', permiso: 'clientes.ver' },
         { label: 'WhatsApp', path: '/whatsapp', permiso: 'whatsapp.ver', badge: 'Nuevo' },
         { label: 'Números para vincular', path: '/whatsapp/numeros', permiso: 'whatsapp.vincular,whatsapp.config', multiple: true, badge: 'Nuevo' },
+        { label: 'Calendario', path: '/calendario', permiso: 'odoo.calendario_tareas', badge: 'Nuevo' },
         { label: 'Estado de WhatsApp', path: '/whatsapp/estado', permiso: 'whatsapp.config', badge: 'Nuevo' },
         { label: 'Mi día', path: '/crm/mi-dia', permiso: 'crm.cargar_actividad', badge: 'Nuevo' },
         { label: 'Configuración', path: '/config-operaciones', permiso: 'envios_flex.config' },
