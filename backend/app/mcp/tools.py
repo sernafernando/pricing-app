@@ -44,6 +44,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
+    "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
+    "/api/odoo/calendario/eventos/{evento_id}": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal calendars"
+    ),
     "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
     "/api/rrhh/cumpleanos": "monthly birthday details are outside the login-only badge exception",
     "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",
