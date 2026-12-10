@@ -112,3 +112,22 @@ def test_two_saves_racing_for_one_number_end_in_a_409_not_a_500(client, admin, a
     r = _guardar(client, admin_auth_headers, legajo(2).id, whatsapp=NUMERO)
     assert r.status_code == 409
     assert _mensaje(r) == "Ese WhatsApp ya está en otro legajo activo"
+
+
+@pytest.mark.parametrize("numero", [None, NUMERO])
+def test_a_save_without_whatsapp_keeps_the_number_as_it_was(client, db, admin, admin_auth_headers, legajo, numero):
+    """Editing other fields of a legajo, with or without a number, saves them and leaves the number alone."""
+    emp = legajo(1, whatsapp=numero)
+    r = _guardar(client, admin_auth_headers, emp.id, telefono="1100000042", puesto="Vendedor")
+    assert r.status_code == 200, r.text
+    db.refresh(emp)
+    assert (emp.telefono, emp.puesto, emp.whatsapp) == ("1100000042", "Vendedor", numero)
+    assert r.json()["whatsapp"] == numero
+
+
+def test_without_rrhh_gestionar_the_number_cannot_be_saved(client, db, auth_headers, legajo):
+    emp = legajo(1)
+    r = _guardar(client, auth_headers, emp.id, whatsapp=NUMERO)
+    assert r.status_code == 403
+    db.refresh(emp)
+    assert emp.whatsapp is None
