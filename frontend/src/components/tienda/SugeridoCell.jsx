@@ -5,7 +5,16 @@ import { costoSiArs } from '../../utils/tiendaGremio';
 import { getMarkupColor } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
 
-/** "Filas finas": price without IVA, total markup and c/ SO; c/IVA, the "(+x%)" and caps in the tooltip. */
+/** The Sugerido amount in the currency of its toggle: dollars at the page's dollar, as Gremio shows them, or pesos.
+ * Without a dollar it stays in pesos. */
+export function montoSugerido(valor, { vistaModoPrecioSugeridoUSD, dolarVenta }) {
+  if (vistaModoPrecioSugeridoUSD && dolarVenta) {
+    return `U$S ${(valor / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  return `$ ${valor?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** "Filas finas": price without IVA (ARS or USD), total markup and c/ SO; c/IVA, the "(+x%)" and caps in the tooltip. */
 function SugeridoFina({ p, ctx }) {
   const { puedeEditarMarkupSugerido, iniciarEdicionMarkupSugerido } = ctx;
   if (!p.precio_sugerido_sin_iva) {
@@ -24,17 +33,17 @@ function SugeridoFina({ p, ctx }) {
       editable={puedeEditarMarkupSugerido}
       onClick={puedeEditarMarkupSugerido ? () => iniciarEdicionMarkupSugerido(p) : undefined}
       detalle={[
-        `$ ${p.precio_sugerido_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} c/IVA`,
+        `${montoSugerido(p.precio_sugerido_con_iva, ctx)} c/IVA`,
         individual && `Markup sugerido: +${p.markup_sugerido_valor}%${p.markup_sugerido_origen === 'producto' ? ' (individual)' : ''}`,
         puedeEditarMarkupSugerido && (individual ? 'Clic para editar markup sugerido' : 'Clic para agregar markup sugerido individual'),
       ]}
     >
-      $ {p.precio_sugerido_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+      {montoSugerido(p.precio_sugerido_sin_iva, ctx)}
     </CeldaFina>
   );
 }
 
-/** Precio Sugerido: without/with IVA, total markup, the inline "(+x%)" markup edit and c/ SO. */
+/** Precio Sugerido (ARS/USD): without/with IVA, total markup, the inline "(+x%)" markup edit and c/ SO. */
 export function SugeridoCell({ p, ctx }) {
   const {
     puedeEditarMarkupSugerido, editandoMarkupSugerido, setEditandoMarkupSugerido, markupSugeridoTemp, setMarkupSugeridoTemp, iniciarEdicionMarkupSugerido, guardarMarkupSugerido, densa,
@@ -44,11 +53,9 @@ export function SugeridoCell({ p, ctx }) {
     <>
       {p.precio_sugerido_sin_iva ? (
         <div className="gremio-info">
-          <div className="gremio-price">
-            $ {p.precio_sugerido_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </div>
+          <div className="gremio-price">{montoSugerido(p.precio_sugerido_sin_iva, ctx)}</div>
           <div className="gremio-price-iva">
-            $ {p.precio_sugerido_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {montoSugerido(p.precio_sugerido_con_iva, ctx)}
             <span className="iva-label"> c/IVA</span>
           </div>
           {p.markup_sugerido_total !== null && p.markup_sugerido_total !== undefined && (

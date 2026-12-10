@@ -33,9 +33,14 @@ const PRECIOS = [
   {
     key: 'precio_sugerido',
     label: 'Sugerido',
-    leer: (p) => (p.precio_sugerido_sin_iva
-      ? precio(formatMoney(p.precio_sugerido_sin_iva), p.markup_sugerido_total, 2, { sellOut: soDe(p, 'sugerido') })
-      : precio('—', null, 1)),
+    leer: (p, { vistaModoPrecioSugeridoUSD, dolarVenta }) => {
+      if (!p.precio_sugerido_sin_iva) return precio('—', null, 1);
+      // In dollars, the same format as Gremio's: "U$S 171,31".
+      const monto = vistaModoPrecioSugeridoUSD && dolarVenta
+        ? `U$S${formatMoney(p.precio_sugerido_sin_iva / dolarVenta).slice(1)}`
+        : formatMoney(p.precio_sugerido_sin_iva);
+      return precio(monto, p.markup_sugerido_total, 2, { sellOut: soDe(p, 'sugerido') });
+    },
   },
   {
     key: 'precio_gremio',
@@ -101,7 +106,11 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
                     return (
                       <span key={key} className={styles.precio} data-precio={label}>
                         <span className={styles.etiqueta}>
-                          {key === 'precio_gremio' && ctx.vistaModoPrecioGremioUSD ? 'Gremio USD' : label}
+                          {key === 'precio_gremio' && ctx.vistaModoPrecioGremioUSD
+                            ? 'Gremio USD'
+                            : key === 'precio_sugerido' && ctx.vistaModoPrecioSugeridoUSD
+                              ? 'Sugerido USD'
+                              : label}
                         </span>
                         <span className={styles.valor}>
                           <span data-rol="valor">{monto}</span>

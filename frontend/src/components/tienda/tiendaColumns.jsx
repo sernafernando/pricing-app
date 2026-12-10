@@ -34,7 +34,7 @@ export function columnasNavegablesDe(columnasVisibles) {
 /**
  * @param {object} ctx The page's cell context (see `Tienda.jsx` `cellCtx`) plus the table's own inputs:
  *   `productos`, `productosSeleccionados`, `seleccionarTodos`, `toggleSeleccion` (useTiendaSelection),
- *   `puedeVerWebTarjeta`, `vistaModoPrecioGremioUSD`, `navegacion` (the keyboard's active cell,
+ *   `puedeVerWebTarjeta`, `vistaModoPrecioGremioUSD`, `vistaModoPrecioSugeridoUSD`, `navegacion` (the keyboard's active cell,
  *   `{itemId, columna}` or null) and `densa` ("Filas finas": each cell shows one line, its other lines in a
  *   tooltip). Every column is returned; the column picker
  *   (`layoutView`) decides which show, in which order and how wide. Keys are stable: saved layouts use them.
@@ -42,7 +42,7 @@ export function columnasNavegablesDe(columnasVisibles) {
 export function buildTiendaColumns(ctx) {
   const {
     productos, productosSeleccionados, seleccionarTodos, toggleSeleccion,
-    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, navegacion, densa, puedeVerCostos,
+    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, vistaModoPrecioSugeridoUSD, navegacion, densa, puedeVerCostos,
   } = ctx;
 
   // A navigable cell carries its keyboard column, and the active one says so (Tienda.css paints its cell and row).
@@ -106,7 +106,7 @@ export function buildTiendaColumns(ctx) {
     { ...price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110), sortable: puedeVerCostos !== false },
     price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
     price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} ctx={ctx} />, 140),
-    price('precio_sugerido', 'Precio Sugerido', 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
+    price('precio_sugerido', `Precio Sugerido ${vistaModoPrecioSugeridoUSD ? 'USD' : 'ARS'}`, 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
     price('precio_gremio', `Precio Gremio ${vistaModoPrecioGremioUSD ? 'USD' : 'ARS'}`, 'Lista', (p) => <GremioCell p={p} ctx={ctx} />, 160),
     price('web_transf', 'Web Transf.', 'Web', (p) => <WebTransfCell p={p} ctx={ctx} />, 160),
     // Same gate as today's table: without the permission the column does not exist (nor is it in the picker).

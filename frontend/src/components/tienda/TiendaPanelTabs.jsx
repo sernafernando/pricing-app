@@ -44,12 +44,25 @@ function GremioOtraMoneda({ p, ctx }) {
   return <div className={styles.secundario}>{texto} sin IVA</div>;
 }
 
+/** The Sugerido price in the currency the table is not showing, so the panel has both (ARS and USD), like Gremio. */
+function SugeridoOtraMoneda({ p, ctx }) {
+  const { vistaModoPrecioSugeridoUSD, dolarVenta } = ctx;
+  if (!p.precio_sugerido_sin_iva || !dolarVenta) return null;
+  const texto = vistaModoPrecioSugeridoUSD
+    ? `$ ${p.precio_sugerido_sin_iva.toLocaleString('es-AR', DOS_DECIMALES)}`
+    : `U$S ${(p.precio_sugerido_sin_iva / dolarVenta).toLocaleString('es-AR', DOS_DECIMALES)}`;
+  return <div className={styles.secundario}>{texto} sin IVA</div>;
+}
+
 /** Precios: every price with the detail "Filas finas" hides (c/ SO, rebate block, markups, cards), editable. */
 export function PreciosTab({ p, ctx, puedeVerWebTarjeta }) {
   return (
     <div className={styles.precios}>
       <Precio label="Precio Clásica"><ClasicaCell p={p} ctx={ctx} /></Precio>
-      <Precio label="Precio Sugerido"><SugeridoCell p={p} ctx={ctx} /></Precio>
+      <Precio label="Precio Sugerido">
+        <SugeridoCell p={p} ctx={ctx} />
+        <SugeridoOtraMoneda p={p} ctx={ctx} />
+      </Precio>
       <Precio label="Precio Gremio">
         <GremioCell p={p} ctx={ctx} />
         <GremioOtraMoneda p={p} ctx={ctx} />

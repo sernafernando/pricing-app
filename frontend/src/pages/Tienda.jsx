@@ -268,6 +268,8 @@ export default function Tienda() {
     return saved === null ? true : JSON.parse(saved);
   });
   const [vistaModoPrecioGremioUSD, setVistaModoPrecioGremioUSD] = useState(false);
+  // Sugerido in dollars (D3e), its own toggle like Gremio's: same dollar (`dolarVenta`) and format.
+  const [vistaModoPrecioSugeridoUSD, setVistaModoPrecioSugeridoUSD] = useState(false);
   // The new table's price columns as shown (picker order, hidden ones out): what its keyboard walks. TiendaTabla
   // reports them; until it does, nothing is navigable.
   const [columnasVistaNueva, setColumnasVistaNueva] = useState(SIN_COLUMNAS);
@@ -658,7 +660,7 @@ export default function Tienda() {
     iniciarEdicionMarkupSugerido, guardarMarkupSugerido,
     editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp,
     guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, variosPorcentaje,
-    iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta,
+    iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, vistaModoPrecioSugeridoUSD, dolarVenta,
     porcentajeTarjetaTn, editandoWebTransf, setEditandoWebTransf, webTransfTemp, setWebTransfTemp,
     guardarWebTransf, iniciarEdicionWebTransf,
     markupWebTarjeta,
@@ -778,6 +780,14 @@ export default function Tienda() {
         title="Alt+D para cambiar"
       >
         {vistaModoPrecioGremioUSD ? '💵 Gremio USD' : '💰 Gremio ARS'}
+      </button>
+
+      {/* Toggle Precio Sugerido ARS/USD */}
+      <button
+        className="filter-button"
+        onClick={() => setVistaModoPrecioSugeridoUSD(!vistaModoPrecioSugeridoUSD)}
+      >
+        {vistaModoPrecioSugeridoUSD ? '💵 Sugerido USD' : '💰 Sugerido ARS'}
       </button>
 
       {/* Auto-recalcular */}
@@ -1815,7 +1825,7 @@ export default function Tienda() {
                   {!vistaModoCuotas ? (
                     <>
                       <th onClick={(e) => handleOrdenar('precio_sugerido', e)}>
-                        Precio Sugerido {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
+                        Precio Sugerido {vistaModoPrecioSugeridoUSD ? 'USD' : 'ARS'} {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
                       </th>
                       <th onClick={(e) => handleOrdenar('precio_gremio', e)}>
                         Precio Gremio {vistaModoPrecioGremioUSD ? 'USD' : 'ARS'} {getIconoOrden('precio_gremio')} {getNumeroOrden('precio_gremio') && <span>{getNumeroOrden('precio_gremio')}</span>}
