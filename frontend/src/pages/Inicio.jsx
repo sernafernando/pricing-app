@@ -37,8 +37,9 @@ function useParte(pedir, activa) {
   return estado;
 }
 
-function Parte({ titulo, icono: Icono, estado, children }) {
+function Parte({ titulo, icono, estado, children }) {
   if (!estado || estado.oculto) return null;
+  const Icono = icono;
   return (
     <section className={styles.parte} aria-label={titulo}>
       <h2 className={styles.titulo}>
