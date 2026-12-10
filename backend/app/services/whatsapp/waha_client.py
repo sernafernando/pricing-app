@@ -96,6 +96,13 @@ class WahaClient:
             pass
         raise WahaError(what, kind="InvalidJSON")
 
+    def session_status(self, session: str) -> Optional[str]:
+        """The session's status as WAHA reports it (WORKING, STOPPED, STARTING, SCAN_QR_CODE, FAILED), for the
+        "Estado de WhatsApp" panel; None when the answer carries none."""
+        answer = self._get("session", f"/api/sessions/{quote(session, safe='')}", {})
+        status = answer.get("status") if isinstance(answer, dict) else None
+        return status if isinstance(status, str) else None  # anything else is no status the panel can show
+
     def messages_page(self, session: str, *, since: Optional[int], limit: int, offset: int) -> list[dict[str, Any]]:
         """One page of every chat's messages, oldest first, media not downloaded; `since` = epoch seconds (inclusive)."""
         # oldest first (WAHA's default is newest first): new messages land after the offset a resumed pass holds
