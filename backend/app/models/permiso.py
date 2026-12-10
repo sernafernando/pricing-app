@@ -30,6 +30,7 @@ class CategoriaPermiso(str, enum.Enum):
     TICKETS = "tickets"
     DOCUMENTOS = "documentos"
     ADMINISTRACION_SECTOR = "administracion_sector"
+    ODOO = "odoo"
 
 
 class Permiso(Base):

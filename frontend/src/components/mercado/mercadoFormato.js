@@ -30,6 +30,36 @@ export function ventana(desde, hasta, dias) {
   return `${fecha(desde)} – ${fecha(hasta)}${dias ? ` (${dias} días)` : ''}`;
 }
 
+const soloDigitos = (valor) => String(valor ?? '').replace(/\D/g, '').replace(/^0+/, '');
+const soloLetras = (valor) => String(valor ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+
+/** A product's master (`GET /productos-propios/{id}/maestro`) as `MercadoProducto`'s props. */
+export function productoDelMaestro(maestro) {
+  return {
+    ean: maestro.campos.ean?.valor || maestro.codigo,
+    modelo: maestro.campos.codigo_fabricante?.valor,
+    nombre: maestro.campos.nombre?.valor,
+    marca: maestro.campos.marca_id?.nombre,
+    stock: maestro.lectura.stock,
+    precioLista: maestro.lectura.precio_lista_ml,
+  };
+}
+
+/**
+ * The market models that are our product: same EAN (leading zeros do not matter, EAN-13 vs UPC) or same model (case,
+ * spaces and dashes do not matter). Only gtin/model match, never the title (plan PR4).
+ */
+export function modelosDelProducto(modelos, { ean, modelo } = {}) {
+  const nuestroEan = soloDigitos(ean);
+  const nuestroModelo = soloLetras(modelo);
+  if (!nuestroEan && !nuestroModelo) return [];
+  return (modelos || []).filter(
+    (m) =>
+      (nuestroModelo && soloLetras(m.modelo) === nuestroModelo) ||
+      (nuestroEan && (m.gtins || []).some((g) => soloDigitos(g) === nuestroEan)),
+  );
+}
+
 /** Readable text from one message: a string, or FastAPI's validation list ([{msg, loc}, ...]). */
 function texto(valor) {
   if (typeof valor === 'string') return valor.trim() || null;

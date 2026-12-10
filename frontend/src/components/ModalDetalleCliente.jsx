@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import {
   X,
   Edit3,
@@ -12,10 +13,13 @@ import {
   Clock,
   CheckCircle,
   AlertCircle,
+  MessageCircle,
 } from 'lucide-react';
 import styles from './ModalDetalleCliente.module.css';
 import CrearEnOdoo from './odoo/CrearEnOdoo';
 import api from '../services/api';
+import { usePermisos } from '../contexts/PermisosContext';
+import { pedirChats } from './metricasMl/clientesChats';
 
 export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) {
   const [editando, setEditando] = useState(false);
@@ -78,6 +82,24 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
     });
   };
 
+  // The customer's newest WhatsApp chat the user may read (the same request as the Métricas Clientes ranking): only
+  // with `whatsapp.ver`, and no link when he has none or it cannot be asked.
+  const { tienePermiso } = usePermisos();
+  const verChats = tienePermiso('whatsapp.ver');
+  const custId = cliente?.cust_id;
+  const [chat, setChat] = useState(null); // `{ custId, chatId }`: an answer for another customer is not his
+  const chatId = verChats && chat?.custId === custId ? chat.chatId : null;
+  useEffect(() => {
+    if (!verChats || !custId) return undefined;
+    let vigente = true;
+    pedirChats([custId])
+      .then((chats) => vigente && setChat({ custId, chatId: chats[custId] ?? null }))
+      .catch(() => {});
+    return () => {
+      vigente = false;
+    };
+  }, [verChats, custId]);
+
   const updateField = (field, value) => {
     setDatosEdit(prev => ({ ...prev, [field]: value }));
   };
@@ -123,6 +145,15 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
                 <X size={14} />
               </button>
             </div>
+          )}
+
+          {chatId && (
+            <p>
+              <Link to={`/whatsapp?chat=${chatId}`} className="btn-tesla outline-subtle-primary sm">
+                <MessageCircle size={14} aria-hidden="true" />
+                Chats de WhatsApp
+              </Link>
+            </p>
           )}
 
           {/* Datos Principales */}

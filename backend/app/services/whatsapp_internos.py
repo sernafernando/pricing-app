@@ -17,6 +17,7 @@ from app.models.whatsapp import WhatsappNumeroInterno
 from app.services import whatsapp_vinculos
 from app.services import telefonos
 from app.services.cliente_contacto import ContactoError
+from app.services.whatsapp_accesos import es_familiar
 
 I = WhatsappNumeroInterno
 ETIQUETA_POR_DEFECTO = "Interno"
@@ -102,8 +103,11 @@ def _agregar(db: Session, digitos: str, etiqueta: Optional[str], usuario_id: int
 
 def marcar_chat(db: Session, chat_id: int, etiqueta: Optional[str], usuario_id: int) -> I:
     """ "Marcar como interno": add the chat's own number (its exact digits, so it matches this chat), labelled with its
-    WhatsApp contact name unless one is given."""
-    chat = whatsapp_vinculos.chat_individual(db, chat_id)
+    WhatsApp contact name unless one is given. A familiar chat (whatsapp-familiar-plan) is 409 for its line's owner and
+    does not exist for anyone else (404): the internal list is global and would carry its name to every line."""
+    chat = whatsapp_vinculos.chat_individual(db, chat_id, usuario_id)
+    if es_familiar(db, chat.phone_id, chat.peer_phone):
+        raise ContactoError("Es un chat familiar: no se marca como interno", status=409)
     if chat.link_status == "vinculado":
         raise ContactoError("El chat está vinculado a un cliente: desvinculalo primero", status=409)
     return _agregar(db, chat.peer_phone, etiqueta or chat.contact_name or ETIQUETA_POR_DEFECTO, usuario_id)

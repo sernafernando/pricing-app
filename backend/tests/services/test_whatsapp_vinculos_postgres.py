@@ -17,7 +17,7 @@ from app.models.auditoria import Auditoria
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
-from app.models.whatsapp import WhatsappChat, WhatsappNumeroInterno, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappNumeroInterno, WhatsappPhone
 from app.services import whatsapp_vinculos as wv
 from app.services.cliente_contacto import ContactoError
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
@@ -33,6 +33,7 @@ _TABLES = [
     WhatsappPhone.__table__,
     WhatsappChat.__table__,
     WhatsappNumeroInterno.__table__,
+    WhatsappFamiliar.__table__,
 ]
 AHORA = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
 

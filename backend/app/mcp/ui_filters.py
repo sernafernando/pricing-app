@@ -121,6 +121,9 @@ METRICAS_COMMON: tuple[tuple[str, str], ...] = (
     ("Orden (dirección)", "sort_dir"),
 )
 
+# Reportes › Mercado: the search form.
+MERCADO: tuple[tuple[str, str], ...] = (("Título", "titulo"), ("Marca", "marca"), ("Categoría", "categoria"))
+
 
 @dataclass(frozen=True)
 class ToolFilters:
@@ -312,7 +315,24 @@ UI_FILTERS: dict[str, ToolFilters] = {
         "Ventas por fuera › cargas de PDF",
         (("Días", "dias"), ("Empresa", "empresa"), ("Vendedor", "vendedor")),
     ),
+    "crm_actividad": ToolFilters(
+        "CRM › Actividad diaria",
+        (("Desde", "desde"), ("Hasta", "hasta"), ("Vendedor", "usuario_id")),
+    ),
+    "crm_actividad_dia": ToolFilters("CRM › Actividad diaria › mi día", (("Fecha", "fecha"),)),
     "pms": ToolFilters("Selector de PM", (("Solo PMs con marcas", "solo_con_marcas"),)),
+    "rrhh_unificacion": ToolFilters("RRHH › Empleados › legajo › Unificación", (("Legajo", "empleado_id"),)),
+    "rrhh_unificacion_opciones": ToolFilters("RRHH › Empleados › legajo › Unificación (selectores)"),
+    # Mercado (Nubimetrics); its "Actualizar" button is left out on purpose: it would spend the paid quota.
+    "mercado_buscar": ToolFilters("Reportes › Mercado", MERCADO),
+    "mercado_producto": ToolFilters(
+        "Reportes › Mercado",
+        MERCADO,
+        other={
+            "ean": "our product to find in the answer, not a filter of the search",
+            "modelo": "our product to find in the answer, not a filter of the search",
+        },
+    ),
 }
 
 

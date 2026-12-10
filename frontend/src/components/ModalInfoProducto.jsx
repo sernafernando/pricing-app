@@ -24,6 +24,9 @@ const ModalInfoProducto = ({ isOpen, onClose, itemId }) => {
   const puedeVerInfoML = tienePermiso('productos.ver_info_mercadolibre');
   const puedeVerInfoVentas = tienePermiso('productos.ver_info_ventas');
   const puedeVerInfoCompras = tienePermiso('productos.ver_info_compras');
+  // The ERP list cost is not costo SI: only with this permission (the server blanks it otherwise).
+  const puedeVerCostos = tienePermiso('productos.ver_costos');
+  const costoLista = (monto) => (puedeVerCostos ? formatPesos(monto) : '***');
 
   // Tab info requiere al menos info básica o pricing
   const puedeVerTabInfo = puedeVerInfoBasica || puedeVerInfoPricing;
@@ -233,9 +236,7 @@ const ModalInfoProducto = ({ isOpen, onClose, itemId }) => {
                 <div className="info-grid">
                   <div className="info-item">
                     <span className="info-label">Costo ({detalle.producto.moneda_costo}):</span>
-                    <span className="info-value highlight">
-                      {formatPesos(detalle.producto.costo)}
-                    </span>
+                    <span className="info-value highlight">{costoLista(detalle.producto.costo)}</span>
                   </div>
                   <div className="info-item">
                     <span className="info-label">Costo SI:</span>
@@ -256,9 +257,7 @@ const ModalInfoProducto = ({ isOpen, onClose, itemId }) => {
                       </div>
                       <div className="info-item">
                         <span className="info-label">Costo ARS:</span>
-                        <span className="info-value highlight">
-                          {formatPesos(detalle.producto.costo_ars)}
-                        </span>
+                        <span className="info-value highlight">{costoLista(detalle.producto.costo_ars)}</span>
                       </div>
                     </>
                   )}
