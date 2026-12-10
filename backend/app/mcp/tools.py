@@ -455,8 +455,8 @@ CATALOG: tuple[ToolSpec, ...] = (
         "crm_actividad",
         "/api/crm/actividad",
         "CRM: actividad diaria",
-        "Each seller's daily activity between `desde` and `hasta` (at most 93 days): every weekday loaded (contacts, "
-        "prospects, quotes, follow-ups, meetings, new customers, incidents, segment CF/CORPO) or `sin_cargar`, "
+        "Each seller's daily activity between `desde` and `hasta` (at most 93 days): every weekday loaded (the manually "
+        "typed meetings/visits, emails, observaciones and segment CF/CORPO) or `sin_cargar`, "
         "weekends only when loaded. Without crm.ver_equipo only the caller's own days.",
     ),
     ToolSpec(

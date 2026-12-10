@@ -65,9 +65,7 @@ def test_one_row_per_seller_and_day_valid_values_only_the_permissions_and_all_re
             ]
             conn.execute(text(_DIA.format(extra="", valor="")))
             # Counters default to 0 and the timestamps are filled by the database.
-            fila = conn.execute(
-                text("SELECT cotizaciones, incidentes, creado_at IS NOT NULL FROM crm_actividad_diaria")
-            ).one()
+            fila = conn.execute(text("SELECT reuniones, emails, creado_at IS NOT NULL FROM crm_actividad_diaria")).one()
             assert tuple(fila) == (0, 0, True)
             conn.execute(
                 text(
@@ -77,7 +75,7 @@ def test_one_row_per_seller_and_day_valid_values_only_the_permissions_and_all_re
             )
         for invalido in (
             _DIA.format(extra="", valor=""),  # the same seller and day twice
-            _DIA.format(extra=", cotizaciones", valor=", -1").replace("2026-12-09", "2026-12-10"),
+            _DIA.format(extra=", emails", valor=", -1").replace("2026-12-09", "2026-12-10"),
             _DIA.replace("'CORPO'", "'MAYORISTA'").format(extra="", valor="").replace("2026-12-09", "2026-12-11"),
         ):
             with pytest.raises(IntegrityError):

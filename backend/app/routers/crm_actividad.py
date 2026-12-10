@@ -33,13 +33,8 @@ class ActividadCargar(BaseModel):
     """One day of a seller's activity; counters left out are 0."""
 
     segmento: Segmento
-    contactos_efectivos: Contador = 0
-    prospectos_nuevos: Contador = 0
-    cotizaciones: Contador = 0
-    seguimientos: Contador = 0
     reuniones: Contador = 0
-    nuevos_clientes: Contador = 0
-    incidentes: Contador = 0
+    emails: Contador = 0
     observaciones: Optional[str] = Field(None, max_length=LARGO_OBSERVACIONES)
 
 
@@ -49,13 +44,8 @@ class DiaActividad(BaseModel):
     fecha: date
     estado: Literal["cargado", "sin_cargar"]
     segmento: Optional[Segmento] = None
-    contactos_efectivos: Optional[int] = None
-    prospectos_nuevos: Optional[int] = None
-    cotizaciones: Optional[int] = None
-    seguimientos: Optional[int] = None
     reuniones: Optional[int] = None
-    nuevos_clientes: Optional[int] = None
-    incidentes: Optional[int] = None
+    emails: Optional[int] = None
     observaciones: Optional[str] = None
 
 
