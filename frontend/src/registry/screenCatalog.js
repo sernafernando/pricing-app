@@ -50,6 +50,7 @@ export const SCREENS = [
   { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'Operaciones', permisos: ['whatsapp.vincular', 'whatsapp.config'], scope: 'permiso' },
   { path: '/calendario', label: 'Calendario', section: 'Operaciones', permisos: ['odoo.calendario_tareas'], scope: 'permiso' },
   { path: '/whatsapp/estado', label: 'Estado de WhatsApp', section: 'Operaciones', permisos: ['whatsapp.config'], scope: 'permiso' },
+  { path: '/crm/mi-dia', label: 'Mi día', section: 'Operaciones', permisos: ['crm.cargar_actividad'], scope: 'permiso' },
   { path: '/config-operaciones', label: 'Configuración', section: 'Operaciones', permisos: ['envios_flex.config'], scope: 'permiso' },
   { path: '/etiquetas/reescribir-lh', label: 'Reescribir ^LH', section: 'Operaciones', permisos: ['etiquetas.reescribir_lh'], scope: 'permiso' },
   { path: '/gestion-full', label: 'Gestión Full', section: 'Operaciones', permisos: ['gestion_full.ver'], scope: 'permiso' },

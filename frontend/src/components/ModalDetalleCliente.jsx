@@ -16,6 +16,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import styles from './ModalDetalleCliente.module.css';
+import CrearEnOdoo from './odoo/CrearEnOdoo';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { pedirChats } from './metricasMl/clientesChats';
@@ -121,9 +122,17 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
       <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
         <div className={styles.header}>
           <h2>Cliente #{cliente.cust_id}</h2>
-          <button className={styles.closeBtn} onClick={onClose} aria-label="Cerrar modal">
-            <X size={18} />
-          </button>
+          <div className={styles.headerAcciones}>
+            <CrearEnOdoo
+              nombre={`Seguir a ${cliente.cust_name || `cliente ${cliente.cust_id}`}`}
+              ruta={`/clientes?cliente=${cliente.cust_id}`}
+              custId={cliente.cust_id}
+              detalle={`Cliente ${cliente.cust_id} ${cliente.cust_name || ''}`.trim()}
+            />
+            <button className={styles.closeBtn} onClick={onClose} aria-label="Cerrar modal">
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className={styles.body}>
