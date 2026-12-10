@@ -4,10 +4,12 @@
  * an unlinked one shows the customer search, Prospecto, Descartar and Marcar como interno. Invented data.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import api from '../../services/api';
 import ClientePanel from './ClientePanel';
+import { olvidarLegajos } from '../rrhh/legajosPorVendedor';
 
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 vi.mock('../../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
@@ -40,6 +42,16 @@ const VINCULADO = {
   },
   otros_chats: [chat({ chat_id: 7, telefono: '5491155550999', nombre: 'Seba', linea: 'Beto', cust_id: 48213, cliente: 'Electricidad Quiroga SRL' })],
 };
+const PRODUCTO = {
+  item_id: 456,
+  codigo: 'ARCHER-AX55',
+  descripcion: 'ROUTER ARCHER AX55',
+  precio_lista_ml: 129900,
+  stock: 3,
+  mlas: ['MLA1100000001'],
+  menciones: 1,
+  ultima_mencion: '2026-12-03T13:00:00Z',
+};
 const SIN_VINCULAR = { chat: chat(), cliente: null, otros_chats: [] };
 const compra = (extra) => ({
   operacion_id: 1,
@@ -61,7 +73,7 @@ const COMPRAS = [
 
 function panel(detalle, extra = {}) {
   const props = { detalle, abierto: false, onCerrar: vi.fn(), onCambio: vi.fn(), onElegir: vi.fn(), ahora: AHORA, ...extra };
-  render(<ClientePanel {...props} />);
+  render(<ClientePanel {...props} />, { wrapper: MemoryRouter });
   return props;
 }
 
@@ -71,6 +83,7 @@ beforeEach(() => {
   api.get.mockImplementation((url) => {
     if (url === '/ml-metricas/board/clientes/compras') return Promise.resolve({ data: { compras: COMPRAS } });
     if (url === '/ml-metricas/board/clientes/llamadas') return Promise.resolve({ data: { llamadas: [], ultimo_contacto: null, dias_sin_contacto: null } });
+    if (url === '/whatsapp/chats/1/productos') return Promise.resolve({ data: { items: [PRODUCTO] } });
     if (url === '/whatsapp/clientes') return Promise.resolve({ data: [{ cust_id: 48213, cust_name: 'Electricidad Quiroga SRL' }] });
     return Promise.reject(new Error(url));
   });
@@ -92,6 +105,30 @@ describe('ClientePanel', () => {
     expect(onElegir).toHaveBeenCalledWith(7);
   });
 
+  it("the customer's vendedor opens their legajo (with rrhh.gestionar, when it hangs from one)", async () => {
+    olvidarLegajos();
+    perms.granted = ['whatsapp.vincular', 'rrhh.gestionar'];
+    const get = api.get.getMockImplementation();
+    api.get.mockImplementation((url) =>
+      url === '/rrhh/unificacion/opciones'
+        ? Promise.resolve({
+            data: {
+              vendedores: [{ sm_id: 30, nombre: 'MENDEZ CARLA', legajo: { empleado_id: 8, legajo: '0008', nombre: 'Méndez, Carla' } }],
+              whatsapp: [],
+              anura: [],
+            },
+          })
+        : get(url),
+    );
+    render(
+      <MemoryRouter>
+        <ClientePanel detalle={VINCULADO} abierto={false} onCerrar={vi.fn()} onCambio={vi.fn()} onElegir={vi.fn()} ahora={AHORA} />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('link', { name: 'Carla Méndez' })).toHaveAttribute('href', '/rrhh/empleados?empleado=8');
+  });
+
   it('shows the last 12 months of purchases por fuera only with the Métricas permission', async () => {
     perms.granted = ['whatsapp.vincular', 'ventas_fuera.ver_metricas_pdf'];
     panel(VINCULADO);
@@ -109,6 +146,18 @@ describe('ClientePanel', () => {
     panel(VINCULADO);
     expect(screen.queryByRole('heading', { name: /Compras por fuera/ })).not.toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalledWith('/ml-metricas/board/clientes/compras', expect.anything());
+  });
+
+  it('links the customer to his ficha in Clientes only with clientes.ver', () => {
+    perms.granted = ['whatsapp.vincular', 'clientes.ver'];
+    const { unmount } = render(<ClientePanel detalle={VINCULADO} abierto onCerrar={vi.fn()} onCambio={vi.fn()} onElegir={vi.fn()} ahora={AHORA} />, {
+      wrapper: MemoryRouter,
+    });
+    expect(screen.getByRole('link', { name: 'Ver ficha de Electricidad Quiroga SRL' })).toHaveAttribute('href', '/clientes?cliente=48213');
+    unmount();
+    perms.granted = ['whatsapp.vincular'];
+    panel(VINCULADO);
+    expect(screen.queryByRole('link', { name: /Ver ficha/ })).not.toBeInTheDocument();
   });
 
   it('unlinks the chat and reloads', async () => {
@@ -163,5 +212,21 @@ describe('ClientePanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Prospecto' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('El chat cambió mientras tanto');
     expect(onCambio).not.toHaveBeenCalled();
+  });
+
+  it("shows the products the chat mentions only with productos.ver, linked or not, also in the phone sheet", async () => {
+    panel(VINCULADO);
+    expect(screen.queryByRole('region', { name: 'Productos mencionados' })).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith('/whatsapp/chats/1/productos');
+    cleanup();
+
+    perms.granted = ['productos.ver'];
+    panel(SIN_VINCULAR);
+    const seccion = await screen.findByRole('region', { name: 'Productos mencionados' });
+    expect(within(seccion).getByRole('link', { name: 'ROUTER ARCHER AX55' })).toHaveAttribute('href', '/ml-publicaciones?vista=producto&prod=456');
+    cleanup();
+
+    panel(VINCULADO, { hoja: true, abierto: true });
+    expect(await screen.findByRole('region', { name: 'Productos mencionados' })).toBeInTheDocument();
   });
 });

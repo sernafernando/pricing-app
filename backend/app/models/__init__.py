@@ -241,6 +241,8 @@ from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
+    WhatsappEnvio,
+    WhatsappFamiliar,
     WhatsappMessage,
     WhatsappNumeroInterno,
     WhatsappPhone,
@@ -321,6 +323,10 @@ from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.odoo_aviso import OdooAvisoEnviado, OdooAvisoRegistro, OdooAvisoUsuario
+
+# CRM daily activity per seller (crm-d4 D4a); registered for the same reason.
+from app.models.crm_actividad import CrmActividadDiaria
+from app.models.crm_clasificacion import CrmClasificacion
 
 __all__ = [
     "ProductoERP",
@@ -639,6 +645,8 @@ __all__ = [
     "WebTransferenciaCambio",
     "WebTransferenciaEstado",
     "WhatsappChat",
+    "WhatsappEnvio",
+    "WhatsappFamiliar",
     "WhatsappMessage",
     "WhatsappNumeroInterno",
     "WhatsappPhone",
@@ -648,6 +656,8 @@ __all__ = [
     "AnuraCredencial",
     "AnuraLlamada",
     "AnuraSyncEstado",
+    "CrmActividadDiaria",
+    "CrmClasificacion",
     "OdooCredencial",
     "OdooSyncPendiente",
     "OdooAvisoUsuario",

@@ -230,6 +230,17 @@ describe('Tienda new view on a phone', () => {
     expect(screen.getByRole('switch', { name: 'Probar vista nueva' })).toBeInTheDocument();
   });
 
+  it('"Buscar en la tabla" is not on a phone, in the new view or the old one', async () => {
+    await renderTienda();
+    expect(screen.queryByRole('button', { name: /buscar en la tabla/i })).not.toBeInTheDocument();
+  });
+
+  it('the old view on a phone has no "Buscar en la tabla" either', async () => {
+    localStorage.setItem('tienda.vistaNueva', '0');
+    await renderTienda();
+    expect(screen.queryByRole('button', { name: /buscar en la tabla/i })).not.toBeInTheDocument();
+  });
+
   it('the old view: the tabs and a manual Gremio price use icons, not emoji', async () => {
     telefono.on = false;
     localStorage.setItem('tienda.vistaNueva', '0');

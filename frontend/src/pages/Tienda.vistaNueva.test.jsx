@@ -205,7 +205,7 @@ describe('Tienda new table', () => {
     const codigo = within(tabla).getByRole('columnheader', { name: 'Código' });
     expect(within(codigo).getByRole('checkbox', { name: 'Seleccionar todos' })).toBeInTheDocument();
     for (const columna of [
-      'Descripción', 'Marca', 'Stock', 'Costo', 'Costo SI', 'Precio Clásica', 'Precio Sugerido',
+      'Descripción', 'Marca', 'Stock', 'Costo', 'Costo SI', 'Precio Clásica', 'Precio Sugerido ARS',
       'Precio Gremio ARS', 'Web Transf.', 'Web Tarjeta',
     ]) {
       expect(within(tabla).getByRole('columnheader', { name: columna })).toBeInTheDocument();

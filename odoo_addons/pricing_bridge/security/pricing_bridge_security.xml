@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Who may call the bridge (create the Pricing users' twins and mint their keys): the admin, on install.
+         Add or remove members in Settings > Users > Groups. Twins can never be in this group. -->
+    <record id="group_key_issuer" model="res.groups">
+        <field name="name">Pricing: issue API keys</field>
+        <field name="category_id" ref="base.module_category_hidden"/>
+        <field name="users" eval="[Command.link(ref('base.user_admin'))]"/>
+    </record>
+</odoo>

@@ -3,7 +3,7 @@ Notification families: how /notificaciones and the bell group notification tipos
 
 - compras: every ``compras.*`` alert (item_id is the pedido id, not a product)
 - markup: ``markup_bajo``
-- tecnicas: technical alerts (``ml_bot.*``, ``tickets.*``)
+- tecnicas: technical alerts (``ml_bot.*``, ``tickets.*``, ``odoo.*``)
 - otras: everything else
 - agenda ("Tareas y eventos"): the Odoo bell notices ``agenda.*`` (study §9.5), user-facing; item_id is the Odoo
   task or event id, not a product
@@ -20,7 +20,7 @@ from app.models.notificacion import Notificacion
 Familia = Literal["compras", "markup", "tecnicas", "otras", "agenda"]
 FAMILIAS: tuple[str, ...] = get_args(Familia)
 
-_PREFIJOS_TECNICAS = ("ml_bot.", "tickets.")
+_PREFIJOS_TECNICAS = ("ml_bot.", "tickets.", "odoo.")
 _PREFIJO_AGENDA = "agenda."
 
 

@@ -147,6 +147,11 @@ class Settings(BaseSettings):
     ODOO_CA_BUNDLE: Optional[str] = None
     ODOO_CREDENTIALS_KEYS: Optional[str] = None
     ODOO_TIMEOUT_SEGUNDOS: float = 15.0
+    # The provisioning credential (study §2.1): uid and API key of a member of `pricing_bridge.group_key_issuer`.
+    # Used ONLY by `app.services.odoo.provision` to create/disable twins and mint/revoke their keys; never logged,
+    # never in the database. Unset: the user sync is off (the worker skips).
+    ODOO_PROVISION_UID: Optional[int] = None
+    ODOO_PROVISION_KEY: Optional[str] = None
 
     # ML Webhook Database (para consultar ml_previews directamente)
     ML_WEBHOOK_DB_URL: Optional[str] = None
@@ -157,6 +162,9 @@ class Settings(BaseSettings):
     # WAHA (WhatsApp HTTP API), read-only: base URL and a key scoped to the stage-1 sessions. Unset = no WhatsApp ingest.
     WAHA_URL: Optional[str] = None
     WAHA_API_KEY: Optional[str] = None
+    # The key WAHA signs its webhook with (`config.webhooks[].hmac.key` of the session): `POST /api/whatsapp/webhook/waha`
+    # checks the HMAC-SHA512 of each body with it. Unset = the webhook accepts nothing (503) and the poll alone ingests.
+    WAHA_WEBHOOK_HMAC_KEY: Optional[str] = None
     # Media of the stored messages (inbox B3b): fetched from WAHA on demand and kept on disk, least recently used
     # files evicted above the cap; a single file above the size limit is refused.
     WHATSAPP_MEDIA_DIR: str = "./uploads/whatsapp-media/"

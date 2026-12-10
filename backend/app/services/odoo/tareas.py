@@ -80,6 +80,13 @@ class EtapaAjena(OdooValidacion):
         super().__init__(f"{TAREA}.mover", "La columna no es de este proyecto.")
 
 
+class TareaSinProyecto(OdooValidacion):
+    """A private task has no project, so it has no columns to move between (answers 422)."""
+
+    def __init__(self) -> None:
+        super().__init__(f"{TAREA}.mover", "La tarea no tiene proyecto: no se puede mover de columna.")
+
+
 # --- pure mapping -----------------------------------------------------------------------------------------------
 
 
@@ -314,6 +321,8 @@ def mover_tarea(
     if not propia:
         raise OdooNoExiste(f"{TAREA}.read", "missing")
     proyecto_id = _id_m2o(propia[0].get("project_id"))
+    if proyecto_id is None:
+        raise TareaSinProyecto()
     if not cliente.call(ETAPA, "search", [("id", "=", etapa_id), ("project_ids", "in", proyecto_id)], limit=1):
         raise EtapaAjena()
     otras = cliente.call(

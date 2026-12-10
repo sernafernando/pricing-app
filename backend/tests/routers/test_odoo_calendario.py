@@ -40,6 +40,7 @@ CAMPOS = [
     "description",
     "privacy",
     "recurrency",
+    "pricing_edicion",
 ]
 SIN_MAILS = {"context": {"no_mail_to_attendees": True}}
 EVENTO = {
@@ -143,6 +144,13 @@ def yo(db, active_user, rol_ventas, grant_permiso, odoo) -> Usuario:
 
 
 @pytest.fixture
+def con_clientes(rol_ventas, grant_permiso, yo) -> Usuario:
+    """yo, also allowed to open the customer file (`clientes.ver`), which listing by `cust_id` needs."""
+    grant_permiso(rol_ventas, "clientes.ver")
+    return yo
+
+
+@pytest.fixture
 def colega(db, rol_ventas, odoo) -> Usuario:
     """Another user of the same role with his own key: Odoo uid 42, partner 142."""
     otro = _usuario(db, rol_ventas, "colega")
@@ -200,11 +208,15 @@ class TestAcceso:
         assert _llamar(client, "GET", yo, "/eventos", params=RANGO).status_code == 200
         llamadas_yo = list(odoo.llamadas)
         odoo.llamadas.clear()
+        # an event colega organizes (uid 42) and attends (partner 142): only the organizer deletes
+        odoo.resultados[("calendar.event", "read")] = [{**EVENTO, "user_id": [42, "Colega"]}]
+        odoo.resultados[("calendar.attendee", "search_read")] = [{"id": 301, "partner_id": [142, "Colega"]}]
 
         assert _llamar(client, "DELETE", colega, "/eventos/7").status_code == 204
 
         assert {(c[0], c[1]) for c in llamadas_yo} == {(41, KEY_A)}
-        assert [(c[0], c[1]) for c in odoo.llamadas] == [(42, KEY_B)]
+        assert {(c[0], c[1]) for c in odoo.llamadas} == {(42, KEY_B)}
+        assert odoo.llamadas[-1][2:4] == ("calendar.event", "unlink")
 
     def test_no_query_or_body_parameter_can_name_whose_key_is_used(self, client, yo, colega, odoo: FakeOdoo) -> None:
         params = {**RANGO, "usuario_id": colega.id, "uid": 42, "key": KEY_B}
@@ -230,7 +242,13 @@ class TestListar:
                 KEY_A,
                 "calendar.event",
                 "search_read",
-                [[["start", "<", "2026-12-08 03:00:00"], ["stop", ">", "2026-12-01 03:00:00"]]],
+                [
+                    [
+                        ["start", "<", "2026-12-08 03:00:00"],
+                        ["stop", ">", "2026-12-01 03:00:00"],
+                        ["partner_ids", "in", [141]],
+                    ]
+                ],
                 {"fields": CAMPOS, "limit": 500, "order": "start asc"},
             )
         ]
@@ -268,6 +286,28 @@ class TestListar:
         assert "odoo.ver_equipo" in respuesta.text
         assert odoo.llamadas == []
 
+    @pytest.mark.parametrize("extra", [{}, {"cust_id": 555}, {"usuarios": ""}])
+    def test_without_ver_equipo_leaving_usuarios_out_still_shows_only_my_events(
+        self, client, con_clientes, odoo: FakeOdoo, extra: dict
+    ) -> None:
+        respuesta = _llamar(client, "GET", con_clientes, "/eventos", params={**RANGO, **extra})
+
+        assert respuesta.status_code == 200
+        dominio = odoo.de("calendar.event", "search_read")[0][4][0]
+        assert ["partner_ids", "in", [141]] in dominio
+        assert [c for c in dominio if c[0] == "partner_ids"] == [["partner_ids", "in", [141]]]
+
+    def test_with_ver_equipo_leaving_usuarios_out_has_no_partner_filter(
+        self, client, yo, rol_ventas, grant_permiso, odoo: FakeOdoo
+    ) -> None:
+        grant_permiso(rol_ventas, "odoo.ver_equipo")
+
+        respuesta = _llamar(client, "GET", yo, "/eventos", params=RANGO)
+
+        assert respuesta.status_code == 200
+        dominio = odoo.de("calendar.event", "search_read")[0][4][0]
+        assert [c for c in dominio if c[0] == "partner_ids"] == []
+
     def test_another_users_events_with_ver_equipo_filter_by_their_partners(
         self, client, yo, colega, rol_ventas, grant_permiso, odoo: FakeOdoo
     ) -> None:
@@ -284,21 +324,71 @@ class TestListar:
         ]
         assert {(c[0], c[1]) for c in odoo.llamadas} == {(41, KEY_A)}
 
-    def test_cust_id_filters_and_reads_the_link_fields(self, client, yo, odoo: FakeOdoo) -> None:
-        odoo.resultados[("calendar.event", "search_read")] = [{**EVENTO, "pricing_cust_id": 555, "pricing_ref": "P-1"}]
+    def test_cust_id_filters_and_reads_the_link_fields(self, client, con_clientes, odoo: FakeOdoo) -> None:
+        odoo.resultados[("calendar.event", "search_read")] = [
+            {**EVENTO, "pricing_cust_id": 555, "pricing_ref": "P-1", "pricing_legajo_id": 12}
+        ]
 
-        respuesta = _llamar(client, "GET", yo, "/eventos", params={**RANGO, "cust_id": 555})
+        respuesta = _llamar(client, "GET", con_clientes, "/eventos", params={**RANGO, "cust_id": 555})
 
         assert respuesta.status_code == 200
         _, _, _, _, args, kwargs = odoo.de("calendar.event", "search_read")[0]
         assert args[0][-1] == ["pricing_cust_id", "=", 555]
-        assert kwargs["fields"] == CAMPOS + ["pricing_cust_id", "pricing_ref"]
+        # gbs pre-review S2: a customer filter never reads the employee link (that needs rrhh.ver)
+        assert kwargs["fields"] == CAMPOS + VINCULO_CLIENTE
         assert (respuesta.json()[0]["cust_id"], respuesta.json()[0]["ref"]) == (555, "P-1")
+        assert respuesta.json()[0]["legajo_id"] is None
+
+    def test_cust_id_without_the_customer_permission_is_403_before_odoo(self, client, yo, odoo: FakeOdoo) -> None:
+        # same gate as the tasks' ?cust_id= (owner decision): listing a customer's events needs clientes.ver
+        respuesta = _llamar(client, "GET", yo, "/eventos", params={**RANGO, "cust_id": 555})
+
+        assert respuesta.status_code == 403
+        assert "clientes.ver" in respuesta.text
+        assert odoo.llamadas == []
+
+    @pytest.mark.parametrize(
+        ("metodo", "ruta", "cuerpo"),
+        [
+            (
+                "POST",
+                "/eventos",
+                {"nombre": "x", "inicio": "2026-12-02T10:00:00Z", "fin": "2026-12-02T11:00:00Z", "cust_id": 555},
+            ),
+            (
+                "POST",
+                "/eventos",
+                {"nombre": "x", "inicio": "2026-12-02T10:00:00Z", "fin": "2026-12-02T11:00:00Z", "ref": "P-1"},
+            ),
+            ("PATCH", "/eventos/7", {"cust_id": 555}),
+            ("PATCH", "/eventos/7", {"ref": "P-1"}),
+            ("PATCH", "/eventos/7", {"cust_id": None}),
+        ],
+    )
+    def test_writing_the_customer_link_without_the_customer_permission_is_403_before_odoo(
+        self, client, yo, odoo: FakeOdoo, metodo: str, ruta: str, cuerpo: dict
+    ) -> None:
+        respuesta = _llamar(client, metodo, yo, ruta, json=cuerpo)
+
+        assert respuesta.status_code == 403
+        assert "clientes.ver" in respuesta.text
+        assert odoo.llamadas == []
+
+    def test_writing_without_the_customer_link_does_not_need_the_customer_permission(
+        self, client, yo, odoo: FakeOdoo
+    ) -> None:
+        nuevo = {"nombre": "x", "inicio": "2026-12-02T10:00:00Z", "fin": "2026-12-02T11:00:00Z"}
+        assert _llamar(client, "POST", yo, "/eventos", json=nuevo).status_code == 201
+        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"}).status_code == 200
+
+    def test_without_cust_id_the_customer_permission_is_not_needed(self, client, yo, odoo: FakeOdoo) -> None:
+        assert _llamar(client, "GET", yo, "/eventos", params=RANGO).status_code == 200
 
     def test_without_cust_id_the_link_fields_are_never_named(self, client, yo, odoo: FakeOdoo) -> None:
         _llamar(client, "GET", yo, "/eventos", params=RANGO)
 
-        assert "pricing" not in json.dumps([c[4:] for c in odoo.llamadas])
+        llamadas = json.dumps([c[4:] for c in odoo.llamadas])
+        assert all(campo not in llamadas for campo in VINCULO_CLIENTE + VINCULO_LEGAJO)
 
     def test_the_row_maps_twins_to_usuario_ids_and_others_to_names(self, client, yo, colega, odoo: FakeOdoo) -> None:
         odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTES + [
@@ -329,10 +419,14 @@ class TestListar:
             "recurrente": False,
             "cust_id": None,
             "ref": None,
+            "legajo_id": None,
+            "invitados_editan": False,
             "puede_editar": True,
+            "puede_borrar": True,
         }
         assert filas[1]["organizador"] == {"usuario_id": None, "nombre": "Gerente Externo"}
         assert (filas[1]["puede_editar"], filas[1]["privado"], filas[1]["invitados"]) == (False, False, [])
+        assert filas[1]["puede_borrar"] is False
 
 
 class TestEscribir:
@@ -368,6 +462,7 @@ class TestEscribir:
                         "location": "Sala 1",
                         "description": "Traer &lt;lista&gt;<br>&amp; precios",
                         "privacy": "private",
+                        "pricing_edicion": "organizador",
                         "partner_ids": [[6, 0, [141, 142]]],
                     }
                 ],
@@ -386,7 +481,9 @@ class TestEscribir:
         assert valores["partner_ids"] == [[6, 0, [141]]]
         assert "pricing_cust_id" not in valores and "description" not in valores and "privacy" not in valores
 
-    def test_create_with_cust_id_and_ref_writes_and_reads_the_link_fields(self, client, yo, odoo: FakeOdoo) -> None:
+    def test_create_with_cust_id_and_ref_writes_and_reads_the_link_fields(
+        self, client, con_clientes, odoo: FakeOdoo
+    ) -> None:
         cuerpo = {
             "nombre": "Pedido",
             "inicio": "2026-12-02T10:00:00Z",
@@ -395,11 +492,11 @@ class TestEscribir:
             "ref": "P-1",
         }
 
-        assert _llamar(client, "POST", yo, "/eventos", json=cuerpo).status_code == 201
+        assert _llamar(client, "POST", con_clientes, "/eventos", json=cuerpo).status_code == 201
 
         valores = odoo.de("calendar.event", "create")[0][4][0]
         assert (valores["pricing_cust_id"], valores["pricing_ref"]) == (555, "P-1")
-        assert odoo.de("calendar.event", "read")[0][5] == {"fields": CAMPOS + ["pricing_cust_id", "pricing_ref"]}
+        assert odoo.de("calendar.event", "read")[0][5] == {"fields": CAMPOS + VINCULO_CLIENTE}
 
     def test_inviting_users_without_a_twin_is_422_naming_them(self, client, yo, colega, odoo: FakeOdoo) -> None:
         cuerpo = {
@@ -444,11 +541,215 @@ class TestEscribir:
         assert odoo.llamadas == []
 
     def test_delete_unlinks_and_answers_204(self, client, yo, odoo: FakeOdoo) -> None:
+        odoo.resultados[("calendar.event", "read")] = [EVENTO]
+        odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTES
+
         respuesta = _llamar(client, "DELETE", yo, "/eventos/7")
 
         assert respuesta.status_code == 204
         assert respuesta.content == b""
-        assert odoo.llamadas == [(41, KEY_A, "calendar.event", "unlink", [[7]], {})]
+        # without odoo.ver_equipo the event is read first (gbs B1: own-only), then unlinked
+        assert odoo.llamadas[-1] == (41, KEY_A, "calendar.event", "unlink", [[7]], {})
+        assert [c[2:4] for c in odoo.llamadas[:-1]] == [
+            ("calendar.event", "read"),
+            ("calendar.attendee", "search_read"),
+        ]
+
+
+VINCULO_CLIENTE = ["pricing_cust_id", "pricing_ref"]
+VINCULO_LEGAJO = ["pricing_legajo_id"]
+EVENTO_NUEVO = {"nombre": "Entrevista", "inicio": "2026-12-02T10:00:00Z", "fin": "2026-12-02T11:00:00Z"}
+
+
+@pytest.fixture
+def con_legajo(rol_ventas, grant_permiso, yo) -> Usuario:
+    """yo, also allowed to open the legajo ficha (`rrhh.ver`)."""
+    grant_permiso(rol_ventas, "rrhh.ver")
+    return yo
+
+
+class TestLegajo:
+    """e2e smoke D2 (study §10): events linked to an employee file, `legajo_id` <-> `pricing_legajo_id`."""
+
+    def test_legajo_id_filters_and_reads_the_link_fields(self, client, con_legajo, odoo: FakeOdoo) -> None:
+        odoo.resultados[("calendar.event", "search_read")] = [{**EVENTO, "pricing_legajo_id": 12}]
+
+        respuesta = _llamar(client, "GET", con_legajo, "/eventos", params={**RANGO, "legajo_id": 12})
+
+        assert respuesta.status_code == 200, respuesta.text
+        _, _, _, _, args, kwargs = odoo.de("calendar.event", "search_read")[0]
+        assert args[0][-1] == ["pricing_legajo_id", "=", 12]
+        assert kwargs["fields"] == CAMPOS + VINCULO_LEGAJO
+        assert respuesta.json()[0]["legajo_id"] == 12
+
+    def test_both_filters_read_both_links(self, client, con_legajo, con_clientes, odoo: FakeOdoo) -> None:
+        _llamar(client, "GET", con_legajo, "/eventos", params={**RANGO, "cust_id": 555, "legajo_id": 12})
+
+        assert odoo.de("calendar.event", "search_read")[0][5]["fields"] == CAMPOS + VINCULO_CLIENTE + VINCULO_LEGAJO
+
+    def test_writing_the_customer_link_never_reads_the_employee_link(
+        self, client, con_clientes, odoo: FakeOdoo
+    ) -> None:
+        odoo.resultados[("calendar.event", "read")] = [{**EVENTO, "pricing_cust_id": 555, "pricing_legajo_id": 12}]
+
+        respuesta = _llamar(client, "PATCH", con_clientes, "/eventos/7", json={"cust_id": 555})
+
+        assert respuesta.status_code == 200, respuesta.text
+        assert odoo.de("calendar.event", "read")[-1][5] == {"fields": CAMPOS + VINCULO_CLIENTE}
+        assert respuesta.json()["legajo_id"] is None
+
+    def test_create_and_patch_write_the_legajo(self, client, con_legajo, odoo: FakeOdoo) -> None:
+        odoo.resultados[("calendar.event", "read")] = [{**EVENTO, "pricing_legajo_id": 12}]
+
+        creado = _llamar(client, "POST", con_legajo, "/eventos", json={**EVENTO_NUEVO, "legajo_id": 12})
+        editado = _llamar(client, "PATCH", con_legajo, "/eventos/7", json={"legajo_id": None})
+
+        assert (creado.status_code, editado.status_code) == (201, 200)
+        assert odoo.de("calendar.event", "create")[0][4][0]["pricing_legajo_id"] == 12
+        assert odoo.de("calendar.event", "write")[0][4][1] == {"pricing_legajo_id": False}
+        assert creado.json()["legajo_id"] == 12
+
+    @pytest.mark.parametrize(
+        ("metodo", "ruta", "kwargs"),
+        [
+            ("GET", "/eventos", {"params": {**RANGO, "legajo_id": 12}}),
+            ("POST", "/eventos", {"json": {**EVENTO_NUEVO, "legajo_id": 12}}),
+            ("PATCH", "/eventos/7", {"json": {"legajo_id": 12}}),
+        ],
+    )
+    def test_legajo_id_without_the_legajo_permission_is_403_before_odoo(
+        self, client, yo, odoo: FakeOdoo, metodo: str, ruta: str, kwargs: dict
+    ) -> None:
+        respuesta = _llamar(client, metodo, yo, ruta, **kwargs)
+
+        assert respuesta.status_code == 403
+        assert "rrhh.ver" in respuesta.text
+        assert odoo.llamadas == []
+
+    def test_a_legajo_id_below_one_is_422(self, client, con_legajo, odoo: FakeOdoo) -> None:
+        assert _llamar(client, "GET", con_legajo, "/eventos", params={**RANGO, "legajo_id": 0}).status_code == 422
+        assert _llamar(client, "POST", con_legajo, "/eventos", json={**EVENTO_NUEVO, "legajo_id": 0}).status_code == 422
+
+
+class TestLeerUno:
+    """`GET /eventos/{id}` (study §9.5): the bell opens an event by id."""
+
+    def test_reads_my_event_as_the_listing_row_without_naming_link_fields(self, client, yo, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(client, "GET", yo, "/eventos/7")
+
+        assert respuesta.status_code == 200, respuesta.text
+        assert respuesta.json()["id"] == 7 and respuesta.json()["nombre"] == "Visita cliente"
+        ((uid, key, _, _, args, kwargs),) = odoo.de("calendar.event", "read")
+        assert (uid, key, args, kwargs) == (41, KEY_A, [[7]], {"fields": CAMPOS})
+        llamadas = json.dumps([c[4:] for c in odoo.llamadas])
+        assert all(campo not in llamadas for campo in VINCULO_CLIENTE + VINCULO_LEGAJO)
+
+    def test_gone_or_hidden_is_404(self, client, yo, odoo: FakeOdoo) -> None:
+        odoo.resultados[("calendar.event", "read")] = []
+
+        respuesta = _llamar(client, "GET", yo, "/eventos/7")
+
+        assert respuesta.status_code == 404
+        assert respuesta.json()["error"]["message"] == "No existe en Odoo o no lo podés ver."
+
+    def test_without_ver_equipo_another_persons_event_is_404_like_a_missing_one(
+        self, client, yo, colega, odoo: FakeOdoo
+    ) -> None:
+        odoo.resultados[("calendar.event", "read")] = [{**EVENTO, "user_id": [42, "Colega"]}]
+        odoo.resultados[("calendar.attendee", "search_read")] = [
+            {"id": 301, "partner_id": [142, "Colega"], "state": "accepted"}
+        ]
+
+        respuesta = _llamar(client, "GET", yo, "/eventos/7")
+
+        assert respuesta.status_code == 404
+        assert "Visita" not in respuesta.text
+
+    def test_with_ver_equipo_another_persons_event_is_read(
+        self, client, yo, colega, rol_ventas, grant_permiso, odoo: FakeOdoo
+    ) -> None:
+        grant_permiso(rol_ventas, "odoo.ver_equipo")
+        odoo.resultados[("calendar.event", "read")] = [{**EVENTO, "user_id": [42, "Colega"]}]
+        odoo.resultados[("calendar.attendee", "search_read")] = [
+            {"id": 301, "partner_id": [142, "Colega"], "state": "accepted"}
+        ]
+
+        assert _llamar(client, "GET", yo, "/eventos/7").status_code == 200
+
+    def test_without_the_permission_is_403(self, client, active_user, odoo: FakeOdoo) -> None:
+        assert _llamar(client, "GET", active_user, "/eventos/7").status_code == 403
+        assert odoo.llamadas == []
+
+
+AJENO = {**EVENTO, "user_id": [42, "Colega"], "attendee_ids": [301]}
+ASISTENTE_AJENO = [{"id": 301, "partner_id": [142, "Colega"], "state": "accepted"}]
+
+
+class TestSoloLoMioSinEquipo:
+    """gbs pre-review B1: without `odoo.ver_equipo` a person only ever touches events they organize or attend."""
+
+    @pytest.fixture
+    def ajeno(self, odoo: FakeOdoo) -> FakeOdoo:
+        odoo.resultados[("calendar.event", "read")] = [AJENO]
+        odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTE_AJENO
+        return odoo
+
+    @pytest.mark.parametrize(
+        ("metodo", "kwargs"), [("PATCH", {"json": {}}), ("PATCH", {"json": {"nombre": "x"}}), ("DELETE", {})]
+    )
+    def test_another_persons_event_is_404_and_untouched(
+        self, client, yo, colega, ajeno: FakeOdoo, metodo: str, kwargs: dict
+    ) -> None:
+        respuesta = _llamar(client, metodo, yo, "/eventos/7", **kwargs)
+
+        assert respuesta.status_code == 404
+        assert "Visita" not in respuesta.text and "Oficina" not in respuesta.text
+        assert ajeno.de("calendar.event", "write") == [] and ajeno.de("calendar.event", "unlink") == []
+
+    def test_an_event_i_only_attend_can_be_changed_when_the_organizer_allows(
+        self, client, yo, colega, odoo: FakeOdoo
+    ) -> None:
+        odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTE_AJENO + [
+            {"id": 302, "partner_id": [141, "Yo"], "state": "accepted"}
+        ]
+        odoo.resultados[("calendar.event", "read")] = [
+            {**AJENO, "attendee_ids": [301, 302], "pricing_edicion": "invitados"}
+        ]
+
+        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"}).status_code == 200
+        assert len(odoo.de("calendar.event", "write")) == 1
+
+    def test_with_ver_equipo_someone_elses_event_is_still_the_organizers_to_edit(
+        self, client, yo, colega, rol_ventas, grant_permiso, ajeno: FakeOdoo
+    ) -> None:
+        grant_permiso(rol_ventas, "odoo.ver_equipo")
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"})
+
+        assert respuesta.status_code == 403
+        assert ajeno.de("calendar.event", "write") == []
+
+
+class TestValidacion:
+    """gbs pre-review nits: bounds the backend enforces before any Odoo call."""
+
+    @pytest.mark.parametrize(
+        ("metodo", "ruta", "kwargs"),
+        [
+            ("GET", "/eventos", {"params": {**RANGO, "cust_id": 0}}),
+            ("POST", "/eventos", {"json": {**EVENTO_NUEVO, "cust_id": 0}}),
+            ("PATCH", "/eventos/7", {"json": {"cust_id": -1}}),
+            ("POST", "/eventos", {"json": {**EVENTO_NUEVO, "fin": EVENTO_NUEVO["inicio"]}}),
+            ("PATCH", "/eventos/7", {"json": {"inicio": "2026-12-02T11:00:00Z", "fin": "2026-12-02T10:00:00Z"}}),
+            ("POST", "/eventos", {"json": {**EVENTO_NUEVO, "invitados": list(range(1, 102))}}),
+        ],
+    )
+    def test_bad_input_is_422_before_odoo(self, client, yo, odoo: FakeOdoo, metodo: str, ruta: str, kwargs: dict):
+        respuesta = _llamar(client, metodo, yo, ruta, **kwargs)
+
+        assert respuesta.status_code == 422
+        assert "no tienen cuenta" not in respuesta.text  # refused by the bound itself, not by the twin lookup
+        assert odoo.llamadas == []
 
 
 class TestErrores:
@@ -483,6 +784,29 @@ class TestErrores:
         assert respuesta.status_code == estado
         assert respuesta.json()["error"]["message"] == mensaje
 
+    @pytest.mark.parametrize(("metodo", "ruta", "kwargs"), ENDPOINTS)
+    def test_losing_access_mid_request_is_403_not_500(
+        self,
+        client,
+        yo,
+        odoo: FakeOdoo,
+        monkeypatch: pytest.MonkeyPatch,
+        metodo: str,
+        ruta: str,
+        kwargs: dict,
+    ) -> None:
+        from app.services.odoo import credenciales
+
+        def sin_clave(self: Any, *args: Any, **kw: Any) -> Any:
+            raise credenciales.SinCredencialOdoo("no Odoo key")  # e.g. a key re-issue disabled the user meanwhile
+
+        monkeypatch.setattr(credenciales.OdooCliente, "call", sin_clave)
+
+        respuesta = _llamar(client, metodo, yo, ruta, **kwargs)
+
+        assert respuesta.status_code == 403
+        assert respuesta.json()["error"]["message"] == "No tenés una clave de Odoo activa."
+
     def test_odoo_down_is_503(self, client, yo, odoo: FakeOdoo) -> None:
         odoo.http_status = 502
 
@@ -512,3 +836,190 @@ class TestSinClaveEnRespuestasNiLogs:
         textos += [r.getMessage() for r in caplog.records] + [str(r.args) for r in caplog.records]
         assert odoo.llamadas
         assert all(KEY_A not in t and KEY_B not in t for t in textos)
+
+
+# An event colega (uid 42, partner 142) organizes and yo (partner 141) attends.
+DE_COLEGA = {**EVENTO, "user_id": [42, "Colega"], "attendee_ids": [301, 302]}
+ASISTENTES_DE_COLEGA = [
+    {"id": 301, "partner_id": [142, "Colega"], "state": "accepted"},
+    {"id": 302, "partner_id": [141, "Yo"], "state": "needsAction"},
+]
+
+
+class TestQuienEdita:
+    """Owner 10/12: the organizer chooses whether attendees may edit (`invitados_editan`, Odoo `pricing_edicion`);
+    only the organizer deletes or changes that choice. Enforced by Pricing's API; Odoo keeps its native rules."""
+
+    @pytest.fixture
+    def de_colega(self, odoo: FakeOdoo) -> Callable[[Optional[str]], FakeOdoo]:
+        def preparar(edicion: Optional[str]) -> FakeOdoo:
+            evento = {**DE_COLEGA, "pricing_edicion": edicion or False}
+            odoo.resultados[("calendar.event", "read")] = [evento]
+            odoo.resultados[("calendar.event", "search_read")] = [evento]
+            odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTES_DE_COLEGA
+            return odoo
+
+        return preparar
+
+    @pytest.mark.parametrize(("pedido", "edicion"), [({}, "organizador"), ({"invitados_editan": True}, "invitados")])
+    def test_create_marks_who_may_edit_default_only_the_organizer(
+        self, client, yo, odoo: FakeOdoo, pedido: dict, edicion: str
+    ) -> None:
+        assert _llamar(client, "POST", yo, "/eventos", json={**EVENTO_NUEVO, **pedido}).status_code == 201
+
+        assert odoo.de("calendar.event", "create")[0][4][0]["pricing_edicion"] == edicion
+
+    @pytest.mark.parametrize(
+        ("edicion", "invitados_editan", "puede_editar"),
+        [("organizador", False, False), ("invitados", True, True), (None, False, False)],
+    )
+    def test_an_attendee_may_edit_only_when_the_organizer_allows_and_never_deletes(
+        self, client, yo, colega, de_colega, edicion: Optional[str], invitados_editan: bool, puede_editar: bool
+    ) -> None:
+        de_colega(edicion)
+
+        fila = _llamar(client, "GET", yo, "/eventos", params=RANGO).json()[0]
+
+        assert (fila["invitados_editan"], fila["puede_editar"], fila["puede_borrar"]) == (
+            invitados_editan,
+            puede_editar,
+            False,
+        )
+
+    def test_the_organizer_may_edit_and_delete(self, client, yo, odoo: FakeOdoo) -> None:
+        fila = _llamar(client, "GET", yo, "/eventos", params=RANGO).json()[0]
+
+        assert (fila["puede_editar"], fila["puede_borrar"]) == (True, True)
+
+    def test_the_organizer_lets_attendees_edit(self, client, yo, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados_editan": True})
+
+        assert respuesta.status_code == 200
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"pricing_edicion": "invitados"}]
+
+    def test_an_attendee_cannot_delete_an_event_made_in_odoo(self, client, yo, colega, de_colega) -> None:
+        # pricing_edicion empty: Odoo's own rules would let any employee delete it; Pricing keeps DELETE organizer-only
+        odoo = de_colega(None)
+
+        respuesta = _llamar(client, "DELETE", yo, "/eventos/7")
+
+        assert respuesta.status_code == 403
+        assert "organizador" in respuesta.json()["error"]["message"]
+        assert odoo.de("calendar.event", "unlink") == []
+
+    @pytest.mark.parametrize("equipo", [False, True])
+    def test_an_attendee_cannot_change_who_edits_or_delete_even_with_ver_equipo(
+        self, client, yo, colega, rol_ventas, grant_permiso, de_colega, equipo: bool
+    ) -> None:
+        if equipo:
+            grant_permiso(rol_ventas, "odoo.ver_equipo")
+        odoo = de_colega("invitados")
+
+        cambio = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados_editan": False})
+        borrado = _llamar(client, "DELETE", yo, "/eventos/7")
+
+        for respuesta in (cambio, borrado):
+            assert respuesta.status_code == 403
+            assert "organizador" in respuesta.json()["error"]["message"]
+        assert odoo.de("calendar.event", "write") == [] and odoo.de("calendar.event", "unlink") == []
+
+    @pytest.mark.parametrize("lista", ["vacia", "con_el_organizador"])
+    def test_an_attendee_allowed_to_edit_changes_who_attends_and_the_organizer_always_stays(
+        self, client, yo, colega, de_colega, lista: str
+    ) -> None:
+        odoo = de_colega("invitados")
+        odoo.resultados[("res.users", "read")] = [{"id": 42, "partner_id": [142, "Colega"]}]
+        invitados = [] if lista == "vacia" else [colega.id]
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": invitados})
+
+        assert respuesta.status_code == 200
+        # the caller first (current rule), then the organizer's partner, added once
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 142]]]}]
+        assert odoo.de("res.users", "read")[0][4][0] == [42]
+
+    def test_the_organizer_listing_himself_is_not_added_twice(self, client, yo, odoo: FakeOdoo) -> None:
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": [yo.id]})
+
+        assert respuesta.status_code == 200
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141]]]}]
+        assert odoo.de("res.users", "read") == []
+
+    def test_an_attendee_without_permission_cannot_change_who_attends(self, client, yo, colega, de_colega) -> None:
+        odoo = de_colega("organizador")
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []})
+
+        assert respuesta.status_code == 403
+        assert odoo.de("calendar.event", "write") == []
+
+    @pytest.mark.parametrize("usuarios", [[], [{"id": 42, "partner_id": False}]], ids=["hidden", "partner_false"])
+    def test_an_organizer_whose_partner_odoo_hides_is_never_dropped(
+        self, client, yo, colega, de_colega, usuarios: list
+    ) -> None:
+        odoo = de_colega("invitados")
+        odoo.resultados[("res.users", "read")] = usuarios
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []})
+
+        assert respuesta.status_code == 422
+        assert "organizador" in respuesta.json()["error"]["message"]
+        assert odoo.de("calendar.event", "write") == []
+
+    def test_with_team_view_an_attendee_allowed_to_edit_changes_who_attends_and_keeps_the_organizer(
+        self, client, yo, colega, rol_ventas, grant_permiso, de_colega
+    ) -> None:
+        grant_permiso(rol_ventas, "odoo.ver_equipo")
+        odoo = de_colega("invitados")
+        odoo.resultados[("res.users", "read")] = [{"id": 42, "partner_id": [142, "Colega"]}]
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []})
+
+        assert respuesta.status_code == 200
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 142]]]}]
+
+    def test_the_organizer_comes_from_the_event_already_read(self, client, yo, colega, de_colega) -> None:
+        odoo = de_colega("invitados")
+        odoo.resultados[("res.users", "read")] = [{"id": 42, "partner_id": [142, "Colega"]}]
+
+        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []}).status_code == 200
+
+        # one read to check who may edit, one to answer with the saved event; no extra read for the organizer
+        assert len(odoo.de("calendar.event", "read")) == 2
+
+    def test_an_attendee_allowed_to_edit_cannot_resend_the_choice_or_delete(
+        self, client, yo, colega, de_colega
+    ) -> None:
+        # even re-sending the value the event already has is the organizer's alone
+        odoo = de_colega("invitados")
+
+        cambio = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados_editan": True})
+        borrado = _llamar(client, "DELETE", yo, "/eventos/7")
+
+        for respuesta in (cambio, borrado):
+            assert respuesta.status_code == 403
+            assert "organizador" in respuesta.json()["error"]["message"]
+        assert odoo.de("calendar.event", "write") == [] and odoo.de("calendar.event", "unlink") == []
+
+    @pytest.mark.parametrize("edicion", ["organizador", None])
+    def test_pricing_refuses_an_attendee_edit_the_organizer_did_not_allow(
+        self, client, yo, colega, de_colega, edicion: Optional[str]
+    ) -> None:
+        # owner 10/12: Odoo keeps its native rules (any employee may edit there); the choice is enforced by Pricing
+        odoo = de_colega(edicion)
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"})
+
+        assert respuesta.status_code == 403
+        assert "organizador" in respuesta.json()["error"]["message"]
+        assert odoo.de("calendar.event", "write") == []
+
+    def test_an_attendee_edits_when_the_organizer_allows(self, client, yo, colega, de_colega) -> None:
+        odoo = de_colega("invitados")
+
+        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"}).status_code == 200
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"name": "x"}]
+
+    def test_invitados_editan_cannot_be_null(self, client, yo, odoo: FakeOdoo) -> None:
+        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados_editan": None}).status_code == 422
+        assert odoo.llamadas == []

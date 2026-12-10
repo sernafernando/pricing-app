@@ -219,7 +219,9 @@ def _serialize(result) -> str:
 def _run(db, **kwargs) -> str:
     _patch_postgres_only_sql(db)
     with patch(_FETCH_LIST_COST, return_value={"MLA5": 1234.5}):
-        result = listar_productos(db=db, current_user=SimpleNamespace(id=1), page=1, page_size=50, **kwargs)
+        # The golden carries the list cost and the PPP: a caller with `productos.ver_costos` (PermisosService's cache).
+        usuario = SimpleNamespace(id=1, es_superadmin=False, _permisos_cache={"productos.ver_costos"})
+        result = listar_productos(db=db, current_user=usuario, page=1, page_size=50, **kwargs)
     return _serialize(result)
 
 

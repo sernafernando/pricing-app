@@ -318,15 +318,18 @@ class TestLeer:
             }
         ]
 
-    def test_a_revoked_twin_is_still_shown_as_the_pricing_user(self, client, db, yo, colega, odoo: FakeOdoo) -> None:
+    def test_a_revoked_twin_is_shown_with_odoos_name_not_as_the_pricing_user(
+        self, client, db, yo, colega, odoo: FakeOdoo
+    ) -> None:
         revocar_credencial(db, colega.id)
         db.commit()
         odoo.resultados[("project.task", "search_read")] = [{**TAREA, "user_ids": [42], "tag_ids": []}]
+        odoo.resultados[("res.users", "read")] = [{"id": 42, "name": "Colega en Odoo"}]
 
         fila = _llamar(client, "GET", yo, "/mias").json()[0]
 
-        assert fila["asignados"] == [{"usuario_id": colega.id, "nombre": None}]
-        assert len(odoo.llamadas) == 1
+        assert fila["asignados"] == [{"usuario_id": None, "nombre": "Colega en Odoo"}]
+        assert odoo.de("res.users", "read") == [(41, KEY_A, "res.users", "read", [[42]], {"fields": ["name"]})]
 
     def test_cust_id_without_clientes_ver_is_403_and_odoo_is_not_called(self, client, yo, odoo: FakeOdoo) -> None:
         respuesta = _llamar(client, "GET", yo, "/mias", params={"cust_id": 555})
@@ -334,6 +337,29 @@ class TestLeer:
         assert respuesta.status_code == 403
         assert respuesta.json()["error"]["message"] == "Permiso requerido: clientes.ver"
         assert odoo.llamadas == []
+
+    def test_writing_a_customer_link_without_clientes_ver_is_403_and_odoo_is_not_called(
+        self, client, yo, odoo: FakeOdoo
+    ) -> None:
+        casos = [
+            ("POST", "", {"proyecto_id": 3, "nombre": "x", "cust_id": 555}),
+            ("POST", "", {"proyecto_id": 3, "nombre": "x", "ref": "P-1"}),
+            ("POST", "", {"proyecto_id": 3, "nombre": "x", "cust_id": None}),
+            ("POST", "", {"proyecto_id": 3, "nombre": "x", "ref": None}),
+            ("PATCH", "/9", {"cust_id": 555}),
+            ("PATCH", "/9", {"ref": "P-1"}),
+            ("PATCH", "/9", {"cust_id": None}),
+        ]
+        for metodo, ruta, cuerpo in casos:
+            respuesta = _llamar(client, metodo, yo, ruta, json=cuerpo)
+
+            assert respuesta.status_code == 403, (metodo, cuerpo)
+            assert respuesta.json()["error"]["message"] == "Permiso requerido: clientes.ver"
+        assert odoo.llamadas == []
+
+    def test_writing_without_a_customer_link_needs_only_the_odoo_permission(self, client, yo, odoo: FakeOdoo) -> None:
+        assert _llamar(client, "POST", yo, "", json={"proyecto_id": 3, "nombre": "x"}).status_code == 201
+        assert _llamar(client, "PATCH", yo, "/9", json={"nombre": "y"}).status_code == 200
 
     def test_without_cust_id_my_tasks_need_only_the_odoo_permission(self, client, yo, odoo: FakeOdoo) -> None:
         assert _llamar(client, "GET", yo, "/mias").status_code == 200
@@ -437,7 +463,10 @@ class TestEscribir:
         assert odoo.de("project.task", "read") == [(41, KEY_A, "project.task", "read", [[9]], {"fields": CAMPOS})]
         assert respuesta.json()["id"] == 9
 
-    def test_create_with_a_stage_and_link_fields_skips_the_stage_lookup(self, client, yo, odoo: FakeOdoo) -> None:
+    def test_create_with_a_stage_and_link_fields_skips_the_stage_lookup(
+        self, client, yo, rol_ventas, grant_permiso, odoo: FakeOdoo
+    ) -> None:
+        grant_permiso(rol_ventas, "clientes.ver")
         cuerpo = {"proyecto_id": 3, "nombre": "x", "etapa_id": 12, "cust_id": 555, "ref": "P-1"}
 
         assert _llamar(client, "POST", yo, "", json=cuerpo).status_code == 201
@@ -500,7 +529,8 @@ class TestEscribir:
             assert _llamar(client, metodo, yo, ruta, **kwargs).status_code == 422, (metodo, ruta, kwargs)
         assert odoo.llamadas == []
 
-    def test_patch_can_still_clear_cust_id(self, client, yo, odoo: FakeOdoo) -> None:
+    def test_patch_can_still_clear_cust_id(self, client, yo, rol_ventas, grant_permiso, odoo: FakeOdoo) -> None:
+        grant_permiso(rol_ventas, "clientes.ver")
         assert _llamar(client, "PATCH", yo, "/9", json={"cust_id": None}).status_code == 200
 
         assert odoo.de("project.task", "write")[0][4] == [[9], {"pricing_cust_id": False}]
@@ -578,6 +608,15 @@ class TestMover:
         assert respuesta.json()["error"]["message"] == "La columna no es de este proyecto."
         assert odoo.de("project.task", "search_read") == []
         assert odoo.de("project.task", "write") == []
+
+    def test_a_task_without_a_project_is_422_and_nothing_else_is_called(self, client, yo, odoo: FakeOdoo) -> None:
+        odoo.resultados[("project.task", "read")] = [{"id": 9, "project_id": False}]
+
+        respuesta = _llamar(client, "POST", yo, "/9/mover", json={"etapa_id": 11})
+
+        assert respuesta.status_code == 422
+        assert respuesta.json()["error"]["message"] == "La tarea no tiene proyecto: no se puede mover de columna."
+        assert odoo.llamadas == [(41, KEY_A, "project.task", "read", [[9]], {"fields": ["project_id"]})]
 
     def test_without_a_neighbour_the_card_goes_first(self, client, yo, odoo: FakeOdoo) -> None:
         odoo.resultados[("project.task", "search_read")] = _tarjetas((20, 5), (21, 10))

@@ -12,7 +12,7 @@ Sirve para gestionar los productos de la tienda propia: precios gremio, precios 
 
 Arriba hay dos pestañas: **📦 Productos** y, si tenés permiso, **⚙️ Setup Markups**.
 
-En **Productos** ves las tarjetas de estadísticas y el buscador **Buscar productos...**. Debajo está la barra de filtros (Stock, Precio, Marcas, Subcategorías, PM, Auditoría, Avanzados) y los botones **Limpiar**, **📊 Cuotas/Normal**, **💵 Gremio USD/💰 Gremio ARS**, **Auto-recalcular**, **Exportar**, **Calcular Web Transf.** y **Resetear Precios Gremio** (este último si tenés permiso).
+En **Productos** ves las tarjetas de estadísticas y el buscador **Buscar productos...**. Debajo está la barra de filtros (Stock, Precio, Marcas, Subcategorías, PM, Auditoría, Avanzados) y los botones **Limpiar**, **📊 Cuotas/Normal**, **💵 Gremio USD/💰 Gremio ARS**, **Sugerido ARS/USD**, **Auto-recalcular**, **Exportar**, **Calcular Web Transf.** y **Resetear Precios Gremio** (este último si tenés permiso).
 
 La lista se actualiza cuando terminás de escribir en el buscador y siempre muestra el resultado de la última búsqueda. Un link de Tienda con una búsqueda abre directamente filtrado. Abajo, la paginación muestra el rango de la página (por ejemplo **Página 2 (51 - 100 de 120)**); cambiar marcas o subcategorías vuelve a la página 1.
 
@@ -23,7 +23,7 @@ La tabla se ordena haciendo clic en los encabezados. Cada fila muestra el produc
 Con la vista nueva, la parte de arriba se ordena como en **Publicaciones ML**:
 
 - Las tarjetas pasan a una **franja de indicadores** más baja, con los mismos números. Un clic en un número aplica el mismo filtro que la tarjeta (por ejemplo **Stock sin $** muestra los productos con stock y sin precio); **Total productos** limpia los filtros.
-- Debajo, **una sola barra** con el buscador, Stock, Precio, Marcas, Subcategorías, PM, Auditoría, Avanzados, **Limpiar**, **Gremio ARS/USD**, **Auto-recalcular**, **Exportar**, **Calcular Web Transf.** y **Resetear Precios Gremio** (los dos últimos si tenés permiso), el botón de **atajos de teclado** (⌨, lo mismo que **?**) y, al final, **Preset**, **Columnas** y **Filas finas**. Cada botón hace lo mismo que en la vista de siempre y abre las mismas ventanas.
+- Debajo, **una sola barra** con el buscador, Stock, Precio, Marcas, Subcategorías, PM, Auditoría, Avanzados, **Limpiar**, **Gremio ARS/USD**, **Sugerido ARS/USD**, **Auto-recalcular**, **Exportar**, **Calcular Web Transf.** y **Resetear Precios Gremio** (los dos últimos si tenés permiso), el botón de **atajos de teclado** (⌨, lo mismo que **?**) y, al final, **Preset**, **Columnas** y **Filas finas**. Cada botón hace lo mismo que en la vista de siempre y abre las mismas ventanas.
 
 En la tabla nueva, al final de la barra:
 
@@ -36,11 +36,12 @@ El teclado funciona en las dos tablas, con las mismas teclas: **Enter** activa l
 
 En la tabla nueva, un clic en un producto (en el código, la descripción, la marca, el stock o un costo; un clic en un precio lo edita) abre su **panel** al costado, como en Publicaciones ML. Tiene estas pestañas:
 
-- **Precios** (la primera): cada precio con todo su detalle, el que **Filas finas** esconde: Precio Clásica con su c/ SO y el bloque de Rebate (precio, markup, c/ SO, En cards / Out of Cards), Sugerido, Gremio (en pesos y en dólares), Web Transf., Web Tarjeta (si tenés permiso) y las cuotas 3, 6, 9 y 12. Se editan igual que en la tabla y con los mismos permisos.
+- **Precios** (la primera): cada precio con todo su detalle, el que **Filas finas** esconde: Precio Clásica con su c/ SO y el bloque de Rebate (precio, markup, c/ SO, En cards / Out of Cards), Sugerido y Gremio (los dos en pesos y en dólares), Web Transf., Web Tarjeta (si tenés permiso) y las cuotas 3, 6, 9 y 12. Se editan igual que en la tabla y con los mismos permisos.
 - **Producto**: código, descripción, marca, categoría, subcategoría, PM (el de su marca y categoría), estado, color (lo podés cambiar acá) y Costo / Costo SI.
 - **Stock y compras**: el stock y las últimas compras (si tenés permiso para verlas).
 - **Auditoría**: los cambios hechos desde la app al producto, los mismos de **Ver historial de cambios** de Productos y Tienda: cuándo (hora de Argentina), quién, qué tipo de cambio y cada valor antes → después, con el comentario y si fue un cambio **Masivo** (y a cuántos productos llegó). Del más nuevo al más viejo, de a 50 (**Ver más** trae los siguientes); **Tipo de cambio** filtra los que ya se cargaron. Se carga recién al abrir la pestaña. No dice si el cambio se hizo desde la pantalla, el MCP o un proceso automático: eso no se guarda.
-- **Acciones**: los botones que en la tabla de siempre están en la columna **Acciones** (información, detalle de pricing, historial, configuración de cuotas, color y banlist), cada uno con su permiso. La tabla nueva no tiene esa columna.
+- **Acciones**: los botones que en la tabla de siempre están en la columna **Acciones** (información, detalle de pricing, historial, mercado, configuración de cuotas, color y banlist), cada uno con su permiso. La tabla nueva no tiene esa columna.
+- **Mercado** (en **Acciones**, con permiso para ver datos de mercado): abre en una ventana cuánto vende **todo MercadoLibre** de este producto según Nubimetrics, aproximado, al lado de nuestro stock y precio lista ML. Pide los datos solo al tocar **Buscar en el mercado**. Con acceso a Productos usa el EAN y el modelo de la ficha del producto; si no, el código y el nombre de la fila.
 - **Publicaciones ML**: las publicaciones del producto en Mercado Libre, solo para ver (si tenés permiso para la información de Mercado Libre). Muestra lo que el sistema tiene guardado (estado, lista, precio y catálogo), sin consultar a Mercado Libre, así abre al instante.
 
 Con el teclado, en la navegación, **P** abre o cierra el panel de la fila marcada; con el panel abierto, **↑** y **↓** pasan al producto anterior o siguiente (en la misma pestaña). La **X** o **Esc** cierran el panel (si está abierto el **Historial de Cambios** encima, **Esc** cierra primero ese historial); en el celular el panel ocupa toda la pantalla y **‹ Tienda** vuelve a la lista.
@@ -57,7 +58,9 @@ En **⚙️ Setup Markups** tampoco aparece una marca sin stock, salvo que ya te
 
 En **Markups por marca** se puede poner el mismo **Markup Gremio** a varias marcas juntas: tildá las marcas (o usá **Seleccionar filtradas** para las de la búsqueda actual, o **Seleccionar todas**), escribí el % y tocá **Aplicar a N marcas**. La app pide confirmar diciendo cuántas marcas cambian. La selección se mantiene aunque cambies la búsqueda. Solo cambia el Markup Gremio: el Sugerido de cada marca queda como estaba.
 
-Columnas principales: código, descripción, marca, stock, costo, precio gremio (ARS o USD según el toggle), cuotas y web/transferencia. En vista cuotas se muestran las cuotas.
+**Sugerido en dólares.** El botón **Sugerido ARS** pasa la columna **Precio Sugerido** a dólares (**Sugerido USD**), igual que **Gremio ARS/USD** con el Gremio y con el mismo dólar (el de venta del día): el precio sin IVA y con IVA se ven como **U$S 40,47**. Los dos botones son independientes. Si no hay dólar del día, el Sugerido sigue en pesos y la columna dice **ARS**. El markup no cambia. En las tarjetas del celular el precio dice **Sugerido USD**, y en el panel de la fila se ve también en la otra moneda.
+
+Columnas principales: código, descripción, marca, stock, costo, precio sugerido y precio gremio (cada uno en ARS o USD según su botón), cuotas y web/transferencia. En vista cuotas se muestran las cuotas.
 
 Junto al stock (en la tabla de siempre, en la nueva y en las tarjetas del celular), un producto con una orden de compra abierta muestra un recuadro verde **+N en OC**: las N unidades que todavía faltan entrar por esa orden. El número de stock no cambia (no las suma); al pasar el mouse dice «N unidades pendientes de ingresar por orden de compra abierta». Sirve para saber si algo que está en 0 va a ingresar.
 
@@ -108,6 +111,7 @@ Cada precio web que cambia queda registrado con el precio anterior, el nuevo y p
 ## Botones y acciones
 
 - **Exportar**: exporta el listado.
+- **Buscar en la tabla** (arriba de la tabla, en la vista de siempre y en la nueva): busca en **todo** el listado, no solo en la página que se ve (el Ctrl+F del navegador solo encuentra lo que está en pantalla). Escribí descripción, código, EAN o marca y apretá **Enter**: el listado va a la página donde está el producto, lo trae a la vista y marca la fila en amarillo. Al lado dice en cuál vas (por ejemplo **2 de 7**). **Enter** va al siguiente, **Shift+Enter** al anterior, **Esc** cierra. No filtra: el listado sigue igual, con sus filtros y su orden. **Ctrl+F** sigue llevando a la búsqueda de arriba, como siempre. No está en las vistas **Notebooks** y **PCs** (sus filas son los grupos del catálogo) ni en el celular. Si hay más de 500 coincidencias se recorren las primeras 500.
 - **Calcular Web Transf.**: cálculo masivo (si tenés permiso): pone el adicional elegido (salvo en los productos con 🔒) y calcula el precio con la clásica de hoy, el piso y el redondeo.
 - **Resetear Precios Gremio**: elimina todos los precios gremio manuales (si tenés permiso).
 - Editar en línea: precios gremio, cuotas, web/transferencia, markup sugerido; ✓ guarda, ✗ cancela. Con Ctrl + clic en el Gremio se carga un markup y el precio se arma sobre el costo SI con el % de varios vigente (el de **Constantes de pricing**); sin costo SI en pesos, o si no se pudieron leer las constantes, no se puede: cargá el precio.

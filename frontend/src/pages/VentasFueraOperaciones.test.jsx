@@ -105,6 +105,31 @@ describe('Operaciones por Fuera: list', () => {
     expect(within(screen.getByRole('row', { name: /Nc B 00003-00001207/ })).getByText('Nc')).toBeInTheDocument();
   });
 
+  it('shows a Tienda Nube order its shipping cost source and its coupon, each with a tooltip', async () => {
+    const tn = {
+      ...LISTADO.operaciones[0],
+      lineas: [
+        ...LISTADO.operaciones[0].lineas,
+        { ...LISTADO.operaciones[0].lineas[0], id: 9901, renglon: 8, item_id: 2953, articulo: 'Envio tienda nube', fuente_costo_envio: 'estimado_cordon' },
+        { ...LISTADO.operaciones[0].lineas[0], id: 9902, renglon: 9, item_id: 2956, articulo: 'Descuento cupon tienda nube', precio: -2500, fuente_costo_envio: null },
+      ],
+    };
+    listado = { ...LISTADO, operaciones: [tn, ...LISTADO.operaciones.slice(1)] };
+    await renderPage();
+    const fila = screen.getByRole('row', { name: /Fc A 00008-00018044/ });
+    expect(within(fila).getByText('Envío estimado')).toHaveAttribute(
+      'title',
+      'Envío: costo estimado (envíos previos al mismo cordón)',
+    );
+    expect(within(fila).getByText('Cupón -$ 2.500,00')).toHaveAttribute(
+      'title',
+      'Descuento cupón Tienda Nube: ya restado de la venta; no tiene costo',
+    );
+    const otra = screen.getByRole('row', { name: /Nc B 00003-00001207/ });
+    expect(within(otra).queryByText(/^Envío /)).not.toBeInTheDocument();
+    expect(within(otra).queryByText(/^Cupón/)).not.toBeInTheDocument();
+  });
+
   it('shows the totals of the filtered set from the API', async () => {
     await renderPage();
     const kpis = screen.getByRole('region', { name: 'Totales' });

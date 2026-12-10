@@ -30,6 +30,13 @@ from app.services.permisos_service import verificar_permiso
 router = APIRouter(prefix="/odoo/tareas", tags=["odoo-tareas"])
 
 PERMISO_CLIENTES = "clientes.ver"
+VINCULO_CLIENTE = {"cust_id", "ref"}
+
+
+def _exigir_clientes(db: Session, usuario: Usuario) -> None:
+    """A customer link (`cust_id` / `ref`) is the customer file's data: reading or writing it needs `clientes.ver`."""
+    if not verificar_permiso(db, usuario, PERMISO_CLIENTES):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {PERMISO_CLIENTES}")
 
 
 @router.get("/proyectos", response_model=List[ProyectoOut])
@@ -64,8 +71,8 @@ def mis_tareas(
 ) -> List[TareaOut]:
     """The person's open tasks across projects, by deadline (at most 500); `cust_id` narrows to one customer and
     also needs `clientes.ver` (the customer file's gate). Which tasks they see stays Odoo's own record rules."""
-    if cust_id is not None and not verificar_permiso(db, current_user, PERMISO_CLIENTES):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {PERMISO_CLIENTES}")
+    if cust_id is not None:
+        _exigir_clientes(db, current_user)
     with _errores_odoo():
         return servicio.mis_tareas(db, cliente, cust_id)
 
@@ -89,7 +96,10 @@ def crear_tarea(
     current_user: Usuario = Depends(get_current_user),
     cliente: OdooCliente = Depends(get_odoo_cliente),
 ) -> TareaOut:
-    """Creates a task as the person. `asignados` are Pricing usuario_ids; any without an Odoo twin answers 422."""
+    """Creates a task as the person. `asignados` are Pricing usuario_ids; any without an Odoo twin answers 422.
+    Sending `cust_id` or `ref` (even null) also needs `clientes.ver`."""
+    if datos.model_fields_set & VINCULO_CLIENTE:
+        _exigir_clientes(db, current_user)
     with _errores_odoo():
         return servicio.crear_tarea(db, cliente, datos)
 
@@ -102,7 +112,10 @@ def editar_tarea(
     current_user: Usuario = Depends(get_current_user),
     cliente: OdooCliente = Depends(get_odoo_cliente),
 ) -> TareaOut:
-    """Changes only the fields sent; Odoo decides whether the person may."""
+    """Changes only the fields sent; Odoo decides whether the person may. Sending `cust_id` or `ref` (even null, to
+    unlink) also needs `clientes.ver`."""
+    if datos.model_fields_set & VINCULO_CLIENTE:
+        _exigir_clientes(db, current_user)
     with _errores_odoo():
         return servicio.editar_tarea(db, cliente, tarea_id, datos)
 

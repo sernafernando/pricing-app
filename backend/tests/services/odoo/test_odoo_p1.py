@@ -166,6 +166,57 @@ class TestAlmacenamiento:
         assert (estado.tiene_clave, estado.odoo_user_id, estado.revocada_el) == (True, 41, None)
         assert KEY_A not in repr(estado)
 
+    def test_a_new_twin_without_a_partner_drops_the_old_partner(self, db, active_user, odoo) -> None:
+        """menu pre-review S1: re-keying onto another Odoo user must not keep inviting the previous twin's partner."""
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+        guardar_credencial(db, active_user.id, 41, KEY_B, VENCE)  # same twin, re-keyed: the partner stays
+
+        assert credenciales.partners_de(db, [active_user.id]) == {active_user.id: 141}
+
+        guardar_credencial(db, active_user.id, 51, KEY_A, VENCE)  # another twin, partner unknown yet
+
+        assert db.get(OdooCredencial, active_user.id).odoo_partner_id is None
+        assert credenciales.partners_de(db, [active_user.id]) == {}
+
+    def test_a_revoked_twin_can_be_issued_to_another_user(self, db, active_user, rol_ventas, odoo) -> None:
+        """menu pre-review S2: the unique odoo_user_id of a revoked credential does not block a later reassignment."""
+        otro = _otro_usuario(db, rol_ventas, "heredero")
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+        revocar_credencial(db, active_user.id)
+
+        guardar_credencial(db, otro.id, 41, KEY_B, VENCE, odoo_partner_id=141)
+
+        assert db.get(OdooCredencial, active_user.id) is None
+        assert estado_credencial(db, otro.id).odoo_user_id == 41
+
+    def test_a_live_twin_of_another_user_is_a_typed_refusal(self, db, active_user, rol_ventas, odoo) -> None:
+        otro = _otro_usuario(db, rol_ventas, "intruso")
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE)
+
+        with pytest.raises(credenciales.TwinDeOtroUsuario):
+            guardar_credencial(db, otro.id, 41, KEY_B, VENCE)
+        assert db.get(OdooCredencial, otro.id) is None
+        assert estado_credencial(db, active_user.id).usable is True
+
+    def test_both_twin_maps_skip_revoked_credentials(self, db, active_user, odoo) -> None:
+        """#2578 verify follow-up: usuarios_de_partners filters revoked twins like partners_de."""
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+
+        assert credenciales.usuarios_de_partners(db, [141]) == {141: active_user.id}
+
+        revocar_credencial(db, active_user.id)
+
+        assert credenciales.usuarios_de_partners(db, [141]) == {}
+        assert credenciales.partners_de(db, [active_user.id]) == {}
+
+    def test_an_expired_key_is_kept_but_not_usable(self, db, active_user, odoo) -> None:
+        guardar_credencial(db, active_user.id, 41, KEY_A, datetime.now(timezone.utc) - timedelta(minutes=1))
+
+        estado = estado_credencial(db, active_user.id)
+
+        assert (estado.tiene_clave, estado.usable) == (True, False)
+        assert estado_credencial(db, 999_999).usable is False
+
     def test_revoking_erases_the_key(self, db, active_user, odoo) -> None:
         guardar_credencial(db, active_user.id, 41, KEY_A, VENCE)
 
@@ -183,6 +234,32 @@ class TestRpc:
                 OdooRpc(url, "erp")
         with pytest.raises(OdooNoConfigurado):
             OdooRpc(URL, "")
+
+    def test_no_internal_ca_fails_closed_instead_of_trusting_the_system_store(self, tmp_path) -> None:
+        with pytest.raises(OdooNoConfigurado, match="ODOO_CA_BUNDLE is not set"):
+            OdooRpc(URL, "erp")
+        with pytest.raises(OdooNoConfigurado, match="cannot be loaded"):
+            OdooRpc(URL, "erp", ca_bundle=str(tmp_path / "missing-ca.pem"))
+        roto = tmp_path / "broken-ca.pem"
+        roto.write_text("not a certificate")
+        with pytest.raises(OdooNoConfigurado, match="cannot be loaded"):
+            OdooRpc(URL, "erp", ca_bundle=str(roto))
+
+    def test_a_non_object_error_is_odoo_no_responde(self, odoo: FakeOdoo) -> None:
+        odoo.responder = lambda payload: httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "error": "boom"})
+
+        with pytest.raises(rpc.OdooNoResponde):
+            rpc.cliente().execute_kw(Identidad(41, KEY_A), "res.users", "read", [[41]])
+
+    def test_an_unreadable_stored_key_is_no_key(
+        self, db, active_user, con_permiso, odoo: FakeOdoo, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE)
+        monkeypatch.setattr(settings, "ODOO_CREDENTIALS_KEYS", CLAVE_2)  # the old key was dropped
+
+        with pytest.raises(SinCredencialOdoo):
+            ejecutar(db, active_user, "calendar.event", "search_read", [[]])
+        assert odoo.llamadas == []
 
     def test_the_internal_ca_verifies_the_server(self, monkeypatch: pytest.MonkeyPatch) -> None:
         cafiles: list[Any] = []
@@ -371,8 +448,8 @@ class TestComoOtroUsuario:
             otro.id: 42,
         }
         assert credenciales.uids_de(db, []) == {}
-        # the reverse map is for showing people, so a revoked twin is still recognised
-        assert credenciales.usuarios_de_uids(db, [42, 43, 7]) == {42: otro.id, 43: revocado.id}
+        # like usuarios_de_partners: only live twins are shown as Pricing users; a revoked one keeps Odoo's name
+        assert credenciales.usuarios_de_uids(db, [42, 43, 7]) == {42: otro.id}
         assert credenciales.usuarios_de_uids(db, []) == {}
         assert odoo.llamadas == []
 
