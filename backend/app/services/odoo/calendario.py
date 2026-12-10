@@ -294,14 +294,6 @@ def _partners_invitados(db: Session, cliente: OdooCliente, invitados: Sequence[i
     return partners
 
 
-def _invitados_fuera_de_pricing(db: Session, cliente: OdooCliente, evento_id: int) -> list[int]:
-    """The event's attendee partners with no Pricing user: the API cannot name them, so a new list keeps them."""
-    asistentes = cliente.call(ASISTENTE, "search_read", [("event_id", "=", evento_id)], fields=["partner_id"])
-    partners = list(dict.fromkeys(p for p in (_id_m2o(a.get("partner_id")) for a in asistentes or []) if p is not None))
-    de_pricing = usuarios_de_partners(db, partners)
-    return [p for p in partners if p not in de_pricing]
-
-
 def _partner_organizador(cliente: OdooCliente, evento_id: int) -> Optional[int]:
     """The partner of the event's organizer (its `user_id`), which an attendee's new list must keep; None when the
     event has no organizer. Odoo answering no partner for an organizer is refused (422), never a silent drop."""
@@ -360,8 +352,8 @@ def editar_evento(
     datos: EventoCalendarioEditar,
     mio_id: Optional[int] = None,
 ) -> EventoCalendarioOut:
-    """Writes only the fields that were sent; a new `invitados` list replaces the Pricing attendees (the person stays,
-    so does the organizer when an attendee sends it, and so do the guests outside Pricing, whom the API cannot name). With `mio_id` (no team view) someone else's event is missing before
+    """Writes only the fields that were sent; a new `invitados` list replaces the attendees (the person stays, and so
+    does the organizer when an attendee sends it). With `mio_id` (no team view) someone else's event is missing before
     anything is written. Changing `invitados_editan` is the organizer's alone; any other change, the attendee list
     included, needs `puede_editar` (the organizer, or an attendee when the organizer allowed it), else
     `SoloOrganizador`. Pricing enforces this itself: Odoo keeps its native rules (owner 10/12)."""
@@ -378,7 +370,6 @@ def editar_evento(
         organizador = None if fila.puede_borrar else _partner_organizador(cliente, evento_id)
         if organizador is not None and organizador not in partners:
             partners.append(organizador)
-        partners += [p for p in _invitados_fuera_de_pricing(db, cliente, evento_id) if p not in partners]
     valores = valores_evento(cambios, partners)
     if valores:
         cliente.call(EVENTO, "write", [evento_id], valores, context=SIN_MAILS)

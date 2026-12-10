@@ -17,8 +17,6 @@ Muestra tu calendario de Odoo dentro de Pricing: reuniones, visitas y llamadas. 
 5. Para moverlo, arrastralo a otro día o a otro horario. La duración no cambia.
 6. Para borrarlo, abrilo, tocá **Eliminar** y confirmá con **Sí, eliminar**. Se borra para todos los invitados. Solo quien organiza el evento puede borrarlo.
 
-Si cambiás los invitados, los que no usan Pricing (por ejemplo, un proveedor invitado desde Odoo) siguen invitados.
-
 La dirección de la página guarda la vista y el día, así que podés compartir el enlace.
 
 Desde la campana de notificaciones, un aviso de evento ("En 15 min: …", "Te invitaron: …") abre el calendario en el día del evento, con el evento abierto. Si el evento ya no existe o no lo podés ver, arriba aparece **No se pudo abrir el evento:** con el motivo.

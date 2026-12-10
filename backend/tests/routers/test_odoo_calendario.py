@@ -530,21 +530,10 @@ class TestEscribir:
         ]
         assert respuesta.json()["nombre"] == "Visita cliente"
 
-    def test_patch_invitados_replaces_attendees_keeping_me_and_guests_outside_pricing(
-        self, client, yo, colega, odoo: FakeOdoo
-    ) -> None:
-        # Proveedor Externo (partner 900) has no Pricing user, so the API cannot name them: a new list never drops them.
+    def test_patch_invitados_replaces_attendees_keeping_me(self, client, yo, colega, odoo: FakeOdoo) -> None:
         assert _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": [colega.id]}).status_code == 200
 
-        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 142, 900]]]}]
-
-    def test_patch_invitados_still_removes_a_pricing_guest(self, client, yo, colega, odoo: FakeOdoo) -> None:
-        odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTES + [
-            {"id": 303, "partner_id": [142, "Colega"], "state": "accepted"}
-        ]
-        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []}).status_code == 200
-
-        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 900]]]}]
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 142]]]}]
 
     def test_patch_cannot_clear_the_name_or_the_times(self, client, yo, odoo: FakeOdoo) -> None:
         for cuerpo in ({"nombre": None}, {"inicio": None}, {"nombre": ""}):
@@ -953,8 +942,7 @@ class TestQuienEdita:
         respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": [yo.id]})
 
         assert respuesta.status_code == 200
-        # 141 once; 900 (Proveedor Externo, outside Pricing) stays.
-        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 900]]]}]
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141]]]}]
         assert odoo.de("res.users", "read") == []
 
     def test_an_attendee_without_permission_cannot_change_who_attends(self, client, yo, colega, de_colega) -> None:
