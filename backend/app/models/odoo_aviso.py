@@ -9,12 +9,17 @@ from app.core.database import Base
 
 
 class OdooAvisoUsuario(Base):
-    """A user the job has already read once; `revisado_el` is his last complete check. No row = first run."""
+    """A user the job has already read once; `revisado_el` is their last check. No row = first run. A change read
+    that hit the limit leaves a cursor (the second of its last change and an id) where the next run continues."""
 
     __tablename__ = "odoo_avisos_usuarios"
 
     usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True)
     revisado_el = Column(DateTime(timezone=True), nullable=False)
+    tareas_cursor_el = Column(DateTime(timezone=True), nullable=True)
+    tareas_cursor_id = Column(Integer, nullable=True)
+    eventos_cursor_el = Column(DateTime(timezone=True), nullable=True)
+    eventos_cursor_id = Column(Integer, nullable=True)
 
 
 class OdooAvisoRegistro(Base):

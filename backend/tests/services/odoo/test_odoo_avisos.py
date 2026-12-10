@@ -75,8 +75,42 @@ def _asistente(evento_id: int = 70, estado: str = "accepted", creador: list = No
     }
 
 
+def _cumple(dominio: list, fila: dict) -> bool:
+    """Odoo's prefix-notation domain (implicit AND, `|`, `&`) evaluated on one row, for the ops the job uses."""
+
+    def termino(i: int) -> tuple[bool, int]:
+        t = dominio[i]
+        if t in ("|", "&"):
+            a, i = termino(i + 1)
+            b, i = termino(i)
+            return (a or b) if t == "|" else (a and b), i
+        campo, op, valor = t
+        v = fila.get(campo)
+        if op == "in":
+            ok = bool(set(v) & set(valor)) if isinstance(v, list) else v in valor
+        elif op == "not in":
+            ok = v not in valor
+        else:
+            ok = {">": v > valor, ">=": v >= valor, "<": v < valor, "<=": v <= valor, "=": v == valor}[op]
+        return ok, i + 1
+
+    i, resultado = 0, True
+    while i < len(dominio):
+        ok, i = termino(i)
+        resultado = resultado and ok
+    return resultado
+
+
+def _como_odoo(filas: list[dict], dominio: list, kwargs: dict) -> list[dict]:
+    """What a real Odoo answers: filter by the domain, sort by `order` (write_date and/or id), cut at `limit`."""
+    campos = [parte.split()[0] for parte in (kwargs.get("order") or "id asc").split(",")]
+    elegidas = sorted((f for f in filas if _cumple(dominio, f)), key=lambda f: tuple(f[c] for c in campos))
+    return elegidas[: kwargs["limit"]] if kwargs.get("limit") else elegidas
+
+
 class FakeCliente:
-    """One user's Odoo client. Answers each read from `datos` by what the domain asks; records every call."""
+    """One user's Odoo client. Answers each read from `datos` by what the domain asks; records every call. With
+    `datos["como_odoo"]` the change reads (tasks, events) filter, sort and cut like a real Odoo."""
 
     def __init__(self, uid: int, partner_id: Optional[int], datos: dict) -> None:
         self.uid = uid
@@ -92,6 +126,8 @@ class FakeCliente:
         if (model, method) == ("project.task", "search_read"):
             if any(t[0] == "date_deadline" for t in dominio if isinstance(t, tuple)):
                 return self.datos.get("vencen", [])
+            if self.datos.get("como_odoo"):
+                return _como_odoo(self.datos.get("tareas", []), dominio, kwargs)
             return self.datos.get("tareas", [])
         if (model, method) == ("calendar.event", "search_read"):
             if ("allday", "=", False) in dominio:
@@ -438,28 +474,53 @@ class TestCambiosPorTandas:
         assert len(cambios) == 2
         assert all(c[3].get("order") == "write_date asc, id asc" for c in cambios)
 
-    def test_when_the_limit_is_hit_the_check_advances_only_to_the_last_change_read(
-        self, db, yo, colega, odoo, correr, clientes, monkeypatch: pytest.MonkeyPatch
+    def test_when_the_limit_is_hit_the_next_run_continues_after_the_last_change_read(
+        self, db, yo, colega, odoo, correr, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr(avisos, "LIMITE", 2)
         correr(AHORA - CINCO)
+        odoo[YO_UID]["como_odoo"] = True
         odoo[YO_UID]["tareas"] = [
             _tarea(id=9, write_date="2026-12-09 14:57:00"),
             _tarea(id=10, write_date="2026-12-09 14:58:00"),
+            _tarea(id=11, write_date="2026-12-09 14:59:00"),
         ]
 
         correr(AHORA)
+        assert [item for _, item, _ in _avisos(db, yo)] == [9, 10]
 
-        assert len(_avisos(db, yo)) == 2
-        revisado = db.get(OdooAvisoUsuario, yo.id).revisado_el
-        # the next run reads from the last change read (inclusive), not from AHORA
-        odoo[YO_UID]["tareas"] = [_tarea(id=11, write_date="2026-12-09 14:59:00")]
         correr(AHORA + CINCO)
-        dominio = clientes[YO_UID].de("project.task", "search_read")[0][2][0]
-        assert ("write_date", ">", "2026-12-09 14:57:59") in dominio
-        assert revisado.replace(tzinfo=None) < AHORA.replace(tzinfo=None)
         assert [item for _, item, _ in _avisos(db, yo)] == [9, 10, 11]
         assert db.get(OdooAvisoUsuario, yo.id).revisado_el.replace(tzinfo=None) == (AHORA + CINCO).replace(tzinfo=None)
+
+    def test_more_changes_than_the_limit_in_one_second_never_stall_the_user(
+        self, db, yo, colega, odoo, correr, monkeypatch: pytest.MonkeyPatch
+    ):
+        # a bulk import: five changes in the same second, read two at a time
+        monkeypatch.setattr(avisos, "LIMITE", 2)
+        correr(AHORA - CINCO)
+        odoo[YO_UID]["como_odoo"] = True
+        odoo[YO_UID]["tareas"] = [_tarea(id=i, write_date="2026-12-09 14:58:00") for i in (20, 21, 22, 23, 24)]
+        odoo[YO_UID]["tareas"].append(_tarea(id=25, write_date="2026-12-09 14:58:01"))
+
+        for vuelta in range(5):
+            correr(AHORA + vuelta * CINCO)
+
+        assert [item for _, item, _ in _avisos(db, yo)] == [20, 21, 22, 23, 24, 25]
+
+    def test_a_cursor_ends_once_the_backlog_is_read(self, db, yo, colega, odoo, correr, clientes, monkeypatch):
+        monkeypatch.setattr(avisos, "LIMITE", 2)
+        correr(AHORA - CINCO)
+        odoo[YO_UID]["como_odoo"] = True
+        odoo[YO_UID]["tareas"] = [_tarea(id=i, write_date="2026-12-09 14:58:00") for i in (20, 21, 22)]
+        for vuelta in range(3):
+            correr(AHORA + vuelta * CINCO)
+
+        correr(AHORA + 3 * CINCO)
+
+        # back to the normal read: everything since the last complete check (minus the margin)
+        dominio = clientes[YO_UID].de("project.task", "search_read")[0][2][0]
+        assert ("write_date", ">", "2026-12-09 15:09:00") in dominio
 
 
 class TestUnaTransaccionPorUsuario:

@@ -16,8 +16,8 @@ Changes are found without `mail.tracking.value` (internal users may not read it)
 last check (minus a minute) are read and compared with a small per-user snapshot (`odoo_avisos_registros`). A user's
 first run only takes the snapshot. Each notice has a dedupe code, stored once per user and pruned after 30 days.
 
-Changes are read oldest first; when a read hits the limit, the check only advances to the last change read, so the
-next run continues from there.
+Changes are read oldest first; when a read hits the limit, the user keeps a (second, id) cursor and the next run
+continues from there, so even more changes than the limit in one second (a bulk import) never stall the user.
 
 A user without access (no permission or no usable key), whose Odoo call fails or whose run fails in any other way is
 skipped for that run, keeping his last check (the others still run); only counts, and for an unexpected failure the
@@ -65,6 +65,11 @@ CAMPOS_EVENTO = ["name", "start", "stop", "allday", "start_date", "partner_ids",
 CAMPOS_ASISTENTE = ["event_id", "state", "create_uid"]
 # changes are read oldest first: when a read hits LIMITE, the next run continues from the last change read
 ORDEN_CAMBIOS = "write_date asc, id asc"
+# Odoo stores write_date with microseconds but answers it truncated to the second, so a backlog is continued per
+# second, by id (see `_cambios`)
+SEGUNDO = timedelta(seconds=1)
+
+Cursor = Optional[tuple[datetime, int]]
 
 ClienteDe = Callable[[Session, Usuario], OdooCliente]
 
@@ -129,6 +134,43 @@ def _con_snapshot(campo: str, mio: Any, snapshot: list[int]) -> list:
     return [(campo, "in", [mio])]
 
 
+def _cambios(
+    cliente: OdooCliente, modelo: str, base: list, desde: str, cursor: Cursor, campos: list[str]
+) -> tuple[list[dict], Cursor]:
+    """The changed records matching `base`, oldest first, and where the next run must continue (None: all read).
+
+    Without a cursor: everything written after `desde`. When that read hits LIMITE, the cursor is the second of its
+    last change with id 0. With a cursor (second, id): first that second's records after the id, by id (Odoo cannot
+    order inside a second the way it answers write_date), then, if that second is done, everything from the next
+    second on. A second with more than LIMITE changes is so read LIMITE ids at a time and never stalls the user;
+    records read twice are harmless (the snapshot and the dedupe rows absorb them)."""
+    tanda: list[dict] = []
+    if cursor is None:
+        dominio = [("write_date", ">", desde)] + base
+    else:
+        segundo, ultimo_id = cursor
+        en_el_segundo = [
+            ("write_date", ">=", a_odoo(segundo)),
+            ("write_date", "<", a_odoo(segundo + SEGUNDO)),
+            ("id", ">", ultimo_id),
+        ]
+        tanda = cliente.call(modelo, "search_read", en_el_segundo + base, fields=campos, order="id asc", limit=LIMITE)
+        tanda = tanda or []
+        if len(tanda) >= LIMITE:
+            return tanda, (segundo, tanda[-1]["id"])
+        dominio = [("write_date", ">=", a_odoo(segundo + SEGUNDO))] + base
+    filas = cliente.call(modelo, "search_read", dominio, fields=campos, order=ORDEN_CAMBIOS, limit=LIMITE) or []
+    if len(filas) >= LIMITE:
+        ultimo = desde_odoo(filas[-1].get("write_date"))
+        if ultimo is not None:
+            return tanda + filas, (ultimo, 0)
+    return tanda + filas, None
+
+
+def _cursor(fecha: Optional[datetime], registro_id: Optional[int]) -> Cursor:
+    return (_utc(fecha), registro_id or 0) if fecha is not None else None
+
+
 def _revisar_usuario(db: Session, usuario: Usuario, cliente: OdooCliente, ahora: datetime) -> int:
     """Reads the user's Odoo changes, updates his snapshot and sends his notices. Returns how many were created."""
     estado = db.get(OdooAvisoUsuario, usuario.id)
@@ -140,14 +182,25 @@ def _revisar_usuario(db: Session, usuario: Usuario, cliente: OdooCliente, ahora:
     desde = None if primera else a_odoo(_utc(estado.revisado_el) - MARGEN)
 
     # 1. every read first: an Odoo failure leaves nothing half-written for this user
+    cursor_tareas: Cursor = None
+    cursor_eventos: Cursor = None
     if primera:
-        dominio_tareas = dominio_mias(uid, None)
+        tareas = (
+            cliente.call(
+                TAREA, "search_read", dominio_mias(uid, None), fields=CAMPOS_TAREA, order=ORDEN_CAMBIOS, limit=LIMITE
+            )
+            or []
+        )
     else:
         snapshot = sorted(i for modelo, i in previas if modelo == "tarea")
-        dominio_tareas = [("write_date", ">", desde)] + _con_snapshot("user_ids", uid, snapshot)
-    tareas = (
-        cliente.call(TAREA, "search_read", dominio_tareas, fields=CAMPOS_TAREA, order=ORDEN_CAMBIOS, limit=LIMITE) or []
-    )
+        tareas, cursor_tareas = _cambios(
+            cliente,
+            TAREA,
+            _con_snapshot("user_ids", uid, snapshot),
+            desde,
+            _cursor(estado.tareas_cursor_el, estado.tareas_cursor_id),
+            CAMPOS_TAREA,
+        )
 
     eventos: list[dict] = []
     pronto: list[dict] = []
@@ -156,15 +209,22 @@ def _revisar_usuario(db: Session, usuario: Usuario, cliente: OdooCliente, ahora:
         dominio_eventos: list = [("stop", ">=", a_odoo(ahora))]
         if primera:
             dominio_eventos.append(("partner_ids", "in", [partner]))
+            eventos = (
+                cliente.call(
+                    EVENTO, "search_read", dominio_eventos, fields=CAMPOS_EVENTO, order=ORDEN_CAMBIOS, limit=LIMITE
+                )
+                or []
+            )
         else:
             snapshot = sorted(i for modelo, i in previas if modelo == "evento")
-            dominio_eventos += [("write_date", ">", desde)] + _con_snapshot("partner_ids", partner, snapshot)
-        eventos = (
-            cliente.call(
-                EVENTO, "search_read", dominio_eventos, fields=CAMPOS_EVENTO, order=ORDEN_CAMBIOS, limit=LIMITE
+            eventos, cursor_eventos = _cambios(
+                cliente,
+                EVENTO,
+                dominio_eventos + _con_snapshot("partner_ids", partner, snapshot),
+                desde,
+                _cursor(estado.eventos_cursor_el, estado.eventos_cursor_id),
+                CAMPOS_EVENTO,
             )
-            or []
-        )
         if not primera:
             pronto = (
                 cliente.call(
@@ -303,21 +363,12 @@ def _revisar_usuario(db: Session, usuario: Usuario, cliente: OdooCliente, ahora:
     if estado is None:
         estado = OdooAvisoUsuario(usuario_id=usuario.id)
         db.add(estado)
-    estado.revisado_el = ahora if primera else _hasta(ahora, tareas, eventos)
+    # a backlog left by a read that hit LIMITE goes on from its cursor; the rest is complete up to `ahora`
+    estado.revisado_el = ahora
+    estado.tareas_cursor_el, estado.tareas_cursor_id = cursor_tareas or (None, None)
+    estado.eventos_cursor_el, estado.eventos_cursor_id = cursor_eventos or (None, None)
     db.commit()
     return creados
-
-
-def _hasta(ahora: datetime, *cambios: list[dict]) -> datetime:
-    """How far the check advances. A change read that hit LIMITE (oldest first) advances it only to its last
-    change, so the next run reads from that second on (`write_date > hasta - MARGEN`) and nothing is lost."""
-    hasta = ahora
-    for filas in cambios:
-        if len(filas) >= LIMITE:
-            ultimo = desde_odoo(filas[-1].get("write_date"))
-            if ultimo is not None:
-                hasta = min(hasta, ultimo - timedelta(seconds=1) + MARGEN)
-    return hasta
 
 
 def _avisar(db: Session, usuario_id: int, aviso: _Aviso, ahora: datetime) -> bool:

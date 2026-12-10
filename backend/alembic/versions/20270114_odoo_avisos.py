@@ -40,6 +40,10 @@ def upgrade() -> None:
         "odoo_avisos_usuarios",
         _usuario_id(True),
         sa.Column("revisado_el", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("tareas_cursor_el", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("tareas_cursor_id", sa.Integer(), nullable=True),
+        sa.Column("eventos_cursor_el", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("eventos_cursor_id", sa.Integer(), nullable=True),
     )
     op.create_table(
         "odoo_avisos_registros",
