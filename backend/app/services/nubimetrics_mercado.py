@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.nubimetrics import NubimetricsCache
 from app.services import nubimetrics_cliente as nc
-from app.services import nubimetrics_estado
+from app.services import nubimetrics_estado, nubimetrics_nuestros
 
 TTL_EXPLORADOR = timedelta(hours=72)  # long, to spare the quota (owner L4); its window only grows by a day each day
 REFRESCO_MINIMO = timedelta(hours=1)
@@ -43,10 +43,12 @@ def consultar(
     ttl: timedelta,
     actualizar: bool = False,
     validar: Optional[Callable[[Dict[str, Any]], None]] = None,
+    usuario_id: Optional[int] = None,
 ) -> Tuple[Dict[str, Any], datetime]:
     """`tool`'s answer for `argumentos` and when it was fetched: the stored one while it is valid (or younger than an
-    hour when `actualizar`), otherwise a new call, stored only if `validar` accepts it. Raises Apagado, SinCupo or the
-    client's errors; a refused key or a rate limit also turns the integration off."""
+    hour when `actualizar`), otherwise a new call, stored only if `validar` accepts it; a new call also takes one of
+    `usuario_id`'s new searches this hour. Raises Apagado, SinCupo or the client's errors; a refused key or a rate
+    limit also turns the integration off."""
     clave = hashlib.sha256(f"{tool}|{json.dumps(argumentos, sort_keys=True)}".encode()).hexdigest()
     ahora = datetime.now(timezone.utc)
     fila = db.get(NubimetricsCache, clave)
@@ -58,9 +60,32 @@ def consultar(
 
     if not settings.NUBIMETRICS_API_KEY:
         raise nc.NubimetricsNoConfigurado("Nubimetrics no está configurado")
+    if usuario_id is not None:
+        nubimetrics_estado.reservar_usuario(db, usuario_id, ahora)
     # Every request takes its unit right before it is sent and commits it, so no database transaction is held while
     # Nubimetrics answers.
     cliente = nc.cliente(reservar=lambda: nubimetrics_estado.reservar(db, datetime.now(timezone.utc)))
+    try:
+        respuesta = _llamar(db, cliente, tool, argumentos, validar, ahora)
+    except nc.NubimetricsError:
+        # Only an answered search counts against the user: one the company's budget, the switch or Nubimetrics
+        # refused is given back (the requests it sent stay in the company's budget).
+        if usuario_id is not None:
+            nubimetrics_estado.devolver_usuario(db, usuario_id, ahora)
+        raise
+    _guardar(db, clave, tool, argumentos, respuesta, ahora, ttl)
+    return respuesta, ahora
+
+
+def _llamar(
+    db: Session,
+    cliente: nc.NubimetricsCliente,
+    tool: str,
+    argumentos: Dict[str, Any],
+    validar: Optional[Callable[[Dict[str, Any]], None]],
+    ahora: datetime,
+) -> Dict[str, Any]:
+    """One call, validated; a failure is counted, and a refused key or a rate limit turns the integration off."""
     try:
         respuesta = cliente.llamar(tool, argumentos)
         if validar is not None:
@@ -78,8 +103,7 @@ def consultar(
         nubimetrics_estado.fallo(db, ahora)
         raise
     _aprender(db, cliente)
-    _guardar(db, clave, tool, argumentos, respuesta, ahora, ttl)
-    return respuesta, ahora
+    return respuesta
 
 
 def _aprender(db: Session, cliente: nc.NubimetricsCliente) -> None:
@@ -126,16 +150,28 @@ def _fecha(texto: Any) -> Optional[date]:
 
 
 def mercado(
-    db: Session, titulo: str, marca: Optional[str], categoria: Optional[str], actualizar: bool = False
+    db: Session,
+    titulo: str,
+    marca: Optional[str],
+    categoria: Optional[str],
+    actualizar: bool = False,
+    usuario_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Listings matching `titulo` (+ `marca`, + leaf `categoria`), most units first, and a summary per model."""
+    """Listings matching `titulo` (+ `marca`, + leaf `categoria`), most units first, and a summary per model. A search
+    not in the cache counts against `usuario_id`'s hourly cap."""
     argumentos: Dict[str, Any] = {"title": " ".join(titulo.lower().split()), "sort_by": "units", "page_size": 50}
     if marca and marca.strip():
         argumentos["brand"] = marca.strip().upper()
     if categoria and categoria.strip():
         argumentos["category_id"] = categoria.strip().upper()
     datos, obtenido = consultar(
-        db, "meli_publication_explorer", argumentos, TTL_EXPLORADOR, actualizar, validar=_validar_explorador
+        db,
+        "meli_publication_explorer",
+        argumentos,
+        TTL_EXPLORADOR,
+        actualizar,
+        validar=_validar_explorador,
+        usuario_id=usuario_id,
     )
 
     rango = datos.get("data_range") or {}
@@ -144,13 +180,16 @@ def mercado(
         desde = hasta = None
     dias = (hasta - desde).days + 1 if desde and hasta else None
     publicaciones = [_publicacion(p, dias) for p in datos.get("publications") or []]
+    modelos = _por_modelo(publicaciones, dias)
+    # Which of them we sell, read live from our products: never part of the cached answer.
+    nubimetrics_nuestros.marcar(db, modelos)
     return {
         "desde": desde,
         "hasta": hasta,
         "dias": dias,
         "total_publicaciones": int(datos.get("total") or 0),
         "publicaciones": publicaciones,
-        "modelos": _por_modelo(publicaciones, dias),
+        "modelos": modelos,
         "obtenido_en": obtenido,
         "aproximado": True,
     }

@@ -10,15 +10,20 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Callable, ContextManager, Optional, Protocol
 
-from sqlalchemy import func, literal_column
+from sqlalchemy import func, literal_column, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp.messages import MappedMessage, map_message, unresolved_lids
 
 OVERLAP = timedelta(minutes=10)
 PAGE_SIZE = 1000
+# A Pricing send WAHA never answered (`whatsapp_envios`, `incierto`) is its chat's own message with the same text sent
+# up to this long after it, when that match is unique. A `pendiente` younger than `ENVIO_EN_CURSO` is a send still
+# running: never touched here.
+VENTANA_ENVIO = timedelta(minutes=2)
+ENVIO_EN_CURSO = timedelta(minutes=2)
 
 SessionFactory = Callable[[], ContextManager[Session]]
 
@@ -104,7 +109,114 @@ def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage]) -> i
         # only when the ack rose: a re-read (overlap, resumed page) rewrites nothing, so it leaves no dead tuple
         where=new.is_not(None) & (stored.is_(None) | (new > stored)),
     ).returning(literal_column("xmax = 0"))
-    return sum(1 for (inserted,) in db.execute(stmt) if inserted)
+    nuevos = sum(1 for (inserted,) in db.execute(stmt) if inserted)
+    _vincular_envios(db, chat_ids, [m for m in unique.values() if m.from_me])
+    return nuevos
+
+
+def _vincular_envios(db: Session, chat_ids: dict[str, int], propios: list[MappedMessage]) -> None:
+    """Link each of our own messages to the Pricing send it came from (`whatsapp_envios.mensaje_id`), then `enviado`.
+
+    By its id when the send knows it. A send WAHA never answered (no id) is linked by text only when the match is
+    unique both ways: exactly one unlinked send of that chat with that exact text within `VENTANA_ENVIO` of the
+    message (a send still running counts, and is never the one linked), and exactly one unlinked own message of that chat with that text within the same window of the send.
+    Two equal texts close together link nothing (the send stays as it was): a wrong link is worse than none.
+
+    A fixed number of queries per page, whatever its size (a backfill page holds up to `PAGE_SIZE` messages)."""
+    if not propios:
+        return
+    e, w = WhatsappEnvio, WhatsappMessage
+    ids = dict(db.query(w.waha_id, w.id).filter(w.waha_id.in_([m.waha_id for m in propios])))
+    ligados = {i for (i,) in db.query(e.mensaje_id).filter(e.mensaje_id.in_(list(ids.values())))}
+    sueltos = [m for m in propios if m.waha_id in ids and ids[m.waha_id] not in ligados]
+    if not sueltos:
+        return
+    # a send another process holds (`skip_locked`) is left to it: that process links it, or the next poll does
+    elegidos: dict[str, WhatsappEnvio] = {
+        envio.waha_id: envio
+        for envio in db.query(e)
+        .filter(e.waha_id.in_([m.waha_id for m in sueltos]), e.mensaje_id.is_(None))
+        .with_for_update(skip_locked=True)
+    }
+    por_texto = [m for m in sueltos if m.waha_id not in elegidos and m.body]
+    if por_texto:
+        por_envio = _unicos_por_texto(db, chat_ids, por_texto)
+        if por_envio:
+            for envio in (
+                db.query(e)
+                .filter(e.id.in_(list(por_envio)), e.waha_id.is_(None), e.mensaje_id.is_(None))
+                .with_for_update(skip_locked=True)
+            ):
+                elegidos[por_envio[envio.id]] = envio
+    for m in sueltos:
+        envio = elegidos.get(m.waha_id)
+        if envio is None:
+            continue
+        envio.waha_id = envio.waha_id or m.waha_id
+        envio.mensaje_id = ids[m.waha_id]
+        if envio.estado in ("pendiente", "incierto"):
+            envio.estado = "enviado"
+        envio.updated_at = func.now()
+    db.flush()
+
+
+def _en_ventana(enviado_at: datetime, mensaje_ts: datetime) -> bool:
+    # the message follows its send within `VENTANA_ENVIO`; a minute of slack for clocks
+    return mensaje_ts - VENTANA_ENVIO <= enviado_at <= mensaje_ts + timedelta(minutes=1)
+
+
+def _unicos_por_texto(db: Session, chat_ids: dict[str, int], mensajes: list[MappedMessage]) -> dict[int, str]:
+    """send id -> message waha_id, for the text matches that are unique both ways (see `_vincular_envios`). Read
+    without locks, so a send another process holds still counts as a rival."""
+    e, w = WhatsappEnvio, WhatsappMessage
+    chats = {chat_ids[m.chat_key] for m in mensajes}
+    textos = {m.body for m in mensajes}
+    desde = min(m.ts for m in mensajes) - VENTANA_ENVIO - VENTANA_ENVIO
+    hasta = max(m.ts for m in mensajes) + VENTANA_ENVIO + VENTANA_ENVIO
+    # A `pendiente` touched in the last `ENVIO_EN_CURSO` is a send still running (a resend after an `incierto` one,
+    # usually): never linked here, its own answer links it, but it is a rival, so the older equal send is not linked
+    # to its message. Measured from now, so the next poll links a `pendiente` the webhook had to leave.
+    tocado = func.coalesce(e.updated_at, e.created_at)
+    en_curso = (e.estado == "pendiente") & (tocado > func.now() - ENVIO_EN_CURSO)
+    envios = (
+        db.query(e.id, e.chat_id, e.texto, e.created_at, en_curso.label("en_curso"))
+        .filter(
+            e.chat_id.in_(chats),
+            e.texto.in_(textos),
+            e.waha_id.is_(None),
+            e.mensaje_id.is_(None),
+            e.estado.in_(("pendiente", "incierto")),
+            e.created_at.between(desde, hasta),
+        )
+        .all()
+    )
+    if not envios:
+        return {}
+    ligados = select(e.mensaje_id).where(e.mensaje_id.is_not(None))
+    rivales = (
+        db.query(w.waha_id, w.chat_id, w.body, w.ts)
+        .filter(
+            w.chat_id.in_(chats),
+            w.from_me.is_(True),
+            w.body.in_(textos),
+            w.ts.between(desde, hasta),
+            w.id.not_in(ligados),
+        )
+        .all()
+    )
+    resultado: dict[int, str] = {}
+    for m in mensajes:
+        chat = chat_ids[m.chat_key]
+        suyos = [x for x in envios if x.chat_id == chat and x.texto == m.body and _en_ventana(x.created_at, m.ts)]
+        if len(suyos) != 1 or suyos[0].en_curso:
+            continue
+        envio = suyos[0]
+        otros = [
+            r.waha_id for r in rivales if r.chat_id == chat and r.body == m.body and _en_ventana(envio.created_at, r.ts)
+        ]
+        if otros == [m.waha_id]:
+            resultado[envio.id] = m.waha_id
+    return resultado
 
 
 def refresh_contact_names(db: Session, phone_id: int, names: dict[str, str]) -> int:

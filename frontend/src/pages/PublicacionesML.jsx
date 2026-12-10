@@ -16,7 +16,18 @@ import {
 import { publicacionesMlAPI } from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import SearchInput from '../components/SearchInput';
-import { ColumnPicker, FacetChips, Pagination, SegmentedControl, SplitPanelLayout, SwitchChip, TableShell } from '../components/kit';
+import {
+  ColumnPicker,
+  FacetChips,
+  Pagination,
+  SegmentedControl,
+  SplitPanelLayout,
+  SwitchChip,
+  TableFind,
+  TableShell,
+  useFindNavigation,
+  useTableFind,
+} from '../components/kit';
 import StateBanner from '../components/publicacionesMl/StateBanner';
 import MarkupFilters from '../components/publicacionesMl/MarkupFilters';
 import PresenceFilters from '../components/publicacionesMl/PresenceFilters';
@@ -79,6 +90,7 @@ import { canViewProductPrices, pricePermissions } from '../components/pricing/pr
 import useInlinePriceEdit from '../components/publicacionesMl/useInlinePriceEdit';
 import ModalTesla, { ModalFooterButtons } from '../components/ModalTesla';
 import PricingModalTesla from '../components/PricingModalTesla';
+import MercadoModal from '../components/mercado/MercadoModal';
 import { buildColumns, defaultColumnVisibility } from '../components/publicacionesMl/columns';
 import { layoutView, useLayoutStore } from '../hooks/useColumnLayout';
 import usePresets from '../components/publicacionesMl/presets/usePresets';
@@ -101,6 +113,7 @@ import {
   SIN_MLA,
   buildExportParams,
   buildItemsParams,
+  buildProductsParams,
   buildKpiParams,
   buildStatsParams,
   buildStockAuditExportParams,
@@ -755,6 +768,9 @@ export default function PublicacionesML() {
   // Productos' Auto-recalcular cuotas (S12f2), where a price can be written: button and Alt+R, as in Productos.
   const autoRecalc = useRecalcularCuotasAuto();
   const [pricingProduct, setPricingProduct] = useState(null);
+  // Nubimetrics' market of a row's product (PR4): `{ itemId, producto }` while its modal is open.
+  const canSeeMarket = tienePermiso('nubimetrics.ver');
+  const [marketProduct, setMarketProduct] = useState(null);
   const priceEdit = useMemo(
     () => ({ permissions: priceWritePermissions, onSave: priceEditor.save, onToggle: priceEditor.editToggle, saving: priceEditor.saving }),
     [priceWritePermissions, priceEditor.save, priceEditor.editToggle, priceEditor.saving],
@@ -793,6 +809,7 @@ export default function PublicacionesML() {
         onCalculatePrice: canCalculatePrice ? setPricingProduct : null,
         priceOffsets: listOffsets,
         tnCardPercent,
+        onOpenMarket: canSeeMarket ? setMarketProduct : null,
       }),
     [
       eventsEnabled,
@@ -813,6 +830,7 @@ export default function PublicacionesML() {
       canCalculatePrice,
       listOffsets,
       tnCardPercent,
+      canSeeMarket,
     ],
   );
 
@@ -1016,6 +1034,35 @@ export default function PublicacionesML() {
   const total = auditoria ? stockAudit.total : producto ? productRows.total : (data?.total ?? 0);
   const unit = auditoria ? AUDIT_UNITS[filters.nivel] : producto ? 'productos' : 'publicaciones';
   const offset = pageOffset(filters.pagina, pageSize);
+
+  // buscar-en-tabla: find a text in the WHOLE list (every page, every part of "Todos"), asked with the list's own
+  // filters and sort; the page goes to the match and the table marks its row. Publicación and Producto views only.
+  const findOn = !isPhone && !agrupado && !auditoria;
+  const findQuery = useMemo(() => {
+    const build = producto ? buildProductsParams : buildItemsParams;
+    const { limit, offset: ignored, ...params } = build(rowFilters, pageSize, { canSeeMargin, canSeeSales });
+    void limit, ignored;
+    return params;
+  }, [producto, rowFilters, pageSize, canSeeMargin, canSeeSales]);
+  const find = useTableFind({
+    fetchMatches: (text) =>
+      (producto ? publicacionesMlAPI.productsFind : publicacionesMlAPI.itemsFind)({ ...findQuery, find: text }).then(({ data }) => data),
+    resetKey: JSON.stringify({ producto, findQuery }),
+    // Ctrl+F already goes to this page's search (its keyboard shortcuts): the find opens from its button only.
+    enabled: false,
+  });
+  const loadedProducts = producto ? productRows.rows.filter((row) => row.type === 'node' && row.depth === 0).length : 0;
+  useFindNavigation({
+    marked: findOn ? find.marked : null,
+    offset,
+    pageSize,
+    setOffset: (next) => setFilters({ pagina: Math.floor(next / pageSize) + 1, abiertos: '' }),
+    ...(pageSize === ALL_ROWS &&
+      (producto
+        ? { loaded: loadedProducts, loadMore: productRows.loadMoreProducts }
+        : { loaded: items.length, loadMore: loadMoreItems })),
+  });
+  const markedKey = findOn && find.marked ? (producto ? `n:${find.marked.key}` : find.marked.key) : undefined;
   const emptyMessage = data?.data_state?.store_empty
     ? 'Todavía no hay publicaciones sincronizadas'
     : hasActiveFilters
@@ -1246,6 +1293,14 @@ export default function PublicacionesML() {
         >
           <p>{priceEditor.warning}</p>
         </ModalTesla>
+      )}
+      {marketProduct && (
+        <MercadoModal
+          itemId={marketProduct.itemId}
+          producto={marketProduct.producto}
+          leerMaestro={tienePermiso('productos.ver')}
+          onClose={() => setMarketProduct(null)}
+        />
       )}
       <PricingModalTesla
         isOpen={Boolean(pricingProduct)}
@@ -1753,6 +1808,12 @@ export default function PublicacionesML() {
             ariaLabel={filters.sel ? 'Detalle de la publicación' : 'Detalle del producto'}
             panel={detailPanel}
           >
+            {/* Over the table, as on Métricas ML: the header's actions have no room left at 1366. */}
+            {findOn && (
+              <div className={styles.findBar}>
+                <TableFind find={find} />
+              </div>
+            )}
             {/* The kit's TableShell takes no density: this box marks the table inside it ("Filas finas"). */}
             <div className={styles.tableDensity} data-density={dense ? 'dense' : 'normal'}>
               {auditoria ? (
@@ -1781,6 +1842,7 @@ export default function PublicacionesML() {
                   emptyMessage={hasActiveFilters ? 'Ningún producto coincide con los filtros' : 'No hay productos'}
                   columnWidths={columnLayout.widths}
                   onColumnResize={columnLayout.resize}
+                  markedKey={markedKey}
                 />
               ) : agrupado ? (
                 agrupadoTable
@@ -1806,6 +1868,7 @@ export default function PublicacionesML() {
                   onColumnResize={columnLayout.resize}
                   virtualizeFrom={virtualizeFrom}
                   onEndReached={lazy ? loadMoreItems : undefined}
+                  markedKey={markedKey}
                 />
               )}
               {lazy && moreError && (

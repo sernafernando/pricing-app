@@ -157,6 +157,9 @@ class Settings(BaseSettings):
     # WAHA (WhatsApp HTTP API), read-only: base URL and a key scoped to the stage-1 sessions. Unset = no WhatsApp ingest.
     WAHA_URL: Optional[str] = None
     WAHA_API_KEY: Optional[str] = None
+    # The key WAHA signs its webhook with (`config.webhooks[].hmac.key` of the session): `POST /api/whatsapp/webhook/waha`
+    # checks the HMAC-SHA512 of each body with it. Unset = the webhook accepts nothing (503) and the poll alone ingests.
+    WAHA_WEBHOOK_HMAC_KEY: Optional[str] = None
     # Media of the stored messages (inbox B3b): fetched from WAHA on demand and kept on disk, least recently used
     # files evicted above the cap; a single file above the size limit is refused.
     WHATSAPP_MEDIA_DIR: str = "./uploads/whatsapp-media/"
