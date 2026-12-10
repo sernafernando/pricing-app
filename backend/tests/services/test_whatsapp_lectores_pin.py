@@ -1,8 +1,11 @@
-"""Every module that reads WhatsApp chats or messages is listed here (handoffs/whatsapp-familiar-plan.md §6).
+"""Every module that reads WhatsApp chats, messages or sends, or the audit table, is listed here
+(handoffs/whatsapp-familiar-plan.md §6).
 
 A familiar chat is hidden from everyone but its line's owner by `whatsapp_accesos.visible` / `oculto_familiar`. A
 new module that reads the chat tables without that filter would show it: adding one must be a deliberate choice, made
-here with the read path it serves. MCP tools and exports never read them (chats are personal data).
+here with the read path it serves. MCP tools and exports never read them (chats are personal data). A send
+(`whatsapp_envios`) names its chat; an audit row of a chat action names the chat, and a send row the line and the
+familiar's number: so does every reader of the audit table, unless it reads only other actions.
 """
 
 from __future__ import annotations
@@ -11,7 +14,13 @@ import re
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
-LEE_CHATS = re.compile(r"\bWhatsappChat\b|\bWhatsappMessage\b|\bwhatsapp_chats\b|\bwhatsapp_messages\b")
+LEE_CHATS = re.compile(
+    r"\bWhatsappChat\b|\bWhatsappMessage\b|\bWhatsappEnvio\b|\bwhatsapp_chats\b|\bwhatsapp_messages\b|\bwhatsapp_envios\b"
+)
+# a query over the audit model (or an alias of it), or raw SQL over its table
+LEE_AUDITORIA = re.compile(
+    r"(?:query|select|select_from|aliased)\([^)]*\bAuditoria\b|\b(?:FROM|JOIN|from|join)\s+auditoria\b"
+)
 
 # module -> why it may read the chat tables
 PERMITIDOS = {
@@ -22,9 +31,25 @@ PERMITIDOS = {
     "services/whatsapp_bandeja.py": "inbox reads, all through `visible` (plan #1-#12)",
     "services/whatsapp/envios.py": "send: chat checked through `visible` (plan #13)",
     "services/whatsapp/reconcile.py": "ingest (writes, no user)",
+    "services/whatsapp/estado.py": "line status panel: a line's newest message leaves out every familiar chat",
     "services/whatsapp/webhook.py": "WAHA webhook ingest (#2563: writes, no user)",
     "services/whatsapp_productos.py": "#2569: products a chat mentions, only after the chat passes `visible`",
     "services/whatsapp_vinculos.py": "linker: familiar chats excluded (plan #16-#21)",
+    "services/whatsapp_lineas.py": "F3 lines: marks a chat only after it passes `visible`; reads chat ids, never content",
+}
+# module -> why its audit reads never return a familiar chat's row
+AUDITORIA_PERMITIDOS = {
+    "api/endpoints/auditoria.py": "general list: `auditoria_oculta` hides them; a product's history: `es_de_producto`",
+    "api/endpoints/productos_export.py": "product filters: `es_de_producto` only",
+    "api/endpoints/productos_listing.py": "product filters: `es_de_producto` only",
+    "api/endpoints/productos_stats.py": "product filters: `es_de_producto` only",
+    "scripts/backfill_auditoria_entidad.py": "maintenance script, no user: moves ids into the entity columns",
+    "scripts/fresh_start_sell_out.py": "maintenance script, no user: counts and deletes its own sell-out actions",
+    "services/ml_ads/contributions.py": "ad contribution actions only",
+    "services/ml_publications/view/filters.py": "product filter: es_de_producto only",
+    "services/ml_publications/view/origin.py": "PxQ price and ML link actions only",
+    "services/tienda_filtros.py": "product filters: `es_de_producto` only",
+    "services/whatsapp_vinculos.py": "a chat's last link row, read for a chat already through `oculto_familiar`",
 }
 # Readers in open PRs, allowed before they land: remove from here once on main (they then sit in PERMITIDOS).
 EN_CAMINO: dict[str, str] = {}
@@ -43,3 +68,11 @@ def test_only_the_listed_modules_read_whatsapp_chats():
 
 def test_no_mcp_tool_or_export_reads_whatsapp_chats():
     assert not [m for m in _lectores() if m.startswith("mcp/") or "export" in m]
+
+
+def test_only_the_listed_modules_read_the_audit_table():
+    lectores = {
+        str(f.relative_to(APP)) for f in APP.rglob("*.py") if LEE_AUDITORIA.search(f.read_text(encoding="utf-8"))
+    }
+    assert lectores - set(AUDITORIA_PERMITIDOS) == set(), "new audit reader: hide familiar chats' rows, then list it"
+    assert set(AUDITORIA_PERMITIDOS) - lectores == set(), "listed module no longer reads it: remove it"
