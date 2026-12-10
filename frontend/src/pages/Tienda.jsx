@@ -25,7 +25,8 @@ import SearchInput from '../components/SearchInput';
 import {
   DescripcionCell, CostoListaCell, CostoSiListaCell, ClasicaCell, WebTarjetaCell, CuotaCell,
 } from '../components/tienda/TiendaCells';
-import { SugeridoCell, sugeridoEnUsd } from '../components/tienda/SugeridoCell';
+import { SugeridoCell } from '../components/tienda/SugeridoCell';
+import { enDolares } from '../utils/tiendaMoneda';
 import { GremioCell } from '../components/tienda/GremioCell';
 import { WebTransfCell } from '../components/tienda/WebTransfCell';
 import { AccionesCell } from '../components/tienda/AccionesCell';
@@ -1825,7 +1826,7 @@ export default function Tienda() {
                   {!vistaModoCuotas ? (
                     <>
                       <th onClick={(e) => handleOrdenar('precio_sugerido', e)}>
-                        Precio Sugerido {sugeridoEnUsd({ vistaModoPrecioSugeridoUSD, dolarVenta }) ? 'USD' : 'ARS'} {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
+                        Precio Sugerido {enDolares(vistaModoPrecioSugeridoUSD, dolarVenta) ? 'USD' : 'ARS'} {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
                       </th>
                       <th onClick={(e) => handleOrdenar('precio_gremio', e)}>
                         Precio Gremio {vistaModoPrecioGremioUSD ? 'USD' : 'ARS'} {getIconoOrden('precio_gremio')} {getNumeroOrden('precio_gremio') && <span>{getNumeroOrden('precio_gremio')}</span>}

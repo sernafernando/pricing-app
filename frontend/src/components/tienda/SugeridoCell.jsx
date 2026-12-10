@@ -4,19 +4,11 @@ import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { costoSiArs } from '../../utils/tiendaGremio';
 import { getMarkupColor } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
+import { enDolares, monto } from '../../utils/tiendaMoneda';
 
-/** Whether Sugerido is shown in dollars: its toggle is on and there is a dollar of the day to convert with. */
-export const sugeridoEnUsd = ({ vistaModoPrecioSugeridoUSD, dolarVenta }) => Boolean(vistaModoPrecioSugeridoUSD && dolarVenta);
-
-/** The Sugerido amount in the currency of its toggle: dollars at the page's dollar, as Gremio shows them, or pesos.
- * Without a dollar it stays in pesos; a missing amount is a dash, never "U$S 0,00". */
-export function montoSugerido(valor, { vistaModoPrecioSugeridoUSD, dolarVenta }) {
-  if (valor == null) return '—';
-  if (vistaModoPrecioSugeridoUSD && dolarVenta) {
-    return `U$S ${(valor / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }
-  return `$ ${valor?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
+/** The Sugerido amount in the currency of its toggle (utils/tiendaMoneda, the same conversion as Gremio). */
+const montoSugerido = (valor, { vistaModoPrecioSugeridoUSD, dolarVenta }) =>
+  monto(valor, enDolares(vistaModoPrecioSugeridoUSD, dolarVenta), dolarVenta);
 
 /** "Filas finas": price without IVA (ARS or USD), total markup and c/ SO; c/IVA, the "(+x%)" and caps in the tooltip. */
 function SugeridoFina({ p, ctx }) {

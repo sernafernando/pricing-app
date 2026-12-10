@@ -10,7 +10,7 @@ import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { getMarkupColor, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
 import styles from './TiendaTarjetas.module.css';
 import StockOcChip from '../StockOcChip';
-import { sugeridoEnUsd } from './SugeridoCell';
+import { enDolares, monto } from '../../utils/tiendaMoneda';
 
 /** A price as the card shows it: the main value, its markup (`decimales` digits), its c/ SO and the manual mark. */
 const precio = (monto, markup, decimales, extra = {}) => ({ monto, markup, decimales, ...extra });
@@ -34,13 +34,10 @@ const PRECIOS = [
   {
     key: 'precio_sugerido',
     label: 'Sugerido',
-    leer: (p, ctx) => {
+    leer: (p, { vistaModoPrecioSugeridoUSD, dolarVenta }) => {
       if (!p.precio_sugerido_sin_iva) return precio('—', null, 1);
-      // In dollars, the same format as Gremio's: "U$S 171,31".
-      const monto = sugeridoEnUsd(ctx)
-        ? `U$S${formatMoney(p.precio_sugerido_sin_iva / ctx.dolarVenta).slice(1)}`
-        : formatMoney(p.precio_sugerido_sin_iva);
-      return precio(monto, p.markup_sugerido_total, 2, { sellOut: soDe(p, 'sugerido') });
+      const usd = enDolares(vistaModoPrecioSugeridoUSD, dolarVenta);
+      return precio(monto(p.precio_sugerido_sin_iva, usd, dolarVenta), p.markup_sugerido_total, 2, { sellOut: soDe(p, 'sugerido') });
     },
   },
   {
@@ -48,11 +45,8 @@ const PRECIOS = [
     label: 'Gremio',
     leer: (p, { vistaModoPrecioGremioUSD, dolarVenta }) => {
       if (!p.precio_gremio_sin_iva) return precio('—', null, 1);
-      // In dollars, the same format with its currency: "U$S 171,31".
-      const monto = vistaModoPrecioGremioUSD && dolarVenta
-        ? `U$S${formatMoney(p.precio_gremio_sin_iva / dolarVenta).slice(1)}`
-        : formatMoney(p.precio_gremio_sin_iva);
-      return precio(monto, p.markup_gremio, 2, {
+      const usd = enDolares(vistaModoPrecioGremioUSD, dolarVenta);
+      return precio(monto(p.precio_gremio_sin_iva, usd, dolarVenta), p.markup_gremio, 2, {
         manual: Boolean(p.tiene_override_gremio),
         sellOut: soDe(p, 'gremio'),
       });
@@ -109,7 +103,7 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
                         <span className={styles.etiqueta}>
                           {key === 'precio_gremio' && ctx.vistaModoPrecioGremioUSD
                             ? 'Gremio USD'
-                            : key === 'precio_sugerido' && sugeridoEnUsd(ctx)
+                            : key === 'precio_sugerido' && enDolares(ctx.vistaModoPrecioSugeridoUSD, ctx.dolarVenta)
                               ? 'Sugerido USD'
                               : label}
                         </span>
