@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 
-from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp.reconcile import OVERLAP, reconcile_phone
 from app.services.whatsapp.waha_client import WahaError
 from tests.services.whatsapp import waha_payloads as p
@@ -19,7 +19,8 @@ from tests.services.whatsapp import waha_payloads as p
 pytestmark = pytest.mark.postgres
 
 NOW = datetime(2026, 12, 2, 18, 0, tzinfo=UTC)
-TABLES = [WhatsappPhone.__table__, WhatsappChat.__table__, WhatsappMessage.__table__]
+# whatsapp_envios: `store_messages` links our own messages to the Pricing sends (20270108_whatsapp_envios)
+TABLES = [WhatsappPhone.__table__, WhatsappChat.__table__, WhatsappMessage.__table__, WhatsappEnvio.__table__]
 
 
 @pytest.fixture
@@ -270,3 +271,39 @@ def test_a_pass_that_ends_past_the_deadline_skips_the_contacts_but_still_moves_t
 
 def test_overlap_is_ten_minutes() -> None:
     assert OVERLAP == timedelta(minutes=10)
+
+
+def test_a_line_the_webhook_feeds_is_polled_every_30_minutes_the_others_every_5(sessions) -> None:
+    """Owner L5 (whatsapp-vendedores-tarea.md): WAHA's webhook brings the messages; the poll stays as a slower
+    fallback. A line with a webhook event in the last 30 minutes is polled only when its last poll is 30 minutes old;
+    a line without one (webhook not configured yet, or down) keeps the 5-minute poll."""
+    from app.workers.handlers.whatsapp_reconcile import _active_phones
+
+    with sessions() as db:
+        db.add_all(
+            [
+                # Ventas_General (from the fixture): never had a webhook event -> polled.
+                WhatsappPhone(  # fed by the webhook, polled 10 minutes ago -> skipped
+                    session="Vivo",
+                    label="Vivo",
+                    webhook_last_at=NOW - timedelta(minutes=2),
+                    last_reconciled_at=NOW - timedelta(minutes=10),
+                ),
+                WhatsappPhone(  # fed by the webhook, last poll 31 minutes ago -> polled (the 30-minute fallback)
+                    session="Vivo_Viejo",
+                    label="Vivo",
+                    webhook_last_at=NOW - timedelta(minutes=1),
+                    last_reconciled_at=NOW - timedelta(minutes=31),
+                ),
+                WhatsappPhone(  # its webhook went quiet 40 minutes ago -> back to the 5-minute poll
+                    session="Callado",
+                    label="Callado",
+                    webhook_last_at=NOW - timedelta(minutes=40),
+                    last_reconciled_at=NOW - timedelta(minutes=6),
+                ),
+                WhatsappPhone(session="Apagado", label="Apagado", active=False),
+            ]
+        )
+        db.commit()
+
+    assert [s for _, s in _active_phones(sessions, NOW)] == ["Ventas_General", "Vivo_Viejo", "Callado"]

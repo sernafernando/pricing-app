@@ -37,7 +37,7 @@ def test_without_waha_settings_it_does_nothing(monkeypatch) -> None:
 
 def test_each_active_phone_is_reconciled_and_errors_say_only_the_status(monkeypatch) -> None:
     monkeypatch.setattr(module, "settings", SimpleNamespace(WAHA_URL="https://waha.test", WAHA_API_KEY="k"))
-    monkeypatch.setattr(module, "_active_phones", lambda session_factory: [(1, "Ventas_General"), (2, "Otro")])
+    monkeypatch.setattr(module, "_active_phones", lambda session_factory, now: [(1, "Ventas_General"), (2, "Otro")])
     done = []
 
     def fake_reconcile(session_factory, client, phone_id, *, now, should_stop):
@@ -63,7 +63,7 @@ def test_each_active_phone_is_reconciled_and_errors_say_only_the_status(monkeypa
 
 def test_an_unexpected_error_reports_its_type_only(monkeypatch) -> None:
     monkeypatch.setattr(module, "settings", SimpleNamespace(WAHA_URL="https://waha.test", WAHA_API_KEY="k"))
-    monkeypatch.setattr(module, "_active_phones", lambda session_factory: [(1, "Ventas_General")])
+    monkeypatch.setattr(module, "_active_phones", lambda session_factory, now: [(1, "Ventas_General")])
 
     def boom(*args, **kwargs):
         raise ValueError("a customer's message text must never reach the logs")
