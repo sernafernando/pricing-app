@@ -94,6 +94,8 @@ Sirve para seguir la conversación desde tu propio WhatsApp. Pricing le avisa al
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
 - **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
 
+**Crear en Odoo** (con el permiso de calendario y tareas de Odoo): crea una **tarea** o un **evento** en Odoo a partir del chat. El título ya viene puesto («Seguir a …»), y la descripción trae un enlace que vuelve a este chat. Si el chat está vinculado y tenés el permiso para ver clientes, también queda atado al cliente. En una tarea se elige el **Proyecto** (y, si hace falta, **Vence**), y queda asignada a vos. En un evento, **Inicio** y **Fin** arrancan en la próxima hora en punto, y con **Los invitados pueden editar** (apagado de entrada) los invitados que sumes después en Odoo también pueden cambiarlo. Si Odoo no lo acepta, se muestra su mensaje. En un chat marcado como familiar no aparece. **Esc** cierra solo esta ventana, no el panel del chat.
+
 **Productos mencionados** (con el permiso para ver productos, esté o no vinculado el chat): los productos nuestros que aparecen en los últimos 200 mensajes del chat, el más reciente primero. Un producto aparece cuando el mensaje tiene:
 
 - una publicación de MercadoLibre vinculada a ese producto, como link o como código (`MLA…`);
