@@ -49,6 +49,7 @@ const Prearmado = lazy(() => import('./pages/Prearmado'));
 const PrearmadasDisponibles = lazy(() => import('./pages/PrearmadasDisponibles'));
 const Clientes = lazy(() => import('./pages/Clientes'));
 const WhatsappNumeros = lazy(() => import('./pages/WhatsappNumeros'));
+const WhatsappEstado = lazy(() => import('./pages/WhatsappEstado'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
 const Mercado = lazy(() => import('./pages/Mercado'));
 const TurboRouting = lazy(() => import('./pages/TurboRouting'));
@@ -181,6 +182,7 @@ const protectedRoutes = [
   { path: '/whatsapp', component: WhatsappBandeja, permiso: 'whatsapp.ver' },
   { path: '/mercado', component: Mercado, permiso: 'nubimetrics.ver' },
   { path: '/whatsapp/numeros', component: WhatsappNumeros, permisos: ['whatsapp.vincular', 'whatsapp.config'] },
+  { path: '/whatsapp/estado', component: WhatsappEstado, permiso: 'whatsapp.config' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },
   { path: '/config-operaciones', component: ConfigOperaciones, permiso: 'envios_flex.config' },
