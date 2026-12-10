@@ -1,17 +1,22 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Ban, Building2, EyeOff, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Ban, Building2, EyeOff, IdCard, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import ClienteContacto from '../metricasMl/ClienteContacto';
 import ClienteLlamadas from '../metricasMl/ClienteLlamadas';
+import CrearEnOdoo from '../odoo/CrearEnOdoo';
 import BuscarCliente from '../whatsappNumeros/BuscarCliente';
+import ProductosMencionados from './ProductosMencionados';
 import { ESTADOS, claveDia, cuando, motivo, pesos, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 // Purchases and calls are the Métricas "Clientes" data (por fuera), behind its own permission (plan F7).
 const PERMISO_COMPRAS = 'ventas_fuera.ver_metricas_pdf';
 const ULTIMAS = 5;
+// The customer's ficha in Clientes (`?cliente=` opens it on arrival), for who may open that screen.
+const PERMISO_FICHA = 'clientes.ver';
 
 /** The day one year before `ahora`, as YYYY-MM-DD in Buenos Aires. */
 function haceUnAnio(ahora) {
@@ -230,6 +235,16 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   );
 
   const verCompras = tienePermiso(PERMISO_COMPRAS);
+  // "Crear en Odoo" from this chat: back to it by its link, tied to the customer when there is one. Never from a
+  // familiar chat: its name and number must not leave for Odoo.
+  const odoo = !detalle.familiar && (
+    <CrearEnOdoo
+      nombre={`Seguir a ${titulo(chat)}`}
+      ruta={`/whatsapp?chat=${chat.chat_id}`}
+      custId={chat.cust_id || undefined}
+      detalle={`Chat de WhatsApp con ${titulo(chat)}${chat.linea ? ` (${chat.linea})` : ''}`}
+    />
+  );
   const cabecera = chat.cust_id ? (
     <section className={styles.panelSeccion}>
       <p className={styles.panelEtiqueta}>
@@ -237,16 +252,28 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       </p>
       <h3 className={styles.panelCliente}>{chat.cliente || `Cliente ${chat.cust_id}`}</h3>
       <p className={styles.numero}>Cód. {chat.cust_id}</p>
-      {puedeVincular && (
-        <button
-          type="button"
-          className="btn-tesla outline-subtle-primary sm"
-          disabled={ocupado}
-          onClick={() => accion(() => api.delete(`/whatsapp/chats/${chat.chat_id}/vinculo`), 'Chat desvinculado')}
-        >
-          <Unlink size={14} aria-hidden="true" /> Desvincular
-        </button>
-      )}
+      <div className={styles.panelAcciones}>
+        {tienePermiso(PERMISO_FICHA) && (
+          <Link
+            to={`/clientes?cliente=${chat.cust_id}`}
+            className="btn-tesla outline-subtle-primary sm"
+            aria-label={`Ver ficha de ${chat.cliente || `Cliente ${chat.cust_id}`}`}
+          >
+            <IdCard size={14} aria-hidden="true" /> Ver ficha
+          </Link>
+        )}
+        {odoo}
+        {puedeVincular && (
+          <button
+            type="button"
+            className="btn-tesla outline-subtle-primary sm"
+            disabled={ocupado}
+            onClick={() => accion(() => api.delete(`/whatsapp/chats/${chat.chat_id}/vinculo`), 'Chat desvinculado')}
+          >
+            <Unlink size={14} aria-hidden="true" /> Desvincular
+          </button>
+        )}
+      </div>
     </section>
   ) : null;
   const contacto = chat.cust_id && contactos && (
@@ -275,6 +302,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
         <Building2 size={13} aria-hidden="true" /> {(ESTADOS[chat.estado] || ESTADOS.pendiente).texto}
       </p>
       <h3 className={styles.panelCliente}>{titulo(chat)}</h3>
+      {odoo}
       {familiar ? (
         <p className={styles.panelNota}>Es un chat familiar: no se vincula a clientes.</p>
       ) : chat.estado === 'interno' ? (
@@ -339,6 +367,8 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     </p>
   );
   const otros = <OtrosChats chats={detalle.otros_chats} onElegir={onElegir} />;
+  // Our products the chat names (WhatsApp <-> producto), with the product permission.
+  const productos = tienePermiso('productos.ver') && <ProductosMencionados chatId={chat.chat_id} ahora={ahora} version={chat.ultimo_mensaje} />;
   const cerrar = (
     <button type="button" className={styles.panelCerrar} aria-label="Cerrar panel del cliente" onClick={onCerrar}>
       <X size={18} aria-hidden="true" />
@@ -402,6 +432,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
             {otros}
           </>
         )}
+        {productos}
         {seccionFamiliar}
         {avisos}
       </div>
@@ -415,6 +446,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       {contacto}
       {historial}
       {sinVincular}
+      {productos}
       {seccionFamiliar}
       {avisos}
       {otros}

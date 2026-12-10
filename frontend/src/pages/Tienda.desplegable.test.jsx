@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, act, within, fireEvent } from '@testing-library/react';
 import { renderWithRouter } from '../test/renderWithRouter';
 import Tienda from './Tienda';
-import api, { productosAPI } from '../services/api';
+import api, { nubimetricsAPI, productoMaestroAPI, productosAPI } from '../services/api';
 
 vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
 
@@ -393,6 +393,29 @@ describe('Tienda new view: row panel', () => {
     expect(within(cuerpo()).queryByRole('button', { name: 'Ver detalle del producto' })).not.toBeInTheDocument();
     expect(within(cuerpo()).queryByRole('button', { name: 'Configuración de cuotas' })).not.toBeInTheDocument();
     expect(within(cuerpo()).queryByRole('button', { name: 'Marcar producto con color' })).not.toBeInTheDocument();
+  });
+
+  it("Acciones opens the product's market (Nubimetrics) in a modal, reading its master; Nubimetrics only on Buscar", async () => {
+    await renderTienda();
+    await abrir();
+    await pestaña('Acciones');
+
+    await act(async () => {
+      fireEvent.click(within(cuerpo()).getByRole('button', { name: 'Ver el mercado de Producto uno' }));
+    });
+    expect(await screen.findByRole('heading', { name: 'Mercado · Producto uno' })).toBeInTheDocument();
+    expect(productoMaestroAPI.leer).toHaveBeenCalledWith(1);
+    expect(nubimetricsAPI.mercado).not.toHaveBeenCalled();
+  });
+
+  it('Acciones has no Mercado without nubimetrics.ver', async () => {
+    permisos.denegados = new Set(['nubimetrics.ver']);
+    await renderTienda();
+    await abrir();
+    await pestaña('Acciones');
+
+    expect(within(cuerpo()).getByRole('button', { name: 'Información del producto' })).toBeInTheDocument();
+    expect(within(cuerpo()).queryByRole('button', { name: /Ver el mercado/ })).not.toBeInTheDocument();
   });
 
   it('Publicaciones ML lists the product\'s publications read only', async () => {

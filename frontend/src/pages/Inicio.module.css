@@ -1,0 +1,82 @@
+/* Inicio → Mis pendientes. Tesla tokens only. */
+
+.pagina {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 960px;
+  padding: 24px;
+}
+
+.encabezado {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.partes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.parte {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  background: var(--cf-bg-card);
+  box-shadow: var(--cf-card-shadow);
+}
+
+.titulo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cf-text-secondary);
+}
+
+.lista {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pendiente {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 15px;
+  color: var(--cf-text-primary);
+  text-decoration: none;
+}
+
+.pendiente:hover,
+.pendiente:focus-visible {
+  color: var(--cf-accent-blue);
+  text-decoration: underline;
+}
+
+.cantidad {
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.nota {
+  margin: 0;
+  font-size: 13px;
+  color: var(--cf-text-tertiary);
+}
+
+@media (max-width: 768px) {
+  .pagina {
+    padding: 16px;
+  }
+}
