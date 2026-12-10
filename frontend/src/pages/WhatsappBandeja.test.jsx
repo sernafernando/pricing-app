@@ -207,6 +207,33 @@ describe('WhatsappBandeja', () => {
     expect(screen.getByLabelText('ubicacion')).not.toHaveTextContent('chat=');
   });
 
+  // Inicio → Mis pendientes links its count to the inbox already filtered (`/whatsapp?filtro=sin_responder`).
+  it('starts on the filter the link names, drops it from the address, and ignores an unknown one', async () => {
+    function Ubicacion() {
+      return <output aria-label="ubicacion">{useLocation().search}</output>;
+    }
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/whatsapp?filtro=sin_responder']}>
+        <WhatsappBandeja />
+        <Ubicacion />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ });
+    expect(pedidosLista()).toEqual([{ limit: 50, offset: 0, filtro: 'sin_responder' }]);
+    expect(screen.getByRole('button', { name: /Sin responder/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('ubicacion')).not.toHaveTextContent('filtro=');
+    unmount();
+
+    api.get.mockClear();
+    render(
+      <MemoryRouter initialEntries={['/whatsapp?filtro=cualquiera']}>
+        <WhatsappBandeja />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ });
+    expect(pedidosLista()[0].filtro).toBeUndefined();
+  });
+
   it("a linked chat the user may not read says so, like any chat that cannot be opened", async () => {
     api.get.mockImplementation((url) =>
       url === '/whatsapp/chats'

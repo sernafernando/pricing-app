@@ -10,11 +10,13 @@ import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { setTheme } from './visualHelpers';
 import MercadoProducto from '../../components/mercado/MercadoProducto';
+import MercadoModal from '../../components/mercado/MercadoModal';
 import styles from '../../components/mercado/MercadoProducto.module.css';
 import { MERCADO_HEX_S } from '../../components/mercado/mercadoFixtures';
 
 vi.mock('../../services/api', () => ({
   nubimetricsAPI: { mercado: vi.fn(() => Promise.resolve({ data: MERCADO_HEX_S })) },
+  productoMaestroAPI: { leer: vi.fn() },
   default: { get: vi.fn(), interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } },
 }));
 
@@ -72,5 +74,24 @@ describe('MercadoProducto (visual)', () => {
         });
       }
     }
+  }
+
+  // The modal the Publicaciones ML rows and Tienda open: the same tab, inside a large modal, at a laptop's screen.
+  for (const theme of ['light', 'dark']) {
+    it(`the Mercado modal fits a 1280px screen, ${theme}`, async () => {
+      await page.viewport(1280, 800);
+      setTheme(theme);
+      const screen = await render(<MercadoModal itemId={1} producto={PRODUCTO} onClose={() => {}} />);
+      await userEvent.click(screen.getByRole('button', { name: /buscar en el mercado/i }).element());
+      await expect.element(screen.getByText(/Ventana/)).toBeVisible();
+
+      const modal = document.querySelector('.modal-tesla');
+      expect(modal.getBoundingClientRect().right, 'modal off screen').toBeLessThanOrEqual(1280);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(1280);
+      for (const caja of modal.querySelectorAll('.table-container-tesla')) {
+        expect(caja.scrollWidth, 'table wider than the modal').toBeLessThanOrEqual(caja.clientWidth + 1);
+      }
+      if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/mercado-modal-1280-${theme}.png` });
+    });
   }
 });
