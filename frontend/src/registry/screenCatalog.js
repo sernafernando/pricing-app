@@ -244,7 +244,7 @@ export const PERMISOS_ADICIONALES = {
     reportes: [],
     sell_in: ['/sell-in'], // Also opens Nuevo tactical; its gestionar codes act on both, the list first.
     whatsapp: ['/whatsapp'], // Also opens Números para vincular and Estado de WhatsApp; responder / ver_todas_lineas act on the inbox.
-    crm: ['/crm/oportunidades'], // Also opens Etapas del pipeline; ver_equipo (every seller's) acts on Oportunidades.
+    crm: ['/crm/mi-dia'], // The daily screen most users open; also opens Oportunidades and Etapas del pipeline.
     // Prefixes no access permission uses.
     tienda: ['/tienda'],
     config: ['/admin'], // Admin tabs Comisiones / Constantes Pricing.
