@@ -429,6 +429,7 @@ def test_no_mcp_tool_or_mcp_read_exposes_the_whatsapp_endpoints():
 _LECTORES = {
     "app/models/__init__.py",
     "app/models/whatsapp.py",
+    "app/models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
     "app/services/anura/contacto_cliente.py",
     # CRM daily activity: familiar and internal chats excluded, reads only a message's time and side
     "app/services/crm_whatsapp_conversaciones.py",
