@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_algun_permiso, require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
-from app.models.crm_clasificacion import TIPOS
+from app.models.crm_clasificacion import MARCAS
 from app.services import crm_actividad as servicio
 from app.services import crm_clasificaciones as clasificaciones
 from app.services.permisos_service import PermisosService
@@ -30,7 +30,7 @@ Segmento = Literal["CF", "CORPO"]
 MAXIMO_CONTADOR = 10_000  # a day's count; above it is a typo, and past INTEGER Postgres would answer a 500
 LARGO_OBSERVACIONES = 2000
 Contador = Annotated[int, Field(ge=0, le=MAXIMO_CONTADOR)]
-Tipo = Literal[TIPOS]  # type: ignore[valid-type]
+Marca = Literal[MARCAS]  # type: ignore[valid-type]  # a class, or no_correspondia on an unanswered chat (owner L5)
 Origen = Literal["llamada", "whatsapp"]
 
 
@@ -64,7 +64,12 @@ class DiaActividad(BaseModel):
     seguimientos: int = 0
     incidentes: int = 0
     conversaciones: int = 0  # the seller's WhatsApp conversations (one chat on one day)
-    sin_clasificar: int = 0
+    sin_clasificar: int = 0  # answered items without a class plus chats still unanswered and not marked
+    # Response time (owner L5), only over chats that required an answer (the customer wrote, not no_correspondia):
+    requerian_respuesta: int = 0
+    respondidas: int = 0
+    sin_responder: int = 0
+    mediana_respuesta_min: Optional[float] = None  # median minutes to the first reply; null without answered chats
 
 
 class VendedorActividad(BaseModel):
@@ -82,7 +87,9 @@ class ActividadEquipo(BaseModel):
 
 class Item(BaseModel):
     """One item of the seller's day, with its class when it has one: an Anura call (`id` is the call) or a WhatsApp
-    conversation (`id` is the chat; no `hora` nor `direccion`, and `atendida` says whether the seller wrote)."""
+    conversation (`id` is the chat; `hora` is the customer's first message of the day, no `direccion`; `atendida`
+    says whether it got a reply, or only the seller wrote). `pendiente`: it still needs a class or, for an unanswered
+    chat, a reply or the mark `no_correspondia`."""
 
     origen: Origen
     id: int
@@ -91,8 +98,14 @@ class Item(BaseModel):
     direccion: Optional[str] = None
     atendida: bool
     clasificable: bool
-    tipo: Optional[Tipo] = None
+    pendiente: bool
+    tipo: Optional[Marca] = None
     cust_id: Optional[int] = None
+    # WhatsApp only (owner L5): the customer wrote that day and it was not marked no_correspondia; it got a reply;
+    # whole minutes from the customer's first message to the reply.
+    requiere_respuesta: Optional[bool] = None
+    respondida: Optional[bool] = None
+    minutos_respuesta: Optional[int] = None
 
 
 class ItemsDia(BaseModel):
@@ -102,7 +115,9 @@ class ItemsDia(BaseModel):
 
 
 class Clasificar(BaseModel):
-    tipo: Optional[Tipo] = Field(..., description="La clase; null la quita")
+    tipo: Optional[Marca] = Field(
+        ..., description="La clase, o no_correspondia para un chat sin responder que no pedía respuesta; null la quita"
+    )
     cust_id: Optional[int] = Field(None, ge=1)
 
 
@@ -175,8 +190,9 @@ def clasificar_item(
     user: Usuario = Depends(require_permiso(PERMISO_CARGAR)),
     db: Session = Depends(get_db),
 ) -> Item:
-    """Classify one of your answered calls or conversations of the day, or clear its class with `tipo: null`. Someone
-    else's item or another day's is a 404; an unanswered call or a day past the 7-day window is a 422."""
+    """Classify one of your answered calls or conversations of the day, mark an unanswered chat `no_correspondia`, or
+    clear either with `tipo: null`. Someone else's item or another day's is a 404; an unanswered call, a class on an
+    unanswered chat, `no_correspondia` on a call or an answered chat, or a day past the 7-day window is a 422."""
     try:
         return Item.model_validate(
             clasificaciones.clasificar(db, user.id, fecha, origen, item_id, datos.tipo, datos.cust_id)

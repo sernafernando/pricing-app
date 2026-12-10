@@ -63,6 +63,14 @@ def test_one_class_per_call_and_per_chat_day_valid_values_only_and_dropped_on_do
             conn.execute(
                 text(_fila(fecha="2026-12-10", origen="whatsapp", llamada="NULL", chat="3000000005", tipo="incidente"))
             )
+            # Owner L5: an unanswered chat that needed no answer.
+            conn.execute(
+                text(
+                    _fila(
+                        fecha="2026-12-11", origen="whatsapp", llamada="NULL", chat="3000000005", tipo="no_correspondia"
+                    )
+                )
+            )
             fila = conn.execute(
                 text("SELECT clasificado_at IS NOT NULL FROM crm_clasificaciones WHERE anura_llamada_id IS NOT NULL")
             ).scalar_one()
@@ -71,6 +79,7 @@ def test_one_class_per_call_and_per_chat_day_valid_values_only_and_dropped_on_do
             _fila(fecha="2026-12-10"),  # the same call twice, even on another day
             _fila(origen="whatsapp", llamada="NULL", chat="3000000005"),  # the same chat and day twice
             _fila(llamada="3000000002", tipo="venta"),  # not one of the five classes
+            _fila(llamada="3000000002", tipo="no_correspondia"),  # the no-answer mark is for chats only
             _fila(llamada="3000000002", chat="3000000005"),  # both references
             _fila(origen="whatsapp", llamada="3000000002"),  # origin and reference disagree
             _fila(origen="email", llamada="NULL", chat="NULL"),  # no reference, unknown origin
@@ -82,7 +91,7 @@ def test_one_class_per_call_and_per_chat_day_valid_values_only_and_dropped_on_do
         with eng.begin() as conn:
             conn.execute(text("DELETE FROM anura_llamadas WHERE id = 3000000001"))
             # A call removed upstream takes its class with it.
-            assert conn.execute(text("SELECT count(*) FROM crm_clasificaciones")).scalar_one() == 2
+            assert conn.execute(text("SELECT count(*) FROM crm_clasificaciones")).scalar_one() == 3
         run_migration(eng, "downgrade", _PATH)
         with eng.connect() as conn:
             assert conn.execute(text(_TABLE)).scalar_one() == 0

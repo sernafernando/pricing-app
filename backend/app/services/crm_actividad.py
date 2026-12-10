@@ -3,13 +3,18 @@ seller's weekdays, loaded or `sin_cargar`. Weekends appear only when loaded (Sat
 after today are never pending. Nothing derived is typed (D4a 2b, plan §9): `llamadas` counts the Anura calls of the
 seller's extension (legajo → `anura_cuenta_id`); the five classified counters count the seller's classes of the day
 (`crm_clasificaciones`), `conversaciones` the seller's WhatsApp conversations (one chat on one day) and
-`sin_clasificar` the answered calls and conversations still without a class. A fixed number of queries per listing,
-whatever the number of sellers: sellers, loaded rows, extensions, calls, conversations and two over the classes."""
+`sin_clasificar` the answered calls and conversations still without a class plus the chats still unanswered (owner L5:
+an unanswered chat stays pending until answered or marked `no_correspondia`). Response time counts only the chats that
+required an answer: `requerian_respuesta`, `respondidas`, `sin_responder` and `mediana_respuesta_min`. A fixed number of
+queries per listing, whatever the number of sellers: sellers, loaded rows, extensions, calls, conversations and two over
+the classes."""
 
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -20,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.anura import AnuraLlamada
 from app.models.crm_actividad import CONTADORES, CrmActividadDiaria
-from app.models.crm_clasificacion import TIPOS, WHATSAPP, CrmClasificacion
+from app.models.crm_clasificacion import NO_CORRESPONDIA, TIPOS, WHATSAPP, CrmClasificacion
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
 from app.services import crm_whatsapp_conversaciones as whatsapp
@@ -162,18 +167,45 @@ def _clases(db: Session, usuario_ids: list[int], desde: date, hasta: date) -> di
     return conteo
 
 
-def _chats_clasificados(db: Session, usuario_ids: list[int], desde: date, hasta: date) -> set[tuple[int, date]]:
-    """The (chat, day) pairs of the range that already have a class."""
+def _chats_clasificados(db: Session, usuario_ids: list[int], desde: date, hasta: date) -> dict[tuple[int, date], str]:
+    """The mark of each (chat, day) pair of the range that has one: a class or `no_correspondia`."""
     if not usuario_ids:
-        return set()
+        return {}
     filas = db.execute(
-        select(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.fecha).where(
+        select(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.fecha, CrmClasificacion.tipo).where(
             CrmClasificacion.origen == WHATSAPP,
             CrmClasificacion.usuario_id.in_(usuario_ids),
             CrmClasificacion.fecha.between(desde, hasta),
         )
     )
-    return {(chat_id, fecha) for chat_id, fecha in filas}
+    return {(chat_id, fecha): tipo for chat_id, fecha, tipo in filas}
+
+
+@dataclass(frozen=True)
+class EstadoChat:
+    """Where a conversation stands for the seller (owner L5). `requiere_respuesta`: the customer wrote that day and
+    the chat was not marked `no_correspondia`. `tipo` is its class, or `no_correspondia` while it has no reply (a later
+    reply wins over the mark, which is then ignored). `pendiente`: still asks the seller for something, a class or an
+    answer. `minutos_respuesta`: from the customer's first message of the day to the seller's first reply after it."""
+
+    tipo: str | None
+    requiere_respuesta: bool
+    respondida: bool
+    pendiente: bool
+    minutos_respuesta: int | None
+
+
+def estado_chat(conversacion: whatsapp.Conversacion, tipo: str | None) -> EstadoChat:
+    entrante, respuesta = conversacion.primer_entrante, conversacion.primera_respuesta
+    respondida = entrante is not None and respuesta is not None
+    no_correspondia = tipo == NO_CORRESPONDIA and entrante is not None and respuesta is None
+    tipo = tipo if tipo in TIPOS or no_correspondia else None
+    requiere = entrante is not None and not no_correspondia
+    if conversacion.tuvo_respuesta:  # answered, or only the seller wrote: it takes a class
+        pendiente = tipo is None
+    else:
+        pendiente = not no_correspondia
+    return EstadoChat(tipo, requiere, respondida, pendiente, conversacion.minutos_respuesta)
 
 
 class _Derivados:
@@ -186,10 +218,20 @@ class _Derivados:
         clasificados = _chats_clasificados(db, usuario_ids, desde, hasta)
         self.conversaciones: Counter[tuple[int, date]] = Counter()
         self.chats_pendientes: Counter[tuple[int, date]] = Counter()
-        # Every conversation with a message that day takes a class (orchestrator default 10/12, pending the owner).
+        self.requerian: Counter[tuple[int, date]] = Counter()
+        self.respondidas: Counter[tuple[int, date]] = Counter()
+        self.minutos: dict[tuple[int, date], list[int]] = {}
+        # Every chat with a message that day is an item: answered ones take a class, unanswered ones stay pending
+        # until answered or marked `no_correspondia` (owner L5).
         for c in whatsapp.conversaciones(db, usuario_ids, desde, hasta):
-            self.conversaciones[(c.usuario_id, c.fecha)] += 1
-            self.chats_pendientes[(c.usuario_id, c.fecha)] += int((c.whatsapp_chat_id, c.fecha) not in clasificados)
+            clave = (c.usuario_id, c.fecha)
+            estado = estado_chat(c, clasificados.get((c.whatsapp_chat_id, c.fecha)))
+            self.conversaciones[clave] += 1
+            self.chats_pendientes[clave] += int(estado.pendiente)
+            self.requerian[clave] += int(estado.requiere_respuesta)
+            self.respondidas[clave] += int(estado.respondida)
+            if estado.minutos_respuesta is not None:
+                self.minutos.setdefault(clave, []).append(estado.minutos_respuesta)
 
     def completar(self, usuario_id: int, dia: dict[str, Any]) -> dict[str, Any]:
         """The day with its classified counters and `sin_clasificar`; `llamadas` only when the seller has an
@@ -201,8 +243,15 @@ class _Derivados:
         llamadas, pendientes = self.llamadas.get((cuenta, dia["fecha"]), (0, 0))
         if cuenta is not None:
             dia["llamadas"] = llamadas
-        dia["conversaciones"] = self.conversaciones[(usuario_id, dia["fecha"])]
-        dia["sin_clasificar"] = pendientes + self.chats_pendientes[(usuario_id, dia["fecha"])]
+        clave = (usuario_id, dia["fecha"])
+        dia["conversaciones"] = self.conversaciones[clave]
+        dia["sin_clasificar"] = pendientes + self.chats_pendientes[clave]
+        # Response time (owner L5): only chats that required an answer; pending ones are counted, never timed.
+        dia["requerian_respuesta"] = self.requerian[clave]
+        dia["respondidas"] = self.respondidas[clave]
+        dia["sin_responder"] = self.requerian[clave] - self.respondidas[clave]
+        minutos = self.minutos.get(clave)
+        dia["mediana_respuesta_min"] = round(median(minutos), 1) if minutos else None
         return dia
 
 
