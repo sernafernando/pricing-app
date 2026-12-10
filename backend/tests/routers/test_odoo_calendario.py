@@ -346,6 +346,40 @@ class TestListar:
         assert "clientes.ver" in respuesta.text
         assert odoo.llamadas == []
 
+    @pytest.mark.parametrize(
+        ("metodo", "ruta", "cuerpo"),
+        [
+            (
+                "POST",
+                "/eventos",
+                {"nombre": "x", "inicio": "2026-12-02T10:00:00Z", "fin": "2026-12-02T11:00:00Z", "cust_id": 555},
+            ),
+            (
+                "POST",
+                "/eventos",
+                {"nombre": "x", "inicio": "2026-12-02T10:00:00Z", "fin": "2026-12-02T11:00:00Z", "ref": "P-1"},
+            ),
+            ("PATCH", "/eventos/7", {"cust_id": 555}),
+            ("PATCH", "/eventos/7", {"ref": "P-1"}),
+            ("PATCH", "/eventos/7", {"cust_id": None}),
+        ],
+    )
+    def test_writing_the_customer_link_without_the_customer_permission_is_403_before_odoo(
+        self, client, yo, odoo: FakeOdoo, metodo: str, ruta: str, cuerpo: dict
+    ) -> None:
+        respuesta = _llamar(client, metodo, yo, ruta, json=cuerpo)
+
+        assert respuesta.status_code == 403
+        assert "clientes.ver" in respuesta.text
+        assert odoo.llamadas == []
+
+    def test_writing_without_the_customer_link_does_not_need_the_customer_permission(
+        self, client, yo, odoo: FakeOdoo
+    ) -> None:
+        nuevo = {"nombre": "x", "inicio": "2026-12-02T10:00:00Z", "fin": "2026-12-02T11:00:00Z"}
+        assert _llamar(client, "POST", yo, "/eventos", json=nuevo).status_code == 201
+        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"}).status_code == 200
+
     def test_without_cust_id_the_customer_permission_is_not_needed(self, client, yo, odoo: FakeOdoo) -> None:
         assert _llamar(client, "GET", yo, "/eventos", params=RANGO).status_code == 200
 
@@ -441,7 +475,9 @@ class TestEscribir:
         assert valores["partner_ids"] == [[6, 0, [141]]]
         assert "pricing_cust_id" not in valores and "description" not in valores and "privacy" not in valores
 
-    def test_create_with_cust_id_and_ref_writes_and_reads_the_link_fields(self, client, yo, odoo: FakeOdoo) -> None:
+    def test_create_with_cust_id_and_ref_writes_and_reads_the_link_fields(
+        self, client, con_clientes, odoo: FakeOdoo
+    ) -> None:
         cuerpo = {
             "nombre": "Pedido",
             "inicio": "2026-12-02T10:00:00Z",
@@ -450,7 +486,7 @@ class TestEscribir:
             "ref": "P-1",
         }
 
-        assert _llamar(client, "POST", yo, "/eventos", json=cuerpo).status_code == 201
+        assert _llamar(client, "POST", con_clientes, "/eventos", json=cuerpo).status_code == 201
 
         valores = odoo.de("calendar.event", "create")[0][4][0]
         assert (valores["pricing_cust_id"], valores["pricing_ref"]) == (555, "P-1")
@@ -545,10 +581,12 @@ class TestLegajo:
 
         assert odoo.de("calendar.event", "search_read")[0][5]["fields"] == CAMPOS + VINCULO_CLIENTE + VINCULO_LEGAJO
 
-    def test_writing_the_customer_link_never_reads_the_employee_link(self, client, yo, odoo: FakeOdoo) -> None:
+    def test_writing_the_customer_link_never_reads_the_employee_link(
+        self, client, con_clientes, odoo: FakeOdoo
+    ) -> None:
         odoo.resultados[("calendar.event", "read")] = [{**EVENTO, "pricing_cust_id": 555, "pricing_legajo_id": 12}]
 
-        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"cust_id": 555})
+        respuesta = _llamar(client, "PATCH", con_clientes, "/eventos/7", json={"cust_id": 555})
 
         assert respuesta.status_code == 200, respuesta.text
         assert odoo.de("calendar.event", "read")[-1][5] == {"fields": CAMPOS + VINCULO_CLIENTE}

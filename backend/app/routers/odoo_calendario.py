@@ -181,11 +181,14 @@ def crear_evento(
 ) -> EventoCalendarioOut:
     """Creates an event as the person, who is always an attendee. Odoo sends no invitation mails (bell only in v1).
 
-    `invitados` are Pricing usuario_ids; any without an Odoo twin answers 422 naming them. `legajo_id` needs the legajo
-    ficha's permission.
+    `invitados` are Pricing usuario_ids; any without an Odoo twin answers 422 naming them. `cust_id`/`ref` need the
+    customer file's permission (`clientes.ver`) and `legajo_id` the legajo ficha's. By default only the organizer edits
+    it; `invitados_editan` lets the attendees edit it too.
     """
     if datos.legajo_id is not None:
         _exigir_permiso_legajo(db, current_user)
+    if {"cust_id", "ref"} & datos.model_fields_set:
+        _exigir_permiso(db, current_user, PERMISO_CLIENTES)
     with _errores_odoo():
         return servicio.crear_evento(db, cliente, datos)
 
@@ -198,9 +201,12 @@ def editar_evento(
     current_user: Usuario = Depends(get_current_user),
     cliente: OdooCliente = Depends(get_odoo_cliente),
 ) -> EventoCalendarioOut:
-    """Changes only the fields sent (a drag sends only `inicio` and `fin`); Odoo decides whether the person may.
-    Without `odoo.ver_equipo` an event the person neither organizes nor attends is 404, as in GET.
-    Sending `legajo_id` (even null, to unlink) needs the legajo ficha's permission."""
+    """Changes only the fields sent (a drag sends only `inicio` and `fin`); Odoo decides whether the person may
+    (an attendee only when the organizer let attendees edit). Without `odoo.ver_equipo` an event the person neither
+    organizes nor attends is 404, as in GET. Only the organizer changes `invitados_editan` (403 otherwise).
+    Sending `cust_id`/`ref` (even null) needs `clientes.ver`; `legajo_id` (even null, to unlink) the legajo ficha's."""
+    if {"cust_id", "ref"} & datos.model_fields_set:
+        _exigir_permiso(db, current_user, PERMISO_CLIENTES)
     if "legajo_id" in datos.model_fields_set:
         _exigir_permiso_legajo(db, current_user)
     with _errores_odoo():
