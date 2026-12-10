@@ -155,7 +155,7 @@ def buscar_categorias(
 ) -> CategoriasResponse:
     """MercadoLibre leaf categories whose name contains `buscar`, most units first (at most 20), with sellers,
     units and average ticket (monthly averages over the last 12 closed months) and their unit growth. Each `id` is
-    what the ranking, forecast and size take. Kept 7 days. 422 under 2 characters once trimmed; otherwise errors as /mercado
+    what the ranking takes. Kept 7 days. 422 under 2 characters once trimmed; otherwise errors as /mercado
     (503 off or without key, 429 out of budget, 502 refused or failed, a category this account may not query included)."""
     buscar = buscar.strip()
     if len(buscar) < 2:

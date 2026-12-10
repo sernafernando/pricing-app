@@ -1,5 +1,6 @@
-"""`/api/nubimetrics/categorias` (handoffs/nubimetrics-plan.md PR5, owner L3 (c)): rankings, forecast and size of a
-MercadoLibre category, for users with `nubimetrics.ver`, through the same cache, budget and switch as `/mercado`.
+"""`/api/nubimetrics/categorias` (handoffs/nubimetrics-plan.md PR5, owner L3 (c)): the category search and a category's
+ranking, for users with `nubimetrics.ver`, through the same cache, budget and switch as `/mercado`. Forecast and size
+are not offered: Nubimetrics refuses them to the company's account (B2C).
 
 The server is mocked at the HTTP layer with what it answered on 09/12 (tests/fixtures/nubimetrics, captured):
 `meli_market_rankings` for Routers (MLA1648-MLA1700-MLA430901), November 2026, catalog by units, trimmed to 5 of its
@@ -9,13 +10,15 @@ The server is mocked at the HTTP layer with what it answered on 09/12 (tests/fix
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 
 import httpx
 import pytest
 
 from app.core.config import settings
+from app.models.configuracion import Configuracion
 from app.routers.nubimetrics import FALLA
+from app.services import nubimetrics_mercado
 from app.services import nubimetrics_cliente as nc
 from tests._nubimetrics_servidor import FIXTURES, Servidor, _sse_de
 
@@ -186,6 +189,36 @@ def test_ranking_a_refusal_is_a_502_like_mercado_and_is_not_stored(client, auth_
 def test_ranking_an_answer_without_its_rows_is_refused(client, auth_headers, monkeypatch, ver):
     _con(monkeypatch, _ranking(items=[{"position": 1, "name": None}]))
     assert client.get(RANKING, headers=auth_headers, params=NOVIEMBRE).status_code == 502
+
+
+# The per-user cap is per Argentina hour: this runs at a fixed instant, mid-hour, so it cannot cross an hour.
+RELOJ = datetime(2026, 12, 9, 15, 30, tzinfo=timezone.utc)
+
+
+class _Reloj(datetime):
+    @classmethod
+    def now(cls, tz=None):  # noqa: ANN001, ANN206 - mirrors datetime.now
+        return RELOJ if tz is not None else RELOJ.replace(tzinfo=None)
+
+
+def test_ranking_past_the_users_hourly_cap_is_429_and_sends_nothing(client, auth_headers, monkeypatch, ver, db):
+    monkeypatch.setattr(nubimetrics_mercado, "datetime", _Reloj)
+    db.merge(Configuracion(clave="nubimetrics_consultas_por_usuario_hora", valor="1"))
+    db.commit()
+    servidor = _con(monkeypatch, _ranking(), _ranking())
+    assert client.get(RANKING, headers=auth_headers, params=NOVIEMBRE).status_code == 200
+    pedidos = len(servidor.pedidos)
+
+    r = client.get(RANKING, headers=auth_headers, params={"mes": "2026-10"})
+    assert r.status_code == 429
+    assert r.json()["error"]["message"] == (
+        "Llegaste a 1 búsquedas nuevas en Nubimetrics por usuario en esta hora; las búsquedas ya hechas siguen "
+        "disponibles"
+    )
+    assert len(servidor.pedidos) == pedidos
+    # The cached month is still free.
+    assert client.get(RANKING, headers=auth_headers, params=NOVIEMBRE).json()["desde_cache"] is True
+    assert len(servidor.pedidos) == pedidos
 
 
 def test_ranking_without_a_key_is_503(client, auth_headers, monkeypatch, ver):
