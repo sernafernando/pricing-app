@@ -1,25 +1,44 @@
 """CRM D4a daily activity (handoffs/crm-d4-plan.md §7): each seller loads their own day; the team view lists every
 seller's weekdays, loaded or `sin_cargar`. Weekends appear only when loaded (Saturdays are not required) and days
-after today are never pending. Two queries per listing: the sellers and the loaded rows of the range."""
+after today are never pending. Nothing derived is typed (D4a 2b, plan §9): `llamadas` counts the Anura calls of the
+seller's extension (legajo → `anura_cuenta_id`); the five classified counters count the seller's classes of the day
+(`crm_clasificaciones`), `conversaciones` the seller's WhatsApp conversations (one chat on one day) and
+`sin_clasificar` the answered calls and conversations still without a class. A fixed number of queries per listing,
+whatever the number of sellers: sellers, loaded rows, extensions, calls, conversations and two over the classes."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from collections import Counter
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
+from app.models.anura import AnuraLlamada
 from app.models.crm_actividad import CONTADORES, CrmActividadDiaria
+from app.models.crm_clasificacion import TIPOS, WHATSAPP, CrmClasificacion
+from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
+from app.services import crm_whatsapp_conversaciones as whatsapp
+from app.services.anura.llamadas import atendida
 
 MAX_DIAS = 93
 DIAS_CORRECCION = 7  # rolling window for loading or correcting a past day (owner 10/12)
 CARGADO = "cargado"
 SIN_CARGAR = "sin_cargar"
+# Each class of crm_clasificaciones is the counter of the day with this name.
+CONTADOR_DE_TIPO = {
+    "contacto_efectivo": "contactos_efectivos",
+    "prospecto_nuevo": "prospectos_nuevos",
+    "cotizacion": "cotizaciones",
+    "seguimiento": "seguimientos",
+    "incidente": "incidentes",
+}
+assert set(CONTADOR_DE_TIPO) == set(TIPOS)
 
 
 class ActividadError(Exception):
@@ -33,6 +52,22 @@ class ActividadError(Exception):
 def hoy() -> date:
     """Today in the business timezone (Buenos Aires)."""
     return datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
+
+
+def validar_correccion(fecha: date) -> None:
+    """A day can be loaded, corrected or classified from DIAS_CORRECCION days back up to today (owner 10/12)."""
+    if fecha > hoy():
+        raise ActividadError(422, "No se puede cargar actividad de un día futuro")
+    if fecha < hoy() - timedelta(days=DIAS_CORRECCION):
+        raise ActividadError(422, f"Solo se puede corregir la actividad de los últimos {DIAS_CORRECCION} días")
+
+
+def editable(fecha: date) -> bool:
+    try:
+        validar_correccion(fecha)
+    except ActividadError:
+        return False
+    return True
 
 
 def validar_rango(desde: date, hasta: date) -> None:
@@ -64,19 +99,127 @@ def _fila(db: Session, usuario_id: int, fecha: date) -> CrmActividadDiaria | Non
     ).scalar_one_or_none()
 
 
+def cuentas(db: Session, usuario_ids: list[int]) -> dict[int, int]:
+    """Each user's Anura extension, through their legajo (D4 §6); users without legajo or extension are left out."""
+    if not usuario_ids:
+        return {}
+    filas = db.execute(
+        select(RRHHEmpleado.usuario_id, RRHHEmpleado.anura_cuenta_id).where(
+            RRHHEmpleado.usuario_id.in_(usuario_ids), RRHHEmpleado.anura_cuenta_id.isnot(None)
+        )
+    )
+    return {usuario_id: cuenta for usuario_id, cuenta in filas}
+
+
+def dia_de(momento: datetime) -> date:
+    """The Buenos Aires day of a stored instant; a driver may hand a timestamp back naive (it is UTC)."""
+    momento = momento.replace(tzinfo=UTC) if momento.tzinfo is None else momento
+    return momento.astimezone(ZoneInfo(BUSINESS_TIMEZONE)).date()
+
+
+def limites(desde: date, hasta: date) -> tuple[datetime, datetime]:
+    """The instants that bound the Buenos Aires days `desde`..`hasta` (the end excluded), in UTC like the stored
+    timestamps: a bound with another offset compares wrong wherever timestamps are compared as text."""
+    zona = ZoneInfo(BUSINESS_TIMEZONE)
+    inicio = datetime.combine(desde, time.min, zona)
+    fin = datetime.combine(hasta + timedelta(days=1), time.min, zona)
+    return inicio.astimezone(UTC), fin.astimezone(UTC)
+
+
+def _llamadas(db: Session, cuentas_: list[int], desde: date, hasta: date) -> dict[tuple[int, date], tuple[int, int]]:
+    """Per extension and Buenos Aires day of the range: how many Anura calls (incoming and outgoing, answered or not)
+    and how many answered ones still have no class. One query, counted here so a late call stays on its own day."""
+    if not cuentas_:
+        return {}
+    inicio, fin = limites(desde, hasta)
+    filas = db.execute(
+        select(AnuraLlamada.cuenta_id, AnuraLlamada.fecha, AnuraLlamada.estado, AnuraLlamada.segundos_facturados)
+        .add_columns(CrmClasificacion.id)
+        .outerjoin(CrmClasificacion, CrmClasificacion.anura_llamada_id == AnuraLlamada.id)
+        .where(AnuraLlamada.cuenta_id.in_(cuentas_), AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
+    )
+    total: Counter[tuple[int, date]] = Counter()
+    pendientes: Counter[tuple[int, date]] = Counter()
+    for cuenta, momento, estado, facturados, clase in filas:
+        clave = (cuenta, dia_de(momento))
+        total[clave] += 1
+        pendientes[clave] += int(atendida(estado, facturados) and clase is None)
+    return {clave: (total[clave], pendientes[clave]) for clave in total}
+
+
+def _clases(db: Session, usuario_ids: list[int], desde: date, hasta: date) -> dict[tuple[int, date], Counter[str]]:
+    """Per seller and day, how many items of each class: one GROUP BY over the range."""
+    if not usuario_ids:
+        return {}
+    filas = db.execute(
+        select(CrmClasificacion.usuario_id, CrmClasificacion.fecha, CrmClasificacion.tipo, func.count())
+        .where(CrmClasificacion.usuario_id.in_(usuario_ids), CrmClasificacion.fecha.between(desde, hasta))
+        .group_by(CrmClasificacion.usuario_id, CrmClasificacion.fecha, CrmClasificacion.tipo)
+    )
+    conteo: dict[tuple[int, date], Counter[str]] = {}
+    for usuario_id, fecha, tipo, cantidad in filas:
+        conteo.setdefault((usuario_id, fecha), Counter())[tipo] = cantidad
+    return conteo
+
+
+def _chats_clasificados(db: Session, usuario_ids: list[int], desde: date, hasta: date) -> set[tuple[int, date]]:
+    """The (chat, day) pairs of the range that already have a class."""
+    if not usuario_ids:
+        return set()
+    filas = db.execute(
+        select(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.fecha).where(
+            CrmClasificacion.origen == WHATSAPP,
+            CrmClasificacion.usuario_id.in_(usuario_ids),
+            CrmClasificacion.fecha.between(desde, hasta),
+        )
+    )
+    return {(chat_id, fecha) for chat_id, fecha in filas}
+
+
+class _Derivados:
+    """What a range's days carry besides what was typed, read once for every seller of the range."""
+
+    def __init__(self, db: Session, usuario_ids: list[int], desde: date, hasta: date) -> None:
+        self.cuentas = cuentas(db, usuario_ids)
+        self.llamadas = _llamadas(db, sorted(set(self.cuentas.values())), desde, hasta)
+        self.clases = _clases(db, usuario_ids, desde, hasta)
+        clasificados = _chats_clasificados(db, usuario_ids, desde, hasta)
+        self.conversaciones: Counter[tuple[int, date]] = Counter()
+        self.chats_pendientes: Counter[tuple[int, date]] = Counter()
+        # Every conversation with a message that day takes a class (orchestrator default 10/12, pending the owner).
+        for c in whatsapp.conversaciones(db, usuario_ids, desde, hasta):
+            self.conversaciones[(c.usuario_id, c.fecha)] += 1
+            self.chats_pendientes[(c.usuario_id, c.fecha)] += int((c.whatsapp_chat_id, c.fecha) not in clasificados)
+
+    def completar(self, usuario_id: int, dia: dict[str, Any]) -> dict[str, Any]:
+        """The day with its classified counters and `sin_clasificar`; `llamadas` only when the seller has an
+        extension (a seller without one shows "sin interno", never 0)."""
+        clases = self.clases.get((usuario_id, dia["fecha"]), Counter())
+        for tipo, contador in CONTADOR_DE_TIPO.items():
+            dia[contador] = clases[tipo]
+        cuenta = self.cuentas.get(usuario_id)
+        llamadas, pendientes = self.llamadas.get((cuenta, dia["fecha"]), (0, 0))
+        if cuenta is not None:
+            dia["llamadas"] = llamadas
+        dia["conversaciones"] = self.conversaciones[(usuario_id, dia["fecha"])]
+        dia["sin_clasificar"] = pendientes + self.chats_pendientes[(usuario_id, dia["fecha"])]
+        return dia
+
+
+def _propio(db: Session, usuario_id: int, dia: dict[str, Any]) -> dict[str, Any]:
+    return _Derivados(db, [usuario_id], dia["fecha"], dia["fecha"]).completar(usuario_id, dia)
+
+
 def leer_dia(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
-    """The user's own day, or `sin_cargar`."""
+    """The user's own day, or `sin_cargar`, with what is derived from their calls and classes."""
     fila = _fila(db, usuario_id, fecha)
-    return dia_cargado(fila) if fila else dia_sin_cargar(fecha)
+    return _propio(db, usuario_id, dia_cargado(fila) if fila else dia_sin_cargar(fecha))
 
 
 def guardar_dia(db: Session, usuario_id: int, fecha: date, datos: dict[str, Any]) -> dict[str, Any]:
-    """Upsert the user's own day (up to DIAS_CORRECCION days back, for corrections); a future date is refused. The audit keeps who
-    changed it last and when."""
-    if fecha > hoy():
-        raise ActividadError(422, "No se puede cargar actividad de un día futuro")
-    if fecha < hoy() - timedelta(days=DIAS_CORRECCION):
-        raise ActividadError(422, f"Solo se puede corregir la actividad de los últimos {DIAS_CORRECCION} días")
+    """Upsert the user's own day (up to DIAS_CORRECCION days back, for corrections); a future date is refused. The
+    audit keeps who changed it last and when."""
+    validar_correccion(fecha)
 
     def completar(fila: CrmActividadDiaria) -> CrmActividadDiaria:
         for campo, valor in datos.items():
@@ -97,7 +240,7 @@ def guardar_dia(db: Session, usuario_id: int, fecha: date, datos: dict[str, Any]
     completar(fila)
     db.commit()
     db.refresh(fila)
-    return dia_cargado(fila)
+    return _propio(db, usuario_id, dia_cargado(fila))
 
 
 def _vendedores(db: Session, desde: date, hasta: date, usuario_id: int | None) -> list[Usuario]:
@@ -141,6 +284,7 @@ def listar(db: Session, desde: date, hasta: date, usuario_id: int | None) -> dic
     for fila in filas:
         por_usuario.setdefault(fila.usuario_id, {})[fila.fecha] = fila
     tope = hoy()
+    derivados = _Derivados(db, [v.id for v in vendedores], desde, hasta)
     return {
         "desde": desde,
         "hasta": hasta,
@@ -149,7 +293,7 @@ def listar(db: Session, desde: date, hasta: date, usuario_id: int | None) -> dic
                 "usuario_id": v.id,
                 "nombre": v.nombre,
                 "sm_id": v.sm_id,
-                "dias": _dias(desde, hasta, por_usuario.get(v.id, {}), tope),
+                "dias": [derivados.completar(v.id, d) for d in _dias(desde, hasta, por_usuario.get(v.id, {}), tope)],
             }
             for v in vendedores
         ],
