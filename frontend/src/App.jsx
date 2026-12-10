@@ -49,6 +49,8 @@ const Prearmado = lazy(() => import('./pages/Prearmado'));
 const PrearmadasDisponibles = lazy(() => import('./pages/PrearmadasDisponibles'));
 const Clientes = lazy(() => import('./pages/Clientes'));
 const WhatsappNumeros = lazy(() => import('./pages/WhatsappNumeros'));
+const OdooCalendario = lazy(() => import('./pages/OdooCalendario'));
+const WhatsappEstado = lazy(() => import('./pages/WhatsappEstado'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
 const CrmOportunidades = lazy(() => import('./pages/CrmOportunidades'));
 const CrmEtapas = lazy(() => import('./pages/CrmEtapas'));
@@ -85,6 +87,7 @@ const RRHHSueldos = lazy(() => import('./pages/RRHHSueldos'));
 const RRHHHorasExtras = lazy(() => import('./pages/RRHHHorasExtras'));
 const RRHHReportes = lazy(() => import('./pages/RRHHReportes'));
 const RRHHCumpleanos = lazy(() => import('./pages/RRHHCumpleanos'));
+const Inicio = lazy(() => import('./pages/Inicio'));
 const Tickets = lazy(() => import('./pages/Tickets'));
 const ReescribirLH = lazy(() => import('./pages/ReescribirLH'));
 const TicketsAdmin = lazy(() => import('./pages/TicketsAdmin'));
@@ -185,8 +188,10 @@ const protectedRoutes = [
   // CRM D4b pipeline: your opportunities (crm.oportunidades; crm.ver_equipo sees every seller's) and its stages.
   { path: '/crm/oportunidades', component: CrmOportunidades, permiso: 'crm.oportunidades' },
   { path: '/crm/etapas', component: CrmEtapas, permiso: 'crm.configurar_etapas' },
+  { path: '/whatsapp/estado', component: WhatsappEstado, permiso: 'whatsapp.config' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },
+  { path: '/calendario', component: OdooCalendario, permiso: 'odoo.calendario_tareas' },
   { path: '/config-operaciones', component: ConfigOperaciones, permiso: 'envios_flex.config' },
   { path: '/rma', component: Rma, permiso: 'rma.ver' },
   { path: '/control-deposito', component: ControlDeposito, permiso: 'rma.control_deposito' },
@@ -210,6 +215,8 @@ const protectedRoutes = [
   { path: '/rrhh/sueldos', component: RRHHSueldos, permiso: 'rrhh.ver' },
   { path: '/rrhh/horas-extras', component: RRHHHorasExtras, permiso: 'rrhh.ver_horas_extras' },
   { path: '/cumpleanos', component: RRHHCumpleanos },
+  // Mis pendientes: open to any logged-in user; each part checks its own permission.
+  { path: '/inicio', component: Inicio },
   { path: '/rrhh/reportes', component: RRHHReportes, permiso: 'rrhh.ver' },
   // ── Administración (sector empresa) ────────────
   { path: '/administracion/proveedores', component: AdministracionProveedores, permiso: 'administracion.ver_proveedores' },

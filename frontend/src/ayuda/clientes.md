@@ -70,6 +70,8 @@ Al hacer clic en el nombre se abre la ficha **Cliente #N** con estas secciones:
 - **MercadoLibre**: ID ML y Usuario ML, solo si el cliente tiene cuenta vinculada.
 - **Auditoría**: Fecha de Alta y Última Actualización.
 
+Arriba de las secciones, con el permiso para ver los chats de WhatsApp, aparece **Chats de WhatsApp** si el cliente tiene algún chat que podés leer: abre en **Operaciones → WhatsApp** su chat más reciente, con el panel del cliente al lado.
+
 El botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
 
 ## Preguntas frecuentes

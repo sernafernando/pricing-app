@@ -18,13 +18,15 @@ Las cifras de la competencia son **estimaciones de Nubimetrics**: por eso todo d
 
 ## Cómo se usa
 
-1. Abrir **Reportes → Mercado**.
+1. Abrir **Reportes → Mercado**. También se llega desde la pestaña **Mercado** de la ficha de un producto (ABM de productos o el panel de Publicaciones ML), con **Ver en Mercado**: la búsqueda viene cargada y se busca al tocar **Buscar**.
 2. Escribir palabras del **título** (por ejemplo `hex s`) y, mejor, la **marca** (`Mikrotik`). Sin marca, la búsqueda trae de todo.
 3. Si se conoce, poner la **categoría** de MercadoLibre (un código como `MLA430901`).
 4. Tocar **Buscar**. Se ven dos tablas:
    - **Por modelo**: la suma de todas las publicaciones de un mismo modelo, con unidades por mes, unidades en la ventana, rango de precios, precio del medio, publicaciones, vendedores y EAN. Primero el modelo que más vende.
    - **Publicaciones**: cada publicación, con su vendedor, unidades, precio, si es de catálogo o Full, modelo y EAN.
-5. **Actualizar** vuelve a pedir los datos a Nubimetrics, solo si los que hay tienen más de una hora.
+5. En **Por modelo**, la columna **Nosotros** dice si ese modelo es un producto nuestro (mismo EAN o mismo modelo que su ficha, nunca por el título): **Lo vendemos** con nuestro código, o **No lo vendemos**. Con acceso a Productos, **Lo vendemos** abre el producto en **Publicaciones ML**, con su ficha y su pestaña **Mercado**. Si ningún modelo coincide con uno nuestro, la columna dice **No pudimos saber cuáles vendemos**: así se ve también cuando no se pudieron leer nuestros productos, y en ese caso no aparece el filtro.
+6. **Solo los que no vendemos** deja en las dos tablas los modelos que no vendemos y sus publicaciones, sin volver a pedir datos: sirve para ver qué vende el mercado que nosotros no. Arriba dice cuántos de los modelos no los vendemos. Si los vendemos todos, dice **Vendemos todos los modelos de esta búsqueda.**
+7. **Actualizar** vuelve a pedir los datos a Nubimetrics, solo si los que hay tienen más de una hora.
 
 Una búsqueda ya hecha se guarda 3 días: repetirla no gasta consultas.
 
@@ -56,7 +58,9 @@ Cada pedido cuenta: abrir la sesión, la consulta y cada reintento.
 
 Con el permiso **Ver datos de mercado**, el Claude conectado al MCP de Pricing puede usar dos herramientas de solo lectura:
 
-- **mercado_buscar**: lo mismo que esta pantalla (título, marca y categoría): los modelos que más venden y sus publicaciones.
+- **mercado_buscar**: lo mismo que esta pantalla (título, marca y categoría): los modelos que más venden y sus publicaciones. Así Claude puede contestar qué vende el mercado que nosotros no.
 - **mercado_producto**: busca y se queda con los modelos que coinciden con el EAN o el modelo de un producto nuestro. Para nuestro stock, ventas y precio usa las herramientas de productos con el mismo EAN.
+
+En las dos herramientas, cada modelo dice si lo vendemos y cuál es el producto nuestro. Se compara por EAN (8 a 14 dígitos) o por modelo (al menos 4 letras o números), nunca por el título. Si no se puede leer cuáles son nuestros, la respuesta llega igual y todos los modelos dicen que no los vendemos.
 
 Usan las búsquedas guardadas primero y nunca piden actualizar. Respetan el mismo cupo, el mismo interruptor y las búsquedas nuevas por usuario por hora. Si no hay datos (apagado, sin cupo, Nubimetrics no responde), contestan **Sin datos de mercado** con el motivo y Claude sigue sin esos datos.

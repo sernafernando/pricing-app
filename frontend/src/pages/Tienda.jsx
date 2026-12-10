@@ -18,6 +18,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import ExportModal from '../components/ExportModal';
 import CalcularWebModal from '../components/CalcularWebModal';
 import ModalInfoProducto from '../components/ModalInfoProducto';
+import MercadoModal from '../components/mercado/MercadoModal';
 import SetupMarkups from '../components/SetupMarkups';
 import StatCard from '../components/StatCard';
 import SearchInput from '../components/SearchInput';
@@ -25,6 +26,7 @@ import {
   DescripcionCell, CostoListaCell, CostoSiListaCell, ClasicaCell, WebTarjetaCell, CuotaCell,
 } from '../components/tienda/TiendaCells';
 import { SugeridoCell } from '../components/tienda/SugeridoCell';
+import { enDolares } from '../utils/tiendaMoneda';
 import { GremioCell } from '../components/tienda/GremioCell';
 import { WebTransfCell } from '../components/tienda/WebTransfCell';
 import { AccionesCell } from '../components/tienda/AccionesCell';
@@ -41,7 +43,7 @@ import { SwitchChip } from '../components/kit';
 import TiendaKpiStrip from '../components/tienda/TiendaKpiStrip';
 import { kpisTienda } from '../components/tienda/tiendaKpis';
 import toolbarStyles from '../components/tienda/TiendaToolbar.module.css';
-import { Keyboard, Package, PackageCheck, Settings, SlidersHorizontal } from 'lucide-react';
+import { DollarSign, Keyboard, Package, PackageCheck, Settings, SlidersHorizontal } from 'lucide-react';
 import { INGRESO_DIAS_DEFAULT, opcionesIngresoDias } from '../components/exportFilterParams';
 import { createPortal } from 'react-dom';
 import useIsPhone from '../hooks/useIsPhone';
@@ -267,6 +269,8 @@ export default function Tienda() {
     return saved === null ? true : JSON.parse(saved);
   });
   const [vistaModoPrecioGremioUSD, setVistaModoPrecioGremioUSD] = useState(false);
+  // Sugerido in dollars (D3e), its own toggle like Gremio's: same dollar (`dolarVenta`) and format.
+  const [vistaModoPrecioSugeridoUSD, setVistaModoPrecioSugeridoUSD] = useState(false);
   // The new table's price columns as shown (picker order, hidden ones out): what its keyboard walks. TiendaTabla
   // reports them; until it does, nothing is navigable.
   const [columnasVistaNueva, setColumnasVistaNueva] = useState(SIN_COLUMNAS);
@@ -327,6 +331,15 @@ export default function Tienda() {
   const puedeMarcarColor = tienePermiso('productos.marcar_color');
   const puedeMarcarColorLote = tienePermiso('productos.marcar_color_lote');
   const puedeCalcularWebMasivo = tienePermiso('productos.calcular_web_masivo');
+  // Nubimetrics' market of a product (PR4): `{ itemId, producto }` while its modal is open. With access to the product's
+  // ficha the modal reads its master (EAN, model); otherwise it uses the row.
+  const puedeVerMercado = tienePermiso('nubimetrics.ver');
+  const [mercadoProducto, setMercadoProducto] = useState(null);
+  const abrirMercado = (p) =>
+    setMercadoProducto({
+      itemId: p.item_id,
+      producto: { ean: p.codigo, nombre: p.descripcion, marca: p.marca, stock: p.stock, precioLista: p.precio_lista_ml },
+    });
   const puedeEditar =
     tienePermiso('tienda.editar_precio_gremio') ||
     tienePermiso('tienda.editar_precio_web_transf') ||
@@ -648,13 +661,14 @@ export default function Tienda() {
     iniciarEdicionMarkupSugerido, guardarMarkupSugerido,
     editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp,
     guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, variosPorcentaje,
-    iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta,
+    iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, vistaModoPrecioSugeridoUSD, dolarVenta,
     porcentajeTarjetaTn, editandoWebTransf, setEditandoWebTransf, webTransfTemp, setWebTransfTemp,
     guardarWebTransf, iniciarEdicionWebTransf,
     markupWebTarjeta,
     editandoCuota, setEditandoCuota, cuotaTemp, setCuotaTemp, guardarCuota, iniciarEdicionCuota,
     setProductoInfo, setMostrarModalInfo, setProductoSeleccionado, verAuditoria, abrirModalConfig,
     colorDropdownAbierto, setColorDropdownAbierto, cambiarColorProducto, abrirModalBan,
+    puedeVerMercado, abrirMercado,
   };
 
   // The toolbar's controls (S10): the old view lays them out as always, the new one on one toolbar.
@@ -767,6 +781,14 @@ export default function Tienda() {
         title="Alt+D para cambiar"
       >
         {vistaModoPrecioGremioUSD ? '💵 Gremio USD' : '💰 Gremio ARS'}
+      </button>
+
+      {/* Toggle Precio Sugerido ARS/USD */}
+      <button
+        className="filter-button"
+        onClick={() => setVistaModoPrecioSugeridoUSD(!vistaModoPrecioSugeridoUSD)}
+      >
+        <DollarSign size={14} aria-hidden="true" /> {vistaModoPrecioSugeridoUSD ? 'Sugerido USD' : 'Sugerido ARS'}
       </button>
 
       {/* Auto-recalcular */}
@@ -1804,7 +1826,7 @@ export default function Tienda() {
                   {!vistaModoCuotas ? (
                     <>
                       <th onClick={(e) => handleOrdenar('precio_sugerido', e)}>
-                        Precio Sugerido {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
+                        Precio Sugerido {enDolares(vistaModoPrecioSugeridoUSD, dolarVenta) ? 'USD' : 'ARS'} {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
                       </th>
                       <th onClick={(e) => handleOrdenar('precio_gremio', e)}>
                         Precio Gremio {vistaModoPrecioGremioUSD ? 'USD' : 'ARS'} {getIconoOrden('precio_gremio')} {getNumeroOrden('precio_gremio') && <span>{getNumeroOrden('precio_gremio')}</span>}
@@ -1978,6 +2000,14 @@ export default function Tienda() {
         }}
       />
 
+      {mercadoProducto && (
+        <MercadoModal
+          itemId={mercadoProducto.itemId}
+          producto={mercadoProducto.producto}
+          leerMaestro={tienePermiso('productos.ver')}
+          onClose={() => setMercadoProducto(null)}
+        />
+      )}
       {mostrarModalInfo && (
         <ModalInfoProducto
           isOpen={mostrarModalInfo}

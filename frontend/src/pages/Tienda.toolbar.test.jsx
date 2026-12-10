@@ -167,6 +167,11 @@ describe('Tienda toolbar in the new view', () => {
     await click(bar.getByRole('button', { name: /Gremio ARS/ }));
     expect(bar.getByRole('button', { name: /Gremio USD/ })).toBeInTheDocument();
 
+    // Sugerido has its own currency toggle (D3e), independent of Gremio's.
+    await click(bar.getByRole('button', { name: /Sugerido ARS/ }));
+    expect(bar.getByRole('button', { name: /Sugerido USD/ })).toBeInTheDocument();
+    expect(bar.getByRole('button', { name: /Gremio USD/ })).toBeInTheDocument();
+
     const autoAntes = bar.getByRole('button', { name: /Auto-recalcular/ }).textContent.includes('✓');
     await click(bar.getByRole('button', { name: /Auto-recalcular/ }));
     expect(bar.getByRole('button', { name: /Auto-recalcular/ }).textContent.includes('✓')).toBe(!autoAntes);
