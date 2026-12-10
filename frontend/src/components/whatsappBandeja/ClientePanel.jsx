@@ -148,6 +148,9 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
 
   // Escape closes only this sheet (a key handled inside, never a document listener); Tab stays inside it.
   const alTeclear = (e) => {
+    // While the familiar confirmation is open its keys are its own (ModalTesla listens on document; it is a portal,
+    // so they also bubble here through React): Escape closes only it, never the sheet behind it.
+    if (preguntaFamiliar || !hojaRef.current?.contains(e.target)) return;
     if (e.key === 'Escape') {
       e.stopPropagation();
       onCerrar();

@@ -35,7 +35,11 @@ function Familiares({ linea, esDuenio, version, guardar, ocupado }) {
     let vigente = true;
     api
       .get(`/whatsapp/lineas/${linea.phone_id}/familiares`)
-      .then(({ data }) => vigente && setDatos(data))
+      .then(({ data }) => {
+        if (!vigente) return;
+        setDatos(data);
+        setError(null);
+      })
       .catch(() => vigente && setError('No se pudo leer la lista.'));
     return () => {
       vigente = false;
@@ -279,10 +283,14 @@ export default function Lineas({ guardar, version, ocupado }) {
     };
   }, [version]);
   useEffect(() => {
+    let vigente = true;
     api
       .get('/whatsapp/lineas/duenios-posibles')
-      .then(({ data }) => setDuenios(data))
-      .catch(() => setDuenios([]));
+      .then(({ data }) => vigente && setDuenios(data))
+      .catch(() => vigente && setDuenios([]));
+    return () => {
+      vigente = false;
+    };
   }, []);
 
   const crear = async () => {

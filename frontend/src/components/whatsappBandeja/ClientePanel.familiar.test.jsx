@@ -34,8 +34,8 @@ const chat = (extra) => ({
 const detalle = (extra) => ({ chat: chat(), cliente: null, otros_chats: [], familiar: false, puede_marcar_familiar: true, ...extra });
 const falla = (status, data) => Object.assign(new Error(String(status)), { response: { status, data } });
 
-function panel(d) {
-  const props = { detalle: d, abierto: false, onCerrar: vi.fn(), onCambio: vi.fn(), onElegir: vi.fn(), ahora: new Date('2026-12-03T15:00:00Z') };
+function panel(d, extra) {
+  const props = { detalle: d, abierto: false, onCerrar: vi.fn(), onCambio: vi.fn(), onElegir: vi.fn(), ahora: new Date('2026-12-03T15:00:00Z'), ...extra };
   render(<ClientePanel {...props} />);
   return props;
 }
@@ -97,5 +97,17 @@ describe('ClientePanel — familiar', () => {
     await user.click(within(await dialogo('Marcar como familiar')).getByRole('button', { name: 'Marcar' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('El chat está vinculado a un cliente: desvinculalo primero.');
     expect(props.onCambio).not.toHaveBeenCalled();
+  });
+
+  it('on the phone sheet, Escape closes the confirmation and leaves the sheet open', async () => {
+    // The dialog is a portal inside the sheet: its Escape must not reach the sheet's own key handler.
+    const user = userEvent.setup();
+    const props = panel(detalle(), { hoja: true, abierto: true });
+    await user.click(screen.getByRole('button', { name: 'Marcar como familiar' }));
+    await dialogo('Marcar como familiar');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Marcar como familiar' })).not.toBeInTheDocument());
+    expect(props.onCerrar).not.toHaveBeenCalled();
+    expect(api.post).not.toHaveBeenCalled();
   });
 });
