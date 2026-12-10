@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from itertools import count
 from types import SimpleNamespace
 from typing import Iterator
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -35,6 +36,7 @@ _TABLES = [
 ]
 ANA, BETO = 1, 2
 DIA = date(2026, 12, 9)
+BA = ZoneInfo("America/Argentina/Buenos_Aires")
 # Noon in Buenos Aires (UTC-3) on DIA.
 MEDIODIA = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
 _ids = count(1)
@@ -122,16 +124,47 @@ def test_a_chat_with_messages_on_the_sellers_line_is_one_conversation_that_day(d
             cust_id=501,
             nombre="Cliente Uno",
             tuvo_respuesta=True,
+            primer_entrante=MEDIODIA.astimezone(BA),
+            primera_respuesta=(MEDIODIA + timedelta(minutes=5)).astimezone(BA),
         )
     ]
 
 
-def test_an_unanswered_chat_counts_without_a_reply_and_shows_its_number_without_a_name(db, lineas):
+def test_an_unanswered_chat_is_in_the_list_without_a_reply_and_shows_its_number_without_a_name(db, lineas):
     chat = _chat(db, lineas.ana, "5491100000002")
     _mensaje(db, chat, MEDIODIA)
 
     [item] = conversaciones(db, [ANA], DIA, DIA)
-    assert (item.tuvo_respuesta, item.nombre, item.cust_id) == (False, "5491100000002", None)
+    assert (item.tuvo_respuesta, item.primer_entrante, item.primera_respuesta) == (False, MEDIODIA, None)
+    assert (item.nombre, item.cust_id) == ("5491100000002", None)
+
+
+def test_the_reply_is_the_sellers_first_message_after_the_customers_first_one_even_the_next_day(db, lineas):
+    chat = _chat(db, lineas.ana, "5491100000010")
+    _mensaje(db, chat, MEDIODIA - timedelta(hours=3), from_me=True)  # the seller wrote first: not a reply
+    _mensaje(db, chat, MEDIODIA)
+    _mensaje(db, chat, MEDIODIA + timedelta(minutes=30))
+    _mensaje(db, chat, MEDIODIA + timedelta(hours=20), from_me=True)  # next morning
+    _mensaje(db, chat, MEDIODIA + timedelta(hours=21), from_me=True)
+
+    [item] = conversaciones(db, [ANA], DIA, DIA)
+    assert item.primer_entrante == MEDIODIA
+    assert item.primera_respuesta == MEDIODIA + timedelta(hours=20)
+    assert item.tuvo_respuesta is True
+
+
+def test_times_come_in_buenos_aires_time(db, lineas):
+    _mensaje(db, _chat(db, lineas.ana, "5491100000011"), MEDIODIA)
+
+    [item] = conversaciones(db, [ANA], DIA, DIA)
+    assert (item.primer_entrante.utcoffset(), item.primer_entrante.hour) == (timedelta(hours=-3), 12)
+
+
+def test_a_chat_where_only_the_seller_wrote_is_in_the_list_with_nothing_to_answer(db, lineas):
+    _mensaje(db, _chat(db, lineas.ana, "5491100000012"), MEDIODIA, from_me=True)
+
+    [item] = conversaciones(db, [ANA], DIA, DIA)
+    assert (item.primer_entrante, item.primera_respuesta, item.tuvo_respuesta) == (None, None, True)
 
 
 def test_the_day_is_the_buenos_aires_day(db, lineas):
@@ -140,7 +173,7 @@ def test_the_day_is_the_buenos_aires_day(db, lineas):
     _mensaje(db, chat, datetime(2026, 12, 10, 3, 0, tzinfo=UTC), from_me=True)  # 00:00 on the 10th
 
     items = conversaciones(db, [ANA], DIA, date(2026, 12, 10))
-    assert [(i.fecha, i.tuvo_respuesta) for i in items] == [(DIA, False), (date(2026, 12, 10), True)]
+    assert [(i.fecha, i.primer_entrante is not None) for i in items] == [(DIA, True), (date(2026, 12, 10), False)]
 
 
 def test_only_days_between_desde_and_hasta_both_included(db, lineas):

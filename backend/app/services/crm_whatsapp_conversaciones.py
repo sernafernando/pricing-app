@@ -6,8 +6,11 @@ line the seller owns (`whatsapp_phones.owner_usuario_id`). Shared lines and line
 Chats with an active internal number (`whatsapp_numeros_internos`) and familiar chats (`whatsapp_familiares`, hidden
 here even from the line's owner) are left out. Nothing of the messages is read but their time and side.
 
-`tuvo_respuesta` says whether the seller wrote in that chat that day; 2b decides with it what is offered for
-classification. Read at request time, nothing is copied.
+Owner L5: every chat the customer wrote in that day is in the seller's list, answered or not, so the seller marks the
+unanswered ones (still pending, or nothing to answer) and the response time can be measured. For that each item carries
+the customer's first message of the day (`primer_entrante`) and the seller's first message after it
+(`primera_respuesta`, any later day included; None while unanswered). A chat where only the seller wrote that day has
+no `primer_entrante`: there was nothing to answer. Read at request time, nothing is copied.
 """
 
 from __future__ import annotations
@@ -18,8 +21,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Dict, Iterable, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Date, Integer, cast, exists, func, not_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Date, cast, exists, func, not_, select
+from sqlalchemy.orm import Session, aliased
 
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappNumeroInterno, WhatsappPhone
@@ -41,7 +44,9 @@ class Conversacion:
     whatsapp_chat_id: int
     cust_id: Optional[int]
     nombre: Optional[str]
-    tuvo_respuesta: bool
+    tuvo_respuesta: bool  # the customer's first message got a reply, or only the seller wrote that day
+    primer_entrante: Optional[datetime] = None  # Buenos Aires time
+    primera_respuesta: Optional[datetime] = None  # Buenos Aires time
 
 
 def conversaciones(db: Session, usuario_ids: Iterable[int], desde: date, hasta: date) -> List[Conversacion]:
@@ -54,14 +59,14 @@ def conversaciones(db: Session, usuario_ids: Iterable[int], desde: date, hasta: 
     fin = datetime.combine(hasta + timedelta(days=1), time.min, tzinfo=ZONA)
     dia = cast(func.timezone(BUSINESS_TIMEZONE, M.ts), Date).label("dia")
     interno = exists().where(I.active.is_(True), I.phone == C.peer_phone)
-    filas = db.execute(
+    del_dia = (
         select(
-            P.owner_usuario_id,
+            P.owner_usuario_id.label("usuario_id"),
             dia,
-            C.id,
-            C.cust_id,
-            func.coalesce(C.contact_name, C.peer_phone),
-            func.max(cast(M.from_me, Integer)),
+            C.id.label("chat_id"),
+            C.cust_id.label("cust_id"),
+            func.coalesce(C.contact_name, C.peer_phone).label("nombre"),
+            func.min(M.ts).filter(M.from_me.is_(False)).label("primer_entrante"),
         )
         .select_from(M)
         .join(C, C.id == M.chat_id)
@@ -74,8 +79,15 @@ def conversaciones(db: Session, usuario_ids: Iterable[int], desde: date, hasta: 
             not_(oculto_familiar(None)),
         )
         .group_by(P.owner_usuario_id, dia, C.id, C.cust_id, C.contact_name, C.peer_phone)
-        .order_by(P.owner_usuario_id, dia, C.id)
+        .subquery()
     )
+    R = aliased(WhatsappMessage)
+    respuesta = (
+        select(func.min(R.ts))
+        .where(R.chat_id == del_dia.c.chat_id, R.from_me.is_(True), R.ts > del_dia.c.primer_entrante)
+        .scalar_subquery()
+    )
+    filas = db.execute(select(del_dia, respuesta).order_by(del_dia.c.usuario_id, del_dia.c.dia, del_dia.c.chat_id))
     return [
         Conversacion(
             usuario_id=usuario_id,
@@ -83,10 +95,16 @@ def conversaciones(db: Session, usuario_ids: Iterable[int], desde: date, hasta: 
             whatsapp_chat_id=chat_id,
             cust_id=cust_id,
             nombre=nombre,
-            tuvo_respuesta=bool(respondio),
+            tuvo_respuesta=entrante is None or contestado is not None,
+            primer_entrante=_hora(entrante),
+            primera_respuesta=_hora(contestado),
         )
-        for usuario_id, fecha, chat_id, cust_id, nombre, respondio in filas
+        for usuario_id, fecha, chat_id, cust_id, nombre, entrante, contestado in filas
     ]
+
+
+def _hora(cuando: Optional[datetime]) -> Optional[datetime]:
+    return cuando.astimezone(ZONA) if cuando is not None else None
 
 
 def conteo_por_dia(items: Iterable[Conversacion]) -> Dict[Tuple[int, date], int]:
