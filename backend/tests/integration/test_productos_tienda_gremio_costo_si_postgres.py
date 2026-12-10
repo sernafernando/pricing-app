@@ -97,6 +97,24 @@ def test_the_sort_follows_the_prices_the_page_shows(client, mundo, campo) -> Non
     assert precios == sorted(precios)
 
 
+@pytest.mark.parametrize("direccion", ["asc", "desc"])
+@pytest.mark.parametrize("campo", ["precio_gremio", "web_transf", "codigo"])
+def test_the_find_positions_are_the_lists_on_postgres(client, mundo, campo, direccion) -> None:  # noqa: F811
+    # The find numbers the list in Postgres (ROW_NUMBER over the list's ORDER BY, the derived price joins included).
+    listado = [p["item_id"] for p in _tienda(client, orden_campos=campo, orden_direcciones=direccion)]
+
+    response = client.get(
+        "/api/productos/tienda/find",
+        params={"find": "Producto", "orden_campos": campo, "orden_direcciones": direccion},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "total": len(listado),
+        "matches": [{"index": i, "key": str(item_id)} for i, item_id in enumerate(listado)],
+    }
+
+
 @pytest.mark.parametrize("campo", ["precio_gremio", "precio_sugerido"])
 def test_the_sort_reads_the_costo_si_once_and_never_in_the_count(client, mundo, pg, campo) -> None:  # noqa: F811
     """The whole-catalogue costo SI read is the sort's cost (timed on prod, PR 6): one set-based read joined to the

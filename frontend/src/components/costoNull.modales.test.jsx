@@ -12,7 +12,10 @@ import api from '../services/api';
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 
 vi.mock('../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ tienePermiso: (permiso) => permiso === 'productos.ver_info_pricing' }),
+  // The list cost is shown only with `productos.ver_costos` (ModalInfoProducto.costo.test.jsx).
+  usePermisos: () => ({
+    tienePermiso: (permiso) => permiso === 'productos.ver_info_pricing' || permiso === 'productos.ver_costos',
+  }),
 }));
 
 const producto = (moneda, costo, costoArs) => ({

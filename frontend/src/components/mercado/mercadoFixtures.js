@@ -70,6 +70,7 @@ export const ESTADO_PRENDIDO = {
   configurado: true,
   llamadas_por_dia: 100,
   llamadas_por_hora: 15,
+  consultas_por_usuario_hora: 10,
   limite_aprendido: null,
   usadas_hoy: 9,
   usadas_esta_hora: 3,
