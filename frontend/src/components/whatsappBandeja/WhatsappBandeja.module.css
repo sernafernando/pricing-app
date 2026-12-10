@@ -1447,3 +1447,43 @@
     display: none;
   }
 }
+
+/* Products the chat mentions (WhatsApp <-> producto) */
+.productos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.producto {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.productoNombre {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.productoDatos {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-secondary);
+}
+
+.productoDatos strong {
+  color: var(--cf-text-primary);
+}
