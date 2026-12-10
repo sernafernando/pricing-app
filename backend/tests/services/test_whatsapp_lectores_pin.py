@@ -27,6 +27,8 @@ PERMITIDOS = {
     "models/__init__.py": "model export",
     "models/crm_clasificacion.py": "CRM item classes: a foreign key to the chat, reads no chat data",
     "models/whatsapp.py": "the models themselves",
+    "models/whatsapp_carpetas.py": "folders and flags: a foreign key to the chat, reads no chat data",
+    "services/whatsapp/derivar.py": "W4 hand-off: chat checked through `visible` (W1's checks), a familiar chat is a 409",
     "services/crm_whatsapp_conversaciones.py": "CRM daily activity: familiar and internal chats excluded, reads only ts/from_me",
     "services/anura/contacto_cliente.py": "last contact by WhatsApp: familiar chats excluded (plan #22)",
     "services/whatsapp_accesos.py": "the visibility predicate",
