@@ -20,6 +20,20 @@ Added to `project.task` and `calendar.event`:
 
 None of them is copied when a task or event is duplicated.
 
+## Who may edit an event made by Pricing
+
+`calendar.event` also gets `pricing_edicion` (Selection, not copied). The Pricing app sets it on the events it creates. It holds the organizer's choice of who may edit the event **inside Pricing**:
+
+| Value | Inside Pricing, who may change the event | Inside Pricing, who may delete it or change this setting |
+|---|---|---|
+| `organizador` (Pricing's default) | Only the organizer (`user_id`) | Only the organizer |
+| `invitados` | The organizer and the attendees | Only the organizer |
+| empty (events made in Odoo) | Only the organizer | Only the organizer |
+
+The module only stores the field. It does not restrict Odoo: no `write`/`unlink`/access override and no record rule. Inside Odoo, Odoo's native rules apply, so Google or Outlook sync, reminders and invitation answers work as usual. The owner's rule, 10/12: "no vamos a cambiar como funciona odoo, tendremos que adaptarnos". The Pricing app's API reads the field and enforces the choice itself.
+
+**Upgrade:** version 18.0.1.1.0 adds a field, and the Pricing backend's calendar reads it. Run `-u pricing_bridge_links` before deploying that backend.
+
 ## Install
 
 Install only after the owner's OK, and in homologación first.

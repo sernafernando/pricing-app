@@ -34,6 +34,7 @@ from app.models.rrhh_motivo_baja import RRHHMotivoBaja
 from app.models.rrhh_schema_legajo import RRHHSchemaLegajo
 from app.models.rrhh_tipo_documento import RRHHTipoDocumento
 from app.models.usuario import Usuario
+from app.services.odoo import sync as odoo_sync
 from app.services.permisos_service import PermisosService
 
 router = APIRouter(prefix="/rrhh", tags=["rrhh"])
@@ -1860,6 +1861,8 @@ def crear_usuario_fichaje(
 
     db.commit()
     db.refresh(new_user)
+    odoo_sync.al_cambiar_usuarios(db, [new_user.id], current_user.id)
+    db.commit()
 
     return CrearUsuarioFichajeResponse(
         usuario_id=new_user.id,
