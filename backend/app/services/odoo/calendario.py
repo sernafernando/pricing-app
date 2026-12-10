@@ -22,6 +22,7 @@ from typing import Any, Iterable, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.odoo_credencial import OdooCredencial
 from app.schemas.odoo_calendario import (
     EventoCalendarioCrear,
@@ -127,8 +128,10 @@ def dominio_eventos(
     partner_ids: Optional[Sequence[int]],
     cust_id: Optional[int],
     legajo_id: Optional[int] = None,
+    sin_organizador: Optional[int] = None,
 ) -> list:
-    """Events overlapping [desde, hasta), optionally of some attendees and/or linked to a customer or employee."""
+    """Events overlapping [desde, hasta), optionally of some attendees and/or linked to a customer or employee.
+    `sin_organizador` leaves out one organizer's events (the system operator's birthdays, listed apart)."""
     dominio: list = [("start", "<", a_odoo(hasta)), ("stop", ">", a_odoo(desde))]
     if partner_ids is not None:
         dominio.append(("partner_ids", "in", list(partner_ids)))
@@ -136,6 +139,8 @@ def dominio_eventos(
         dominio.append(("pricing_cust_id", "=", cust_id))
     if legajo_id is not None:
         dominio.append(("pricing_legajo_id", "=", legajo_id))
+    if sin_organizador is not None:
+        dominio.append(("user_id", "!=", sin_organizador))
     return dominio
 
 
@@ -319,7 +324,8 @@ def listar_eventos(
     cust_id: Optional[int] = None,
     legajo_id: Optional[int] = None,
 ) -> list[EventoCalendarioOut]:
-    """Events between `desde` and `hasta` the person may see, optionally of some users (their twin partners)."""
+    """Events between `desde` and `hasta` the person may see, optionally of some users (their twin partners). The
+    system operator's events (the birthdays, L-cumple) are left out: everyone reads them apart, `cumpleanos.listar`."""
     partners = None
     if usuario_ids is not None:
         mapa = partners_de(db, usuario_ids)
@@ -328,7 +334,7 @@ def listar_eventos(
     eventos = cliente.call(
         EVENTO,
         "search_read",
-        dominio_eventos(desde, hasta, partners, cust_id, legajo_id),
+        dominio_eventos(desde, hasta, partners, cust_id, legajo_id, settings.ODOO_SISTEMA_UID or None),
         fields=CAMPOS + vinculo,
         limit=LIMITE,
         order="start asc",

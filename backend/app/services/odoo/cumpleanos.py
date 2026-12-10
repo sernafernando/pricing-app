@@ -19,14 +19,15 @@ from __future__ import annotations
 
 import calendar as calendario_py
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Iterable
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.services.odoo.calendario import EVENTO, SIN_MAILS
+from app.schemas.odoo_calendario import EventoCalendarioOut
+from app.services.odoo.calendario import EVENTO, SIN_MAILS, a_odoo, desde_odoo
 from app.services.odoo.rpc import Identidad, OdooNoConfigurado, cliente
 from app.services.rrhh_cumpleanos import empleados_con_cumpleanos
 
@@ -34,6 +35,7 @@ CANAL = "odoo_cumpleanos"
 ETIQUETA = "Cumpleaños"
 TIPO_EVENTO = "calendar.event.type"
 CAMPOS_SYNC = ["name", "start_date", "pricing_legajo_id", "categ_ids"]
+CAMPOS_LISTA = ["name", "start", "stop", "allday"]
 FALTA_ETIQUETA = 'Odoo has no "Cumpleaños" event tag: upgrade pricing_bridge_links (-u) to 18.0.1.2.0'
 
 Persona = tuple[int, str, str, date]  # (legajo id, nombre, apellido, fecha de nacimiento)
@@ -185,6 +187,35 @@ def reconciliar(db: Session, hoy: date) -> dict[str, int]:
 def a_odoo_fecha(dia: date) -> str:
     """Midnight UTC of `dia` as Odoo's naive string (the lower bound of the synced years)."""
     return f"{dia.isoformat()} 00:00:00"
+
+
+def listar(desde: datetime, hasta: datetime) -> list[EventoCalendarioOut]:
+    """The birthday events overlapping [desde, hasta), read with the system key, as read-only rows."""
+    identidad = identidad_sistema()
+    etiqueta = etiqueta_id(identidad)
+    filas = _llamar(
+        identidad,
+        EVENTO,
+        "search_read",
+        [
+            ("user_id", "=", identidad.uid),
+            ("categ_ids", "in", [etiqueta]),
+            ("start", "<", a_odoo(hasta)),
+            ("stop", ">", a_odoo(desde)),
+        ],
+        fields=CAMPOS_LISTA,
+        order="start asc",
+    )
+    return [
+        EventoCalendarioOut(
+            id=fila["id"],
+            nombre=fila.get("name") or "",
+            inicio=desde_odoo(fila.get("start")),
+            fin=desde_odoo(fila.get("stop")),
+            todo_el_dia=bool(fila.get("allday")),
+        )
+        for fila in filas or []
+    ]
 
 
 def notificar(db: Session) -> None:
