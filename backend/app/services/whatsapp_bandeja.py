@@ -139,7 +139,7 @@ def _condiciones(estado, sm_id, sm_usuario: Optional[int], ahora: datetime) -> D
     }
 
 
-def _desde(con_ultimo: bool = True):
+def desde_chats(con_ultimo: bool = True):
     """The chats with their phone, linked customer and the customer's Pricing vendedor (1:1 chats with a number),
     plus the chat's last message when `con_ultimo` (counting needs no message)."""
 
@@ -198,7 +198,7 @@ def listar_chats(
     sm_id, _ = _vendedor_sql()
     sm_usuario = lector.sm_id
     condiciones = _condiciones(estado, sm_id, sm_usuario, ahora)
-    desde = _desde(con_ultimo=False)  # counting needs no last message
+    desde = desde_chats(con_ultimo=False)  # counting needs no last message
 
     en_linea = [visible(lector, ahora)] + ([P.id == phone_id] if phone_id else [])
     conteos_row = db.execute(
@@ -233,7 +233,7 @@ def _chats(db: Session, filtros, ahora: datetime, *, limit: Optional[int] = None
     sm_id, fuente = _vendedor_sql()
     sin_responder = _condiciones(estado, sm_id, None, ahora)["sin_responder"]
     consulta = (
-        _desde()(
+        desde_chats()(
             select(
                 C.id,
                 C.peer_phone,
@@ -318,7 +318,7 @@ def chats_de_clientes(
     if not cust_ids:
         return {}
     consulta = (
-        _desde(con_ultimo=False)(select(C.cust_id, C.id))
+        desde_chats(con_ultimo=False)(select(C.cust_id, C.id))
         .where(C.cust_id.in_(set(cust_ids)), visible(lector, ahora))
         .order_by(C.cust_id, C.last_message_at.desc().nulls_last(), C.id.desc())
     )
@@ -333,7 +333,7 @@ def mensajes(
 ) -> Tuple[List[Mensaje], bool]:
     """The chat's `limit` messages before message `antes_de` (None = the newest), oldest first, and whether older ones
     exist. Replies carry the quoted message when it is stored. 404 when the chat is not this user's to read."""
-    legible = _desde(con_ultimo=False)(select(C.id)).where(C.id == chat_id, visible(lector))
+    legible = desde_chats(con_ultimo=False)(select(C.id)).where(C.id == chat_id, visible(lector))
     if not db.scalar(legible):
         raise ContactoError("Chat no encontrado", status=404)
     consulta = select(M).where(M.chat_id == chat_id)
@@ -421,7 +421,7 @@ def mensajes_con_media_desde(
 def mensaje_con_media(db: Session, mensaje_id: int, lector: Lector) -> Optional[Tuple[WhatsappMessage, str, str]]:
     """Message `mensaje_id` with media, its phone's WAHA session and its chat's jid, when the user may read its chat
     (the same condition as `mensajes`: an inbox chat on a line he may read); None otherwise."""
-    consulta = _desde(con_ultimo=False)(select(M, P.session, C.jid)).join(M, M.chat_id == C.id)
+    consulta = desde_chats(con_ultimo=False)(select(M, P.session, C.jid)).join(M, M.chat_id == C.id)
     fila = db.execute(consulta.where(M.id == mensaje_id, M.has_media.is_(True), visible(lector))).first()
     return tuple(fila) if fila else None
 
@@ -454,4 +454,4 @@ def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> M
 
 def chat_legible(db: Session, chat_id: int, lector: Lector) -> bool:
     """Whether the chat is in this user's inbox (a 1:1 chat on a usable line he may read), as the list shows it."""
-    return db.scalar(_desde(con_ultimo=False)(select(C.id)).where(C.id == chat_id, visible(lector))) is not None
+    return db.scalar(desde_chats(con_ultimo=False)(select(C.id)).where(C.id == chat_id, visible(lector))) is not None

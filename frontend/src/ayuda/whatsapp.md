@@ -15,7 +15,7 @@ Cada usuario ve:
 - los chats de un cliente que el dueño de una línea le haya prestado, solo para leer;
 - todas las líneas, si tiene el permiso para verlas.
 
-Por ahora es de **solo lectura**: la caja para responder se ve, pero está apagada. Responder desde Pricing llega en la próxima entrega.
+Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta desde Pricing en la línea compartida y en la propia (ver **Responder** más abajo). Las líneas que solo podés leer, porque te prestaron un cliente o porque ves todas las líneas, siguen siendo de solo lectura.
 
 ## Cómo se usa
 
@@ -46,12 +46,32 @@ En la conversación, los mensajes citados muestran el texto original; los editad
 
 Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado de cada uno hay un botón para copiarlo. Los tildes azules indican que el cliente leyó el mensaje.
 
+## Responder
+
+La respuesta sale **del mismo número al que escribió el cliente**: la línea del chat.
+
+1. Escribir en la caja de abajo de la conversación.
+2. **Enviar** (el botón azul). En la computadora también con **Enter**; **Shift+Enter** agrega una línea. En el celular, Enter agrega una línea y se envía con el botón.
+3. Debajo de la caja se ve **Enviando…** y después **Enviado**, y el mensaje aparece en la conversación. Mientras se envía, la caja no se puede editar. A veces dice **Enviado. Aparece en el chat en unos minutos.**: el cliente ya lo recibió y la copia llega a Pricing un rato después.
+
+**Cliente de otro vendedor**: si el cliente del chat es de otro vendedor, antes de enviar Pricing pregunta **Este cliente es de … ¿Querés escribirle igual?**. **Cancelar** no envía nada y el texto queda en la caja. **Escribir igual** lo envía, y en ese chat no vuelve a preguntar hasta que lo cierres.
+
+**Quién lo mandó**: arriba de cada mensaje que salió de Pricing se ve el nombre de quien lo escribió. Los que se mandaron desde el teléfono no llevan nombre.
+
+**Citar un mensaje**: pasar el mouse sobre el mensaje (en el celular, el botón ya se ve) y tocar la flecha **Citar este mensaje**. La cita aparece arriba de la caja y se quita con la **X**.
+
+**Si no se envía**:
+
+- Aparece **No se envió** con el motivo y el texto queda en la caja. **Reintentar** lo vuelve a mandar sin riesgo de que el cliente lo reciba dos veces.
+- Si WhatsApp tardó demasiado, el mensaje **puede haberse enviado**: Pricing vuelve a traer la conversación para que lo veas. Si ya está, borrá el texto; si no está, cambialo un poco y envialo de nuevo.
+- Si en lugar de la caja dice **No podés responder desde esta línea.**, te falta el permiso para responder, la línea no es tuya ni compartida, o la línea está apagada.
+
 ## Panel del cliente
 
 **Si el chat está vinculado** muestra:
 
-- el cliente, con su código, y el botón **Desvincular** (con el permiso para vincular chats);
-- sus teléfonos, emails y vendedor, igual que en Métricas → Clientes: ahí mismo se agregan o quitan contactos, se asigna vendedor y se vinculan otros chats, según los permisos de cada uno;
+- el cliente, con su código; **Ver ficha** abre su ficha en **Clientes** (con el permiso para ver Clientes) y **Desvincular** lo desvincula (con el permiso para vincular chats);
+- sus teléfonos, emails y vendedor, igual que en Métricas → Clientes: ahí mismo se agregan o quitan contactos, se asigna vendedor y se vinculan otros chats, según los permisos de cada uno. Con el permiso para gestionar empleados, el nombre del vendedor abre su legajo;
 - con el permiso de Métricas por fuera: sus **compras por fuera de los últimos 12 meses** (total con IVA, cantidad de operaciones, última compra y los últimos comprobantes) y sus llamadas;
 - **Otros chats** del mismo cliente o del mismo número en otra línea; al tocar uno se abre.
 
@@ -60,6 +80,13 @@ Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado d
 - **Buscar cliente** por DNI, CUIT, nombre, dirección o código, y tocar **Elegir** para vincularlo. El número se agrega a los teléfonos del cliente. Justo después aparece **Deshacer**.
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
 - **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
+
+**Productos mencionados** (con el permiso para ver productos, esté o no vinculado el chat): los productos nuestros que aparecen en los últimos 200 mensajes del chat, el más reciente primero. Un producto aparece cuando el mensaje tiene:
+
+- una publicación de MercadoLibre vinculada a ese producto, como link o como código (`MLA…`);
+- su EAN (los ceros adelante no importan).
+
+De cada uno se ve el precio de lista ML, el stock, las publicaciones nombradas y cuántos mensajes lo mencionaron. Al tocar el nombre se abre el producto en **Publicaciones ML**, con su ficha. Si el chat no nombra ningún producto, la sección no aparece. Los mensajes eliminados no cuentan.
 
 ## Acomodar las secciones (computadora)
 

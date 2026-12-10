@@ -24,7 +24,7 @@ Para notebooks y PCs tiene además las **Specs técnicas** (procesador, memoria,
 - **Unidades por caja** es el mismo dato que se carga en **Gestión Full**: cambiarlo acá lo cambia allá. Para editarlo hace falta el permiso de Depósitos de Gestión Full; sin él se ve pero no se puede cambiar.
 - **Tienda Nube**: el producto de Tienda Nube vinculado, con su nombre, id, SKU, precio y si está publicado. **Automático por SKU** quiere decir que lo vinculó la sincronización por SKU; **Manual**, que alguien lo eligió acá. **Cambiar** abre un buscador con sugeridos (**Mismo EAN** primero, después **Nombre parecido**) y la búsqueda por nombre o SKU; **Vincular** lo vincula al toque. **Desvincular** lo deja sin vínculo. Un vínculo manual no lo cambia la sincronización de TN.
 - **Títulos y descripciones**: **Título ML**, **Título web**, **Descripción ML** y **Descripción web**. En **Tomar de** elegís de dónde sale cada texto: la publicación ganadora de Mercado Libre, **Tienda Nube**, **GBP**, el **Nombre** del producto o **Texto propio**. Un texto tomado de otro lado lo sigue cuando cambia; si lo escribís a mano pasa a **Texto propio** y queda fijo.
-- **Precio, stock y canales · solo lectura**: costo de lista, **Costo SI** (el promedio con sell in que usan los cálculos; si el producto no tiene costo SI muestra el de lista con "(de lista)", y **Sin costo** si no hay ninguno), IVA, stock, precio de lista ML, proveedor, publicaciones vinculadas y si está publicado en Tienda Nube. El costo de lista (el de GBP) nunca se edita acá.
+- **Precio, stock y canales · solo lectura**: costo de lista, **Costo SI** (el promedio con sell in que usan los cálculos; si el producto no tiene costo SI muestra el de lista con "(de lista)", y **Sin costo** si no hay ninguno), IVA, stock, precio de lista ML, proveedor, publicaciones vinculadas y si está publicado en Tienda Nube. El costo de lista (el de GBP) nunca se edita acá. El campo **Costo** (el costo crudo de GBP) solo se ve con el permiso de ver costos (productos.ver_costos): sin él aparece «—». El **Costo SI** lo ve cualquiera que abra la ficha, también cuando muestra el de lista con "(de lista)".
 
 ### Pisar el costo SI
 
@@ -47,6 +47,16 @@ El **Costo SI** se puede pisar desde la ficha, como una carga manual de costo en
 - Los campos van agrupados por componente, cada grupo con cuántos tiene completos. Cada campo dice de dónde salió: **ML** (la publicación ganadora), **ERP** (el nombre del producto), **Combo** (los componentes de la PC) o **Manual** (cargado a mano). Mientras no guardes, lo que escribiste dice **Manual · sin guardar**.
 - Marcá **No aplica** en un campo que no corresponde (por ejemplo, la placa de video dedicada de una notebook que no tiene): queda vacío pero cuenta como completo.
 - **Precargar de nuevo** vuelve a leer el producto de Mercado Libre, del nombre del ERP y del combo. Lo cargado a mano y lo marcado como **No aplica** no se pisa.
+
+### Pestaña Mercado (con permiso Ver datos de mercado)
+
+- Muestra cuánto vende **todo MercadoLibre** de este producto según Nubimetrics, al lado de nuestro **Stock** y **Precio lista ML**. Las cifras son aproximadas (**Aprox.**) y dicen la ventana que miden.
+- La búsqueda viene cargada con el modelo (código de fabricante) y la marca; si el producto no tiene modelo, con el nombre. Se puede cambiar antes de buscar.
+- No pide nada hasta tocar **Buscar en el mercado**. Repetir una búsqueda ya hecha no gasta cupo.
+- **En el mercado** suma los modelos del mercado que son este producto: mismo EAN (sin importar los ceros adelante) o mismo modelo. Nunca se compara por el título.
+- Si ningún modelo coincide, lo dice y muestra los que más venden en esa búsqueda: probá otro título o la marca.
+- Si no hay datos (Nubimetrics apagado, sin cupo, sin respuesta, o la búsqueda no trae ninguna publicación), aparece **Sin datos de mercado** con el motivo. La ficha sigue funcionando igual.
+- **Ver en Mercado** abre **Reportes → Mercado** con la misma búsqueda cargada; se busca al tocar **Buscar**.
 
 ## Preguntas frecuentes
 

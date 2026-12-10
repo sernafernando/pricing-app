@@ -96,9 +96,13 @@ from app.routers import (
     productos_propios,
     costo_si_override,
     cliente_contacto,
+    crm_actividad,
     whatsapp_vinculos,
     whatsapp_bandeja,
     whatsapp_carpetas,
+    odoo_calendario,
+    whatsapp_lineas,
+    whatsapp_webhook,
     nubimetrics,
     producto_specs,
     catalogo_equipos,
@@ -125,6 +129,7 @@ from app.routers import (
     tiendas_oficiales,
     marcas_visibles,
     rrhh_empleados,
+    rrhh_unificacion,
     rrhh_fichaje_mobile,
     rrhh_presentismo,
     rrhh_sanciones,
@@ -453,9 +458,13 @@ app.include_router(ml_item_status.router, prefix="/api")
 app.include_router(productos_propios.router, prefix="/api")
 app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
+app.include_router(crm_actividad.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
 app.include_router(whatsapp_carpetas.router, prefix="/api")
+app.include_router(odoo_calendario.router, prefix="/api")
+app.include_router(whatsapp_lineas.router, prefix="/api")
+app.include_router(whatsapp_webhook.router, prefix="/api")
 app.include_router(nubimetrics.router, prefix="/api")
 app.include_router(producto_specs.router, prefix="/api")
 app.include_router(catalogo_equipos.router, prefix="/api")
@@ -481,6 +490,7 @@ app.include_router(tiendas_oficiales.router, prefix="/api")
 app.include_router(marcas_visibles.router, prefix="/api")
 app.include_router(document_templates.router, prefix="/api", tags=["document-templates"])
 app.include_router(rrhh_empleados.router, prefix="/api", tags=["rrhh"])
+app.include_router(rrhh_unificacion.router, prefix="/api", tags=["rrhh"])
 app.include_router(rrhh_presentismo.router, prefix="/api", tags=["rrhh-presentismo"])
 app.include_router(rrhh_sanciones.router, prefix="/api", tags=["rrhh-sanciones"])
 app.include_router(rrhh_vacaciones.router, prefix="/api", tags=["rrhh-vacaciones"])

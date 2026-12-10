@@ -19,6 +19,7 @@ const linea = (overrides) => ({
   sell_out_usd: null,
   sell_out_estimado: null,
   sell_out_pendiente: false,
+  fuente_costo_envio: null,
   total_gauss_sell: null,
   markup_sell: null,
   ...overrides,

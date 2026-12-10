@@ -8,7 +8,15 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
 import PublicacionesML from './PublicacionesML';
-import api, { equiposAPI, offsetsGananciaAPI, preciosAPI, productosAPI, publicacionesMlAPI } from '../services/api';
+import api, {
+  equiposAPI,
+  nubimetricsAPI,
+  offsetsGananciaAPI,
+  preciosAPI,
+  productoMaestroAPI,
+  productosAPI,
+  publicacionesMlAPI,
+} from '../services/api';
 import { openInMlPanel } from '../utils/mlSidePanel';
 import { exportPublicacionesCsv, exportPublicacionesSheets } from '../utils/publicacionesMlExport';
 import { loadGoogleIdentity } from '../utils/googleSheetsExport';
@@ -94,6 +102,9 @@ vi.mock('../services/api', () => ({
   },
   // No current offset unless a test says so: Productos' "markup con offsets" stays out of the cells.
   offsetsGananciaAPI: { vigentes: vi.fn(() => Promise.resolve({ data: [] })), grupoFiltros: vi.fn(() => Promise.resolve({ data: [] })) },
+  // The Mercado modal (Nubimetrics, PR4) reads the product's master; Nubimetrics only on Buscar.
+  productoMaestroAPI: { leer: vi.fn(() => new Promise(() => {})) },
+  nubimetricsAPI: { mercado: vi.fn() },
   registerAuthFailureHandler: vi.fn(),
 }));
 
@@ -3080,6 +3091,27 @@ describe("Productos' pricing modal from the table (P3c)", () => {
     await page('/ml-publicaciones?vista=precios');
     expect(await within(table()).findByText('12.345,50')).toBeInTheDocument();
     expect(within(table()).queryByRole('columnheader', { name: /Calcular/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Mercado from the table (Nubimetrics, PR4)', () => {
+  const table = () => screen.getByRole('table', { name: /Publicaciones de Mercado Libre/ });
+
+  it("opens the market of the row's product in a modal, reading its master, without opening the row", async () => {
+    const user = userEvent.setup();
+    await page();
+    await user.click(await within(table()).findByRole('button', { name: 'Ver el mercado de Router Archer AX55' }));
+    expect(await screen.findByRole('heading', { name: 'Mercado · Router Archer AX55' })).toBeInTheDocument();
+    expect(productoMaestroAPI.leer).toHaveBeenCalledWith(4101);
+    expect(nubimetricsAPI.mercado).not.toHaveBeenCalled();
+    expect(table().querySelector('tr[aria-current]')).toBeNull();
+  });
+
+  it('without nubimetrics.ver there is no Mercado column', async () => {
+    denied = new Set(['nubimetrics.ver']);
+    await page();
+    expect(within(table()).queryByRole('button', { name: /Ver el mercado/ })).not.toBeInTheDocument();
+    expect(within(table()).queryByRole('columnheader', { name: 'Mercado' })).not.toBeInTheDocument();
   });
 });
 
