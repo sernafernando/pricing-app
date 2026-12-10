@@ -106,6 +106,8 @@ const API_GETS = vi.hoisted(() => ({
   },
 }));
 vi.mock('../../services/api', () => ({
+  // The product ficha's Mercado tab (Nubimetrics) asks only on a click: never here.
+  nubimetricsAPI: { mercado: vi.fn() },
   // The product ficha reads its costo SI override (costo-si-override): none, read-only.
   costoSiOverrideAPI: {
     leer: vi.fn(() =>

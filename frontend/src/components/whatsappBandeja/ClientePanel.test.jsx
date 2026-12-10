@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import api from '../../services/api';
 import ClientePanel from './ClientePanel';
 
@@ -72,11 +73,7 @@ const COMPRAS = [
 
 function panel(detalle, extra = {}) {
   const props = { detalle, abierto: false, onCerrar: vi.fn(), onCambio: vi.fn(), onElegir: vi.fn(), ahora: AHORA, ...extra };
-  render(
-    <MemoryRouter>
-      <ClientePanel {...props} />
-    </MemoryRouter>,
-  );
+  render(<ClientePanel {...props} />, { wrapper: MemoryRouter });
   return props;
 }
 
@@ -125,6 +122,18 @@ describe('ClientePanel', () => {
     panel(VINCULADO);
     expect(screen.queryByRole('heading', { name: /Compras por fuera/ })).not.toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalledWith('/ml-metricas/board/clientes/compras', expect.anything());
+  });
+
+  it('links the customer to his ficha in Clientes only with clientes.ver', () => {
+    perms.granted = ['whatsapp.vincular', 'clientes.ver'];
+    const { unmount } = render(<ClientePanel detalle={VINCULADO} abierto onCerrar={vi.fn()} onCambio={vi.fn()} onElegir={vi.fn()} ahora={AHORA} />, {
+      wrapper: MemoryRouter,
+    });
+    expect(screen.getByRole('link', { name: 'Ver ficha de Electricidad Quiroga SRL' })).toHaveAttribute('href', '/clientes?cliente=48213');
+    unmount();
+    perms.granted = ['whatsapp.vincular'];
+    panel(VINCULADO);
+    expect(screen.queryByRole('link', { name: /Ver ficha/ })).not.toBeInTheDocument();
   });
 
   it('unlinks the chat and reloads', async () => {

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Ban, Building2, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Ban, Building2, IdCard, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
 import ClienteContacto from '../metricasMl/ClienteContacto';
@@ -12,6 +13,8 @@ import styles from './WhatsappBandeja.module.css';
 // Purchases and calls are the Métricas "Clientes" data (por fuera), behind its own permission (plan F7).
 const PERMISO_COMPRAS = 'ventas_fuera.ver_metricas_pdf';
 const ULTIMAS = 5;
+// The customer's ficha in Clientes (`?cliente=` opens it on arrival), for who may open that screen.
+const PERMISO_FICHA = 'clientes.ver';
 
 /** The day one year before `ahora`, as YYYY-MM-DD in Buenos Aires. */
 function haceUnAnio(ahora) {
@@ -190,16 +193,27 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       </p>
       <h3 className={styles.panelCliente}>{chat.cliente || `Cliente ${chat.cust_id}`}</h3>
       <p className={styles.numero}>Cód. {chat.cust_id}</p>
-      {puedeVincular && (
-        <button
-          type="button"
-          className="btn-tesla outline-subtle-primary sm"
-          disabled={ocupado}
-          onClick={() => accion(() => api.delete(`/whatsapp/chats/${chat.chat_id}/vinculo`), 'Chat desvinculado')}
-        >
-          <Unlink size={14} aria-hidden="true" /> Desvincular
-        </button>
-      )}
+      <div className={styles.panelAcciones}>
+        {tienePermiso(PERMISO_FICHA) && (
+          <Link
+            to={`/clientes?cliente=${chat.cust_id}`}
+            className="btn-tesla outline-subtle-primary sm"
+            aria-label={`Ver ficha de ${chat.cliente || `Cliente ${chat.cust_id}`}`}
+          >
+            <IdCard size={14} aria-hidden="true" /> Ver ficha
+          </Link>
+        )}
+        {puedeVincular && (
+          <button
+            type="button"
+            className="btn-tesla outline-subtle-primary sm"
+            disabled={ocupado}
+            onClick={() => accion(() => api.delete(`/whatsapp/chats/${chat.chat_id}/vinculo`), 'Chat desvinculado')}
+          >
+            <Unlink size={14} aria-hidden="true" /> Desvincular
+          </button>
+        )}
+      </div>
     </section>
   ) : null;
   const contacto = chat.cust_id && contactos && (

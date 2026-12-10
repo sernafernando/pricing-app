@@ -316,6 +316,8 @@ UI_FILTERS: dict[str, ToolFilters] = {
         (("Días", "dias"), ("Empresa", "empresa"), ("Vendedor", "vendedor")),
     ),
     "pms": ToolFilters("Selector de PM", (("Solo PMs con marcas", "solo_con_marcas"),)),
+    "rrhh_unificacion": ToolFilters("RRHH › Empleados › legajo › Unificación", (("Legajo", "empleado_id"),)),
+    "rrhh_unificacion_opciones": ToolFilters("RRHH › Empleados › legajo › Unificación (selectores)"),
     # Mercado (Nubimetrics); its "Actualizar" button is left out on purpose: it would spend the paid quota.
     "mercado_buscar": ToolFilters("Reportes › Mercado", MERCADO),
     "mercado_producto": ToolFilters(
