@@ -235,3 +235,13 @@ def test_no_sellers_means_no_conversations(db, lineas):
     _mensaje(db, _chat(db, lineas.ana, "5491100000009"), MEDIODIA)
 
     assert conversaciones(db, [], DIA, DIA) == []
+
+
+def test_response_minutes_only_for_answered_chats_that_needed_an_answer(db, lineas):
+    contestado = _chat(db, lineas.ana, "5491100000013")
+    _mensaje(db, contestado, MEDIODIA)
+    _mensaje(db, contestado, MEDIODIA + timedelta(minutes=95, seconds=59), from_me=True)
+    _mensaje(db, _chat(db, lineas.ana, "5491100000014"), MEDIODIA)  # unanswered
+    _mensaje(db, _chat(db, lineas.ana, "5491100000015"), MEDIODIA, from_me=True)  # only the seller wrote
+
+    assert [i.minutos_respuesta for i in conversaciones(db, [ANA], DIA, DIA)] == [95, None, None]

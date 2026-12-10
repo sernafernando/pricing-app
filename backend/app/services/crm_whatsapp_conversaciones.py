@@ -48,6 +48,14 @@ class Conversacion:
     primer_entrante: Optional[datetime] = None  # Buenos Aires time
     primera_respuesta: Optional[datetime] = None  # Buenos Aires time
 
+    @property
+    def minutos_respuesta(self) -> Optional[int]:
+        """Whole minutes from the customer's first message to the reply; None while unanswered or with nothing to
+        answer."""
+        if self.primer_entrante is None or self.primera_respuesta is None:
+            return None
+        return int((self.primera_respuesta - self.primer_entrante).total_seconds() // 60)
+
 
 def conversaciones(db: Session, usuario_ids: Iterable[int], desde: date, hasta: date) -> List[Conversacion]:
     """The conversations of `usuario_ids` between `desde` and `hasta` (Buenos Aires days, both included), ordered by
