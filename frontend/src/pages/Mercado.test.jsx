@@ -307,7 +307,14 @@ describe('Mercado: what we sell and what we do not (use (a))', () => {
   });
 
   it('an answer that does not say what we sell shows neither the column nor the filter', async () => {
-    const sinNuestro = { ...MERCADO_HEX_S, modelos: MERCADO_HEX_S.modelos.map(({ nuestro: _n, ...m }) => m) };
+    const sinNuestro = {
+      ...MERCADO_HEX_S,
+      modelos: MERCADO_HEX_S.modelos.map((modelo) => {
+        const m = { ...modelo };
+        delete m.nuestro;
+        return m;
+      }),
+    };
     nubimetricsAPI.mercado.mockResolvedValue({ data: sinNuestro });
     const user = userEvent.setup();
     render(<Mercado />);
