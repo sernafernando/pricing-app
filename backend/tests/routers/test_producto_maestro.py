@@ -259,11 +259,11 @@ class TestCostoSi:
         assert lectura["costo_si"] == 3.8
         assert lectura["costo_si_moneda"] == "USD" and lectura["costo_si_fuente"] == "costo_si"
 
-    def test_without_costo_si_the_list_cost_stands_in_marked_lista(self, client, pg, con_costos):
+    def test_without_costo_si_the_list_cost_stands_in_marked_lista(self, client, pg, reader):
         with pg.begin() as conn:
             product(conn)
 
-        lectura = read(client, con_costos)["lectura"]
+        lectura = read(client, reader)["lectura"]
 
         assert lectura["costo_si"] == 4.6606
         assert lectura["costo_si_moneda"] == "USD" and lectura["costo_si_fuente"] == "lista"
@@ -293,16 +293,6 @@ class TestListCostGate:
 
         assert lectura["costo"] is None
         assert lectura["costo_si"] == 3.8 and lectura["costo_si_fuente"] == "costo_si"
-
-    def test_without_ver_costos_the_list_cost_standing_in_for_costo_si_is_null_too(self, client, pg, reader):
-        with pg.begin() as conn:
-            product(conn)  # no costo SI: the reader falls back to the list cost, marked 'lista'
-
-        lectura = read(client, reader)["lectura"]
-
-        assert lectura["costo"] is None
-        assert lectura["costo_si"] is None
-        assert lectura["costo_si_moneda"] is None and lectura["costo_si_fuente"] is None
 
     def test_with_ver_costos_the_list_cost_shows(self, client, pg, con_costos):
         with pg.begin() as conn:

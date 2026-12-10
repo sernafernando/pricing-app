@@ -31,7 +31,6 @@ from app.schemas.publication_data import (
     NonBlank,
 )
 from app.services import producto_maestro
-from app.services.costo_si.lote import FUENTE_LISTA
 from app.services.permisos_service import PermisosService
 from app.services.ml_publications import admin
 from app.services.ml_publications.publication_data import DatosNoValidos
@@ -200,14 +199,10 @@ class MaestroRequest(BaseModel):
 
 def _maestro(body: dict, auth_db: Session, user: Usuario) -> MaestroResponse:
     permisos = PermisosService(auth_db)
-    # The raw ERP list cost needs `productos.ver_costos`: null without it, never 0. A costo SI shows to anyone who
-    # reads the master; the list cost standing in for it (fuente 'lista') is the raw list cost, so it is null too
-    # (same rule as pricing._costo_expuesto).
+    # The raw ERP list cost needs `productos.ver_costos`: null without it, never 0. The costo SI stays for anyone who
+    # reads the master, as in the product detail.
     if not permisos.tiene_permiso(user, PERMISO_VER_COSTOS):
-        lectura = {**body["lectura"], "costo": None}
-        if lectura.get("costo_si_fuente") == FUENTE_LISTA:
-            lectura.update(costo_si=None, costo_si_moneda=None, costo_si_fuente=None)
-        body = {**body, "lectura": lectura}
+        body = {**body, "lectura": {**body["lectura"], "costo": None}}
     return MaestroResponse(
         **body,
         can_edit=permisos.tiene_permiso(user, PERMISO_EDITAR_MAESTRO),
