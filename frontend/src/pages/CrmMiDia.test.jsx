@@ -169,7 +169,8 @@ describe('CrmMiDia', () => {
   it('says Sin interno when the seller has no Anura extension', async () => {
     api.get.mockImplementation((url) => {
       if (url.endsWith('/items')) return Promise.resolve({ data: { fecha: '2026-12-10', editable: true, items } });
-      const { llamadas, ...sinInterno } = DIA;
+      const sinInterno = { ...DIA };
+      delete sinInterno.llamadas; // `llamadas` is left out when the seller has no Anura extension
       return Promise.resolve({ data: sinInterno });
     });
     render(<CrmMiDia />);
