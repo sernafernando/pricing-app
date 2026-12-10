@@ -1,24 +1,25 @@
 """CRM D4a daily activity (handoffs/crm-d4-plan.md §7): each seller loads their own day; the team view lists every
 seller's weekdays, loaded or `sin_cargar`. Weekends appear only when loaded (Saturdays are not required) and days
 after today are never pending. Nothing derived is typed (D4a 2b, plan §9): `llamadas` counts the Anura calls of the
-seller's extension (legajo → `anura_cuenta_id`); the five classified counters count the seller's classes of the day
-(`crm_clasificaciones`), `conversaciones` the seller's WhatsApp conversations (one chat on one day) and
+seller's extension (legajo → `anura_cuenta_id`); the five classified counters count the classes of the items the
+seller's day lists (`crm_clasificaciones`): a class whose chat is now familiar or on someone else's line, or whose call
+is now on another seller's extension, no longer counts for them. `conversaciones` the seller's WhatsApp conversations (one chat on one day) and
 `sin_clasificar` the answered calls and conversations still without a class plus the chats still unanswered (owner L5:
 an unanswered chat stays pending until answered or marked `no_correspondia`). Response time counts only the chats that
 required an answer: `requerian_respuesta`, `respondidas`, `sin_responder` and `mediana_respuesta_min`. A fixed number of
-queries per listing, whatever the number of sellers: sellers, loaded rows, extensions, calls, conversations and two over
-the classes."""
+queries per listing, whatever the number of sellers: sellers, loaded rows, extensions, calls (with their classes),
+conversations and the chats' classes."""
 
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -131,54 +132,57 @@ def limites(desde: date, hasta: date) -> tuple[datetime, datetime]:
     return inicio.astimezone(UTC), fin.astimezone(UTC)
 
 
-def _llamadas(db: Session, cuentas_: list[int], desde: date, hasta: date) -> dict[tuple[int, date], tuple[int, int]]:
-    """Per extension and Buenos Aires day of the range: how many Anura calls (incoming and outgoing, answered or not)
-    and how many answered ones still have no class. One query, counted here so a late call stays on its own day."""
+@dataclass
+class _DiaLlamadas:
+    total: int = 0
+    pendientes: int = 0  # answered and still without a class
+    clases: Counter[str] = field(default_factory=Counter)
+
+
+def _llamadas(db: Session, cuentas_: list[int], desde: date, hasta: date) -> dict[tuple[int, date], _DiaLlamadas]:
+    """Per extension and Buenos Aires day of the range: how many Anura calls (incoming and outgoing, answered or not),
+    how many answered ones still have no class, and the classes of the classified ones (whoever classified them, as
+    the item list shows). One query, counted here so a late call stays on its own day."""
     if not cuentas_:
         return {}
     inicio, fin = limites(desde, hasta)
     filas = db.execute(
         select(AnuraLlamada.cuenta_id, AnuraLlamada.fecha, AnuraLlamada.estado, AnuraLlamada.segundos_facturados)
-        .add_columns(CrmClasificacion.id)
+        .add_columns(CrmClasificacion.tipo)
         .outerjoin(CrmClasificacion, CrmClasificacion.anura_llamada_id == AnuraLlamada.id)
         .where(AnuraLlamada.cuenta_id.in_(cuentas_), AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
     )
-    total: Counter[tuple[int, date]] = Counter()
-    pendientes: Counter[tuple[int, date]] = Counter()
-    for cuenta, momento, estado, facturados, clase in filas:
-        clave = (cuenta, dia_de(momento))
-        total[clave] += 1
-        pendientes[clave] += int(atendida(estado, facturados) and clase is None)
-    return {clave: (total[clave], pendientes[clave]) for clave in total}
+    dias: dict[tuple[int, date], _DiaLlamadas] = {}
+    for cuenta, momento, estado, facturados, tipo in filas:
+        dia = dias.setdefault((cuenta, dia_de(momento)), _DiaLlamadas())
+        dia.total += 1
+        if tipo is not None:
+            dia.clases[tipo] += 1
+        elif atendida(estado, facturados):
+            dia.pendientes += 1
+    return dias
 
 
-def _clases(db: Session, usuario_ids: list[int], desde: date, hasta: date) -> dict[tuple[int, date], Counter[str]]:
-    """Per seller and day, how many items of each class: one GROUP BY over the range."""
+def _chats_clasificados(
+    db: Session, usuario_ids: list[int], desde: date, hasta: date
+) -> dict[tuple[int, int, date], str]:
+    """The mark of each (seller, chat, day) of the range that has one, a class or `no_correspondia`: the item list
+    shows a chat's mark only to the seller who set it."""
     if not usuario_ids:
         return {}
     filas = db.execute(
-        select(CrmClasificacion.usuario_id, CrmClasificacion.fecha, CrmClasificacion.tipo, func.count())
-        .where(CrmClasificacion.usuario_id.in_(usuario_ids), CrmClasificacion.fecha.between(desde, hasta))
-        .group_by(CrmClasificacion.usuario_id, CrmClasificacion.fecha, CrmClasificacion.tipo)
-    )
-    conteo: dict[tuple[int, date], Counter[str]] = {}
-    for usuario_id, fecha, tipo, cantidad in filas:
-        conteo.setdefault((usuario_id, fecha), Counter())[tipo] = cantidad
-    return conteo
-
-
-def _chats_clasificados(db: Session, usuario_ids: list[int], desde: date, hasta: date) -> dict[tuple[int, date], str]:
-    """The mark of each (chat, day) pair of the range that has one: a class or `no_correspondia`."""
-    if not usuario_ids:
-        return {}
-    filas = db.execute(
-        select(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.fecha, CrmClasificacion.tipo).where(
+        select(
+            CrmClasificacion.usuario_id,
+            CrmClasificacion.whatsapp_chat_id,
+            CrmClasificacion.fecha,
+            CrmClasificacion.tipo,
+        ).where(
             CrmClasificacion.origen == WHATSAPP,
             CrmClasificacion.usuario_id.in_(usuario_ids),
             CrmClasificacion.fecha.between(desde, hasta),
         )
     )
-    return {(chat_id, fecha): tipo for chat_id, fecha, tipo in filas}
+    return {(usuario_id, chat_id, fecha): tipo for usuario_id, chat_id, fecha, tipo in filas}
 
 
 @dataclass(frozen=True)
@@ -214,7 +218,7 @@ class _Derivados:
     def __init__(self, db: Session, usuario_ids: list[int], desde: date, hasta: date) -> None:
         self.cuentas = cuentas(db, usuario_ids)
         self.llamadas = _llamadas(db, sorted(set(self.cuentas.values())), desde, hasta)
-        self.clases = _clases(db, usuario_ids, desde, hasta)
+        self.clases_chats: dict[tuple[int, date], Counter[str]] = {}
         clasificados = _chats_clasificados(db, usuario_ids, desde, hasta)
         self.conversaciones: Counter[tuple[int, date]] = Counter()
         self.chats_pendientes: Counter[tuple[int, date]] = Counter()
@@ -225,7 +229,9 @@ class _Derivados:
         # until answered or marked `no_correspondia` (owner L5).
         for c in whatsapp.conversaciones(db, usuario_ids, desde, hasta):
             clave = (c.usuario_id, c.fecha)
-            estado = estado_chat(c, clasificados.get((c.whatsapp_chat_id, c.fecha)))
+            estado = estado_chat(c, clasificados.get((c.usuario_id, c.whatsapp_chat_id, c.fecha)))
+            if estado.tipo in CONTADOR_DE_TIPO:
+                self.clases_chats.setdefault(clave, Counter())[estado.tipo] += 1
             self.conversaciones[clave] += 1
             self.chats_pendientes[clave] += int(estado.pendiente)
             self.requerian[clave] += int(estado.requiere_respuesta)
@@ -234,16 +240,17 @@ class _Derivados:
                 self.minutos.setdefault(clave, []).append(estado.minutos_respuesta)
 
     def completar(self, usuario_id: int, dia: dict[str, Any]) -> dict[str, Any]:
-        """The day with its classified counters and `sin_clasificar`; `llamadas` only when the seller has an
-        extension (a seller without one shows "sin interno", never 0)."""
-        clases = self.clases.get((usuario_id, dia["fecha"]), Counter())
+        """The day with its classified counters and `sin_clasificar`, counted over the items its list shows;
+        `llamadas` only when the seller has an extension (a seller without one shows "sin interno", never 0)."""
+        clave = (usuario_id, dia["fecha"])
+        cuenta = self.cuentas.get(usuario_id)
+        llamadas = self.llamadas.get((cuenta, dia["fecha"]), _DiaLlamadas())
+        clases = llamadas.clases + self.clases_chats.get(clave, Counter())
         for tipo, contador in CONTADOR_DE_TIPO.items():
             dia[contador] = clases[tipo]
-        cuenta = self.cuentas.get(usuario_id)
-        llamadas, pendientes = self.llamadas.get((cuenta, dia["fecha"]), (0, 0))
         if cuenta is not None:
-            dia["llamadas"] = llamadas
-        clave = (usuario_id, dia["fecha"])
+            dia["llamadas"] = llamadas.total
+        pendientes = llamadas.pendientes
         dia["conversaciones"] = self.conversaciones[clave]
         dia["sin_clasificar"] = pendientes + self.chats_pendientes[clave]
         # Response time (owner L5): only chats that required an answer; pending ones are counted, never timed.
