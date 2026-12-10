@@ -9,6 +9,7 @@
  * integration's panel: switch, budgets, usage per day and the limit Nubimetrics stated.
  */
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Search, RefreshCw, Info } from 'lucide-react';
 import { nubimetricsAPI } from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
@@ -43,22 +44,24 @@ function SinDatos({ motivo }) {
 }
 
 /** Whether we sell a market model: ours links to its product in Publicaciones ML (panel with its ficha), for who sees
- * Productos; otherwise our code. */
-function Nosotros({ nuestro, verProductos }) {
+ * Productos; otherwise our code. `sinSaber`: no model matched ours, which is also what a failed read of our side
+ * answers, so it never claims we do not sell them. */
+function Nosotros({ nuestro, verProductos, sinSaber }) {
+  if (sinSaber) return <span className={styles.secundario}>No pudimos saber cuáles vendemos</span>;
   if (!nuestro) return <span className={styles.secundario}>No lo vendemos</span>;
   if (!verProductos) return <span className={styles.nuestro}>Lo vendemos · {nuestro.codigo}</span>;
   return (
-    <a
+    <Link
       className={styles.nuestro}
-      href={`/ml-publicaciones?vista=producto&prod=${nuestro.item_id}`}
+      to={`/ml-publicaciones?vista=producto&prod=${nuestro.item_id}`}
       title={nuestro.descripcion || undefined}
     >
       Lo vendemos · {nuestro.codigo}
-    </a>
+    </Link>
   );
 }
 
-function Modelos({ modelos, conNuestro = false, verProductos = false }) {
+function Modelos({ modelos, conNuestro = false, verProductos = false, sinSaber = false }) {
   return (
     <div className="table-container-tesla">
       <table className={`table-tesla striped ${styles.tabla}`} aria-label="Resumen por modelo">
@@ -93,7 +96,7 @@ function Modelos({ modelos, conNuestro = false, verProductos = false }) {
               </td>
               {conNuestro && (
                 <td className={styles.nowrap}>
-                  <Nosotros nuestro={m.nuestro} verProductos={verProductos} />
+                  <Nosotros nuestro={m.nuestro} verProductos={verProductos} sinSaber={sinSaber} />
                 </td>
               )}
               <td className={styles.num}>{decimal(porMes(m.unidades_por_dia))}</td>
@@ -167,13 +170,16 @@ export default function Mercado() {
   // Use (a): which models we sell (`nuestro`, read live by the backend by EAN/model). An answer without it says
   // nothing either way, so neither the column nor the filter shows.
   const conNuestro = Boolean(datos?.modelos.some((m) => 'nuestro' in m));
+  // The backend answers nuestro = null for every model when it cannot read our side: with no match at all the screen
+  // cannot tell that from "we sell none", so it says it could not tell and offers no filter.
+  const sinSaber = conNuestro && datos.modelos.every((m) => !m.nuestro);
   const nuestros = new Set(conNuestro ? datos.modelos.filter((m) => m.nuestro).map((m) => m.modelo) : []);
-  const filtrar = conNuestro && soloNoVendidos;
+  const filtrar = conNuestro && !sinSaber && soloNoVendidos;
   const modelos = datos ? datos.modelos.filter((m) => !filtrar || !m.nuestro) : [];
   const publicaciones = datos ? datos.publicaciones.filter((p) => !filtrar || !nuestros.has(p.modelo)) : [];
   const noVendidos = conNuestro ? datos.modelos.filter((m) => !m.nuestro).length : 0;
 
-  const cambiar =(campo) => (event) => setForm((actual) => ({ ...actual, [campo]: event.target.value }));
+  const cambiar = (campo) => (event) => setForm((actual) => ({ ...actual, [campo]: event.target.value }));
 
   const buscar = async (actualizar = false) => {
     const titulo = form.titulo.trim();
@@ -292,7 +298,7 @@ export default function Mercado() {
                 que más venden · Datos del {new Date(datos.obtenido_en).toLocaleString('es-AR')}
               </span>
             </p>
-            {conNuestro && (
+            {conNuestro && !sinSaber && (
               <div className={styles.filtroNuestros}>
                 <label>
                   <input type="checkbox" checked={soloNoVendidos} onChange={(e) => setSoloNoVendidos(e.target.checked)} />
@@ -303,10 +309,21 @@ export default function Mercado() {
                 </span>
               </div>
             )}
-            <h2 className={styles.subtitulo}>Por modelo</h2>
-            <Modelos modelos={modelos} conNuestro={conNuestro} verProductos={tienePermiso('productos.ver')} />
-            <h2 className={styles.subtitulo}>Publicaciones</h2>
-            <Publicaciones publicaciones={publicaciones} />
+            {filtrar && modelos.length === 0 ? (
+              <p className={styles.secundario}>Vendemos todos los modelos de esta búsqueda.</p>
+            ) : (
+              <>
+                <h2 className={styles.subtitulo}>Por modelo</h2>
+                <Modelos
+                  modelos={modelos}
+                  conNuestro={conNuestro}
+                  verProductos={tienePermiso('productos.ver')}
+                  sinSaber={sinSaber}
+                />
+                <h2 className={styles.subtitulo}>Publicaciones</h2>
+                <Publicaciones publicaciones={publicaciones} />
+              </>
+            )}
           </>
         )}
       </section>
