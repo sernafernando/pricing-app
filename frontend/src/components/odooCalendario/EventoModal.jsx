@@ -45,18 +45,21 @@ const mismoMomento = (a, b, todoElDia) => (todoElDia ? a.slice(0, 10) === b.slic
 
 /**
  * Create, edit or delete an Odoo event (study §8.3). New: POST with every field. Edit: PATCH with only what changed,
- * so guests outside Pricing (no user to map) are never dropped. Someone else's event (`puede_editar` false) opens
- * read-only. Delete asks first. Odoo's refusals stay in the form with their reason.
+ * so guests outside Pricing (no user to map) are never dropped. An event the person may not edit (`puede_editar` false)
+ * opens read-only. Only the organizer (`puede_borrar`) sees "Los invitados pueden editar" and deletes the event;
+ * attendees the organizer lets edit change the rest. Delete asks first. Refusals stay in the form with their reason.
  */
 export default function EventoModal({ evento, inicial, personas, onCerrar, onGuardado, onEliminado }) {
   const id = useId();
   const nuevo = !evento;
   const soloLectura = !nuevo && !evento.puede_editar;
+  const organiza = nuevo || Boolean(evento.puede_borrar);
   const [form, setForm] = useState(() => ({
     nombre: evento?.nombre ?? '',
     ubicacion: evento?.ubicacion ?? '',
     descripcion: evento?.descripcion ?? '',
     privado: evento?.privado ?? false,
+    invitadosEditan: evento?.invitados_editan ?? false,
     invitados: new Set((evento?.invitados ?? []).map((i) => i.usuario_id).filter((u) => u != null)),
     ...(nuevo ? inicialNuevo(inicial) : desdeEvento(evento)),
   }));
@@ -81,6 +84,7 @@ export default function EventoModal({ evento, inicial, personas, onCerrar, onGua
       if (form.ubicacion.trim()) datos.ubicacion = form.ubicacion.trim();
       if (form.descripcion.trim()) datos.descripcion = form.descripcion.trim();
       datos.privado = form.privado;
+      datos.invitados_editan = form.invitadosEditan;
       return datos;
     }
     const cambios = {};
@@ -93,6 +97,7 @@ export default function EventoModal({ evento, inicial, personas, onCerrar, onGua
     if (form.ubicacion.trim() !== (evento.ubicacion ?? '')) cambios.ubicacion = form.ubicacion.trim();
     if (form.descripcion.trim() !== (evento.descripcion ?? '')) cambios.descripcion = form.descripcion.trim();
     if (form.privado !== evento.privado) cambios.privado = form.privado;
+    if (organiza && form.invitadosEditan !== Boolean(evento.invitados_editan)) cambios.invitados_editan = form.invitadosEditan;
     return cambios;
   };
 
@@ -148,7 +153,7 @@ export default function EventoModal({ evento, inicial, personas, onCerrar, onGua
     </div>
   ) : (
     <div className={styles.pie}>
-      {!nuevo && (
+      {!nuevo && organiza && (
         <button type="button" className="btn-tesla outline-subtle-danger" onClick={() => setConfirmarBorrado(true)} disabled={guardando}>
           Eliminar
         </button>
@@ -249,6 +254,12 @@ export default function EventoModal({ evento, inicial, personas, onCerrar, onGua
         <input type="checkbox" checked={form.privado} disabled={soloLectura} onChange={(e) => cambiar('privado', e.target.checked)} />
         Privado (los demás solo ven que estás ocupado)
       </label>
+      {organiza && !soloLectura && (
+        <label className={styles.check}>
+          <input type="checkbox" role="switch" checked={form.invitadosEditan} onChange={(e) => cambiar('invitadosEditan', e.target.checked)} />
+          Los invitados pueden editar
+        </label>
+      )}
       {error && (
         <p className={styles.formError} role="alert">
           {error}

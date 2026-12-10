@@ -12,10 +12,10 @@ Muestra tu calendario de Odoo dentro de Pricing: reuniones, visitas y llamadas. 
 
 1. Elegí la vista: **Mes**, **Semana** o **Día**. Con **‹** y **›** pasás al período anterior o al siguiente, y **Hoy** te lleva al día de hoy.
 2. Para crear un evento usá **Nuevo evento**, o hacé clic en un día (vista Mes) o en una media hora (vistas Semana y Día).
-3. En el formulario completá **Nombre**, el **Día** y el horario (**Desde** y **Hasta**), o tildá **Todo el día** y elegí **Desde el día** y **Hasta el día**. Podés invitar a otras personas, poner **Ubicación** y **Descripción**, y marcarlo **Privado**. Después tocá **Guardar**.
+3. En el formulario completá **Nombre**, el **Día** y el horario (**Desde** y **Hasta**), o tildá **Todo el día** y elegí **Desde el día** y **Hasta el día**. Podés invitar a otras personas, poner **Ubicación** y **Descripción**, y marcarlo **Privado**. Si querés que los invitados también puedan cambiarlo, prendé **Los invitados pueden editar** (viene apagado). Después tocá **Guardar**.
 4. Para cambiar un evento hacé clic sobre él, modificá lo que quieras y tocá **Guardar**. Solo se manda lo que cambiaste.
 5. Para moverlo, arrastralo a otro día o a otro horario. La duración no cambia.
-6. Para borrarlo, abrilo, tocá **Eliminar** y confirmá con **Sí, eliminar**. Se borra para todos los invitados.
+6. Para borrarlo, abrilo, tocá **Eliminar** y confirmá con **Sí, eliminar**. Se borra para todos los invitados. Solo quien lo organiza puede borrarlo.
 
 La dirección de la página guarda la vista y el día, así que podés compartir el enlace.
 
@@ -23,7 +23,7 @@ Desde la campana de notificaciones, un aviso de evento ("En 15 min: …", "Te in
 
 ## Eventos de otras personas
 
-Los eventos que organiza otra persona aparecen en gris y se abren solo para mirar: dice quién lo organiza y no se pueden cambiar, mover ni borrar. Al abrir un evento con invitados ves la respuesta de cada uno: **Va**, **No va**, **Tal vez** o **Sin responder**.
+Los eventos que organiza otra persona aparecen en gris y se abren solo para mirar: dice quién lo organiza y no se pueden cambiar, mover ni borrar. Si quien lo organiza prendió **Los invitados pueden editar**, el evento no aparece en gris y lo podés cambiar y mover como uno tuyo, pero no borrarlo ni cambiar esa opción. Al abrir un evento con invitados ves la respuesta de cada uno: **Va**, **No va**, **Tal vez** o **Sin responder**.
 
 ## Ver al equipo
 
