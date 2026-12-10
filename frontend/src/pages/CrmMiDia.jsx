@@ -35,6 +35,11 @@ export default function CrmMiDia() {
   const [error, setError] = useState(null);
   const tope = hoy();
 
+  // A day after today has nothing to show and the backend refuses it: the picker never opens one.
+  const elegirFecha = (valor) => {
+    if (valor && valor <= tope) setFecha(valor);
+  };
+
   const leerDia = useCallback(
     () => api.get(`/crm/actividad/${fecha}`).then(({ data }) => setDia(data)),
     [fecha],
@@ -64,20 +69,23 @@ export default function CrmMiDia() {
       if (!item || !lista.editable || guardando) return;
       setGuardando(true);
       setError(null);
+      let data;
       try {
-        const { data } = await api.put(`/crm/actividad/${fecha}/items/${item.origen}/${item.id}`, { tipo });
-        const items = lista.items.map((i, n) => (n === indice ? data : i));
-        setLista({ ...lista, items });
-        if (tipo !== null) {
-          const siguiente = items.findIndex((i, n) => n > indice && i.pendiente);
-          if (siguiente >= 0) setActual(siguiente);
-        }
-        await leerDia();
+        ({ data } = await api.put(`/crm/actividad/${fecha}/items/${item.origen}/${item.id}`, { tipo }));
       } catch (e) {
         setError(motivo(e, 'No se pudo clasificar.'));
-      } finally {
         setGuardando(false);
+        return;
       }
+      const items = lista.items.map((i, n) => (n === indice ? data : i));
+      setLista({ ...lista, items });
+      if (tipo !== null) {
+        const siguiente = items.findIndex((i, n) => n > indice && i.pendiente);
+        if (siguiente >= 0) setActual(siguiente);
+      }
+      // The class is saved; a failed re-read only leaves the counters stale.
+      await leerDia().catch(() => setError('Clasificado, pero no se pudieron actualizar los contadores.'));
+      setGuardando(false);
     },
     [fecha, guardando, leerDia, lista],
   );
@@ -107,7 +115,7 @@ export default function CrmMiDia() {
           <button type="button" className="btn-tesla ghost sm" aria-label="Día anterior" onClick={() => setFecha(correr(fecha, -1))}>
             <ChevronLeft size={16} />
           </button>
-          <input type="date" className={styles.fecha} aria-label="Fecha" value={fecha} max={tope} onChange={(e) => e.target.value && setFecha(e.target.value)} />
+          <input type="date" className={styles.fecha} aria-label="Fecha" value={fecha} max={tope} onChange={(e) => elegirFecha(e.target.value)} />
           <button type="button" className="btn-tesla ghost sm" aria-label="Día siguiente" disabled={fecha >= tope} onClick={() => setFecha(correr(fecha, 1))}>
             <ChevronRight size={16} />
           </button>
@@ -116,7 +124,7 @@ export default function CrmMiDia() {
 
       {dia && (
         <section className={styles.resumen} aria-label="Resumen del día">
-          <Dato label="Llamadas" valor={dia.llamadas ?? '—'} />
+          <Dato label="Llamadas" valor={dia.llamadas ?? 'Sin interno'} />
           <Dato label="Conversaciones" valor={dia.conversaciones} />
           <Dato label="Sin clasificar" valor={dia.sin_clasificar} alerta={dia.sin_clasificar > 0} />
           <Dato label="Sin responder" valor={dia.sin_responder} alerta={dia.sin_responder > 0} />
@@ -127,7 +135,11 @@ export default function CrmMiDia() {
         </section>
       )}
 
-      {error && <p className={styles.error}>{error}</p>}
+      {error && (
+        <p className={styles.error} role="alert">
+          {error}
+        </p>
+      )}
       {lista && !lista.editable && <p className={styles.aviso}>Solo lectura: se corrige hasta 7 días atrás.</p>}
 
       {lista && (

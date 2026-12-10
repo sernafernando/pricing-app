@@ -8,7 +8,7 @@ Permiso: Cargar mi actividad diaria (crm.cargar_actividad).
 
 Reemplaza la planilla de actividad diaria. Pricing arma solo la lista del día con tus **llamadas de Anura** (las de tu interno, entrantes y salientes) y tus **conversaciones de WhatsApp** (un chat por día, en tus líneas). No hay que cargarlas: solo hay que decir qué fue cada una.
 
-Arriba se ven los números del día: **Llamadas**, **Conversaciones**, **Sin clasificar**, **Sin responder**, la **Mediana de respuesta** (cuánto tardaste en contestar el primer mensaje del cliente, en minutos) y cuántas hay de cada clase.
+Arriba se ven los números del día: **Llamadas**, **Conversaciones**, **Sin clasificar**, **Sin responder**, la **Mediana de respuesta** (cuánto tardaste en contestar el primer mensaje del cliente, en minutos) y cuántas hay de cada clase. Si tu legajo no tiene un interno de Anura asignado, **Llamadas** dice **Sin interno**.
 
 ## Cómo se usa
 
