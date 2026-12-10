@@ -292,7 +292,7 @@ describe('permission category labels', () => {
     for (const categoria of [
       'productos', 'ventas_ml', 'ventas_fuera', 'ventas_tn', 'clientes', 'administracion', 'reportes',
       'configuracion', 'alertas', 'envios_flex', 'rrhh', 'tickets', 'documentos', 'administracion_sector',
-      'rma', 'ml_ops', 'consultas', 'promos', 'pxq', 'deposito_sector', 'tesoreria', 'etiquetas',
+      'rma', 'ml_ops', 'consultas', 'promos', 'pxq', 'deposito_sector', 'tesoreria', 'etiquetas', 'crm',
     ]) {
       expect(CATEGORIAS_PERMISO[categoria], categoria).toBeTruthy();
     }

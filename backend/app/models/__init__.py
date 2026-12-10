@@ -323,6 +323,9 @@ from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 
+# CRM daily activity per seller (crm-d4 D4a); registered for the same reason.
+from app.models.crm_actividad import CrmActividadDiaria
+
 __all__ = [
     "ProductoERP",
     "ProductoPricing",
@@ -651,6 +654,7 @@ __all__ = [
     "AnuraCredencial",
     "AnuraLlamada",
     "AnuraSyncEstado",
+    "CrmActividadDiaria",
     "OdooCredencial",
     "OdooSyncPendiente",
 ]
