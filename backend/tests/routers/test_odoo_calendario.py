@@ -923,6 +923,16 @@ class TestQuienEdita:
             assert "organizador" in respuesta.json()["error"]["message"]
         assert odoo.de("calendar.event", "write") == [] and odoo.de("calendar.event", "unlink") == []
 
+    def test_an_attendee_allowed_to_edit_cannot_change_who_attends(self, client, yo, colega, de_colega) -> None:
+        # the new list is built around the caller, so an attendee could drop the organizer from their own event
+        odoo = de_colega("invitados")
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": [colega.id]})
+
+        assert respuesta.status_code == 403
+        assert "organizador" in respuesta.json()["error"]["message"]
+        assert odoo.de("calendar.event", "write") == []
+
     def test_an_attendee_allowed_to_edit_cannot_resend_the_choice_or_delete(
         self, client, yo, colega, de_colega
     ) -> None:

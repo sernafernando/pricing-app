@@ -338,13 +338,16 @@ def editar_evento(
 ) -> EventoCalendarioOut:
     """Writes only the fields that were sent; a new `invitados` list replaces the attendees (the person stays).
     With `mio_id` (no team view) someone else's event is missing before anything is written. Changing
-    `invitados_editan` is the organizer's alone; any other change needs `puede_editar` (the organizer, or an attendee
-    when the organizer allowed it), else `SoloOrganizador`. Pricing enforces this itself: Odoo keeps its native rules
+    `invitados_editan` or the `invitados` list is the organizer's alone (the list is built around the caller, so an
+    attendee would drop the organizer); any other change needs `puede_editar` (the organizer, or an attendee when the
+    organizer allowed it), else `SoloOrganizador`. Pricing enforces this itself: Odoo keeps its native rules
     (owner 10/12)."""
     cambios = datos.model_dump(exclude_unset=True)
     fila = leer_evento(db, cliente, evento_id, mio_id)
     if "invitados_editan" in cambios and not fila.puede_borrar:
         raise SoloOrganizador("Solo el organizador elige si los invitados pueden editar el evento.")
+    if "invitados" in cambios and not fila.puede_borrar:
+        raise SoloOrganizador("Solo el organizador cambia quiénes asisten al evento.")
     if not fila.puede_editar:
         raise SoloOrganizador("Solo el organizador (o los invitados, si él lo permite) puede editar el evento.")
     invitados = cambios.pop("invitados", None)
