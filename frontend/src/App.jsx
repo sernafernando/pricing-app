@@ -83,6 +83,7 @@ const RRHHSueldos = lazy(() => import('./pages/RRHHSueldos'));
 const RRHHHorasExtras = lazy(() => import('./pages/RRHHHorasExtras'));
 const RRHHReportes = lazy(() => import('./pages/RRHHReportes'));
 const RRHHCumpleanos = lazy(() => import('./pages/RRHHCumpleanos'));
+const Inicio = lazy(() => import('./pages/Inicio'));
 const Tickets = lazy(() => import('./pages/Tickets'));
 const ReescribirLH = lazy(() => import('./pages/ReescribirLH'));
 const TicketsAdmin = lazy(() => import('./pages/TicketsAdmin'));
@@ -205,6 +206,8 @@ const protectedRoutes = [
   { path: '/rrhh/sueldos', component: RRHHSueldos, permiso: 'rrhh.ver' },
   { path: '/rrhh/horas-extras', component: RRHHHorasExtras, permiso: 'rrhh.ver_horas_extras' },
   { path: '/cumpleanos', component: RRHHCumpleanos },
+  // Mis pendientes: open to any logged-in user; each part checks its own permission.
+  { path: '/inicio', component: Inicio },
   { path: '/rrhh/reportes', component: RRHHReportes, permiso: 'rrhh.ver' },
   // ── Administración (sector empresa) ────────────
   { path: '/administracion/proveedores', component: AdministracionProveedores, permiso: 'administracion.ver_proveedores' },
