@@ -430,6 +430,8 @@ _LECTORES = {
     "app/models/__init__.py",
     "app/models/whatsapp.py",
     "app/services/anura/contacto_cliente.py",
+    # CRM daily activity: familiar and internal chats excluded, reads only a message's time and side
+    "app/services/crm_whatsapp_conversaciones.py",
     "app/services/whatsapp_accesos.py",
     "app/services/whatsapp_bandeja.py",
     "app/services/whatsapp/envios.py",

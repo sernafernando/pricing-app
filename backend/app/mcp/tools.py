@@ -458,6 +458,21 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Reparaciones: eventos",
         "Events of the Publicaciones ML data repair.",
     ),
+    # CRM
+    ToolSpec(
+        "crm_actividad",
+        "/api/crm/actividad",
+        "CRM: actividad diaria",
+        "Each seller's daily activity between `desde` and `hasta` (at most 93 days): every weekday loaded (the manually "
+        "typed meetings/visits, emails, observaciones and segment CF/CORPO) or `sin_cargar`, "
+        "weekends only when loaded. Without crm.ver_equipo only the caller's own days.",
+    ),
+    ToolSpec(
+        "crm_actividad_dia",
+        "/api/crm/actividad/{fecha}",
+        "CRM: mi actividad del día",
+        "The caller's own activity on `fecha`, or `sin_cargar`.",
+    ),
     # Helpers
     ToolSpec(
         "pms",

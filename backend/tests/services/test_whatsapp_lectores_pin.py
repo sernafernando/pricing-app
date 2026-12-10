@@ -26,6 +26,7 @@ LEE_AUDITORIA = re.compile(
 PERMITIDOS = {
     "models/__init__.py": "model export",
     "models/whatsapp.py": "the models themselves",
+    "services/crm_whatsapp_conversaciones.py": "CRM daily activity: familiar and internal chats excluded, reads only ts/from_me",
     "services/anura/contacto_cliente.py": "last contact by WhatsApp: familiar chats excluded (plan #22)",
     "services/whatsapp_accesos.py": "the visibility predicate",
     "services/whatsapp_bandeja.py": "inbox reads, all through `visible` (plan #1-#12)",
