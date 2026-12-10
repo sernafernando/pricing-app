@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Optional, Protocol
+from typing import Any, Callable, Optional, Protocol
 
 import httpx
 from sqlalchemy import and_, or_
@@ -189,6 +189,14 @@ def _linea_conectada(db: Session, waha: Sender, phone: WhatsappPhone, envio: Wha
         raise ContactoError(_DESCONECTADA, status=409)
 
 
+class EnvioIncierto(ContactoError):
+    """The text may have gone out (WAHA failed after taking the request, or a retry of such a send): answered with
+    `codigo` envio_incierto so the composer says "maybe sent", never "not sent". Never resent by itself."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(_INCIERTO, status=status)
+
+
 class ClienteAjeno(ContactoError):
     """The customer is another seller's: the user must confirm before writing (owner L3)."""
 
@@ -276,10 +284,13 @@ def enviar_texto(
     sender: Optional[Sender] = None,
     cita_id: Optional[int] = None,
     confirmar_cliente_ajeno: bool = False,
+    al_enviar: Optional[Callable[[WhatsappEnvio], None]] = None,
 ) -> Resultado:
     """Send `texto` to chat `chat_id` from its own line. Raises `ContactoError` (404/403/409/502/503/504). Commits.
     A `client_id` replays only for the same user, chat, text and quote; any other reuse is 409 and sends nothing.
-    Another seller's customer on the shared line raises `ClienteAjeno` (409, nothing recorded) unless confirmed."""
+    Another seller's customer on the shared line raises `ClienteAjeno` (409, nothing recorded) unless confirmed.
+    `al_enviar(envio)`: runs once the text went out, in the same transaction as the envío turning `enviado` (W4
+    records its hand-off there); never on a replay nor a failure."""
     chat, phone = _chat_y_linea(db, usuario, lector, chat_id)
     reply_to = _cita(db, chat, cita_id)
 
@@ -298,7 +309,7 @@ def enviar_texto(
         envio.estado = "incierto"
         db.commit()
     if envio is not None and envio.estado == "incierto":
-        raise ContactoError(_INCIERTO, status=409)
+        raise EnvioIncierto(409)
     ajeno = cliente_de_otro_vendedor(db, usuario.sm_id, chat.cust_id, phone)
     if ajeno and not confirmar_cliente_ajeno:
         raise ClienteAjeno(ajeno)  # before the client_id is claimed: the same one + the flag sends
@@ -320,7 +331,7 @@ def enviar_texto(
             db.commit()
             if no_salio:
                 raise ContactoError("WhatsApp no pudo enviar el mensaje; probá de nuevo", status=502) from error
-            raise ContactoError(_INCIERTO, status=504 if error.kind in _TIMEOUTS else 502) from error
+            raise EnvioIncierto(504 if error.kind in _TIMEOUTS else 502) from error
     finally:
         if propio:
             waha.close()
@@ -338,6 +349,8 @@ def enviar_texto(
             envio.waha_id = _waha_id(answer)
             envio.cliente_ajeno_confirmado_por = usuario.id if ajeno else None
     envio.estado, envio.updated_at = "enviado", datetime.now(UTC)
+    if al_enviar is not None:
+        al_enviar(envio)
     db.add(
         Auditoria(
             **de_entidad(TipoAccion.WHATSAPP_MENSAJE_ENVIADO, chat.id),

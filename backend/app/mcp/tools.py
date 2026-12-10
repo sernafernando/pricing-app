@@ -145,6 +145,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/internos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
     "/api/whatsapp/estado": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PERSONAL,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
