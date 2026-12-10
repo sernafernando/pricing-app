@@ -144,6 +144,17 @@ class TestPricingBridge(TransactionCase):
         self.assertFalse(self._owner_of(key))
         self.assertFalse(self._keys(twin))
 
+    def test_disabling_a_pricing_user_without_twin_returns_false(self):
+        users = self.env["res.users"].sudo().with_context(active_test=False)
+        before = users.search_count([])
+        self.assertIs(self.bridge.pricing_disable_user(77), False)
+        self.assertEqual(users.search_count([]), before)
+        # the other calls still refuse a missing twin
+        with self.assertRaises(UserError):
+            self.bridge.pricing_issue_key(77)
+        with self.assertRaises(UserError):
+            self.bridge.pricing_revoke_keys(77)
+
     def test_upsert_reactivates_a_disabled_twin(self):
         twin = self._twin()
         self.bridge.pricing_disable_user(41)

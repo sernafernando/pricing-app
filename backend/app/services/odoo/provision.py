@@ -61,7 +61,7 @@ def pricing_revoke_keys(pricing_user_id: int) -> int:
 
 
 def pricing_disable_user(pricing_user_id: int) -> bool:
-    """Archive the twin and remove all its keys."""
+    """Archive the twin and remove all its keys. False when Odoo has no twin for this user (nothing to disable)."""
     return bool(_llamar("pricing_disable_user", [pricing_user_id]))
 
 

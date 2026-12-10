@@ -103,21 +103,25 @@ class FakeBridge:
                 active=True, login=args[1], name=args[2], email=kw.get("email"), groups=kw.get("group_xmlids", [])
             )
             return self._ok(payload, gemelo["odoo_user_id"])
+        gemelo = self.gemelos.get(pid)
+        if method == "pricing_disable_user":
+            # like the addon: no twin is nothing to disable (False), never an error
+            if gemelo is None:
+                return self._ok(payload, False)
+            gemelo.update(active=False, key=None, expiration=None)
+            return self._ok(payload, True)
+        if method in ("pricing_issue_key", "pricing_revoke_keys") and gemelo is None:
+            return self._error(payload, "odoo.exceptions.UserError", f"No Odoo user for Pricing user {pid}.")
+        if method == "pricing_issue_key" and not gemelo["active"]:
+            return self._error(payload, "odoo.exceptions.UserError", "The Odoo user is disabled.")
         if method == "pricing_issue_key":
             self.emitidas += 1
             vence = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=kw.get("days", 90))
-            gemelo = self.gemelos[pid]
             gemelo["key"] = f"twinkey-{pid}-{self.emitidas}-{'x' * 24}"
             gemelo["expiration"] = vence.strftime("%Y-%m-%d %H:%M:%S")
             return self._ok(payload, {"key": gemelo["key"], "expiration": gemelo["expiration"]})
-        if method == "pricing_disable_user":
-            gemelo = self.gemelos.get(pid)
-            if gemelo is None:
-                return self._error(payload, "odoo.exceptions.MissingError")
-            gemelo.update(active=False, key=None, expiration=None)
-            return self._ok(payload, True)
         if method == "pricing_revoke_keys":
-            self.gemelos[pid]["key"] = None
+            gemelo["key"] = None
             return self._ok(payload, 1)
         if method == "pricing_list_users":
             return self._ok(
@@ -222,6 +226,11 @@ class TestProvision:
         assert {(u, k, m) for u, k, m, _, _, _ in bridge.llamadas} == {(PROV_UID, PROV_KEY, "res.users")}
         assert bridge.llamadas[0][4:] == ([7, "pricing-7", "Ana"], {"email": "ana@example.com"})
         assert bridge.llamadas[1][5] == {"days": 90}
+
+    def test_disabling_a_user_without_twin_is_false_not_an_error(self, bridge: FakeBridge) -> None:
+        assert provision.pricing_disable_user(7) is False
+
+        assert bridge.metodos() == ["pricing_disable_user"] and bridge.gemelos == {}
 
     @pytest.mark.parametrize("campo", ["ODOO_PROVISION_UID", "ODOO_PROVISION_KEY"])
     def test_unset_provisioning_credential_is_not_configured(
@@ -436,7 +445,7 @@ class TestSincronizar:
     ) -> None:
         assert sync.sincronizar_usuario(db, active_user.id) == "nada"
 
-        assert bridge.metodos() == ["pricing_disable_user"]  # Odoo answers MissingError: nothing to do
+        assert bridge.metodos() == ["pricing_disable_user"]  # the bridge answers False: no twin, nothing to do
         assert auditoria(db, active_user.id) == []
         assert db.get(OdooCredencial, active_user.id) is None
 

@@ -35,7 +35,7 @@ from app.services.odoo.credenciales import (
     revocar_credencial,
     verificar_twin_libre,
 )
-from app.services.odoo.rpc import Identidad, OdooError, OdooNoExiste, cliente
+from app.services.odoo.rpc import Identidad, OdooError, cliente
 from app.services.permisos_service import PermisosService
 
 logger = logging.getLogger(__name__)
@@ -232,7 +232,7 @@ def sincronizar_usuario(
         return "clave_emitida"
 
     # even without a credential row: the twin may exist in Odoo with no stored key (an earlier issue/save failed);
-    # Odoo answers OdooNoExiste when there is no twin, which is "nada"
+    # the bridge answers False when there is no twin, which is "nada"
     return _deshabilitar(db, usuario_id, fila, actor())
 
 
@@ -257,11 +257,7 @@ def _revocada_desde(fila: Optional[OdooCredencial], inicio: datetime) -> bool:
 
 def _deshabilitar(db: Session, usuario_id: int, fila: Optional[OdooCredencial], actor_id: int) -> str:
     """Archive the twin in Odoo (which kills every key of it) and erase the stored key."""
-    deshabilitado = True
-    try:
-        provision.pricing_disable_user(usuario_id)
-    except OdooNoExiste:
-        deshabilitado = False  # Odoo has no twin for this user: nothing to disable
+    deshabilitado = provision.pricing_disable_user(usuario_id)  # False: Odoo has no twin for this user
     borrada = revocar_credencial(db, usuario_id)
     if not deshabilitado and not borrada:
         return "nada"
