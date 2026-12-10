@@ -706,23 +706,28 @@ class TestSoloLoMioSinEquipo:
         assert "Visita" not in respuesta.text and "Oficina" not in respuesta.text
         assert ajeno.de("calendar.event", "write") == [] and ajeno.de("calendar.event", "unlink") == []
 
-    def test_an_event_i_only_attend_can_be_changed(self, client, yo, colega, odoo: FakeOdoo) -> None:
-        odoo.resultados[("calendar.event", "read")] = [AJENO]
+    def test_an_event_i_only_attend_can_be_changed_when_the_organizer_allows(
+        self, client, yo, colega, odoo: FakeOdoo
+    ) -> None:
         odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTE_AJENO + [
             {"id": 302, "partner_id": [141, "Yo"], "state": "accepted"}
         ]
-        odoo.resultados[("calendar.event", "read")] = [{**AJENO, "attendee_ids": [301, 302]}]
+        odoo.resultados[("calendar.event", "read")] = [
+            {**AJENO, "attendee_ids": [301, 302], "pricing_edicion": "invitados"}
+        ]
 
         assert _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"}).status_code == 200
         assert len(odoo.de("calendar.event", "write")) == 1
 
-    def test_with_ver_equipo_odoo_decides_edits(
+    def test_with_ver_equipo_someone_elses_event_is_still_the_organizers_to_edit(
         self, client, yo, colega, rol_ventas, grant_permiso, ajeno: FakeOdoo
     ) -> None:
         grant_permiso(rol_ventas, "odoo.ver_equipo")
 
-        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"}).status_code == 200
-        assert len(ajeno.de("calendar.event", "write")) == 1
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"})
+
+        assert respuesta.status_code == 403
+        assert ajeno.de("calendar.event", "write") == []
 
 
 class TestValidacion:
@@ -918,13 +923,24 @@ class TestQuienEdita:
             assert "organizador" in respuesta.json()["error"]["message"]
         assert odoo.de("calendar.event", "write") == [] and odoo.de("calendar.event", "unlink") == []
 
-    def test_an_attendee_edit_odoo_refuses_is_403(self, client, yo, colega, de_colega) -> None:
-        odoo = de_colega("organizador")
-        odoo.error = ("odoo.exceptions.AccessError", "Only the organizer may change or delete this event.")
+    @pytest.mark.parametrize("edicion", ["organizador", None])
+    def test_pricing_refuses_an_attendee_edit_the_organizer_did_not_allow(
+        self, client, yo, colega, de_colega, edicion: Optional[str]
+    ) -> None:
+        # owner 10/12: Odoo keeps its native rules (any employee may edit there); the choice is enforced by Pricing
+        odoo = de_colega(edicion)
 
         respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"})
 
         assert respuesta.status_code == 403
+        assert "organizador" in respuesta.json()["error"]["message"]
+        assert odoo.de("calendar.event", "write") == []
+
+    def test_an_attendee_edits_when_the_organizer_allows(self, client, yo, colega, de_colega) -> None:
+        odoo = de_colega("invitados")
+
+        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"nombre": "x"}).status_code == 200
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"name": "x"}]
 
     def test_invitados_editan_cannot_be_null(self, client, yo, odoo: FakeOdoo) -> None:
         assert _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados_editan": None}).status_code == 422

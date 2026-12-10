@@ -8,7 +8,8 @@ than oneself) also needs `odoo.ver_equipo`.
 `cust_id` / `ref` / `legajo_id` map to `pricing_cust_id` / `pricing_ref` / `pricing_legajo_id` (`cust_id`/`ref` also
 need `clientes.ver`, `legajo_id` needs `rrhh.ver`), fields of the Odoo module `pricing_bridge_links` (§8.2, §10), sent
 to Odoo only when the request uses them. The calendar needs that module >= 18.0.1.1.0 installed: every call reads or
-writes its `pricing_edicion` (who may edit an event; only the organizer deletes it). Times are ISO with a timezone in
+writes its `pricing_edicion`, the organizer's choice of who may edit an event in Pricing; this API enforces it (and
+organizer-only delete) itself, while Odoo keeps its native rules. Times are ISO with a timezone in
 and out (UTC out; the frontend shows Buenos Aires time).
 """
 
@@ -204,9 +205,10 @@ def editar_evento(
     current_user: Usuario = Depends(get_current_user),
     cliente: OdooCliente = Depends(get_odoo_cliente),
 ) -> EventoCalendarioOut:
-    """Changes only the fields sent (a drag sends only `inicio` and `fin`); Odoo decides whether the person may
-    (an attendee only when the organizer let attendees edit). Without `odoo.ver_equipo` an event the person neither
-    organizes nor attends is 404, as in GET. Only the organizer changes `invitados_editan` (403 otherwise).
+    """Changes only the fields sent (a drag sends only `inicio` and `fin`). Only the organizer edits, or an attendee
+    when the organizer let attendees edit (403 otherwise, a rule of Pricing's own: Odoo keeps its native rules).
+    Without `odoo.ver_equipo` an event the person neither organizes nor attends is 404, as in GET. Only the organizer
+    changes `invitados_editan` (403 otherwise).
     Sending `cust_id`/`ref` (even null) needs `clientes.ver`; `legajo_id` (even null, to unlink) the legajo ficha's."""
     if {"cust_id", "ref"} & datos.model_fields_set:
         _exigir_permiso(db, current_user, PERMISO_CLIENTES)

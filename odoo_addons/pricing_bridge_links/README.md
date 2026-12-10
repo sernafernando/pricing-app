@@ -22,19 +22,15 @@ None of them is copied when a task or event is duplicated.
 
 ## Who may edit an event made by Pricing
 
-`calendar.event` also gets `pricing_edicion` (Selection, not copied). The Pricing app sets it on the events it creates:
+`calendar.event` also gets `pricing_edicion` (Selection, not copied). The Pricing app sets it on the events it creates. It holds the organizer's choice of who may edit the event **inside Pricing**:
 
-| Value | Who may change the event | Who may delete it or change this setting |
+| Value | Inside Pricing, who may change the event | Inside Pricing, who may delete it or change this setting |
 |---|---|---|
 | `organizador` (Pricing's default) | Only the organizer (`user_id`) | Only the organizer |
 | `invitados` | The organizer and the attendees | Only the organizer |
-| empty (events made in Odoo) | Odoo's own rules: any employee for non-private events | Odoo's own rules |
+| empty (events made in Odoo) | Only the organizer | Only the organizer |
 
-The module enforces it with a `write`/`unlink` override, because users act with their own key and plain Odoo lets any employee edit a non-private event. A record rule cannot do it: employee rules are combined with OR, and `calendar.attendee` writes check the event's write access, so a rule would also block answering. Accepting, declining or answering "maybe" writes `calendar.attendee`, not the event, so it keeps working for every attendee. Superuser runs (Odoo's controllers, crons and reminders) and Settings admins are not limited.
-
-Changing the organizer (`user_id`) and archiving (`active`, a soft delete) are also the organizer's alone, so an attendee allowed to edit can neither take the event over nor hide it.
-
-Known limit: the check covers the events being written. With a recurrence update (`all_events` / `future_events`), Odoo also writes the other occurrences of the series. Pricing v1 creates no recurring events.
+The module only stores the field. It does not restrict Odoo: no `write`/`unlink`/access override and no record rule. Inside Odoo, Odoo's native rules apply, so Google or Outlook sync, reminders and invitation answers work as usual. The owner's rule, 10/12: "no vamos a cambiar como funciona odoo, tendremos que adaptarnos". The Pricing app's API reads the field and enforces the choice itself.
 
 **Upgrade:** version 18.0.1.1.0 adds a field, and the Pricing backend's calendar reads it. Run `-u pricing_bridge_links` before deploying that backend.
 

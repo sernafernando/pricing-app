@@ -193,7 +193,8 @@ def filas_evento(
     """Odoo rows (events + their attendee rows) -> API rows, with twins shown as Pricing usuario_ids.
 
     The organizer may edit and delete; an attendee (`mi_partner` among them) may edit only when the organizer let
-    attendees edit (`pricing_edicion` = invitados) and never deletes. Odoo enforces the same (pricing_bridge_links)."""
+    attendees edit (`pricing_edicion` = invitados) and never deletes. Pricing's API enforces this; Odoo itself keeps its
+    native rules (owner 10/12)."""
     por_id = {a["id"]: a for a in asistentes}
     partners = [p for p in (_id_m2o(a.get("partner_id")) for a in asistentes) if p is not None]
     usuario_de_partner = usuarios_de_partners(db, partners)
@@ -337,12 +338,15 @@ def editar_evento(
 ) -> EventoCalendarioOut:
     """Writes only the fields that were sent; a new `invitados` list replaces the attendees (the person stays).
     With `mio_id` (no team view) someone else's event is missing before anything is written. Changing
-    `invitados_editan` is the organizer's alone (`SoloOrganizador`); other changes Odoo allows or refuses."""
+    `invitados_editan` is the organizer's alone; any other change needs `puede_editar` (the organizer, or an attendee
+    when the organizer allowed it), else `SoloOrganizador`. Pricing enforces this itself: Odoo keeps its native rules
+    (owner 10/12)."""
     cambios = datos.model_dump(exclude_unset=True)
-    if mio_id is not None or "invitados_editan" in cambios:
-        fila = leer_evento(db, cliente, evento_id, mio_id)
-        if "invitados_editan" in cambios and not fila.puede_borrar:
-            raise SoloOrganizador("Solo el organizador elige si los invitados pueden editar el evento.")
+    fila = leer_evento(db, cliente, evento_id, mio_id)
+    if "invitados_editan" in cambios and not fila.puede_borrar:
+        raise SoloOrganizador("Solo el organizador elige si los invitados pueden editar el evento.")
+    if not fila.puede_editar:
+        raise SoloOrganizador("Solo el organizador (o los invitados, si él lo permite) puede editar el evento.")
     invitados = cambios.pop("invitados", None)
     partners = _partners_invitados(db, cliente, invitados) if invitados is not None else None
     valores = valores_evento(cambios, partners)
@@ -361,7 +365,7 @@ def leer_evento(db: Session, cliente: OdooCliente, evento_id: int, mio_id: Optio
 
 
 def borrar_evento(db: Session, cliente: OdooCliente, evento_id: int, mio_id: Optional[int] = None) -> None:
-    """Deletes the event; only its organizer may (`SoloOrganizador`, even with the team view; Odoo refuses it too).
+    """Deletes the event; only its organizer may (`SoloOrganizador`, even with the team view), a rule of Pricing's own.
     With `mio_id` (no team view) someone else's event is missing and nothing is deleted."""
     fila = leer_evento(db, cliente, evento_id, mio_id)
     if not fila.puede_borrar:

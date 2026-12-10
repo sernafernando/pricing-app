@@ -3,7 +3,6 @@
 
 from datetime import datetime, timedelta
 
-from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 from odoo.tests.common import TransactionCase
 
@@ -74,8 +73,8 @@ class TestPricingBridgeLinks(TransactionCase):
 
 @tagged("post_install", "-at_install", "pricing_bridge_links")
 class TestPricingEdicion(TransactionCase):
-    """The organizer chooses whether attendees may edit a Pricing event (owner 10/12). Users act with their own key,
-    so Odoo enforces it; attendees always keep answering the invitation."""
+    """The organizer's choice of who may edit a Pricing event (owner 10/12) is only stored here: the Pricing app
+    enforces it in its own API. Odoo keeps its native rules ("no vamos a cambiar como funciona odoo")."""
 
     @classmethod
     def setUpClass(cls):
@@ -83,7 +82,6 @@ class TestPricingEdicion(TransactionCase):
         cls.organizer = new_test_user(cls.env, login="pbl_organizer", groups="base.group_user")
         cls.attendee = new_test_user(cls.env, login="pbl_attendee", groups="base.group_user")
         cls.outsider = new_test_user(cls.env, login="pbl_outsider", groups="base.group_user")
-        cls.admin = new_test_user(cls.env, login="pbl_admin", groups="base.group_user,base.group_system")
 
     def _event(self, edicion="organizador"):
         start = datetime(2026, 12, 10, 10, 0)
@@ -104,17 +102,27 @@ class TestPricingEdicion(TransactionCase):
     def _as(self, user, event):
         return event.with_user(user)
 
-    def test_only_the_organizer_edits_or_deletes_by_default(self):
-        event = self._event()
-        for user in (self.attendee, self.outsider):
-            with self.assertRaises(AccessError):
-                self._as(user, event).write({"name": "Changed"})
-            with self.assertRaises(AccessError):
-                self._as(user, event).unlink()
-        self._as(self.organizer, event).write({"name": "Changed by the organizer"})
-        self.assertEqual(event.name, "Changed by the organizer")
-        self._as(self.organizer, event).unlink()
-        self.assertFalse(event.exists())
+    def test_the_choice_is_stored_read_and_searched(self):
+        for edicion in ("organizador", "invitados", False):
+            event = self._event(edicion)
+            event.invalidate_recordset()
+            self.assertEqual(self._as(self.attendee, event).read(["pricing_edicion"])[0]["pricing_edicion"], edicion)
+        self._as(self.organizer, event).write({"pricing_edicion": "invitados"})
+        self.assertEqual(event.pricing_edicion, "invitados")
+        self.assertIn(event, self.env["calendar.event"].search([("pricing_edicion", "=", "invitados")]))
+
+    def test_odoo_keeps_its_native_rules_whatever_the_choice(self):
+        # owner 10/12: the addon never restricts Odoo; Pricing enforces the choice only in its own API
+        for edicion in ("organizador", "invitados"):
+            event = self._event(edicion)
+            for user in (self.attendee, self.outsider):
+                self._as(user, event).write({"name": f"Changed by {user.login}"})
+                self.assertEqual(event.name, f"Changed by {user.login}")
+            self._as(self.attendee, event).write({"active": False})
+            self.assertFalse(event.active)
+            event.sudo().write({"active": True})
+            self._as(self.outsider, event).unlink()
+            self.assertFalse(event.exists())
 
     def test_attendees_keep_answering_the_invitation(self):
         event = self._event()
@@ -125,37 +133,6 @@ class TestPricingEdicion(TransactionCase):
         self.assertEqual(mine.state, "declined")
         mine.with_user(self.attendee).do_tentative()
         self.assertEqual(mine.state, "tentative")
-
-    def test_with_attendees_allowed_they_edit_but_never_delete_or_change_the_setting(self):
-        event = self._event("invitados")
-        self._as(self.attendee, event).write({"name": "Changed by an attendee"})
-        self.assertEqual(event.name, "Changed by an attendee")
-        with self.assertRaises(AccessError):
-            self._as(self.attendee, event).unlink()
-        with self.assertRaises(AccessError):
-            self._as(self.attendee, event).write({"pricing_edicion": "organizador"})
-        with self.assertRaises(AccessError):
-            self._as(self.attendee, event).write({"user_id": self.attendee.id})
-        self.assertEqual(event.user_id, self.organizer)
-        with self.assertRaises(AccessError):
-            self._as(self.attendee, event).write({"active": False})
-        self.assertTrue(event.active)
-        with self.assertRaises(AccessError):
-            self._as(self.outsider, event).write({"name": "Not invited"})
-        self._as(self.organizer, event).write({"pricing_edicion": "organizador"})
-        with self.assertRaises(AccessError):
-            self._as(self.attendee, event).write({"name": "Again"})
-
-    def test_events_not_made_by_pricing_keep_odoo_rules(self):
-        event = self._event(edicion=False)
-        self._as(self.outsider, event).write({"name": "Odoo lets any employee edit it"})
-        self.assertEqual(event.name, "Odoo lets any employee edit it")
-
-    def test_settings_admins_and_sudo_runs_pass(self):
-        event = self._event()
-        self._as(self.admin, event).write({"name": "Fixed by an admin"})
-        event.with_user(self.attendee).sudo().write({"name": "Odoo's own sudo run"})
-        self.assertEqual(event.name, "Odoo's own sudo run")
 
     def test_reminders_run_on_pricing_events(self):
         alarm = self.env["calendar.alarm"].create(

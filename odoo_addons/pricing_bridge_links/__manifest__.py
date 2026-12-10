@@ -7,8 +7,8 @@ employee file, the tasks and events a person can see in Odoo, and create new one
 
 API only: no views. Odoo's own access rules still decide who sees each task or event.
 
-On events the Pricing app creates, the organizer chooses whether the attendees may also edit them
-(pricing_edicion); only the organizer deletes them. Attendees always keep answering the invitation.
+On events the Pricing app creates it stores the organizer's choice of who may edit them in Pricing
+(pricing_edicion). Pricing enforces it; Odoo's own rules are not changed.
 """,
     "version": "18.0.1.1.0",
     "category": "Hidden",
