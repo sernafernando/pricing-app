@@ -49,7 +49,8 @@ class ChatOut(BaseModel):
 
 
 class ConteosOut(BaseModel):
-    """Chats per filter on the chosen line. `mios` is None when the user is no GBP vendedor."""
+    """Chats per filter on the chosen line. `mios` is None when the user is no GBP vendedor and never handed a chat
+    off (W4); otherwise it counts, on this line, his GBP vendedor's chats plus the chats last handed off to him."""
 
     todos: int
     mios: Optional[int] = None

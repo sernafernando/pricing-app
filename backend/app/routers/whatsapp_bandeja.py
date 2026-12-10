@@ -77,7 +77,7 @@ def listar_chats(
 ) -> ChatsListaOut:
     """The inbox's chats, newest message first, with the count of every filter on the line and the active lines.
     `mios`: chats whose effective vendedor (the linked customer's, else the phone's owner) is the user's GBP
-    vendedor."""
+    vendedor, plus the chats whose latest hand-off ("Pasar a mi WhatsApp", W4) went to the user."""
     items, total, conteos, lineas = servicio.listar_chats(
         db,
         phone_id=phone_id,

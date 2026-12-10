@@ -18,7 +18,7 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session
 
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
-from app.models.rrhh_empleado import RRHHEmpleado
+from app.models.rrhh_empleado import EstadoEmpleado, RRHHEmpleado
 from app.models.tb_customer import TBCustomer
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappDerivacion, WhatsappEnvio, WhatsappPhone
@@ -76,8 +76,17 @@ class Destino:
 
 
 def destino(db: Session, usuario_id: int) -> Optional[Destino]:
-    """The user's own WhatsApp from his legajo; None without a legajo or a valid number."""
-    emp = db.query(RRHHEmpleado).filter(RRHHEmpleado.usuario_id == usuario_id).first()
+    """The user's own WhatsApp from his active legajo; None without one or without a valid number. A legajo given
+    baja or deactivated frees its number (plan §3), which another legajo may hold now: it hands off to nobody."""
+    emp = (
+        db.query(RRHHEmpleado)
+        .filter(
+            RRHHEmpleado.usuario_id == usuario_id,
+            RRHHEmpleado.activo.is_(True),
+            RRHHEmpleado.estado != EstadoEmpleado.BAJA.value,
+        )
+        .first()
+    )
     numero = normalizar_whatsapp(emp.whatsapp) if emp is not None else None
     if numero is None:
         return None
