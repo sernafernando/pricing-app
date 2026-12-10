@@ -13,7 +13,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.auditoria import Auditoria
-from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappFamiliar, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp import envios
 from app.services.whatsapp.messages import map_message
 from app.services.whatsapp.reconcile import store_messages
@@ -28,6 +28,7 @@ _TABLES = [
     WhatsappMessage.__table__,
     WhatsappEnvio.__table__,
     Auditoria.__table__,
+    WhatsappFamiliar.__table__,
 ]
 AHORA = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 

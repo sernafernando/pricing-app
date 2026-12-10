@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.nubimetrics import NubimetricsCache
 from app.services import nubimetrics_cliente as nc
-from app.services import nubimetrics_estado
+from app.services import nubimetrics_estado, nubimetrics_nuestros
 
 TTL_EXPLORADOR = timedelta(hours=72)  # long, to spare the quota (owner L4); its window only grows by a day each day
 REFRESCO_MINIMO = timedelta(hours=1)
@@ -180,13 +180,16 @@ def mercado(
         desde = hasta = None
     dias = (hasta - desde).days + 1 if desde and hasta else None
     publicaciones = [_publicacion(p, dias) for p in datos.get("publications") or []]
+    modelos = _por_modelo(publicaciones, dias)
+    # Which of them we sell, read live from our products: never part of the cached answer.
+    nubimetrics_nuestros.marcar(db, modelos)
     return {
         "desde": desde,
         "hasta": hasta,
         "dias": dias,
         "total_publicaciones": int(datos.get("total") or 0),
         "publicaciones": publicaciones,
-        "modelos": _por_modelo(publicaciones, dias),
+        "modelos": modelos,
         "obtenido_en": obtenido,
         "aproximado": True,
     }

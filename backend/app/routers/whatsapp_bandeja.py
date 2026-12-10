@@ -29,12 +29,15 @@ from app.schemas.whatsapp_bandeja import (
     LineaOut,
     MensajeOut,
     MensajesOut,
+    ProductoMencionadoOut,
+    ProductosMencionadosOut,
     chat_out,
 )
 from app.services import cliente_contacto
 from app.services import whatsapp_bandeja as servicio
 from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_media
+from app.services import whatsapp_productos
 from app.services.whatsapp import envios
 from app.services.cliente_contacto import ContactoError
 from app.services.permisos_service import verificar_permiso
@@ -118,6 +121,8 @@ def ver_chat(
         otros_chats=[chat_out(c) for c in otros],
         puede_responder=puede_responder,
         cliente_de_otro_vendedor=envios.cliente_de_otro_vendedor(db, usuario.sm_id, actual.cust_id, phone, datos),
+        familiar=accesos.es_familiar(db, actual.phone_id, actual.telefono),
+        puede_marcar_familiar=phone.owner_usuario_id is not None and phone.owner_usuario_id == usuario.id,
     )
 
 
@@ -145,6 +150,29 @@ def ver_media(
             "Content-Security-Policy": "sandbox",
             "Cache-Control": "private, max-age=86400",
         },
+    )
+
+
+VER_PRODUCTOS = "productos.ver"
+
+
+@router.get("/chats/{chat_id}/productos", response_model=ProductosMencionadosOut)
+def ver_productos_mencionados(
+    chat_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> ProductosMencionadosOut:
+    """Our products the chat mentions (WhatsApp <-> producto): a linked MercadoLibre listing (id or link) or one of our
+    EANs in its latest messages, each with its ML list price and stock, the listings named and the last mention.
+    403 without `productos.ver`; 404 when the chat is not the user's to read, as its messages."""
+    if not verificar_permiso(db, usuario, VER_PRODUCTOS):
+        raise HTTPException(status_code=403, detail="No tenés permiso para ver productos")
+    try:
+        servicio.chat(db, chat_id, _lector(db, usuario))
+    except ContactoError as error:
+        raise _rechazo(error) from error
+    return ProductosMencionadosOut(
+        items=[ProductoMencionadoOut(**p) for p in whatsapp_productos.mencionados(db, chat_id)]
     )
 
 
