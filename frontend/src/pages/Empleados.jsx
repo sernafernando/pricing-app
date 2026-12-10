@@ -31,6 +31,7 @@ import {
   Landmark,
   Pencil,
   Save,
+  Link2,
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
@@ -42,6 +43,7 @@ import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import DocumentGeneratorModal from '../components/DocumentGeneratorModal';
 import ExportEmpleadosModal from '../components/ExportEmpleadosModal';
 import FichajeModal from '../components/FichajeModal';
+import LegajoUnificacion from '../components/rrhh/LegajoUnificacion';
 import CBU_BANCOS from '../utils/cbuBancos';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
 import styles from './Empleados.module.css';
@@ -88,6 +90,8 @@ export default function Empleados() {
   const puedeGestionar = tienePermiso('rrhh.gestionar');
   const puedeConfig = tienePermiso('rrhh.config');
   const puedeImprimir = tienePermiso('documentos.imprimir');
+  // CRM D4: the legajo's vendedor, WhatsApp lines and Anura account ("Vínculos" tab).
+  const puedeUnificar = tienePermiso('rrhh.unificar');
 
   // --- Page tab ---
   const [pageTab, setPageTab] = useState('empleados');
@@ -181,6 +185,8 @@ export default function Empleados() {
   // --- Crear/vincular usuario fichaje ---
   const [fichajeModalOpen, setFichajeModalOpen] = useState(false);
   const [fichajeEmpleado, setFichajeEmpleado] = useState(null);
+  // Bumped when a new user changes what the "Vínculos" tab can link.
+  const [vinculosRecarga, setVinculosRecarga] = useState(0);
 
   const debouncedSearch = useDebounce(search, 400);
 
@@ -1338,6 +1344,12 @@ export default function Empleados() {
                   <Landmark size={14} /> Banco
                 </button>
                 <button
+                  className={`${styles.modalTab} ${modalTab === 'vinculos' ? styles.modalTabActive : ''}`}
+                  onClick={() => setModalTab('vinculos')}
+                >
+                  <Link2 size={14} /> Vínculos
+                </button>
+                <button
                   className={`${styles.modalTab} ${modalTab === 'baja' ? styles.modalTabActive : ''} ${editando?.estado === 'baja' ? styles.modalTabBaja : ''}`}
                   onClick={() => setModalTab('baja')}
                 >
@@ -1683,6 +1695,16 @@ export default function Empleados() {
                     </div>
                   )}
                 </div>
+              )}
+
+              {/* ─── TAB: Vínculos (CRM D4: vendedor, WhatsApp y Anura) ─── */}
+              {editando && modalTab === 'vinculos' && (
+                <LegajoUnificacion
+                  empleadoId={editando.id}
+                  puedeUnificar={puedeUnificar}
+                  recarga={vinculosRecarga}
+                  onCrearUsuario={puedeGestionar ? () => { setFichajeEmpleado(editando); setFichajeModalOpen(true); } : undefined}
+                />
               )}
 
               {/* ─── TAB: Turnos ─── */}
@@ -2128,7 +2150,7 @@ export default function Empleados() {
                 className={styles.btnCancel}
                 onClick={() => setModalOpen(false)}
               >
-                {editando && (modalTab === 'turnos' || modalTab === 'documentos') ? 'Cerrar' : 'Cancelar'}
+                {editando && (modalTab === 'turnos' || modalTab === 'documentos' || modalTab === 'vinculos') ? 'Cerrar' : 'Cancelar'}
               </button>
               {(modalTab === 'datos' || modalTab === 'direccion' || modalTab === 'banco' || modalTab === 'baja' || !editando) && (
                 <button
@@ -2157,7 +2179,7 @@ export default function Empleados() {
         <FichajeModal
           empleado={fichajeEmpleado}
           onClose={() => { setFichajeModalOpen(false); setFichajeEmpleado(null); }}
-          onUpdated={cargarEmpleados}
+          onUpdated={() => { cargarEmpleados(); setVinculosRecarga((n) => n + 1); }}
         />
       )}
 

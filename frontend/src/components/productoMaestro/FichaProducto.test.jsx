@@ -8,6 +8,7 @@ import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import FichaProducto from './FichaProducto';
 import {
+  nubimetricsAPI,
   productoMaestroAPI,
   productoSpecsAPI,
   productoTnVinculosAPI,
@@ -24,6 +25,7 @@ vi.mock('../../services/api', () => ({
   productoCategoriasAPI: { listar: vi.fn() },
   // The costo SI override block has its own tests (CostoSiOverride.test.jsx): here it reads nothing.
   costoSiOverrideAPI: { leer: vi.fn(() => Promise.reject(new Error('sin override'))), crear: vi.fn(), anular: vi.fn() },
+  nubimetricsAPI: { mercado: vi.fn() },
   registerAuthFailureHandler: vi.fn(),
 }));
 
@@ -118,6 +120,24 @@ beforeEach(() => {
 });
 
 const field = (label) => screen.getByLabelText(label, { selector: 'input,select,textarea' });
+
+describe('Ficha: Mercado tab (Nubimetrics, PR4)', () => {
+  it('shows the Mercado tab only with nubimetrics.ver, and asks Nubimetrics only on "Buscar en el mercado"', async () => {
+    const user = userEvent.setup();
+    render(<FichaProducto itemId={455} verMercado />);
+    await user.click(await screen.findByRole('tab', { name: 'Mercado' }));
+    expect(screen.getByLabelText('Título')).toHaveValue('UB500');
+    expect(screen.getByLabelText('Marca')).toHaveValue('TP-LINK');
+    expect(nubimetricsAPI.mercado).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /guardar/i })).toBeInTheDocument(); // the ficha stays editable
+  });
+
+  it('has no Mercado tab without the permission', async () => {
+    render(<FichaProducto itemId={455} />);
+    expect(await screen.findByRole('tab', { name: 'General' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Mercado' })).not.toBeInTheDocument();
+  });
+});
 
 describe('Ficha: general fields over GBP', () => {
   it('shows an override with its GBP value and saves only what changed', async () => {
