@@ -291,7 +291,7 @@ class TestVincular:
         db.flush()
         from app.services import whatsapp_vinculos
 
-        monkeypatch.setattr(whatsapp_vinculos, "chat_individual", lambda db, chat_id: visto)
+        monkeypatch.setattr(whatsapp_vinculos, "chat_individual", lambda db, chat_id, usuario_id=None: visto)
         r = client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers)
         monkeypatch.undo()
         assert r.status_code == 409
@@ -434,7 +434,7 @@ class TestEstado:
         db.flush()
         from app.services import whatsapp_vinculos
 
-        monkeypatch.setattr(whatsapp_vinculos, "chat_individual", lambda db, chat_id: visto)
+        monkeypatch.setattr(whatsapp_vinculos, "chat_individual", lambda db, chat_id, usuario_id=None: visto)
         r = client.put(ESTADO.format(chat.id), json={"estado": "no_cliente"}, headers=auth_headers)
         monkeypatch.undo()
         assert r.status_code == 409

@@ -72,5 +72,4 @@ PENDIENTES: tuple[str, ...] = (
     "/api/ventas-ml",
     "/api/ventas-tienda-nube",
     "/api/weather",
-    "/api/whatsapp",
 )

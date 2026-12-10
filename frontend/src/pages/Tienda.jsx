@@ -18,6 +18,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import ExportModal from '../components/ExportModal';
 import CalcularWebModal from '../components/CalcularWebModal';
 import ModalInfoProducto from '../components/ModalInfoProducto';
+import MercadoModal from '../components/mercado/MercadoModal';
 import SetupMarkups from '../components/SetupMarkups';
 import StatCard from '../components/StatCard';
 import SearchInput from '../components/SearchInput';
@@ -327,6 +328,15 @@ export default function Tienda() {
   const puedeMarcarColor = tienePermiso('productos.marcar_color');
   const puedeMarcarColorLote = tienePermiso('productos.marcar_color_lote');
   const puedeCalcularWebMasivo = tienePermiso('productos.calcular_web_masivo');
+  // Nubimetrics' market of a product (PR4): `{ itemId, producto }` while its modal is open. With access to the product's
+  // ficha the modal reads its master (EAN, model); otherwise it uses the row.
+  const puedeVerMercado = tienePermiso('nubimetrics.ver');
+  const [mercadoProducto, setMercadoProducto] = useState(null);
+  const abrirMercado = (p) =>
+    setMercadoProducto({
+      itemId: p.item_id,
+      producto: { ean: p.codigo, nombre: p.descripcion, marca: p.marca, stock: p.stock, precioLista: p.precio_lista_ml },
+    });
   const puedeEditar =
     tienePermiso('tienda.editar_precio_gremio') ||
     tienePermiso('tienda.editar_precio_web_transf') ||
@@ -655,6 +665,7 @@ export default function Tienda() {
     editandoCuota, setEditandoCuota, cuotaTemp, setCuotaTemp, guardarCuota, iniciarEdicionCuota,
     setProductoInfo, setMostrarModalInfo, setProductoSeleccionado, verAuditoria, abrirModalConfig,
     colorDropdownAbierto, setColorDropdownAbierto, cambiarColorProducto, abrirModalBan,
+    puedeVerMercado, abrirMercado,
   };
 
   // The toolbar's controls (S10): the old view lays them out as always, the new one on one toolbar.
@@ -1978,6 +1989,14 @@ export default function Tienda() {
         }}
       />
 
+      {mercadoProducto && (
+        <MercadoModal
+          itemId={mercadoProducto.itemId}
+          producto={mercadoProducto.producto}
+          leerMaestro={tienePermiso('productos.ver')}
+          onClose={() => setMercadoProducto(null)}
+        />
+      )}
       {mostrarModalInfo && (
         <ModalInfoProducto
           isOpen={mostrarModalInfo}

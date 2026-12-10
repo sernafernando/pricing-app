@@ -363,6 +363,8 @@ export const promocionesAPI = {
   // The sellers list the side panel read from ML's `/p/{cpid}/s` page (owner L54/L55): stored for every catalog
   // publication of ours in that catalog. Sent by `useSidePanelCatalogCapture`.
   guardarCompetenciaSidePanel: (body) => api.post('/promociones/catalogo-competencia/side-panel', body),
+  enviarDiagnosticoSidePanel: (diagnostico) =>
+    api.post('/promociones/catalogo-competencia/side-panel/diagnostico', diagnostico),
 };
 
 // PxQ (wholesale, price-by-quantity) tiers.
@@ -554,6 +556,11 @@ export const rrhhAPI = {
   listarDatosBancarios: () => api.get('/rrhh/empleados/datos-bancarios'),
   exportarEmpleadosExcel: (params) =>
     api.get('/rrhh/empleados/exportar-excel', { params, responseType: 'blob' }),
+
+  // The legajo's identity links (CRM D4 §6): ERP vendedor, company WhatsApp lines, Anura account.
+  obtenerUnificacion: (empleadoId) => api.get(`/rrhh/empleados/${empleadoId}/unificacion`),
+  opcionesUnificacion: () => api.get('/rrhh/unificacion/opciones'),
+  guardarUnificacion: (empleadoId, data) => api.put(`/rrhh/empleados/${empleadoId}/unificacion`, data),
 
   // Documentos
   listarDocumentos: (empleadoId) => api.get(`/rrhh/empleados/${empleadoId}/documentos`),

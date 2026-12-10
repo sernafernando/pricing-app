@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-from sqlalchemy import and_, case, exists, func, or_, select, update
+from sqlalchemy import and_, case, exists, func, not_, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.auditoria import ENTIDAD_WHATSAPP_CHAT, Auditoria, TipoAccion, de_entidad
@@ -31,6 +31,7 @@ from app.services import cliente_contacto
 from app.services.cliente_contacto import COMP_ID, ContactoError
 from app.services import telefonos
 from app.services.clientes_busqueda import condicion_busqueda
+from app.services.whatsapp_accesos import es_familiar, oculto_familiar
 
 ESTADOS = ("pendiente", "prospecto", "no_cliente", "interno")  # linker B's tabs
 ESTADOS_ELEGIBLES = ("pendiente", "prospecto", "no_cliente")  # what a user sets by hand
@@ -83,8 +84,18 @@ def columnas_estado():
     return estado, volvio, etiqueta, sugerido
 
 
-def _base(estado, volvio, etiqueta, sugerido):
-    """1:1 chats with a known number, as linker rows."""
+class ChatFamiliar(ContactoError):
+    """409 `chat_familiar`: a familiar chat is never linked to a customer (its number would reach the customer's
+    contacts, which everyone reads)."""
+
+    codigo = "chat_familiar"
+
+    def __init__(self) -> None:
+        super().__init__("Es un chat familiar; no se vincula a clientes.", status=409)
+
+
+def _base(estado, volvio, etiqueta, sugerido, usuario_id: Optional[int]):
+    """1:1 chats with a known number, as linker rows; familiar chats only for their line's owner (None = for no one)."""
     return (
         select(
             C.id,
@@ -99,7 +110,7 @@ def _base(estado, volvio, etiqueta, sugerido):
             sugerido.label("sugerido"),
         )
         .join(WhatsappPhone, WhatsappPhone.id == C.phone_id)
-        .where(C.is_group.is_(False), C.peer_phone.isnot(None))
+        .where(C.is_group.is_(False), C.peer_phone.isnot(None), not_(oculto_familiar(usuario_id)))
     )
 
 
@@ -136,11 +147,11 @@ def _orden():
     return (C.last_message_at.desc().nulls_last(), C.id.desc())
 
 
-def buscar_numeros(db: Session, q: Optional[str], limit: int = 20) -> List[Numero]:
+def buscar_numeros(db: Session, q: Optional[str], limit: int = 20, *, usuario_id: Optional[int] = None) -> List[Numero]:
     """Linker A (owner L13, L19): the pending and prospect numbers, newest first; linked, discarded and internal
     ones never appear."""
     estado, volvio, etiqueta, sugerido = columnas_estado()
-    query = _base(estado, volvio, etiqueta, sugerido).where(estado.in_(LINKER_A))
+    query = _base(estado, volvio, etiqueta, sugerido, usuario_id).where(estado.in_(LINKER_A))
     filtro = busqueda_chat(q)
     if filtro is not None:
         query = query.where(filtro)
@@ -148,13 +159,13 @@ def buscar_numeros(db: Session, q: Optional[str], limit: int = 20) -> List[Numer
 
 
 def listar_numeros(
-    db: Session, estado_pedido: str, q: Optional[str], limit: int, offset: int
+    db: Session, estado_pedido: str, q: Optional[str], limit: int, offset: int, *, usuario_id: Optional[int] = None
 ) -> tuple[List[Numero], int, Dict[str, int]]:
     """Linker B: one tab per state (the Internos tab also lists the "¿interno?" name suggestions), its total and the
     count of every tab, each one what its tab lists without the search (a suggestion counts in Pendientes and in
     Internos)."""
     estado, volvio, etiqueta, sugerido = columnas_estado()
-    base = _base(estado, volvio, etiqueta, sugerido)
+    base = _base(estado, volvio, etiqueta, sugerido, usuario_id)
     tab_interno = or_(estado == "interno", sugerido)
     condicion = tab_interno if estado_pedido == "interno" else estado == estado_pedido
     query = base.where(condicion)
@@ -165,7 +176,8 @@ def listar_numeros(
     items = [_numero(r) for r in db.execute(query.order_by(*_orden()).limit(limit).offset(offset))]
     por_estado = (
         select(estado.label("estado"), func.count().label("n"))
-        .where(C.is_group.is_(False), C.peer_phone.isnot(None))
+        .join(WhatsappPhone, WhatsappPhone.id == C.phone_id)
+        .where(C.is_group.is_(False), C.peer_phone.isnot(None), not_(oculto_familiar(usuario_id)))
         .group_by(estado)
     )
     conteos = {e: 0 for e in ESTADOS}
@@ -176,17 +188,23 @@ def listar_numeros(
     return items, total, conteos
 
 
-def numero(db: Session, chat_id: int) -> Numero:
+def numero(db: Session, chat_id: int, *, usuario_id: Optional[int] = None) -> Numero:
     estado, volvio, etiqueta, sugerido = columnas_estado()
-    row = db.execute(_base(estado, volvio, etiqueta, sugerido).where(C.id == chat_id)).one_or_none()
+    row = db.execute(_base(estado, volvio, etiqueta, sugerido, usuario_id).where(C.id == chat_id)).one_or_none()
     if row is None:
         raise ContactoError("Chat no encontrado", status=404)
     return _numero(row)
 
 
-def chat_individual(db: Session, chat_id: int) -> WhatsappChat:
-    chat = db.get(WhatsappChat, chat_id)
-    if chat is None or chat.is_group or chat.peer_phone is None:
+def chat_individual(db: Session, chat_id: int, usuario_id: Optional[int] = None) -> WhatsappChat:
+    """A 1:1 chat with a number that user `usuario_id` may act on (a familiar chat only for its line's owner; None =
+    no user, never a familiar chat), else 404."""
+    chat = db.scalar(
+        select(C)
+        .join(WhatsappPhone, WhatsappPhone.id == C.phone_id)
+        .where(C.id == chat_id, C.is_group.is_(False), C.peer_phone.isnot(None), not_(oculto_familiar(usuario_id)))
+    )
+    if chat is None:
         raise ContactoError("Chat no encontrado", status=404)
     return chat
 
@@ -238,7 +256,9 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "clien
     """Link a chat's number to a GBP customer (a pending or prospect chat, or a discarded one). The phone is kept as
     the customer's contact (source whatsapp) when the customer lacks it. Audited. Commits and answers the customer's
     effective contact data, read before the commit: a customer gone meanwhile is a 404 with nothing linked."""
-    chat = chat_individual(db, chat_id)
+    chat = chat_individual(db, chat_id, usuario_id)
+    if es_familiar(db, chat.phone_id, chat.peer_phone):
+        raise ChatFamiliar()
     if _es_interno(db, chat):
         raise ContactoError("Es un número interno: no se vincula a clientes", status=409)
     if chat.link_status == "vinculado":
@@ -307,7 +327,7 @@ def desvincular(db: Session, chat_id: int, usuario_id: int, quitar_contacto: boo
     """Unlink a chat: back to pending. The phone stays as the customer's contact (removed from there if wrong),
     unless `quitar_contacto` (the "Deshacer" right after a link): then the contact that this link added is removed too,
     never one the customer already had. Audited. Commits."""
-    chat = chat_individual(db, chat_id)
+    chat = chat_individual(db, chat_id, usuario_id)
     if chat.link_status != "vinculado":
         raise ContactoError("El chat no está vinculado", status=409)
     contacto_id = _contacto_del_vinculo(db, chat) if quitar_contacto else None
@@ -343,7 +363,7 @@ def cambiar_estado(db: Session, chat_id: int, estado: str, nota: Optional[str], 
     Audited. Commits."""
     if estado not in ESTADOS_ELEGIBLES:
         raise ContactoError("Estado inválido")
-    chat = chat_individual(db, chat_id)
+    chat = chat_individual(db, chat_id, usuario_id)
     if _es_interno(db, chat):
         raise ContactoError("Es un número interno: se quita desde Internos", status=409)
     if chat.link_status == "vinculado":
