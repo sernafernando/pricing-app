@@ -112,6 +112,10 @@ describe('MercadoProducto', () => {
     ['the integration is off', { status: 503, data: { error: { message: 'Nubimetrics está apagado (lo apagó un administrador); las búsquedas ya hechas siguen disponibles' } } }, 'Nubimetrics está apagado'],
     ['the user reached the cap', { status: 429, data: { error: { message: 'Llegaste a 10 búsquedas nuevas en Nubimetrics por usuario en esta hora' } } }, 'Llegaste a 10 búsquedas'],
     ['a validation list', { status: 422, data: { detail: [{ msg: 'String should have at least 2 characters' }] } }, 'at least 2 characters'],
+    // The backend's two 502s: Nubimetrics failed, or it refused the company key (the integration was turned off).
+    ['Nubimetrics failed (502)', { status: 502, data: { error: { message: 'Nubimetrics no pudo responder la consulta. Probá de nuevo más tarde; las búsquedas ya hechas siguen disponibles' } } }, 'Nubimetrics no pudo responder la consulta'],
+    ['Nubimetrics refused the key (502)', { status: 502, data: { error: { message: 'Nubimetrics rechazó la clave de la empresa: se apagó la integración y se avisó a los administradores. Las búsquedas ya hechas siguen disponibles' } } }, 'rechazó la clave de la empresa'],
+    ['a 502 from the proxy with no body', { status: 502, data: '<html>Bad Gateway</html>' }, 'Nubimetrics no respondió.'],
     ['no answer at all', undefined, 'Nubimetrics no respondió.'],
   ])('says "Sin datos de mercado" when %s', async (_caso, response, motivo) => {
     nubimetricsAPI.mercado.mockRejectedValue(Object.assign(new Error('x'), { response }));
