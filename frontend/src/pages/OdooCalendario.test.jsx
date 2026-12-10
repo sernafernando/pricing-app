@@ -42,6 +42,7 @@ const evento = (extra) => ({
   recurrente: false,
   cust_id: null,
   ref: null,
+  invitados_editan: false,
   puede_editar: true,
   puede_borrar: true,
   ...extra,
@@ -177,6 +178,7 @@ describe('OdooCalendario', () => {
         invitados: [7],
         ubicacion: 'Oficina',
         privado: false,
+        invitados_editan: false,
       }),
     );
     expect(await within(columna('Jueves 10 de diciembre')).findByRole('button', { name: /Llamar a Quiroga/ })).toBeInTheDocument();
@@ -257,6 +259,40 @@ describe('OdooCalendario', () => {
     const alerta = await screen.findByRole('alert');
     await waitFor(() => expect(alerta).toHaveTextContent('Odoo no responde.'));
     await waitFor(() => expect(alerta).toHaveTextContent('No se pudo abrir el evento: No existe.'));
+  });
+
+  it('the organizer chooses whether the attendees may edit: on when creating, changed alone when editing', async () => {
+    api.post.mockResolvedValueOnce({ status: 201, data: evento({ id: 5, nombre: 'Revisión', inicio: '2026-12-10T18:00:00Z', fin: '2026-12-10T19:00:00Z' }) });
+    api.patch.mockResolvedValueOnce({ status: 200, data: { ...VISITA, invitados_editan: true } });
+    const user = await abrir();
+    await user.click(screen.getByRole('button', { name: 'Nuevo evento' }));
+    let modal = await dialogo('Nuevo evento');
+    await user.type(within(modal).getByLabelText('Nombre'), 'Revisión');
+    const nuevo = within(modal).getByRole('switch', { name: 'Los invitados pueden editar' });
+    expect(nuevo).not.toBeChecked();
+    await user.click(nuevo);
+    await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(api.post.mock.calls[0][1].invitados_editan).toBe(true));
+    sinDialogo();
+
+    await user.click(await screen.findByRole('button', { name: /Visita Quiroga, 10:00/ }));
+    modal = await dialogo('Editar evento');
+    await user.click(within(modal).getByRole('switch', { name: 'Los invitados pueden editar' }));
+    await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/odoo/calendario/eventos/1', { invitados_editan: true }));
+  });
+
+  it('an attendee the organizer lets edit can change the event, but neither delete it nor see the switch', async () => {
+    eventos = [evento({ ...INVENTARIO, invitados_editan: true, puede_editar: true, puede_borrar: false })];
+    api.patch.mockResolvedValueOnce({ status: 200, data: { ...eventos[0], nombre: 'Inventario anual' } });
+    const user = await abrir();
+    await user.click(await screen.findByRole('button', { name: /Inventario, todo el día/ }));
+    const modal = await dialogo('Editar evento');
+    expect(within(modal).queryByRole('switch', { name: 'Los invitados pueden editar' })).not.toBeInTheDocument();
+    expect(within(modal).queryByRole('button', { name: 'Eliminar' })).not.toBeInTheDocument();
+    await user.type(within(modal).getByLabelText('Nombre'), ' anual');
+    await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/odoo/calendario/eventos/2', { nombre: 'Inventario anual' }));
   });
 
   it('deletes after confirming', async () => {
