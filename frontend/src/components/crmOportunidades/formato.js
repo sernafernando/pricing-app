@@ -25,3 +25,8 @@ export function motivo(error, porDefecto) {
 
 /** The stages a card may be moved to or loaded in: the active ones in funnel order. */
 export const etapasActivas = (etapas) => etapas.filter((e) => e.activa).sort((a, b) => a.orden - b.orden);
+
+const SOLO_DETALLE = new Set(['historial', 'ultimo_contacto', 'ultimo_contacto_canal', 'dias_sin_contacto']);
+
+/** An opportunity as the list returns it: a PUT answers with the detail, whose extra fields a board card drops. */
+export const sinDetalle = (detalle) => Object.fromEntries(Object.entries(detalle).filter(([clave]) => !SOLO_DETALLE.has(clave)));

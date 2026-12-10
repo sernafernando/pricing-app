@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import api from '../../services/api';
 import { useDebounce } from '../../hooks/useDebounce';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
-import { etapasActivas, fecha, motivo, nombre, pesos } from './formato';
+import { etapasActivas, fecha, motivo, nombre, pesos, sinDetalle } from './formato';
 import styles from './Oportunidades.module.css';
 
 const CANALES = { whatsapp: 'WhatsApp', llamada: 'llamada', anura: 'llamada' };
@@ -136,7 +136,7 @@ export default function OportunidadModal({ oportunidad, etapas, vendedores, onCe
     setError(null);
     try {
       const { data } = nueva ? await api.post('/crm/oportunidades', datos) : await api.put(`/crm/oportunidades/${oportunidad.id}`, datos);
-      const { historial, ultimo_contacto, ultimo_contacto_canal, dias_sin_contacto, ...fila } = data;
+      const fila = sinDetalle(data);
       onGuardada(fila);
     } catch (e) {
       setError(motivo(e, 'No se pudo guardar la oportunidad.'));

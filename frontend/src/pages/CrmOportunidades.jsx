@@ -6,7 +6,7 @@ import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import Tarjeta from '../components/crmOportunidades/Tarjeta';
 import OportunidadModal from '../components/crmOportunidades/OportunidadModal';
-import { motivo, pesos } from '../components/crmOportunidades/formato';
+import { motivo, pesos, sinDetalle } from '../components/crmOportunidades/formato';
 import styles from '../components/crmOportunidades/Oportunidades.module.css';
 
 const ZONA = 'America/Argentina/Buenos_Aires';
@@ -136,7 +136,7 @@ export default function CrmOportunidades() {
     setAviso(null);
     try {
       const { data } = await api.put(`/crm/oportunidades/${o.id}`, cambios);
-      const { historial, ultimo_contacto, ultimo_contacto_canal, dias_sin_contacto, ...fila } = data;
+      const fila = sinDetalle(data);
       reemplazar(fila);
       setAviso(mensaje(fila));
     } catch (e) {
