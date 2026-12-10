@@ -69,13 +69,14 @@ def mercado(
     listing with its units over Nubimetrics' window (about the current and the previous month) and per day, its
     price and seller alias, and the same added up per model. Figures are approximate; answers are kept 3 days.
     422 for a title of fewer than 2 characters once trimmed; 503 without a key or while it is off; 429 when the
-    day's or the hour's budget or Nubimetrics' rate limit is reached; 502 if Nubimetrics fails or answers with an
+    day's or the hour's budget, the user's new searches this hour (a cached search is free) or Nubimetrics' rate limit
+    is reached; 502 if Nubimetrics fails or answers with an
     unexpected shape (a refused key or a rate limit also turns the integration off)."""
     titulo = titulo.strip()
     if len(titulo) < 2:
         raise HTTPException(status_code=422, detail="El título tiene que tener al menos 2 caracteres")
     try:
-        return servicio.mercado(db, titulo, marca, categoria, actualizar)
+        return servicio.mercado(db, titulo, marca, categoria, actualizar, usuario_id=usuario.id)
     except nc.NubimetricsError as error:
         raise _rechazo(error) from None
 
@@ -109,6 +110,9 @@ def configurar(
     db: Session = Depends(get_db),
 ) -> EstadoNubimetrics:
     """Turn the integration on or off without a deploy, and set its budgets (1-10000 requests a day, 1-1000 an
-    hour). Turning it on clears the reason it turned itself off."""
-    nubimetrics_estado.configurar(db, cambio.activo, cambio.llamadas_por_dia, cambio.llamadas_por_hora)
+    hour) and, when given, each user's new searches an hour (1-1000). Turning it on clears the reason it turned
+    itself off."""
+    nubimetrics_estado.configurar(
+        db, cambio.activo, cambio.llamadas_por_dia, cambio.llamadas_por_hora, cambio.consultas_por_usuario_hora
+    )
     return _estado(db)

@@ -82,12 +82,12 @@ def _ultimo_whatsapp(db: Session, numeros: List[str]) -> Optional[datetime]:
         return None
     # `peer_phone` is E.164 digits: a national number n is stored as 549n (mobile) or 54n, compared exactly.
     formas = sorted({forma for n in numeros for forma in (f"549{n}", f"54{n}", n)})
-    return db.scalar(
-        text("SELECT max(last_message_at) FROM whatsapp_chats WHERE NOT is_group AND peer_phone IN :formas").bindparams(
-            bindparam("formas", expanding=True)
-        ),
-        {"formas": formas},
+    # A familiar chat (whatsapp-familiar-plan) is seen only by its line's owner: never a customer's last contact.
+    sql = (
+        "SELECT max(c.last_message_at) FROM whatsapp_chats c WHERE NOT c.is_group AND c.peer_phone IN :formas"
+        " AND NOT EXISTS (SELECT 1 FROM whatsapp_familiares f WHERE f.phone_id = c.phone_id AND f.numero = c.peer_phone)"
     )
+    return db.scalar(text(sql).bindparams(bindparam("formas", expanding=True)), {"formas": formas})
 
 
 def _llamadas(db: Session, numeros: List[str]) -> Select:

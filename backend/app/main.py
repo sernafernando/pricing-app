@@ -98,6 +98,7 @@ from app.routers import (
     cliente_contacto,
     whatsapp_vinculos,
     whatsapp_bandeja,
+    whatsapp_webhook,
     nubimetrics,
     producto_specs,
     catalogo_equipos,
@@ -124,6 +125,7 @@ from app.routers import (
     tiendas_oficiales,
     marcas_visibles,
     rrhh_empleados,
+    rrhh_unificacion,
     rrhh_fichaje_mobile,
     rrhh_presentismo,
     rrhh_sanciones,
@@ -454,6 +456,7 @@ app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
+app.include_router(whatsapp_webhook.router, prefix="/api")
 app.include_router(nubimetrics.router, prefix="/api")
 app.include_router(producto_specs.router, prefix="/api")
 app.include_router(catalogo_equipos.router, prefix="/api")
@@ -479,6 +482,7 @@ app.include_router(tiendas_oficiales.router, prefix="/api")
 app.include_router(marcas_visibles.router, prefix="/api")
 app.include_router(document_templates.router, prefix="/api", tags=["document-templates"])
 app.include_router(rrhh_empleados.router, prefix="/api", tags=["rrhh"])
+app.include_router(rrhh_unificacion.router, prefix="/api", tags=["rrhh"])
 app.include_router(rrhh_presentismo.router, prefix="/api", tags=["rrhh-presentismo"])
 app.include_router(rrhh_sanciones.router, prefix="/api", tags=["rrhh-sanciones"])
 app.include_router(rrhh_vacaciones.router, prefix="/api", tags=["rrhh-vacaciones"])

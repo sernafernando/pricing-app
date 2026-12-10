@@ -33,7 +33,7 @@ Una búsqueda ya hecha se guarda 3 días: repetirla no gasta consultas.
 Si aparece **Sin datos de mercado**, debajo dice por qué:
 
 - Nubimetrics está **apagado**, porque lo apagó un administrador o porque se apagó solo.
-- Se usó el **cupo** del día o de la hora; la búsqueda sigue funcionando para lo que ya se había buscado.
+- Se usó el **cupo** del día o de la hora, o llegaste a tus **búsquedas nuevas por hora** (10 de entrada); la búsqueda sigue funcionando para lo que ya se había buscado. Repetir una búsqueda ya hecha no gasta nada.
 - Nubimetrics **no respondió** o rechazó la consulta.
 
 ## Panel de Nubimetrics (administradores)
@@ -42,6 +42,7 @@ Arriba de la búsqueda, quien tiene **Configurar Nubimetrics** ve el panel:
 
 - **Prendido / Apagado** y el botón para cambiarlo, sin deploy.
 - **Hoy** y **Esta hora**: pedidos hechos sobre el cupo. De entrada son 100 por día y 15 por hora; se cambian en **Pedidos por día** y **Pedidos por hora** y se guardan con **Guardar**.
+- **Búsquedas nuevas por usuario por hora**: cuántas búsquedas que no estaban guardadas puede hacer cada usuario en una hora (10 de entrada). Cuenta igual desde esta pantalla que desde el MCP de Pricing, así un Claude que repite búsquedas no gasta el cupo de todos.
 - **Límite informado por Nubimetrics**: si Nubimetrics rechazó un pedido diciendo su límite (por ejemplo `60/hour`), queda anotado y el cupo por hora baja solo al 80 % de ese número. Nunca lo sube.
 - Los pedidos de los **últimos 7 días**, y cuántos dieron error.
 
@@ -50,3 +51,14 @@ Nubimetrics no publica sus límites ni responde consultas, y puede cortar la cue
 > **El Claude del dueño usa la misma cuenta de Nubimetrics.** Lo que se consulte desde ahí no aparece en este panel, pero cuenta para el límite de Nubimetrics. Si se apaga solo sin que el uso de acá sea alto, puede ser por eso.
 
 Cada pedido cuenta: abrir la sesión, la consulta y cada reintento.
+
+## Desde el MCP de Pricing
+
+Con el permiso **Ver datos de mercado**, el Claude conectado al MCP de Pricing puede usar dos herramientas de solo lectura:
+
+- **mercado_buscar**: lo mismo que esta pantalla (título, marca y categoría): los modelos que más venden y sus publicaciones. Así Claude puede contestar qué vende el mercado que nosotros no.
+- **mercado_producto**: busca y se queda con los modelos que coinciden con el EAN o el modelo de un producto nuestro. Para nuestro stock, ventas y precio usa las herramientas de productos con el mismo EAN.
+
+En las dos herramientas, cada modelo dice si lo vendemos y cuál es el producto nuestro. Se compara por EAN (8 a 14 dígitos) o por modelo (al menos 4 letras o números), nunca por el título. Si no se puede leer cuáles son nuestros, la respuesta llega igual y todos los modelos dicen que no los vendemos.
+
+Usan las búsquedas guardadas primero y nunca piden actualizar. Respetan el mismo cupo, el mismo interruptor y las búsquedas nuevas por usuario por hora. Si no hay datos (apagado, sin cupo, Nubimetrics no responde), contestan **Sin datos de mercado** con el motivo y Claude sigue sin esos datos.
