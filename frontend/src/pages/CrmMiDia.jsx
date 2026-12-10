@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import api from '../services/api';
 import { motivo } from '../components/whatsappBandeja/formato';
@@ -34,6 +34,8 @@ export default function CrmMiDia() {
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState(null);
   const tope = hoy();
+  // The day on screen now: an answer that arrives after a day change belongs to the old day and is dropped.
+  const vigente = useRef(fecha);
 
   // A day after today has nothing to show and the backend refuses it: the picker never opens one.
   const elegirFecha = (valor) => {
@@ -41,25 +43,26 @@ export default function CrmMiDia() {
   };
 
   const leerDia = useCallback(
-    () => api.get(`/crm/actividad/${fecha}`).then(({ data }) => setDia(data)),
+    () => api.get(`/crm/actividad/${fecha}`).then(({ data }) => vigente.current === fecha && setDia(data)),
     [fecha],
   );
 
   useEffect(() => {
-    let vigente = true;
+    vigente.current = fecha;
+    let activa = true;
     setDia(null);
     setLista(null);
     setError(null);
     setActual(0);
     Promise.all([api.get(`/crm/actividad/${fecha}`), api.get(`/crm/actividad/${fecha}/items`)])
       .then(([d, i]) => {
-        if (!vigente) return;
+        if (!activa) return;
         setDia(d.data);
         setLista({ editable: i.data.editable, items: ordenar(i.data.items) });
       })
-      .catch((e) => vigente && setError(motivo(e, 'No se pudo leer el día.')));
+      .catch((e) => activa && setError(motivo(e, 'No se pudo leer el día.')));
     return () => {
-      vigente = false;
+      activa = false;
     };
   }, [fecha]);
 
@@ -73,8 +76,12 @@ export default function CrmMiDia() {
       try {
         ({ data } = await api.put(`/crm/actividad/${fecha}/items/${item.origen}/${item.id}`, { tipo }));
       } catch (e) {
-        setError(motivo(e, 'No se pudo clasificar.'));
+        if (vigente.current === fecha) setError(motivo(e, 'No se pudo clasificar.'));
         setGuardando(false);
+        return;
+      }
+      if (vigente.current !== fecha) {
+        setGuardando(false); // saved on its own day; the day now on screen reads its own items
         return;
       }
       const items = lista.items.map((i, n) => (n === indice ? data : i));
@@ -84,7 +91,7 @@ export default function CrmMiDia() {
         if (siguiente >= 0) setActual(siguiente);
       }
       // The class is saved; a failed re-read only leaves the counters stale.
-      await leerDia().catch(() => setError('Clasificado, pero no se pudieron actualizar los contadores.'));
+      await leerDia().catch(() => vigente.current === fecha && setError('Clasificado, pero no se pudieron actualizar los contadores.'));
       setGuardando(false);
     },
     [fecha, guardando, leerDia, lista],
@@ -145,8 +152,8 @@ export default function CrmMiDia() {
       {lista && (
         <>
           <p className={styles.ayuda}>
-            Elegí una fila (o movete con ↑ ↓) y tocá <kbd>1</kbd>…<kbd>5</kbd> para la clase, <kbd>0</kbd> si el chat no pedía
-            respuesta y <kbd>Supr</kbd> para quitarla.
+            Elegí una fila (o movete con ↑ ↓, o <kbd>j</kbd> <kbd>k</kbd>) y tocá <kbd>1</kbd>…<kbd>5</kbd> para la clase,
+            <kbd>0</kbd> si el chat no pedía respuesta y <kbd>Supr</kbd> o <kbd>⌫</kbd> para quitarla.
           </p>
           {lista.items.length === 0 ? (
             <p className={styles.vacio}>No hay llamadas ni conversaciones este día.</p>
@@ -168,7 +175,15 @@ export default function CrmMiDia() {
         </>
       )}
 
-      {dia && <CargaManual key={fecha} fecha={fecha} dia={dia} editable={Boolean(lista?.editable)} onGuardado={setDia} />}
+      {dia && (
+        <CargaManual
+          key={fecha}
+          fecha={fecha}
+          dia={dia}
+          editable={Boolean(lista?.editable)}
+          onGuardado={(guardado) => guardado.fecha === vigente.current && setDia(guardado)}
+        />
+      )}
     </div>
   );
 }

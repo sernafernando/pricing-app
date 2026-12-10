@@ -6,7 +6,7 @@ No schema or field name here contains "odoo": the P1 guard test treats such name
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -115,3 +115,11 @@ class EventoCalendarioEditar(BaseModel):
         if self.inicio is not None and self.fin is not None:
             _validar_rango(self.inicio, self.fin, bool(self.todo_el_dia))
         return self
+
+
+class RespuestaEvento(BaseModel):
+    """The person's answer to an invitation, as Odoo's attendee states."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    estado: Literal["accepted", "declined", "tentative"]

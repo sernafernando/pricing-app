@@ -49,6 +49,7 @@ const Prearmado = lazy(() => import('./pages/Prearmado'));
 const PrearmadasDisponibles = lazy(() => import('./pages/PrearmadasDisponibles'));
 const Clientes = lazy(() => import('./pages/Clientes'));
 const WhatsappNumeros = lazy(() => import('./pages/WhatsappNumeros'));
+const OdooCalendario = lazy(() => import('./pages/OdooCalendario'));
 const WhatsappEstado = lazy(() => import('./pages/WhatsappEstado'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
 const CrmMiDia = lazy(() => import('./pages/CrmMiDia'));
@@ -190,6 +191,7 @@ const protectedRoutes = [
   { path: '/crm/equipo', component: CrmEquipo, permiso: 'crm.ver_equipo' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },
+  { path: '/calendario', component: OdooCalendario, permiso: 'odoo.calendario_tareas' },
   { path: '/config-operaciones', component: ConfigOperaciones, permiso: 'envios_flex.config' },
   { path: '/rma', component: Rma, permiso: 'rma.ver' },
   { path: '/control-deposito', component: ControlDeposito, permiso: 'rma.control_deposito' },
