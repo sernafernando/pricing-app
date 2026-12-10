@@ -137,3 +137,18 @@ def test_requests_that_keep_coming_stop_after_three_rounds_and_stay_requested(si
     assert len(rondas) == 3
     assert not resultado.success
     assert resultado.error == "requests kept arriving"
+
+
+def test_a_run_past_its_deadline_starts_no_new_round_and_keeps_the_request(sistema) -> None:
+    contador = iter(range(100))  # requests keep arriving
+    rondas: list[int] = []
+    handler = OdooCumpleanosHandler(
+        pedidos=lambda db: next(contador),
+        personas=lambda db: GENTE,
+        sincronizar=lambda gente, hoy: rondas.append(1) or {"creados": 0, "borrados": 0},
+        session_factory=_sesion,
+    )
+    vencido = WorkerContext(deadline=datetime.now(UTC) - timedelta(seconds=1))
+    resultado = handler.run(vencido)
+    assert len(rondas) == 1
+    assert (resultado.success, resultado.error) == (False, "deadline")

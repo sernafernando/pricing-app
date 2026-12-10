@@ -7,19 +7,25 @@ a successful run, so the request is not lost when the daily slot already passed.
 
 from __future__ import annotations
 
+import time
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
 from app.services.odoo import cumpleanos
+from app.workers.context import WorkerContext
 from app.workers.handlers.odoo_cumpleanos import RUN_LOCK_KEY, OdooCumpleanosHandler
 from app.workers.runtime import WorkerRuntime
 
 # 15:00 in Buenos Aires: today's 03:25 slot already passed.
 AHORA = datetime(2026, 12, 10, 18, 0, tzinfo=timezone.utc)
+
+
+def _ctx() -> WorkerContext:
+    return WorkerContext(deadline=datetime.now(timezone.utc) + timedelta(seconds=60))
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +91,9 @@ def test_a_legajo_change_during_the_odoo_calls_is_not_lost(monkeypatch, pg_worke
         return {"creados": 0, "borrados": 0}
 
     handler = OdooCumpleanosHandler(personas=lambda db: [], sincronizar=sincronizar, hoy=lambda: date(2026, 12, 10))
-    runtime = WorkerRuntime(registry=[handler], direct_url=None, clock=lambda: AHORA)
+    # Real clock: the handler checks its deadline against the wall clock between rounds.
+    ahora = datetime.now(timezone.utc)
+    runtime = WorkerRuntime(registry=[handler], direct_url=None, clock=lambda: ahora)
     db = session_factory()
     try:
         cumpleanos.notificar(db)
@@ -93,7 +101,7 @@ def test_a_legajo_change_during_the_odoo_calls_is_not_lost(monkeypatch, pg_worke
     finally:
         db.close()
 
-    runtime.drain_once(AHORA)
+    runtime.drain_once(ahora)
 
     assert len(rondas) == 2  # the change during round 1 got its own round in the same pass
 
@@ -113,12 +121,44 @@ def test_a_second_worker_skips_while_another_run_holds_the_lock(monkeypatch, pg_
     )
     with pg_worker_engine.connect() as otro:
         otro.execute(text("SELECT pg_advisory_lock(:key)"), {"key": RUN_LOCK_KEY})
-        resultado = handler.run(None)
+        resultado = handler.run(_ctx())
         otro.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": RUN_LOCK_KEY})
-    assert (resultado.success, resultado.detail, rondas) == (True, {"skipped": "locked"}, [])
+    # A failure, so the runtime keeps `requested` for the next pass.
+    assert (resultado.success, resultado.detail, rondas) == (False, {"skipped": "locked"}, [])
 
-    assert handler.run(None).success  # free again: it runs and releases the lock
+    assert handler.run(_ctx()).success  # free again: it runs and releases the lock
     assert rondas == [1]
     with pg_worker_engine.connect() as otro:
         assert otro.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": RUN_LOCK_KEY}).scalar()
         otro.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": RUN_LOCK_KEY})
+
+
+@pytest.mark.postgres
+def test_the_lock_survives_odoo_calls_longer_than_the_idle_in_transaction_kill(monkeypatch, pg_worker_engine) -> None:
+    # Production sessions get `idle_in_transaction_session_timeout` on checkout (120 s); here 1 s, and Odoo takes 1.5 s.
+    def corto(dbapi_conn, record, proxy) -> None:
+        cursor = dbapi_conn.cursor()
+        cursor.execute("SET idle_in_transaction_session_timeout = '1s'")
+        cursor.close()
+
+    event.listen(pg_worker_engine, "checkout", corto)
+    try:
+        session_factory = sessionmaker(bind=pg_worker_engine, autocommit=False, autoflush=False)
+        monkeypatch.setattr("app.core.database.SessionLocal", session_factory)
+        monkeypatch.setattr(settings, "ODOO_SISTEMA_UID", 77)
+        monkeypatch.setattr(settings, "ODOO_SISTEMA_KEY", "odookey-SYS-test")
+        tomado_durante: list[bool] = []
+
+        def sincronizar(gente, hoy):
+            time.sleep(1.5)
+            with pg_worker_engine.connect() as otro:  # still held: a second worker could not take it
+                tomado_durante.append(
+                    not otro.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": RUN_LOCK_KEY}).scalar()
+                )
+            return {"creados": 0, "borrados": 0}
+
+        handler = OdooCumpleanosHandler(personas=lambda db: [], sincronizar=sincronizar, hoy=lambda: date(2026, 12, 10))
+        assert handler.run(_ctx()).success
+        assert tomado_durante == [True]
+    finally:
+        event.remove(pg_worker_engine, "checkout", corto)

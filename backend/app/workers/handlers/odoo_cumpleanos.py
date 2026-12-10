@@ -12,7 +12,7 @@ message, a name or the key.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from contextlib import contextmanager
 from typing import Any, Callable, ContextManager, Iterator, Optional, Tuple
 
@@ -38,12 +38,15 @@ RUN_LOCK_KEY = 84_217_007
 
 @contextmanager
 def _bloqueo_pg() -> Iterator[bool]:
-    """Yields whether this run got the lock. The lock's session keeps its connection until the unlock, on that same
-    connection, before it goes back to the pool. Not Postgres (SQLite unit tests): no other process to exclude."""
+    """Yields whether this run got the lock. The lock's session keeps its connection (one open transaction, so PgBouncer
+    keeps it on one server connection) until the unlock, on that same connection, before it goes back to the pool. It
+    waits through the Odoo calls, so the pool's 120 s idle-in-transaction kill is turned off for that transaction only:
+    a kill would drop the lock mid-run. Not Postgres (SQLite unit tests): no other process to exclude."""
     with database.get_background_db() as db:
         if db.get_bind().dialect.name != "postgresql":
             yield True
             return
+        db.execute(text("SET LOCAL idle_in_transaction_session_timeout = 0"))
         tomado = bool(db.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": RUN_LOCK_KEY}).scalar())
         try:
             yield tomado
@@ -84,15 +87,19 @@ class OdooCumpleanosHandler:
             return JobResult(success=True, detail={"skipped": "odoo_sistema_not_configured"})
         with self._bloqueo() as tomado:
             if not tomado:
-                # The run holding it re-checks the request counter after its Odoo calls, so nothing is lost.
+                # Reported as a failure so the runtime keeps `requested`: a request that reached the holder after its
+                # last counter check is picked up by the next pass instead of tomorrow's slot.
                 logger.info("%s: another run holds the lock, skipped", HANDLER_NAME)
-                return JobResult(success=True, detail={"skipped": "locked"})
+                return JobResult(success=False, detail={"skipped": "locked"}, error="locked")
             return self._run(ctx)
 
     def _run(self, ctx: WorkerContext) -> JobResult:
         try:
             resumen: dict[str, int] = {}
-            for _vuelta in range(MAX_VUELTAS):
+            for vuelta in range(MAX_VUELTAS):
+                if vuelta and datetime.now(UTC) >= ctx.deadline:
+                    # Out of time with requests still arriving: failing keeps `requested` for the next pass.
+                    return JobResult(success=False, detail=resumen, error="deadline")
                 # The files are read in one short session; the Odoo calls run after it is closed, so a slow Odoo
                 # never holds a pooled connection idle in a transaction. The request counter is read before the files.
                 with self._session_factory() as db:
