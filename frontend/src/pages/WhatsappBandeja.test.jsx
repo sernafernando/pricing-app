@@ -1,7 +1,7 @@
 /**
  * WhatsApp inbox (WAHA bandeja B3, artboard 01): the chat list with line tabs, search and filters with counts, and the
- * selected conversation (day rules, quotes, media cards, edited and deleted marks, ticks, older pages) with the reply
- * box disabled until sending ships. Invented numbers and names.
+ * selected conversation (day rules, quotes, media cards, edited and deleted marks, ticks, older pages) with the
+ * reply box (shown only when the user may answer; see WhatsappBandeja.redactor.test.jsx). Invented numbers and names.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -138,7 +138,7 @@ describe('WhatsappBandeja', () => {
     expect(screen.queryByRole('button', { name: /Míos/ })).not.toBeInTheDocument();
   });
 
-  it('opens a conversation with day rules, quotes, media, edited, deleted and ticks; reply box disabled', async () => {
+  it('opens a conversation with day rules, quotes, media, edited, deleted and ticks; no reply box without permission', async () => {
     const user = userEvent.setup();
     render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     expect(await screen.findByText('Elegí un chat para ver la conversación')).toBeInTheDocument();
@@ -161,9 +161,9 @@ describe('WhatsappBandeja', () => {
     await user.click(within(conv).getByRole('button', { name: 'Copiar enlace https://tienda.test/f/12' }));
     expect(escribir).toHaveBeenCalledWith('https://tienda.test/f/12');
     expect(await within(conv).findByRole('button', { name: 'Enlace copiado' })).toBeInTheDocument();
-    expect(within(conv).getByRole('textbox', { name: 'Responder' })).toBeDisabled();
-    expect(within(conv).getByRole('button', { name: 'Enviar' })).toBeDisabled();
-    expect(within(conv).getByText(/se habilita en la próxima entrega/)).toBeInTheDocument();
+    // No `puede_responder` in the chat detail: the reply box gives way to a note (reply box: .redactor.test.jsx).
+    expect(within(conv).queryByRole('textbox', { name: 'Responder' })).not.toBeInTheDocument();
+    expect(within(conv).getByText('No podés responder desde esta línea.')).toBeInTheDocument();
   });
 
   it('brings older messages before the first one', async () => {
@@ -205,6 +205,33 @@ describe('WhatsappBandeja', () => {
     expect(screen.queryByText('Elegí un chat para ver la conversación')).toBeNull();
     // Back to the list and reloading does not open it again.
     expect(screen.getByLabelText('ubicacion')).not.toHaveTextContent('chat=');
+  });
+
+  // Inicio → Mis pendientes links its count to the inbox already filtered (`/whatsapp?filtro=sin_responder`).
+  it('starts on the filter the link names, drops it from the address, and ignores an unknown one', async () => {
+    function Ubicacion() {
+      return <output aria-label="ubicacion">{useLocation().search}</output>;
+    }
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/whatsapp?filtro=sin_responder']}>
+        <WhatsappBandeja />
+        <Ubicacion />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ });
+    expect(pedidosLista()).toEqual([{ limit: 50, offset: 0, filtro: 'sin_responder' }]);
+    expect(screen.getByRole('button', { name: /Sin responder/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('ubicacion')).not.toHaveTextContent('filtro=');
+    unmount();
+
+    api.get.mockClear();
+    render(
+      <MemoryRouter initialEntries={['/whatsapp?filtro=cualquiera']}>
+        <WhatsappBandeja />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('button', { name: /Electricidad Quiroga SRL/ });
+    expect(pedidosLista()[0].filtro).toBeUndefined();
   });
 
   it("a linked chat the user may not read says so, like any chat that cannot be opened", async () => {

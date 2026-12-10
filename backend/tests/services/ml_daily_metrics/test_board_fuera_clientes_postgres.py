@@ -345,6 +345,34 @@ class TestClientes:
         monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [])
         assert ranking() == rows
 
+    def test_a_seller_whose_pm_brands_exclude_the_brand_still_ranks_his_own_lines_of_it(self, conn, db, monkeypatch):
+        """Por fuera is never narrowed by the PM brands (owner L-new2 09/12, metricas-vendedor-scope): a seller whose
+        PM scope is MarcaUno only still ranks his own MarcaDos lines; the seller scope still drops the other seller's."""
+        _seed(db)
+        # Vendedor Uno sold a book (MarcaDos) to customer B; Vendedor Dos sold customer A two (one returned).
+        _doc(db, date(2026, 9, 5), "2210", [_libro("2000", "1500")], cliente="CLIENTE B", cliente_codigo="200")
+        db.execute(
+            text(
+                "INSERT INTO tb_salesman (comp_id, sm_id, sm_name)"
+                " VALUES (1, 31, 'Vendedor Uno Ejemplo'), (1, 32, 'Vendedor Dos Ejemplo')"
+            )
+        )
+        db.flush()
+        # His PM brands: MarcaUno only (the (marca, categoría) pairs `_scope_pairs` resolves, upper-cased).
+        monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [("MARCAUNO", "CAT")])
+        permisos = PERMISOS - {"ventas_fuera.ver_todos_vendedores"}
+        uno = _client(conn, monkeypatch, permisos)
+        uno.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=7, es_superadmin=False, activo=True, sm_id=31, _permisos_cache=set(permisos)
+        )
+
+        rows = _by_code(_get(uno, CLIENTES, marcas="MarcaDos", **SEPTIEMBRE))
+        assert set(rows) == {"200"}
+        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"], rows["200"]["vendedores"]) == (1, 2000.0, [UNO])
+        assert rows["200"]["top_marcas"] == ["MarcaDos"]
+        compras = _get(uno, COMPRAS, cliente="c:200", marcas="MarcaDos", **SEPTIEMBRE)["compras"]
+        assert [(c["fecha"], c["vendedor"]) for c in compras] == [("2026-09-05", UNO)]
+
     def test_fuera_permission_and_canal(self, conn, db, monkeypatch, client):
         _seed(db)
         assert _client(conn, monkeypatch, NO_FUERA).get(CLIENTES, params=SEPTIEMBRE).status_code == 403

@@ -90,6 +90,7 @@ import { canViewProductPrices, pricePermissions } from '../components/pricing/pr
 import useInlinePriceEdit from '../components/publicacionesMl/useInlinePriceEdit';
 import ModalTesla, { ModalFooterButtons } from '../components/ModalTesla';
 import PricingModalTesla from '../components/PricingModalTesla';
+import MercadoModal from '../components/mercado/MercadoModal';
 import { buildColumns, defaultColumnVisibility } from '../components/publicacionesMl/columns';
 import { layoutView, useLayoutStore } from '../hooks/useColumnLayout';
 import usePresets from '../components/publicacionesMl/presets/usePresets';
@@ -767,6 +768,9 @@ export default function PublicacionesML() {
   // Productos' Auto-recalcular cuotas (S12f2), where a price can be written: button and Alt+R, as in Productos.
   const autoRecalc = useRecalcularCuotasAuto();
   const [pricingProduct, setPricingProduct] = useState(null);
+  // Nubimetrics' market of a row's product (PR4): `{ itemId, producto }` while its modal is open.
+  const canSeeMarket = tienePermiso('nubimetrics.ver');
+  const [marketProduct, setMarketProduct] = useState(null);
   const priceEdit = useMemo(
     () => ({ permissions: priceWritePermissions, onSave: priceEditor.save, onToggle: priceEditor.editToggle, saving: priceEditor.saving }),
     [priceWritePermissions, priceEditor.save, priceEditor.editToggle, priceEditor.saving],
@@ -805,6 +809,7 @@ export default function PublicacionesML() {
         onCalculatePrice: canCalculatePrice ? setPricingProduct : null,
         priceOffsets: listOffsets,
         tnCardPercent,
+        onOpenMarket: canSeeMarket ? setMarketProduct : null,
       }),
     [
       eventsEnabled,
@@ -825,6 +830,7 @@ export default function PublicacionesML() {
       canCalculatePrice,
       listOffsets,
       tnCardPercent,
+      canSeeMarket,
     ],
   );
 
@@ -1287,6 +1293,14 @@ export default function PublicacionesML() {
         >
           <p>{priceEditor.warning}</p>
         </ModalTesla>
+      )}
+      {marketProduct && (
+        <MercadoModal
+          itemId={marketProduct.itemId}
+          producto={marketProduct.producto}
+          leerMaestro={tienePermiso('productos.ver')}
+          onClose={() => setMarketProduct(null)}
+        />
       )}
       <PricingModalTesla
         isOpen={Boolean(pricingProduct)}
