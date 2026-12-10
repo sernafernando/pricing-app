@@ -848,7 +848,7 @@ ASISTENTES_DE_COLEGA = [
 
 class TestQuienEdita:
     """Owner 10/12: the organizer chooses whether attendees may edit (`invitados_editan`, Odoo `pricing_edicion`);
-    only the organizer deletes or changes that choice. Odoo enforces it too (pricing_bridge_links)."""
+    only the organizer deletes or changes that choice. Enforced by Pricing's API; Odoo keeps its native rules."""
 
     @pytest.fixture
     def de_colega(self, odoo: FakeOdoo) -> Callable[[Optional[str]], FakeOdoo]:
@@ -916,6 +916,20 @@ class TestQuienEdita:
         odoo = de_colega("invitados")
 
         cambio = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados_editan": False})
+        borrado = _llamar(client, "DELETE", yo, "/eventos/7")
+
+        for respuesta in (cambio, borrado):
+            assert respuesta.status_code == 403
+            assert "organizador" in respuesta.json()["error"]["message"]
+        assert odoo.de("calendar.event", "write") == [] and odoo.de("calendar.event", "unlink") == []
+
+    def test_an_attendee_allowed_to_edit_cannot_resend_the_choice_or_delete(
+        self, client, yo, colega, de_colega
+    ) -> None:
+        # even re-sending the value the event already has is the organizer's alone
+        odoo = de_colega("invitados")
+
+        cambio = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados_editan": True})
         borrado = _llamar(client, "DELETE", yo, "/eventos/7")
 
         for respuesta in (cambio, borrado):
