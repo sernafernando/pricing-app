@@ -5,7 +5,8 @@
  * and STOCK as three separate figures, never summed. Vínculo, Tienda, Última
  * actividad and Último evento start hidden (the picker brings them back).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
 import { render, screen } from '@testing-library/react';
 import { COLUMN_GROUPS } from '../metricasMl/metricasMlColumns';
 import { DEFAULT_DIRECTION } from '../../hooks/usePublicacionesMLFilters';
@@ -300,5 +301,31 @@ describe('default visibility', () => {
   it('keeps only the user’s own picks apart from the defaults', () => {
     const defaults = defaultColumnVisibility();
     expect(columnChoicesOver({ ...defaults, tienda: true, stock_full: false }, defaults)).toEqual({ tienda: true, stock_full: false });
+  });
+});
+
+describe('Mercado (Nubimetrics, PR4)', () => {
+  const ITEM = { item_id: 'MLA1', link: { producto_item_id: 4101, codigo: 'ARCHER-AX55', descripcion: 'Router Archer AX55', marca: 'TP-LINK' } };
+
+  it("adds a Mercado button last, only for who sees market data, that opens the row's product", async () => {
+    expect(keys({})).not.toContain('mercado');
+    const onOpenMarket = vi.fn();
+    expect(keys({ onOpenMarket }).at(-1)).toBe('mercado');
+    render(<>{byKey({ onOpenMarket }).mercado.render(ITEM)}</>);
+    await userEvent.click(screen.getByRole('button', { name: 'Ver el mercado de Router Archer AX55' }));
+    expect(onOpenMarket).toHaveBeenCalledWith({
+      itemId: 4101,
+      producto: { ean: 'ARCHER-AX55', nombre: 'Router Archer AX55', marca: 'TP-LINK' },
+    });
+  });
+
+  it('a publication without a product has no button; a product row of the Producto view has one', async () => {
+    const onOpenMarket = vi.fn();
+    const mercado = byKey({ onOpenMarket }).mercado;
+    const { container } = render(<>{mercado.render({ item_id: 'MLA2', link: { producto_item_id: null } })}</>);
+    expect(container).toBeEmptyDOMElement();
+    render(<>{mercado.renderProduct(4102)}</>);
+    await userEvent.click(screen.getByRole('button', { name: 'Ver el mercado del producto 4102' }));
+    expect(onOpenMarket).toHaveBeenCalledWith({ itemId: 4102, producto: {} });
   });
 });
