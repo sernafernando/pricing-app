@@ -51,6 +51,7 @@ const Clientes = lazy(() => import('./pages/Clientes'));
 const WhatsappNumeros = lazy(() => import('./pages/WhatsappNumeros'));
 const WhatsappEstado = lazy(() => import('./pages/WhatsappEstado'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
+const CrmMiDia = lazy(() => import('./pages/CrmMiDia'));
 const Mercado = lazy(() => import('./pages/Mercado'));
 const TurboRouting = lazy(() => import('./pages/TurboRouting'));
 const CuentasCorrientes = lazy(() => import('./pages/CuentasCorrientes'));
@@ -183,6 +184,8 @@ const protectedRoutes = [
   { path: '/mercado', component: Mercado, permiso: 'nubimetrics.ver' },
   { path: '/whatsapp/numeros', component: WhatsappNumeros, permisos: ['whatsapp.vincular', 'whatsapp.config'] },
   { path: '/whatsapp/estado', component: WhatsappEstado, permiso: 'whatsapp.config' },
+  // CRM D4a: the seller's calls and WhatsApp conversations of the day, to classify, and the manual counters.
+  { path: '/crm/mi-dia', component: CrmMiDia, permiso: 'crm.cargar_actividad' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },
   { path: '/config-operaciones', component: ConfigOperaciones, permiso: 'envios_flex.config' },
