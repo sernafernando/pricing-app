@@ -178,6 +178,11 @@ describe('WhatsappNumeros — Líneas', () => {
     await user.click(within(lista).getByRole('button', { name: 'Adoptar •••• 0101' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/whatsapp/lineas/4/familiares/31/adoptar', {}));
     await user.click(within(lista).getByRole('button', { name: 'Liberar •••• 0102' }));
+    // Releasing re-exposes the chat: it asks first, like the chat panel.
+    const modal = await dialogo('Liberar •••• 0102');
+    expect(within(modal).getByText(/vuelve a ser un chat común/)).toBeInTheDocument();
+    expect(api.delete).not.toHaveBeenCalled();
+    await user.click(within(modal).getByRole('button', { name: 'Liberar' }));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/whatsapp/lineas/4/familiares/32'));
   });
 
@@ -225,7 +230,52 @@ describe('WhatsappNumeros — Líneas', () => {
     const lista = await within(agus).findByRole('list', { name: 'Familiares de Agus' });
     expect(within(lista).getByText('+5491155550101')).toBeInTheDocument();
     await user.click(within(lista).getByRole('button', { name: 'Quitar +5491155550101' }));
+    const modal = await dialogo('Quitar +5491155550101');
+    expect(within(modal).getByText(/administradores y quien te cubra por vacaciones/)).toBeInTheDocument();
+    expect(api.delete).not.toHaveBeenCalled();
+    await user.click(within(modal).getByRole('button', { name: 'Quitar' }));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/whatsapp/lineas/4/familiares/31'));
+  });
+
+  it('cancelling Quitar keeps the familiar number', async () => {
+    familiares = { total: 1, items: [{ id: 31, numero: '5491155550101', ultimos4: '0101', cargado_por: null, creado_en: '2026-12-09T12:00:00Z' }] };
+    const user = await abrirLineas();
+    const agus = await tarjeta('Agus');
+    await user.click(within(agus).getByRole('button', { name: 'Ver familiares (3)' }));
+    const lista = await within(agus).findByRole('list', { name: 'Familiares de Agus' });
+    await user.click(within(lista).getByRole('button', { name: 'Quitar +5491155550101' }));
+    await user.click(within(await dialogo('Quitar +5491155550101')).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Quitar +5491155550101' })).not.toBeInTheDocument());
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+
+  it('a failed list read says why', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/whatsapp/numeros-para-vincular') return Promise.resolve({ data: { items: [], total: 0, conteos: {} } });
+      if (url === '/whatsapp/internos') return Promise.resolve({ data: [] });
+      if (url === '/whatsapp/lineas') return Promise.resolve({ data: lineas });
+      if (url === '/whatsapp/lineas/duenios-posibles') return Promise.reject(falla(503, { detail: 'Usuarios no disponibles' }));
+      if (url === '/whatsapp/lineas/4/familiares') return Promise.reject(falla(403, { detail: 'Solo el dueño o configuración' }));
+      return Promise.reject(new Error(url));
+    });
+    const user = await abrirLineas();
+    expect(await screen.findByText('No se pudieron leer los posibles dueños: Usuarios no disponibles')).toBeInTheDocument();
+    const agus = await tarjeta('Agus');
+    await user.click(within(agus).getByRole('button', { name: 'Ver familiares (3)' }));
+    expect(await within(agus).findByText('Solo el dueño o configuración')).toBeInTheDocument();
+  });
+
+  it('a failed lines read says why', async () => {
+    lineas = undefined;
+    api.get.mockImplementation((url) => {
+      if (url === '/whatsapp/numeros-para-vincular') return Promise.resolve({ data: { items: [], total: 0, conteos: {} } });
+      if (url === '/whatsapp/internos') return Promise.resolve({ data: [] });
+      if (url === '/whatsapp/lineas') return Promise.reject(falla(500, { detail: 'Base no disponible' }));
+      if (url === '/whatsapp/lineas/duenios-posibles') return Promise.resolve({ data: DUENOS });
+      return Promise.reject(new Error(url));
+    });
+    await abrirLineas();
+    expect(await screen.findByText('Base no disponible')).toBeInTheDocument();
   });
 
   it('activating a line with no familiar numbers asks first', async () => {

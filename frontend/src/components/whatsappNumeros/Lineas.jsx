@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import api from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
+import { motivo } from '../whatsappBandeja/formato';
 import styles from './Lineas.module.css';
 
 const FECHA = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' });
@@ -31,6 +32,8 @@ function resumenPrecarga(label, data) {
 function Familiares({ linea, esDuenio, version, guardar, ocupado }) {
   const [datos, setDatos] = useState(null);
   const [error, setError] = useState(null);
+  // Quitar and Liberar re-expose a familiar chat to whoever reads the line: they ask first, like the chat panel.
+  const [pregunta, setPregunta] = useState(null);
   useEffect(() => {
     let vigente = true;
     api
@@ -40,7 +43,7 @@ function Familiares({ linea, esDuenio, version, guardar, ocupado }) {
         setDatos(data);
         setError(null);
       })
-      .catch(() => vigente && setError('No se pudo leer la lista.'));
+      .catch((e) => vigente && setError(motivo(e, 'No se pudo leer la lista.')));
     return () => {
       vigente = false;
     };
@@ -49,56 +52,89 @@ function Familiares({ linea, esDuenio, version, guardar, ocupado }) {
   if (error) return <p className={styles.nota}>{error}</p>;
   if (!datos) return <p className={styles.nota}>Cargando…</p>;
   if (datos.items.length === 0) return <p className={styles.nota}>No hay familiares cargados.</p>;
+  const confirmar = () => {
+    const { f, mensaje } = pregunta;
+    setPregunta(null);
+    guardar(() => api.delete(`/whatsapp/lineas/${linea.phone_id}/familiares/${f.id}`), mensaje);
+  };
   return (
-    <ul className={styles.familiares} aria-label={`Familiares de ${linea.label}`}>
-      {datos.items.map((f) => {
-        const numero = f.numero ? `+${f.numero}` : `•••• ${f.ultimos4}`;
-        return (
-          <li key={f.id}>
-            <span className={styles.numero}>{numero}</span>
-            <span className={styles.nota}>
-              {[f.cargado_por?.nombre, f.creado_en && FECHA.format(new Date(f.creado_en))].filter(Boolean).join(' · ')}
-            </span>
-            {f.heredado && <span className={styles.nota}>Heredado: oculto para todos hasta que el dueño lo revise</span>}
-            {f.heredado && esDuenio && (
-              <>
-                <button
-                  type="button"
-                  className="btn-tesla outline-subtle-primary sm"
-                  aria-label={`Adoptar ${numero}`}
-                  disabled={ocupado}
-                  onClick={() =>
-                    guardar(() => api.post(`/whatsapp/lineas/${linea.phone_id}/familiares/${f.id}/adoptar`, {}), `${numero}: ahora es tu familiar`)
-                  }
-                >
-                  Adoptar
-                </button>
+    <>
+      <ul className={styles.familiares} aria-label={`Familiares de ${linea.label}`}>
+        {datos.items.map((f) => {
+          const numero = f.numero ? `+${f.numero}` : `•••• ${f.ultimos4}`;
+          return (
+            <li key={f.id}>
+              <span className={styles.numero}>{numero}</span>
+              <span className={styles.nota}>
+                {[f.cargado_por?.nombre, f.creado_en && FECHA.format(new Date(f.creado_en))].filter(Boolean).join(' · ')}
+              </span>
+              {f.heredado && <span className={styles.nota}>Heredado: oculto para todos hasta que el dueño lo revise</span>}
+              {f.heredado && esDuenio && (
+                <>
+                  <button
+                    type="button"
+                    className="btn-tesla outline-subtle-primary sm"
+                    aria-label={`Adoptar ${numero}`}
+                    disabled={ocupado}
+                    onClick={() =>
+                      guardar(() => api.post(`/whatsapp/lineas/${linea.phone_id}/familiares/${f.id}/adoptar`, {}), `${numero}: ahora es tu familiar`)
+                    }
+                  >
+                    Adoptar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-tesla ghost sm"
+                    aria-label={`Liberar ${numero}`}
+                    disabled={ocupado}
+                    onClick={() =>
+                      setPregunta({
+                        f,
+                        titulo: `Liberar ${numero}`,
+                        boton: 'Liberar',
+                        texto: 'El chat vuelve a ser un chat común: quien lea esta línea va a poder verlo otra vez (administradores y quien te cubra por vacaciones).',
+                        mensaje: `${numero}: vuelve a ser un chat común`,
+                      })
+                    }
+                  >
+                    Liberar
+                  </button>
+                </>
+              )}
+              {f.numero && !f.heredado && (
                 <button
                   type="button"
                   className="btn-tesla ghost sm"
-                  aria-label={`Liberar ${numero}`}
+                  aria-label={`Quitar ${numero}`}
                   disabled={ocupado}
-                  onClick={() => guardar(() => api.delete(`/whatsapp/lineas/${linea.phone_id}/familiares/${f.id}`), `${numero}: vuelve a ser un chat común`)}
+                  onClick={() =>
+                    setPregunta({
+                      f,
+                      titulo: `Quitar ${numero}`,
+                      boton: 'Quitar',
+                      texto: 'Quien lea esta línea va a poder ver ese chat otra vez: administradores y quien te cubra por vacaciones.',
+                      mensaje: `${numero} ya no es familiar`,
+                    })
+                  }
                 >
-                  Liberar
+                  Quitar
                 </button>
-              </>
-            )}
-            {f.numero && !f.heredado && (
-              <button
-                type="button"
-                className="btn-tesla ghost sm"
-                aria-label={`Quitar ${numero}`}
-                disabled={ocupado}
-                onClick={() => guardar(() => api.delete(`/whatsapp/lineas/${linea.phone_id}/familiares/${f.id}`), `${numero} ya no es familiar`)}
-              >
-                Quitar
-              </button>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <ModalTesla
+        isOpen={pregunta !== null}
+        onClose={() => setPregunta(null)}
+        title={pregunta?.titulo ?? ''}
+        size="sm"
+        closeOnOverlay={false}
+        footer={<ModalFooterButtons onCancel={() => setPregunta(null)} onConfirm={confirmar} confirmText={pregunta?.boton ?? ''} />}
+      >
+        <p className={styles.nota}>{pregunta?.texto}</p>
+      </ModalTesla>
+    </>
   );
 }
 
@@ -268,6 +304,7 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
 export default function Lineas({ guardar, version, ocupado }) {
   const [lineas, setLineas] = useState(null);
   const [duenios, setDuenios] = useState([]);
+  const [errorDuenios, setErrorDuenios] = useState(null);
   const [error, setError] = useState(null);
   const [nueva, setNueva] = useState(null); // {session, label, owner}
   const [preguntaActivar, setPreguntaActivar] = useState(null); // {linea, detalle}
@@ -277,7 +314,7 @@ export default function Lineas({ guardar, version, ocupado }) {
     api
       .get('/whatsapp/lineas')
       .then(({ data }) => vigente && setLineas(data))
-      .catch(() => vigente && setError('No se pudieron leer las líneas.'));
+      .catch((e) => vigente && setError(motivo(e, 'No se pudieron leer las líneas.')));
     return () => {
       vigente = false;
     };
@@ -287,7 +324,11 @@ export default function Lineas({ guardar, version, ocupado }) {
     api
       .get('/whatsapp/lineas/duenios-posibles')
       .then(({ data }) => vigente && setDuenios(data))
-      .catch(() => vigente && setDuenios([]));
+      .catch((e) => {
+        if (!vigente) return;
+        setDuenios([]);
+        setErrorDuenios(`No se pudieron leer los posibles dueños: ${motivo(e, 'probá de nuevo más tarde.')}`);
+      });
     return () => {
       vigente = false;
     };
@@ -316,6 +357,7 @@ export default function Lineas({ guardar, version, ocupado }) {
         </button>
       </div>
       {error && <p className={styles.nota}>{error}</p>}
+      {errorDuenios && <p className={styles.nota}>{errorDuenios}</p>}
       {!lineas && !error && <p className={styles.nota}>Cargando…</p>}
       {lineas?.map((l) => (
         <Linea
