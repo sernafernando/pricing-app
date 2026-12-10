@@ -5,9 +5,13 @@ import { costoSiArs } from '../../utils/tiendaGremio';
 import { getMarkupColor } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
 
+/** Whether Sugerido is shown in dollars: its toggle is on and there is a dollar of the day to convert with. */
+export const sugeridoEnUsd = ({ vistaModoPrecioSugeridoUSD, dolarVenta }) => Boolean(vistaModoPrecioSugeridoUSD && dolarVenta);
+
 /** The Sugerido amount in the currency of its toggle: dollars at the page's dollar, as Gremio shows them, or pesos.
- * Without a dollar it stays in pesos. */
+ * Without a dollar it stays in pesos; a missing amount is a dash, never "U$S 0,00". */
 export function montoSugerido(valor, { vistaModoPrecioSugeridoUSD, dolarVenta }) {
+  if (valor == null) return '—';
   if (vistaModoPrecioSugeridoUSD && dolarVenta) {
     return `U$S ${(valor / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }

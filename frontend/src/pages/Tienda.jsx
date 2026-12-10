@@ -25,7 +25,7 @@ import SearchInput from '../components/SearchInput';
 import {
   DescripcionCell, CostoListaCell, CostoSiListaCell, ClasicaCell, WebTarjetaCell, CuotaCell,
 } from '../components/tienda/TiendaCells';
-import { SugeridoCell } from '../components/tienda/SugeridoCell';
+import { SugeridoCell, sugeridoEnUsd } from '../components/tienda/SugeridoCell';
 import { GremioCell } from '../components/tienda/GremioCell';
 import { WebTransfCell } from '../components/tienda/WebTransfCell';
 import { AccionesCell } from '../components/tienda/AccionesCell';
@@ -42,7 +42,7 @@ import { SwitchChip } from '../components/kit';
 import TiendaKpiStrip from '../components/tienda/TiendaKpiStrip';
 import { kpisTienda } from '../components/tienda/tiendaKpis';
 import toolbarStyles from '../components/tienda/TiendaToolbar.module.css';
-import { Keyboard, Package, PackageCheck, Settings, SlidersHorizontal } from 'lucide-react';
+import { DollarSign, Keyboard, Package, PackageCheck, Settings, SlidersHorizontal } from 'lucide-react';
 import { INGRESO_DIAS_DEFAULT, opcionesIngresoDias } from '../components/exportFilterParams';
 import { createPortal } from 'react-dom';
 import useIsPhone from '../hooks/useIsPhone';
@@ -787,7 +787,7 @@ export default function Tienda() {
         className="filter-button"
         onClick={() => setVistaModoPrecioSugeridoUSD(!vistaModoPrecioSugeridoUSD)}
       >
-        {vistaModoPrecioSugeridoUSD ? '💵 Sugerido USD' : '💰 Sugerido ARS'}
+        <DollarSign size={14} aria-hidden="true" /> {vistaModoPrecioSugeridoUSD ? 'Sugerido USD' : 'Sugerido ARS'}
       </button>
 
       {/* Auto-recalcular */}
@@ -1825,7 +1825,7 @@ export default function Tienda() {
                   {!vistaModoCuotas ? (
                     <>
                       <th onClick={(e) => handleOrdenar('precio_sugerido', e)}>
-                        Precio Sugerido {vistaModoPrecioSugeridoUSD ? 'USD' : 'ARS'} {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
+                        Precio Sugerido {sugeridoEnUsd({ vistaModoPrecioSugeridoUSD, dolarVenta }) ? 'USD' : 'ARS'} {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
                       </th>
                       <th onClick={(e) => handleOrdenar('precio_gremio', e)}>
                         Precio Gremio {vistaModoPrecioGremioUSD ? 'USD' : 'ARS'} {getIconoOrden('precio_gremio')} {getNumeroOrden('precio_gremio') && <span>{getNumeroOrden('precio_gremio')}</span>}

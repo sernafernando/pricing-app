@@ -64,6 +64,27 @@ describe('Tienda: Precio Sugerido in USD (D3e)', () => {
     expect(screen.queryByText(/U\$S/)).not.toBeInTheDocument();
   });
 
+  it('without a dollar the column and the cards keep saying ARS, as their amounts are in pesos', () => {
+    expect(columna(ctxCon({ dolarVenta: null })).header).toBe('Precio Sugerido ARS');
+    render(
+      <TiendaTarjetas
+        productos={[PRODUCTO]}
+        ctx={ctxCon({ dolarVenta: null })}
+        visibles={new Set(['precio_sugerido'])}
+        onAbrirFila={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Sugerido')).toBeInTheDocument();
+    expect(screen.queryByText('Sugerido USD')).not.toBeInTheDocument();
+  });
+
+  it('a missing price with IVA shows a dash, never U$S 0,00', () => {
+    render(<SugeridoCell p={{ ...PRODUCTO, precio_sugerido_con_iva: null }} ctx={ctxCon()} />);
+    expect(screen.getByText('U$S 100,00')).toBeInTheDocument();
+    expect(screen.queryByText(/U\$S 0,00/)).not.toBeInTheDocument();
+    expect(screen.getByText(/—/)).toBeInTheDocument();
+  });
+
   it('stays in pesos with the toggle off', () => {
     render(<SugeridoCell p={PRODUCTO} ctx={ctxCon({ vistaModoPrecioSugeridoUSD: false })} />);
     expect(screen.getByText('$ 100.000,00')).toBeInTheDocument();

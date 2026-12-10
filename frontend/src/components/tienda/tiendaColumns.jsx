@@ -6,7 +6,7 @@
 import {
   DescripcionCell, CostoListaCell, CostoSiListaCell, ClasicaCell, WebTarjetaCell, CuotaCell,
 } from './TiendaCells';
-import { SugeridoCell } from './SugeridoCell';
+import { SugeridoCell, sugeridoEnUsd } from './SugeridoCell';
 import { GremioCell } from './GremioCell';
 import { WebTransfCell } from './WebTransfCell';
 import { StockConOc } from '../StockOcChip';
@@ -42,7 +42,7 @@ export function columnasNavegablesDe(columnasVisibles) {
 export function buildTiendaColumns(ctx) {
   const {
     productos, productosSeleccionados, seleccionarTodos, toggleSeleccion,
-    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, vistaModoPrecioSugeridoUSD, navegacion, densa, puedeVerCostos,
+    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, navegacion, densa, puedeVerCostos,
   } = ctx;
 
   // A navigable cell carries its keyboard column, and the active one says so (Tienda.css paints its cell and row).
@@ -106,7 +106,7 @@ export function buildTiendaColumns(ctx) {
     { ...price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110), sortable: puedeVerCostos !== false },
     price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
     price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} ctx={ctx} />, 140),
-    price('precio_sugerido', `Precio Sugerido ${vistaModoPrecioSugeridoUSD ? 'USD' : 'ARS'}`, 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
+    price('precio_sugerido', `Precio Sugerido ${sugeridoEnUsd(ctx) ? 'USD' : 'ARS'}`, 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
     price('precio_gremio', `Precio Gremio ${vistaModoPrecioGremioUSD ? 'USD' : 'ARS'}`, 'Lista', (p) => <GremioCell p={p} ctx={ctx} />, 160),
     price('web_transf', 'Web Transf.', 'Web', (p) => <WebTransfCell p={p} ctx={ctx} />, 160),
     // Same gate as today's table: without the permission the column does not exist (nor is it in the picker).

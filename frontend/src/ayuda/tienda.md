@@ -12,7 +12,7 @@ Sirve para gestionar los productos de la tienda propia: precios gremio, precios 
 
 Arriba hay dos pestañas: **📦 Productos** y, si tenés permiso, **⚙️ Setup Markups**.
 
-En **Productos** ves las tarjetas de estadísticas y el buscador **Buscar productos...**. Debajo está la barra de filtros (Stock, Precio, Marcas, Subcategorías, PM, Auditoría, Avanzados) y los botones **Limpiar**, **📊 Cuotas/Normal**, **💵 Gremio USD/💰 Gremio ARS**, **💵 Sugerido USD/💰 Sugerido ARS**, **Auto-recalcular**, **Exportar**, **Calcular Web Transf.** y **Resetear Precios Gremio** (este último si tenés permiso).
+En **Productos** ves las tarjetas de estadísticas y el buscador **Buscar productos...**. Debajo está la barra de filtros (Stock, Precio, Marcas, Subcategorías, PM, Auditoría, Avanzados) y los botones **Limpiar**, **📊 Cuotas/Normal**, **💵 Gremio USD/💰 Gremio ARS**, **Sugerido ARS/USD**, **Auto-recalcular**, **Exportar**, **Calcular Web Transf.** y **Resetear Precios Gremio** (este último si tenés permiso).
 
 La lista se actualiza cuando terminás de escribir en el buscador y siempre muestra el resultado de la última búsqueda. Un link de Tienda con una búsqueda abre directamente filtrado. Abajo, la paginación muestra el rango de la página (por ejemplo **Página 2 (51 - 100 de 120)**); cambiar marcas o subcategorías vuelve a la página 1.
 
@@ -58,7 +58,7 @@ En **⚙️ Setup Markups** tampoco aparece una marca sin stock, salvo que ya te
 
 En **Markups por marca** se puede poner el mismo **Markup Gremio** a varias marcas juntas: tildá las marcas (o usá **Seleccionar filtradas** para las de la búsqueda actual, o **Seleccionar todas**), escribí el % y tocá **Aplicar a N marcas**. La app pide confirmar diciendo cuántas marcas cambian. La selección se mantiene aunque cambies la búsqueda. Solo cambia el Markup Gremio: el Sugerido de cada marca queda como estaba.
 
-**Sugerido en dólares.** El botón **💰 Sugerido ARS** pasa la columna **Precio Sugerido** a dólares (**💵 Sugerido USD**), igual que **Gremio ARS/USD** con el Gremio y con el mismo dólar (el de venta del día): el precio sin IVA y con IVA se ven como **U$S 40,47**. Los dos botones son independientes. Si no hay dólar del día, el Sugerido sigue en pesos. El markup no cambia. En las tarjetas del celular el precio dice **Sugerido USD**, y en el panel de la fila se ve también en la otra moneda.
+**Sugerido en dólares.** El botón **Sugerido ARS** pasa la columna **Precio Sugerido** a dólares (**Sugerido USD**), igual que **Gremio ARS/USD** con el Gremio y con el mismo dólar (el de venta del día): el precio sin IVA y con IVA se ven como **U$S 40,47**. Los dos botones son independientes. Si no hay dólar del día, el Sugerido sigue en pesos y la columna dice **ARS**. El markup no cambia. En las tarjetas del celular el precio dice **Sugerido USD**, y en el panel de la fila se ve también en la otra moneda.
 
 Columnas principales: código, descripción, marca, stock, costo, precio sugerido y precio gremio (cada uno en ARS o USD según su botón), cuotas y web/transferencia. En vista cuotas se muestran las cuotas.
 

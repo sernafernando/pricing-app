@@ -10,6 +10,7 @@ import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { getMarkupColor, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
 import styles from './TiendaTarjetas.module.css';
 import StockOcChip from '../StockOcChip';
+import { sugeridoEnUsd } from './SugeridoCell';
 
 /** A price as the card shows it: the main value, its markup (`decimales` digits), its c/ SO and the manual mark. */
 const precio = (monto, markup, decimales, extra = {}) => ({ monto, markup, decimales, ...extra });
@@ -33,11 +34,11 @@ const PRECIOS = [
   {
     key: 'precio_sugerido',
     label: 'Sugerido',
-    leer: (p, { vistaModoPrecioSugeridoUSD, dolarVenta }) => {
+    leer: (p, ctx) => {
       if (!p.precio_sugerido_sin_iva) return precio('—', null, 1);
       // In dollars, the same format as Gremio's: "U$S 171,31".
-      const monto = vistaModoPrecioSugeridoUSD && dolarVenta
-        ? `U$S${formatMoney(p.precio_sugerido_sin_iva / dolarVenta).slice(1)}`
+      const monto = sugeridoEnUsd(ctx)
+        ? `U$S${formatMoney(p.precio_sugerido_sin_iva / ctx.dolarVenta).slice(1)}`
         : formatMoney(p.precio_sugerido_sin_iva);
       return precio(monto, p.markup_sugerido_total, 2, { sellOut: soDe(p, 'sugerido') });
     },
@@ -108,7 +109,7 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
                         <span className={styles.etiqueta}>
                           {key === 'precio_gremio' && ctx.vistaModoPrecioGremioUSD
                             ? 'Gremio USD'
-                            : key === 'precio_sugerido' && ctx.vistaModoPrecioSugeridoUSD
+                            : key === 'precio_sugerido' && sugeridoEnUsd(ctx)
                               ? 'Sugerido USD'
                               : label}
                         </span>
