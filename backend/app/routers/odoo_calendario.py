@@ -5,10 +5,11 @@ session user only, and no request parameter can name whose key is used. Odoo's o
 what he sees and may do. All endpoints need `odoo.calendario_tareas`; seeing other users' events (`usuarios` other
 than oneself) also needs `odoo.ver_equipo`.
 
-`cust_id` / `ref` / `legajo_id` map to `pricing_cust_id` / `pricing_ref` / `pricing_legajo_id` (`legajo_id` also
-needs `rrhh.ver`, the legajo ficha's permission), fields of the Odoo module `pricing_bridge_links` (§8.2, §10)
-that may not be installed yet: they are sent to Odoo only when the request uses them, so every other call works
-before that module exists. Times are ISO with a timezone in and out (UTC out; the frontend shows Buenos Aires time).
+`cust_id` / `ref` / `legajo_id` map to `pricing_cust_id` / `pricing_ref` / `pricing_legajo_id` (`cust_id`/`ref` also
+need `clientes.ver`, `legajo_id` needs `rrhh.ver`), fields of the Odoo module `pricing_bridge_links` (§8.2, §10), sent
+to Odoo only when the request uses them. The calendar needs that module >= 18.0.1.1.0 installed: every call reads or
+writes its `pricing_edicion` (who may edit an event; only the organizer deletes it). Times are ISO with a timezone in
+and out (UTC out; the frontend shows Buenos Aires time).
 """
 
 from __future__ import annotations
@@ -77,6 +78,8 @@ def _errores_odoo() -> Iterator[None]:
         yield
     except servicio.InvitadosSinCuenta as error:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+    except servicio.SoloOrganizador as error:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(error)) from error
     except OdooSinAcceso as error:
         # e.g. a key re-issue disabled the user mid-request (P2): no usable key now
         raise HTTPException(status.HTTP_403_FORBIDDEN, SIN_CLAVE) from error
@@ -185,10 +188,10 @@ def crear_evento(
     customer file's permission (`clientes.ver`) and `legajo_id` the legajo ficha's. By default only the organizer edits
     it; `invitados_editan` lets the attendees edit it too.
     """
-    if datos.legajo_id is not None:
-        _exigir_permiso_legajo(db, current_user)
     if {"cust_id", "ref"} & datos.model_fields_set:
         _exigir_permiso(db, current_user, PERMISO_CLIENTES)
+    if datos.legajo_id is not None:
+        _exigir_permiso_legajo(db, current_user)
     with _errores_odoo():
         return servicio.crear_evento(db, cliente, datos)
 
@@ -220,8 +223,8 @@ def borrar_evento(
     current_user: Usuario = Depends(get_current_user),
     cliente: OdooCliente = Depends(get_odoo_cliente),
 ) -> Response:
-    """Deletes the event; Odoo decides who may. Without `odoo.ver_equipo` an event the person neither organizes
-    nor attends is 404, as in GET."""
+    """Deletes the event; only its organizer may (403 otherwise, even with `odoo.ver_equipo`). Without
+    `odoo.ver_equipo` an event the person neither organizes nor attends is 404, as in GET."""
     with _errores_odoo():
         servicio.borrar_evento(db, cliente, evento_id, _mio_id(db, current_user))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -20,6 +20,24 @@ Added to `project.task` and `calendar.event`:
 
 None of them is copied when a task or event is duplicated.
 
+## Who may edit an event made by Pricing
+
+`calendar.event` also gets `pricing_edicion` (Selection, not copied). The Pricing app sets it on the events it creates:
+
+| Value | Who may change the event | Who may delete it or change this setting |
+|---|---|---|
+| `organizador` (Pricing's default) | Only the organizer (`user_id`) | Only the organizer |
+| `invitados` | The organizer and the attendees | Only the organizer |
+| empty (events made in Odoo) | Odoo's own rules: any employee for non-private events | Odoo's own rules |
+
+The module enforces it with a `write`/`unlink` override, because users act with their own key and plain Odoo lets any employee edit a non-private event. A record rule cannot do it: employee rules are combined with OR, and `calendar.attendee` writes check the event's write access, so a rule would also block answering. Accepting, declining or answering "maybe" writes `calendar.attendee`, not the event, so it keeps working for every attendee. Superuser runs (Odoo's controllers, crons and reminders) and Settings admins are not limited.
+
+Changing the organizer (`user_id`) is also the organizer's alone, so an attendee allowed to edit cannot take the event over.
+
+Known limit: the check covers the events being written. With a recurrence update (`all_events` / `future_events`), Odoo also writes the other occurrences of the series. Pricing v1 creates no recurring events.
+
+**Upgrade:** version 18.0.1.1.0 adds a field, and the Pricing backend's calendar reads it. Run `-u pricing_bridge_links` before deploying that backend.
+
 ## Install
 
 Install only after the owner's OK, and in homologación first.

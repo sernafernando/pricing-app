@@ -6,9 +6,10 @@ nothing here widens them.
   (the frontend shows them in America/Argentina/Buenos_Aires).
 - Descriptions: the API speaks plain text; Odoo stores HTML. Text going in is escaped (newlines become <br>), HTML
   coming out is stripped back to text.
-- `pricing_cust_id` / `pricing_ref` come from the Odoo module `pricing_bridge_links` (§8.2), which may not be installed
-  yet: they are only named (fields, domain, values) when the request itself uses `cust_id` / `ref`, so everything
-  else works without that module.
+- The calendar needs the Odoo module `pricing_bridge_links` >= 18.0.1.1.0: every read names `pricing_edicion` and every
+  create writes it (who may edit: the organizer only, or the attendees too). Deploy `-u pricing_bridge_links` before
+  this backend. Its customer/employee link fields (`pricing_cust_id` / `pricing_ref` / `pricing_legajo_id`, §8.2) are
+  still named only when the request itself uses `cust_id` / `ref` / `legajo_id`.
 - Not in v1: recurrence rules and alarms (recurring events come back as their stored occurrences).
 """
 
@@ -48,7 +49,10 @@ CAMPOS = [
     "description",
     "privacy",
     "recurrency",
+    "pricing_edicion",  # pricing_bridge_links >= 18.0.1.1.0: who may edit (organizer only, or attendees too)
 ]
+EDICION_ORGANIZADOR = "organizador"
+EDICION_INVITADOS = "invitados"
 # `pricing_bridge_links` fields, read only when the request itself uses them: the customer link with `cust_id`/`ref`,
 # the employee link only with `legajo_id`, which the router gates by `rrhh.ver` (so a customer filter never reveals
 # which employee an event is about).
@@ -71,6 +75,10 @@ class InvitadosSinCuenta(ValueError):
     def __init__(self, usuario_ids: Sequence[int]) -> None:
         self.usuario_ids = sorted(usuario_ids)
         super().__init__(f"Estos usuarios no tienen cuenta en Odoo: {', '.join(str(u) for u in self.usuario_ids)}.")
+
+
+class SoloOrganizador(PermissionError):
+    """Only the organizer deletes an event or chooses whether its attendees may edit it (owner 10/12)."""
 
 
 # --- pure mapping -----------------------------------------------------------------------------------------------
@@ -148,6 +156,8 @@ def valores_evento(cambios: dict[str, Any], partner_ids: Optional[list[int]]) ->
         valores["description"] = texto_a_html(cambios["descripcion"]) if cambios["descripcion"] else False
     if cambios.get("privado") is not None:
         valores["privacy"] = "private" if cambios["privado"] else "public"
+    if cambios.get("invitados_editan") is not None:
+        valores["pricing_edicion"] = EDICION_INVITADOS if cambios["invitados_editan"] else EDICION_ORGANIZADOR
     if "cust_id" in cambios:
         valores["pricing_cust_id"] = cambios["cust_id"] if cambios["cust_id"] is not None else False
     if "ref" in cambios:
@@ -173,9 +183,17 @@ def _organizadores(db: Session, uids: Iterable[int]) -> dict[int, int]:
 
 
 def filas_evento(
-    db: Session, mi_uid: int, eventos: list[dict], asistentes: list[dict], vinculo: Sequence[str] = ()
+    db: Session,
+    mi_uid: int,
+    eventos: list[dict],
+    asistentes: list[dict],
+    vinculo: Sequence[str] = (),
+    mi_partner: Optional[int] = None,
 ) -> list[EventoCalendarioOut]:
-    """Odoo rows (events + their attendee rows) -> API rows, with twins shown as Pricing usuario_ids."""
+    """Odoo rows (events + their attendee rows) -> API rows, with twins shown as Pricing usuario_ids.
+
+    The organizer may edit and delete; an attendee (`mi_partner` among them) may edit only when the organizer let
+    attendees edit (`pricing_edicion` = invitados) and never deletes. Odoo enforces the same (pricing_bridge_links)."""
     por_id = {a["id"]: a for a in asistentes}
     partners = [p for p in (_id_m2o(a.get("partner_id")) for a in asistentes) if p is not None]
     usuario_de_partner = usuarios_de_partners(db, partners)
@@ -192,16 +210,20 @@ def filas_evento(
                 else PersonaEvento(nombre=_nombre_m2o(evento.get("user_id")))
             )
         invitados: list[InvitadoEvento] = []
+        asisto = False
         for asistente_id in evento.get("attendee_ids") or []:
             asistente = por_id.get(asistente_id)
             if asistente is None:
                 continue
             partner = _id_m2o(asistente.get("partner_id"))
+            asisto = asisto or (mi_partner is not None and partner == mi_partner)
             estado = asistente.get("state") or None
             if partner in usuario_de_partner:
                 invitados.append(InvitadoEvento(usuario_id=usuario_de_partner[partner], estado=estado))
             else:
                 invitados.append(InvitadoEvento(nombre=_nombre_m2o(asistente.get("partner_id")), estado=estado))
+        organizo = uid is not None and uid == mi_uid
+        invitados_editan = evento.get("pricing_edicion") == EDICION_INVITADOS
         filas.append(
             EventoCalendarioOut(
                 id=evento["id"],
@@ -218,7 +240,9 @@ def filas_evento(
                 cust_id=(evento.get("pricing_cust_id") or None) if "pricing_cust_id" in vinculo else None,
                 ref=(evento.get("pricing_ref") or None) if "pricing_ref" in vinculo else None,
                 legajo_id=(evento.get("pricing_legajo_id") or None) if "pricing_legajo_id" in vinculo else None,
-                puede_editar=uid is not None and uid == mi_uid,
+                invitados_editan=invitados_editan,
+                puede_editar=organizo or (invitados_editan and asisto),
+                puede_borrar=organizo,
             )
         )
     return filas
@@ -235,7 +259,7 @@ def _con_asistentes(
     asistentes = (
         cliente.call(ASISTENTE, "search_read", [("id", "in", ids)], fields=["partner_id", "state"]) if ids else []
     )
-    return filas_evento(db, cliente.uid, eventos, asistentes or [], vinculo)
+    return filas_evento(db, cliente.uid, eventos, asistentes or [], vinculo, cliente.partner_id)
 
 
 def _leer(db: Session, cliente: OdooCliente, evento_id: int, vinculo: Sequence[str]) -> EventoCalendarioOut:
@@ -312,10 +336,13 @@ def editar_evento(
     mio_id: Optional[int] = None,
 ) -> EventoCalendarioOut:
     """Writes only the fields that were sent; a new `invitados` list replaces the attendees (the person stays).
-    With `mio_id` (no team view) someone else's event is missing before anything is written."""
-    if mio_id is not None:
-        leer_evento(db, cliente, evento_id, mio_id)
+    With `mio_id` (no team view) someone else's event is missing before anything is written. Changing
+    `invitados_editan` is the organizer's alone (`SoloOrganizador`); other changes Odoo allows or refuses."""
     cambios = datos.model_dump(exclude_unset=True)
+    if mio_id is not None or "invitados_editan" in cambios:
+        fila = leer_evento(db, cliente, evento_id, mio_id)
+        if "invitados_editan" in cambios and not fila.puede_borrar:
+            raise SoloOrganizador("Solo el organizador elige si los invitados pueden editar el evento.")
     invitados = cambios.pop("invitados", None)
     partners = _partners_invitados(db, cliente, invitados) if invitados is not None else None
     valores = valores_evento(cambios, partners)
@@ -325,7 +352,7 @@ def editar_evento(
 
 
 def leer_evento(db: Session, cliente: OdooCliente, evento_id: int, mio_id: Optional[int]) -> EventoCalendarioOut:
-    """One event as the listing row (no link fields, so it works before `pricing_bridge_links`). With `mio_id`
+    """One event as the listing row (no customer/employee link fields). With `mio_id`
     (no team view) an event that person neither organizes nor attends is reported as missing, like the listing,
     which never shows it either."""
     fila = _leer(db, cliente, evento_id, ())
@@ -334,8 +361,9 @@ def leer_evento(db: Session, cliente: OdooCliente, evento_id: int, mio_id: Optio
 
 
 def borrar_evento(db: Session, cliente: OdooCliente, evento_id: int, mio_id: Optional[int] = None) -> None:
-    """Deletes the event; Odoo decides whether the person may. With `mio_id` (no team view) someone else's event
-    is missing and nothing is deleted."""
-    if mio_id is not None:
-        leer_evento(db, cliente, evento_id, mio_id)
+    """Deletes the event; only its organizer may (`SoloOrganizador`, even with the team view; Odoo refuses it too).
+    With `mio_id` (no team view) someone else's event is missing and nothing is deleted."""
+    fila = leer_evento(db, cliente, evento_id, mio_id)
+    if not fila.puede_borrar:
+        raise SoloOrganizador("Solo el organizador puede borrar el evento.")
     cliente.call(EVENTO, "unlink", [evento_id])

@@ -51,7 +51,12 @@ class EventoCalendarioOut(BaseModel):
     ref: Optional[str] = None
     # The employee file (`rrhh_empleados.id`) the event is about; read only when the request used `legajo_id`.
     legajo_id: Optional[int] = None
+    # The organizer let the attendees edit it (Odoo `pricing_edicion` = invitados).
+    invitados_editan: bool = False
+    # The organizer always; an attendee only when `invitados_editan`.
     puede_editar: bool = False
+    # Only the organizer deletes the event or changes `invitados_editan`.
+    puede_borrar: bool = False
 
 
 class EventoCalendarioCrear(BaseModel):
@@ -70,6 +75,7 @@ class EventoCalendarioCrear(BaseModel):
     cust_id: Optional[int] = Field(None, ge=1)
     ref: Optional[str] = Field(None, max_length=100)
     legajo_id: Optional[int] = Field(None, ge=1, description="Needs the legajo ficha's permission (rrhh.ver)")
+    invitados_editan: bool = Field(False, description="Attendees may edit it too; by default only the organizer")
 
     @model_validator(mode="after")
     def _fin_despues(self) -> EventoCalendarioCrear:
@@ -93,8 +99,9 @@ class EventoCalendarioEditar(BaseModel):
     cust_id: Optional[int] = Field(None, ge=1)
     ref: Optional[str] = Field(None, max_length=100)
     legajo_id: Optional[int] = Field(None, ge=1, description="null unlinks; needs rrhh.ver")
+    invitados_editan: Optional[bool] = Field(None, description="Only the organizer may change it")
 
-    @field_validator("nombre", "inicio", "fin", "todo_el_dia", "invitados", "privado", mode="after")
+    @field_validator("nombre", "inicio", "fin", "todo_el_dia", "invitados", "privado", "invitados_editan", mode="after")
     @classmethod
     def _no_null(cls, valor: object) -> object:
         """These fields can be left out, but not cleared."""
