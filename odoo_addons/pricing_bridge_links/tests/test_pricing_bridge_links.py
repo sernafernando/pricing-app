@@ -138,6 +138,9 @@ class TestPricingEdicion(TransactionCase):
             self._as(self.attendee, event).write({"user_id": self.attendee.id})
         self.assertEqual(event.user_id, self.organizer)
         with self.assertRaises(AccessError):
+            self._as(self.attendee, event).write({"active": False})
+        self.assertTrue(event.active)
+        with self.assertRaises(AccessError):
             self._as(self.outsider, event).write({"name": "Not invited"})
         self._as(self.organizer, event).write({"pricing_edicion": "organizador"})
         with self.assertRaises(AccessError):

@@ -4,7 +4,7 @@ from odoo.exceptions import AccessError
 EDICION_ORGANIZADOR = "organizador"
 EDICION_INVITADOS = "invitados"
 # Fields only the organizer may write on a Pricing event, even when attendees may edit it.
-CAMPOS_DEL_ORGANIZADOR = {"pricing_edicion", "user_id"}
+CAMPOS_DEL_ORGANIZADOR = {"pricing_edicion", "user_id", "active"}  # archiving is a soft delete
 
 
 class CalendarEvent(models.Model):

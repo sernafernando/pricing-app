@@ -32,7 +32,7 @@ None of them is copied when a task or event is duplicated.
 
 The module enforces it with a `write`/`unlink` override, because users act with their own key and plain Odoo lets any employee edit a non-private event. A record rule cannot do it: employee rules are combined with OR, and `calendar.attendee` writes check the event's write access, so a rule would also block answering. Accepting, declining or answering "maybe" writes `calendar.attendee`, not the event, so it keeps working for every attendee. Superuser runs (Odoo's controllers, crons and reminders) and Settings admins are not limited.
 
-Changing the organizer (`user_id`) is also the organizer's alone, so an attendee allowed to edit cannot take the event over.
+Changing the organizer (`user_id`) and archiving (`active`, a soft delete) are also the organizer's alone, so an attendee allowed to edit can neither take the event over nor hide it.
 
 Known limit: the check covers the events being written. With a recurrence update (`all_events` / `future_events`), Odoo also writes the other occurrences of the series. Pricing v1 creates no recurring events.
 

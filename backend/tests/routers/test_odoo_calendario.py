@@ -892,6 +892,16 @@ class TestQuienEdita:
         assert respuesta.status_code == 200
         assert odoo.de("calendar.event", "write")[0][4] == [[7], {"pricing_edicion": "invitados"}]
 
+    def test_an_attendee_cannot_delete_an_event_made_in_odoo(self, client, yo, colega, de_colega) -> None:
+        # pricing_edicion empty: Odoo's own rules would let any employee delete it; Pricing keeps DELETE organizer-only
+        odoo = de_colega(None)
+
+        respuesta = _llamar(client, "DELETE", yo, "/eventos/7")
+
+        assert respuesta.status_code == 403
+        assert "organizador" in respuesta.json()["error"]["message"]
+        assert odoo.de("calendar.event", "unlink") == []
+
     @pytest.mark.parametrize("equipo", [False, True])
     def test_an_attendee_cannot_change_who_edits_or_delete_even_with_ver_equipo(
         self, client, yo, colega, rol_ventas, grant_permiso, de_colega, equipo: bool
