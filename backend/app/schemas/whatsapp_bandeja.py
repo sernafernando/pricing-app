@@ -109,6 +109,23 @@ class MensajeOut(BaseModel):
     enviado_por: Optional[EnviadoPorOut] = None
 
 
+class ProductoMencionadoOut(BaseModel):
+    """One of our products a chat mentions (WhatsApp <-> producto): by a linked listing or by its EAN."""
+
+    item_id: int
+    codigo: Optional[str]
+    descripcion: Optional[str]
+    precio_lista_ml: Optional[float]
+    stock: Optional[int]
+    mlas: List[str]  # the listings of ours the chat named, if it named any
+    menciones: int  # messages that named it, among the latest ones read
+    ultima_mencion: datetime
+
+
+class ProductosMencionadosOut(BaseModel):
+    items: List[ProductoMencionadoOut]
+
+
 class MensajesOut(BaseModel):
     """A page of a chat's messages, oldest first; `hay_mas`: older ones exist (ask again with `antes_de` = the first
     id)."""
@@ -128,6 +145,10 @@ class ChatDetalleOut(BaseModel):
     puede_responder: bool = False
     # The other seller's name when this customer is not the user's (owner L3): the composer asks before sending.
     cliente_de_otro_vendedor: Optional[str] = None
+    # Familiar chats (whatsapp-familiar-plan): only the line's owner ever reads one, so `familiar` is true only for him;
+    # `puede_marcar_familiar`: the user owns this chat's line (a line without an owner has no one to mark).
+    familiar: bool = False
+    puede_marcar_familiar: bool = False
 
 
 MAX_CLIENTES_CHATS = 5000  # customers asked at once: a long period of the Clientes ranking

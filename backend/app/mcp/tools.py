@@ -35,8 +35,8 @@ PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones
 
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/nubimetrics/mercado": (
-        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
-        "MCP tools (handoffs/nubimetrics-plan.md, owner L5)"
+        "live call to Nubimetrics that spends the company's request budget; reached only through the curated, "
+        "capped mercado_* tools (app/mcp/mercado.py, owner L5)"
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
@@ -121,6 +121,9 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
+    "/api/whatsapp/chats/{chat_id}/productos": (
+        "WhatsApp chats and numbers: personal data, familiar chats only for the line's owner"
+    ),
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
@@ -143,6 +146,8 @@ class ToolSpec:
     # Composite tools: arguments on top of `path`'s and the coroutine that answers instead of a plain GET.
     extra_properties: dict[str, Any] = field(default_factory=dict)
     runner: Callable[[BuiltTool, dict[str, Any], str], Awaitable[Any]] | None = None
+    # Endpoint parameters the tool does not offer (e.g. a refresh that would spend a paid quota).
+    omit: tuple[str, ...] = ()
 
 
 CATALOG: tuple[ToolSpec, ...] = (
@@ -442,6 +447,21 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Product managers (id, nombre) to resolve a PM by name for the `pms` filters. If a name matches "
         "several PMs, ask the user which one.",
     ),
+    # RRHH: the legajo's identity links (CRM D4 §6); the endpoints need rrhh.ver
+    ToolSpec(
+        "rrhh_unificacion",
+        "/api/rrhh/empleados/{empleado_id}/unificacion",
+        "Legajo: vendedor, WhatsApp e interno de Anura",
+        "The legajo's GBP vendedor (sm_id and name), its company WhatsApp numbers and its Anura extension. "
+        "Needs rrhh.ver.",
+    ),
+    ToolSpec(
+        "rrhh_unificacion_opciones",
+        "/api/rrhh/unificacion/opciones",
+        "Legajo: vendedores, números e internos asignables",
+        "The enabled GBP vendedores, the active company WhatsApp numbers and the Anura extensions seen in the last "
+        "90 days (plus the assigned ones), each with the legajo that holds it. Needs rrhh.ver.",
+    ),
 )
 
 
@@ -504,6 +524,8 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
         if param.get("in") not in ("path", "query"):
             continue
         name = param["name"]
+        if name in spec.omit:
+            continue
         prop = dict(param.get("schema", {}))
         prop.pop("title", None)
         if param.get("description"):
@@ -540,9 +562,9 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
 
 def all_specs() -> tuple[ToolSpec, ...]:
     """The endpoint tools plus the composite ones (imported here: they build on this module)."""
-    from app.mcp import promos_bulk
+    from app.mcp import mercado, promos_bulk
 
-    return CATALOG + promos_bulk.SPECS
+    return CATALOG + promos_bulk.SPECS + mercado.SPECS
 
 
 def build_catalog(openapi: dict[str, Any]) -> dict[str, BuiltTool]:
