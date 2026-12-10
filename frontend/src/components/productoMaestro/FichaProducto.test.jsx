@@ -412,6 +412,16 @@ describe('Ficha: read-only data', () => {
     expect(within(lectura).getByText('3 vinculadas')).toBeInTheDocument();
     expect(within(lectura).getByText('No publicado')).toBeInTheDocument();
   });
+
+  it('without productos.ver_costos the list cost comes null and reads "—"; the costo SI still shows', async () => {
+    const base = maestro();
+    productoMaestroAPI.leer.mockResolvedValue({ data: { ...base, lectura: { ...base.lectura, costo: null } } });
+    render(<FichaProducto itemId={455} />);
+    const lectura = await screen.findByRole('group', { name: /Precio, stock y canales/ });
+    expect(within(lectura).getByText('Costo').nextSibling).toHaveTextContent('—');
+    expect(within(lectura).queryByText('USD 4,66')).not.toBeInTheDocument();
+    expect(within(lectura).getByText('USD 3,80')).toBeInTheDocument();
+  });
 });
 
 describe('Ficha: Tienda Nube link', () => {
