@@ -7,7 +7,7 @@ ganancia, cost and markup "sin costo"), a discount line of a por fuera document:
 - has no cost, whatever `precio_costo` a line loaded before #2483 still stores (the placeholder list cost x -1 gave a
   NEGATIVE cost);
 - lowers the document's Venta and its Total Gauss by its precio, never its cost or the markup's cost, and is no unit;
-- shipping and the other Servicios items keep the stored-cost rule until the owner decides (pending);
+- shipping takes its stored carrier cost as is (no Costo D); the other Servicios items keep the stored-cost rule;
 - a real product without cost keeps the old rule: out of Total Gauss and markup (S8), never a 0 cost counted.
 
 Real Postgres, documents built in code; every code, article and amount is INVENTED.
@@ -115,10 +115,10 @@ def _costos_viejos(engine: Engine) -> None:
             )
 
 
-def test_the_discount_list_is_explicit_and_leaves_shipping_pending() -> None:
+def test_the_discount_list_is_explicit_and_leaves_shipping_out() -> None:
     """Owner 09/12 names the discounts only: the "Descuento pago tienda nube" items and, later the same day ("el
     descuento es un descuento, no importa lo que diga"), the "Descuento cupon tienda nube" items 2956 / 4709. Shipping
-    (2953, 460) waits for the owner (its cost is what the carrier charges)."""
+    (2953, 460) has its own rule: what the carrier charges (`test_envio_costo_vpf_postgres`)."""
     assert DESCUENTOS_SIN_COSTO == (2954, 2956, 3082, 4708, 4709)
 
 
@@ -154,21 +154,21 @@ class TestOperacionesList:
         sin_costo = next(ln for ln in operacion["lineas"] if ln["codigo"] == OTRO)
         assert (sin_costo["costo"], sin_costo["total_gauss"], sin_costo["markup"]) == (0.0, None, None)
 
-    def test_shipping_keeps_the_stored_cost_rule_until_the_owner_decides(
-        self, engine: Engine, db: Session, documento: None
-    ) -> None:
+    def test_shipping_takes_its_stored_carrier_cost_as_is(self, engine: Engine, db: Session, documento: None) -> None:
+        """Owner 09/12: a shipping line's cost is what the carrier charges (`test_envio_costo_vpf_postgres`): its
+        stored cost, with no Costo D factor; it stays out of the discount rule."""
         _costos_viejos(engine)
 
         resultado = listado.listar(db, listado.Filtros(desde=DESDE, hasta=HASTA), ver_ganancia=True)
 
         envio = next(op for op in resultado.operaciones if op["numero"] == 2)
-        assert envio["costo"] == 847.47  # 795.75 x 1.065, as on main
+        assert envio["costo"] == 795.75
         assert envio["lineas"][0]["precio_costo"] == 795.75
 
     def test_discount_line_not_counted_in_units(self, engine: Engine, db: Session, documento: None) -> None:
         resultado = listado.listar(db, listado.Filtros(desde=DESDE, hasta=HASTA), ver_ganancia=True)
 
-        # The notebook, the other product and the shipping line (pending owner); the -1 discount is no unit.
+        # The notebook, the other product and the shipping line; the -1 discount is no unit.
         assert resultado.totales["unidades"] == 3.0
 
 
@@ -274,7 +274,7 @@ class TestRepair:
         assert lineas(engine)[(1, 3)]["precio_costo"] == COSTO_VIEJO
 
     def test_aplicar_writes_only_the_discount_lines(self, engine: Engine, db: Session, documento: None) -> None:
-        """Only the discount lines: neither the shipping line (pending owner) nor a product line whose stored cost
+        """Only the discount lines: neither the shipping line nor a product line whose stored cost
         differs from today's ERP cost."""
         _costos_viejos(engine)
         with engine.begin() as conn:

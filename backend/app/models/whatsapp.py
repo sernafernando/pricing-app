@@ -35,6 +35,10 @@ class WhatsappPhone(Base):
     sm_id = Column(Integer, nullable=True)
     # The line's owner (whatsapp-familiar-plan §1): the only user who sees its familiar chats. NULL = no owner.
     owner_usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True)
+    # Who last set the owner: an owner who appointed himself cannot adopt the marks he inherited. Written and read by
+    # the line endpoints (whatsapp-familiar-plan F3, PR after this one); kept in this table's own migration so the
+    # chain gets no second familiar migration.
+    owner_asignado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     active = Column(Boolean, nullable=False, server_default="true")
     reconciled_until = Column(DateTime(timezone=True), nullable=True)
     # An unfinished reconcile pass: where it stopped and the newest message it had seen (NULL = none running).
@@ -207,6 +211,9 @@ class WhatsappFamiliar(Base):
     id = Column(Integer, primary_key=True)
     phone_id = Column(Integer, ForeignKey("whatsapp_phones.id", ondelete="CASCADE"), nullable=False)
     numero = Column(String(20), nullable=False)
+    # The line owner this mark is bound to: only he, while he owns the line, sees its chat. NULL or another user =
+    # inherited, hidden from everyone (the current owner included) until he adopts or releases it.
+    duenio_usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True)
     created_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 

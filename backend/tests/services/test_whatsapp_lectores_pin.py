@@ -22,12 +22,12 @@ PERMITIDOS = {
     "services/whatsapp_bandeja.py": "inbox reads, all through `visible` (plan #1-#12)",
     "services/whatsapp/envios.py": "send: chat checked through `visible` (plan #13)",
     "services/whatsapp/reconcile.py": "ingest (writes, no user)",
+    "services/whatsapp/webhook.py": "WAHA webhook ingest (#2563: writes, no user)",
+    "services/whatsapp_productos.py": "#2569: products a chat mentions, only after the chat passes `visible`",
     "services/whatsapp_vinculos.py": "linker: familiar chats excluded (plan #16-#21)",
 }
 # Readers in open PRs, allowed before they land: remove from here once on main (they then sit in PERMITIDOS).
-EN_CAMINO = {
-    "services/whatsapp_productos.py": "#2569: products a chat mentions, only after the chat passes `visible`",
-}
+EN_CAMINO: dict[str, str] = {}
 
 
 def _lectores() -> set[str]:

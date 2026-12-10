@@ -109,6 +109,23 @@ class MensajeOut(BaseModel):
     enviado_por: Optional[EnviadoPorOut] = None
 
 
+class ProductoMencionadoOut(BaseModel):
+    """One of our products a chat mentions (WhatsApp <-> producto): by a linked listing or by its EAN."""
+
+    item_id: int
+    codigo: Optional[str]
+    descripcion: Optional[str]
+    precio_lista_ml: Optional[float]
+    stock: Optional[int]
+    mlas: List[str]  # the listings of ours the chat named, if it named any
+    menciones: int  # messages that named it, among the latest ones read
+    ultima_mencion: datetime
+
+
+class ProductosMencionadosOut(BaseModel):
+    items: List[ProductoMencionadoOut]
+
+
 class MensajesOut(BaseModel):
     """A page of a chat's messages, oldest first; `hay_mas`: older ones exist (ask again with `antes_de` = the first
     id)."""
