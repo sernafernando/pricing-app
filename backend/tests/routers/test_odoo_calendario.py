@@ -530,10 +530,25 @@ class TestEscribir:
         ]
         assert respuesta.json()["nombre"] == "Visita cliente"
 
-    def test_patch_invitados_replaces_attendees_keeping_me(self, client, yo, colega, odoo: FakeOdoo) -> None:
+    def test_patch_invitados_replaces_attendees_keeping_me_and_guests_outside_pricing(
+        self, client, yo, colega, odoo: FakeOdoo
+    ) -> None:
+        # Proveedor Externo (partner 900) has no Pricing user, so the API cannot name them: a new list never drops them.
         assert _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": [colega.id]}).status_code == 200
 
-        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 142]]]}]
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 142, 900]]]}]
+        # The guests come from the one attendee read the edit already makes: only event 7's rows, no extra lookup.
+        assert [c[4] for c in odoo.de("calendar.attendee", "search_read")][:1] == [[[["id", "in", [301, 302]]]]]
+        assert len(odoo.de("calendar.attendee", "search_read")) == 2  # the check before writing + the answer after
+
+    def test_patch_invitados_still_removes_a_pricing_guest(self, client, yo, colega, odoo: FakeOdoo) -> None:
+        odoo.resultados[("calendar.event", "read")] = [{**EVENTO, "attendee_ids": [301, 302, 303]}]
+        odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTES + [
+            {"id": 303, "partner_id": [142, "Colega"], "state": "accepted"}
+        ]
+        assert _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []}).status_code == 200
+
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 900]]]}]
 
     def test_patch_cannot_clear_the_name_or_the_times(self, client, yo, odoo: FakeOdoo) -> None:
         for cuerpo in ({"nombre": None}, {"inicio": None}, {"nombre": ""}):
@@ -942,8 +957,25 @@ class TestQuienEdita:
         respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": [yo.id]})
 
         assert respuesta.status_code == 200
-        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141]]]}]
+        # 141 once; 900 (Proveedor Externo, outside Pricing) stays.
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 900]]]}]
         assert odoo.de("res.users", "read") == []
+
+    def test_an_attendee_allowed_to_edit_keeps_the_guests_outside_pricing(self, client, yo, colega, de_colega) -> None:
+        odoo = de_colega("invitados")
+        odoo.resultados[("calendar.event", "read")] = [
+            {**DE_COLEGA, "pricing_edicion": "invitados", "attendee_ids": [301, 302, 303]}
+        ]
+        odoo.resultados[("calendar.attendee", "search_read")] = ASISTENTES_DE_COLEGA + [
+            {"id": 303, "partner_id": [900, "Proveedor Externo"], "state": "needsAction"}
+        ]
+        odoo.resultados[("res.users", "read")] = [{"id": 42, "partner_id": [142, "Colega"]}]
+
+        respuesta = _llamar(client, "PATCH", yo, "/eventos/7", json={"invitados": []})
+
+        assert respuesta.status_code == 200
+        assert odoo.de("calendar.event", "write")[0][4] == [[7], {"partner_ids": [[6, 0, [141, 142, 900]]]}]
+        assert odoo.de("calendar.attendee", "search_read")[0][4] == [[["id", "in", [301, 302, 303]]]]
 
     def test_an_attendee_without_permission_cannot_change_who_attends(self, client, yo, colega, de_colega) -> None:
         odoo = de_colega("organizador")
