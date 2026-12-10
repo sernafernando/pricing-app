@@ -431,10 +431,41 @@ class TestSincronizar:
         assert bridge.metodos() == ["pricing_disable_user"]
         assert auditoria(db, 9998) == []
 
-    def test_user_without_permission_and_twin_calls_nothing(self, db, active_user, sistema, bridge: FakeBridge) -> None:
+    def test_user_without_permission_or_twin_only_asks_odoo_to_disable(
+        self, db, active_user, sistema, bridge: FakeBridge
+    ) -> None:
         assert sync.sincronizar_usuario(db, active_user.id) == "nada"
 
-        assert bridge.llamadas == []
+        assert bridge.metodos() == ["pricing_disable_user"]  # Odoo answers MissingError: nothing to do
+        assert auditoria(db, active_user.id) == []
+        assert db.get(OdooCredencial, active_user.id) is None
+
+    def test_live_user_with_twin_but_no_row_is_disabled(self, db, active_user, sistema, bridge: FakeBridge) -> None:
+        # the twin exists in Odoo but the key was never stored (issue/save failed earlier), and the user has no access
+        provision.pricing_upsert_user(active_user.id, f"pricing-{active_user.id}", "X")
+
+        resultado = sync.sincronizar_usuario(db, active_user.id)
+
+        assert resultado == "deshabilitado"
+        assert bridge.metodos()[-1] == "pricing_disable_user"
+        assert bridge.gemelos[active_user.id]["active"] is False
+        assert db.get(OdooCredencial, active_user.id) is None
+        filas = auditoria(db, active_user.id)
+        assert tipos(filas) == [TipoAccion.ODOO_ACCESO_REVOCADO]
+        assert filas[0].valores_nuevos == {"odoo_user_id": None, "gemelo_deshabilitado": True}
+
+    def test_twin_held_live_by_another_user_is_refused_before_minting_a_key(
+        self, db, active_user, admin_user, con_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        guardar_credencial(db, admin_user.id, bridge.proximo_uid, "twinkey-of-another-user", None)
+
+        with pytest.raises(credenciales.TwinDeOtroUsuario):
+            sync.sincronizar_usuario(db, active_user.id)
+
+        assert bridge.metodos() == ["pricing_upsert_user"]
+        assert bridge.emitidas == 0
+        assert db.get(OdooCredencial, active_user.id) is None
+        assert cifrador_odoo().descifrar(db.get(OdooCredencial, admin_user.id).key_cifrada) == "twinkey-of-another-user"
 
 
 class TestAlCambiarUsuarios:
@@ -539,6 +570,22 @@ class TestReemisionUnaVez:
         assert bridge.emitidas == 1
         assert db.get(OdooSyncPendiente, active_user.id) is not None
         assert db.get(OdooCredencial, active_user.id).key_cifrada is not None
+
+    def test_a_reissue_onto_another_users_live_twin_queues_the_user_instead_of_a_500(
+        self, db, active_user, admin_user, con_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        cliente = self._cliente(db, active_user, bridge)
+        guardar_credencial(db, admin_user.id, 555, "twinkey-of-another-user", None)
+        bridge.gemelos[active_user.id]["odoo_user_id"] = 555  # Odoo now maps this user onto the other one's twin
+        bridge.rechazar_datos = 1
+
+        with pytest.raises(OdooCredencialesInvalidas):
+            cliente.call("calendar.event", "search_read", [])
+
+        assert bridge.emitidas == 1  # only the first key: none minted for a twin someone else holds
+        assert db.get(OdooSyncPendiente, active_user.id) is not None
+        assert db.get(OdooCredencial, active_user.id).odoo_user_id == 100
+        assert db.get(OdooCredencial, admin_user.id).key_cifrada is not None
 
     def test_a_reissue_that_ends_in_a_disable_does_not_retry(
         self, db, active_user, con_permiso, sistema, bridge: FakeBridge, monkeypatch: pytest.MonkeyPatch

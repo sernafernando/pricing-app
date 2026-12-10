@@ -68,6 +68,19 @@ class EstadoCredencial:
         return self.tiene_clave and not _vencida(self.vence_el)
 
 
+def verificar_twin_libre(db: Session, odoo_user_id: int, usuario_id: int) -> Optional[OdooCredencial]:
+    """Another Pricing user's credential row for this Odoo user, or None. If that row is live (a key stored), the
+    twin is not free: `TwinDeOtroUsuario`. Call it before minting a key, so no key is issued for a taken twin."""
+    previa = (
+        db.query(OdooCredencial)
+        .filter(OdooCredencial.odoo_user_id == odoo_user_id, OdooCredencial.usuario_id != usuario_id)
+        .one_or_none()
+    )
+    if previa is not None and previa.key_cifrada is not None:
+        raise TwinDeOtroUsuario(f"Odoo user {odoo_user_id} is the twin of usuario {previa.usuario_id}")
+    return previa
+
+
 def guardar_credencial(
     db: Session,
     usuario_id: int,
@@ -82,14 +95,8 @@ def guardar_credencial(
     so the twin moves here; if it is live, `TwinDeOtroUsuario`. A new twin without `odoo_partner_id` clears the old
     twin's partner, so nobody keeps inviting it; the same twin re-keyed keeps its partner."""
     cifrada = cifrador_odoo().cifrar(key)
-    previa = (
-        db.query(OdooCredencial)
-        .filter(OdooCredencial.odoo_user_id == odoo_user_id, OdooCredencial.usuario_id != usuario_id)
-        .one_or_none()
-    )
+    previa = verificar_twin_libre(db, odoo_user_id, usuario_id)
     if previa is not None:
-        if previa.key_cifrada is not None:
-            raise TwinDeOtroUsuario(f"Odoo user {odoo_user_id} is the twin of usuario {previa.usuario_id}")
         db.delete(previa)
         db.flush()
     fila = db.get(OdooCredencial, usuario_id)
@@ -192,7 +199,7 @@ class OdooCliente:
                 resultado = sync.sincronizar_usuario(
                     self._db, self._usuario.id, forzar_clave=True, actor_id=self._usuario.id
                 )
-        except (OdooError, OdooNoConfigurado, SecretosNoConfigurados) as exc:
+        except (OdooError, OdooNoConfigurado, SecretosNoConfigurados, TwinDeOtroUsuario) as exc:
             fallo = type(exc).__name__
         if fallo is None and resultado != "clave_emitida":
             # e.g. the user was disabled meanwhile (the twin is gone now): no new key, so no retry

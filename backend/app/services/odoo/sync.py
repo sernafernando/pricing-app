@@ -29,7 +29,12 @@ from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.usuario import Usuario
 from app.services.odoo import provision
-from app.services.odoo.credenciales import PERMISO_USAR, guardar_credencial, revocar_credencial
+from app.services.odoo.credenciales import (
+    PERMISO_USAR,
+    guardar_credencial,
+    revocar_credencial,
+    verificar_twin_libre,
+)
 from app.services.odoo.rpc import Identidad, OdooError, OdooNoExiste, cliente
 from app.services.permisos_service import PermisosService
 
@@ -171,7 +176,8 @@ def sincronizar_usuario(
     db: Session, usuario_id: int, *, forzar_clave: bool = False, actor_id: Optional[int] = None
 ) -> str:
     """Bring the user's twin in line (idempotent). Flushes; the caller commits. Returns what was done:
-    `"clave_emitida"`, `"sincronizado"`, `"deshabilitado"` or `"nada"`."""
+    `"clave_emitida"`, `"sincronizado"`, `"deshabilitado"` or `"nada"`. A twin another user holds live raises
+    `TwinDeOtroUsuario` before any key is minted (the worker charges it to the queue row and warns the admins)."""
     usuario = db.get(Usuario, usuario_id)
     fila = db.get(OdooCredencial, usuario_id)
 
@@ -182,6 +188,7 @@ def sincronizar_usuario(
         uid = provision.pricing_upsert_user(
             usuario_id, f"pricing-{usuario_id}", usuario.nombre, usuario.email, grupos_odoo(db, usuario)
         )
+        verificar_twin_libre(db, uid, usuario_id)  # another user's live twin: refuse before minting a key for it
         cuenta_nueva = fila is None or fila.odoo_user_id != uid
         if cuenta_nueva:
             _auditar(db, TipoAccion.ODOO_CUENTA_SINCRONIZADA, usuario_id, actor(), {"odoo_user_id": uid})
@@ -224,8 +231,8 @@ def sincronizar_usuario(
         logger.info("odoo sync: key issued for usuario_id=%s (%s)", usuario_id, motivo)
         return "clave_emitida"
 
-    if usuario is not None and fila is None:
-        return "nada"
+    # even without a credential row: the twin may exist in Odoo with no stored key (an earlier issue/save failed);
+    # Odoo answers OdooNoExiste when there is no twin, which is "nada"
     return _deshabilitar(db, usuario_id, fila, actor())
 
 
