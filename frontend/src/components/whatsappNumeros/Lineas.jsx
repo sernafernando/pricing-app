@@ -9,7 +9,7 @@ const FECHA = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeZone: '
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
 /** The toast of a pre-load: every count the backend answers, the linked numbers (not loaded) included. */
-export function resumenPrecarga(label, data) {
+function resumenPrecarga(label, data) {
   const partes = [
     plural(data.agregados, 'agregado', 'agregados'),
     `${data.ya_estaban} ${data.ya_estaban === 1 ? 'ya estaba' : 'ya estaban'}`,
