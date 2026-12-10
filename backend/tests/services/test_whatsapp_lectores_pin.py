@@ -25,6 +25,7 @@ LEE_AUDITORIA = re.compile(
 # module -> why it may read the chat tables
 PERMITIDOS = {
     "models/__init__.py": "model export",
+    "models/crm_clasificacion.py": "CRM item classes: a foreign key to the chat, reads no chat data",
     "models/whatsapp.py": "the models themselves",
     "services/crm_whatsapp_conversaciones.py": "CRM daily activity: familiar and internal chats excluded, reads only ts/from_me",
     "services/anura/contacto_cliente.py": "last contact by WhatsApp: familiar chats excluded (plan #22)",

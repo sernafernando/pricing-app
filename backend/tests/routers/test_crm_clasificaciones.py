@@ -1,0 +1,520 @@
+"""CRM D4a 2b (handoffs/crm-d4-plan.md §9, owner Rediseño L3): the seller's day is built from their Anura calls; the
+seller only classifies each answered call (contacto efectivo, prospecto nuevo, cotización, seguimiento, incidente) and
+the day's counters are counted from those classes, never typed. Corrections for a rolling 7 days. Invented data; today
+is pinned to Wednesday 2026-12-09."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from app.mcp import tools as mcp_tools
+from app.models.anura import AnuraLlamada
+from app.models.crm_clasificacion import CrmClasificacion
+from app.models.rrhh_empleado import RRHHEmpleado
+from app.models.whatsapp import WhatsappChat, WhatsappPhone
+
+from app.services import crm_actividad as servicio
+from app.services.crm_whatsapp_conversaciones import Conversacion
+from tests.routers.test_crm_actividad import (
+    _ART,
+    CARGAR,
+    DIA,
+    HOY,
+    LISTA,
+    VER_EQUIPO,
+    _legajo,
+    _usuario,
+    conversaciones_falsas,
+)
+
+ITEMS = "/api/crm/actividad/{}/items"
+
+
+@pytest.fixture(autouse=True)
+def hoy_fijo(monkeypatch) -> None:
+    monkeypatch.setattr(servicio, "hoy", lambda: HOY)
+
+
+@pytest.fixture(autouse=True)
+def chats(monkeypatch) -> list[Conversacion]:
+    return conversaciones_falsas(monkeypatch)
+
+
+@pytest.fixture()
+def cargar(rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, CARGAR)
+
+
+@pytest.fixture()
+def equipo(rol_admin, grant_permiso) -> None:
+    grant_permiso(rol_admin, VER_EQUIPO)
+
+
+CLASIFICAR = "/api/crm/actividad/{}/items/{}/{}"
+_ids = iter(range(20_000, 21_000))
+
+
+def _llamada(
+    db, cuenta: int | None, local: datetime, atendida: bool = True, numero: str = "1144445555"
+) -> AnuraLlamada:
+    llamada = AnuraLlamada(
+        anura_id=next(_ids),
+        fecha=local.replace(tzinfo=_ART).astimezone(UTC),
+        direccion="saliente",
+        numero_externo=numero,
+        estado="ANSWERED" if atendida else "NO ANSWER",
+        segundos_facturados=40 if atendida else 0,
+        cuenta_id=cuenta,
+    )
+    db.add(llamada)
+    db.flush()
+    return llamada
+
+
+def _clasificar(client, headers, fecha: str, llamada: AnuraLlamada, tipo: str | None, **extra):
+    return client.put(CLASIFICAR.format(fecha, "llamada", llamada.id), json={"tipo": tipo, **extra}, headers=headers)
+
+
+class TestItems:
+    def test_the_day_lists_the_calls_of_the_own_extension_with_their_class(
+        self, client, db, auth_headers, active_user, cargar
+    ):
+        _legajo(db, active_user, 4343)
+        primera = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        perdida = _llamada(db, 4343, datetime(2026, 12, 8, 23, 30), atendida=False)  # 02:30 UTC on the 9th
+        _llamada(db, 4343, datetime(2026, 12, 7, 18, 0))  # another day
+        _llamada(db, 5555, datetime(2026, 12, 8, 10, 0))  # another extension
+        assert _clasificar(client, auth_headers, "2026-12-08", primera, "cotizacion", cust_id=77).status_code == 200
+        r = client.get(ITEMS.format("2026-12-08"), headers=auth_headers)
+        assert r.status_code == 200, r.text
+        cuerpo = r.json()
+        assert (cuerpo["fecha"], cuerpo["editable"]) == ("2026-12-08", True)
+        assert [(i["origen"], i["id"], i["clasificable"], i["tipo"], i["cust_id"]) for i in cuerpo["items"]] == [
+            ("llamada", primera.id, True, "cotizacion", 77),
+            ("llamada", perdida.id, False, None, None),
+        ]
+        assert (cuerpo["items"][0]["contacto"], cuerpo["items"][0]["direccion"]) == ("1144445555", "saliente")
+
+    def test_a_seller_without_extension_has_no_items_and_days_past_the_window_are_read_only(
+        self, client, auth_headers, cargar
+    ):
+        r = client.get(ITEMS.format("2026-12-01"), headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"fecha": "2026-12-01", "editable": False, "items": []}
+
+    def test_without_the_permission_is_403(self, client, auth_headers):
+        assert client.get(ITEMS.format("2026-12-08"), headers=auth_headers).status_code == 403
+
+
+class TestClasificar:
+    def test_classify_change_and_unclassify_an_answered_call(self, client, db, auth_headers, active_user, cargar):
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        r = _clasificar(client, auth_headers, "2026-12-08", llamada, "seguimiento")
+        assert r.status_code == 200, r.text
+        assert (r.json()["id"], r.json()["tipo"]) == (llamada.id, "seguimiento")
+        (fila,) = db.query(CrmClasificacion).all()
+        assert (fila.usuario_id, fila.fecha, fila.origen, fila.anura_llamada_id, fila.tipo, fila.clasificado_por) == (
+            active_user.id,
+            date(2026, 12, 8),
+            "llamada",
+            llamada.id,
+            "seguimiento",
+            active_user.id,
+        )
+        assert _clasificar(client, auth_headers, "2026-12-08", llamada, "incidente").json()["tipo"] == "incidente"
+        assert db.query(CrmClasificacion).one().tipo == "incidente"
+        r = _clasificar(client, auth_headers, "2026-12-08", llamada, None)
+        assert (r.status_code, r.json()["tipo"]) == (200, None)
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_another_extensions_call_or_another_days_call_is_404(self, client, db, auth_headers, active_user, cargar):
+        _legajo(db, active_user, 4343)
+        ajena = _llamada(db, 5555, datetime(2026, 12, 8, 9, 0))
+        de_ayer = _llamada(db, 4343, datetime(2026, 12, 7, 9, 0))
+        assert _clasificar(client, auth_headers, "2026-12-08", ajena, "cotizacion").status_code == 404
+        assert _clasificar(client, auth_headers, "2026-12-08", de_ayer, "cotizacion").status_code == 404
+        assert db.query(CrmClasificacion).count() == 0
+
+    @pytest.mark.parametrize(
+        ("local", "atendida", "tipo"),
+        [
+            (datetime(2026, 12, 8, 9, 0), False, "cotizacion"),  # unanswered: nothing to classify
+            (datetime(2026, 12, 1, 9, 0), True, "cotizacion"),  # 8 days back: past the rolling window
+            (datetime(2026, 12, 8, 9, 0), True, "venta"),  # not one of the five classes
+        ],
+    )
+    def test_unanswered_out_of_window_or_unknown_class_is_422(
+        self, client, db, auth_headers, active_user, cargar, local, atendida, tipo
+    ):
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, local, atendida=atendida)
+        r = _clasificar(client, auth_headers, local.date().isoformat(), llamada, tipo)
+        assert r.status_code == 422, r.text
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_the_oldest_day_of_the_window_still_takes_a_class(self, client, db, auth_headers, active_user, cargar):
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 2, 9, 0))
+        assert _clasificar(client, auth_headers, "2026-12-02", llamada, "cotizacion").status_code == 200
+
+    def test_a_future_day_takes_no_class(self, client, db, auth_headers, active_user, cargar):
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 10, 9, 0))  # tomorrow
+        r = _clasificar(client, auth_headers, "2026-12-10", llamada, "cotizacion")
+        assert r.status_code == 422, r.text
+        assert db.query(CrmClasificacion).count() == 0
+
+
+class TestContadores:
+    def test_each_day_counts_its_classes_and_what_is_left_unclassified(
+        self, client, db, auth_headers, active_user, cargar
+    ):
+        _legajo(db, active_user, 4343)
+        a = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        b = _llamada(db, 4343, datetime(2026, 12, 8, 10, 0))
+        _llamada(db, 4343, datetime(2026, 12, 8, 11, 0))  # answered, left unclassified
+        _llamada(db, 4343, datetime(2026, 12, 8, 12, 0), atendida=False)  # never asks for a class
+        _clasificar(client, auth_headers, "2026-12-08", a, "cotizacion")
+        _clasificar(client, auth_headers, "2026-12-08", b, "cotizacion")
+        r = client.get(LISTA, params={"desde": "2026-12-08", "hasta": "2026-12-09"}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        (vendedor,) = r.json()["vendedores"]
+        martes, miercoles = vendedor["dias"]
+        assert (martes["llamadas"], martes["cotizaciones"], martes["seguimientos"], martes["sin_clasificar"]) == (
+            4,
+            2,
+            0,
+            1,
+        )
+        assert (miercoles["llamadas"], miercoles["cotizaciones"], miercoles["sin_clasificar"]) == (0, 0, 0)
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["contactos_efectivos"], dia["cotizaciones"], dia["sin_clasificar"]) == (0, 2, 1)
+
+    def test_a_call_counts_for_whoever_now_has_its_extension(
+        self, client, db, auth_headers, admin_auth_headers, active_user, admin_user, cargar, equipo
+    ):
+        """The counters follow the item list: once the extension moves to another seller, the call and its class are
+        theirs, and leave the seller who classified it."""
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        assert _clasificar(client, auth_headers, "2026-12-08", llamada, "cotizacion").status_code == 200
+        db.query(RRHHEmpleado).filter_by(usuario_id=active_user.id).one().anura_cuenta_id = 9999
+        _legajo(db, admin_user, 4343)
+        db.commit()
+        antes = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (antes["llamadas"], antes["cotizaciones"], antes["sin_clasificar"]) == (0, 0, 0)
+        assert client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"] == []
+        r = client.get(
+            LISTA,
+            params={"desde": "2026-12-08", "hasta": "2026-12-08", "usuario_id": admin_user.id},
+            headers=admin_auth_headers,
+        )
+        assert r.status_code == 200, r.text
+        (dia,) = r.json()["vendedores"][0]["dias"]
+        assert (dia["llamadas"], dia["cotizaciones"], dia["sin_clasificar"]) == (1, 1, 0)
+
+    def test_class_queries_do_not_grow_with_sellers(
+        self, client, db, admin_auth_headers, rol_ventas, equipo, query_counter
+    ):
+        def leer() -> int:
+            with query_counter() as counter:
+                client.get(LISTA, params={"desde": "2026-12-01", "hasta": "2026-12-09"}, headers=admin_auth_headers)
+            return counter.matching("crm_clasificaciones")
+
+        uno = _usuario(db, rol_ventas, "Vendedora Uno", sm_id=5)
+        _legajo(db, uno, 4343)
+        antes = leer()
+        for i in range(4):
+            otro = _usuario(db, rol_ventas, f"Vendedor {i}", sm_id=20 + i)
+            _legajo(db, otro, 5000 + i)
+            _llamada(db, 5000 + i, datetime(2026, 12, 3, 10, 0))
+        assert leer() == antes
+
+
+BA = ZoneInfo("America/Argentina/Buenos_Aires")
+ENTRANTE = datetime(2026, 12, 8, 10, 0, tzinfo=BA)
+
+
+def _respondida(minutos: int) -> dict:
+    """The customer wrote at 10:00 and the seller answered `minutos` later."""
+    return {"primer_entrante": ENTRANTE, "primera_respuesta": ENTRANTE + timedelta(minutes=minutos)}
+
+
+SIN_RESPONDER = {"tuvo_respuesta": False, "primer_entrante": ENTRANTE, "primera_respuesta": None}
+SOLO_VENDEDOR = {
+    "tuvo_respuesta": True,
+    "primer_entrante": None,
+    "primera_respuesta": None,
+}  # only the seller wrote that day: nothing to answer
+
+
+def _conversacion(db, usuario_id: int, fecha: date = date(2026, 12, 8), **extra) -> Conversacion:
+    """A real chat (the class row references it) and the conversation the WhatsApp reader would list for it; answered
+    10 minutes after the customer's first message unless `extra` says otherwise."""
+    n = next(_ids)
+    linea = WhatsappPhone(session=f"Linea_{n}", label=f"Linea {n}", owner_usuario_id=usuario_id)
+    db.add(linea)
+    db.flush()
+    chat = WhatsappChat(
+        phone_id=linea.id, chat_key=f"54911{n}", jid=f"54911{n}@c.us", peer_phone=f"54911{n}", is_group=False
+    )
+    db.add(chat)
+    db.flush()
+    datos = {"cust_id": None, "nombre": "Cliente Prueba", "tuvo_respuesta": True, **_respondida(10), **extra}
+    return Conversacion(usuario_id=usuario_id, fecha=fecha, whatsapp_chat_id=chat.id, **datos)
+
+
+def _clasificar_chat(client, headers, fecha: str, chat_id: int, tipo: str | None, **extra):
+    return client.put(CLASIFICAR.format(fecha, "whatsapp", chat_id), json={"tipo": tipo, **extra}, headers=headers)
+
+
+class TestConversaciones:
+    """Plan §9: one conversation is one chat on one day; an answered one takes a class. The chat's linked customer is
+    the default."""
+
+    def test_the_day_lists_the_conversations_after_the_calls(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        conversacion = _conversacion(db, active_user.id, cust_id=55)
+        chats.append(conversacion)
+        cuerpo = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()
+        assert [(i["origen"], i["id"]) for i in cuerpo["items"]] == [
+            ("llamada", llamada.id),
+            ("whatsapp", conversacion.whatsapp_chat_id),
+        ]
+        chat = cuerpo["items"][1]
+        assert (chat["contacto"], chat["atendida"], chat["clasificable"], chat["tipo"], chat["cust_id"]) == (
+            "Cliente Prueba",
+            True,
+            True,
+            None,
+            55,
+        )
+        assert (chat["pendiente"], chat["requiere_respuesta"], chat["respondida"], chat["minutos_respuesta"]) == (
+            True,
+            True,
+            True,
+            10,
+        )
+
+    def test_classify_a_conversation_with_the_chats_customer_by_default_then_clear_it(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        conversacion = _conversacion(db, active_user.id, cust_id=55)
+        chats.append(conversacion)
+        chat_id = conversacion.whatsapp_chat_id
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat_id, "prospecto_nuevo")
+        assert r.status_code == 200, r.text
+        assert (r.json()["origen"], r.json()["tipo"], r.json()["cust_id"]) == ("whatsapp", "prospecto_nuevo", 55)
+        (fila,) = db.query(CrmClasificacion).all()
+        assert (fila.usuario_id, fila.fecha, fila.origen, fila.whatsapp_chat_id, fila.anura_llamada_id) == (
+            active_user.id,
+            date(2026, 12, 8),
+            "whatsapp",
+            chat_id,
+            None,
+        )
+        assert fila.cust_id == 55
+        assert _clasificar_chat(client, auth_headers, "2026-12-08", chat_id, None).json()["tipo"] is None
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_a_chat_no_longer_listed_takes_its_class_out_of_the_counters(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        """A chat that became familiar or left the seller's lines is no longer one of their items: its class stays
+        stored but counts for nothing, like the item list."""
+        conversacion = _conversacion(db, active_user.id)
+        chats.append(conversacion)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", conversacion.whatsapp_chat_id, "cotizacion")
+        assert r.status_code == 200, r.text
+        assert client.get(DIA.format("2026-12-08"), headers=auth_headers).json()["cotizaciones"] == 1
+        chats.clear()  # the WhatsApp reader no longer lists it for this seller
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["conversaciones"], dia["cotizaciones"], dia["sin_clasificar"]) == (0, 0, 0)
+        assert client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"] == []
+        assert db.query(CrmClasificacion).count() == 1
+
+    def test_another_sellers_class_of_a_chat_now_on_your_line_is_not_yours(
+        self, client, db, auth_headers, active_user, admin_user, cargar, chats
+    ):
+        conversacion = _conversacion(db, active_user.id)
+        chats.append(conversacion)
+        db.add(
+            CrmClasificacion(
+                usuario_id=admin_user.id,  # set while the chat was on the admin's line
+                fecha=date(2026, 12, 8),
+                origen="whatsapp",
+                whatsapp_chat_id=conversacion.whatsapp_chat_id,
+                tipo="cotizacion",
+            )
+        )
+        db.commit()
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (item["tipo"], dia["cotizaciones"], dia["sin_clasificar"]) == (None, 0, 1)
+
+    def test_a_conversation_not_on_your_day_is_404(
+        self, client, db, auth_headers, active_user, admin_user, cargar, chats
+    ):
+        ajena = _conversacion(db, admin_user.id)  # someone else's line
+        de_ayer = _conversacion(db, active_user.id, fecha=date(2026, 12, 7))  # another day
+        chats.extend([ajena, de_ayer])
+        for c in (ajena, de_ayer):
+            assert (
+                _clasificar_chat(client, auth_headers, "2026-12-08", c.whatsapp_chat_id, "cotizacion").status_code
+                == 404
+            )
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_counters_add_conversations_and_their_classes(self, client, db, auth_headers, active_user, cargar, chats):
+        uno, dos = _conversacion(db, active_user.id), _conversacion(db, active_user.id)
+        chats.extend([uno, dos])
+        assert (
+            _clasificar_chat(client, auth_headers, "2026-12-08", uno.whatsapp_chat_id, "cotizacion").status_code == 200
+        )
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["conversaciones"], dia["cotizaciones"], dia["sin_clasificar"]) == (2, 1, 1)
+        assert "llamadas" not in dia  # no extension: no calls, the conversations still count
+
+
+class TestSinResponder:
+    """Owner L5: "es que hay que setear también cuales no respondió, y si no respondió porque no correspondía
+    responder tendrían que marcarlo, porque sino el tiempo de respuesta no se puede medir." Every chat with a message
+    that day is listed; an unanswered one stays pending until answered or marked no_correspondia, and response time
+    is measured only over the chats that required an answer."""
+
+    def test_an_unanswered_chat_is_pending_and_takes_no_class(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["atendida"], item["clasificable"], item["pendiente"], item["tipo"]) == (False, False, True, None)
+        assert (item["requiere_respuesta"], item["respondida"], item["minutos_respuesta"]) == (True, False, None)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, "cotizacion")
+        assert r.status_code == 422
+        assert r.json()["error"]["message"] == "Solo se clasifican los chats respondidos"
+        assert db.query(CrmClasificacion).count() == 0
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["sin_clasificar"], dia["sin_responder"], dia["requerian_respuesta"]) == (1, 1, 1)
+        assert (dia["respondidas"], dia["mediana_respuesta_min"]) == (0, None)
+
+    def test_no_correspondia_takes_it_out_of_pending_and_response_time_until_cleared(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, "no_correspondia")
+        assert r.status_code == 200, r.text
+        assert (r.json()["tipo"], r.json()["pendiente"], r.json()["requiere_respuesta"]) == (
+            "no_correspondia",
+            False,
+            False,
+        )
+        (fila,) = db.query(CrmClasificacion).all()
+        assert (fila.origen, fila.tipo, fila.whatsapp_chat_id) == ("whatsapp", "no_correspondia", chat.whatsapp_chat_id)
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["sin_clasificar"], dia["sin_responder"], dia["requerian_respuesta"], dia["conversaciones"]) == (
+            0,
+            0,
+            0,
+            1,
+        )
+        assert all(dia[c] == 0 for c in ("contactos_efectivos", "prospectos_nuevos", "cotizaciones", "seguimientos"))
+        assert dia["incidentes"] == 0
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, None)
+        assert (r.json()["tipo"], r.json()["pendiente"]) == (None, True)
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_clearing_an_unmarked_unanswered_chat_keeps_it_pending(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, None)
+        assert r.status_code == 200, r.text
+        assert (r.json()["tipo"], r.json()["pendiente"]) == (None, True)
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_no_correspondia_is_only_for_an_unanswered_chat(self, client, db, auth_headers, active_user, cargar, chats):
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        respondida, solo_vendedor = (
+            _conversacion(db, active_user.id),
+            _conversacion(db, active_user.id, **SOLO_VENDEDOR),
+        )
+        chats.extend([respondida, solo_vendedor])
+        mensaje = "Solo un chat sin responder se marca como que no correspondía responder"
+        r = client.put(
+            CLASIFICAR.format("2026-12-08", "llamada", llamada.id),
+            json={"tipo": "no_correspondia"},
+            headers=auth_headers,
+        )
+        assert (r.status_code, r.json()["error"]["message"]) == (422, mensaje)
+        for c in (respondida, solo_vendedor):
+            r = _clasificar_chat(client, auth_headers, "2026-12-08", c.whatsapp_chat_id, "no_correspondia")
+            assert (r.status_code, r.json()["error"]["message"]) == (422, mensaje)
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_a_reply_after_the_mark_wins_and_the_chat_asks_for_a_class(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        chat = _conversacion(db, active_user.id)  # answered at 10:10, after the seller had marked it
+        chats.append(chat)
+        db.add(
+            CrmClasificacion(
+                usuario_id=active_user.id,
+                fecha=date(2026, 12, 8),
+                origen="whatsapp",
+                whatsapp_chat_id=chat.whatsapp_chat_id,
+                tipo="no_correspondia",
+            )
+        )
+        db.commit()
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["tipo"], item["pendiente"], item["requiere_respuesta"], item["respondida"]) == (
+            None,
+            True,
+            True,
+            True,
+        )
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["requerian_respuesta"], dia["respondidas"], dia["sin_clasificar"]) == (1, 1, 1)
+        assert dia["mediana_respuesta_min"] == 10
+
+    def test_response_time_is_the_median_over_chats_that_required_an_answer(
+        self, client, db, auth_headers, active_user, admin_user, cargar, equipo, chats
+    ):
+        mios = [
+            _conversacion(db, active_user.id, **_respondida(5)),
+            _conversacion(db, active_user.id, **_respondida(40)),
+            _conversacion(db, active_user.id, **SIN_RESPONDER),  # pending: counted, never timed
+            _conversacion(db, active_user.id, **SOLO_VENDEDOR),  # nothing to answer
+        ]
+        callado = _conversacion(db, active_user.id, **SIN_RESPONDER)  # marked: out of everything
+        chats.extend([*mios, callado])
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", callado.whatsapp_chat_id, "no_correspondia")
+        assert r.status_code == 200, r.text
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["conversaciones"], dia["requerian_respuesta"], dia["respondidas"], dia["sin_responder"]) == (
+            5,
+            3,
+            2,
+            1,
+        )
+        assert dia["mediana_respuesta_min"] == 22.5
+        assert dia["sin_clasificar"] == 4  # two answered + the seller's own, unclassified, and the unanswered one
+
+
+def test_the_mcp_never_reads_the_days_items():
+    """The items name each WhatsApp chat's contact, and the MCP reads no WhatsApp chat data (tools.WHATSAPP_PERSONAL):
+    it reads only the day's counters."""
+    items = "/api/crm/actividad/{fecha}/items"
+    assert mcp_tools.EXCLUDED_ROUTES[items] == mcp_tools.WHATSAPP_PERSONAL
+    assert items not in {spec.path for spec in mcp_tools.CATALOG}

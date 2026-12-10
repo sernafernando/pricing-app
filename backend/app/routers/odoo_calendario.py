@@ -27,7 +27,12 @@ from app.api.deps import get_current_user, require_permiso
 from app.core.database import get_db
 from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
 from app.models.usuario import Usuario
-from app.schemas.odoo_calendario import EventoCalendarioCrear, EventoCalendarioEditar, EventoCalendarioOut
+from app.schemas.odoo_calendario import (
+    EventoCalendarioCrear,
+    EventoCalendarioEditar,
+    EventoCalendarioOut,
+    RespuestaEvento,
+)
 from app.services.odoo import calendario as servicio
 from app.services.odoo.credenciales import PERMISO_USAR, OdooCliente, OdooSinAcceso, cliente_para
 from app.services.odoo.rpc import (
@@ -231,3 +236,17 @@ def borrar_evento(
     with _errores_odoo():
         servicio.borrar_evento(db, cliente, evento_id, _mio_id(db, current_user))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.patch("/eventos/{evento_id}/respuesta", response_model=EventoCalendarioOut)
+def responder_evento(
+    datos: RespuestaEvento,
+    evento_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+    cliente: OdooCliente = Depends(get_odoo_cliente),
+) -> EventoCalendarioOut:
+    """The person accepts, declines or answers "maybe" (`accepted`/`declined`/`tentative`) to an event he is invited
+    to. Odoo's own attendee action runs on his attendee row only, with his own key; any attendee may answer, whoever
+    may edit the event. 404 when he is not an attendee. Answers with the event row."""
+    with _errores_odoo():
+        return servicio.responder_evento(db, cliente, evento_id, datos.estado)
