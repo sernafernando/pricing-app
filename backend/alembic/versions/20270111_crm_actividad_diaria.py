@@ -25,8 +25,7 @@ PERMISOS = (
     (
         "crm.cargar_actividad",
         "Cargar mi actividad diaria",
-        "Clasificar las llamadas y conversaciones del día y cargar lo que no se ve solo: reuniones, visitas, "
-        "emails y observaciones.",
+        "Cargar al cierre de cada jornada la actividad propia: reuniones y visitas, emails y observaciones.",
         "crm",
         10,
         False,

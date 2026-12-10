@@ -9,7 +9,7 @@ from datetime import date
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_algun_permiso, require_permiso
@@ -30,7 +30,10 @@ Contador = Annotated[int, Field(ge=0, le=MAXIMO_CONTADOR)]
 
 
 class ActividadCargar(BaseModel):
-    """One day of a seller's activity; counters left out are 0."""
+    """One day of a seller's activity; counters left out are 0. Any other field is a 422: the classified counters
+    and nuevos_clientes are derived (plan §9), so a typed value must not look accepted."""
+
+    model_config = ConfigDict(extra="forbid")
 
     segmento: Segmento
     reuniones: Contador = 0
