@@ -2,35 +2,56 @@ import { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import api from '../services/api';
 import { motivo } from '../components/whatsappBandeja/formato';
+import CargaManual from '../components/crmMiDia/CargaManual';
 import ItemFila from '../components/crmMiDia/ItemFila';
-import { CLASES, NO_CORRESPONDIA, clave, correr, hoy, ordenar } from '../components/crmMiDia/formato';
+import { CLASES, NO_CORRESPONDIA, clave, correr, hoy, minutos, ordenar } from '../components/crmMiDia/formato';
 import styles from '../components/crmMiDia/MiDia.module.css';
 
 const TECLAS = Object.fromEntries([...CLASES.map((c) => [c.tecla, c.tipo]), ['0', NO_CORRESPONDIA]]);
 const ESCRIBIENDO = ['INPUT', 'TEXTAREA', 'SELECT'];
 
+/** One counter of the header. */
+function Dato({ label, valor, alerta }) {
+  return (
+    <div className={alerta ? styles.datoAlerta : styles.dato}>
+      <span className={styles.datoLabel}>{label}</span>
+      <strong>{valor}</strong>
+    </div>
+  );
+}
+
 /**
  * CRM → Mi día (D4a PR 3, crm-d4-plan.md §9 + L5): the seller's Anura calls and WhatsApp conversations of one
  * Buenos Aires day (`GET /crm/actividad/{fecha}/items`), classified one by one from the keyboard (↑/↓ to move, 1..5 a
- * class, 0 "no correspondía responder", Supr clears), the unanswered chats first. Days past the 7-day window are
- * read-only.
+ * class, 0 "no correspondía responder", Supr clears), the unanswered chats first; the day's derived counters and median
+ * response time on top (`GET /crm/actividad/{fecha}`), and the manual block. Days past the 7-day window are read-only.
  */
 export default function CrmMiDia() {
   const [fecha, setFecha] = useState(() => hoy());
+  const [dia, setDia] = useState(null);
   const [lista, setLista] = useState(null);
   const [actual, setActual] = useState(0);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState(null);
   const tope = hoy();
 
+  const leerDia = useCallback(
+    () => api.get(`/crm/actividad/${fecha}`).then(({ data }) => setDia(data)),
+    [fecha],
+  );
+
   useEffect(() => {
     let vigente = true;
+    setDia(null);
     setLista(null);
     setError(null);
     setActual(0);
-    api
-      .get(`/crm/actividad/${fecha}/items`)
-      .then(({ data }) => vigente && setLista({ editable: data.editable, items: ordenar(data.items) }))
+    Promise.all([api.get(`/crm/actividad/${fecha}`), api.get(`/crm/actividad/${fecha}/items`)])
+      .then(([d, i]) => {
+        if (!vigente) return;
+        setDia(d.data);
+        setLista({ editable: i.data.editable, items: ordenar(i.data.items) });
+      })
       .catch((e) => vigente && setError(motivo(e, 'No se pudo leer el día.')));
     return () => {
       vigente = false;
@@ -51,13 +72,14 @@ export default function CrmMiDia() {
           const siguiente = items.findIndex((i, n) => n > indice && i.pendiente);
           if (siguiente >= 0) setActual(siguiente);
         }
+        await leerDia();
       } catch (e) {
         setError(motivo(e, 'No se pudo clasificar.'));
       } finally {
         setGuardando(false);
       }
     },
-    [fecha, guardando, lista],
+    [fecha, guardando, leerDia, lista],
   );
 
   useEffect(() => {
@@ -92,6 +114,19 @@ export default function CrmMiDia() {
         </div>
       </header>
 
+      {dia && (
+        <section className={styles.resumen} aria-label="Resumen del día">
+          <Dato label="Llamadas" valor={dia.llamadas ?? '—'} />
+          <Dato label="Conversaciones" valor={dia.conversaciones} />
+          <Dato label="Sin clasificar" valor={dia.sin_clasificar} alerta={dia.sin_clasificar > 0} />
+          <Dato label="Sin responder" valor={dia.sin_responder} alerta={dia.sin_responder > 0} />
+          <Dato label="Mediana de respuesta" valor={dia.mediana_respuesta_min == null ? '—' : minutos(dia.mediana_respuesta_min)} />
+          {CLASES.map((c) => (
+            <Dato key={c.tipo} label={c.label} valor={dia[c.contador]} />
+          ))}
+        </section>
+      )}
+
       {error && <p className={styles.error}>{error}</p>}
       {lista && !lista.editable && <p className={styles.aviso}>Solo lectura: se corrige hasta 7 días atrás.</p>}
 
@@ -120,6 +155,8 @@ export default function CrmMiDia() {
           )}
         </>
       )}
+
+      {dia && <CargaManual key={fecha} fecha={fecha} dia={dia} editable={Boolean(lista?.editable)} onGuardado={setDia} />}
     </div>
   );
 }

@@ -35,3 +35,5 @@ export const sinResponder = (item) => item.origen === 'whatsapp' && item.requier
 export const ordenar = (items) => [...items.filter(sinResponder), ...items.filter((i) => !sinResponder(i))];
 
 export const clave = (item) => `${item.origen}-${item.id}`;
+
+export const minutos = (valor) => `${valor.toLocaleString('es-AR', { maximumFractionDigits: 1 })} min`;
