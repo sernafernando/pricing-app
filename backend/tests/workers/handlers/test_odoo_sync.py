@@ -89,6 +89,16 @@ def test_both_handlers_are_registered() -> None:
     assert odoo_sync.reconcile.run_at_local == time(3, 20)
 
 
+def test_the_stored_error_fits_the_300_char_column() -> None:
+    """#2578 verify follow-up: odoo_sync_pendientes.ultimo_error is String(300); a long operation never overflows it."""
+    largo = type("ErrorDeNombreLargo", (Exception,), {"operacion": "x" * 1000})()
+
+    descripcion = odoo_sync._descripcion_error(largo)
+
+    assert odoo_sync.ERROR_MAX == OdooSyncPendiente.__table__.c.ultimo_error.type.length == 300
+    assert len(descripcion) == 300 and descripcion.startswith("ErrorDeNombreLargo x")
+
+
 class TestCola:
     def test_success_syncs_and_removes_the_row(self, db, active_user, con_permiso, sistema, bridge: FakeBridge) -> None:
         sync.encolar(db, [active_user.id])
