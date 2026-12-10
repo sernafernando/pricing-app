@@ -22,7 +22,7 @@ The bridge never touches:
 | `pricing_upsert_user(pricing_user_id, login, name, email=None, group_xmlids=None)` | Twin id. Creates, updates or reactivates the twin. The twin is an internal user with **no password**: it cannot log into Odoo's UI or app. Its groups are `base.group_user` plus those listed in the `pricing_bridge.allowed_groups` system parameter; admin and issuer groups are always refused. |
 | `pricing_issue_key(pricing_user_id, days=90)` | `{"key", "expiration"}`, **once** (Odoo keeps only the hash). It replaces the twin's previous Pricing key. The lifetime is 1–365 days. |
 | `pricing_revoke_keys(pricing_user_id)` | How many keys were removed. |
-| `pricing_disable_user(pricing_user_id)` | `True`. Archives the twin and removes all its keys. |
+| `pricing_disable_user(pricing_user_id)` | `True`. Archives the twin and removes all its keys. Returns `False`, not an error, when the Pricing user has no twin. |
 | `pricing_list_users()` | Every twin, with `key_expiration` and no key material. Used by the nightly reconcile. |
 
 The plaintext key is never logged or stored by this module. The caller (Pricing) must store it encrypted and never return or log it.

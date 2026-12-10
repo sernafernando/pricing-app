@@ -22,6 +22,7 @@ from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.rol import Rol
 from app.api.deps import get_current_user
 from app.services import usuario_vendedor
+from app.services.odoo import sync as odoo_sync
 
 router = APIRouter()
 
@@ -165,6 +166,8 @@ def register(request: RegisterRequest, db: Session = Depends(get_db)):
     db.add(nuevo_usuario)
     db.commit()
     db.refresh(nuevo_usuario)
+    odoo_sync.al_cambiar_usuarios(db, [nuevo_usuario.id], nuevo_usuario.id)
+    db.commit()
 
     return {
         "message": "Usuario creado exitosamente",
