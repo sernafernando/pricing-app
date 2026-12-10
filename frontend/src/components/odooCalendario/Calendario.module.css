@@ -1,0 +1,435 @@
+/* Calendario (Odoo P5): toolbar, month grid, week/day time grid and the event form. Tesla tokens only. */
+
+.pagina {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: calc(100vh - 96px);
+  min-height: 520px;
+  padding: 16px 24px;
+}
+
+.oculto {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.barra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.titulo {
+  margin: 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.vistas {
+  display: inline-flex;
+  margin-left: auto;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.vistas button {
+  padding: 6px 12px;
+  border: 0;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.vistas button + button {
+  border-left: 1px solid var(--cf-border-default);
+}
+
+.vistas button[aria-pressed='true'] {
+  background: var(--cf-accent-blue-light);
+  color: var(--cf-accent-blue);
+  font-weight: 600;
+}
+
+.error {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--cf-accent-red);
+  border-radius: 8px;
+  color: var(--cf-accent-red);
+  font-size: 13px;
+}
+
+.cargando {
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+/* Team picker */
+.equipo {
+  position: relative;
+}
+
+.equipoLista {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 220px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 10px;
+  background: var(--cf-bg-card);
+  box-shadow: var(--shadow-md);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--cf-text-primary);
+}
+
+/* Shared grid frame */
+.marco {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 10px;
+  background: var(--cf-bg-card);
+  overflow: hidden;
+}
+
+.cabeceraDias {
+  display: grid;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.cabeceraMes {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.cabeceraDia {
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cf-text-secondary);
+  text-align: center;
+}
+
+.esHoy {
+  color: var(--cf-accent-blue);
+}
+
+/* Month */
+.mes {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(96px, 1fr);
+  overflow-y: auto;
+}
+
+.celda {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px;
+  border-right: 1px solid var(--cf-border-default);
+  border-bottom: 1px solid var(--cf-border-default);
+  cursor: pointer;
+}
+
+.celda:nth-child(7n) {
+  border-right: 0;
+}
+
+.fueraDeMes {
+  background: var(--cf-bg-hover);
+}
+
+.fueraDeMes .numeroDia {
+  color: var(--cf-text-tertiary);
+}
+
+.numeroDia {
+  align-self: flex-start;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.esHoy .numeroDia {
+  background: var(--cf-accent-blue);
+  color: var(--text-inverse);
+}
+
+.mas {
+  align-self: flex-start;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.sobre {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: -2px;
+}
+
+/* Events */
+.evento {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 0;
+  border-left: 3px solid var(--cf-accent-blue);
+  border-radius: 4px;
+  background: var(--cf-accent-blue-light);
+  color: var(--cf-text-primary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.eventoAjeno {
+  border-left-color: var(--cf-text-tertiary);
+  background: var(--cf-bg-hover);
+}
+
+.eventoHora {
+  margin-right: 4px;
+  font-weight: 600;
+}
+
+.arrastrando {
+  opacity: 0.5;
+}
+
+/* Week and day */
+.semana {
+  --alto-media-hora: 24px;
+
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.todoElDia {
+  display: grid;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.todoElDiaCelda {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px;
+  border-left: 1px solid var(--cf-border-default);
+}
+
+.etiquetaTodoElDia {
+  padding: 6px 4px;
+  font-size: 11px;
+  color: var(--cf-text-tertiary);
+  text-align: right;
+}
+
+.horas {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  overflow-y: auto;
+}
+
+.columnaHoras {
+  display: flex;
+  flex-direction: column;
+}
+
+.hora {
+  height: calc(var(--alto-media-hora) * 2);
+  padding-right: 6px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--cf-text-tertiary);
+  text-align: right;
+  transform: translateY(-6px);
+}
+
+.columnaDia {
+  position: relative;
+  border-left: 1px solid var(--cf-border-default);
+}
+
+.franja {
+  height: var(--alto-media-hora);
+  border-bottom: 1px dashed var(--cf-border-default);
+  cursor: pointer;
+}
+
+.franja:nth-child(2n) {
+  border-bottom-style: solid;
+}
+
+.eventoBloque {
+  position: absolute;
+  overflow: hidden;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+/* Event form */
+.campo {
+  composes: field from '../../styles/forms-tesla.css';
+  margin-bottom: 12px;
+}
+
+.campo label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--cf-text-primary);
+}
+
+.fila {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fila2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.entrada {
+  composes: input from '../../styles/forms-tesla.css';
+  width: 100%;
+}
+
+.texto {
+  composes: textarea from '../../styles/forms-tesla.css';
+  width: 100%;
+  min-height: 72px;
+}
+
+.invitados {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+}
+
+.respuestas {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.respuestas li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.miRespuesta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.miRespuesta .nota {
+  margin: 0;
+}
+
+.botonesRespuesta {
+  display: flex;
+  gap: 8px;
+}
+
+.nota {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.formError {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--cf-accent-red);
+}
+
+.pie {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.pieDerecha {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@media (max-width: 768px) {
+  .pagina {
+    padding: 12px;
+  }
+
+  .vistas {
+    margin-left: 0;
+  }
+
+  .fila {
+    grid-template-columns: 1fr;
+  }
+}

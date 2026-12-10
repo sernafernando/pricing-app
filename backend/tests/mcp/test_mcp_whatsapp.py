@@ -23,6 +23,7 @@ CONOCIDOS = {
     "models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
     "services/anura/contacto_cliente.py",
     "services/whatsapp/derivar.py",
+    "services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "services/crm_whatsapp_conversaciones.py",  # CRM daily activity: familiar and internal chats out, ts/from_me only
     "services/whatsapp/envios.py",
     "services/whatsapp/estado.py",  # the Estado panel: familiar chats left out for everyone
