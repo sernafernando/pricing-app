@@ -265,8 +265,11 @@ class TestCostoSi:
 
         lectura = read(client, reader)["lectura"]
 
+        # owner 10/12 (L4.7, one cost everywhere): the list cost standing in for costo SI shows to everyone; only the
+        # raw ERP cost field needs productos.ver_costos
         assert lectura["costo_si"] == 4.6606
         assert lectura["costo_si_moneda"] == "USD" and lectura["costo_si_fuente"] == "lista"
+        assert lectura["costo"] is None
 
     def test_no_cost_at_all_is_null_never_0(self, client, pg, reader):
         with pg.begin() as conn:
