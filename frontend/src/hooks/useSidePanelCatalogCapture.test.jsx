@@ -9,6 +9,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import useSidePanelCatalogCapture, {
   CAPTURE_MESSAGE,
   CAPTURE_RESULT_MESSAGE,
+  PARSE_FAILED_MESSAGE,
   parseCatalogCapture,
 } from './useSidePanelCatalogCapture';
 import { promocionesAPI } from '../services/api';
@@ -20,7 +21,14 @@ vi.mock('../contexts/PermisosContext', () => ({
 
 vi.mock('../services/api', async (importOriginal) => {
   const original = await importOriginal();
-  return { ...original, promocionesAPI: { ...original.promocionesAPI, guardarCompetenciaSidePanel: vi.fn() } };
+  return {
+    ...original,
+    promocionesAPI: {
+      ...original.promocionesAPI,
+      guardarCompetenciaSidePanel: vi.fn(),
+      enviarDiagnosticoSidePanel: vi.fn(),
+    },
+  };
 });
 
 const competitor = (item_id, price, fields = {}) => ({
@@ -166,6 +174,53 @@ describe('useSidePanelCatalogCapture', () => {
     post(CAPTURE);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(promocionesAPI.guardarCompetenciaSidePanel).not.toHaveBeenCalled();
+  });
+});
+
+describe('a sellers list the side panel could not read (#2411)', () => {
+  const DIAGNOSTIC = {
+    catalog_product_id: 'MLA61813247',
+    extension_version: '0.8.5',
+    reason: 'unreadable_rows',
+    counts: { markers: 2, prices: 3, unreadable: 1 },
+    root: { tag: 'tbody', classes: ['ui-pdp-other-sellers'] },
+  };
+
+  beforeEach(() => {
+    promocionesAPI.enviarDiagnosticoSidePanel.mockReset();
+    promocionesAPI.enviarDiagnosticoSidePanel.mockResolvedValue({ status: 204 });
+  });
+
+  it('sends its parse_failed diagnostic to the backend, and nothing is stored', async () => {
+    renderHook(() => useSidePanelCatalogCapture());
+
+    post({ type: PARSE_FAILED_MESSAGE, diagnostic: DIAGNOSTIC });
+
+    await waitFor(() => expect(promocionesAPI.enviarDiagnosticoSidePanel).toHaveBeenCalledTimes(1));
+    expect(promocionesAPI.enviarDiagnosticoSidePanel).toHaveBeenCalledWith(DIAGNOSTIC);
+    expect(promocionesAPI.guardarCompetenciaSidePanel).not.toHaveBeenCalled();
+  });
+
+  it('takes it only from this window and origin, and only as an object', async () => {
+    renderHook(() => useSidePanelCatalogCapture());
+
+    post({ type: PARSE_FAILED_MESSAGE, diagnostic: DIAGNOSTIC }, { origin: 'https://evil.example' });
+    post({ type: PARSE_FAILED_MESSAGE, diagnostic: DIAGNOSTIC }, { source: null });
+    post({ type: PARSE_FAILED_MESSAGE, diagnostic: 'unreadable_rows' });
+    post({ type: PARSE_FAILED_MESSAGE, diagnostic: [DIAGNOSTIC] });
+    post({ type: PARSE_FAILED_MESSAGE, diagnostic: DIAGNOSTIC });
+
+    await waitFor(() => expect(promocionesAPI.enviarDiagnosticoSidePanel).toHaveBeenCalledTimes(1));
+  });
+
+  it('a failed send stays quiet: it is only a diagnostic', async () => {
+    promocionesAPI.enviarDiagnosticoSidePanel.mockRejectedValue(new Error('offline'));
+    renderHook(() => useSidePanelCatalogCapture());
+
+    post({ type: PARSE_FAILED_MESSAGE, diagnostic: DIAGNOSTIC });
+
+    await waitFor(() => expect(promocionesAPI.enviarDiagnosticoSidePanel).toHaveBeenCalledTimes(1));
+    expect(collectReplies()).toEqual([]);
   });
 });
 

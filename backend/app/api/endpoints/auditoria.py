@@ -1,11 +1,11 @@
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models.usuario import Usuario
-from app.models.auditoria import Auditoria, TipoAccion, es_de_producto
+from app.models.auditoria import ENTIDAD_TN_PRODUCTO, Auditoria, TipoAccion, es_de_producto
 from pydantic import BaseModel, ConfigDict
 from datetime import datetime
 
@@ -87,14 +87,20 @@ def obtener_auditoria_producto(
 def obtener_ultimos_cambios(
     limit: int = 50, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
-    """Obtiene los últimos N cambios de todos los productos"""
+    """Obtiene los últimos N cambios de todos los productos. A Tienda Nube unpublish of a TN product linked to none of
+    ours has no `item_id`, so it is listed by its entity (the TN product id) instead of being dropped."""
 
     from app.models.producto import ProductoERP
 
+    tn_sin_producto = and_(
+        Auditoria.tipo_accion == TipoAccion.TN_DESPUBLICAR,
+        Auditoria.entidad_tipo == ENTIDAD_TN_PRODUCTO,
+        Auditoria.item_id.is_(None),
+    )
     auditorias = (
         db.query(Auditoria, ProductoERP)
         .outerjoin(ProductoERP, Auditoria.item_id == ProductoERP.item_id)
-        .filter(es_de_producto())
+        .filter(or_(es_de_producto(), tn_sin_producto))
         .order_by(Auditoria.fecha.desc())
         .limit(limit)
         .all()
@@ -113,10 +119,15 @@ def obtener_ultimos_cambios(
             "es_masivo": aud.es_masivo,
             "productos_afectados": aud.productos_afectados,
             "comentario": aud.comentario,
+            "entidad_tipo": aud.entidad_tipo,
+            "entidad_id": aud.entidad_id,
         }
 
         # Si hay producto asociado, agregar sus datos
-        if producto:
+        if aud.item_id is None and aud.entidad_tipo == ENTIDAD_TN_PRODUCTO:
+            descripcion = f"Producto de Tienda Nube {aud.entidad_id} (sin producto vinculado)"
+            registro.update({"item_id": None, "codigo": None, "descripcion": descripcion, "marca": None})
+        elif producto:
             registro.update(
                 {
                     "item_id": producto.item_id,
