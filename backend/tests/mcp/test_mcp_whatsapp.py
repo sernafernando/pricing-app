@@ -21,6 +21,7 @@ CONOCIDOS = {
     "models/__init__.py",
     "models/whatsapp.py",
     "services/anura/contacto_cliente.py",
+    "services/crm_whatsapp_conversaciones.py",  # CRM daily activity: familiar and internal chats out, ts/from_me only
     "services/whatsapp/envios.py",
     "services/whatsapp/estado.py",  # the Estado panel: familiar chats left out for everyone
     "services/whatsapp/reconcile.py",
