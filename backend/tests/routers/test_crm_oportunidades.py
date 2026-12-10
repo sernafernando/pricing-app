@@ -194,6 +194,16 @@ class TestCrear:
         cuerpo = {"empresa": "Estudio", "segmento": "CF", "monto_estimado": 1, "etapa_id": etapas["cotizado"]}
         assert client.post(LISTA, json={**cuerpo, **campos}, headers=auth_headers).status_code == 422
 
+    def test_an_unknown_field_is_422_on_create_and_edit(self, client, db, auth_headers, vendedor, etapas):
+        """ecc2 pre-review: a typo, or the origin chat on an edit (set on create only), is refused, never ignored."""
+        cuerpo = {"empresa": "Estudio", "segmento": "CF", "monto_estimado": 1, "etapa_id": etapas["cotizado"]}
+        assert client.post(LISTA, json={**cuerpo, "montoo": 5}, headers=auth_headers).status_code == 422
+        creada = _crear(client, auth_headers, etapas["cotizado"])
+        for cambio in ({"whatsapp_chat_id": 7}, {"etapa": "Ganado"}):
+            r = client.put(UNA.format(creada["id"]), json=cambio, headers=auth_headers)
+            assert r.status_code == 422, r.text
+        assert len(client.get(UNA.format(creada["id"]), headers=auth_headers).json()["historial"]) == 1
+
     def test_an_inactive_or_unknown_stage_is_422(self, client, auth_headers, vendedor, etapas):
         for etapa_id in (etapas["vieja"], 999999):
             cuerpo = {"empresa": "Estudio", "segmento": "CF", "monto_estimado": 1, "etapa_id": etapa_id}

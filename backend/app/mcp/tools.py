@@ -176,6 +176,8 @@ class ToolSpec:
     runner: Callable[[BuiltTool, dict[str, Any], str], Awaitable[Any]] | None = None
     # Endpoint parameters the tool does not offer (e.g. a refresh that would spend a paid quota).
     omit: tuple[str, ...] = ()
+    # Response keys dropped at any depth before the answer reaches the client (e.g. a WhatsApp chat id).
+    drop_keys: tuple[str, ...] = ()
 
 
 CATALOG: tuple[ToolSpec, ...] = (
@@ -498,6 +500,7 @@ CATALOG: tuple[ToolSpec, ...] = (
         "`usuario_id`, stage `etapa_id`, `resultado`, month of creation `mes` (YYYY-MM) or customer `cust_id`: "
         "customer or company, segment, category, estimated amount ARS, probability, weighted amount, stage, next "
         "action and its date. Overdue next actions first.",
+        drop_keys=("whatsapp_chat_id",),  # WhatsApp chats never reach the MCP (ecc2 pre-review)
     ),
     ToolSpec(
         "crm_oportunidad",
@@ -505,6 +508,7 @@ CATALOG: tuple[ToolSpec, ...] = (
         "CRM: una oportunidad",
         "One opportunity with its history of stage, probability, amount and next-action changes (newest first) and "
         "the customer's last contact by call or WhatsApp.",
+        drop_keys=("whatsapp_chat_id",),
     ),
     # Helpers
     ToolSpec(
@@ -742,6 +746,14 @@ def drop_costs(value: Any) -> Any:
     return value
 
 
+def drop_keys(value: Any, keys: tuple[str, ...]) -> Any:
+    if isinstance(value, dict):
+        return {k: drop_keys(v, keys) for k, v in value.items() if k not in keys}
+    if isinstance(value, list):
+        return [drop_keys(v, keys) for v in value]
+    return value
+
+
 def _cut_strings(value: Any) -> Any:
     if isinstance(value, str) and len(value) > MAX_STRING_CHARS:
         return value[:MAX_STRING_CHARS] + f"… [recortado: {len(value)} caracteres]"
@@ -798,6 +810,8 @@ async def run_tool(tool: BuiltTool, arguments: dict[str, Any], username: str, ca
         result = merged
     if tool.spec.strip_costs and not can_see_costs:
         result = drop_costs(result)
+    if tool.spec.drop_keys:
+        result = drop_keys(result, tool.spec.drop_keys)
     return fit(result)
 
 

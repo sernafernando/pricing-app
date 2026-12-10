@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import ConfigDict, BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_algun_permiso, require_permiso
@@ -32,7 +32,6 @@ PERMISO = servicio.PERMISO
 PERMISO_EQUIPO = "crm.ver_equipo"
 PERMISO_ETAPAS = "crm.configurar_etapas"
 WHATSAPP_VER = "whatsapp.ver"
-WHATSAPP_TODAS_LINEAS = "whatsapp.ver_todas_lineas"
 LARGO_OBSERVACIONES = 2000
 LARGO_ACCION = 500
 MES = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -74,7 +73,9 @@ class EtapaOut(BaseModel):
 class OportunidadIn(BaseModel):
     """`cust_id` (a GBP customer) or `empresa` (a prospect); `probabilidad` left out = the stage's default;
     `usuario_id` left out = yourself (another seller needs `crm.ver_equipo`); `whatsapp_chat_id`: the inbox chat it
-    is created from, one the user may read (set once, never edited)."""
+    is created from, one the user may read (set once, never edited). Any other field is a 422."""
+
+    model_config = ConfigDict(extra="forbid")
 
     usuario_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
     cust_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
@@ -91,7 +92,10 @@ class OportunidadIn(BaseModel):
 
 
 class OportunidadCambio(BaseModel):
-    """Only the fields sent change. A new `etapa_id` without `probabilidad` takes the stage's default."""
+    """Only the fields sent change. A new `etapa_id` without `probabilidad` takes the stage's default. Any other
+    field, the origin chat included (set on create only), is a 422, never silently ignored."""
+
+    model_config = ConfigDict(extra="forbid")
 
     usuario_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
     cust_id: Optional[int] = Field(None, ge=1, le=2**31 - 1)
@@ -192,7 +196,7 @@ def _chats_legibles(db: Session, usuario: Usuario, chat_ids) -> set:
     ids = {i for i in chat_ids if i is not None}
     if not ids or not verificar_permiso(db, usuario, WHATSAPP_VER):
         return set()
-    lector = accesos.Lector(usuario.id, usuario.sm_id, verificar_permiso(db, usuario, WHATSAPP_TODAS_LINEAS))
+    lector = accesos.lector_de(db, usuario)
     return bandeja.legibles(db, ids, lector)
 
 
