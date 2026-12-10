@@ -2,8 +2,9 @@
 seller's weekdays, loaded or `sin_cargar`. Weekends appear only when loaded (Saturdays are not required) and days
 after today are never pending. Nothing derived is typed (D4a 2b, plan §9): `llamadas` counts the Anura calls of the
 seller's extension (legajo → `anura_cuenta_id`); the five classified counters count the seller's classes of the day
-(`crm_clasificaciones`) and `sin_clasificar` the answered calls still without one. Five queries per listing, whatever
-the number of sellers: the sellers, the loaded rows, their extensions, the range's calls and the range's classes."""
+(`crm_clasificaciones`), `conversaciones` the seller's WhatsApp conversations (one chat on one day) and
+`sin_clasificar` the answered calls and conversations still without a class. A fixed number of queries per listing,
+whatever the number of sellers: sellers, loaded rows, extensions, calls, conversations and two over the classes."""
 
 from __future__ import annotations
 
@@ -19,9 +20,10 @@ from sqlalchemy.orm import Session
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.anura import AnuraLlamada
 from app.models.crm_actividad import CONTADORES, CrmActividadDiaria
-from app.models.crm_clasificacion import TIPOS, CrmClasificacion
+from app.models.crm_clasificacion import TIPOS, WHATSAPP, CrmClasificacion
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
+from app.services import crm_whatsapp_conversaciones as whatsapp
 from app.services.anura.llamadas import atendida
 
 MAX_DIAS = 93
@@ -160,6 +162,20 @@ def _clases(db: Session, usuario_ids: list[int], desde: date, hasta: date) -> di
     return conteo
 
 
+def _chats_clasificados(db: Session, usuario_ids: list[int], desde: date, hasta: date) -> set[tuple[int, date]]:
+    """The (chat, day) pairs of the range that already have a class."""
+    if not usuario_ids:
+        return set()
+    filas = db.execute(
+        select(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.fecha).where(
+            CrmClasificacion.origen == WHATSAPP,
+            CrmClasificacion.usuario_id.in_(usuario_ids),
+            CrmClasificacion.fecha.between(desde, hasta),
+        )
+    )
+    return {(chat_id, fecha) for chat_id, fecha in filas}
+
+
 class _Derivados:
     """What a range's days carry besides what was typed, read once for every seller of the range."""
 
@@ -167,6 +183,13 @@ class _Derivados:
         self.cuentas = cuentas(db, usuario_ids)
         self.llamadas = _llamadas(db, sorted(set(self.cuentas.values())), desde, hasta)
         self.clases = _clases(db, usuario_ids, desde, hasta)
+        clasificados = _chats_clasificados(db, usuario_ids, desde, hasta)
+        self.conversaciones: Counter[tuple[int, date]] = Counter()
+        self.chats_pendientes: Counter[tuple[int, date]] = Counter()
+        # Every conversation with a message that day takes a class (orchestrator default 10/12, pending the owner).
+        for c in whatsapp.conversaciones(db, usuario_ids, desde, hasta):
+            self.conversaciones[(c.usuario_id, c.fecha)] += 1
+            self.chats_pendientes[(c.usuario_id, c.fecha)] += int((c.whatsapp_chat_id, c.fecha) not in clasificados)
 
     def completar(self, usuario_id: int, dia: dict[str, Any]) -> dict[str, Any]:
         """The day with its classified counters and `sin_clasificar`; `llamadas` only when the seller has an
@@ -178,7 +201,8 @@ class _Derivados:
         llamadas, pendientes = self.llamadas.get((cuenta, dia["fecha"]), (0, 0))
         if cuenta is not None:
             dia["llamadas"] = llamadas
-        dia["sin_clasificar"] = pendientes
+        dia["conversaciones"] = self.conversaciones[(usuario_id, dia["fecha"])]
+        dia["sin_clasificar"] = pendientes + self.chats_pendientes[(usuario_id, dia["fecha"])]
         return dia
 
 

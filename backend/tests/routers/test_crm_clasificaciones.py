@@ -11,9 +11,21 @@ import pytest
 
 from app.models.anura import AnuraLlamada
 from app.models.crm_clasificacion import CrmClasificacion
+from app.models.whatsapp import WhatsappChat, WhatsappPhone
 
 from app.services import crm_actividad as servicio
-from tests.routers.test_crm_actividad import _ART, CARGAR, DIA, HOY, LISTA, VER_EQUIPO, _legajo, _usuario
+from app.services.crm_whatsapp_conversaciones import Conversacion
+from tests.routers.test_crm_actividad import (
+    _ART,
+    CARGAR,
+    DIA,
+    HOY,
+    LISTA,
+    VER_EQUIPO,
+    _legajo,
+    _usuario,
+    conversaciones_falsas,
+)
 
 ITEMS = "/api/crm/actividad/{}/items"
 
@@ -21,6 +33,11 @@ ITEMS = "/api/crm/actividad/{}/items"
 @pytest.fixture(autouse=True)
 def hoy_fijo(monkeypatch) -> None:
     monkeypatch.setattr(servicio, "hoy", lambda: HOY)
+
+
+@pytest.fixture(autouse=True)
+def chats(monkeypatch) -> list[Conversacion]:
+    return conversaciones_falsas(monkeypatch)
 
 
 @pytest.fixture()
@@ -183,3 +200,92 @@ class TestContadores:
             _legajo(db, otro, 5000 + i)
             _llamada(db, 5000 + i, datetime(2026, 12, 3, 10, 0))
         assert leer() == antes
+
+
+def _conversacion(db, usuario_id: int, fecha: date = date(2026, 12, 8), **extra) -> Conversacion:
+    """A real chat (the class row references it) and the conversation the WhatsApp reader would list for it."""
+    n = next(_ids)
+    linea = WhatsappPhone(session=f"Linea_{n}", label=f"Linea {n}", owner_usuario_id=usuario_id)
+    db.add(linea)
+    db.flush()
+    chat = WhatsappChat(
+        phone_id=linea.id, chat_key=f"54911{n}", jid=f"54911{n}@c.us", peer_phone=f"54911{n}", is_group=False
+    )
+    db.add(chat)
+    db.flush()
+    datos = {"cust_id": None, "nombre": "Cliente Prueba", "tuvo_respuesta": True, **extra}
+    return Conversacion(usuario_id=usuario_id, fecha=fecha, whatsapp_chat_id=chat.id, **datos)
+
+
+def _clasificar_chat(client, headers, fecha: str, chat_id: int, tipo: str | None, **extra):
+    return client.put(CLASIFICAR.format(fecha, "whatsapp", chat_id), json={"tipo": tipo, **extra}, headers=headers)
+
+
+class TestConversaciones:
+    """Plan §9: one conversation is one chat on one day; every one with a message that day takes a class
+    (orchestrator default 10/12, pending the owner). The chat's linked customer is the default."""
+
+    def test_the_day_lists_the_conversations_after_the_calls(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        conversacion = _conversacion(db, active_user.id, cust_id=55, tuvo_respuesta=False)
+        chats.append(conversacion)
+        cuerpo = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()
+        assert [(i["origen"], i["id"]) for i in cuerpo["items"]] == [
+            ("llamada", llamada.id),
+            ("whatsapp", conversacion.whatsapp_chat_id),
+        ]
+        chat = cuerpo["items"][1]
+        assert (chat["contacto"], chat["atendida"], chat["clasificable"], chat["tipo"], chat["cust_id"]) == (
+            "Cliente Prueba",
+            False,
+            True,
+            None,
+            55,
+        )
+
+    def test_classify_a_conversation_with_the_chats_customer_by_default_then_clear_it(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        conversacion = _conversacion(db, active_user.id, cust_id=55)
+        chats.append(conversacion)
+        chat_id = conversacion.whatsapp_chat_id
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat_id, "prospecto_nuevo")
+        assert r.status_code == 200, r.text
+        assert (r.json()["origen"], r.json()["tipo"], r.json()["cust_id"]) == ("whatsapp", "prospecto_nuevo", 55)
+        (fila,) = db.query(CrmClasificacion).all()
+        assert (fila.usuario_id, fila.fecha, fila.origen, fila.whatsapp_chat_id, fila.anura_llamada_id) == (
+            active_user.id,
+            date(2026, 12, 8),
+            "whatsapp",
+            chat_id,
+            None,
+        )
+        assert fila.cust_id == 55
+        assert _clasificar_chat(client, auth_headers, "2026-12-08", chat_id, None).json()["tipo"] is None
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_a_conversation_not_on_your_day_is_404(
+        self, client, db, auth_headers, active_user, admin_user, cargar, chats
+    ):
+        ajena = _conversacion(db, admin_user.id)  # someone else's line
+        de_ayer = _conversacion(db, active_user.id, fecha=date(2026, 12, 7))  # another day
+        chats.extend([ajena, de_ayer])
+        for c in (ajena, de_ayer):
+            assert (
+                _clasificar_chat(client, auth_headers, "2026-12-08", c.whatsapp_chat_id, "cotizacion").status_code
+                == 404
+            )
+        assert db.query(CrmClasificacion).count() == 0
+
+    def test_counters_add_conversations_and_their_classes(self, client, db, auth_headers, active_user, cargar, chats):
+        uno, dos = _conversacion(db, active_user.id), _conversacion(db, active_user.id)
+        chats.extend([uno, dos])
+        assert (
+            _clasificar_chat(client, auth_headers, "2026-12-08", uno.whatsapp_chat_id, "cotizacion").status_code == 200
+        )
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["conversaciones"], dia["cotizaciones"], dia["sin_clasificar"]) == (2, 1, 1)
+        assert "llamadas" not in dia  # no extension: no calls, the conversations still count

@@ -31,6 +31,7 @@ MAXIMO_CONTADOR = 10_000  # a day's count; above it is a typo, and past INTEGER 
 LARGO_OBSERVACIONES = 2000
 Contador = Annotated[int, Field(ge=0, le=MAXIMO_CONTADOR)]
 Tipo = Literal[TIPOS]  # type: ignore[valid-type]
+Origen = Literal["llamada", "whatsapp"]
 
 
 class ActividadCargar(BaseModel):
@@ -62,6 +63,7 @@ class DiaActividad(BaseModel):
     cotizaciones: int = 0
     seguimientos: int = 0
     incidentes: int = 0
+    conversaciones: int = 0  # the seller's WhatsApp conversations (one chat on one day)
     sin_clasificar: int = 0
 
 
@@ -79,13 +81,14 @@ class ActividadEquipo(BaseModel):
 
 
 class Item(BaseModel):
-    """One item of the seller's day: an Anura call, with its class when it has one."""
+    """One item of the seller's day, with its class when it has one: an Anura call (`id` is the call) or a WhatsApp
+    conversation (`id` is the chat; no `hora` nor `direccion`, and `atendida` says whether the seller wrote)."""
 
-    origen: Literal["llamada"]
+    origen: Origen
     id: int
-    hora: datetime
+    hora: Optional[datetime] = None
     contacto: Optional[str] = None
-    direccion: str
+    direccion: Optional[str] = None
     atendida: bool
     clasificable: bool
     tipo: Optional[Tipo] = None
@@ -158,21 +161,22 @@ def items_actividad(
     user: Usuario = Depends(require_permiso(PERMISO_CARGAR)),
     db: Session = Depends(get_db),
 ) -> ItemsDia:
-    """Your calls of the day (your extension, through your legajo), oldest first, each with its class."""
+    """Your calls of the day (your extension, through your legajo), oldest first, then your WhatsApp conversations,
+    each with its class."""
     return ItemsDia.model_validate(clasificaciones.items(db, user.id, fecha))
 
 
 @router.put("/actividad/{fecha}/items/{origen}/{item_id}", response_model=Item)
 def clasificar_item(
     fecha: date,
-    origen: Literal["llamada"],
+    origen: Origen,
     item_id: int,
     datos: Clasificar,
     user: Usuario = Depends(require_permiso(PERMISO_CARGAR)),
     db: Session = Depends(get_db),
 ) -> Item:
-    """Classify one of your answered calls of the day, or clear its class with `tipo: null`. Someone else's call or
-    another day's is a 404; an unanswered call or a day past the 7-day window is a 422."""
+    """Classify one of your answered calls or conversations of the day, or clear its class with `tipo: null`. Someone
+    else's item or another day's is a 404; an unanswered call or a day past the 7-day window is a 422."""
     try:
         return Item.model_validate(
             clasificaciones.clasificar(db, user.id, fecha, origen, item_id, datos.tipo, datos.cust_id)

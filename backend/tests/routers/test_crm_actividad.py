@@ -15,6 +15,8 @@ from app.models.crm_actividad import CrmActividadDiaria
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.services import crm_actividad as servicio
+from app.services import crm_whatsapp_conversaciones as whatsapp
+from app.services.crm_whatsapp_conversaciones import Conversacion
 from tests.conftest import TEST_PASSWORD
 
 CARGAR = "crm.cargar_actividad"
@@ -38,6 +40,7 @@ DERIVADOS = {
     "cotizaciones": 0,
     "seguimientos": 0,
     "incidentes": 0,
+    "conversaciones": 0,
     "sin_clasificar": 0,
 }
 
@@ -45,6 +48,24 @@ DERIVADOS = {
 @pytest.fixture(autouse=True)
 def hoy_fijo(monkeypatch) -> None:
     monkeypatch.setattr(servicio, "hoy", lambda: HOY)
+
+
+def conversaciones_falsas(monkeypatch) -> list[Conversacion]:
+    """WhatsApp conversations as `crm_whatsapp_conversaciones` would read them: its query is Postgres-only (its own
+    Postgres tests cover it), so these SQLite tests list them by hand. Append to the returned list."""
+    lista: list[Conversacion] = []
+
+    def leer(db, usuario_ids, desde, hasta) -> list[Conversacion]:
+        ids = set(usuario_ids)
+        return [c for c in lista if c.usuario_id in ids and desde <= c.fecha <= hasta]
+
+    monkeypatch.setattr(whatsapp, "conversaciones", leer)
+    return lista
+
+
+@pytest.fixture(autouse=True)
+def chats(monkeypatch) -> list[Conversacion]:
+    return conversaciones_falsas(monkeypatch)
 
 
 @pytest.fixture()
