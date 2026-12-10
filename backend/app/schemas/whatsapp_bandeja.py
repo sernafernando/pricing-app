@@ -208,7 +208,8 @@ class EstadoLineaOut(BaseModel):
     vendedor: Optional[str] = None
     waha: EstadoWahaOut
     sondeo: str
-    webhook_ultimo: Optional[datetime] = None
+    # whether a webhook event came in the last 30 minutes; never its time (a familiar chat's event stamps it too)
+    webhook_reciente: bool = False
     ultimo_sondeo: Optional[datetime] = None
     ultimo_mensaje: Optional[datetime] = None
 

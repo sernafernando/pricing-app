@@ -8,7 +8,7 @@ Nueva pantalla **Operaciones → Estado de WhatsApp**, para quien configura What
 
 - si está activa y de qué vendedor es;
 - si WAHA la tiene conectada;
-- cuándo llegó el último aviso del webhook y cada cuánto la revisa Pricing (cada 30 minutos con el webhook andando, cada 5 sin él);
+- si llegaron avisos del webhook en la última media hora y cada cuánto la revisa Pricing (cada 30 minutos con el webhook andando, cada 5 sin él);
 - la última revisión y el último mensaje guardado.
 
 Sirve para confirmar que el webhook de WAHA quedó bien configurado. Solo lee: no cambia nada en WhatsApp.

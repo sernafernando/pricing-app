@@ -1,31 +1,13 @@
 import { useEffect, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import api from '../services/api';
+import { textoSondeo, textoWaha, textoWebhook } from '../utils/whatsappEstado';
 import styles from './WhatsappEstado.module.css';
 
 /**
  * "Estado de WhatsApp" (whatsapp.config): each line's health, so the owner can confirm the WAHA webhook after deploying
  * it. Read-only: it only reads `GET /whatsapp/estado`; WhatsApp is never written from here.
  */
-
-const WAHA = {
-  WORKING: 'Conectada',
-  STARTING: 'Iniciando',
-  STOPPED: 'Detenida',
-  SCAN_QR_CODE: 'Falta escanear el QR',
-  FAILED: 'Con error',
-};
-
-const SONDEO = {
-  webhook: 'Webhook: lee cada 30 min',
-  cada_5_min: 'Sin webhook: lee cada 5 min',
-  apagada: 'No se lee',
-};
-
-/** WAHA's session status in words, or why it is unknown. */
-export const textoWaha = (waha) => (waha?.error ? waha.error : waha?.estado ? WAHA[waha.estado] ?? waha.estado : 'Sin dato');
-
-export const textoSondeo = (sondeo) => SONDEO[sondeo] ?? sondeo;
 
 // Buenos Aires is UTC-3 all year (no daylight saving): computed by hand so every browser and ICU build agrees.
 const BUENOS_AIRES_MS = -3 * 60 * 60 * 1000;
@@ -73,7 +55,7 @@ export default function WhatsappEstado() {
         <div className={styles.crece}>
           <h1>Estado de WhatsApp</h1>
           <p className={styles.bajada}>
-            Cada línea con su conexión en WAHA, el último aviso del webhook y cómo la lee Pricing. Con el webhook andando,
+            Cada línea con su conexión en WAHA, si el webhook mandó avisos en la última media hora y cómo la lee Pricing. Con el webhook andando,
             los mensajes llegan al instante y la línea se revisa cada 30 minutos; sin webhook, cada 5.
           </p>
         </div>
@@ -98,7 +80,7 @@ export default function WhatsappEstado() {
                 <th scope="col">Vendedor</th>
                 <th scope="col">WAHA</th>
                 <th scope="col">Cómo se lee</th>
-                <th scope="col">Último webhook</th>
+                <th scope="col">Webhook</th>
                 <th scope="col">Última revisión</th>
                 <th scope="col">Último mensaje</th>
               </tr>
@@ -123,8 +105,10 @@ export default function WhatsappEstado() {
                   <td data-label="Cómo se lee">
                     <span className={tonoSondeo(l.sondeo)}>{textoSondeo(l.sondeo)}</span>
                   </td>
-                  <td data-label="Último webhook">
-                    <Momento valor={l.webhook_ultimo} />
+                  <td data-label="Webhook">
+                    <span data-webhook className={l.webhook_reciente ? styles.bien : styles.alerta}>
+                      {textoWebhook(l.webhook_reciente)}
+                    </span>
                   </td>
                   <td data-label="Última revisión">
                     <Momento valor={l.ultimo_sondeo} />

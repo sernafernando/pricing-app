@@ -5,7 +5,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import WhatsappEstado, { textoSondeo, textoWaha } from './WhatsappEstado';
+import WhatsappEstado from './WhatsappEstado';
+import { textoSondeo, textoWaha } from '../utils/whatsappEstado';
 import api from '../services/api';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
@@ -19,7 +20,7 @@ const LINEAS = [
     vendedor: null,
     waha: { estado: 'WORKING', error: null },
     sondeo: 'webhook',
-    webhook_ultimo: '2026-12-09T17:50:00Z',
+    webhook_reciente: true,
     ultimo_sondeo: '2026-12-09T17:40:00Z',
     ultimo_mensaje: '2026-12-09T17:53:00Z',
   },
@@ -31,7 +32,7 @@ const LINEAS = [
     vendedor: 'VENDEDOR PRUEBA',
     waha: { estado: null, error: 'WAHA no respondió' },
     sondeo: 'cada_5_min',
-    webhook_ultimo: null,
+    webhook_reciente: false,
     ultimo_sondeo: '2026-12-09T17:57:00Z',
     ultimo_mensaje: null,
   },
@@ -43,7 +44,7 @@ const LINEAS = [
     vendedor: null,
     waha: { estado: 'SCAN_QR_CODE', error: null },
     sondeo: 'apagada',
-    webhook_ultimo: null,
+    webhook_reciente: false,
     ultimo_sondeo: null,
     ultimo_mensaje: null,
   },
@@ -66,7 +67,7 @@ describe('WhatsappEstado', () => {
     for (const escribir of [api.post, api.put, api.patch, api.delete]) expect(escribir).not.toHaveBeenCalled();
   });
 
-  it('shows each line: active, vendedor, WAHA, how it is polled and its last webhook, poll and message', async () => {
+  it('shows each line: active, vendedor, WAHA, how it is polled, whether the webhook is alive, its last poll and message', async () => {
     render(<WhatsappEstado />);
     await screen.findByRole('table', { name: 'Estado de las líneas de WhatsApp' });
 
@@ -75,7 +76,7 @@ describe('WhatsappEstado', () => {
     expect(general.getByText('Línea compartida')).toBeInTheDocument();
     expect(general.getByText('Conectada')).toBeInTheDocument();
     expect(general.getByText('Webhook: lee cada 30 min')).toBeInTheDocument();
-    expect(general.getByText('09/12 14:50')).toBeInTheDocument(); // webhook, Buenos Aires time
+    expect(general.getByText('Llegó en los últimos 30 min')).toBeInTheDocument(); // the webhook: never its time
     expect(general.getByText('09/12 14:40')).toBeInTheDocument(); // last poll
     expect(general.getByText('09/12 14:53')).toBeInTheDocument(); // last message
 
@@ -83,7 +84,8 @@ describe('WhatsappEstado', () => {
     expect(vendedor.getByText('VENDEDOR PRUEBA')).toBeInTheDocument();
     expect(vendedor.getByText('WAHA no respondió')).toBeInTheDocument();
     expect(vendedor.getByText('Sin webhook: lee cada 5 min')).toBeInTheDocument();
-    expect(vendedor.getAllByText('Nunca')).toHaveLength(2); // no webhook event, no message yet
+    expect(vendedor.getByText('Nada en los últimos 30 min')).toBeInTheDocument();
+    expect(vendedor.getAllByText('Nunca')).toHaveLength(1); // no message yet
 
     const vieja = within(fila('Vieja'));
     expect(vieja.getByText('Apagada', { selector: '[data-activa]' })).toBeInTheDocument();

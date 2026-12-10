@@ -1,10 +1,11 @@
 """Each WhatsApp line's health, for the "Estado de WhatsApp" panel (`whatsapp.config`): lets the owner confirm the WAHA
 webhook (#2563) works after deploying it, without reading a log.
 
-Per line (the WAHA `test` session left out): active, its vendedor, WAHA's session status, the last webhook event, how
-the reconcile polls it now (`webhook`: every 30 minutes because the webhook fed it in the last 30 and it was polled in
-them, the worker's own rule; `cada_5_min` otherwise; `apagada`: inactive, never polled), the last poll and the last
-message stored. Read-only: the one WAHA call is each session's status GET, through the read-only client. Errors say
+Per line (the WAHA `test` session left out): active, its vendedor, WAHA's session status, whether a webhook event came in
+the last 30 minutes (never its time: every event stamps the line, a familiar chat's too, and its exact time would tell
+when a hidden familiar chat was active), how the reconcile polls it now (`webhook`: every 30 minutes because the
+webhook fed it in the last 30 and it was polled in them, the worker's own rule; `cada_5_min` otherwise; `apagada`:
+inactive, never polled), the last poll and the last message stored. Read-only: the one WAHA call is each session's status GET, through the read-only client. Errors say
 only that WAHA did not answer, never the URL, the key or a body."""
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ class EstadoLinea:
     vendedor: Optional[str]
     waha: EstadoWaha
     sondeo: str  # webhook | cada_5_min | apagada
-    webhook_ultimo: Optional[datetime]
+    webhook_reciente: bool  # a webhook event in the last WEBHOOK_FALLBACK, never its time
     ultimo_sondeo: Optional[datetime]
     ultimo_mensaje: Optional[datetime]
 
@@ -65,6 +66,11 @@ def _utc(momento: Optional[datetime]) -> Optional[datetime]:
     if momento is None:
         return None
     return momento.replace(tzinfo=UTC) if momento.tzinfo is None else momento.astimezone(UTC)
+
+
+def _reciente(momento: Optional[datetime], ahora: datetime) -> bool:
+    momento = _utc(momento)
+    return momento is not None and momento >= ahora - WEBHOOK_FALLBACK
 
 
 def sondeo(phone: WhatsappPhone, ahora: datetime) -> str:
@@ -142,7 +148,7 @@ def lineas(db: Session) -> List[EstadoLinea]:
             vendedor=(vendedores.get(p.sm_id) or f"Vendedor {p.sm_id}") if p.sm_id is not None else None,
             waha=waha[p.id],
             sondeo=sondeo(p, ahora),
-            webhook_ultimo=_utc(p.webhook_last_at),
+            webhook_reciente=_reciente(p.webhook_last_at, ahora),
             ultimo_sondeo=_utc(p.last_reconciled_at),
             ultimo_mensaje=_utc(ultimos.get(p.id)),
         )

@@ -6,15 +6,17 @@ through the read-only client. Invented sessions and numbers."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from sqlalchemy import update
 
 from app.core.config import settings
 from app.models.tb_salesman import TBSalesman
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage, WhatsappPhone
-from app.services.whatsapp import estado
+from app.services.whatsapp import estado, webhook
 from app.services.whatsapp.waha_client import WahaClient, WahaError
 
 URL = "/api/whatsapp/estado"
@@ -136,14 +138,50 @@ def test_a_familiar_chats_message_never_becomes_the_lines_last_message(client, a
     assert lineas_["Ventas_Prueba"]["ultimo_mensaje"] == "2026-12-09T17:53:00Z"  # not 17:59, the familiar's
 
 
-def test_it_shows_the_last_webhook_event_poll_and_message_of_each_line(client, auth_headers, lineas, config):
-    general, vendedor, vieja = _por_sesion(client.get(URL, headers=auth_headers)).values()
+def test_a_webhook_event_of_a_familiar_chat_changes_nothing_the_panel_shows(client, auth_headers, db, lineas, config):
+    """Every webhook event stamps its line (`webhook_last_at`, the poll's rule), a familiar chat's too: the panel must
+    not turn that into when a familiar was active. On a line whose webhook is alive, a familiar-only event (here the
+    ack of a message to a familiar) leaves the whole answer as it was."""
+    general = db.query(WhatsappPhone).filter_by(session="Ventas_Prueba").one()
+    # stored as 1: SQLite keeps the server default as the text 'true', which the webhook's `IS 1` misses
+    db.execute(update(WhatsappPhone).where(WhatsappPhone.id == general.id).values(active=True))
+    familiar = WhatsappChat(phone_id=general.id, chat_key="5491100000009", jid="5491100000009@c.us", is_group=False)
+    familiar.peer_phone = "5491100000009"
+    db.add(familiar)
+    db.flush()
+    waha_id = "true_5491100000009@c.us_F2"
+    db.add(
+        WhatsappMessage(waha_id=waha_id, phone_id=general.id, chat_id=familiar.id, ts=AHORA - 50 * MIN, from_me=True)
+    )
+    db.add(WhatsappFamiliar(phone_id=general.id, numero="5491100000009"))
+    db.commit()
+    antes = client.get(URL, headers=auth_headers).json()
 
-    assert general["webhook_ultimo"] == "2026-12-09T17:50:00Z"
+    @contextmanager
+    def sesion():
+        yield db
+
+    evento = {"event": "message.ack", "session": "Ventas_Prueba", "payload": {"id": waha_id, "ack": 3}}
+    assert webhook.procesar_evento(sesion, lambda: None, evento, AHORA - MIN) == "ack"
+    db.expire_all()
+
+    assert client.get(URL, headers=auth_headers).json() == antes
+
+
+def test_it_shows_whether_the_webhook_is_alive_and_the_last_poll_and_message_of_each_line(
+    client, auth_headers, lineas, config
+):
+    respuesta = client.get(URL, headers=auth_headers)
+    general, vendedor, vieja = _por_sesion(respuesta).values()
+
+    # the webhook: only whether an event came in the last 30 minutes, never its time
+    assert [x["webhook_reciente"] for x in (general, vendedor, vieja)] == [True, False, False]
+    assert all("webhook_ultimo" not in x for x in (general, vendedor, vieja))
+    assert "17:50" not in respuesta.text  # General's last webhook event
     assert general["ultimo_sondeo"] == "2026-12-09T17:40:00Z"
     assert general["ultimo_mensaje"] == "2026-12-09T17:53:00Z"  # the newest of its two messages
     assert vendedor["ultimo_mensaje"] is None
-    assert (vieja["webhook_ultimo"], vieja["ultimo_sondeo"], vieja["ultimo_mensaje"]) == (None, None, None)
+    assert (vieja["ultimo_sondeo"], vieja["ultimo_mensaje"]) == (None, None)
 
 
 def test_it_asks_waha_only_each_sessions_status_and_says_when_waha_does_not_answer(
