@@ -16,7 +16,7 @@ import pytest
 from app.core.config import settings
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.services.odoo import cumpleanos, rpc
-from app.services.odoo.rpc import OdooNoConfigurado, OdooRpc
+from app.services.odoo.rpc import OdooError, OdooNoConfigurado, OdooRpc
 
 UID_SISTEMA = 77
 KEY_SISTEMA = "odookey-SYS-00000000000000000000000000000000"
@@ -36,11 +36,18 @@ class FakeOdoo:
             ("calendar.event", "write"): True,
             ("calendar.event", "unlink"): True,
         }
+        self.fallan: set[tuple[str, str]] = set()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
         _db, uid, key, model, method, args, kwargs = payload["params"]["args"]
         self.llamadas.append((uid, key, model, method, args, kwargs))
+        if (model, method) in self.fallan:
+            error = {
+                "message": "Odoo Server Error",
+                "data": {"name": "odoo.exceptions.ValidationError", "message": "x"},
+            }
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": payload["id"], "error": error})
         return httpx.Response(
             200, json={"jsonrpc": "2.0", "id": payload["id"], "result": self.resultados[(model, method)]}
         )
@@ -154,7 +161,9 @@ def test_the_sync_creates_a_native_yearly_series_with_the_system_key(db, odoo: F
 
     assert {(uid, key) for uid, key, *_ in odoo.llamadas} == {(UID_SISTEMA, KEY_SISTEMA)}
     # By name: a plain internal user cannot read ir.model.data, so the xml id is out of reach (CT110 probe).
-    assert odoo.de("calendar.event.type", "search_read")[0][4] == [[["name", "=", "Cumpleaños"]]]
+    tipo = odoo.de("calendar.event.type", "search_read")[0]
+    assert tipo[4] == [[["name", "=", "Cumpleaños"]]]
+    assert tipo[5]["order"] == "id asc"  # the addon's record is the oldest one with that name
     # Ownership: the system user's own events that carry the tag AND a file link.
     leidos = odoo.de("calendar.event", "search_read")[0]
     assert leidos[4] == [
@@ -208,6 +217,21 @@ def test_a_date_change_recreates_the_series_and_a_leave_drops_it(db, odoo: FakeO
 
     assert odoo.de("calendar.event", "unlink")[0][4] == [list(range(1, 11)) + list(range(50, 60))]
     assert odoo.de("calendar.event", "create")[0][4][0]["start_date"] == "2026-03-16"
+
+
+def test_a_series_that_cannot_be_linked_is_deleted_so_no_orphans_stay(db, odoo: FakeOdoo) -> None:
+    # Only the first occurrence carries the link until the final write: unlinked occurrences are invisible to the
+    # sync (tag AND link), so a failure after the create deletes the series instead of leaving them public forever.
+    _empleado(db, "Ana", "Demo", date(1990, 3, 15))
+    odoo.resultados[("calendar.event", "create")] = 900
+    odoo.resultados[("calendar.event", "read")] = [{"id": 900, "recurrence_id": [31, "Every year"]}]
+    odoo.resultados[("calendar.event", "search")] = list(range(900, 910))
+    odoo.fallan.add(("calendar.event", "write"))
+
+    with pytest.raises(OdooError):
+        cumpleanos.reconciliar(db, HOY)
+
+    assert [c[4] for c in odoo.de("calendar.event", "unlink")] == [[list(range(900, 910))]]
 
 
 def test_a_good_series_is_left_alone(db, odoo: FakeOdoo) -> None:

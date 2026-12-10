@@ -19,6 +19,8 @@ the birthdays are events and a filter hides them.
 
 from __future__ import annotations
 
+import logging
+
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Iterable
@@ -28,8 +30,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.services.odoo.calendario import EVENTO, SIN_MAILS
-from app.services.odoo.rpc import Identidad, OdooNoConfigurado, cliente
+from app.services.odoo.rpc import Identidad, OdooError, OdooNoConfigurado, cliente
 from app.services.rrhh_cumpleanos import empleados_con_cumpleanos
+
+logger = logging.getLogger(__name__)
 
 JOB = "odoo.cumpleanos"
 ETIQUETA = "Cumpleaños"
@@ -150,9 +154,16 @@ def etiqueta_id(identidad: Identidad) -> int:
     """The "Cumpleaños" tag's id (the `pricing_bridge_links` data record); `OdooNoConfigurado` when the addon that
     ships it is not upgraded yet. Found by name: a plain internal user cannot read `ir.model.data` (AccessError on
     CT110), so the xml id cannot be resolved with the system operator's key."""
-    filas = _llamar(identidad, TIPO_EVENTO, "search_read", [("name", "=", ETIQUETA)], fields=["name"], limit=1)
+    filas = _llamar(
+        identidad, TIPO_EVENTO, "search_read", [("name", "=", ETIQUETA)], fields=["name"], order="id asc", limit=2
+    )
     if not filas:
         raise OdooNoConfigurado(FALTA_ETIQUETA)
+    if len(filas) > 1:
+        # Someone made another tag with that name in Odoo: the addon's record is the oldest one.
+        logger.warning(
+            "odoo.cumpleanos: more than one Cumpleaños tag in Odoo; using the oldest (id %s)", filas[0]["id"]
+        )
     return int(filas[0]["id"])
 
 
@@ -164,13 +175,23 @@ def personas(db: Session) -> list[Persona]:
 
 def _crear_serie(identidad: Identidad, cumple: Cumple, etiqueta: int) -> None:
     """Creates the series, then links every occurrence to its file: Odoo generates the occurrences by copying the
-    first one, and `pricing_legajo_id` is `copy=False`."""
+    first one, and `pricing_legajo_id` is `copy=False`. Until that write only the first occurrence is linked, and the
+    sync never sees unlinked ones (tag AND link): if linking fails, the series is deleted before the error goes on."""
     creado = _llamar(identidad, EVENTO, "create", valores(cumple, etiqueta), context=SIN_MAILS)
     evento_id = int(creado[0] if isinstance(creado, list) else creado)
-    leidos = _llamar(identidad, EVENTO, "read", [evento_id], fields=["recurrence_id"])
-    recurrencia = _id_m2o(leidos[0].get("recurrence_id")) if leidos else None
-    ids = _llamar(identidad, EVENTO, "search", [("recurrence_id", "=", recurrencia)]) if recurrencia else [evento_id]
-    _llamar(identidad, EVENTO, "write", list(ids or [evento_id]), {"pricing_legajo_id": cumple.legajo_id})
+    ids: list[int] = [evento_id]
+    try:
+        leidos = _llamar(identidad, EVENTO, "read", [evento_id], fields=["recurrence_id"])
+        recurrencia = _id_m2o(leidos[0].get("recurrence_id")) if leidos else None
+        if recurrencia:
+            ids = list(_llamar(identidad, EVENTO, "search", [("recurrence_id", "=", recurrencia)]) or ids)
+        _llamar(identidad, EVENTO, "write", ids, {"pricing_legajo_id": cumple.legajo_id})
+    except OdooError:
+        try:
+            _llamar(identidad, EVENTO, "unlink", ids)
+        except OdooError:
+            logger.warning("odoo.cumpleanos: could not delete a series left unlinked (event %s)", evento_id)
+        raise
 
 
 def sincronizar(gente: list[Persona], hoy: date) -> dict[str, int]:
@@ -212,14 +233,28 @@ def notificar(db: Session) -> None:
     """Asks the worker for an `odoo.cumpleanos` run when the caller's transaction commits (a file was created, edited
     or left). The job is daily, so a bare notify after today's slot would wait until tomorrow: the request goes through
     the runtime's own `requested` flag instead, which runs the job on the next pass whatever its schedule and is cleared
-    only after a successful run. A no-op off Postgres (tests on SQLite)."""
+    only after a successful run. It also bumps `detail.pedidos`, so a run sees a request that arrived during its Odoo
+    calls (`pedidos`) and goes again. A no-op off Postgres (tests on SQLite)."""
     if db.get_bind().dialect.name != "postgresql":
         return
     db.execute(
         text(
-            "INSERT INTO worker_job_state (name, state) VALUES (:name, 'requested') "
-            "ON CONFLICT (name) DO UPDATE SET state = 'requested'"
+            "INSERT INTO worker_job_state (name, state, detail) "
+            "VALUES (:name, 'requested', jsonb_build_object('pedidos', 1)) "
+            "ON CONFLICT (name) DO UPDATE SET state = 'requested', "
+            "detail = COALESCE(worker_job_state.detail, '{}'::jsonb) || jsonb_build_object("
+            "'pedidos', COALESCE((worker_job_state.detail->>'pedidos')::bigint, 0) + 1)"
         ),
         {"name": JOB},
     )
     db.execute(text("SELECT pg_notify('worker_jobs', :name)"), {"name": JOB})
+
+
+def pedidos(db: Session) -> int:
+    """How many runs were requested so far (`notificar`); 0 off Postgres."""
+    if db.get_bind().dialect.name != "postgresql":
+        return 0
+    valor = db.execute(
+        text("SELECT (detail->>'pedidos')::bigint FROM worker_job_state WHERE name = :name"), {"name": JOB}
+    ).scalar()
+    return int(valor or 0)

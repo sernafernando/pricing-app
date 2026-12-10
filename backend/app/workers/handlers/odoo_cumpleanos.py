@@ -25,6 +25,9 @@ from app.workers.scheduling import ARGENTINA_TZ
 logger = logging.getLogger(__name__)
 
 HANDLER_NAME = cumpleanos.JOB
+# A run repeats while new requests arrived during its Odoo calls (the runtime clears `requested` after the run, so a
+# change made meanwhile would otherwise wait for tomorrow's slot); bounded so a flood of edits cannot pin the worker.
+MAX_VUELTAS = 3
 
 
 class OdooCumpleanosHandler:
@@ -40,11 +43,13 @@ class OdooCumpleanosHandler:
     def __init__(
         self,
         *,
+        pedidos: Optional[Callable[[Any], int]] = None,
         personas: Optional[Callable[[Any], list]] = None,
         sincronizar: Optional[Callable[[list, date], dict[str, int]]] = None,
         session_factory: Optional[Callable[[], Any]] = None,
         hoy: Optional[Callable[[], date]] = None,
     ) -> None:
+        self._pedidos = pedidos or cumpleanos.pedidos
         self._personas = personas or cumpleanos.personas
         self._sincronizar = sincronizar or cumpleanos.sincronizar
         self._session_factory = session_factory or database.get_background_db
@@ -54,11 +59,18 @@ class OdooCumpleanosHandler:
         if not settings.ODOO_SISTEMA_UID or not settings.ODOO_SISTEMA_KEY:
             return JobResult(success=True, detail={"skipped": "odoo_sistema_not_configured"})
         try:
-            # The files are read in one short session; the Odoo calls run after it is closed, so a slow Odoo never
-            # holds a pooled connection idle in a transaction.
-            with self._session_factory() as db:
-                gente = self._personas(db)
-            resumen = self._sincronizar(gente, self._hoy())
+            resumen: dict[str, int] = {}
+            for _vuelta in range(MAX_VUELTAS):
+                # The files are read in one short session; the Odoo calls run after it is closed, so a slow Odoo
+                # never holds a pooled connection idle in a transaction. The request counter is read before the files.
+                with self._session_factory() as db:
+                    antes = self._pedidos(db)
+                    gente = self._personas(db)
+                for clave, cantidad in self._sincronizar(gente, self._hoy()).items():
+                    resumen[clave] = resumen.get(clave, 0) + cantidad
+                with self._session_factory() as db:
+                    if self._pedidos(db) == antes:
+                        break
         except OdooError as exc:
             logger.warning("%s: Odoo failed: %s %s", HANDLER_NAME, type(exc).__name__, exc.operacion)
             return JobResult(success=False, error=f"{type(exc).__name__}: {exc.operacion}")

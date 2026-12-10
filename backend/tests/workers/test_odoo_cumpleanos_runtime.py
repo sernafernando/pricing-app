@@ -63,3 +63,36 @@ def test_a_legajo_change_after_the_daily_slot_runs_the_sync_the_same_day(monkeyp
     with pg_worker_engine.connect() as conn:
         estado = conn.execute(text("SELECT state FROM worker_job_state WHERE name = :n"), {"n": handler.name}).scalar()
     assert estado is None  # the request is cleared only after the successful run
+
+
+@pytest.mark.postgres
+def test_a_legajo_change_during_the_odoo_calls_is_not_lost(monkeypatch, pg_worker_engine) -> None:
+    session_factory = sessionmaker(bind=pg_worker_engine, autocommit=False, autoflush=False)
+    monkeypatch.setattr("app.core.database.SessionLocal", session_factory)
+    monkeypatch.setattr(settings, "ODOO_SISTEMA_UID", 77)
+    monkeypatch.setattr(settings, "ODOO_SISTEMA_KEY", "odookey-SYS-test")
+    rondas: list[int] = []
+
+    def sincronizar(gente, hoy):
+        rondas.append(1)
+        if len(rondas) == 1:  # a legajo is edited while the first round talks to Odoo
+            db = session_factory()
+            try:
+                cumpleanos.notificar(db)
+                db.commit()
+            finally:
+                db.close()
+        return {"creados": 0, "borrados": 0}
+
+    handler = OdooCumpleanosHandler(personas=lambda db: [], sincronizar=sincronizar, hoy=lambda: date(2026, 12, 10))
+    runtime = WorkerRuntime(registry=[handler], direct_url=None, clock=lambda: AHORA)
+    db = session_factory()
+    try:
+        cumpleanos.notificar(db)
+        db.commit()
+    finally:
+        db.close()
+
+    runtime.drain_once(AHORA)
+
+    assert len(rondas) == 2  # the change during round 1 got its own round in the same pass

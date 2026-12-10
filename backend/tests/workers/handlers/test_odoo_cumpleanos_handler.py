@@ -1,5 +1,6 @@
-"""`odoo.cumpleanos` (L-cumple): woken by a file change (`pg_notify('odoo_cumpleanos')`) and every day at 03:25 as the
-full reconcile. Invented data; Odoo is never reached (the sync is injected)."""
+"""`odoo.cumpleanos` (L-cumple): every day at 03:25 as the full reconcile, and the same day on request when a file
+changes (the runtime's `requested` flag, see test_odoo_cumpleanos_runtime.py). Invented data; Odoo is never reached
+(the sync is injected)."""
 
 from __future__ import annotations
 
@@ -67,7 +68,11 @@ def test_it_reads_the_files_then_syncs_odoo_with_the_session_closed(sistema) -> 
         return {"creados": 2, "editados": 1, "borrados": 0}
 
     handler = OdooCumpleanosHandler(
-        personas=personas, sincronizar=sincronizar, session_factory=_sesion, hoy=lambda: date(2026, 12, 10)
+        pedidos=lambda db: 0,
+        personas=personas,
+        sincronizar=sincronizar,
+        session_factory=_sesion,
+        hoy=lambda: date(2026, 12, 10),
     )
     resultado = handler.run(_ctx())
     assert (resultado.success, resultado.detail) == (True, {"creados": 2, "editados": 1, "borrados": 0})
@@ -78,6 +83,7 @@ def test_it_reads_the_files_then_syncs_odoo_with_the_session_closed(sistema) -> 
 def test_without_the_system_key_it_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "ODOO_SISTEMA_KEY", None)
     handler = OdooCumpleanosHandler(
+        pedidos=lambda db: 0,
         personas=lambda db: pytest.fail("must not read"),
         sincronizar=lambda gente, hoy: pytest.fail("must not sync"),
         session_factory=_sesion,
@@ -90,9 +96,38 @@ def test_an_odoo_failure_is_reported_by_type_and_operation_only(sistema) -> None
     def sincronizar(gente, hoy):
         raise OdooNoResponde("calendar.event.search_read", f"connection error {KEY}")
 
-    resultado = OdooCumpleanosHandler(personas=lambda db: GENTE, sincronizar=sincronizar, session_factory=_sesion).run(
-        _ctx()
-    )
+    resultado = OdooCumpleanosHandler(
+        pedidos=lambda db: 0, personas=lambda db: GENTE, sincronizar=sincronizar, session_factory=_sesion
+    ).run(_ctx())
     assert resultado.success is False
     assert resultado.error == "OdooNoResponde: calendar.event.search_read"
     assert KEY not in str(resultado)
+
+
+def test_a_request_that_arrives_during_the_odoo_calls_runs_the_sync_again(sistema) -> None:
+    # The runtime clears `requested` after the run: a file changed while Odoo was being called would wait a day.
+    contador = iter([1, 2, 2, 2])  # before round 1, after it (changed), before round 2, after it (stable)
+    rondas: list[int] = []
+    handler = OdooCumpleanosHandler(
+        pedidos=lambda db: next(contador),
+        personas=lambda db: GENTE,
+        sincronizar=lambda gente, hoy: rondas.append(1) or {"creados": 1, "borrados": 0},
+        session_factory=_sesion,
+        hoy=lambda: date(2026, 12, 10),
+    )
+    resultado = handler.run(_ctx())
+    assert len(rondas) == 2
+    assert (resultado.success, resultado.detail) == (True, {"creados": 2, "borrados": 0})
+
+
+def test_requests_that_keep_coming_stop_after_three_rounds(sistema) -> None:
+    contador = iter(range(100))
+    rondas: list[int] = []
+    handler = OdooCumpleanosHandler(
+        pedidos=lambda db: next(contador),
+        personas=lambda db: GENTE,
+        sincronizar=lambda gente, hoy: rondas.append(1) or {"creados": 0, "borrados": 0},
+        session_factory=_sesion,
+    )
+    assert handler.run(_ctx()).success
+    assert len(rondas) == 3
