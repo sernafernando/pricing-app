@@ -22,6 +22,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 12b | WhatsApp | `whatsapp.md` | `/whatsapp` | Operaciones → WhatsApp | Ver chats de WhatsApp (whatsapp.ver) |
 | 12c | Calendario | `calendario.md` | `/calendario` | Operaciones → Calendario | Calendario y tareas de Odoo (odoo.calendario_tareas) |
 | 12d | Oportunidades | `oportunidades.md` | `/crm/oportunidades` | Operaciones → Oportunidades | Cargar y ver tus oportunidades (crm.oportunidades); las de todos: crm.ver_equipo |
+| 12d2 | Métricas del pipeline | `metricas-del-pipeline.md` | `/crm/pipeline/metricas` | Operaciones → Métricas del pipeline | Ver tu tasa de cierre y embudo (crm.oportunidades); los de todos: crm.ver_equipo |
 | 12e | Etapas del pipeline | `etapas-del-pipeline.md` | `/crm/etapas` | Operaciones → Etapas del pipeline | Configurar las etapas del pipeline (crm.configurar_etapas) |
 | 13 | Configuración | `configuracion.md` | `/config-operaciones` | Operaciones → Configuración | Permiso para configurar envíos Flex |
 | 14 | Reescribir ^LH | `reescribir-lh.md` | `/etiquetas/reescribir-lh` | Operaciones → Reescribir ^LH | Permiso para reescribir etiquetas ^LH |

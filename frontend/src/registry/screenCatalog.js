@@ -49,6 +49,7 @@ export const SCREENS = [
   { path: '/whatsapp', label: 'WhatsApp', section: 'Operaciones', permisos: ['whatsapp.ver'], scope: 'permiso' },
   { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'Operaciones', permisos: ['whatsapp.vincular', 'whatsapp.config'], scope: 'permiso' },
   { path: '/crm/oportunidades', label: 'Oportunidades', section: 'Operaciones', permisos: ['crm.oportunidades'], scope: 'permiso' },
+  { path: '/crm/pipeline/metricas', label: 'Métricas del pipeline', section: 'Operaciones', permisos: ['crm.oportunidades'], scope: 'permiso' },
   { path: '/crm/etapas', label: 'Etapas del pipeline', section: 'Operaciones', permisos: ['crm.configurar_etapas'], scope: 'permiso' },
   { path: '/calendario', label: 'Calendario', section: 'Operaciones', permisos: ['odoo.calendario_tareas'], scope: 'permiso' },
   { path: '/whatsapp/estado', label: 'Estado de WhatsApp', section: 'Operaciones', permisos: ['whatsapp.config'], scope: 'permiso' },
