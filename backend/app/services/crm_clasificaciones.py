@@ -1,9 +1,10 @@
 """CRM D4a 2b (handoffs/crm-d4-plan.md §9, owner Rediseño L3): the items of a seller's day and their classes.
 
 An item is an Anura call of the seller's extension (legajo → `anura_cuenta_id`) on that Buenos Aires day, or a WhatsApp
-conversation of the seller (one chat on one day, `crm_whatsapp_conversaciones`). An answered call and every
-conversation take a class (orchestrator default 10/12 for chats, pending the owner); the seller classifies their own
-items only, within the rolling correction window of `crm_actividad`. The day's counters are counted from these classes
+conversation of the seller (one chat on one day, `crm_whatsapp_conversaciones`). An answered call and an answered
+chat (or one only the seller wrote in) take a class; an unanswered chat stays pending until answered, or until the
+seller marks it `no_correspondia` (owner L5: no answer was due, so it is left out of response time). The seller marks
+their own items only, within the rolling correction window of `crm_actividad`. The day's counters are counted from these classes
 there, never typed."""
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraLlamada
-from app.models.crm_clasificacion import LLAMADA, WHATSAPP, CrmClasificacion
+from app.models.crm_clasificacion import LLAMADA, NO_CORRESPONDIA, WHATSAPP, CrmClasificacion
 from app.services import crm_actividad as actividad
 from app.services import crm_whatsapp_conversaciones as whatsapp
 from app.services.anura.llamadas import atendida
@@ -36,21 +37,29 @@ def _item_llamada(llamada: AnuraLlamada, clase: CrmClasificacion | None) -> dict
         "direccion": llamada.direccion,
         "atendida": contestada,
         "clasificable": contestada,
+        "pendiente": contestada and clase is None,
         **_clase_de(clase),
     }
 
 
 def _item_chat(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | None) -> dict[str, Any]:
-    """A conversation: `atendida` says whether the seller wrote that day; the chat's linked customer is the default."""
+    """A conversation: `hora` is the customer's first message of the day, `atendida` says whether it got a reply (or
+    only the seller wrote); only then it takes a class. The chat's linked customer is the default."""
+    estado = actividad.estado_chat(conversacion, clase.tipo if clase else None)
     return {
         "origen": WHATSAPP,
         "id": conversacion.whatsapp_chat_id,
-        "hora": None,
+        "hora": conversacion.primer_entrante,
         "contacto": conversacion.nombre,
         "direccion": None,
         "atendida": conversacion.tuvo_respuesta,
-        "clasificable": True,
-        **_clase_de(clase, conversacion.cust_id),
+        "clasificable": conversacion.tuvo_respuesta,
+        "pendiente": estado.pendiente,
+        "requiere_respuesta": estado.requiere_respuesta,
+        "respondida": estado.respondida,
+        "minutos_respuesta": estado.minutos_respuesta,
+        "tipo": estado.tipo,
+        "cust_id": clase.cust_id if clase else conversacion.cust_id,
     }
 
 
@@ -115,9 +124,11 @@ def clasificar(
     db: Session, usuario_id: int, fecha: date, origen: str, item_id: int, tipo: str | None, cust_id: int | None
 ) -> dict[str, Any]:
     """Set (or with `tipo` None, clear) the class of one of the user's own items of `fecha`. Someone else's item, or
-    one of another day, is a 404 (it is not on this day of yours); an unanswered call or a day outside the correction
-    window is a 422."""
+    one of another day, is a 404 (it is not on this day of yours); an unanswered call, a class on an unanswered chat,
+    `no_correspondia` on a call or on an answered chat, or a day outside the correction window is a 422."""
     actividad.validar_correccion(fecha)
+    if origen == LLAMADA and tipo == NO_CORRESPONDIA:
+        raise actividad.ActividadError(422, "Solo un chat sin responder se marca como que no correspondía responder")
     if origen == LLAMADA:
         llamada = db.get(AnuraLlamada, item_id)
         cuenta = actividad.cuentas(db, [usuario_id]).get(usuario_id)
@@ -139,6 +150,10 @@ def clasificar(
         )
         if conversacion is None:
             raise _no_esta()
+        if tipo == NO_CORRESPONDIA and conversacion.tuvo_respuesta:
+            raise actividad.ActividadError(422, "Solo un chat sin responder se marca como que no correspondía responder")
+        if tipo is not None and tipo != NO_CORRESPONDIA and not conversacion.tuvo_respuesta:
+            raise actividad.ActividadError(422, "Solo se clasifican los chats respondidos")
 
         def buscar() -> CrmClasificacion | None:
             consulta = select(CrmClasificacion).where(

@@ -12,6 +12,10 @@ WHATSAPP = "whatsapp"
 ORIGENES = (LLAMADA, WHATSAPP)
 # The five classes of Rediseño L3, in the screen's order; each one is a counter of the day.
 TIPOS = ("contacto_efectivo", "prospecto_nuevo", "cotizacion", "seguimiento", "incidente")
+# Owner L5: an unanswered WhatsApp chat that needed no answer (thanks/ok, spam, noise). Not a class: it counts for
+# nothing and only takes the chat out of the pending items and out of response time.
+NO_CORRESPONDIA = "no_correspondia"
+MARCAS = TIPOS + (NO_CORRESPONDIA,)
 
 
 class CrmClasificacion(Base):
@@ -33,11 +37,14 @@ class CrmClasificacion(Base):
     __table_args__ = (
         UniqueConstraint("anura_llamada_id", name="uq_crm_clasificaciones_llamada"),
         UniqueConstraint("whatsapp_chat_id", "fecha", name="uq_crm_clasificaciones_chat_fecha"),
-        CheckConstraint(f"tipo IN ({', '.join(repr(t) for t in TIPOS)})", name="ck_crm_clasificaciones_tipo"),
+        CheckConstraint(f"tipo IN ({', '.join(repr(t) for t in MARCAS)})", name="ck_crm_clasificaciones_tipo"),
         CheckConstraint(
             "(origen = 'llamada' AND anura_llamada_id IS NOT NULL AND whatsapp_chat_id IS NULL) OR "
             "(origen = 'whatsapp' AND whatsapp_chat_id IS NOT NULL AND anura_llamada_id IS NULL)",
             name="ck_crm_clasificaciones_origen",
+        ),
+        CheckConstraint(
+            f"tipo <> '{NO_CORRESPONDIA}' OR origen = 'whatsapp'", name="ck_crm_clasificaciones_no_correspondia_whatsapp"
         ),
         Index("ix_crm_clasificaciones_usuario_fecha", "usuario_id", "fecha"),
     )
