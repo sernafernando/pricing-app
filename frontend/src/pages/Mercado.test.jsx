@@ -34,6 +34,19 @@ beforeEach(() => {
 });
 
 describe('Mercado', () => {
+  it('opens with the search a product link brings (?titulo&marca&categoria), without asking until Buscar', () => {
+    window.history.pushState({}, '', '/mercado?titulo=hex+s&marca=MIKROTIK&categoria=MLA430901');
+    try {
+      render(<Mercado />);
+      expect(screen.getByLabelText(/título/i)).toHaveValue('hex s');
+      expect(screen.getByLabelText(/marca/i)).toHaveValue('MIKROTIK');
+      expect(screen.getByLabelText(/categoría/i)).toHaveValue('MLA430901');
+      expect(nubimetricsAPI.mercado).not.toHaveBeenCalled();
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
   it('searches title + brand and shows the model summary and the listings, labeled approximate', async () => {
     nubimetricsAPI.mercado.mockResolvedValue({ data: MERCADO_HEX_S });
     const user = userEvent.setup();
@@ -170,7 +183,12 @@ describe('Nubimetrics panel (nubimetrics.config)', () => {
     expect(within(panel).getByText('60/hour')).toBeInTheDocument();
 
     await user.click(within(panel).getByRole('button', { name: /prender/i }));
-    expect(nubimetricsAPI.guardarEstado).toHaveBeenCalledWith({ activo: true, llamadas_por_dia: 100, llamadas_por_hora: 15 });
+    expect(nubimetricsAPI.guardarEstado).toHaveBeenCalledWith({
+      activo: true,
+      llamadas_por_dia: 100,
+      llamadas_por_hora: 15,
+      consultas_por_usuario_hora: 10,
+    });
     expect(await within(panel).findByText('Prendido')).toBeInTheDocument();
     expect(within(panel).queryByText(/Se apagó solo/)).not.toBeInTheDocument();
   });
@@ -195,7 +213,39 @@ describe('Nubimetrics panel (nubimetrics.config)', () => {
     await user.clear(hora);
     await user.type(hora, '5');
     await user.click(within(panel).getByRole('button', { name: /guardar/i }));
-    expect(nubimetricsAPI.guardarEstado).toHaveBeenCalledWith({ activo: true, llamadas_por_dia: 50, llamadas_por_hora: 5 });
+    expect(nubimetricsAPI.guardarEstado).toHaveBeenCalledWith({
+      activo: true,
+      llamadas_por_dia: 50,
+      llamadas_por_hora: 5,
+      consultas_por_usuario_hora: 10,
+    });
+  });
+
+  it('saves the new searches each user may make an hour, and refuses values out of range', async () => {
+    nubimetricsAPI.estado.mockResolvedValue({ data: ESTADO_PRENDIDO });
+    nubimetricsAPI.guardarEstado.mockResolvedValue({ data: { ...ESTADO_PRENDIDO, consultas_por_usuario_hora: 4 } });
+    const user = userEvent.setup();
+    render(<Mercado />);
+    const panel = await screen.findByRole('region', { name: 'Estado de Nubimetrics' });
+    const porUsuario = await within(panel).findByLabelText('Búsquedas nuevas por usuario por hora');
+    expect(porUsuario).toHaveValue(10);
+
+    await user.clear(porUsuario);
+    await user.type(porUsuario, '1001');
+    await user.click(within(panel).getByRole('button', { name: /guardar/i }));
+    expect(within(panel).getByRole('alert')).toHaveTextContent('por usuario de 1 a 1000');
+    expect(nubimetricsAPI.guardarEstado).not.toHaveBeenCalled();
+
+    await user.clear(porUsuario);
+    await user.type(porUsuario, '4');
+    await user.click(within(panel).getByRole('button', { name: /guardar/i }));
+    expect(nubimetricsAPI.guardarEstado).toHaveBeenCalledWith({
+      activo: true,
+      llamadas_por_dia: 100,
+      llamadas_por_hora: 15,
+      consultas_por_usuario_hora: 4,
+    });
+    expect(await within(panel).findByDisplayValue('4')).toBeInTheDocument();
   });
 
   it('says when the panel cannot be read, without breaking the search', async () => {

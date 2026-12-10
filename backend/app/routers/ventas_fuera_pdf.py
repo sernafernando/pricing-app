@@ -452,7 +452,7 @@ def operaciones(
     for op in ops:
         item = OperacionResponse.model_validate(op)
         for guardada, linea in zip(op.lineas, item.lineas):
-            # A Tienda Nube payment discount has no cost, whatever it stores (owner 09/12: "no tiene costo
+            # A Tienda Nube discount (payment or coupon) has no cost, whatever it stores (owner 09/12: "no tiene costo
             # técnicamente, lo que hace es bajar el valor de la factura"; `ventas_fuera_pdf.ventas.es_descuento`).
             if guardada.item_id in DESCUENTOS_SIN_COSTO:
                 linea.precio_costo = linea.precio_costo_pp = None
@@ -519,6 +519,13 @@ class LineaListadoResponse(SellOutListado):
     override: Optional[OverrideResponse]
     # A percentage campaign skips the line while its base (cost) is unknown: its sell out is pending, never 0.
     sell_out_pendiente: bool = False
+    # The TN shipping line carrying its document's shipment: where its cost comes from (`envios.fuentes`), for the
+    # tooltip; None on any other line.
+    fuente_costo_envio: Optional[
+        Literal[
+            "real_flex", "real_enviopack", "estimado_cp", "estimado_cordon", "estimado_localidad", "pendiente", "manual"
+        ]
+    ] = None
 
 
 class OperacionListadoResponse(SellOutListado):

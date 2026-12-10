@@ -1342,6 +1342,17 @@ the panel refresh), paced with the shared ML `Pacer`.
     This capture flow never sends a token: the page posts the data with the user's session. (Since 0.8.4 the
     content script does read the page's token from `localStorage`, only to ask this same origin for
     `GET /api/extension/ml-sidepanel/version`; it never stores it or sends it elsewhere.)
+  - **A list it cannot read (0.8.5, #2411):** the list is still never sent. After the ~15 s wait the panel sends a
+    `parse_failed` diagnostic through the same relay: `{type: 'ml-catalog-parse-failed', diagnostic}`. The page then
+    posts it to `POST /api/promociones/catalogo-competencia/side-panel/diagnostico` (`promos.ver`), which only logs
+    `side-panel parse_failed {json}`.
+    - **Fields:** `catalog_product_id`, `extension_version` and `reason`. The reasons are `paginated`,
+      `no_row_markers`, `no_prices`, `unreadable_rows`, `marked_without_price`, `empty`, `too_many` and
+      `unsettled` (read in full, but never twice alike).
+    - **`counts`:** markers, prices, money amounts, unreadable, missing, and the kinds of id carriers.
+    - **`root`:** the list's tag and ML class names.
+    - **No seller data:** never listing ids, prices, nicknames or titles; `extra="forbid"`.
+    - **To read them:** `journalctl -u pricing-api | grep "side-panel parse_failed"`.
   - **The request:** one catalog per request, at most 200 sellers, `extra="forbid"`. Each seller
     carries `item_id` (`MLA…`), `price`, and optionally `currency_id` (ARS/USD), `seller_id` (a number or text),
     `seller_nickname`, `listing_type_id`, `listing_label`, `installments`, `shipping_free` and

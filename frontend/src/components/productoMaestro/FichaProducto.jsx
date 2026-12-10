@@ -11,6 +11,7 @@ import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import { EDITS_VACIOS, bodySpecs, completos, contarCambios, patchMaestro } from './fichaEdits';
 import FichaGeneral from './FichaGeneral';
 import FichaSpecs from './FichaSpecs';
+import MercadoProducto from '../mercado/MercadoProducto';
 import { flechasTabs } from './tabs';
 import m from './maestro.module.css';
 import f from './Ficha.module.css';
@@ -64,8 +65,10 @@ function meta(maestro, vinculo) {
  * @param {object} props
  * @param {number} props.itemId
  * @param {() => void} [props.onSaved] Called after a save, so a list can show the new name or completeness.
+ * @param {boolean} [props.verMercado] The user has nubimetrics.ver: adds the "Mercado" tab (Nubimetrics, plan PR4),
+ *   the market for the same EAN or model, asked on demand.
  */
-export default function FichaProducto({ itemId, onSaved }) {
+export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
   const baseId = useId();
   const [maestro, setMaestro] = useState(null);
   const [specs, setSpecs] = useState(null);
@@ -121,9 +124,12 @@ export default function FichaProducto({ itemId, onSaved }) {
 
   const tabGeneralId = `${baseId}-general`;
   const tabSpecsId = `${baseId}-specs`;
+  const tabMercadoId = `${baseId}-mercado`;
   const panelId = `${baseId}-panel`;
 
   const enSpecs = vista === 'specs' && specs != null;
+  const enMercado = vista === 'mercado' && verMercado;
+  const enGeneral = !enSpecs && !enMercado;
   const cambios = contarCambios(maestro, specs, edits);
   const editable = maestro.can_edit || maestro.can_edit_unidades || specs?.can_edit;
   const nombre = edits.general.nombre?.trim() || maestro.campos.nombre?.valor || `Producto ${itemId}`;
@@ -232,10 +238,10 @@ export default function FichaProducto({ itemId, onSaved }) {
               id={tabGeneralId}
               type="button"
               role="tab"
-              aria-selected={!enSpecs}
+              aria-selected={enGeneral}
               aria-controls={panelId}
-              tabIndex={enSpecs ? -1 : 0}
-              className={!enSpecs ? `${m.tab} ${m.tabOn}` : m.tab}
+              tabIndex={enGeneral ? 0 : -1}
+              className={enGeneral ? `${m.tab} ${m.tabOn}` : m.tab}
               onClick={() => setVista('general')}
             >
               General
@@ -253,8 +259,22 @@ export default function FichaProducto({ itemId, onSaved }) {
             >
               Specs técnicas {specs && <span className={m.tabCount}>{`${specsListos} / ${specs.total}`}</span>}
             </button>
+            {verMercado && (
+              <button
+                id={tabMercadoId}
+                type="button"
+                role="tab"
+                aria-selected={enMercado}
+                aria-controls={panelId}
+                tabIndex={enMercado ? 0 : -1}
+                className={enMercado ? `${m.tab} ${m.tabOn}` : m.tab}
+                onClick={() => setVista('mercado')}
+              >
+                Mercado
+              </button>
+            )}
           </div>
-          <Leyenda items={enSpecs ? LEYENDA_SPECS : LEYENDA_GENERAL} />
+          {!enMercado && <Leyenda items={enSpecs ? LEYENDA_SPECS : LEYENDA_GENERAL} />}
         </div>
         {error && (
           <p className={m.feedback} role="alert">
@@ -273,8 +293,17 @@ export default function FichaProducto({ itemId, onSaved }) {
         )}
       </div>
 
-      <div role="tabpanel" id={panelId} aria-labelledby={enSpecs ? tabSpecsId : tabGeneralId}>
-        {enSpecs ? (
+      <div role="tabpanel" id={panelId} aria-labelledby={enSpecs ? tabSpecsId : enMercado ? tabMercadoId : tabGeneralId}>
+        {enMercado ? (
+          <MercadoProducto
+            ean={maestro.campos.ean?.valor || maestro.codigo}
+            modelo={maestro.campos.codigo_fabricante?.valor}
+            nombre={maestro.campos.nombre?.valor}
+            marca={maestro.campos.marca_id?.nombre}
+            stock={maestro.lectura.stock}
+            precioLista={maestro.lectura.precio_lista_ml}
+          />
+        ) : enSpecs ? (
           <FichaSpecs
             specs={specs}
             info={info}

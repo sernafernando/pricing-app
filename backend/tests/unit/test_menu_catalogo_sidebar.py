@@ -1,0 +1,20 @@
+"""The backend's catalog of hideable sidebar entries matches the sidebar itself.
+
+`PUT /api/menu-personal` refuses hidden entries outside `RUTAS_SIDEBAR`. If an entry is added to `Sidebar.jsx`
+without adding it here, users could not hide it (the save would be a 422), so the two lists must stay equal.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from app.schemas.menu_personal import RUTAS_SIDEBAR
+
+SIDEBAR = Path(__file__).resolve().parents[3] / "frontend" / "src" / "components" / "Sidebar.jsx"
+
+
+def test_catalog_equals_the_sidebar_entries() -> None:
+    rutas = set(re.findall(r"""\bpath:\s*['"](/[^'"]*)['"]""", SIDEBAR.read_text(encoding="utf-8")))
+    assert rutas, "no sidebar paths found: did Sidebar.jsx change shape?"
+    assert set(RUTAS_SIDEBAR) == rutas

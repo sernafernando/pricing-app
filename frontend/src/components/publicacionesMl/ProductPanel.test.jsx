@@ -62,7 +62,9 @@ vi.mock('./panel/ProductIdentity', () => ({
 }));
 
 vi.mock('../productoMaestro/FichaProducto', () => ({
-  default: ({ itemId }) => <div data-testid="product-ficha">{`ficha of ${itemId}`}</div>,
+  default: ({ itemId, verMercado }) => (
+    <div data-testid="product-ficha">{`ficha of ${itemId}, mercado ${verMercado ? 'shown' : 'hidden'}`}</div>
+  ),
 }));
 
 vi.mock('./panel/ProductChangesTab', () => ({
@@ -332,6 +334,16 @@ describe('ProductPanel', () => {
     expect(screen.queryByText('Historial de lotes sell in')).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Compras y sell in' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Modo de costo/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [['nubimetrics.ver'], 'shown'],
+    [[], 'hidden'],
+  ])('the Ficha tab gets its Mercado tab only with nubimetrics.ver (%j)', async (permisos, mercado) => {
+    granted = new Set(['productos.ver', ...permisos]);
+    renderPanel();
+    await userEvent.click(screen.getByRole('tab', { name: 'Ficha' }));
+    expect(screen.getByTestId('product-ficha')).toHaveTextContent(`mercado ${mercado}`);
   });
 
   it('reads Ficha, Cifras, Compras, Publicaciones, then the banlist last (S5)', () => {

@@ -16,9 +16,17 @@ import { promocionesAPI } from '../services/api';
  * Any script on the page can post messages, so only a message of this very window, from this origin and with the
  * exact type is taken, and its body must have the expected shape (anything else is turned down without a request).
  * The backend stays the gate: the permission and its own bounds on every field.
+ *
+ * A list the panel could not read is never sent; its `parse_failed` diagnostic is (#2411):
+ *
+ *   window.postMessage({ type: 'ml-catalog-parse-failed', diagnostic: { catalog_product_id, reason, counts, ... } })
+ *
+ * The page hands it to `POST /promociones/catalogo-competencia/side-panel/diagnostico`, which only logs it (the page's
+ * shape, never seller data: the backend rejects anything else). No answer goes back, and a failed send stays quiet.
  */
 export const CAPTURE_MESSAGE = 'ml-catalog-capture';
 export const CAPTURE_RESULT_MESSAGE = 'ml-catalog-capture-result';
+export const PARSE_FAILED_MESSAGE = 'ml-catalog-parse-failed';
 
 const PERMISSION = 'promos.escribir';
 const MAX_COMPETITORS = 200;
@@ -100,6 +108,12 @@ export default function useSidePanelCatalogCapture() {
   useEffect(() => {
     const onMessage = async (event) => {
       if (event.source !== window || event.origin !== window.location.origin) return;
+      if (event.data?.type === PARSE_FAILED_MESSAGE) {
+        const diagnostic = event.data.diagnostic;
+        if (!diagnostic || typeof diagnostic !== 'object' || Array.isArray(diagnostic)) return;
+        promocionesAPI.enviarDiagnosticoSidePanel(diagnostic).catch(() => {});
+        return;
+      }
       if (event.data?.type !== CAPTURE_MESSAGE) return;
       const body = parseCatalogCapture(event.data);
       if (!body) {

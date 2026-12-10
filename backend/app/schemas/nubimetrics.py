@@ -29,8 +29,16 @@ class PublicacionMercado(BaseModel):
     creada: Optional[str]
 
 
+class ProductoNuestro(BaseModel):
+    """Our product that is this market model: same EAN or same model as its ficha (never by title)."""
+
+    item_id: int
+    codigo: Optional[str]
+    descripcion: Optional[str]
+
+
 class ModeloMercado(BaseModel):
-    """The listings of one model, added up."""
+    """The listings of one model, added up; `nuestro` when we sell it, None when we do not."""
 
     modelo: Optional[str]
     publicaciones: int
@@ -41,6 +49,7 @@ class ModeloMercado(BaseModel):
     precio_max: Optional[float]
     precio_mediana: Optional[float]
     gtins: List[str]
+    nuestro: Optional[ProductoNuestro] = None
 
 
 class MercadoResponse(BaseModel):
@@ -68,6 +77,7 @@ class EstadoNubimetrics(BaseModel):
     configurado: bool  # the key is set on the server
     llamadas_por_dia: int
     llamadas_por_hora: int
+    consultas_por_usuario_hora: int  # new searches (not cached) each user may make an hour
     limite_aprendido: Optional[str]  # "N/hour" or "N/minute", as Nubimetrics stated it when it refused
     usadas_hoy: int
     usadas_esta_hora: int
@@ -78,3 +88,4 @@ class EstadoNubimetricsUpdate(BaseModel):
     activo: bool
     llamadas_por_dia: int = Field(..., ge=1, le=10000)
     llamadas_por_hora: int = Field(..., ge=1, le=1000)
+    consultas_por_usuario_hora: Optional[int] = Field(None, ge=1, le=1000)  # left out: unchanged
