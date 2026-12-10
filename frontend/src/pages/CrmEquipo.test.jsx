@@ -169,4 +169,48 @@ describe('CrmEquipo', () => {
     render(<CrmEquipo />);
     expect(await screen.findByText('No hay vendedores con días en este rango.')).toBeInTheDocument();
   });
+
+  it('never asks for more than 93 days, the most the listing serves', async () => {
+    render(<CrmEquipo />);
+    await nombre('Vendedora Ana');
+    expect(screen.getByLabelText('Desde')).toHaveAttribute('min', '2026-09-09');
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-09-08' } });
+    expect(screen.getByLabelText('Desde')).toHaveValue('2026-12-07');
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-09-09' } });
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/crm/actividad', { params: { desde: '2026-09-09', hasta: '2026-12-10' } }),
+    );
+    expect(screen.getByLabelText('Hasta')).toHaveAttribute('max', '2026-12-10');
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('flags what needs attention with a label, not only a color', async () => {
+    render(<CrmEquipo />);
+    const ana = (await nombre('Vendedora Ana')).closest('tr');
+    expect(within(celda(ana, 'Sin clasificar')).getByLabelText('Requiere atención')).toBeInTheDocument();
+    expect(within(celda(ana, 'Sin responder')).getByLabelText('Requiere atención')).toBeInTheDocument();
+    const beto = fila('Vendedor Beto');
+    expect(within(celda(beto, 'Sin clasificar')).queryByLabelText('Requiere atención')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader')[0]).toHaveAttribute('scope', 'col');
+  });
+
+  it('announces the reading while the range loads', async () => {
+    let soltar;
+    api.get.mockImplementationOnce(() => new Promise((ok) => (soltar = ok)));
+    render(<CrmEquipo />);
+    expect(screen.getByRole('status')).toHaveTextContent('Cargando…');
+    soltar({ data: EQUIPO });
+    await nombre('Vendedora Ana');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('drops the seller filter when that seller leaves the range', async () => {
+    render(<CrmEquipo />);
+    await nombre('Vendedora Ana');
+    fireEvent.change(screen.getByLabelText('Vendedor'), { target: { value: '2' } });
+    respuesta = { ...EQUIPO, vendedores: [EQUIPO.vendedores[0]] };
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-12-08' } });
+    await nombre('Vendedora Ana');
+    expect(screen.getByLabelText('Vendedor')).toHaveValue('');
+  });
 });

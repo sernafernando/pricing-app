@@ -12,7 +12,7 @@ Las columnas son:
 
 - **Segmento**, **Reuniones / visitas** y **Emails**: lo que el vendedor cargó a mano. Si un día hábil no lo cargó, **Segmento** dice **Sin cargar** y las otras dos muestran **—**.
 - **Llamadas** y **Conversaciones**: las llamadas de Anura de su interno y sus chats de WhatsApp del día. Si su legajo no tiene un interno asignado, **Llamadas** dice **Sin interno**.
-- **Sin clasificar** y **Sin responder**: lo que le falta resolver ese día. En naranja cuando hay alguno.
+- **Sin clasificar** y **Sin responder**: lo que le falta resolver ese día. Cuando hay alguno se marca con un ícono de alerta.
 - **Mediana de respuesta**: cuánto tardó en contestar el primer mensaje del cliente, en minutos.
 - Una columna por clase: **Contacto efectivo**, **Prospecto nuevo**, **Cotización**, **Seguimiento** e **Incidente**.
 - **Nuevos clientes** y **Conversiones**, cuando están disponibles: los clientes cuya primera compra fue ese día en una factura del vendedor, y cuántos de ellos venían de un prospecto con seguimiento.
@@ -20,7 +20,7 @@ Las columnas son:
 ## Cómo se usa
 
 1. Abrir **Operaciones → Actividad del equipo**. Abre en la semana actual, del lunes a hoy.
-2. Cambiar **Desde** y **Hasta** para ver otro rango (hasta 93 días). No se pueden elegir días futuros.
+2. Cambiar **Desde** y **Hasta** para ver otro rango (hasta 93 días: el calendario no deja elegir más). No se pueden elegir días futuros. Mientras lee, dice **Cargando…**.
 3. En **Vendedor** elegir uno para ver solo sus días, o **Todos**.
 4. La tabla es de solo lectura: cada vendedor corrige su día desde **Mi día**.
 

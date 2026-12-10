@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import api from '../services/api';
 import { motivo } from '../components/whatsappBandeja/formato';
-import { CLASES, diaCorto, hoy, lunes, minutos } from '../components/crmMiDia/formato';
+import { CLASES, correr, diaCorto, hoy, lunes, minutos } from '../components/crmMiDia/formato';
 import styles from '../components/crmEquipo/Equipo.module.css';
 
 /** Columns from #2598 (owner L6): shown only when the API sends them. */
@@ -10,11 +11,19 @@ const CLIENTES = [
   { campo: 'conversiones', label: 'Conversiones' },
 ];
 
+/** The longest range the team listing serves (`MAX_DIAS` in services/crm_actividad.py), both ends included. */
+const MAX_DIAS = 93;
+
 const manual = (dia, campo) => (dia.estado === 'cargado' ? dia[campo] ?? 0 : '—');
 
-/** A count that needs the seller's attention when above zero. */
+/** A count that needs the seller's attention when above zero: an icon with a label, not only a color. */
 function Alerta({ valor }) {
-  return <td className={valor > 0 ? styles.alerta : undefined}>{valor}</td>;
+  return (
+    <td className={valor > 0 ? styles.alerta : undefined}>
+      {valor > 0 && <AlertTriangle size={14} className={styles.icono} role="img" aria-label="Requiere atención" />}
+      {valor}
+    </td>
+  );
 }
 
 /**
@@ -37,16 +46,23 @@ export default function CrmEquipo() {
     setError(null);
     api
       .get('/crm/actividad', { params: { desde, hasta } })
-      .then(({ data }) => vigente && setEquipo(data))
+      .then(({ data }) => {
+        if (!vigente) return;
+        setEquipo(data);
+        // A seller who left the range leaves the filter too, so the list never says the range is empty.
+        setVendedor((elegido) => (data.vendedores.some((v) => String(v.usuario_id) === elegido) ? elegido : ''));
+      })
       .catch((e) => vigente && setError(motivo(e, 'No se pudo leer la actividad del equipo.')));
     return () => {
       vigente = false;
     };
   }, [desde, hasta]);
 
-  // A range that ends in the future, or starts after it ends, is never asked for.
-  const elegirDesde = (valor) => valor && valor <= hasta && setDesde(valor);
-  const elegirHasta = (valor) => valor && valor >= desde && valor <= tope && setHasta(valor);
+  // A range that ends in the future, starts after it ends or spans more than MAX_DIAS days is never asked for.
+  const minDesde = correr(hasta, 1 - MAX_DIAS);
+  const maxHasta = [tope, correr(desde, MAX_DIAS - 1)].sort()[0];
+  const elegirDesde = (valor) => valor && valor >= minDesde && valor <= hasta && setDesde(valor);
+  const elegirHasta = (valor) => valor && valor >= desde && valor <= maxHasta && setHasta(valor);
 
   const filas = useMemo(
     () =>
@@ -67,11 +83,11 @@ export default function CrmEquipo() {
         <div className={styles.filtros}>
           <label className={styles.campo}>
             Desde
-            <input type="date" className={styles.fecha} value={desde} max={hasta} onChange={(e) => elegirDesde(e.target.value)} />
+            <input type="date" className={styles.fecha} value={desde} min={minDesde} max={hasta} onChange={(e) => elegirDesde(e.target.value)} />
           </label>
           <label className={styles.campo}>
             Hasta
-            <input type="date" className={styles.fecha} value={hasta} min={desde} max={tope} onChange={(e) => elegirHasta(e.target.value)} />
+            <input type="date" className={styles.fecha} value={hasta} min={desde} max={maxHasta} onChange={(e) => elegirHasta(e.target.value)} />
           </label>
           <label className={styles.campo}>
             Vendedor
@@ -93,29 +109,35 @@ export default function CrmEquipo() {
         </p>
       )}
 
+      {!equipo && !error && (
+        <p className={styles.vacio} role="status">
+          Cargando…
+        </p>
+      )}
+
       {equipo && filas.length === 0 && <p className={styles.vacio}>No hay vendedores con días en este rango.</p>}
 
       {filas.length > 0 && (
         <div className={`table-container-tesla ${styles.contenedor}`}>
-          <table className={`table-tesla striped ${styles.tabla}`} aria-label="Actividad del equipo">
+          <table className={`table-tesla ${styles.tabla}`} aria-label="Actividad del equipo">
             <thead className="table-tesla-head">
               <tr>
-                <th className={styles.fijo}>Vendedor</th>
-                <th>Día</th>
-                <th>Segmento</th>
-                <th>Llamadas</th>
-                <th>Conversaciones</th>
-                <th>Sin clasificar</th>
-                <th>Sin responder</th>
-                <th>Mediana de respuesta</th>
+                <th scope="col" className={styles.fijo}>Vendedor</th>
+                <th scope="col">Día</th>
+                <th scope="col">Segmento</th>
+                <th scope="col">Llamadas</th>
+                <th scope="col">Conversaciones</th>
+                <th scope="col">Sin clasificar</th>
+                <th scope="col">Sin responder</th>
+                <th scope="col">Mediana de respuesta</th>
                 {CLASES.map((c) => (
-                  <th key={c.tipo}>{c.label}</th>
+                  <th scope="col" key={c.tipo}>{c.label}</th>
                 ))}
                 {clientes.map((c) => (
-                  <th key={c.campo}>{c.label}</th>
+                  <th scope="col" key={c.campo}>{c.label}</th>
                 ))}
-                <th>Reuniones / visitas</th>
-                <th>Emails</th>
+                <th scope="col">Reuniones / visitas</th>
+                <th scope="col">Emails</th>
               </tr>
             </thead>
             <tbody className="table-tesla-body">
