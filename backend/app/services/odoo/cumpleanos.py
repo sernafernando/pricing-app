@@ -4,20 +4,21 @@ the birthdays are events and a filter hides them.
 - Source: the employee files only (`services/rrhh_cumpleanos.empleados_con_cumpleanos`); Odoo `hr` is not used.
 - Who writes: the Pricing SYSTEM operator in Odoo, with its own key (`ODOO_SISTEMA_UID` / `ODOO_SISTEMA_KEY`), the
   owner's exception to "no service user" for system integrations (Q1). Nobody's personal key is used.
-- What: one event per person and year, this year and the next (not an Odoo recurrence: Odoo stores each occurrence
-  as its own record, up to 720 for a "forever" one). Each is all day, public, free (it blocks nobody's availability),
-  has no attendees (no invitation or mail), is tagged "Cumpleaños" (shipped by `pricing_bridge_links` >= 18.0.1.2.0)
-  and is linked to its file by `pricing_legajo_id`. Its name has no age, and the birth year never reaches Odoo.
+- What: one NATIVE Odoo yearly recurrence per person, bounded to `ANIOS` occurrences from this year's birthday (an
+  open-ended one would make Odoo store up to 720 records). Each occurrence is all day, public, free (it blocks nobody's
+  availability), has no attendees (no invitation or mail), is tagged "Cumpleaños" (the `pricing_bridge_links` data
+  record) and is linked to its file by `pricing_legajo_id`. Its name has no age, and the birth
+  year never reaches Odoo. A 29 February birthday recurs on 28 February (a yearly rule on the 29th skips 3 years in 4).
 - Odoo stays native: its own calendar shows these public events to every internal user and its own tag filter hides
   them. Nothing in Odoo is overridden.
-- `reconciliar` is idempotent: it creates the missing events, rewrites the changed ones and deletes the rest (a leave,
-  a removed date, a duplicate). Only the system user's own events from this year on are touched (tagged, or linked to
-  a file: one someone untagged in Odoo gets its tag back).
+- Ownership: only the system user's own events that carry the tag AND a file link, from this year on, are touched.
+- `reconciliar` is idempotent and runs daily (and when a file changes): a person whose series is missing, renamed, on
+  another day, split in several series, not a recurrence, or ending before next year gets those events deleted and a
+  fresh series; files that are gone (a leave, a removed date) lose theirs. Past years are history and stay.
 """
 
 from __future__ import annotations
 
-import calendar as calendario_py
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Iterable
@@ -30,10 +31,11 @@ from app.services.odoo.calendario import EVENTO, SIN_MAILS
 from app.services.odoo.rpc import Identidad, OdooNoConfigurado, cliente
 from app.services.rrhh_cumpleanos import empleados_con_cumpleanos
 
-CANAL = "odoo_cumpleanos"
+JOB = "odoo.cumpleanos"
 ETIQUETA = "Cumpleaños"
 TIPO_EVENTO = "calendar.event.type"
-CAMPOS_SYNC = ["name", "start_date", "pricing_legajo_id", "categ_ids"]
+CAMPOS_SYNC = ["name", "start_date", "pricing_legajo_id", "recurrence_id"]
+ANIOS = 10  # occurrences per series; the daily reconcile starts a new one before it runs out
 FALTA_ETIQUETA = 'Odoo has no "Cumpleaños" event tag: upgrade pricing_bridge_links (-u) to 18.0.1.2.0'
 
 Persona = tuple[int, str, str, date]  # (legajo id, nombre, apellido, fecha de nacimiento)
@@ -53,59 +55,64 @@ class Cumple:
 @dataclass
 class Plan:
     crear: list[Cumple] = field(default_factory=list)
-    editar: list[tuple[int, Cumple]] = field(default_factory=list)
     borrar: list[int] = field(default_factory=list)
 
 
 # --- pure -------------------------------------------------------------------------------------------------------
 
 
-def _en_anio(nacimiento: date, anio: int) -> date:
-    """The birthday in `anio`; a 29 February one falls on 28 February in a common year."""
-    dia = min(nacimiento.day, calendario_py.monthrange(anio, nacimiento.month)[1])
+def _ancla(nacimiento: date, anio: int) -> date:
+    """The series' day in `anio`; a 29 February birthday is anchored on 28 February, every year."""
+    dia = 28 if (nacimiento.month, nacimiento.day) == (2, 29) else nacimiento.day
     return date(anio, nacimiento.month, dia)
 
 
-def deseados(personas: Iterable[Persona], hoy: date) -> dict[tuple[int, int], Cumple]:
-    """(legajo id, year) -> the event it should have, for this year and the next."""
-    resultado: dict[tuple[int, int], Cumple] = {}
-    for legajo_id, nombre, apellido, nacimiento in personas:
-        for anio in (hoy.year, hoy.year + 1):
-            resultado[(legajo_id, anio)] = Cumple(
-                legajo_id, f"{ETIQUETA}: {nombre} {apellido}".strip(), _en_anio(nacimiento, anio)
-            )
-    return resultado
+def deseados(personas: Iterable[Persona], hoy: date) -> dict[int, Cumple]:
+    """legajo id -> the series it should have, starting on this year's birthday."""
+    return {
+        legajo_id: Cumple(legajo_id, f"{ETIQUETA}: {nombre} {apellido}".strip(), _ancla(nacimiento, hoy.year))
+        for legajo_id, nombre, apellido, nacimiento in personas
+    }
 
 
-def planificar(deseado: dict[tuple[int, int], Cumple], existentes: list[dict[str, Any]], etiqueta_id: int) -> Plan:
-    """What to create, rewrite and delete so that Odoo holds exactly `deseado` (first event kept per key). An event
-    someone untagged in Odoo is rewritten with its tag back, never duplicated."""
+def _id_m2o(valor: Any) -> Any:
+    return valor[0] if isinstance(valor, (list, tuple)) and valor else None
+
+
+def _serie_buena(filas: list[dict[str, Any]], quiero: Cumple, hoy: date) -> bool:
+    """One recurrence, the right name, on the right day every year, and still running next year."""
+    recurrencias = {_id_m2o(f.get("recurrence_id")) for f in filas}
+    if len(recurrencias) != 1 or None in recurrencias:
+        return False
+    dias = [date.fromisoformat(str(f["start_date"])) for f in filas if f.get("start_date")]
+    if len(dias) != len(filas) or any(f.get("name") != quiero.nombre for f in filas):
+        return False
+    if any((d.month, d.day) != (quiero.fecha.month, quiero.fecha.day) for d in dias):
+        return False
+    return max(d.year for d in dias) >= hoy.year + 1
+
+
+def planificar(deseado: dict[int, Cumple], existentes: list[dict[str, Any]], hoy: date) -> Plan:
+    """What to delete and which series to create so that Odoo holds exactly one good series per wanted file."""
+    por_legajo: dict[int, list[dict[str, Any]]] = {}
+    for fila in existentes:
+        por_legajo.setdefault(fila.get("pricing_legajo_id"), []).append(fila)
     plan = Plan()
-    vistos: set[tuple[int, int]] = set()
-    for fila in sorted(existentes, key=lambda f: f["id"]):
-        legajo_id = fila.get("pricing_legajo_id") or None
-        inicio = date.fromisoformat(str(fila["start_date"])) if fila.get("start_date") else None
-        clave = (legajo_id, inicio.year) if legajo_id and inicio else None
-        if clave is None or clave not in deseado or clave in vistos:
-            plan.borrar.append(fila["id"])
-            continue
-        vistos.add(clave)
-        quiero = deseado[clave]
-        sin_etiqueta = etiqueta_id not in (fila.get("categ_ids") or [])
-        if fila.get("name") != quiero.nombre or inicio != quiero.fecha or sin_etiqueta:
-            plan.editar.append((fila["id"], quiero))
-    plan.crear = [deseado[clave] for clave in sorted(deseado) if clave not in vistos]
+    buenas: set[int] = set()
+    for legajo_id, filas in por_legajo.items():
+        quiero = deseado.get(legajo_id)
+        if quiero is not None and _serie_buena(filas, quiero, hoy):
+            buenas.add(legajo_id)
+        else:
+            plan.borrar.extend(f["id"] for f in filas)
+    plan.crear = [deseado[legajo] for legajo in sorted(deseado) if legajo not in buenas]
+    plan.borrar.sort()
     return plan
 
 
-def _valores_cambio(cumple: Cumple, etiqueta_id: int) -> dict[str, Any]:
-    """A rewrite: name and day, and the tag back in case someone removed it in Odoo."""
-    dia = cumple.fecha.isoformat()
-    return {"name": cumple.nombre, "start_date": dia, "stop_date": dia, "categ_ids": [(6, 0, [etiqueta_id])]}
-
-
 def valores(cumple: Cumple, etiqueta_id: int) -> dict[str, Any]:
-    """A new birthday event: all day, public, free, without attendees, tagged and linked to its file."""
+    """A new series: a native Odoo yearly recurrence of `ANIOS` all-day, public, free events without attendees,
+    tagged and linked to its file."""
     dia = cumple.fecha.isoformat()
     return {
         "name": cumple.nombre,
@@ -117,6 +124,11 @@ def valores(cumple: Cumple, etiqueta_id: int) -> dict[str, Any]:
         "partner_ids": [(6, 0, [])],
         "categ_ids": [(6, 0, [etiqueta_id])],
         "pricing_legajo_id": cumple.legajo_id,
+        "recurrency": True,
+        "rrule_type": "yearly",
+        "interval": 1,
+        "end_type": "count",
+        "count": ANIOS,
     }
 
 
@@ -135,7 +147,9 @@ def _llamar(identidad: Identidad, model: str, method: str, *args: Any, **kwargs:
 
 
 def etiqueta_id(identidad: Identidad) -> int:
-    """The "Cumpleaños" tag's id; `OdooNoConfigurado` when the addon that ships it is not upgraded yet."""
+    """The "Cumpleaños" tag's id (the `pricing_bridge_links` data record); `OdooNoConfigurado` when the addon that
+    ships it is not upgraded yet. Found by name: a plain internal user cannot read `ir.model.data` (AccessError on
+    CT110), so the xml id cannot be resolved with the system operator's key."""
     filas = _llamar(identidad, TIPO_EVENTO, "search_read", [("name", "=", ETIQUETA)], fields=["name"], limit=1)
     if not filas:
         raise OdooNoConfigurado(FALTA_ETIQUETA)
@@ -148,32 +162,39 @@ def personas(db: Session) -> list[Persona]:
     return [(e.id, e.nombre or "", e.apellido or "", e.fecha_nacimiento) for e in filas]
 
 
+def _crear_serie(identidad: Identidad, cumple: Cumple, etiqueta: int) -> None:
+    """Creates the series, then links every occurrence to its file: Odoo generates the occurrences by copying the
+    first one, and `pricing_legajo_id` is `copy=False`."""
+    creado = _llamar(identidad, EVENTO, "create", valores(cumple, etiqueta), context=SIN_MAILS)
+    evento_id = int(creado[0] if isinstance(creado, list) else creado)
+    leidos = _llamar(identidad, EVENTO, "read", [evento_id], fields=["recurrence_id"])
+    recurrencia = _id_m2o(leidos[0].get("recurrence_id")) if leidos else None
+    ids = _llamar(identidad, EVENTO, "search", [("recurrence_id", "=", recurrencia)]) if recurrencia else [evento_id]
+    _llamar(identidad, EVENTO, "write", list(ids or [evento_id]), {"pricing_legajo_id": cumple.legajo_id})
+
+
 def sincronizar(gente: list[Persona], hoy: date) -> dict[str, int]:
-    """Makes Odoo hold exactly this year's and next year's birthday events of `gente`."""
+    """Makes Odoo hold exactly one good yearly series per person of `gente` (see the module docstring)."""
     identidad = identidad_sistema()
     etiqueta = etiqueta_id(identidad)
     existentes = _llamar(
         identidad,
         EVENTO,
         "search_read",
-        # Only the system user's own events; tagged OR linked to a file, so one someone untagged in Odoo is still found.
         [
             ("user_id", "=", identidad.uid),
-            ("start", ">=", a_odoo_fecha(date(hoy.year, 1, 1))),
-            "|",
             ("categ_ids", "in", [etiqueta]),
             ("pricing_legajo_id", "!=", False),
+            ("start", ">=", a_odoo_fecha(date(hoy.year, 1, 1))),
         ],
         fields=CAMPOS_SYNC,
     )
-    plan = planificar(deseados(gente, hoy), existentes or [], etiqueta)
-    if plan.crear:
-        _llamar(identidad, EVENTO, "create", [valores(c, etiqueta) for c in plan.crear], context=SIN_MAILS)
-    for evento_id, cumple in plan.editar:
-        _llamar(identidad, EVENTO, "write", [evento_id], _valores_cambio(cumple, etiqueta), context=SIN_MAILS)
+    plan = planificar(deseados(gente, hoy), existentes or [], hoy)
     if plan.borrar:
         _llamar(identidad, EVENTO, "unlink", plan.borrar)
-    return {"creados": len(plan.crear), "editados": len(plan.editar), "borrados": len(plan.borrar)}
+    for cumple in plan.crear:
+        _crear_serie(identidad, cumple, etiqueta)
+    return {"creados": len(plan.crear), "borrados": len(plan.borrar)}
 
 
 def reconciliar(db: Session, hoy: date) -> dict[str, int]:
@@ -188,8 +209,17 @@ def a_odoo_fecha(dia: date) -> str:
 
 
 def notificar(db: Session) -> None:
-    """Wakes the `odoo.cumpleanos` job when the caller's transaction commits (a file was created, edited or left);
-    a no-op off Postgres (tests on SQLite)."""
+    """Asks the worker for an `odoo.cumpleanos` run when the caller's transaction commits (a file was created, edited
+    or left). The job is daily, so a bare notify after today's slot would wait until tomorrow: the request goes through
+    the runtime's own `requested` flag instead, which runs the job on the next pass whatever its schedule and is cleared
+    only after a successful run. A no-op off Postgres (tests on SQLite)."""
     if db.get_bind().dialect.name != "postgresql":
         return
-    db.execute(text("SELECT pg_notify(:canal, '')"), {"canal": CANAL})
+    db.execute(
+        text(
+            "INSERT INTO worker_job_state (name, state) VALUES (:name, 'requested') "
+            "ON CONFLICT (name) DO UPDATE SET state = 'requested'"
+        ),
+        {"name": JOB},
+    )
+    db.execute(text("SELECT pg_notify('worker_jobs', :name)"), {"name": JOB})

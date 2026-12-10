@@ -1,5 +1,5 @@
 """Birthdays as Odoo calendar events (L-cumple): the employee files are the source, the Pricing SYSTEM operator's own
-Odoo key keeps one all-day public event per person and year (this year and the next) tagged "Cumpleaños".
+Odoo key keeps one native yearly series per person (10 years, repaired daily), all day, public, tagged "Cumpleaños".
 
 Odoo is a fake JSON-RPC transport that records every call. Every name, date and key here is INVENTED.
 """
@@ -22,7 +22,6 @@ UID_SISTEMA = 77
 KEY_SISTEMA = "odookey-SYS-00000000000000000000000000000000"
 ETIQUETA = 5
 HOY = date(2026, 12, 10)
-TAG = {"categ_ids": [ETIQUETA]}
 
 
 class FakeOdoo:
@@ -83,128 +82,142 @@ def _empleado(db, nombre: str, apellido: str, nacimiento: Optional[date], **extr
 # --- pure -------------------------------------------------------------------------------------------------------
 
 
-def test_each_person_gets_this_years_and_next_years_birthday_without_age_or_birth_year() -> None:
-    deseados = cumpleanos.deseados([(10, "Ana", "Demo", date(1990, 3, 15))], HOY)
-    assert deseados == {
-        (10, 2026): cumpleanos.Cumple(10, "Cumpleaños: Ana Demo", date(2026, 3, 15)),
-        (10, 2027): cumpleanos.Cumple(10, "Cumpleaños: Ana Demo", date(2027, 3, 15)),
+def test_each_person_gets_one_yearly_birthday_from_this_year_without_age_or_birth_year() -> None:
+    assert cumpleanos.deseados([(10, "Ana", "Demo", date(1990, 3, 15))], HOY) == {
+        10: cumpleanos.Cumple(10, "Cumpleaños: Ana Demo", date(2026, 3, 15)),
     }
 
 
-def test_a_29_february_birthday_falls_on_28_february_in_a_common_year() -> None:
-    deseados = cumpleanos.deseados([(11, "Beto", "Bisiesto", date(2000, 2, 29))], date(2027, 6, 1))
-    assert deseados[(11, 2027)].fecha == date(2027, 2, 28)
-    assert deseados[(11, 2028)].fecha == date(2028, 2, 29)
-
-
-def test_the_plan_creates_missing_rewrites_changed_and_drops_the_rest() -> None:
-    deseados = cumpleanos.deseados(
-        [(10, "Ana", "Demo", date(1990, 3, 15)), (12, "Caro", "Nueva", date(1985, 7, 1))], HOY
+def test_a_29_february_birthday_recurs_on_28_february_every_year() -> None:
+    # A yearly rule on 29 February only hits leap years; the series is anchored on 28 February instead.
+    assert cumpleanos.deseados([(11, "Beto", "Bisiesto", date(2000, 2, 29))], date(2028, 6, 1))[11].fecha == date(
+        2028, 2, 28
     )
-    existentes = [
-        {"id": 1, "name": "Cumpleaños: Ana Demo", "start_date": "2026-03-15", "pricing_legajo_id": 10, **TAG},
-        {"id": 2, "name": "Cumpleaños: Ana Vieja", "start_date": "2027-03-14", "pricing_legajo_id": 10, **TAG},
-        {"id": 3, "name": "Cumpleaños: Ana Demo", "start_date": "2026-03-15", "pricing_legajo_id": 10, **TAG},
-        {"id": 4, "name": "Cumpleaños: Dado De Baja", "start_date": "2026-05-05", "pricing_legajo_id": 13, **TAG},
-        {"id": 5, "name": "Cumpleaños: Sin Legajo", "start_date": "2026-05-05", "pricing_legajo_id": False, **TAG},
-        # Someone removed the tag in Odoo: same person and year as wanted, so it is re-tagged, not duplicated.
+
+
+def _serie(id_: int, legajo: int, nombre: str, md: str, anios: range, recurrencia: Any = 31) -> list[dict]:
+    return [
         {
-            "id": 6,
-            "name": "Cumpleaños: Caro Nueva",
-            "start_date": "2026-07-01",
-            "pricing_legajo_id": 12,
-            "categ_ids": [],
-        },
+            "id": id_ + n,
+            "name": nombre,
+            "start_date": f"{anio}-{md}",
+            "pricing_legajo_id": legajo,
+            "recurrence_id": [recurrencia, "Every year"] if recurrencia else False,
+        }
+        for n, anio in enumerate(anios)
     ]
-    plan = cumpleanos.planificar(deseados, existentes, ETIQUETA)
-    assert plan.crear == [deseados[(12, 2027)]]
-    assert plan.editar == [(2, deseados[(10, 2027)]), (6, deseados[(12, 2026)])]
-    assert plan.borrar == [3, 4, 5]
+
+
+def test_the_plan_keeps_a_good_series_and_recreates_whatever_does_not_match() -> None:
+    deseados = cumpleanos.deseados(
+        [
+            (10, "Ana", "Demo", date(1990, 3, 15)),  # good series: kept
+            (11, "Beto", "Nuevo", date(1990, 4, 1)),  # renamed: recreated
+            (12, "Caro", "Sin", date(1990, 5, 1)),  # no series yet: created
+            (14, "Dani", "Doble", date(1990, 6, 1)),  # two series: recreated
+            (15, "Eli", "Corta", date(1990, 7, 1)),  # series ends this year: recreated
+            (16, "Fede", "Suelto", date(1990, 8, 1)),  # not a recurrence: recreated
+            (17, "Gabi", "Movida", date(1990, 9, 2)),  # birth date changed: recreated
+        ],
+        HOY,
+    )
+    existentes = (
+        _serie(100, 10, "Cumpleaños: Ana Demo", "03-15", range(2026, 2036))
+        + _serie(200, 11, "Cumpleaños: Beto Viejo", "04-01", range(2026, 2036))
+        + _serie(300, 13, "Cumpleaños: Dado De Baja", "05-05", range(2026, 2036))
+        + _serie(400, 14, "Cumpleaños: Dani Doble", "06-01", range(2026, 2036))
+        + _serie(500, 14, "Cumpleaños: Dani Doble", "06-01", range(2026, 2028), recurrencia=32)
+        + _serie(600, 15, "Cumpleaños: Eli Corta", "07-01", range(2026, 2027))
+        + _serie(700, 16, "Cumpleaños: Fede Suelto", "08-01", range(2026, 2028), recurrencia=None)
+        + _serie(800, 17, "Cumpleaños: Gabi Movida", "09-01", range(2026, 2036))
+    )
+
+    plan = cumpleanos.planificar(deseados, existentes, HOY)
+
+    assert plan.crear == [deseados[legajo] for legajo in (11, 12, 14, 15, 16, 17)]
+    assert plan.borrar == sorted(f["id"] for f in existentes if f["pricing_legajo_id"] in (11, 13, 14, 15, 16, 17))
 
 
 # --- sync against the fake Odoo ----------------------------------------------------------------------------------
 
 
-def test_the_sync_acts_only_with_the_system_key_and_keeps_odoo_native(db, odoo: FakeOdoo) -> None:
+def test_the_sync_creates_a_native_yearly_series_with_the_system_key(db, odoo: FakeOdoo) -> None:
     ana = _empleado(db, "Ana", "Demo", date(1990, 3, 15))
     _empleado(db, "Sin", "Fecha", None)
     _empleado(db, "Dado", "Baja", date(1980, 1, 2), estado="baja")
     _empleado(db, "In", "Activo", date(1981, 1, 3), activo=False)
-    odoo.resultados[("calendar.event", "create")] = [900, 901]
+    odoo.resultados[("calendar.event", "create")] = 900
+    odoo.resultados[("calendar.event", "read")] = [{"id": 900, "recurrence_id": [31, "Every year"]}]
+    odoo.resultados[("calendar.event", "search")] = list(range(900, 910))
 
-    resumen = cumpleanos.reconciliar(db, HOY)
+    assert cumpleanos.reconciliar(db, HOY) == {"creados": 1, "borrados": 0}
 
-    assert resumen == {"creados": 2, "editados": 0, "borrados": 0}
     assert {(uid, key) for uid, key, *_ in odoo.llamadas} == {(UID_SISTEMA, KEY_SISTEMA)}
+    # By name: a plain internal user cannot read ir.model.data, so the xml id is out of reach (CT110 probe).
     assert odoo.de("calendar.event.type", "search_read")[0][4] == [[["name", "=", "Cumpleaños"]]]
+    # Ownership: the system user's own events that carry the tag AND a file link.
     leidos = odoo.de("calendar.event", "search_read")[0]
     assert leidos[4] == [
         [
             ["user_id", "=", UID_SISTEMA],
-            ["start", ">=", "2026-01-01 00:00:00"],
-            "|",
             ["categ_ids", "in", [ETIQUETA]],
             ["pricing_legajo_id", "!=", False],
+            ["start", ">=", "2026-01-01 00:00:00"],
         ]
     ]
-    assert leidos[5]["fields"] == ["name", "start_date", "pricing_legajo_id", "categ_ids"]
+    assert leidos[5]["fields"] == ["name", "start_date", "pricing_legajo_id", "recurrence_id"]
     (_uid, _key, _m, _met, args, kwargs) = odoo.de("calendar.event", "create")[0]
     assert kwargs == {"context": {"no_mail_to_attendees": True}}
-    assert args[0] == [
+    assert args == [
         {
             "name": "Cumpleaños: Ana Demo",
             "allday": True,
-            "start_date": f"{anio}-03-15",
-            "stop_date": f"{anio}-03-15",
+            "start_date": "2026-03-15",
+            "stop_date": "2026-03-15",
             "privacy": "public",
             "show_as": "free",
             "partner_ids": [[6, 0, []]],
             "categ_ids": [[6, 0, [ETIQUETA]]],
             "pricing_legajo_id": ana.id,
+            "recurrency": True,
+            "rrule_type": "yearly",
+            "interval": 1,
+            "end_type": "count",
+            "count": 10,
         }
-        for anio in (2026, 2027)
     ]
-    assert not odoo.de("calendar.event", "write") and not odoo.de("calendar.event", "unlink")
+    # Odoo does not copy the link (copy=False) to the occurrences it generates: every occurrence gets it.
+    assert odoo.de("calendar.event", "read")[0][4] == [[900]]
+    assert odoo.de("calendar.event", "search")[0][4] == [[["recurrence_id", "=", 31]]]
+    assert [c[4] for c in odoo.de("calendar.event", "write")] == [
+        [list(range(900, 910)), {"pricing_legajo_id": ana.id}]
+    ]
+    assert not odoo.de("calendar.event", "unlink")
 
 
-def test_a_date_change_rewrites_and_a_leave_drops_its_events(db, odoo: FakeOdoo) -> None:
+def test_a_date_change_recreates_the_series_and_a_leave_drops_it(db, odoo: FakeOdoo) -> None:
     ana = _empleado(db, "Ana", "Demo", date(1990, 3, 16))
-    odoo.resultados[("calendar.event", "search_read")] = [
-        {"id": 1, "name": "Cumpleaños: Ana Demo", "start_date": "2026-03-15", "pricing_legajo_id": ana.id, **TAG},
-        {"id": 2, "name": "Cumpleaños: Ana Demo", "start_date": "2027-03-15", "pricing_legajo_id": ana.id, **TAG},
-        {
-            "id": 3,
-            "name": "Cumpleaños: Ido Demo",
-            "start_date": "2026-04-01",
-            "pricing_legajo_id": ana.id + 1000,
-            **TAG,
-        },
-    ]
+    odoo.resultados[("calendar.event", "search_read")] = _serie(
+        1, ana.id, "Cumpleaños: Ana Demo", "03-15", range(2026, 2036)
+    ) + _serie(50, ana.id + 1000, "Cumpleaños: Ido Demo", "04-01", range(2026, 2036))
+    odoo.resultados[("calendar.event", "create")] = 900
+    odoo.resultados[("calendar.event", "read")] = [{"id": 900, "recurrence_id": [32, "Every year"]}]
+    odoo.resultados[("calendar.event", "search")] = [900, 901]
 
-    assert cumpleanos.reconciliar(db, HOY) == {"creados": 0, "editados": 2, "borrados": 1}
-    escrituras = [(c[4][0], c[4][1]) for c in odoo.de("calendar.event", "write")]
-    assert escrituras == [
-        (
-            [1],
-            {
-                "name": "Cumpleaños: Ana Demo",
-                "start_date": "2026-03-16",
-                "stop_date": "2026-03-16",
-                "categ_ids": [[6, 0, [ETIQUETA]]],
-            },
-        ),
-        (
-            [2],
-            {
-                "name": "Cumpleaños: Ana Demo",
-                "start_date": "2027-03-16",
-                "stop_date": "2027-03-16",
-                "categ_ids": [[6, 0, [ETIQUETA]]],
-            },
-        ),
-    ]
-    assert odoo.de("calendar.event", "unlink")[0][4] == [[3]]
-    assert not odoo.de("calendar.event", "create")
+    assert cumpleanos.reconciliar(db, HOY) == {"creados": 1, "borrados": 20}
+
+    assert odoo.de("calendar.event", "unlink")[0][4] == [list(range(1, 11)) + list(range(50, 60))]
+    assert odoo.de("calendar.event", "create")[0][4][0]["start_date"] == "2026-03-16"
+
+
+def test_a_good_series_is_left_alone(db, odoo: FakeOdoo) -> None:
+    ana = _empleado(db, "Ana", "Demo", date(1990, 3, 15))
+    odoo.resultados[("calendar.event", "search_read")] = _serie(
+        1, ana.id, "Cumpleaños: Ana Demo", "03-15", range(2026, 2036)
+    )
+
+    assert cumpleanos.reconciliar(db, HOY) == {"creados": 0, "borrados": 0}
+    assert [c[3] for c in odoo.llamadas] == ["search_read", "search_read"]
 
 
 def test_without_the_system_key_nothing_is_called(db, odoo: FakeOdoo, monkeypatch: pytest.MonkeyPatch) -> None:

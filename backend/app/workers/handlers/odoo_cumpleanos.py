@@ -1,9 +1,10 @@
 """`odoo.cumpleanos` (L-cumple, handoffs/odoo-setup-tarea.md): keeps the birthday events in Odoo in step with the
 employee files, as the Pricing system operator (`services/odoo/cumpleanos.py`).
 
-Woken by `pg_notify('odoo_cumpleanos')` when a file is created, edited (name, birth date, state) or deactivated
-(`routers/rrhh_empleados.py`), and every day at 03:25 Argentina time as the full reconcile (files loaded by the Excel
-import, a missed wake-up, the next year coming into range). Each run is the same idempotent reconcile. Unset
+Runs every day at 03:25 Argentina time as the full reconcile (files loaded by the Excel import, a series running
+out), and on request the same day when a file is created, edited (name, birth date, state) or deactivated
+(`routers/rrhh_empleados.py` -> `cumpleanos.notificar`: the runtime's `requested` flag plus `worker_jobs`).
+Each run is the same idempotent reconcile. Unset
 `ODOO_SISTEMA_UID`/`ODOO_SISTEMA_KEY` = nothing runs. Errors are reported by type and Odoo operation only, never a
 message, a name or the key.
 """
@@ -23,14 +24,16 @@ from app.workers.scheduling import ARGENTINA_TZ
 
 logger = logging.getLogger(__name__)
 
-HANDLER_NAME = "odoo.cumpleanos"
+HANDLER_NAME = cumpleanos.JOB
 
 
 class OdooCumpleanosHandler:
     """`JobHandler` for `odoo.cumpleanos`."""
 
     name = HANDLER_NAME
-    channels: Tuple[str, ...] = (cumpleanos.CANAL,)
+    # No channel of its own: a legajo change marks the job `requested` (cumpleanos.notificar) and wakes the worker on
+    # `worker_jobs`, so it runs the same day even after the daily slot.
+    channels: Tuple[str, ...] = ()
     interval: Optional[timedelta] = None
     run_at_local: Optional[time] = time(3, 25)
 

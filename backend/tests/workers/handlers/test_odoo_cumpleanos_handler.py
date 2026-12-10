@@ -9,7 +9,6 @@ from datetime import UTC, date, datetime, time, timedelta
 import pytest
 
 from app.core.config import settings
-from app.services.odoo import cumpleanos
 from app.services.odoo.rpc import OdooNoResponde
 from app.workers.context import WorkerContext
 from app.workers.handlers.odoo_cumpleanos import OdooCumpleanosHandler
@@ -46,9 +45,10 @@ def sistema(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "ODOO_SISTEMA_KEY", KEY)
 
 
-def test_it_is_registered_on_its_channel_and_daily_slot() -> None:
+def test_it_is_registered_daily_and_without_a_channel_of_its_own() -> None:
+    # A legajo change asks for a run through the `requested` flag (see test_odoo_cumpleanos_runtime.py).
     handler = next(h for h in REGISTRY if h.name == "odoo.cumpleanos")
-    assert handler.channels == (cumpleanos.CANAL,)
+    assert handler.channels == ()
     assert handler.run_at_local == time(3, 25)
     assert handler.interval is None
 
