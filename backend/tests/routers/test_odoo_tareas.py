@@ -317,15 +317,18 @@ class TestLeer:
             }
         ]
 
-    def test_a_revoked_twin_is_still_shown_as_the_pricing_user(self, client, db, yo, colega, odoo: FakeOdoo) -> None:
+    def test_a_revoked_twin_is_shown_with_odoos_name_not_as_the_pricing_user(
+        self, client, db, yo, colega, odoo: FakeOdoo
+    ) -> None:
         revocar_credencial(db, colega.id)
         db.commit()
         odoo.resultados[("project.task", "search_read")] = [{**TAREA, "user_ids": [42], "tag_ids": []}]
+        odoo.resultados[("res.users", "read")] = [{"id": 42, "name": "Colega en Odoo"}]
 
         fila = _llamar(client, "GET", yo, "/mias").json()[0]
 
-        assert fila["asignados"] == [{"usuario_id": colega.id, "nombre": None}]
-        assert len(odoo.llamadas) == 1
+        assert fila["asignados"] == [{"usuario_id": None, "nombre": "Colega en Odoo"}]
+        assert odoo.de("res.users", "read") == [(41, KEY_A, "res.users", "read", [[42]], {"fields": ["name"]})]
 
     def test_cust_id_without_clientes_ver_is_403_and_odoo_is_not_called(self, client, yo, odoo: FakeOdoo) -> None:
         respuesta = _llamar(client, "GET", yo, "/mias", params={"cust_id": 555})
@@ -340,6 +343,8 @@ class TestLeer:
         casos = [
             ("POST", "", {"proyecto_id": 3, "nombre": "x", "cust_id": 555}),
             ("POST", "", {"proyecto_id": 3, "nombre": "x", "ref": "P-1"}),
+            ("POST", "", {"proyecto_id": 3, "nombre": "x", "cust_id": None}),
+            ("POST", "", {"proyecto_id": 3, "nombre": "x", "ref": None}),
             ("PATCH", "/9", {"cust_id": 555}),
             ("PATCH", "/9", {"ref": "P-1"}),
             ("PATCH", "/9", {"cust_id": None}),

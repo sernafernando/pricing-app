@@ -85,8 +85,8 @@ def crear_tarea(
     cliente: OdooCliente = Depends(get_odoo_cliente),
 ) -> TareaOut:
     """Creates a task as the person. `asignados` are Pricing usuario_ids; any without an Odoo twin answers 422.
-    Sending `cust_id` or `ref` also needs `clientes.ver`."""
-    if datos.cust_id is not None or datos.ref is not None:
+    Sending `cust_id` or `ref` (even null) also needs `clientes.ver`."""
+    if datos.model_fields_set & VINCULO_CLIENTE:
         _exigir_clientes(db, current_user)
     with _errores_odoo():
         return servicio.crear_tarea(db, cliente, datos)

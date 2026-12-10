@@ -448,8 +448,8 @@ class TestComoOtroUsuario:
             otro.id: 42,
         }
         assert credenciales.uids_de(db, []) == {}
-        # the reverse map is for showing people, so a revoked twin is still recognised
-        assert credenciales.usuarios_de_uids(db, [42, 43, 7]) == {42: otro.id, 43: revocado.id}
+        # like usuarios_de_partners: only live twins are shown as Pricing users; a revoked one keeps Odoo's name
+        assert credenciales.usuarios_de_uids(db, [42, 43, 7]) == {42: otro.id}
         assert credenciales.usuarios_de_uids(db, []) == {}
         assert odoo.llamadas == []
 
