@@ -9,7 +9,7 @@ const MAS_DE = 3; // month cells list this many events, then "+N más"
 
 const nombreCompleto = (dia) => `${nombreDia(dia)} ${fechaLarga(dia, false)}`;
 
-export function etiqueta(ev) {
+function etiqueta(ev) {
   if (ev.todo_el_dia) return `${ev.nombre}, todo el día`;
   return `${ev.nombre}, ${horaTexto(partesLocales(ev.inicio).minutos)} a ${horaTexto(partesLocales(ev.fin).minutos)}`;
 }
