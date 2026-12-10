@@ -1,11 +1,12 @@
 """CRM D4a daily activity per seller (handoffs/crm-d4-plan.md §7), replacing Daniela's ACTIVIDAD_DIARIA sheet.
 
-`crm.cargar_actividad` loads and reads your own days; `crm.ver_equipo` reads every seller's. A day answers either the
-loaded fields (`estado: cargado`) or just `{fecha, estado: sin_cargar}`."""
+`crm.cargar_actividad` loads and reads your own days and classifies your own calls; `crm.ver_equipo` reads every
+seller's days. A day answers the typed fields when loaded (`estado: cargado`) or `estado: sin_cargar`, and always what
+is derived from the seller's calls and their classes (plan §9)."""
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -15,7 +16,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_algun_permiso, require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
+from app.models.crm_clasificacion import TIPOS
 from app.services import crm_actividad as servicio
+from app.services import crm_clasificaciones as clasificaciones
 from app.services.permisos_service import PermisosService
 
 router = APIRouter(prefix="/crm", tags=["crm"])
@@ -27,6 +30,7 @@ Segmento = Literal["CF", "CORPO"]
 MAXIMO_CONTADOR = 10_000  # a day's count; above it is a typo, and past INTEGER Postgres would answer a 500
 LARGO_OBSERVACIONES = 2000
 Contador = Annotated[int, Field(ge=0, le=MAXIMO_CONTADOR)]
+Tipo = Literal[TIPOS]  # type: ignore[valid-type]
 
 
 class ActividadCargar(BaseModel):
@@ -47,8 +51,15 @@ class DiaActividad(BaseModel):
     reuniones: Optional[int] = None
     emails: Optional[int] = None
     observaciones: Optional[str] = None
-    # Never typed: the day's Anura calls of the seller's extension (legajo); absent when the seller has none.
+    # Never typed (plan §9): the day's Anura calls of the seller's extension (legajo), absent when the seller has
+    # none; one counter per class of the seller's classified items; the answered calls still without a class.
     llamadas: Optional[int] = None
+    contactos_efectivos: int = 0
+    prospectos_nuevos: int = 0
+    cotizaciones: int = 0
+    seguimientos: int = 0
+    incidentes: int = 0
+    sin_clasificar: int = 0
 
 
 class VendedorActividad(BaseModel):
@@ -62,6 +73,31 @@ class ActividadEquipo(BaseModel):
     desde: date
     hasta: date
     vendedores: List[VendedorActividad]
+
+
+class Item(BaseModel):
+    """One item of the seller's day: an Anura call, with its class when it has one."""
+
+    origen: Literal["llamada"]
+    id: int
+    hora: datetime
+    contacto: Optional[str] = None
+    direccion: str
+    atendida: bool
+    clasificable: bool
+    tipo: Optional[Tipo] = None
+    cust_id: Optional[int] = None
+
+
+class ItemsDia(BaseModel):
+    fecha: date
+    editable: bool  # inside the rolling correction window
+    items: List[Item]
+
+
+class Clasificar(BaseModel):
+    tipo: Optional[Tipo] = Field(..., description="La clase; null la quita")
+    cust_id: Optional[int] = Field(None, ge=1)
 
 
 def _rechazo(error: servicio.ActividadError) -> HTTPException:
@@ -109,5 +145,34 @@ def cargar_actividad(
     """Load or correct your own day (up to 7 days back; an older or future date is a 422). Answers the saved day."""
     try:
         return DiaActividad.model_validate(servicio.guardar_dia(db, user.id, fecha, datos.model_dump()))
+    except servicio.ActividadError as error:
+        raise _rechazo(error) from error
+
+
+@router.get("/actividad/{fecha}/items", response_model=ItemsDia)
+def items_actividad(
+    fecha: date,
+    user: Usuario = Depends(require_permiso(PERMISO_CARGAR)),
+    db: Session = Depends(get_db),
+) -> ItemsDia:
+    """Your calls of the day (your extension, through your legajo), oldest first, each with its class."""
+    return ItemsDia.model_validate(clasificaciones.items(db, user.id, fecha))
+
+
+@router.put("/actividad/{fecha}/items/{origen}/{item_id}", response_model=Item)
+def clasificar_item(
+    fecha: date,
+    origen: Literal["llamada"],
+    item_id: int,
+    datos: Clasificar,
+    user: Usuario = Depends(require_permiso(PERMISO_CARGAR)),
+    db: Session = Depends(get_db),
+) -> Item:
+    """Classify one of your answered calls of the day, or clear its class with `tipo: null`. Someone else's call or
+    another day's is a 404; an unanswered call or a day past the 7-day window is a 422."""
+    try:
+        return Item.model_validate(
+            clasificaciones.clasificar(db, user.id, fecha, origen, item_id, datos.tipo, datos.cust_id)
+        )
     except servicio.ActividadError as error:
         raise _rechazo(error) from error

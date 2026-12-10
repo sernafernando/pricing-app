@@ -465,6 +465,13 @@ CATALOG: tuple[ToolSpec, ...] = (
         "CRM: mi actividad del día",
         "The caller's own activity on `fecha`, or `sin_cargar`.",
     ),
+    ToolSpec(
+        "crm_actividad_items",
+        "/api/crm/actividad/{fecha}/items",
+        "CRM: llamadas del día y su clase",
+        "The caller's Anura calls on `fecha` (their extension), oldest first, each with its class (contacto efectivo, "
+        "prospecto nuevo, cotización, seguimiento, incidente) or null; only answered calls take a class.",
+    ),
     # Helpers
     ToolSpec(
         "pms",

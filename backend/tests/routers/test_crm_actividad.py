@@ -31,6 +31,17 @@ CUERPO = {
 }
 
 
+# Derived from calls and classes (plan §9): every day carries them, 0 here where no call or class exists.
+DERIVADOS = {
+    "contactos_efectivos": 0,
+    "prospectos_nuevos": 0,
+    "cotizaciones": 0,
+    "seguimientos": 0,
+    "incidentes": 0,
+    "sin_clasificar": 0,
+}
+
+
 @pytest.fixture(autouse=True)
 def hoy_fijo(monkeypatch) -> None:
     monkeypatch.setattr(servicio, "hoy", lambda: HOY)
@@ -95,7 +106,7 @@ class TestCargar:
     def test_put_creates_then_updates_the_same_row_with_audit(self, client, db, auth_headers, active_user, cargar):
         creado = client.put(DIA.format("2026-12-07"), json=CUERPO, headers=auth_headers)
         assert creado.status_code == 200, creado.text
-        assert creado.json() == {**CUERPO, "fecha": "2026-12-07", "estado": "cargado"}
+        assert creado.json() == {**CUERPO, **DERIVADOS, "fecha": "2026-12-07", "estado": "cargado"}
         cambio = client.put(
             DIA.format("2026-12-07"), json={**CUERPO, "emails": 7, "observaciones": None}, headers=auth_headers
         )
@@ -145,7 +156,7 @@ class TestCargar:
         cuerpo = {**CUERPO, "cotizaciones": 5, "contactos_efectivos": 2, "nuevos_clientes": 1}
         r = client.put(DIA.format("2026-12-08"), json=cuerpo, headers=auth_headers)
         assert r.status_code == 200, r.text
-        assert r.json() == {**CUERPO, "fecha": "2026-12-08", "estado": "cargado"}
+        assert r.json() == {**CUERPO, **DERIVADOS, "fecha": "2026-12-08", "estado": "cargado"}
         (fila,) = db.query(CrmActividadDiaria).all()
         assert not hasattr(fila, "cotizaciones")
 
@@ -188,6 +199,7 @@ class TestDia:
         assert client.get(DIA.format("2026-12-07"), headers=auth_headers).json() == {
             "fecha": "2026-12-07",
             "estado": "sin_cargar",
+            **DERIVADOS,
         }
         _cargado(db, active_user, date(2026, 12, 7), emails=2)
         propio = client.get(DIA.format("2026-12-07"), headers=auth_headers).json()
@@ -318,7 +330,7 @@ class TestLlamadas:
     ):
         uno = _usuario(db, rol_ventas, "Vendedora Uno", sm_id=5)
         _legajo(db, uno, 4343)
-        _cargado(db, uno, date(2026, 12, 8), cotizaciones=1)
+        _cargado(db, uno, date(2026, 12, 8), emails=1)
         _llamada(db, 4343, datetime(2026, 12, 7, 9, 0))
         _llamada(db, 4343, datetime(2026, 12, 7, 23, 30), "entrante")  # 02:30 UTC on the 8th: still the 7th here
         _llamada(db, 4343, datetime(2026, 12, 8, 0, 10))
@@ -344,18 +356,15 @@ class TestLlamadas:
         r = client.get(LISTA, params={"desde": "2026-12-07", "hasta": "2026-12-07"}, headers=admin_auth_headers)
         for v in r.json()["vendedores"]:
             if v["usuario_id"] in (sin_legajo.id, sin_interno.id):
-                assert v["dias"] == [{"fecha": "2026-12-07", "estado": "sin_cargar"}], v["nombre"]
+                assert "llamadas" not in v["dias"][0], v["nombre"]
 
     def test_the_own_day_carries_its_calls_and_a_typed_value_is_ignored(
         self, client, db, auth_headers, active_user, cargar
     ):
         _legajo(db, active_user, 4343)
         _llamada(db, 4343, datetime(2026, 12, 8, 15, 0))
-        assert client.get(DIA.format("2026-12-08"), headers=auth_headers).json() == {
-            "fecha": "2026-12-08",
-            "estado": "sin_cargar",
-            "llamadas": 1,
-        }
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["fecha"], dia["estado"], dia["llamadas"]) == ("2026-12-08", "sin_cargar", 1)
         r = client.put(DIA.format("2026-12-08"), json={**CUERPO, "llamadas": 99}, headers=auth_headers)
         assert r.status_code == 200, r.text
         assert r.json()["llamadas"] == 1
