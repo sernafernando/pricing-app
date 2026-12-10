@@ -55,6 +55,11 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/rrhh/horas-extras/config": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/rrhh/reportes/presentismo-diario": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/rrhh/ubicaciones-oficina": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/odoo/tareas/proyectos": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
+    "/api/odoo/tareas/proyectos/{proyecto_id}/tablero": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal task boards"
+    ),
+    "/api/odoo/tareas/mias": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
     "/api/ventas-fuera-pdf/operaciones/listado": "same PDF operations as the curated ventas_por_fuera tool (curated tool wins)",
     "/api/tienda-nube-reconcile/excepciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/tn-measurement-profiles/suggestion": "no screen reads it (screen parity: the MCP reads what the app shows)",
