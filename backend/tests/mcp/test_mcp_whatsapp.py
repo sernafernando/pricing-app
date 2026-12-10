@@ -22,6 +22,7 @@ CONOCIDOS = {
     "models/whatsapp.py",
     "services/anura/contacto_cliente.py",
     "services/whatsapp/envios.py",
+    "services/whatsapp/estado.py",  # the Estado panel: familiar chats left out for everyone
     "services/whatsapp/reconcile.py",
     "services/whatsapp/webhook.py",  # the ingest
     "services/whatsapp_accesos.py",

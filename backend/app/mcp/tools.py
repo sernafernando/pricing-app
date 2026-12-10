@@ -135,6 +135,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/numeros-para-vincular": WHATSAPP_PERSONAL,
     "/api/whatsapp/internos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/estado": WHATSAPP_PERSONAL,
     "/api/whatsapp/lineas": WHATSAPP_PERSONAL,
     "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PERSONAL,
     "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
