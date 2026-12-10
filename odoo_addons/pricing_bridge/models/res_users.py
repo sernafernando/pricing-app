@@ -69,13 +69,15 @@ class ResUsers(models.Model):
         return pricing_user_id
 
     @api.model
-    def _pricing_twin(self, pricing_user_id):
+    def _pricing_twin(self, pricing_user_id, missing_ok=False):
         twin = (
             self.sudo()
             .with_context(active_test=False)
             .search([("pricing_user_id", "=", self._pricing_id(pricing_user_id))], limit=1)
         )
         if not twin:
+            if missing_ok:
+                return twin
             raise UserError(_("No Odoo user for Pricing user %s.", pricing_user_id))
         twin._pricing_check_target()
         return twin
@@ -174,9 +176,12 @@ class ResUsers(models.Model):
 
     @api.model
     def pricing_disable_user(self, pricing_user_id):
-        """Archives the twin and removes ALL its keys: an archived user's key no longer authenticates anyway."""
+        """Archives the twin and removes ALL its keys: an archived user's key no longer authenticates anyway.
+        Returns False when the Pricing user has no twin (nothing to disable), so the Pricing app's sync is done."""
         self._pricing_check_caller()
-        twin = self._pricing_twin(pricing_user_id)
+        twin = self._pricing_twin(pricing_user_id, missing_ok=True)
+        if not twin:
+            return False
         twin._pricing_remove_keys(only_pricing=False)
         twin.write({"active": False})
         _logger.info("Pricing bridge: twin #%s (Pricing user %s) disabled", twin.id, pricing_user_id)

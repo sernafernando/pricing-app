@@ -313,6 +313,7 @@ export const CATEGORIAS_PERMISO = {
   ventas_fuera: 'Ventas fuera de ML',
   ventas_tn: 'Ventas Tienda Nube',
   clientes: 'Clientes',
+  crm: 'CRM',
   administracion: 'Administración del sistema',
   administracion_sector: 'Administración (sector)',
   reportes: 'Reportes',
@@ -330,6 +331,7 @@ export const CATEGORIAS_PERMISO = {
   deposito_sector: 'Depósito',
   tesoreria: 'Tesorería',
   etiquetas: 'Etiquetas',
+  odoo: 'Odoo (calendario y tareas)',
 };
 
 /** Label for a category key, humanizing keys this file does not know yet. */

@@ -69,3 +69,79 @@ class TestPricingBridgeLinks(TransactionCase):
             self.assertEqual(fields["pricing_ref"].type, "char", model)
             for name in LINK_FIELDS:
                 self.assertFalse(fields[name].copy, f"{model}.{name}")
+
+
+@tagged("post_install", "-at_install", "pricing_bridge_links")
+class TestPricingEdicion(TransactionCase):
+    """The organizer's choice of who may edit a Pricing event (owner 10/12) is only stored here: the Pricing app
+    enforces it in its own API. Odoo keeps its native rules ("no vamos a cambiar como funciona odoo")."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.organizer = new_test_user(cls.env, login="pbl_organizer", groups="base.group_user")
+        cls.attendee = new_test_user(cls.env, login="pbl_attendee", groups="base.group_user")
+        cls.outsider = new_test_user(cls.env, login="pbl_outsider", groups="base.group_user")
+
+    def _event(self, edicion="organizador"):
+        start = datetime(2026, 12, 10, 10, 0)
+        return (
+            self.env["calendar.event"]
+            .with_user(self.organizer)
+            .create(
+                {
+                    "name": "Demo meeting",
+                    "start": start,
+                    "stop": start + timedelta(hours=1),
+                    "partner_ids": [(6, 0, [self.organizer.partner_id.id, self.attendee.partner_id.id])],
+                    "pricing_edicion": edicion,
+                }
+            )
+        )
+
+    def _as(self, user, event):
+        return event.with_user(user)
+
+    def test_the_choice_is_stored_read_and_searched(self):
+        for edicion in ("organizador", "invitados", False):
+            event = self._event(edicion)
+            event.invalidate_recordset()
+            self.assertEqual(self._as(self.attendee, event).read(["pricing_edicion"])[0]["pricing_edicion"], edicion)
+        self._as(self.organizer, event).write({"pricing_edicion": "invitados"})
+        self.assertEqual(event.pricing_edicion, "invitados")
+        self.assertIn(event, self.env["calendar.event"].search([("pricing_edicion", "=", "invitados")]))
+
+    def test_odoo_keeps_its_native_rules_whatever_the_choice(self):
+        # owner 10/12: the addon never restricts Odoo; Pricing enforces the choice only in its own API
+        for edicion in ("organizador", "invitados"):
+            event = self._event(edicion)
+            for user in (self.attendee, self.outsider):
+                self._as(user, event).write({"name": f"Changed by {user.login}"})
+                self.assertEqual(event.name, f"Changed by {user.login}")
+            self._as(self.attendee, event).write({"active": False})
+            self.assertFalse(event.active)
+            event.sudo().write({"active": True})
+            self._as(self.outsider, event).unlink()
+            self.assertFalse(event.exists())
+
+    def test_attendees_keep_answering_the_invitation(self):
+        event = self._event()
+        mine = event.attendee_ids.filtered(lambda a: a.partner_id == self.attendee.partner_id)
+        mine.with_user(self.attendee).do_accept()
+        self.assertEqual(mine.state, "accepted")
+        self._as(self.attendee, event).change_attendee_status("declined", "self_only")
+        self.assertEqual(mine.state, "declined")
+        mine.with_user(self.attendee).do_tentative()
+        self.assertEqual(mine.state, "tentative")
+
+    def test_reminders_run_on_pricing_events(self):
+        alarm = self.env["calendar.alarm"].create(
+            {"name": "Demo reminder", "alarm_type": "notification", "duration": 15, "interval": "minutes"}
+        )
+        event = self._event()
+        self._as(self.organizer, event).write({"alarm_ids": [(6, 0, [alarm.id])]})
+        self.env["calendar.alarm_manager"].with_user(self.attendee).get_next_notif()
+        self.env["calendar.alarm_manager"]._send_reminder()
+
+    def test_the_setting_is_not_copied(self):
+        self.assertFalse(self.env["calendar.event"]._fields["pricing_edicion"].copy)

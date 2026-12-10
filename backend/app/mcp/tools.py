@@ -44,6 +44,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
+    "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
+    "/api/odoo/calendario/eventos/{evento_id}": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal calendars"
+    ),
     "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
     "/api/rrhh/cumpleanos": "monthly birthday details are outside the login-only badge exception",
     "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",
@@ -130,6 +134,9 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
+    "/api/whatsapp/lineas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
@@ -140,6 +147,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/numeros-para-vincular": WHATSAPP_PERSONAL,
     "/api/whatsapp/internos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/estado": WHATSAPP_PERSONAL,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
@@ -454,6 +462,21 @@ CATALOG: tuple[ToolSpec, ...] = (
         "/api/ml-publications/repair/events",
         "Reparaciones: eventos",
         "Events of the Publicaciones ML data repair.",
+    ),
+    # CRM
+    ToolSpec(
+        "crm_actividad",
+        "/api/crm/actividad",
+        "CRM: actividad diaria",
+        "Each seller's daily activity between `desde` and `hasta` (at most 93 days): every weekday loaded (the manually "
+        "typed meetings/visits, emails, observaciones and segment CF/CORPO) or `sin_cargar`, "
+        "weekends only when loaded. Without crm.ver_equipo only the caller's own days.",
+    ),
+    ToolSpec(
+        "crm_actividad_dia",
+        "/api/crm/actividad/{fecha}",
+        "CRM: mi actividad del día",
+        "The caller's own activity on `fecha`, or `sin_cargar`.",
     ),
     # Helpers
     ToolSpec(

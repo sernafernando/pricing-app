@@ -282,6 +282,26 @@ def test_a_familiar_chats_events_are_stored_but_never_stamp_the_line(client, ses
         assert db.query(WhatsappPhone).one().webhook_last_at is None
 
 
+def test_a_familiar_on_one_line_never_mutes_another_line(client, sesiones, waha) -> None:
+    """A familiar mark belongs to its line: the same number writing to another line is an ordinary chat there, so that
+    line's event is stored and stamps it (#2563), while the line holding the mark stays unstamped."""
+    with sesiones() as db:
+        otra = WhatsappPhone(session="Vendedor_Otra", label="Otra")
+        db.add(otra)
+        db.flush()
+        db.add(WhatsappFamiliar(phone_id=otra.id, numero=p.CUSTOMER_PHONE))
+        db.commit()
+
+    assert _post(client, _evento("message.any", _entrante())).status_code == 200
+    ack = {"id": f"false_{p.CUSTOMER_LID}_IN1", "ack": 3}
+    assert _post(client, _evento("message.ack", ack)).status_code == 200
+
+    assert _mensajes(sesiones) == [(f"false_{p.CUSTOMER_LID}_IN1", 3, False)]
+    with sesiones() as db:
+        sellos = {ph.session: ph.webhook_last_at for ph in db.query(WhatsappPhone)}
+        assert sellos == {SESION: AHORA, "Vendedor_Otra": None}
+
+
 def test_a_repeated_event_stores_one_row(client, sesiones) -> None:
     cuerpo = _evento("message.any", _entrante(ack=1))
 

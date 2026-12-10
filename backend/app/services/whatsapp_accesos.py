@@ -28,7 +28,7 @@ from sqlalchemy import and_, exists, false, not_, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.auditoria import Auditoria, TipoAccion, de_entidad
+from app.models.auditoria import ENTIDAD_POR_TIPO, ENTIDAD_WHATSAPP_CHAT, Auditoria, TipoAccion, de_entidad
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappAccesoCliente, WhatsappChat, WhatsappFamiliar, WhatsappPhone
 from app.services.cliente_contacto import ContactoError, cliente_existente
@@ -73,6 +73,20 @@ def oculto_familiar(usuario_id: Optional[int]):
         P.owner_usuario_id != usuario_id,
     )
     return exists().where(*marca, ajena)
+
+
+# The audit actions about a chat: their row names the chat (and a send row the line and the number, in its message id).
+_TIPOS_DE_CHAT = [tipo for tipo, entidad in ENTIDAD_POR_TIPO.items() if entidad == ENTIDAD_WHATSAPP_CHAT]
+
+
+def auditoria_oculta(usuario_id: Optional[int]):
+    """SQL condition on a query over `Auditoria`: a row about a familiar chat this user may not see (`oculto_familiar`).
+    A row written before the entity columns, not backfilled yet, carries the chat id in `item_id`."""
+    del_chat = or_(
+        and_(Auditoria.entidad_tipo == ENTIDAD_WHATSAPP_CHAT, Auditoria.entidad_id == C.id),
+        and_(Auditoria.tipo_accion.in_(_TIPOS_DE_CHAT), Auditoria.entidad_id.is_(None), Auditoria.item_id == C.id),
+    )
+    return exists().where(P.id == C.phone_id, del_chat, oculto_familiar(usuario_id))
 
 
 def es_familiar(db: Session, phone_id: int, numero: Optional[str]) -> bool:
