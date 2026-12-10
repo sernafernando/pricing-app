@@ -295,6 +295,35 @@ describe('OdooCalendario', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/odoo/calendario/eventos/2', { nombre: 'Inventario anual' }));
   });
 
+  it('Pricing people come without a name and the screen fills it in (organizer, attendees, tooltip)', async () => {
+    // The signed-in user of the global authStore mock (src/test/setup.js) is { id: 1, nombre: 'Test User' }.
+    eventos = [
+      evento({
+        id: 3,
+        nombre: 'Reunión',
+        inicio: '2026-12-10T13:00:00Z',
+        fin: '2026-12-10T14:00:00Z',
+        organizador: { usuario_id: 7, nombre: null },
+        invitados: [
+          { usuario_id: 7, nombre: null, estado: 'accepted' },
+          { usuario_id: 1, nombre: null, estado: 'needsAction' },
+          { usuario_id: null, nombre: 'Martín Quiroga', estado: 'needsAction' },
+        ],
+        puede_editar: false,
+        puede_borrar: false,
+      }),
+    ];
+    const user = await abrir();
+    const boton = await screen.findByRole('button', { name: /Reunión, 10:00/ });
+    expect(boton).toHaveAttribute('title', expect.stringContaining('· Carla Méndez'));
+    await user.click(boton);
+    const modal = await dialogo('Evento');
+    expect(within(modal).getByText('Organiza Carla Méndez. Solo quien lo organiza puede cambiarlo.')).toBeInTheDocument();
+    for (const nombre of ['Carla Méndez', 'Test User', 'Martín Quiroga']) {
+      expect(within(modal).getByText(nombre)).toBeInTheDocument();
+    }
+  });
+
   it('deletes after confirming', async () => {
     api.delete.mockResolvedValueOnce({ status: 204 });
     const user = await abrir();

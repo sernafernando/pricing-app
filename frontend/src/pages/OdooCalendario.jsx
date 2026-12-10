@@ -7,6 +7,8 @@ import { usePermisos } from '../contexts/PermisosContext';
 import EventoModal from '../components/odooCalendario/EventoModal';
 import { VistaMes, VistaTiempo } from '../components/odooCalendario/Vistas';
 import { motivo } from '../components/odooCalendario/errores';
+import { conNombres } from '../components/odooCalendario/nombres';
+import { useAuthStore } from '../store/authStore';
 import { diasDelEvento, diasDeVista, hoy as hoyBA, moverEvento, paso, rango, titulo } from '../components/odooCalendario/fechas';
 import styles from '../components/odooCalendario/Calendario.module.css';
 
@@ -41,6 +43,7 @@ export default function OdooCalendario() {
   const [personas, setPersonas] = useState([]);
   const [equipo, setEquipo] = useState(() => new Set());
   const [equipoAbierto, setEquipoAbierto] = useState(false);
+  const yo = useAuthStore((estado) => estado.user);
   const [modal, setModal] = useState(null); // { evento } | { inicial: {dia, minutos?} }
   const equipoRef = useRef(null);
 
@@ -145,7 +148,8 @@ export default function OdooCalendario() {
     });
 
   const dias = diasDeVista(vista, fecha);
-  const comunes = { hoy, eventos, onAbrir: (evento) => setModal({ evento }), onNuevo: (inicial) => setModal({ inicial }) };
+  const nombrados = eventos.map((ev) => conNombres(ev, personas, yo));
+  const comunes = { hoy, eventos: nombrados, onAbrir: (evento) => setModal({ evento }), onNuevo: (inicial) => setModal({ inicial }) };
   return (
     <div className={styles.pagina}>
       <div className={styles.barra}>
@@ -213,7 +217,7 @@ export default function OdooCalendario() {
       </DndContext>
       {modal && (
         <EventoModal
-          evento={modal.evento}
+          evento={conNombres(modal.evento, personas, yo)}
           inicial={modal.inicial}
           personas={personas}
           onCerrar={() => setModal(null)}
