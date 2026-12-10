@@ -1,0 +1,143 @@
+"""CRM D4a 2b end to end on Postgres (plan §9): the seller's day is their calls and their WhatsApp conversations (the
+real `crm_whatsapp_conversaciones` query, Postgres-only); the seller classifies them and the day's counters are
+counted from the classes. Runs in a throwaway schema with bare stand-ins of the users and legajos. Invented data."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, date, datetime
+from itertools import count
+from typing import Iterator
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.models.anura import AnuraLlamada
+from app.models.crm_actividad import CrmActividadDiaria
+from app.models.crm_clasificacion import CrmClasificacion
+from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage, WhatsappNumeroInterno, WhatsappPhone
+from app.services import crm_actividad as actividad
+from app.services import crm_clasificaciones as clasificaciones
+from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
+
+pytestmark = pytest.mark.postgres
+
+_TABLES = [
+    AnuraLlamada.__table__,
+    WhatsappPhone.__table__,
+    WhatsappChat.__table__,
+    WhatsappMessage.__table__,
+    WhatsappNumeroInterno.__table__,
+    WhatsappFamiliar.__table__,
+    CrmActividadDiaria.__table__,
+    CrmClasificacion.__table__,
+]
+ANA, CUENTA = 1, 4343
+DIA = date(2026, 12, 9)
+_ids = count(1)
+
+
+@pytest.fixture()
+def db(monkeypatch) -> Iterator[Session]:
+    if not _postgres_reachable():
+        pytest.skip(f"PostgreSQL not reachable at {POSTGRES_TEST_URL}")
+    monkeypatch.setattr(actividad, "hoy", lambda: DIA)
+    _restore_pristine_pg_types(_TABLES)
+    schema = f"crm_cl_{uuid.uuid4().hex[:8]}"
+    admin = create_engine(POSTGRES_TEST_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f"CREATE SCHEMA {schema}"))
+    engine = create_engine(POSTGRES_TEST_URL, connect_args={"options": f"-csearch_path={schema}"})
+    session = None
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
+            conn.execute(text("INSERT INTO usuarios (id) VALUES (1), (2)"))
+            conn.execute(
+                text("CREATE TABLE rrhh_empleados (id SERIAL PRIMARY KEY, usuario_id INTEGER, anura_cuenta_id BIGINT)")
+            )
+            conn.execute(text(f"INSERT INTO rrhh_empleados (usuario_id, anura_cuenta_id) VALUES ({ANA}, {CUENTA})"))
+            for table in _TABLES:
+                table.create(bind=conn)
+        session = sessionmaker(bind=engine)()
+        yield session
+    finally:
+        if session is not None:
+            session.close()
+        engine.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        admin.dispose()
+
+
+def _llamada(db, utc: datetime, atendida: bool) -> AnuraLlamada:
+    llamada = AnuraLlamada(
+        anura_id=next(_ids),
+        fecha=utc,
+        direccion="entrante",
+        numero_externo="1144445555",
+        estado="ANSWERED" if atendida else "NO ANSWER",
+        segundos_facturados=30 if atendida else 0,
+        cuenta_id=CUENTA,
+    )
+    db.add(llamada)
+    db.flush()
+    return llamada
+
+
+def _chat_con_mensajes(db, cust_id: int | None) -> WhatsappChat:
+    linea = WhatsappPhone(session="Ana_Prueba", label="Ana", sm_id=31, owner_usuario_id=ANA)
+    db.add(linea)
+    db.flush()
+    chat = WhatsappChat(
+        phone_id=linea.id,
+        chat_key="5491100000001",
+        jid="5491100000001@c.us",
+        peer_phone="5491100000001",
+        contact_name="Cliente Prueba",
+        is_group=False,
+        cust_id=cust_id,
+        link_status="vinculado" if cust_id else "pendiente",
+    )
+    db.add(chat)
+    db.flush()
+    for hora, propio in ((14, False), (15, True)):  # 11:00 and 12:00 in Buenos Aires
+        db.add(
+            WhatsappMessage(
+                waha_id=f"w-{next(_ids)}",
+                phone_id=linea.id,
+                chat_id=chat.id,
+                from_me=propio,
+                ts=datetime(2026, 12, 9, hora, 0, tzinfo=UTC),
+                body="hola",
+            )
+        )
+    db.flush()
+    return chat
+
+
+def test_calls_and_conversations_are_classified_and_counted(db) -> None:
+    tarde = _llamada(db, datetime(2026, 12, 10, 2, 30, tzinfo=UTC), atendida=True)  # 23:30 on the 9th here
+    _llamada(db, datetime(2026, 12, 9, 13, 0, tzinfo=UTC), atendida=False)
+    _llamada(db, datetime(2026, 12, 10, 3, 30, tzinfo=UTC), atendida=True)  # 00:30 on the 10th: another day
+    chat = _chat_con_mensajes(db, cust_id=55)
+    db.commit()
+
+    antes = actividad.leer_dia(db, ANA, DIA)
+    assert (antes["llamadas"], antes["conversaciones"], antes["sin_clasificar"]) == (2, 1, 2)
+
+    clasificaciones.clasificar(db, ANA, DIA, "llamada", tarde.id, "seguimiento", None)
+    item = clasificaciones.clasificar(db, ANA, DIA, "whatsapp", chat.id, "cotizacion", None)
+    assert (item["tipo"], item["cust_id"], item["atendida"]) == ("cotizacion", 55, True)
+
+    dia = clasificaciones.items(db, ANA, DIA)
+    assert [(i["origen"], i["tipo"]) for i in dia["items"]] == [
+        ("llamada", None),  # the unanswered one, at 10:00
+        ("llamada", "seguimiento"),
+        ("whatsapp", "cotizacion"),
+    ]
+    despues = actividad.leer_dia(db, ANA, DIA)
+    assert (despues["seguimientos"], despues["cotizaciones"], despues["sin_clasificar"]) == (1, 1, 0)
+    filas = db.query(CrmClasificacion.origen, CrmClasificacion.fecha, CrmClasificacion.cust_id).order_by("origen")
+    assert [tuple(f) for f in filas] == [("llamada", DIA, None), ("whatsapp", DIA, 55)]
