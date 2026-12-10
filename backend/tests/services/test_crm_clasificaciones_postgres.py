@@ -141,3 +141,23 @@ def test_calls_and_conversations_are_classified_and_counted(db) -> None:
     assert (despues["seguimientos"], despues["cotizaciones"], despues["sin_clasificar"]) == (1, 1, 0)
     filas = db.query(CrmClasificacion.origen, CrmClasificacion.fecha, CrmClasificacion.cust_id).order_by("origen")
     assert [tuple(f) for f in filas] == [("llamada", DIA, None), ("whatsapp", DIA, 55)]
+
+
+def test_a_classified_chat_marked_familiar_leaves_the_counters_and_keeps_its_class(db) -> None:
+    """#2594 verify: a chat marked familiar (`whatsapp_familiares`) is no longer one of the seller's items, even for
+    the line's owner; its class stays stored but counts for nothing, like the item list."""
+    chat = _chat_con_mensajes(db, cust_id=55)
+    db.commit()
+    clasificaciones.clasificar(db, ANA, DIA, "whatsapp", chat.id, "cotizacion", None)
+    antes = actividad.leer_dia(db, ANA, DIA)
+    assert (antes["conversaciones"], antes["cotizaciones"], antes["requerian_respuesta"]) == (1, 1, 1)
+
+    db.add(WhatsappFamiliar(phone_id=chat.phone_id, numero=chat.peer_phone, duenio_usuario_id=ANA, created_by=ANA))
+    db.commit()
+
+    despues = actividad.leer_dia(db, ANA, DIA)
+    assert (despues["conversaciones"], despues["cotizaciones"], despues["sin_clasificar"]) == (0, 0, 0)
+    assert (despues["requerian_respuesta"], despues["respondidas"], despues["mediana_respuesta_min"]) == (0, 0, None)
+    assert clasificaciones.items(db, ANA, DIA)["items"] == []
+    (fila,) = db.query(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.tipo).all()
+    assert tuple(fila) == (chat.id, "cotizacion")
