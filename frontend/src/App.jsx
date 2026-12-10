@@ -84,7 +84,6 @@ const RRHHHorarios = lazy(() => import('./pages/RRHHHorarios'));
 const RRHHSueldos = lazy(() => import('./pages/RRHHSueldos'));
 const RRHHHorasExtras = lazy(() => import('./pages/RRHHHorasExtras'));
 const RRHHReportes = lazy(() => import('./pages/RRHHReportes'));
-const RRHHCumpleanos = lazy(() => import('./pages/RRHHCumpleanos'));
 const Inicio = lazy(() => import('./pages/Inicio'));
 const Tickets = lazy(() => import('./pages/Tickets'));
 const ReescribirLH = lazy(() => import('./pages/ReescribirLH'));
@@ -115,6 +114,11 @@ function PrivateRoute({ children }) {
 // The old ML dashboard is now the board's ML view (vpf-pdf-metricas L26). Its params (?tab=...) mean nothing there.
 function DashboardMetricasMlRedirect() {
   return <Navigate to="/metricas-ml?canal=ml" replace />;
+}
+
+// The birthdays are events of the calendar now (L-cumple): the old screen opens the calendar's month.
+function CumpleanosRedirect() {
+  return <Navigate to="/calendario?vista=mes" replace />;
 }
 
 // --- uniform wrap: ErrorBoundary outside Suspense (matches DocumentDesigner's shape) ---
@@ -186,7 +190,8 @@ const protectedRoutes = [
   { path: '/whatsapp/estado', component: WhatsappEstado, permiso: 'whatsapp.config' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },
-  { path: '/calendario', component: OdooCalendario, permiso: 'odoo.calendario_tareas' },
+  // Everyone (L-cumple): the birthdays for all; own Odoo events with odoo.calendario_tareas.
+  { path: '/calendario', component: OdooCalendario },
   { path: '/config-operaciones', component: ConfigOperaciones, permiso: 'envios_flex.config' },
   { path: '/rma', component: Rma, permiso: 'rma.ver' },
   { path: '/control-deposito', component: ControlDeposito, permiso: 'rma.control_deposito' },
@@ -209,7 +214,7 @@ const protectedRoutes = [
   { path: '/rrhh/horarios', component: RRHHHorarios, permiso: 'rrhh.ver' },
   { path: '/rrhh/sueldos', component: RRHHSueldos, permiso: 'rrhh.ver' },
   { path: '/rrhh/horas-extras', component: RRHHHorasExtras, permiso: 'rrhh.ver_horas_extras' },
-  { path: '/cumpleanos', component: RRHHCumpleanos },
+  { path: '/cumpleanos', component: CumpleanosRedirect },
   // Mis pendientes: open to any logged-in user; each part checks its own permission.
   { path: '/inicio', component: Inicio },
   { path: '/rrhh/reportes', component: RRHHReportes, permiso: 'rrhh.ver' },

@@ -2,7 +2,7 @@
 
 Área: Operaciones
 Ruta: Operaciones → Calendario
-Permiso: Pedile a un administrador el permiso Calendario y tareas de Odoo. Además, tu usuario tiene que tener su clave de Odoo cargada.
+Permiso: Cualquier usuario con sesión iniciada ve los cumpleaños. Para ver y crear tus propios eventos, pedile a un administrador el permiso Calendario y tareas de Odoo; además, tu usuario tiene que tener su clave de Odoo cargada.
 
 ## Para qué sirve
 
@@ -24,6 +24,16 @@ Desde la campana de notificaciones, un aviso de evento ("En 15 min: …", "Te in
 ## Eventos de otras personas
 
 Los eventos que organiza otra persona aparecen en gris y se abren solo para mirar: dice quién lo organiza y no se pueden cambiar, mover ni borrar. Al abrir un evento con invitados ves la respuesta de cada uno: **Va**, **No va**, **Tal vez** o **Sin responder**.
+
+## Cumpleaños
+
+Los cumpleaños de todos aparecen como eventos de todo el día, por ejemplo **Cumpleaños: Laura Pérez**. Salen de la fecha de nacimiento del legajo en RRHH y se actualizan solos cuando alguien cambia el legajo o da de baja a una persona. No muestran la edad.
+
+- Para no verlos, destildá **Cumpleaños** arriba, al lado de las vistas. Este navegador recuerda tu elección.
+- Al abrir un cumpleaños se ve solo para mirar: se cambia desde el legajo, no desde el calendario.
+- Si no tenés el permiso de Calendario y tareas de Odoo, ves solo los cumpleaños.
+- La pantalla anterior de Cumpleaños ahora abre este calendario en la vista **Mes**.
+- El aviso de cumpleaños del día, arriba en la barra, sigue igual.
 
 ## Ver al equipo
 

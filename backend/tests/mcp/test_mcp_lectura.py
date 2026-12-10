@@ -790,7 +790,6 @@ def test_rrhh_side_effects_live_calls_and_monthly_birthdays_stay_out():
     # The employee account GET creates the account and commits; the Hikvision users GET calls the device live.
     assert "/api/rrhh/cuenta-corriente/{empleado_id}" in tools.EXCLUDED_ROUTES
     assert "/api/rrhh/hikvision/usuarios" in tools.EXCLUDED_ROUTES
-    assert "/api/rrhh/cumpleanos" in tools.EXCLUDED_ROUTES
     assert "/api/odoo/calendario/cumpleanos" in tools.EXCLUDED_ROUTES
     assert not [p for p in GETS if p.startswith("/api/rrhh/") and _pendiente(p)]
 
