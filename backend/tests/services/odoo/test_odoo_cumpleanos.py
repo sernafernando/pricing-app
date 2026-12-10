@@ -37,6 +37,9 @@ class FakeOdoo:
             ("calendar.event", "unlink"): True,
         }
         self.fallan: set[tuple[str, str]] = set()
+        # Events of the system user with the tag and NO file link (a series whose linking failed).
+        self.huerfanos: list[dict[str, Any]] = []
+        self.huerfanos_tras_crear = False  # they only exist once a series was created in this run
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
@@ -49,8 +52,15 @@ class FakeOdoo:
             }
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": payload["id"], "error": error})
         return httpx.Response(
-            200, json={"jsonrpc": "2.0", "id": payload["id"], "result": self.resultados[(model, method)]}
+            200, json={"jsonrpc": "2.0", "id": payload["id"], "result": self._resultado(model, method, args)}
         )
+
+    def _resultado(self, model: str, method: str, args: list) -> Any:
+        if (model, method) == ("calendar.event", "search_read") and ["pricing_legajo_id", "=", False] in args[0]:
+            if self.huerfanos_tras_crear and not self.de("calendar.event", "create"):
+                return []
+            return self.huerfanos
+        return self.resultados[(model, method)]
 
     def de(self, model: str, method: str) -> list[tuple[int, str, str, str, list, dict]]:
         return [c for c in self.llamadas if c[2] == model and c[3] == method]
@@ -175,6 +185,11 @@ def test_the_sync_creates_a_native_yearly_series_with_the_system_key(db, odoo: F
         ]
     ]
     assert leidos[5]["fields"] == ["name", "start_date", "pricing_legajo_id", "recurrence_id"]
+    # Orphans: the system user's tagged events WITHOUT a file link; only the operator writes those.
+    huerfanos = odoo.de("calendar.event", "search_read")[1]
+    assert huerfanos[4] == [
+        [["user_id", "=", UID_SISTEMA], ["categ_ids", "in", [ETIQUETA]], ["pricing_legajo_id", "=", False]]
+    ]
     (_uid, _key, _m, _met, args, kwargs) = odoo.de("calendar.event", "create")[0]
     assert kwargs == {"context": {"no_mail_to_attendees": True}}
     assert args == [
@@ -234,6 +249,27 @@ def test_a_series_that_cannot_be_linked_is_deleted_so_no_orphans_stay(db, odoo: 
     assert [c[4] for c in odoo.de("calendar.event", "unlink")] == [[list(range(900, 910))]]
 
 
+def test_a_series_whose_first_read_fails_is_deleted_whole(db, odoo: FakeOdoo) -> None:
+    # The recurrence is unknown: the first event goes by id and its unlinked occurrences as orphans.
+    _empleado(db, "Ana", "Demo", date(1990, 3, 15))
+    odoo.resultados[("calendar.event", "create")] = 900
+    odoo.fallan.add(("calendar.event", "read"))
+    odoo.huerfanos = [{"id": i} for i in range(901, 910)]
+    odoo.huerfanos_tras_crear = True
+
+    with pytest.raises(OdooError):
+        cumpleanos.reconciliar(db, HOY)
+
+    assert [c[4] for c in odoo.de("calendar.event", "unlink")] == [[list(range(900, 910))]]
+
+
+def test_orphans_left_by_an_earlier_run_are_removed(db, odoo: FakeOdoo) -> None:
+    odoo.huerfanos = [{"id": i} for i in range(901, 910)]
+
+    assert cumpleanos.reconciliar(db, HOY) == {"creados": 0, "borrados": 9}
+    assert odoo.de("calendar.event", "unlink")[0][4] == [list(range(901, 910))]
+
+
 def test_a_good_series_is_left_alone(db, odoo: FakeOdoo) -> None:
     ana = _empleado(db, "Ana", "Demo", date(1990, 3, 15))
     odoo.resultados[("calendar.event", "search_read")] = _serie(
@@ -241,7 +277,7 @@ def test_a_good_series_is_left_alone(db, odoo: FakeOdoo) -> None:
     )
 
     assert cumpleanos.reconciliar(db, HOY) == {"creados": 0, "borrados": 0}
-    assert [c[3] for c in odoo.llamadas] == ["search_read", "search_read"]
+    assert [c[3] for c in odoo.llamadas] == ["search_read", "search_read", "search_read"]
 
 
 def test_without_the_system_key_nothing_is_called(db, odoo: FakeOdoo, monkeypatch: pytest.MonkeyPatch) -> None:

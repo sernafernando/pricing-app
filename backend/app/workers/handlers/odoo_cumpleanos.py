@@ -71,6 +71,10 @@ class OdooCumpleanosHandler:
                 with self._session_factory() as db:
                     if self._pedidos(db) == antes:
                         break
+            else:
+                # Still changing after the last round: failing keeps the runtime's `requested` flag, so the next
+                # pass picks the latest changes up instead of waiting for tomorrow's slot.
+                return JobResult(success=False, detail=resumen, error="requests kept arriving")
         except OdooError as exc:
             logger.warning("%s: Odoo failed: %s %s", HANDLER_NAME, type(exc).__name__, exc.operacion)
             return JobResult(success=False, error=f"{type(exc).__name__}: {exc.operacion}")

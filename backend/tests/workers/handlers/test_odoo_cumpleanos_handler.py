@@ -120,7 +120,8 @@ def test_a_request_that_arrives_during_the_odoo_calls_runs_the_sync_again(sistem
     assert (resultado.success, resultado.detail) == (True, {"creados": 2, "borrados": 0})
 
 
-def test_requests_that_keep_coming_stop_after_three_rounds(sistema) -> None:
+def test_requests_that_keep_coming_stop_after_three_rounds_and_stay_requested(sistema) -> None:
+    # success=False keeps the runtime's `requested` flag, so the next pass picks the latest changes up.
     contador = iter(range(100))
     rondas: list[int] = []
     handler = OdooCumpleanosHandler(
@@ -129,5 +130,7 @@ def test_requests_that_keep_coming_stop_after_three_rounds(sistema) -> None:
         sincronizar=lambda gente, hoy: rondas.append(1) or {"creados": 0, "borrados": 0},
         session_factory=_sesion,
     )
-    assert handler.run(_ctx()).success
+    resultado = handler.run(_ctx())
     assert len(rondas) == 3
+    assert not resultado.success
+    assert resultado.error == "requests kept arriving"

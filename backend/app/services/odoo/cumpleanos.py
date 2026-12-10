@@ -11,7 +11,9 @@ the birthdays are events and a filter hides them.
   year never reaches Odoo. A 29 February birthday recurs on 28 February (a yearly rule on the 29th skips 3 years in 4).
 - Odoo stays native: its own calendar shows these public events to every internal user and its own tag filter hides
   them. Nothing in Odoo is overridden.
-- Ownership: only the system user's own events that carry the tag AND a file link, from this year on, are touched.
+- Ownership: only the system user's own events that carry the tag AND a file link, from this year on, are touched;
+  plus the system user's tagged events with NO link (orphans of a series whose linking failed, which only the
+  operator writes), deleted on every run.
 - `reconciliar` is idempotent and runs daily (and when a file changes): a person whose series is missing, renamed, on
   another day, split in several series, not a recurrence, or ending before next year gets those events deleted and a
   fresh series; files that are gone (a leave, a removed date) lose theirs. Past years are history and stay.
@@ -173,24 +175,48 @@ def personas(db: Session) -> list[Persona]:
     return [(e.id, e.nombre or "", e.apellido or "", e.fecha_nacimiento) for e in filas]
 
 
+def _huerfanos(identidad: Identidad, etiqueta: int) -> list[int]:
+    """The system user's tagged events WITHOUT a file link: occurrences of a series whose linking failed (only the
+    operator writes those). The sync never sees them otherwise (tag AND link), so every run deletes them."""
+    filas = _llamar(
+        identidad,
+        EVENTO,
+        "search_read",
+        [("user_id", "=", identidad.uid), ("categ_ids", "in", [etiqueta]), ("pricing_legajo_id", "=", False)],
+        fields=["id"],
+    )
+    return [int(f["id"]) for f in filas or []]
+
+
+def _deshacer_serie(identidad: Identidad, evento_id: int, recurrencia: Any, etiqueta: int) -> None:
+    """Deletes a series that could not be linked: by its recurrence when it is known, else its first event by id plus
+    the orphans. Best effort: what a failure here leaves behind, the next run's orphan sweep removes."""
+    try:
+        if recurrencia:
+            ids = list(_llamar(identidad, EVENTO, "search", [("recurrence_id", "=", recurrencia)]) or [evento_id])
+        else:
+            ids = [evento_id] + [h for h in _huerfanos(identidad, etiqueta) if h != evento_id]
+        _llamar(identidad, EVENTO, "unlink", ids)
+    except OdooError:
+        logger.warning("odoo.cumpleanos: could not delete a series left unlinked (event %s)", evento_id)
+
+
 def _crear_serie(identidad: Identidad, cumple: Cumple, etiqueta: int) -> None:
     """Creates the series, then links every occurrence to its file: Odoo generates the occurrences by copying the
-    first one, and `pricing_legajo_id` is `copy=False`. Until that write only the first occurrence is linked, and the
-    sync never sees unlinked ones (tag AND link): if linking fails, the series is deleted before the error goes on."""
+    first one, and `pricing_legajo_id` is `copy=False`. Until that write only the first occurrence is linked: if a
+    step after the create fails, the series is deleted (`_deshacer_serie`) before the error goes on."""
     creado = _llamar(identidad, EVENTO, "create", valores(cumple, etiqueta), context=SIN_MAILS)
     evento_id = int(creado[0] if isinstance(creado, list) else creado)
-    ids: list[int] = [evento_id]
+    recurrencia = None
     try:
         leidos = _llamar(identidad, EVENTO, "read", [evento_id], fields=["recurrence_id"])
         recurrencia = _id_m2o(leidos[0].get("recurrence_id")) if leidos else None
+        ids = [evento_id]
         if recurrencia:
             ids = list(_llamar(identidad, EVENTO, "search", [("recurrence_id", "=", recurrencia)]) or ids)
         _llamar(identidad, EVENTO, "write", ids, {"pricing_legajo_id": cumple.legajo_id})
     except OdooError:
-        try:
-            _llamar(identidad, EVENTO, "unlink", ids)
-        except OdooError:
-            logger.warning("odoo.cumpleanos: could not delete a series left unlinked (event %s)", evento_id)
+        _deshacer_serie(identidad, evento_id, recurrencia, etiqueta)
         raise
 
 
@@ -211,6 +237,7 @@ def sincronizar(gente: list[Persona], hoy: date) -> dict[str, int]:
         fields=CAMPOS_SYNC,
     )
     plan = planificar(deseados(gente, hoy), existentes or [], hoy)
+    plan.borrar = sorted(set(plan.borrar) | set(_huerfanos(identidad, etiqueta)))
     if plan.borrar:
         _llamar(identidad, EVENTO, "unlink", plan.borrar)
     for cumple in plan.crear:
