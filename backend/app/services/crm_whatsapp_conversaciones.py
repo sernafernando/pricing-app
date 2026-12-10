@@ -3,6 +3,7 @@ from the seller's calls and conversations, and the seller only classifies each o
 
 A conversation is one chat on one Buenos Aires day, when the chat has at least one message that day (either side) on a
 line the seller owns (`whatsapp_phones.owner_usuario_id`). Shared lines and lines without an owner belong to nobody.
+Same reach as the inbox: 1:1 chats with a number, on active lines, never the WAHA test session.
 Chats with an active internal number (`whatsapp_numeros_internos`) and familiar chats (`whatsapp_familiares`, hidden
 here even from the line's owner) are left out. Nothing of the messages is read but their time and side.
 
@@ -27,6 +28,7 @@ from sqlalchemy.orm import Session, aliased
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappNumeroInterno, WhatsappPhone
 from app.services.whatsapp_accesos import oculto_familiar
+from app.services.whatsapp_bandeja import _linea_util
 
 C = WhatsappChat
 I = WhatsappNumeroInterno
@@ -81,6 +83,9 @@ def conversaciones(db: Session, usuario_ids: Iterable[int], desde: date, hasta: 
         .join(P, P.id == C.phone_id)
         .where(
             P.owner_usuario_id.in_(ids),
+            _linea_util(),
+            C.is_group.is_(False),
+            C.peer_phone.isnot(None),
             M.ts >= inicio,
             M.ts < fin,
             not_(interno),

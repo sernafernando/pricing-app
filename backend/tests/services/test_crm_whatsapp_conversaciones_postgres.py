@@ -245,3 +245,38 @@ def test_response_minutes_only_for_answered_chats_that_needed_an_answer(db, line
     _mensaje(db, _chat(db, lineas.ana, "5491100000015"), MEDIODIA, from_me=True)  # only the seller wrote
 
     assert [i.minutos_respuesta for i in conversaciones(db, [ANA], DIA, DIA)] == [95, None, None]
+
+
+def test_group_chats_never_count(db, lineas):
+    grupo = WhatsappChat(
+        phone_id=lineas.ana.id,
+        chat_key="120363000000000001",
+        jid="120363000000000001@g.us",
+        peer_phone="5491100000018",
+        is_group=True,
+    )
+    db.add(grupo)
+    db.flush()
+    _mensaje(db, grupo, MEDIODIA)
+
+    assert conversaciones(db, [ANA], DIA, DIA) == []
+
+
+def test_chats_without_a_number_never_count(db, lineas):
+    sin_numero = WhatsappChat(phone_id=lineas.ana.id, chat_key="lid-0001", jid="lid-0001@lid", is_group=False)
+    db.add(sin_numero)
+    db.flush()
+    _mensaje(db, sin_numero, MEDIODIA)
+
+    assert conversaciones(db, [ANA], DIA, DIA) == []
+
+
+def test_inactive_lines_and_the_test_session_never_count(db, lineas):
+    lineas.ana.active = False
+    prueba = WhatsappPhone(session="TEST", label="Prueba", owner_usuario_id=BETO)
+    db.add(prueba)
+    db.flush()
+    _mensaje(db, _chat(db, lineas.ana, "5491100000016"), MEDIODIA)
+    _mensaje(db, _chat(db, prueba, "5491100000017"), MEDIODIA)
+
+    assert conversaciones(db, [ANA, BETO], DIA, DIA) == []

@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.mcp import tools as mcp_tools
 from app.models.anura import AnuraLlamada
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.whatsapp import WhatsappChat, WhatsappPhone
@@ -433,3 +434,11 @@ class TestSinResponder:
         )
         assert dia["mediana_respuesta_min"] == 22.5
         assert dia["sin_clasificar"] == 4  # two answered + the seller's own, unclassified, and the unanswered one
+
+
+def test_the_mcp_never_reads_the_days_items():
+    """The items name each WhatsApp chat's contact, and the MCP reads no WhatsApp chat data (tools.WHATSAPP_PERSONAL):
+    it reads only the day's counters."""
+    items = "/api/crm/actividad/{fecha}/items"
+    assert mcp_tools.EXCLUDED_ROUTES[items] == mcp_tools.WHATSAPP_PERSONAL
+    assert items not in {spec.path for spec in mcp_tools.CATALOG}

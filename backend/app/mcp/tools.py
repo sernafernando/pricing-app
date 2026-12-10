@@ -125,7 +125,12 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
+    "/api/whatsapp/lineas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats": WHATSAPP_PERSONAL,
+    # The day's items name each WhatsApp chat's contact; the MCP reads the day's counters (crm_actividad) instead.
+    "/api/crm/actividad/{fecha}/items": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
     "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PERSONAL,
@@ -135,6 +140,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/numeros-para-vincular": WHATSAPP_PERSONAL,
     "/api/whatsapp/internos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/estado": WHATSAPP_PERSONAL,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
@@ -464,14 +470,6 @@ CATALOG: tuple[ToolSpec, ...] = (
         "/api/crm/actividad/{fecha}",
         "CRM: mi actividad del día",
         "The caller's own activity on `fecha`, or `sin_cargar`.",
-    ),
-    ToolSpec(
-        "crm_actividad_items",
-        "/api/crm/actividad/{fecha}/items",
-        "CRM: llamadas y conversaciones del día y su clase",
-        "The caller's Anura calls on `fecha` (their extension), oldest first, then their WhatsApp conversations (one "
-        "chat on that day), each with its class (contacto efectivo, prospecto nuevo, cotización, seguimiento, "
-        "incidente) or null; only answered calls take a class.",
     ),
     # Helpers
     ToolSpec(

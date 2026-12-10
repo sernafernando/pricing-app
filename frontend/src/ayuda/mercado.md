@@ -24,7 +24,9 @@ Las cifras de la competencia son **estimaciones de Nubimetrics**: por eso todo d
 4. Tocar **Buscar**. Se ven dos tablas:
    - **Por modelo**: la suma de todas las publicaciones de un mismo modelo, con unidades por mes, unidades en la ventana, rango de precios, precio del medio, publicaciones, vendedores y EAN. Primero el modelo que más vende.
    - **Publicaciones**: cada publicación, con su vendedor, unidades, precio, si es de catálogo o Full, modelo y EAN.
-5. **Actualizar** vuelve a pedir los datos a Nubimetrics, solo si los que hay tienen más de una hora.
+5. En **Por modelo**, la columna **Nosotros** dice si ese modelo es un producto nuestro (mismo EAN o mismo modelo que su ficha, nunca por el título): **Lo vendemos** con nuestro código, o **No lo vendemos**. Con acceso a Productos, **Lo vendemos** abre el producto en **Publicaciones ML**, con su ficha y su pestaña **Mercado**. Si ningún modelo coincide con uno nuestro, la columna dice **No pudimos saber cuáles vendemos**: así se ve también cuando no se pudieron leer nuestros productos, y en ese caso no aparece el filtro.
+6. **Solo los que no vendemos** deja en las dos tablas los modelos que no vendemos y sus publicaciones, sin volver a pedir datos: sirve para ver qué vende el mercado que nosotros no. Arriba dice cuántos de los modelos no los vendemos. Si los vendemos todos, dice **Vendemos todos los modelos de esta búsqueda.**
+7. **Actualizar** vuelve a pedir los datos a Nubimetrics, solo si los que hay tienen más de una hora.
 
 Una búsqueda ya hecha se guarda 3 días: repetirla no gasta consultas.
 

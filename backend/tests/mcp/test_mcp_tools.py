@@ -53,7 +53,6 @@ def recorder(monkeypatch):
         ("mercado_producto", {"titulo": "hex s", "ean": "4752224009753"}, "nubimetrics.ver"),
         ("crm_actividad", {"desde": "2026-12-01", "hasta": "2026-12-09"}, "crm.cargar_actividad"),
         ("crm_actividad_dia", {"fecha": "2026-12-09"}, "crm.cargar_actividad"),
-        ("crm_actividad_items", {"fecha": "2026-12-09"}, "crm.cargar_actividad"),
     ],
 )
 def test_a_user_without_the_app_permission_is_denied_by_the_app_endpoint(
@@ -149,7 +148,6 @@ def test_the_in_process_call_runs_as_the_connected_user(mcp_client, mcp_user, re
             {"desde": "2026-12-01", "hasta": "2026-12-09", "usuario_id": 7},
         ),
         ("crm_actividad_dia", {"fecha": "2026-12-09"}, "/api/crm/actividad/2026-12-09", {}),
-        ("crm_actividad_items", {"fecha": "2026-12-09"}, "/api/crm/actividad/2026-12-09/items", {}),
     ],
 )
 def test_each_tool_calls_its_app_endpoint(mcp_client, mcp_user, recorder, tool, arguments, path, params):

@@ -430,6 +430,8 @@ _LECTORES = {
     "app/models/__init__.py",
     "app/models/whatsapp.py",
     "app/services/anura/contacto_cliente.py",
+    # CRM daily activity: familiar and internal chats excluded, reads only a message's time and side
+    "app/services/crm_whatsapp_conversaciones.py",
     "app/services/whatsapp_accesos.py",
     "app/services/whatsapp_bandeja.py",
     "app/services/whatsapp/envios.py",
@@ -439,6 +441,8 @@ _LECTORES = {
     "app/services/whatsapp_productos.py",
     "app/services/whatsapp/reconcile.py",
     "app/services/whatsapp_vinculos.py",
+    # the lines screen (F3): marks a chat only after `visible`; pre-load and audit read chat ids, never content
+    "app/services/whatsapp_lineas.py",
     # the WAHA webhook: ingest only (a LID's stored phone, an ack), it answers nobody with chat data
     "app/services/whatsapp/webhook.py",
 }
