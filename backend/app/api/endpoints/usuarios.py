@@ -8,6 +8,7 @@ from app.models.usuario import Usuario
 from app.models.rol import Rol
 from app.core.security import get_password_hash
 from app.services import cliente_contacto, usuario_vendedor
+from app.services.odoo import sync as odoo_sync
 from app.services.roles_service import ConflictoRolesAdicionales, RolesService
 
 router = APIRouter()
@@ -164,6 +165,8 @@ def crear_usuario(
     db.add(nuevo_usuario)
     db.commit()
     db.refresh(nuevo_usuario)
+    odoo_sync.al_cambiar_usuarios(db, [nuevo_usuario.id], current_user.id)
+    db.commit()
 
     return UsuarioResponse.model_validate(nuevo_usuario)
 
@@ -195,6 +198,8 @@ def actualizar_usuario(
     # No permitir quitarse el rol de superadmin a sí mismo
     if usuario.id == current_user.id and usuario.rol_codigo == "SUPERADMIN" and datos.rol and datos.rol != "SUPERADMIN":
         raise HTTPException(400, "No puedes quitarte el rol de superadmin")
+
+    acceso_antes = (usuario.activo, usuario.rol_id)
 
     if datos.activo is not None:
         usuario.activo = datos.activo
@@ -230,6 +235,10 @@ def actualizar_usuario(
 
     db.commit()
     db.refresh(usuario)
+    if (usuario.activo, usuario.rol_id) != acceso_antes:
+        odoo_sync.al_cambiar_usuarios(db, [usuario.id], current_user.id)
+        db.commit()
+        db.refresh(usuario)
 
     return UsuarioResponse.model_validate(usuario)
 
@@ -282,8 +291,13 @@ def eliminar_usuario(usuario_id: int, db: Session = Depends(get_db), current_use
     if usuario.id == current_user.id:
         raise HTTPException(400, "No puedes eliminarte a ti mismo")
 
+    # The Odoo queue has no FK: a deleted user who had a twin is still queued, so the worker disables it.
+    tenia_gemelo = odoo_sync.tiene_gemelo(db, usuario_id)
     db.delete(usuario)
     db.commit()
+    if tenia_gemelo:
+        odoo_sync.al_cambiar_usuarios(db, [usuario_id], current_user.id)
+        db.commit()
 
     return {"message": "Usuario eliminado"}
 
@@ -365,4 +379,6 @@ def reemplazar_roles_adicionales(
         raise HTTPException(400, str(e))
     except ConflictoRolesAdicionales as e:
         raise HTTPException(409, str(e))
+    odoo_sync.al_cambiar_usuarios(db, [usuario.id], current_user.id)
+    db.commit()
     return _roles_adicionales_response(usuario, roles)

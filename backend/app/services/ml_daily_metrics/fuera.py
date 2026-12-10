@@ -58,7 +58,7 @@ from app.models.producto import ProductoERP
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.services.ml_daily_metrics.sales import BUSINESS_TZ, NO_PRODUCT, Range, _in_ranges
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE, LARGO_VENDEDOR_IMPRESO, RECARGO_CHEQUE
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR, combo_desglosado, es_descuento
+from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR, combo_desglosado, es_descuento, es_envio
 
 CANALES = ("ml", "fuera", "todo")
 COSTOS = ("costo_d", "costo")
@@ -164,6 +164,7 @@ def _documents() -> Any:
             # A discount line has no cost, whatever it stores, and is no product unit (module docstring).
             case((descuento, literal(0, Numeric)), else_=LN.c.precio_costo).label("precio_costo"),
             descuento.label("es_descuento"),
+            es_envio(LN.c.item_id).label("es_envio"),
             # Sin producto = no stored product, as the operations list counts it: a line resolved by
             # `tb_item.item_code` (no productos_erp row) has one and is filed under it.
             func.coalesce(LN.c.item_id, sin_producto).label("product"),
@@ -195,8 +196,11 @@ def _group_date(fecha: Any, sqlite: bool) -> Any:
 
 
 def _cost(d: Any, costo: str) -> Any:
-    """A line's cost on the basis `costo`: Costo D (`precio_costo` x `COSTO_D_FACTOR`) or `precio_costo` (S1)."""
-    return d.c.precio_costo * _money(COSTO_D_FACTOR) if costo == "costo_d" else d.c.precio_costo
+    """A line's cost on the basis `costo`: Costo D (`precio_costo` x `COSTO_D_FACTOR`) or `precio_costo` (S1). A
+    shipping line (`ventas.ENVIOS`) costs the carrier's charge as is, on both bases."""
+    if costo != "costo_d":
+        return d.c.precio_costo
+    return case((d.c.es_envio, d.c.precio_costo), else_=d.c.precio_costo * _money(COSTO_D_FACTOR))
 
 
 def _counted(d: Any) -> Any:

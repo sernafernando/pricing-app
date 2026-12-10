@@ -29,8 +29,16 @@ class PublicacionMercado(BaseModel):
     creada: Optional[str]
 
 
+class ProductoNuestro(BaseModel):
+    """Our product that is this market model: same EAN or same model as its ficha (never by title)."""
+
+    item_id: int
+    codigo: Optional[str]
+    descripcion: Optional[str]
+
+
 class ModeloMercado(BaseModel):
-    """The listings of one model, added up."""
+    """The listings of one model, added up; `nuestro` when we sell it, None when we do not."""
 
     modelo: Optional[str]
     publicaciones: int
@@ -41,6 +49,7 @@ class ModeloMercado(BaseModel):
     precio_max: Optional[float]
     precio_mediana: Optional[float]
     gtins: List[str]
+    nuestro: Optional[ProductoNuestro] = None
 
 
 class MercadoResponse(BaseModel):

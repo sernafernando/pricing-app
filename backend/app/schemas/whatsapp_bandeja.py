@@ -111,6 +111,23 @@ class MensajeOut(BaseModel):
     enviado_por: Optional[EnviadoPorOut] = None
 
 
+class ProductoMencionadoOut(BaseModel):
+    """One of our products a chat mentions (WhatsApp <-> producto): by a linked listing or by its EAN."""
+
+    item_id: int
+    codigo: Optional[str]
+    descripcion: Optional[str]
+    precio_lista_ml: Optional[float]
+    stock: Optional[int]
+    mlas: List[str]  # the listings of ours the chat named, if it named any
+    menciones: int  # messages that named it, among the latest ones read
+    ultima_mencion: datetime
+
+
+class ProductosMencionadosOut(BaseModel):
+    items: List[ProductoMencionadoOut]
+
+
 class MensajesOut(BaseModel):
     """A page of a chat's messages, oldest first; `hay_mas`: older ones exist (ask again with `antes_de` = the first
     id)."""
@@ -192,6 +209,34 @@ class AccesoOut(BaseModel):
     otorgado_por: Optional[str] = None
     desde: datetime
     hasta: Optional[datetime] = None
+
+
+class EstadoWahaOut(BaseModel):
+    """WAHA's session status (WORKING, STOPPED, SCAN_QR_CODE...) or why it is unknown."""
+
+    estado: Optional[str] = None
+    error: Optional[str] = None
+
+
+class EstadoLineaOut(BaseModel):
+    """One line on the "Estado de WhatsApp" panel. `sondeo`: webhook (polled every 30 min, the webhook feeds it),
+    cada_5_min (no webhook event in the last 30 min) or apagada (inactive, never polled)."""
+
+    phone_id: int
+    linea: str
+    sesion: str
+    activa: bool
+    vendedor: Optional[str] = None
+    waha: EstadoWahaOut
+    sondeo: str
+    # whether a webhook event came in the last 30 minutes; never its time (a familiar chat's event stamps it too)
+    webhook_reciente: bool = False
+    ultimo_sondeo: Optional[datetime] = None
+    ultimo_mensaje: Optional[datetime] = None
+
+
+class EstadoOut(BaseModel):
+    lineas: List[EstadoLineaOut]
 
 
 class EnvioIn(BaseModel):

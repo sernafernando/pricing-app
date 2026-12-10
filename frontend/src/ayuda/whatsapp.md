@@ -70,8 +70,8 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 
 **Si el chat está vinculado** muestra:
 
-- el cliente, con su código, y el botón **Desvincular** (con el permiso para vincular chats);
-- sus teléfonos, emails y vendedor, igual que en Métricas → Clientes: ahí mismo se agregan o quitan contactos, se asigna vendedor y se vinculan otros chats, según los permisos de cada uno;
+- el cliente, con su código; **Ver ficha** abre su ficha en **Clientes** (con el permiso para ver Clientes) y **Desvincular** lo desvincula (con el permiso para vincular chats);
+- sus teléfonos, emails y vendedor, igual que en Métricas → Clientes: ahí mismo se agregan o quitan contactos, se asigna vendedor y se vinculan otros chats, según los permisos de cada uno. Con el permiso para gestionar empleados, el nombre del vendedor abre su legajo;
 - con el permiso de Métricas por fuera: sus **compras por fuera de los últimos 12 meses** (total con IVA, cantidad de operaciones, última compra y los últimos comprobantes) y sus llamadas;
 - **Otros chats** del mismo cliente o del mismo número en otra línea; al tocar uno se abre.
 
@@ -80,6 +80,13 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 - **Buscar cliente** por DNI, CUIT, nombre, dirección o código, y tocar **Elegir** para vincularlo. El número se agrega a los teléfonos del cliente. Justo después aparece **Deshacer**.
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
 - **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
+
+**Productos mencionados** (con el permiso para ver productos, esté o no vinculado el chat): los productos nuestros que aparecen en los últimos 200 mensajes del chat, el más reciente primero. Un producto aparece cuando el mensaje tiene:
+
+- una publicación de MercadoLibre vinculada a ese producto, como link o como código (`MLA…`);
+- su EAN (los ceros adelante no importan).
+
+De cada uno se ve el precio de lista ML, el stock, las publicaciones nombradas y cuántos mensajes lo mencionaron. Al tocar el nombre se abre el producto en **Publicaciones ML**, con su ficha. Si el chat no nombra ningún producto, la sección no aparece. Los mensajes eliminados no cuentan.
 
 ## Acomodar las secciones (computadora)
 

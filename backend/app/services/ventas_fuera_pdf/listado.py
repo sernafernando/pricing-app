@@ -43,9 +43,16 @@ from app.services.costo_si import so
 from app.services.ml_daily_metrics.fuera import COSTO_D_FACTOR, _vendedores_guardados
 from app.services.sell_in_out_ventas import MontosVenta, montos_por_venta, sumar
 from app.services.sell_out.resumen import ventas_esperando_base
+from app.services.ventas_fuera_pdf import envios
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE
 from app.services.ventas_fuera_pdf.resolucion import causa_sin_producto
-from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO, combo_desglosado, es_descuento
+from app.services.ventas_fuera_pdf.ventas import (
+    DESCUENTOS_SIN_COSTO,
+    ENVIOS,
+    combo_desglosado,
+    es_descuento,
+    es_envio,
+)
 
 OP = VentaFueraOperacion.__table__
 LN = VentaFueraOperacionLinea.__table__
@@ -157,7 +164,12 @@ def _agregados(costo: str) -> Any:
     ars = and_(LN.c.moneda == "ARS", venta_linea)
     descuento = es_descuento(LN.c.item_id)
     counted = and_(ars, or_(LN.c.precio_costo != 0, descuento))
-    cost = case((descuento, 0), else_=LN.c.precio_costo) * literal(_factor(costo))
+    # A shipping line's cost is the carrier's charge: no Costo D factor on it (`ventas.ENVIOS`).
+    cost = case(
+        (descuento, 0),
+        (es_envio(LN.c.item_id), LN.c.precio_costo),
+        else_=LN.c.precio_costo * literal(_factor(costo)),
+    )
     sin_producto = LN.c.item_id.is_(None)
     return (
         select(
@@ -347,6 +359,8 @@ def _lineas(db: Session, operacion_ids: list[int]) -> dict[int, list[VentaFueraO
 class _Detalle:
     productos: dict[int, tuple]
     overrides: dict[tuple, tuple]
+    # The shipping lines' cost source, for the tooltip (`envios.fuentes`): {linea_id: real / estimado / pendiente}.
+    fuentes_envio: dict[int, Optional[str]] = field(default_factory=dict)
 
 
 def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
@@ -392,7 +406,7 @@ def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
             .where(OP.c.id.in_(operacion_ids))
         ).all()
         overrides = {(op_id, o.renglon): (o, nombre) for op_id, o, nombre in filas}
-    return _Detalle(productos, overrides)
+    return _Detalle(productos, overrides, envios.fuentes(db, lineas))
 
 
 def linea_dict(
@@ -401,7 +415,8 @@ def linea_dict(
     """A line as the list shows it; `sell`: the page's sell out (module docstring), read only with `ver_ganancia`."""
     descuento = ln.item_id in DESCUENTOS_SIN_COSTO
     counted = (descuento and ln.moneda == "ARS") or _contado(ln)
-    costo_linea = CERO if descuento else Decimal(ln.precio_costo) * _factor(costo)
+    envio = ln.item_id in ENVIOS
+    costo_linea = CERO if descuento else Decimal(ln.precio_costo) * (Decimal("1") if envio else _factor(costo))
     tg = Decimal(ln.precio) - costo_linea if counted and ver_ganancia else None
     descripcion, marca, categoria = detalle.productos.get(ln.item_id, (None, None, None))
     override = detalle.overrides.get((ln.operacion_id, ln.renglon))
@@ -423,6 +438,7 @@ def linea_dict(
         "markup": _markup(tg, costo_linea) if tg is not None else None,
         **(_con_so(sell.montos.get(ln.id), tg, costo_linea) if sell is not None else dict(SIN_SELL_OUT)),
         "sell_out_pendiente": sell is not None and ln.id in sell.pendientes,
+        "fuente_costo_envio": detalle.fuentes_envio.get(ln.id),
         "item_id": ln.item_id,
         "item_origen": ln.item_origen,
         "producto": descripcion,

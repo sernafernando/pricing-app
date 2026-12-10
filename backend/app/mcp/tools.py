@@ -33,7 +33,9 @@ MAX_STRING_CHARS = 4_000
 # Every GET route under these prefixes must be a tool or be excluded below (parity test).
 PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones")
 
-WHATSAPP_PRIVADO = "WhatsApp chats and numbers are private conversations (familiar chats: the line owner only)"
+# WhatsApp chats are personal data, and a familiar chat is seen only by its line's owner
+# (handoffs/whatsapp-familiar-plan.md #27): no MCP read, generic or curated.
+WHATSAPP_PERSONAL = "WhatsApp chats and numbers: personal data, familiar chats only for the line's owner"
 
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/nubimetrics/mercado": (
@@ -42,6 +44,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
+    "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
+    "/api/odoo/calendario/eventos/{evento_id}": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal calendars"
+    ),
     "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
     "/api/rrhh/cumpleanos": "monthly birthday details are outside the login-only badge exception",
     "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",
@@ -123,21 +129,23 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
-    # WhatsApp (whatsapp-familiar-plan F2): customers' and sellers' private conversations, familiar chats that only a
-    # line's owner may see, and their numbers. Never read through the MCP.
-    "/api/whatsapp/accesos": WHATSAPP_PRIVADO,
-    "/api/whatsapp/chats": WHATSAPP_PRIVADO,
-    "/api/whatsapp/chats/{chat_id}": WHATSAPP_PRIVADO,
-    "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PRIVADO,
-    "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PRIVADO,
-    "/api/whatsapp/clientes": WHATSAPP_PRIVADO,
-    "/api/whatsapp/internos": WHATSAPP_PRIVADO,
-    "/api/whatsapp/lineas": WHATSAPP_PRIVADO,
-    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PRIVADO,
-    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PRIVADO,
-    "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PRIVADO,
-    "/api/whatsapp/numeros": WHATSAPP_PRIVADO,
-    "/api/whatsapp/numeros-para-vincular": WHATSAPP_PRIVADO,
+    "/api/whatsapp/lineas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats": WHATSAPP_PERSONAL,
+    # The day's items name each WhatsApp chat's contact; the MCP reads the day's counters (crm_actividad) instead.
+    "/api/crm/actividad/{fecha}/items": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
+    "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PERSONAL,
+    "/api/whatsapp/accesos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/numeros": WHATSAPP_PERSONAL,
+    "/api/whatsapp/clientes": WHATSAPP_PERSONAL,
+    "/api/whatsapp/numeros-para-vincular": WHATSAPP_PERSONAL,
+    "/api/whatsapp/internos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/estado": WHATSAPP_PERSONAL,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
@@ -453,6 +461,21 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Reparaciones: eventos",
         "Events of the Publicaciones ML data repair.",
     ),
+    # CRM
+    ToolSpec(
+        "crm_actividad",
+        "/api/crm/actividad",
+        "CRM: actividad diaria",
+        "Each seller's daily activity between `desde` and `hasta` (at most 93 days): every weekday loaded (the manually "
+        "typed meetings/visits, emails, observaciones and segment CF/CORPO) or `sin_cargar`, "
+        "weekends only when loaded. Without crm.ver_equipo only the caller's own days.",
+    ),
+    ToolSpec(
+        "crm_actividad_dia",
+        "/api/crm/actividad/{fecha}",
+        "CRM: mi actividad del día",
+        "The caller's own activity on `fecha`, or `sin_cargar`.",
+    ),
     # Helpers
     ToolSpec(
         "pms",
@@ -460,6 +483,21 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Product managers",
         "Product managers (id, nombre) to resolve a PM by name for the `pms` filters. If a name matches "
         "several PMs, ask the user which one.",
+    ),
+    # RRHH: the legajo's identity links (CRM D4 §6); the endpoints need rrhh.ver
+    ToolSpec(
+        "rrhh_unificacion",
+        "/api/rrhh/empleados/{empleado_id}/unificacion",
+        "Legajo: vendedor, WhatsApp e interno de Anura",
+        "The legajo's GBP vendedor (sm_id and name), its company WhatsApp numbers and its Anura extension. "
+        "Needs rrhh.ver.",
+    ),
+    ToolSpec(
+        "rrhh_unificacion_opciones",
+        "/api/rrhh/unificacion/opciones",
+        "Legajo: vendedores, números e internos asignables",
+        "The enabled GBP vendedores, the active company WhatsApp numbers and the Anura extensions seen in the last "
+        "90 days (plus the assigned ones), each with the legajo that holds it. Needs rrhh.ver.",
     ),
 )
 
