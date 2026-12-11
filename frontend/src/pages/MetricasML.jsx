@@ -185,8 +185,8 @@ const alertsOf = (canal) => {
 };
 // What the cost selector's line says on each channel (approved mockups 1 and 2).
 const COSTO_HINTS = {
-  todo: 'Costo D = Precio Costo × 1,065. ML usa su costo de siempre.',
-  fuera: 'Costo D = Precio Costo × 1,065. El markup sale de acá, no del PDF.',
+  todo: 'Costo D = Precio Costo × (1 + Costo D %), el % vigente a la fecha de cada venta (Admin → Constantes Pricing). ML usa su costo de siempre.',
+  fuera: 'Costo D = Precio Costo × (1 + Costo D %), el % vigente a la fecha de cada venta (Admin → Constantes Pricing). El markup sale de acá, no del PDF.',
 };
 
 const ROWS_WITHOUT_OPERATIONS_HINT = 'Sin operaciones en el período, pero hay filas de esta tienda con los filtros actuales';

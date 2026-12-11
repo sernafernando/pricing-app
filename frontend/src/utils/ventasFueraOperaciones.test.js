@@ -90,6 +90,19 @@ describe('lineaParaModalCosto', () => {
       costo_unitario: 21000,
       costo_pesos_sin_iva: 44730,
       sin_costo_d: false,
+      costo_d_factor: 1.065,
+    });
+  });
+
+  it('takes Costo D from the document (the dated admin constant the list sends), 1,065 only when absent', () => {
+    const linea = { cantidad: 1, precio: 9000, precio_costo: 5000, item_id: 701, codigo: 'X', articulo: 'Y' };
+    expect(lineaParaModalCosto(linea, { fecha: '2026-12-01', costo_d_factor: 1.08 })).toMatchObject({
+      costo_pesos_sin_iva: 5400,
+      costo_d_factor: 1.08,
+    });
+    expect(lineaParaModalCosto(linea, { fecha: '2026-12-01' })).toMatchObject({
+      costo_pesos_sin_iva: 5325,
+      costo_d_factor: 1.065,
     });
   });
 

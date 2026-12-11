@@ -128,6 +128,19 @@ describe('ModalEditarCosto (restored, vpf-operaciones S4)', () => {
       expect(screen.getByText(/es un envío: va sin Costo D/)).toBeInTheDocument();
     });
 
+    it('Costo D is the factor of the document date the list sends (admin constant), not a fixed 1,065', async () => {
+      render(
+        <ModalEditarCosto mostrar operacion={{ ...sinCosto, costo_d_factor: 1.08 }} onClose={vi.fn()} onSave={vi.fn()} guardarCosto={vi.fn()} />,
+      );
+      await userEvent.type(screen.getByLabelText(/Costo Unitario Total/), '10000');
+
+      expect(screen.getByTestId('costo-guardado-preview')).toHaveTextContent('Se guarda $ 10.000,00 · Costo D $ 10.800,00');
+      // 12000 - 10800 = 1200.
+      expect(screen.getByText('Costo D Total:').parentElement).toHaveTextContent('$ 10.800');
+      expect(screen.getByText('Ganancia:').parentElement).toHaveTextContent('$ 1.200');
+      expect(screen.getByText(/Costo D x 1,08 \(% con fecha del panel de admin\)/)).toBeInTheDocument();
+    });
+
     it('typing 7.2 -> 10720 saved, Costo D 11.416,80', async () => {
       const guardarCosto = vi.fn().mockResolvedValue(undefined);
       abrir(guardarCosto);

@@ -14,6 +14,10 @@ Arriba hay nueve pestañas: **General**, **Empresas**, **Comisiones**, **Subcate
 
 En **General** se puede sincronizar todo (tipo de cambio, productos ERP, etc.) y hay limpieza masiva de rebate/web transferencia (con confirmación por palabra). En las demás pestañas se gestionan empresas, comisiones, subcategorías, constantes de pricing, tiendas oficiales, permisos de usuarios y roles.
 
+### Constantes Pricing: Costo D
+
+En **Constantes Pricing**, además de Varios y las comisiones, está **Costo D (%)**: el recargo que se suma al Precio Costo en las ventas por fuera y de Tienda Nube (Costo D = Precio Costo × (1 + Costo D %)). Funciona como las demás constantes: **+ Nueva Versión (Futuro)** carga un valor nuevo desde una fecha y cierra el anterior el día antes. Cada venta usa el % vigente a la fecha de su comprobante, así que cambiarlo no toca las ventas anteriores a esa fecha. Arranca en 6,5% (el 1,065 de siempre).
+
 ### Usuarios: notificaciones que recibe
 
 Al elegir un usuario, debajo de sus permisos aparece **Notificaciones que recibe**: cada tipo de notificación con **Recibe** / **No recibe**. Silenciar un tipo hace que dejen de crearse esas notificaciones para ese usuario y marca como leídas las que tenía sin leer; activarlo lo suma aunque su rol no lo reciba. Solo se ve con el permiso **Gestionar notificaciones de cualquier usuario** (notificaciones.gestionar). Cada usuario ve sus propias preferencias en **Notificaciones → Preferencias** y solo las cambia con **Gestionar mis notificaciones** (notificaciones.gestionar_propias).

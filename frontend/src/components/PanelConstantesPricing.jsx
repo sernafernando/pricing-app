@@ -24,6 +24,7 @@ export default function PanelConstantesPricing() {
     comision_tier2: 2190,
     comision_tier3: 2628,
     varios_porcentaje: 6.5,
+    costo_d_porcentaje: 6.5,
     grupo_comision_default: 1,
     markup_adicional_cuotas: 4.0,
     comision_tienda_nube: 1.0,
@@ -181,6 +182,10 @@ export default function PanelConstantesPricing() {
               <span>{constanteActual.varios_porcentaje}%</span>
             </div>
             <div className="constante-item">
+              <label>Costo D (%):</label>
+              <span>{constanteActual.costo_d_porcentaje}%</span>
+            </div>
+            <div className="constante-item">
               <label>Grupo Comisión Default:</label>
               <span>{constanteActual.grupo_comision_default}</span>
             </div>
@@ -300,6 +305,17 @@ export default function PanelConstantesPricing() {
                     step="0.1"
                     value={nuevaVersion.varios_porcentaje}
                     onChange={e => setNuevaVersion({...nuevaVersion, varios_porcentaje: parseFloat(e.target.value)})}
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Costo D (%):</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="100"
+                    value={nuevaVersion.costo_d_porcentaje}
+                    onChange={e => setNuevaVersion({...nuevaVersion, costo_d_porcentaje: parseFloat(e.target.value)})}
                   />
                 </div>
                 <div className="form-group">
@@ -426,6 +442,10 @@ export default function PanelConstantesPricing() {
                 <div className="version-param">
                   <span className="version-param-label">Varios</span>
                   <span className="version-param-value">{version.varios_porcentaje}%</span>
+                </div>
+                <div className="version-param">
+                  <span className="version-param-label">Costo D</span>
+                  <span className="version-param-value">{version.costo_d_porcentaje}%</span>
                 </div>
                 <div className="version-param">
                   <span className="version-param-label">Markup Cuotas</span>

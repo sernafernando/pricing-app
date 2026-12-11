@@ -4,8 +4,18 @@
  * reused ModalEditarCosto.
  */
 
-/** Costo D = Precio Costo × 1,065, the backend's COSTO_D_FACTOR (ventas_fuera_pdf/ventas.py); change both together. */
+/**
+ * Costo D = Precio Costo × (1 + Costo D %): the % is a dated admin constant (Admin → Constantes Pricing), and the list
+ * sends each document's factor (`operacion.costo_d_factor`, backend app/services/costo_d.py). This 1,065 (the old
+ * 6,5%, the backend's FACTOR_DEFAULT) is only the fallback when a document comes without it.
+ */
 export const COSTO_D_FACTOR = 1.065;
+
+/** The Costo D factor of a document: the one the list sent, or the fallback. */
+export function factorCostoD(operacion) {
+  const factor = Number(operacion?.costo_d_factor);
+  return factor > 0 ? factor : COSTO_D_FACTOR;
+}
 
 /** The TN shipping items (backend `ventas.ENVIOS`): their cost is the carrier's charge, taken as is, never × Costo D. */
 export const ITEMS_ENVIO = [460, 2953];
@@ -100,6 +110,7 @@ export function lineaParaModalCosto(linea, operacion) {
   const sinCosto = linea.precio_costo === null || linea.precio_costo === undefined;
   const precioCosto = Number(linea.precio_costo) || 0;
   const envio = ITEMS_ENVIO.includes(linea.item_id);
+  const factor = factorCostoD(operacion);
   return {
     codigo_item: linea.codigo,
     fecha: operacion.fecha,
@@ -108,9 +119,11 @@ export function lineaParaModalCosto(linea, operacion) {
     precio_unitario_sin_iva: precio / divisor,
     precio_final_sin_iva: precio,
     costo_unitario: sinCosto ? null : precioCosto / divisor,
-    costo_pesos_sin_iva: sinCosto ? null : Math.round(precioCosto * (envio ? 1 : COSTO_D_FACTOR) * 100) / 100,
+    costo_pesos_sin_iva: sinCosto ? null : Math.round(precioCosto * (envio ? 1 : factor) * 100) / 100,
     // The modal's preview then shows the cost as is, without Costo D.
     sin_costo_d: envio,
+    // The document's Costo D factor, for the modal's preview and profit.
+    costo_d_factor: factor,
   };
 }
 

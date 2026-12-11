@@ -11,7 +11,7 @@ export const CANAL_OPTIONS = [
   { value: 'todo', label: 'Todo' },
 ];
 
-// The cost of the fuera lines: Costo D (Precio Costo x 1,065, the default) or the plain Precio Costo.
+// The cost of the fuera lines: Costo D (Precio Costo x (1 + the dated Costo D % of Admin → Constantes Pricing), the default) or the plain Precio Costo.
 export const COSTOS = ['costo_d', 'costo'];
 export const DEFAULT_COSTO = 'costo_d';
 export const COSTO_OPTIONS = [
