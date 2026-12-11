@@ -1038,8 +1038,9 @@ def cargar(
         propios, ops = por_alcance.get(alcance.id, ([], []))
         avisos += [a for a in propios if a not in avisos]
         operaciones.update((op.id, op) for op in ops)
+    gbp_aplicado = gbp_desde(db) is not None
     if en_gbp:
-        avisos.append((EN_GBP if gbp_desde(db) is not None else EN_GBP_ANTES).format(n=len(en_gbp)))
+        avisos.append((EN_GBP if gbp_aplicado else EN_GBP_ANTES).format(n=len(en_gbp)))
     ops = list(operaciones.values())
     faltantes = [f for alcance in alcances for f in alcance.faltantes]
     falta_detallada = any(a.falta_detallada for a in alcances)
@@ -1051,7 +1052,7 @@ def cargar(
     control = _control(resumen, ops, avisos, total_lineas)
     # The documents of the PDF that were stored (after the switch, all of them: the ones GBP counts as a control).
     documentos = (
-        [doc for doc in detallada.documentos if gbp_desde(db) is not None or doc.clave not in en_gbp]
+        [doc for doc in detallada.documentos if gbp_aplicado or doc.clave not in en_gbp]
         if detallada is not None
         else []
     )
