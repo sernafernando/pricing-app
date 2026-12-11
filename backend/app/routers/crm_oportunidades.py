@@ -168,7 +168,8 @@ class EtapaConteo(BaseModel):
 
 
 class ConteoPipeline(BaseModel):
-    """A seller's opportunities (or the sum over the rows returned) created in one month, by their current stage's result (PR 6)."""
+    """A seller's opportunities (or the sum over the rows returned) created in one month, by their current stage's
+    result (PR 6)."""
 
     mes: str
     total: int
