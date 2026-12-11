@@ -10,7 +10,7 @@ import styles from './MenuBuscador.module.css';
  * already applied). Enter opens the selected result (the first by default), arrows move, Esc clears the text and,
  * with the box already empty, calls `onCerrar` (the palette closes).
  */
-export default function MenuBuscador({ secciones, claves, onIr, onCerrar, onBuscando, autoFocus = false }) {
+export default function MenuBuscador({ secciones, claves, onIr, onCerrar, onBuscando, autoFocus = false, inputRef }) {
   const [texto, setTexto] = useState('');
   const [activo, setActivo] = useState(0);
   const navigate = useNavigate();
@@ -62,12 +62,14 @@ export default function MenuBuscador({ secciones, claves, onIr, onCerrar, onBusc
           type="search"
           role="combobox"
           aria-label="Buscar en el menú"
+          aria-keyshortcuts="/"
           aria-expanded={buscando}
           aria-controls={listaId}
           aria-activedescendant={buscando && resultados[activo] ? `${listaId}-${activo}` : undefined}
           aria-autocomplete="list"
-          placeholder="Buscar en el menú…"
+          placeholder="Buscar en el menú ( / )"
           className={styles.input}
+          ref={inputRef}
           value={texto}
           onChange={(e) => cambiar(e.target.value)}
           onKeyDown={teclas}

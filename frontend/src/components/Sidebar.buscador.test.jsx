@@ -102,4 +102,60 @@ describe('Sidebar — menu search', () => {
     await user.keyboard('{Escape}{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  describe('shortcut "/"', () => {
+    it('"/" outside a text field goes to the search box, shown in its placeholder', async () => {
+      const user = userEvent.setup();
+      renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
+      expect(caja()).toHaveAttribute('placeholder', 'Buscar en el menú ( / )');
+      await user.keyboard('/');
+      expect(caja()).toHaveFocus();
+      expect(caja()).toHaveValue('');
+    });
+
+    it('"/" typed inside a text field is just a slash', async () => {
+      const user = userEvent.setup();
+      renderWithRouter(
+        <>
+          <input aria-label="otro campo" />
+          <Sidebar />
+        </>,
+        { initialEntries: ['/tienda'] },
+      );
+      await user.click(screen.getByRole('textbox', { name: 'otro campo' }));
+      await user.keyboard('/');
+      expect(screen.getByRole('textbox', { name: 'otro campo' })).toHaveValue('/');
+      expect(caja()).not.toHaveFocus();
+    });
+
+    it('Ctrl+K is left to the screens (Calcular web masivo)', async () => {
+      const user = userEvent.setup();
+      renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
+      await user.keyboard('{Control>}k{/Control}');
+      expect(caja()).not.toHaveFocus();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('on a phone, with the menu closed, "/" opens the palette', async () => {
+      const original = window.matchMedia;
+      window.matchMedia = (query) => ({ matches: query === '(max-width: 768px)', media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+      try {
+        const user = userEvent.setup();
+        renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
+        await user.keyboard('/');
+        expect(screen.getByRole('dialog', { name: 'Buscar en el menú' })).toBeInTheDocument();
+      } finally {
+        window.matchMedia = original;
+      }
+    });
+
+    it('with the sidebar collapsed "/" opens the palette', async () => {
+      localStorage.setItem('sidebarPinned', 'false');
+      const user = userEvent.setup();
+      renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
+      await user.keyboard('/');
+      const paleta = screen.getByRole('dialog', { name: 'Buscar en el menú' });
+      expect(within(paleta).getByRole('combobox')).toHaveFocus();
+    });
+  });
 });

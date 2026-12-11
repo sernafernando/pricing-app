@@ -12,3 +12,4 @@ Arriba del menú hay una caja para buscar pantallas. Escribís parte del nombre,
 - **Enter** abre la primera pantalla de la lista; con las **flechas** elegís otra.
 - **Esc** borra la búsqueda y vuelve el menú completo.
 - Con el menú cerrado, tocá la **lupa** y el buscador se abre en el medio de la pantalla.
+- Atajo: la tecla **/** desde cualquier pantalla (fuera de un campo de texto).

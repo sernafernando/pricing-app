@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { usePermisos } from '../contexts/PermisosContext';
 import { marcasPmAPI } from '../services/api';
@@ -47,6 +47,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
   // Menu search: while there is text the results replace the sections; collapsed, the search opens as a palette.
   const [buscando, setBuscando] = useState(false);
   const [paletaAbierta, setPaletaAbierta] = useState(false);
+  const cajaRef = useRef(null);
   
   const { tienePermiso, tieneAlgunPermiso } = usePermisos();
   const location = useLocation();
@@ -365,6 +366,23 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
     .filter((section) => section.items.length > 0);
   const cerrarPaleta = () => setPaletaAbierta(false);
 
+  // Shortcut "/" outside a text field (no screen uses it; checked against every keyboard hook): with the box on
+  // screen it focuses it, otherwise it opens the palette.
+  // On a phone the sidebar is off screen unless the mobile menu is open: the box is not reachable there.
+  const fueraDePantalla = !mobileOpen && Boolean(window.matchMedia?.('(max-width: 768px)')?.matches);
+  const buscadorVisible = isExpanded && !editando && !fueraDePantalla;
+  useEffect(() => {
+    const enCampo = (el) => el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+    const atajo = (e) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || enCampo(e.target)) return;
+      e.preventDefault();
+      if (buscadorVisible && cajaRef.current) cajaRef.current.focus();
+      else setPaletaAbierta(true);
+    };
+    window.addEventListener('keydown', atajo);
+    return () => window.removeEventListener('keydown', atajo);
+  }, [buscadorVisible]);
+
   const currentPath = rutaActiva(
     menuSections.flatMap((section) => section.items.filter(enMenu).map((item) => item.path)),
     location,
@@ -418,6 +436,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
             claves={MENU_CLAVES}
             onBuscando={setBuscando}
             onIr={onMobileClose}
+            inputRef={cajaRef}
           />
         </div>
       ) : (
