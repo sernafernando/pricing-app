@@ -164,9 +164,6 @@ def ver_media(
     )
 
 
-VER_PRODUCTOS = "productos.ver"
-
-
 @router.get("/chats/{chat_id}/productos", response_model=ProductosMencionadosOut)
 def ver_productos_mencionados(
     chat_id: int = Path(..., ge=1),
@@ -174,10 +171,9 @@ def ver_productos_mencionados(
     db: Session = Depends(get_db),
 ) -> ProductosMencionadosOut:
     """Our products the chat mentions (WhatsApp <-> producto): a linked MercadoLibre listing (id or link) or one of our
-    EANs in its latest messages, each with its ML list price and stock, the listings named and the last mention.
-    403 without `productos.ver`; 404 when the chat is not the user's to read, as its messages."""
-    if not verificar_permiso(db, usuario, VER_PRODUCTOS):
-        raise HTTPException(status_code=403, detail="No tenés permiso para ver productos")
+    EANs in its latest messages, each with its ML list price and stock (never a cost), the listings named and the last
+    mention. Same access as the chat itself (owner 2026-12-11: sellers need no `productos.ver`): 404 when the chat is
+    not the user's to read, as its messages, familiar rules included."""
     try:
         servicio.chat(db, chat_id, _lector(db, usuario))
     except ContactoError as error:
