@@ -1,7 +1,8 @@
 """Our products a WhatsApp chat mentions (WhatsApp <-> producto, W1): MercadoLibre listings (an MLA id or its link)
 linked to one of our products, and our EANs (8 to 14 digits; leading zeros do not matter), in the chat's latest
 messages. Each product with its price and stock, the listings named and when it was last mentioned. Same visibility as
-the chat; product data needs `productos.ver`. All numbers and names here are made up.
+the chat: whoever reads the chat sees them, without `productos.ver` (owner 2026-12-11), and no cost is ever answered.
+All numbers and names here are made up.
 """
 
 # ruff: noqa: F811 -- the fixtures are imported from the conftest modules and used by name
@@ -110,14 +111,20 @@ def test_a_chat_that_names_no_product_answers_an_empty_list(client, auth_headers
     assert r.status_code == 200 and r.json() == {"items": []}
 
 
-def test_needs_whatsapp_ver_and_productos_ver(client, auth_headers, charla, ver, rol_ventas, grant_permiso):
+def test_a_seller_who_reads_the_chat_sees_them_without_productos_ver(client, auth_headers, charla, ver):
+    """Owner 2026-12-11: same access as the chat; sellers need no product permission, and no cost field travels."""
+    r = client.get(PRODUCTOS.format(charla.id), headers=auth_headers)
+    assert r.status_code == 200
+    for item in r.json()["items"]:
+        assert not any("costo" in campo for campo in item)
+
+
+def test_needs_whatsapp_ver(client, auth_headers, charla, rol_ventas, grant_permiso):
+    grant_permiso(rol_ventas, "productos.ver")
     assert client.get(PRODUCTOS.format(charla.id), headers=auth_headers).status_code == 403
-    grant_permiso(rol_ventas, "productos.ver")
-    assert client.get(PRODUCTOS.format(charla.id), headers=auth_headers).status_code == 200
 
 
-def test_same_visibility_as_the_chat(client, auth_headers, bandeja, productos, solo_ver, rol_ventas, grant_permiso):
-    grant_permiso(rol_ventas, "productos.ver")
+def test_same_visibility_as_the_chat(client, auth_headers, bandeja, productos, solo_ver):
     # Beto's line, read without every line: 404 as its messages are.
     assert client.get(PRODUCTOS.format(bandeja["de_beto"].id), headers=auth_headers).status_code == 404
     assert client.get(PRODUCTOS.format(999999), headers=auth_headers).status_code == 404

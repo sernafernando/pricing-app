@@ -42,6 +42,11 @@ vi.mock('../../services/api', () => ({
   },
 }));
 
+// The name links to Tienda only with its permission; the widths are measured with the link painted.
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (codigo) => codigo === 'productos.ver_tienda' }),
+}));
+
 const SHOTS_DIR = import.meta.env.VITE_WHATSAPP_SHOTS_DIR;
 
 describe('ProductosMencionados (visual)', () => {

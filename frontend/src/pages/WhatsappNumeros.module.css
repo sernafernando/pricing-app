@@ -98,6 +98,21 @@
   color: var(--tone-success-fg);
 }
 
+/* A pre-load that left numbers out: a warning, never a plain success. */
+.avisoAtencion {
+  border-color: var(--tone-warning-border);
+  background: var(--tone-warning-bg);
+}
+
+.avisoAtencion > svg {
+  color: var(--tone-warning-fg);
+}
+
+.avisoDetalle {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
 .error {
   margin: 0;
   color: var(--tone-danger-fg);

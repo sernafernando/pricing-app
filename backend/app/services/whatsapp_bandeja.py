@@ -16,16 +16,17 @@ show."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Literal, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Literal, Optional, Sequence, Set, Tuple, Union
 
-from sqlalchemy import and_, case, false, func, or_, select
+from sqlalchemy import and_, case, exists, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.cliente_contacto import ClienteVendedor
 from app.models.tb_customer import TBCustomer
-from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappDerivacion, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
 from app.services import cliente_contacto
 from app.services.cliente_contacto import COMP_ID, VENDEDORES_GENERICOS, ContactoError
 from app.services.clientes_busqueda import condicion_busqueda
@@ -43,6 +44,10 @@ M = WhatsappMessage
 P = WhatsappPhone
 Cu = TBCustomer
 Cv = ClienteVendedor
+CC = WhatsappChatCarpeta
+CE = WhatsappChatEtiqueta
+E = WhatsappEtiqueta
+BANDEJA = "bandeja"  # `carpeta=bandeja`: the chats in none of my folders
 
 
 @dataclass
@@ -62,6 +67,21 @@ class Vendedor:
 
 
 @dataclass
+class EtiquetaChat:
+    id: int
+    nombre: str
+    color: str
+    global_: bool
+
+
+@dataclass
+class ConteoCarpeta:
+    carpeta_id: Optional[int]  # None = the inbox
+    total: int
+    sin_responder: int
+
+
+@dataclass
 class ChatBandeja:
     chat_id: int
     telefono: str
@@ -76,6 +96,8 @@ class ChatBandeja:
     cust_id: Optional[int]
     cliente: Optional[str]
     vendedor: Vendedor
+    carpeta_id: Optional[int] = None  # the reader's folder (carpetas PR 2); None = the inbox
+    etiquetas: List[EtiquetaChat] = field(default_factory=list)  # the globals on it plus the reader's own
 
 
 @dataclass
@@ -124,7 +146,30 @@ def _vendedor_sql():
     return sm_id, fuente
 
 
-def _condiciones(estado, sm_id, sm_usuario: Optional[int], ahora: datetime) -> Dict[str, object]:
+def derivado_a(usuario_id: int):
+    """SQL condition on `C`: the chat's latest hand-off (W4) went to this user."""
+    D = WhatsappDerivacion
+    ultimo = (
+        select(D.usuario_id)
+        .where(D.chat_id == C.id)
+        .order_by(D.created_at.desc(), D.id.desc())
+        .limit(1)
+        .correlate(C)
+        .scalar_subquery()
+    )
+    return ultimo == usuario_id
+
+
+def _derivo_alguna(db: Session, usuario_id: Optional[int]) -> bool:
+    """Whether the user ever handed a chat off (W4)."""
+    if usuario_id is None:
+        return False
+    return bool(db.scalar(select(exists().where(WhatsappDerivacion.usuario_id == usuario_id))))
+
+
+def _condiciones(
+    estado, sm_id, sm_usuario: Optional[int], ahora: datetime, usuario_id: Optional[int] = None
+) -> Dict[str, object]:
     sin_responder = and_(
         C.last_inbound_at.isnot(None),
         or_(C.last_outbound_at.is_(None), C.last_inbound_at > C.last_outbound_at),
@@ -132,7 +177,11 @@ def _condiciones(estado, sm_id, sm_usuario: Optional[int], ahora: datetime) -> D
         estado.notin_(("interno", "no_cliente")),
     )
     return {
-        "mios": sm_id == sm_usuario if sm_usuario else false(),
+        # The user's customers and line (his GBP vendedor), plus the chats last handed off to him (W4).
+        "mios": or_(
+            sm_id == sm_usuario if sm_usuario else false(),
+            derivado_a(usuario_id) if usuario_id is not None else false(),
+        ),
         "sin_responder": sin_responder,
         "por_vincular": estado == "pendiente",
         "internos": estado == "interno",
@@ -180,6 +229,69 @@ def _busqueda_bandeja(q: Optional[str]):
     return or_(del_chat, del_cliente) if del_chat is not None else del_cliente
 
 
+def _organizar(db: Session, lector: Lector, carpeta, etiqueta: Optional[int]) -> Tuple[list, list]:
+    """The conditions for `carpeta` (one of my folders, or BANDEJA: in none of them) and `etiqueta` (a global flag or
+    one of mine). Someone else's folder or personal flag does not exist for this user: 404."""
+    en_carpeta, con_etiqueta = [], []
+    if carpeta is not None:
+        mia = select(CC.chat_id).where(CC.usuario_id == lector.usuario_id, CC.chat_id == C.id)
+        if carpeta == BANDEJA:
+            en_carpeta.append(~mia.exists())
+        else:
+            propia = db.get(WhatsappCarpeta, carpeta)
+            if propia is None or propia.usuario_id != lector.usuario_id:
+                raise ContactoError("Carpeta no encontrada", status=404)
+            en_carpeta.append(mia.where(CC.carpeta_id == carpeta).exists())
+    if etiqueta is not None:
+        vista = db.get(E, etiqueta)
+        if vista is None or vista.usuario_id not in (None, lector.usuario_id):
+            raise ContactoError("Etiqueta no encontrada", status=404)
+        con_etiqueta.append(select(CE.chat_id).where(CE.chat_id == C.id, CE.etiqueta_id == etiqueta).exists())
+    return en_carpeta, con_etiqueta
+
+
+def _carpetas(db: Session, desde, filtros, sin_responder, lector: Lector) -> List[ConteoCarpeta]:
+    """The rail: the inbox, then each of my folders (in my order, empty ones too), with how many of the chats matching
+    `filtros` each holds and how many of them wait an answer. One query for the counts, one for my folders."""
+    fila = (
+        desde(select(CC.carpeta_id, func.count(C.id), func.sum(case((sin_responder, 1), else_=0))))
+        .outerjoin(CC, and_(CC.chat_id == C.id, CC.usuario_id == lector.usuario_id))
+        .where(*filtros)
+        .group_by(CC.carpeta_id)
+    )
+    por_carpeta = {carpeta_id: (total, int(espera or 0)) for carpeta_id, total, espera in db.execute(fila)}
+    propias = db.scalars(
+        select(WhatsappCarpeta.id)
+        .where(WhatsappCarpeta.usuario_id == lector.usuario_id)
+        .order_by(WhatsappCarpeta.orden, func.lower(WhatsappCarpeta.nombre))
+    )
+    return [ConteoCarpeta(carpeta_id, *por_carpeta.get(carpeta_id, (0, 0))) for carpeta_id in [None, *propias]]
+
+
+def _organizacion(db: Session, chats: List[ChatBandeja], lector: Lector) -> None:
+    """Each chat's folder in my view and the flags on it I see (globals first, then by name): two queries per page."""
+    ids = [c.chat_id for c in chats]
+    if not ids:
+        return
+    carpeta_de = dict(
+        db.execute(
+            select(CC.chat_id, CC.carpeta_id).where(CC.usuario_id == lector.usuario_id, CC.chat_id.in_(ids))
+        ).all()
+    )
+    puestas: Dict[int, List[EtiquetaChat]] = {}
+    filas = db.execute(
+        select(CE.chat_id, E.id, E.nombre, E.color, E.usuario_id)
+        .join(E, E.id == CE.etiqueta_id)
+        .where(CE.chat_id.in_(ids), or_(E.usuario_id.is_(None), E.usuario_id == lector.usuario_id))
+        .order_by(E.usuario_id.isnot(None), func.lower(E.nombre))
+    )
+    for chat_id, etiqueta_id, nombre, color, dueno in filas:
+        puestas.setdefault(chat_id, []).append(EtiquetaChat(etiqueta_id, nombre, color, dueno is None))
+    for c in chats:
+        c.carpeta_id = carpeta_de.get(c.chat_id)
+        c.etiquetas = puestas.get(c.chat_id, [])
+
+
 def listar_chats(
     db: Session,
     *,
@@ -192,39 +304,80 @@ def listar_chats(
     ahora: Optional[datetime] = None,
 ) -> Tuple[List[ChatBandeja], int, Dict[str, Optional[int]], List[Linea]]:
     """One page of the inbox, newest message first, its total, the count of every filter on the line (`mios` is
-    None when the user is no GBP vendedor) and the active lines."""
+    None when the user is no GBP vendedor and never handed a chat off) and the active lines."""
+    items, total, conteos, lineas, _ = listar_organizado(
+        db,
+        phone_id=phone_id,
+        filtro=filtro,
+        q=q,
+        lector=lector,
+        limit=limit,
+        offset=offset,
+        ahora=ahora,
+        organizar=False,
+    )
+    return items, total, conteos, lineas
+
+
+def listar_organizado(
+    db: Session,
+    *,
+    phone_id: Optional[int],
+    filtro: Optional[str],
+    q: Optional[str],
+    lector: Lector,
+    limit: int,
+    offset: int,
+    carpeta: Union[int, str, None] = None,
+    etiqueta: Optional[int] = None,
+    ahora: Optional[datetime] = None,
+    organizar: bool = True,
+) -> Tuple[List[ChatBandeja], int, Dict[str, Optional[int]], List[Linea], List[ConteoCarpeta]]:
+    """`listar_chats` plus the rail of my folders (carpetas PR 2). `carpeta` (one of my folders or BANDEJA) and
+    `etiqueta` narrow the page, its total and the counts; the rail takes every filter but `carpeta`. Everything stays
+    within `visible()`, so the chats it hides (e.g. familiar ones) never show nor count. `organizar` False skips the
+    rail and each chat's folder and flags (the plain list of `listar_chats`)."""
     ahora = ahora or datetime.now(timezone.utc)
     estado, _, _, _ = columnas_estado()
     sm_id, _ = _vendedor_sql()
     sm_usuario = lector.sm_id
-    condiciones = _condiciones(estado, sm_id, sm_usuario, ahora)
+    condiciones = _condiciones(estado, sm_id, sm_usuario, ahora, lector.usuario_id)
     desde = desde_chats(con_ultimo=False)  # counting needs no last message
+    # Every filter, plus "míos" that wait for an answer (Inicio's "Mis pendientes"; not a filter of its own).
+    contados = {**condiciones, "mios_sin_responder": and_(condiciones["mios"], condiciones["sin_responder"])}
+    en_carpeta, con_etiqueta = _organizar(db, lector, carpeta, etiqueta)
 
-    en_linea = [visible(lector, ahora)] + ([P.id == phone_id] if phone_id else [])
+    en_linea = [visible(lector, ahora)] + ([P.id == phone_id] if phone_id else []) + con_etiqueta
+    busqueda = _busqueda_bandeja(q)
+    sin_carpeta = list(en_linea)
+    if filtro:
+        sin_carpeta.append(condiciones[filtro])
+    if busqueda is not None:
+        sin_carpeta.append(busqueda)
+    carpetas = _carpetas(db, desde, sin_carpeta, condiciones["sin_responder"], lector) if organizar else []
+    en_linea += en_carpeta
+
     conteos_row = db.execute(
-        desde(select(func.count(C.id), *(func.sum(case((c, 1), else_=0)) for c in condiciones.values()))).where(
-            *en_linea
-        )
+        desde(select(func.count(C.id), *(func.sum(case((c, 1), else_=0)) for c in contados.values()))).where(*en_linea)
     ).one()
     conteos: Dict[str, Optional[int]] = {"todos": conteos_row[0]}
-    conteos.update({k: int(v or 0) for k, v in zip(condiciones, conteos_row[1:])})
-    if not sm_usuario:
-        conteos["mios"] = None
+    conteos.update({k: int(v or 0) for k, v in zip(contados, conteos_row[1:])})
+    # "Míos" is no filter for a user with no GBP vendedor who never handed a chat off; one who did keeps it on every
+    # line (0 where none of his are), so it does not vanish when he switches lines.
+    if not sm_usuario and not _derivo_alguna(db, lector.usuario_id):
+        conteos["mios"] = conteos["mios_sin_responder"] = None
 
-    filtros = list(en_linea)
-    if filtro:
-        filtros.append(condiciones[filtro])
-    busqueda = _busqueda_bandeja(q)
-    if busqueda is not None:
-        filtros.append(busqueda)
+    filtros = sin_carpeta + en_carpeta
 
     total = db.execute(desde(select(func.count(C.id))).where(*filtros)).scalar_one()
     items = _chats(db, filtros, ahora, limit=limit, offset=offset)
+    if organizar:
+        _organizacion(db, items, lector)
     lineas = [
         Linea(p.id, p.label)
         for p in db.scalars(select(P).where(_linea_util(), linea_visible(lector, ahora)).order_by(P.id))
     ]
-    return items, total, conteos, lineas
+    return items, total, conteos, lineas, carpetas
 
 
 def _chats(db: Session, filtros, ahora: datetime, *, limit: Optional[int] = None, offset: int = 0) -> List[ChatBandeja]:
@@ -460,3 +613,8 @@ def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> M
         eliminado=eliminado,
         cita=cita,
     )
+
+
+def chat_legible(db: Session, chat_id: int, lector: Lector) -> bool:
+    """Whether the chat is in this user's inbox (a 1:1 chat on a usable line he may read), as the list shows it."""
+    return db.scalar(desde_chats(con_ultimo=False)(select(C.id)).where(C.id == chat_id, visible(lector))) is not None

@@ -43,6 +43,14 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "capped mercado_* tools (app/mcp/mercado.py, owner L5)"
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
+    "/api/nubimetrics/categorias": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
+    "/api/nubimetrics/categorias/{categoria}/ranking": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
     "/api/crm/clientes": "the opportunity form's customer picker (code, name, city); the customer data has its own tools",
     "/api/crm/vendedores": "the opportunity form's seller picker (user id and name); crm_oportunidades already names sellers",
@@ -143,6 +151,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     # The day's items name each WhatsApp chat's contact; the MCP reads the day's counters (crm_actividad) instead.
     "/api/crm/actividad/{fecha}/items": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
     "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PERSONAL,
     "/api/whatsapp/accesos": WHATSAPP_PERSONAL,
@@ -152,6 +161,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/internos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
     "/api/whatsapp/estado": WHATSAPP_PERSONAL,
+    # a user's own folders and flags of his chats (carpetas PR 1)
+    "/api/whatsapp/carpetas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/etiquetas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/organizacion": WHATSAPP_PERSONAL,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})

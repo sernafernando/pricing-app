@@ -9,13 +9,15 @@ API only: no views. Odoo's own access rules still decide who sees each task or e
 
 On events the Pricing app creates it stores the organizer's choice of who may edit them in Pricing
 (pricing_edicion). Pricing enforces it; Odoo's own rules are not changed.
+
+Ships the "Cumpleaños" event tag that the Pricing system user puts on the birthday events it keeps in sync.
 """,
-    "version": "18.0.1.1.0",
+    "version": "18.0.1.2.0",
     "category": "Hidden",
     "license": "LGPL-3",
     "author": "Grupo Gauss",
     "depends": ["calendar", "project"],
-    "data": [],
+    "data": ["data/calendar_event_type.xml"],
     "installable": True,
     "application": False,
 }
