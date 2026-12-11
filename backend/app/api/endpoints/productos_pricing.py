@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, func, select, tuple_
+from sqlalchemy import func, tuple_
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
@@ -8,6 +8,11 @@ from typing import Optional
 from datetime import UTC, datetime
 from app.models.auditoria_precio import AuditoriaPrecio
 from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints.productos_export import (
+    _apply_con_mla_filter,
+    _apply_estado_mla_filter,
+    _apply_nuevos_7_dias_filter,
+)
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import SIN_COSTO_ERROR, markup_sobre_costo, pct
 from app.services.producto_banlist_filtro import excluir_baneados
@@ -86,6 +91,16 @@ def actualizar_precio(
     db.refresh(producto)
 
     return producto
+
+
+def _filtros_publicacion(query, db: Session, filtros: Optional[dict]):
+    """The list's MLA filters (`con_mla`, `estado_mla`) and `nuevos_ultimos_7_dias` on a mass write, through the
+    same helpers the exports use, so the written set is the listed one."""
+    if not filtros:
+        return query
+    query = _apply_con_mla_filter(query, db, filtros.get("con_mla"))
+    query = _apply_estado_mla_filter(query, db, filtros.get("estado_mla"))
+    return _apply_nuevos_7_dias_filter(query, filtros.get("nuevos_ultimos_7_dias"))
 
 
 def _recalcular_markup_rebate(db: Session, item_id: int, pricing: ProductoPricing):
@@ -431,91 +446,6 @@ def calcular_web_masivo(
             else:
                 query = query.filter(ProductoERP.item_id == -1)
 
-        # Filtro de MLA
-        if request.filtros.get("con_mla") is not None:
-            from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-            from app.models.item_sin_mla_banlist import ItemSinMLABanlist
-
-            if request.filtros["con_mla"]:
-                # Con MLA: tienen al menos una publicación (sin importar estado)
-                items_con_mla_subquery = (
-                    db.query(MercadoLibreItemPublicado.item_id)
-                    .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                    .distinct()
-                    .subquery()
-                )
-                query = query.filter(ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)))
-            else:
-                # Sin MLA: no tienen ninguna publicación (sin importar estado, excluye banlist)
-                items_con_mla_subquery = (
-                    db.query(MercadoLibreItemPublicado.item_id)
-                    .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                    .distinct()
-                    .subquery()
-                )
-
-                items_en_banlist_subquery = db.query(ItemSinMLABanlist.item_id).subquery()
-
-                query = query.filter(
-                    ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-                    ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-                )
-
-        # Filtro de estado de publicaciones MLA
-        if request.filtros.get("estado_mla"):
-            from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-
-            if request.filtros["estado_mla"] == "activa":
-                # Tienen al menos una publicación activa
-                items_activos_subquery = (
-                    db.query(MercadoLibreItemPublicado.item_id)
-                    .filter(
-                        MercadoLibreItemPublicado.mlp_id.isnot(None),
-                        or_(
-                            MercadoLibreItemPublicado.optval_statusId == 2,
-                            MercadoLibreItemPublicado.optval_statusId.is_(None),
-                        ),
-                    )
-                    .distinct()
-                    .subquery()
-                )
-
-                query = query.filter(ProductoERP.item_id.in_(select(items_activos_subquery.c.item_id)))
-
-            elif request.filtros["estado_mla"] == "pausada":
-                # Tienen publicaciones pero ninguna activa
-                items_con_publis = (
-                    db.query(MercadoLibreItemPublicado.item_id)
-                    .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                    .distinct()
-                    .subquery()
-                )
-
-                items_activos = (
-                    db.query(MercadoLibreItemPublicado.item_id)
-                    .filter(
-                        MercadoLibreItemPublicado.mlp_id.isnot(None),
-                        or_(
-                            MercadoLibreItemPublicado.optval_statusId == 2,
-                            MercadoLibreItemPublicado.optval_statusId.is_(None),
-                        ),
-                    )
-                    .distinct()
-                    .subquery()
-                )
-
-                query = query.filter(
-                    ProductoERP.item_id.in_(select(items_con_publis.c.item_id)),
-                    ~ProductoERP.item_id.in_(select(items_activos.c.item_id)),
-                )
-
-        # Filtro de productos nuevos
-        if request.filtros.get("nuevos_ultimos_7_dias"):
-            from datetime import timedelta, timezone
-
-            fecha_limite = datetime.now(timezone.utc) - timedelta(days=7)
-            query = query.filter(ProductoERP.fecha_sync >= fecha_limite)
-
         # Filtro de Tienda Oficial
         if request.filtros.get("tienda_oficial"):
             from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
@@ -531,12 +461,8 @@ def calcular_web_masivo(
     # Cross-DB (mlwebhook) filters — promos y precios mayoristas — con el
     # MISMO alcance que el listado. Fail-CLOSED: ver
     # `aplicar_filtros_cross_db_masivo` (este path escribe).
-    # ponytail: `con_mla`, `estado_mla` y `nuevos_ultimos_7_dias` llegan en
-    # `filtros` desde los modales y este endpoint los ignora — el conjunto es
-    # más amplio que el del listado para esos tres. Revisitar unificando con
-    # los helpers equivalentes de productos_export.py. Ver
-    # docs/tech-debt-ledger.md.
     query = aplicar_filtros_cross_db_masivo(query, db, request.filtros)
+    query = _filtros_publicacion(query, db, request.filtros)
 
     productos = query.all()
     tipo_cambio_usd = obtener_tipo_cambio_actual(db, "USD")
@@ -705,12 +631,8 @@ def calcular_pvp_masivo(
     # Cross-DB (mlwebhook) filters — promos y precios mayoristas — con el
     # MISMO alcance que el listado. Fail-CLOSED: ver
     # `aplicar_filtros_cross_db_masivo` (este path escribe).
-    # ponytail: `con_mla`, `estado_mla` y `nuevos_ultimos_7_dias` llegan en
-    # `filtros` desde los modales y este endpoint los ignora — el conjunto es
-    # más amplio que el del listado para esos tres. Revisitar unificando con
-    # los helpers equivalentes de productos_export.py. Ver
-    # docs/tech-debt-ledger.md.
     query = aplicar_filtros_cross_db_masivo(query, db, request.filtros)
+    query = _filtros_publicacion(query, db, request.filtros)
 
     productos = query.all()
 
@@ -1005,12 +927,8 @@ def recalcular_cuotas_masivo(
     # Cross-DB (mlwebhook) filters — promos y precios mayoristas — con el
     # MISMO alcance que el listado. Fail-CLOSED: ver
     # `aplicar_filtros_cross_db_masivo` (este path escribe).
-    # ponytail: `con_mla`, `estado_mla` y `nuevos_ultimos_7_dias` llegan en
-    # `filtros` desde los modales y este endpoint los ignora — el conjunto es
-    # más amplio que el del listado para esos tres. Revisitar unificando con
-    # los helpers equivalentes de productos_export.py. Ver
-    # docs/tech-debt-ledger.md.
     query = aplicar_filtros_cross_db_masivo(query, db, request.filtros)
+    query = _filtros_publicacion(query, db, request.filtros)
 
     productos = query.all()
 
