@@ -613,3 +613,23 @@ def test_a_number_on_one_line_is_listed_as_before(client, auth_headers, chats, v
         (chats[k].id, 1) for k in ("nuevo", "sugerido", "volvio", "viejo")
     ]
     assert body["conteos"] == {"pendiente": 4, "prospecto": 1, "no_cliente": 1, "interno": 2}
+
+
+def test_undo_reverts_only_the_chats_that_link_linked(client, db, auth_headers, tres_lineas, vincular):
+    """General was linked before (another link): linking the number now links the other lines, and its Deshacer
+    unlinks only those, never the older link."""
+    general = tres_lineas["General"]
+    general.link_status, general.cust_id, general.linked_at = "vinculado", CLIENTE, AHORA - timedelta(days=1)
+    db.flush()
+    agus = tres_lineas["Ventas_Agus"]
+    assert client.post(VINCULAR.format(agus.id), json={"cust_id": CLIENTE}, headers=auth_headers).status_code == 200
+    r = client.delete(VINCULO.format(agus.id), params={"quitar_contacto": "true"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    for chat in tres_lineas.values():
+        db.refresh(chat)
+    assert [(c.link_status, c.cust_id) for c in _visibles(tres_lineas)] == [
+        ("vinculado", CLIENTE),
+        ("pendiente", None),
+        ("pendiente", None),
+    ]
+    assert db.query(ClienteContacto).one().borrado_at is not None

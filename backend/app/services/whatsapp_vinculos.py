@@ -253,6 +253,12 @@ def _chats_del_numero(db: Session, chat: WhatsappChat, usuario_id: Optional[int]
     return [chat, *otros]
 
 
+def _por_id(chats: List[WhatsappChat]) -> List[WhatsappChat]:
+    """The chats in id order: every write over several chats locks them in the same order, so two users acting on the
+    same number at once get a 409, never a deadlock."""
+    return sorted(chats, key=lambda c: c.id)
+
+
 def _es_interno(db: Session, chat: WhatsappChat) -> bool:
     """The same exact match as `_interno()` (the lists), for the writes."""
     return bool(db.scalar(select(I.id).where(I.active.is_(True), I.phone == chat.peer_phone).limit(1)))
@@ -309,11 +315,13 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "clien
         raise ContactoError("El chat ya está vinculado: desvinculalo primero", status=409)
     cliente_contacto.cliente_existente(db, cust_id)
     # The number on our other lines too, except a chat already linked or familiar there (never linked to customers).
-    chats = [
-        c
-        for c in _chats_del_numero(db, chat, usuario_id)
-        if c is chat or (c.link_status != "vinculado" and not es_familiar(db, c.phone_id, c.peer_phone))
-    ]
+    chats = _por_id(
+        [
+            c
+            for c in _chats_del_numero(db, chat, usuario_id)
+            if c is chat or (c.link_status != "vinculado" and not es_familiar(db, c.phone_id, c.peer_phone))
+        ]
+    )
     antes = {c.id: {"estado": c.link_status, "cust_id": None} for c in chats}
     ahora = datetime.now(timezone.utc)
     for c in chats:
@@ -382,19 +390,21 @@ def desvincular(db: Session, chat_id: int, usuario_id: int, quitar_contacto: boo
     chat = chat_individual(db, chat_id, usuario_id)
     if chat.link_status != "vinculado":
         raise ContactoError("El chat no está vinculado", status=409)
-    # The number's linked chats on our other lines too.
+    # The number's linked chats on our other lines too. Deshacer undoes only that link: the chats it linked together
+    # (same customer and time), never an older link of another line, and the contact it added, once.
     chats = [c for c in _chats_del_numero(db, chat, usuario_id) if c.link_status == "vinculado"]
-    # The contacts their links added, each removed once (one link of the number adds the phone once).
-    contactos = {(c.cust_id, _contacto_del_vinculo(db, c)) for c in chats} if quitar_contacto else set()
-    for cust_id, contacto_id in sorted(contactos - {(c.cust_id, None) for c in chats}):
+    if quitar_contacto:
+        chats = [c for c in chats if c.cust_id == chat.cust_id and c.linked_at == chat.linked_at]
+    contacto_id = _contacto_del_vinculo(db, chat) if quitar_contacto else None
+    if contacto_id is not None:
         try:
-            cliente_contacto.borrar_contacto(db, cust_id, contacto_id, usuario_id, commit=False)
+            cliente_contacto.borrar_contacto(db, chat.cust_id, contacto_id, usuario_id, commit=False)
         except ContactoError as error:
             # 404: someone already removed it (or the customer is gone from the mirror). The unlink stands.
             if error.status != 404:
                 raise
     ahora = datetime.now(timezone.utc)
-    for c in chats:
+    for c in _por_id(chats):
         antes = {"estado": "vinculado", "cust_id": c.cust_id}
         _cambiar(
             db,
@@ -428,11 +438,13 @@ def cambiar_estado(db: Session, chat_id: int, estado: str, nota: Optional[str], 
     if chat.link_status == estado and not _volvio(chat):
         raise ContactoError("El chat ya está en ese estado", status=409)
     # The number on our other lines too, except a linked chat there or one already in that state.
-    chats = [
-        c
-        for c in _chats_del_numero(db, chat, usuario_id)
-        if c is chat or (c.link_status != "vinculado" and (c.link_status != estado or _volvio(c)))
-    ]
+    chats = _por_id(
+        [
+            c
+            for c in _chats_del_numero(db, chat, usuario_id)
+            if c is chat or (c.link_status != "vinculado" and (c.link_status != estado or _volvio(c)))
+        ]
+    )
     nota = (nota or "").strip() or None
     despues = {"estado": estado, "cust_id": None}
     if nota:
