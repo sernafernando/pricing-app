@@ -260,7 +260,6 @@ class TestEditarEHistorial:
     def test_history_records_each_tracked_change_with_who(self, client, auth_headers, active_user, vendedor, etapas):
         creada = _crear(client, auth_headers, etapas["cotizado"])
         url = UNA.format(creada["id"])
-        client.put(url, json={"observaciones": "solo una nota"}, headers=auth_headers)  # not tracked
         client.put(
             url,
             json={"proxima_accion": "Llamar", "fecha_proxima_accion": "2026-12-15", "etapa_id": etapas["negociacion"]},
@@ -274,6 +273,30 @@ class TestEditarEHistorial:
         ]
         assert {h["usuario_id"] for h in historial} == {active_user.id}
         assert historial[0]["fecha_proxima_accion"] == "2026-12-15"
+
+    def test_every_field_change_is_history_company_segment_category_and_notes_included(
+        self, client, auth_headers, vendedor, etapas
+    ):
+        """Owner: every change of an opportunity is in its history, not only the sheet's tracked columns."""
+        creada = _crear(client, auth_headers, etapas["cotizado"])
+        url = UNA.format(creada["id"])
+        for cambio in (
+            {"empresa": "Otra Empresa SA"},
+            {"segmento": "CF"},
+            {"categoria": "Monitores"},
+            {"observaciones": "Pidió cotizar en USD"},
+        ):
+            assert client.put(url, json=cambio, headers=auth_headers).status_code == 200, cambio
+        historial = client.get(url, headers=auth_headers).json()["historial"]
+        assert len(historial) == 5  # the create plus one per change
+        ultimo = historial[0]
+        assert (ultimo["empresa"], ultimo["segmento"], ultimo["categoria"], ultimo["observaciones"]) == (
+            "Otra Empresa SA",
+            "CF",
+            "Monitores",
+            "Pidió cotizar en USD",
+        )
+        assert [h["empresa"] for h in historial][-1] == creada["empresa"]
 
 
 class TestReasignar:

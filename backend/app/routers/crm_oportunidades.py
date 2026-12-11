@@ -145,6 +145,10 @@ class CambioOut(BaseModel):
     fecha_proxima_accion: Optional[date] = None
     vendedor_id: Optional[int] = None  # the seller after the change
     cust_id: Optional[int] = None  # the customer after the change
+    empresa: Optional[str] = None
+    segmento: Optional[Segmento] = None
+    categoria: Optional[str] = None
+    observaciones: Optional[str] = None
     usuario_id: Optional[int] = None  # who made the change
     creado_at: datetime
 
