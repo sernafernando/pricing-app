@@ -329,7 +329,9 @@ describe('MetricasML canal: the controls of each channel (README table)', () => 
   it('the cost selector asks costo=costo, keeps it in the URL and explains Costo D', async () => {
     await renderAt('?canal=fuera');
     const group = await screen.findByRole('group', { name: 'Costo por fuera' });
-    expect(screen.getByText(/Costo D = Precio Costo × 1,065/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Costo D = Precio Costo × \(1 \+ Costo D %\), el % vigente a la fecha de cada venta \(Admin → Constantes Pricing\)/),
+    ).toBeInTheDocument();
 
     await userEvent.click(within(group).getByRole('button', { name: 'Costo' }));
 

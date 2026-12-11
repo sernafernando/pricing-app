@@ -9,7 +9,12 @@ Rules (owner, handoffs/vpf-pdf-metricas-tarea.md L0212-gbp):
 
 - Scope: the documents and lines of the old por fuera filter (`agregar_metricas_fuera_ml.obtener_lineas_fuera_ml`: df,
   sd, customers, excluded salespeople, excluded items and "envío" lines), which already leaves out VENDEDOR TN and the
-  ML / TN series (owner a). A document flagged as gone from GBP (`borrado_en_gbp_at`, #2447) is never read.
+  TN series (owner a), plus the ML series (`canales.DF_SERIES_ML`). A document already counted in another channel
+  (`canales.contado_en_otro_canal`: TN metrics, or an ML order in ML metrics) is left out as EN_OTRO_CANAL. A
+  document flagged as gone from GBP (`borrado_en_gbp_at`, #2447) is never read.
+- Identity (incident 11/12): a document is `(tipo, letra, punto_venta, numero)`, never its empresa label. Its GBP
+  operation coexists with the PDF one of any label (the PDF is a control, `vigencia`): the load never deletes a PDF
+  operation. With `tomar_pdf` the manual fixes of the PDF lines move to the GBP line of the same item (`_destino`).
 - Lines: the shared rule `lineas.filas_de_documento` (slice 1): a combo is ONE line at the combo price, its cost the
   sum of its components (owner f).
 - Cheque surcharge (owner c, "No es venta"): a line sells at its price without the surcharge (`it_priceWithOutOthers`
@@ -50,7 +55,8 @@ from app.scripts import agregar_metricas_fuera_ml as cron_fuera
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 from app.services.ventas_fuera_gbp.guardia import descuadres
 from app.services.ventas_fuera_gbp.lineas import filas_de_documento
-from app.services.ventas_fuera_gbp.vigencia import EMPRESA_GBP, ORIGEN_GBP
+from app.services.ventas_fuera_gbp.canales import DF_SERIES_ML, contado_en_otro_canal
+from app.services.ventas_fuera_gbp.vigencia import EMPRESA_GBP, ORIGEN_GBP, ORIGEN_PDF, clave_documento
 from app.services.ventas_fuera_pdf.costo_erp import costos_unitarios
 from app.services.ventas_fuera_pdf.overrides import APLICADO, aplicar_en_carga
 from app.services.ventas_fuera_pdf.resolucion import ORIGEN_CODIGO, resolver
@@ -73,7 +79,18 @@ NO_CUADRA = "no_cuadra"
 SIN_VENTA = "sin_venta"  # every line is a non-sale (envío, surcharge, excluded item)
 NO_CUADRA_AGREGADO = "no_cuadra_agregado"
 # A PDF operation holds its key and no completed backfill allows taking it over (`tomar_pdf`): the PDF one stays.
-EN_PDF = "en_pdf"
+EN_PDF = "en_pdf"  # kept for old logs; no longer set (the PDF operation coexists as a control)
+# Already counted in TN or ML (`canales.contado_en_otro_canal`): not por fuera.
+EN_OTRO_CANAL = "en_otro_canal"
+# Why a manual fix of a PDF line could not follow the document's GBP line (dry-run and `aplicar` report them).
+SIN_DOC_GBP = "sin documento GBP"
+ITEM_AUSENTE = "el producto no está en el documento GBP"
+ITEM_AMBIGUO = "el producto está en varias líneas del documento GBP"
+LINEA_OCUPADA = "la línea GBP ya tiene un ajuste manual"
+
+# The series the loader reads: the por fuera ones and the ML ones (`canales`), each document then asked whether another
+# channel already counts it.
+DF_LEIDOS = [*cron_fuera.DF_PERMITIDOS, *DF_SERIES_ML]
 
 TOLERANCIA_MINIMA = Decimal("1")
 TOLERANCIA_POR_LINEA = Decimal("0.005")
@@ -109,6 +126,8 @@ class DocumentoGbp:
     numero: Optional[int]
     fecha: date
     vendedor: str
+    sm_id: Optional[int]
+    df_id: Optional[int]
     cliente: str
     cliente_codigo: Optional[str]
     condicion_venta: str
@@ -118,6 +137,7 @@ class DocumentoGbp:
     lineas: list[LineaGbp] = field(default_factory=list)
     estado: str = OK
     diferencia: Optional[Decimal] = None  # GBP lines minus header, when they do not add up
+    canal: Optional[str] = None  # EN_OTRO_CANAL: the channel that counts it (`canales.TN` / `canales.ML`)
 
     @property
     def clave(self) -> tuple:
@@ -139,7 +159,11 @@ class Plan:
 
     @property
     def excluidos(self) -> list[DocumentoGbp]:
-        return [d for d in self.documentos if d.estado not in (OK, SIN_VENTA)]
+        return [d for d in self.documentos if d.estado not in (OK, SIN_VENTA, EN_OTRO_CANAL)]
+
+    @property
+    def en_otro_canal(self) -> list[DocumentoGbp]:
+        return [d for d in self.documentos if d.estado == EN_OTRO_CANAL]
 
 
 @dataclass
@@ -148,6 +172,9 @@ class Resultado:
     actualizadas: int = 0
     sin_cambios: int = 0
     quitadas: int = 0
+    overrides_llevados: int = 0
+    # The manual fixes of PDF lines that could not follow their GBP line: (override, reason).
+    overrides_sin_llevar: list = field(default_factory=list)
 
 
 def condicion_venta(st_id: Optional[int]) -> str:
@@ -171,7 +198,7 @@ def _numero(docnumber: Optional[str]) -> Optional[int]:
 
 
 _CABECERAS = f"""
-SELECT ct.ct_transaction, ct.ct_date, ct.sd_id, ct.st_id, ct.cust_id, ct.ct_kindof, ct.ct_pointofsale,
+SELECT ct.ct_transaction, ct.ct_date, ct.sd_id, ct.st_id, ct.cust_id, ct.sm_id, ct.df_id, ct.ct_kindof, ct.ct_pointofsale,
        ct.ct_docnumber, ct.ct_total, ct.ct_subtotal, ct.ct_discount, ct.ct_abalance,
        tdf.df_desc, tsm.sm_name, tc.cust_name,
        COALESCE(it.n, 0) AS n_lineas, COALESCE(it.suma, 0) AS suma_lineas
@@ -206,6 +233,8 @@ def _documento(cab: Any) -> DocumentoGbp:
         numero=_numero(cab.ct_docnumber),
         fecha=cab.ct_date.date() if isinstance(cab.ct_date, datetime) else cab.ct_date,
         vendedor=(cab.sm_name or "")[:100],
+        sm_id=cab.sm_id,
+        df_id=cab.df_id,
         cliente=(cab.cust_name or "")[:255],
         cliente_codigo=None if cab.cust_id is None else str(cab.cust_id),
         condicion_venta=condicion_venta(cab.st_id),
@@ -306,10 +335,11 @@ def _posibles_dobles(documentos: list[DocumentoGbp]) -> list[tuple[int, int]]:
 def planificar(db: Session, desde: date, hasta: date) -> Plan:
     """What the live loader would write for the por fuera documents dated `desde`..`hasta` (no writes)."""
     inicio, fin = _rango(desde, hasta)
+    df_ids = DF_LEIDOS
     params = {
         "desde": inicio,
         "hasta": fin,
-        "df_ids": cron_fuera.DF_PERMITIDOS,
+        "df_ids": df_ids,
         "sd_ids": cron_fuera.SD_TODOS,
         "clientes_excluidos": cron_fuera.CLIENTES_EXCLUIDOS,
         "vendedores_excluidos": [int(x) for x in cron_fuera.get_vendedores_excluidos_str(db).split(",")],
@@ -319,8 +349,12 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
     for d in documentos:
         if d.estado != SIN_CLAVE and claves[d.clave] > 1:
             d.estado = CLAVE_DUPLICADA
+    otro_canal = contado_en_otro_canal(db, [d.ct_transaction for d in documentos])
+    for d in documentos:
+        if d.ct_transaction in otro_canal:
+            d.estado, d.canal = EN_OTRO_CANAL, otro_canal[d.ct_transaction]
     por_ct: dict[int, list] = defaultdict(list)
-    for ln in cron_fuera.obtener_lineas_fuera_ml(db, inicio, fin):
+    for ln in cron_fuera.obtener_lineas_fuera_ml(db, inicio, fin, df_ids=df_ids, incluir_envios=True):
         por_ct[ln.ct_transaction].append(ln)
     a_armar = [d for d in documentos if d.estado == OK]
     costos = costos_unitarios(
@@ -348,6 +382,7 @@ def _cabecera(op: VentaFueraOperacion, doc: DocumentoGbp) -> bool:
     valores = {
         "empresa": EMPRESA_GBP,
         "vendedor": doc.vendedor,
+        "sm_id": doc.sm_id,
         "cliente": doc.cliente,
         "cliente_codigo": doc.cliente_codigo,
         "tipo": doc.tipo,
@@ -428,25 +463,54 @@ def _sincronizar_lineas(op: VentaFueraOperacion, doc: DocumentoGbp) -> bool:
 
 
 def _llevar_overrides(
-    overrides: list[VentaFueraLineaOverride], pdf: VentaFueraOperacion, lineas: list[VentaFueraOperacionLinea]
-) -> None:
-    """The manual fixes (`overrides`) of a PDF operation the GBP one replaces follow their line (L0212-gbp-12): each
-    one moves to the GBP line of the same sold thing (`_linea_gbp_de`) and takes that line as its snapshot. A fix with
-    no such line keeps its row and renglon (`aplicar_en_carga` then flags it 'revisar' when it does not match)."""
-    por_renglon = {ln.renglon: ln for ln in pdf.lineas}
-    usados = {o.renglon for o in overrides}
-    for override in overrides:
-        origen = por_renglon.get(override.renglon)
-        if origen is None:
+    existentes: "_Existentes", clave: tuple, lineas: list[VentaFueraOperacionLinea]
+) -> tuple[int, list[tuple[VentaFueraLineaOverride, str]]]:
+    """The manual fixes of the PDF lines of document `clave` (any empresa label: the identity has none) follow their
+    line onto the GBP operation (L0212-gbp-12, incident 11/12 A5): each one is re-keyed to the GBP line `_destino`
+    finds (origen 'gbp', the GBP empresa and renglon) and takes that line as its snapshot, so the list and the board
+    read it there and `aplicar_en_carga` applies it. Returns how many moved and the ones that could not, with why."""
+    del_doc = existentes.overrides.get(clave, [])
+    pendientes = [o for o in del_doc if o.origen == ORIGEN_PDF]
+    if not pendientes:
+        return 0, []
+    usados = {o.renglon for o in del_doc if o.origen == ORIGEN_GBP}
+    fuentes = {(op.empresa, ln.renglon): ln for op in existentes.pdf.get(clave, []) for ln in op.lineas}
+    llevados, sin_llevar = 0, []
+    for override in pendientes:
+        destino, motivo = _destino(override, fuentes.get((override.empresa, override.renglon)), lineas, usados)
+        if destino is None:
+            sin_llevar.append((override, motivo))
             continue
-        destino = _linea_gbp_de(origen, lineas)
-        if destino is None or (destino.renglon in usados and destino.renglon != override.renglon):
-            continue
-        usados.discard(override.renglon)
         usados.add(destino.renglon)
-        override.renglon = destino.renglon
+        override.origen, override.empresa, override.renglon = ORIGEN_GBP, EMPRESA_GBP, destino.renglon
         override.codigo, override.articulo = destino.codigo, destino.articulo
         override.cantidad, override.precio = destino.cantidad, destino.precio
+        llevados += 1
+    return llevados, sin_llevar
+
+
+def _destino(override: Any, fuente: Any, lineas: list, usados: set[int]) -> tuple[Any, Optional[str]]:
+    """The GBP line a PDF line's fix goes to (A5): the line of the same item (the fix's product, else the PDF line's);
+    with that item on several lines, the one of the fix's renglon. A PDF line with no item: the GBP line of the same
+    sold thing (`_linea_gbp_de`). `(None, reason)` when there is none (`ITEM_AUSENTE`, `ITEM_AMBIGUO`) or that line
+    already holds a fix (`LINEA_OCUPADA`). `lineas`: the GBP lines (written or planned, `LineaGbp`)."""
+    item = override.item_id if override.item_id is not None else getattr(fuente, "item_id", None)
+    if item is not None:
+        candidatas = [ln for ln in lineas if ln.item_id == item]
+        if not candidatas:
+            return None, ITEM_AUSENTE
+        if len(candidatas) > 1:
+            candidatas = [ln for ln in candidatas if ln.renglon == override.renglon]
+            if len(candidatas) != 1:
+                return None, ITEM_AMBIGUO
+        destino = candidatas[0]
+    else:
+        destino = _linea_gbp_de(fuente, lineas) if fuente is not None else None
+        if destino is None:
+            return None, ITEM_AUSENTE
+    if destino.renglon in usados:
+        return None, LINEA_OCUPADA
+    return destino, None
 
 
 def _articulo(texto: Optional[str]) -> str:
@@ -480,24 +544,27 @@ def _linea_gbp_de(
 
 @dataclass
 class _Existentes:
-    """What `aplicar` reads before its loop (no query per document): the operations of the plan's GBP documents (by
-    `ct_transaction`), the operations holding the plan's keys (by key) and the manual fixes of those keys."""
+    """What `aplicar` reads before its loop (no query per document): the GBP operations of the plan's documents (by
+    `ct_transaction`) and of the plan's identities (by identity), the PDF operations of those identities (any empresa
+    label) and the manual fixes of those identities (both origins, any label)."""
 
     por_ct: dict[int, VentaFueraOperacion]
     por_clave: dict[tuple, VentaFueraOperacion]
+    pdf: dict[tuple, list[VentaFueraOperacion]]
     overrides: dict[tuple, list[VentaFueraLineaOverride]]
 
 
-def _clave(op: VentaFueraOperacion) -> tuple:
-    return (op.tipo, op.letra, op.punto_venta, op.numero)
+def _clave(op: Any) -> tuple:
+    return clave_documento(op)
+
+
+def _documento_en(modelo: Any, claves: list[tuple]) -> Any:
+    return tuple_(modelo.tipo, modelo.letra, modelo.punto_venta, modelo.numero).in_(claves)
 
 
 def _existentes(db: Session, plan: Plan, desde: date, hasta: date) -> _Existentes:
     cts = [d.ct_transaction for d in plan.ok]
     claves = [d.clave for d in plan.ok]
-    doc = tuple_(
-        VentaFueraOperacion.tipo, VentaFueraOperacion.letra, VentaFueraOperacion.punto_venta, VentaFueraOperacion.numero
-    )
     ops = db.scalars(
         select(VentaFueraOperacion)
         .options(selectinload(VentaFueraOperacion.lineas))
@@ -505,34 +572,30 @@ def _existentes(db: Session, plan: Plan, desde: date, hasta: date) -> _Existente
             or_(
                 and_(VentaFueraOperacion.origen == ORIGEN_GBP, VentaFueraOperacion.fecha.between(desde, hasta)),
                 VentaFueraOperacion.ct_transaction.in_(cts),
-                and_(VentaFueraOperacion.empresa == EMPRESA_GBP, doc.in_(claves)),
+                _documento_en(VentaFueraOperacion, claves),
             )
         )
     ).all()
     overrides: dict[tuple, list[VentaFueraLineaOverride]] = defaultdict(list)
     if claves:
-        for o in db.scalars(
-            select(VentaFueraLineaOverride).where(
-                VentaFueraLineaOverride.empresa == EMPRESA_GBP,
-                tuple_(
-                    VentaFueraLineaOverride.tipo,
-                    VentaFueraLineaOverride.letra,
-                    VentaFueraLineaOverride.punto_venta,
-                    VentaFueraLineaOverride.numero,
-                ).in_(claves),
-            )
-        ):
-            overrides[(o.tipo, o.letra, o.punto_venta, o.numero)].append(o)
+        for o in db.scalars(select(VentaFueraLineaOverride).where(_documento_en(VentaFueraLineaOverride, claves))):
+            overrides[_clave(o)].append(o)
+    pdf: dict[tuple, list[VentaFueraOperacion]] = defaultdict(list)
+    for op in ops:
+        if op.origen == ORIGEN_PDF:
+            pdf[_clave(op)].append(op)
     return _Existentes(
         por_ct={op.ct_transaction: op for op in ops if op.ct_transaction is not None},
-        por_clave={_clave(op): op for op in ops if op.empresa == EMPRESA_GBP},
+        por_clave={_clave(op): op for op in ops if op.origen == ORIGEN_GBP},
+        pdf=pdf,
         overrides=overrides,
     )
 
 
 def tomar_pdf_habilitado(db: Session) -> bool:
-    """Whether the live load may take over PDF operations: only once the backfill `--aplicar` has stored its backup
-    (`ventas_fuera_gbp_respaldos`) and nobody restored it. Before that a PDF operation is never deleted by the load."""
+    """Whether the live load may carry the manual fixes of PDF lines to their GBP lines (`_llevar_overrides`): only
+    once the backfill `--aplicar` has stored its backup (`ventas_fuera_gbp_respaldos`, which `--restaurar` puts back)
+    and nobody restored it. A PDF operation is never deleted by the load (it stays as a control)."""
     return db.scalar(
         select(
             select(VentaFueraGbpRespaldo.id)
@@ -543,24 +606,25 @@ def tomar_pdf_habilitado(db: Session) -> bool:
 
 
 def bloquear(db: Session) -> None:
-    """The lock a PDF upload of GRUPO GAUSS takes (`ventas_fuera_pdf.carga`): the live load, the backfill and an upload
-    never write the same company's operations at once. Held until the transaction ends."""
+    """The lock a PDF upload takes (`ventas_fuera_pdf.carga`): the live load, the backfill and an upload never write
+    the same documents at once. Held until the transaction ends."""
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:clave))"), {"clave": f"ventas_fuera_pdf:{EMPRESA_GBP}"})
 
 
 def aplicar(db: Session, plan: Plan, desde: date, hasta: date, *, tomar_pdf: bool = False) -> Resultado:
     """Write `plan` (documents dated `desde`..`hasta`): create, update or remove the GBP operations. Not committed.
 
-    With `tomar_pdf` (the backfill, or the worker after a completed backfill: `tomar_pdf_habilitado`) a document whose
-    key a PDF operation holds takes it over (its manual fixes follow their line and are applied), on creation and when
-    GBP renumbers a loaded document alike. Without it the document is left out as EN_PDF and the PDF operation stays
-    untouched (a loaded document keeps its GBP operation as it was). A key another GBP operation holds (a GBP document the run does not
-    see) leaves the document out as CLAVE_DUPLICADA and both operations as they are. Any document a check leaves out
-    keeps the operation it had (its last good version).
+    A document's GBP operation coexists with its PDF one of any empresa label (incident 11/12: the PDF is a control,
+    `vigencia.cuenta_en_metricas` counts one of them); the load never deletes a PDF operation. With `tomar_pdf` (the
+    backfill, or the worker after a completed backfill: `tomar_pdf_habilitado`) the manual fixes of the PDF lines
+    follow their GBP line (`_llevar_overrides`); the ones that cannot are listed in `Resultado.overrides_sin_llevar`.
+    A key another GBP operation holds (a GBP document the run does not see) leaves the document out as CLAVE_DUPLICADA
+    and both operations as they are. Any document a check leaves out keeps the operation it had (its last good
+    version); one counted in another channel (EN_OTRO_CANAL) loses it.
 
     The write runs in a savepoint and is checked (study §8.3, `_descuadrados`) before it stays: when a written document
     does not add up, the savepoint is rolled back, the document is left out as NO_CUADRA_AGREGADO (keeping what it had)
-    and the plan is written again. So a PDF operation is only let go when its GBP one passes the check (fail closed)."""
+    and the plan is written again."""
     bloquear(db)
     for _ in range(len(plan.ok) + 1):
         punto = db.begin_nested()
@@ -585,23 +649,23 @@ def _escribir(db: Session, plan: Plan, desde: date, hasta: date, tomar_pdf: bool
     }
     escritas: dict[tuple, list[VentaFueraOperacionLinea]] = {}
     # Fail closed: an operation whose document a check left out (a key clash, it does not add up, also on a retry)
-    # keeps its last good version; only a document gone from the scope or from GBP loses it.
-    vigentes: set[int] = {d.ct_transaction for d in plan.documentos if d.estado != OK and d.ct_transaction in guardadas}
+    # keeps its last good version; only a document gone from the scope, from GBP or counted in another channel loses
+    # it.
+    vigentes: set[int] = {
+        d.ct_transaction
+        for d in plan.documentos
+        if d.estado not in (OK, EN_OTRO_CANAL) and d.ct_transaction in guardadas
+    }
     for doc in plan.ok:
         op = existentes.por_ct.get(doc.ct_transaction)
         ocupada = existentes.por_clave.get(doc.clave)
-        if ocupada is not None and ocupada is not op and ocupada.origen == ORIGEN_GBP:
+        if ocupada is not None and ocupada is not op:
             doc.estado = CLAVE_DUPLICADA
             logger.warning(
                 "ventas_fuera.gbp_vivo: ct %s has the key of ct %s: left out",
                 doc.ct_transaction,
                 ocupada.ct_transaction,
             )
-            if op is not None:
-                vigentes.add(doc.ct_transaction)
-            continue
-        if ocupada is not None and ocupada is not op and not tomar_pdf:
-            doc.estado = EN_PDF
             if op is not None:
                 vigentes.add(doc.ct_transaction)
             continue
@@ -612,12 +676,6 @@ def _escribir(db: Session, plan: Plan, desde: date, hasta: date, tomar_pdf: bool
         else:
             nueva = False
             lineas_cambiaron = _sincronizar_lineas(op, doc)
-        if ocupada is not None and ocupada is not op:  # the PDF operation of the same document: control only now
-            _llevar_overrides(existentes.overrides.get(doc.clave, []), ocupada, op.lineas)
-            db.delete(ocupada)
-            db.flush()
-            existentes.por_clave.pop(doc.clave)
-            escritas[doc.clave] = op.lineas  # the fixes it brought are applied now, not when a line changes
         if not nueva and existentes.por_clave.get(_clave(op)) is op:  # GBP may have renumbered it
             existentes.por_clave.pop(_clave(op))
         cambio_cabecera = _cabecera(op, doc)
@@ -629,12 +687,20 @@ def _escribir(db: Session, plan: Plan, desde: date, hasta: date, tomar_pdf: bool
         else:
             if lineas_cambiaron:
                 escritas[doc.clave] = op.lineas
+        if tomar_pdf:
+            llevados, sin_llevar = _llevar_overrides(existentes, doc.clave, op.lineas)
+            if llevados:
+                escritas[doc.clave] = op.lineas  # the fixes it brought are applied now, not when a line changes
+            resultado.overrides_llevados += llevados
+            resultado.overrides_sin_llevar.extend(sin_llevar)
+        if not nueva:
             if cambio_cabecera or doc.clave in escritas:
                 resultado.actualizadas += 1
             else:
                 resultado.sin_cambios += 1
         vigentes.add(doc.ct_transaction)
-    aplicar_en_carga(db, EMPRESA_GBP, escritas)
+    db.flush()  # the fixes re-keyed by `_llevar_overrides` are read back by `aplicar_en_carga`
+    aplicar_en_carga(db, EMPRESA_GBP, escritas, origen=ORIGEN_GBP)
     resultado.quitadas += _quitar(db, [op for ct, op in guardadas.items() if ct not in vigentes])
     db.flush()
     return resultado, vigentes

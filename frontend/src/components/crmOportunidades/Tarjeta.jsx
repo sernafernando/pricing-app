@@ -19,13 +19,14 @@ export default function Tarjeta({ oportunidad: o, conVendedor, hoy, ocupado, onA
     setValor(String(o.probabilidad));
   }
 
-  const confirmar = () => {
+  const confirmar = async () => {
     const n = Number(valor);
     if (valor.trim() === '' || !Number.isInteger(n) || n < 0 || n > 100) {
       setValor(String(o.probabilidad));
       return;
     }
-    if (n !== o.probabilidad) onProbabilidad(o, n);
+    // A refused save leaves the saved value as it was: show it again, not the refused one.
+    if (n !== o.probabilidad && (await onProbabilidad(o, n)) === false) setValor(String(o.probabilidad));
   };
   const vencida = o.estado === 'abierta' && o.fecha_proxima_accion && o.fecha_proxima_accion < hoy;
   const desplazamiento = transform ? { transform: `translate(${transform.x}px, ${transform.y}px)` } : undefined;

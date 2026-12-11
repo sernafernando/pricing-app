@@ -146,8 +146,13 @@ export default function OportunidadModal({ oportunidad, etapas, vendedores, onCe
 
   const opcionesEtapa = nueva || activas.some((e) => e.id === oportunidad.etapa_id) ? activas : [...activas, etapas.find((e) => e.id === oportunidad.etapa_id)].filter(Boolean);
   const etapaElegida = etapas.find((e) => String(e.id) === form.etapa_id);
-  const sinQuien = nueva && (tipo === 'cliente' ? !clienteElegido : !form.empresa.trim());
-  const incompleta = !form.segmento || form.monto_estimado.trim() === '' || !form.etapa_id || sinQuien;
+  // A new one needs its customer or company; an edited prospect keeps its company, and its probability (empty only
+  // on a new one, where it takes the stage's).
+  const sinQuien = nueva
+    ? (tipo === 'cliente' ? !clienteElegido : !form.empresa.trim())
+    : oportunidad.cust_id == null && !form.empresa.trim();
+  const sinProbabilidad = !nueva && form.probabilidad.trim() === '';
+  const incompleta = !form.segmento || form.monto_estimado.trim() === '' || !form.etapa_id || sinQuien || sinProbabilidad;
   // The seller in charge (crm.ver_equipo only): empty = yourself on a new one; the current one is always offered.
   const opcionesVendedor =
     vendedores && oportunidad && !vendedores.some((v) => v.usuario_id === oportunidad.usuario_id)
@@ -274,8 +279,8 @@ export default function OportunidadModal({ oportunidad, etapas, vendedores, onCe
               <>
                 <h3 className={styles.subtitulo}>Historial</h3>
                 <ul className={styles.historial} aria-label="Historial">
-                  {detalle.historial.map((c) => (
-                    <li key={c.creado_at}>
+                  {detalle.historial.map((c, i) => (
+                    <li key={`${c.creado_at}-${i}`}>
                       <span>{fecha(c.creado_at)}</span> {c.etapa} · {c.probabilidad}% · {pesos(c.monto_estimado)}
                       {c.proxima_accion && ` · ${c.proxima_accion}`}
                       {c.fecha_proxima_accion && ` (${fecha(c.fecha_proxima_accion)})`}

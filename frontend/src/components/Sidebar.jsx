@@ -197,7 +197,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'Oportunidades', path: '/crm/oportunidades', permiso: 'crm.oportunidades', badge: 'Nuevo' },
         { label: 'Métricas del pipeline', path: '/crm/pipeline/metricas', permiso: 'crm.oportunidades', badge: 'Nuevo' },
         { label: 'Etapas del pipeline', path: '/crm/etapas', permiso: 'crm.configurar_etapas', badge: 'Nuevo' },
-        { label: 'Calendario', path: '/calendario', permiso: 'odoo.calendario_tareas', badge: 'Nuevo' },
+        { label: 'Calendario', path: '/calendario', badge: 'Nuevo' },
         { label: 'Estado de WhatsApp', path: '/whatsapp/estado', permiso: 'whatsapp.config', badge: 'Nuevo' },
         { label: 'Mi día', path: '/crm/mi-dia', permiso: 'crm.cargar_actividad', badge: 'Nuevo' },
         { label: 'Actividad del equipo', path: '/crm/equipo', permiso: 'crm.ver_equipo', badge: 'Nuevo' },
@@ -214,7 +214,6 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       items: [
         { label: 'Traza', path: '/traza', permiso: 'traza.ver' },
         { label: 'Seguimiento Envíos', path: '/seguimiento-envios', permiso: 'seguimiento_envios.ver' },
-        { label: 'Cumpleaños', path: '/cumpleanos' },
         { label: 'Mis pendientes', path: '/inicio', badge: 'Nuevo' },
       ],
     },

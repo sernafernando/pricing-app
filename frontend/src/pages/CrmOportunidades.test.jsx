@@ -172,6 +172,17 @@ describe('CrmOportunidades — board', () => {
     expect(api.put).not.toHaveBeenCalled();
     expect(campo).toHaveValue(40);
   });
+
+  it('a refused probability goes back to the saved one and says why', async () => {
+    api.put.mockRejectedValueOnce(falla(422, 'Probabilidad inválida'));
+    const user = userEvent.setup();
+    pagina();
+    const campo = within(await tarjeta('Estudio Ficticio SA')).getByRole('spinbutton', { name: 'Probabilidad de Estudio Ficticio SA' });
+    await user.clear(campo);
+    await user.type(campo, '65{enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Probabilidad inválida');
+    await waitFor(() => expect(campo).toHaveValue(40));
+  });
 });
 
 describe('CrmOportunidades — totals and sellers', () => {
@@ -182,6 +193,34 @@ describe('CrmOportunidades — totals and sellers', () => {
     const filas = within(totales).getAllByRole('row').slice(1).map((r) => r.textContent);
     // Carla: 400.000 + 50.000 + 20.000 (the won one is out); Beto: 1.400.000.
     expect(filas).toEqual(['Beto Sosa1$ 1.400.000', 'Carla Méndez3$ 470.000', 'Total4$ 1.870.000']);
+  });
+
+  it('two sellers with the same name get a row each', async () => {
+    perms.granted = ['crm.oportunidades', 'crm.ver_equipo'];
+    const mismos = [op(), op({ id: 8, usuario_id: 9, empresa: 'Otro Estudio SA', monto_ponderado: 100000 })];
+    const base = api.get.getMockImplementation();
+    api.get.mockImplementation((url, config) => (url === '/crm/oportunidades' ? Promise.resolve({ data: { items: mismos } }) : base(url, config)));
+    pagina();
+    const totales = await screen.findByRole('table', { name: 'Ponderado por vendedor' });
+    const filas = within(totales).getAllByRole('row').slice(1).map((r) => r.textContent);
+    expect(filas).toEqual(['Carla Méndez1$ 400.000', 'Carla Méndez1$ 100.000', 'Total2$ 500.000']);
+  });
+
+  it('a new one outside the chosen seller is saved but not put on the board', async () => {
+    perms.granted = ['crm.oportunidades', 'crm.ver_equipo'];
+    api.post.mockResolvedValueOnce({ status: 201, data: { ...op({ id: 9, empresa: 'Fuera Del Filtro SA', etapa_id: 1, etapa: 'Contacto' }), historial: [] } });
+    const user = userEvent.setup();
+    pagina();
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Vendedor' }), '7');
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith('/crm/oportunidades', { params: { usuario_id: 7 } }));
+    await user.click(screen.getByRole('button', { name: 'Nueva oportunidad' }));
+    const modal = (await screen.findByRole('heading', { name: 'Nueva oportunidad' })).closest('.modal-tesla');
+    await user.type(within(modal).getByLabelText('Empresa'), 'Fuera Del Filtro SA');
+    await user.selectOptions(within(modal).getByLabelText('Segmento'), 'CF');
+    await user.type(within(modal).getByLabelText('Monto estimado'), '250000');
+    await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Oportunidad cargada');
+    expect(screen.queryByRole('article', { name: 'Fuera Del Filtro SA' })).toBeNull();
   });
 
   it('with crm.ver_equipo the board can show one seller, any of /crm/vendedores', async () => {
@@ -312,5 +351,21 @@ describe('CrmOportunidades — load and edit', () => {
     await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/oportunidades/1', { monto_estimado: 1200000 }));
     expect(await tarjeta('Estudio Ficticio SA')).toHaveTextContent('Ponderado $ 480.000');
+  });
+
+  it('editing one, an emptied company or probability cannot be saved', async () => {
+    const user = userEvent.setup();
+    pagina();
+    await user.click(within(await tarjeta('Estudio Ficticio SA')).getByRole('button', { name: 'Abrir Estudio Ficticio SA' }));
+    const modal = (await screen.findByRole('heading', { name: 'Estudio Ficticio SA' })).closest('.modal-tesla');
+    const guardarBoton = within(modal).getByRole('button', { name: 'Guardar' });
+    const empresa = within(modal).getByLabelText('Empresa');
+    await user.clear(empresa);
+    expect(guardarBoton).toBeDisabled();
+    await user.type(empresa, 'Estudio Ficticio SA');
+    const probabilidad = within(modal).getByLabelText('Probabilidad (%)');
+    await user.clear(probabilidad);
+    expect(guardarBoton).toBeDisabled();
+    expect(api.put).not.toHaveBeenCalled();
   });
 });

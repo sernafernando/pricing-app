@@ -65,9 +65,14 @@ class TestPermission:
         assert response.status_code == 403
         assert GANANCIA in response.json()["error"]["message"]
 
-    def test_the_only_writes_are_the_brand_contributions(self) -> None:
+    def test_the_only_writes_are_the_brand_contributions_and_the_coupon_picks(self) -> None:
+        """ml-coupon-campaigns S8 adds the manual pick of a coupon line's campaign, under the same aportes permission."""
         writes = {route.path for route in ml_ads.router.routes if getattr(route, "methods", set()) - {"GET", "HEAD"}}
-        assert writes == {"/ml-ads/contributions", "/ml-ads/contributions/{contribution_id}"}
+        assert writes == {
+            "/ml-ads/contributions",
+            "/ml-ads/contributions/{contribution_id}",
+            "/ml-ads/cupones/asignaciones",
+        }
 
 
 class TestValidation:

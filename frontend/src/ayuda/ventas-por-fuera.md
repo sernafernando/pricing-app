@@ -6,9 +6,11 @@ Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (v
 
 ## Para qué sirve
 
-Muestra las ventas hechas por fuera de Mercado Libre. Desde el **1 de octubre de 2026** llegan solas desde GBP: se actualizan cada 5 minutos, sin subir nada. Las ventas anteriores a esa fecha salen de los reportes PDF de GBP que se subieron.
+Muestra las ventas hechas por fuera de Mercado Libre. Las ventas desde el **1 de octubre de 2026** pasan a salir de GBP cuando se activa la carga desde GBP: desde ese momento llegan solas, se actualizan cada 5 minutos y no hace falta subir nada. Hasta que se activa, y para las fechas anteriores, salen de los reportes PDF de GBP que se subieron. El cambio es de una sola vez: no hay un período en que las métricas queden vacías.
 
-Las ventas de VENDEDOR TN (son de Tienda Nube) y las series de Mercado Libre no son ventas por fuera y no se cuentan acá.
+Las ventas de VENDEDOR TN (son de Tienda Nube) no son ventas por fuera y no se cuentan acá. Una factura de las series de Mercado Libre (129 a 132) que ya cuenta en las métricas de Mercado Libre tampoco; si Mercado Libre no la cuenta, es una venta por fuera y se cuenta acá. Ningún comprobante cuenta en dos canales.
+
+Un comprobante es uno solo aunque aparezca con distinta empresa: se identifica por tipo, letra, punto de venta y número. El vendedor se muestra con su nombre de GBP, así que el mismo vendedor no aparece dos veces con nombres cortados distintos.
 
 Las ventas por fuera se ven en la misma pantalla que las de Mercado Libre: **Métricas**, con el selector **Canal** en **Por fuera**. Ahí se ven las unidades, lo facturado, el Total Gauss y el markup por producto, con los mismos filtros, columnas y exportación que Métricas ML. Está explicado en la ayuda de **Métricas ML**.
 
@@ -16,7 +18,7 @@ Las ventas por fuera se ven en la misma pantalla que las de Mercado Libre: **Mé
 
 1. Entrá a **Reportes → Métricas** y elegí el canal **Por fuera** (si solo tenés acceso a ventas por fuera, ya abre ahí).
 2. Elegí el período, la **Empresa** y el **Vendedor**.
-3. Con **Costo por fuera** elegís el costo del markup y del Total Gauss: **Costo D** (el de siempre: Precio Costo × 1,065) o **Costo** (el Precio Costo sin el 6,5%).
+3. Con **Costo por fuera** elegís el costo del markup y del Total Gauss: **Costo D** (Precio Costo × (1 + Costo D %), con el **Costo D %** vigente a la fecha del comprobante, que se carga con fecha en **Admin → Constantes Pricing**; si no hay otro cargado, 6,5%) o **Costo** (el Precio Costo sin el Costo D).
 4. Las ventas desde el 1/10/2026 aparecen solas. **Subir PDF de ventas** (ver abajo) queda para fechas anteriores y para controlar.
 
 Si tenés acceso a Métricas ML también podés pasar a **ML** o a **Todo** (las dos ventas sumadas, cada una con su regla). Si solo tenés acceso a ventas por fuera, la pantalla queda en **Por fuera**.
@@ -28,7 +30,7 @@ El Precio Costo de cada línea sale del **costo SI** del producto en el día de 
 - Cuando cambia el costo SI de un producto (por ejemplo, entra una compra con fecha anterior), el Precio Costo de sus ventas desde esa fecha se recalcula solo. Las líneas con costo manual no se tocan.
 - **Combos**: si el comprobante trae el combo y también **todos** sus componentes, el combo va con costo 0 y el costo lo llevan los componentes. Si trae el combo con solo algunos componentes, el combo se costea entero. Esa línea del combo (el PDF la trae en $0 arriba de sus componentes) tampoco cuenta como venta: no suma unidades en Métricas ni en los totales de Operaciones, ni entra en offsets, sell in o sell out, también en una nota de crédito. Sigue apareciendo dentro de su comprobante en Operaciones.
 
-- El "Precio Costo" que trae el PDF ya no se usa como costo: ya venía con un recargo y, con el × 1,065 encima, el margen quedaba más bajo de lo real. Se guarda solo como referencia.
+- El "Precio Costo" que trae el PDF ya no se usa como costo: ya venía con un recargo y, con el Costo D encima, el margen quedaba más bajo de lo real. Se guarda solo como referencia.
 - Una línea sin producto, o con un producto sin costo, queda sin costo y fuera del markup, como en la pantalla anterior. Para darle costo, corregila (ver abajo).
 - **Descuento pago tienda nube** (los ítems 3551, 3540 y 3551-10 de GBP) y **Descuento cupón tienda nube** no son productos: no tienen costo y lo que hacen es bajar el valor de la factura. Su línea se ve **sin costo**, su precio (negativo) resta en la venta y en el Total Gauss del comprobante, y no resta unidades.
 - **Envío tienda nube** y **Gastos de Envío** cuestan lo que cobra el transporte por ese envío: el costo real (etiqueta Flex o cargo EnvioPack) o un estimado por envíos anteriores al mismo código postal, cordón o localidad. Ese costo va en una sola línea por comprobante (Envío tienda nube si están las dos) y **no lleva el 6,5% del Costo D**, porque no es mercadería. En la lista, la marca de envío del comprobante y, en el detalle, el tooltip del costo de esa línea dicen si es real, estimado, desconocido o cargado a mano. Si todavía no se sabe, la línea queda sin costo y no entra en el Total Gauss. Cuando aparece el costo real de un envío estimado, se actualiza al recalcular los costos de envío; si un día no se encuentra el costo, queda el que ya tenía. Un costo cargado a mano en cualquier línea de envío es el de todo el envío: no se toca, y las otras líneas de envío del comprobante quedan en 0.
@@ -52,7 +54,9 @@ El Precio Costo de cada línea sale del **costo SI** del producto en el día de 
 
 El último PDF manda: lo que ya estaba cargado de esa empresa, de esos vendedores y en ese rango de fechas se reemplaza por lo del PDF nuevo. Así, un comprobante anulado en GBP también desaparece. Se puede subir todos los días sin que nada se duplique.
 
-Desde el 1/10/2026 el PDF solo sirve de control: las ventas de esas fechas llegan de GBP y el PDF no las crea ni las reemplaza. El resultado de la carga avisa cuántos comprobantes del PDF ya llegan en vivo desde GBP.
+Una vez activada la carga desde GBP, el PDF de esas fechas solo sirve de control: las métricas las toman de GBP. El PDF se guarda igual (no se borra) y se compara con GBP: el resultado de la carga muestra el **Control GBP de la carga**, con los comprobantes que **faltan** en el PDF (están en GBP), los que **sobran** (están en el PDF pero GBP no los cuenta, con el motivo: por ejemplo, vendedor excluido o borrado en GBP) y los que **difieren** (fecha, cliente, vendedor, líneas, unidades, neto o total; no cuenta como diferencia el redondeo ni el recargo de los cheques).
+
+Si el encabezado del PDF dice otra empresa que la que ya tienen esas facturas, antes de importar aparece el aviso "Este PDF dice <empresa> pero sus facturas ya son de <empresa>" y elegís con qué empresa se guarda. Viene elegida la que ya tenían.
 
 El resultado muestra la empresa, los vendedores, el rango, los comprobantes por tipo, las líneas y unidades, el total, qué se reemplazó, las líneas sin producto y el control con el resumen: si coinciden los comprobantes y los totales, y por qué no (por ejemplo, el recargo de los cheques). Si falta subir el resumen o la detallada de un vendedor y período, lo avisa.
 
@@ -101,7 +105,7 @@ En cada línea sin producto se ve también su causa.
 
 Con el permiso ventas_fuera.subir_pdf, cada línea tiene sus botones:
 
-- **Costo**: abre la misma ventana de costo de la pantalla anterior (pesos o dólares con el tipo de cambio y la opción de armar el costo sumando productos del ERP). El **Markup Costo (%)** arranca en 0 y es opcional hasta que gerencia decida cómo se sobrescribe el costo: si lo cargás, se suma al costo. Lo que guardás pasa a ser el Precio Costo de la línea y el listado le suma el Costo D (× 1,065) encima. Debajo del campo ves en vivo "Se guarda … · Costo D …". En una línea de envío de Tienda Nube no hay Costo D: se ve solo "Se guarda …". Si después quitás esa corrección, la línea vuelve al costo del transporte.
+- **Costo**: abre la misma ventana de costo de la pantalla anterior (pesos o dólares con el tipo de cambio y la opción de armar el costo sumando productos del ERP). El **Markup Costo (%)** arranca en 0 y es opcional hasta que gerencia decida cómo se sobrescribe el costo: si lo cargás, se suma al costo. Lo que guardás pasa a ser el Precio Costo de la línea y el listado le suma el Costo D encima (el % vigente a la fecha del comprobante, de **Admin → Constantes Pricing**; la ventana muestra el factor, por ejemplo × 1,065). Debajo del campo ves en vivo "Se guarda … · Costo D …". En una línea de envío de Tienda Nube no hay Costo D: se ve solo "Se guarda …". Si después quitás esa corrección, la línea vuelve al costo del transporte.
 - **Costo en dólares**: al elegir USD, el **Tipo de Cambio** se completa solo con el dólar BNA venta de la **fecha de la factura** (el mismo de la app). Si ese día no hay dólar cargado, usa el del día anterior más cercano y lo avisa; si no hay ninguno, el campo queda vacío y tenés que cargarlo a mano (no se puede guardar sin tipo de cambio). Siempre lo podés cambiar antes de guardar. Debajo ves el **TC actual** como referencia. Esto vale también en la pantalla anterior.
 - **Producto**: buscá el producto real y tocá **Asignar**. Si la línea no tiene costo manual, toma el costo SI de ese producto. Con **Recordar para próximas cargas** tildado, las próximas cargas con el mismo código (o el mismo artículo, si no tiene código) toman ese producto solas.
 - **Quitar corrección**: la línea vuelve al producto que encuentra el sistema y al costo SI de ese producto.
@@ -117,6 +121,8 @@ Las correcciones se guardan aparte de lo que trae el PDF. Si volvés a subir un 
 
 - Si la línea es la misma (mismo comprobante, renglón, artículo, cantidad y precio), la corrección se vuelve a aplicar sola.
 - Si la línea cambió, la corrección se guarda pero no se aplica, y la línea queda marcada **Revisar**. Revisala y tocá **Confirmar** para aplicarla, o **Quitar corrección**.
+
+Al activarse la carga desde GBP, un costo cargado a mano en una línea del PDF pasa a la línea de GBP del mismo comprobante y el mismo producto. Si el producto está en varias líneas del comprobante GBP, se usa el mismo renglón. Si no se puede (el comprobante no está en GBP, o el producto no está o es ambiguo), la corrección queda guardada en el PDF y se informa.
 
 ## Cargas de PDF
 

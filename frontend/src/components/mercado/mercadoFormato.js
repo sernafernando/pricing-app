@@ -75,3 +75,33 @@ export function mensajeDeError(error) {
   const data = error?.response?.data;
   return texto(data?.error?.message) || texto(data?.detail) || null;
 }
+
+const PORCENTAJE = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
+
+/** A growth as a fraction (0.12) → "+12 %", "−4 %" (true minus sign), "—" when unknown. */
+export function crecimiento(fraccion) {
+  if (fraccion === null || fraccion === undefined) return '—';
+  const valor = PORCENTAJE.format(Math.abs(fraccion * 100));
+  if (fraccion > 0) return `+${valor} %`;
+  return fraccion < 0 ? `−${valor} %` : `${valor} %`;
+}
+
+/** A share as a fraction (0.054) → "5,4 %". */
+export const participacion = (fraccion) => (fraccion === null || fraccion === undefined ? '—' : `${PORCENTAJE.format(fraccion * 100)} %`);
+
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+/** "2026-11" → "noviembre de 2026". */
+export function mesLargo(mes) {
+  const [anio, m] = (mes || '').split('-').map(Number);
+  return anio && m ? `${MESES[m - 1]} de ${anio}` : mes || '';
+}
+
+/** The `n` months up to `mes` (included), newest first: "2026-11", "2026-10", … */
+export function mesesHasta(mes, n) {
+  const [anio, m] = mes.split('-').map(Number);
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(anio, m - 1 - i, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
+}

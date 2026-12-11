@@ -25,7 +25,7 @@ One SQL piece for the four raw queries that used to carry their own list-cost LA
 - `avisar_combos_parciales(db, filas, origen)`: logs a combo sold with only part of its breakdown (group id =
   `ct_transaction`), never silently costed twice.
 
-Costo D (x 1.065) stays on top in each query, as before: only the base changed.
+Costo D (the dated factor, app.services.costo_d) stays on top in each query, as before: only the base changed.
 """
 
 from __future__ import annotations
