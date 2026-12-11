@@ -7,7 +7,7 @@ Odoo is a fake JSON-RPC transport that records every call. Every name, date and 
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterator, Optional
 
 import httpx
@@ -22,6 +22,7 @@ UID_SISTEMA = 77
 KEY_SISTEMA = "odookey-SYS-00000000000000000000000000000000"
 ETIQUETA = 5
 HOY = date(2026, 12, 10)
+BA = timezone(timedelta(hours=-3))
 
 
 class FakeOdoo:
@@ -270,6 +271,19 @@ def test_orphans_left_by_an_earlier_run_are_removed(db, odoo: FakeOdoo) -> None:
     assert odoo.de("calendar.event", "unlink")[0][4] == [list(range(901, 910))]
 
 
+def test_the_sync_only_reads_and_deletes_the_system_users_tagged_events(db, odoo: FakeOdoo) -> None:
+    """Invariant (config.ODOO_SISTEMA_UID): the system operator organizes only birthdays, and the sync touches nothing
+    of it that lacks the "Cumpleaños" tag."""
+    odoo.huerfanos = [{"id": 901}]
+    cumpleanos.reconciliar(db, HOY)
+
+    lecturas = odoo.de("calendar.event", "search_read")
+    assert lecturas
+    for _uid, _key, _m, _met, args, _kw in lecturas:
+        assert ["user_id", "=", UID_SISTEMA] in args[0]
+        assert ["categ_ids", "in", [ETIQUETA]] in args[0]
+
+
 def test_a_good_series_is_left_alone(db, odoo: FakeOdoo) -> None:
     ana = _empleado(db, "Ana", "Demo", date(1990, 3, 15))
     odoo.resultados[("calendar.event", "search_read")] = _serie(
@@ -297,3 +311,37 @@ def test_without_the_tag_in_odoo_nothing_is_written(db, odoo: FakeOdoo) -> None:
 
 def test_the_system_key_never_shows_in_the_identity_repr(odoo: FakeOdoo) -> None:
     assert KEY_SISTEMA not in repr(cumpleanos.identidad_sistema())
+
+
+def test_the_listing_reads_only_the_system_users_tagged_events_as_read_only_rows(odoo: FakeOdoo) -> None:
+    odoo.resultados[("calendar.event", "search_read")] = [
+        {
+            "id": 900,
+            "name": "Cumpleaños: Ana Demo",
+            "start": "2026-12-10 08:00:00",
+            "stop": "2026-12-10 18:00:00",
+            "allday": True,
+        },
+    ]
+    filas = cumpleanos.listar(datetime(2026, 12, 1, tzinfo=BA), datetime(2026, 12, 8, tzinfo=BA))
+    (_uid, _key, _m, _met, args, kwargs) = odoo.de("calendar.event", "search_read")[0]
+    assert args[0] == [
+        ["user_id", "=", UID_SISTEMA],
+        ["categ_ids", "in", [ETIQUETA]],
+        ["start", "<", "2026-12-08 03:00:00"],
+        ["stop", ">", "2026-12-01 03:00:00"],
+    ]
+    assert kwargs["fields"] == ["name", "start", "stop", "allday"]
+    assert [
+        f.model_dump(include={"id", "nombre", "todo_el_dia", "puede_editar", "puede_borrar", "organizador"})
+        for f in filas
+    ] == [
+        {
+            "id": 900,
+            "nombre": "Cumpleaños: Ana Demo",
+            "todo_el_dia": True,
+            "puede_editar": False,
+            "puede_borrar": False,
+            "organizador": None,
+        }
+    ]

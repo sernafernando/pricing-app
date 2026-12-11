@@ -580,7 +580,6 @@ export const rrhhAPI = {
   actualizarTipoDocumento: (id, data) => api.put(`/rrhh/tipos-documento/${id}`, data),
 
   // Cumpleaños
-  listarCumpleanosMes: (params) => api.get('/rrhh/cumpleanos', { params }),
   cumpleanosHoy: () => api.get('/rrhh/cumpleanos/hoy'),
 
   // Geocodificación empleado
@@ -1138,6 +1137,9 @@ export const nubimetricsAPI = {
   mercado: (params, config) => api.get('/nubimetrics/mercado', { params, ...config }),
   estado: (config) => api.get('/nubimetrics/estado', config),
   guardarEstado: (body) => api.put('/nubimetrics/estado', body),
+  // Categorías (PR5, handoffs/nubimetrics-categorias-contrato.md): `id` is the explorer path, MLA1648-MLA1700-MLA430901.
+  categorias: (params) => api.get('/nubimetrics/categorias', { params }),
+  ranking: (id, params) => api.get(`/nubimetrics/categorias/${id}/ranking`, { params }),
 };
 
 export default api;

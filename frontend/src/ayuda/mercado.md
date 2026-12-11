@@ -18,7 +18,7 @@ Las cifras de la competencia son **estimaciones de Nubimetrics**: por eso todo d
 
 ## Cómo se usa
 
-1. Abrir **Reportes → Mercado**. También se llega desde la pestaña **Mercado** de la ficha de un producto (ABM de productos o el panel de Publicaciones ML), con **Ver en Mercado**: la búsqueda viene cargada y se busca al tocar **Buscar**.
+1. Abrir **Reportes → Mercado**, pestaña **Por producto**. También se llega desde la pestaña **Mercado** de la ficha de un producto (ABM de productos o el panel de Publicaciones ML), con **Ver en Mercado**: la búsqueda viene cargada y se busca al tocar **Buscar**.
 2. Escribir palabras del **título** (por ejemplo `hex s`) y, mejor, la **marca** (`Mikrotik`). Sin marca, la búsqueda trae de todo.
 3. Si se conoce, poner la **categoría** de MercadoLibre (un código como `MLA430901`).
 4. Tocar **Buscar**. Se ven dos tablas:
@@ -29,6 +29,22 @@ Las cifras de la competencia son **estimaciones de Nubimetrics**: por eso todo d
 7. **Actualizar** vuelve a pedir los datos a Nubimetrics, solo si los que hay tienen más de una hora.
 
 Una búsqueda ya hecha se guarda 3 días: repetirla no gasta consultas.
+
+## Por categoría
+
+La pestaña **Por categoría** muestra qué es lo que más vende dentro de una categoría de MercadoLibre.
+
+1. Escribir parte del nombre de la categoría (por ejemplo `router`) y tocar **Buscar**. Aparecen las categorías que coinciden, con su ruta (por ejemplo **Computación > Conectividad y Redes > Routers**). Para cada una se ven las unidades por mes y el ticket promedio (promedio de los últimos 12 meses cerrados), los vendedores y el crecimiento interanual y en el año.
+2. Tocar **Ver** en una categoría. Se ve su **ranking**: los 100 que más venden en el último mes cerrado, con unidades por mes, facturación, crecimiento contra el mes anterior, vendedores, publicaciones y participación. La columna **Puesto** muestra si subió, bajó o se mantuvo en el ranking: es el puesto, no el crecimiento de las ventas.
+3. Arriba del ranking se elige:
+   - **Ranking de**: **Catálogo** (productos de catálogo), **Publicaciones**, **Marcas**, **Vendedores** o **Tiendas oficiales**.
+   - **Ordenado por**: **Unidades** o **Facturación**.
+   - **Mes**: el último mes cerrado o uno de los 11 anteriores. Si Nubimetrics no tiene ese mes, muestra el anterior y lo aclara.
+4. **Otra categoría** vuelve a la lista. **Actualizar** pide el ranking de nuevo a Nubimetrics aunque ya esté guardado; gasta consultas del cupo.
+
+El ranking solo trae el nombre de cada producto, así que no marca cuáles vendemos. Para eso está la pestaña **Por producto**. Nubimetrics no da el pronóstico ni el tamaño de la categoría para nuestra cuenta, por eso no aparecen.
+
+Cada consulta nueva a Nubimetrics gasta 3 pedidos del cupo del día y una de tus búsquedas nuevas por hora. Una categoría o un ranking ya consultados se guardan (la lista de categorías 7 días; el ranking hasta el 3 del mes siguiente, como mucho 7 días) y repetirlos no gasta nada.
 
 ## Sin datos de mercado
 
