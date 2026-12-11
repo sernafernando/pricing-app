@@ -34,6 +34,12 @@ The module only stores the field. It does not restrict Odoo: no `write`/`unlink`
 
 **Upgrade:** version 18.0.1.1.0 adds a field, and the Pricing backend's calendar reads it. Run `-u pricing_bridge_links` before deploying that backend.
 
+## Birthday tag
+
+Version 18.0.1.2.0 ships one `calendar.event.type`, "Cumpleaños" (xml id `pricing_bridge_links.calendar_event_type_cumpleanos`, `noupdate`). The Pricing system user tags with it the birthday events it keeps in sync from the employee files. These events are all day, public, free (they block nobody's availability) and have no attendees. Odoo shows them in its own calendar to every internal user, and Odoo's native tag filter hides them. This is data only: nothing in Odoo's behaviour changes.
+
+**Upgrade:** run `-u pricing_bridge_links` before deploying the Pricing backend that syncs birthdays.
+
 ## Install
 
 Install only after the owner's OK, and in homologación first.

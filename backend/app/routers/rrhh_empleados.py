@@ -36,10 +36,14 @@ from app.models.rrhh_schema_legajo import RRHHSchemaLegajo
 from app.models.rrhh_tipo_documento import RRHHTipoDocumento
 from app.models.usuario import Usuario
 from app.services.odoo import sync as odoo_sync
+from app.services.odoo import cumpleanos as odoo_cumpleanos
 from app.services.permisos_service import PermisosService
 from app.services.whatsapp.derivar import normalizar_whatsapp
 
 router = APIRouter(prefix="/rrhh", tags=["rrhh"])
+
+# The fields a birthday event in Odoo depends on (L-cumple): changing any wakes the `odoo.cumpleanos` sync.
+CAMPOS_CUMPLEANOS = {"nombre", "apellido", "fecha_nacimiento", "estado", "activo"}
 
 
 # ──────────────────────────────────────────────
@@ -896,6 +900,7 @@ def crear_empleado(
 
     # Registrar en historial
     _registrar_cambio(db, empleado.id, "alta", None, "Empleado creado", current_user.id)
+    odoo_cumpleanos.notificar(db)
 
     db.commit()
     db.refresh(empleado)
@@ -1019,6 +1024,9 @@ def actualizar_empleado(
         setattr(empleado, campo, valor)
 
     empleado.updated_at = datetime.now(UTC)
+    # The request row is written in the same transaction, so a refused save also drops it.
+    if CAMPOS_CUMPLEANOS & update_data.keys():
+        odoo_cumpleanos.notificar(db)
     try:
         db.commit()
     except IntegrityError as error:
@@ -1052,6 +1060,7 @@ def eliminar_empleado(
     empleado.activo = False
     empleado.updated_at = datetime.now(UTC)
     _registrar_cambio(db, empleado.id, "activo", "True", "False", current_user.id)
+    odoo_cumpleanos.notificar(db)
     db.commit()
 
 
