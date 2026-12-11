@@ -4,6 +4,8 @@ import { usePermisos } from '../contexts/PermisosContext';
 import { marcasPmAPI } from '../services/api';
 import { useMenuPersonalStore } from '../store/menuPersonalStore';
 import SidebarSection from './SidebarSection';
+import MenuBuscador from './MenuBuscador';
+import MENU_CLAVES from '../registry/menuClaves';
 import { Package, ClipboardList, BarChart3, Settings, PanelLeftClose, PanelLeft, ChevronsDown, ChevronsUp, X, Search, Headset, Truck, Users, Ticket, FileText, Building2, Wallet, HelpCircle, Pencil } from 'lucide-react';
 import styles from './Sidebar.module.css';
 
@@ -41,6 +43,10 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
   
   // Estado para expandir/colapsar todos los menús
   const [expandAll, setExpandAll] = useState(false);
+
+  // Menu search: while there is text the results replace the sections; collapsed, the search opens as a palette.
+  const [buscando, setBuscando] = useState(false);
+  const [paletaAbierta, setPaletaAbierta] = useState(false);
   
   const { tienePermiso, tieneAlgunPermiso } = usePermisos();
   const location = useLocation();
@@ -353,6 +359,12 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
   const ocultosSet = new Set(ocultos);
   const enMenu = (item) => esVisible(item) && (editando || !ocultosSet.has(item.path));
 
+  // What the search may find: exactly the entries the sidebar shows (permissions and personal menu applied).
+  const seccionesVisibles = menuSections
+    .map((section) => ({ ...section, items: section.items.filter(enMenu) }))
+    .filter((section) => section.items.length > 0);
+  const cerrarPaleta = () => setPaletaAbierta(false);
+
   const currentPath = rutaActiva(
     menuSections.flatMap((section) => section.items.filter(enMenu).map((item) => item.path)),
     location,
@@ -398,8 +410,30 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         </button>
       )}
 
+      {/* Menu search: a box when the sidebar is open, a button that opens the palette when it is collapsed */}
+      {!editando && (isExpanded ? (
+        <div className={styles.buscador}>
+          <MenuBuscador
+            secciones={seccionesVisibles}
+            claves={MENU_CLAVES}
+            onBuscando={setBuscando}
+            onIr={onMobileClose}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className={styles.buscarBtn}
+          onClick={() => setPaletaAbierta(true)}
+          aria-label="Buscar en el menú"
+          title="Buscar en el menú"
+        >
+          <Search size={18} aria-hidden="true" />
+        </button>
+      ))}
+
       {/* Navigation */}
-      <nav className={styles.nav}>
+      <nav className={styles.nav} hidden={buscando && isExpanded && !editando}>
         {menuSections.map((section) => {
           // Filtrar ítems con permisos
           const visibleItems = section.items.filter(enMenu);
@@ -480,6 +514,26 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         <PanelLeftClose size={20} />
       </button>
     </aside>
+
+      {paletaAbierta && (
+        <div className={styles.paletaFondo} onMouseDown={cerrarPaleta}>
+          <div
+            className={styles.paleta}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Buscar en el menú"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <MenuBuscador
+              secciones={seccionesVisibles}
+              claves={MENU_CLAVES}
+              onIr={cerrarPaleta}
+              onCerrar={cerrarPaleta}
+              autoFocus
+            />
+          </div>
+        </div>
+      )}
     </>
   );
 }
