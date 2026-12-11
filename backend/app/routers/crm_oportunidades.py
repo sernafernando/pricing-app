@@ -335,7 +335,7 @@ def listar_vendedores(
 # --- opportunities ----------------------------------------------------------------------------------------------
 
 
-# shortcut: no limit/offset yet; one seller's pipeline is tens of rows and the MCP tool trims with fit(). Add paging
+# ponytail: no limit/offset yet; one seller's pipeline is tens of rows and the MCP tool trims with fit(). Add paging
 # when ver_equipo pipelines grow past a few hundred rows.
 @router.get("/oportunidades", response_model=OportunidadesOut)
 def listar_oportunidades(
@@ -367,6 +367,9 @@ def crear_oportunidad(
     db: Session = Depends(get_db),
 ) -> OportunidadDetalleOut:
     equipo = _equipo(db, usuario)
+    if not equipo and datos.usuario_id not in (None, usuario.id):
+        # Before any chat check: a 422-or-403 by whether the other seller reads the chat would say who reads which.
+        raise HTTPException(status_code=403, detail=f"Permiso requerido: {PERMISO_EQUIPO}")
     chat_id = datos.whatsapp_chat_id
     if chat_id is not None:
         # Whoever links it and the seller who will work it must both read the chat (piconf pre-review N1). A seller
