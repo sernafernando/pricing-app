@@ -90,6 +90,16 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 
 De cada uno se ve el precio de lista ML, el stock, las publicaciones nombradas y cuántos mensajes lo mencionaron. Al tocar el nombre se abre el producto en **Publicaciones ML**, con su ficha. Si el chat no nombra ningún producto, la sección no aparece. Los mensajes eliminados no cuentan.
 
+## Chats familiares
+
+En la línea de un vendedor, los chats personales (familia, amigos) se marcan como **familiares**: esos chats los ve **solo el dueño de la línea**. Los administradores, quien lee todas las líneas y quien cubre al vendedor por vacaciones no los ven en la bandeja, la búsqueda, los contadores, la ficha del cliente ni en ningún otro lado, y no pueden escribirles.
+
+- Solo el dueño de la línea ve, en el panel del chat, **Marcar como familiar**. Antes de marcarlo, Pricing explica quién deja de verlo; se confirma con **Marcar**.
+- Un chat familiar dice **Familiar: solo lo ves vos.** No se vincula a clientes ni se marca como interno.
+- Un chat vinculado a un cliente no se puede marcar: primero hay que desvincularlo.
+- **Quitar familiar** lo vuelve a mostrar a quien lee la línea; también pide confirmación.
+- Los números familiares también se pueden cargar antes de activar la línea, desde **Números para vincular → Líneas**.
+
 ## Acomodar las secciones (computadora)
 
 En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra igual la próxima vez, en cualquier computadora:
