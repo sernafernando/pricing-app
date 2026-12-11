@@ -143,6 +143,14 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
   const usuarioActual = useAuthStore((state) => state.user?.id);
   const esDuenio = linea.owner != null && linea.owner.usuario_id === usuarioActual;
   const [numeros, setNumeros] = useState('');
+  // The name being typed; null = untouched, so a reloaded line shows its saved name.
+  const [nombreEditado, setNombreEditado] = useState(null);
+  const nombre = nombreEditado ?? linea.label;
+  const nombreNuevo = nombre.trim();
+  const renombrar = async () => {
+    const ok = await guardar(() => api.patch(`/whatsapp/lineas/${linea.phone_id}`, { label: nombreNuevo }), `Nombre de la línea: ${nombreNuevo}`);
+    if (ok) setNombreEditado(null);
+  };
   const [verLista, setVerLista] = useState(false);
   // What asks first: {tipo: 'duenio', usuarioId, nombre} | {tipo: 'cargar', lista} | {tipo: 'desactivar'}.
   const [pregunta, setPregunta] = useState(null);
@@ -205,6 +213,23 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
           {linea.activa ? 'Desactivar' : 'Activar'}
         </button>
       </header>
+      <div className={styles.campo}>
+        <label htmlFor={`${ids}-nombre`}>Nombre de la línea</label>
+        <div className={styles.acciones}>
+          <input
+            id={`${ids}-nombre`}
+            className={styles.nombre}
+            value={nombre}
+            maxLength={100}
+            disabled={ocupado}
+            onChange={(e) => setNombreEditado(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && nombreNuevo && nombreNuevo !== linea.label && renombrar()}
+          />
+          <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado || !nombreNuevo || nombreNuevo === linea.label} onClick={renombrar}>
+            Guardar nombre
+          </button>
+        </div>
+      </div>
       <div className={styles.campo}>
         <label htmlFor={`${ids}-duenio`}>Dueño de la línea</label>
         <select id={`${ids}-duenio`} className={styles.select} value={linea.owner?.usuario_id ?? ''} disabled={ocupado} onChange={(e) => preguntarDuenio(e.target.value)}>

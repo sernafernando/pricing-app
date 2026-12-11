@@ -375,3 +375,28 @@ def test_a_preload_skips_internal_numbers(client, db, gente):
     r = client.post(FAMILIARES.format(phone.id), json={"numeros": [UNO, DOS]}, headers=h)
     assert r.json() == {"agregados": 1, "ya_estaban": 0, "invalidos": 1, "vinculados": 0}
     assert [f.numero for f in db.query(WhatsappFamiliar).all()] == [DOS]
+
+
+def test_config_renames_a_line_trimmed_unique_and_audited(client, db, gente):
+    """Owner request 2026-12-11: the line's display name is edited from Líneas; Estado and the Bandeja read it live."""
+    _, h = gente["config"]
+    phone = _linea(db)
+    otra = _linea(db, session="Otra_Sesion")
+    otra.label = "Ventas Agus"
+    db.commit()
+
+    # Another line already has that name, whatever the case and spaces: 409, nothing changes.
+    r = client.patch(f"{LINEAS}/{phone.id}", json={"label": "  ventas agus "}, headers=h)
+    assert r.status_code == 409 and r.json()["codigo"] == "nombre_existente"
+    assert client.patch(f"{LINEAS}/{phone.id}", json={"label": "   "}, headers=h).status_code == 422
+    assert client.patch(f"{LINEAS}/{phone.id}", json={"label": "x" * 101}, headers=h).status_code == 422
+    db.refresh(phone)
+    assert phone.label == "Vendedor"
+
+    r = client.patch(f"{LINEAS}/{phone.id}", json={"label": "  Ventas Chicho  "}, headers=h)
+    assert r.status_code == 200 and r.json()["label"] == "Ventas Chicho"
+    fila = db.query(Auditoria).order_by(Auditoria.id.desc()).first()
+    assert fila.valores_anteriores["label"] == "Vendedor" and fila.valores_nuevos["label"] == "Ventas Chicho"
+    # Its own name again (another case) is not a clash.
+    assert client.patch(f"{LINEAS}/{phone.id}", json={"label": "ventas chicho"}, headers=h).status_code == 200
+    assert {li["label"] for li in client.get(LINEAS, headers=h).json()} >= {"ventas chicho", "Ventas Agus"}

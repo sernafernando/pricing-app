@@ -92,6 +92,31 @@ describe('WhatsappNumeros — Líneas', () => {
     expect(within(general).getByText(/Sin dueño: los familiares no los ve nadie/)).toBeInTheDocument();
   });
 
+  it('renames a line: trimmed, saved with the PATCH, and a clash says why', async () => {
+    // Owner request 2026-12-11: the display name is edited here; Estado and the Bandeja read it from the line.
+    api.patch.mockResolvedValueOnce({ data: linea({ label: 'Ventas Agus' }) });
+    const user = await abrirLineas();
+    const agus = await tarjeta('Agus');
+    const nombre = within(agus).getByRole('textbox', { name: 'Nombre de la línea' });
+    const guardarNombre = within(agus).getByRole('button', { name: 'Guardar nombre' });
+    expect(nombre).toHaveValue('Agus');
+    expect(guardarNombre).toBeDisabled();
+    await user.clear(nombre);
+    await user.type(nombre, '   ');
+    expect(guardarNombre).toBeDisabled();
+    await user.clear(nombre);
+    await user.type(nombre, '  Ventas Agus ');
+    await user.click(guardarNombre);
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/whatsapp/lineas/4', { label: 'Ventas Agus' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Nombre de la línea: Ventas Agus');
+
+    api.patch.mockRejectedValueOnce(falla(409, { codigo: 'nombre_existente', detail: 'Ya hay una línea con ese nombre' }));
+    await user.clear(nombre);
+    await user.type(nombre, 'Ventas general');
+    await user.click(guardarNombre);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ya hay una línea con ese nombre');
+  });
+
   it('changing the owner asks first and says the familiar chats stay hidden until the new owner reviews them', async () => {
     api.patch.mockResolvedValueOnce({ data: linea({ owner: { usuario_id: 7, nombre: 'Carla Méndez' } }) });
     const user = await abrirLineas();
