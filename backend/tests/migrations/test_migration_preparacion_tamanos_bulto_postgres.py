@@ -74,10 +74,13 @@ def engine() -> Iterator[Engine]:
         admin.dispose()
 
 
+@pytest.mark.skipif(
+    not os.path.exists(os.path.join(_VERSIONS, "20270128_odoo_calendario_visto.py")),
+    reason="provisional: the parent (#2635) has not merged into this branch yet",
+)
 def test_one_parent_and_the_single_head() -> None:
     script = _script_directory()
-    # One parent, not a fixed one: it hangs provisionally from 20270127 until 20270128_odoo_calendario_visto merges.
-    assert isinstance(script.get_revision(_REVISION).down_revision, str)
+    assert script.get_revision(_REVISION).down_revision == "20270128_odoo_calendario_visto"
     [head] = script.get_heads()
     assert _REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 

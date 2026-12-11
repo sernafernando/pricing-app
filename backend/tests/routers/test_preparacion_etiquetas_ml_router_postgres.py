@@ -265,3 +265,36 @@ def test_si_falla_la_carga_devuelve_igual_el_zpl(hacer_cliente, escenario, pgdb)
     assert "no se pudo cargar" in body["carga_omitida"] and "detalle interno" not in body["carga_omitida"]
     assert body["flex"] is None
     assert pgdb.query(EtiquetaEnvio).count() == 0
+
+
+def test_solo_cuenta_como_impreso_lo_que_ml_devolvio(hacer_cliente, escenario):
+    async def fetch(ids):
+        return await _fetch_ok([i for i in ids if i != "102"])  # ML answers the batch without 102's label
+
+    with patch("app.services.ml_webhook_service.fetch_shipment_labels_zpl", fetch):
+        body = hacer_cliente().post(f"{URL}/imprimir", json={"shipment_ids": ["101", "102"]}).json()
+    assert body["impresos"] == ["101"]
+    assert body["errores"] == [{"shipment_id": "102", "error": "ML no devolvió su etiqueta"}]
+    assert body["flex"] == {"nuevas": 1, "duplicadas": 0, "errores": 0}
+
+
+def test_reimprimir_colecta_ya_cargada_no_crea_una_colecta_vacia(hacer_cliente, escenario, pgdb):
+    c = hacer_cliente()
+    with patch("app.services.ml_webhook_service.fetch_shipment_labels_zpl", _fetch_ok):
+        c.post(f"{URL}/imprimir", json={"shipment_ids": ["103"]})
+        # The colecta it went to is dispatched: a new print would have to open another one.
+        pgdb.query(Colecta).update({"estado": Colecta.ESTADO_DESPACHADA})
+        pgdb.commit()
+        body = c.post(f"{URL}/imprimir", json={"shipment_ids": ["103"]}).json()
+    assert body["colecta"] == {"nuevas": 0, "duplicadas": 1, "errores": 0}
+    assert pgdb.query(Colecta).count() == 1
+
+
+def test_las_flex_nuevas_se_enriquecen_como_en_el_upload(hacer_cliente, escenario):
+    enriquecidas = []
+    with (
+        patch("app.services.ml_webhook_service.fetch_shipment_labels_zpl", _fetch_ok),
+        patch("app.api.endpoints.preparacion_etiquetas_ml.enriquecer_etiquetas_sync", enriquecidas.append),
+    ):
+        hacer_cliente().post(f"{URL}/imprimir", json={"shipment_ids": ["101", "102", "103"]})
+    assert enriquecidas == [["101", "102"]]

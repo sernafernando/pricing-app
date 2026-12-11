@@ -22,6 +22,7 @@ from app.api.endpoints.etiquetas_colecta import _resolver_colecta, registrar_zpl
 from app.api.endpoints.etiquetas_upload import registrar_zpl_flex
 from app.core.database import get_db
 from app.core.sse import sse_publish_bg
+from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfigHistorial
 from app.models.usuario import Usuario
 from app.services import ml_webhook_service
@@ -134,10 +135,18 @@ def imprimir_etiquetas_ml(
                 nuevas=registro.nuevas, duplicadas=registro.duplicadas, errores=registro.errores
             )
             nuevos_flex = registro.nuevos_shipping_ids
-        if impresion.zpl_colecta:
+        texto_colecta = "\n".join(impresion.zpl_colecta)
+        ids_colecta = servicio.ids_en_zpl(texto_colecta)
+        ya_cargadas = {
+            sid for (sid,) in db.query(EtiquetaColecta.shipping_id).filter(EtiquetaColecta.shipping_id.in_(ids_colecta))
+        }
+        if ids_colecta and ids_colecta <= ya_cargadas:
+            # A reprint of labels already in a colecta: nothing to add, and no empty colecta is created for it.
+            respuesta.colecta = CargaResultado(duplicadas=len(ids_colecta))
+        elif impresion.zpl_colecta:
             colecta = _resolver_colecta(db, None, None, None)
             _, nuevas, duplicadas, errores_colecta, _ = registrar_zpl_colecta(
-                "\n".join(impresion.zpl_colecta), nombre, db, colecta.fecha, colecta.id, uuid.uuid4()
+                texto_colecta, nombre, db, colecta.fecha, colecta.id, uuid.uuid4()
             )
             respuesta.colecta = CargaResultado(nuevas=nuevas, duplicadas=duplicadas, errores=errores_colecta)
         db.commit()
@@ -152,7 +161,9 @@ def imprimir_etiquetas_ml(
         )
         return respuesta
 
-    # Same follow-ups as the manual uploads.
+    # Same follow-ups as the manual uploads: give the connection back before the background enrichment, which
+    # FastAPI runs before closing the request's session.
+    db.close()
     if nuevos_flex:
         background_tasks.add_task(enriquecer_etiquetas_sync, nuevos_flex)
     sse_publish_bg("etiquetas:changed", {"hint": "reload"})

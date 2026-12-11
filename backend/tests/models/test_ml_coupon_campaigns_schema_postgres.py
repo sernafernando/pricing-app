@@ -103,7 +103,9 @@ def test_chains_after_costo_d():
 def test_its_parent_exists_and_it_is_the_single_head():
     script = ScriptDirectory(str(_PATH.parents[1]))
     assert script.get_revision(PARENT) is not None
-    assert script.get_heads() == ["20270127_ml_coupon_campaigns"]
+    # Not `get_heads() == [this]`: later revisions chain on top; there is still a single head and this is in it.
+    [head] = script.get_heads()
+    assert "20270127_ml_coupon_campaigns" in {r.revision for r in script.walk_revisions(base="base", head=head)}
 
 
 def test_a_campaign_is_stored_once_by_its_number_and_by_its_ml_id(engine):

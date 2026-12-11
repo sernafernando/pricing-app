@@ -8,6 +8,7 @@ Printing downloads the labels from ML; ML itself moves a `ready_to_print` shipme
 downloaded, and the next ingestion sync takes it out of the pending list. A `printed` label can be downloaded again.
 """
 
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -16,6 +17,7 @@ from typing import Optional
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.api.endpoints.etiquetas_shared import QR_JSON_REGEX
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import CONFIG_ID, PreparacionEtiquetasConfig
 from app.models.tb_item import TBItem
@@ -173,6 +175,17 @@ def _tramos(ids: list[str], familia: dict[str, str]) -> list[tuple[str, list[str
     return tramos
 
 
+def ids_en_zpl(zpl: str) -> set[str]:
+    """shipping_ids of the ML label QRs in a ZPL text (the same QR the uploads read)."""
+    ids = set()
+    for raw in QR_JSON_REGEX.findall(zpl):
+        try:
+            ids.add(str(json.loads(raw)["id"]))
+        except (ValueError, KeyError):
+            continue
+    return ids
+
+
 def validar_pedido(db: Session, shipment_ids: list[str]) -> tuple[list[str], dict[str, str], list[dict]]:
     """The asked shipments that can be printed now, each one's family (Flex/Turbo vs Colecta), and why the rest not."""
     pedidos = list(dict.fromkeys(str(s) for s in shipment_ids))
@@ -201,10 +214,15 @@ async def descargar_etiquetas(validos: list[str], familia: dict[str, str], fetch
         if not res["ok"] and len(tramo) > 1:
             intentos = [([sid], await fetch([sid])) for sid in tramo]
         for ids, r in intentos:
-            if r["ok"]:
-                impresion.partes.append(r["zpl"])
-                (impresion.zpl_colecta if fam == COLECTA else impresion.zpl_flex).append(r["zpl"])
-                impresion.impresos.extend(ids)
-            else:
+            if not r["ok"]:
                 impresion.errores.extend({"shipment_id": sid, "error": r.get("error", "Error de ML")} for sid in ids)
+                continue
+            impresion.partes.append(r["zpl"])
+            (impresion.zpl_colecta if fam == COLECTA else impresion.zpl_flex).append(r["zpl"])
+            # Printed means its label came back: ML may answer a batch without some of the asked labels.
+            llegaron = ids_en_zpl(r["zpl"])
+            impresion.impresos.extend(sid for sid in ids if sid in llegaron)
+            impresion.errores.extend(
+                {"shipment_id": sid, "error": "ML no devolvió su etiqueta"} for sid in ids if sid not in llegaron
+            )
     return impresion

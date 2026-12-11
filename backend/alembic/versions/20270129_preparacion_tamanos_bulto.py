@@ -1,11 +1,10 @@
 """Preparación ML labels: parcel size cutoffs, auto-load switch and the tab permission.
 
 Revision ID: 20270129_preparacion_tamanos_bulto
-Revises: 20270127_ml_coupon_campaigns (provisional)
+Revises: 20270128_odoo_calendario_visto
 Create Date: 2026-12-11
 
-PROVISIONAL PARENT: the final parent is 20270128_odoo_calendario_visto (the menu's calendar icon PR goes first).
-When that PR merges, change down_revision to "20270128_odoo_calendario_visto" before merging this one.
+Merge after #2635, which adds 20270128_odoo_calendario_visto (the menu's calendar icon).
 
 - `preparacion_etiquetas_config` (one row) holds the chico / mediano cutoffs (volume cm3 and weight kg), the side
   above which a parcel is always grande, and the switch that loads printed labels into Envíos Flex / Colecta.
@@ -24,8 +23,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20270129_preparacion_tamanos_bulto"
-# Provisional until 20270128_odoo_calendario_visto merges (see the module docstring).
-down_revision: Union[str, None] = "20270127_ml_coupon_campaigns"
+down_revision: Union[str, None] = "20270128_odoo_calendario_visto"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
