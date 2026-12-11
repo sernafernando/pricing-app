@@ -213,3 +213,46 @@ a.nuestro:hover {
   font-size: var(--font-xs);
   color: var(--cf-text-secondary);
 }
+
+.vistas {
+  display: flex;
+  gap: var(--spacing-md);
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.vista,
+.vistaActiva {
+  padding: var(--spacing-sm) 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--cf-text-secondary);
+  font: inherit;
+  font-size: var(--font-sm);
+  cursor: pointer;
+}
+
+.vistaActiva {
+  color: var(--cf-text-primary);
+  font-weight: 600;
+  border-bottom-color: var(--cf-accent-blue);
+}
+
+.panelProductos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.panelProductos[hidden] {
+  display: none;
+}
+
+/* A search form in its own card, like the header's */
+.tarjeta {
+  composes: header;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}

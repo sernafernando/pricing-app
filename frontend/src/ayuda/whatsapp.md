@@ -66,6 +66,19 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 - Si WhatsApp tardó demasiado, el mensaje **puede haberse enviado**: Pricing vuelve a traer la conversación para que lo veas. Si ya está, borrá el texto; si no está, cambialo un poco y envialo de nuevo.
 - Si en lugar de la caja dice **No podés responder desde esta línea.**, te falta el permiso para responder, la línea no es tuya ni compartida, o la línea está apagada.
 
+## Pasar a mi WhatsApp
+
+Sirve para seguir la conversación desde tu propio WhatsApp. Pricing le avisa al cliente desde la línea donde escribió, con un mensaje que lleva tu nombre y el link a tu número.
+
+1. En la conversación, tocar **Pasar a mi WhatsApp** (arriba a la derecha; en el celular, el ícono del teléfono).
+2. Se abre una vista previa con el mensaje que va a recibir el cliente.
+3. **Enviar y derivar** lo manda. **Cancelar** no manda nada.
+4. Arriba de la conversación aparece **Derivado a {vendedor}** con la fecha y la hora. Los demás siguen viendo el chat y el aviso.
+
+- Si el botón está apagado, debajo dice por qué. Por ejemplo, **Cargá tu WhatsApp en tu legajo**: falta tu número en el legajo.
+- Si el cliente es de otro vendedor, pregunta **¿Querés derivarlo igual?** antes de enviar.
+- Si no se envió, **Reintentar** lo vuelve a mandar sin que el cliente lo reciba dos veces. Si dice **Puede que se haya enviado**, no se ofrece reintentar: revisá la conversación antes de volver a intentar.
+
 ## Panel del cliente
 
 **Si el chat está vinculado** muestra:

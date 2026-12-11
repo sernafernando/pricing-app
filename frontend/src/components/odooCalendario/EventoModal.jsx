@@ -197,7 +197,11 @@ export default function EventoModal({ evento, inicial, personas, errorPersonas, 
   return (
     <ModalTesla isOpen onClose={onCerrar} title={nuevo ? 'Nuevo evento' : soloLectura ? 'Evento' : 'Editar evento'} size="md" closeOnOverlay={false} footer={pie}>
       {soloLectura && (
-        <p className={styles.nota}>Organiza {evento.organizador?.nombre ?? 'otra persona'}. Solo quien lo organiza puede cambiarlo.</p>
+        <p className={styles.nota}>
+          {evento.cumpleanos
+            ? 'Cumpleaños del legajo. Se cambia desde el legajo en RRHH.'
+            : `Organiza ${evento.organizador?.nombre ?? 'otra persona'}. Solo quien lo organiza puede cambiarlo.`}
+        </p>
       )}
       <div className={styles.campo}>
         <label htmlFor={campo('nombre')}>Nombre</label>
