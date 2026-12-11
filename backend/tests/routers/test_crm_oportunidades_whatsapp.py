@@ -69,3 +69,14 @@ def test_without_whatsapp_access_no_chat_can_be_the_origin(client, auth_headers,
     assert r.status_code == 422
     # Without a chat, nothing changes.
     assert client.post(LISTA, json=_cuerpo(etapas), headers=auth_headers).json()["whatsapp_chat_id"] is None
+
+
+def test_another_seller_without_ver_equipo_is_403_before_any_chat_check(
+    client, auth_headers, admin_user, vendedor, etapas, bandeja, solo_ver, rol_admin, grant_permiso
+):
+    """GGA: answering 422 or 403 by whether the other seller reads the chat told a seller who reads which chats."""
+    grant_permiso(rol_admin, "whatsapp.ver")
+    for chat_id in (bandeja["gbp"].id, bandeja["de_beto"].id, None):
+        cuerpo = _cuerpo(etapas, usuario_id=admin_user.id, **({"whatsapp_chat_id": chat_id} if chat_id else {}))
+        r = client.post(LISTA, json=cuerpo, headers=auth_headers)
+        assert r.status_code == 403, (chat_id, r.text)
