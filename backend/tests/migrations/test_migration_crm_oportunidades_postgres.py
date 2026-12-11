@@ -55,10 +55,10 @@ def _build(eng) -> None:
     run_migration(eng, "upgrade", _PATH)
 
 
-def test_chains_after_odoo_avisos_and_is_an_ancestor_of_the_single_head() -> None:
+def test_chains_after_whatsapp_ingesta_and_is_an_ancestor_of_the_single_head() -> None:
     script = _script_directory()
-    # Assigned by the orchestrator: ... 0113 carpetas -> 0114 Odoo P8 avisos -> 0116 this.
-    assert script.get_revision(REVISION).down_revision == "20270114_odoo_avisos"
+    # Assigned by the orchestrator: ... 0125 VFG doc identidad -> 0121 X1 WhatsApp ingesta -> 0116 this.
+    assert script.get_revision(REVISION).down_revision == "20270121_whatsapp_ingesta"
     [head] = script.get_heads()
     assert REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 
