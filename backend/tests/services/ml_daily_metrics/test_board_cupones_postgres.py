@@ -162,3 +162,22 @@ class TestBoardCupones:
         assert rows["31"].total_gauss_cupones == _d("26.00")
         # 32 sells in the TP store without a TP cost: no TP profit is counted, so its aporte is not either.
         assert (rows["32"].tg, rows["32"].cupon_aportes) == (_d("0"), _d("0"))
+
+
+@pytest.mark.postgres
+def test_a_failing_aportes_read_leaves_total_gauss_and_the_board_up(catalog, monkeypatch) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    def broken(db, desde, hasta):
+        raise OperationalError("SELECT 1", {}, Exception("boom"))
+
+    monkeypatch.setattr(board, "line_aportes", broken)
+    row = _rows(catalog, CUP)["31"]
+    assert (row.cupon_aportes, row.total_gauss_cupones) == (_d("0"), row.tg)
+
+
+@pytest.mark.postgres
+def test_the_aportes_are_read_once_per_request_for_every_page(catalog, aportes) -> None:
+    _rows(catalog, CUP)
+    _rows(catalog, CUP)
+    assert len(aportes) == 1

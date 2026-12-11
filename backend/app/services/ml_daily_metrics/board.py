@@ -79,6 +79,8 @@ doc): a publication that moved store takes its history with it.
 
 from __future__ import annotations
 
+import logging
+
 import json
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -113,6 +115,7 @@ from sqlalchemy import (
     values,
 )
 from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.expression import ClauseElement, Executable
 
@@ -309,6 +312,8 @@ MEMBER_STATS = ("store_id",)
 # The cursors whose completed passes keep the sales fresh (same as Ventas ML's
 # sync-status): the windowed sweep and the event-driven activity drain.
 FRESHNESS_CURSORS = ("sweep", "ml_activity")
+
+logger = logging.getLogger(__name__)
 
 
 class CreateTempTableAs(Executable, ClauseElement):
@@ -1490,10 +1495,16 @@ class Board:
         if coupon is None:
             cupon = literal(0, Numeric(18, 6))
         else:
+            # `line_aportes` keys by (order, MLA): an order selling two lines of one MLA shares it between them.
+            per_line = (
+                select(lines.c.order_id, lines.c.mla, func.count().label("n"))
+                .group_by(lines.c.order_id, lines.c.mla)
+                .subquery("coupon_line_count")
+            )
             joined = joined.outerjoin(
                 coupon, and_(coupon.c.order_id == lines.c.order_id, coupon.c.item_id == lines.c.mla)
-            )
-            cupon = func.coalesce(coupon.c.aporte, 0)
+            ).outerjoin(per_line, and_(per_line.c.order_id == lines.c.order_id, per_line.c.mla == lines.c.mla))
+            cupon = func.coalesce(coupon.c.aporte / per_line.c.n, 0)
         return joined, sums + [
             func.sum(case((in_gauss, cupon), else_=0)).label("cupon_aportes"),
             func.sum(case((in_markup, cupon), else_=0)).label("m_cupon_aportes"),
@@ -1505,7 +1516,18 @@ class Board:
         sale)."""
         if self.canal == "fuera":
             return None
-        aportes = line_aportes(self.db, self.f.date_from, self.f.date_to)
+        # Once per request (the CSV export builds one Board per page); a failure leaves the figures at Total Gauss
+        # instead of taking the board down, and is logged.
+        cache = self.db.info.setdefault("ml_coupon_line_aportes", {})
+        period = (self.f.date_from, self.f.date_to)
+        if period not in cache:
+            try:
+                with self.db.begin_nested():
+                    cache[period] = line_aportes(self.db, *period)
+            except SQLAlchemyError:
+                logger.exception("coupon line aportes failed for %s..%s", *period)
+                cache[period] = {}
+        aportes = cache[period]
         if not aportes:
             return None
         data = [
