@@ -19,6 +19,7 @@ from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
+from app.services.rrhh_cumpleanos import empleados_con_cumpleanos
 
 router = APIRouter(prefix="/rrhh", tags=["rrhh-cumpleanos"])
 
@@ -49,11 +50,7 @@ class CumpleanosHoyResponse(BaseModel):
 
 def _empleados_activos_con_nacimiento(db: Session):
     """Query base: empleados activos, sin baja, con fecha_nacimiento."""
-    return db.query(RRHHEmpleado).filter(
-        RRHHEmpleado.activo.is_(True),
-        RRHHEmpleado.estado != "baja",
-        RRHHEmpleado.fecha_nacimiento.isnot(None),
-    )
+    return empleados_con_cumpleanos(db)
 
 
 def _to_cumpleanos(emp: RRHHEmpleado, anio: int) -> CumpleanosEmpleado:

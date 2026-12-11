@@ -8,7 +8,7 @@ En **Operaciones → WhatsApp**, el panel del cliente muestra **Productos mencio
 
 - Un producto aparece cuando un mensaje tiene una publicación de MercadoLibre vinculada a él (el link o el `MLA…`) o su EAN.
 - De cada uno: precio de lista ML, stock, las publicaciones nombradas y cuántos mensajes lo mencionaron.
-- Tocando el nombre se abre el producto en **Publicaciones ML**, con su ficha.
+- Tocando el nombre se abre **Tienda** buscando el código del producto.
 - Se ve con el permiso para ver productos, en la computadora y en el celular.
 
 ## Cómo se usa

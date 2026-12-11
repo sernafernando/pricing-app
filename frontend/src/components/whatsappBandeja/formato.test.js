@@ -1,5 +1,28 @@
 import { describe, it, expect } from 'vitest';
-import { cuando, dia, espera, iniciales, partes, tamano, telefono, titulo } from './formato';
+import { cuando, dia, espera, iniciales, motivo, partes, tamano, telefono, titulo } from './formato';
+
+describe('motivo', () => {
+  const error = (data) => ({ response: { data } });
+
+  it("gives the API's message, or FastAPI's text detail", () => {
+    expect(motivo(error({ error: { code: 'x', message: 'Ya existe' } }), 'Falló')).toBe('Ya existe');
+    expect(motivo(error({ detail: 'No tenés permiso' }), 'Falló')).toBe('No tenés permiso');
+  });
+
+  it('joins the messages of a validation 422 (a list), never hands the list to the screen', () => {
+    const detail = [
+      { loc: ['body', 'orden'], msg: 'Input should be greater than or equal to 0', type: 'greater_than_equal' },
+      { loc: ['body', 'nombre'], msg: 'Field required', type: 'missing' },
+    ];
+    expect(motivo(error({ detail }), 'Falló')).toBe('Input should be greater than or equal to 0. Field required');
+  });
+
+  it('falls back on anything else that is not text', () => {
+    expect(motivo(error({ detail: { raro: true } }), 'Falló')).toBe('Falló');
+    expect(motivo(error({ detail: [{ loc: [] }] }), 'Falló')).toBe('Falló');
+    expect(motivo(new Error('red'), 'Falló')).toBe('Falló');
+  });
+});
 
 // 2026-12-03 15:00 in Buenos Aires (UTC-3).
 const AHORA = new Date('2026-12-03T18:00:00Z');

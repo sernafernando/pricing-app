@@ -145,3 +145,46 @@ class TestPricingEdicion(TransactionCase):
 
     def test_the_setting_is_not_copied(self):
         self.assertFalse(self.env["calendar.event"]._fields["pricing_edicion"].copy)
+
+
+@tagged("post_install", "-at_install", "pricing_bridge_links")
+class TestBirthdayTag(TransactionCase):
+    """The "Cumpleaños" tag the Pricing system user puts on birthday events (L-cumple). Only data: Odoo's own calendar
+    shows those public events to every internal user, and its native tag filter hides them."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.tag = cls.env.ref("pricing_bridge_links.calendar_event_type_cumpleanos")
+        cls.system = new_test_user(cls.env, login="pbl_system", groups="base.group_user")
+        cls.colleague = new_test_user(cls.env, login="pbl_colleague", groups="base.group_user")
+
+    def test_the_tag_is_shipped_and_any_user_finds_it_by_name(self):
+        self.assertEqual(self.tag.name, "Cumpleaños")
+        found = self.env["calendar.event.type"].with_user(self.colleague).search([("name", "=", "Cumpleaños")])
+        self.assertEqual(found, self.tag)
+
+    def test_a_public_birthday_without_attendees_is_seen_by_everyone_and_filtered_by_tag(self):
+        event = (
+            self.env["calendar.event"]
+            .with_user(self.system)
+            .with_context(no_mail_to_attendees=True)
+            .create(
+                {
+                    "name": "Cumpleaños: Demo Persona",
+                    "allday": True,
+                    "start_date": "2026-12-10",
+                    "stop_date": "2026-12-10",
+                    "privacy": "public",
+                    "show_as": "free",
+                    "partner_ids": [(6, 0, [])],
+                    "categ_ids": [(6, 0, [self.tag.id])],
+                    "pricing_legajo_id": 909,
+                }
+            )
+        )
+        self.assertFalse(event.partner_ids)
+        seen = self.env["calendar.event"].with_user(self.colleague)
+        self.assertIn(event, seen.search([("categ_ids", "in", [self.tag.id])]))
+        self.assertNotIn(event, seen.search([("categ_ids", "not in", [self.tag.id])]))
+        self.assertEqual(seen.browse(event.id).read(["name"])[0]["name"], "Cumpleaños: Demo Persona")

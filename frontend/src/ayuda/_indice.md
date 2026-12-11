@@ -22,6 +22,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 12b | WhatsApp | `whatsapp.md` | `/whatsapp` | Operaciones → WhatsApp | Ver chats de WhatsApp (whatsapp.ver) |
 | 12c | Calendario | `calendario.md` | `/calendario` | Operaciones → Calendario | Calendario y tareas de Odoo (odoo.calendario_tareas) |
 | 12d | Mi día | `mi-dia.md` | `/crm/mi-dia` | Operaciones → Mi día | Cargar tu actividad diaria (crm.cargar_actividad) |
+| 12e | Actividad del equipo | `actividad-equipo.md` | `/crm/equipo` | Operaciones → Actividad del equipo | Ver la actividad diaria del equipo (crm.ver_equipo) |
 | 12f | Oportunidades | `oportunidades.md` | `/crm/oportunidades` | Operaciones → Oportunidades | Cargar y ver tus oportunidades (crm.oportunidades); las de todos: crm.ver_equipo |
 | 12g | Etapas del pipeline | `etapas-del-pipeline.md` | `/crm/etapas` | Operaciones → Etapas del pipeline | Configurar las etapas del pipeline (crm.configurar_etapas) |
 | 13 | Configuración | `configuracion.md` | `/config-operaciones` | Operaciones → Configuración | Permiso para configurar envíos Flex |

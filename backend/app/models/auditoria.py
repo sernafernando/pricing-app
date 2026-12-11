@@ -108,6 +108,7 @@ class TipoAccion(str, enum.Enum):
     WHATSAPP_ACCESO_OTORGADO = "whatsapp_acceso_otorgado"
     WHATSAPP_ACCESO_REVOCADO = "whatsapp_acceso_revocado"
     WHATSAPP_MENSAJE_ENVIADO = "whatsapp_mensaje_enviado"  # W1: one row per send from the inbox
+    WHATSAPP_CHAT_DERIVADO = "whatsapp_chat_derivado"  # W4: a chat handed off to a seller's own WhatsApp
     # Lines and familiar numbers (whatsapp-familiar-plan F3): entidad_id = the line (phone) id; values hold the owner,
     # label, state or how many numbers, never a number.
     WHATSAPP_LINEA_CREADA = "whatsapp_linea_creada"
@@ -145,6 +146,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.WHATSAPP_ACCESO_REVOCADO: ENTIDAD_CLIENTE,
     TipoAccion.WHATSAPP_CHAT_ESTADO: ENTIDAD_WHATSAPP_CHAT,
     TipoAccion.WHATSAPP_MENSAJE_ENVIADO: ENTIDAD_WHATSAPP_CHAT,
+    TipoAccion.WHATSAPP_CHAT_DERIVADO: ENTIDAD_WHATSAPP_CHAT,
     TipoAccion.WHATSAPP_INTERNO_AGREGADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.WHATSAPP_INTERNO_EDITADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.WHATSAPP_INTERNO_BORRADO: ENTIDAD_WHATSAPP_INTERNO,
