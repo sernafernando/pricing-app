@@ -256,6 +256,39 @@ def test_the_cheque_surcharge_is_not_a_sale(engine: Engine, db: Session) -> None
     assert _lineas(op) == [(nb, NB, Decimal("2"), Decimal("200000"), 2 * NB_ARS)]
 
 
+def test_the_shipping_line_is_a_sale_of_the_gbp_operation(engine: Engine, db: Session) -> None:
+    """Owner 11/12: "shipping COUNTS as venta por fuera" (as the PDF did). The shape of Fc A 3-29863: a product line
+    and an item-less "Envio" line; both are lines of the GBP operation and the net is their sum."""
+    ct, (nb, envio) = _doc(
+        engine,
+        [
+            {"item": NB, "qty": "4", "precio": "43736.3348"},
+            {"item": None, "precio": "5785.1240", "desc": "Envio a domicilio"},
+        ],
+    )
+
+    _cargar(db)
+
+    op = _op(db, ct)
+    assert [ln.it_transaction for ln in op.lineas] == [nb, envio]
+    assert op.lineas[1].precio == Decimal("5785.12")
+    assert op.total_lineas == Decimal("174945.34") + Decimal("5785.12")
+
+
+def test_the_fuera_ml_metrics_still_leave_shipping_out(engine: Engine, db: Session) -> None:
+    """The shared line reader keeps its default for the fuera ML metrics: "Envio" lines stay out there."""
+    from app.scripts import agregar_metricas_fuera_ml as cron_fuera
+
+    ct, (nb, _) = _doc(
+        engine,
+        [{"item": NB, "precio": "30000"}, {"item": None, "precio": "5000", "desc": "Envio"}],
+    )
+
+    lineas = cron_fuera.obtener_lineas_fuera_ml(db, DESDE, datetime.combine(HASTA, datetime.max.time()), [ct])
+
+    assert [ln.it_transaction for ln in lineas] == [nb]
+
+
 def test_a_credit_note_keeps_the_pdf_sign_convention(engine: Engine, db: Session) -> None:
     ct, (nb,) = _doc(engine, [{"item": NB, "precio": "30000"}], df=DF_NC_A, sd=3)
 

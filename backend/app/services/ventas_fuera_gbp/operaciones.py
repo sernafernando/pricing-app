@@ -354,7 +354,7 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
         if d.ct_transaction in otro_canal:
             d.estado, d.canal = EN_OTRO_CANAL, otro_canal[d.ct_transaction]
     por_ct: dict[int, list] = defaultdict(list)
-    for ln in cron_fuera.obtener_lineas_fuera_ml(db, inicio, fin, df_ids=df_ids):
+    for ln in cron_fuera.obtener_lineas_fuera_ml(db, inicio, fin, df_ids=df_ids, incluir_envios=True):
         por_ct[ln.ct_transaction].append(ln)
     a_armar = [d for d in documentos if d.estado == OK]
     costos = costos_unitarios(
