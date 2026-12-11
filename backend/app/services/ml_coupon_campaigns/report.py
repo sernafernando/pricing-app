@@ -256,8 +256,8 @@ def attributed_daily(
     sales are absent; a partial refund counts the coupon net, as `campaigns_report` counts it."""
     if not campaign_ids:
         return {}
-    lo = None if start_day is None else _bounds(start_day, start_day)[0]
-    hi = None if end_day is None else _bounds(end_day, end_day)[1]
+    lo = None if start_day is None else _day_start(start_day)
+    hi = None if end_day is None or end_day == date.max else _day_start(end_day + timedelta(days=1))
     lines, sales = _lines(db, lo, hi)
     by_key = {line.key: line for line in lines}
     rules = [_rule(c) for c in db.query(MlCouponCampaign).all()]
@@ -272,6 +272,14 @@ def attributed_daily(
         day = line.sold_at.astimezone(BUSINESS_TZ).date()
         daily[(a.campaign_id, day)] = daily.get((a.campaign_id, day), Decimal("0")) + _net(line, sale)
     return daily
+
+
+def _day_start(day: date) -> Optional[datetime]:
+    """A Buenos Aires day's first instant in UTC; None (unbounded) when it falls outside what datetime holds."""
+    try:
+        return datetime.combine(day, time.min, tzinfo=BUSINESS_TZ).astimezone(timezone.utc)
+    except OverflowError:
+        return None
 
 
 def _life(c: MlCouponCampaign) -> tuple[date, date]:
@@ -353,7 +361,9 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
     # Imported here: contributions reads this module's `attributed_daily`.
     from app.services.ml_ads.contributions import coupon_aportes
 
-    aportes = coupon_aportes(db, {int(c.campaign_id): _life(c) for c in shown})
+    # The aportes cover the cost the row counts: the campaign's life cut to the window `our_amount` was read over.
+    first, last = lo.astimezone(BUSINESS_TZ).date(), (hi - timedelta(microseconds=1)).astimezone(BUSINESS_TZ).date()
+    aportes = coupon_aportes(db, {int(c.campaign_id): (max(_life(c)[0], first), min(_life(c)[1], last)) for c in shown})
     for c in shown:
         number = int(c.campaign_id)
         consumed = _consumed(c)

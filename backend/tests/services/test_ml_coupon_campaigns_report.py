@@ -327,3 +327,35 @@ def test_a_partial_refund_counts_the_coupon_net_in_the_aportes_spend_too(db) -> 
 
     assert _new_foll(db).our_amount == Decimal("37500")
     assert report.attributed_daily(db, {1996251}, *DECEMBER) == {(1996251, date(2026, 12, 6)): Decimal("37500")}
+
+
+def test_an_open_ended_contribution_date_does_not_overflow_the_daily_read(db) -> None:
+    """GGA on A2: a `date_to` of 9999-12-31 (or an open campaign life) must not overflow the day bounds."""
+    seed(db)
+    got = report.attributed_daily(db, {1996251}, date(2026, 12, 1), date(9999, 12, 31))
+    assert got == {(1996251, date(2026, 12, 6)): Decimal("30000")}
+
+
+def test_aportes_cover_only_the_cost_counted_in_the_row_of_a_campaign_with_no_end(db) -> None:
+    """GGA on A2: with no `finish_date` our amount stops at the range's end; its aportes must stop there too."""
+    seed(db)
+    db.query(MlCouponCampaign).filter(MlCouponCampaign.campaign_id == 1996251).update({"finish_date": None})
+    sale(db, 11, "100000", "15000", approved_at=datetime(2027, 1, 5, 15, 0, tzinfo=timezone.utc))
+    db.add(
+        MlAdsCampaignContribution(
+            channel="coupon",
+            advertiser_id=111,
+            campaign_id=1996251,
+            kind="percentage",
+            value=Decimal("10"),
+            date_from=date(2026, 12, 1),
+            date_to=date(2027, 1, 31),
+            brand="TP-Link",
+            created_by_id=7,
+            updated_by_id=7,
+        )
+    )
+    db.commit()
+
+    row = {r.campaign_id: r for r in report.campaigns_report(db, *DECEMBER).campaigns}[1996251]
+    assert (row.our_amount, row.aportes, row.net_amount) == (Decimal("30000"), Decimal("3000"), Decimal("27000"))
