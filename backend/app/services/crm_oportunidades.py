@@ -141,7 +141,7 @@ def _fila(r) -> Fila:
     return Fila(o, etapa, resultado, cliente_contacto.texto(cust_name) if o.cust_id else None, vendedor)
 
 
-def _mes(mes: str):
+def mes_en_utc(mes: str):
     """`YYYY-MM` as the [start, end) of that Buenos Aires month, in UTC."""
     anio, numero = (int(x) for x in mes.split("-"))
     zona = ZoneInfo(BUSINESS_TIMEZONE)
@@ -171,7 +171,7 @@ def listar(
         if valor is not None:
             consulta = consulta.where(columna == valor)
     if mes:
-        desde, hasta = _mes(mes)
+        desde, hasta = mes_en_utc(mes)
         consulta = consulta.where(O.creado_at >= desde, O.creado_at < hasta)
     orden = (O.fecha_proxima_accion.asc().nulls_last(), O.creado_at.desc(), O.id.desc())
     return [_fila(r) for r in db.execute(consulta.order_by(*orden))]

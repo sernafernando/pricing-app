@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.crm_oportunidades import CrmOportunidad
 from app.models.usuario import Usuario
-from app.services.crm_oportunidades import _mes, etapas
+from app.services.crm_oportunidades import etapas, mes_en_utc
 
 MAX_MESES = 12
 CIEN = Decimal(100)
@@ -80,8 +80,8 @@ def metricas(db: Session, desde: str, hasta: str, usuario_id: Optional[int]) -> 
     lista = etapas(db)
     orden = {e.id: i for i, e in enumerate(lista)}
     resultado = {e.id: e.resultado for e in lista}
-    inicio, _ = _mes(desde)
-    _, fin = _mes(hasta)
+    inicio, _ = mes_en_utc(desde)
+    _, fin = mes_en_utc(hasta)
     O = CrmOportunidad  # noqa: N806, E741 -- the module's table alias, as in crm_oportunidades
     consulta = (
         select(O.usuario_id, Usuario.nombre, O.creado_at, O.etapa_id, O.monto_estimado, O.probabilidad)
