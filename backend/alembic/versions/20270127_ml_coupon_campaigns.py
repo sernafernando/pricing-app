@@ -21,7 +21,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20270127_ml_coupon_campaigns"
-down_revision: Union[str, None] = "20270113_whatsapp_carpetas"  # PROVISIONAL: 20270126_costo_d_constante once it merges
+down_revision: Union[str, None] = "20270126_costo_d_constante"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

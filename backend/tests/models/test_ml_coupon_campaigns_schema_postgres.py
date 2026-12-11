@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 pytestmark = pytest.mark.postgres
 
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "20270127_ml_coupon_campaigns.py"
-PARENT = "20270113_whatsapp_carpetas"  # PROVISIONAL: 20270126_costo_d_constante once it merges
+PARENT = "20270126_costo_d_constante"
 
 # The contributions table as `20261231_ml_ads_contribution_soft_delete` leaves it (only what this migration touches).
 _STUBS = [
