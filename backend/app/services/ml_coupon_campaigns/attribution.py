@@ -45,6 +45,7 @@ class CouponLine:
     amount_seller: Decimal
     amount_total: Decimal
     base: Optional[Decimal]  # what the percentage applies to: the item's price × quantity (or the order's total)
+    item_id: Optional[str] = None
 
     @property
     def key(self) -> LineKey:
