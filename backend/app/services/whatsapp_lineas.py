@@ -5,7 +5,7 @@
   `active`: the poller and the webhook already ingest active lines only. Activating a line without any familiar number
   asks for an explicit confirmation.
 - The line's owner or `whatsapp.config` pre-loads familiar numbers (also while the line is inactive). Config sees them
-  masked to their last 4 digits; only the owner sees them whole, and only the owner removes one.
+  masked to their last 4 digits; only the owner sees them whole; the owner or config removes one.
 - The owner marks or unmarks one of his chats as familiar (its number on that line).
 - A mark is bound to the owner who made or received it (`duenio_usuario_id`, orchestrator's rule: "familiar marks are
   bound to the owner who made/received them; when a line's owner changes, existing familiar chats stay hidden from
@@ -371,7 +371,9 @@ def adoptar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int) -> b
 def borrar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int, *, es_config: bool) -> None:
     """Remove one familiar number (or release an inherited one): the line's owner or `whatsapp.config` (owner decision
     2026-12-11: config sees only the last 4 digits and removes it by id); anyone else 403. Removing it shows its chat to
-    everyone who reads the line. The audit row never carries the number."""
+    everyone who reads the line. The audit row never carries the number. Config removes any mark, an inherited one
+    included; the line's own owner goes through the owner rules even with config, so a self-appointed owner still gets
+    409 on an inherited mark. That asymmetry is deliberate: removing only releases the chat to everyone."""
     phone = _linea(db, phone_id)
     if _es_duenio(phone, usuario) or not es_config:
         phone, fila, heredado = _marca_del_duenio(db, usuario, phone_id, familiar_id)

@@ -1,8 +1,8 @@
 /**
  * Números para vincular → Líneas (whatsapp-familiar-plan F4, `whatsapp.config`): each WhatsApp line with its owner,
  * state and familiar count; a new line starts inactive; the familiar numbers are pre-loaded before activating, and
- * activating with none asks first; the admin sees the loaded numbers only by their last 4 digits, and only the line's
- * owner removes one. Changing the owner and pre-loading ask first; a mark the new owner inherited is hidden from everyone
+ * activating with none asks first; the admin sees the loaded numbers only by their last 4 digits, and removes one by id;
+ * the line's owner removes his own. Changing the owner and pre-loading ask first; a mark the new owner inherited is hidden from everyone
  * until he adopts or releases it. Mocked API: the F3 contract of feat/whatsapp-familiares-lineas @1a363b2d7 (not
  * #2568, which only flags chats); invented numbers and names.
  */

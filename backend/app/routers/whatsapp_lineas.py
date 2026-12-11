@@ -1,7 +1,7 @@
 """WhatsApp lines and their familiar numbers (whatsapp-familiar-plan F3; owner L10: "una marca de familiar, y esos solo
 los puede ver quién es el dueño de la línea"; L12: "el número es de la empresa"). Lines are configured with
 `whatsapp.config` and always created inactive; familiar numbers are pre-loaded by the line's owner or config (config
-sees them masked) and removed only by the owner; the owner marks his chats. Errors: `{detail}` or `{codigo, detail}`
+sees them masked) and removed by the owner or config (by id); the owner marks his chats. Errors: `{detail}` or `{codigo, detail}`
 at the root of the body."""
 
 from __future__ import annotations
