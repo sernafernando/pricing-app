@@ -54,7 +54,9 @@ A bounded number of statements per board request whatever the page size or
 the volume (a fixed set; plus 4 per pair axis that has a filter; plus up to 5
 when an MLA set, a PM scope or a search bounds the groups read: its lookups and
 the touched groups; plus, with `sell_in_out`, the KPIs' one lookup of the monto total campaigns ending in the
-period, and at most seven more when some do, `Board.remanente`), pinned with the measured timings by
+period, and at most seven more when some do, `Board.remanente`; and the coupon campaigns' aportes of the period's
+lines, `line_aportes`: one lookup of the live coupon contributions, and its bounded reads only when some touch the
+period), pinned with the measured timings by
 `tests/services/ml_daily_metrics/test_board_volume_postgres.py`. With
 `product_item_id` (a product's publication sub-rows) both tables hold only
 that product's groups, reached through the frozen-cost product index: the
@@ -86,6 +88,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import (
     ARRAY,
+    BigInteger,
     Date,
     Numeric,
     String,
@@ -107,6 +110,7 @@ from sqlalchemy import (
     tuple_,
     union,
     union_all,
+    values,
 )
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session, aliased
@@ -129,6 +133,7 @@ from app.models.sell_out import SellOutCampana, SellOutConsumo
 from app.services.costo_si import so
 from app.services.ml_ads.iva import ads_cost_net_of_iva
 from app.services.ml_ads.owner import ads_owner_select
+from app.services.ml_coupon_campaigns.line_aportes import line_aportes
 from app.services.ml_daily_metrics import fuera
 from app.services.ml_daily_metrics import groups as grouping
 from app.services.ml_daily_metrics.groups import DIMENSIONS, NO_GROUP
@@ -195,6 +200,9 @@ ROW_AXES = ("alerts", "stock", "ageing")
 # Sell out (sell-in-sell-out T11): only with `sell_in_out` on. Costo SI T3 D1 / T5 PR B: the board has no sell in; the
 # keys `total_gauss_sell` / `markup_sell` keep their names and are the figures c/ SO (`ConSo`).
 SELL_SORTS = ("sell_out", "total_gauss_sell", "markup_sell")
+# Coupon campaigns (ml-coupon-campaigns S5b): "Ganancia con cupones" and "Markup con cupones" (`ConCupones`), read with
+# the sell out figures (the profit view, `sell_in_out`).
+COUPON_SORTS = ("total_gauss_cupones", "markup_cupones")
 SORTS = (
     "gross",
     "units",
@@ -216,11 +224,12 @@ SORTS = (
     # Total TP: only with "Costos TP" on (the only column it exists in), always on for `tplink.solo`.
     "total_tp",
     *SELL_SORTS,
+    *COUPON_SORTS,
 )
 # The sorts only canal=fuera has (metricas-fuera-iva): the Venta without VAT. Apart from `SORTS`, which every
 # canal takes; the router answers 422 for these on any other canal.
 FUERA_SORTS = ("gross_sin_iva",)
-MARGIN_SORTS = ("total_gauss", "markup", "markup_delta", "ads_cost", "total_tp", *SELL_SORTS)
+MARGIN_SORTS = ("total_gauss", "markup", "markup_delta", "ads_cost", "total_tp", *SELL_SORTS, *COUPON_SORTS)
 SERIES_DAYS = 90
 WINDOWS = (("3d", 3), ("7d", 7), ("15d", 15), ("30d", 30))
 AGEING_ALERT_DAYS = 60
@@ -398,6 +407,10 @@ class BoardFilter:
     # figures without it, which never change. The router sets it for `ml_metricas.ver_ganancia` only.
     # OFF emits the very same SQL as before the field existed.
     sell_in_out: bool = False
+    # Coupon campaigns (ml-coupon-campaigns S5b, `ConCupones`): the campaigns' aportes per sold line, read with
+    # `sell_in_out` only. The router sets it for Métricas ML's profit view; Publicaciones ML, which shares the board,
+    # never reads them. OFF emits the very same SQL as before the field existed.
+    cupones: bool = False
     # The sales read (vpf-metricas-canal S1): "ml" (default: the board as it always was, the very same SQL), "fuera"
     # (the GBP PDF operations, `fuera`) or "todo" (both, each line with its own rule, summed). `costo` is the fuera
     # cost basis (Costo D or Precio Costo); `empresas` / `vendedores` narrow the fuera lines only (S4).
@@ -466,6 +479,7 @@ NAVIGATION_FIELDS = frozenset(
         "costos_tp",
         "tp_store_ids",
         "sell_in_out",
+        "cupones",
         "canal",
         "costo",
     }
@@ -601,6 +615,25 @@ class ConSo:
         return None if ratio is None else ratio * Decimal("100")
 
 
+class ConCupones:
+    """The figures "con cupones" of a `Row` or `Kpis` (ml-coupon-campaigns S4, S5b).
+
+    Total Gauss already has the seller-funded coupon taken off (ML's net received amount, `order_metrics` v6), so the
+    coupon is never subtracted again. What the coupon campaigns' aportes cover is income and is ADDED: Ganancia con
+    cupones = Total Gauss + aportes (`cupon_aportes`, `line_aportes`); Markup con cupones = (the markup population's
+    profit + its aportes, `m_cupon_aportes`) / its cost. Both follow Total Gauss in every mode ("Publicidad", "Costos
+    TP"). A row with no aportes shows its Total Gauss and its markup. None with `sell_in_out` OFF.
+    The sorts `total_gauss_cupones` / `markup_cupones` mirror these in SQL (`Board._sell_sort_columns`)."""
+
+    @staticmethod
+    def total_gauss(r: Any) -> Optional[Decimal]:
+        return None if r.cupon_aportes is None else r.tg + r.cupon_aportes
+
+    @staticmethod
+    def markup(r: Any) -> Optional[Decimal]:
+        return None if r.m_cupon_aportes is None else markup_of(r.mtg + r.m_cupon_aportes, r.costo)
+
+
 @dataclass
 class Row:
     key: str
@@ -644,6 +677,10 @@ class Row:
     sell_out_estimados: Optional[int] = None
     # How many sold lines carry a sell out (`ConSo.applies`).
     sell_out_lineas: Optional[int] = None
+    # `sell_in_out` ON only: the coupon campaigns' aportes over Total Gauss and over the markup population
+    # (`ConCupones`).
+    cupon_aportes: Optional[Decimal] = None
+    m_cupon_aportes: Optional[Decimal] = None
     windows: Dict[str, int] = field(default_factory=dict)
     units_24h: int = 0
     last_sale_at: Optional[datetime] = None
@@ -679,6 +716,8 @@ class Row:
     markup_sell = property(lambda self: ConSo.markup(self))
     total_gauss_so = property(lambda self: ConSo.total_gauss(self))
     markup_so = property(lambda self: ConSo.markup(self))
+    total_gauss_cupones = property(lambda self: ConCupones.total_gauss(self))
+    markup_cupones = property(lambda self: ConCupones.markup(self))
 
     def alerts(self) -> Set[str]:
         return set(self.flags)
@@ -729,12 +768,17 @@ class Kpis:
     # The part of `sell_out` no sale row carries: the monto total campaigns ending in the period (`Board.remanente`);
     # None when none adds anything.
     sell_out_remanente: Optional[Decimal] = None
+    # Only with `sell_in_out` ON (see `Row`, `ConCupones`).
+    cupon_aportes: Optional[Decimal] = None
+    m_cupon_aportes: Optional[Decimal] = None
 
     # The sort keys `total_gauss_sell` / `markup_sell` are the figures c/ SO (`Board._sell_sort_columns`).
     total_gauss_sell = property(lambda self: ConSo.total_gauss(self))
     markup_sell = property(lambda self: ConSo.markup(self))
     total_gauss_so = property(lambda self: ConSo.total_gauss(self))
     markup_so = property(lambda self: ConSo.markup(self))
+    total_gauss_cupones = property(lambda self: ConCupones.total_gauss(self))
+    markup_cupones = property(lambda self: ConCupones.markup(self))
 
 
 def _moment_day(moment: Any) -> Optional[date]:
@@ -1044,6 +1088,8 @@ class Board:
         self.tp = f.costos_tp
         # Sell out next to the figures without it. OFF changes nothing.
         self.sell = f.sell_in_out
+        # The coupon campaigns' aportes next to Total Gauss (`ConCupones`): with sell out only.
+        self.cupones = f.sell_in_out and f.cupones
         self.product_item_id = product_item_id
         self.scope = tuple(scope)
         self.scope_pairs = None if scope_pairs is None else [tuple(pair) for pair in scope_pairs]
@@ -1428,7 +1474,7 @@ class Board:
             in_gauss = case((is_tp, lines.c.tg_tp.isnot(None)), else_=lines.c.tg_known)
             in_markup = case((is_tp, func.coalesce(lines.c.mcosto_tp, 0) > 0), else_=lines.c.mcosto > 0)
         sell_out_ars = func.coalesce(sell_out.c.ars, 0)
-        return joined, [
+        sums = [
             func.sum(case((in_gauss, sell_out_ars), else_=0)).label("sell_out"),
             func.sum(case((in_markup, sell_out_ars), else_=0)).label("m_sell_out"),
             func.sum(case((and_(in_gauss, sell_out.c.sin_tasa > 0), 1), else_=0)).label("sell_out_pendientes"),
@@ -1437,6 +1483,51 @@ class Board:
             ),
             func.sum(case((and_(in_gauss, sell_out.c.venta_ref.isnot(None)), 1), else_=0)).label("sell_out_lineas"),
         ]
+        if not self.cupones:
+            return joined, sums
+        # Coupon-campaign aportes (`ConCupones`): income, added where the line's profit is counted.
+        coupon = self._coupon_aportes_source()
+        if coupon is None:
+            cupon = literal(0, Numeric(18, 6))
+        else:
+            joined = joined.outerjoin(
+                coupon, and_(coupon.c.order_id == lines.c.order_id, coupon.c.item_id == lines.c.mla)
+            )
+            cupon = func.coalesce(coupon.c.aporte, 0)
+        return joined, sums + [
+            func.sum(case((in_gauss, cupon), else_=0)).label("cupon_aportes"),
+            func.sum(case((in_markup, cupon), else_=0)).label("m_cupon_aportes"),
+        ]
+
+    def _coupon_aportes_source(self) -> Optional[Any]:
+        """The coupon campaigns' aportes of the period's sold lines (`line_aportes`: per order and MLA), as a small
+        inline table the lines join; None when no line takes any (one cheap statement) or por fuera alone (no ML
+        sale)."""
+        if self.canal == "fuera":
+            return None
+        aportes = line_aportes(self.db, self.f.date_from, self.f.date_to)
+        if not aportes:
+            return None
+        data = [
+            (order_id, item_id, value.quantize(Decimal("0.000001")))
+            for (order_id, item_id), value in sorted(aportes.items())
+        ]
+        if self.sqlite:
+            selects = [
+                select(
+                    literal(o, BigInteger).label("order_id"),
+                    literal(i, String).label("item_id"),
+                    literal(a, Numeric(18, 6)).label("aporte"),
+                )
+                for o, i, a in data
+            ]
+            return (union_all(*selects) if len(selects) > 1 else selects[0]).subquery("line_coupon_aportes")
+        return values(
+            column("order_id", BigInteger),
+            column("item_id", String),
+            column("aporte", Numeric(18, 6)),
+            name="line_coupon_aportes",
+        ).data(data)
 
     def _tp_mlas(self) -> Any:
         """The MLAs whose CURRENT publication is in the TP store group (`mlas_in_stores`)."""
@@ -1501,6 +1592,8 @@ class Board:
             ]
         if self.sell:
             cols += [total(L.c[name], f.date_from, f.date_to).label(name) for name in grouping.SELL_SUM_COLUMNS]
+        if self.cupones:
+            cols += [total(L.c[name], f.date_from, f.date_to).label(name) for name in grouping.COUPON_SUM_COLUMNS]
         return select(*cols).group_by(L.c.product, L.c.mla).subquery("agg")
 
     def _pair_source(self):
@@ -2123,6 +2216,7 @@ class Board:
                         *(("ads_cost", "ads_cost_api") if self.ads else ()),
                         *(grouping.TP_SUM_COLUMNS if self.tp else ()),
                         *(grouping.SELL_SUM_COLUMNS if self.sell else ()),
+                        *(grouping.COUPON_SUM_COLUMNS if self.cupones else ()),
                         *(grouping.NET_SUM_COLUMNS if self.net else ()),
                     )
                 ),
@@ -2195,6 +2289,13 @@ class Board:
             case((and_(applies, costo != 0), (limpio + g.c.m_sell_out - costo) * 100 / costo), else_=None).label(
                 "markup_sell"
             )
+        )
+        if not self.cupones:
+            return columns
+        # `ConCupones` in SQL: Total Gauss plus the aportes, and the markup with the aportes on its population.
+        columns.append((g.c.tg + g.c.cupon_aportes).label("total_gauss_cupones"))
+        columns.append(
+            case((costo != 0, (g.c.mtg + g.c.m_cupon_aportes) * 100 / costo), else_=None).label("markup_cupones")
         )
         return columns
 
@@ -2301,6 +2402,8 @@ class Board:
             "sell_out": rows.c.sell_out_sort if self.sell else None,
             "total_gauss_sell": rows.c.total_gauss_sell if self.sell else None,
             "markup_sell": rows.c.markup_sell if self.sell else None,
+            "total_gauss_cupones": rows.c.total_gauss_cupones if self.cupones else None,
+            "markup_cupones": rows.c.markup_cupones if self.cupones else None,
             "gross_sin_iva": rows.c.gross_net if self.net else None,
         }
         if self.f.sort == "gross_sin_iva" and not self.net:
@@ -2792,6 +2895,8 @@ class Board:
             sell_out_pendientes=int(r["sell_out_pendientes"] or 0),
             sell_out_estimados=int(r["sell_out_estimados"] or 0),
             sell_out_lineas=int(r["sell_out_lineas"] or 0),
+            cupon_aportes=cents(r["cupon_aportes"]) if self.cupones else None,
+            m_cupon_aportes=cents(r["m_cupon_aportes"]) if self.cupones else None,
         )
         if remanente is not None and remanente.suma:
             sell["sell_out"] += remanente.monto_ars
@@ -2955,6 +3060,10 @@ class Board:
                     *(
                         func.coalesce(func.sum(rows.c[name]), 0).label(name)
                         for name in (grouping.SELL_SUM_COLUMNS if self.sell else ())
+                    ),
+                    *(
+                        func.coalesce(func.sum(rows.c[name]), 0).label(name)
+                        for name in (grouping.COUPON_SUM_COLUMNS if self.cupones else ())
                     ),
                     *(
                         func.coalesce(func.sum(rows.c[name]), 0).label(name)

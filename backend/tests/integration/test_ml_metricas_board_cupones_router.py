@@ -1,0 +1,222 @@
+"""Coupon campaigns in `GET /api/ml-metricas/board` and its CSV (ml-coupon-campaigns S4, S5b).
+
+Owner (corrected 2026-12-11): "hoy ya los restamos los cupones en cada operación, el problema es los cupones que nos
+pagan y esos hay que sumarlos". Total Gauss already has the seller-funded coupon taken off; "Ganancia con cupones" =
+Total Gauss + the coupon campaigns' aportes (income: they ADD), "Markup con cupones" from it. Profit figures: present
+only with `ml_metricas.ver_ganancia`, never for `tplink.solo`; "Costos TP" composes (a TP operation's profit is its
+TP one, the aporte added to it).
+
+Real data end to end: a seller coupon campaign of 10 %, a sale whose seller-funded coupon it takes and a live 50 %
+coupon contribution -> an aporte of 10 on that sale.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+
+from app.models.ml_ads import MlAdsCampaignContribution
+from app.models.ml_coupon_campaign import MlCouponCampaign
+from app.models.ml_order_discounts import MlOrderDiscountLine
+from app.models.ml_order_metrics import MlOrderMetrics
+from app.models.ml_tienda_oficial import MlTiendaOficial
+from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- fixtures
+    URL,
+    _frozen_clock,
+    _grant,
+    _producto,
+    _pub,
+    bg_sessions,
+)
+from tests.integration.test_ml_metricas_board_tplink_solo_router import _all_keys
+from tests.services.ml_daily_metrics.seed import Line, seed_sale
+
+_ORDER_IDS = iter(range(2000097000000001, 2000097000100000))
+DIA = date(2026, 9, 20)
+CAMPAIGN = 1996251
+PERIOD = {"date_from": "2026-09-01", "date_to": "2026-09-30"}
+
+
+def _sale(db, product, mla, tg, costo, *, coupon=None, costo_tp=None, total_tp=None) -> int:
+    """One unit sold for 200, approved on DIA; `coupon`: its seller-funded coupon line."""
+    order_id = next(_ORDER_IDS)
+    accredited = datetime.combine(DIA, datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=15)
+    seed_sale(db, order_id, accredited, [Line(product, mla, 1, Decimal("200"))], tg=tg, costo=costo)
+    if costo_tp is not None:
+        metrics = db.get(MlOrderMetrics, order_id)
+        metrics.costo_tp, metrics.total_tp, metrics.tp_incompleto = Decimal(costo_tp), Decimal(total_tp), False
+    if coupon is not None:
+        db.add(
+            MlOrderDiscountLine(
+                order_id=order_id,
+                detail_index=0,
+                item_index=0,
+                type="coupon",
+                item_id=mla,
+                quantity=1,
+                amount_seller=Decimal(coupon),
+                amount_total=Decimal(coupon),
+            )
+        )
+    db.flush()
+    return order_id
+
+
+@pytest.fixture()
+def cupones(db, rol_admin, admin_user):
+    """11 (MLA1, TP store 471846): tg 30 / c 100, Total TP 70 / costo TP 50, a seller coupon of 20 (10 % of 200)
+    that campaign 1996251 takes; a 50 % coupon contribution -> aporte 10.
+    12 (MLA2, Gauss store): tg 35 / c 100, no coupon."""
+    db.add_all(
+        [
+            MlTiendaOficial(store_id=57997, nombre="Gauss", clave=None, orden=1, activa=True),
+            MlTiendaOficial(store_id=471846, nombre="TP-Link", clave="tplink", orden=2, activa=True),
+        ]
+    )
+    _producto(db, 11, "Router AX55", "TP-Link")
+    _producto(db, 12, "Switch", "TP-Link")
+    db.flush()
+    _pub(db, 1, "MLA1", 11, 471846)
+    _pub(db, 2, "MLA2", 12, 57997)
+    db.add(
+        MlCouponCampaign(
+            campaign_id=CAMPAIGN,
+            ml_id=f"C-MLA{CAMPAIGN}",
+            seller_id=999,
+            name="TO NEW FOLL",
+            status="started",
+            percentage=Decimal("10"),
+            max_discount=Decimal("30000"),
+            start_date=datetime(2026, 9, 1, 3, 0, tzinfo=timezone.utc),
+            finish_date=datetime(2026, 10, 1, 2, 59, 59, tzinfo=timezone.utc),
+            synced_at=datetime(2026, 9, 30, tzinfo=timezone.utc),
+        )
+    )
+    db.add(
+        MlAdsCampaignContribution(
+            channel="coupon",
+            advertiser_id=999,
+            campaign_id=CAMPAIGN,
+            kind="percentage",
+            value=Decimal("50"),
+            date_from=date(2026, 9, 1),
+            date_to=date(2026, 9, 30),
+            brand="TP-Link",
+            created_by_id=admin_user.id,
+            updated_by_id=admin_user.id,
+        )
+    )
+    _sale(db, 11, "MLA1", "30", "100", coupon="20", costo_tp="50", total_tp="70")
+    _sale(db, 12, "MLA2", "35", "100")
+    db.commit()
+
+
+def _get(client, headers, path="", **params):
+    resp = client.get(URL + path, params={**PERIOD, **params}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _by_key(body):
+    return {row["key"]: row for row in body["rows"]}
+
+
+def _csv(client, headers, **params):
+    resp = client.get(URL + "/export", params={**PERIOD, **params}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    header, *lines = list(csv.reader(io.StringIO(resp.text.lstrip("﻿")), delimiter=";"))
+    return header, lines
+
+
+class TestWithTheProfitView:
+    @pytest.fixture(autouse=True)
+    def _ganancia(self, db, rol_admin, cupones):
+        _grant(db, rol_admin, "ml_metricas.ver", "ml_metricas.ver_ganancia")
+        db.commit()
+
+    def test_the_aporte_adds_to_total_gauss_and_markup(self, client, admin_auth_headers) -> None:
+        rows = _by_key(_get(client, admin_auth_headers))
+
+        # S4: income. Total Gauss (already net of the seller coupon) never changes; the aporte is added to it.
+        assert rows["11"]["total_gauss"] == 30.0
+        assert rows["11"]["cupones"] == {"cupon_aportes": 10.0, "total_gauss": 40.0, "markup_pct": 40.0}
+
+    def test_a_sale_without_coupon_shows_its_total_gauss(self, client, admin_auth_headers) -> None:
+        rows = _by_key(_get(client, admin_auth_headers))
+
+        assert rows["12"]["cupones"] == {"cupon_aportes": 0.0, "total_gauss": 35.0, "markup_pct": 35.0}
+
+    def test_the_kpi_strip_sums_them(self, client, admin_auth_headers) -> None:
+        kpis = _get(client, admin_auth_headers)["kpis"]
+
+        assert kpis["cupones"] == {"cupon_aportes": 10.0, "total_gauss": 75.0, "markup_pct": 37.5}
+
+    def test_the_publications_and_the_group_nodes_carry_them(self, client, admin_auth_headers) -> None:
+        subs = _get(client, admin_auth_headers, "/products/11/publications")
+        assert subs["rows"][0]["cupones"]["total_gauss"] == 40.0
+
+        nodes = _by_key(_get(client, admin_auth_headers, group_by="group", dimension="marca"))
+        assert nodes["TP-LINK"]["cupones"]["total_gauss"] == 75.0
+
+    def test_costos_tp_composes(self, client, admin_auth_headers) -> None:
+        rows = _by_key(_get(client, admin_auth_headers, costos_tp="true"))
+
+        # 11 is a TP operation: its profit is Total TP 70 over costo TP 50, plus the aporte of 10.
+        assert rows["11"]["total_gauss"] == 70.0
+        assert rows["11"]["cupones"] == {"cupon_aportes": 10.0, "total_gauss": 80.0, "markup_pct": 160.0}
+        assert rows["12"]["cupones"]["total_gauss"] == 35.0
+
+    @pytest.mark.parametrize(
+        ("sort", "params"),
+        [("total_gauss_cupones", {}), ("markup_cupones", {}), ("markup_cupones", {"costos_tp": "true"})],
+    )
+    def test_sorts_by_the_coupon_columns(self, client, admin_auth_headers, sort, params) -> None:
+        # Total Gauss alone puts 12 first (35 vs 30); with the aporte 11 goes first (40 vs 35, 40 % vs 35 %).
+        assert [r["key"] for r in _get(client, admin_auth_headers, sort="total_gauss")["rows"]] == ["12", "11"]
+        for direction, order in (("desc", ["11", "12"]), ("asc", ["12", "11"])):
+            body = _get(client, admin_auth_headers, sort=sort, sort_dir=direction, **params)
+            assert [row["key"] for row in body["rows"]] == order
+
+    def test_the_csv_has_the_columns(self, client, admin_auth_headers) -> None:
+        header, lines = _csv(client, admin_auth_headers)
+        row = dict(zip(header, next(line for line in lines if "Router AX55" in line)))
+
+        assert header[header.index("Markup c/ SO %") + 1 :][:2] == ["Ganancia con cupones", "Markup con cupones %"]
+        assert (row["Total Gauss"], row["Ganancia con cupones"], row["Markup con cupones %"]) == (
+            "30,00",
+            "40,00",
+            "40,00",
+        )
+
+
+class TestWithoutTheProfitView:
+    @pytest.fixture(autouse=True)
+    def _ver(self, db, rol_admin, cupones):
+        _grant(db, rol_admin, "ml_metricas.ver")
+        db.commit()
+
+    def test_no_figure_no_column_and_no_sort(self, client, admin_auth_headers) -> None:
+        body = _get(client, admin_auth_headers)
+
+        assert all(row["cupones"] is None for row in body["rows"])
+        assert body["kpis"]["cupones"] is None
+        header, _ = _csv(client, admin_auth_headers)
+        assert "Ganancia con cupones" not in header
+        for sort in ("total_gauss_cupones", "markup_cupones"):
+            assert client.get(URL, params={"sort": sort}, headers=admin_auth_headers).status_code == 403
+
+
+def test_tplink_solo_never_gets_them(client, admin_auth_headers, db, rol_admin, cupones) -> None:
+    _grant(db, rol_admin, "ml_metricas.ver", "ml_metricas.ver_ganancia", "tplink.solo")
+    db.commit()
+
+    body = _get(client, admin_auth_headers)
+    assert body["rows"] and "cupones" not in _all_keys(body)
+    header, _ = _csv(client, admin_auth_headers)
+    assert not {"Ganancia con cupones", "Markup con cupones %"} & set(header)
+    for sort in ("total_gauss_cupones", "markup_cupones"):
+        assert client.get(URL, params={"sort": sort}, headers=admin_auth_headers).status_code == 422

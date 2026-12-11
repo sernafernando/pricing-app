@@ -1,0 +1,164 @@
+# ruff: noqa: F811 -- the imported `catalog` fixture is requested by name
+"""ml-coupon-campaigns S4/S5b on real Postgres: "Ganancia con cupones" and "Markup con cupones" on the board.
+
+Owner (S5b, corrected 2026-12-11): Total Gauss already has the seller-funded coupon taken off ("hoy ya los restamos
+los cupones en cada operación, el problema es los cupones que nos pagan y esos hay que sumarlos"), so Ganancia con
+cupones = Total Gauss + the coupon campaigns' aportes, and Markup con cupones comes from it. The aportes are income:
+they ADD. Each sold line takes its share from `line_aportes` (tested in
+`tests/services/test_ml_coupon_campaigns_line_aportes.py`); here it is replaced by fixed shares per (order, MLA).
+
+Reuses the sell out catalog (`test_board_sell_in_out_postgres.catalog`): 31 (MLA931, two sales tg10/c50), 32
+(MLA932, TP store, two sales tg20/c100), 33 (tg10/c50), 34 (cost 0), 35 (Total Gauss not resolved).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from decimal import Decimal
+
+import pytest
+
+from app.services.ml_daily_metrics import board
+from app.services.ml_daily_metrics.kpi_strip import CuponesFigures, cupones_of
+from tests.services.ml_daily_metrics.test_board_sell_in_out_postgres import (  # noqa: F401 -- fixtures
+    OFF,
+    ON,
+    TP_STORES,
+    _env,
+    _rows,
+    catalog,
+)
+
+# Métricas ML's profit view: sell out and the coupon campaigns (the router sets both, `_margin_gate`).
+CUP = dataclasses.replace(ON, cupones=True)
+ORDER = 2000012345679000
+APORTES = {
+    (ORDER + 1, "MLA931"): Decimal("6"),
+    (ORDER + 3, "MLA932"): Decimal("4"),
+    # A line whose Total Gauss is not resolved yet takes nothing (its profit is not counted either).
+    (ORDER + 7, "MLA935"): Decimal("9"),
+}
+
+
+@pytest.fixture()
+def aportes(monkeypatch):
+    calls = []
+
+    def fake(db, desde, hasta):
+        calls.append((desde, hasta))
+        return dict(APORTES)
+
+    monkeypatch.setattr(board, "line_aportes", fake)
+    return calls
+
+
+def _d(value: str) -> Decimal:
+    return Decimal(value)
+
+
+@pytest.mark.postgres
+class TestBoardCupones:
+    def test_off_reports_no_coupon_figure(self, catalog, aportes) -> None:
+        row = _rows(catalog, OFF)["31"]
+
+        assert (row.cupon_aportes, row.total_gauss_cupones, row.markup_cupones) == (None, None, None)
+        assert aportes == []
+
+    def test_sell_out_alone_reads_no_coupon_figure(self, catalog, aportes) -> None:
+        # Publicaciones ML shares the board with `sell_in_out` only: it never pays for the coupon reads.
+        row = _rows(catalog, ON)["31"]
+
+        assert (row.cupon_aportes, row.total_gauss_cupones, row.markup_cupones) == (None, None, None)
+        assert aportes == []
+
+    def test_the_aportes_are_read_for_the_period(self, catalog, aportes) -> None:
+        _rows(catalog, CUP)
+
+        assert aportes == [(CUP.date_from, CUP.date_to)]
+
+    def test_aportes_add_to_total_gauss_and_markup(self, catalog, aportes) -> None:
+        row = _rows(catalog, CUP)["31"]
+
+        # S4: income, the sign is positive. Total Gauss itself never changes.
+        assert (row.tg, row.costo) == (_d("20.00"), _d("100.00"))
+        assert row.cupon_aportes == _d("6.00")
+        assert row.total_gauss_cupones == _d("26.00") > row.tg
+        assert row.markup_cupones == _d("26")
+        assert cupones_of(row) == CuponesFigures(cupon_aportes=6.0, total_gauss=26.0, markup_pct=26.0)
+
+    def test_a_row_without_aportes_shows_its_total_gauss_and_markup(self, catalog, aportes) -> None:
+        row = _rows(catalog, CUP)["33"]
+
+        assert row.cupon_aportes == _d("0")
+        assert (row.total_gauss_cupones, row.markup_cupones) == (row.tg, row.markup)
+
+    def test_a_line_without_a_known_total_gauss_takes_no_aporte(self, catalog, aportes) -> None:
+        row = _rows(catalog, CUP)["35"]
+
+        assert row.cupon_aportes == _d("0")
+        assert row.total_gauss_cupones == row.tg
+
+    def test_with_no_aporte_at_all_the_figures_are_total_gauss_and_markup(self, catalog, monkeypatch) -> None:
+        monkeypatch.setattr(board, "line_aportes", lambda db, desde, hasta: {})
+
+        for row in _rows(catalog, CUP).values():
+            assert row.cupon_aportes == _d("0")
+            assert (row.total_gauss_cupones, row.markup_cupones) == (row.tg, row.markup)
+
+    def test_sorts_by_ganancia_con_cupones(self, catalog, aportes) -> None:
+        f = dataclasses.replace(CUP, sort="total_gauss_cupones", sort_desc=True)
+        with board.Board(catalog, f, scope_pairs=None) as b:
+            keys = [row.key for row in b.page(None)]
+
+        # 32: 40 + 4; 31: 20 + 6; the rest at most 10.
+        assert keys[:2] == ["32", "31"]
+
+    def test_sorts_by_markup_con_cupones(self, catalog, aportes) -> None:
+        f = dataclasses.replace(CUP, sort="markup_cupones", sort_desc=True)
+        with board.Board(catalog, f, scope_pairs=None) as b:
+            keys = [row.key for row in b.page(None)]
+
+        # 31: 26 / 100; 32: 44 / 200; 33: 10 / 50; 34 and 35 have no markup: last.
+        assert keys[:3] == ["31", "32", "33"]
+
+    @pytest.mark.parametrize("sort", ["total_gauss_cupones", "markup_cupones"])
+    @pytest.mark.parametrize("descending", [True, False])
+    def test_the_sql_sort_orders_like_the_row_property(self, catalog, aportes, sort, descending) -> None:
+        f = dataclasses.replace(CUP, sort=sort, sort_desc=descending)
+        with board.Board(catalog, f, scope_pairs=None) as b:
+            rows = b.page(None)
+
+        values = [getattr(row, sort) for row in rows]
+        filled = [v for v in values if v is not None]
+        assert values[: len(filled)] == filled
+        assert filled == sorted(filled, reverse=descending)
+
+    def test_kpis_sum_the_rows(self, catalog, aportes) -> None:
+        with board.Board(catalog, CUP, scope_pairs=None) as b:
+            k = b.kpis()
+
+        assert k.cupon_aportes == _d("10.00")
+        assert k.total_gauss_cupones == k.tg + _d("10.00")
+        assert k.markup_cupones == board.markup_of(k.mtg + k.m_cupon_aportes, k.costo)
+
+    def test_the_group_view_sums_its_products(self, catalog, aportes) -> None:
+        f = dataclasses.replace(CUP, group_by="group", dimension="marca")
+        with board.Board(catalog, f, scope_pairs=None) as b:
+            nodes = {row.key: row for row in b.group_page(None)}
+
+        # 31 and 32: Total Gauss 60 plus 6 + 4.
+        assert nodes["TP-LINK"].total_gauss_cupones == _d("70.00")
+
+    def test_the_publication_view_carries_them(self, catalog, aportes) -> None:
+        rows = _rows(catalog, dataclasses.replace(CUP, group_by="publication"))
+
+        assert rows["MLA932"].total_gauss_cupones == _d("44.00")
+
+    def test_costos_tp_composes(self, catalog, aportes) -> None:
+        f = dataclasses.replace(CUP, costos_tp=True, tp_store_ids=TP_STORES)
+        rows = _rows(catalog, f)
+
+        # 31 sells in the Gauss store: unchanged.
+        assert rows["31"].total_gauss_cupones == _d("26.00")
+        # 32 sells in the TP store without a TP cost: no TP profit is counted, so its aporte is not either.
+        assert (rows["32"].tg, rows["32"].cupon_aportes) == (_d("0"), _d("0"))

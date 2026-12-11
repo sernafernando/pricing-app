@@ -136,6 +136,11 @@ SELL_SUM_COLUMNS = (
 )
 
 
+# The per-pair sums `cupones` adds (ml-coupon-campaigns S5b, see `board.ConCupones`): the coupon campaigns' aportes
+# over Total Gauss and over the markup population.
+COUPON_SUM_COLUMNS = ("cupon_aportes", "m_cupon_aportes")
+
+
 # The per-pair sums of the Venta without VAT (metricas-fuera-iva): canal=fuera only, the PDF lines' `precio`.
 NET_SUM_COLUMNS = ("gross_net", "prev_gross_net")
 
@@ -145,8 +150,9 @@ def sum_columns(pairs: Any) -> tuple:
     out sums and the Venta without VAT when the pair table carries them (their toggles ON, canal=fuera)."""
     ads = ("ads_cost", "ads_cost_api") if "ads_cost" in pairs.c else ()
     sell = SELL_SUM_COLUMNS if "sell_out" in pairs.c else ()
+    cupones = COUPON_SUM_COLUMNS if "cupon_aportes" in pairs.c else ()
     net = NET_SUM_COLUMNS if "gross_net" in pairs.c else ()
-    return SUM_COLUMNS + ads + (TP_SUM_COLUMNS if "tg_tp" in pairs.c else ()) + sell + net
+    return SUM_COLUMNS + ads + (TP_SUM_COLUMNS if "tg_tp" in pairs.c else ()) + sell + cupones + net
 
 
 class Dimension(NamedTuple):

@@ -51,7 +51,16 @@ CLAVES = {
     ),
     # Total Gauss ($), with sell out ("c/ SO") and TP; `margin` (kpis.por_canal, otro_costo) is that $ too.
     PERMISO_GANANCIA: frozenset(
-        {"total_gauss", "total_gauss_sell", "sell_out", "sell_out_ars", "sell_out_usd", "total_tp", "margin"}
+        {
+            "total_gauss",
+            "total_gauss_sell",
+            "sell_out",
+            "sell_out_ars",
+            "sell_out_usd",
+            "total_tp",
+            "margin",
+            "cupon_aportes",
+        }
     ),
     PERMISO_MARKUP: frozenset(
         {
@@ -79,14 +88,20 @@ CLAVES_DASHBOARD = {
 # The board CSV columns of each figure (the CSV has no cost column). "Sell out pendientes" goes with the sell out.
 # On the answers, `sell_out_pendientes` / `sell_out_estimado` stay: a count and a flag, no amount.
 COLUMNAS_CSV = {
-    PERMISO_GANANCIA: frozenset({"Total Gauss", "Total TP", "Sell out", "Sell out pendientes", "Total Gauss c/ SO"}),
-    PERMISO_MARKUP: frozenset({"Markup %", "Markup anterior %", "Variación pp", "Markup c/ SO %"}),
+    PERMISO_GANANCIA: frozenset(
+        {"Total Gauss", "Total TP", "Sell out", "Sell out pendientes", "Total Gauss c/ SO", "Ganancia con cupones"}
+    ),
+    PERMISO_MARKUP: frozenset(
+        {"Markup %", "Markup anterior %", "Variación pp", "Markup c/ SO %", "Markup con cupones %"}
+    ),
 }
 # The board sorts of each figure, and the "margen_cayendo" alert (the markup falling).
 SORTS = {
     # `ads_cost`: "restar publicidad" moves Total Gauss (and it is one of `board.MARGIN_SORTS`).
-    PERMISO_GANANCIA: frozenset({"total_gauss", "total_tp", "sell_out", "total_gauss_sell", "ads_cost"}),
-    PERMISO_MARKUP: frozenset({"markup", "markup_delta", "markup_sell"}),
+    PERMISO_GANANCIA: frozenset(
+        {"total_gauss", "total_tp", "sell_out", "total_gauss_sell", "ads_cost", "total_gauss_cupones"}
+    ),
+    PERMISO_MARKUP: frozenset({"markup", "markup_delta", "markup_sell", "markup_cupones"}),
 }
 ALERTA_MARKUP = "margen_cayendo"
 FIGURAS = (PERMISO_COSTO, PERMISO_GANANCIA, PERMISO_MARKUP)

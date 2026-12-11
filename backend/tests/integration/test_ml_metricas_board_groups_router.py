@@ -322,6 +322,8 @@ class TestGroupedExport:
             "Sell out pendientes",
             "Total Gauss c/ SO",
             "Markup c/ SO %",
+            "Ganancia con cupones",
+            "Markup con cupones %",
             "Última venta",
             "Ageing (días)",
             "Stock",
@@ -445,7 +447,8 @@ class TestGroupedStatementBudget:
                 _get(client, admin_auth_headers, NODES, path=_path(*path), **GROUP)
             counts.append(len(counter.statements))
 
-        assert max(counts) <= 14, counts
+        # 15: the profit view also looks up the live coupon contributions once (`line_aportes`, ml-coupon-campaigns).
+        assert max(counts) <= 15, counts
 
     def test_the_grouped_export_is_a_fixed_number_of_statements_per_page(
         self, client, admin_auth_headers, board_data, query_counter, monkeypatch
@@ -457,8 +460,9 @@ class TestGroupedStatementBudget:
                 client.get(f"{URL}/export", params=GROUP, headers=admin_auth_headers)
             counts.append(len(counter.statements))
 
-        # One statement set for the keys and one per page: 4 leaves, 4 pages vs 1.
-        assert counts[0] - counts[1] <= 3 * 8, counts
+        # One statement set for the keys and one per page: 4 leaves, 4 pages vs 1. A page's set includes the one
+        # lookup of the live coupon contributions (`line_aportes`, ml-coupon-campaigns).
+        assert counts[0] - counts[1] <= 3 * 9, counts
 
 
 class TestGroupedViewReview:
@@ -538,6 +542,8 @@ class TestGroupedViewReview:
             "Sell out pendientes",
             "Total Gauss c/ SO",
             "Markup c/ SO %",
+            "Ganancia con cupones",
+            "Markup con cupones %",
             "Última venta",
             "Ageing (días)",
             "Stock",
