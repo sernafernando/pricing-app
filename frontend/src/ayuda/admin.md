@@ -16,7 +16,9 @@ En **General** se puede sincronizar todo (tipo de cambio, productos ERP, etc.) y
 
 ### Constantes Pricing: Costo D
 
-En **Constantes Pricing**, además de Varios y las comisiones, está **Costo D (%)**: el recargo que se suma al Precio Costo en las ventas por fuera y de Tienda Nube (Costo D = Precio Costo × (1 + Costo D %)). Funciona como las demás constantes: **+ Nueva Versión (Futuro)** carga un valor nuevo desde una fecha y cierra el anterior el día antes. Cada venta usa el % vigente a la fecha de su comprobante, así que cambiarlo no toca las ventas anteriores a esa fecha. Arranca en 6,5% (el 1,065 de siempre).
+En **Constantes Pricing**, además de Varios y las comisiones, está **Costo D (%)**: el recargo que se suma al Precio Costo en las ventas por fuera y de Tienda Nube (Costo D = Precio Costo × (1 + Costo D %)). Funciona como las demás constantes: **+ Nueva Versión (Futuro)** carga un valor nuevo desde una fecha y la versión anterior termina ese mismo día (ese día ya usa el valor nuevo). Cada venta usa el % vigente a la fecha de su comprobante: las ventas anteriores a esa fecha no cambian. La fecha puede ser pasada (por ejemplo, si el % cambió hace meses).
+
+Al guardar un % distinto (una versión nueva, **Editar Valores Actuales** o eliminar una versión), se recalcula solo lo que ya estaba guardado para esas fechas: el costo, la ganancia y el markup de las ventas por fuera de GBP y de Tienda Nube, y el sell in / sell out de esas ventas. Métricas y Operaciones por Fuera lo muestran al instante; lo recalculado se va actualizando en unos minutos. El consumo de los **offsets** no se recalcula solo: si un offset tiene ventas de esas fechas, pedile a sistemas que lo recalcule. Arranca en 6,5% (el 1,065 de siempre).
 
 ### Usuarios: notificaciones que recibe
 

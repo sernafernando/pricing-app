@@ -52,4 +52,17 @@ describe('PanelConstantesPricing - Costo D', () => {
       expect.objectContaining({ costo_d_porcentaje: 8, fecha_desde: '2026-11-01' }),
     );
   });
+
+  it('an empty Costo D is a validation error, never sent', async () => {
+    const user = userEvent.setup();
+    render(<PanelConstantesPricing />);
+    await user.click(await screen.findByRole('button', { name: '+ Nueva Versión (Futuro)' }));
+
+    fireEvent.change(campo('Costo D (%):'), { target: { value: '' } });
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Costo D (%) es obligatorio: un porcentaje entre 0 y 100');
+    expect(window.alert).not.toHaveBeenCalled();
+    expect(api.post).not.toHaveBeenCalled();
+  });
 });

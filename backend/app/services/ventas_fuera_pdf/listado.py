@@ -303,7 +303,7 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
                     else dict(SIN_SELL_OUT)
                 ),
                 "sell_out_pendientes": pendientes_op,
-                "lineas": [linea_dict(ln, detalle, f.costo, ver_ganancia, sell) for ln in lineas_op],
+                "lineas": [linea_dict(ln, fila["fecha"], detalle, f.costo, ver_ganancia, sell) for ln in lineas_op],
             }
         )
     montos_total, pendientes_total = _agrupado(sell, todas)
@@ -417,13 +417,19 @@ def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
 
 
 def linea_dict(
-    ln: VentaFueraOperacionLinea, detalle: _Detalle, costo: str, ver_ganancia: bool, sell: Optional[_SellOut] = None
+    ln: VentaFueraOperacionLinea,
+    fecha: date,
+    detalle: _Detalle,
+    costo: str,
+    ver_ganancia: bool,
+    sell: Optional[_SellOut] = None,
 ) -> dict:
-    """A line as the list shows it; `sell`: the page's sell out (module docstring), read only with `ver_ganancia`."""
+    """A line as the list shows it; `fecha`: its document's date (the Costo D factor's, given by the caller so no line
+    loads its operation); `sell`: the page's sell out (module docstring), read only with `ver_ganancia`."""
     descuento = ln.item_id in DESCUENTOS_SIN_COSTO
     counted = (descuento and ln.moneda == "ARS") or _contado(ln)
     envio = ln.item_id in ENVIOS
-    factor = detalle.factores.factor(ln.operacion.fecha) if costo == "costo_d" and not envio else Decimal("1")
+    factor = detalle.factores.factor(fecha) if costo == "costo_d" and not envio else Decimal("1")
     costo_linea = CERO if descuento else Decimal(ln.precio_costo) * factor
     tg = Decimal(ln.precio) - costo_linea if counted and ver_ganancia else None
     descripcion, marca, categoria = detalle.productos.get(ln.item_id, (None, None, None))
@@ -470,11 +476,9 @@ def linea_dict(
 
 def linea_listado(db: Session, ln: VentaFueraOperacionLinea, ver_ganancia: bool, costo: str = "costo_d") -> dict:
     """One line as the list shows it (the answer of the fix endpoints)."""
-    sell = None
-    if ver_ganancia:
-        fecha = db.execute(select(OP.c.fecha).where(OP.c.id == ln.operacion_id)).scalar_one()
-        sell = _sell_out(db, [ln.id], fecha, fecha)
-    return linea_dict(ln, _detalle(db, [ln]), costo, ver_ganancia, sell)
+    fecha = db.execute(select(OP.c.fecha).where(OP.c.id == ln.operacion_id)).scalar_one()
+    sell = _sell_out(db, [ln.id], fecha, fecha) if ver_ganancia else None
+    return linea_dict(ln, fecha, _detalle(db, [ln]), costo, ver_ganancia, sell)
 
 
 def resumen_sin_producto(

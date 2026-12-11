@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_
+from sqlalchemy.exc import OperationalError
 from typing import List, Optional
 from pydantic import BaseModel, Field
 from datetime import date
@@ -19,9 +20,24 @@ from app.services.ml_ventas_desglose.breakdown_service import (
     withholding_kind,
 )
 from app.services.ml_ventas_desglose.tax_treatment import TaxTreatment
-from app.services import costo_d
+from app.services import costo_d, costo_d_recalculo
 
 router = APIRouter()
+
+
+def _recalcular_costo_d(db: Session, desde: date, hasta: Optional[date]) -> dict:
+    """Queue what is stored with the Costo D of `[desde, hasta]` (`costo_d_recalculo`), in the caller's transaction.
+    The queues are drained by the worker; a queue row the drain holds longer than its lock timeout fails the whole
+    change (rolled back, nothing saved) with a 409 to retry."""
+    try:
+        encolado = costo_d_recalculo.encolar(db, desde, hasta)
+    except OperationalError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="La cola de recálculo está ocupada: no se guardó el cambio, probá de nuevo en unos segundos",
+        )
+    return {"lineas_fuera": encolado.lineas_fuera, "productos_metricas": encolado.productos_metricas}
 
 
 class PricingConstantsResponse(BaseModel):
@@ -134,6 +150,8 @@ def crear_pricing_constants(
     )
 
     costo_d_previo = next((v.costo_d_porcentaje for v in versiones_vigentes), None)
+    # The factor its first day had before this version: a different % re-costs what is stored from that day on.
+    factor_previo = costo_d.factor(db, data.fecha_desde)
     for version in versiones_vigentes:
         version.fecha_hasta = data.fecha_desde
 
@@ -159,10 +177,18 @@ def crear_pricing_constants(
     )
 
     db.add(nueva_version)
+    recalculando = None
+    if costo_d.porcentaje_a_factor(nueva_version.costo_d_porcentaje) != factor_previo:
+        db.flush()
+        recalculando = _recalcular_costo_d(db, data.fecha_desde, None)
     db.commit()
     db.refresh(nueva_version)
 
-    return {"mensaje": "Constantes de pricing creadas correctamente", "id": nueva_version.id}
+    return {
+        "mensaje": "Constantes de pricing creadas correctamente",
+        "id": nueva_version.id,
+        "recalculando": recalculando,
+    }
 
 
 @router.put("/pricing-constants/{id}")
@@ -203,13 +229,25 @@ def actualizar_pricing_constants(
     constants.comision_tienda_nube = data.comision_tienda_nube
     constants.comision_tienda_nube_tarjeta = data.comision_tienda_nube_tarjeta
     constants.offset_flex = data.offset_flex
+    cambia_costo_d = data.costo_d_porcentaje is not None and costo_d.porcentaje_a_factor(
+        data.costo_d_porcentaje
+    ) != costo_d.porcentaje_a_factor(constants.costo_d_porcentaje)
     if data.costo_d_porcentaje is not None:
         constants.costo_d_porcentaje = data.costo_d_porcentaje
 
+    recalculando = None
+    if cambia_costo_d:
+        # The edited version's own window: every day whose factor moved.
+        db.flush()
+        recalculando = _recalcular_costo_d(db, constants.fecha_desde, constants.fecha_hasta)
     db.commit()
     db.refresh(constants)
 
-    return {"mensaje": "Constantes de pricing actualizadas correctamente", "id": constants.id}
+    return {
+        "mensaje": "Constantes de pricing actualizadas correctamente",
+        "id": constants.id,
+        "recalculando": recalculando,
+    }
 
 
 @router.delete("/pricing-constants/{id}")
@@ -258,10 +296,19 @@ def eliminar_pricing_constants(
         # Reabrir la versión anterior
         version_anterior.fecha_hasta = None
 
+    desde, hasta = constants.fecha_desde, None if es_vigente else constants.fecha_hasta
+    factor_previo = costo_d.porcentaje_a_factor(constants.costo_d_porcentaje)
     db.delete(constants)
+    db.flush()
+    recalculando = None
+    # Its days now take the version reopened (the current one) or, deleting a closed one, the gap's default (its first
+    # day still the previous version's, which ends that day): queue when any of them differs from its own %.
+    nuevos = {costo_d.factor(db, desde)} | (set() if es_vigente else {costo_d.FACTOR_DEFAULT})
+    if nuevos != {factor_previo}:
+        recalculando = _recalcular_costo_d(db, desde, hasta)
     db.commit()
 
-    return {"mensaje": "Constantes eliminadas correctamente"}
+    return {"mensaje": "Constantes eliminadas correctamente", "recalculando": recalculando}
 
 
 # ── "% de varios" del Total Gauss (ml-ventas-modo-logistico, PR5) ─────

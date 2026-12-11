@@ -36,7 +36,8 @@ CASOS = [
 
 def test_without_versions_it_is_the_old_6_5_percent(db) -> None:
     assert costo_d.factor(db, date(2026, 10, 5)) == Decimal("1.065")
-    assert db.scalar(select(costo_d.factor_sql(literal(date(2026, 10, 5))))) == pytest.approx(1.065)
+    # NUMERIC all the way (no float): the default comes back as a Decimal.
+    assert db.scalar(select(costo_d.factor_sql(literal(date(2026, 10, 5))))) == Decimal("1.065")
 
 
 @pytest.mark.parametrize(("fecha", "esperado"), CASOS)

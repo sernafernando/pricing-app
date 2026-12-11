@@ -11,6 +11,8 @@ export default function PanelConstantesPricing() {
   const [versiones, setVersiones] = useState([]);
   const [mostrarFormNuevaVersion, setMostrarFormNuevaVersion] = useState(false);
   const [cargando, setCargando] = useState(false);
+  // A validation error of the version form, shown inside it (never a browser alert).
+  const [errorForm, setErrorForm] = useState(null);
 
   // null = creando nueva versión, número = editando versión existente
   const [editandoId, setEditandoId] = useState(null);
@@ -70,6 +72,12 @@ export default function PanelConstantesPricing() {
       alert('Debe especificar una fecha de inicio');
       return;
     }
+    const costoD = nuevaVersion.costo_d_porcentaje;
+    if (!Number.isFinite(costoD) || costoD < 0 || costoD > 100) {
+      setErrorForm('Costo D (%) es obligatorio: un porcentaje entre 0 y 100');
+      return;
+    }
+    setErrorForm(null);
 
     try {
       setCargando(true);
@@ -314,7 +322,7 @@ export default function PanelConstantesPricing() {
                     step="0.1"
                     min="0"
                     max="100"
-                    value={nuevaVersion.costo_d_porcentaje}
+                    value={Number.isNaN(nuevaVersion.costo_d_porcentaje) ? '' : nuevaVersion.costo_d_porcentaje}
                     onChange={e => setNuevaVersion({...nuevaVersion, costo_d_porcentaje: parseFloat(e.target.value)})}
                   />
                 </div>
@@ -370,10 +378,13 @@ export default function PanelConstantesPricing() {
               </div>
             </div>
 
+            {errorForm && (
+              <div className="form-error" role="alert">{errorForm}</div>
+            )}
             <div className="modal-actions">
               <button
                 className="btn-secondary"
-                onClick={() => { setMostrarFormNuevaVersion(false); setEditandoId(null); }}
+                onClick={() => { setMostrarFormNuevaVersion(false); setEditandoId(null); setErrorForm(null); }}
               >
                 Cancelar
               </button>

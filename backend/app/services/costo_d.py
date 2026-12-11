@@ -9,18 +9,19 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Optional, Union
 
-from sqlalchemy import func, literal, or_, select
+from sqlalchemy import Numeric, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.pricing_constants import PricingConstants
 
 PORCENTAJE_DEFAULT = Decimal("6.5")
 FACTOR_DEFAULT = 1 + PORCENTAJE_DEFAULT / 100
-UNO = Decimal("1")
 
 
-def _factor(porcentaje: Union[Decimal, float, None]) -> Decimal:
-    return FACTOR_DEFAULT if porcentaje is None else 1 + Decimal(porcentaje) / 100
+def porcentaje_a_factor(porcentaje: Union[Decimal, float, None]) -> Decimal:
+    """1 + `porcentaje` / 100; no % (no version) is the default. A float goes through its text (6.1, not
+    6.0999...), so the % an admin form sends compares equal to the NUMERIC(5, 2) stored."""
+    return FACTOR_DEFAULT if porcentaje is None else 1 + Decimal(str(porcentaje)) / 100
 
 
 class Factores:
@@ -40,7 +41,7 @@ class Factores:
         dia = fecha.date() if isinstance(fecha, datetime) else fecha
         for desde, hasta, porcentaje in self._versiones:
             if desde <= dia and (hasta is None or hasta >= dia):
-                return _factor(porcentaje)
+                return porcentaje_a_factor(porcentaje)
         return FACTOR_DEFAULT
 
 
@@ -53,7 +54,7 @@ def factor_sql(fecha: Any) -> Any:
     """SQL: the factor valid at `fecha` (a column or expression), a correlated subquery on the small constants table."""
     dia = func.date(fecha)  # Postgres and SQLite alike (SQLite's CAST AS DATE is a number)
     version = (
-        select(1 + PricingConstants.costo_d_porcentaje / literal(100.0))
+        select(1 + PricingConstants.costo_d_porcentaje / literal(Decimal("100"), Numeric))
         .where(
             PricingConstants.fecha_desde <= dia,
             or_(PricingConstants.fecha_hasta.is_(None), PricingConstants.fecha_hasta >= dia),
