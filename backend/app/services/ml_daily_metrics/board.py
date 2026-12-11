@@ -1518,16 +1518,18 @@ class Board:
             return None
         # Once per request (the CSV export builds one Board per page); a failure leaves the figures at Total Gauss
         # instead of taking the board down, and is logged.
+        # A fixed price when no coupon contribution touches the period: one lookup per Board, never cached.
         cache = self.db.info.setdefault("ml_coupon_line_aportes", {})
         period = (self.f.date_from, self.f.date_to)
-        if period not in cache:
+        aportes = cache.get(period)
+        if aportes is None:
             try:
-                with self.db.begin_nested():
-                    cache[period] = line_aportes(self.db, *period)
+                aportes = line_aportes(self.db, *period)
             except SQLAlchemyError:
                 logger.exception("coupon line aportes failed for %s..%s", *period)
-                cache[period] = {}
-        aportes = cache[period]
+                aportes = {}
+            if aportes:
+                cache[period] = aportes
         if not aportes:
             return None
         data = [

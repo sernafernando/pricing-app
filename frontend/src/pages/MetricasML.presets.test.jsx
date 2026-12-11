@@ -143,13 +143,15 @@ describe('MetricasML presets (L60/L61)', () => {
     presets = [
       preset({
         payload: {
-          columns: { visibility: { markup_cupones: false }, order: [] },
+          columns: { visibility: { total_gauss_cupones: true, markup_cupones: false }, order: [] },
           params: { orden: 'total_gauss_cupones', dir: 'asc' },
         },
       }),
     ];
     await renderWithRouter(<MetricasML />);
-    await screen.findByRole('columnheader', { name: 'Markup con cupones' });
+    // Offered in the picker, hidden until shown: the default table keeps its width.
+    await screen.findByRole('columnheader', { name: /Total Gauss/ });
+    expect(screen.queryByRole('columnheader', { name: /Ganancia con cupones/ })).toBeNull();
 
     await userEvent.click(screen.getByRole('button', { name: /^Preset:/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Aplicar Rotación' }));

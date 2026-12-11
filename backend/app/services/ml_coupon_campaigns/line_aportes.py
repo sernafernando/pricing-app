@@ -40,6 +40,12 @@ def line_aportes(db: Session, desde: date, hasta: date) -> LineAportes:
     }
     if not numbers:
         return {}
+    # The bounded reads run in a savepoint: a failure rolls back to it and raises, and the board stays usable.
+    with db.begin_nested():
+        return _spread(db, desde, hasta, numbers)
+
+
+def _spread(db: Session, desde: date, hasta: date, numbers: set[int]) -> LineAportes:
     campaigns = db.query(MlCouponCampaign).all()
     windows: dict[int, tuple[date, date]] = {}
     for c in campaigns:
