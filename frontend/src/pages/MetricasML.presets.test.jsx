@@ -139,6 +139,29 @@ describe('MetricasML presets (L60/L61)', () => {
     expect(screen.getByRole('button', { name: 'Preset: Rotación' })).toBeInTheDocument();
   });
 
+  it('a preset keeps the coupon columns and sorts by Ganancia con cupones (ml-coupon-campaigns S5b)', async () => {
+    presets = [
+      preset({
+        payload: {
+          columns: { visibility: { total_gauss_cupones: true, markup_cupones: false }, order: [] },
+          params: { orden: 'total_gauss_cupones', dir: 'asc' },
+        },
+      }),
+    ];
+    await renderWithRouter(<MetricasML />);
+    // Offered in the picker, hidden until shown: the default table keeps its width.
+    await screen.findByRole('columnheader', { name: /Total Gauss/ });
+    expect(screen.queryByRole('columnheader', { name: /Ganancia con cupones/ })).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: /^Preset:/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar Rotación' }));
+
+    await waitFor(() => expect(boardCalls().at(-1)[1].params.sort).toBe('total_gauss_cupones'));
+    expect(boardCalls().at(-1)[1].params.sort_dir).toBe('asc');
+    expect(screen.getByRole('columnheader', { name: /Ganancia con cupones/ })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Markup con cupones' })).toBeNull();
+  });
+
   it('a preset saved before widths existed applies with every column at its own width', async () => {
     presets = [preset({ payload: { columns: { visibility: {}, order: [] }, params: {} } })];
     savedLayout = { columns: { visibility: {}, order: [], widths: { stock: 150 } }, preset_activo_id: null };

@@ -122,6 +122,34 @@ describe('buildBoardColumns: sell out c/ SO (Costo SI T3 D1)', () => {
   });
 });
 
+describe('buildBoardColumns: coupon campaigns (ml-coupon-campaigns S5b)', () => {
+  const CUPONES = ['total_gauss_cupones', 'markup_cupones'];
+
+  it('adds Ganancia and Markup con cupones in their own group, after sell out', () => {
+    const columns = buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product' });
+    const cupones = columns.filter((col) => col.group === 'cupones');
+    expect(cupones.map((col) => [col.id, col.header])).toEqual([
+      ['total_gauss_cupones', 'Ganancia con cupones'],
+      ['markup_cupones', 'Markup con cupones'],
+    ]);
+    expect(COLUMN_GROUPS.find((g) => g.id === 'cupones').label).toBe('Cupones');
+    const order = columns.map((col) => col.id);
+    expect(order.indexOf('total_gauss_cupones')).toBeGreaterThan(order.indexOf('markup_sell'));
+  });
+
+  it('are margin columns: never without the permission, the base margin pair, nor for tplink.solo', () => {
+    expect(CUPONES.every((id) => MARGIN_COLUMNS.has(id))).toBe(true);
+    expect(ids({ canSeeMargin: false }).some((id) => CUPONES.includes(id))).toBe(false);
+    expect(ids({ margenCompleto: false }).some((id) => CUPONES.includes(id))).toBe(false);
+    expect(ids({ tpSolo: true }).some((id) => CUPONES.includes(id))).toBe(false);
+  });
+
+  it('stay with Costos TP and in the Agrupado view', () => {
+    expect(ids({ tpOn: true })).toEqual(expect.arrayContaining(CUPONES));
+    expect(ids({ groupBy: 'group' })).toEqual(expect.arrayContaining(CUPONES));
+  });
+});
+
 describe('buildBoardColumns: units of the period', () => {
   it('opens the sales group with the units of the chosen period, before the fixed windows', () => {
     const columns = buildBoardColumns({ canSeeMargin: false, periodLabel: 'mes', groupBy: 'product' });

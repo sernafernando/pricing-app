@@ -37,11 +37,12 @@ El botón **Agregar aporte** (si tenés permiso) crea un aporte nuevo.
 
 ### Vista Por aporte
 
-Debajo de la descripción hay un selector **Por campaña / Por aporte**. **Por campaña** es la tabla de siempre. **Por aporte** lista cada aporte cargado del rango, de Product Ads y de Display:
+Debajo de la descripción hay un selector **Por campaña / Por aporte**. **Por campaña** es la tabla de siempre. **Por aporte** lista cada aporte cargado del rango, de Product Ads, de Display y de campañas de cupón:
 
 - **Tarjetas**: **Aportes del período** (total, cuántas marcas y aportes), **Product Ads** y **Display** (cada uno con el porcentaje de su costo que cubren) y **Sin campaña**: el costo de Product Ads sin campaña, que ningún aporte cubre.
 - **Por marca**: cuánto aportó cada marca en el rango y su parte del total, de mayor a menor. La barra violeta es una marca que solo aporta a Display.
-- **Filtros**: buscador por marca o campaña, **Marca** y **Todos / Product Ads / Display**.
+- **Filtros**: buscador por marca o campaña, **Marca** y **Todos / Product Ads / Display / Cupón**.
+- **Canal**: cada fila lleva su etiqueta, **Product Ads**, **Display** o **Cupón** (aporte a una campaña de cupón). Los aportes de cupón se suman a la ganancia en Métricas ML (**Ganancia con cupones**).
 - **Columnas**: Marca, Canal, Campaña / Alcance (un aporte de Display a toda la cuenta dice **Toda la cuenta Display** y **Cuenta completa**), Tipo, Valor, Rango, Cubre en el período, Cargado (quién lo cargó y cuándo, y si se editó) y Acciones.
 - **Acciones**: el lápiz edita el aporte, de Product Ads o de Display; el reloj abre su historial; el tacho lo borra.
 - **Historial del aporte** (reloj, no hace falta permiso de gestión): cada cambio del aporte, del más viejo al más nuevo, con quién lo hizo y cuándo (hora de Argentina). **Cargado** muestra con qué se cargó; **Editado** muestra solo lo que cambió, con el valor anterior tachado. Un aporte borrado sale de la lista, así que su historial ya no se abre desde la pantalla (queda guardado quién lo borró y cuándo).

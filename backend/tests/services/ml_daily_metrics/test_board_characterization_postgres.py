@@ -135,7 +135,11 @@ def _board_response(session, name: str, spec: Dict[str, Any]) -> Dict[str, Any]:
         "meta": {k: v for k, v in data.items() if k not in ("kpis", "facets", "rows")},
         # The additive `kpis.ads` and "Costos TP" fields (null with their toggles OFF) are not part of what
         # these digests pin.
-        "kpis": {k: v for k, v in data["kpis"].items() if k not in ("ads", "total_tp", "sell_in_out") or v is not None},
+        "kpis": {
+            k: v
+            for k, v in data["kpis"].items()
+            if k not in ("ads", "total_tp", "sell_in_out", "cupones") or v is not None
+        },
         "facets": data["facets"],
         "rows": [_without_null_tp(row) for row in data["rows"]],
     }
@@ -158,6 +162,10 @@ TP_FIELDS = (
     "sell_in_lineas",
     "sell_out_lineas",
     "sell_in_out",
+    # ml-coupon-campaigns S5b, null with `sell_in_out` OFF.
+    "cupon_aportes",
+    "m_cupon_aportes",
+    "cupones",
 )
 
 

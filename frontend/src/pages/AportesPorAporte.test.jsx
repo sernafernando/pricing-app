@@ -204,3 +204,37 @@ describe('AportesPorAporte', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
   });
 });
+
+describe('AportesPorAporte: coupon campaign aportes (ml-coupon-campaigns S9)', () => {
+  const COUPON = {
+    ...APORTES_VIEW.contributions[0],
+    id: 9,
+    channel: 'coupon',
+    brand: 'TP-Link',
+    campaign_id: 1996251,
+    campaign_name: 'TO NEW FOLL',
+    covered: 40,
+  };
+
+  beforeEach(() => {
+    api.get.mockResolvedValue({ data: { ...APORTES_VIEW, contributions: [...APORTES_VIEW.contributions, COUPON] } });
+  });
+
+  it('shows a coupon aporte with its Cupón badge', async () => {
+    renderView();
+    await screen.findByText('TO NEW FOLL');
+    const coupon = bodyRows().find((row) => row.textContent.includes('TO NEW FOLL'));
+    expect(within(coupon).getByText('Cupón')).toBeInTheDocument();
+  });
+
+  it('filters the coupon aportes by their channel, and the other channels leave them out', async () => {
+    const user = userEvent.setup();
+    renderView();
+    await screen.findByText('TO NEW FOLL');
+    await user.click(screen.getByRole('button', { name: 'Cupón' }));
+    expect(bodyRows()).toHaveLength(1);
+    expect(bodyRows()[0]).toHaveTextContent('TO NEW FOLL');
+    await user.click(screen.getByRole('button', { name: 'Product Ads' }));
+    expect(bodyRows().some((row) => row.textContent.includes('TO NEW FOLL'))).toBe(false);
+  });
+});

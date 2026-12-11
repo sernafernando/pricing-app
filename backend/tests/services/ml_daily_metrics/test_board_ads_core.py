@@ -49,8 +49,8 @@ VIEWS = {
 def _without_ads(body: Dict[str, Any]) -> Dict[str, Any]:
     """The response minus the fields later slices add (`kpis.ads`, `rows[].ads`, the "Costos TP" ones, null with
     that toggle OFF, `sell_in_out`, the sell in / sell out figures, and `costo_si`, the product's current unit costo
-    SI of columnas-redimensionables L75)."""
-    later = ("ads", "total_tp", "tp_incompletos", "sell_in_out", "costo_si")
+    SI of columnas-redimensionables L75, and `cupones`, the coupon campaigns' figures of ml-coupon-campaigns S5b)."""
+    later = ("ads", "total_tp", "tp_incompletos", "sell_in_out", "costo_si", "cupones")
     kept = {**body, "kpis": {k: v for k, v in body["kpis"].items() if k not in later}}
     kept["rows"] = [{k: v for k, v in row.items() if k not in later} for row in body["rows"]]
     return kept

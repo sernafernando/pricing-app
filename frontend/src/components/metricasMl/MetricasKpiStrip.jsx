@@ -188,6 +188,25 @@ function SellInOutCard({ sell }) {
   );
 }
 
+/** The period's coupon campaign figures (ml-coupon-campaigns S5b): Total Gauss (already net of the seller-funded
+ * coupon) plus the campaigns' aportes, the markup with them, and how much the aportes add. */
+function CuponesCard({ cupones }) {
+  return (
+    <Card label="Cupones" icon={Coins}>
+      <div className={styles.sellFigures}>
+        <SellFigure label="Ganancia con cupones" value={cupones.total_gauss} testId="kpi-ganancia-cupones" />
+        <div className={styles.sellFigure} data-testid="kpi-markup-cupones">
+          <span className={styles.subtitle}>Markup con cupones</span>
+          <span className={styles.sellValue}>
+            <strong>{formatPct(cupones.markup_pct)}</strong>
+          </span>
+        </div>
+        <SellFigure label="Aportes de cupón" value={cupones.cupon_aportes} testId="kpi-aportes-cupones" />
+      </div>
+    </Card>
+  );
+}
+
 /** `tpSolo`: a `tplink.solo` user's board, which has no Total Gauss (the key is absent) and carries Markup TP.
  * `isVisible(id)` leaves out the cards the viewer hid; with none left there is no row at all. */
 /**
@@ -368,6 +387,7 @@ export default function MetricasKpiStrip({
       </Card>
     ),
     sell_in_out: () => <SellInOutCard sell={sell} />,
+    cupones: () => <CuponesCard cupones={kpis.cupones} />,
     rows_with_sales: () => (
       <Card label={`${noun} con ventas`} icon={Boxes}>
         <div className={styles.valueRow}>

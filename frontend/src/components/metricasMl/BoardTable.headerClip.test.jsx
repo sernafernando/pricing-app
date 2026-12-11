@@ -58,7 +58,7 @@ describe('BoardTable: a cut header says its whole text in a tooltip', () => {
   it('every group header with a label carries it as its title, inside its own label span', () => {
     renderBoard();
     const labelled = groupHeads().filter((th) => th.textContent);
-    expect(labelled.map((th) => th.getAttribute('title'))).toEqual(['Producto', 'Ventas (unidades)', 'Markup', 'Resultado financiero', 'Rotación', 'Sell out']);
+    expect(labelled.map((th) => th.getAttribute('title'))).toEqual(['Producto', 'Ventas (unidades)', 'Markup', 'Resultado financiero', 'Rotación', 'Sell out', 'Cupones']);
     for (const th of labelled) expect(th.querySelector('span')).toHaveTextContent(th.getAttribute('title'));
   });
 

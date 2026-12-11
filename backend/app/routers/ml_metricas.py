@@ -80,10 +80,12 @@ from app.services.ml_daily_metrics.kpi_strip import (
     KpiMoney,
     KpiSinIva,
     KpiAgeing,  # noqa: F401 -- part of this router's public surface (its tests import it from here)
+    CuponesFigures,
     SellInOutFigures,
     build_board_kpis,
     build_kpis,
     build_sin_iva_kpis,
+    cupones_of,
     round_money,
     round_pp,
     sell_in_out_of,
@@ -144,8 +146,10 @@ SELL_CSV_HEADER = (
     "Total Gauss c/ SO",
     "Markup c/ SO %",
 )
-TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out", "costo_si"})
-TP_SOLO_DENY_CSV = frozenset({"Total Gauss", *SELL_CSV_HEADER})
+# Coupon campaigns (ml-coupon-campaigns S5b): Total Gauss plus their aportes, and the markup with them.
+COUPON_CSV_HEADER = ("Ganancia con cupones", "Markup con cupones %")
+TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out", "cupones", "costo_si"})
+TP_SOLO_DENY_CSV = frozenset({"Total Gauss", *SELL_CSV_HEADER, *COUPON_CSV_HEADER})
 
 logger = logging.getLogger(__name__)
 # The code Publicaciones ML answers when the promotions database cannot resolve a `promo:` search.
@@ -234,6 +238,8 @@ class BoardRow(BaseModel):
     tp_incompletos: Optional[int] = None
     # Sell out (sell-in-sell-out T11; no sell in, Costo SI T5 PR B): only with `ml_metricas.ver_ganancia`.
     sell_in_out: Optional[SellInOutFigures] = None
+    # Coupon campaigns' aportes, Ganancia and Markup con cupones (ml-coupon-campaigns S5b): same gate as sell out.
+    cupones: Optional[CuponesFigures] = None
     last_sale_at: Optional[datetime] = None
     ageing_days: Optional[int] = None
     # `productos_erp.stock` of the row's product (a publication row: its
@@ -873,8 +879,8 @@ def _tp_solo_filter(db: Session, f: board.BoardFilter) -> board.BoardFilter:
         raise HTTPException(status_code=422, detail="tplink.solo: el filtro por PM no está disponible")
     if f.group_by == "group" and f.dimension != TP_SOLO_DIMENSION:
         raise HTTPException(status_code=422, detail=f"tplink.solo: sólo se agrupa por {TP_SOLO_DIMENSION}")
-    if f.sort == "total_gauss" or f.sort in board.SELL_SORTS:
-        raise HTTPException(status_code=422, detail="tplink.solo: no se ordena por Total Gauss ni por sell out")
+    if f.sort == "total_gauss" or f.sort in board.SELL_SORTS + board.COUPON_SORTS:
+        raise HTTPException(status_code=422, detail="tplink.solo: no se ordena por Total Gauss, sell out ni cupones")
     tp_ids = _tp_store_ids(db)
     return replace(
         f,
@@ -889,7 +895,8 @@ def _margin_gate(f: board.BoardFilter, can_see_margin: bool) -> board.BoardFilte
     """403 for a margin sort, filter or toggle without the canal's profit view (S6); the filter with the sell out
     figures (profit figures too) read only with it."""
     if can_see_margin:
-        return replace(f, sell_in_out=True)
+        # The coupon campaigns' aportes ("Ganancia / Markup con cupones", ml-coupon-campaigns S5b) go with sell out.
+        return replace(f, sell_in_out=True, cupones=True)
     if f.restar_publicidad or f.sort in board.MARGIN_SORTS or "margen_cayendo" in f.alerts:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -966,6 +973,7 @@ def _row_out(
         total_tp=round_money(row.total_tp) if can_see_margin else None,
         tp_incompletos=row.tp_incompletos if can_see_margin else None,
         sell_in_out=sell_in_out_of(row) if can_see_margin else None,
+        cupones=cupones_of(row) if can_see_margin else None,
         last_sale_at=row.last_sale_at,
         ageing_days=row.ageing_days,
         stock=row.stock,
@@ -1933,6 +1941,8 @@ def _csv_line(
                 _csv_money(figures.total_gauss),
                 _csv_money(figures.markup_pct),
             ]
+            cupones = cupones_of(row)
+            line += [_csv_money(cupones.total_gauss), _csv_money(cupones.markup_pct)]
     line += [
         row.last_sale_at.isoformat() if row.last_sale_at else "",
         row.ageing_days if row.ageing_days is not None else "",
@@ -2073,6 +2083,7 @@ def export_board(
             "Markup anterior %",
             "Variación pp",
             *(SELL_CSV_HEADER if f.sell_in_out else ()),
+            *(COUPON_CSV_HEADER if f.sell_in_out else ()),
         ]
     header += ["Última venta", "Ageing (días)", "Stock"]
     # `tplink.solo`: the Gauss columns never reach the file (header and every line).
