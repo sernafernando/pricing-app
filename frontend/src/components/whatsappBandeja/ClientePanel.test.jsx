@@ -271,10 +271,10 @@ describe('ClientePanel', () => {
     expect(api.get).not.toHaveBeenCalledWith('/whatsapp/chats/1/productos');
     cleanup();
 
-    perms.granted = ['productos.ver'];
+    perms.granted = ['productos.ver', 'productos.ver_tienda'];
     panel(SIN_VINCULAR);
     const seccion = await screen.findByRole('region', { name: 'Productos mencionados' });
-    expect(within(seccion).getByRole('link', { name: 'ROUTER ARCHER AX55' })).toHaveAttribute('href', '/ml-publicaciones?vista=producto&prod=456');
+    expect(within(seccion).getByRole('link', { name: 'ROUTER ARCHER AX55' })).toHaveAttribute('href', '/tienda?search=ARCHER-AX55');
     cleanup();
 
     panel(VINCULADO, { hoja: true, abierto: true });

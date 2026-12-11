@@ -88,7 +88,7 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 - una publicación de MercadoLibre vinculada a ese producto, como link o como código (`MLA…`);
 - su EAN (los ceros adelante no importan).
 
-De cada uno se ve el precio de lista ML, el stock, las publicaciones nombradas y cuántos mensajes lo mencionaron. Al tocar el nombre se abre el producto en **Publicaciones ML**, con su ficha. Si el chat no nombra ningún producto, la sección no aparece. Los mensajes eliminados no cuentan.
+De cada uno se ve el precio de lista ML, el stock, las publicaciones nombradas y cuántos mensajes lo mencionaron. Al tocar el nombre se abre **Tienda** buscando el código del producto. Sin acceso a Tienda, el nombre se ve sin enlace. Si el chat no nombra ningún producto, la sección no aparece. Los mensajes eliminados no cuentan.
 
 ## Chats familiares
 
