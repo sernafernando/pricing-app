@@ -14,7 +14,12 @@ from sqlalchemy import Engine, Table, create_engine, text
 from app.models.combo_componente import ComboComponenteHistorial
 from app.models.costo_si import CostoSiOverride
 from app.models.sell_in import SellInBonoGrupo
-from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
+from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
+    VentaFueraOperacion,
+    VentaFueraOperacionLinea,
+    VentaFueraPdfCarga,
+)
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
 
@@ -31,8 +36,27 @@ PUBLICADOS = (
 
 # Ventas por fuera from the PDF reports (canal `fuera` since VPF T4): `app.services.sell.queue` puts triggers on them,
 # so every schema that installs the queue needs them. `ventas_fuera_pdf_cargas.usuario_id` needs a `usuarios` table.
-PDF_TABLES = [VentaFueraPdfCarga.__table__, VentaFueraOperacion.__table__, VentaFueraOperacionLinea.__table__]
+# The fuera sales, and the metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+PDF_TABLES = [
+    VentaFueraPdfCarga.__table__,
+    VentaFueraOperacion.__table__,
+    VentaFueraOperacionLinea.__table__,
+    VentaFueraGbpRespaldo.__table__,
+]
 USUARIOS = "CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"
+# Every Costo D reads the dated % (`app.services.costo_d`, a correlated subquery on `pricing_constants`): every world
+# gets an empty stand-in (no version = the old 6.5%) unless it builds the real table. A test sets a version with
+# `INSERT INTO pricing_constants (fecha_desde, fecha_hasta, costo_d_porcentaje)`.
+PRICING_CONSTANTS = (
+    "CREATE TABLE IF NOT EXISTS pricing_constants (id SERIAL PRIMARY KEY, fecha_desde DATE NOT NULL, "
+    "fecha_hasta DATE, costo_d_porcentaje NUMERIC(5, 2) NOT NULL DEFAULT 6.5)"
+)
+# The same stand-in for the worlds that share the public schema inside one rolled-back transaction (the Métricas
+# board): a temporary table, dropped at commit or rollback, that shadows any real one left by another fixture.
+PRICING_CONSTANTS_TEMP = (
+    "CREATE TEMP TABLE IF NOT EXISTS pricing_constants (id SERIAL PRIMARY KEY, fecha_desde DATE NOT NULL, "
+    "fecha_hasta DATE, costo_d_porcentaje NUMERIC(5, 2) NOT NULL DEFAULT 6.5) ON COMMIT DROP"
+)
 
 
 @contextmanager
@@ -100,6 +124,9 @@ def throwaway_schema(
                 conn.execute(text(SEMILLA_COMBOS))
         if after is not None:
             after(engine)
+        # After `after`: a world that builds the real table there (CreateTable, no checkfirst) keeps it.
+        with engine.begin() as conn:
+            conn.execute(text(PRICING_CONSTANTS))
         yield engine
     finally:
         engine.dispose()

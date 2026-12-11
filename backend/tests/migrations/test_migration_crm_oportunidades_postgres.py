@@ -1,4 +1,4 @@
-"""`20270116_crm_oportunidades` (CRM D4 PR 4): the stages (seeded with a suggestion), the opportunities and their
+"""`20270130_crm_oportunidades` (CRM D4 PR 4): the stages (seeded with a suggestion), the opportunities and their
 history, the database rules on them, plus `crm.oportunidades` (VENTAS, ADMIN) and `crm.configurar_etapas` (ADMIN). The
 downgrade removes all of it, grants added later included. Runs in a throwaway Postgres schema next to bare stand-ins
 of the tables it touches."""
@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from tests.services.ml_ads.test_account_level_migration import _script_directory
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
-REVISION = "20270116_crm_oportunidades"
+REVISION = "20270130_crm_oportunidades"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 _STUBS = [
     "CREATE TABLE roles (id SERIAL PRIMARY KEY, codigo VARCHAR(50) UNIQUE)",
@@ -55,10 +55,10 @@ def _build(eng) -> None:
     run_migration(eng, "upgrade", _PATH)
 
 
-def test_chains_after_whatsapp_ingesta_and_is_an_ancestor_of_the_single_head() -> None:
+def test_chains_after_preparacion_tamanos_bulto_and_is_an_ancestor_of_the_single_head() -> None:
     script = _script_directory()
-    # Assigned by the orchestrator: ... 0125 VFG doc identidad -> 0121 X1 WhatsApp ingesta -> 0116 this.
-    assert script.get_revision(REVISION).down_revision == "20270121_whatsapp_ingesta"
+    # Assigned by the orchestrator: ... 0128 Odoo calendario visto -> 0129 preparación tamaños bulto -> 0130 this.
+    assert script.get_revision(REVISION).down_revision == "20270129_preparacion_tamanos_bulto"
     [head] = script.get_heads()
     assert REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 

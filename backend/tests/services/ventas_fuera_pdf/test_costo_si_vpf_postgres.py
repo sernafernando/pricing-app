@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.services.ventas_fuera_pdf import overrides
 from app.services.ventas_fuera_pdf.carga import cargar
 from app.services.ventas_fuera_pdf.costo_erp import recostear
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR
+from app.services.costo_d import FACTOR_DEFAULT as COSTO_D_FACTOR
 from tests.services.sell._schema import throwaway_schema
 from tests.services.ventas_fuera_pdf._mundo import (
     STUBS,

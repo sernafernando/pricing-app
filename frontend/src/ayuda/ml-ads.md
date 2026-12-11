@@ -100,6 +100,17 @@ Las tarjetas del período muestran:
 
 Debajo, **Agrupar por** cambia la tabla: **Cupón** (la campaña MeLi del cupón, `meli_campaign`; si no viene, **Sin campaña**), **Tienda** (tienda oficial *actual* de la publicación, no la de la venta), **MLA** o **Campaña**. Las unidades se cuentan una vez por ítem de la orden. La fila **Total** suma el período. Si **Desde** queda después de **Hasta**, la pantalla pide un rango válido y no muestra cifras.
 
+### Campañas de cupón: lo que dice ML contra nuestras ventas
+
+ML no dice en cada venta qué campaña de cupón (`C-MLA…`) usó. Por eso el sistema guarda cada hora las campañas de cupón del vendedor tal como las informa ML (presupuesto, restante y cupones usados) y asigna cada cupón **que pagamos nosotros** a la campaña que estaba vigente y cuyo porcentaje o tope coincide. Si coinciden varias, alguien elige a mano entre ellas; si no coincide ninguna, queda en **Sin asignar** (también se puede asignar a mano). Los cupones que paga ML no entran.
+
+Cómo se cuentan las ventas, igual que en el resto de la pestaña:
+
+- Solo cuentan las órdenes con un pago aprobado, en mediación o devuelto, fechadas por la **acreditación** del pago. Una orden **cancelada** no cuenta.
+- Una orden **devuelta entera** no suma en **Según nuestras ventas**: aparece aparte como **devuelta**, para poder cruzarla con ML (ML puede seguir contando ese cupón como usado).
+- Una **devolución parcial** deja la orden y cuenta el cupón **neto** de la parte devuelta.
+- Las cifras de ML son de **toda la vida de la campaña**. Nuestras ventas también se cuentan sobre toda la campaña, para que la **Diferencia** compare lo mismo; si el rango elegido corta la campaña, se avisa.
+
 ## Preguntas frecuentes
 
 **¿Qué formas de liquidación hay?**

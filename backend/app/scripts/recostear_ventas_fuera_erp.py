@@ -40,15 +40,18 @@ from typing import Optional
 from app.core.database import SessionLocal
 from app.services.ventas_fuera_pdf.costo_erp import Recosteo, recostear, restaurar
 from app.services.ventas_fuera_pdf.envios import costear_envios
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR, DESCUENTOS_SIN_COSTO
+from app.services import costo_d
+from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO
 
 
-def resumen(cambios: list[Recosteo]) -> str:
-    """The impact table: lines, Costo D before / after, lines whose margin is negative before / after."""
-    antes = sum((c.antes for c in cambios), Decimal("0")) * COSTO_D_FACTOR
-    despues = sum((c.despues for c in cambios), Decimal("0")) * COSTO_D_FACTOR
-    negativos_antes = sum(1 for c in cambios if c.antes > 0 and c.precio < c.antes * COSTO_D_FACTOR)
-    negativos_despues = sum(1 for c in cambios if c.despues > 0 and c.precio < c.despues * COSTO_D_FACTOR)
+def resumen(cambios: list[Recosteo], factores: costo_d.Factores) -> str:
+    """The impact table: lines, Costo D before / after (each line at its date's factor), lines whose margin is
+    negative before / after."""
+    f = {id(c): factores.factor(c.fecha) for c in cambios}
+    antes = sum((c.antes * f[id(c)] for c in cambios), Decimal("0"))
+    despues = sum((c.despues * f[id(c)] for c in cambios), Decimal("0"))
+    negativos_antes = sum(1 for c in cambios if c.antes > 0 and c.precio < c.antes * f[id(c)])
+    negativos_despues = sum(1 for c in cambios if c.despues > 0 and c.precio < c.despues * f[id(c)])
     return "\n".join(
         [
             f"lineas que cambian: {len(cambios)} (con producto, se encolan en sell_dirty: "
@@ -136,13 +139,13 @@ def main(argv: Optional[list[str]] = None) -> None:
         filtro = {"items": list(DESCUENTOS_SIN_COSTO)} if args.descuentos else {}
         if not args.aplicar:
             cambios = recostear(db, args.desde, args.hasta, **filtro)
-            print(resumen(cambios))
+            print(resumen(cambios, costo_d.Factores(db)))
             if args.descuentos:
                 print("\n".join(por_item(cambios)))
             print("dry run: nothing written")
             return
         aplicados = recostear(db, args.desde, args.hasta, aplicar=True, respaldo=respaldo, **filtro)
-        print(resumen(aplicados))
+        print(resumen(aplicados, costo_d.Factores(db)))
         if args.descuentos:
             print("\n".join(por_item(aplicados)))
         print(f"written: {len(aplicados)} lines; backup {args.backup}")

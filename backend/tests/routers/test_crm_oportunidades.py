@@ -157,6 +157,23 @@ class TestEtapas:
             assert r.status_code == 422, malo
         assert client.put(f"{ETAPAS}/999999", json={"orden": 1}, headers=admin_auth_headers).status_code == 404
 
+    def test_a_blank_name_is_422_on_create_and_edit(self, client, admin_auth_headers, jefe, etapas):
+        blanca = {"nombre": "   ", "orden": 9, "probabilidad": 30, "resultado": "abierta"}
+        assert client.post(ETAPAS, json=blanca, headers=admin_auth_headers).status_code == 422
+        r = client.put(f"{ETAPAS}/{etapas['cotizado']}", json={"nombre": "  "}, headers=admin_auth_headers)
+        assert r.status_code == 422
+        nombres = {e["nombre"] for e in client.get(ETAPAS, headers=admin_auth_headers).json()["etapas"]}
+        assert "" not in nombres and "Cotizado" in nombres
+
+    def test_an_explicit_null_is_422_and_changes_nothing(self, client, admin_auth_headers, jefe, etapas):
+        for nulo in ({"activa": None}, {"nombre": None}, {"probabilidad": None, "orden": 3}):
+            r = client.put(f"{ETAPAS}/{etapas['cotizado']}", json=nulo, headers=admin_auth_headers)
+            assert r.status_code == 422, nulo
+        [cotizado] = [
+            e for e in client.get(ETAPAS, headers=admin_auth_headers).json()["etapas"] if e["id"] == etapas["cotizado"]
+        ]
+        assert (cotizado["activa"], cotizado["probabilidad"], cotizado["orden"]) == (True, 25, 1)
+
     def test_a_new_default_never_rewrites_existing_opportunities(
         self, client, auth_headers, admin_auth_headers, vendedor, jefe, etapas
     ):

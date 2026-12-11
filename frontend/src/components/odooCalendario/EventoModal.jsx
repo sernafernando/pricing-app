@@ -56,7 +56,7 @@ const mismoMomento = (a, b, todoElDia) => (todoElDia ? a.slice(0, 10) === b.slic
  * An attendee who does not organize it (`miId` among the guests) sees his own answer and answers with Voy / No voy /
  * Tal vez (`PATCH …/respuesta`); the modal stays open with the event Odoo gives back (`onRespondido`).
  */
-export default function EventoModal({ evento, inicial, personas, miId, onCerrar, onGuardado, onEliminado, onRespondido }) {
+export default function EventoModal({ evento, inicial, personas, errorPersonas, miId, onCerrar, onGuardado, onEliminado, onRespondido }) {
   const id = useId();
   const nuevo = !evento;
   const soloLectura = !nuevo && !evento.puede_editar;
@@ -197,7 +197,11 @@ export default function EventoModal({ evento, inicial, personas, miId, onCerrar,
   return (
     <ModalTesla isOpen onClose={onCerrar} title={nuevo ? 'Nuevo evento' : soloLectura ? 'Evento' : 'Editar evento'} size="md" closeOnOverlay={false} footer={pie}>
       {soloLectura && (
-        <p className={styles.nota}>Organiza {evento.organizador?.nombre ?? 'otra persona'}. Solo quien lo organiza puede cambiarlo.</p>
+        <p className={styles.nota}>
+          {evento.cumpleanos
+            ? 'Cumpleaños del legajo. Se cambia desde el legajo en RRHH.'
+            : `Organiza ${evento.organizador?.nombre ?? 'otra persona'}. Solo quien lo organiza puede cambiarlo.`}
+        </p>
       )}
       <div className={styles.campo}>
         <label htmlFor={campo('nombre')}>Nombre</label>
@@ -272,7 +276,8 @@ export default function EventoModal({ evento, inicial, personas, miId, onCerrar,
         <fieldset className={styles.campo}>
           <legend>Invitar a</legend>
           <div className={styles.invitados}>
-            {personas.length === 0 && <span className={styles.nota}>No hay otras personas con Odoo.</span>}
+            {errorPersonas && <span className={styles.error}>{errorPersonas}</span>}
+            {!errorPersonas && personas.length === 0 && <span className={styles.nota}>No hay otras personas con Odoo.</span>}
             {personas.map((p) => (
               <label key={p.usuario_id} className={styles.check}>
                 <input type="checkbox" checked={form.invitados.has(p.usuario_id)} onChange={() => alternarInvitado(p.usuario_id)} />

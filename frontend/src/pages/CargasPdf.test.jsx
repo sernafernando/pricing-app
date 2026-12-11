@@ -31,6 +31,9 @@ const TODOS = ['ventas_fuera.subir_pdf', 'ventas_fuera.ver_metricas_pdf', 'venta
 function routeGet(url) {
   if (url === '/ventas-fuera-pdf/cargas') return Promise.resolve({ data: HISTORIAL });
   if (url === '/ventas-fuera-pdf/alcances') return Promise.resolve({ data: ALCANCES });
+  if (/^\/ventas-fuera-pdf\/cargas\/\d+\/control$/.test(url)) {
+    return Promise.resolve({ data: { coinciden: 0, faltan: [], sobran: [], difieren: [] } });
+  }
   return Promise.resolve({ data: [] });
 }
 
@@ -239,6 +242,7 @@ describe('Cargas de PDF: permissions (C4)', () => {
     await user.click(await screen.findByRole('button', { name: /^Importar/ }));
     await screen.findByText('Resultado de la carga');
     await waitFor(() => expect(cargasCalls()).toHaveLength(2));
+    await screen.findByRole('region', { name: 'Control GBP de la carga' });
   });
 
   it('links the excluded-salespeople admin for whoever has its permission', async () => {

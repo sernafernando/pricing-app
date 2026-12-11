@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Send, X } from 'lucide-react';
 import api from '../../services/api';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
-import { motivo } from './formato';
+import { envioIncierto, motivo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const INCIERTO = 'Puede que se haya enviado. Revisá el chat antes de reintentar.';
@@ -21,7 +21,7 @@ function nuevoId() {
  * The reply box of a chat (W2): sends the text, and the quoted message if any, from the chat's own line through
  * `POST /whatsapp/chats/{id}/mensajes` (W1). It shows "Enviando…" / "Enviado" / the error; after an error the text
  * stays and "Reintentar" repeats the same attempt (same `client_id`). Editing the text or the quote starts a new
- * attempt. A timeout (504) may have gone out: it says so and asks the thread again instead of offering a blind retry.
+ * attempt. A send W1 calls uncertain (`envio_incierto`, or a 504) may have gone out: it says so and asks the thread again instead of offering a blind retry.
  * Enter sends on the computer (Shift+Enter: new line); on the phone Enter is a new line and the button sends.
  * A customer of another seller (owner L3): asks "¿Querés escribirle igual?" before the first send when the chat says
  * so (`vendedorAjeno`), or when W1 answers 409 `cliente_de_otro_vendedor`; "Escribir igual" sends the same
@@ -83,7 +83,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
           return;
         }
         setEstado('error');
-        if (status === 504) {
+        if (envioIncierto(e)) {
           setReintentable(false);
           setAviso(INCIERTO);
           onIncierto();

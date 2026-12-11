@@ -55,11 +55,14 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/crm/clientes": "the opportunity form's customer picker (code, name, city); the customer data has its own tools",
     "/api/crm/vendedores": "the opportunity form's seller picker (user id and name); crm_oportunidades already names sellers",
     "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
+    "/api/odoo/calendario/cumpleanos": "birthday details are outside the login-only badge exception",
     "/api/odoo/calendario/eventos/{evento_id}": (
         "acts in Odoo with the user's own key; the MCP stays out of personal calendars"
     ),
+    "/api/odoo/calendario/personas": (
+        "who the calendar pickers may invite (people with an Odoo twin): calendar UI only; the MCP stays out of Odoo"
+    ),
     "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
-    "/api/rrhh/cumpleanos": "monthly birthday details are outside the login-only badge exception",
     "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",
     "/api/rrhh/empleados/exportar-excel": "file download",
     "/api/rrhh/documentos/{documento_id}/descargar": "file download",
@@ -75,6 +78,8 @@ EXCLUDED_ROUTES: dict[str, str] = {
     ),
     "/api/odoo/tareas/mias": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
     "/api/ventas-fuera-pdf/operaciones/listado": "same PDF operations as the curated ventas_por_fuera tool (curated tool wins)",
+    "/api/ventas-fuera-pdf/cargas/{carga_id}/control": "one upload's PDF-vs-GBP control report (uploads screen, incident"
+    " 11/12); an operator check, not a sales read",
     "/api/tienda-nube-reconcile/excepciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/tn-measurement-profiles/suggestion": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/tickets/tickets/{ticket_id}/adjuntos/{adjunto_id}/descargar": "file download",

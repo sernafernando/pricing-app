@@ -9,10 +9,10 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import ConfigDict, BaseModel, Field
+from pydantic import ConfigDict, BaseModel, Field, StringConstraints
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_algun_permiso, require_permiso
@@ -42,10 +42,12 @@ Segmento = Literal["CF", "CORPO"]
 Probabilidad = Field(ge=0, le=100)
 Monto = Field(ge=0, le=Decimal("99999999999999.99"), max_digits=16, decimal_places=2)
 Id = Field(ge=1, le=2**31 - 1)
+# Stripped before the length check: a name of only spaces is 422, never a stored "".
+NombreEtapa = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=LARGO_ETAPA)]
 
 
 class EtapaIn(BaseModel):
-    nombre: str = Field(min_length=1, max_length=LARGO_ETAPA)
+    nombre: NombreEtapa
     orden: int = Field(0, ge=0, le=10_000)
     probabilidad: int = Probabilidad
     resultado: Resultado
@@ -53,7 +55,7 @@ class EtapaIn(BaseModel):
 
 
 class EtapaCambio(BaseModel):
-    nombre: Optional[str] = Field(None, min_length=1, max_length=LARGO_ETAPA)
+    nombre: Optional[NombreEtapa] = None
     orden: Optional[int] = Field(None, ge=0, le=10_000)
     probabilidad: Optional[int] = Field(None, ge=0, le=100)
     resultado: Optional[Resultado] = None
@@ -322,7 +324,10 @@ def editar_etapa(
 ) -> EtapaOut:
     """Edit a stage; there is no delete (deactivate it). A new default probability applies only to the opportunities
     that enter the stage from now on."""
-    cambios = {k: v for k, v in datos.model_dump(exclude_unset=True).items() if v is not None}
+    cambios = datos.model_dump(exclude_unset=True)
+    vacios = sorted(k for k, v in cambios.items() if v is None)
+    if vacios:  # every stage field is required: an explicit null is a mistake, never a silent no-op
+        raise HTTPException(status_code=422, detail=f"Campos sin valor: {', '.join(vacios)}")
     try:
         etapa = servicio.editar_etapa(db, etapa_id, cambios)
     except servicio.OportunidadError as error:
@@ -388,6 +393,8 @@ def metricas_pipeline(
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
+# shortcut: no limit/offset yet; one seller's pipeline is tens of rows and the MCP tool trims with fit(). Add paging
+# when ver_equipo pipelines grow past a few hundred rows.
 @router.get("/oportunidades", response_model=OportunidadesOut)
 def listar_oportunidades(
     usuario_id: Optional[int] = Query(None, ge=1, le=2**31 - 1, description="Vendedor (requiere crm.ver_equipo)"),

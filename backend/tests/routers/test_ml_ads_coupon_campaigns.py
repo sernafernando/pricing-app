@@ -1,0 +1,97 @@
+"""ml-coupon-campaigns S1/S8: `GET /api/ml-ads/cupones/campanias` (the per-campaign cross-check, read with the router's
+`ml_metricas.ver_ganancia`) and `POST /api/ml-ads/cupones/asignaciones` (a manual pick, with the aportes permission
+`ml_metricas.gestionar_aportes_ads`; one row per pick: who and when). Invented data (seeded as in the report tests)."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.models.ml_coupon_campaign import MlCouponAssignment
+from tests.routers.test_ml_publications_links import grant
+from tests.services.test_ml_coupon_campaigns_report import seed
+
+BASE = "/api/ml-ads/cupones"
+GANANCIA = "ml_metricas.ver_ganancia"
+GESTIONAR = "ml_metricas.gestionar_aportes_ads"
+RANGE = {"desde": "2026-12-01", "hasta": "2026-12-31"}
+
+
+@pytest.fixture()
+def manager(db, rol_admin, admin_auth_headers):
+    seed(db)
+    grant(db, rol_admin, GANANCIA, GESTIONAR)
+    return admin_auth_headers
+
+
+@pytest.fixture()
+def viewer(db, rol_ventas, auth_headers):
+    seed(db)
+    grant(db, rol_ventas, GANANCIA)
+    return auth_headers
+
+
+def _pick(client, headers, order_id: int, campaign_id):
+    body = {"order_id": order_id, "detail_index": 0, "item_index": 0, "campaign_id": campaign_id}
+    return client.post(f"{BASE}/asignaciones", headers=headers, json=body)
+
+
+def _picks(db) -> list[tuple]:
+    db.expire_all()
+    return [(a.order_id, a.campaign_id) for a in db.query(MlCouponAssignment).order_by(MlCouponAssignment.id)]
+
+
+def test_lists_each_campaign_against_our_sales_and_the_lines_to_pick(client, viewer) -> None:
+    res = client.get(f"{BASE}/campanias", headers=viewer, params=RANGE)
+
+    assert res.status_code == 200
+    body = res.json()
+    new_foll = next(c for c in body["campaigns"] if c["campaign_id"] == 1996251)
+    assert (new_foll["ml_used_coupons"], new_foll["ml_consumed"]) == (3, 30000.0)
+    assert (new_foll["our_orders"], new_foll["our_amount"]) == (2, 30000.0)
+    assert (new_foll["diff_orders"], new_foll["diff_amount"]) == (-1, 0.0)
+    assert body["synced_at"].startswith("2026-12-11T15:00:00")
+    assert (new_foll["refunded_orders"], new_foll["refunded_amount"], new_foll["range_cuts_campaign"]) == (
+        0,
+        0.0,
+        False,
+    )
+    assert body["devueltas_orders"] == 0
+    assert [(p["order_id"], p["how"], p["candidates"]) for p in body["pending"]] == [
+        (3, "ambiguous", [1996224, 1996251]),
+        (4, "none", []),
+    ]
+
+
+def test_an_ambiguous_line_takes_one_of_its_candidates_and_the_pick_is_kept(client, manager, db) -> None:
+    res = _pick(client, manager, 3, 1996224)
+
+    assert res.status_code == 201
+    assert res.json() == {"how": "manual", "campaign_id": 1996224}
+    assert _picks(db) == [(3, 1996224)]
+    pending = client.get(f"{BASE}/campanias", headers=manager, params=RANGE).json()["pending"]
+    assert [p["order_id"] for p in pending] == [4]
+
+
+def test_an_ambiguous_line_refuses_a_campaign_that_does_not_match(client, manager, db) -> None:
+    res = _pick(client, manager, 3, 999)
+
+    assert res.status_code == 422
+    assert _picks(db) == []
+
+
+def test_a_line_with_no_campaign_takes_any_stored_campaign_and_can_go_back(client, manager, db) -> None:
+    assert _pick(client, manager, 4, 1996224).status_code == 201
+    assert _pick(client, manager, 4, None).json() == {"how": "none", "campaign_id": None}
+    assert _picks(db) == [(4, 1996224), (4, None)]
+    assert _pick(client, manager, 4, 999).status_code == 422
+
+
+def test_an_ml_funded_or_unknown_line_cannot_be_picked(client, manager, db) -> None:
+    assert _pick(client, manager, 5, 1996251).status_code == 404
+    assert _pick(client, manager, 77, 1996251).status_code == 404
+    assert _picks(db) == []
+
+
+def test_picking_needs_the_aportes_permission(client, viewer, db) -> None:
+    assert _pick(client, viewer, 3, 1996224).status_code == 403
+    assert _picks(db) == []
