@@ -11,9 +11,11 @@ with the old factor over the dates whose factor moved is recomputed (`encolar`, 
   follow-up), exactly (`exacto`: the cents drift tolerance would swallow a 0.01 point step), and a cost typed by hand
   (`costo_manual`) is never overwritten. A re-costed Tienda Nube row queues its own `sell_dirty` through its trigger;
 - the consumption of the offset groups with a % of cost offset (`offset_grupo_consumo`, `offset_grupo_resumen`): a
-  por fuera sale's offset is a % of its Costo D. They are rebuilt inline (`reconstruir_consumo_grupo`, the group's
-  "recalcular"). The individual offsets' consumption (`offset_individual_consumo`) only ever holds ML sales, which
-  have no Costo D: nothing to rebuild there.
+  por fuera or Tienda Nube sale's offset is a % of its Costo D. They are queued in `costo_d_grupos_dirty` and rebuilt
+  by the same drain once the products are re-costed (`drenar_grupos`), with the post-deploy script's full rebuild
+  (`recalcular_consumo_grupos.recalcular_grupo`: every channel, its filters and limits), never inside the admin's
+  request. The individual offsets' consumption (`offset_individual_consumo`) only ever holds ML sales, which have no
+  Costo D: nothing to rebuild there.
 """
 
 from __future__ import annotations
@@ -29,7 +31,6 @@ from sqlalchemy.orm import Session
 from app.models.offset_ganancia import OFFSET_APLICA, OffsetGanancia
 from app.models.offset_grupo import OffsetGrupo
 from app.services import costo_si_metricas_gbp
-from app.services.offset_grupo_consumo_service import reconstruir_consumo_grupo
 from app.services.sell import queue as sell_queue
 
 logger = logging.getLogger(__name__)
@@ -65,33 +66,42 @@ class Encolado:
 
 
 def encolar(db: Session, desde: date, hasta: Optional[date]) -> Encolado:
-    """Queue (and, for the offset groups, rebuild) everything stored with the Costo D of `[desde, hasta]` (`hasta`
-    None: open). Does not commit: the caller commits it with the constants change."""
+    """Queue everything stored with the Costo D of `[desde, hasta]` (`hasta` None: open). Does not commit: the caller
+    commits it with the constants change."""
     lineas = sell_queue.enqueue_fuera_por_fecha(db, desde, hasta)
     productos = int(db.execute(_ENCOLAR_SQL, {"desde": desde, "hasta": hasta}).scalar() or 0)
-    return Encolado(lineas, productos, _reconstruir_grupos(db, desde, hasta))
+    return Encolado(lineas, productos, _encolar_grupos(db, desde, hasta))
 
 
-def _reconstruir_grupos(db: Session, desde: date, hasta: Optional[date]) -> int:
-    """The visible groups with an active % of cost offset in force at some day of the range."""
+def _encolar_grupos(db: Session, desde: date, hasta: Optional[date]) -> int:
+    """The visible groups with an active % of cost offset on por fuera or Tienda Nube sales, in force at some day of
+    the range."""
     filtros = [
         OffsetGrupo.oculto.is_(False),
         OffsetGanancia.tipo_offset == "porcentaje_costo",
         OFFSET_APLICA,
+        or_(OffsetGanancia.aplica_fuera.is_(True), OffsetGanancia.aplica_tienda_nube.is_(True)),
         or_(OffsetGanancia.fecha_hasta.is_(None), OffsetGanancia.fecha_hasta >= desde),
     ]
     if hasta is not None:
         filtros.append(OffsetGanancia.fecha_desde <= hasta)
-    grupos = (
-        db.query(OffsetGrupo)
+    grupos = [
+        g
+        for (g,) in db.query(OffsetGrupo.id)
         .join(OffsetGanancia, OffsetGanancia.grupo_id == OffsetGrupo.id)
         .filter(*filtros)
         .distinct()
         .order_by(OffsetGrupo.id)
         .all()
-    )
-    for grupo in grupos:
-        reconstruir_consumo_grupo(db, grupo)
+    ]
+    if grupos:
+        db.execute(
+            text(
+                "INSERT INTO costo_d_grupos_dirty (grupo_id) SELECT unnest(CAST(:g AS integer[])) "
+                "ON CONFLICT (grupo_id) DO UPDATE SET enqueued_at = now(), attempts = 0, last_error = NULL"
+            ),
+            {"g": grupos},
+        )
     return len(grupos)
 
 
@@ -150,6 +160,65 @@ def drenar(
                 db.execute(
                     text("UPDATE costo_d_dirty SET attempts = attempts + 1, last_error = :e WHERE item_id = :i"),
                     {"i": item_id, "e": out.fallidos[item_id][:2000]},
+                )
+                db.commit()
+    return out
+
+
+def hay_grupos_pendientes(db: Session) -> bool:
+    return bool(
+        db.execute(
+            text("SELECT EXISTS (SELECT 1 FROM costo_d_grupos_dirty WHERE attempts < :max)"), {"max": MAX_ATTEMPTS}
+        ).scalar()
+    )
+
+
+def drenar_grupos(
+    session_factory: Callable[[], object],
+    deadline: datetime,
+    *,
+    is_transient: Callable[[BaseException], bool],
+) -> Drenado:
+    """Rebuilds the queued offset groups, one per transaction, with the post-deploy script's rebuild
+    (`recalcular_consumo_grupos.recalcular_grupo`, which commits). Run once `costo_d_dirty` is empty, so their Tienda
+    Nube sales already carry the new Costo D. Same failure handling as `drenar`; `productos` counts groups here."""
+    from app.scripts import recalcular_consumo_grupos  # a script module: imported only when there is work
+
+    out = Drenado()
+    while datetime.now(timezone.utc) < deadline:
+        grupo_id: Optional[int] = None
+        try:
+            with session_factory() as db:
+                fila = db.execute(
+                    text(
+                        "SELECT grupo_id FROM costo_d_grupos_dirty WHERE attempts < :max AND NOT (grupo_id = ANY(:ex))"
+                        " ORDER BY enqueued_at, grupo_id LIMIT 1 FOR UPDATE SKIP LOCKED"
+                    ),
+                    {"max": MAX_ATTEMPTS, "ex": sorted(out.fallidos)},
+                ).first()
+                if fila is None:
+                    break
+                grupo_id = int(fila[0])
+                db.execute(text("DELETE FROM costo_d_grupos_dirty WHERE grupo_id = :g"), {"g": grupo_id})
+                cotizacion = recalcular_consumo_grupos.obtener_cotizacion_actual(db)
+                recalcular_consumo_grupos.recalcular_grupo(db, grupo_id, cotizacion, verbose=False)  # commits
+            out.productos += 1
+        except Exception as exc:
+            if grupo_id is None:
+                raise
+            if is_transient(exc):
+                logger.warning("costo_d: transient error on group %s, nothing charged; stopping: %s", grupo_id, exc)
+                break
+            logger.exception("costo_d: group %s not rebuilt", grupo_id)
+            out.fallidos[grupo_id] = f"{type(exc).__name__}: {exc}"
+            with session_factory() as db:
+                db.execute(
+                    text(
+                        "INSERT INTO costo_d_grupos_dirty (grupo_id, attempts, last_error) VALUES (:g, 1, :e) "
+                        "ON CONFLICT (grupo_id) DO UPDATE SET attempts = costo_d_grupos_dirty.attempts + 1, "
+                        "last_error = EXCLUDED.last_error"
+                    ),
+                    {"g": grupo_id, "e": out.fallidos[grupo_id][:2000]},
                 )
                 db.commit()
     return out

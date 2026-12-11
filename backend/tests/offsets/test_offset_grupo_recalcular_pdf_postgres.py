@@ -10,7 +10,7 @@ Postgres only (`= ANY(:item_ids)`). Invented data only (the repo is public).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Iterator, List
 
@@ -24,7 +24,7 @@ from app.api.deps import get_current_user
 from app.api.endpoints.offsets_ganancia import _consumo_grupos
 from app.core.database import get_db
 from app.models.combo_componente import ComboComponente
-from app.models.costo_d_dirty import CostoDDirty
+from app.models.costo_d_dirty import CostoDDirty, CostoDGrupoDirty
 from app.models.cur_exch_history import CurExchHistory
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.offset_ganancia import OffsetGanancia
@@ -61,6 +61,7 @@ TABLES = [
     # what a changed Costo D % queues besides rebuilding the groups (`costo_d_recalculo.encolar`)
     SellDirty.__table__,
     CostoDDirty.__table__,
+    CostoDGrupoDirty.__table__,
 ]
 DIA = date(2026, 10, 15)
 
@@ -105,6 +106,7 @@ def _clean(engine: Engine) -> Iterator[None]:
             "pricing_constants",
             "sell_dirty",
             "costo_d_dirty",
+            "costo_d_grupos_dirty",
         ):
             conn.execute(text(f"DELETE FROM {table}"))
 
@@ -212,8 +214,8 @@ class TestMontos:
         assert _consumos(engine) == [(linea, "fuera_pdf", 2, 106.5, 0.11)]  # USD stored to the cent
 
     def test_a_changed_costo_d_percentage_rebuilds_the_consumption(self, engine: Engine, client: TestClient) -> None:
-        """Owner 11/12: Costo D is a dated %. Loading 8% from October rebuilds the group's consumption with it, in the
-        same transaction as the change (`costo_d_recalculo.encolar`): 10% of 1000.00 x 1.08 = 108.00."""
+        """Owner 11/12: Costo D is a dated %. Loading 8% from October queues the group (`costo_d_recalculo.encolar`) and
+        the drain rebuilds its consumption with it (`drenar_grupos`): 10% of 1000.00 x 1.08 = 108.00."""
         grupo = _grupo(engine, item_id=2964, tipo_offset="porcentaje_costo", porcentaje=10)
         linea = w.venta(engine, "fuera", 2964, 2, DIA, precio_costo=Decimal("1000.00"))
         _recalcular(client, grupo)
@@ -224,6 +226,10 @@ class TestMontos:
             db.commit()
 
         assert encolado.grupos_offsets == 1
+        assert _consumos(engine) == [(linea, "fuera_pdf", 2, 106.5, 0.11)]  # nothing rebuilt in the admin's request
+
+        assert _drenar_grupos(engine).productos == 1
+
         assert _consumos(engine) == [(linea, "fuera_pdf", 2, 108.0, 0.11)]
 
     def test_a_usd_amount_converts_at_the_rate_of_the_sale_date(self, engine: Engine, client: TestClient) -> None:
@@ -288,6 +294,14 @@ class TestPeriodo:
         assert _consumos(engine) == [(linea, "fuera_pdf", 1, 100.0, 0.1)]
 
 
+def _drenar_grupos(engine: Engine) -> costo_d_recalculo.Drenado:
+    drenado = costo_d_recalculo.drenar_grupos(
+        sessionmaker(bind=engine), datetime.now(timezone.utc) + timedelta(minutes=1), is_transient=lambda exc: False
+    )
+    assert drenado.fallidos == {}
+    return drenado
+
+
 def _venta_tn(engine: Engine, item_id: int, cantidad: int, costo_total: str) -> int:
     """A stored Tienda Nube sale (`ventas_tienda_nube_metricas`); returns its row id."""
     with engine.begin() as conn:
@@ -315,6 +329,7 @@ class TestTiendaNube:
             db.execute(text("INSERT INTO pricing_constants (fecha_desde, costo_d_porcentaje) VALUES ('2026-10-01', 8)"))
             costo_d_recalculo.encolar(db, date(2026, 10, 1), None)
             db.commit()
+        _drenar_grupos(engine)
 
         assert _consumos(engine) == [(tn, "tienda_nube", 1, 2000.0, 2.0)]
 

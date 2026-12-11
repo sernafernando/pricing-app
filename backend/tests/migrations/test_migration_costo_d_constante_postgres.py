@@ -99,6 +99,7 @@ def test_the_manual_costs_are_backfilled_from_the_audit_and_the_downgrade_drops_
             ).scalar_one()
             assert restantes == 0
             assert conn.execute(text("SELECT to_regclass('costo_d_dirty')")).scalar() is None
+            assert conn.execute(text("SELECT to_regclass('costo_d_grupos_dirty')")).scalar() is None
 
 
 # Backfill edge cases (verify-2627b): only `metrica` (fuera ML rows) and `tn_metrica` (TN rows) mark a row, in any

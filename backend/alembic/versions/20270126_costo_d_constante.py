@@ -5,6 +5,8 @@ until the owner loads a new value in the admin panel.
 Also, for the recomputation a changed % queues (`app.services.costo_d_recalculo`):
 - `costo_d_dirty`: the products whose stored ventas fuera ML / Tienda Nube metrics must be re-costed with the Costo D
   of their date, from `desde` (the earliest wins); drained by `sell.drain`, like `costo_si_dirty`;
+- `costo_d_grupos_dirty`: the offset groups with a % of cost offset whose consumption is rebuilt after those
+  re-costs, by the same drain, with the post-deploy script's rebuild (`recalcular_consumo_grupos.recalcular_grupo`);
 - `costo_manual` on both metrics tables: a cost typed by hand on the row (`ventas.editar_costo`), which no automatic
   re-cost overwrites. Backfilled from the manual cost audit rows (`auditoria`, `venta_costo_editado`, origin
   `metrica` / `tn_metrica`).
@@ -42,6 +44,13 @@ def upgrade() -> None:
         sa.Column("attempts", sa.Integer(), nullable=False, server_default=sa.text("0")),
         sa.Column("last_error", sa.Text(), nullable=True),
     )
+    op.create_table(
+        "costo_d_grupos_dirty",
+        sa.Column("grupo_id", sa.Integer(), primary_key=True, autoincrement=False),
+        sa.Column("enqueued_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("attempts", sa.Integer(), nullable=False, server_default=sa.text("0")),
+        sa.Column("last_error", sa.Text(), nullable=True),
+    )
     for tabla, origen in _MANUALES:
         op.add_column(tabla, sa.Column("costo_manual", sa.Boolean(), nullable=False, server_default=sa.false()))
         # The enum is stored by name (`native_enum=False`); both spellings, to be safe.
@@ -52,6 +61,7 @@ def upgrade() -> None:
                 SELECT 1 FROM auditoria a
                 WHERE a.tipo_accion IN ('VENTA_COSTO_EDITADO', 'venta_costo_editado')
                   AND lower(a.valores_nuevos -> 'venta' ->> 'origen') = '{origen}'
+                  AND a.valores_nuevos -> 'venta' ->> 'it_transaction' ~ '^[0-9]+$'
                   AND (a.valores_nuevos -> 'venta' ->> 'it_transaction')::bigint = m.it_transaction
             )
             """
@@ -61,5 +71,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     for tabla, _origen in _MANUALES:
         op.drop_column(tabla, "costo_manual")
+    op.drop_table("costo_d_grupos_dirty")
     op.drop_table("costo_d_dirty")
     op.drop_column("pricing_constants", "costo_d_porcentaje")

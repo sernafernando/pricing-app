@@ -34,7 +34,9 @@ def _recalcular_costo_d(db: Session, desde: date, hasta: Optional[date]) -> dict
     try:
         with sell_out_queue.lock_timeout(db, sell_out_queue.LOCK_TIMEOUT):
             encolado = costo_d_recalculo.encolar(db, desde, hasta)
-    except OperationalError:
+    except OperationalError as exc:
+        if getattr(exc.orig, "pgcode", None) != "55P03":  # only lock_not_available is "busy, retry"
+            raise
         db.rollback()
         raise HTTPException(
             status_code=409,

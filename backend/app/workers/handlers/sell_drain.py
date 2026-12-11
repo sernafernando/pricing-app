@@ -183,16 +183,30 @@ def _drain_costo_d(ctx: WorkerContext) -> dict:
     fails the job, same as `_drain_costo_si`; an empty queue costs one query."""
     try:
         with get_background_db() as db:
-            if db.get_bind().dialect.name != "postgresql" or not costo_d_recalculo.hay_pendientes(db):
+            if db.get_bind().dialect.name != "postgresql":
                 return {}
-        drenado = costo_d_recalculo.drenar(get_background_db, ctx.deadline, is_transient=is_transient)
-    except Exception as exc:  # the queue keeps the products; the next wake retries them
+            productos, grupos = costo_d_recalculo.hay_pendientes(db), costo_d_recalculo.hay_grupos_pendientes(db)
+        out: dict = {}
+        if productos:
+            drenado = costo_d_recalculo.drenar(get_background_db, ctx.deadline, is_transient=is_transient)
+            out = {"costo_d": drenado.productos, "costo_d_fallidos": len(drenado.fallidos)}
+            with get_background_db() as db:
+                productos = costo_d_recalculo.hay_pendientes(db)
+        # the offset groups after their products: their Tienda Nube sales must carry the new cost first
+        if grupos and not productos:
+            grupos_drenados = costo_d_recalculo.drenar_grupos(
+                get_background_db, ctx.deadline, is_transient=is_transient
+            )
+            out.update(
+                {"costo_d_grupos": grupos_drenados.productos, "costo_d_grupos_fallidos": len(grupos_drenados.fallidos)}
+            )
+    except Exception as exc:  # the queues keep their rows; the next wake retries them
         if is_transient(exc):
             logger.warning("sell.drain: Costo D re-cost stopped by a transient error: %s", exc)
         else:
             logger.exception("sell.drain: Costo D re-cost failed")
         return {"costo_d_error": f"{type(exc).__name__}: {exc}"}
-    return {"costo_d": drenado.productos, "costo_d_fallidos": len(drenado.fallidos)}
+    return out
 
 
 def _drain_ml_costo_si(ctx: WorkerContext) -> dict:

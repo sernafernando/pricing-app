@@ -17,7 +17,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from app.api.endpoints import configuracion
-from app.models.costo_d_dirty import CostoDDirty
+from app.models.costo_d_dirty import CostoDDirty, CostoDGrupoDirty
 from app.models.costo_si import CostoSiDirty
 from app.models.offset_ganancia import OffsetGanancia
 from app.models.offset_grupo import OffsetGrupo
@@ -44,6 +44,7 @@ _TABLAS = [
     SellDirty.__table__,
     CostoSiDirty.__table__,
     CostoDDirty.__table__,
+    CostoDGrupoDirty.__table__,
     # the offset groups a change rebuilds (none here: `test_offset_grupo_recalcular_pdf_postgres`)
     ProductoERP.__table__,
     OffsetGrupo.__table__,
@@ -76,7 +77,7 @@ def db(engine: Engine) -> Iterator[Session]:
         conn.execute(
             text(
                 "TRUNCATE pricing_constants, ventas_fuera_operacion_lineas, ventas_fuera_operaciones, "
-                "ventas_fuera_pdf_cargas, sell_dirty, costo_si_dirty, costo_d_dirty, ventas_tienda_nube_metricas, "
+                "ventas_fuera_pdf_cargas, sell_dirty, costo_si_dirty, costo_d_dirty, costo_d_grupos_dirty, ventas_tienda_nube_metricas, "
                 "ventas_fuera_ml_metricas RESTART IDENTITY CASCADE"
             )
         )
