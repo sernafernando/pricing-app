@@ -3,8 +3,9 @@
 `GET /seller-promotions/users/{seller}?app_version=v2` (every page) lists the seller's promotions; for each
 `SELLER_COUPON_CAMPAIGN` the detail (`GET /seller-promotions/promotions/{id}?promotion_type=SELLER_COUPON_CAMPAIGN`)
 brings the budget, the remaining budget and the used coupons. ML lists only the live campaigns, so a campaign it no
-longer returns is left untouched with its last figures. A detail that fails leaves that campaign as it was (counted in
-`failed`); a list that fails writes nothing (`stopped = "list_failed"`). Read-only towards ML.
+longer returns is left untouched with its last figures. A detail that fails, or answers 200 with none of the figures,
+leaves that campaign as it was (counted in `failed`); a figure ML omits keeps its last value. A list that fails writes
+nothing (`stopped = "list_failed"`). Every call carries the run's deadline and stop check. Read-only towards ML.
 """
 
 from __future__ import annotations
@@ -67,16 +68,23 @@ def _when(value: Any) -> Optional[datetime]:
         return None
 
 
+FIGURES = ("budget", "remaining_budget", "used_coupons")
+
+
 def _ok(response: MlResponse) -> bool:
     return response.status == 200 and isinstance(response.body, dict)
 
 
-def _listed(client: Client, seller_id: int, page_size: int) -> Optional[list[dict]]:
+def _has_figures(body: dict) -> bool:
+    return any(body.get(name) is not None for name in FIGURES)
+
+
+def _listed(client: Client, seller_id: int, page_size: int, call: dict) -> Optional[list[dict]]:
     found: list[dict] = []
     offset = 0
     for _ in range(MAX_PAGES):
         params = {"app_version": "v2", "limit": page_size, "offset": offset}
-        response = client.get(FAMILY, f"/seller-promotions/users/{seller_id}", params)
+        response = client.get(FAMILY, f"/seller-promotions/users/{seller_id}", params, **call)
         if not _ok(response):
             return None
         results = response.body.get("results") or []
@@ -99,9 +107,13 @@ def _apply(row: MlCouponCampaign, listed: dict, detail: dict, seller_id: int, no
     row.min_purchase_amount = _decimal(body.get("min_purchase_amount"))
     row.start_date = _when(body.get("start_date"))
     row.finish_date = _when(body.get("finish_date"))
-    row.budget = _decimal(body.get("budget"))
-    row.remaining_budget = _decimal(body.get("remaining_budget"))
-    row.used_coupons = body.get("used_coupons") if isinstance(body.get("used_coupons"), int) else None
+    # A figure ML omits keeps its last value (verify-2628): only a present one overwrites.
+    if _decimal(body.get("budget")) is not None:
+        row.budget = _decimal(body.get("budget"))
+    if _decimal(body.get("remaining_budget")) is not None:
+        row.remaining_budget = _decimal(body.get("remaining_budget"))
+    if isinstance(body.get("used_coupons"), int) and not isinstance(body.get("used_coupons"), bool):
+        row.used_coupons = body.get("used_coupons")
     row.body = detail
     row.synced_at = now
 
@@ -113,9 +125,12 @@ def run(
     seller_id: int,
     now: Callable[[], datetime],
     page_size: int = PAGE_SIZE,
+    deadline: Optional[datetime] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> SyncResult:
     result = SyncResult()
-    listed = _listed(client, seller_id, page_size)
+    call = {"deadline": deadline, "should_stop": should_stop}
+    listed = _listed(client, seller_id, page_size, call)
     if listed is None:
         result.stopped = LIST_FAILED
         return result
@@ -130,8 +145,9 @@ def run(
             FAMILY,
             f"/seller-promotions/promotions/{ml_id}",
             {"promotion_type": COUPON_TYPE, "app_version": "v2"},
+            **call,
         )
-        if not _ok(response):
+        if not _ok(response) or not _has_figures(response.body):
             result.failed += 1
             continue
         row = db.get(MlCouponCampaign, number)

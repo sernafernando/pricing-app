@@ -6,8 +6,12 @@ Lists the stored seller coupon campaigns live at some point of `[desde, hasta]` 
   campaign's whole life, so both sides cover the same window: distinct orders and the sum of `amount_seller`;
 - "Diferencia": ours minus ML's (orders minus used coupons, amount minus consumed).
 
-A line's sale moment is its order's `date_created` (when the coupon was used). The lines of `[desde, hasta]` that wait
-for a pick (`ambiguous`) or have no campaign (`none`) are listed apart with their candidates, for the manual pick.
+Sales are counted as the Cupones report counts them (`services/ml_ads/cupones.py`): orders with a payment in a relevant
+status (`RELEVANT_PAYMENT_STATUSES`), dated by the newest payment approval, so a cancelled order never counts. A fully
+refunded order is left out of "Según nuestras ventas" and counted apart (`refunded_*`, `devueltas_orders`) so it can
+be reconciled with ML; a partial refund keeps the order and counts the coupon net of the refunded share. ML's figures
+always cover the campaign's whole life: `range_cuts_campaign` says when the range leaves part of it out. The range's
+lines that wait for a pick (`ambiguous`) or have no campaign (`none`) are listed apart with their candidates.
 """
 
 from __future__ import annotations
@@ -18,12 +22,15 @@ from decimal import Decimal
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.ml_coupon_campaign import MlCouponAssignment, MlCouponCampaign
 from app.models.ml_order_discounts import MlOrderDiscountLine
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
+from app.models.ml_payments import MlPaymentOps
+from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
 from app.services.ml_coupon_campaigns.attribution import (
     AMBIGUOUS,
     NONE,
@@ -54,6 +61,9 @@ class CampaignRow:
     our_amount: Decimal
     diff_orders: Optional[int]
     diff_amount: Optional[Decimal]
+    refunded_orders: int
+    refunded_amount: Decimal
+    range_cuts_campaign: bool  # ML's figures cover the campaign's whole life, beyond the range
 
 
 @dataclass(frozen=True)
@@ -77,6 +87,7 @@ class CampaignsReport:
     pending: list[PendingLine] = field(default_factory=list)
     por_elegir_orders: int = 0
     sin_asignar_orders: int = 0
+    devueltas_orders: int = 0
 
 
 def _utc(when: Optional[datetime]) -> Optional[datetime]:
@@ -113,48 +124,86 @@ def _window(shown: list[CampaignRule], start: datetime, end: datetime) -> tuple[
     return lo, hi
 
 
+@dataclass(frozen=True)
+class Sale:
+    """An order as the Cupones report counts it (`cupones.py`): its payments in a relevant status, dated by the newest
+    approval. `refunded`: fully refunded (counted apart); `net_share`: the share left after a partial refund."""
+
+    sold_at: datetime
+    refunded: bool
+    net_share: Decimal
+
+
+def _sales(
+    db: Session, lo: Optional[datetime], hi: Optional[datetime], order_ids: Optional[set[int]]
+) -> dict[int, Sale]:
+    approved_at = func.max(MlPaymentOps.date_approved)
+    q = (
+        db.query(
+            MlPaymentOps.order_id,
+            approved_at,
+            func.sum(func.coalesce(MlPaymentOps.transaction_amount, 0)),
+            func.sum(func.coalesce(MlPaymentOps.transaction_amount_refunded, 0)),
+            func.sum(case((MlPaymentOps.status == "refunded", 0), else_=1)),
+        )
+        .filter(
+            MlPaymentOps.status.in_(sorted(RELEVANT_PAYMENT_STATUSES)),
+            MlPaymentOps.date_approved.isnot(None),
+        )
+        .group_by(MlPaymentOps.order_id)
+    )
+    if order_ids is not None:
+        q = q.filter(MlPaymentOps.order_id.in_(order_ids))
+    if lo is not None:
+        q = q.having(approved_at >= lo)
+    if hi is not None:
+        q = q.having(approved_at < hi)
+    out: dict[int, Sale] = {}
+    for order_id, when, paid, refunded, not_refunded in q:
+        paid, refunded = Decimal(paid or 0), Decimal(refunded or 0)
+        whole = not_refunded == 0 or (paid > 0 and refunded >= paid)
+        share = Decimal("1") if whole or paid <= 0 or refunded <= 0 else (paid - refunded) / paid
+        out[int(order_id)] = Sale(sold_at=_utc(when), refunded=whole, net_share=share)
+    return out
+
+
 def _lines(
     db: Session, lo: Optional[datetime], hi: Optional[datetime], order_ids: Optional[set[int]] = None
-) -> list[CouponLine]:
-    q = (
-        db.query(MlOrderDiscountLine, MlOrdersOps.date_created, MlOrdersOps.total_amount)
-        .join(MlOrdersOps, MlOrdersOps.order_id == MlOrderDiscountLine.order_id)
+) -> tuple[list[CouponLine], dict[int, Sale]]:
+    """The seller-funded coupon lines of the sales approved in `[lo, hi)`, and those sales."""
+    sales = _sales(db, lo, hi, order_ids)
+    if not sales:
+        return [], sales
+    rows = (
+        db.query(MlOrderDiscountLine, MlOrdersOps.total_amount)
+        .outerjoin(MlOrdersOps, MlOrdersOps.order_id == MlOrderDiscountLine.order_id)
         .filter(
             MlOrderDiscountLine.type == "coupon",
             MlOrderDiscountLine.amount_seller > 0,
-            MlOrdersOps.date_created.isnot(None),
+            MlOrderDiscountLine.order_id.in_(set(sales)),
         )
+        .all()
     )
-    if lo is not None:
-        q = q.filter(MlOrdersOps.date_created >= lo)
-    if hi is not None:
-        q = q.filter(MlOrdersOps.date_created < hi)
-    if order_ids is not None:
-        q = q.filter(MlOrderDiscountLine.order_id.in_(order_ids))
-    rows = q.all()
-    order_ids = {int(line.order_id) for line, _, _ in rows}
     bases: dict[tuple[int, str], Decimal] = {}
-    if order_ids:
-        for item in db.query(MlOrderItemOps).filter(MlOrderItemOps.order_id.in_(order_ids)):
-            if item.unit_price is not None:
-                key = (int(item.order_id), str(item.item_id))
-                bases[key] = bases.get(key, Decimal("0")) + item.unit_price * (item.quantity or 1)
+    for item in db.query(MlOrderItemOps).filter(MlOrderItemOps.order_id.in_({int(r[0].order_id) for r in rows} or {0})):
+        if item.unit_price is not None:
+            key = (int(item.order_id), str(item.item_id))
+            bases[key] = bases.get(key, Decimal("0")) + item.unit_price * (item.quantity or 1)
     out: list[CouponLine] = []
-    for line, created, total in rows:
-        base = bases.get((int(line.order_id), str(line.item_id)), total)
+    for line, total in rows:
         out.append(
             CouponLine(
                 order_id=int(line.order_id),
                 detail_index=int(line.detail_index),
                 item_index=int(line.item_index),
-                sold_at=_utc(created),
+                sold_at=sales[int(line.order_id)].sold_at,
                 amount_seller=line.amount_seller or Decimal("0"),
                 amount_total=line.amount_total or Decimal("0"),
-                base=base,
+                base=bases.get((int(line.order_id), str(line.item_id)), total),
                 item_id=line.item_id,
             )
         )
-    return out
+    return out, sales
 
 
 def current_picks(db: Session, order_ids: set[int]) -> dict[LineKey, Optional[int]]:
@@ -170,6 +219,12 @@ def current_picks(db: Session, order_ids: set[int]) -> dict[LineKey, Optional[in
             int(a.campaign_id) if a.campaign_id is not None else None
         )
     return picks
+
+
+def _cuts(rule: CampaignRule, start: datetime, end: datetime) -> bool:
+    """Whether the range leaves part of the campaign out (or it has an open end): ML's figures still cover its whole
+    life, ours are counted over its whole life too."""
+    return rule.start is None or rule.finish is None or rule.start < start or rule.finish >= end
 
 
 def _consumed(c: MlCouponCampaign) -> Optional[Decimal]:
@@ -193,21 +248,34 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
     got = CampaignsReport(desde=desde, hasta=hasta, synced_at=max(synced) if synced else None)
 
     lo, hi = _window([rules[int(c.campaign_id)] for c in shown], start, end)
-    lines = _lines(db, lo, hi)
+    lines, sales = _lines(db, lo, hi)
     by_key = {line.key: line for line in lines}
     attributed = attribute(lines, rules.values(), current_picks(db, {line.order_id for line in lines}))
 
     orders: dict[int, set[int]] = {}
     amounts: dict[int, Decimal] = {}
+    refunded_orders: dict[int, set[int]] = {}
+    refunded_amounts: dict[int, Decimal] = {}
     por_elegir: set[int] = set()
     sin_asignar: set[int] = set()
+    devueltas: set[int] = set()
     for key, a in attributed.items():
         line = by_key[key]
+        sale = sales[line.order_id]
+        in_range = start <= line.sold_at < end
+        if sale.refunded:
+            if in_range:
+                devueltas.add(line.order_id)
+            if a.campaign_id is not None:
+                refunded_orders.setdefault(a.campaign_id, set()).add(line.order_id)
+                refunded_amounts[a.campaign_id] = refunded_amounts.get(a.campaign_id, Decimal("0")) + line.amount_seller
+            continue
         if a.campaign_id is not None:
             orders.setdefault(a.campaign_id, set()).add(line.order_id)
-            amounts[a.campaign_id] = amounts.get(a.campaign_id, Decimal("0")) + line.amount_seller
+            net = (line.amount_seller * sale.net_share).quantize(Decimal("0.01"))
+            amounts[a.campaign_id] = amounts.get(a.campaign_id, Decimal("0")) + net
             continue
-        if not (start <= line.sold_at < end):
+        if not in_range:
             continue
         (por_elegir if a.how == AMBIGUOUS else sin_asignar).add(line.order_id)
         got.pending.append(
@@ -225,6 +293,7 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
     got.pending.sort(key=lambda p: (p.sold_at, p.order_id, p.detail_index, p.item_index))
     got.por_elegir_orders = len(por_elegir)
     got.sin_asignar_orders = len(sin_asignar)
+    got.devueltas_orders = len(devueltas)
 
     for c in shown:
         number = int(c.campaign_id)
@@ -248,6 +317,9 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
                 our_amount=amount,
                 diff_orders=None if c.used_coupons is None else ours - int(c.used_coupons),
                 diff_amount=None if consumed is None else amount - consumed,
+                refunded_orders=len(refunded_orders.get(number, set())),
+                refunded_amount=refunded_amounts.get(number, Decimal("0")),
+                range_cuts_campaign=_cuts(rules[number], start, end),
             )
         )
     return got
@@ -266,7 +338,8 @@ def pick(db: Session, key: LineKey, campaign_id: Optional[int], user_id: int) ->
     line with no candidate takes any stored campaign; `None` puts it back to "Sin asignar". One new row per pick."""
     order_id = key[0]
     rules = [_rule(c) for c in db.query(MlCouponCampaign).all()]
-    line = next((x for x in _lines(db, None, None, {order_id}) if x.key == key), None)
+    found, _ = _lines(db, None, None, {order_id})
+    line = next((x for x in found if x.key == key), None)
     if line is None:
         raise LineNotFound(key)
     current = attribute([line], rules, {})[key]

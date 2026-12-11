@@ -41,16 +41,25 @@ class CouponCampaignsHandler:
         self._client_factory = client_factory or (lambda pacer: MlHttpClient(pacer=pacer))
         self._session_factory = session_factory or (lambda: database.get_background_db())
         self._now = now or (lambda: datetime.now(timezone.utc))
+        self._client: Optional[Any] = None  # one client for the process's runs, like the discounts handler
 
     def run(self, ctx: WorkerContext) -> JobResult:
         if not settings.ML_ADS_ENABLED:
             return disabled_outcome()
         if not settings.ML_USER_ID:
             return JobResult(success=False, error="ML_USER_ID is not set")
-        client = self._client_factory(self.pacer)
+        if self._client is None:
+            self._client = self._client_factory(self.pacer)
         try:
             with self._session_factory() as db:
-                result = sync.run(db, client, seller_id=int(settings.ML_USER_ID), now=self._now)
+                result = sync.run(
+                    db,
+                    self._client,
+                    seller_id=int(settings.ML_USER_ID),
+                    now=self._now,
+                    deadline=ctx.deadline,
+                    should_stop=ctx.stop_requested,
+                )
         except Exception as exc:  # noqa: BLE001 -- the worker keeps running; the next hour syncs again
             logger.exception("coupon campaigns sync failed")
             error = f"{type(exc).__name__}: {exc}"[:300]

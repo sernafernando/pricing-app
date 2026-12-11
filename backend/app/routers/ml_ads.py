@@ -22,7 +22,8 @@ writes are the brand contributions the team loads and the manual pick of a coupo
   Métricas.
 - `GET /ml-ads/cupones/campanias`: each stored seller coupon campaign live in `[desde, hasta]` (ml-coupon-campaigns
   S1): ML's used coupons and consumed budget next to the seller-funded lines attributed to it, the difference, and the
-  range's lines waiting for a manual pick or with no campaign. `POST /ml-ads/cupones/asignaciones` records a manual
+  range's lines waiting for a manual pick or with no campaign. Sales count as in `GET /ml-ads/cupones` (relevant
+  payment statuses, dated by approval); fully refunded ones come apart (`refunded_*`, `devueltas_orders`). `POST /ml-ads/cupones/asignaciones` records a manual
   pick (S8) and also needs `ml_metricas.gestionar_aportes_ads`; it writes only `ml_coupon_assignments`.
 - `GET /ml-ads/campaigns`: every catalogued Product Ads campaign with its Product Ads brand contributions, its cost in
   the range (ml-ads-brand-contribution S8) and what those contributions cover of it (ml-ads-contribution-redesign S6).
@@ -471,6 +472,9 @@ class CouponCampaignOut(BaseModel):
     our_amount: float
     diff_orders: Optional[int]
     diff_amount: Optional[float]
+    refunded_orders: int
+    refunded_amount: float
+    range_cuts_campaign: bool
 
 
 class CouponPendingOut(BaseModel):
@@ -492,6 +496,7 @@ class CouponCampaignsOut(BaseModel):
     pending: list[CouponPendingOut]
     por_elegir_orders: int
     sin_asignar_orders: int
+    devueltas_orders: int
 
 
 class CouponPickIn(BaseModel):
@@ -537,6 +542,7 @@ def get_coupon_campaigns(
                     "ml_consumed": _opt_money(c.ml_consumed),
                     "our_amount": _money(c.our_amount),
                     "diff_amount": _opt_money(c.diff_amount),
+                    "refunded_amount": _money(c.refunded_amount),
                 }
             )
             for c in got.campaigns
@@ -549,6 +555,7 @@ def get_coupon_campaigns(
         ],
         por_elegir_orders=got.por_elegir_orders,
         sin_asignar_orders=got.sin_asignar_orders,
+        devueltas_orders=got.devueltas_orders,
     )
 
 

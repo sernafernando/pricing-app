@@ -11,6 +11,7 @@ from decimal import Decimal
 from app.models.ml_coupon_campaign import MlCouponAssignment, MlCouponCampaign
 from app.models.ml_order_discounts import MlOrderDiscountLine
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
+from app.models.ml_payments import MlPaymentOps
 from app.services.ml_coupon_campaigns import report
 
 SYNC = datetime(2026, 12, 11, 15, 0, tzinfo=timezone.utc)
@@ -37,7 +38,29 @@ def campaign(db, number: int, name: str, pct: str, cap: str, budget: str, remain
     )
 
 
-def sale(db, order_id: int, price: str, coupon: str, *, seller: bool = True) -> None:
+def sale(
+    db,
+    order_id: int,
+    price: str,
+    coupon: str,
+    *,
+    seller: bool = True,
+    payment: str = "approved",
+    refunded: str = "0",
+    approved_at: datetime = SOLD,
+) -> None:
+    """One sale with its coupon line and one payment (as `ml_payments_ops` stores it), dated by its approval."""
+    paid = Decimal(price) - Decimal(coupon)
+    db.add(
+        MlPaymentOps(
+            payment_id=order_id * 10,
+            order_id=order_id,
+            status=payment,
+            transaction_amount=paid,
+            transaction_amount_refunded=Decimal(refunded),
+            date_approved=approved_at if payment in ("approved", "refunded", "in_mediation") else None,
+        )
+    )
     db.add(
         MlOrdersOps(
             order_id=order_id,
@@ -157,3 +180,55 @@ def test_a_campaign_with_no_start_does_not_read_the_whole_coupon_history(db) -> 
     finally:
         report._lines = original
     assert lines_read[0][0] is not None
+
+
+def test_a_cancelled_order_is_not_counted(db) -> None:
+    """verify-2628 (1): like the Cupones report (`cupones.py`), only orders with a payment in a relevant status count,
+    dated by the payment's approval: a cancelled order (its payment cancelled) is neither ours nor pending."""
+    seed(db)
+    sale(db, 6, "100000", "15000", payment="cancelled")
+    sale(db, 9, "400000", "30000", payment="rejected")  # would be ambiguous
+    db.commit()
+
+    got = report.campaigns_report(db, date(2026, 12, 1), date(2026, 12, 31))
+
+    new_foll = {r.campaign_id: r for r in got.campaigns}[1996251]
+    assert (new_foll.our_orders, new_foll.refunded_orders) == (2, 0)
+    assert {p.order_id for p in got.pending} == {3, 4}
+
+
+def test_refunded_orders_count_apart_and_a_partial_refund_counts_the_coupon_net(db) -> None:
+    """verify-2628 (1): a refunded order is shown as devuelta (to reconcile with ML), not in "Según nuestras
+    ventas"; a partial refund keeps the order and counts the coupon net of the refunded share."""
+    seed(db)
+    sale(db, 7, "100000", "15000", payment="refunded", refunded="85000")
+    sale(db, 8, "100000", "15000", refunded="42500")  # half of the 85.000 paid
+    db.commit()
+
+    got = report.campaigns_report(db, date(2026, 12, 1), date(2026, 12, 31))
+
+    new_foll = {r.campaign_id: r for r in got.campaigns}[1996251]
+    assert (new_foll.our_orders, new_foll.our_amount) == (3, Decimal("37500"))
+    assert (new_foll.refunded_orders, new_foll.refunded_amount) == (1, Decimal("15000"))
+    assert got.devueltas_orders == 1
+
+
+def test_the_sale_is_dated_by_its_payment_approval(db) -> None:
+    seed(db)
+    late = datetime(2027, 1, 2, 15, 0, tzinfo=timezone.utc)  # approved after the campaigns ended
+    sale(db, 10, "100000", "7000", approved_at=late)
+    db.commit()
+
+    december = report.campaigns_report(db, date(2026, 12, 1), date(2026, 12, 31))
+    january = report.campaigns_report(db, date(2027, 1, 1), date(2027, 1, 31))
+
+    assert 10 not in {p.order_id for p in december.pending}
+    assert 10 in {p.order_id for p in january.pending}
+
+
+def test_ml_figures_cover_the_whole_campaign_life_when_the_range_cuts_it(db) -> None:
+    seed(db)
+    cut = report.campaigns_report(db, date(2026, 12, 1), date(2026, 12, 10)).campaigns
+    whole = report.campaigns_report(db, date(2026, 12, 1), date(2027, 1, 31)).campaigns
+    assert all(c.range_cuts_campaign for c in cut)
+    assert not any(c.range_cuts_campaign for c in whole)

@@ -50,6 +50,12 @@ def test_lists_each_campaign_against_our_sales_and_the_lines_to_pick(client, vie
     assert (new_foll["our_orders"], new_foll["our_amount"]) == (2, 30000.0)
     assert (new_foll["diff_orders"], new_foll["diff_amount"]) == (-1, 0.0)
     assert body["synced_at"].startswith("2026-12-11T15:00:00")
+    assert (new_foll["refunded_orders"], new_foll["refunded_amount"], new_foll["range_cuts_campaign"]) == (
+        0,
+        0.0,
+        False,
+    )
+    assert body["devueltas_orders"] == 0
     assert [(p["order_id"], p["how"], p["candidates"]) for p in body["pending"]] == [
         (3, "ambiguous", [1996224, 1996251]),
         (4, "none", []),

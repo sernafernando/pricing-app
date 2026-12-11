@@ -121,3 +121,43 @@ def test_reads_every_page_of_the_list(db) -> None:
 
     assert sorted(campaigns(db)) == ["C-MLA1996251", "C-MLA1996291"]
     assert result.listed == 2
+
+
+def test_a_detail_without_figures_is_a_failure_and_keeps_the_last_known_ones(db) -> None:
+    """verify-2628 (2): a 200 with no budget figures (`{}`) must not blank what was stored."""
+    sync.run(db, FakeClient(ml_answers()), seller_id=SELLER, now=lambda: NOW)
+    result = sync.run(
+        db, FakeClient(ml_answers(**{"C-MLA1996291": response(200, {})})), seller_id=SELLER, now=lambda: LATER
+    )
+
+    kept = campaigns(db)["C-MLA1996291"]
+    assert (kept.budget, kept.remaining_budget, kept.used_coupons) == (Decimal("2500000"), Decimal("2428941"), 5)
+    assert kept.synced_at.replace(tzinfo=timezone.utc) == NOW
+    assert (result.updated, result.failed) == (1, 1)
+
+
+def test_a_figure_ml_omits_keeps_its_last_value(db) -> None:
+    sync.run(db, FakeClient(ml_answers()), seller_id=SELLER, now=lambda: NOW)
+    partial = {k: v for k, v in fixture("C-MLA1996291").items() if k != "used_coupons"}
+    partial["remaining_budget"] = 2400000
+    sync.run(
+        db, FakeClient(ml_answers(**{"C-MLA1996291": response(200, partial)})), seller_id=SELLER, now=lambda: LATER
+    )
+
+    kept = campaigns(db)["C-MLA1996291"]
+    assert (kept.remaining_budget, kept.used_coupons) == (Decimal("2400000"), 5)
+
+
+def test_every_call_carries_the_deadline_and_the_stop_check(db) -> None:
+    seen: list = []
+
+    class Recording(FakeClient):
+        def get(self, family: str, path: str, params: Any = None, **kwargs: Any) -> MlResponse:
+            seen.append((kwargs.get("deadline"), kwargs.get("should_stop")))
+            return super().get(family, path, params)
+
+    def stop() -> bool:
+        return False
+
+    sync.run(db, Recording(ml_answers()), seller_id=SELLER, now=lambda: NOW, deadline=LATER, should_stop=stop)
+    assert seen and all(d == LATER and s is stop for d, s in seen)

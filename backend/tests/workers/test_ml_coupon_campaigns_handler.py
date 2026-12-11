@@ -80,3 +80,25 @@ def test_without_a_seller_id_it_does_not_call_ml() -> None:
         result = _handler().run(_ctx())
     assert (result.success, result.error) == (False, "ML_USER_ID is not set")
     run.assert_not_called()
+
+
+def test_reuses_one_client_and_passes_its_deadline_and_stop_check() -> None:
+    made: list = []
+
+    def factory(pacer: Any) -> object:
+        made.append(pacer)
+        return object()
+
+    handler = CouponCampaignsHandler(client_factory=factory, session_factory=_Session, now=lambda: NOW)
+    ctx = _ctx()
+    with (
+        patch("app.workers.handlers.ml_coupon_campaigns.settings") as settings,
+        patch.object(sync, "run", return_value=sync.SyncResult()) as run,
+    ):
+        settings.ML_ADS_ENABLED = True
+        settings.ML_USER_ID = "111"
+        handler.run(ctx)
+        handler.run(ctx)
+    assert len(made) == 1
+    assert run.call_args.kwargs["deadline"] == ctx.deadline
+    assert run.call_args.kwargs["should_stop"] is ctx.stop_requested
