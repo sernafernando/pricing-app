@@ -4,8 +4,9 @@
 `SELLER_COUPON_CAMPAIGN` the detail (`GET /seller-promotions/promotions/{id}?promotion_type=SELLER_COUPON_CAMPAIGN`)
 brings the budget, the remaining budget and the used coupons. ML lists only the live campaigns, so a campaign it no
 longer returns is left untouched with its last figures. A detail that fails, or answers 200 with none of the figures,
-leaves that campaign as it was (counted in `failed`); a figure ML omits keeps its last value. A list that fails writes
-nothing (`stopped = "list_failed"`). Every call carries the run's deadline and stop check. Read-only towards ML.
+leaves that campaign as it was (counted in `failed`); a figure ML omits, or sends as no number, keeps its last value. A
+list that fails writes nothing (`stopped = "list_failed"`). Every call carries the run's deadline and stop check. Read-
+only towards ML.
 """
 
 from __future__ import annotations
@@ -75,8 +76,20 @@ def _ok(response: MlResponse) -> bool:
     return response.status == 200 and isinstance(response.body, dict)
 
 
+def _figure(body: dict, name: str) -> Optional[Decimal]:
+    """A budget figure only when ML sends it as a finite number (`used_coupons`: an integer); anything else, a string,
+    a bool, NaN or null, is no figure (verify-2628b)."""
+    value = body.get(name)
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        return None
+    if name == "used_coupons" and not isinstance(value, int):
+        return None
+    number = Decimal(str(value))
+    return number if number.is_finite() else None
+
+
 def _has_figures(body: dict) -> bool:
-    return any(body.get(name) is not None for name in FIGURES)
+    return any(_figure(body, name) is not None for name in FIGURES)
 
 
 def _listed(client: Client, seller_id: int, page_size: int, call: dict) -> Optional[list[dict]]:
@@ -108,12 +121,13 @@ def _apply(row: MlCouponCampaign, listed: dict, detail: dict, seller_id: int, no
     row.start_date = _when(body.get("start_date"))
     row.finish_date = _when(body.get("finish_date"))
     # A figure ML omits keeps its last value (verify-2628): only a present one overwrites.
-    if _decimal(body.get("budget")) is not None:
-        row.budget = _decimal(body.get("budget"))
-    if _decimal(body.get("remaining_budget")) is not None:
-        row.remaining_budget = _decimal(body.get("remaining_budget"))
-    if isinstance(body.get("used_coupons"), int) and not isinstance(body.get("used_coupons"), bool):
-        row.used_coupons = body.get("used_coupons")
+    budget, remaining, used = (_figure(body, name) for name in FIGURES)
+    if budget is not None:
+        row.budget = budget
+    if remaining is not None:
+        row.remaining_budget = remaining
+    if used is not None:
+        row.used_coupons = int(used)
     row.body = detail
     row.synced_at = now
 
