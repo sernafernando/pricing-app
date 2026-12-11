@@ -402,3 +402,38 @@ def test_a_preload_skips_internal_numbers_and_says_which(client, db, gente):
         "rechazados": [{"ultimos4": UNO[-4:], "motivo": "interno"}],
     }
     assert [f.numero for f in db.query(WhatsappFamiliar).all()] == [DOS]
+
+
+def test_config_removes_an_inherited_mark_audited_without_the_number(client, db, gente):
+    _, config_h = gente["config"]
+    phone = _linea(db, owner=gente["duenio"][0].id)
+    fila = WhatsappFamiliar(phone_id=phone.id, numero=UNO, duenio_usuario_id=None)
+    db.add(fila)
+    db.commit()
+    assert client.delete(f"{FAMILIARES.format(phone.id)}/{fila.id}", headers=config_h).status_code == 204
+    assert db.query(WhatsappFamiliar).count() == 0
+    ultima = db.query(Auditoria).order_by(Auditoria.id.desc()).first()
+    assert ultima.valores_anteriores == {"numeros": 1, "heredado": True}
+    _sin_numeros_en_auditoria(db)
+
+
+def test_config_cannot_remove_a_familiar_through_another_line(client, db, gente):
+    _, config_h = gente["config"]
+    una = _linea(db, owner=gente["duenio"][0].id)
+    otra = _linea(db, session="Otra_Sesion")
+    fila = WhatsappFamiliar(phone_id=una.id, numero=UNO, duenio_usuario_id=gente["duenio"][0].id)
+    db.add(fila)
+    db.commit()
+    assert client.delete(f"{FAMILIARES.format(otra.id)}/{fila.id}", headers=config_h).status_code == 404
+    assert db.query(WhatsappFamiliar).filter(WhatsappFamiliar.id == fila.id).count() == 1
+
+
+def test_a_user_without_whatsapp_permissions_cannot_remove_a_familiar(client, db, gente, grant_permiso):
+    nadie, nadie_h = _usuario(db, grant_permiso, "nadie", [])
+    db.commit()
+    phone = _linea(db, owner=gente["duenio"][0].id)
+    fila = WhatsappFamiliar(phone_id=phone.id, numero=UNO, duenio_usuario_id=gente["duenio"][0].id)
+    db.add(fila)
+    db.commit()
+    assert client.delete(f"{FAMILIARES.format(phone.id)}/{fila.id}", headers=nadie_h).status_code == 403
+    assert db.query(WhatsappFamiliar).count() == 1
