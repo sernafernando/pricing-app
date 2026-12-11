@@ -691,6 +691,7 @@ def test_a_familiar_chat_is_never_the_row_nor_blocks_a_link(
     assert (fila["chat_id"], fila["lineas"]) == (tres_lineas["Ventas_Agus"].id, 3)
     r = client.post(VINCULAR.format(fila["chat_id"]), json={"cust_id": CLIENTE}, headers=auth_headers)
     assert r.status_code == 200, r.text
+    assert r.json()["numero"]["lineas"] == 3  # the same count as the list
     db.refresh(familiar)
     assert (familiar.link_status, familiar.cust_id) == ("pendiente", None)
     assert [e[0] for e in _estados(db, tres_lineas)] == ["vinculado"] * 3

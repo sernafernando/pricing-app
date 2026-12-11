@@ -126,7 +126,9 @@ def _chats(usuario_id: Optional[int], con_familiares: bool = False):
     query = _base(*columnas_estado(), usuario_id)
     if not con_familiares:
         query = query.where(not_(oculto_familiar(None)))
-    return query.add_columns(func.count().over(partition_by=C.peer_phone).label("lineas")).subquery()
+    # A familiar chat is never one of the number's lines, also when the owner reads his own.
+    lineas = func.count(case((oculto_familiar(None), None), else_=1)).over(partition_by=C.peer_phone)
+    return query.add_columns(lineas.label("lineas")).subquery()
 
 
 def _numeros(chats, condicion):
@@ -175,7 +177,7 @@ def _numero(row) -> Numero:
         ultimo_mensaje=row.last_message_at,
         interno=row.interno,
         sugerido_interno=bool(row.sugerido),
-        lineas=getattr(row, "lineas", 1),
+        lineas=max(getattr(row, "lineas", 1), 1),
     )
 
 

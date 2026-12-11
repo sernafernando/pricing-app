@@ -454,8 +454,8 @@ export default function WhatsappNumeros() {
             {aviso.mensaje}
             {aviso.detalle?.length > 0 && (
               <ul className={styles.avisoDetalle} aria-label={aviso.detalleTitulo}>
-                {aviso.detalle.map((linea, i) => (
-                  <li key={`${i}-${linea}`}>{linea}</li>
+                {aviso.detalle.map((renglon, i) => (
+                  <li key={`${i}-${renglon}`}>{renglon}</li>
                 ))}
               </ul>
             )}
