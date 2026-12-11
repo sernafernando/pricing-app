@@ -99,3 +99,74 @@ def test_the_manual_costs_are_backfilled_from_the_audit_and_the_downgrade_drops_
             ).scalar_one()
             assert restantes == 0
             assert conn.execute(text("SELECT to_regclass('costo_d_dirty')")).scalar() is None
+
+
+# Backfill edge cases (verify-2627b): only `metrica` (fuera ML rows) and `tn_metrica` (TN rows) mark a row, in any
+# letter case, whatever the JSON column type and the enum spelling; the other origins and a missing one never do.
+_AUDITADAS = [
+    ("VENTA_COSTO_EDITADO", "metrica", 301),
+    ("venta_costo_editado", "METRICA", 302),
+    ("VENTA_COSTO_EDITADO", "Tn_Metrica", 401),
+    ("VENTA_COSTO_EDITADO", "override", 303),
+    ("VENTA_COSTO_EDITADO", "linea_pdf", 304),
+    ("VENTA_COSTO_EDITADO", "otra_cosa", 305),
+    ("VENTA_COSTO_EDITADO", None, 306),
+    ("OTRA_ACCION", "metrica", 307),  # another audited action is not a manual cost
+    ("VENTA_COSTO_EDITADO", "tn_metrica", 308),  # a TN origin never marks the fuera ML row with that number
+]
+
+
+def _build_bordes(tipo_json: str):
+    def build(eng) -> None:
+        import json
+
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE pricing_constants (id SERIAL PRIMARY KEY, fecha_desde DATE NOT NULL, fecha_hasta DATE)"
+                )
+            )
+            for tabla in ("ventas_fuera_ml_metricas", "ventas_tienda_nube_metricas"):
+                conn.execute(text(f"CREATE TABLE {tabla} (id SERIAL PRIMARY KEY, it_transaction BIGINT NOT NULL)"))
+            conn.execute(
+                text(
+                    "INSERT INTO ventas_fuera_ml_metricas (it_transaction) "
+                    "VALUES (301), (302), (303), (304), (305), (306), (307), (308)"
+                )
+            )
+            conn.execute(text("INSERT INTO ventas_tienda_nube_metricas (it_transaction) VALUES (301), (401), (308)"))
+            conn.execute(
+                text(
+                    f"CREATE TABLE auditoria (id SERIAL PRIMARY KEY, tipo_accion VARCHAR(50), valores_nuevos {tipo_json})"
+                )
+            )
+            for tipo, origen, it in _AUDITADAS:
+                venta = {"it_transaction": it} if origen is None else {"origen": origen, "it_transaction": it}
+                conn.execute(
+                    text(f"INSERT INTO auditoria (tipo_accion, valores_nuevos) VALUES (:t, CAST(:v AS {tipo_json}))"),
+                    {"t": tipo, "v": json.dumps({"venta": venta})},
+                )
+        run_migration(eng, "upgrade", _PATH)
+
+    return build
+
+
+def _marcadas(conn) -> tuple:
+    return tuple(
+        sorted(conn.execute(text(f"SELECT it_transaction FROM {tabla} WHERE costo_manual")).scalars())
+        for tabla in ("ventas_fuera_ml_metricas", "ventas_tienda_nube_metricas")
+    )
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("tipo_json", ["JSON", "JSONB"])
+def test_the_backfill_marks_only_the_metrics_origins_and_survives_a_downgrade_upgrade_round_trip(tipo_json) -> None:
+    with throwaway_schema(_build_bordes(tipo_json)) as eng:
+        with eng.connect() as conn:
+            assert _marcadas(conn) == ([301, 302], [308, 401])
+
+        run_migration(eng, "downgrade", _PATH)
+        run_migration(eng, "upgrade", _PATH)
+
+        with eng.connect() as conn:
+            assert _marcadas(conn) == ([301, 302], [308, 401])

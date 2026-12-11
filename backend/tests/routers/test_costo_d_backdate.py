@@ -136,3 +136,88 @@ def test_the_percentage_is_a_decimal_not_a_float(client, admin_auth_headers, his
         ).status_code
         == 422
     )
+
+
+def test_applying_to_the_later_versions_needs_a_percentage(client, admin_auth_headers, historia, encolados) -> None:
+    sin = {**HOY, "fecha_desde": "2026-06-01"}
+
+    r = client.post(BASE, json=sin, headers=admin_auth_headers, params={"aplicar_a_posteriores": "true"})
+
+    assert r.status_code == 422, r.text
+    assert len(_versiones(client, admin_auth_headers)) == 2
+    assert encolados == []
+
+
+# Verifier probes (verify-2627b): a backdate into a middle version (P1), and over several later versions answered
+# true (P2) or false (P4).
+
+
+@pytest.fixture
+def tres(db) -> dict:
+    """January (varios 5) until April, April (varios 6, 7%) until September, September (varios 9) open: 6.5% else."""
+    versiones = [
+        PricingConstants(
+            fecha_desde=date(2026, 1, 1), fecha_hasta=date(2026, 4, 1), varios_porcentaje=5.0, costo_d_porcentaje=6.5
+        ),
+        PricingConstants(
+            fecha_desde=date(2026, 4, 1), fecha_hasta=date(2026, 9, 2), varios_porcentaje=6.0, costo_d_porcentaje=7
+        ),
+        PricingConstants(fecha_desde=date(2026, 9, 2), varios_porcentaje=9.0, costo_d_porcentaje=6.5),
+    ]
+    db.add_all(versiones)
+    db.commit()
+    return {v.fecha_desde.isoformat(): v.id for v in versiones}
+
+
+def test_p1_a_backdate_into_a_middle_version_splits_it_and_copies_its_values(
+    client, admin_auth_headers, tres, encolados
+) -> None:
+    r = _atrasada(client, admin_auth_headers, aplicar_a_posteriores="false")
+
+    assert r.status_code == 200, r.text
+    assert _versiones(client, admin_auth_headers) == {
+        "2026-01-01": ("2026-04-01", 6.5, 5.0),
+        "2026-04-01": ("2026-06-01", 7.0, 6.0),
+        "2026-06-01": ("2026-09-02", 8.0, 6.0),  # April's varios, not today's 9
+        "2026-09-02": (None, 6.5, 9.0),
+    }
+    assert r.json()["fecha_hasta"] == "2026-09-02"
+    assert encolados == [(date(2026, 6, 1), date(2026, 9, 2))]
+
+
+def test_p2_answered_true_every_later_version_takes_the_percentage(client, admin_auth_headers, tres, encolados) -> None:
+    r = client.post(
+        BASE,
+        json={**HOY, "costo_d_porcentaje": 8, "fecha_desde": "2026-03-01"},
+        headers=admin_auth_headers,
+        params={"aplicar_a_posteriores": "true"},
+    )
+
+    assert r.status_code == 200, r.text
+    assert sorted(r.json()["posteriores_actualizadas"]) == sorted([tres["2026-04-01"], tres["2026-09-02"]])
+    assert _versiones(client, admin_auth_headers) == {
+        "2026-01-01": ("2026-03-01", 6.5, 5.0),
+        "2026-03-01": ("2026-04-01", 8.0, 5.0),
+        "2026-04-01": ("2026-09-02", 8.0, 6.0),
+        "2026-09-02": (None, 8.0, 9.0),
+    }
+    assert encolados == [(date(2026, 3, 1), None)]
+
+
+def test_p4_answered_false_the_later_versions_keep_their_own(client, admin_auth_headers, tres, encolados) -> None:
+    r = client.post(
+        BASE,
+        json={**HOY, "costo_d_porcentaje": 8, "fecha_desde": "2026-03-01"},
+        headers=admin_auth_headers,
+        params={"aplicar_a_posteriores": "false"},
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["posteriores_actualizadas"] == []
+    assert _versiones(client, admin_auth_headers) == {
+        "2026-01-01": ("2026-03-01", 6.5, 5.0),
+        "2026-03-01": ("2026-04-01", 8.0, 5.0),
+        "2026-04-01": ("2026-09-02", 7.0, 6.0),
+        "2026-09-02": (None, 6.5, 9.0),
+    }
+    assert encolados == [(date(2026, 3, 1), date(2026, 4, 1))]

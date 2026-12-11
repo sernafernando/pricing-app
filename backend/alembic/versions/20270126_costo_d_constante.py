@@ -51,7 +51,7 @@ def upgrade() -> None:
             WHERE EXISTS (
                 SELECT 1 FROM auditoria a
                 WHERE a.tipo_accion IN ('VENTA_COSTO_EDITADO', 'venta_costo_editado')
-                  AND a.valores_nuevos -> 'venta' ->> 'origen' = '{origen}'
+                  AND lower(a.valores_nuevos -> 'venta' ->> 'origen') = '{origen}'
                   AND (a.valores_nuevos -> 'venta' ->> 'it_transaction')::bigint = m.it_transaction
             )
             """

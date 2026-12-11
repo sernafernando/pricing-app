@@ -190,6 +190,9 @@ def crear_pricing_constants(
     de la versión que cubría su fecha, no los de hoy. Si hay versiones posteriores, sin `aplicar_a_posteriores` responde
     409 con la lista; `true` les pone el mismo Costo D %, `false` las deja como están. Un cambio del factor de alguna
     fecha encola el recálculo de lo guardado (`costo_d_recalculo`)."""
+    if aplicar_a_posteriores and data.costo_d_porcentaje is None:
+        # "apply the % to the later versions" needs the % itself
+        raise HTTPException(status_code=422, detail="Para aplicarlo a las versiones posteriores, cargá el Costo D (%)")
     existing = db.query(PricingConstants).filter(PricingConstants.fecha_desde == data.fecha_desde).first()
     if existing:
         raise HTTPException(

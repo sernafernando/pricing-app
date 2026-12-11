@@ -99,6 +99,7 @@ def _clean(engine: Engine) -> Iterator[None]:
             "offset_grupo_filtros",
             "offset_grupos",
             "ventas_fuera_ml_metricas",
+            "ventas_tienda_nube_metricas",
             "ventas_fuera_operaciones",  # its lines cascade
             "ventas_fuera_pdf_cargas",
             "pricing_constants",
@@ -285,6 +286,61 @@ class TestPeriodo:
         _recalcular(client, grupo)
 
         assert _consumos(engine) == [(linea, "fuera_pdf", 1, 100.0, 0.1)]
+
+
+def _venta_tn(engine: Engine, item_id: int, cantidad: int, costo_total: str) -> int:
+    """A stored Tienda Nube sale (`ventas_tienda_nube_metricas`); returns its row id."""
+    with engine.begin() as conn:
+        return conn.execute(
+            text(
+                "INSERT INTO ventas_tienda_nube_metricas (it_transaction, fecha_venta, item_id, cantidad, monto_total, "
+                "costo_total, cotizacion_dolar) VALUES (:it, '2026-10-15 12:00-03', :i, :q, 50000, :c, 1000) RETURNING id"
+            ),
+            {"it": 7_700_000 + item_id, "i": item_id, "q": cantidad, "c": costo_total},
+        ).scalar()
+
+
+class TestTiendaNube:
+    """The Tienda Nube consumption the post-deploy script writes is part of every rebuild (`consumos_tienda_nube`):
+    a Costo D change or the group's "recalcular" never drops it."""
+
+    def test_a_costo_d_change_keeps_the_tienda_nube_consumption_identical(self, engine: Engine) -> None:
+        grupo = _grupo(engine, item_id=2964, tipo_offset="porcentaje_costo", porcentaje=10)
+        tn = _venta_tn(engine, 2964, 1, "20000")
+        with sessionmaker(bind=engine)() as db:
+            recalcular_consumo_grupos.recalcular_grupo(db, grupo, cotizacion=1000.0, verbose=False)
+        assert _consumos(engine) == [(tn, "tienda_nube", 1, 2000.0, 2.0)]
+
+        with sessionmaker(bind=engine)() as db:
+            db.execute(text("INSERT INTO pricing_constants (fecha_desde, costo_d_porcentaje) VALUES ('2026-10-01', 8)"))
+            costo_d_recalculo.encolar(db, date(2026, 10, 1), None)
+            db.commit()
+
+        assert _consumos(engine) == [(tn, "tienda_nube", 1, 2000.0, 2.0)]
+
+    def test_the_endpoint_rebuild_counts_the_tienda_nube_sales(self, engine: Engine, client: TestClient) -> None:
+        grupo = _grupo(engine, item_id=2964, tipo_offset="porcentaje_costo", porcentaje=10)
+        tn = _venta_tn(engine, 2964, 1, "20000")
+
+        resultado = _recalcular(client, grupo)
+
+        assert _consumos(engine) == [(tn, "tienda_nube", 1, 2000.0, 2.0)]
+        assert (resultado["consumos_creados"], resultado["total_unidades"]) == (1, 1)
+
+
+class TestSinOffsets:
+    def test_a_group_without_an_applicable_offset_is_a_no_op(self, engine: Engine, client: TestClient) -> None:
+        """No applicable offset (a pending one): its stored consumption stays, nothing is deleted."""
+        grupo = _grupo(engine, item_id=2964, tipo_offset="monto_por_unidad", monto=100)
+        linea = w.venta(engine, "fuera", 2964, 3, DIA)
+        _recalcular(client, grupo)
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE offsets_ganancia SET estado = 'pendiente'"))
+
+        resultado = _recalcular(client, grupo)
+
+        assert resultado["consumos_creados"] == 0
+        assert _consumos(engine) == [(linea, "fuera_pdf", 3, 300.0, 0.3)]
 
 
 class TestScript:

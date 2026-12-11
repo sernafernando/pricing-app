@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from typing import Iterator
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
@@ -266,3 +267,29 @@ def test_a_gap_at_the_default_inside_the_new_window_is_queued_even_when_its_firs
     lineas, productos = _encolado(db)
     assert lineas == [501]
     assert productos == [(601, date(2026, 2, 1)), (701, date(2026, 2, 1))]
+
+
+def test_a_queue_row_held_past_the_lock_timeout_refuses_the_change_and_saves_nothing(
+    engine: Engine, db: Session
+) -> None:
+    """The drain holds November's product (`FOR UPDATE`): after the lock timeout the change answers 409 and nothing
+    is saved, neither the new version nor any queue row."""
+    db.execute(text("INSERT INTO costo_d_dirty (item_id, desde) VALUES (702, '2026-11-01')"))
+    db.commit()
+    with engine.connect() as drain:
+        drain.execute(text("SELECT 1 FROM costo_d_dirty WHERE item_id = 702 FOR UPDATE"))
+
+        with pytest.raises(HTTPException) as exc:
+            configuracion.crear_pricing_constants(
+                configuracion.PricingConstantsCreate(**CUERPO, costo_d_porcentaje=8, fecha_desde=date(2026, 8, 1)),
+                db,
+                ADMIN,
+            )
+
+        drain.rollback()
+
+    assert exc.value.status_code == 409
+    db.rollback()
+    versiones = db.execute(text("SELECT fecha_desde, fecha_hasta, costo_d_porcentaje FROM pricing_constants")).all()
+    assert [tuple(v) for v in versiones] == [(date(2026, 1, 1), None, Decimal("6.50"))]
+    assert _encolado(db) == ([], [(702, date(2026, 11, 1))])
