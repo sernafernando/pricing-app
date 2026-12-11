@@ -526,7 +526,8 @@ def test_the_owner_sees_and_answers_his_familiar_chats(como, pg, escena, monkeyp
     chats = cliente.post("/api/whatsapp/chats/de-clientes", json={"cust_ids": [100]}).json()["chats"]
     assert chats == {"100": escena.vinculado}
     numeros = cliente.get("/api/whatsapp/numeros", params={"q": "00000011"}).json()
-    assert escena.pendiente in {n["chat_id"] for n in numeros}
+    # One row per number, never a familiar chat: the number shows by its General chat (it is never linked from his).
+    assert [n["chat_id"] for n in numeros] == [escena.en_general]
     envio = cliente.post(
         f"/api/whatsapp/chats/{escena.pendiente}/mensajes", json={"texto": "Hola", "client_id": "fuga-dueno-1"}
     )

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Building2, Check, Link2, Reply, RotateCw, Search, Undo2, X } from 'lucide-react';
+import { Building2, Check, Link2, Reply, Search, Undo2, X } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useDebounce } from '../hooks/useDebounce';
@@ -267,35 +267,10 @@ export default function WhatsappNumeros() {
     }
   };
   const estado = (n, nuevo, mensaje) => guardar(() => api.put(`/whatsapp/chats/${n.chat_id}/estado`, { estado: nuevo }), mensaje);
-  // Back to the tab it was in before the link, with its note (linking clears it).
-  const volver = (n, anterior) => api.put(`/whatsapp/chats/${n.chat_id}/estado`, { estado: anterior, nota: n.nota ?? null });
-  // Undo a link: unlinking leaves the chat pending and removes the phone this link added to the customer (backend),
-  // so a prospect or discarded one then goes back to its tab. When that last step fails the chat is already unlinked:
-  // the toast says where it stayed, offers Reintentar (only the step that failed) and the list reloads.
-  const deshacer = async (n, anterior) => {
-    const hecho = `${tel(n)} ya no está vinculado`;
-    let fallo = null;
-    const ok = await guardar(async () => {
-      await api.delete(`/whatsapp/chats/${n.chat_id}/vinculo`, { params: { quitar_contacto: true } });
-      if (anterior === 'pendiente') return;
-      try {
-        await volver(n, anterior);
-      } catch (e) {
-        fallo = motivo(e);
-        throw e;
-      }
-    }, hecho);
-    if (!ok && fallo) {
-      // Already unlinked. The reason goes in the toast: the reload below clears the error line.
-      setError(null);
-      setAviso({
-        mensaje: `${hecho}, pero quedó en Pendientes: ${fallo}`,
-        reintentar: () => guardar(() => volver(n, anterior), hecho),
-      });
-      setVersion((v) => v + 1);
-    }
-    return ok;
-  };
+  // Undo a link (server side, all at once): every chat it linked goes back to the state and note it had before, and
+  // the phone it added to the customer is removed.
+  const deshacer = (n) =>
+    guardar(() => api.delete(`/whatsapp/chats/${n.chat_id}/vinculo`, { params: { quitar_contacto: true } }), `${tel(n)} ya no está vinculado`);
   const vincular = (n, cliente) =>
     guardar(() => api.post(`/whatsapp/chats/${n.chat_id}/vincular`, { cust_id: cliente.cust_id }), {
       mensaje: esTelefono ? (
@@ -308,7 +283,7 @@ export default function WhatsappNumeros() {
           teléfono del cliente.
         </>
       ),
-      deshacer: () => deshacer(n, n.estado),
+      deshacer: () => deshacer(n),
     });
   const marcarInterno = (n) => guardar(() => api.post(`/whatsapp/chats/${n.chat_id}/interno`, {}), `${tel(n)} marcado como interno`);
 
@@ -474,14 +449,8 @@ export default function WhatsappNumeros() {
 
       {aviso && (
         <div role="status" className={styles.aviso}>
-          {!aviso.reintentar && <Check size={16} aria-hidden="true" />}
+          <Check size={16} aria-hidden="true" />
           <span className={styles.crece}>{aviso.mensaje}</span>
-          {aviso.reintentar && (
-            <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={guardando} onClick={aviso.reintentar}>
-              <RotateCw size={14} aria-hidden="true" />
-              Reintentar
-            </button>
-          )}
           {aviso.deshacer && (
             <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={guardando} onClick={aviso.deshacer}>
               <Undo2 size={14} aria-hidden="true" />

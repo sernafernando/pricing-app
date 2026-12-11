@@ -119,19 +119,32 @@ def _base(estado, volvio, etiqueta, sugerido, usuario_id: Optional[int]):
     )
 
 
-def _por_numero(estado, volvio, etiqueta, sugerido, usuario_id: Optional[int]):
-    """`_base` with, per row, its place among the chats of its number (`orden`: 1 = the latest) and how many they
-    are (`lineas`); a number's row is its `orden` 1."""
-    return _base(estado, volvio, etiqueta, sugerido, usuario_id).add_columns(
-        func.row_number().over(partition_by=C.peer_phone, order_by=_orden()).label("orden"),
-        func.count().over(partition_by=C.peer_phone).label("lineas"),
+def _chats(usuario_id: Optional[int]):
+    """`_base` as a subquery, each chat with how many chats its number has that the user may see (`lineas`: our lines
+    it wrote to) and whether it is a familiar chat (`familiar`; only its line's owner sees one)."""
+    return (
+        _base(*columnas_estado(), usuario_id)
+        .add_columns(
+            func.count().over(partition_by=C.peer_phone).label("lineas"),
+            case((oculto_familiar(None), 1), else_=0).label("familiar"),
+        )
+        .subquery()
     )
 
 
-def _numeros(usuario_id: Optional[int]):
-    """One row per number (subquery): its latest chat the user may see."""
-    filas = _por_numero(*columnas_estado(), usuario_id).subquery()
+def _numeros(chats, condicion):
+    """One row per number with a chat in `condicion` (subquery): the latest such chat, a non-familiar one first (a
+    familiar chat is never linked, so it is never the row the actions take)."""
+    filas = (
+        select(chats, func.row_number().over(partition_by=chats.c.peer_phone, order_by=_rep(chats.c)).label("orden"))
+        .where(condicion)
+        .subquery()
+    )
     return select(filas).where(filas.c.orden == 1).subquery()
+
+
+def _rep(filas):
+    return (filas.familiar, *_orden(filas))
 
 
 def busqueda_chat(q: Optional[str]):
@@ -149,7 +162,7 @@ def busqueda_chat(q: Optional[str]):
 
 
 def _busqueda_numero(q: Optional[str], filas):
-    """`busqueda_chat` on a `_numeros` row (its latest chat's name and its number)."""
+    """`busqueda_chat` on the `_chats` rows (each chat's name and its number)."""
     filtro = busqueda_chat(q)
     if filtro is None:
         return None
@@ -184,12 +197,13 @@ def _orden(tabla=C):
 def buscar_numeros(db: Session, q: Optional[str], limit: int = 20, *, usuario_id: Optional[int] = None) -> List[Numero]:
     """Linker A (owner L13, L19): the pending and prospect numbers, newest first; linked, discarded and internal
     ones never appear."""
-    filas = _numeros(usuario_id)
-    query = select(filas).where(filas.c.estado.in_(LINKER_A))
-    filtro = _busqueda_numero(q, filas)
+    chats = _chats(usuario_id)
+    condicion = chats.c.estado.in_(LINKER_A)
+    filtro = _busqueda_numero(q, chats)
     if filtro is not None:
-        query = query.where(filtro)
-    return [_numero(r) for r in db.execute(query.order_by(*_orden(filas.c)).limit(limit))]
+        condicion = and_(condicion, filtro)
+    filas = _numeros(chats, condicion)
+    return [_numero(r) for r in db.execute(select(filas).order_by(*_orden(filas.c)).limit(limit))]
 
 
 def listar_numeros(
@@ -198,26 +212,29 @@ def listar_numeros(
     """Linker B: one tab per state (the Internos tab also lists the "¿interno?" name suggestions), its total and the
     count of every tab, each one what its tab lists without the search (a suggestion counts in Pendientes and in
     Internos)."""
-    filas = _numeros(usuario_id)
-    tab_interno = or_(filas.c.estado == "interno", filas.c.sugerido)
-    condicion = tab_interno if estado_pedido == "interno" else filas.c.estado == estado_pedido
-    query = select(filas).where(condicion)
-    filtro = _busqueda_numero(q, filas)
+    chats = _chats(usuario_id)
+    # A number is in every tab one of its chats is in (an older pending chat never hides behind a newer linked one).
+    tab_interno = or_(chats.c.estado == "interno", chats.c.sugerido)
+    condicion = tab_interno if estado_pedido == "interno" else chats.c.estado == estado_pedido
+    filtro = _busqueda_numero(q, chats)
     if filtro is not None:
-        query = query.where(filtro)
-    total = db.scalar(select(func.count()).select_from(query.subquery()))
-    items = [_numero(r) for r in db.execute(query.order_by(*_orden(filas.c)).limit(limit).offset(offset))]
+        condicion = and_(condicion, filtro)
+    filas = _numeros(chats, condicion)
+    total = db.scalar(select(func.count()).select_from(filas))
+    query = select(filas).order_by(*_orden(filas.c)).limit(limit).offset(offset)
+    items = [_numero(r) for r in db.execute(query)]
+    distintos = func.count(func.distinct(chats.c.peer_phone))
     conteos = {e: 0 for e in ESTADOS}
-    for estado, n in db.execute(select(filas.c.estado, func.count()).group_by(filas.c.estado)):
+    for estado, n in db.execute(select(chats.c.estado, distintos).group_by(chats.c.estado)):
         if estado in conteos:
             conteos[estado] = n
-    conteos["interno"] = db.scalar(select(func.count()).select_from(filas).where(tab_interno))
+    conteos["interno"] = db.scalar(select(distintos).where(tab_interno))
     return items, total, conteos
 
 
 def numero(db: Session, chat_id: int, *, usuario_id: Optional[int] = None) -> Numero:
-    filas = _por_numero(*columnas_estado(), usuario_id).subquery()
-    row = db.execute(select(filas).where(filas.c.id == chat_id)).one_or_none()
+    chats = _chats(usuario_id)
+    row = db.execute(select(chats).where(chats.c.id == chat_id)).one_or_none()
     if row is None:
         raise ContactoError("Chat no encontrado", status=404)
     return _numero(row)
@@ -238,7 +255,8 @@ def chat_individual(db: Session, chat_id: int, usuario_id: Optional[int] = None)
 
 def _chats_del_numero(db: Session, chat: WhatsappChat, usuario_id: Optional[int]) -> List[WhatsappChat]:
     """`chat` first, then the other chats of its number that user `usuario_id` may see (the same number on our other
-    lines), by id. A familiar chat the user may not see is never among them."""
+    lines), by id. A familiar chat is never among them: one the user may not see is never touched, and one he may see
+    (his own line's) is never an action's target either."""
     otros = db.scalars(
         select(C)
         .join(WhatsappPhone, WhatsappPhone.id == C.phone_id)
@@ -246,7 +264,7 @@ def _chats_del_numero(db: Session, chat: WhatsappChat, usuario_id: Optional[int]
             C.peer_phone == chat.peer_phone,
             C.id != chat.id,
             C.is_group.is_(False),
-            not_(oculto_familiar(usuario_id)),
+            not_(oculto_familiar(None)),
         )
         .order_by(C.id)
     )
@@ -314,15 +332,10 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "clien
     if chat.link_status == "vinculado":
         raise ContactoError("El chat ya está vinculado: desvinculalo primero", status=409)
     cliente_contacto.cliente_existente(db, cust_id)
-    # The number on our other lines too, except a chat already linked or familiar there (never linked to customers).
-    chats = _por_id(
-        [
-            c
-            for c in _chats_del_numero(db, chat, usuario_id)
-            if c is chat or (c.link_status != "vinculado" and not es_familiar(db, c.phone_id, c.peer_phone))
-        ]
-    )
-    antes = {c.id: {"estado": c.link_status, "cust_id": None} for c in chats}
+    # The number on our other lines too, except a chat already linked there.
+    chats = _por_id([c for c in _chats_del_numero(db, chat, usuario_id) if c is chat or c.link_status != "vinculado"])
+    # Each chat's state as it was, for Deshacer to put it back (`desvincular` with `quitar_contacto`).
+    antes = {c.id: _estado_previo(c) for c in chats}
     ahora = datetime.now(timezone.utc)
     for c in chats:
         _cambiar(
@@ -361,9 +374,19 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "clien
     return datos
 
 
-def _contacto_del_vinculo(db: Session, chat: WhatsappChat) -> Optional[int]:
-    """The contact the chat's current link added to its customer (`vincular` audits its id), or None when that link
-    added none (the customer already had the phone)."""
+def _estado_previo(chat: WhatsappChat) -> dict:
+    """The chat's state before a link, as audited: its state, note, time and who set it."""
+    return {
+        "estado": chat.link_status,
+        "cust_id": None,
+        "nota": chat.link_status_note,
+        "estado_at": chat.link_status_at.isoformat() if chat.link_status_at else None,
+        "estado_por": chat.link_status_by,
+    }
+
+
+def _vinculo_auditado(db: Session, chat: WhatsappChat) -> Optional[Auditoria]:
+    """The audit row of the chat's current link, or None (an older link, or not linked)."""
     ultimo = db.scalar(
         select(Auditoria)
         .where(
@@ -380,19 +403,49 @@ def _contacto_del_vinculo(db: Session, chat: WhatsappChat) -> Optional[int]:
     nuevos = (ultimo.valores_nuevos or {}) if ultimo is not None else {}
     if nuevos.get("estado") != "vinculado" or nuevos.get("cust_id") != chat.cust_id:
         return None
-    return nuevos.get("contacto_id")
+    return ultimo
+
+
+def _contacto_del_vinculo(db: Session, chat: WhatsappChat) -> Optional[int]:
+    """The contact the chat's current link added to its customer (`vincular` audits its id), or None when that link
+    added none (the customer already had the phone)."""
+    auditado = _vinculo_auditado(db, chat)
+    return (auditado.valores_nuevos or {}).get("contacto_id") if auditado is not None else None
+
+
+def _restaurado(db: Session, chat: WhatsappChat, usuario_id: int, ahora: datetime) -> dict:
+    """What Deshacer writes on a chat: the state, note, time and author it had before its link (audited by
+    `vincular`), or pending when that link predates them."""
+    auditado = _vinculo_auditado(db, chat)
+    previo = (auditado.valores_anteriores or {}) if auditado is not None else {}
+    if previo.get("estado") not in ESTADOS_ELEGIBLES or "estado_at" not in previo:
+        return {
+            "link_status": "pendiente",
+            "link_status_by": usuario_id,
+            "link_status_at": ahora,
+            "link_status_note": None,
+        }
+    return {
+        "link_status": previo["estado"],
+        "link_status_by": previo.get("estado_por"),
+        "link_status_at": datetime.fromisoformat(previo["estado_at"]) if previo["estado_at"] else None,
+        "link_status_note": previo.get("nota"),
+    }
 
 
 def desvincular(db: Session, chat_id: int, usuario_id: int, quitar_contacto: bool = False) -> None:
-    """Unlink a chat: back to pending. The phone stays as the customer's contact (removed from there if wrong),
-    unless `quitar_contacto` (the "Deshacer" right after a link): then the contact that this link added is removed too,
-    never one the customer already had. Audited. Commits."""
+    """Unlink a chat and its number's chats on our other lines linked to the same customer: back to pending. The phone
+    stays as the customer's contact (removed from there if wrong), unless `quitar_contacto` (the "Deshacer" right after
+    a link): then only the chats that link linked are undone, each back to the state and note it had before, and the
+    contact that link added is removed too, never one the customer already had. Audited. Commits."""
     chat = chat_individual(db, chat_id, usuario_id)
     if chat.link_status != "vinculado":
         raise ContactoError("El chat no está vinculado", status=409)
     # The number's linked chats on our other lines too. Deshacer undoes only that link: the chats it linked together
     # (same customer and time), never an older link of another line, and the contact it added, once.
-    chats = [c for c in _chats_del_numero(db, chat, usuario_id) if c.link_status == "vinculado"]
+    chats = [
+        c for c in _chats_del_numero(db, chat, usuario_id) if c.link_status == "vinculado" and c.cust_id == chat.cust_id
+    ]
     if quitar_contacto:
         chats = [c for c in chats if c.cust_id == chat.cust_id and c.linked_at == chat.linked_at]
     contacto_id = _contacto_del_vinculo(db, chat) if quitar_contacto else None
@@ -406,21 +459,16 @@ def desvincular(db: Session, chat_id: int, usuario_id: int, quitar_contacto: boo
     ahora = datetime.now(timezone.utc)
     for c in _por_id(chats):
         antes = {"estado": "vinculado", "cust_id": c.cust_id}
-        _cambiar(
-            db,
-            c,
-            {
-                "cust_id": None,
-                "link_source": None,
-                "linked_by": None,
-                "linked_at": None,
-                "link_status": "pendiente",
-                "link_status_by": usuario_id,
-                "link_status_at": ahora,
-                "link_status_note": None,
-            },
-        )
-        _auditar(db, usuario_id, c.id, antes, {"estado": "pendiente", "cust_id": None})
+        if quitar_contacto:
+            estado = _restaurado(db, c, usuario_id, ahora)
+        else:
+            estado = {"link_status": "pendiente", "link_status_by": usuario_id, "link_status_at": ahora}
+            estado["link_status_note"] = None
+        _cambiar(db, c, {"cust_id": None, "link_source": None, "linked_by": None, "linked_at": None, **estado})
+        despues = {"estado": estado["link_status"], "cust_id": None}
+        if estado["link_status_note"]:
+            despues["nota"] = estado["link_status_note"]
+        _auditar(db, usuario_id, c.id, antes, despues)
     db.commit()
 
 
