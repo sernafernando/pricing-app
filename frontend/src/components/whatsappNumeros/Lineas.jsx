@@ -9,23 +9,27 @@ import styles from './Lineas.module.css';
 const FECHA = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' });
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
-/** The toast of a pre-load: every count the backend answers, the linked numbers (not loaded) included. */
+const MOTIVOS = {
+  invalido: 'no es un número de teléfono',
+  interno: 'es un número interno, no puede ser familiar',
+  vinculado: 'su chat está vinculado a un cliente (desvinculalo primero y volvé a cargarlo)',
+};
+
+/** The toast of a pre-load: what was added and what was already there, then every number not loaded and why. */
 function resumenPrecarga(label, data) {
-  const partes = [
-    plural(data.agregados, 'agregado', 'agregados'),
-    `${data.ya_estaban} ${data.ya_estaban === 1 ? 'ya estaba' : 'ya estaban'}`,
-    plural(data.invalidos, 'inválido', 'inválidos'),
-  ];
-  if (data.vinculados > 0) {
-    partes.push(
-      `${data.vinculados} ${data.vinculados === 1 ? 'vinculado a un cliente (desvinculalo primero y volvé a cargarlo)' : 'vinculados a clientes (desvinculalos primero y volvé a cargarlos)'}`,
-    );
-  }
-  return `Familiares de ${label}: ${partes.join(', ')}`;
+  const rechazados = data.rechazados ?? [];
+  const partes = [plural(data.agregados, 'agregado', 'agregados'), `${data.ya_estaban} ${data.ya_estaban === 1 ? 'ya estaba' : 'ya estaban'}`];
+  if (rechazados.length > 0) partes.push(`${rechazados.length} no se ${rechazados.length === 1 ? 'cargó' : 'cargaron'}`);
+  return {
+    mensaje: `Familiares de ${label}: ${partes.join(', ')}`,
+    detalle: rechazados.map((r) => `•••• ${r.ultimos4}: ${MOTIVOS[r.motivo] ?? 'no se pudo cargar'}`),
+    detalleTitulo: 'Números que no se cargaron',
+  };
 }
 
 /**
- * The familiar numbers of a line: the admin gets the last 4 digits; the line's owner the number, and may remove it.
+ * The familiar numbers of a line: the admin gets the last 4 digits and may remove any of them by id; the line's owner
+ * gets the number and may remove his own.
  * An inherited mark (`heredado`, made under a previous owner) hides its chat from everyone, the new owner included,
  * until the owner adopts it (he sees the chat) or releases it (a normal chat again).
  */
@@ -101,7 +105,9 @@ function Familiares({ linea, esDuenio, version, guardar, ocupado }) {
                   </button>
                 </>
               )}
-              {f.numero && !f.heredado && (
+              {/* The owner removes his own marks (his inherited ones he adopts or releases); whatsapp.config, who
+                  reaches this tab, removes any of them by id (owner decision 2026-12-11), seeing only the last 4. */}
+              {(!esDuenio || !f.heredado) && (
                 <button
                   type="button"
                   className="btn-tesla ghost sm"
@@ -112,7 +118,9 @@ function Familiares({ linea, esDuenio, version, guardar, ocupado }) {
                       f,
                       titulo: `Quitar ${numero}`,
                       boton: 'Quitar',
-                      texto: 'Quien lea esta línea va a poder ver ese chat otra vez: administradores y quien te cubra por vacaciones.',
+                      texto: esDuenio
+                        ? 'Quien lea esta línea va a poder ver ese chat otra vez: administradores y quien te cubra por vacaciones.'
+                        : 'El chat de ese número deja de estar oculto: quien lea esta línea va a poder verlo, administradores incluidos.',
                       mensaje: `${numero} ya no es familiar`,
                     })
                   }
@@ -285,7 +293,7 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
         {pregunta?.tipo === 'cargar' && (
           <p className={styles.nota}>
             Vas a cargar {plural(pregunta.lista.length, 'número', 'números')} como familiares de {linea.label}: sus chats solo los va a ver el dueño de la
-            línea. Solo el dueño de la línea puede quitarlos, así que revisá que estén bien escritos.
+            línea. Solo el dueño de la línea o quien configura WhatsApp puede quitarlos, así que revisá que estén bien escritos.
           </p>
         )}
         {pregunta?.tipo === 'desactivar' && (
