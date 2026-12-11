@@ -95,7 +95,13 @@ export function phoneSortOptions({ canSeeMargin, tpOn, tpSolo }) {
     { value: 'gross', label: 'Facturado' },
     { value: 'units', label: 'Unidades' },
     ...(canSeeMargin ? [{ value: 'markup', label: 'Markup' }] : []),
-    ...(canSeeMargin && !tpSolo ? [{ value: 'total_gauss', label: 'Total Gauss' }] : []),
+    ...(canSeeMargin && !tpSolo
+      ? [
+          { value: 'total_gauss', label: 'Total Gauss' },
+          // ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes (on the Gauss basis, never tplink.solo).
+          { value: 'total_gauss_cupones', label: 'Ganancia con cupones' },
+        ]
+      : []),
     ...(canSeeMargin && (tpOn || tpSolo) ? [{ value: 'total_tp', label: 'Total TP' }] : []),
     { value: 'stock', label: 'Stock' },
     { value: 'ageing', label: 'Ageing' },

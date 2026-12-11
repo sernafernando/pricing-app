@@ -27,6 +27,7 @@ export const COLUMN_GROUPS = [
   { id: 'publicidad', label: 'Publicidad' },
   { id: 'rotacion', label: 'Rotación' },
   { id: 'sellin', label: 'Sell out' },
+  { id: 'cupones', label: 'Cupones' },
 ];
 
 export const MARGIN_COLUMNS = new Set([
@@ -45,6 +46,9 @@ export const MARGIN_COLUMNS = new Set([
   'sell_out',
   'total_gauss_sell',
   'markup_sell',
+  // ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes, and the markup with them.
+  'total_gauss_cupones',
+  'markup_cupones',
 ]);
 
 // The column's tooltip: what it is, next to the period's Costo, and the marks its cells may carry.
@@ -140,6 +144,10 @@ export function buildBoardColumns({
           { id: 'total_gauss_sell', group: 'sellin', header: 'Total c/ SO' },
           // With "Costos TP" it is over the TP cost on TP operations, like the markup (owner 2026-12-11).
           { id: 'markup_sell', group: 'sellin', header: 'Markup c/ SO' },
+          // ml-coupon-campaigns S5b: Total Gauss already has the seller-funded coupon taken off; these add what the
+          // coupon campaigns' aportes give back. They follow Publicidad and Costos TP like Total Gauss.
+          { id: 'total_gauss_cupones', group: 'cupones', header: 'Ganancia con cupones' },
+          { id: 'markup_cupones', group: 'cupones', header: 'Markup con cupones' },
         ]),
   ];
   if (canSeeMargin && margenCompleto) return columns;

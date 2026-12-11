@@ -51,8 +51,18 @@ export function canalInicial(requested, permitidos) {
 // of each. The backend blanks them and refuses their sorts; the page drops them.
 const FIGURAS_FUERA = {
   'ventas_fuera.ver_costo': ['costo', 'costo_canal', 'costo_si'],
-  'ventas_fuera.ver_ganancia': ['total_gauss', 'total_tp', 'ads_cost', 'ads', 'sell_out', 'total_gauss_sell', 'sell_in_out'],
-  'ventas_fuera.ver_markup': ['markup', 'markup_delta', 'markup_trend', 'markup_range', 'markup_sell'],
+  'ventas_fuera.ver_ganancia': [
+    'total_gauss',
+    'total_tp',
+    'ads_cost',
+    'ads',
+    'sell_out',
+    'total_gauss_sell',
+    'sell_in_out',
+    'total_gauss_cupones',
+    'cupones',
+  ],
+  'ventas_fuera.ver_markup': ['markup', 'markup_delta', 'markup_trend', 'markup_range', 'markup_sell', 'markup_cupones'],
 };
 
 /** The column, sort and KPI ids of the Por fuera figures the user lacks, on fuera and todo (none on ML). */

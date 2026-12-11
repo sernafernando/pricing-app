@@ -18,6 +18,8 @@ export function metricasKpiOptions(kpis, { canSeeMargin, groupBy, tpSolo = false
     tp && { id: 'total_tp', label: 'Total TP' },
     { id: 'markup', label: tpSolo ? 'Markup TP' : 'Markup promedio' },
     sell && { id: 'sell_in_out', label: 'Sell out' },
+    // ml-coupon-campaigns S5b: Ganancia and Markup con cupones (the backend sends them with the profit view only).
+    canSeeMargin && kpis?.cupones && { id: 'cupones', label: 'Cupones' },
     { id: 'rows_with_sales', label: `${nounOf(groupBy)} con ventas` },
     { id: 'ageing', label: 'Ageing promedio' },
     canSeeMargin && kpis?.ads && { id: 'ads', label: 'Publicidad (ML Ads)' },
