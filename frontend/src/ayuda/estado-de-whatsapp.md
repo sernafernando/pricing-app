@@ -1,6 +1,6 @@
 # Estado de WhatsApp
 
-Área: Operaciones
+Área: Gestión
 Ruta: Gestión → Estado de WhatsApp
 Permiso: Configurar WhatsApp (whatsapp.config).
 

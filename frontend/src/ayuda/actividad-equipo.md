@@ -1,6 +1,6 @@
 # Actividad del equipo
 
-Área: Operaciones
+Área: CRM
 Ruta: CRM → Actividad del equipo
 Permiso: Ver la actividad diaria del equipo (crm.ver_equipo).
 

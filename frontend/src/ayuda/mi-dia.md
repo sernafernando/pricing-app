@@ -1,6 +1,6 @@
 # Mi día
 
-Área: Operaciones
+Área: CRM
 Ruta: CRM → Mi día
 Permiso: Cargar mi actividad diaria (crm.cargar_actividad).
 

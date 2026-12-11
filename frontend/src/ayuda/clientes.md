@@ -1,6 +1,6 @@
 # Clientes
 
-Área: Operaciones
+Área: CRM
 Ruta: CRM → Clientes
 Permiso: Pedile a un administrador acceso a Clientes.
 

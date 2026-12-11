@@ -1,6 +1,6 @@
 # WhatsApp
 
-Área: Operaciones
+Área: CRM
 Ruta: CRM → WhatsApp
 Permiso: Ver chats de WhatsApp (whatsapp.ver). Para leer las líneas propias de todos los vendedores: Ver los chats de todas las líneas de WhatsApp (whatsapp.ver_todas_lineas).
 

@@ -1,6 +1,6 @@
 # Calendario
 
-Área: Operaciones
+Área: Organización
 Ruta: Organización → Calendario
 Permiso: Cualquier usuario con sesión iniciada ve los cumpleaños. Para ver y crear tus propios eventos, pedile a un administrador el permiso Calendario y tareas de Odoo; además, tu usuario tiene que tener su clave de Odoo cargada.
 
