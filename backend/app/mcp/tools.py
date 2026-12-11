@@ -43,6 +43,14 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "capped mercado_* tools (app/mcp/mercado.py, owner L5)"
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
+    "/api/nubimetrics/categorias": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
+    "/api/nubimetrics/categorias/{categoria}/ranking": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
     "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
     "/api/odoo/calendario/eventos/{evento_id}": (
