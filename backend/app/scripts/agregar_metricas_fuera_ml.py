@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 from app.core.database import SessionLocal
+from app.services import costo_d
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.costo_si import deriva
 from app.services.ventas_fuera_gbp.guardia import Descuadre, verificar_documentos
@@ -102,10 +103,17 @@ def get_vendedores_excluidos_str(db: Session) -> str:
     return ",".join(map(str, sorted(todos_excluidos)))
 
 
-def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Optional[list[int]] = None) -> list:
+def obtener_lineas_fuera_ml(
+    db: Session,
+    from_date,
+    to_date,
+    transacciones: Optional[list[int]] = None,
+    df_ids: Optional[list[int]] = None,
+) -> list:
     """The eligible GBP lines of por fuera documents (every filter of the metrics: df, sd, customer, salesperson,
     excluded items, "envío" lines), one per `it_transaction` (the JOINs may fan out), each with its own amounts and
-    costo SI. `transacciones`: only these GBP transactions (`ct_transaction`).
+    costo SI. `transacciones`: only these GBP transactions (`ct_transaction`). `df_ids`: the series to read
+    (default `DF_PERMITIDOS`; the live loader adds the ML series, `ventas_fuera_gbp.canales`).
     """
     vendedores_excluidos_str = get_vendedores_excluidos_str(db)
     vendedores_excluidos = [int(x) for x in vendedores_excluidos_str.split(",")]
@@ -158,11 +166,13 @@ def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         tit.it_price as monto_unitario,
         tit.it_price * tit.it_qty as monto_total,
 
-        -- Costo SI en pesos (costo_si.lote), con Costo D (x 1.065) encima
-        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * 1.065 as costo_unitario,
-        {
-        costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")
-    } * 1.065 * tit.it_qty as costo_total,
+        -- Costo SI en pesos (costo_si.lote), con Costo D (el % vigente a la fecha, app/services/costo_d.py) encima
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * {
+        costo_d.factor_sql_texto("tct.ct_date")
+    } as costo_unitario,
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * {
+        costo_d.factor_sql_texto("tct.ct_date")
+    } * tit.it_qty as costo_total,
 
         -- Moneda del costo SI (owner L18) y cotización del día
         COALESCE(cs.costo_si_moneda, 'ARS') as moneda_costo,
@@ -215,7 +225,7 @@ def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         {
             "from_date": from_date,
             "to_date": to_date,
-            "df_ids": DF_PERMITIDOS,
+            "df_ids": DF_PERMITIDOS if df_ids is None else list(df_ids),
             "items_excluidos": ITEMS_EXCLUIDOS,
             "clientes_excluidos": CLIENTES_EXCLUIDOS,
             "vendedores_excluidos": vendedores_excluidos,
@@ -376,7 +386,10 @@ def process_and_insert(db: Session, rows):
             data = datos_fila(row, fecha_calculo)
             # Owner L0212-gbp-18: a sale is re-costed only by a real change of the cost in force on its date; the
             # cents drift of a recomputed costo SI (same currency and rate) keeps the stored cost
-            mismo_costo = deriva.mismo_costo(existente, {campo: data[campo] for campo in deriva.CAMPOS_COSTO})
+            # A cost typed by hand on the row (`costo_manual`) is kept as is.
+            mismo_costo = (existente is not None and existente.costo_manual) or deriva.mismo_costo(
+                existente, {campo: data[campo] for campo in deriva.CAMPOS_COSTO}
+            )
             if mismo_costo:
                 data.update({campo: getattr(existente, campo) for campo in deriva.CAMPOS_COSTO})
                 costo_total = None if data["costo_total"] is None else float(data["costo_total"])

@@ -20,6 +20,9 @@ import pytest
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.models.mercadolibre_order_header import MercadoLibreOrderHeader
+from app.models.ml_venta_metrica import MLVentaMetrica
+from app.models.sale_order_header import SaleOrderHeader
 from app.models.venta_fuera_pdf import (
     VentaFueraCodigoMapeo,
     VentaFueraGbpRespaldo,
@@ -28,6 +31,7 @@ from app.models.venta_fuera_pdf import (
     VentaFueraOperacionLinea,
     VentaFueraPdfCarga,
 )
+from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.services.ventas_fuera_gbp import operaciones as vivo
 from app.workers.context import WorkerContext
 from tests.scripts.test_metricas_fuera_tn_costo_si_postgres import (
@@ -63,6 +67,11 @@ TABLAS_VIVO = [
     VentaFueraLineaOverride.__table__,
     VentaFueraCodigoMapeo.__table__,
     VentaFueraGbpRespaldo.__table__,
+    # The other channels `canales.contado_en_otro_canal` asks (incident 11/12 A8).
+    MercadoLibreOrderHeader.__table__,
+    MLVentaMetrica.__table__,
+    VentaTiendaNubeMetrica.__table__,
+    SaleOrderHeader.__table__,
 ]
 
 
@@ -89,6 +98,9 @@ def sesion(engine: Engine) -> Iterator[Session]:
     )
     _run(engine, f"INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES (1, {VENDEDOR}, 'Carla Ejemplo Vendedora')")
     _run(engine, f"INSERT INTO tb_customer (comp_id, cust_id, cust_name) VALUES (1, {CLIENTE}, 'Cliente Ejemplo SA')")
+    # A PDF control operation and the GBP one of a document coexist (incident 11/12): GBP operations take ids far
+    # from the small explicit ids the tests give PDF ones.
+    _run(engine, "SELECT setval(pg_get_serial_sequence('ventas_fuera_operaciones', 'id'), 500000)")
     with sessionmaker(bind=engine, autoflush=False)() as session:
         yield session
     with engine.begin() as conn:
@@ -97,7 +109,9 @@ def sesion(engine: Engine) -> Iterator[Session]:
                 "TRUNCATE ventas_fuera_operacion_lineas, ventas_fuera_operaciones, ventas_fuera_linea_overrides, ventas_fuera_codigo_mapeos,"
                 " ventas_fuera_gbp_respaldos, ventas_fuera_pdf_cargas, tb_item_transactions, tb_commercial_transactions, tb_item, productos_erp,"
                 " tipo_cambio, tb_item_cost_list_history, costo_si_pasos, combo_componentes, tb_document_file,"
-                " tb_salesman, tb_customer, vendedores_excluidos, tb_item_transaction_details, tb_cur_exch_history RESTART IDENTITY"
+                " tb_salesman, tb_customer, vendedores_excluidos, tb_item_transaction_details, tb_cur_exch_history,"
+                " tb_mercadolibre_orders_header, ml_ventas_metricas, ventas_tienda_nube_metricas, tb_sale_order_header"
+                " RESTART IDENTITY"
             )
         )
 
@@ -253,8 +267,9 @@ def test_a_credit_note_keeps_the_pdf_sign_convention(engine: Engine, db: Session
 
 
 def test_documents_outside_the_por_fuera_scope_are_not_loaded(engine: Engine, db: Session) -> None:
-    """Owner a: VENDEDOR TN goes to the Tienda Nube view; the ML series are ML sales; excluded salespeople and a
-    document gone from GBP never count."""
+    """Owner a: VENDEDOR TN goes to the Tienda Nube view; excluded salespeople and a document gone from GBP never count.
+    Premise changed by incident 11/12 A8 (owner): an ML-series document is por fuera unless ML metrics count its order,
+    so the ML-series document here (no ML order) IS loaded; the ML-counted cases are the `canal` tests below."""
     _run(engine, "INSERT INTO vendedores_excluidos (sm_id, sm_name) VALUES (22, 'VENDEDOR TN')")
     tn, _ = _doc(engine, [{"item": NB}], sm=22)
     ml, _ = _doc(engine, [{"item": NB}], df=DF_ML)
@@ -267,8 +282,97 @@ def test_documents_outside_the_por_fuera_scope_are_not_loaded(engine: Engine, db
 
     _cargar(db)
 
-    assert [_op(db, ct) is not None for ct in (tn, ml, vendedor_ml, borrado, ok)] == [False, False, False, False, True]
+    assert [_op(db, ct) is not None for ct in (tn, ml, vendedor_ml, borrado, ok)] == [False, True, False, False, True]
     assert db.scalar(select(text("count(*)")).select_from(text("tb_commercial_transactions"))) == 5  # mirror intact
+
+
+ORDEN_ML = "2000000000000001"  # invented 16-digit ML order ids
+ORDEN_ML_2 = "2000000000000002"
+
+
+def _en_ml(engine: Engine, orden: str) -> None:
+    _run(
+        engine,
+        "INSERT INTO ml_ventas_metricas (id_operacion, ml_order_id, fecha_venta, cantidad, monto_total)"
+        " VALUES (:id, :orden, :d, 1, 1000)",
+        id=int(orden[-6:]),
+        orden=orden,
+        d=DIA,
+    )
+
+
+def test_canal_an_ml_series_document_whose_ml_order_ml_metrics_count_is_not_por_fuera(
+    engine: Engine, db: Session
+) -> None:
+    """A8 (owner): a df-129 document linked by `ct.mlo_id` to an ML order that `ml_ventas_metricas` counts is an ML sale:
+    left out as EN_OTRO_CANAL, never a por fuera operation (no document counts in two channels)."""
+    ct, _ = _doc(engine, [{"item": NB}], df=DF_ML)
+    _run(engine, "UPDATE tb_commercial_transactions SET mlo_id = 91 WHERE ct_transaction = :ct", ct=ct)
+    _run(
+        engine, "INSERT INTO tb_mercadolibre_orders_header (comp_id, mlo_id, mlorder_id) VALUES (1, 91, :o)", o=ORDEN_ML
+    )
+    _en_ml(engine, ORDEN_ML)
+
+    plan = _cargar(db)
+
+    assert _op(db, ct) is None
+    [doc] = [d for d in plan.documentos if d.ct_transaction == ct]
+    assert (doc.estado, doc.canal) == (vivo.EN_OTRO_CANAL, "ml")
+
+
+def test_canal_a_document_whose_line_note_names_an_ml_order_ml_metrics_count_is_not_por_fuera(
+    engine: Engine, db: Session
+) -> None:
+    """A8 link 2: no `mlo_id`, but a line's `it_note2` holds `Orden#<id>` of an order ML metrics count."""
+    ct, (it,) = _doc(engine, [{"item": NB}], df=DF_ML)
+    _run(
+        engine,
+        "UPDATE tb_item_transactions SET it_note2 = :n WHERE it_transaction = :it",
+        n=f"Venta ML Orden#{ORDEN_ML_2} pack",
+        it=it,
+    )
+    _en_ml(engine, ORDEN_ML_2)
+
+    plan = _cargar(db)
+
+    assert _op(db, ct) is None
+    assert [d.estado for d in plan.documentos if d.ct_transaction == ct] == [vivo.EN_OTRO_CANAL]
+
+
+def test_canal_an_ml_series_document_whose_order_ml_metrics_do_not_count_is_por_fuera(
+    engine: Engine, db: Session
+) -> None:
+    """A8: "If it is not counted in ML, it IS por fuera": linked to an order ML metrics do not have, it loads like any
+    por fuera document (nothing lost)."""
+    ct, _ = _doc(engine, [{"item": NB, "precio": "50000"}], df=DF_ML)
+    _run(engine, "UPDATE tb_commercial_transactions SET mlo_id = 92 WHERE ct_transaction = :ct", ct=ct)
+    _run(
+        engine, "INSERT INTO tb_mercadolibre_orders_header (comp_id, mlo_id, mlorder_id) VALUES (1, 92, :o)", o=ORDEN_ML
+    )
+
+    _cargar(db)
+
+    op = _op(db, ct)
+    assert (op.origen, op.total_lineas) == ("gbp", Decimal("50000"))
+
+
+def test_canal_a_document_tienda_nube_metrics_count_is_not_por_fuera(engine: Engine, db: Session) -> None:
+    """A8: TN keeps its rule: a document whose `ct_transaction` is in `ventas_tienda_nube_metricas` is a TN sale."""
+    ct, (it,) = _doc(engine, [{"item": NB}])
+    _run(
+        engine,
+        "INSERT INTO ventas_tienda_nube_metricas (it_transaction, ct_transaction, fecha_venta, cantidad, monto_total)"
+        " VALUES (:it, :ct, :d, 1, 1000)",
+        it=it,
+        ct=ct,
+        d=DIA,
+    )
+
+    plan = _cargar(db)
+
+    assert _op(db, ct) is None
+    [doc] = [d for d in plan.documentos if d.ct_transaction == ct]
+    assert (doc.estado, doc.canal) == (vivo.EN_OTRO_CANAL, "tn")
 
 
 def test_a_document_that_fails_a_check_is_listed_and_not_counted(engine: Engine, db: Session) -> None:
@@ -328,9 +432,10 @@ def test_an_unknown_cost_is_filled_once_it_becomes_known(engine: Engine, db: Ses
     assert op.lineas[0].articulo == "Monitor armado a mano"
 
 
-def test_a_gbp_document_takes_over_the_pdf_operation_and_keeps_its_manual_cost(engine: Engine, db: Session) -> None:
-    """Owner d: the PDF only reconciles. The PDF operation of the same document gives way to the GBP one, and a cost
-    typed by hand on its line (L0212-gbp-12: "los costos cargados a mano por fuera quedan guardados") follows it."""
+def test_a_gbp_document_coexists_with_the_pdf_operation_and_takes_its_manual_cost(engine: Engine, db: Session) -> None:
+    """Owner d: the PDF only reconciles. Premise changed by incident 11/12 (owner: "PDFs are a CONTROL source: don't
+    delete them"): the PDF operation of the same document STAYS next to the GBP one (metrics count the GBP one), and a
+    cost typed by hand on its line (L0212-gbp-12) moves to the GBP line of the same item (A5), keyed 'gbp'."""
     ct, (nb,) = _doc(engine, [{"item": NB, "qty": "2", "precio": "30000"}], numero=4321)
     _run(
         engine,
@@ -361,9 +466,11 @@ def test_a_gbp_document_takes_over_the_pdf_operation_and_keeps_its_manual_cost(e
     _cargar(db)
 
     op = _op(db, ct)
-    assert db.scalar(select(text("count(*)")).select_from(text("ventas_fuera_operaciones"))) == 1
+    assert sorted(db.scalars(select(VentaFueraOperacion.origen))) == ["gbp", "pdf"]
     assert _lineas(op) == [(nb, NB, Decimal("2"), Decimal("60000"), Decimal("30000.00"))]  # 15,000 x 2 by hand
     assert op.lineas[0].override_estado == "aplicado"
+    (override,) = db.scalars(select(VentaFueraLineaOverride)).all()
+    assert (override.origen, override.empresa, override.renglon) == ("gbp", vivo.EMPRESA_GBP, 1)
 
 
 def test_a_document_flagged_as_gone_after_loading_leaves_the_operations(engine: Engine, db: Session) -> None:
@@ -403,7 +510,8 @@ def _ctx() -> WorkerContext:
 def test_the_worker_loads_the_last_days_and_never_before_the_live_start(
     engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The existing worker (REGISTRY, every 5 minutes), no cron: the window is the last 7 days, cut at VIVO_DESDE."""
+    """The existing worker (REGISTRY, every 5 minutes), no cron: the window is the last 7 days, cut at VIVO_DESDE (and
+    at the `--aplicar` marker's date, incident 11/12; here the marker starts on VIVO_DESDE)."""
     from app.core.config import settings
     from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
     from app.workers.registry import REGISTRY
@@ -418,6 +526,7 @@ def test_the_worker_loads_the_last_days_and_never_before_the_live_start(
         "UPDATE tb_commercial_transactions SET ct_date = '2026-10-01 10:00' WHERE ct_transaction = :ct",
         ct=viejo,
     )
+    _aplicado(engine)
     handler = VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 9))
 
     resultado = handler.run(_ctx())
@@ -548,8 +657,9 @@ def _renumerar(engine: Engine, ct: int, numero: int) -> None:
 
 
 def test_a_gbp_document_renumbered_onto_a_pdf_one_takes_it_over_instead_of_failing(engine: Engine, db: Session) -> None:
-    """GGA 4: GBP changes a loaded document's number to one a PDF operation holds: the GBP one takes it over (as on
-    creation) instead of hitting the unique key and failing every 5 minutes."""
+    """GGA 4: GBP changes a loaded document's number to one a PDF operation holds: the GBP one takes the number
+    instead of hitting the unique key and failing every 5 minutes. Premise changed by incident 11/12: the PDF
+    operation is not deleted, it stays as the control of that number (one per origin)."""
     ct, _ = _doc(engine, [{"item": NB}], numero=5000)
     _cargar(db)
     _pdf_op(engine, 6000)
@@ -558,7 +668,10 @@ def test_a_gbp_document_renumbered_onto_a_pdf_one_takes_it_over_instead_of_faili
     _cargar(db)
 
     db.expire_all()
-    assert [(op.origen, op.numero) for op in db.scalars(select(VentaFueraOperacion))] == [("gbp", 6000)]
+    assert sorted((op.origen, op.numero) for op in db.scalars(select(VentaFueraOperacion))) == [
+        ("gbp", 6000),
+        ("pdf", 6000),
+    ]
 
 
 def test_a_gbp_document_renumbered_onto_another_gbp_one_outside_the_window_is_skipped(
@@ -700,65 +813,64 @@ def test_a_loaded_document_a_check_later_leaves_out_keeps_its_last_good_operatio
     assert _op(db, ct).total_lineas == Decimal("30000")
 
 
-def test_without_a_completed_backfill_a_pdf_operation_is_never_taken_over(engine: Engine, db: Session) -> None:
-    """Verify FAIL-1 (belt and braces): until `--aplicar` has backed the PDF operations up, a GBP document whose key a
-    PDF operation holds is left out as EN_PDF (the PDF one stays as it is, lines and cost) and a loaded document GBP
-    renumbers onto a PDF key keeps its GBP operation; the other documents load."""
-    tomado, _ = _doc(engine, [{"item": NB}], numero=9200)
-    libre, _ = _doc(engine, [{"item": NB}], numero=9201)
-    movido, _ = _doc(engine, [{"item": NB}], numero=9202)
-    _pdf_op(engine, 9200)
-    _cargar(db, tomar_pdf=False)
-    _pdf_op(engine, 9203, op_id=PDF_ID + 1)
-    _renumerar(engine, movido, 9203)
+def test_without_a_completed_backfill_the_manual_fixes_stay_on_the_pdf_line(engine: Engine, db: Session) -> None:
+    """Verify FAIL-1 (belt and braces), premise changed by incident 11/12: the load never takes a PDF operation over
+    (it stays as a control); until `--aplicar` has backed the fixes up, a manual cost of a PDF line is not carried to
+    the GBP line (the GBP operation loads with its costo SI cost) and is not reported as unmatched either."""
+    ct, _ = _doc(engine, [{"item": NB}], numero=9200)
+    _pdf_op(engine, 9200, renglon_override=1)
 
-    plan = _cargar(db, tomar_pdf=False)
+    plan = vivo.planificar(db, DESDE, HASTA)
+    resultado = vivo.aplicar(db, plan, DESDE, HASTA, tomar_pdf=False)
+    db.commit()
 
-    db.expire_all()
-    assert {d.ct_transaction: d.estado for d in plan.documentos} == {
-        tomado: vivo.EN_PDF,
-        libre: vivo.OK,
-        movido: vivo.EN_PDF,
-    }
-    assert sorted((op.origen, op.numero, op.ct_transaction) for op in db.scalars(select(VentaFueraOperacion))) == [
-        ("gbp", 9201, libre),
-        ("gbp", 9202, movido),
-        ("pdf", 9200, None),
-        ("pdf", 9203, None),
-    ]
-    assert [ln.precio_costo for ln in db.get(VentaFueraOperacion, PDF_ID).lineas] == [Decimal("0.00")]
+    assert [d.estado for d in plan.documentos] == [vivo.OK]
+    assert (resultado.creadas, resultado.overrides_llevados, resultado.overrides_sin_llevar) == (1, 0, [])
+    assert sorted(db.scalars(select(VentaFueraOperacion.origen))) == ["gbp", "pdf"]
+    assert _op(db, ct).lineas[0].override_estado is None
+    assert db.scalar(select(VentaFueraLineaOverride.origen)) == "pdf"
 
 
-def test_the_worker_takes_over_a_pdf_operation_only_after_a_completed_backfill(
+def _aplicado(engine: Engine, desde: str = "2026-10-01", restaurado: bool = False) -> None:
+    """The backup `--aplicar` writes with the load: applied and not restored, it is THE metrics marker."""
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at, restaurado_at)"
+        f" VALUES (:d, '2026-12-31', '{{}}', now(), {'now()' if restaurado else 'NULL'})",
+        d=desde,
+    )
+
+
+def test_the_worker_loads_nothing_until_aplicar_and_then_carries_the_manual_fixes(
     engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify FAIL-1: the marker is a backup `--aplicar` stored and nobody restored; a restored one does not count."""
+    """Owner (incident 11/12): "Make the switch atomic with --aplicar ... deploy alone changes nothing visible". With
+    the live load on but no marker (none, or only a restored backup) the worker loads nothing (a GBP operation would
+    count next to the PDF one); once `--aplicar`'s backup is there it loads and carries the PDF line's manual fix, and
+    never deletes the PDF operation."""
     from app.core.config import settings
     from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
 
     monkeypatch.setattr("app.core.database.SessionLocal", sessionmaker(bind=engine, autoflush=False))
     monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", True)
     ct, _ = _doc(engine, [{"item": NB}], numero=9300, dia=datetime(2026, 10, 8, 9))
-    _pdf_op(engine, 9300)
+    _pdf_op(engine, 9300, renglon_override=1)
     handler = VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 9))
-    _run(
-        engine,
-        "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at, restaurado_at)"
-        " VALUES ('2026-10-01', '2026-10-09', '{}', now(), now())",
-    )
 
-    assert handler.run(_ctx()).detail["en_pdf"] == 1
-    assert _op(db, ct) is None and db.get(VentaFueraOperacion, PDF_ID) is not None
+    assert handler.run(_ctx()).detail == {"skipped": "sin_aplicar"}
+    _aplicado(engine, restaurado=True)
+    assert handler.run(_ctx()).detail == {"skipped": "sin_aplicar"}
+    assert _op(db, ct) is None
 
-    _run(
-        engine,
-        "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at) VALUES ('2026-10-01', '2026-10-09',"
-        " '{}', now())",
-    )
-    handler.run(_ctx())
+    _aplicado(engine)
+    assert handler.run(_ctx()).detail["overrides_llevados"] == 1
 
     db.expire_all()
-    assert _op(db, ct) is not None and db.get(VentaFueraOperacion, PDF_ID) is None
+    assert db.get(VentaFueraOperacion, PDF_ID) is not None
+    assert (_op(db, ct).lineas[0].precio_costo, _op(db, ct).lineas[0].override_estado) == (
+        Decimal("1000.00"),
+        "aplicado",
+    )
 
 
 def test_a_manual_cost_moved_by_a_renumbering_is_applied_even_when_the_lines_did_not_change(
@@ -793,3 +905,74 @@ def test_the_worker_skips_a_run_with_no_time_left_before_its_deadline(
     resultado = VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 9)).run(casi)
 
     assert (resultado.success, resultado.detail) == (True, {"skipped": "deadline"}) and _op(db, ct) is None
+
+
+def _pdf_op_de(engine: Engine, op_id: int, empresa: str, numero: int, lineas: list[tuple]) -> None:
+    """A PDF operation of Fc A 3-`numero` under `empresa` with `lineas` = (renglon, item, cantidad)."""
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_pdf_cargas (id, empresa, desde, hasta, documentos, reemplazados, avisos)"
+        " VALUES (:i, :e, '2026-10-01', '2026-10-31', 1, 0, '[]') ON CONFLICT DO NOTHING",
+        i=op_id,
+        e=empresa,
+    )
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_operaciones (id, carga_id, empresa, vendedor, cliente, tipo, letra, punto_venta,"
+        " numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES (:i, :i, :e,"
+        " 'Carla Ejempl', 'Cliente Ejemplo SA', 'Fc', 'A', 3, :n, '2026-10-05', 1, 0, 1, 0)",
+        i=op_id,
+        e=empresa,
+        n=numero,
+    )
+    for renglon, item, cantidad in lineas:
+        _run(
+            engine,
+            "INSERT INTO ventas_fuera_operacion_lineas (operacion_id, renglon, articulo, cantidad, moneda, precio,"
+            " precio_costo, precio_costo_pp, item_id) VALUES (:i, :r, 'Articulo', :q, 'ARS', 1000, 0, 0, :it)",
+            i=op_id,
+            r=renglon,
+            q=cantidad,
+            it=item,
+        )
+
+
+def _override(engine: Engine, empresa: str, numero: int, renglon: int, *, item: Optional[int] = None) -> None:
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_linea_overrides (empresa, tipo, letra, punto_venta, numero, renglon, item_id,"
+        " costo_unitario, articulo, cantidad, precio, estado) VALUES (:e, 'Fc', 'A', 3, :n, :r, :it, 1000,"
+        " 'Articulo', 1, 1000, 'aplicado')",
+        e=empresa,
+        n=numero,
+        r=renglon,
+        it=item,
+    )
+
+
+def test_a5_manual_fixes_follow_the_gbp_line_of_their_item_whatever_the_pdf_empresa_and_the_rest_are_listed(
+    engine: Engine, db: Session
+) -> None:
+    """A5 (incident 11/12): matched by document identity WITHOUT empresa, each fix of a PDF line goes to the GBP line of
+    the same item (by renglon when that item is on several lines); one that cannot is reported with its reason: the
+    item is not on the GBP document, or it is ambiguous."""
+    ct, (_nb1, mouse, _nb2) = _doc(engine, [{"item": NB}, {"item": MOUSE, "precio": "9000"}, {"item": NB}], numero=9600)
+    # The PDF of another empresa label: renglon 1 MOUSE (unique on GBP: carried), 2 NB (twice on GBP, renglon 2 is a
+    # MOUSE line: ambiguous), 3 SIN_ERP (not on GBP: missing).
+    _pdf_op_de(engine, PDF_ID + 600, "OTRA RAZON SOCIAL SA", 9600, [(1, MOUSE, 1), (2, NB, 1), (3, SIN_ERP, 1)])
+    for renglon in (1, 2, 3):
+        _override(engine, "OTRA RAZON SOCIAL SA", 9600, renglon)
+
+    plan = vivo.planificar(db, DESDE, HASTA)
+    resultado = vivo.aplicar(db, plan, DESDE, HASTA, tomar_pdf=True)
+    db.commit()
+
+    assert resultado.overrides_llevados == 1
+    assert sorted((o.renglon, motivo) for o, motivo in resultado.overrides_sin_llevar) == [
+        (2, vivo.ITEM_AMBIGUO),
+        (3, vivo.ITEM_AUSENTE),
+    ]
+    linea = {ln.it_transaction: ln for ln in _op(db, ct).lineas}[mouse]
+    assert (linea.precio_costo, linea.override_estado) == (Decimal("1000.00"), "aplicado")
+    llevado = db.scalar(select(VentaFueraLineaOverride).where(VentaFueraLineaOverride.origen == "gbp"))
+    assert (llevado.empresa, llevado.renglon) == (vivo.EMPRESA_GBP, 2)

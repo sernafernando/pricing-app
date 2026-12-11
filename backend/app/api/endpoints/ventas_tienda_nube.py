@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from app.core.database import get_db
 from app.api.deps import get_current_user, require_permiso
 from app.core.exceptions import ErrorCode, api_error
+from app.services import costo_d
 from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.permisos_service import PermisosService
 from app.services import ventas_costo_manual as costo_manual
@@ -278,9 +279,9 @@ def get_ventas_tienda_nube_query():
             END as plusorminus,
             tct.ct_date,
             tct.bra_id,
-            -- Costo SI en pesos de la fecha de venta (costo_si.lote), con Costo D (x 1.065) encima
+            -- Costo SI en pesos de la fecha de venta (costo_si.lote), con Costo D (el % vigente a la fecha, app/services/costo_d.py) encima
             {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction")}
-            * 1.065 AS costo_unitario
+            * {costo_d.factor_sql_texto("tct.ct_date")} AS costo_unitario
         FROM tb_item_transactions tit
         LEFT JOIN tb_commercial_transactions tct ON tct.ct_transaction = tit.ct_transaction
         {costo_si_gbp.join("cs", _GBP_ITEM, "tct.ct_date::date")}
@@ -1142,6 +1143,7 @@ def _aplicar_costo_metrica_tn(db: Session, metrica, costo: float, usuario_id: in
     metrica.ganancia = ganancia
     metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
     metrica.moneda_costo = "ARS"
+    metrica.costo_manual = True  # no automatic re-cost overwrites it (cron, costo SI, Costo D)
     costo_manual.auditar(
         db,
         usuario_id=usuario_id,

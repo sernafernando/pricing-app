@@ -31,6 +31,7 @@ from app.models.producto import ProductoERP
 from app.models.tb_item import TBItem
 from app.models.tipo_cambio import TipoCambio
 from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
     VentaFueraCodigoMapeo,
     VentaFueraLineaOverride,
     VentaFueraOperacion,
@@ -59,6 +60,8 @@ def engine() -> Iterator[Engine]:
     tablas = [
         VentaFueraPdfCarga.__table__,
         VentaFueraOperacion.__table__,
+        # The metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+        VentaFueraGbpRespaldo.__table__,
         VentaFueraOperacionLinea.__table__,
         VentaFueraPdfAlcance.__table__,
         VentaFueraPdfResumenDocumento.__table__,

@@ -90,7 +90,7 @@ class TestVendedorSinMarcas:
         # Their monitor (1210) and two books (4420): Vendedor Dos's monitor and book never count.
         assert _units_gross(body) == (3, 5630.0)
         assert {row["title"] for row in body["rows"]} == {"Monitor Ejemplo 24", "Libro Ejemplo"}
-        assert body["facets"]["vendedores"] == ["Vendedor Uno"]
+        assert body["facets"]["vendedores"] == ["Vendedor Uno Ejemplo"]  # the GBP name (incident 11/12 A4)
 
     def test_todo_is_their_fuera_sales_and_no_ml_sale(self, vendedor_uno) -> None:
         body = _get(vendedor_uno, canal="todo")

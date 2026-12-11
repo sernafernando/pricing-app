@@ -185,8 +185,8 @@ const alertsOf = (canal) => {
 };
 // What the cost selector's line says on each channel (approved mockups 1 and 2).
 const COSTO_HINTS = {
-  todo: 'Costo D = Precio Costo × 1,065. ML usa su costo de siempre.',
-  fuera: 'Costo D = Precio Costo × 1,065. El markup sale de acá, no del PDF.',
+  todo: 'Costo D = Precio Costo × (1 + Costo D %), el % vigente a la fecha de cada venta (Admin → Constantes Pricing). ML usa su costo de siempre.',
+  fuera: 'Costo D = Precio Costo × (1 + Costo D %), el % vigente a la fecha de cada venta (Admin → Constantes Pricing). El markup sale de acá, no del PDF.',
 };
 
 const ROWS_WITHOUT_OPERATIONS_HINT = 'Sin operaciones en el período, pero hay filas de esta tienda con los filtros actuales';
@@ -213,12 +213,6 @@ function appendNew(previous, next) {
 // for the grouping's default one.
 function withoutTpSort(sort, groupBy) {
   return sort.key === 'total_tp' ? defaultSortFor(groupBy) : sort;
-}
-
-// "Costos TP" has no markup with sell in / sell out (the sell in is on the Gauss cost; the backend answers 422):
-// turning it on leaves that sort for the grouping's default one.
-function withoutSellTpSort(sort, groupBy) {
-  return sort.key === 'markup_sell' ? defaultSortFor(groupBy) : sort;
 }
 
 // Sorts that need a view mode a link does not carry (Costos TP, Publicidad): the board answers 422 without it.
@@ -808,12 +802,12 @@ export default function MetricasML() {
   const columnDefs = useMemo(
     // `null` while Por fuera's VAT choice is unknown: the header names neither until the layout answers.
     () =>
-      buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva: esperaIva ? null : conIva }).filter(
+      buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, canal, costo, conIva: esperaIva ? null : conIva }).filter(
         // The rotation figures are read with `ml_metricas.ver` (the Auditoría's own gate), which the ML board does
         // not need (the old dashboard's permission opens it too): without it they are not offered.
         (col) => !ocultas.has(col.id) && (verRotacion || !(col.id in ROTACION_OCULTAS)),
       ),
-    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva, ocultas, verRotacion],
+    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, canal, costo, conIva, esperaIva, ocultas, verRotacion],
   );
   // The saved layout over the board's columns: the picker moves them like Publicaciones ML's (L75): every column but
   // Producto goes anywhere, out of its group too (owner 09/12), and a split group repeats its header over each run.
@@ -955,12 +949,10 @@ export default function MetricasML() {
       checked={costosTp}
       onChange={withReset((next) => {
         setCostosTp(next);
-        if (next) {
-          setTpError(null);
-          setSort((prev) => withoutSellTpSort(prev, groupBy));
-        } else setSort((prev) => withoutTpSort(prev, groupBy));
+        if (next) setTpError(null);
+        else setSort((prev) => withoutTpSort(prev, groupBy));
       })}
-      title="Muestra el Total TP junto al Total Gauss; el markup usa el costo TP en las operaciones de la tienda TP-Link"
+      title="En las operaciones de la tienda TP-Link, el total, el markup y el markup c/ SO usan el costo TP; el Total TP se muestra aparte"
     />
   );
   const compareControl = (

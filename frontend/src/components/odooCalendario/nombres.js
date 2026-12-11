@@ -1,6 +1,6 @@
 /**
  * The API names only the people outside Pricing; a Pricing user comes as `{ usuario_id, nombre: null }`. The screen
- * fills the name in from the people it knows: the signed-in user and `/odoo/personas`.
+ * fills the name in from the people it knows: the signed-in user and `/odoo/calendario/personas`.
  */
 function nombreDe(persona, conocidos) {
   if (!persona || persona.nombre || persona.usuario_id == null) return persona;

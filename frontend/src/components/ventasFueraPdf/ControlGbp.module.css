@@ -1,0 +1,44 @@
+/* Control GBP of an upload (incident 11/12 B1). */
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--spacing-md);
+}
+
+.titulo {
+  font-size: 13px;
+  font-weight: var(--font-semibold);
+  margin: 0;
+}
+
+.resumen {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.suave {
+  color: var(--cf-text-secondary);
+}
+
+.bloque {
+  overflow-x: auto;
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-xs);
+}
+
+.tabla th,
+.tabla td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--cf-border-default);
+  text-align: left;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
