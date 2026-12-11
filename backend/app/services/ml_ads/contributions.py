@@ -10,6 +10,10 @@ or, with no campaign, the whole Display account of the advertiser, over its day 
 (`ml_ads_display_campaign_days.consumed_budget`). Both follow the same rules (`percentage` p% of each row,
 `fixed_amount` spread by each row's share of the whole range's spend); `display_contributions` is the one place that
 computes the Display figure, for the Display tab and for the Board alike.
+
+`coupon` (ml-coupon-campaigns S3) covers one seller coupon campaign of `ml_coupon_campaigns` (`advertiser_id` is its
+seller) over the seller-funded coupon cost attributed to it per Buenos Aires sale day
+(`ml_coupon_campaigns.report.attributed_daily`, the one attribution rule), on the Product Ads rules.
 """
 
 from __future__ import annotations
@@ -35,9 +39,11 @@ from app.models.ml_ads import (
     MlAdsItemDay,
     item_day_without_campaign,
 )
+from app.models.ml_coupon_campaign import MlCouponCampaign
 from app.models.producto import ProductoERP
 from app.models.usuario import Usuario
 from app.services.ml_ads.read import COVERED
+from app.services.ml_coupon_campaigns.report import attributed_daily
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +51,7 @@ logger = logging.getLogger(__name__)
 # These are the two advertisers the Ads API lists for the account; any other shows its id.
 ADVERTISER_NAMES = {25713: "GAUSS", 714700: "TPLINK"}
 
-PRODUCT_ADS, DISPLAY = "product_ads", "display"
+PRODUCT_ADS, DISPLAY, COUPON = "product_ads", "display", "coupon"
 
 
 class ContributionError(Exception):
@@ -156,6 +162,9 @@ def list_contributions(db: Session, date_from: date, date_to: date) -> Contribut
     product_ads = [r for r in rows if r.channel == PRODUCT_ADS]
     daily = _daily_spend(db, product_ads)
     covered = {r: contribution_in(daily, r, date_from, date_to) for r in product_ads}
+    coupons = [r for r in rows if r.channel == COUPON]
+    coupon_daily = _coupon_daily(db, coupons)
+    covered.update({r: contribution_in(coupon_daily, r, date_from, date_to) for r in coupons})
     for row, shares in _display_shares(db, [r for r in rows if r.channel == DISPLAY], date_from, date_to).items():
         covered[row] = sum(shares.values(), Decimal(0))
     names = _campaign_names(db, rows)
@@ -205,7 +214,8 @@ def list_contributions(db: Session, date_from: date, date_to: date) -> Contribut
 
 
 def _campaign_names(db: Session, rows: list[MlAdsCampaignContribution]) -> dict[tuple[str, int, int], str]:
-    """(channel, advertiser, campaign) -> catalog name, for the campaigns `rows` name."""
+    """(channel, advertiser, campaign) -> catalog name, for the campaigns `rows` name (a coupon campaign's advertiser
+    is its seller)."""
     names: dict[tuple[str, int, int], str] = {}
     for channel, model in ((PRODUCT_ADS, MlAdsCampaign), (DISPLAY, MlAdsDisplayCampaign)):
         keys = {(r.advertiser_id, r.campaign_id) for r in rows if r.channel == channel and r.campaign_id is not None}
@@ -215,6 +225,12 @@ def _campaign_names(db: Session, rows: list[MlAdsCampaignContribution]) -> dict[
             tuple_(model.advertiser_id, model.campaign_id).in_(keys)
         )
         names.update({(channel, a, c): name for a, c, name in found if name})
+    coupon_ids = {r.campaign_id for r in rows if r.channel == COUPON and r.campaign_id is not None}
+    if coupon_ids:
+        found = db.query(MlCouponCampaign.seller_id, MlCouponCampaign.campaign_id, MlCouponCampaign.name).filter(
+            MlCouponCampaign.campaign_id.in_(coupon_ids)
+        )
+        names.update({(COUPON, a, c): name for a, c, name in found if name})
     return names
 
 
@@ -319,6 +335,49 @@ def _daily_spend(db: Session, contributions: list[MlAdsCampaignContribution]) ->
     return daily
 
 
+def _coupon_daily(db: Session, contributions: list[MlAdsCampaignContribution]) -> DailySpend:
+    """The attributed seller-funded coupon cost per (seller, coupon campaign) and sale day of every campaign with a
+    coupon contribution, over the span its contributions cover (`attributed_daily`, the one attribution rule)."""
+    if not contributions:
+        return {}
+    by_campaign = attributed_daily(
+        db,
+        {int(c.campaign_id) for c in contributions},
+        min(c.date_from for c in contributions),
+        max(c.date_to for c in contributions),
+    )
+    daily: DailySpend = {}
+    for c in contributions:
+        daily.setdefault((c.advertiser_id, c.campaign_id), {})
+    for (campaign, day), amount in by_campaign.items():
+        for c in contributions:
+            if c.campaign_id == campaign:
+                daily[(c.advertiser_id, c.campaign_id)][day] = amount
+    return daily
+
+
+def coupon_aportes(db: Session, windows: dict[int, tuple[date, date]]) -> dict[int, Decimal]:
+    """What the live coupon contributions of each campaign of `windows` cover of its attributed cost inside its window
+    (`contribution_in`, the Product Ads rule), per coupon campaign. Campaigns nothing covers are absent."""
+    if not windows:
+        return {}
+    C = MlAdsCampaignContribution
+    rows = (
+        db.query(C)
+        .filter(C.channel == COUPON, CONTRIBUTION_LIVE, C.campaign_id.in_(list(windows)))
+        .order_by(C.id)
+        .all()
+    )
+    daily = _coupon_daily(db, rows)
+    covered: dict[int, Decimal] = {}
+    for row in rows:
+        start, end = windows[int(row.campaign_id)]
+        covered[int(row.campaign_id)] = covered.get(int(row.campaign_id), Decimal(0)) + contribution_in(
+            daily, row, start, end
+        )
+    return covered
+
+
 def _sum_spend(daily: DailySpend, row: MlAdsCampaignContribution, start: date, end: date) -> Decimal:
     days = daily.get((row.advertiser_id, row.campaign_id), {})
     return sum((cost for day, cost in days.items() if start <= day <= end), Decimal(0))
@@ -369,10 +428,19 @@ def _display_spend(db: Session, advertiser_id: int, campaign_id: Optional[int], 
     return Decimal(query.scalar() or 0)
 
 
+def _coupon_spend(db: Session, campaign_id: Optional[int], start: date, end: date) -> Decimal:
+    """The seller-funded coupon cost attributed to the campaign over `[start, end]` (Buenos Aires sale days)."""
+    if campaign_id is None:
+        return Decimal(0)
+    return sum(attributed_daily(db, {campaign_id}, start, end).values(), Decimal(0))
+
+
 def preview(db: Session, data: ContributionData) -> Preview:
     """What `data` would cover if saved, over its whole range, on its channel's spend. Writes nothing."""
     if data.channel == DISPLAY:
         spend = _display_spend(db, data.advertiser_id, data.campaign_id, data.date_from, data.date_to)
+    elif data.channel == COUPON:
+        spend = _coupon_spend(db, data.campaign_id, data.date_from, data.date_to)
     else:
         spend = _spend(db, data.advertiser_id, data.campaign_id, data.date_from, data.date_to)
     return Preview(spend, _counted(data.kind, data.value, data.settlement, spend))
@@ -483,6 +551,26 @@ def _lock_display_account(db: Session, data: ContributionData) -> None:
         )
 
 
+def _lock_coupon_campaign(db: Session, data: ContributionData) -> None:
+    """The coupon campaign is stored and `advertiser_id` is its seller; its row is locked so two writes on one campaign
+    serialize."""
+    campaign = None
+    if data.campaign_id is not None:
+        campaign = (
+            db.query(MlCouponCampaign)
+            .filter(MlCouponCampaign.campaign_id == data.campaign_id)
+            .with_for_update()
+            .first()
+        )
+    if campaign is None:
+        raise ContributionError("campaign_id", f"coupon campaign {data.campaign_id} is unknown")
+    if int(campaign.seller_id) != data.advertiser_id:
+        raise ContributionError(
+            "advertiser_id",
+            f"coupon campaign {data.campaign_id} belongs to seller {campaign.seller_id}, not {data.advertiser_id}",
+        )
+
+
 def _check(db: Session, data: ContributionData, exclude_id: Optional[int] = None) -> None:
     """The campaign is in its channel's catalog (locked, see the `_lock_*` helpers) and no other contribution that
     covers the same spend shares a day with `[date_from, date_to]` (both ends inclusive).
@@ -490,7 +578,7 @@ def _check(db: Session, data: ContributionData, exclude_id: Optional[int] = None
     The same spend: on Product Ads, the same campaign. On Display, the same campaign or the advertiser's whole
     account: a whole-account range clashes with every Display range of the advertiser, a campaign range with that
     campaign's and with the whole-account ones. Channels never clash with each other (a Display campaign id may
-    equal a Product Ads one)."""
+    equal a Product Ads one). On coupons, as on Product Ads, the same campaign."""
     C = MlAdsCampaignContribution
     clash = db.query(C.id).filter(
         CONTRIBUTION_LIVE,
@@ -504,6 +592,10 @@ def _check(db: Session, data: ContributionData, exclude_id: Optional[int] = None
         if data.campaign_id is not None:
             clash = clash.filter(or_(C.campaign_id == data.campaign_id, C.campaign_id.is_(None)))
         message = "the range overlaps another Display contribution covering the same spend (the campaign or the whole account)"
+    elif data.channel == COUPON:
+        _lock_coupon_campaign(db, data)
+        clash = clash.filter(C.campaign_id == data.campaign_id)
+        message = "the range overlaps another contribution of the same coupon campaign"
     else:
         _lock_product_ads_campaign(db, data)
         clash = clash.filter(C.campaign_id == data.campaign_id)
@@ -552,7 +644,15 @@ def _check_spend(db: Session, data: ContributionData, confirmed: bool) -> None:
 
 def data_through(db: Session, channel: str, advertiser_id: int) -> Optional[date]:
     """The last day D such that the advertiser's ledger of `channel` is closed (or mismatch) every day from its oldest
-    ledgered day through D; None while nothing is closed."""
+    ledgered day through D; None while nothing is closed. On coupons (no ledger), the newest sale day with a line
+    attributed to one of the seller's campaigns."""
+    if channel == COUPON:
+        ids = {
+            int(c)
+            for (c,) in db.query(MlCouponCampaign.campaign_id).filter(MlCouponCampaign.seller_id == advertiser_id)
+        }
+        days = [day for _campaign, day in attributed_daily(db, ids, None, None)]
+        return max(days) if days else None
     L = MlAdsDayLedger
     days = {
         day

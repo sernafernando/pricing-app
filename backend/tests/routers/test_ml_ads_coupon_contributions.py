@@ -1,0 +1,202 @@
+"""ml-coupon-campaigns S3/S8: the Ads aportes accept `channel = "coupon"`.
+
+A coupon aporte names a stored seller coupon campaign (`campaign_id`, the number of its `C-MLA…` id) and its seller as
+`advertiser_id`. Its spend is the SELLER-funded coupon cost attributed to that campaign (the one attribution rule), per
+Buenos Aires sale day: an ML-funded line or a line still waiting for a pick never counts. Same permission, audit, soft
+delete and overlap rule as Product Ads. Invented data (the report tests' seed: NEW FOLL gets 2 x 15000 on 2026-12-06).
+"""
+
+# ruff: noqa: F811 -- the imported fixtures are re-named by the tests that use them
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from app.models.auditoria import Auditoria, TipoAccion
+from app.models.ml_ads import MlAdsCampaignContribution, MlAdsItemDay
+from app.models.producto import ProductoERP
+from tests.routers.test_ml_ads_contributions_write import (  # noqa: F401 -- fixtures
+    ADV,
+    CAMP,
+    _contribution,
+    campaigns,
+)
+from tests.routers.test_ml_publications_links import grant
+from tests.services.test_ml_coupon_campaigns_report import seed
+
+BASE = "/api/ml-ads"
+GANANCIA = "ml_metricas.ver_ganancia"
+GESTIONAR = "ml_metricas.gestionar_aportes_ads"
+SELLER, NEW_FOLL, RECOMPRA = 111, 1996251, 1996224
+
+
+def _coupon(**overrides) -> dict:
+    body = {
+        "channel": "coupon",
+        "advertiser_id": SELLER,
+        "campaign_id": NEW_FOLL,
+        "kind": "percentage",
+        "value": "10",
+        "date_from": "2026-12-01",
+        "date_to": "2026-12-31",
+        "brand": "TP-Link",
+        "note": "co-op cupones",
+    }
+    body.update(overrides)
+    return body
+
+
+@pytest.fixture()
+def coupons(db):
+    seed(db)
+    db.add(ProductoERP(item_id=9001, codigo="COD9001", descripcion="TP-Link", marca="TP-Link"))
+    db.flush()
+
+
+@pytest.fixture()
+def manager(db, rol_admin, admin_auth_headers, coupons):
+    grant(db, rol_admin, GANANCIA, GESTIONAR)
+    return admin_auth_headers
+
+
+@pytest.fixture()
+def viewer(db, rol_ventas, auth_headers, coupons):
+    grant(db, rol_ventas, GANANCIA)
+    return auth_headers
+
+
+def _create(client, headers, **overrides):
+    return client.post(f"{BASE}/contributions", headers=headers, json=_coupon(**overrides))
+
+
+def _rows(db) -> list[MlAdsCampaignContribution]:
+    db.expire_all()
+    return db.query(MlAdsCampaignContribution).order_by(MlAdsCampaignContribution.id).all()
+
+
+def _audit(db) -> list[tuple]:
+    db.expire_all()
+    rows = (
+        db.query(Auditoria)
+        .filter(
+            Auditoria.tipo_accion.in_(
+                (TipoAccion.ML_ADS_APORTE_CREADO, TipoAccion.ML_ADS_APORTE_EDITADO, TipoAccion.ML_ADS_APORTE_BORRADO)
+            )
+        )
+        .order_by(Auditoria.id)
+    )
+    return [(a.tipo_accion, (a.valores_nuevos or a.valores_anteriores)["channel"]) for a in rows]
+
+
+def _preview(client, headers, **overrides):
+    return client.get(f"{BASE}/contributions/preview", headers=headers, params=_coupon(**overrides))
+
+
+class TestWrite:
+    def test_a_coupon_aporte_is_created_edited_and_soft_deleted_with_its_audit(self, client, db, manager) -> None:
+        created = _create(client, manager)
+        assert created.status_code == 201
+        body = created.json()
+        assert (body["channel"], body["advertiser_id"], body["campaign_id"]) == ("coupon", SELLER, NEW_FOLL)
+
+        edited = client.put(f"{BASE}/contributions/{body['id']}", headers=manager, json=_coupon(value="20"))
+        assert edited.status_code == 200 and edited.json()["value"] == 20.0
+
+        assert client.delete(f"{BASE}/contributions/{body['id']}", headers=manager).status_code == 204
+        [row] = _rows(db)
+        assert (row.channel, row.value, row.deleted_at is not None) == ("coupon", Decimal("20.00"), True)
+        assert _audit(db) == [
+            (TipoAccion.ML_ADS_APORTE_CREADO, "coupon"),
+            (TipoAccion.ML_ADS_APORTE_EDITADO, "coupon"),
+            (TipoAccion.ML_ADS_APORTE_BORRADO, "coupon"),
+        ]
+
+    def test_an_unknown_coupon_campaign_is_422(self, client, db, manager) -> None:
+        res = _create(client, manager, campaign_id=999)
+        assert res.status_code == 422
+        assert res.json()["error"]["field"] == "campaign_id"
+        assert _rows(db) == []
+
+    def test_an_advertiser_other_than_the_campaigns_seller_is_422(self, client, db, manager) -> None:
+        res = _create(client, manager, advertiser_id=222)
+        assert res.status_code == 422
+        assert res.json()["error"]["field"] == "advertiser_id"
+        assert _rows(db) == []
+
+    def test_a_coupon_aporte_names_its_campaign(self, client, db, manager) -> None:
+        assert _create(client, manager, campaign_id=None).status_code == 422
+        assert _rows(db) == []
+
+    def test_ranges_of_one_campaign_never_overlap(self, client, db, manager) -> None:
+        assert _create(client, manager).status_code == 201
+        clash = _create(client, manager, date_from="2026-12-31", date_to="2027-01-15")
+        assert clash.status_code == 422
+        assert clash.json()["error"]["field"] == "date_from"
+        assert _create(client, manager, campaign_id=RECOMPRA).status_code == 201
+        assert [r.campaign_id for r in _rows(db)] == [NEW_FOLL, RECOMPRA]
+
+    def test_a_viewer_cannot_load_one(self, client, db, viewer) -> None:
+        res = _create(client, viewer)
+        assert res.status_code == 403
+        assert GESTIONAR in res.json()["error"]["message"]
+        assert _rows(db) == []
+
+
+class TestFigures:
+    def test_a_percentage_covers_p_percent_of_the_attributed_seller_funded_cost(self, client, manager) -> None:
+        # NEW FOLL: orders 1 and 2 (15000 each). Order 5 (ML-funded, also 15 %) and order 3 (waiting for a pick)
+        # never count.
+        got = _preview(client, manager).json()
+        assert (got["spend"], got["counted"], got["net"]) == (30000.0, 3000.0, 27000.0)
+        assert got["data_through"] == "2026-12-06"
+
+    def test_a_refund_difference_amount_is_capped_at_the_attributed_cost(self, client, manager) -> None:
+        got = _preview(client, manager, kind="fixed_amount", settlement="refund_difference", value="50000").json()
+        assert (got["spend"], got["counted"], got["net"]) == (30000.0, 30000.0, 0.0)
+
+    def test_a_range_without_attributed_sales_spends_nothing(self, client, manager) -> None:
+        got = _preview(client, manager, date_from="2026-12-07", date_to="2026-12-31").json()
+        assert (got["spend"], got["counted"]) == (0.0, 0.0)
+
+    def test_the_aportes_view_names_the_campaign_and_says_what_it_covers(self, client, manager) -> None:
+        assert _create(client, manager).status_code == 201
+        got = client.get(
+            f"{BASE}/contributions", headers=manager, params={"date_from": "2026-12-01", "date_to": "2026-12-31"}
+        ).json()
+        [row] = got["contributions"]
+        assert (row["channel"], row["campaign_name"], row["covered"]) == ("coupon", "TO NEW FOLL", 3000.0)
+
+    def test_the_coupon_campaigns_list_nets_the_cost_with_its_aportes(self, client, manager) -> None:
+        assert _create(client, manager).status_code == 201
+        body = client.get(
+            f"{BASE}/cupones/campanias", headers=manager, params={"desde": "2026-12-01", "hasta": "2026-12-31"}
+        ).json()
+        new_foll = next(c for c in body["campaigns"] if c["campaign_id"] == NEW_FOLL)
+        recompra = next(c for c in body["campaigns"] if c["campaign_id"] == RECOMPRA)
+        assert (new_foll["our_amount"], new_foll["aportes"], new_foll["net_amount"]) == (30000.0, 3000.0, 27000.0)
+        assert (recompra["aportes"], recompra["net_amount"]) == (0.0, 0.0)
+
+
+class TestProductAdsUnchanged:
+    def test_a_product_ads_aporte_is_still_created_and_previewed_on_its_item_rows(
+        self, client, db, manager, campaigns
+    ) -> None:
+        db.add(
+            MlAdsItemDay(
+                advertiser_id=ADV,
+                ad_group_id=CAMP,
+                item_id="MLA1",
+                day=date(2026, 10, 5),
+                campaign_id=CAMP,
+                cost=Decimal("1000"),
+                raw={},
+            )
+        )
+        db.flush()
+        got = client.get(f"{BASE}/contributions/preview", headers=manager, params=_contribution()).json()
+        assert (got["spend"], got["counted"]) == (1000.0, 300.0)
+        created = client.post(f"{BASE}/contributions", headers=manager, json=_contribution())
+        assert created.status_code == 201
+        assert (created.json()["channel"], created.json()["campaign_id"]) == ("product_ads", CAMP)
