@@ -10,7 +10,7 @@ Sirve para organizar la preparación de pedidos: ver los productos a preparar, i
 
 ## Cómo se usa
 
-Arriba dice **Envíos Pendientes** y, si tenés permiso, el botón **Corregir ^LH**. Debajo están las pestañas (según permisos): **Preparación**, **Pedidos Pendientes**, **Códigos Postales**, **Envíos Flex**, **Checkeo Colecta** y **Pistoleado**.
+Arriba dice **Envíos Pendientes** y, si tenés permiso, el botón **Corregir ^LH**. Debajo están las pestañas (según permisos): **Preparación**, **Pedidos Pendientes**, **Códigos Postales**, **Envíos Flex**, **Checkeo Colecta**, **Pistoleado** y **Etiquetas ML**.
 
 En **Preparación** ves tarjetas con estadísticas (items distintos, unidades total, paquetes total y por tipo de envío), la última actualización y los filtros: **Vista Produccion**, vista lista/cards, tipo de envío y búsqueda. La tabla lista los productos con código, descripción, cantidad, paquetes, tipo de envío y acciones. Podés marcar un producto como pre-armado (**🔧 Pre-armar**) y, en vista producción y con permiso, banearlo (🚫).
 
@@ -24,6 +24,19 @@ En **Pedidos Pendientes** cada pedido puede mostrar dos avisos:
 Las pestañas **Envíos Flex** y **Pistoleado** piden identificación del operador con PIN.
 
 La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o llega un envío de MercadoLibre: como mucho una vez cada 5 segundos, aunque lleguen muchos cambios juntos. Si la pestaña del navegador está oculta, no se actualiza hasta que volvés a ella.
+
+### Etiquetas ML
+
+Imprime las etiquetas de envío de MercadoLibre sin entrar al panel de ML, agrupadas para preparar más rápido.
+
+- Muestra los envíos **Flex**, **Turbo** y **Colecta** que ML tiene listos para imprimir. Los de Full no se imprimen desde acá.
+- Están agrupados por tamaño (**Chico**, **Mediano**, **Grande** y **Sin medidas**) y, dentro de cada tamaño, por producto, con cuántos envíos y unidades hay. Los envíos con más de un producto van a **Varios productos**.
+- El tamaño sale de las medidas de GBP del envío completo (volumen y peso de cada producto por su cantidad). Los cortes se cambian en **Config Operaciones → Tamaños de bulto**.
+- Filtrá por **Todos / Flex / Turbo / Colecta** y por tamaño. **Incluir ya impresos** muestra también los que ya se imprimieron, para reimprimir.
+- **Imprimir lote** imprime todas las etiquetas de un tamaño; **Imprimir producto**, las de un producto. Abrí un producto con la flecha para elegir envíos sueltos y usá **Imprimir seleccionadas**, o el botón de impresora de cada envío.
+- Se imprime en la Zebra como en Envíos Flex; si no la encuentra, se descarga el archivo.
+- Al imprimir, ML marca esos envíos como impresos y salen de la lista.
+- Si está prendido **Al imprimir, cargar automáticamente** (Config Operaciones), las etiquetas Flex quedan cargadas en **Envíos Flex** y las de Colecta en un lote de **Checkeo Colecta**, igual que subiendo el archivo. Reimprimir no las duplica. Para cargarlas hace falta el permiso de subir etiquetas: sin él se imprimen y el aviso lo dice.
 
 ## Filtros y columnas
 
@@ -47,6 +60,9 @@ Columnas: Producto, Cantidad, Paquetes, Tipo Envío, Acciones.
 
 **¿Por qué no veo todas las pestañas?**
 Cada pestaña pide un permiso propio.
+
+**¿Por qué un envío aparece en «Sin medidas»?**
+Alguno de sus productos no tiene peso o volumen cargado en GBP. Completalo en GBP y en el próximo sync se clasifica solo.
 
 **¿Qué pide PIN?**
 Las pestañas Envíos Flex y Pistoleado piden que el operador se identifique con PIN.
