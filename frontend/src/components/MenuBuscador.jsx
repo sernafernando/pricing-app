@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { buscarEnMenu } from '../utils/buscarMenu';
@@ -17,6 +17,12 @@ export default function MenuBuscador({ secciones, claves, onIr, onCerrar, onBusc
   const listaId = useId();
   const resultados = buscarEnMenu(secciones, texto, claves);
   const buscando = texto.trim() !== '';
+
+  // When the box goes away (the sidebar folds, the edit mode starts, the mobile menu closes) its text goes with it:
+  // the caller must not stay in "searching" and keep the sections hidden.
+  const onBuscandoRef = useRef(onBuscando);
+  onBuscandoRef.current = onBuscando;
+  useEffect(() => () => onBuscandoRef.current?.(false), []);
 
   const cambiar = (valor) => {
     setTexto(valor);
@@ -70,7 +76,6 @@ export default function MenuBuscador({ secciones, claves, onIr, onCerrar, onBusc
       </div>
       {buscando && (
         <ul id={listaId} role="listbox" aria-label="Resultados del menú" className={styles.lista}>
-          {resultados.length === 0 && <li className={styles.vacio}>No hay pantallas con &quot;{texto.trim()}&quot;.</li>}
           {resultados.map((resultado, i) => (
             <li
               key={resultado.item.path}
@@ -88,6 +93,11 @@ export default function MenuBuscador({ secciones, claves, onIr, onCerrar, onBusc
             </li>
           ))}
         </ul>
+      )}
+      {buscando && resultados.length === 0 && (
+        <p role="status" className={styles.vacio}>
+          No hay pantallas con &quot;{texto.trim()}&quot;.
+        </p>
       )}
     </div>
   );

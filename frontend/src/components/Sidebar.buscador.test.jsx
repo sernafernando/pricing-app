@@ -4,7 +4,7 @@
  * with the sidebar collapsed a button opens the same search as a palette.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
 import Sidebar from './Sidebar';
@@ -68,6 +68,20 @@ describe('Sidebar — menu search', () => {
     await user.type(caja(), 'garantias{Enter}');
     expect(screen.getByTestId('ubicacion')).toHaveTextContent('/rma');
     expect(caja()).toHaveValue('');
+  });
+
+  it('typing, then the sidebar folds and opens again: the menu is back (no stuck search)', async () => {
+    localStorage.setItem('sidebarPinned', 'false');
+    const user = userEvent.setup();
+    renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
+    const aside = document.querySelector('aside');
+    fireEvent.mouseEnter(aside);
+    await user.type(caja(), 'rma');
+    fireEvent.mouseLeave(aside);
+    fireEvent.mouseEnter(aside);
+
+    expect(caja()).toHaveValue('');
+    expect(screen.getByRole('navigation')).toBeVisible();
   });
 
   it('collapsed, the search button opens a palette; Esc closes it', async () => {

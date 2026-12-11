@@ -57,6 +57,7 @@
 }
 
 .vacio {
+  margin: 0;
   padding: var(--spacing-sm);
   font-size: var(--font-sm);
   color: var(--cf-text-secondary);
