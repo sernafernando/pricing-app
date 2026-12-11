@@ -20,6 +20,7 @@ from app.schemas.cliente_contacto import datos_out
 from app.schemas.whatsapp_bandeja import (
     AccesoIn,
     AccesoOut,
+    CarpetaConteoOut,
     ChatDetalleOut,
     ChatsDeClientesIn,
     ChatsDeClientesOut,
@@ -72,26 +73,37 @@ def listar_chats(
     q: Optional[str] = Query(None, max_length=100, description="Nombre o número de WhatsApp, o el cliente vinculado"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    carpeta: Optional[str] = Query(
+        None, pattern=r"^(bandeja|[1-9]\d{0,8})$", description="Una carpeta propia (id) o 'bandeja'; vacío = todas"
+    ),
+    etiqueta: Optional[int] = Query(None, ge=1, le=2**31 - 1, description="Una etiqueta global o propia"),
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> ChatsListaOut:
     """The inbox's chats, newest message first, with the count of every filter on the line and the active lines.
     `mios`: chats whose effective vendedor (the linked customer's, else the phone's owner) is the user's GBP
-    vendedor, plus the chats whose latest hand-off ("Pasar a mi WhatsApp", W4) went to the user."""
-    items, total, conteos, lineas = servicio.listar_chats(
-        db,
-        phone_id=phone_id,
-        filtro=filtro,
-        q=q,
-        lector=_lector(db, usuario),
-        limit=limit,
-        offset=offset,
-    )
+    vendedor, plus the chats whose latest hand-off ("Pasar a mi WhatsApp", W4) went to the user. `carpeta` and `etiqueta` narrow the list and its counts; `carpetas` is the rail of my folders (the
+    inbox first) under every filter but the folder."""
+    try:
+        items, total, conteos, lineas, carpetas = servicio.listar_organizado(
+            db,
+            phone_id=phone_id,
+            filtro=filtro,
+            q=q,
+            lector=_lector(db, usuario),
+            limit=limit,
+            offset=offset,
+            carpeta=carpeta if carpeta in (None, servicio.BANDEJA) else int(carpeta),
+            etiqueta=etiqueta,
+        )
+    except ContactoError as error:
+        raise _rechazo(error) from error
     return ChatsListaOut(
         items=[chat_out(c) for c in items],
         total=total,
         conteos=ConteosOut(**conteos),
         lineas=[LineaOut(phone_id=x.phone_id, linea=x.linea) for x in lineas],
+        carpetas=[CarpetaConteoOut(**asdict(x)) for x in carpetas],
     )
 
 
