@@ -128,3 +128,13 @@ def test_a_rejected_system_key_is_not_blamed_on_the_person(client, active_user: 
     assert respuesta.status_code == 503
     assert "Odoo rechazó la clave de sistema de los cumpleaños; avisale a sistemas." in respuesta.text
     assert "tu clave" not in respuesta.text
+
+
+def test_a_system_key_without_odoo_rights_is_not_blamed_on_the_person(
+    client, active_user: Usuario, sistema: FakeOdoo
+) -> None:
+    sistema.error = ("odoo.exceptions.AccessError", "You are not allowed to access 'Calendar Event Type' records.")
+    respuesta = client.get(f"{BASE}/cumpleanos", headers=_headers(active_user), params=RANGO)
+    assert respuesta.status_code == 503
+    assert "Odoo no le deja a la clave de sistema leer los cumpleaños; avisale a sistemas." in respuesta.text
+    assert "No tenés permiso" not in respuesta.text

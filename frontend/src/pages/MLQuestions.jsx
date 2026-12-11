@@ -555,6 +555,13 @@ export default function MLQuestions() {
   const [pendingStatusFilter, setPendingStatusFilter] = useState('');
   const [pendingSourceFilter, setPendingSourceFilter] = useState('');
   const [pendingCuitValidFilter, setPendingCuitValidFilter] = useState('');
+  const [pendingOffset, setPendingOffset] = useState(0);
+  const [pendingTotal, setPendingTotal] = useState(0);
+  // Same ADR-1 rule as Preguntas: a filter change resets offset=0 in the same update.
+  const cambiarFiltroPendientes = useCallback((setter, value) => {
+    setter(value);
+    setPendingOffset(0);
+  }, []);
 
   const [expandedPendingId, setExpandedPendingId] = useState(null);
   const [pendingDetail, setPendingDetail] = useState(null);
@@ -827,16 +834,13 @@ export default function MLQuestions() {
     if (!silent) setPendingLoading(true);
     setPendingError(null);
     try {
-      // ponytail: Pendientes still hardcodes limit=100 and discards `total`
-      // (same lie PR1 fixed for Preguntas/Mensajes) — out of PR1's scope
-      // (ml-bot-panel-operador spec item 1 covers only questions/messages);
-      // paginate this tab too when it gets touched next.
-      const params = { limit: 100 };
+      const params = { limit: PAGINATION_PAGE_SIZE, offset: pendingOffset };
       if (pendingStatusFilter) params.status = pendingStatusFilter;
       if (pendingSourceFilter) params.source = pendingSourceFilter;
       if (pendingCuitValidFilter !== '') params.cuit_valid = pendingCuitValidFilter === 'true';
       const { data } = await api.get('/ml-bot/admin-pending', { params });
       setPendingRequests(data.requests || []);
+      setPendingTotal(data.total ?? 0);
     } catch {
       if (!silent) {
         setPendingRequests([]);
@@ -845,7 +849,7 @@ export default function MLQuestions() {
     } finally {
       if (!silent) setPendingLoading(false);
     }
-  }, [puedeVerPendientes, pendingStatusFilter, pendingSourceFilter, pendingCuitValidFilter]);
+  }, [puedeVerPendientes, pendingStatusFilter, pendingSourceFilter, pendingCuitValidFilter, pendingOffset]);
 
   useEffect(() => {
     if (activeTab === 'pendientes' && puedeVerPendientes) {
@@ -2195,7 +2199,7 @@ export default function MLQuestions() {
                 <span className={styles.toolbarLabel}>Estado</span>
                 <select
                   value={pendingStatusFilter}
-                  onChange={(e) => setPendingStatusFilter(e.target.value)}
+                  onChange={(e) => cambiarFiltroPendientes(setPendingStatusFilter, e.target.value)}
                   className={styles.select}
                 >
                   <option value="">Todos los estados</option>
@@ -2208,7 +2212,7 @@ export default function MLQuestions() {
                 <span className={styles.toolbarLabel}>Origen</span>
                 <select
                   value={pendingSourceFilter}
-                  onChange={(e) => setPendingSourceFilter(e.target.value)}
+                  onChange={(e) => cambiarFiltroPendientes(setPendingSourceFilter, e.target.value)}
                   className={styles.select}
                 >
                   <option value="">Todos los orígenes</option>
@@ -2221,7 +2225,7 @@ export default function MLQuestions() {
                 <span className={styles.toolbarLabel}>CUIT</span>
                 <select
                   value={pendingCuitValidFilter}
-                  onChange={(e) => setPendingCuitValidFilter(e.target.value)}
+                  onChange={(e) => cambiarFiltroPendientes(setPendingCuitValidFilter, e.target.value)}
                   className={styles.select}
                 >
                   <option value="">CUIT: cualquiera</option>
@@ -2475,6 +2479,14 @@ export default function MLQuestions() {
                 )}
               </tbody>
           </ResizableTableShell>
+
+          <PaginationBar
+            offset={pendingOffset}
+            pageSize={PAGINATION_PAGE_SIZE}
+            total={pendingTotal}
+            unitLabel="pendientes"
+            onOffsetChange={setPendingOffset}
+          />
         </>
       )}
 

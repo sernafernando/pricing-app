@@ -14,8 +14,10 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.anura import AnuraLlamada
+from app.models.commercial_transaction import CommercialTransaction
 from app.models.crm_actividad import CrmActividadDiaria
 from app.models.crm_clasificacion import CrmClasificacion
+from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraPdfCarga
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage, WhatsappNumeroInterno, WhatsappPhone
 from app.services import crm_actividad as actividad
 from app.services import crm_clasificaciones as clasificaciones
@@ -32,8 +34,11 @@ _TABLES = [
     WhatsappFamiliar.__table__,
     CrmActividadDiaria.__table__,
     CrmClasificacion.__table__,
+    VentaFueraPdfCarga.__table__,
+    VentaFueraOperacion.__table__,
+    CommercialTransaction.__table__,
 ]
-ANA, CUENTA = 1, 4343
+ANA, CUENTA, SM_ANA = 1, 4343, 31
 DIA = date(2026, 12, 9)
 _ids = count(1)
 
@@ -52,8 +57,8 @@ def db(monkeypatch) -> Iterator[Session]:
     session = None
     try:
         with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
-            conn.execute(text("INSERT INTO usuarios (id) VALUES (1), (2)"))
+            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, sm_id INTEGER, activo BOOLEAN)"))
+            conn.execute(text(f"INSERT INTO usuarios (id, sm_id, activo) VALUES (1, {SM_ANA}, true), (2, NULL, true)"))
             conn.execute(
                 text("CREATE TABLE rrhh_empleados (id SERIAL PRIMARY KEY, usuario_id INTEGER, anura_cuenta_id BIGINT)")
             )
@@ -141,3 +146,79 @@ def test_calls_and_conversations_are_classified_and_counted(db) -> None:
     assert (despues["seguimientos"], despues["cotizaciones"], despues["sin_clasificar"]) == (1, 1, 0)
     filas = db.query(CrmClasificacion.origen, CrmClasificacion.fecha, CrmClasificacion.cust_id).order_by("origen")
     assert [tuple(f) for f in filas] == [("llamada", DIA, None), ("whatsapp", DIA, 55)]
+
+
+def test_a_classified_chat_marked_familiar_leaves_the_counters_and_keeps_its_class(db) -> None:
+    """#2594 verify: a chat marked familiar (`whatsapp_familiares`) is no longer one of the seller's items, even for
+    the line's owner; its class stays stored but counts for nothing, like the item list."""
+    chat = _chat_con_mensajes(db, cust_id=55)
+    db.commit()
+    clasificaciones.clasificar(db, ANA, DIA, "whatsapp", chat.id, "cotizacion", None)
+    antes = actividad.leer_dia(db, ANA, DIA)
+    assert (antes["conversaciones"], antes["cotizaciones"], antes["requerian_respuesta"]) == (1, 1, 1)
+
+    db.add(WhatsappFamiliar(phone_id=chat.phone_id, numero=chat.peer_phone, duenio_usuario_id=ANA, created_by=ANA))
+    db.commit()
+
+    despues = actividad.leer_dia(db, ANA, DIA)
+    assert (despues["conversaciones"], despues["cotizaciones"], despues["sin_clasificar"]) == (0, 0, 0)
+    assert (despues["requerian_respuesta"], despues["respondidas"], despues["mediana_respuesta_min"]) == (0, 0, None)
+    assert clasificaciones.items(db, ANA, DIA)["items"] == []
+    (fila,) = db.query(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.tipo).all()
+    assert tuple(fila) == (chat.id, "cotizacion")
+
+
+def _documento(db, fecha: date, tipo: str = "Fc", ct: int | None = None) -> None:
+    if ct is not None:
+        db.add(CommercialTransaction(ct_transaction=ct, comp_id=1, cust_id=55, sm_id=SM_ANA))
+    db.add(
+        VentaFueraOperacion(
+            origen="gbp" if ct else "pdf",
+            ct_transaction=ct,
+            empresa="GAUSS",
+            vendedor="Ana",
+            cliente="Cliente Prueba",
+            cliente_codigo="55",
+            tipo=tipo,
+            letra="A",
+            punto_venta=1,
+            numero=next(_ids),
+            fecha=fecha,
+            importe=100,
+            saldo=0,
+            total_lineas=80,
+        )
+    )
+    db.flush()
+
+
+def test_a_prospecto_followed_on_whatsapp_converts_on_the_first_invoice(db) -> None:
+    """Owner L6 on Postgres: the chat's prospecto (its linked customer 55) converts on the first invoice, which counts
+    for the seller on it (GBP sm_id 31 -> user 1); a credit note before it is no purchase."""
+    chat = _chat_con_mensajes(db, cust_id=55)
+    db.commit()
+    clasificaciones.clasificar(db, ANA, DIA, "whatsapp", chat.id, "prospecto_nuevo", None)
+    _documento(db, date(2026, 12, 8), tipo="Nc", ct=9001)
+    _documento(db, DIA, ct=9002)
+    db.commit()
+    dia = actividad.leer_dia(db, ANA, DIA)
+    assert (dia["prospectos_nuevos"], dia["nuevos_clientes"], dia["conversiones"]) == (1, 1, 1)
+    assert (actividad.leer_dia(db, ANA, date(2026, 12, 8))["nuevos_clientes"]) == 0
+
+
+def test_a_prospecto_on_a_chat_now_familiar_converts_nothing(db) -> None:
+    """#2598 verify, privacy: a chat marked familiar is nobody's item, so its prospecto neither converts nor follows
+    up; the first invoice still makes a new customer."""
+    chat = _chat_con_mensajes(db, cust_id=55)
+    db.commit()
+    clasificaciones.clasificar(db, ANA, DIA, "whatsapp", chat.id, "prospecto_nuevo", None)
+    _documento(db, DIA, ct=9101)
+    db.commit()
+    assert (actividad.leer_dia(db, ANA, DIA)["conversiones"]) == 1
+
+    db.add(WhatsappFamiliar(phone_id=chat.phone_id, numero=chat.peer_phone, duenio_usuario_id=ANA, created_by=ANA))
+    db.commit()
+
+    dia = actividad.leer_dia(db, ANA, DIA)
+    assert (dia["nuevos_clientes"], dia["conversiones"]) == (1, 0)
+    assert db.query(CrmClasificacion).count() == 1

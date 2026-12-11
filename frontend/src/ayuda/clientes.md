@@ -47,6 +47,10 @@ Abajo está la paginación: a la izquierda ves el rango y el total (por ejemplo,
 
 ## Botones y acciones
 
+### Crear en Odoo
+
+En el detalle de un cliente, con el permiso de calendario y tareas de Odoo, arriba aparece **Crear en Odoo**. Crea una **tarea** o un **evento** en Odoo ya atado a ese cliente, con el título «Seguir a …» y un enlace en la descripción que vuelve a esta ficha. En una tarea se elige el **Proyecto** (y, si hace falta, **Vence**), y queda asignada a vos. En un evento se eligen **Inicio** y **Fin**, y con **Los invitados pueden editar** (apagado de entrada) los invitados que sumes después en Odoo también pueden cambiarlo.
+
 ### Ver ranking
 
 Con el permiso para ver las métricas de ventas por fuera, arriba a la derecha aparece **Ver ranking**: abre **Reportes → Métricas**, canal **Por fuera**, en la vista **Clientes**, el ranking de los clientes que más compran, con sus filtros de período, vendedor y marca. Ahí, con el botón **Marca** de arriba de la tabla, el ranking muestra qué clientes más compran una o varias marcas.

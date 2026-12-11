@@ -12,8 +12,8 @@ from app.mcp import lectura, tools
 
 APP = Path(__file__).resolve().parents[2] / "app"
 LECTORES = re.compile(
-    r"\b(WhatsappChat|WhatsappMessage|WhatsappEnvio|WhatsappFamiliar"
-    r"|whatsapp_chats|whatsapp_messages|whatsapp_envios|whatsapp_familiares)\b"
+    r"\b(WhatsappChat|WhatsappMessage|WhatsappEnvio|WhatsappFamiliar|WhatsappDerivacion"
+    r"|whatsapp_chats|whatsapp_messages|whatsapp_envios|whatsapp_familiares|whatsapp_derivaciones)\b"
 )
 # The modules that read WhatsApp chats or messages: all of them apply `whatsapp_accesos.visible` / `oculto_familiar`,
 # or they are the ingest, the models, or the customer's last contact (which always leaves familiar chats out).
@@ -21,7 +21,10 @@ CONOCIDOS = {
     "models/__init__.py",
     "models/whatsapp.py",
     "models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
+    "models/whatsapp_carpetas.py",  # folders and flags: a foreign key to the chat, reads no chat data
     "services/anura/contacto_cliente.py",
+    "services/whatsapp/derivar.py",
+    "services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "services/crm_whatsapp_conversaciones.py",  # CRM daily activity: familiar and internal chats out, ts/from_me only
     "services/whatsapp/envios.py",
     "services/whatsapp/estado.py",  # the Estado panel: familiar chats left out for everyone

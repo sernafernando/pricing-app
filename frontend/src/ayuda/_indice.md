@@ -21,6 +21,8 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 12 | Clientes | `clientes.md` | `/clientes` | Operaciones → Clientes | Acceso a Clientes |
 | 12b | WhatsApp | `whatsapp.md` | `/whatsapp` | Operaciones → WhatsApp | Ver chats de WhatsApp (whatsapp.ver) |
 | 12c | Calendario | `calendario.md` | `/calendario` | Operaciones → Calendario | Calendario y tareas de Odoo (odoo.calendario_tareas) |
+| 12d | Mi día | `mi-dia.md` | `/crm/mi-dia` | Operaciones → Mi día | Cargar tu actividad diaria (crm.cargar_actividad) |
+| 12e | Actividad del equipo | `actividad-equipo.md` | `/crm/equipo` | Operaciones → Actividad del equipo | Ver la actividad diaria del equipo (crm.ver_equipo) |
 | 13 | Configuración | `configuracion.md` | `/config-operaciones` | Operaciones → Configuración | Permiso para configurar envíos Flex |
 | 14 | Reescribir ^LH | `reescribir-lh.md` | `/etiquetas/reescribir-lh` | Operaciones → Reescribir ^LH | Permiso para reescribir etiquetas ^LH |
 | 14b | Gestión Full | `gestion-full.md` | `/gestion-full` | Operaciones → Gestión Full | Ver Gestión Full (gestion_full.ver); override solo PM/sub-PM o admin |

@@ -20,6 +20,9 @@ class NumeroOut(BaseModel):
     volvio_a_escribir: bool
     nota: Optional[str] = None
     ultimo_mensaje: Optional[datetime] = None
+    # Our lines this number wrote to (its chats the user may see); the row is its latest chat and every action
+    # applies to all of them.
+    lineas: int = 1
 
 
 class NumeroListaOut(NumeroOut):

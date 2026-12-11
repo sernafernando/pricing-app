@@ -99,6 +99,7 @@ from app.routers import (
     crm_actividad,
     whatsapp_vinculos,
     whatsapp_bandeja,
+    whatsapp_carpetas,
     odoo_tareas,
     odoo_calendario,
     whatsapp_lineas,
@@ -461,6 +462,7 @@ app.include_router(cliente_contacto.router, prefix="/api")
 app.include_router(crm_actividad.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
+app.include_router(whatsapp_carpetas.router, prefix="/api")
 app.include_router(odoo_tareas.router, prefix="/api")
 app.include_router(odoo_calendario.router, prefix="/api")
 app.include_router(whatsapp_lineas.router, prefix="/api")
