@@ -144,6 +144,13 @@
   color: var(--tone-danger-fg);
 }
 
+.posteriores-pregunta {
+  margin-top: 1rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

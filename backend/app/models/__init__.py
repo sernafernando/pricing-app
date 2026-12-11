@@ -282,6 +282,7 @@ from app.models.tactical import (
     TacticalTienda,
 )
 from app.models.sell_dirty import SellDirty
+from app.models.costo_d_dirty import CostoDDirty
 from app.models.combo_componente import ComboComponente, ComboComponenteHistorial
 
 # Compras v2 — NCs locales
@@ -600,6 +601,7 @@ __all__ = [
     "TacticalLineaFactura",
     "TacticalTienda",
     "SellDirty",
+    "CostoDDirty",
     "ComboComponente",
     "ComboComponenteHistorial",
     "ProductoPropio",

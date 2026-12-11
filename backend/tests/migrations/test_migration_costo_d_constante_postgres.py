@@ -1,7 +1,8 @@
 """`20270126_costo_d_constante` (owner 11/12: Costo D "en % como el resto y con fecha"): `pricing_constants` gets
 `costo_d_porcentaje`, 6.5 on every existing version and by default on a new one, so nothing changes until the owner
-loads a new value. The downgrade drops the column only. Runs in a throwaway Postgres schema next to a bare stand-in
-of the table it touches."""
+loads a new value. It also creates the `costo_d_dirty` queue and `costo_manual` on both metrics tables, backfilled
+from the manual cost audit rows. The downgrade drops all of it. Runs in a throwaway Postgres schema next to bare
+stand-ins of the tables it touches; every value is invented."""
 
 from __future__ import annotations
 
@@ -21,6 +22,17 @@ _STUBS = [
     "fecha_desde DATE NOT NULL, fecha_hasta DATE)",
     "INSERT INTO pricing_constants (varios_porcentaje, fecha_desde, fecha_hasta) VALUES "
     "(6.5, '2025-01-01', '2026-05-31'), (7, '2026-06-01', NULL)",
+    "CREATE TABLE ventas_fuera_ml_metricas (id SERIAL PRIMARY KEY, it_transaction BIGINT NOT NULL)",
+    "CREATE TABLE ventas_tienda_nube_metricas (id SERIAL PRIMARY KEY, it_transaction BIGINT NOT NULL)",
+    "INSERT INTO ventas_fuera_ml_metricas (it_transaction) VALUES (101), (102)",
+    "INSERT INTO ventas_tienda_nube_metricas (it_transaction) VALUES (101), (201)",
+    "CREATE TABLE auditoria (id SERIAL PRIMARY KEY, tipo_accion VARCHAR(50), valores_nuevos JSONB)",
+    # 101 edited by hand on the fuera ML row (not on the TN one with the same number), 201 on the TN row; 102 only
+    # through the PDF list (another origin): not a metrics row cost.
+    "INSERT INTO auditoria (tipo_accion, valores_nuevos) VALUES "
+    '(\'VENTA_COSTO_EDITADO\', \'{"venta": {"origen": "metrica", "it_transaction": 101}}\'), '
+    '(\'VENTA_COSTO_EDITADO\', \'{"venta": {"origen": "tn_metrica", "it_transaction": 201}}\'), '
+    '(\'VENTA_COSTO_EDITADO\', \'{"venta": {"origen": "pdf", "it_transaction": 102}}\')',
 ]
 _COLUMNA = (
     "SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() "
@@ -61,3 +73,29 @@ def test_every_version_gets_6_5_a_new_one_too_and_the_downgrade_drops_only_the_c
         with eng.connect() as conn:
             assert conn.execute(text(_COLUMNA)).scalar_one() == 0
             assert conn.execute(text("SELECT count(*) FROM pricing_constants")).scalar_one() == 3
+
+
+@pytest.mark.postgres
+def test_the_manual_costs_are_backfilled_from_the_audit_and_the_downgrade_drops_them_and_the_queue() -> None:
+    with throwaway_schema(_build) as eng:
+        with eng.begin() as conn:
+            fuera = conn.execute(
+                text("SELECT it_transaction, costo_manual FROM ventas_fuera_ml_metricas ORDER BY it_transaction")
+            ).all()
+            tn = conn.execute(
+                text("SELECT it_transaction, costo_manual FROM ventas_tienda_nube_metricas ORDER BY it_transaction")
+            ).all()
+            assert [tuple(f) for f in fuera] == [(101, True), (102, False)]
+            assert [tuple(f) for f in tn] == [(101, False), (201, True)]
+            conn.execute(text("INSERT INTO costo_d_dirty (item_id, desde) VALUES (5, '2026-06-01')"))
+            assert conn.execute(text("SELECT attempts FROM costo_d_dirty")).scalar_one() == 0
+        run_migration(eng, "downgrade", _PATH)
+        with eng.connect() as conn:
+            restantes = conn.execute(
+                text(
+                    "SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() "
+                    "AND column_name = 'costo_manual'"
+                )
+            ).scalar_one()
+            assert restantes == 0
+            assert conn.execute(text("SELECT to_regclass('costo_d_dirty')")).scalar() is None

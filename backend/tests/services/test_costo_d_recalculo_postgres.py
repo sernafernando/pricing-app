@@ -1,8 +1,8 @@
 """A changed Costo D % (owner 11/12: "hace meses no es 1.065", so past dates are allowed) queues the recomputation of
 what is stored with the old factor over the dates whose factor moved (`app.services.costo_d_recalculo`): the ventas
 por fuera lines in `sell_dirty`, and the products of the stored ventas fuera ML / Tienda Nube metrics in
-`costo_si_dirty` with their follow-ups from the first changed date. A version that does not change the factor queues
-nothing. Real Postgres; the admin endpoints are called directly; every name and amount is INVENTED."""
+`costo_d_dirty` from the first changed date: only their Costo D re-cost, never a costo SI recompute or its other
+follow-ups (`costo_si_dirty` stays empty). A version that does not change the factor queues nothing. Real Postgres; the admin endpoints are called directly; every name and amount is INVENTED."""
 
 from __future__ import annotations
 
@@ -16,8 +16,12 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from app.api.endpoints import configuracion
+from app.models.costo_d_dirty import CostoDDirty
 from app.models.costo_si import CostoSiDirty
+from app.models.offset_ganancia import OffsetGanancia
+from app.models.offset_grupo import OffsetGrupo
 from app.models.pricing_constants import PricingConstants
+from app.models.producto import ProductoERP
 from app.models.sell_dirty import SellDirty
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from tests.services.sell._schema import throwaway_schema
@@ -38,6 +42,11 @@ _TABLAS = [
     VentaFueraOperacionLinea.__table__,
     SellDirty.__table__,
     CostoSiDirty.__table__,
+    CostoDDirty.__table__,
+    # the offset groups a change rebuilds (none here: `test_offset_grupo_recalcular_pdf_postgres`)
+    ProductoERP.__table__,
+    OffsetGrupo.__table__,
+    OffsetGanancia.__table__,
 ]
 ADMIN = SimpleNamespace(id=7)
 CUERPO = dict(
@@ -66,7 +75,7 @@ def db(engine: Engine) -> Iterator[Session]:
         conn.execute(
             text(
                 "TRUNCATE pricing_constants, ventas_fuera_operacion_lineas, ventas_fuera_operaciones, "
-                "ventas_fuera_pdf_cargas, sell_dirty, costo_si_dirty, ventas_tienda_nube_metricas, "
+                "ventas_fuera_pdf_cargas, sell_dirty, costo_si_dirty, costo_d_dirty, ventas_tienda_nube_metricas, "
                 "ventas_fuera_ml_metricas RESTART IDENTITY CASCADE"
             )
         )
@@ -135,7 +144,9 @@ def _doc(db: Session, numero: int, fecha: date, item_id) -> None:
 
 def _encolado(db: Session) -> tuple:
     lineas = db.execute(text("SELECT d.item_id FROM sell_dirty d WHERE d.canal = 'fuera' ORDER BY d.item_id")).scalars()
-    productos = db.execute(text("SELECT item_id, desde, bom_desde FROM costo_si_dirty ORDER BY item_id")).all()
+    productos = db.execute(text("SELECT item_id, desde FROM costo_d_dirty ORDER BY item_id")).all()
+    # never a costo SI recompute with all its follow-ups: only the Costo D re-cost
+    assert db.execute(text("SELECT count(*) FROM costo_si_dirty")).scalar() == 0
     return list(lineas), [tuple(p) for p in productos]
 
 
@@ -148,8 +159,8 @@ def test_a_new_percentage_from_a_past_date_queues_everything_stored_from_that_da
 
     lineas, productos = _encolado(db)
     assert lineas == [502, 503]
-    assert productos == [(602, None, date(2026, 8, 1)), (701, None, date(2026, 8, 1)), (702, None, date(2026, 8, 1))]
-    assert respuesta["recalculando"] == {"lineas_fuera": 2, "productos_metricas": 3}
+    assert productos == [(602, date(2026, 8, 1)), (701, date(2026, 8, 1)), (702, date(2026, 8, 1))]
+    assert respuesta["recalculando"] == {"lineas_fuera": 2, "productos_metricas": 3, "grupos_offsets": 0}
 
 
 def test_a_new_version_with_the_same_percentage_queues_nothing(db: Session) -> None:
@@ -182,7 +193,7 @@ def test_editing_the_percentage_of_a_closed_version_queues_only_its_window(db: S
     lineas, productos = _encolado(db)
     assert lineas == [501, 502]
     assert [p[0] for p in productos] == [601, 602, 701]
-    assert {p[2] for p in productos} == {date(2026, 1, 1)}
+    assert {p[1] for p in productos} == {date(2026, 1, 1)}
 
 
 def test_deleting_the_current_version_queues_its_window_back_to_the_previous_percentage(db: Session) -> None:
@@ -191,7 +202,7 @@ def test_deleting_the_current_version_queues_its_window_back_to_the_previous_per
         db,
         ADMIN,
     )
-    db.execute(text("TRUNCATE sell_dirty, costo_si_dirty"))
+    db.execute(text("TRUNCATE sell_dirty, costo_d_dirty"))
     db.commit()
     vigente = db.query(PricingConstants).filter(PricingConstants.fecha_desde == date(2026, 11, 1)).one()
 
@@ -199,7 +210,7 @@ def test_deleting_the_current_version_queues_its_window_back_to_the_previous_per
 
     lineas, productos = _encolado(db)
     assert lineas == [503]
-    assert productos == [(702, None, date(2026, 11, 1))]
+    assert productos == [(702, date(2026, 11, 1))]
 
 
 def test_deleting_a_closed_version_queues_its_window_now_at_the_default(db: Session) -> None:
@@ -209,7 +220,7 @@ def test_deleting_a_closed_version_queues_its_window_now_at_the_default(db: Sess
             db,
             ADMIN,
         )
-    db.execute(text("TRUNCATE sell_dirty, costo_si_dirty"))
+    db.execute(text("TRUNCATE sell_dirty, costo_d_dirty"))
     db.commit()
     cerrada = db.query(PricingConstants).filter(PricingConstants.fecha_desde == date(2026, 8, 1)).one()
 
@@ -218,4 +229,18 @@ def test_deleting_a_closed_version_queues_its_window_now_at_the_default(db: Sess
     # 2026-08-01 .. 2026-10-01 back to 6.5%: September's line, the August and September metrics.
     lineas, productos = _encolado(db)
     assert lineas == [502]
-    assert productos == [(602, None, date(2026, 8, 1)), (701, None, date(2026, 8, 1))]
+    assert productos == [(602, date(2026, 8, 1)), (701, date(2026, 8, 1))]
+
+
+def test_a_product_queued_again_keeps_its_earliest_date(db: Session) -> None:
+    for porcentaje, desde in ((8, date(2026, 8, 1)), (7, date(2026, 10, 1))):
+        configuracion.crear_pricing_constants(
+            configuracion.PricingConstantsCreate(**CUERPO, costo_d_porcentaje=porcentaje, fecha_desde=desde),
+            db,
+            ADMIN,
+            aplicar_a_posteriores=None,
+        )
+
+    # November's 702 was queued from August first, then from October: August stays
+    _lineas, productos = _encolado(db)
+    assert productos == [(602, date(2026, 8, 1)), (701, date(2026, 8, 1)), (702, date(2026, 8, 1))]

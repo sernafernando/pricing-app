@@ -13,6 +13,9 @@ export default function PanelConstantesPricing() {
   const [cargando, setCargando] = useState(false);
   // A validation error of the version form, shown inside it (never a browser alert).
   const [errorForm, setErrorForm] = useState(null);
+  // A new version dated before existing ones (backdating): the API answers 409 with the later versions, and the
+  // admin chooses whether they take the new Costo D too (`aplicar_a_posteriores`).
+  const [posteriores, setPosteriores] = useState(null);
 
   // null = creando nueva versión, número = editando versión existente
   const [editandoId, setEditandoId] = useState(null);
@@ -67,7 +70,7 @@ export default function PanelConstantesPricing() {
     });
   };
 
-  const handleGuardarNuevaVersion = async () => {
+  const handleGuardarNuevaVersion = async (aplicarAPosteriores = null) => {
     if (!nuevaVersion.fecha_desde) {
       alert('Debe especificar una fecha de inicio');
       return;
@@ -90,16 +93,25 @@ export default function PanelConstantesPricing() {
       if (editandoId) {
         await api.put(`/pricing-constants/${editandoId}`, payload);
         alert('Constantes actualizadas correctamente');
-      } else {
+      } else if (aplicarAPosteriores === null) {
         await api.post('/pricing-constants', payload);
+        alert('Nueva versión de constantes creada correctamente');
+      } else {
+        await api.post('/pricing-constants', payload, { params: { aplicar_a_posteriores: aplicarAPosteriores } });
         alert('Nueva versión de constantes creada correctamente');
       }
 
+      setPosteriores(null);
       setMostrarFormNuevaVersion(false);
       setEditandoId(null);
       cargarDatos();
     } catch (error) {
-      alert(error?.response?.data?.detail || 'Error al guardar versión');
+      const detalle = error?.response?.data?.detail;
+      if (error?.response?.status === 409 && detalle?.posteriores) {
+        setPosteriores(detalle);
+        return;
+      }
+      alert(detalle || 'Error al guardar versión');
     } finally {
       setCargando(false);
     }
@@ -381,16 +393,66 @@ export default function PanelConstantesPricing() {
             {errorForm && (
               <div className="form-error" role="alert">{errorForm}</div>
             )}
+            {posteriores && (
+              <div className="posteriores-pregunta" role="dialog" aria-label="Versiones posteriores">
+                <p>{posteriores.mensaje}</p>
+                <table className="version-detail-table">
+                  <thead>
+                    <tr>
+                      <th>Desde</th>
+                      <th>Hasta</th>
+                      <th>Costo D si aplicás a las posteriores</th>
+                      <th>Costo D si no</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>{nuevaVersion.fecha_desde}</td>
+                      <td>{posteriores.posteriores[0].fecha_desde}</td>
+                      <td>{nuevaVersion.costo_d_porcentaje}%</td>
+                      <td>{nuevaVersion.costo_d_porcentaje}%</td>
+                    </tr>
+                    {posteriores.posteriores.map((v) => (
+                      <tr key={v.id}>
+                        <td>{v.fecha_desde}</td>
+                        <td>{v.fecha_hasta || 'abierta'}</td>
+                        <td>{nuevaVersion.costo_d_porcentaje}%</td>
+                        <td>{v.costo_d_porcentaje}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="modal-actions">
+                  <button className="btn-secondary" onClick={() => setPosteriores(null)}>
+                    Cancelar
+                  </button>
+                  <button
+                    className="btn-secondary"
+                    onClick={() => handleGuardarNuevaVersion(false)}
+                    disabled={cargando}
+                  >
+                    Solo hasta la próxima versión
+                  </button>
+                  <button
+                    className="btn-tesla outline-subtle-primary"
+                    onClick={() => handleGuardarNuevaVersion(true)}
+                    disabled={cargando}
+                  >
+                    Aplicar también a las posteriores
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="modal-actions">
               <button
                 className="btn-secondary"
-                onClick={() => { setMostrarFormNuevaVersion(false); setEditandoId(null); setErrorForm(null); }}
+                onClick={() => { setMostrarFormNuevaVersion(false); setEditandoId(null); setErrorForm(null); setPosteriores(null); }}
               >
                 Cancelar
               </button>
               <button
                 className="btn-tesla outline-subtle-primary"
-                onClick={handleGuardarNuevaVersion}
+                onClick={() => handleGuardarNuevaVersion()}
                 disabled={cargando}
               >
                 {cargando ? 'Guardando...' : 'Guardar'}

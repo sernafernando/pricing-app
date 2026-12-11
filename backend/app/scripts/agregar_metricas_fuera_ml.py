@@ -379,7 +379,10 @@ def process_and_insert(db: Session, rows):
             data = datos_fila(row, fecha_calculo)
             # Owner L0212-gbp-18: a sale is re-costed only by a real change of the cost in force on its date; the
             # cents drift of a recomputed costo SI (same currency and rate) keeps the stored cost
-            mismo_costo = deriva.mismo_costo(existente, {campo: data[campo] for campo in deriva.CAMPOS_COSTO})
+            # A cost typed by hand on the row (`costo_manual`) is kept as is.
+            mismo_costo = (existente is not None and existente.costo_manual) or deriva.mismo_costo(
+                existente, {campo: data[campo] for campo in deriva.CAMPOS_COSTO}
+            )
             if mismo_costo:
                 data.update({campo: getattr(existente, campo) for campo in deriva.CAMPOS_COSTO})
                 costo_total = None if data["costo_total"] is None else float(data["costo_total"])

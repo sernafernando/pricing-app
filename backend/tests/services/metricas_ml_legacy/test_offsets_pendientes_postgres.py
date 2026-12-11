@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.api.endpoints.offsets_ganancia import _consumo_grupos, _consumo_individual
 from app.models.offset_ganancia import OffsetGanancia
 from app.scripts import agregar_metricas_ml_incremental as incremental
+from app.services import offset_grupo_consumo_service
 from app.scripts import recalcular_consumo_grupos, recalcular_consumo_offsets
 from tests.services.metricas_ml_legacy import _world as w
 from tests.services.metricas_ml_legacy.test_offsets_recalculo_postgres import SIN_VENTAS_FUERA
@@ -36,7 +37,8 @@ def engine() -> Iterator[Engine]:
 
 @pytest.fixture(autouse=True)
 def _clean(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    for modulo in (_consumo_grupos, recalcular_consumo_grupos):
+    # the group rebuild lives in `offset_grupo_consumo_service` (the endpoint and a Costo D change call it)
+    for modulo in (offset_grupo_consumo_service, recalcular_consumo_grupos):
         monkeypatch.setattr(modulo, "VENTAS_FUERA_OFFSETS_SQL", SIN_VENTAS_FUERA)
     for modulo in (_consumo_grupos, _consumo_individual):
         monkeypatch.setattr(modulo, "verificar_permiso", lambda *_: True)

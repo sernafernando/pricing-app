@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from sqlalchemy import text
@@ -486,22 +486,10 @@ def encolar_combos(db: Session, pares: Iterable[Tuple[int, int]]) -> int:
     combos queued."""
     from app.services.costo_si import fuentes  # costo SI reads the combos package: import at call
 
-    return _encolar_seguimientos(db, {int(c) for c, _ in pares}, datetime.now(fuentes.ZONA).date())
-
-
-def encolar_seguimientos(db: Session, item_ids: Iterable[int], desde: date) -> int:
-    """Queues `item_ids` so the drain dispatches their follow-ups (`despues.despachar`) from `desde` even when their
-    costo SI does not change: the same `bom_desde` mark `encolar_combos` uses, for a change outside costo SI that the
-    follow-ups must still re-cost (the dated Costo D %, `app.services.costo_d_recalculo`). The earliest date wins; an
-    already queued row keeps its `desde`. Waits at most `LOCK_TIMEOUT_COMBOS` for a row the drain holds, then raises.
-    Wakes the drain. Does not commit; returns the products queued."""
-    return _encolar_seguimientos(db, {int(i) for i in item_ids}, desde)
-
-
-def _encolar_seguimientos(db: Session, item_ids: Set[int], desde: date) -> int:
-    if not item_ids:
+    combos = sorted({int(c) for c, _ in pares})
+    if not combos:
         return 0
-    params = {"c": sorted(item_ids), "hoy": desde}
+    params = {"c": combos, "hoy": datetime.now(fuentes.ZONA).date()}
     previo = db.execute(text("SHOW lock_timeout")).scalar()
     db.execute(text("SELECT set_config('lock_timeout', :t, true)"), {"t": LOCK_TIMEOUT_COMBOS})
     encolados = db.execute(_ENCOLAR_COMBOS_SQL, params).scalar() or 0

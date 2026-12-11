@@ -301,9 +301,11 @@ export default function ModalEditarCosto({
   // Operaciones por Fuera: the list adds Costo D on top of the saved cost, so the preview's profit does too.
   // A TN shipping line (`sin_costo_d`) is the carrier's charge: taken as is, never × Costo D.
   const conCostoD = porFuera && !operacion.sin_costo_d;
-  // Costo D of the document's date (dated admin constant, sent by the list); 1,065 only when it is absent.
+  // Costo D of the document's date (dated admin constant, sent by the list). Without it the Costo D is unknown: no
+  // preview of Costo D, profit or markup (`sinFactorD`), never a guessed factor.
   const factorD = factorCostoD(operacion);
-  const costoTotal = costoConMarkup * (conCostoD ? factorD : 1) * cantidad;
+  const sinFactorD = conCostoD && factorD === null;
+  const costoTotal = costoConMarkup * (conCostoD ? factorD ?? 1 : 1) * cantidad;
   const montoTotal = operacion.precio_final_sin_iva || 0;
   const gananciaPreview = montoTotal - costoTotal;
   const markupPreview = costoTotal > 0 ? ((montoTotal / costoTotal) - 1) * 100 : null;
@@ -575,7 +577,9 @@ export default function ModalEditarCosto({
                 <label htmlFor={idMarkup}>
                   Markup Costo (%):
                   <span style={{ fontWeight: 'normal', marginLeft: '0.5rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                    {conCostoD
+                    {sinFactorD
+                      ? '(opcional hasta la decisión de gerencia; el Costo D se suma en el listado)'
+                      : conCostoD
                       ? `(opcional hasta la decisión de gerencia; Costo D x ${factorD.toLocaleString('es-AR', { maximumFractionDigits: 4 })} (% con fecha del panel de admin) se suma en el listado)`
                       : porFuera
                         ? '(opcional hasta la decisión de gerencia; es un envío: va sin Costo D)'
@@ -618,7 +622,13 @@ export default function ModalEditarCosto({
             {porFuera && costoUnitarioARS > 0 && (
               <p data-testid="costo-guardado-preview" style={{ fontSize: '0.85rem', color: '#8b5cf6', marginTop: '0.5rem', fontWeight: 500 }}>
                 Se guarda {formatMoney2(costoConMarkup)}
-                {conCostoD && ` · Costo D ${formatMoney2(costoConMarkup * factorD)}`}
+                {conCostoD && !sinFactorD && ` · Costo D ${formatMoney2(costoConMarkup * factorD)}`}
+              </p>
+            )}
+            {sinFactorD && (
+              <p className={styles.error} role="alert">
+                Costo D no disponible: falta el % de la fecha del comprobante. El costo se guarda igual; el listado le
+                suma el Costo D.
               </p>
             )}
 
@@ -630,7 +640,7 @@ export default function ModalEditarCosto({
             )}
 
             {/* Preview de cálculos */}
-            {costoUnitario && parseFloat(costoUnitario) > 0 && (monedaCosto === 'ARS' || (monedaCosto === 'USD' && tipoCambio && parseFloat(tipoCambio) > 0)) && (
+            {!sinFactorD && costoUnitario && parseFloat(costoUnitario) > 0 && (monedaCosto === 'ARS' || (monedaCosto === 'USD' && tipoCambio && parseFloat(tipoCambio) > 0)) && (
               <div style={{
                 marginTop: '1rem',
                 padding: '1rem',

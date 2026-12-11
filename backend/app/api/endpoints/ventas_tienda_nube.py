@@ -1143,6 +1143,7 @@ def _aplicar_costo_metrica_tn(db: Session, metrica, costo: float, usuario_id: in
     metrica.ganancia = ganancia
     metrica.markup_porcentaje = Decimal(str(markup_porcentaje)) if markup_porcentaje is not None else None
     metrica.moneda_costo = "ARS"
+    metrica.costo_manual = True  # no automatic re-cost overwrites it (cron, costo SI, Costo D)
     costo_manual.auditar(
         db,
         usuario_id=usuario_id,

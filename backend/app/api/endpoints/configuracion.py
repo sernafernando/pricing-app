@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_
 from sqlalchemy.exc import OperationalError
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from pydantic import BaseModel, Field
 from datetime import date
+from decimal import Decimal
 from app.core.database import get_db
 from app.api.deps import get_current_user, require_permiso, require_role
 from app.models.usuario import Usuario, RolUsuario
@@ -37,7 +38,37 @@ def _recalcular_costo_d(db: Session, desde: date, hasta: Optional[date]) -> dict
             status_code=409,
             detail="La cola de recálculo está ocupada: no se guardó el cambio, probá de nuevo en unos segundos",
         )
-    return {"lineas_fuera": encolado.lineas_fuera, "productos_metricas": encolado.productos_metricas}
+    return {
+        "lineas_fuera": encolado.lineas_fuera,
+        "productos_metricas": encolado.productos_metricas,
+        "grupos_offsets": encolado.grupos_offsets,
+    }
+
+
+# The other values of a backdated version come from the one in force on its date (`crear_pricing_constants`).
+_CAMPOS_COPIADOS = (
+    "monto_tier1",
+    "monto_tier2",
+    "monto_tier3",
+    "comision_tier1",
+    "comision_tier2",
+    "comision_tier3",
+    "varios_porcentaje",
+    "grupo_comision_default",
+    "markup_adicional_cuotas",
+    "comision_tienda_nube",
+    "comision_tienda_nube_tarjeta",
+    "offset_flex",
+)
+
+
+def _version_json(v: PricingConstants) -> dict:
+    return {
+        "id": v.id,
+        "fecha_desde": v.fecha_desde.isoformat(),
+        "fecha_hasta": v.fecha_hasta.isoformat() if v.fecha_hasta else None,
+        "costo_d_porcentaje": float(v.costo_d_porcentaje),
+    }
 
 
 class PricingConstantsResponse(BaseModel):
@@ -73,7 +104,7 @@ class PricingConstantsCreate(BaseModel):
     comision_tienda_nube_tarjeta: float = 3.0
     offset_flex: Optional[float] = None
     # Costo D % (app/services/costo_d.py). Omitted: a new version keeps the open one's, an edit keeps its own.
-    costo_d_porcentaje: Optional[float] = Field(None, ge=0, le=100)
+    costo_d_porcentaje: Optional[Decimal] = Field(None, ge=0, le=100, max_digits=5, decimal_places=2)
     fecha_desde: date
 
 
@@ -131,62 +162,101 @@ def crear_pricing_constants(
     data: PricingConstantsCreate,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_role([RolUsuario.ADMIN, RolUsuario.SUPERADMIN])),
+    aplicar_a_posteriores: Annotated[Optional[bool], Query()] = None,
 ):
-    """Crea una nueva versión de constantes de pricing"""
+    """Crea una nueva versión de constantes de pricing desde `fecha_desde`.
 
-    # Verificar que no exista ya una versión para esa fecha
+    La versión vigente en esa fecha se cierra ese día (ese día ya rige la nueva). Con una fecha pasada anterior a otras
+    versiones (owner 11/12: "hace meses no es 1.065"), la nueva rige hasta la siguiente versión y toma los demás valores
+    de la versión que cubría su fecha, no los de hoy. Si hay versiones posteriores, sin `aplicar_a_posteriores` responde
+    409 con la lista; `true` les pone el mismo Costo D %, `false` las deja como están. Un cambio del factor de alguna
+    fecha encola el recálculo de lo guardado (`costo_d_recalculo`)."""
     existing = db.query(PricingConstants).filter(PricingConstants.fecha_desde == data.fecha_desde).first()
-
     if existing:
         raise HTTPException(
             status_code=400, detail=f"Ya existe una versión de constantes para la fecha {data.fecha_desde}"
         )
 
-    # Si hay versiones vigentes, cerrarlas
-    versiones_vigentes = (
+    posteriores = (
+        db.query(PricingConstants)
+        .filter(PricingConstants.fecha_desde > data.fecha_desde)
+        .order_by(PricingConstants.fecha_desde)
+        .all()
+    )
+    if posteriores and aplicar_a_posteriores is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "mensaje": "Hay versiones posteriores a esa fecha: ¿el Costo D % se aplica también a ellas?",
+                "posteriores": [_version_json(v) for v in posteriores],
+            },
+        )
+
+    # The version in force on its date: the latest that starts before it (closed or not) and still runs that day.
+    cubre = (
+        db.query(PricingConstants)
+        .filter(
+            PricingConstants.fecha_desde < data.fecha_desde,
+            or_(PricingConstants.fecha_hasta.is_(None), PricingConstants.fecha_hasta >= data.fecha_desde),
+        )
+        .order_by(PricingConstants.fecha_desde.desc())
+        .first()
+    )
+    # Any other version still open before it (the old two-open state) closes too, as before.
+    abiertas = (
         db.query(PricingConstants)
         .filter(and_(PricingConstants.fecha_desde < data.fecha_desde, PricingConstants.fecha_hasta.is_(None)))
         .all()
     )
-
-    costo_d_previo = next((v.costo_d_porcentaje for v in versiones_vigentes), None)
-    # The factor its first day had before this version: a different % re-costs what is stored from that day on.
+    # The factor each day of its window had before: a different % re-costs what is stored (one factor per window).
     factor_previo = costo_d.factor(db, data.fecha_desde)
-    for version in versiones_vigentes:
-        version.fecha_hasta = data.fecha_desde
 
-    # Crear nueva versión
+    valores = {campo: getattr(data, campo) for campo in _CAMPOS_COPIADOS}
+    if posteriores and cubre is not None:
+        valores = {campo: getattr(cubre, campo) for campo in _CAMPOS_COPIADOS}
+    costo_d_porcentaje = data.costo_d_porcentaje
+    if costo_d_porcentaje is None:
+        costo_d_porcentaje = cubre.costo_d_porcentaje if cubre is not None else costo_d.PORCENTAJE_DEFAULT
+
+    for version in {v.id: v for v in [*abiertas, *([cubre] if cubre is not None else [])]}.values():
+        version.fecha_hasta = data.fecha_desde
+    siguiente = posteriores[0] if posteriores else None
     nueva_version = PricingConstants(
-        monto_tier1=data.monto_tier1,
-        monto_tier2=data.monto_tier2,
-        monto_tier3=data.monto_tier3,
-        comision_tier1=data.comision_tier1,
-        comision_tier2=data.comision_tier2,
-        comision_tier3=data.comision_tier3,
-        varios_porcentaje=data.varios_porcentaje,
-        grupo_comision_default=data.grupo_comision_default,
-        markup_adicional_cuotas=data.markup_adicional_cuotas,
-        comision_tienda_nube=data.comision_tienda_nube,
-        comision_tienda_nube_tarjeta=data.comision_tienda_nube_tarjeta,
-        offset_flex=data.offset_flex,
-        costo_d_porcentaje=data.costo_d_porcentaje
-        if data.costo_d_porcentaje is not None
-        else (costo_d_previo if costo_d_previo is not None else costo_d.PORCENTAJE_DEFAULT),
+        **valores,
+        costo_d_porcentaje=costo_d_porcentaje,
         fecha_desde=data.fecha_desde,
+        fecha_hasta=siguiente.fecha_desde if siguiente is not None else None,
         creado_por=current_user.id,
     )
-
     db.add(nueva_version)
+
+    nuevo_factor = costo_d.porcentaje_a_factor(costo_d_porcentaje)
+    rangos = []
+    if nuevo_factor != factor_previo:
+        rangos.append((data.fecha_desde, nueva_version.fecha_hasta))
+    actualizadas = []
+    if aplicar_a_posteriores:
+        for version in posteriores:
+            if costo_d.porcentaje_a_factor(version.costo_d_porcentaje) != nuevo_factor:
+                version.costo_d_porcentaje = costo_d_porcentaje
+                actualizadas.append(version.id)
+                rangos.append((version.fecha_desde, version.fecha_hasta))
+
     recalculando = None
-    if costo_d.porcentaje_a_factor(nueva_version.costo_d_porcentaje) != factor_previo:
+    if rangos:
         db.flush()
-        recalculando = _recalcular_costo_d(db, data.fecha_desde, None)
+        hastas = [hasta for _desde, hasta in rangos]
+        recalculando = _recalcular_costo_d(
+            db, min(desde for desde, _hasta in rangos), None if None in hastas else max(hastas)
+        )
     db.commit()
     db.refresh(nueva_version)
 
     return {
         "mensaje": "Constantes de pricing creadas correctamente",
         "id": nueva_version.id,
+        "fecha_hasta": nueva_version.fecha_hasta.isoformat() if nueva_version.fecha_hasta else None,
+        "posteriores_actualizadas": actualizadas,
         "recalculando": recalculando,
     }
 

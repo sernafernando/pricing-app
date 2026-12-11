@@ -65,4 +65,56 @@ describe('PanelConstantesPricing - Costo D', () => {
     expect(window.alert).not.toHaveBeenCalled();
     expect(api.post).not.toHaveBeenCalled();
   });
+
+  describe('a date before later versions (backdating)', () => {
+    const POSTERIOR = { id: 12, fecha_desde: '2026-09-02', fecha_hasta: null, costo_d_porcentaje: 6.5 };
+
+    const cargarAtrasada = async (user) => {
+      api.post.mockRejectedValueOnce({
+        response: { status: 409, data: { detail: { mensaje: 'Hay versiones posteriores', posteriores: [POSTERIOR] } } },
+      });
+      render(<PanelConstantesPricing />);
+      await user.click(await screen.findByRole('button', { name: '+ Nueva Versión (Futuro)' }));
+      fireEvent.change(campo('Costo D (%):'), { target: { value: '8' } });
+      fireEvent.change(screen.getByText('Fecha Desde:').closest('.form-group').querySelector('input'), {
+        target: { value: '2026-06-01' },
+      });
+      await user.click(screen.getByRole('button', { name: 'Guardar' }));
+      return screen.findByRole('dialog', { name: 'Versiones posteriores' });
+    };
+
+    it('asks whether the later versions take the new Costo D and shows the resulting timeline', async () => {
+      const pregunta = await cargarAtrasada(userEvent.setup());
+
+      const filas = within(pregunta).getAllByRole('row').slice(1).map((fila) => fila.textContent);
+      expect(filas).toEqual(['2026-06-012026-09-028%8%', '2026-09-02abierta8%6.5%']);
+      expect(window.alert).not.toHaveBeenCalled();
+    });
+
+    it('applying to the later versions resends it with aplicar_a_posteriores=true', async () => {
+      const user = userEvent.setup();
+      const pregunta = await cargarAtrasada(user);
+
+      await user.click(within(pregunta).getByRole('button', { name: 'Aplicar también a las posteriores' }));
+
+      expect(api.post).toHaveBeenLastCalledWith(
+        '/pricing-constants',
+        expect.objectContaining({ costo_d_porcentaje: 8, fecha_desde: '2026-06-01' }),
+        { params: { aplicar_a_posteriores: true } },
+      );
+    });
+
+    it('only until the next version resends it with aplicar_a_posteriores=false', async () => {
+      const user = userEvent.setup();
+      const pregunta = await cargarAtrasada(user);
+
+      await user.click(within(pregunta).getByRole('button', { name: 'Solo hasta la próxima versión' }));
+
+      expect(api.post).toHaveBeenLastCalledWith(
+        '/pricing-constants',
+        expect.objectContaining({ costo_d_porcentaje: 8 }),
+        { params: { aplicar_a_posteriores: false } },
+      );
+    });
+  });
 });

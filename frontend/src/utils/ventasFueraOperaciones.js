@@ -5,16 +5,13 @@
  */
 
 /**
- * Costo D = Precio Costo × (1 + Costo D %): the % is a dated admin constant (Admin → Constantes Pricing), and the list
- * sends each document's factor (`operacion.costo_d_factor`, backend app/services/costo_d.py). This 1,065 (the old
- * 6,5%, the backend's FACTOR_DEFAULT) is only the fallback when a document comes without it.
+ * The Costo D factor of a document: 1 + the Costo D % in force on its date (a dated admin constant, Admin → Constantes
+ * Pricing), as the list sends it (`operacion.costo_d_factor`, backend app/services/costo_d.py). Null when it did not
+ * come: the Costo D is then unknown, never a guessed fixed value.
  */
-export const COSTO_D_FACTOR = 1.065;
-
-/** The Costo D factor of a document: the one the list sent, or the fallback. */
 export function factorCostoD(operacion) {
   const factor = Number(operacion?.costo_d_factor);
-  return factor > 0 ? factor : COSTO_D_FACTOR;
+  return factor > 0 ? factor : null;
 }
 
 /** The TN shipping items (backend `ventas.ENVIOS`): their cost is the carrier's charge, taken as is, never × Costo D. */
@@ -119,7 +116,9 @@ export function lineaParaModalCosto(linea, operacion) {
     precio_unitario_sin_iva: precio / divisor,
     precio_final_sin_iva: precio,
     costo_unitario: sinCosto ? null : precioCosto / divisor,
-    costo_pesos_sin_iva: sinCosto ? null : Math.round(precioCosto * (envio ? 1 : factor) * 100) / 100,
+    // Unknown without a cost, or without the Costo D factor of its date (never a guessed one).
+    costo_pesos_sin_iva:
+      sinCosto || (!envio && factor === null) ? null : Math.round(precioCosto * (envio ? 1 : factor) * 100) / 100,
     // The modal's preview then shows the cost as is, without Costo D.
     sin_costo_d: envio,
     // The document's Costo D factor, for the modal's preview and profit.
