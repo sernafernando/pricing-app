@@ -388,8 +388,9 @@ class BoardFilter:
     restar_todo: bool = False
     # "Costos TP" (metricas-ml-tplink-mode P4): the operations of the TP store group -- the publication's
     # CURRENT store is one of `tp_store_ids` (the `tplink` clave, resolved by the router) -- take the TP cost:
-    # their markup is Markup TP, and Total TP is reported next to Total Gauss (which never changes). Other
-    # stores are untouched. OFF by default; OFF emits the very same SQL as before the field existed.
+    # their total and markup are Total TP and Markup TP (the main figures, owner 2026-12-11: the total follows the
+    # cost), the markup c/ SO too, and Total TP is also reported on its own. Other stores are untouched.
+    # OFF by default; OFF emits the very same SQL as before the field existed.
     costos_tp: bool = False
     tp_store_ids: Tuple[int, ...] = ()
     # Sell out (sell-in-sell-out T11; the field keeps its name): each sold line's sell out (a campaign credit, added
@@ -574,7 +575,7 @@ class ConSo:
     cell (owner: "en las filas que no aplica estaría bueno que directamente esté vacío así no hace ruido"). `sell_out`
     sums the KNOWN sell out only: `sell_out_pendientes` lines have a USD sell out without its rate yet (never read as
     0) and `sell_out_estimados` lines one whose campaign rate is still an estimate. `m_sell_out` keeps only the lines
-    inside the markup population, None with "Costos TP" ON (the markup's cost basis is then the TP cost).
+    inside the markup population; with "Costos TP" ON a TP operation's population is its TP one (TP cost known).
 
     No sell in (Costo SI T5 PR B, owner L24: "no podemos descontarselo dos veces"): costo SI already holds it."""
 
@@ -620,7 +621,8 @@ class Row:
     path: List[str] = field(default_factory=list)
     units: int = 0
     gross: Decimal = Decimal("0")
-    # `tg`: every known Total Gauss (what "Total Gauss" shows). `mtg`/`costo`:
+    # `tg`: every known Total Gauss (what "Total Gauss" shows; with "Costos TP" ON a TP operation counts its known
+    # Total TP instead, 0 without a TP cost). `mtg`/`costo`:
     # the markup's numerator/denominator (per-group all-or-nothing).
     tg: Decimal = Decimal("0")
     mtg: Decimal = Decimal("0")
@@ -1291,12 +1293,16 @@ class Board:
         # needs every member of each group, and only the touched (whole) groups bound it. Pinned by
         # `test_row_metrics_postgres.TestAPackPartlyInsideTheMlaSet`.
         lines = self._read_lines(self._ranges(), tp=self.tp, keyed=self.sell, net=self.net)
+        tg = func.sum(lines.c.tg).label("tg")
         markup = [func.sum(lines.c.mtg).label("mtg"), func.sum(lines.c.mcosto).label("mcosto")]
-        source, sell = lines, []
-        if self.sell:
-            source, sell = self._sell_line_sums(lines)
+        source, sell, tp, is_tp = lines, [], None, None
         if self.tp:
-            source, markup = self._tp_line_sums(lines, source)
+            tp, is_tp = self._tp_join()
+        if self.sell:
+            source, sell = self._sell_line_sums(lines, is_tp)
+        if self.tp:
+            source = source.outerjoin(tp, list(tp.c)[0] == lines.c.mla)
+            tg, markup = self._tp_line_sums(lines, is_tp)
         return self._in_mla_set(
             select(
                 lines.c.product,
@@ -1305,7 +1311,7 @@ class Board:
                 func.sum(lines.c.qty).label("units"),
                 func.sum(lines.c.gross).label("gross"),
                 *([func.sum(lines.c.gross_net).label("gross_net")] if self.net else []),
-                func.sum(lines.c.tg).label("tg"),
+                tg,
                 *markup,
                 *sell,
                 func.sum(case((lines.c.group_date >= self.since_24h, lines.c.qty), else_=0)).label("u24"),
@@ -1386,7 +1392,7 @@ class Board:
             return None if self.f.canal == "ml" else "ml"
         return canal_of(r["c_ml_sold"], r["c_fuera_sold"], r["c_ml"], r["c_fuera"])
 
-    def _sell_line_sums(self, lines: Any) -> Tuple[Any, List[Any]]:
+    def _sell_line_sums(self, lines: Any, is_tp: Any = None) -> Tuple[Any, List[Any]]:
         """Sell out per sold line (`venta_ref` = its `item_row_id`, under the line's own channel: 'ml', or 'fuera'
         for a fuera line, whose `item_row_id` is its PDF line id; diagnosis 4c): `(the lines joined to it, its
         sums)`. A line's sell out is in ARS like the sell-out screen (`resumen.ARS_FILA`); a USD row without its rate
@@ -1415,8 +1421,12 @@ class Board:
         )
         canal = case((lines.c.mla == fuera.FUERA_MLA, literal("fuera")), else_=literal("ml"))
         joined = lines.outerjoin(sell_out, and_(sell_out.c.venta_ref == lines.c.item_row_id, sell_out.c.canal == canal))
-        # A line with a KNOWN Total Gauss -- a real 0 included -- takes its sell out (audit A3).
+        # A line with a KNOWN Total Gauss -- a real 0 included -- takes its sell out (audit A3). With "Costos TP"
+        # (`is_tp`: the line's MLA is in the TP group) a TP line's total and markup population are its TP ones.
         in_gauss, in_markup = lines.c.tg_known, lines.c.mcosto > 0
+        if is_tp is not None:
+            in_gauss = case((is_tp, lines.c.tg_tp.isnot(None)), else_=lines.c.tg_known)
+            in_markup = case((is_tp, func.coalesce(lines.c.mcosto_tp, 0) > 0), else_=lines.c.mcosto > 0)
         sell_out_ars = func.coalesce(sell_out.c.ars, 0)
         return joined, [
             func.sum(case((in_gauss, sell_out_ars), else_=0)).label("sell_out"),
@@ -1432,19 +1442,21 @@ class Board:
         """The MLAs whose CURRENT publication is in the TP store group (`mlas_in_stores`)."""
         return mlas_in_stores(self.f.tp_store_ids)
 
-    def _tp_line_sums(self, lines: Any, source: Any) -> Tuple[Any, List[Any]]:
-        """ "Costos TP": the markup sums of a TP-store MLA come from its TP shares, everyone else's stay. A TP
-        line without a TP cost (NULL share) leaves the markup population, like a group without Total Gauss
-        does; `tg_tp` sums only the KNOWN Total TP of TP-store lines (NULL when there is none) and
-        `tp_incompletos` counts the TP-store lines that lack it. `(source joined to the TP MLAs, the sums)`.
-
-        The TP MLAs are a hashed LEFT JOIN (one row per MLA: the newest publication), never `mla IN (...)` in
-        the sums: inside an aggregate's CASE that subquery is not hashed and is re-scanned for EVERY sold line,
-        four times (`test_board_filter_plans_postgres`)."""
+    def _tp_join(self) -> Tuple[Any, Any]:
+        """The TP MLAs as a hashed LEFT JOIN target (one row per MLA: the newest publication) and the condition
+        "this line's MLA is one of them". Never `mla IN (...)` in the sums: inside an aggregate's CASE that
+        subquery is not hashed and is re-scanned for EVERY sold line (`test_board_filter_plans_postgres`)."""
         tp = self._tp_mlas().distinct().subquery("tp_mlas")
-        tp_mla = list(tp.c)[0]
-        is_tp = tp_mla.isnot(None)
-        return source.outerjoin(tp, tp_mla == lines.c.mla), [
+        return tp, list(tp.c)[0].isnot(None)
+
+    def _tp_line_sums(self, lines: Any, is_tp: Any) -> Tuple[Any, List[Any]]:
+        """ "Costos TP": the total and markup sums of a TP-store MLA come from its TP shares, everyone else's
+        stay (owner 2026-12-11: the main total follows the cost). A TP line without a TP cost (NULL share) counts
+        nothing and leaves the markup population, like a group without Total Gauss does; `tg_tp` sums only the
+        KNOWN Total TP of TP-store lines (NULL when there is none) and `tp_incompletos` counts the TP-store lines
+        that lack it. `(the total, the other sums)`; the caller joins the source to `_tp_join`."""
+        tg = func.coalesce(func.sum(case((is_tp, lines.c.tg_tp), else_=lines.c.tg)), 0).label("tg")
+        return tg, [
             func.coalesce(func.sum(case((is_tp, lines.c.mtg_tp), else_=lines.c.mtg)), 0).label("mtg"),
             func.coalesce(func.sum(case((is_tp, lines.c.mcosto_tp), else_=lines.c.mcosto)), 0).label("mcosto"),
             func.sum(case((is_tp, lines.c.tg_tp))).label("tg_tp"),
@@ -2178,13 +2190,12 @@ class Board:
             case((applies, g.c.sell_out), else_=None).label("sell_out_sort"),
             case((applies, g.c.tg + g.c.sell_out), else_=None).label("total_gauss_sell"),
         ]
-        if not self.tp:
-            limpio, costo = g.c.mtg + g.c.costo, g.c.costo
-            columns.append(
-                case((and_(applies, costo != 0), (limpio + g.c.m_sell_out - costo) * 100 / costo), else_=None).label(
-                    "markup_sell"
-                )
+        limpio, costo = g.c.mtg + g.c.costo, g.c.costo
+        columns.append(
+            case((and_(applies, costo != 0), (limpio + g.c.m_sell_out - costo) * 100 / costo), else_=None).label(
+                "markup_sell"
             )
+        )
         return columns
 
     def _has_activity(self, c: Any) -> Any:
@@ -2289,7 +2300,7 @@ class Board:
             "total_tp": rows.c.tg_tp if self.tp else None,
             "sell_out": rows.c.sell_out_sort if self.sell else None,
             "total_gauss_sell": rows.c.total_gauss_sell if self.sell else None,
-            "markup_sell": rows.c.markup_sell if self.sell and not self.tp else None,
+            "markup_sell": rows.c.markup_sell if self.sell else None,
             "gross_sin_iva": rows.c.gross_net if self.net else None,
         }
         if self.f.sort == "gross_sin_iva" and not self.net:
@@ -2302,9 +2313,6 @@ class Board:
         if self.f.sort == "total_tp" and not self.tp:
             # The router answers 422 first; never a silent fallback to another order.
             raise ValueError("sort=total_tp needs costos_tp: there is no Total TP without it")
-        if self.f.sort == "markup_sell" and self.tp:
-            # Same rule: the markup c/ SO is over the Gauss cost, so "Costos TP" has no such markup.
-            raise ValueError("sort=markup_sell has no markup with costos_tp: it is over the Gauss cost")
         if self.f.sort == "listing_kind":
             rank = rows.c.get("listing_rank")
             if rank is None:
@@ -2385,7 +2393,7 @@ class Board:
         times the factor. A group without any row on the board is absent.
 
         Keys: `rows` (how many rows added), `units_7d`, `units_30d`, `gross`, `tg`, `mtg`, `costo`, the
-        `ConSo` sell out fields (None without `sell_in_out`; `m_sell_out` None with "Costos TP"), `last_sale_at`
+        `ConSo` sell out fields (None without `sell_in_out`), `last_sale_at`
         (the latest), `ageing_sold` (the least ageing of the rows that sold) and `ageing_unsold` (the most of the
         ones that never did, never below 0)."""
         if not members:
@@ -2437,7 +2445,7 @@ class Board:
             }
             sell = {"sell_out": None, "m_sell_out": None, "sell_out_lineas": None}
             if self.sell:
-                sell.update(sell_out=r["sell_out"], m_sell_out=None if self.tp else r["m_sell_out"])
+                sell.update(sell_out=r["sell_out"], m_sell_out=r["m_sell_out"])
                 sell.update(sell_out_lineas=int(r["sell_out_lineas"]))
             out[str(r["gk"])] = {**sums, **sell}
         return out
@@ -2772,15 +2780,15 @@ class Board:
         return dict(total_tp=_nullable_cents(r["tg_tp"]), tp_incompletos=int(r["tp_incompletos"] or 0))
 
     def _sell_of(self, r: Any, remanente: Optional[Remanente] = None) -> Dict[str, Any]:
-        """The `Row`/`Kpis` sell out fields of a summed row: none with `sell_in_out` OFF, and no markup
-        population with "Costos TP" ON (see `ConSo`). `remanente` (the KPIs only, `remanente`): added to the
+        """The `Row`/`Kpis` sell out fields of a summed row: none with `sell_in_out` OFF; with "Costos TP" ON the
+        markup population of a TP operation is its TP one (see `ConSo`). `remanente` (the KPIs only, `remanente`): added to the
         sell out and its pending / estimated counts, never to the markup population (it has no sold line, so no
         cost); `sell_out_remanente` says how much of the sell out it is."""
         if not self.sell:
             return {}
         sell = dict(
             sell_out=cents(r["sell_out"]),
-            m_sell_out=None if self.tp else cents(r["m_sell_out"]),
+            m_sell_out=cents(r["m_sell_out"]),
             sell_out_pendientes=int(r["sell_out_pendientes"] or 0),
             sell_out_estimados=int(r["sell_out_estimados"] or 0),
             sell_out_lineas=int(r["sell_out_lineas"] or 0),
