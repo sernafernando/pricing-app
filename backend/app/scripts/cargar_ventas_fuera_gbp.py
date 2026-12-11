@@ -61,7 +61,7 @@ from app.models.venta_fuera_pdf import (  # noqa: E402
 )
 from app.services.ventas_fuera_gbp import canales, control, operaciones  # noqa: E402
 from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, ORIGEN_PDF, VIVO_DESDE  # noqa: E402
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR  # noqa: E402
+from app.services import costo_d  # noqa: E402
 
 CERO = Decimal("0")
 OP, LN, OV = VentaFueraOperacion.__table__, VentaFueraOperacionLinea.__table__, VentaFueraLineaOverride.__table__
@@ -123,6 +123,7 @@ def comparar(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> C
     """Every stored operation of the range (all empresas, both origins: incident 11/12, the old dry-run filtered one
     empresa and hid a doubled month) against the plan's documents (Costo D on the cost)."""
     comparacion = Comparacion()
+    factores = costo_d.Factores(db)
     for fecha, vendedor, empresa, _id, recargo, unidades, venta, costo, total_gauss in db.execute(
         select(
             OP.c.fecha,
@@ -134,7 +135,13 @@ def comparar(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> C
             func.coalesce(func.sum(LN.c.precio), 0),
             func.coalesce(func.sum(LN.c.precio_costo), 0),
             func.coalesce(
-                func.sum(case((LN.c.precio_costo != 0, LN.c.precio - LN.c.precio_costo * COSTO_D_FACTOR), else_=0)), 0
+                func.sum(
+                    case(
+                        (LN.c.precio_costo != 0, LN.c.precio - LN.c.precio_costo * costo_d.factor_sql(OP.c.fecha)),
+                        else_=0,
+                    )
+                ),
+                0,
             ),
         )
         .select_from(OP.outerjoin(LN, LN.c.operacion_id == OP.c.id))
@@ -142,12 +149,12 @@ def comparar(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> C
         .group_by(OP.c.fecha, OP.c.vendedor, OP.c.empresa, OP.c.id, OP.c.recargo_financiero)
     ):
         cifras = Cifras(documentos=1, recargo=Decimal(recargo))
-        cifras.sumar(Decimal(unidades), Decimal(venta), Decimal(costo) * COSTO_D_FACTOR, Decimal(total_gauss))
+        cifras.sumar(Decimal(unidades), Decimal(venta), Decimal(costo) * factores.factor(fecha), Decimal(total_gauss))
         comparacion.antes.append(Fila(_mes(fecha), vendedor, empresa, cifras))
     for doc in plan.ok:
         cifras = Cifras(documentos=1, recargo=doc.recargo)
         for ln in doc.lineas:
-            cifras.sumar(ln.cantidad, ln.precio, (ln.costo or CERO) * COSTO_D_FACTOR)
+            cifras.sumar(ln.cantidad, ln.precio, (ln.costo or CERO) * factores.factor(doc.fecha))
         comparacion.despues.append(Fila(_mes(doc.fecha), doc.vendedor, operaciones.EMPRESA_GBP, cifras))
     return comparacion
 

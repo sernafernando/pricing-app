@@ -42,7 +42,7 @@ so a change made while the line was being processed is never lost.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import text
@@ -333,6 +333,33 @@ def enqueue_combos(db: Session, combo_item_ids: Iterable[int]) -> None:
     combos = sorted({int(c) for c in combo_item_ids})
     if combos:
         db.execute(_ENQUEUE_COMBOS_SQL, {"combos": combos})
+
+
+_ENQUEUE_FUERA_FECHAS_SQL = text(
+    """
+WITH queued AS (
+    INSERT INTO sell_dirty (canal, venta_ref, item_id)
+    SELECT 'fuera', l.id, l.item_id
+    FROM ventas_fuera_operacion_lineas l JOIN ventas_fuera_operaciones o ON o.id = l.operacion_id
+    WHERE l.item_id IS NOT NULL AND o.fecha >= :desde AND (CAST(:hasta AS date) IS NULL OR o.fecha <= :hasta)
+    ORDER BY l.id
+    ON CONFLICT (canal, venta_ref) DO UPDATE
+    SET item_id = EXCLUDED.item_id, enqueued_at = now(), attempts = 0, last_error = NULL
+    RETURNING 1
+), n AS (
+    SELECT count(*) AS n FROM queued
+)
+SELECT n, (SELECT pg_notify('sell_dirty', '') WHERE n > 0) FROM n
+"""
+)
+
+
+def enqueue_fuera_por_fecha(db: Session, desde: date, hasta: Optional[date]) -> int:
+    """Queues every ventas por fuera line with a product whose document is dated in `[desde, hasta]` (`hasta` None:
+    open) and wakes the drain: a change read at the document's date (the dated Costo D %, `app.services.costo_d`)
+    moves their allocation without touching the lines, so their triggers never fire. Does not commit; returns the
+    lines queued."""
+    return int(db.execute(_ENQUEUE_FUERA_FECHAS_SQL, {"desde": desde, "hasta": hasta}).scalar() or 0)
 
 
 def claim_batch(db: Session, limit: int, excluded: Iterable[Line] = ()) -> List[Tuple[str, int, Optional[int]]]:

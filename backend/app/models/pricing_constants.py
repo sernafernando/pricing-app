@@ -22,6 +22,8 @@ class PricingConstants(Base):
     )  # Comisión de Tienda Nube efectivo/transferencia
     comision_tienda_nube_tarjeta = Column(Numeric(5, 2), nullable=False, default=3.0)  # Comisión de Tienda Nube tarjeta
     offset_flex = Column(Numeric(12, 2), nullable=True)  # Monto fijo offset Flex
+    # Costo D % on 'Precio Costo' (ventas por fuera, Tienda Nube, ML fuera); app/services/costo_d.py reads it by date.
+    costo_d_porcentaje = Column(Numeric(5, 2), nullable=False, default=6.5, server_default="6.5")
     fecha_desde = Column(Date, nullable=False)
     fecha_hasta = Column(Date)
     fecha_creacion = Column(DateTime, default=func.now())

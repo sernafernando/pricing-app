@@ -211,7 +211,7 @@ class VentaFueraOperacion(Base):
 class VentaFueraOperacionLinea(Base):
     """A line of a document. `precio`, `precio_costo` and `precio_costo_pp` are line totals without VAT.
 
-    `precio_costo` is the Precio Costo the screens use (Costo D = x 1.065 on top): the ERP cost list of the line's
+    `precio_costo` is the Precio Costo the screens use (Costo D = x the factor at the date on top): the ERP cost list of the line's
     product on the sale date (`app.services.ventas_fuera_pdf.costo_erp`, vpf-costo-d-erp L3) or a manual cost; NOT
     the PDF's "Precio Costo" (kept in `precio_costo_pdf`). Rows loaded before vpf-costo-d-erp keep the PDF's until
     recomputed."""
@@ -281,7 +281,7 @@ class VentaFueraLineaOverride(Base):
     # The product assigned by hand (NULL: automatic resolution).
     item_id = Column(Integer, nullable=True)
     # ARS per unit as ModalEditarCosto sends it (typed x (1 + the optional %), owner L4); the line's precio_costo
-    # becomes costo_unitario x cantidad and Costo D (x COSTO_D_FACTOR) applies on top. NULL: the PDF's cost.
+    # becomes costo_unitario x cantidad and Costo D (x the factor at the date, `app.services.costo_d`) applies on top. NULL: the PDF's cost.
     # Six decimals: the modal's unit cost (total / cantidad x (1 + %)) must re-apply to the same line cost after a
     # re-upload; two decimals drift by up to 0.005 per unit.
     costo_unitario = Column(Numeric(18, 6), nullable=True)

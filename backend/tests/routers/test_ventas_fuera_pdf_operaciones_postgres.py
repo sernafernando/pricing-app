@@ -906,6 +906,50 @@ class TestSinProductoVivo:
         assert self._carga(engine)["sin_producto_lineas"] == 2
 
 
+class TestCostoDConstante:
+    """Owner 11/12: Costo D is a dated admin constant; each document takes the % valid at its own date."""
+
+    @staticmethod
+    def _periodos(engine: Engine) -> None:
+        # 6.5% until the 7th, 10% from the 7th (the admin panel closes the open version on the new fecha_desde).
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO pricing_constants (fecha_desde, fecha_hasta, costo_d_porcentaje) VALUES "
+                    "('2026-01-01', '2026-10-07', 6.5), ('2026-10-07', NULL, 10)"
+                )
+            )
+
+    def test_two_periods_each_document_at_its_date(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        _subir(engine, monkeypatch)
+        self._periodos(engine)
+
+        body = _listado(engine)
+
+        # 101 (10-05): 1600 x 1.065 = 1704; 103 is dated on the boundary (10-07): the new 10%; 104 (10-08):
+        # 1500 x 1.10 = 1650.
+        assert _op(body, 101)["costo"] == 1704.0
+        assert _op(body, 103)["costo_d_factor"] == 1.1
+        assert (_op(body, 104)["costo"], _op(body, 104)["total_gauss"]) == (1650.0, 350.0)
+        assert (_op(body, 101)["costo_d_factor"], _op(body, 104)["costo_d_factor"]) == (1.065, 1.1)
+        # The plain cost basis has no factor whatever the period.
+        assert _op(_listado(engine, costo="costo"), 104)["costo"] == 1500.0
+
+    def test_a_manual_cost_takes_the_factor_of_its_document_date(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        self._periodos(engine)
+
+        response = _put(engine, _linea_id(engine, 104, 1), {"costo_unitario": 900})
+
+        assert response.status_code == 200, response.text
+        # 900 saved as Precio Costo; Costo D at 10-08 = 900 x 1.10 = 990, Total Gauss 2000 - 990 = 1010.
+        assert (response.json()["precio_costo"], response.json()["costo"]) == (900.0, 990.0)
+        assert response.json()["total_gauss"] == 1010.0
+        assert _op(_listado(engine), 104)["costo"] == 990.0
+
+
 def test_routes_are_registered_in_the_app() -> None:
     from app.main import app
 

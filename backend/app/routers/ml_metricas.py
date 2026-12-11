@@ -666,7 +666,7 @@ def board_filter(
     ),
     costo: str = Query(
         default="costo_d",
-        description="Costo de las ventas por fuera: costo_d (Precio Costo x 1,065) | costo (Precio Costo)",
+        description="Costo de las ventas por fuera: costo_d (Precio Costo x (1 + Costo D % vigente a la fecha)) | costo (Precio Costo)",
     ),
     empresas: Optional[str] = Query(default=None, description="CSV de empresas de las ventas por fuera"),
     vendedores: Optional[str] = Query(default=None, description="CSV de vendedores de las ventas por fuera"),

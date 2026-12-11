@@ -41,6 +41,7 @@ from app.services.ml_daily_metrics import board
 from app.services.sell_out.resumen import Remanente
 from tests.services.ml_daily_metrics.seed import Line, seed_order
 from tests.services.ml_daily_metrics.test_board_sell_in_out_postgres import CONSUMPTION_DDL
+from tests.services.sell._schema import PRICING_CONSTANTS_TEMP
 
 pytestmark = pytest.mark.postgres
 
@@ -108,6 +109,8 @@ def conn(fuera_engine):
     transaction = connection.begin()
     # The sell in / sell out the profit view reads (stand-ins, dropped with the transaction): no fuera line has any.
     connection.execute(text(CONSUMPTION_DDL))
+    # The dated Costo D % every fuera line reads (`app.services.costo_d`): empty = the default.
+    connection.execute(text(PRICING_CONSTANTS_TEMP))
     yield connection
     transaction.rollback()
     connection.close()
