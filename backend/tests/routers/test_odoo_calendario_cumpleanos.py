@@ -14,7 +14,7 @@ from cryptography.fernet import Fernet
 from app.core.config import settings
 from app.models.usuario import Usuario
 from app.services.odoo import rpc
-from app.services.odoo.credenciales import PERMISO_USAR, guardar_credencial
+from app.services.odoo.credenciales import PERMISO_GESTIONAR, PERMISO_USAR, guardar_credencial
 from app.services.odoo.rpc import OdooRpc
 
 from tests.routers.test_odoo_calendario import BASE, KEY_A, RANGO, VENCE, FakeOdoo, _headers
@@ -92,6 +92,27 @@ def test_without_the_system_key_the_birthdays_are_503(
     monkeypatch.setattr(settings, "ODOO_SISTEMA_KEY", None)
     respuesta = client.get(f"{BASE}/cumpleanos", headers=_headers(active_user), params=RANGO)
     assert respuesta.status_code == 503
+    # a person who cannot fix it is told whom to ask, without configuration names
+    assert respuesta.json()["error"]["message"] == "Los cumpleaños todavía no están disponibles; avisale a sistemas."
+    assert "ODOO_SISTEMA" not in respuesta.text
+    assert odoo.llamadas == []
+
+
+def test_without_the_system_key_whoever_manages_odoo_is_told_what_is_missing(
+    client,
+    active_user: Usuario,
+    rol_ventas,
+    grant_permiso,
+    odoo: FakeOdoo,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grant_permiso(rol_ventas, PERMISO_GESTIONAR)
+    monkeypatch.setattr(settings, "ODOO_SISTEMA_UID", None)
+    respuesta = client.get(f"{BASE}/cumpleanos", headers=_headers(active_user), params=RANGO)
+    assert respuesta.status_code == 503
+    assert respuesta.json()["error"]["message"] == (
+        "Falta la clave del operador de sistema de Odoo (ODOO_SISTEMA_UID / ODOO_SISTEMA_KEY): pedila a sistemas."
+    )
     assert odoo.llamadas == []
 
 
