@@ -375,13 +375,15 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
     const enCampo = (el) => el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
     const atajo = (e) => {
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || enCampo(e.target)) return;
+      // While editing the menu there is no search: it would also find the entries being hidden.
+      if (editando) return;
       e.preventDefault();
       if (buscadorVisible && cajaRef.current) cajaRef.current.focus();
       else setPaletaAbierta(true);
     };
     window.addEventListener('keydown', atajo);
     return () => window.removeEventListener('keydown', atajo);
-  }, [buscadorVisible]);
+  }, [buscadorVisible, editando]);
 
   const currentPath = rutaActiva(
     menuSections.flatMap((section) => section.items.filter(enMenu).map((item) => item.path)),

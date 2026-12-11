@@ -64,7 +64,7 @@ export default function MenuBuscador({ secciones, claves, onIr, onCerrar, onBusc
           aria-label="Buscar en el menú"
           aria-keyshortcuts="/"
           aria-expanded={buscando}
-          aria-controls={listaId}
+          aria-controls={buscando ? listaId : undefined}
           aria-activedescendant={buscando && resultados[activo] ? `${listaId}-${activo}` : undefined}
           aria-autocomplete="list"
           placeholder="Buscar en el menú ( / )"

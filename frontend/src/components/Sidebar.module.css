@@ -156,6 +156,11 @@
   align-items: center;
 }
 
+/* While searching, the results replace the sections: `.nav` sets display, which beats the browser's [hidden] */
+.nav[hidden] {
+  display: none;
+}
+
 /* Menu search: the box sits left of the expand-all button (top-right, 24px) */
 .buscador {
   flex-shrink: 0;

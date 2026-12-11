@@ -149,6 +149,16 @@ describe('Sidebar — menu search', () => {
       }
     });
 
+    it('while editing the menu "/" does nothing', async () => {
+      const user = userEvent.setup();
+      renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Editar menú' })).toBeEnabled());
+      await user.click(screen.getByRole('button', { name: 'Editar menú' }));
+      await user.keyboard('/');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    });
+
     it('with the sidebar collapsed "/" opens the palette', async () => {
       localStorage.setItem('sidebarPinned', 'false');
       const user = userEvent.setup();
