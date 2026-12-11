@@ -1,8 +1,8 @@
 /**
  * Números para vincular → Líneas (whatsapp-familiar-plan F4, `whatsapp.config`): each WhatsApp line with its owner,
  * state and familiar count; a new line starts inactive; the familiar numbers are pre-loaded before activating, and
- * activating with none asks first; the admin sees the loaded numbers only by their last 4 digits, and only the line's
- * owner removes one. Changing the owner and pre-loading ask first; a mark the new owner inherited is hidden from everyone
+ * activating with none asks first; the admin sees the loaded numbers only by their last 4 digits, and removes one by id;
+ * the line's owner removes his own. Changing the owner and pre-loading ask first; a mark the new owner inherited is hidden from everyone
  * until he adopts or releases it. Mocked API: the F3 contract of feat/whatsapp-familiares-lineas @1a363b2d7 (not
  * #2568, which only flags chats); invented numbers and names.
  */
@@ -149,7 +149,20 @@ describe('WhatsappNumeros — Líneas', () => {
   });
 
   it('pre-loading asks first and reports every count, the linked ones included', async () => {
-    api.post.mockResolvedValueOnce({ data: { agregados: 1, ya_estaban: 1, invalidos: 1, vinculados: 1 } });
+    api.post.mockResolvedValueOnce({
+      data: {
+        agregados: 1,
+        ya_estaban: 1,
+        invalidos: 1,
+        internos: 1,
+        vinculados: 1,
+        rechazados: [
+          { ultimos4: 'abc', motivo: 'invalido' },
+          { ultimos4: '0104', motivo: 'interno' },
+          { ultimos4: '0105', motivo: 'vinculado' },
+        ],
+      },
+    });
     const user = await abrirLineas();
     const agus = await tarjeta('Agus');
     await user.type(
@@ -159,7 +172,7 @@ describe('WhatsappNumeros — Líneas', () => {
     await user.click(within(agus).getByRole('button', { name: 'Cargar familiares' }));
     const modal = await dialogo('Cargar familiares de Agus');
     expect(within(modal).getByText(/Vas a cargar 4 números/)).toBeInTheDocument();
-    expect(within(modal).getByText(/Solo el dueño de la línea puede quitarlos/)).toBeInTheDocument();
+    expect(within(modal).getByText(/Solo el dueño de la línea o quien configura WhatsApp puede quitarlos/)).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
     await user.click(within(modal).getByRole('button', { name: 'Cargar' }));
     await waitFor(() =>
@@ -167,9 +180,15 @@ describe('WhatsappNumeros — Líneas', () => {
         numeros: ['11 5555-0101', '+54 9 11 5555-0102', 'abc', '11 5555-0104'],
       }),
     );
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Familiares de Agus: 1 agregado, 1 ya estaba, 1 inválido, 1 vinculado a un cliente (desvinculalo primero y volvé a cargarlo)',
-    );
+    const aviso = await screen.findByRole('status');
+    expect(aviso).toHaveTextContent('Familiares de Agus: 1 agregado, 1 ya estaba, 3 no se cargaron');
+    // Owner report 2026-12-11: two company numbers were skipped with only a count; each rejected number says why.
+    const rechazados = within(aviso).getByRole('list', { name: 'Números que no se cargaron' });
+    expect(within(rechazados).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '•••• abc: no es un número de teléfono',
+      '•••• 0104: es un número interno, no puede ser familiar',
+      '•••• 0105: su chat está vinculado a un cliente (desvinculalo primero y volvé a cargarlo)',
+    ]);
     expect(within(agus).getByRole('textbox', { name: 'Cargar familiares de Agus' })).toHaveValue('');
   });
 
@@ -224,17 +243,17 @@ describe('WhatsappNumeros — Líneas', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Te asignaste la línea vos');
   });
 
-  it('the admin sees an inherited mark as such and cannot act on it', async () => {
+  it('the admin sees an inherited mark as such and may only remove it', async () => {
     familiares = { total: 1, items: [{ id: 31, numero: null, ultimos4: '0101', cargado_por: null, creado_en: '2026-12-09T12:00:00Z', heredado: true }] };
     const user = await abrirLineas();
     const agus = await tarjeta('Agus');
     await user.click(within(agus).getByRole('button', { name: 'Ver familiares (3)' }));
     const lista = await within(agus).findByRole('list', { name: 'Familiares de Agus' });
     expect(within(lista).getByText(/Heredado: oculto para todos/)).toBeInTheDocument();
-    expect(within(lista).queryByRole('button')).toBeNull();
+    expect(within(lista).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Quitar •••• 0101']);
   });
 
-  it('the admin sees the loaded numbers by their last 4 digits only, and cannot remove them', async () => {
+  it('the admin sees the loaded numbers by their last 4 digits only, and removes one by id after asking', async () => {
     const user = await abrirLineas();
     const agus = await tarjeta('Agus');
     await user.click(within(agus).getByRole('button', { name: 'Ver familiares (3)' }));
@@ -242,11 +261,19 @@ describe('WhatsappNumeros — Líneas', () => {
     expect(within(lista).getAllByRole('listitem')).toHaveLength(3);
     expect(within(lista).getByText('•••• 0101')).toBeInTheDocument();
     expect(within(lista).getAllByText(/Agustina Ríos/)).toHaveLength(2);
-    expect(within(lista).queryByRole('button', { name: /Quitar/ })).not.toBeInTheDocument();
     expect(lista).not.toHaveTextContent('5555');
+    // Owner decision 2026-12-11 (a): whatsapp.config also removes them (the owner may not reach this tab).
+    api.delete.mockResolvedValueOnce({ status: 204 });
+    await user.click(within(lista).getByRole('button', { name: 'Quitar •••• 0101' }));
+    const modal = await dialogo('Quitar •••• 0101');
+    expect(within(modal).getByText(/El chat de ese número deja de estar oculto/)).toBeInTheDocument();
+    expect(api.delete).not.toHaveBeenCalled();
+    await user.click(within(modal).getByRole('button', { name: 'Quitar' }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`/whatsapp/lineas/4/familiares/${familiares.items[0].id}`));
   });
 
   it('the line owner sees full numbers and removes one', async () => {
+    auth.id = 5;
     familiares = { total: 1, items: [{ id: 31, numero: '5491155550101', ultimos4: '0101', cargado_por: { nombre: 'Agustina Ríos' }, creado_en: '2026-12-09T12:00:00Z' }] };
     api.delete.mockResolvedValueOnce({ status: 204 });
     const user = await abrirLineas();
