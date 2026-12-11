@@ -20,12 +20,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import and_, case, false, func, or_, select
+from sqlalchemy import and_, case, exists, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.cliente_contacto import ClienteVendedor
 from app.models.tb_customer import TBCustomer
-from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappDerivacion, WhatsappMessage, WhatsappPhone
 from app.services import cliente_contacto
 from app.services.cliente_contacto import COMP_ID, VENDEDORES_GENERICOS, ContactoError
 from app.services.clientes_busqueda import condicion_busqueda
@@ -124,7 +124,30 @@ def _vendedor_sql():
     return sm_id, fuente
 
 
-def _condiciones(estado, sm_id, sm_usuario: Optional[int], ahora: datetime) -> Dict[str, object]:
+def derivado_a(usuario_id: int):
+    """SQL condition on `C`: the chat's latest hand-off (W4) went to this user."""
+    D = WhatsappDerivacion
+    ultimo = (
+        select(D.usuario_id)
+        .where(D.chat_id == C.id)
+        .order_by(D.created_at.desc(), D.id.desc())
+        .limit(1)
+        .correlate(C)
+        .scalar_subquery()
+    )
+    return ultimo == usuario_id
+
+
+def _derivo_alguna(db: Session, usuario_id: Optional[int]) -> bool:
+    """Whether the user ever handed a chat off (W4)."""
+    if usuario_id is None:
+        return False
+    return bool(db.scalar(select(exists().where(WhatsappDerivacion.usuario_id == usuario_id))))
+
+
+def _condiciones(
+    estado, sm_id, sm_usuario: Optional[int], ahora: datetime, usuario_id: Optional[int] = None
+) -> Dict[str, object]:
     sin_responder = and_(
         C.last_inbound_at.isnot(None),
         or_(C.last_outbound_at.is_(None), C.last_inbound_at > C.last_outbound_at),
@@ -132,7 +155,11 @@ def _condiciones(estado, sm_id, sm_usuario: Optional[int], ahora: datetime) -> D
         estado.notin_(("interno", "no_cliente")),
     )
     return {
-        "mios": sm_id == sm_usuario if sm_usuario else false(),
+        # The user's customers and line (his GBP vendedor), plus the chats last handed off to him (W4).
+        "mios": or_(
+            sm_id == sm_usuario if sm_usuario else false(),
+            derivado_a(usuario_id) if usuario_id is not None else false(),
+        ),
         "sin_responder": sin_responder,
         "por_vincular": estado == "pendiente",
         "internos": estado == "interno",
@@ -192,24 +219,26 @@ def listar_chats(
     ahora: Optional[datetime] = None,
 ) -> Tuple[List[ChatBandeja], int, Dict[str, Optional[int]], List[Linea]]:
     """One page of the inbox, newest message first, its total, the count of every filter on the line (`mios` is
-    None when the user is no GBP vendedor) and the active lines."""
+    None when the user is no GBP vendedor and never handed a chat off) and the active lines."""
     ahora = ahora or datetime.now(timezone.utc)
     estado, _, _, _ = columnas_estado()
     sm_id, _ = _vendedor_sql()
     sm_usuario = lector.sm_id
-    condiciones = _condiciones(estado, sm_id, sm_usuario, ahora)
+    condiciones = _condiciones(estado, sm_id, sm_usuario, ahora, lector.usuario_id)
     desde = desde_chats(con_ultimo=False)  # counting needs no last message
 
     en_linea = [visible(lector, ahora)] + ([P.id == phone_id] if phone_id else [])
+    # Every filter, plus "míos" that wait for an answer (Inicio's "Mis pendientes"; not a filter of its own).
+    contados = {**condiciones, "mios_sin_responder": and_(condiciones["mios"], condiciones["sin_responder"])}
     conteos_row = db.execute(
-        desde(select(func.count(C.id), *(func.sum(case((c, 1), else_=0)) for c in condiciones.values()))).where(
-            *en_linea
-        )
+        desde(select(func.count(C.id), *(func.sum(case((c, 1), else_=0)) for c in contados.values()))).where(*en_linea)
     ).one()
     conteos: Dict[str, Optional[int]] = {"todos": conteos_row[0]}
-    conteos.update({k: int(v or 0) for k, v in zip(condiciones, conteos_row[1:])})
-    if not sm_usuario:
-        conteos["mios"] = None
+    conteos.update({k: int(v or 0) for k, v in zip(contados, conteos_row[1:])})
+    # "Míos" is no filter for a user with no GBP vendedor who never handed a chat off; one who did keeps it on every
+    # line (0 where none of his are), so it does not vanish when he switches lines.
+    if not sm_usuario and not _derivo_alguna(db, lector.usuario_id):
+        conteos["mios"] = conteos["mios_sin_responder"] = None
 
     filtros = list(en_linea)
     if filtro:

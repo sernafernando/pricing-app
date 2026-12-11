@@ -49,11 +49,14 @@ class ChatOut(BaseModel):
 
 
 class ConteosOut(BaseModel):
-    """Chats per filter on the chosen line. `mios` is None when the user is no GBP vendedor."""
+    """Chats per filter on the chosen line. `mios` is None when the user is no GBP vendedor and never handed a chat
+    off (W4); otherwise it counts, on this line, his GBP vendedor's chats plus the chats last handed off to him."""
 
     todos: int
     mios: Optional[int] = None
     sin_responder: int
+    # "Míos" that are also "sin responder" (Inicio's "Mis pendientes"); None exactly when `mios` is.
+    mios_sin_responder: Optional[int] = None
     por_vincular: int
     internos: int
 
@@ -134,6 +137,22 @@ class MensajesOut(BaseModel):
     hay_mas: bool
 
 
+class DerivacionOut(BaseModel):
+    """A chat's hand-off to a seller's own WhatsApp (W4): to whom and when."""
+
+    vendedor: str
+    usuario_id: int
+    fecha: datetime
+    incierta: bool = False  # its text may not have gone out: WhatsApp did not confirm the send
+
+
+class DerivarEstadoOut(BaseModel):
+    """Whether the user may hand this chat off now; `motivo` says why not (database only, WAHA is not asked)."""
+
+    puede: bool = False
+    motivo: Optional[str] = None
+
+
 class ChatDetalleOut(BaseModel):
     """One chat, the linked customer's effective contacts and vendedor, and the customer's other chats (same
     customer on any line, or the same number on another line)."""
@@ -149,6 +168,9 @@ class ChatDetalleOut(BaseModel):
     # `puede_marcar_familiar`: the user owns this chat's line (a line without an owner has no one to mark).
     familiar: bool = False
     puede_marcar_familiar: bool = False
+    # W4: "Pasar a mi WhatsApp" (whether the user may, and why not) and the chat's latest hand-off.
+    derivar: DerivarEstadoOut = DerivarEstadoOut()
+    derivacion: Optional[DerivacionOut] = None
 
 
 MAX_CLIENTES_CHATS = 5000  # customers asked at once: a long period of the Clientes ranking
@@ -235,3 +257,23 @@ class EnvioIn(BaseModel):
         if not texto.strip():
             raise ValueError("El mensaje está vacío")
         return texto
+
+
+class DerivarIn(BaseModel):
+    """Hand the chat off to the user's own WhatsApp (W4). `client_id`: as in a send, one per hand-off."""
+
+    client_id: str = Field(..., min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    confirmar_cliente_ajeno: bool = False
+
+
+class DerivarOut(BaseModel):
+    """The hand-off and the message the customer got (None while its copy is not stored: the reconcile brings it)."""
+
+    derivacion: Optional[DerivacionOut] = None
+    mensaje: Optional[MensajeOut] = None
+
+
+class VistaPreviaOut(BaseModel):
+    """The exact text a hand-off sends now."""
+
+    texto: str
