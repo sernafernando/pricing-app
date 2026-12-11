@@ -265,13 +265,17 @@ describe('ClientePanel', () => {
     expect(onCambio).not.toHaveBeenCalled();
   });
 
-  it("shows the products the chat mentions only with productos.ver, linked or not, also in the phone sheet", async () => {
+  it("shows the products the chat mentions to whoever reads the chat, without productos.ver, linked or not, also in the phone sheet", async () => {
+    // Owner 2026-12-11: sellers need no product permission; only the Tienda link needs productos.ver_tienda.
+    perms.granted = [];
     panel(VINCULADO);
-    expect(screen.queryByRole('region', { name: 'Productos mencionados' })).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith('/whatsapp/chats/1/productos');
+    const sinTienda = await screen.findByRole('region', { name: 'Productos mencionados' });
+    expect(api.get).toHaveBeenCalledWith('/whatsapp/chats/1/productos');
+    expect(within(sinTienda).getByText('ROUTER ARCHER AX55')).toBeInTheDocument();
+    expect(within(sinTienda).queryByRole('link')).not.toBeInTheDocument();
     cleanup();
 
-    perms.granted = ['productos.ver', 'productos.ver_tienda'];
+    perms.granted = ['productos.ver_tienda'];
     panel(SIN_VINCULAR);
     const seccion = await screen.findByRole('region', { name: 'Productos mencionados' });
     expect(within(seccion).getByRole('link', { name: 'ROUTER ARCHER AX55' })).toHaveAttribute('href', '/tienda?search=ARCHER-AX55');

@@ -370,8 +370,9 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     </p>
   );
   const otros = <OtrosChats chats={detalle.otros_chats} onElegir={onElegir} />;
-  // Our products the chat names (WhatsApp <-> producto), with the product permission.
-  const productos = tienePermiso('productos.ver') && <ProductosMencionados chatId={chat.chat_id} ahora={ahora} version={chat.ultimo_mensaje} />;
+  // Our products the chat names (WhatsApp <-> producto): whoever reads the chat sees them, no product permission needed
+  // (owner 2026-12-11); the backend answers them with the chat's own visibility and never a cost.
+  const productos = <ProductosMencionados chatId={chat.chat_id} ahora={ahora} version={chat.ultimo_mensaje} />;
   const cerrar = (
     <button type="button" className={styles.panelCerrar} aria-label="Cerrar panel del cliente" onClick={onCerrar}>
       <X size={18} aria-hidden="true" />
