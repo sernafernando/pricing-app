@@ -27,7 +27,7 @@ class PersonaEvento(BaseModel):
     nombre: Optional[str] = None
 
 
-class PersonaOdoo(BaseModel):
+class PersonaCalendario(BaseModel):
     """A Pricing user the calendar may invite (one with a live Odoo twin): no email, no key, no Odoo ids."""
 
     usuario_id: int
