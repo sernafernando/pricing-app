@@ -159,9 +159,14 @@ class VentaFueraOperacion(Base):
     carga_id = Column(Integer, ForeignKey("ventas_fuera_pdf_cargas.id"), nullable=True, index=True)
     origen = Column(String(10), nullable=False, default="pdf", server_default="pdf")
     ct_transaction = Column(BigInteger, nullable=True)
+    # A label, never part of the document's identity (incident 11/12: the same invoices under two labels counted
+    # twice). The identity is (tipo, letra, punto_venta, numero); one operation per origin holds it.
     empresa = Column(String(200), nullable=False)
     # As printed on the document (GBP cuts it to 12 characters, e.g. "Carla Ejempl").
     vendedor = Column(String(100), nullable=False)
+    # GBP's seller (`tb_salesman.sm_id`) of a GBP operation; NULL on PDF ones. Métricas and the list group sellers by
+    # it (`ventas_fuera_gbp.vendedores`), so a PDF's cut name and GBP's full one are one seller.
+    sm_id = Column(Integer, nullable=True, index=True)
     cliente = Column(String(255), nullable=False)
     cliente_codigo = Column(String(50), nullable=True)
     tipo = Column(String(2), nullable=False)
@@ -190,7 +195,9 @@ class VentaFueraOperacion(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("empresa", "tipo", "letra", "punto_venta", "numero", name="uq_ventas_fuera_operaciones_doc"),
+        # Migration 20270125_ventas_fuera_doc_identidad: no empresa in the key; a PDF control operation and the GBP one
+        # of the same document coexist (owner: PDFs are a control source).
+        UniqueConstraint("origen", "tipo", "letra", "punto_venta", "numero", name="uq_ventas_fuera_operaciones_doc"),
         Index("ix_ventas_fuera_operaciones_empresa_fecha", "empresa", "fecha"),
         Index(
             "uq_ventas_fuera_operaciones_ct",
@@ -262,6 +269,9 @@ class VentaFueraLineaOverride(Base):
     __tablename__ = "ventas_fuera_linea_overrides"
 
     id = Column(Integer, primary_key=True)
+    # The operation of the document the fix belongs to: 'pdf' or 'gbp' (migration 20270125_ventas_fuera_doc_identidad).
+    # The live load carries a PDF line's fix to its GBP line by re-keying it ('gbp', the GBP empresa and renglon).
+    origen = Column(String(10), nullable=False, default="pdf", server_default="pdf")
     empresa = Column(String(200), nullable=False)
     tipo = Column(String(2), nullable=False)
     letra = Column(String(1), nullable=False)
@@ -287,7 +297,14 @@ class VentaFueraLineaOverride(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "empresa", "tipo", "letra", "punto_venta", "numero", "renglon", name="uq_ventas_fuera_linea_overrides_linea"
+            "origen",
+            "empresa",
+            "tipo",
+            "letra",
+            "punto_venta",
+            "numero",
+            "renglon",
+            name="uq_ventas_fuera_linea_overrides_linea",
         ),
     )
 

@@ -31,12 +31,17 @@ from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa:
     fuera_engine,
 )
 from tests.services.ml_daily_metrics.test_board_fuera_clientes_postgres import mirror_tables  # noqa: F401 -- fixture
-from tests.services.ml_daily_metrics.test_board_fuera_vendedores_postgres import DOS, UNO, _seed
+from tests.services.ml_daily_metrics.test_board_fuera_vendedores_postgres import DOS, _seed
 
 pytestmark = pytest.mark.postgres
 
 TODOS = "ventas_fuera.ver_todos_vendedores"
 SIN_LINK = "Tu usuario no tiene un vendedor de GBP vinculado (Admin > Usuarios)"
+
+
+# Incident 11/12 A4: a row shows its seller by the GBP salesman's name (the stored PDF name is the start of it); the
+# seller scope still matches the stored name.
+UNO_GBP, DOS_GBP = "Vendedor Uno Ejemplo", "Vendedor Dos Ejemplo"
 
 
 def _salesmen(db, *nombres: tuple[int, str]) -> None:
@@ -71,9 +76,9 @@ def test_a_linked_seller_sees_only_their_own_sales_everywhere(conn, db, monkeypa
     otro = _get(c, f"{URL}/vendedores", canal="fuera", vendedores=DOS)
     export = c.get(f"{URL}/export", params={"canal": "fuera", "group_by": "product"})
 
-    assert board["facets"]["vendedores"] == [UNO]
-    assert set(board["facets"]["vendedor_documentos"]) == {UNO}
-    assert _nombres(resumen) == {UNO} and resumen["total"]["operaciones"] == 2
+    assert board["facets"]["vendedores"] == [UNO_GBP]
+    assert set(board["facets"]["vendedor_documentos"]) == {UNO_GBP}
+    assert _nombres(resumen) == {UNO_GBP} and resumen["total"]["operaciones"] == 2
     assert otro["rows"] == [] and otro["total"]["operaciones"] == 0
     assert export.status_code == 200, export.text
     assert DOS not in export.text
@@ -105,7 +110,7 @@ def test_the_clients_view_follows_the_same_scope(conn, db, monkeypatch):
     rows = resp.json()["rows"]
     # Vendedor Dos sold to customers 100 and 200; Vendedor Uno's sales to 100 are not counted.
     assert {row["nombre"] for row in rows} == {"CLIENTE A", "CLIENTE B"}
-    assert {v for row in rows for v in row["vendedores"]} == {DOS}
+    assert {v for row in rows for v in row["vendedores"]} == {DOS_GBP}
 
 
 @pytest.mark.parametrize("endpoint", [URL, f"{URL}/vendedores", f"{URL}/export"])
@@ -129,7 +134,7 @@ def test_the_ml_channel_and_the_see_all_permission_are_not_scoped(conn, db, monk
     _salesmen(db, (1, "Vendedor Uno Ejemplo"), (2, "Vendedor Dos Ejemplo"))
     assert _vendedor(conn, monkeypatch, None).get(URL, params={"canal": "ml"}).status_code == 200
     todos = _get(_vendedor(conn, monkeypatch, 1, PERMISOS), f"{URL}/vendedores", canal="fuera")
-    assert _nombres(todos) == {UNO, DOS}
+    assert _nombres(todos) == {UNO_GBP, DOS_GBP}
 
 
 def _llamadas_de_cualquiera(monkeypatch) -> None:

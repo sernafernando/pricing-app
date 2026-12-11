@@ -37,7 +37,7 @@ from app.models.tienda_nube_order import TiendaNubeOrder
 from app.models.tn_order import TnOrder
 from app.models.transporte import Transporte
 from app.models.usuario import Usuario
-from app.models.venta_fuera_pdf import VentaFueraOperacion
+from app.models.venta_fuera_pdf import VentaFueraGbpRespaldo, VentaFueraOperacion
 from app.services.ventas_fuera_pdf import tn_envio
 from app.services.ventas_fuera_pdf.tn_envio import CostoEnvio, costos_envio
 from tests.conftest import _patch_pg_types_for_sqlite, _restore_pristine_pg_types
@@ -47,6 +47,8 @@ pytestmark = pytest.mark.postgres
 
 TABLAS = [
     VentaFueraOperacion.__table__,
+    # The metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+    VentaFueraGbpRespaldo.__table__,
     CommercialTransaction.__table__,
     TiendaNubeOrder.__table__,
     TnOrder.__table__,
