@@ -406,3 +406,14 @@ describe('SubirPdfModal: empresa guard (incident 11/12 B2)', () => {
     expect(api.post.mock.calls[2][1].get('empresa')).toBe('EMPRESA NORTE SRL');
   });
 });
+
+describe('SubirPdfModal: Control GBP of the upload (incident 11/12 B1)', () => {
+  it('shows the control of the stored upload (`carga_id`) after a successful import', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await hastaResultado(user);
+
+    expect(await screen.findByRole('region', { name: 'Control GBP de la carga' })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith(`/ventas-fuera-pdf/cargas/${CARGA.carga_id}/control`);
+  });
+});

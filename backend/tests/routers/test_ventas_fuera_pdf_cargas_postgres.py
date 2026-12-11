@@ -33,6 +33,7 @@ from app.models.vendedor_excluido import VendedorExcluido
 from app.models.tb_item import TBItem
 from app.models.tipo_cambio import TipoCambio
 from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
     VentaFueraCodigoMapeo,
     VentaFueraLineaOverride,
     VentaFueraOperacion,
@@ -71,6 +72,8 @@ def engine() -> Iterator[Engine]:
     tablas = [
         VentaFueraPdfCarga.__table__,
         VentaFueraOperacion.__table__,
+        # The metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+        VentaFueraGbpRespaldo.__table__,
         VentaFueraOperacionLinea.__table__,
         VentaFueraPdfAlcance.__table__,
         VentaFueraPdfResumenDocumento.__table__,
@@ -641,3 +644,25 @@ class TestEmpresaGuard:
         body = _preview(_client(engine, {SUBIR})).json()
         assert body["aviso_empresa"] is None
         assert _subir(_client(engine, {SUBIR})).status_code == 200
+
+    def test_an_empresa_never_loaded_needs_the_confirmation_too(self, engine: Engine) -> None:
+        """GGA: the header names an empresa no stored operation ever had (others exist): confirm it, the empresa most
+        operations carry by default."""
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO ventas_fuera_operaciones (empresa, vendedor, cliente, tipo, letra, punto_venta, numero,"
+                    " fecha, importe, saldo, total_lineas, recargo_financiero) VALUES ('EMPRESA SUR SA', 'Otro',"
+                    " 'Cliente', 'Fc', 'Z', 99, 1, '2025-03-02', 1, 0, 1, 0)"
+                )
+            )
+        client = _client(engine, {SUBIR})
+
+        body = _preview(client).json()
+        pedido = _subir(client)
+
+        aviso = "Este PDF dice GRUPO GAUSS SRL, una empresa que nunca se cargó: confirmá con qué empresa se guarda"
+        assert (body["empresa_existente"], body["aviso_empresa"]) == ("EMPRESA SUR SA", aviso)
+        assert pedido.status_code == 409, pedido.text
+        assert pedido.json()["detail"]["opciones"] == ["EMPRESA SUR SA", "GRUPO GAUSS SRL"]
+        assert client.post(URL, files=_files(), data={"empresa": "GRUPO GAUSS SRL"}).status_code == 200

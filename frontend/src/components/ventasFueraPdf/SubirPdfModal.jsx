@@ -292,7 +292,7 @@ function Resultado({ carga }) {
       )}
 
       <ControlResumen carga={carga} />
-      {carga.id && <ControlGbp cargaId={carga.id} />}
+      {carga.carga_id && <ControlGbp cargaId={carga.carga_id} />}
 
       {carga.avisos?.length > 0 && (
         <ul className={styles.avisos} aria-label="Avisos de la carga">
