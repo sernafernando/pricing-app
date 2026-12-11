@@ -5,6 +5,7 @@ import useIsPhone from '../../hooks/useIsPhone';
 import ClientePanel from './ClientePanel';
 import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
+import PasarAMiWhatsapp, { BannerDerivacion } from './Derivar';
 import OrganizarChat from './OrganizarChat';
 import Redactor from './Redactor';
 import { ESTADOS, claveDia, dia, hora, iniciales, motivo, telefono, titulo } from './formato';
@@ -126,6 +127,16 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
     onCambio();
   };
 
+  // A hand-off (W5): the banner now, its message at the end of the thread when stored, then the list again.
+  const derivado = ({ derivacion, mensaje }) => {
+    setDetalle((actual) => (actual ? { ...actual, derivacion } : actual));
+    if (mensaje) {
+      ancla.current = null;
+      setMensajes((actuales) => [...actuales.filter((x) => x.id !== mensaje.id), mensaje]);
+    }
+    onCambio();
+  };
+
   const anteriores = () => {
     setCargando(true);
     api
@@ -205,6 +216,14 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
                     </span>
                   </div>
                 </div>
+                <PasarAMiWhatsapp
+                  chatId={chatId}
+                  linea={chat.linea}
+                  derivar={detalle.derivar}
+                  esTelefono={esTelefono}
+                  onDerivado={derivado}
+                  onIncierto={recargar}
+                />
                 {!esTelefono && (
                   <button
                     type="button"
@@ -221,6 +240,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
             )}
           </header>
         )}
+        {chat && <BannerDerivacion derivacion={detalle.derivacion} ahora={ahora} />}
         {/* My folder and the flags of this chat (owner L6-L7), when folders are available. */}
         {chat && organizacion && (
           <OrganizarChat

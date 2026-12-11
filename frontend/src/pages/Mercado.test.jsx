@@ -384,3 +384,32 @@ describe('Mercado: what we sell and what we do not (use (a))', () => {
     expect(screen.queryByRole('checkbox', { name: 'Solo los que no vendemos' })).not.toBeInTheDocument();
   });
 });
+
+describe('Mercado: Por producto | Por categoría (PR6)', () => {
+  it('opens on the product search and switches to the category one, keeping the product results', async () => {
+    nubimetricsAPI.mercado.mockResolvedValue({ data: MERCADO_HEX_S });
+    const user = userEvent.setup();
+    mostrar();
+    expect(screen.getByRole('tab', { name: 'Por producto' })).toHaveAttribute('aria-selected', 'true');
+    await buscar(user);
+    await screen.findByRole('table', { name: 'Resumen por modelo' });
+
+    await user.click(screen.getByRole('tab', { name: 'Por categoría' }));
+    expect(screen.getByRole('search', { name: 'Buscar categorías' })).toBeInTheDocument();
+    expect(screen.queryByRole('search', { name: 'Buscar en el mercado' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Por producto' }));
+    expect(screen.getByRole('table', { name: 'Resumen por modelo' })).toBeInTheDocument();
+    expect(nubimetricsAPI.mercado).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens on categories with ?vista=categorias', () => {
+    window.history.pushState({}, '', '/mercado?vista=categorias');
+    try {
+      mostrar();
+      expect(screen.getByRole('tab', { name: 'Por categoría' })).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+});
