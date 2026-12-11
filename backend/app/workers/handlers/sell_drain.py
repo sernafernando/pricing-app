@@ -38,7 +38,8 @@ blocks sell in (`_fan_out_sell_out`); `sell_out.drain` rebuilds them.
 After the sale lines, the same run drains the costo SI queue (`costo_si_dirty`, sell-in-costo-si T2: a sell in, a
 bonus or a purchase link changed), one product per transaction (`costo_si.queue.drenar`); its triggers notify this
 same channel. A costo SI failure is charged to its product and never to the sale lines. Then the ML sales those costo SI
-changes re-cost (`ml_costo_si_dirty`, T3 PR 7), in bounded passes (`_drain_ml_costo_si`). It never calls Mercado Libre
+changes re-cost (`ml_costo_si_dirty`, T3 PR 7), in bounded passes (`_drain_ml_costo_si`); and the stored metrics a dated Costo D
+% change re-costs (`costo_d_dirty`, `_drain_costo_d`), before the ML pass. It never calls Mercado Libre
 (this is the sales worker): costo SI's Full comes from the ML stock and sales the app already stores (`full_ml`).
 Wired like `tp_cost.fill`:
 `channels=("sell_dirty",)` with no `interval`/`run_at_local`, so
@@ -57,6 +58,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db
 from app.services.combos.componentes import CombosNoSincronizados
+from app.services import costo_d_recalculo
 from app.services.costo_si import queue as costo_si_queue
 from app.services.ml_orders_ingestion import recongelar_costo_si
 from app.services.sell import queue
@@ -146,6 +148,7 @@ class SellDrainHandler:
             logger.warning("sell.drain: run charged %s failed line(s)", detail["failed"])
         if not stopped:
             detail.update(_drain_costo_si(ctx))
+            detail.update(_drain_costo_d(ctx))
             detail.update(_drain_ml_costo_si(ctx))
         return JobResult(success=True, detail=detail)
 
@@ -173,6 +176,37 @@ def _drenar_costo_si(ctx: WorkerContext) -> dict:
         "costo_si_cambiados": drenado.cambiados,
         "costo_si_fallidos": len(drenado.fallidos),
     }
+
+
+def _drain_costo_d(ctx: WorkerContext) -> dict:
+    """The stored metrics a dated Costo D % change re-costs (`costo_d_dirty`, `costo_d_recalculo.drenar`). It never
+    fails the job, same as `_drain_costo_si`; an empty queue costs one query."""
+    try:
+        with get_background_db() as db:
+            if db.get_bind().dialect.name != "postgresql":
+                return {}
+            productos, grupos = costo_d_recalculo.hay_pendientes(db), costo_d_recalculo.hay_grupos_pendientes(db)
+        out: dict = {}
+        if productos:
+            drenado = costo_d_recalculo.drenar(get_background_db, ctx.deadline, is_transient=is_transient)
+            out = {"costo_d": drenado.productos, "costo_d_fallidos": len(drenado.fallidos)}
+            with get_background_db() as db:
+                productos = costo_d_recalculo.hay_pendientes(db)
+        # the offset groups after their products: their Tienda Nube sales must carry the new cost first
+        if grupos and not productos:
+            grupos_drenados = costo_d_recalculo.drenar_grupos(
+                get_background_db, ctx.deadline, is_transient=is_transient
+            )
+            out.update(
+                {"costo_d_grupos": grupos_drenados.productos, "costo_d_grupos_fallidos": len(grupos_drenados.fallidos)}
+            )
+    except Exception as exc:  # the queues keep their rows; the next wake retries them
+        if is_transient(exc):
+            logger.warning("sell.drain: Costo D re-cost stopped by a transient error: %s", exc)
+        else:
+            logger.exception("sell.drain: Costo D re-cost failed")
+        return {"costo_d_error": f"{type(exc).__name__}: {exc}"}
+    return out
 
 
 def _drain_ml_costo_si(ctx: WorkerContext) -> dict:

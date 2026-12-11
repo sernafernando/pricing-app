@@ -27,6 +27,7 @@ from app.models.producto import ProductoERP
 from app.models.tb_item import TBItem
 from app.models.tipo_cambio import TipoCambio
 from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
     VentaFueraCodigoMapeo,
     VentaFueraLineaOverride,
     VentaFueraOperacion,
@@ -46,6 +47,8 @@ EMPRESA = "GRUPO GAUSS SRL"
 TABLAS = [
     VentaFueraPdfCarga.__table__,
     VentaFueraOperacion.__table__,
+    # The metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+    VentaFueraGbpRespaldo.__table__,
     VentaFueraOperacionLinea.__table__,
     VentaFueraPdfAlcance.__table__,
     VentaFueraPdfResumenDocumento.__table__,
@@ -538,9 +541,22 @@ def _gbp(db: Session, doc, numero=None) -> int:
     return op.id
 
 
-def test_an_upload_never_replaces_nor_duplicates_a_live_gbp_operation(db: Session, detallada) -> None:
-    """Live-GBP slice 3 (owner L0212-gbp-9 d, "queda para control"): a GBP operation in the PDF's scope stays as it is,
-    and the PDF's copy of a document GBP already holds is not created."""
+def _marcador(db: Session, desde: date) -> None:
+    """The backup `--aplicar` writes with the GBP load: applied, not restored, it switches metrics to GBP from `desde`."""
+    db.execute(
+        text(
+            "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at)"
+            " VALUES (:d, '2099-12-31', '{}', now())"
+        ),
+        {"d": desde},
+    )
+    db.flush()
+
+
+def test_before_aplicar_an_upload_never_replaces_nor_duplicates_a_gbp_operation(db: Session, detallada) -> None:
+    """Live-GBP slice 3 (owner L0212-gbp-9 d, "queda para control"): a GBP operation in the PDF's scope stays as it is.
+    Before `--aplicar` switches metrics (no marker) every operation counts, so the PDF's copy of a document GBP already
+    holds is not stored (it would count twice), whatever empresa label holds it (incident 11/12 A2)."""
     primero = detallada.documentos[0]
     tomado, aparte = _gbp(db, primero), _gbp(db, primero, numero=99999999)
 
@@ -551,40 +567,32 @@ def test_an_upload_never_replaces_nor_duplicates_a_live_gbp_operation(db: Sessio
     pdf = [op for op in _ops(db) if op.origen == "pdf"]
     assert len(pdf) == len(detallada.documentos) - 1
     assert primero.clave not in {(op.tipo, op.letra, op.punto_venta, op.numero) for op in pdf}
-    assert any("GBP" in aviso for aviso in resultado.avisos)
+    assert any("ya están cargados desde GBP" in aviso for aviso in resultado.avisos)
+    # GGA: "N nuevos" counts only the documents actually stored, never the ones GBP already holds.
+    assert resultado.reemplazo["nuevos"] == len(detallada.documentos) - 1
 
 
-def test_once_gbp_loads_live_the_pdf_only_controls_the_live_dates(
-    db: Session, detallada, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """GGA 1 (owner L0212-gbp-9 d, the PDF "queda para control"): once GBP loads live, an upload neither creates nor
-    replaces operations dated from `VIVO_DESDE` on (no TN or ML document comes back through the PDF)."""
-    from app.services.ventas_fuera_pdf import carga
-
-    monkeypatch.setattr(carga, "VIVO_DESDE", min(doc.fecha for doc in detallada.documentos))
+def test_after_aplicar_every_pdf_document_is_stored_as_control(db: Session, detallada) -> None:
+    """Incident 11/12 (owner: "PDFs are a CONTROL source: don't delete them"): once `--aplicar` switched metrics to GBP
+    from D, an upload stores every document (re-uploading replaces its own previous copy, never a GBP operation); from
+    D on they are a control only, and the result says GBP is the source for them."""
+    _marcador(db, min(doc.fecha for doc in detallada.documentos))
     _cargar(db, detallada)
-    antes = sorted((op.id, op.numero) for op in _ops(db))
-    _gbp(db, detallada.documentos[0], numero=99999999)
+    gbp = _gbp(db, detallada.documentos[0], numero=99999999)
 
     resultado = _cargar(db, detallada)
 
-    assert sorted((op.id, op.numero) for op in _ops(db) if op.origen == "pdf") == antes
-    assert any(f"{len(detallada.documentos)} documento(s) del PDF" in aviso for aviso in resultado.avisos)
-    # GGA: the upload record counts only what it stored, so a later upload is not told it was replaced.
-    assert (
-        db.get(VentaFueraPdfCarga, resultado.carga_id).documentos,
-        db.get(VentaFueraPdfCarga, resultado.carga_id).lineas,
-    ) == (0, 0)
+    assert len([op for op in _ops(db) if op.origen == "pdf"]) == len(detallada.documentos)
+    assert [op.id for op in _ops(db) if op.origen == "gbp"] == [gbp]
+    assert any(f"{len(detallada.documentos)} documento(s) del PDF se toman de GBP" in a for a in resultado.avisos)
 
 
 def test_a_pdf_of_a_company_gbp_does_not_load_live_still_loads(
     db: Session, detallada, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """GGA: only the company GBP loads live turns its PDF into control; another company's PDF loads as always."""
-    from app.services.ventas_fuera_pdf import carga
-
-    monkeypatch.setattr(carga, "VIVO_DESDE", min(doc.fecha for doc in detallada.documentos))
-    monkeypatch.setattr(carga, "EMPRESA_GBP", "OTRA EMPRESA SA")
+    """GGA: a GBP operation of another document leaves the PDF's documents alone: before `--aplicar` they all load as
+    always. (Premise changed by incident 11/12: the switch is no longer per company nor per date, it is the marker
+    `--aplicar` writes; see `test_after_aplicar_every_pdf_document_is_stored_as_control`.)"""
     _gbp(db, detallada.documentos[0], numero=99999999)
 
     resultado = _cargar(db, detallada)

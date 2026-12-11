@@ -28,6 +28,7 @@ const linea = (overrides) => ({
 export const OPERACION_MIXTA = {
   id: 501,
   fecha: '2026-11-12',
+  costo_d_factor: 1.065, // the Costo D % in force on its date, as the list sends it
   empresa: 'Empresa Demo SA',
   vendedor: 'Vendedor Uno',
   cliente: 'Cliente Ejemplo SRL',

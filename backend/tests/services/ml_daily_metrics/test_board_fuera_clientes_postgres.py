@@ -52,6 +52,8 @@ pytestmark = pytest.mark.postgres
 CLIENTES = f"{URL}/clientes"
 COMPRAS = f"{URL}/clientes/compras"
 UNO, DOS = "Vendedor Uno", "Vendedor Dos"
+# Incident 11/12 A4: shown by the GBP salesman's name (the stored PDF name is the start of it).
+UNO_GBP = "Vendedor Uno Ejemplo"
 SEPTIEMBRE = {"canal": "fuera", "date_from": "2026-09-01", "date_to": "2026-09-30"}  # previous period: Aug 2-31
 
 
@@ -335,12 +337,16 @@ class TestClientes:
                 assert "costo" not in row and "total_gauss" not in row and "markup_pct" not in row
             # The row's purchases (its detail) follow the same scope.
             compras = _get(uno, COMPRAS, cliente="c:200", marcas="MarcaDos", **SEPTIEMBRE)["compras"]
-            assert [(c["fecha"], c["vendedor"]) for c in compras] == [("2026-09-05", UNO)]
+            assert [(c["fecha"], c["vendedor"]) for c in compras] == [("2026-09-05", UNO_GBP)]
             return _by_code(body)
 
         rows = ranking()
         assert set(rows) == {"200"}
-        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"], rows["200"]["vendedores"]) == (1, 2000.0, [UNO])
+        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"], rows["200"]["vendedores"]) == (
+            1,
+            2000.0,
+            [UNO_GBP],
+        )
         # A user with NO PM brands (an empty `marcas_pm` scope) sees the same ranking.
         monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [])
         assert ranking() == rows
@@ -368,10 +374,14 @@ class TestClientes:
 
         rows = _by_code(_get(uno, CLIENTES, marcas="MarcaDos", **SEPTIEMBRE))
         assert set(rows) == {"200"}
-        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"], rows["200"]["vendedores"]) == (1, 2000.0, [UNO])
+        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"], rows["200"]["vendedores"]) == (
+            1,
+            2000.0,
+            [UNO_GBP],
+        )
         assert rows["200"]["top_marcas"] == ["MarcaDos"]
         compras = _get(uno, COMPRAS, cliente="c:200", marcas="MarcaDos", **SEPTIEMBRE)["compras"]
-        assert [(c["fecha"], c["vendedor"]) for c in compras] == [("2026-09-05", UNO)]
+        assert [(c["fecha"], c["vendedor"]) for c in compras] == [("2026-09-05", UNO_GBP)]
 
     def test_fuera_permission_and_canal(self, conn, db, monkeypatch, client):
         _seed(db)

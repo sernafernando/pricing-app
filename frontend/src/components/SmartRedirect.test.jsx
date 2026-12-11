@@ -45,7 +45,7 @@ function renderAt() {
         <Route path="/dashboard-tienda-nube" element={<Donde />} />
         <Route path="/rma" element={<Donde />} />
         <Route path="/admin" element={<Donde />} />
-        <Route path="/cumpleanos" element={<Donde />} />
+        <Route path="/calendario" element={<Donde />} />
       </Routes>
     </MemoryRouter>
   );
@@ -116,9 +116,9 @@ describe('SmartRedirect — chosen home page (ODD menu-personal S3)', () => {
 
   it('lands on a chosen home any logged-in user may open', () => {
     permisos = new Set(['productos.ver']);
-    menu.inicio = '/cumpleanos';
+    menu.inicio = '/calendario';
     renderAt();
-    expect(screen.getByText('EN /cumpleanos')).toBeInTheDocument();
+    expect(screen.getByText('EN /calendario')).toBeInTheDocument();
   });
 
   it('falls back to the first permitted page when the chosen home is no longer permitted', () => {

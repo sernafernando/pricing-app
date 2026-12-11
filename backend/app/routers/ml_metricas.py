@@ -666,7 +666,7 @@ def board_filter(
     ),
     costo: str = Query(
         default="costo_d",
-        description="Costo de las ventas por fuera: costo_d (Precio Costo x 1,065) | costo (Precio Costo)",
+        description="Costo de las ventas por fuera: costo_d (Precio Costo x (1 + Costo D % vigente a la fecha)) | costo (Precio Costo)",
     ),
     empresas: Optional[str] = Query(default=None, description="CSV de empresas de las ventas por fuera"),
     vendedores: Optional[str] = Query(default=None, description="CSV de vendedores de las ventas por fuera"),
@@ -770,8 +770,8 @@ def board_filter_tp(
     f: board.BoardFilter = Depends(board_filter),
     costos_tp: bool = Query(
         default=False,
-        description="Costo TP en las operaciones de la tienda TP-Link (clave tplink): Markup TP y Total TP junto a "
-        "Total Gauss (requiere ml_metricas.ver_ganancia)",
+        description="Costo TP en las operaciones de la tienda TP-Link (clave tplink): el total, el markup y el markup "
+        "c/ SO de esas operaciones usan el costo TP, y Total TP se informa aparte (requiere ml_metricas.ver_ganancia)",
     ),
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
@@ -795,9 +795,6 @@ def board_filter_tp(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=f"Costos TP requiere {_nombres(GANANCIA_CANAL[f.canal])}"
         )
-    if f.sort == "markup_sell":
-        # The markup c/ SO is over the Gauss cost: with "Costos TP" there is no such markup to sort by.
-        raise HTTPException(status_code=422, detail="sort=markup_sell no está disponible con costos_tp=true")
     return replace(f, costos_tp=True, tp_store_ids=_tp_store_ids(db))
 
 

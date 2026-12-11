@@ -118,8 +118,8 @@ describe('BoardTable: sell out c/ SO', () => {
     }
   });
 
-  it('with "Costos TP" shows a dash for the cost and the markup c/ SO', () => {
-    // What the board sends with "Costos TP" on: no Gauss cost basis, so no cost nor markup c/ SO.
+  it('a row without a cost shows a dash for the cost and the markup c/ SO', () => {
+    // A row with no markup population (no known cost): no cost nor markup c/ SO, the sell out still shows.
     renderRow({ ...SELL, costo: null, markup_pct: null });
 
     expect(cell('costo')).toHaveTextContent(/^—$/);
