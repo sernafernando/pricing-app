@@ -2,8 +2,8 @@
 "sin producto" summary by cause, read from the stored lines (their `item_id`, the manual fixes already applied).
 
 Money rules = the Métricas board's (`app.services.ml_daily_metrics.fuera`): a line counts in the cost, Total Gauss
-and markup only when it is ARS and has a cost (precio_costo != 0); cost = Costo D (precio_costo x COSTO_D_FACTOR,
-default) or precio_costo (`costo='costo'`); Total Gauss = precio - cost; markup (%) = Total Gauss / cost x 100; the
+and markup only when it is ARS and has a cost (precio_costo != 0); cost = Costo D (precio_costo x the factor valid at
+the document's date, `app.services.costo_d`, default) or precio_costo (`costo='costo'`); Total Gauss = precio - cost; markup (%) = Total Gauss / cost x 100; the
 sale (`venta`) is the ARS lines' precio (without VAT); credit notes are negative as stored. `markup` is a percentage
 rounded to 2 decimals. Total Gauss and markup are None for a caller without `ventas_fuera.ver_ganancia`. A Tienda
 Nube discount line, payment or coupon (`ventas.es_descuento`; owner 09/12: "no tiene costo técnicamente, lo que hace es bajar el
@@ -40,7 +40,8 @@ from app.models.venta_fuera_pdf import (
     VentaFueraOperacionLinea,
 )
 from app.services.costo_si import so
-from app.services.ml_daily_metrics.fuera import COSTO_D_FACTOR, _vendedores_guardados
+from app.services import costo_d
+from app.services.ml_daily_metrics.fuera import _vendedores_guardados
 from app.services.sell_in_out_ventas import MontosVenta, montos_por_venta, sumar
 from app.services.sell_out.resumen import ventas_esperando_base
 from app.services.ventas_fuera_pdf import envios
@@ -90,8 +91,9 @@ class Listado:
     operaciones: list[dict] = field(default_factory=list)
 
 
-def _factor(costo: str) -> Decimal:
-    return COSTO_D_FACTOR if costo == "costo_d" else Decimal("1")
+def _factor(costo: str, fecha: Any) -> Any:
+    """SQL: the Costo D factor valid at the document's `fecha` (`costo_d`), or 1 on the plain cost."""
+    return costo_d.factor_sql(fecha) if costo == "costo_d" else literal(Decimal("1"))
 
 
 def _num(valor: Any) -> Optional[float]:
@@ -168,7 +170,7 @@ def _agregados(costo: str) -> Any:
     cost = case(
         (descuento, 0),
         (es_envio(LN.c.item_id), LN.c.precio_costo),
-        else_=LN.c.precio_costo * literal(_factor(costo)),
+        else_=LN.c.precio_costo * _factor(costo, OP.c.fecha),
     )
     sin_producto = LN.c.item_id.is_(None)
     return (
@@ -183,6 +185,7 @@ def _agregados(costo: str) -> Any:
             func.sum(case((sin_producto, LN.c.precio), else_=0)).label("sin_producto_venta"),
             func.count().filter(LN.c.override_estado == "revisar").label("revisar_lineas"),
         )
+        .select_from(LN.join(OP, OP.c.id == LN.c.operacion_id))
         .group_by(LN.c.operacion_id)
         .subquery("vpf_agregados")
     )
@@ -275,6 +278,8 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
             {
                 "id": fila["id"],
                 "fecha": fila["fecha"],
+                # Costo D valid at the document's date, for the manual cost window (ModalEditarCosto).
+                "costo_d_factor": float(detalle.factores.factor(fila["fecha"])),
                 "empresa": fila["empresa"],
                 "vendedor": fila["vendedor"],
                 "cliente": fila["cliente"],
@@ -361,6 +366,8 @@ class _Detalle:
     overrides: dict[tuple, tuple]
     # The shipping lines' cost source, for the tooltip (`envios.fuentes`): {linea_id: real / estimado / pendiente}.
     fuentes_envio: dict[int, Optional[str]] = field(default_factory=dict)
+    # Costo D by the document's date (app/services/costo_d.py).
+    factores: Optional[costo_d.Factores] = None
 
 
 def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
@@ -406,7 +413,7 @@ def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
             .where(OP.c.id.in_(operacion_ids))
         ).all()
         overrides = {(op_id, o.renglon): (o, nombre) for op_id, o, nombre in filas}
-    return _Detalle(productos, overrides, envios.fuentes(db, lineas))
+    return _Detalle(productos, overrides, envios.fuentes(db, lineas), costo_d.Factores(db))
 
 
 def linea_dict(
@@ -416,7 +423,8 @@ def linea_dict(
     descuento = ln.item_id in DESCUENTOS_SIN_COSTO
     counted = (descuento and ln.moneda == "ARS") or _contado(ln)
     envio = ln.item_id in ENVIOS
-    costo_linea = CERO if descuento else Decimal(ln.precio_costo) * (Decimal("1") if envio else _factor(costo))
+    factor = detalle.factores.factor(ln.operacion.fecha) if costo == "costo_d" and not envio else Decimal("1")
+    costo_linea = CERO if descuento else Decimal(ln.precio_costo) * factor
     tg = Decimal(ln.precio) - costo_linea if counted and ver_ganancia else None
     descripcion, marca, categoria = detalle.productos.get(ln.item_id, (None, None, None))
     override = detalle.overrides.get((ln.operacion_id, ln.renglon))

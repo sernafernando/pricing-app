@@ -19,6 +19,7 @@ from app.services.ml_ventas_desglose.breakdown_service import (
     withholding_kind,
 )
 from app.services.ml_ventas_desglose.tax_treatment import TaxTreatment
+from app.services import costo_d
 
 router = APIRouter()
 
@@ -37,6 +38,7 @@ class PricingConstantsResponse(BaseModel):
     comision_tienda_nube: float
     comision_tienda_nube_tarjeta: Optional[float] = 3.0
     offset_flex: Optional[float] = None
+    costo_d_porcentaje: float = 6.5
     fecha_desde: date
     fecha_hasta: Optional[date]
 
@@ -54,6 +56,8 @@ class PricingConstantsCreate(BaseModel):
     comision_tienda_nube: float = 1.0
     comision_tienda_nube_tarjeta: float = 3.0
     offset_flex: Optional[float] = None
+    # Costo D % (app/services/costo_d.py). Omitted: a new version keeps the open one's, an edit keeps its own.
+    costo_d_porcentaje: Optional[float] = Field(None, ge=0, le=100)
     fecha_desde: date
 
 
@@ -102,6 +106,7 @@ def obtener_pricing_constants_actual(db: Session = Depends(get_db), current_user
         if constants.comision_tienda_nube_tarjeta
         else 3.0,
         "offset_flex": float(constants.offset_flex) if constants.offset_flex else None,
+        "costo_d_porcentaje": float(constants.costo_d_porcentaje),
     }
 
 
@@ -128,6 +133,7 @@ def crear_pricing_constants(
         .all()
     )
 
+    costo_d_previo = next((v.costo_d_porcentaje for v in versiones_vigentes), None)
     for version in versiones_vigentes:
         version.fecha_hasta = data.fecha_desde
 
@@ -145,6 +151,9 @@ def crear_pricing_constants(
         comision_tienda_nube=data.comision_tienda_nube,
         comision_tienda_nube_tarjeta=data.comision_tienda_nube_tarjeta,
         offset_flex=data.offset_flex,
+        costo_d_porcentaje=data.costo_d_porcentaje
+        if data.costo_d_porcentaje is not None
+        else (costo_d_previo if costo_d_previo is not None else costo_d.PORCENTAJE_DEFAULT),
         fecha_desde=data.fecha_desde,
         creado_por=current_user.id,
     )
@@ -194,6 +203,8 @@ def actualizar_pricing_constants(
     constants.comision_tienda_nube = data.comision_tienda_nube
     constants.comision_tienda_nube_tarjeta = data.comision_tienda_nube_tarjeta
     constants.offset_flex = data.offset_flex
+    if data.costo_d_porcentaje is not None:
+        constants.costo_d_porcentaje = data.costo_d_porcentaje
 
     db.commit()
     db.refresh(constants)

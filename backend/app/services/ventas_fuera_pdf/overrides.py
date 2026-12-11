@@ -3,7 +3,7 @@ ModalEditarCosto, stored apart from the replaceable PDF rows (`ventas_fuera_line
 natural key + `renglon`).
 
 - Applying a fix writes the line: `item_id` (origin 'manual') and `precio_costo = costo_unitario x cantidad`: the
-  cost saved (typed x (1 + the optional %), owner L4) is the line's Precio Costo, and Costo D (x COSTO_D_FACTOR)
+  cost saved (typed x (1 + the optional %), owner L4) is the line's Precio Costo, and Costo D (x the factor at the date, `app.services.costo_d`)
   applies on top like on any PDF line. Without a manual cost the line's Precio Costo is the costo SI cost of its
   product (`costo_erp`, sell-in-costo-si T3 PR 9), also after a product is assigned, remembered or the fix removed;
   `precio_costo_pdf` keeps the PDF's only as a reference. T4's trigger on the lines queues the line for offsets and
@@ -72,7 +72,7 @@ class OverrideInvalido(ValueError):
 
 def precio_costo_manual(costo_unitario: Decimal, cantidad: Decimal) -> Decimal:
     """The line's Precio Costo for a manual unit cost: `costo_unitario` x `cantidad` (owner L4: the list adds Costo D
-    x COSTO_D_FACTOR on top)."""
+    x the Costo D factor at the date on top)."""
     return (Decimal(costo_unitario) * Decimal(cantidad)).quantize(CENTAVO, rounding=ROUND_HALF_UP)
 
 

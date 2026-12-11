@@ -15,7 +15,7 @@ Rules (owner, vpf-metricas-canal S2-S12):
 - MLA of a line = `FUERA_MLA`: one pair per product, never an ML publication.
 - DAY = the document's `fecha`; `group_date` = that day's business midnight, so the board's ranges and its business
   day read it like an ML accreditation. `group_key` = the document: the operations KPI counts fuera documents (S12).
-- COST = Costo D (`precio_costo` x `COSTO_D_FACTOR`, default) or `precio_costo` (`costo=costo`); `precio_costo_pp` is
+- COST = Costo D (`precio_costo` x the Costo D factor at the document's date, default) or `precio_costo` (`costo=costo`); `precio_costo_pp` is
   never read. Total Gauss = precio - cost, markup = Total Gauss / cost: monto / costo - 1, no commission nor shipping
   (S2). A line with cost 0 counts in Venta and units, never in Total Gauss nor markup (S8); a non-ARS line counts
   units only (S9). A Tienda Nube discount line, payment or coupon (`ventas.es_descuento`), has no cost, whatever it stores, its
@@ -58,7 +58,8 @@ from app.models.producto import ProductoERP
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.services.ml_daily_metrics.sales import BUSINESS_TZ, NO_PRODUCT, Range, _in_ranges
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE, LARGO_VENDEDOR_IMPRESO, RECARGO_CHEQUE
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR, combo_desglosado, es_descuento, es_envio
+from app.services import costo_d as costo_d_factores
+from app.services.ventas_fuera_pdf.ventas import combo_desglosado, es_descuento, es_envio
 
 CANALES = ("ml", "fuera", "todo")
 COSTOS = ("costo_d", "costo")
@@ -196,11 +197,12 @@ def _group_date(fecha: Any, sqlite: bool) -> Any:
 
 
 def _cost(d: Any, costo: str) -> Any:
-    """A line's cost on the basis `costo`: Costo D (`precio_costo` x `COSTO_D_FACTOR`) or `precio_costo` (S1). A
+    """A line's cost on the basis `costo`: Costo D (`precio_costo` x the factor valid at the document's `fecha`,
+    `app.services.costo_d`) or `precio_costo` (S1). A
     shipping line (`ventas.ENVIOS`) costs the carrier's charge as is, on both bases."""
     if costo != "costo_d":
         return d.c.precio_costo
-    return case((d.c.es_envio, d.c.precio_costo), else_=d.c.precio_costo * _money(COSTO_D_FACTOR))
+    return case((d.c.es_envio, d.c.precio_costo), else_=d.c.precio_costo * costo_d_factores.factor_sql(d.c.fecha))
 
 
 def _counted(d: Any) -> Any:
@@ -496,7 +498,6 @@ def ultimo_pdf(scope: FueraScope) -> Any:
 __all__ = [
     "CANALES",
     "COSTOS",
-    "COSTO_D_FACTOR",
     "FUERA_MLA",
     "CONSUMIDOR_FINAL",
     "NOTA_CREDITO",

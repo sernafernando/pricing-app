@@ -17,7 +17,7 @@ consumptions the GBP sync produced under `fuera` were purged by `20261119_vpf_of
 - `cust_id`, the customer a return is matched with (`costing.resolver_objetivos`): the client code when the
   document has one (it comes from the summary report), else the company and the client name as the detailed report
   prints it. Names are cut at about 21 characters, so two clients may share one; codes are exact;
-- `monto_total`: the line's price without VAT; `costo_total`: Costo D = 'Precio Costo' x 1.065 (owner, L14).
+- `monto_total`: the line's price without VAT; `costo_total`: Costo D = 'Precio Costo' x (1 + Costo D % at the date, `app.services.costo_d`) (owner, L14).
 
 `es_descuento(item_id)` is THE predicate the por fuera readers (Métricas board, operations list, `GET /operaciones`)
 use for a Tienda Nube discount line, payment or coupon (`DESCUENTOS_SIN_COSTO`). Owner 09/12: "El ítem "Descuento pago
@@ -30,7 +30,6 @@ product unit: a -1 discount never subtracts one.
 
 from __future__ import annotations
 
-from decimal import Decimal
 
 from typing import Any
 
@@ -42,12 +41,11 @@ from sqlalchemy.sql.functions import FunctionElement
 
 from app.models.combo_componente import ComboComponente
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea
+from app.services import costo_d
 
 CANAL = "fuera"
-# Costo D: 'Precio Costo' x 1.065 (owner, L14: "Costo D (Precio Costo × 1,065)"). The ONE backend constant
-# (board, list, manual costs, offsets); owner L3: management may switch it to VARIOS later, a one-line change here
-# and in the frontend's `utils/ventasFueraOperaciones.js`.
-COSTO_D_FACTOR = Decimal("1.065")
+# Costo D: 'Precio Costo' x (1 + Costo D %), the % valid at the document's date (owner 11/12: a dated admin constant,
+# `app.services.costo_d`, the one helper for the board, list, manual costs, offsets and sell in / out).
 
 _linea = VentaFueraOperacionLinea.__table__
 _operacion = VentaFueraOperacion.__table__
@@ -148,20 +146,16 @@ COMBO_DESGLOSADO_SQL = """(
 )"""
 
 
-def costo_d(precio_costo):
-    """Costo D of a line total (`precio_costo`), as a SQL expression or a Decimal."""
-    return precio_costo * COSTO_D_FACTOR
+def costo_d_linea(item_id: Any, precio_costo: Any, fecha: Any) -> Any:
+    """SQL: a line's Costo D at the document's `fecha`, except a shipping line (`es_envio`), whose cost is the carrier's
+    charge as is."""
+    return case((es_envio(item_id), precio_costo), else_=precio_costo * costo_d.factor_sql(fecha))
 
 
-def costo_d_linea(item_id: Any, precio_costo: Any) -> Any:
-    """SQL: a line's Costo D, except a shipping line (`es_envio`), whose cost is the carrier's charge as is."""
-    return case((es_envio(item_id), precio_costo), else_=costo_d(precio_costo))
-
-
-# The same in raw SQL, for the offsets row source (`l`: the line).
+# The same in raw SQL, for the offsets row source (`l`: the line, `o`: its operation).
 _COSTO_D_LINEA_SQL = (
     f"CASE WHEN l.item_id IN ({', '.join(str(i) for i in ENVIOS)}) THEN l.precio_costo "
-    f"ELSE l.precio_costo * {COSTO_D_FACTOR} END"
+    f"ELSE l.precio_costo * {costo_d.factor_sql_texto('o.fecha')} END"
 )
 
 
@@ -182,7 +176,7 @@ _ventas = (
         _linea.c.cantidad.label("cantidad"),
         cliente_clave.label("cust_id"),
         _linea.c.precio.label("monto_total"),
-        costo_d_linea(_linea.c.item_id, _linea.c.precio_costo).label("costo_total"),
+        costo_d_linea(_linea.c.item_id, _linea.c.precio_costo, _operacion.c.fecha).label("costo_total"),
     )
     .select_from(_linea.join(_operacion, _operacion.c.id == _linea.c.operacion_id))
     .where(_linea.c.item_id.isnot(None), not_(combo_desglosado(_linea)))

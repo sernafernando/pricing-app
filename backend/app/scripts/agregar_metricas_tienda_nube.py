@@ -31,6 +31,7 @@ from sqlalchemy import text, and_, or_
 from types import SimpleNamespace
 
 from app.core.database import SessionLocal
+from app.services import costo_d
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.costo_si import deriva
 from app.services.ventas_fuera_gbp.lineas import fila_a_escribir, filas_de_lineas
@@ -126,9 +127,9 @@ def obtener_lineas_tienda_nube(db: Session, from_date, to_date, transacciones: O
         tit.it_price as monto_unitario,
         tit.it_price * tit.it_qty as monto_total,
 
-        -- Costo SI en pesos (costo_si.lote), con Costo D (x 1.065) encima
-        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * 1.065 as costo_unitario,
-        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * 1.065 * tit.it_qty
+        -- Costo SI en pesos (costo_si.lote), con Costo D (el % vigente a la fecha, app/services/costo_d.py) encima
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * {costo_d.factor_sql_texto("tct.ct_date")} as costo_unitario,
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * {costo_d.factor_sql_texto("tct.ct_date")} * tit.it_qty
             as costo_total,
 
         -- Moneda del costo SI (owner L18) y cotización del día

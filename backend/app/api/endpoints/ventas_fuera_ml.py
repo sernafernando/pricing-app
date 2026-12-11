@@ -12,6 +12,7 @@ from datetime import datetime
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field
 from app.core.database import get_db
+from app.services import costo_d
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
 from app.api.deps import get_current_user
 from app.services.ml_daily_metrics import visibilidad as vis
@@ -312,9 +313,9 @@ def get_ventas_fuera_ml_query(vendedores_excluidos_str: str, alcance_sql: str = 
             END as plusorminus,
             tct.ct_date,
             tct.bra_id,
-            -- Costo SI en pesos de la fecha de venta (costo_si.lote), con Costo D (x 1.065) encima
+            -- Costo SI en pesos de la fecha de venta (costo_si.lote), con Costo D (el % vigente a la fecha, app/services/costo_d.py) encima
             {costo_si_gbp.costo_unitario_ars("cs", _GBP_ITEM, "tit.comp_id", "tit.ct_transaction")}
-            * 1.065 AS costo_unitario
+            * {costo_d.factor_sql_texto("tct.ct_date")} AS costo_unitario
         FROM tb_item_transactions tit
         LEFT JOIN tb_commercial_transactions tct ON tct.ct_transaction = tit.ct_transaction
         {costo_si_gbp.join("cs", _GBP_ITEM, "tct.ct_date::date")}

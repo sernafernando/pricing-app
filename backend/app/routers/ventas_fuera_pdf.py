@@ -538,6 +538,8 @@ class LineaListadoResponse(SellOutListado):
 class OperacionListadoResponse(SellOutListado):
     id: int
     fecha: date
+    # 1 + the Costo D % valid at `fecha` (app/services/costo_d.py): the manual cost window shows Costo D with it.
+    costo_d_factor: float
     empresa: str
     vendedor: str
     cliente: str
@@ -636,7 +638,7 @@ def listado_operaciones(
 ) -> JSONResponse:
     """The PDF operations list (S2: "like the Ventas ML operations screen"): a page of documents with their lines,
     the totals of every filtered document and the empresa / vendedor options. Money as the Métricas board: Costo D
-    (precio_costo x 1.065) or Costo, Total Gauss and markup only on ARS lines with a cost; credit notes negative.
+    (precio_costo x the Costo D factor at the date) or Costo, Total Gauss and markup only on ARS lines with a cost; credit notes negative.
     Cost, Total Gauss and markup each come null without its permission (`ventas_fuera.ver_costo`, `ver_ganancia`,
     `ver_markup`; S3), and sorting by markup needs `ver_markup`."""
     if desde > hasta:

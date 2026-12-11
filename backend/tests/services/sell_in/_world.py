@@ -52,7 +52,7 @@ from app.models.tipo_cambio import TipoCambio
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.services.sell import queue
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR
+from app.services.costo_d import FACTOR_DEFAULT as COSTO_D_FACTOR
 from tests.services.sell._schema import PDF_TABLES, PUBLICADOS, throwaway_schema
 
 STUBS = [
