@@ -1,10 +1,13 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, Lock, PanelRightOpen, Paperclip, Pencil, Send, Smartphone, User } from 'lucide-react';
+import { ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, Lock, PanelRightOpen, Pencil, Reply, Smartphone, User } from 'lucide-react';
 import api from '../../services/api';
 import useIsPhone from '../../hooks/useIsPhone';
 import ClientePanel from './ClientePanel';
 import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
+import PasarAMiWhatsapp, { BannerDerivacion } from './Derivar';
+import OrganizarChat from './OrganizarChat';
+import Redactor from './Redactor';
 import { ESTADOS, claveDia, dia, hora, iniciales, motivo, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
@@ -18,9 +21,20 @@ function Tilde({ ack }) {
   return <CheckCheck size={14} aria-label={ack >= 3 ? 'Leído' : 'Entregado'} className={`${styles.tilde} ${ack >= 3 ? styles.tildeLeido : ''}`} />;
 }
 
-function Burbuja({ m }) {
+function Burbuja({ m, onCitar }) {
   return (
-    <div className={`${styles.burbuja} ${m.de_mi ? styles.burbujaYo : ''}`}>
+    <div className={`${styles.burbuja} ${m.de_mi ? styles.burbujaYo : ''}`} data-mensaje={m.id}>
+      {onCitar && !m.eliminado && (
+        <button type="button" className={styles.citar} aria-label="Citar este mensaje" onClick={() => onCitar(m)}>
+          <Reply size={14} aria-hidden="true" />
+        </button>
+      )}
+      {/* Owner L4: who wrote it from Pricing; nothing for one sent from the phone (`enviado_por` null). */}
+      {m.de_mi && m.enviado_por?.nombre && (
+        <span className={styles.remitente} data-remitente>
+          {m.enviado_por.nombre}
+        </span>
+      )}
       {m.cita && (
         <div className={styles.cita}>
           <span className={styles.citaQuien}>{m.cita.de_mi == null ? 'Mensaje citado' : m.cita.de_mi ? 'Vos' : 'Cliente'}</span>
@@ -56,10 +70,10 @@ function Burbuja({ m }) {
 
 /**
  * One chat of the WhatsApp inbox (artboard 01, center pane): header, the stored messages oldest first with day rules,
- * quotes, media cards, edited and deleted marks and our ticks, older pages on demand, and the reply box shown disabled
- * until sending from Pricing ships.
+ * quotes, media cards, edited and deleted marks and our ticks, older pages on demand, and the reply box (`Redactor`)
+ * when the user may answer on this line (`puede_responder`), with a quote button on each message.
  */
-export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolver }) {
+export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolver, organizacion = null }) {
   const esTelefono = useIsPhone();
   const [detalle, setDetalle] = useState(null);
   const [panelAbierto, setPanelAbierto] = useState(false);
@@ -68,6 +82,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
   const [hayMas, setHayMas] = useState(false);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(null);
+  const [cita, setCita] = useState(null);
   const hilo = useRef(null);
   const ancla = useRef(null); // the scroll height before prepending older messages
 
@@ -77,6 +92,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
     setError(null);
     setDetalle(null);
     setMensajes([]);
+    setCita(null);
     Promise.all([
       api.get(`/whatsapp/chats/${chatId}`),
       api.get(`/whatsapp/chats/${chatId}/mensajes`, { params: { limit: POR_PAGINA } }),
@@ -111,6 +127,16 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
     onCambio();
   };
 
+  // A hand-off (W5): the banner now, its message at the end of the thread when stored, then the list again.
+  const derivado = ({ derivacion, mensaje }) => {
+    setDetalle((actual) => (actual ? { ...actual, derivacion } : actual));
+    if (mensaje) {
+      ancla.current = null;
+      setMensajes((actuales) => [...actuales.filter((x) => x.id !== mensaje.id), mensaje]);
+    }
+    onCambio();
+  };
+
   const anteriores = () => {
     setCargando(true);
     api
@@ -122,6 +148,28 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
       })
       .catch((e) => setError(motivo(e, 'No se pudieron traer los mensajes anteriores.')))
       .finally(() => setCargando(false));
+  };
+
+  // Our sent message, stored by W1: at the end of the thread (once), then the list again (state, last message).
+  // `null`: accepted (202) but not stored yet; the reconcile brings it, so only the list is asked again.
+  const enviado = (m) => {
+    if (m) {
+      ancla.current = null;
+      setMensajes((actuales) => [...actuales.filter((x) => x.id !== m.id), m]);
+    }
+    onCambio();
+  };
+
+  // A send that timed out may have gone out: the newest page again, so the user sees whether it is there.
+  const releer = () => {
+    api
+      .get(`/whatsapp/chats/${chatId}/mensajes`, { params: { limit: POR_PAGINA } })
+      .then(({ data }) => {
+        ancla.current = null;
+        setMensajes(data.items);
+        setHayMas(data.hay_mas);
+      })
+      .catch((e) => setError(motivo(e, 'No se pudieron traer los mensajes.')));
   };
 
   const botonVolver = esTelefono && (
@@ -142,6 +190,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
   }
   const chat = detalle?.chat;
   const estado = chat && (ESTADOS[chat.estado] || ESTADOS.pendiente);
+  const puedeResponder = detalle?.puede_responder === true;
   return (
     <>
       <section className={styles.conversacion} aria-label="Conversación">
@@ -167,6 +216,14 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
                     </span>
                   </div>
                 </div>
+                <PasarAMiWhatsapp
+                  chatId={chatId}
+                  linea={chat.linea}
+                  derivar={detalle.derivar}
+                  esTelefono={esTelefono}
+                  onDerivado={derivado}
+                  onIncierto={recargar}
+                />
                 {!esTelefono && (
                   <button
                     type="button"
@@ -182,6 +239,18 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
               </>
             )}
           </header>
+        )}
+        {chat && <BannerDerivacion derivacion={detalle.derivacion} ahora={ahora} />}
+        {/* My folder and the flags of this chat (owner L6-L7), when folders are available. */}
+        {chat && organizacion && (
+          <OrganizarChat
+            chatId={chatId}
+            carpetas={organizacion.carpetas}
+            etiquetas={organizacion.etiquetas}
+            onCambio={onCambio}
+            onEtiqueta={organizacion.onEtiqueta}
+            onOrganizar={organizacion.onOrganizar}
+          />
         )}
         {chat && esTelefono && (
           <button type="button" className={styles.barraCliente} aria-haspopup="dialog" aria-controls={panelId} onClick={() => setPanelAbierto(true)}>
@@ -209,7 +278,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
                   <span>{dia(m.ts, ahora)}</span>
                 </div>
               )}
-              <Burbuja m={m} />
+              <Burbuja m={m} onCitar={puedeResponder ? setCita : null} />
             </Fragment>
           ))}
           {error && detalle && (
@@ -218,27 +287,25 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
             </p>
           )}
         </div>
-        <footer className={styles.redactor}>
-          <div className={styles.redactorFila}>
-            <button type="button" className={styles.adjuntar} disabled aria-label="Adjuntar archivo">
-              <Paperclip size={18} aria-hidden="true" />
-            </button>
-            <textarea
-              className={styles.caja}
-              rows={2}
-              disabled
-              aria-label="Responder"
-              placeholder="Escribí una respuesta…"
+        {detalle &&
+          (puedeResponder ? (
+            <Redactor
+              key={chatId}
+              chatId={chatId}
+              cita={cita}
+              esTelefono={esTelefono}
+              vendedorAjeno={detalle.cliente_de_otro_vendedor || null}
+              onQuitarCita={(id) => setCita((actual) => (actual?.id === id ? null : actual))}
+              onEnviado={enviado}
+              onIncierto={releer}
             />
-            <button type="button" className={styles.enviar} disabled aria-label="Enviar">
-              <Send size={18} aria-hidden="true" />
-            </button>
-          </div>
-          <p className={styles.redactorNota}>
-            <Lock size={12} aria-hidden="true" /> Responder desde Pricing se habilita en la próxima entrega. Por ahora la
-            conversación es de solo lectura.
-          </p>
-        </footer>
+          ) : (
+            <footer className={styles.redactor}>
+              <p className={styles.redactorNota}>
+                <Lock size={12} aria-hidden="true" /> No podés responder desde esta línea.
+              </p>
+            </footer>
+          ))}
       </section>
       {esTelefono && panelAbierto && <div className={styles.fondo} aria-hidden="true" onClick={() => setPanelAbierto(false)} />}
       {detalle && (

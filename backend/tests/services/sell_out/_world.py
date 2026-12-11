@@ -18,6 +18,7 @@ from typing import Iterator, List, Optional, Sequence, Tuple
 
 from sqlalchemy import Engine, text
 
+from app.models.tb_salesman import TBSalesman
 from app.models.tactical import Tactical
 from app.models.auditoria import Auditoria
 from app.models.combo_componente import ComboComponente
@@ -69,6 +70,8 @@ TABLES = [
     MlSaleLine.__table__,
     ComboComponente.__table__,  # combo sales count for their components' campaigns
     TBItem.__table__,  # a combo of the PC category is its own product (`combos.pcs`)
+    # The seller a por fuera row shows is its GBP salesman's name (incident 11/12 A4).
+    TBSalesman.__table__,
 ]
 # item_id -> (marca, categoria, subcategoria_id, iva)
 PRODUCTOS = {

@@ -109,6 +109,35 @@
   margin-top: 2px;
 }
 
+/* Use (a): which models we sell, and the filter to keep the ones we do not. */
+.filtroNuestros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm) var(--spacing-lg);
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+.filtroNuestros label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--cf-text-primary);
+  cursor: pointer;
+}
+
+.nuestro {
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--cf-accent-green);
+  text-decoration: none;
+}
+
+a.nuestro:hover {
+  text-decoration: underline;
+}
+
 .subtitulo {
   font-size: var(--font-base);
   font-weight: 600;
@@ -183,4 +212,47 @@
   border-radius: var(--radius-full);
   font-size: var(--font-xs);
   color: var(--cf-text-secondary);
+}
+
+.vistas {
+  display: flex;
+  gap: var(--spacing-md);
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.vista,
+.vistaActiva {
+  padding: var(--spacing-sm) 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--cf-text-secondary);
+  font: inherit;
+  font-size: var(--font-sm);
+  cursor: pointer;
+}
+
+.vistaActiva {
+  color: var(--cf-text-primary);
+  font-weight: 600;
+  border-bottom-color: var(--cf-accent-blue);
+}
+
+.panelProductos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.panelProductos[hidden] {
+  display: none;
+}
+
+/* A search form in its own card, like the header's */
+.tarjeta {
+  composes: header;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
 }

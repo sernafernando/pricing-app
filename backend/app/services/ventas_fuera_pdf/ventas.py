@@ -4,6 +4,9 @@ Owner (S18): "sell in / sell out van a aplicar sobre las operaciones que vayamos
 So these engines read ventas por fuera ONLY from the PDF operations (`ventas_fuera_operacion_lineas` of
 `ventas_fuera_operaciones`), never from the GBP sync (`ventas_fuera_ml_metricas`).
 
+Only the operations that count in metrics are sales here (`vigencia.cuenta_en_metricas`: GBP from `VIVO_DESDE` on, PDF
+before it; a PDF operation of later dates is a control, incident 11/12).
+
 `VentasPdf` exposes each line with the columns the engines read from a synced sale table, so
 `sell_in.costing.VENTAS_FACTURADAS` treats it like one under the channel `fuera` (`venta_ref` = the line id; the
 consumptions the GBP sync produced under `fuera` were purged by `20261119_vpf_offsets_sell_pdf`):
@@ -17,11 +20,12 @@ consumptions the GBP sync produced under `fuera` were purged by `20261119_vpf_of
 - `cust_id`, the customer a return is matched with (`costing.resolver_objetivos`): the client code when the
   document has one (it comes from the summary report), else the company and the client name as the detailed report
   prints it. Names are cut at about 21 characters, so two clients may share one; codes are exact;
-- `monto_total`: the line's price without VAT; `costo_total`: Costo D = 'Precio Costo' x 1.065 (owner, L14).
+- `monto_total`: the line's price without VAT; `costo_total`: Costo D = 'Precio Costo' x (1 + Costo D % at the date, `app.services.costo_d`) (owner, L14).
 
 `es_descuento(item_id)` is THE predicate the por fuera readers (Métricas board, operations list, `GET /operaciones`)
-use for a Tienda Nube payment discount line (`DESCUENTOS_SIN_COSTO`). Owner 09/12: "El ítem "Descuento pago tienda
-nube" es un descuento, no tiene costo técnicamente, lo que hace es bajar el valor de la factura." Such a line has no
+use for a Tienda Nube discount line, payment or coupon (`DESCUENTOS_SIN_COSTO`). Owner 09/12: "El ítem "Descuento pago
+tienda nube" es un descuento, no tiene costo técnicamente, lo que hace es bajar el valor de la factura." and, for the
+coupon, "el descuento es un descuento, no importa lo que diga". Such a line has no
 cost whatever `precio_costo` it stores (a line loaded before #2483 kept the placeholder list cost, NEGATIVE on a -1
 discount), its precio counts in Venta and Total Gauss (like the stored metrics, #2483 decision 2), and it is not a
 product unit: a -1 discount never subtracts one.
@@ -29,7 +33,6 @@ product unit: a -1 discount never subtracts one.
 
 from __future__ import annotations
 
-from decimal import Decimal
 
 from typing import Any
 
@@ -41,26 +44,37 @@ from sqlalchemy.sql.functions import FunctionElement
 
 from app.models.combo_componente import ComboComponente
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea
+from app.services import costo_d
+from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas, cuenta_en_metricas_sql
 
 CANAL = "fuera"
-# Costo D: 'Precio Costo' x 1.065 (owner, L14: "Costo D (Precio Costo × 1,065)"). The ONE backend constant
-# (board, list, manual costs, offsets); owner L3: management may switch it to VARIOS later, a one-line change here
-# and in the frontend's `utils/ventasFueraOperaciones.js`.
-COSTO_D_FACTOR = Decimal("1.065")
 
 _linea = VentaFueraOperacionLinea.__table__
 _operacion = VentaFueraOperacion.__table__
 
 
-# The GBP items of "Descuento pago tienda nube" (prod `tb_item.item_desc`, Servicios cat 67): 2954 code 3551, 3082
-# code 3540 (10.5% VAT) and 4708 code 3551-10. An explicit list on purpose: the owner's rule names the discount only.
-# PENDING OWNER: 2956 / 4709 "Descuento cupon tienda nube", 2953 "Envio tienda nube" and 460 "Gastos de Envio" (also
-# cat 67) keep the stored-cost rule until the owner says they follow it too; add their ids here then.
-DESCUENTOS_SIN_COSTO: tuple[int, ...] = (2954, 3082, 4708)
+# The GBP discount items (prod `tb_item.item_desc`, Servicios cat 67): "Descuento pago tienda nube" 2954 code 3551, 3082
+# code 3540 (10.5% VAT) and 4708 code 3551-10; "Descuento cupon tienda nube" 2956 and 4709 (owner 09/12: "el descuento
+# es un descuento, no importa lo que diga"). An explicit list on purpose: the owner's rule names the discounts only.
+# Shipping, 2953 "Envio tienda nube" and 460 "Gastos de Envio" (also cat 67), is not in this rule: its cost is what the
+# carrier charges per shipment (`ENVIOS`, `envios.costear_envios`).
+DESCUENTOS_SIN_COSTO: tuple[int, ...] = (2954, 2956, 3082, 4708, 4709)
+
+
+# The GBP items of the Tienda Nube shipping charge (Servicios cat 67): 460 "Gastos de Envio" and 2953 "Envio tienda
+# nube". Their `precio_costo` is what the carrier charges us for that shipment (owner 09/12: "el costo depende del medio,
+# habría que definirlo en base a lo que nos cobran en el caso de cada envío"), so no reader applies the Costo D factor
+# to it (`es_envio`); 0 is an UNKNOWN cost, as on any line (out of Total Gauss and markup).
+ENVIOS: tuple[int, ...] = (460, 2953)
+
+
+def es_envio(item_id: Any) -> Any:
+    """SQL: a line of product `item_id` is a Tienda Nube shipping charge (`ENVIOS`); never NULL."""
+    return and_(item_id.isnot(None), item_id.in_(ENVIOS))
 
 
 def es_descuento(item_id: Any) -> Any:
-    """SQL: a line of product `item_id` is a Tienda Nube payment discount (`DESCUENTOS_SIN_COSTO`, module docstring);
+    """SQL: a line of product `item_id` is a Tienda Nube discount, payment or coupon (`DESCUENTOS_SIN_COSTO`, module docstring);
     never NULL (a line without product is not one)."""
     return and_(item_id.isnot(None), item_id.in_(DESCUENTOS_SIN_COSTO))
 
@@ -134,9 +148,17 @@ COMBO_DESGLOSADO_SQL = """(
 )"""
 
 
-def costo_d(precio_costo):
-    """Costo D of a line total (`precio_costo`), as a SQL expression or a Decimal."""
-    return precio_costo * COSTO_D_FACTOR
+def costo_d_linea(item_id: Any, precio_costo: Any, fecha: Any) -> Any:
+    """SQL: a line's Costo D at the document's `fecha`, except a shipping line (`es_envio`), whose cost is the carrier's
+    charge as is."""
+    return case((es_envio(item_id), precio_costo), else_=precio_costo * costo_d.factor_sql(fecha))
+
+
+# The same in raw SQL, for the offsets row source (`l`: the line, `o`: its operation).
+_COSTO_D_LINEA_SQL = (
+    f"CASE WHEN l.item_id IN ({', '.join(str(i) for i in ENVIOS)}) THEN l.precio_costo "
+    f"ELSE l.precio_costo * {costo_d.factor_sql_texto('o.fecha')} END"
+)
 
 
 cliente_clave = case(
@@ -156,10 +178,15 @@ _ventas = (
         _linea.c.cantidad.label("cantidad"),
         cliente_clave.label("cust_id"),
         _linea.c.precio.label("monto_total"),
-        costo_d(_linea.c.precio_costo).label("costo_total"),
+        costo_d_linea(_linea.c.item_id, _linea.c.precio_costo, _operacion.c.fecha).label("costo_total"),
     )
     .select_from(_linea.join(_operacion, _operacion.c.id == _linea.c.operacion_id))
-    .where(_linea.c.item_id.isnot(None), not_(combo_desglosado(_linea)))
+    .where(
+        _linea.c.item_id.isnot(None),
+        not_(combo_desglosado(_linea)),
+        # GBP from VIVO_DESDE on, PDF before: a PDF control operation is never a sale twice (incident 11/12).
+        cuenta_en_metricas(_operacion.c.origen, _operacion.c.fecha),
+    )
     .subquery("ventas_pdf")
 )
 
@@ -192,7 +219,7 @@ VENTAS_FUERA_OFFSETS_SQL = f"""(
         p.categoria,
         l.cantidad,
         o.tipo AS tipo_documento,
-        l.precio_costo * {COSTO_D_FACTOR} AS costo_total,
+        {_COSTO_D_LINEA_SQL} AS costo_total,
         (
             SELECT tc.venta FROM tipo_cambio tc
             WHERE tc.moneda = 'USD' AND tc.fecha <= o.fecha
@@ -202,6 +229,7 @@ VENTAS_FUERA_OFFSETS_SQL = f"""(
     JOIN ventas_fuera_operaciones o ON o.id = l.operacion_id
     JOIN productos_erp p ON p.item_id = l.item_id
     WHERE NOT {COMBO_DESGLOSADO_SQL}
+      AND {cuenta_en_metricas_sql("o")}
 )"""
 
 

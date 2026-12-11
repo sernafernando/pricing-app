@@ -15,7 +15,7 @@ Cada usuario ve:
 - los chats de un cliente que el dueño de una línea le haya prestado, solo para leer;
 - todas las líneas, si tiene el permiso para verlas.
 
-Por ahora es de **solo lectura**: la caja para responder se ve, pero está apagada. Responder desde Pricing llega en la próxima entrega.
+Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta desde Pricing en la línea compartida y en la propia (ver **Responder** más abajo). Las líneas que solo podés leer, porque te prestaron un cliente o porque ves todas las líneas, siguen siendo de solo lectura.
 
 ## Cómo se usa
 
@@ -46,12 +46,45 @@ En la conversación, los mensajes citados muestran el texto original; los editad
 
 Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado de cada uno hay un botón para copiarlo. Los tildes azules indican que el cliente leyó el mensaje.
 
+## Responder
+
+La respuesta sale **del mismo número al que escribió el cliente**: la línea del chat.
+
+1. Escribir en la caja de abajo de la conversación.
+2. **Enviar** (el botón azul). En la computadora también con **Enter**; **Shift+Enter** agrega una línea. En el celular, Enter agrega una línea y se envía con el botón.
+3. Debajo de la caja se ve **Enviando…** y después **Enviado**, y el mensaje aparece en la conversación. Mientras se envía, la caja no se puede editar. A veces dice **Enviado. Aparece en el chat en unos minutos.**: el cliente ya lo recibió y la copia llega a Pricing un rato después.
+
+**Cliente de otro vendedor**: si el cliente del chat es de otro vendedor, antes de enviar Pricing pregunta **Este cliente es de … ¿Querés escribirle igual?**. **Cancelar** no envía nada y el texto queda en la caja. **Escribir igual** lo envía, y en ese chat no vuelve a preguntar hasta que lo cierres.
+
+**Quién lo mandó**: arriba de cada mensaje que salió de Pricing se ve el nombre de quien lo escribió. Los que se mandaron desde el teléfono no llevan nombre.
+
+**Citar un mensaje**: pasar el mouse sobre el mensaje (en el celular, el botón ya se ve) y tocar la flecha **Citar este mensaje**. La cita aparece arriba de la caja y se quita con la **X**.
+
+**Si no se envía**:
+
+- Aparece **No se envió** con el motivo y el texto queda en la caja. **Reintentar** lo vuelve a mandar sin riesgo de que el cliente lo reciba dos veces.
+- Si WhatsApp tardó demasiado, el mensaje **puede haberse enviado**: Pricing vuelve a traer la conversación para que lo veas. Si ya está, borrá el texto; si no está, cambialo un poco y envialo de nuevo.
+- Si en lugar de la caja dice **No podés responder desde esta línea.**, te falta el permiso para responder, la línea no es tuya ni compartida, o la línea está apagada.
+
+## Pasar a mi WhatsApp
+
+Sirve para seguir la conversación desde tu propio WhatsApp. Pricing le avisa al cliente desde la línea donde escribió, con un mensaje que lleva tu nombre y el link a tu número.
+
+1. En la conversación, tocar **Pasar a mi WhatsApp** (arriba a la derecha; en el celular, el ícono del teléfono).
+2. Se abre una vista previa con el mensaje que va a recibir el cliente.
+3. **Enviar y derivar** lo manda. **Cancelar** no manda nada.
+4. Arriba de la conversación aparece **Derivado a {vendedor}** con la fecha y la hora. Los demás siguen viendo el chat y el aviso.
+
+- Si el botón está apagado, debajo dice por qué. Por ejemplo, **Cargá tu WhatsApp en tu legajo**: falta tu número en el legajo.
+- Si el cliente es de otro vendedor, pregunta **¿Querés derivarlo igual?** antes de enviar.
+- Si no se envió, **Reintentar** lo vuelve a mandar sin que el cliente lo reciba dos veces. Si dice **Puede que se haya enviado**, no se ofrece reintentar: revisá la conversación antes de volver a intentar.
+
 ## Panel del cliente
 
 **Si el chat está vinculado** muestra:
 
-- el cliente, con su código, y el botón **Desvincular** (con el permiso para vincular chats);
-- sus teléfonos, emails y vendedor, igual que en Métricas → Clientes: ahí mismo se agregan o quitan contactos, se asigna vendedor y se vinculan otros chats, según los permisos de cada uno;
+- el cliente, con su código; **Ver ficha** abre su ficha en **Clientes** (con el permiso para ver Clientes) y **Desvincular** lo desvincula (con el permiso para vincular chats);
+- sus teléfonos, emails y vendedor, igual que en Métricas → Clientes: ahí mismo se agregan o quitan contactos, se asigna vendedor y se vinculan otros chats, según los permisos de cada uno. Con el permiso para gestionar empleados, el nombre del vendedor abre su legajo;
 - con el permiso de Métricas por fuera: sus **compras por fuera de los últimos 12 meses** (total con IVA, cantidad de operaciones, última compra y los últimos comprobantes) y sus llamadas;
 - **Otros chats** del mismo cliente o del mismo número en otra línea; al tocar uno se abre.
 
@@ -60,6 +93,42 @@ Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado d
 - **Buscar cliente** por DNI, CUIT, nombre, dirección o código, y tocar **Elegir** para vincularlo. El número se agrega a los teléfonos del cliente. Justo después aparece **Deshacer**.
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
 - **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
+
+**Crear en Odoo** (con el permiso de calendario y tareas de Odoo): crea una **tarea** o un **evento** en Odoo a partir del chat. El título ya viene puesto («Seguir a …»), y la descripción trae un enlace que vuelve a este chat. Si el chat está vinculado y tenés el permiso para ver clientes, también queda atado al cliente. En una tarea se elige el **Proyecto** (y, si hace falta, **Vence**), y queda asignada a vos. En un evento, **Inicio** y **Fin** arrancan en la próxima hora en punto, y con **Los invitados pueden editar** (apagado de entrada) los invitados que sumes después en Odoo también pueden cambiarlo. Si Odoo no lo acepta, se muestra su mensaje. En un chat marcado como familiar no aparece. **Esc** cierra solo esta ventana, no el panel del chat.
+
+**Productos mencionados** (lo ve quien puede ver el chat, sin ningún permiso de productos, esté o no vinculado el chat; nunca muestra costos): los productos nuestros que aparecen en los últimos 200 mensajes del chat, el más reciente primero. Un producto aparece cuando el mensaje tiene:
+
+- una publicación de MercadoLibre vinculada a ese producto, como link o como código (`MLA…`);
+- su EAN (los ceros adelante no importan).
+
+De cada uno se ve el precio de lista ML, el stock, las publicaciones nombradas y cuántos mensajes lo mencionaron. Al tocar el nombre se abre **Tienda** buscando el código del producto. Sin acceso a Tienda, el nombre se ve sin enlace. Si el chat no nombra ningún producto, la sección no aparece. Los mensajes eliminados no cuentan.
+
+## Chats familiares
+
+En la línea de un vendedor, los chats personales (familia, amigos) se marcan como **familiares**: esos chats los ve **solo el dueño de la línea**. Los administradores, quien lee todas las líneas y quien cubre al vendedor por vacaciones no los ven en la bandeja, la búsqueda, los contadores, la ficha del cliente ni en ningún otro lado, y no pueden escribirles.
+
+- Solo el dueño de la línea ve, en el panel del chat, **Marcar como familiar**. Antes de marcarlo, Pricing explica quién deja de verlo; se confirma con **Marcar**.
+- Un chat familiar dice **Familiar: solo lo ves vos.** No se vincula a clientes ni se marca como interno.
+- Un chat vinculado a un cliente no se puede marcar: primero hay que desvincularlo.
+- **Quitar familiar** lo vuelve a mostrar a quien lee la línea; también pide confirmación.
+- Los números familiares también se pueden cargar antes de activar la línea, desde **Números para vincular → Líneas**.
+
+## Carpetas y etiquetas
+
+Ordenás tus chats como en un mail: con **carpetas** que armás vos y con **etiquetas** que sirven de filtro.
+
+**Carpetas**
+- Son tuyas: nadie más las ve, tampoco los administradores. En la computadora están a la izquierda de la lista; en pantallas angostas y en el celular, en el selector de arriba.
+- **Todos los chats** muestra la bandeja completa, como siempre. **Bandeja de entrada** muestra los chats que no pusiste en ninguna carpeta. Al lado de cada carpeta ves cuántos chats tiene y, en rojo, cuántos esperan respuesta.
+- Cada chat va en una sola de tus carpetas. Para moverlo, abrilo y usá el botón de la carpeta, debajo del nombre (**Mover a…**). Moverlo cambia solo tu vista: otro vendedor puede tenerlo en otra carpeta suya.
+
+**Etiquetas**
+- Un chat puede tener varias. Las ves en cada chat de la lista y debajo del nombre en la conversación. Las ponés o sacás desde **Etiquetas**, en la conversación.
+- Filtran la lista estés en la carpeta que estés: tocá una etiqueta arriba de la lista, o la de cualquier chat, para ver solo los chats que la tienen. Otro toque saca el filtro.
+- **Personales**: las creás vos y solo las ves vos.
+- **Globales**: las ven todos. Ya vienen **Urgente**, **Para cotizar**, **Seguimiento** y **Postventa**. Cualquiera que vea el chat puede ponerlas o sacarlas, pero crearlas, cambiarlas o borrarlas pide el permiso **Etiquetas globales de WhatsApp** (de entrada lo tienen los administradores).
+
+**Carpetas y etiquetas** (abajo de las carpetas, o el engranaje al lado del selector) sirve para crear, renombrar, ordenar y borrar tus carpetas, y para crear y cambiar etiquetas. Si borrás una carpeta, sus chats vuelven a la Bandeja de entrada. Si borrás una etiqueta, se quita de los chats.
 
 ## Acomodar las secciones (computadora)
 

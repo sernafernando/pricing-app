@@ -241,9 +241,18 @@ from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
+    WhatsappDerivacion,
+    WhatsappEnvio,
+    WhatsappFamiliar,
     WhatsappMessage,
     WhatsappNumeroInterno,
     WhatsappPhone,
+)
+from app.models.whatsapp_carpetas import (
+    WhatsappCarpeta,
+    WhatsappChatCarpeta,
+    WhatsappChatEtiqueta,
+    WhatsappEtiqueta,
 )
 from app.models.sell_in import (
     SellInBonoConsumo,
@@ -273,6 +282,7 @@ from app.models.tactical import (
     TacticalTienda,
 )
 from app.models.sell_dirty import SellDirty
+from app.models.costo_d_dirty import CostoDDirty, CostoDGrupoDirty
 from app.models.combo_componente import ComboComponente, ComboComponenteHistorial
 
 # Compras v2 — NCs locales
@@ -310,6 +320,7 @@ from app.models.catalog_competition_refresh_pending import CatalogCompetitionRef
 
 # Per-sale discounts (ml-ads-cupones-display T3a); registered for the same reason.
 from app.models.ml_order_discounts import MlOrderDiscountLine, MlOrderDiscounts, MlOrderDiscountsState
+from app.models.ml_coupon_campaign import MlCouponAssignment, MlCouponCampaign
 
 # MCP server OAuth storage (app/mcp); registered for the same reason.
 from app.models.mcp_oauth import McpConnection, McpOAuthRequest, McpToken, McpToolCall
@@ -319,6 +330,11 @@ from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 
 # Anura call history (anura-etapa1); registered for the same reason.
 from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
+from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
+
+# CRM daily activity per seller (crm-d4 D4a); registered for the same reason.
+from app.models.crm_actividad import CrmActividadDiaria
+from app.models.crm_clasificacion import CrmClasificacion
 
 __all__ = [
     "ProductoERP",
@@ -586,6 +602,8 @@ __all__ = [
     "TacticalLineaFactura",
     "TacticalTienda",
     "SellDirty",
+    "CostoDDirty",
+    "CostoDGrupoDirty",
     "ComboComponente",
     "ComboComponenteHistorial",
     "ProductoPropio",
@@ -615,6 +633,8 @@ __all__ = [
     "GestionFullUnidadesCaja",
     "MlFulfillmentLastInbound",
     "MlOrderDiscounts",
+    "MlCouponCampaign",
+    "MlCouponAssignment",
     "MlOrderDiscountLine",
     "MlOrderDiscountsState",
     "McpConnection",
@@ -637,13 +657,24 @@ __all__ = [
     "WebTransferenciaCambio",
     "WebTransferenciaEstado",
     "WhatsappChat",
+    "WhatsappDerivacion",
+    "WhatsappEnvio",
+    "WhatsappFamiliar",
     "WhatsappMessage",
     "WhatsappNumeroInterno",
     "WhatsappPhone",
+    "WhatsappCarpeta",
+    "WhatsappChatCarpeta",
+    "WhatsappChatEtiqueta",
+    "WhatsappEtiqueta",
     "NubimetricsCache",
     "NubimetricsCupo",
     "WhatsappAccesoCliente",
     "AnuraCredencial",
     "AnuraLlamada",
     "AnuraSyncEstado",
+    "CrmActividadDiaria",
+    "CrmClasificacion",
+    "OdooCredencial",
+    "OdooSyncPendiente",
 ]

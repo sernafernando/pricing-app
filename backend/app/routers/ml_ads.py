@@ -2,7 +2,7 @@
 
 Thin on purpose: it parses the query, checks `ml_metricas.ver_ganancia`, calls `services/ml_ads/read.py` and
 serializes. Everything is computed at read time from the stored facts; nothing here calls Mercado Libre, and the only
-writes are the brand contributions the team loads.
+writes are the brand contributions the team loads and the manual pick of a coupon line's campaign.
 
 - `GET /ml-ads/by-mla`: Product Ads per MLA with any activity (cost 0 included) in `[date_from, date_to]`, with its single owner product
   (0 = "sin producto"), cost on the API basis and net of IVA, and the informational metrics. `mlas` narrows (CSV).
@@ -20,22 +20,29 @@ writes are the brand contributions the team loads.
   `tienda` = current official store of the MLA|`mla`|`campania`), summing `amount_seller`,
   `amount_total`, distinct sales and units once per `(order_id, item_index)`. Report only; does not change
   Métricas.
+- `GET /ml-ads/cupones/campanias`: each stored seller coupon campaign live in `[desde, hasta]` (ml-coupon-campaigns
+  S1): ML's used coupons and consumed budget next to the seller-funded lines attributed to it, the difference, and the
+  range's lines waiting for a manual pick or with no campaign. Sales count as in `GET /ml-ads/cupones` (relevant
+  payment statuses, dated by approval); fully refunded ones come apart (`refunded_*`, `devueltas_orders`).
+  `POST /ml-ads/cupones/asignaciones` records a manual pick (S8) and also needs `ml_metricas.gestionar_aportes_ads`;
+  it writes only `ml_coupon_assignments`.
 - `GET /ml-ads/campaigns`: every catalogued Product Ads campaign with its Product Ads brand contributions, its cost in
   the range (ml-ads-brand-contribution S8) and what those contributions cover of it (ml-ads-contribution-redesign S6).
   `GET /ml-ads/contributions/preview` answers what a contribution would cover, taking the create body as its query.
   `POST /ml-ads/contributions`, `PUT|DELETE /ml-ads/contributions/{id}` load, edit and delete a contribution and also
   need `ml_metricas.gestionar_aportes_ads` (S7); they write only that table. A contribution's `channel` is
   `product_ads` (the default, a campaign of the Product Ads catalog) or `display` (ml-ads-display-contributions S2: a
-  campaign of the Display catalog, or the advertiser's whole Display account when `campaign_id` is left out). An edit
-  keeps its channel and campaign.
+  campaign of the Display catalog, or the advertiser's whole Display account when `campaign_id` is left out) or
+  `coupon` (ml-coupon-campaigns S3: a stored seller coupon campaign, its seller as `advertiser_id`, over the
+  seller-funded coupon cost attributed to it). An edit keeps its channel and campaign.
 
 Every cost read above carries the `coverage` of the same range (ledger days not fetched, and mismatch days), so a gap is
 never shown as zero spend. A range is `date_from <= date_to` and at most 366 days; `mlas` and `product_ids` take up
 to 500 values; anything else is a 422 with the app's envelope and the offending `field`. A contribution body that
-breaks its own shape (kind, value bounds, two decimals, date order, channel, a Product Ads one without `campaign_id`)
-is FastAPI's standard 422 (`detail[].loc`); an unknown campaign, an overlapping range or an edit that changes the
-channel or the campaign is the app's envelope with `field`. Money is a float with two decimals,
-rounded once here.
+breaks its own shape (kind, value bounds, two decimals, date order, channel, a Product Ads or coupon one without
+`campaign_id`) is FastAPI's standard 422 (`detail[].loc`); an unknown campaign, a coupon seller mismatch, an
+overlapping range or an edit that changes the channel or the campaign is the app's envelope with `field`. Money is a
+float with two decimals, rounded once here.
 """
 
 from __future__ import annotations
@@ -56,6 +63,7 @@ from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.usuario import Usuario
 from app.services.ml_ads import contributions, cupones, read
 from app.services.ml_ads.iva import amount_without_iva
+from app.services.ml_coupon_campaigns import report as coupon_report
 
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
 PERMISO_APORTES = "ml_metricas.gestionar_aportes_ads"
@@ -447,15 +455,154 @@ def get_cupones(
     )
 
 
+# ── Coupon campaigns: ML against our sales (ml-coupon-campaigns S1, S8) ─────────────
+
+
+class CouponCampaignOut(BaseModel):
+    campaign_id: int
+    ml_id: str
+    name: str
+    status: Optional[str]
+    start_date: Optional[datetime]
+    finish_date: Optional[datetime]
+    percentage: Optional[float]
+    max_discount: Optional[float]
+    synced_at: datetime
+    ml_used_coupons: Optional[int]
+    ml_consumed: Optional[float]
+    our_orders: int
+    our_amount: float
+    diff_orders: Optional[int]
+    diff_amount: Optional[float]
+    refunded_orders: int
+    refunded_amount: float
+    range_cuts_campaign: bool
+    # What the campaign's coupon contributions (channel `coupon`) cover of `our_amount`: income, so the cost they leave
+    # is `net_amount = our_amount - aportes` (ml-coupon-campaigns S3).
+    aportes: float
+    net_amount: float
+
+
+class CouponPendingOut(BaseModel):
+    order_id: int
+    detail_index: int
+    item_index: int
+    item_id: Optional[str]
+    sold_at: datetime
+    amount_seller: float
+    how: Literal["ambiguous", "none"]
+    candidates: list[int]
+
+
+class CouponCampaignsOut(BaseModel):
+    desde: date
+    hasta: date
+    synced_at: Optional[datetime]
+    campaigns: list[CouponCampaignOut]
+    pending: list[CouponPendingOut]
+    por_elegir_orders: int
+    sin_asignar_orders: int
+    devueltas_orders: int
+
+
+class CouponPickIn(BaseModel):
+    order_id: int
+    detail_index: int = Field(ge=0)
+    item_index: int = Field(ge=0)
+    campaign_id: Optional[int] = None
+
+
+class CouponPickOut(BaseModel):
+    how: Literal["manual", "none"]
+    campaign_id: Optional[int]
+
+
+def _opt_money(value: Optional[Decimal]) -> Optional[float]:
+    return None if value is None else _money(Decimal(value))
+
+
+@router.get("/cupones/campanias", response_model=CouponCampaignsOut)
+def get_coupon_campaigns(
+    desde: date = Query(..., description="Sale day from (accreditation)"),
+    hasta: date = Query(..., description="Sale day to (accreditation)"),
+    db: Session = Depends(get_db),
+) -> CouponCampaignsOut:
+    """Each stored seller coupon campaign live in the range: ML's used coupons and consumed budget (as the worker last
+    stored them) next to the seller-funded lines attributed to it over its whole life, and the difference (ours minus
+    ML's); what its coupon aportes cover of that cost and the net it leaves. The range's lines waiting for a manual
+    pick or with no campaign come apart. Report only."""
+    if desde > hasta:
+        raise _unprocessable("desde", "desde must not be after hasta")
+    if (hasta - desde).days + 1 > MAX_DAYS:
+        raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
+    got = coupon_report.campaigns_report(db, desde, hasta)
+    return CouponCampaignsOut(
+        desde=got.desde,
+        hasta=got.hasta,
+        synced_at=got.synced_at,
+        campaigns=[
+            CouponCampaignOut(
+                **{
+                    **asdict(c),
+                    "percentage": None if c.percentage is None else float(c.percentage),
+                    "max_discount": _opt_money(c.max_discount),
+                    "ml_consumed": _opt_money(c.ml_consumed),
+                    "our_amount": _money(c.our_amount),
+                    "diff_amount": _opt_money(c.diff_amount),
+                    "refunded_amount": _money(c.refunded_amount),
+                    "aportes": _money(c.aportes),
+                    "net_amount": _money(c.net_amount),
+                }
+            )
+            for c in got.campaigns
+        ],
+        pending=[
+            CouponPendingOut(
+                **{**asdict(p), "amount_seller": _money(p.amount_seller), "candidates": list(p.candidates)}
+            )
+            for p in got.pending
+        ],
+        por_elegir_orders=got.por_elegir_orders,
+        sin_asignar_orders=got.sin_asignar_orders,
+        devueltas_orders=got.devueltas_orders,
+    )
+
+
+@router.post(
+    "/cupones/asignaciones",
+    response_model=CouponPickOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permiso(PERMISO_APORTES))],
+)
+def pick_coupon_campaign(
+    body: CouponPickIn, user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)
+) -> CouponPickOut:
+    """A manual pick of a seller-funded coupon line's campaign (owner S8). A line waiting for a pick takes one of its
+    matching campaigns; a line with none takes any stored campaign; `campaign_id: null` puts it back to "Sin asignar".
+    Each pick is a new row with who and when (the audit trail)."""
+    try:
+        got = coupon_report.pick(
+            db, (body.order_id, body.detail_index, body.item_index), body.campaign_id, int(user.id)
+        )
+    except coupon_report.LineNotFound:
+        raise api_error(
+            status.HTTP_404_NOT_FOUND, ErrorCode.NOT_FOUND, "no seller-funded coupon line with that key"
+        ) from None
+    except coupon_report.PickRefused:
+        raise _unprocessable("campaign_id", "that campaign is not one this line may take") from None
+    return CouponPickOut(how=got.how, campaign_id=got.campaign_id)
+
+
 # ── Brand contributions (ml-ads-brand-contribution) ─────────────
 
 
 class ContributionIn(BaseModel):
     """`percentage`: 0 < value <= 100. `fixed_amount`: money > 0 with its `settlement` (S6). Both with at most two
     decimals (S4). `channel` defaults to Product Ads, which needs `campaign_id`; a Display one without it covers the
-    advertiser's whole Display account (ml-ads-display-contributions S2)."""
+    advertiser's whole Display account (ml-ads-display-contributions S2). A `coupon` one names a stored seller coupon
+    campaign (`campaign_id`) and its seller as `advertiser_id` (ml-coupon-campaigns S3)."""
 
-    channel: Literal["product_ads", "display"] = "product_ads"
+    channel: Literal["product_ads", "display", "coupon"] = "product_ads"
     advertiser_id: int
     campaign_id: Optional[int] = None
     kind: Literal["percentage", "fixed_amount"]
@@ -484,6 +631,8 @@ class ContributionIn(BaseModel):
             raise ValueError("date_from must not be after date_to")
         if self.channel == "product_ads" and self.campaign_id is None:
             raise ValueError("a Product Ads contribution names its campaign_id; only Display covers a whole account")
+        if self.channel == "coupon" and self.campaign_id is None:
+            raise ValueError("a coupon contribution names its coupon campaign_id; only Display covers a whole account")
         return self
 
 

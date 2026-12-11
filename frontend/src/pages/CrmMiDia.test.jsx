@@ -1,0 +1,249 @@
+/**
+ * CRM → Mi día (D4a PR 3, plan crm-d4-plan.md §9 + L5, contract of feat/crm-actividad-llamadas @75176b0c2): the
+ * seller's calls and WhatsApp conversations of the day, classified from the keyboard, unanswered chats first, the day
+ * counters with the median response time, and the manual block. Mocked API; invented numbers and contacts.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import api from '../services/api';
+import CrmMiDia from './CrmMiDia';
+
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), put: vi.fn() } }));
+
+const llamada = (extra) => ({
+  origen: 'llamada',
+  id: 10,
+  hora: '2026-12-10T12:05:00Z',
+  contacto: '54911000000 01',
+  direccion: 'IN',
+  atendida: true,
+  clasificable: true,
+  pendiente: true,
+  tipo: null,
+  ...extra,
+});
+const chat = (extra) => ({
+  origen: 'whatsapp',
+  id: 77,
+  hora: '2026-12-10T13:00:00Z',
+  contacto: 'Ferretería Ficticia',
+  atendida: true,
+  clasificable: true,
+  pendiente: true,
+  tipo: null,
+  requiere_respuesta: true,
+  respondida: true,
+  minutos_respuesta: 12,
+  ...extra,
+});
+const sinResponder = chat({ id: 88, contacto: 'Cliente Inventado', atendida: false, clasificable: false, respondida: false, minutos_respuesta: null });
+
+const DIA = {
+  fecha: '2026-12-10',
+  estado: 'sin_cargar',
+  llamadas: 3,
+  conversaciones: 2,
+  contactos_efectivos: 1,
+  cotizaciones: 0,
+  prospectos_nuevos: 0,
+  seguimientos: 0,
+  incidentes: 0,
+  sin_clasificar: 4,
+  requerian_respuesta: 2,
+  respondidas: 1,
+  sin_responder: 1,
+  mediana_respuesta_min: 12.5,
+};
+
+let items;
+afterEach(() => vi.useRealTimers());
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-10T15:00:00Z')); // noon in Buenos Aires: the page opens on 2026-12-10
+  items = [llamada(), llamada({ id: 11, contacto: '54911000000 02', direccion: 'OUT', atendida: false, clasificable: false, pendiente: false }), chat(), sinResponder];
+  api.get.mockImplementation((url) => {
+    if (url.endsWith('/items')) return Promise.resolve({ data: { fecha: '2026-12-10', editable: true, items } });
+    return Promise.resolve({ data: DIA });
+  });
+  api.put.mockImplementation((url, body) => {
+    if (url.includes('/items/')) {
+      const [, origen, id] = url.match(/items\/(\w+)\/(\d+)/);
+      const previo = items.find((i) => i.origen === origen && i.id === Number(id));
+      return Promise.resolve({ data: { ...previo, tipo: body.tipo, pendiente: body.tipo === null } });
+    }
+    return Promise.resolve({ data: { ...DIA, estado: 'cargado', ...body } });
+  });
+});
+
+const filas = () => screen.getAllByRole('listitem');
+
+describe('CrmMiDia', () => {
+  it('shows the day counters with the median response time and the unanswered chats', async () => {
+    render(<CrmMiDia />);
+    const resumen = await screen.findByRole('region', { name: 'Resumen del día' });
+    expect(within(resumen).getByText('Sin clasificar').nextSibling).toHaveTextContent('4');
+    expect(within(resumen).getByText('Sin responder').nextSibling).toHaveTextContent('1');
+    expect(within(resumen).getByText('Mediana de respuesta').nextSibling).toHaveTextContent('12,5 min');
+    expect(within(resumen).getByText('Contacto efectivo').nextSibling).toHaveTextContent('1');
+  });
+
+  it('lists the unanswered chats first, marked, and an unanswered call without classes', async () => {
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    expect(filas()[0]).toHaveTextContent('Cliente Inventado');
+    expect(filas()[0]).toHaveTextContent('Sin responder');
+    expect(within(filas()[0]).getByRole('button', { name: /No correspondía responder/ })).toBeInTheDocument();
+    expect(within(filas()[0]).queryByRole('button', { name: /Cotización/ })).not.toBeInTheDocument();
+    const noAtendida = filas().find((f) => f.textContent.includes('No atendida'));
+    expect(within(noAtendida).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByText('Ferretería Ficticia').closest('li')).toHaveTextContent('Respondió en 12 min');
+  });
+
+  it('classifies the selected item with its number key and jumps to the next pending one', async () => {
+    const user = userEvent.setup();
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    await user.click(screen.getByText('54911000000 01'));
+    await user.keyboard('3');
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/llamada/10', { tipo: 'cotizacion' }));
+    const fila = screen.getByText('54911000000 01').closest('li');
+    await waitFor(() => expect(within(fila).getByRole('button', { name: /Cotización/ })).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.getByText('Ferretería Ficticia').closest('li')).toHaveAttribute('aria-current', 'true');
+    expect(api.get).toHaveBeenCalledTimes(3); // the counters are read again after the class
+  });
+
+  it('marks an unanswered chat as not needing an answer with the 0 key', async () => {
+    const user = userEvent.setup();
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    await user.click(screen.getByText('Cliente Inventado'));
+    await user.keyboard('0');
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/whatsapp/88', { tipo: 'no_correspondia' }));
+  });
+
+  it('moves with the arrows and clears a class with Supr', async () => {
+    const user = userEvent.setup();
+    items = [llamada({ tipo: 'seguimiento', pendiente: false }), chat()];
+    render(<CrmMiDia />);
+    await screen.findByText('54911000000 01');
+    await user.click(screen.getByText('Ferretería Ficticia'));
+    await user.keyboard('{ArrowUp}{Delete}');
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/llamada/10', { tipo: null }));
+  });
+
+  it('keeps a day outside the correction window read-only', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation((url) =>
+      Promise.resolve({ data: url.endsWith('/items') ? { fecha: '2026-12-10', editable: false, items } : DIA }),
+    );
+    render(<CrmMiDia />);
+    await screen.findByText(/Solo lectura/);
+    await user.click(screen.getByText('54911000000 01'));
+    await user.keyboard('1');
+    expect(api.put).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
+  });
+
+  it('saves the manual part of the day', async () => {
+    const user = userEvent.setup();
+    render(<CrmMiDia />);
+    const manual = await screen.findByRole('region', { name: 'Carga manual' });
+    await user.selectOptions(within(manual).getByLabelText('Segmento'), 'CORPO');
+    await user.clear(within(manual).getByLabelText('Reuniones / visitas'));
+    await user.type(within(manual).getByLabelText('Reuniones / visitas'), '2');
+    await user.type(within(manual).getByLabelText('Emails'), '5');
+    await user.type(within(manual).getByLabelText('Observaciones'), 'Visita a un cliente');
+    await user.click(within(manual).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10', {
+        segmento: 'CORPO',
+        reuniones: 2,
+        emails: 5,
+        observaciones: 'Visita a un cliente',
+      }),
+    );
+    expect(await within(manual).findByText('Guardado')).toBeInTheDocument();
+  });
+  it('says Sin interno when the seller has no Anura extension', async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith('/items')) return Promise.resolve({ data: { fecha: '2026-12-10', editable: true, items } });
+      const sinInterno = { ...DIA };
+      delete sinInterno.llamadas; // `llamadas` is left out when the seller has no Anura extension
+      return Promise.resolve({ data: sinInterno });
+    });
+    render(<CrmMiDia />);
+    const resumen = await screen.findByRole('region', { name: 'Resumen del día' });
+    expect(within(resumen).getByText('Llamadas').nextSibling).toHaveTextContent('Sin interno');
+  });
+
+  it('never opens a day after today from the date picker', async () => {
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    const fecha = screen.getByLabelText('Fecha');
+    fireEvent.change(fecha, { target: { value: '2026-12-20' } }); // what the picker sends on a day after `max`
+    expect(fecha).toHaveValue('2026-12-10');
+    expect(api.get.mock.calls.some(([url]) => url.includes('2026-12-20'))).toBe(false);
+  });
+
+  it('shows the reason the API gives when a class is refused', async () => {
+    const user = userEvent.setup();
+    api.put.mockRejectedValueOnce({ response: { status: 422, data: { detail: 'Solo se clasifican las llamadas atendidas' } } });
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    await user.click(screen.getByText('54911000000 01'));
+    await user.keyboard('1');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Solo se clasifican las llamadas atendidas');
+  });
+
+  it('keeps a saved class when only the counters fail to reload', async () => {
+    const user = userEvent.setup();
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    api.get.mockRejectedValueOnce(new Error('network'));
+    await user.click(screen.getByText('54911000000 01'));
+    await user.keyboard('2');
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent('Clasificado, pero no se pudieron actualizar los contadores.');
+    expect(alerta).not.toHaveTextContent('No se pudo clasificar');
+    expect(within(screen.getByText('54911000000 01').closest('li')).getByRole('button', { name: /Prospecto nuevo/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('ignores the class keys on an unanswered chat and the 0 key on a call', async () => {
+    const user = userEvent.setup();
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    await user.click(screen.getByText('Cliente Inventado'));
+    await user.keyboard('3');
+    await user.click(screen.getByText('54911000000 01'));
+    await user.keyboard('0');
+    expect(api.put).not.toHaveBeenCalled();
+  });
+  it('a class answered after a day change leaves the new day on screen', async () => {
+    const user = userEvent.setup();
+    const ayer = [chat({ id: 99, contacto: 'Contacto de Ayer' })];
+    api.get.mockImplementation((url) => {
+      if (url.endsWith('/items')) {
+        const deAyer = url.includes('2026-12-09');
+        return Promise.resolve({ data: { fecha: deAyer ? '2026-12-09' : '2026-12-10', editable: true, items: deAyer ? ayer : items } });
+      }
+      return Promise.resolve({ data: DIA });
+    });
+    let soltar;
+    api.put.mockImplementationOnce(() => new Promise((resolve) => (soltar = resolve)));
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    await user.click(screen.getByText('54911000000 01'));
+    await user.keyboard('3');
+    await user.click(screen.getByRole('button', { name: 'Día anterior' }));
+    await screen.findByText('Contacto de Ayer');
+    const lecturas = api.get.mock.calls.length;
+    soltar({ data: { ...items[0], tipo: 'cotizacion', pendiente: false } });
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText('Contacto de Ayer')).toBeInTheDocument();
+    expect(screen.queryByText('54911000000 01')).not.toBeInTheDocument();
+    expect(api.get.mock.calls.slice(lecturas).some(([url]) => url === '/crm/actividad/2026-12-10')).toBe(false);
+  });
+});

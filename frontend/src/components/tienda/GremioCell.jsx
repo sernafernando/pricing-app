@@ -3,14 +3,12 @@ import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { DollarSign, BarChart3, Check, X, RotateCcw, Pencil } from 'lucide-react';
 import { CeldaFina } from './CeldaFina';
+import { enDolares, monto as montoEn } from '../../utils/tiendaMoneda';
 
 /** "Filas finas": price without IVA (ARS or USD), markup and c/ SO; c/IVA and caps in the tooltip. */
 function GremioFina({ p, ctx }) {
   const { puedeEditarPrecioGremioManual, iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta } = ctx;
-  const enUsd = vistaModoPrecioGremioUSD && dolarVenta;
-  const monto = (valor) => (enUsd
-    ? `U$S ${(valor / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : `$ ${valor?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  const monto = (valor) => montoEn(valor, enDolares(vistaModoPrecioGremioUSD, dolarVenta), dolarVenta);
   const onClick = (e) => puedeEditarPrecioGremioManual && iniciarEdicionPrecioGremio(p, e);
   if (!p.precio_gremio_sin_iva) {
     return (
@@ -218,19 +216,11 @@ export function GremioCell({ p, ctx }) {
           {p.precio_gremio_sin_iva ? (
             <div className="gremio-info">
               <div className="gremio-price">
-                {vistaModoPrecioGremioUSD && dolarVenta ? (
-                  <>U$S {(p.precio_gremio_sin_iva / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                ) : (
-                  <>$ {p.precio_gremio_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                )}
+                {montoEn(p.precio_gremio_sin_iva, enDolares(vistaModoPrecioGremioUSD, dolarVenta), dolarVenta)}
                 {p.tiene_override_gremio && <span className="manual-badge" aria-label="Precio manual" title="Precio manual"><Pencil size={12} aria-hidden="true" /></span>}
               </div>
               <div className="gremio-price-iva">
-                {vistaModoPrecioGremioUSD && dolarVenta ? (
-                  <>U$S {(p.precio_gremio_con_iva / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                ) : (
-                  <>$ {p.precio_gremio_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                )}
+                {montoEn(p.precio_gremio_con_iva, enDolares(vistaModoPrecioGremioUSD, dolarVenta), dolarVenta)}
                 <span className="iva-label"> c/IVA</span>
               </div>
               {p.markup_gremio !== null && p.markup_gremio !== undefined && (

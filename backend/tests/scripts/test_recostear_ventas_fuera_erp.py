@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.scripts import recostear_ventas_fuera_erp as script
+from app.services import costo_d
 from app.services.ventas_fuera_pdf.costo_erp import Recosteo
 
 
@@ -17,8 +18,23 @@ def _cambio(antes: str, despues: str, precio: str, item_id=701) -> Recosteo:
     return Recosteo(1, date(2026, 10, 5), item_id, Decimal("1"), Decimal(precio), Decimal(antes), Decimal(despues))
 
 
+class _Sesion(SimpleNamespace):
+    """A session with no Costo D version loaded: `costo_d.Factores` reads none, every date takes the default 6.5%."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def execute(self, *_args, **_kwargs):
+        return SimpleNamespace(all=lambda: [])
+
+
 def test_the_impact_table_counts_lines_costo_d_and_negative_margins() -> None:
-    texto = script.resumen([_cambio("1000", "900", "1050"), _cambio("7", "0", "10", item_id=None)])
+    texto = script.resumen(
+        [_cambio("1000", "900", "1050"), _cambio("7", "0", "10", item_id=None)], costo_d.Factores(_Sesion())
+    )
 
     assert texto.splitlines() == [
         "lineas que cambian: 2 (con producto, se encolan en sell_dirty: 1)",
@@ -32,14 +48,6 @@ def test_aplicar_without_backup_is_refused_before_touching_the_database(monkeypa
 
     with pytest.raises(SystemExit):
         script.main(["--aplicar"])
-
-
-class _Sesion(SimpleNamespace):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return False
 
 
 def test_aplicar_backs_up_the_same_changes_it_writes_in_one_call(
@@ -78,14 +86,7 @@ def test_an_existing_backup_file_is_never_overwritten(monkeypatch: pytest.Monkey
 def test_by_default_it_is_a_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     llamadas = []
 
-    class Sesion(SimpleNamespace):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-    monkeypatch.setattr(script, "SessionLocal", Sesion)
+    monkeypatch.setattr(script, "SessionLocal", _Sesion)
     monkeypatch.setattr(
         script,
         "recostear",
@@ -116,7 +117,7 @@ def test_descuentos_recomputes_only_the_discount_items_lines_and_reports_them_pe
 
     script.main(["--descuentos"])
 
-    assert pedidos == [(False, [2954, 3082, 4708])]
+    assert pedidos == [(False, [2954, 2956, 3082, 4708, 4709])]
     salida = capsys.readouterr().out.splitlines()
     assert "item 2954: 2 lineas, precio_costo -827.86 -> 0.00" in salida
     assert "dry run: nothing written" in salida
@@ -150,3 +151,61 @@ def test_restaurar_refuses_a_backup_option_too(monkeypatch: pytest.MonkeyPatch, 
 
     with pytest.raises(SystemExit):
         script.main(["--restaurar", str(tmp_path / "b.json"), "--backup", str(tmp_path / "c.json")])
+
+
+def test_envios_dry_run_recomputes_only_the_shipping_lines_and_reports_the_carrier_cost(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Owner 09/12: a TN shipping line costs what the carrier charges (`envios.costear_envios`). `--envios` reports
+    the changed lines and their cost before -> after AS IS (no Costo D factor), and how many end unknown (0)."""
+    pedidos = []
+
+    def costear_envios(db, operacion_ids=None, desde=None, hasta=None, *, aplicar=False, respaldo=None):
+        pedidos.append((desde, hasta, aplicar))
+        return [_cambio("5500", "6000", "9000", item_id=2953), _cambio("795.75", "0", "5000", item_id=460)]
+
+    monkeypatch.setattr(script, "SessionLocal", _Sesion)
+    monkeypatch.setattr(script, "costear_envios", costear_envios)
+    monkeypatch.setattr(script, "recostear", lambda *a, **k: pytest.fail("--envios never runs the ERP recompute"))
+
+    script.main(["--envios", "--desde", "2026-11-01"])
+
+    assert pedidos == [(date(2026, 11, 1), None, False)]
+    pedidos.clear()
+    capsys.readouterr()
+    script.main(["--envios", "--hasta", "2026-11-30"])
+    assert pedidos == [(None, date(2026, 11, 30), False)]
+    salida = capsys.readouterr().out.splitlines()
+    assert salida == [
+        "lineas de envio que cambian: 2",
+        "costo de envio: 6,295.75 -> 6,000.00 (-295.75)",
+        "quedan sin costo (desconocido, 0): 1",
+        "dry run: nothing written",
+    ]
+
+
+def test_envios_aplicar_backs_up_the_same_changes_it_writes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture
+) -> None:
+    cambios = [_cambio("5500", "6000", "9000", item_id=2953)]
+
+    def costear_envios(db, operacion_ids=None, desde=None, hasta=None, *, aplicar=False, respaldo=None):
+        assert aplicar
+        respaldo(cambios)
+        return cambios
+
+    monkeypatch.setattr(script, "SessionLocal", _Sesion)
+    monkeypatch.setattr(script, "costear_envios", costear_envios)
+    backup = tmp_path / "backup.json"
+
+    script.main(["--envios", "--aplicar", "--backup", str(backup)])
+
+    assert json.loads(backup.read_text()) == [{"id": 1, "precio_costo": "5500"}]
+    assert "written: 1 lines" in capsys.readouterr().out
+
+
+def test_envios_and_descuentos_do_not_go_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(script, "SessionLocal", lambda: pytest.fail("no session"))
+
+    with pytest.raises(SystemExit):
+        script.main(["--envios", "--descuentos"])

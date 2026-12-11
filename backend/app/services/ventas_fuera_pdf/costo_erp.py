@@ -10,7 +10,7 @@ aplicar sobre costo si"), read through `app.services.costo_si.lote`, the one rea
   some of them the combo is costed whole and logged (`combos_desglosados`).
 
 The line's `precio_costo` = unit cost x `cantidad`, the Precio Costo WITHOUT the 6.5%: every screen applies Costo D
-(x `COSTO_D_FACTOR`) on top, as before. The PDF's "Precio Costo" is not a cost; it stays in `precio_costo_pdf` only as
+(x the Costo D factor at the date) on top, as before. The PDF's "Precio Costo" is not a cost; it stays in `precio_costo_pdf` only as
 a reference. A line without product (`item_id` NULL) costs 0.
 """
 
@@ -22,11 +22,12 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Callable, Iterable, Mapping, Optional, TypeVar
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
 from app.models.venta_fuera_pdf import VentaFueraLineaOverride, VentaFueraOperacion, VentaFueraOperacionLinea
 from app.services.costo_si import lote
+from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
 K = TypeVar("K")
 
@@ -142,6 +143,51 @@ class Recosteo:
     despues: Decimal
 
 
+def costo_manual_aplicado() -> Any:
+    """SQL (over `VentaFueraOperacionLinea` joined to its `VentaFueraOperacion`): the line has a manual cost applied
+    (`ventas_fuera_linea_overrides.costo_unitario`), which no recompute ever overwrites."""
+    LN, OP, OV = VentaFueraOperacionLinea, VentaFueraOperacion, VentaFueraLineaOverride
+    return (
+        select(OV.id)
+        .where(
+            OV.origen == OP.origen,
+            OV.empresa == OP.empresa,
+            OV.tipo == OP.tipo,
+            OV.letra == OP.letra,
+            OV.punto_venta == OP.punto_venta,
+            OV.numero == OP.numero,
+            OV.renglon == LN.renglon,
+            OV.costo_unitario.is_not(None),
+            LN.override_estado == "aplicado",
+        )
+        .exists()
+    )
+
+
+def escribir(
+    db: Session,
+    cambios: list[Recosteo],
+    lineas: Mapping[int, VentaFueraOperacionLinea],
+    respaldo: Optional[Callable[[list[Recosteo]], None]],
+    commit: bool,
+) -> None:
+    """Write `cambios` on their (locked) `lineas` after handing them to `respaldo` (if it raises, nothing is written);
+    `commit=True` commits and rolls back on failure, `commit=False` only flushes inside the caller's transaction."""
+    try:
+        if respaldo is not None:
+            respaldo(cambios)
+        for cambio in cambios:
+            lineas[cambio.linea_id].precio_costo = cambio.despues
+        if commit:
+            db.commit()
+        else:
+            db.flush()
+    except Exception:
+        if commit:
+            db.rollback()
+        raise
+
+
 def recostear(
     db: Session,
     desde: Optional[date] = None,
@@ -158,23 +204,17 @@ def recostear(
     lines (FOR UPDATE), hands the exact changes to `respaldo` BEFORE writing (if it raises, nothing is written), then
     writes them; the trigger on the lines queues each one in `sell_dirty`, so offsets and sell in / sell out follow.
     `commit=True` commits (and rolls back on failure); `commit=False` only flushes, inside the caller's transaction
-    (the costo SI follow-up, `costo_si.despues.ventas_fuera`), which then commits or rolls back everything."""
-    LN, OP, OV = VentaFueraOperacionLinea, VentaFueraOperacion, VentaFueraLineaOverride
-    manual = (
-        select(OV.id)
-        .where(
-            OV.empresa == OP.empresa,
-            OV.tipo == OP.tipo,
-            OV.letra == OP.letra,
-            OV.punto_venta == OP.punto_venta,
-            OV.numero == OP.numero,
-            OV.renglon == LN.renglon,
-            OV.costo_unitario.is_not(None),
-            LN.override_estado == "aplicado",
-        )
-        .exists()
+    (the costo SI follow-up, `costo_si.despues.ventas_fuera`), which then commits or rolls back everything.
+
+    A Tienda Nube shipping line (`ventas.ENVIOS`) is never in scope: its cost is the carrier's charge, not the ERP
+    cost list (`envios.costear_envios`)."""
+    LN, OP = VentaFueraOperacionLinea, VentaFueraOperacion
+    query = (
+        select(LN, OP.fecha)
+        .join(OP, OP.id == LN.operacion_id)
+        .where(~costo_manual_aplicado(), or_(LN.item_id.is_(None), LN.item_id.notin_(ENVIOS)))
+        .order_by(OP.fecha, LN.id)
     )
-    query = select(LN, OP.fecha).join(OP, OP.id == LN.operacion_id).where(~manual).order_by(OP.fecha, LN.id)
     if desde is not None:
         query = query.where(OP.fecha >= desde)
     if hasta is not None:
@@ -214,20 +254,7 @@ def recostear(
             )
     if not aplicar:
         return cambios
-    try:
-        if respaldo is not None:
-            respaldo(cambios)
-        por_id = {ln.id: ln for ln, _ in filas}
-        for cambio in cambios:
-            por_id[cambio.linea_id].precio_costo = cambio.despues
-        if commit:
-            db.commit()
-        else:
-            db.flush()
-    except Exception:
-        if commit:
-            db.rollback()
-        raise
+    escribir(db, cambios, {ln.id: ln for ln, _ in filas}, respaldo, commit)
     return cambios
 
 

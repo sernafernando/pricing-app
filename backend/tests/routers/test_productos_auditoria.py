@@ -149,6 +149,27 @@ def test_rows_of_other_entities_with_the_same_id_are_not_the_products(
     assert _tipos(pagina) == ["envio_producto_eleccion", "pxq_precio_publicado"]
 
 
+def test_latest_changes_list_a_tn_unpublish_linked_to_no_product_of_ours(client, admin_auth_headers, db, admin_user):
+    def fila(tipo, horas, **columnas):
+        return Auditoria(usuario_id=admin_user.id, tipo_accion=tipo, fecha=INICIO + timedelta(hours=horas), **columnas)
+
+    db.add_all(
+        [
+            fila(TipoAccion.MODIFICAR_PRECIO_CLASICA, 0, item_id=4509),
+            fila(TipoAccion.TN_DESPUBLICAR, 1, item_id=None, entidad_tipo="tn_producto", entidad_id=556),
+            fila(TipoAccion.WHATSAPP_INTERNO_AGREGADO, 2, item_id=None, entidad_tipo="whatsapp_interno", entidad_id=12),
+        ]
+    )
+    db.flush()
+
+    body = client.get("/api/auditoria/ultimos-cambios", headers=admin_auth_headers).json()
+
+    assert [r["tipo_accion"] for r in body] == ["tn_despublicar", "modificar_precio_clasica"]
+    tn = body[0]
+    assert (tn["item_id"], tn["entidad_tipo"], tn["entidad_id"]) == (None, "tn_producto", 556)
+    assert tn["descripcion"] == "Producto de Tienda Nube 556 (sin producto vinculado)"
+
+
 def test_every_action_says_whether_its_item_id_is_a_product():
     from app.models.auditoria import TIPOS_DE_OTRA_ENTIDAD, TIPOS_DE_PRODUCTO
 

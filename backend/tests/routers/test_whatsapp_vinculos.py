@@ -13,7 +13,7 @@ import pytest
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.cliente_contacto import ClienteContacto
 from app.models.tb_customer import TBCustomer
-from app.models.whatsapp import WhatsappChat, WhatsappNumeroInterno, WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappNumeroInterno, WhatsappPhone
 
 NUMEROS = "/api/whatsapp/numeros"
 LISTA = "/api/whatsapp/numeros-para-vincular"
@@ -119,6 +119,7 @@ class TestLinkerA:
             "volvio_a_escribir": False,
             "nota": None,
             "ultimo_mensaje": items[0]["ultimo_mensaje"],
+            "lineas": 1,
         }
         assert items[2]["volvio_a_escribir"] is True
 
@@ -211,7 +212,15 @@ class TestVincular:
             chat.id,
             active_user.id,
         )
-        assert a.valores_anteriores == {"estado": "prospecto", "cust_id": None}
+        # The state before, with its note, time and author: what Deshacer puts back.
+        assert a.valores_anteriores == {
+            "estado": "prospecto",
+            "cust_id": None,
+            "nota": None,
+            "estado_at": a.valores_anteriores["estado_at"],
+            "estado_por": None,
+        }
+        assert a.valores_anteriores["estado_at"].startswith("2026-12-03T12:00:00")
         assert a.valores_nuevos == {"estado": "vinculado", "cust_id": CLIENTE, "contacto_id": contacto.id}
         assert len(_auditorias(db, TipoAccion.CLIENTE_CONTACTO_AGREGADO)) == 1
         # Linked: gone from both linkers.
@@ -291,7 +300,7 @@ class TestVincular:
         db.flush()
         from app.services import whatsapp_vinculos
 
-        monkeypatch.setattr(whatsapp_vinculos, "chat_individual", lambda db, chat_id: visto)
+        monkeypatch.setattr(whatsapp_vinculos, "chat_individual", lambda db, chat_id, usuario_id=None: visto)
         r = client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers)
         monkeypatch.undo()
         assert r.status_code == 409
@@ -434,7 +443,7 @@ class TestEstado:
         db.flush()
         from app.services import whatsapp_vinculos
 
-        monkeypatch.setattr(whatsapp_vinculos, "chat_individual", lambda db, chat_id: visto)
+        monkeypatch.setattr(whatsapp_vinculos, "chat_individual", lambda db, chat_id, usuario_id=None: visto)
         r = client.put(ESTADO.format(chat.id), json={"estado": "no_cliente"}, headers=auth_headers)
         monkeypatch.undo()
         assert r.status_code == 409
@@ -502,3 +511,249 @@ def test_a_number_that_is_not_a_phone_contact_still_links(client, db, auth_heade
     db.refresh(corto)
     assert (corto.link_status, corto.cust_id) == ("vinculado", CLIENTE)
     assert db.query(ClienteContacto).count() == 0
+
+
+MISMO = "5491100000101"
+
+
+@pytest.fixture()
+def tres_lineas(db):
+    """The same number wrote to three lines (General, Ventas Agus, Ventas Mati; Ventas Agus last) and to a fourth one
+    where it is a familiar nobody may see (a mark without an owner). Invented numbers and names."""
+    db.add_all(
+        [
+            TBCustomer(comp_id=1, cust_id=CLIENTE, cust_name="CLIENTE UNO"),
+            TBCustomer(comp_id=1, cust_id=OTRO, cust_name="CLIENTE DOS"),
+        ]
+    )
+    lineas = {s: WhatsappPhone(session=s, label=s.replace("_", " ")) for s in ("General", "Ventas_Agus", "Ventas_Mati")}
+    oculta = WhatsappPhone(session="Familiar", label="Familiar")
+    db.add_all([*lineas.values(), oculta])
+    db.flush()
+
+    def chat(phone, minutos):
+        c = WhatsappChat(
+            phone_id=phone.id,
+            chat_key=MISMO,
+            jid=f"{MISMO}@c.us",
+            peer_phone=MISMO,
+            contact_name="Cliente Repetido",
+            is_group=False,
+            last_message_at=AHORA - timedelta(minutes=minutos),
+            last_inbound_at=AHORA - timedelta(minutes=minutos),
+        )
+        db.add(c)
+        return c
+
+    out = {
+        "General": chat(lineas["General"], 30),
+        "Ventas_Agus": chat(lineas["Ventas_Agus"], 10),
+        "Ventas_Mati": chat(lineas["Ventas_Mati"], 20),
+        "oculto": chat(oculta, 1),
+    }
+    db.add(WhatsappFamiliar(phone_id=oculta.id, numero=MISMO))
+    db.flush()
+    return out
+
+
+def _visibles(tres_lineas):
+    return [tres_lineas[k] for k in ("General", "Ventas_Agus", "Ventas_Mati")]
+
+
+class TestUnNumeroEnVariasLineas:
+    """A number that wrote to several lines is one row (its latest visible chat, "+N líneas"), and every action on it
+    applies to all its chats the user may see; a hidden (familiar) chat is never listed nor touched."""
+
+    def test_one_row_per_number_with_its_lines(self, client, auth_headers, tres_lineas, vincular):
+        body = client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).json()
+        assert [(i["chat_id"], i["telefono_whatsapp"], i["lineas"]) for i in body["items"]] == [
+            (tres_lineas["Ventas_Agus"].id, "Ventas Agus", 3)
+        ]
+        assert body["total"] == 1
+        assert body["conteos"]["pendiente"] == 1
+        assert _ids(client.get(NUMEROS, headers=auth_headers).json()) == [tres_lineas["Ventas_Agus"].id]
+
+    def test_linking_links_every_visible_chat_of_the_number(self, client, db, auth_headers, tres_lineas, vincular):
+        r = client.post(VINCULAR.format(tres_lineas["General"].id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["numero"]["lineas"] == 3
+        for chat in tres_lineas.values():
+            db.refresh(chat)
+        assert [(c.link_status, c.cust_id) for c in _visibles(tres_lineas)] == [("vinculado", CLIENTE)] * 3
+        assert (tres_lineas["oculto"].link_status, tres_lineas["oculto"].cust_id) == ("pendiente", None)
+        assert db.query(ClienteContacto).count() == 1
+        auditados = {a.entidad_id for a in _auditorias(db, TipoAccion.WHATSAPP_CHAT_ESTADO)}
+        assert auditados == {c.id for c in _visibles(tres_lineas)}
+        assert client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).json()["items"] == []
+
+    def test_undo_unlinks_every_chat_and_removes_the_contact_once(
+        self, client, db, auth_headers, tres_lineas, vincular
+    ):
+        client.post(VINCULAR.format(tres_lineas["General"].id), json={"cust_id": CLIENTE}, headers=auth_headers)
+        r = client.delete(
+            VINCULO.format(tres_lineas["Ventas_Mati"].id), params={"quitar_contacto": "true"}, headers=auth_headers
+        )
+        assert r.status_code == 200, r.text
+        for chat in tres_lineas.values():
+            db.refresh(chat)
+        assert [(c.link_status, c.cust_id) for c in _visibles(tres_lineas)] == [("pendiente", None)] * 3
+        assert db.query(ClienteContacto).one().borrado_at is not None
+        assert len(_auditorias(db, TipoAccion.CLIENTE_CONTACTO_BORRADO)) == 1
+
+    def test_a_state_applies_to_every_visible_chat(self, client, db, auth_headers, tres_lineas, vincular):
+        r = client.put(
+            ESTADO.format(tres_lineas["Ventas_Agus"].id),
+            json={"estado": "no_cliente", "nota": "Spam"},
+            headers=auth_headers,
+        )
+        assert r.status_code == 200, r.text
+        for chat in tres_lineas.values():
+            db.refresh(chat)
+        assert [(c.link_status, c.link_status_note) for c in _visibles(tres_lineas)] == [("no_cliente", "Spam")] * 3
+        assert (tres_lineas["oculto"].link_status, tres_lineas["oculto"].link_status_note) == ("pendiente", None)
+        assert client.get(LISTA, params={"estado": "no_cliente"}, headers=auth_headers).json()["conteos"] == {
+            "pendiente": 0,
+            "prospecto": 0,
+            "no_cliente": 1,
+            "interno": 0,
+        }
+
+
+def test_a_number_on_one_line_is_listed_as_before(client, auth_headers, chats, vincular):
+    """The single-line case is unchanged: every number its own row, one line each, same order and counts."""
+    body = client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).json()
+    assert [(i["chat_id"], i["lineas"]) for i in body["items"]] == [
+        (chats[k].id, 1) for k in ("nuevo", "sugerido", "volvio", "viejo")
+    ]
+    assert body["conteos"] == {"pendiente": 4, "prospecto": 1, "no_cliente": 1, "interno": 2}
+
+
+def test_undo_reverts_only_the_chats_that_link_linked(client, db, auth_headers, tres_lineas, vincular):
+    """General was linked before (another link): linking the number now links the other lines, and its Deshacer
+    unlinks only those, never the older link."""
+    general = tres_lineas["General"]
+    general.link_status, general.cust_id, general.linked_at = "vinculado", CLIENTE, AHORA - timedelta(days=1)
+    db.flush()
+    agus = tres_lineas["Ventas_Agus"]
+    assert client.post(VINCULAR.format(agus.id), json={"cust_id": CLIENTE}, headers=auth_headers).status_code == 200
+    r = client.delete(VINCULO.format(agus.id), params={"quitar_contacto": "true"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    for chat in tres_lineas.values():
+        db.refresh(chat)
+    assert [(c.link_status, c.cust_id) for c in _visibles(tres_lineas)] == [
+        ("vinculado", CLIENTE),
+        ("pendiente", None),
+        ("pendiente", None),
+    ]
+    assert db.query(ClienteContacto).one().borrado_at is not None
+
+
+def _estados(db, tres_lineas):
+    for chat in tres_lineas.values():
+        db.refresh(chat)
+    return [(c.link_status, c.link_status_note, c.cust_id) for c in _visibles(tres_lineas)]
+
+
+@pytest.mark.parametrize(
+    "general, agus",
+    [
+        (("prospecto", "Llama el lunes"), ("pendiente", None)),
+        (("no_cliente", "Spam"), ("prospecto", None)),
+    ],
+)
+def test_undo_puts_each_chat_back_in_its_own_state_with_its_note(
+    client, db, auth_headers, tres_lineas, vincular, general, agus
+):
+    """Deshacer is server side: every chat the link linked goes back to the state and note it had before."""
+    for chat, (estado, nota) in ((tres_lineas["General"], general), (tres_lineas["Ventas_Agus"], agus)):
+        chat.link_status, chat.link_status_note, chat.link_status_at = estado, nota, AHORA
+    db.flush()
+    antes = _estados(db, tres_lineas)
+    agus_id = tres_lineas["Ventas_Agus"].id
+    assert client.post(VINCULAR.format(agus_id), json={"cust_id": CLIENTE}, headers=auth_headers).status_code == 200
+    r = client.delete(VINCULO.format(agus_id), params={"quitar_contacto": "true"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert (r.json()["estado"], r.json()["nota"]) == agus
+    assert _estados(db, tres_lineas) == antes
+
+
+def test_a_familiar_chat_is_never_the_row_nor_blocks_a_link(
+    client, db, auth_headers, tres_lineas, vincular, active_user
+):
+    """The line owner sees his familiar chat with the number (the latest one): the row is still the latest
+    non-familiar chat, linking it never 409s, and the familiar chat is not touched."""
+    familiar = tres_lineas["oculto"]
+    db.get(WhatsappPhone, familiar.phone_id).owner_usuario_id = active_user.id
+    db.query(WhatsappFamiliar).update({"duenio_usuario_id": active_user.id})
+    db.flush()
+    (fila,) = client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).json()["items"]
+    # The familiar chat never reaches the linker: not the row, not one of its lines.
+    assert (fila["chat_id"], fila["lineas"]) == (tres_lineas["Ventas_Agus"].id, 3)
+    r = client.post(VINCULAR.format(fila["chat_id"]), json={"cust_id": CLIENTE}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["numero"]["lineas"] == 3  # the same count as the list
+    db.refresh(familiar)
+    assert (familiar.link_status, familiar.cust_id) == ("pendiente", None)
+    assert [e[0] for e in _estados(db, tres_lineas)] == ["vinculado"] * 3
+
+
+def test_a_number_is_in_every_tab_one_of_its_chats_is_in(client, db, auth_headers, tres_lineas, vincular):
+    """Ventas Agus (the latest) is linked, Ventas Mati a prospect and General still pending: the number stays in
+    Pendientes (by its General chat) and in Prospectos (by Ventas Mati), counted once in each."""
+    agus, mati, general = tres_lineas["Ventas_Agus"], tres_lineas["Ventas_Mati"], tres_lineas["General"]
+    agus.link_status, agus.cust_id = "vinculado", CLIENTE
+    mati.link_status, mati.link_status_at = "prospecto", AHORA
+    db.flush()
+    pendientes = client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).json()
+    assert [(i["chat_id"], i["lineas"]) for i in pendientes["items"]] == [(general.id, 3)]
+    assert _ids(client.get(LISTA, params={"estado": "prospecto"}, headers=auth_headers).json()["items"]) == [mati.id]
+    assert {k: pendientes["conteos"][k] for k in ("pendiente", "prospecto")} == {"pendiente": 1, "prospecto": 1}
+    assert _ids(client.get(NUMEROS, headers=auth_headers).json()) == [mati.id]
+
+
+def test_unlinking_touches_only_the_chats_linked_to_that_customer(client, db, auth_headers, tres_lineas, vincular):
+    general = tres_lineas["General"]
+    general.link_status, general.cust_id = "vinculado", OTRO
+    db.flush()
+    agus = tres_lineas["Ventas_Agus"]
+    assert client.post(VINCULAR.format(agus.id), json={"cust_id": CLIENTE}, headers=auth_headers).status_code == 200
+    assert client.delete(VINCULO.format(agus.id), headers=auth_headers).status_code == 200
+    assert [(e[0], e[2]) for e in _estados(db, tres_lineas)] == [
+        ("vinculado", OTRO),
+        ("pendiente", None),
+        ("pendiente", None),
+    ]
+
+
+def _familiar_del_dueno(db, tres_lineas, active_user):
+    """The fourth line's familiar chat becomes the line owner's own (he sees it)."""
+    familiar = tres_lineas["oculto"]
+    db.get(WhatsappPhone, familiar.phone_id).owner_usuario_id = active_user.id
+    db.query(WhatsappFamiliar).update({"duenio_usuario_id": active_user.id})
+    db.flush()
+    return familiar
+
+
+def test_a_familiar_chat_never_reaches_the_linker(client, db, auth_headers, tres_lineas, vincular, active_user):
+    """Even for the line owner: General linked and his familiar chat pending, the number is in no pending row; a
+    number that only wrote to his familiar line is not listed at all."""
+    familiar = _familiar_del_dueno(db, tres_lineas, active_user)
+    for k in ("General", "Ventas_Agus", "Ventas_Mati"):
+        tres_lineas[k].link_status, tres_lineas[k].cust_id = "vinculado", CLIENTE
+    db.flush()
+    pendientes = client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).json()
+    assert familiar.id not in _ids(pendientes["items"]) and pendientes["conteos"]["pendiente"] == 0
+    assert familiar.id not in _ids(client.get(NUMEROS, headers=auth_headers).json())
+    for chat in _visibles(tres_lineas):
+        db.delete(chat)
+    db.flush()
+    for estado in ("pendiente", "prospecto", "no_cliente", "interno"):
+        assert client.get(LISTA, params={"estado": estado}, headers=auth_headers).json()["items"] == []
+
+
+def test_a_familiar_chat_state_cannot_change(client, db, auth_headers, tres_lineas, vincular, active_user):
+    familiar = _familiar_del_dueno(db, tres_lineas, active_user)
+    r = client.put(ESTADO.format(familiar.id), json={"estado": "prospecto"}, headers=auth_headers)
+    assert (r.status_code, r.json()["codigo"]) == (409, "chat_familiar")
+    db.refresh(familiar)
+    assert familiar.link_status == "pendiente"

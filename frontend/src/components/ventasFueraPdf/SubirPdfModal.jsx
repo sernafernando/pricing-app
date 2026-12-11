@@ -26,6 +26,7 @@ import {
   mensajeError,
   rango,
 } from './formato';
+import ControlGbp from './ControlGbp';
 import styles from './SubirPdfModal.module.css';
 
 const BASE = '/ventas-fuera-pdf';
@@ -291,6 +292,7 @@ function Resultado({ carga }) {
       )}
 
       <ControlResumen carga={carga} />
+      {carga.carga_id && <ControlGbp cargaId={carga.carga_id} />}
 
       {carga.avisos?.length > 0 && (
         <ul className={styles.avisos} aria-label="Avisos de la carga">
@@ -327,6 +329,10 @@ export default function SubirPdfModal({ isOpen, onClose, onCargado, archivosInic
   const [carga, setCarga] = useState(null);
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
+  // Upload guard (incident 11/12 B2): the PDF header's empresa differs from the one that already owns those
+  // documents. `{ mensaje, opciones }`; `empresa` is the confirmed one, the existing owner by default.
+  const [confirmacion, setConfirmacion] = useState(null);
+  const [empresa, setEmpresa] = useState('');
 
   const reiniciar = () => {
     setArchivos({ detallada: null, resumen: null });
@@ -335,6 +341,8 @@ export default function SubirPdfModal({ isOpen, onClose, onCargado, archivosInic
     setElegidos(new Set());
     setCarga(null);
     setError('');
+    setConfirmacion(null);
+    setEmpresa('');
   };
 
   const cerrar = () => {
@@ -355,6 +363,7 @@ export default function SubirPdfModal({ isOpen, onClose, onCargado, archivosInic
     try {
       const { data } = await api.post(`${BASE}/cargas/preview`, formulario());
       setPreview(data);
+      pedirEmpresa(data.aviso_empresa, data.empresa_existente, data.empresa);
       setElegidos(new Set(data.vendedores.filter((v) => !v.excluido).map((v) => v.vendedor)));
       setPaso('vendedores');
     } catch (err) {
@@ -362,6 +371,17 @@ export default function SubirPdfModal({ isOpen, onClose, onCargado, archivosInic
     } finally {
       setEnviando(false);
     }
+  };
+
+  const pedirEmpresa = (mensaje, existente, delPdf) => {
+    const opciones = [...new Set([existente, delPdf].filter(Boolean))];
+    if (!mensaje || opciones.length === 0) {
+      setConfirmacion(null);
+      setEmpresa('');
+      return;
+    }
+    setConfirmacion({ mensaje, opciones });
+    setEmpresa(opciones[0]);
   };
 
   const importar = async () => {
@@ -374,11 +394,18 @@ export default function SubirPdfModal({ isOpen, onClose, onCargado, archivosInic
         const nombres = preview.vendedores.map((v) => v.vendedor).filter((n) => elegidos.has(n));
         form.append('vendedores', JSON.stringify(nombres));
       }
+      if (confirmacion && empresa) form.append('empresa', empresa);
       const { data } = await api.post(`${BASE}/cargas`, form);
       setCarga(data);
       setPaso('resultado');
       onCargado?.(data);
     } catch (err) {
+      const conflicto = err?.response?.status === 409 ? err.response.data?.error : null;
+      if (conflicto?.opciones?.length) {
+        pedirEmpresa(conflicto.message, conflicto.empresa_existente, conflicto.empresa_pdf);
+        setError('Confirmá la empresa antes de importar.');
+        return;
+      }
       setError(mensajeError(err, 'No se pudo importar. Probá de nuevo.'));
     } finally {
       setEnviando(false);
@@ -492,6 +519,23 @@ export default function SubirPdfModal({ isOpen, onClose, onCargado, archivosInic
                 <span className={`${styles.num} ${styles.filaMonto}`}>{dinero(v.total_lineas)}</span>
               </label>
             ))}
+          </div>
+        )}
+        {confirmacion && (
+          <div className={styles.card} role="group" aria-label="Confirmar empresa">
+            <p>
+              <TriangleAlert size={14} aria-hidden="true" /> {confirmacion.mensaje}
+            </p>
+            <label>
+              Empresa a guardar{' '}
+              <select className={styles.empresaSelect} value={empresa} onChange={(e) => setEmpresa(e.target.value)}>
+                {confirmacion.opciones.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         )}
         {!sinVentas && (

@@ -6,6 +6,8 @@
 - `POST /ventas-fuera-pdf/cargas/preview` (`ventas_fuera.subir_pdf`): step 1 of the upload (owner L22), the
   salespeople the reports hold, nothing stored; `POST /cargas` with `vendedores` imports only the chosen ones.
 - `GET /ventas-fuera-pdf/cargas` (either permission): the upload history.
+- `GET /ventas-fuera-pdf/cargas/{id}/control` (either permission, like the history): the upload's PDF documents against
+  GBP's: faltan / sobran / difieren (incident 11/12 B1, `ventas_fuera_gbp.control`).
 - `GET /ventas-fuera-pdf/alcances` (either permission): each load scope and which of its two reports is missing.
 - `GET /ventas-fuera-pdf/operaciones` (`ventas_fuera.ver_metricas_pdf`): the loaded operations with their lines and
   each line's product, brand, category and PM by code ("sin producto" when the code is not in productos_erp).
@@ -31,7 +33,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Optional, Union
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -40,9 +42,11 @@ from app.api.deps import require_algun_permiso, require_permiso
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
+from app.services.ventas_fuera_gbp import control as control_svc
 from app.services.ventas_fuera_pdf.carga import (
     CargaHistorial,
     CargaInvalida,
+    EmpresaPorConfirmar,
     cargar,
     listar_alcances,
     listar_cargas,
@@ -176,6 +180,10 @@ class PreviewResponse(BaseModel):
     archivo_detallado: Optional[str]
     archivo_resumen: Optional[str]
     vendedores: list[VendedorPreview]
+    # Upload guard (incident 11/12): the empresa that already owns the PDF's documents when the header names another
+    # (or none), and the message to show; `POST /cargas` then needs `empresa` (default: this one).
+    empresa_existente: Optional[str] = None
+    aviso_empresa: Optional[str] = None
 
 
 class CargaHistorialResponse(BaseModel):
@@ -342,6 +350,8 @@ def previsualizar_pdfs(
         archivo_detallado=(detallada.filename or "detallada.pdf") if detallada is not None else None,
         archivo_resumen=(resumen.filename or "resumen.pdf") if resumen is not None else None,
         vendedores=[VendedorPreview(**v.__dict__) for v in vista.vendedores],
+        empresa_existente=vista.empresa_existente,
+        aviso_empresa=vista.aviso_empresa,
     )
 
 
@@ -354,6 +364,11 @@ def subir_pdfs(
         description="Lista JSON de los vendedores a importar, como los lista /cargas/preview; sin el campo se "
         "importan todos",
     ),
+    empresa: Optional[str] = Form(
+        None,
+        description="La empresa confirmada cuando el PDF dice otra que la dueña de sus facturas (o ninguna): la del "
+        "PDF o la existente",
+    ),
     usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
     db: Session = Depends(get_db),
 ) -> CargaResponse:
@@ -365,7 +380,12 @@ def subir_pdfs(
 
     `vendedores` (owner L22): only those salespeople's documents are stored, and the replace covers the company, the
     chosen salespeople and the range. Without it every salesperson is imported, as before; an empty list or a name
-    the PDF does not hold is 422."""
+    the PDF does not hold is 422.
+
+    Upload guard (incident 11/12): when the header's empresa differs from the empresa that already owns those document
+    numbers (or the header has none), nothing is stored and the answer is 409 with `Este PDF dice <empresa> pero sus
+    facturas ya son de <empresa>`, `empresa_pdf`, `empresa_existente` and `opciones`; sending again with `empresa`
+    (one of `opciones`) stores that empresa."""
     try:
         elegidos = _vendedores(vendedores)
         reporte = parse_detallada(_leer(detallada)) if detallada is not None else None
@@ -378,7 +398,20 @@ def subir_pdfs(
             (resumen.filename or "resumen.pdf") if resumen is not None else None,
             usuario.id,
             elegidos,
+            empresa=empresa,
         )
+    except EmpresaPorConfirmar as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": ErrorCode.CONFLICT,
+                "message": str(exc),
+                "empresa_pdf": exc.empresa_pdf,
+                "empresa_existente": exc.empresa_existente,
+                "opciones": exc.opciones,
+            },
+        ) from exc
     except (ReporteInvalido, CargaInvalida) as exc:
         db.rollback()
         raise api_error(422, ErrorCode.VALIDATION_ERROR, str(exc)) from exc
@@ -403,6 +436,102 @@ def historial_cargas(
         CargaHistorialResponse.de(item)
         for item in listar_cargas(db, empresa, vendedor, dias, limite=page_size, desplazamiento=(page - 1) * page_size)
     ]
+
+
+class DiferenciaControl(BaseModel):
+    campo: str
+    pdf: str
+    gbp: str
+    motivo: str
+
+
+class DocumentoControl(BaseModel):
+    """A document of the control report: `documento` as printed ("Fc A 0003-00012345"), the side(s) that have it."""
+
+    documento: str
+    fecha: date
+    cliente: str
+    vendedor: str
+    neto: Decimal
+    total: Decimal
+    # sobran: why GBP does not count it; difieren: each field's difference
+    motivo: Optional[str] = None
+    diferencias: list[DiferenciaControl] = Field(default_factory=list)
+
+
+class ConteoControl(BaseModel):
+    mes: str
+    coinciden: int
+    difieren: int
+    sobran: int
+    faltan: int
+
+
+class ControlCargaResponse(BaseModel):
+    """B1: an upload's PDF documents against GBP's of its range, by document identity (no empresa): `faltan` (in GBP,
+    not in the PDF), `sobran` (in the PDF, not in GBP, with why), `difieren` (per-field mismatches beyond the
+    documented tolerances: rounding, cheque surcharge)."""
+
+    carga_id: int
+    empresa: str
+    desde: date
+    hasta: date
+    coinciden: int
+    faltan: list[DocumentoControl]
+    sobran: list[DocumentoControl]
+    difieren: list[DocumentoControl]
+    por_mes: list[ConteoControl]
+
+
+def _documento_control(doc: control_svc.DocComparado) -> DocumentoControl:
+    lado = doc.pdf if doc.pdf is not None else doc.gbp
+    return DocumentoControl(
+        documento=doc.documento,
+        fecha=doc.fecha,
+        cliente=lado.cliente,
+        vendedor=lado.vendedor,
+        neto=lado.neto,
+        total=lado.total,
+        motivo=doc.motivo,
+        diferencias=[DiferenciaControl(**d.__dict__) for d in doc.diferencias],
+    )
+
+
+@router.get("/cargas/{carga_id}/control", response_model=ControlCargaResponse)
+def control_carga(
+    carga_id: int,
+    usuario: Usuario = Depends(require_algun_permiso([PERMISO_SUBIR, PERMISO_VER])),
+    db: Session = Depends(get_db),
+) -> ControlCargaResponse:
+    """The control report of one upload (owner: "every PDF upload is compared against GBP to show missing/extra
+    operations (and per-doc mismatches)"): its PDF operations against the GBP operations of its range (and of its
+    salespeople when it imported some), by `control.comparar`, the same comparison as the backfill's dry-run. Same
+    access as the upload history. 404 without the upload."""
+    _exigir_historial(db, usuario)
+    resultado = control_svc.control_de_carga(db, carga_id)
+    if resultado is None:
+        raise api_error(404, ErrorCode.NOT_FOUND, f"No existe la carga {carga_id}")
+    v = resultado.verificacion
+    return ControlCargaResponse(
+        carga_id=resultado.carga.id,
+        empresa=resultado.carga.empresa,
+        desde=resultado.carga.desde,
+        hasta=resultado.carga.hasta,
+        coinciden=len(v.de(control_svc.COINCIDE)),
+        faltan=[_documento_control(d) for d in v.de(control_svc.SOLO_GBP)],
+        sobran=[_documento_control(d) for d in v.de(control_svc.SOLO_PDF)],
+        difieren=[_documento_control(d) for d in v.de(control_svc.DIFIERE)],
+        por_mes=[
+            ConteoControl(
+                mes=mes,
+                coinciden=c[control_svc.COINCIDE],
+                difieren=c[control_svc.DIFIERE],
+                sobran=c[control_svc.SOLO_PDF],
+                faltan=c[control_svc.SOLO_GBP],
+            )
+            for mes, c in v.conteos_por_mes().items()
+        ],
+    )
 
 
 @router.get("/alcances", response_model=list[AlcanceResponse])
@@ -452,7 +581,7 @@ def operaciones(
     for op in ops:
         item = OperacionResponse.model_validate(op)
         for guardada, linea in zip(op.lineas, item.lineas):
-            # A Tienda Nube payment discount has no cost, whatever it stores (owner 09/12: "no tiene costo
+            # A Tienda Nube discount (payment or coupon) has no cost, whatever it stores (owner 09/12: "no tiene costo
             # técnicamente, lo que hace es bajar el valor de la factura"; `ventas_fuera_pdf.ventas.es_descuento`).
             if guardada.item_id in DESCUENTOS_SIN_COSTO:
                 linea.precio_costo = linea.precio_costo_pp = None
@@ -519,11 +648,27 @@ class LineaListadoResponse(SellOutListado):
     override: Optional[OverrideResponse]
     # A percentage campaign skips the line while its base (cost) is unknown: its sell out is pending, never 0.
     sell_out_pendiente: bool = False
+    # The TN shipping line carrying its document's shipment: where its cost comes from (`envios.fuentes`), for the
+    # order chip and the tooltip; None on any other line.
+    fuente_costo_envio: Optional[
+        Literal[
+            "real_flex",
+            "real_enviopack",
+            "estimado_cp",
+            "estimado_cordon",
+            "estimado_localidad",
+            "pendiente",
+            "desconocido",
+            "manual",
+        ]
+    ] = None
 
 
 class OperacionListadoResponse(SellOutListado):
     id: int
     fecha: date
+    # 1 + the Costo D % valid at `fecha` (app/services/costo_d.py): the manual cost window shows Costo D with it.
+    costo_d_factor: float
     empresa: str
     vendedor: str
     cliente: str
@@ -622,7 +767,7 @@ def listado_operaciones(
 ) -> JSONResponse:
     """The PDF operations list (S2: "like the Ventas ML operations screen"): a page of documents with their lines,
     the totals of every filtered document and the empresa / vendedor options. Money as the Métricas board: Costo D
-    (precio_costo x 1.065) or Costo, Total Gauss and markup only on ARS lines with a cost; credit notes negative.
+    (precio_costo x the Costo D factor at the date) or Costo, Total Gauss and markup only on ARS lines with a cost; credit notes negative.
     Cost, Total Gauss and markup each come null without its permission (`ventas_fuera.ver_costo`, `ver_ganancia`,
     `ver_markup`; S3), and sorting by markup needs `ver_markup`."""
     if desde > hasta:

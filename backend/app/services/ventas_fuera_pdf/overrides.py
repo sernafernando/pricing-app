@@ -1,9 +1,10 @@
 """Manual fixes of PDF lines (vpf-operaciones S3, S3e, S4-L2): a product assigned by hand and / or a cost typed in
 ModalEditarCosto, stored apart from the replaceable PDF rows (`ventas_fuera_linea_overrides`, keyed by the document's
-natural key + `renglon`).
+natural key + `renglon` and the origin of its operation: a PDF control operation and the GBP one of a document each
+have their own fixes; `ventas_fuera_gbp.operaciones._llevar_overrides` moves a PDF line's fix to its GBP line).
 
 - Applying a fix writes the line: `item_id` (origin 'manual') and `precio_costo = costo_unitario x cantidad`: the
-  cost saved (typed x (1 + the optional %), owner L4) is the line's Precio Costo, and Costo D (x COSTO_D_FACTOR)
+  cost saved (typed x (1 + the optional %), owner L4) is the line's Precio Costo, and Costo D (x the factor at the date, `app.services.costo_d`)
   applies on top like on any PDF line. Without a manual cost the line's Precio Costo is the costo SI cost of its
   product (`costo_erp`, sell-in-costo-si T3 PR 9), also after a product is assigned, remembered or the fix removed;
   `precio_costo_pdf` keeps the PDF's only as a reference. T4's trigger on the lines queues the line for offsets and
@@ -40,6 +41,7 @@ from app.services.ventas_fuera_pdf.costo_erp import (
     precio_costo,
     precio_costo_erp,
 )
+from app.services.ventas_fuera_pdf.envios import costear_sin_bloquear
 from app.services.ventas_fuera_pdf.resolucion import (
     ORIGEN_MANUAL,
     ORIGEN_MAPEO,
@@ -49,6 +51,7 @@ from app.services.ventas_fuera_pdf.resolucion import (
     item_existe,
     resolver,
 )
+from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
 APLICADO, REVISAR = "aplicado", "revisar"
 CENTAVO = Decimal("0.01")
@@ -70,7 +73,7 @@ class OverrideInvalido(ValueError):
 
 def precio_costo_manual(costo_unitario: Decimal, cantidad: Decimal) -> Decimal:
     """The line's Precio Costo for a manual unit cost: `costo_unitario` x `cantidad` (owner L4: the list adds Costo D
-    x COSTO_D_FACTOR on top)."""
+    x the Costo D factor at the date on top)."""
     return (Decimal(costo_unitario) * Decimal(cantidad)).quantize(CENTAVO, rounding=ROUND_HALF_UP)
 
 
@@ -111,11 +114,12 @@ def _costo_erp(
     costos: Optional[Costos] = None,
     desglosados: Optional[Desglosados] = None,
 ) -> Decimal:
-    """The line's Precio Costo from the costo SI of its current product and sale date (0 without product, and 0 for a
-    combo whose document brings its breakdown, owner L19). `costos` and `desglosados`: unit costs
-    (`costos_unitarios`) and broken-down combos (`_desglosados`) already fetched in one batch, so a loop does not
-    query per line."""
-    if linea.item_id is None:
+    """The line's Precio Costo from the costo SI of its current product and sale date (0 without product, 0 for a
+    combo whose document brings its breakdown, owner L19, and 0 = unknown for a TN shipping line, whose cost is the
+    carrier's charge, never the ERP list's: `envios.costear_sin_bloquear` puts it back after a fix). `costos` and
+    `desglosados`: unit costs (`costos_unitarios`) and broken-down combos (`_desglosados`) already fetched in one
+    batch, so a loop does not query per line."""
+    if linea.item_id is None or linea.item_id in ENVIOS:
         return precio_costo(None, linea.cantidad)
     if desglosados is None:
         desglosados = _desglosados(db, [linea])
@@ -157,15 +161,17 @@ def _producto(
 
 
 def aplicar_en_carga(
-    db: Session, empresa: str, lineas: dict[ClaveDoc, list[VentaFueraOperacionLinea]]
+    db: Session, empresa: str, lineas: dict[ClaveDoc, list[VentaFueraOperacionLinea]], origen: str = "pdf"
 ) -> tuple[int, int]:
     """After a load built its lines (automatic product already set): re-apply the fixes of the loaded documents whose
-    line did not change, flag the others 'revisar'. Fixes of documents the PDF does not hold are left alone. Returns
-    `(aplicados, revisar)`."""
+    line did not change, flag the others 'revisar'. Fixes of documents the load does not hold are left alone, and so
+    are the fixes of the other origin's operation of a document (`origen`: 'pdf' for an upload, 'gbp' for the live
+    load). Returns `(aplicados, revisar)`."""
     if not lineas:
         return 0, 0
     overrides = db.execute(
         select(VentaFueraLineaOverride).where(
+            VentaFueraLineaOverride.origen == origen,
             VentaFueraLineaOverride.empresa == empresa,
             tuple_(
                 VentaFueraLineaOverride.tipo,
@@ -222,6 +228,7 @@ def _linea(db: Session, linea_id: int) -> VentaFueraOperacionLinea:
 def _clave(linea: VentaFueraOperacionLinea) -> dict:
     op: VentaFueraOperacion = linea.operacion
     return {
+        "origen": op.origen,
         "empresa": op.empresa,
         "tipo": op.tipo,
         "letra": op.letra,
@@ -268,7 +275,13 @@ def _auditar_costo(
     costo_manual.auditar(
         db,
         usuario_id=usuario_id,
-        venta={"origen": "linea_pdf", "linea_id": linea.id, **_clave(linea)},
+        # The audit's `origen` names the kind of sale ("linea_pdf"): the format stays as it was; `_clave`'s own
+        # `origen` (the operation's, incident 11/12) is not part of it.
+        venta={
+            "origen": "linea_pdf",
+            "linea_id": linea.id,
+            **{k: v for k, v in _clave(linea).items() if k != "origen"},
+        },
         item_id=linea.item_id,
         antes=antes,
         despues=despues,
@@ -314,13 +327,17 @@ def guardar(
     _tomar_snapshot(override, linea)
     aplicar(db, linea, override, _resolucion(db, linea))
     _auditar_costo(db, linea, antes, _foto_costo(linea, override), usuario_id, motivo)
-    if recordar_mapeo:
-        _recordar(db, linea, override.item_id, usuario_id)
+    otras = _recordar(db, linea, override.item_id, usuario_id) if recordar_mapeo else []
+    # Always the line's document too: a manual cost on a shipping line is its shipment's cost, so the other shipping
+    # lines go to 0 (`costear_envios` never writes the manual line itself).
+    costear_sin_bloquear(db, [linea, *otras], "fix")
     db.commit()
     return linea
 
 
-def _recordar(db: Session, linea: VentaFueraOperacionLinea, item_id: int, usuario_id: Optional[int]) -> None:
+def _recordar(
+    db: Session, linea: VentaFueraOperacionLinea, item_id: int, usuario_id: Optional[int]
+) -> list[VentaFueraOperacionLinea]:
     clave = clave_mapeo(linea.codigo, linea.articulo)
     db.execute(
         insert(VentaFueraCodigoMapeo)
@@ -345,12 +362,13 @@ def _recordar(db: Session, linea: VentaFueraOperacionLinea, item_id: int, usuari
         .all()
     )
     if not otras:
-        return
+        return []
     # One query for their applied manual costs and one for their costs, not two per line.
     con_costo_manual = {
         tuple(fila)
         for fila in db.execute(
             select(
+                VentaFueraLineaOverride.origen,
                 VentaFueraLineaOverride.empresa,
                 VentaFueraLineaOverride.tipo,
                 VentaFueraLineaOverride.letra,
@@ -361,6 +379,7 @@ def _recordar(db: Session, linea: VentaFueraOperacionLinea, item_id: int, usuari
                 VentaFueraLineaOverride.costo_unitario.is_not(None),
                 VentaFueraLineaOverride.estado == APLICADO,
                 tuple_(
+                    VentaFueraLineaOverride.origen,
                     VentaFueraLineaOverride.empresa,
                     VentaFueraLineaOverride.tipo,
                     VentaFueraLineaOverride.letra,
@@ -379,10 +398,12 @@ def _recordar(db: Session, linea: VentaFueraOperacionLinea, item_id: int, usuari
         # Only an APPLIED manual cost keeps the line's cost; one flagged 'revisar' is not on the line.
         if tuple(_clave(otra).values()) not in con_costo_manual:
             otra.precio_costo = _costo_erp(db, otra, costos, desglosados)
+    return [otra for otra in otras if tuple(_clave(otra).values()) not in con_costo_manual]
 
 
 def quitar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str] = None) -> VentaFueraOperacionLinea:
-    """Delete the fix: the line goes back to the automatic product and its costo SI cost. Removing a manual cost is
+    """Delete the fix: the line goes back to the automatic product and its costo SI cost (a shipping line: its
+    shipment's carrier cost, `envios`). Removing a manual cost is
     audited in the same commit. Commits."""
     linea = _linea(db, linea_id)
     override = override_de(db, linea)
@@ -393,6 +414,7 @@ def quitar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str] = 
     _automatico(linea, _resolucion(db, linea))
     linea.precio_costo = _costo_erp(db, linea)
     linea.override_estado = None
+    costear_sin_bloquear(db, [linea], "fix removed")
     _auditar_costo(db, linea, antes, _foto_costo(linea, None), usuario_id, motivo)
     db.commit()
     return linea
@@ -409,5 +431,6 @@ def confirmar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str]
     _tomar_snapshot(override, linea)
     aplicar(db, linea, override, _resolucion(db, linea))
     _auditar_costo(db, linea, antes, _foto_costo(linea, override), usuario_id, motivo)
+    costear_sin_bloquear(db, [linea], "fix confirmed")  # one cost per shipment, as in `guardar`
     db.commit()
     return linea

@@ -1,4 +1,5 @@
-"""`whatsapp.reconcile`: every 5 min, GET each active phone's new WhatsApp messages from WAHA and store them.
+"""`whatsapp.reconcile`: every 5 min, GET each active phone's new WhatsApp messages from WAHA and store them. A phone
+WAHA's webhook feeds (`routers/whatsapp_webhook.py`) is polled every 30 min instead, as its fallback.
 
 No cron: a schedule-only handler on the main worker (`pricing-worker.service` / `REGISTRY`), in its own thread so a
 slow WAHA never delays `order_metrics.drain`. The first run is the backfill of the session's whole history. Read-only
@@ -12,7 +13,7 @@ import logging
 from datetime import UTC, datetime, time, timedelta
 from typing import Any, Callable, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core import database
 from app.core.config import settings
@@ -26,10 +27,19 @@ logger = logging.getLogger(__name__)
 HANDLER_NAME = "whatsapp.reconcile"
 
 
-def _active_phones(session_factory: SessionFactory) -> list[tuple[int, str]]:
+# A line WAHA's webhook fed in this window is polled only once per window (the fallback for a lost event); a line with
+# no webhook event in it (not configured yet, or down) keeps the 5-minute poll.
+WEBHOOK_FALLBACK = timedelta(minutes=30)
+
+
+def _active_phones(session_factory: SessionFactory, now: datetime) -> list[tuple[int, str]]:
+    """The active phones this run polls (owner L5, whatsapp-vendedores-tarea.md)."""
+    desde = now - WEBHOOK_FALLBACK
+    p = WhatsappPhone
+    al_dia = (p.webhook_last_at >= desde) & (p.last_reconciled_at >= desde)
     with session_factory() as db:
-        q = select(WhatsappPhone.id, WhatsappPhone.session).where(WhatsappPhone.active.is_(True))
-        return [tuple(r) for r in db.execute(q.order_by(WhatsappPhone.id)).all()]
+        q = select(p.id, p.session).where(p.active.is_(True), ~func.coalesce(al_dia, False))
+        return [tuple(r) for r in db.execute(q.order_by(p.id)).all()]
 
 
 class WhatsappReconcileHandler:
@@ -68,7 +78,7 @@ class WhatsappReconcileHandler:
 
         detail: dict[str, Any] = {}
         errors: list[str] = []
-        for phone_id, session in _active_phones(self._session_factory):
+        for phone_id, session in _active_phones(self._session_factory, self._now()):
             try:
                 detail[session] = reconcile_phone(
                     self._session_factory, client, phone_id, now=self._now(), should_stop=should_stop

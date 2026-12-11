@@ -4,8 +4,18 @@
  * reused ModalEditarCosto.
  */
 
-/** Costo D = Precio Costo × 1,065, the backend's COSTO_D_FACTOR (ventas_fuera_pdf/ventas.py); change both together. */
-export const COSTO_D_FACTOR = 1.065;
+/**
+ * The Costo D factor of a document: 1 + the Costo D % in force on its date (a dated admin constant, Admin → Constantes
+ * Pricing), as the list sends it (`operacion.costo_d_factor`, backend app/services/costo_d.py). Null when it did not
+ * come: the Costo D is then unknown, never a guessed fixed value.
+ */
+export function factorCostoD(operacion) {
+  const factor = Number(operacion?.costo_d_factor);
+  return factor > 0 ? factor : null;
+}
+
+/** The TN shipping items (backend `ventas.ENVIOS`): their cost is the carrier's charge, taken as is, never × Costo D. */
+export const ITEMS_ENVIO = [460, 2953];
 
 export const PAGE_SIZE = 50;
 
@@ -96,6 +106,8 @@ export function lineaParaModalCosto(linea, operacion) {
   const precio = Number(linea.precio) || 0;
   const sinCosto = linea.precio_costo === null || linea.precio_costo === undefined;
   const precioCosto = Number(linea.precio_costo) || 0;
+  const envio = ITEMS_ENVIO.includes(linea.item_id);
+  const factor = factorCostoD(operacion);
   return {
     codigo_item: linea.codigo,
     fecha: operacion.fecha,
@@ -104,8 +116,72 @@ export function lineaParaModalCosto(linea, operacion) {
     precio_unitario_sin_iva: precio / divisor,
     precio_final_sin_iva: precio,
     costo_unitario: sinCosto ? null : precioCosto / divisor,
-    costo_pesos_sin_iva: sinCosto ? null : Math.round(precioCosto * COSTO_D_FACTOR * 100) / 100,
+    // Unknown without a cost, or without the Costo D factor of its date (never a guessed one).
+    costo_pesos_sin_iva:
+      sinCosto || (!envio && factor === null) ? null : Math.round(precioCosto * (envio ? 1 : factor) * 100) / 100,
+    // The modal's preview then shows the cost as is, without Costo D.
+    sin_costo_d: envio,
+    // The document's Costo D factor, for the modal's preview and profit.
+    costo_d_factor: factor,
   };
+}
+
+/**
+ * Where a Tienda Nube shipping line's cost comes from (`fuente_costo_envio` of the list, computed at read time): the
+ * carrier's real charge or an estimate from earlier shipments; `pendiente` when the stored cost is not today's.
+ */
+export const FUENTES_COSTO_ENVIO = {
+  real_flex: 'costo real (etiqueta Flex)',
+  real_enviopack: 'costo real (cargo EnvioPack)',
+  estimado_cp: 'costo estimado (envíos previos al mismo código postal)',
+  estimado_cordon: 'costo estimado (envíos previos al mismo cordón)',
+  estimado_localidad: 'costo estimado (envíos previos a la misma localidad)',
+  pendiente: 'el costo guardado no es el actual, falta recalcularlo',
+  desconocido: 'costo desconocido (todavía no hay etiqueta, cargo ni envíos previos a ese destino)',
+  manual: 'costo cargado a mano, es el de todo el envío',
+};
+
+// The GBP "Descuento cupon tienda nube" items (backend `DESCUENTOS_SIN_COSTO`): a discount, never a product.
+export const ITEMS_CUPON = [2956, 4709];
+const TITULO_CUPON_LINEA = 'Descuento cupón Tienda Nube: baja el valor de la factura y no tiene costo';
+export const TITULO_CUPON = 'Descuento cupón Tienda Nube: ya restado de la venta; no tiene costo';
+
+/**
+ * The cost cell's tooltip: the shipping cost's source on a shipping line, what a coupon line is, else the PDF's
+ * Precio Costo (`formato`).
+ */
+export function tituloCosto(linea, formato) {
+  const fuente = FUENTES_COSTO_ENVIO[linea.fuente_costo_envio];
+  if (fuente) return `Envío: ${fuente}`;
+  if (ITEMS_CUPON.includes(linea.item_id)) return TITULO_CUPON_LINEA;
+  return linea.precio_costo_pdf != null ? `Precio Costo del PDF: ${formato(linea.precio_costo_pdf)}` : undefined;
+}
+
+const CHIP_ENVIO = {
+  real: { texto: 'Envío real', tone: 'success' },
+  estimado: { texto: 'Envío estimado', tone: 'info' },
+  pendiente: { texto: 'Envío a recalcular', tone: 'warning' },
+  desconocido: { texto: 'Envío sin costo', tone: 'warning' },
+  manual: { texto: 'Envío manual', tone: 'neutral' },
+};
+
+/**
+ * The order's shipping chip: where the cost of the line carrying its shipment comes from (real carrier charge,
+ * estimate from earlier shipments, unknown, or stored but out of date), with the line tooltip's text. Null when no
+ * line carries a source (no shipment, a manual cost, or the source could not be read).
+ */
+export function envioDe(operacion) {
+  const linea = (operacion.lineas || []).find((l) => FUENTES_COSTO_ENVIO[l.fuente_costo_envio]);
+  if (!linea) return null;
+  const fuente = linea.fuente_costo_envio;
+  const clase = fuente.startsWith('real_') ? 'real' : fuente.startsWith('estimado_') ? 'estimado' : fuente;
+  return { ...CHIP_ENVIO[clase], titulo: `Envío: ${FUENTES_COSTO_ENVIO[fuente]}` };
+}
+
+/** What the order's Tienda Nube coupon took off (negative, its lines added), or null without one. */
+export function cuponDe(operacion) {
+  const lineas = (operacion.lineas || []).filter((l) => ITEMS_CUPON.includes(l.item_id));
+  return lineas.length ? lineas.reduce((total, l) => total + (Number(l.precio) || 0), 0) : null;
 }
 
 /** Why a line's sell out is pending (`sell_out_pendiente`): a percentage campaign waits for its cost. */

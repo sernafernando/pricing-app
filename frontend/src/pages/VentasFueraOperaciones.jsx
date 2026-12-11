@@ -37,6 +37,9 @@ import {
   figurasVisibles,
   ORDENES,
   PAGE_SIZE,
+  TITULO_CUPON,
+  cuponDe,
+  envioDe,
 } from '../utils/ventasFueraOperaciones';
 import styles from './VentasFueraOperaciones.module.css';
 
@@ -50,15 +53,27 @@ const TIPOS = [
 ];
 
 const BASES_COSTO = [
-  { value: 'costo_d', label: 'Costo D', title: 'Precio Costo × 1,065' },
+  { value: 'costo_d', label: 'Costo D', title: 'Precio Costo × (1 + Costo D %), el % vigente a la fecha del comprobante (Admin → Constantes Pricing)' },
   { value: 'costo', label: 'Costo', title: 'Precio Costo del PDF' },
 ];
 
 const lineasTexto = (n) => `${entero(n)} ${Number(n) === 1 ? 'línea' : 'líneas'}`;
 
 function Marcas({ operacion }) {
+  const envio = envioDe(operacion);
+  const cupon = cuponDe(operacion);
   return (
     <div className={styles.marcas}>
+      {envio && (
+        <StatusPill tone={envio.tone} title={envio.titulo}>
+          {envio.texto}
+        </StatusPill>
+      )}
+      {cupon !== null && (
+        <StatusPill tone="neutral" title={TITULO_CUPON}>
+          {`Cupón ${dinero(cupon)}`}
+        </StatusPill>
+      )}
       {operacion.tipo === 'Nc' && <StatusPill tone="purple">Nc</StatusPill>}
       {operacion.cheque && (
         <StatusPill tone="neutral" title={`Recargo financiero: ${dinero(operacion.recargo_financiero)}`}>

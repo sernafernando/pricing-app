@@ -1,9 +1,8 @@
 /* WhatsApp inbox (artboard design/whatsapp-inbox/01): chat list + conversation, full height under the top bar. */
 
-.pagina {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(280px, 320px) minmax(0, 1fr) minmax(300px, 340px);
+/* The whole inbox: on a desktop screen the folders rail, then the sections' grid. */
+.bandeja {
+  display: flex;
   /* Edge to edge: cancels AppLayout's .mainContent padding so the panes fill the viewport under the top bar. */
   margin: -24px;
   height: calc(100dvh - var(--cf-topbar-height, 56px));
@@ -13,9 +12,17 @@
 }
 
 @media (max-width: 768px) {
-  .pagina {
+  .bandeja {
     margin: -16px;
   }
+}
+
+.pagina {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 320px) minmax(0, 1fr) minmax(300px, 340px);
 }
 
 .oculto {
@@ -473,12 +480,55 @@
 }
 
 .burbuja {
+  position: relative;
   align-self: flex-start;
   max-width: min(560px, 75%);
   padding: 8px 10px 6px;
   background: var(--cf-bg-card);
   border: 1px solid var(--cf-border-default);
   border-radius: 10px;
+}
+
+/* Quote button: on hover or keyboard focus on the computer, always visible on touch screens. */
+.citar {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 50%;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.burbuja:hover .citar,
+.citar:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .citar {
+    position: static;
+    float: right;
+    margin: -2px -4px 0 6px;
+    opacity: 1;
+  }
+}
+
+.remitente {
+  display: block;
+  margin-bottom: 2px;
+  padding-right: 22px; /* room for the quote button */
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cf-accent-blue);
 }
 
 .burbujaYo {
@@ -612,7 +662,6 @@
   color: var(--cf-text-primary);
 }
 
-.adjuntar,
 .enviar {
   flex: none;
   display: inline-flex;
@@ -633,8 +682,6 @@
   color: var(--text-inverse);
 }
 
-.caja:disabled,
-.adjuntar:disabled,
 .enviar:disabled {
   cursor: not-allowed;
   opacity: 0.55;
@@ -644,9 +691,78 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 8px 0 0;
+  margin: 0;
   font-size: 12px;
   color: var(--cf-text-tertiary);
+}
+
+.redactorCita {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.redactorCita .cita {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.quitarCita {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.quitarCita:hover {
+  background: var(--cf-bg-hover);
+}
+
+.redactorEstado {
+  min-height: 16px;
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.redactorError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--cf-accent-red);
+}
+
+.preguntaAjeno {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--cf-text-primary);
+}
+
+.reintentar {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--cf-accent-red) 40%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cf-accent-red);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 /* Customer panel (B4, artboard 01 right pane); a drawer under 1180 px. */
@@ -753,6 +869,92 @@
 .verCliente {
   margin-left: auto;
   flex-shrink: 0;
+}
+
+/* "Pasar a mi WhatsApp" (W5): right of the chat data; "Ver cliente" follows it. */
+.derivarCaja {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.derivarCaja + .verCliente {
+  margin-left: 8px;
+}
+
+.derivar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.derivarPista {
+  max-width: 200px;
+  font-size: 11.5px;
+  text-align: right;
+  color: var(--cf-text-tertiary);
+}
+
+.derivado {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+  background: var(--cf-accent-blue-light);
+  color: var(--cf-text-primary);
+  font-size: 13px;
+}
+
+.derivado svg {
+  flex: none;
+  color: var(--cf-accent-blue);
+}
+
+.derivarTexto {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--cf-text-secondary);
+}
+
+.derivarVista {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--cf-accent-blue);
+  border-radius: 6px;
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.derivarError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--cf-accent-red);
+}
+
+.derivarReintentar {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--cf-accent-red) 40%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cf-accent-red);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .panelCerrar {
@@ -1337,4 +1539,357 @@
   .secciones {
     display: none;
   }
+}
+
+/* --- Folders and flags (owner L6-L8) ----------------------------------------------------------------------- */
+
+/* My folders beside the list, like a mailbox's (desktop only; a select below that width). */
+.riel {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 200px;
+  min-height: 0;
+  padding: 12px 8px;
+  gap: 8px;
+  border-right: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+}
+
+.rielLista {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rielItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  padding: 7px 10px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rielItem:hover {
+  background: var(--cf-hover-overlay);
+}
+
+.rielItemOn,
+.rielItemOn:hover {
+  color: var(--cf-accent-blue);
+  background: var(--cf-accent-blue-light);
+  font-weight: 600;
+}
+
+.rielNombre {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rielConteos {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rielEspera {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--cf-accent-red);
+  background: color-mix(in srgb, var(--cf-accent-red) 12%, transparent);
+}
+
+.rielOrganizar,
+.carpetaOrganizar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  appearance: none;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md, 8px);
+  padding: 7px 10px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.rielOrganizar:hover,
+.carpetaOrganizar:hover {
+  background: var(--cf-hover-overlay);
+}
+
+.carpetaFila {
+  display: flex;
+  gap: 8px;
+}
+
+.carpetaSelect {
+  composes: select from '../../styles/forms-tesla.css';
+  flex: 1;
+  min-width: 0;
+}
+
+.filtroEtiquetas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A flag: its palette color as a theme token, on a soft tint. */
+.etiqueta {
+  --etiqueta-color: var(--cf-accent-gray);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  padding: 1px 8px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--etiqueta-color);
+  background: color-mix(in srgb, var(--etiqueta-color) 12%, transparent);
+}
+
+button.etiqueta {
+  cursor: pointer;
+}
+
+button.etiqueta:hover {
+  border-color: color-mix(in srgb, var(--etiqueta-color) 45%, transparent);
+}
+
+.etiquetaOn,
+button.etiquetaOn:hover {
+  border-color: var(--etiqueta-color);
+}
+
+.etiquetaPunto {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--etiqueta-color);
+}
+
+.color_rojo { --etiqueta-color: var(--cf-accent-red); }
+.color_naranja { --etiqueta-color: var(--cf-accent-orange); }
+.color_amarillo { --etiqueta-color: var(--cf-accent-yellow); }
+.color_verde { --etiqueta-color: var(--cf-accent-green); }
+.color_azul { --etiqueta-color: var(--cf-accent-blue); }
+.color_violeta { --etiqueta-color: var(--cf-accent-purple); }
+.color_gris { --etiqueta-color: var(--cf-accent-gray); }
+
+/* The row's flags sit under its button (they filter, the row opens the chat): the divider moves to the item so it
+   closes both, and the selected row's highlight covers both. */
+.filaItem {
+  border-bottom: 1px solid var(--cf-border-subtle, var(--cf-border-default));
+}
+
+.filaItem > .fila {
+  border-bottom: 0;
+}
+
+.filaEtiquetas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: -6px;
+  padding: 0 12px 10px 55px;
+  border-left: 3px solid transparent;
+}
+
+.filaItemOn .filaEtiquetas {
+  background: var(--cf-accent-blue-light);
+  border-left-color: var(--cf-accent-blue);
+}
+
+/* The open chat's folder and flags, under the conversation header. */
+.organizar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+}
+
+.organizarMenu {
+  position: relative;
+}
+
+.organizarBoton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  appearance: none;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 9999px;
+  padding: 2px 10px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.organizarBoton:hover {
+  background: var(--cf-hover-overlay);
+}
+
+.organizarEtiquetas {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.organizarVacio {
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.organizarPopup {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 220px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md, 8px);
+  background: var(--cf-bg-card);
+  box-shadow: var(--shadow-md, 0 4px 16px color-mix(in srgb, var(--cf-text-primary) 12%, transparent));
+}
+
+.organizarLista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.organizarItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 13px;
+  color: var(--cf-text-primary);
+  cursor: pointer;
+}
+
+.organizarItem:hover,
+.organizarItem:focus-visible {
+  background: var(--cf-hover-overlay);
+  outline: none;
+}
+
+.organizarItem[aria-checked='true'] {
+  font-weight: 600;
+}
+
+.organizarItem[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.organizarNombre {
+  flex: 1;
+  min-width: 0;
+}
+
+.organizarGlobal {
+  font-size: 11px;
+  color: var(--cf-text-tertiary);
+}
+
+.organizarCrear {
+  width: 100%;
+  margin-top: 4px;
+  appearance: none;
+  border: 0;
+  border-top: 1px solid var(--cf-border-subtle, var(--cf-border-default));
+  padding: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--cf-accent-blue);
+  text-align: left;
+  cursor: pointer;
+}
+
+.organizarError {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--cf-accent-red);
+}
+
+/* Products the chat mentions (WhatsApp <-> producto) */
+.productos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.producto {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.productoNombre {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.productoDatos {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-secondary);
+}
+
+.productoDatos strong {
+  color: var(--cf-text-primary);
 }

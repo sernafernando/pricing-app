@@ -30,6 +30,36 @@ export function ventana(desde, hasta, dias) {
   return `${fecha(desde)} – ${fecha(hasta)}${dias ? ` (${dias} días)` : ''}`;
 }
 
+const soloDigitos = (valor) => String(valor ?? '').replace(/\D/g, '').replace(/^0+/, '');
+const soloLetras = (valor) => String(valor ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+
+/** A product's master (`GET /productos-propios/{id}/maestro`) as `MercadoProducto`'s props. */
+export function productoDelMaestro(maestro) {
+  return {
+    ean: maestro.campos.ean?.valor || maestro.codigo,
+    modelo: maestro.campos.codigo_fabricante?.valor,
+    nombre: maestro.campos.nombre?.valor,
+    marca: maestro.campos.marca_id?.nombre,
+    stock: maestro.lectura.stock,
+    precioLista: maestro.lectura.precio_lista_ml,
+  };
+}
+
+/**
+ * The market models that are our product: same EAN (leading zeros do not matter, EAN-13 vs UPC) or same model (case,
+ * spaces and dashes do not matter). Only gtin/model match, never the title (plan PR4).
+ */
+export function modelosDelProducto(modelos, { ean, modelo } = {}) {
+  const nuestroEan = soloDigitos(ean);
+  const nuestroModelo = soloLetras(modelo);
+  if (!nuestroEan && !nuestroModelo) return [];
+  return (modelos || []).filter(
+    (m) =>
+      (nuestroModelo && soloLetras(m.modelo) === nuestroModelo) ||
+      (nuestroEan && (m.gtins || []).some((g) => soloDigitos(g) === nuestroEan)),
+  );
+}
+
 /** Readable text from one message: a string, or FastAPI's validation list ([{msg, loc}, ...]). */
 function texto(valor) {
   if (typeof valor === 'string') return valor.trim() || null;
@@ -44,4 +74,34 @@ function texto(valor) {
 export function mensajeDeError(error) {
   const data = error?.response?.data;
   return texto(data?.error?.message) || texto(data?.detail) || null;
+}
+
+const PORCENTAJE = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
+
+/** A growth as a fraction (0.12) → "+12 %", "−4 %" (true minus sign), "—" when unknown. */
+export function crecimiento(fraccion) {
+  if (fraccion === null || fraccion === undefined) return '—';
+  const valor = PORCENTAJE.format(Math.abs(fraccion * 100));
+  if (fraccion > 0) return `+${valor} %`;
+  return fraccion < 0 ? `−${valor} %` : `${valor} %`;
+}
+
+/** A share as a fraction (0.054) → "5,4 %". */
+export const participacion = (fraccion) => (fraccion === null || fraccion === undefined ? '—' : `${PORCENTAJE.format(fraccion * 100)} %`);
+
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+/** "2026-11" → "noviembre de 2026". */
+export function mesLargo(mes) {
+  const [anio, m] = (mes || '').split('-').map(Number);
+  return anio && m ? `${MESES[m - 1]} de ${anio}` : mes || '';
+}
+
+/** The `n` months up to `mes` (included), newest first: "2026-11", "2026-10", … */
+export function mesesHasta(mes, n) {
+  const [anio, m] = mes.split('-').map(Number);
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(anio, m - 1 - i, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
 }

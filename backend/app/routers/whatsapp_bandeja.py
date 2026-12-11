@@ -1,6 +1,7 @@
 """The WhatsApp inbox (WAHA bandeja B1; owner L7 Q3 "por ahora ponelo con un permiso", L9, L20-L21): the chats the
 reconcile stored, for users with `whatsapp.ver`, limited to the lines each one may read (B1b, owner L-owner-0312-2/4:
-`services/whatsapp_accesos`), plus the read-only customer grants. Nothing here calls WAHA or sends a message."""
+`services/whatsapp_accesos`), plus the read-only customer grants. The only send is `POST /chats/{id}/mensajes` (W1),
+from the chat's own line, through `services/whatsapp/envios`."""
 
 from __future__ import annotations
 
@@ -8,30 +9,44 @@ from dataclasses import asdict
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
+from app.models.whatsapp import WhatsappPhone
 from app.schemas.cliente_contacto import datos_out
 from app.schemas.whatsapp_bandeja import (
     AccesoIn,
     AccesoOut,
+    CarpetaConteoOut,
     ChatDetalleOut,
     ChatsDeClientesIn,
     ChatsDeClientesOut,
     ChatsListaOut,
     ConteosOut,
+    DerivacionOut,
+    DerivarEstadoOut,
+    DerivarIn,
+    DerivarOut,
+    EnvioIn,
+    EstadoOut,
     LineaOut,
     MensajeOut,
     MensajesOut,
+    ProductoMencionadoOut,
+    ProductosMencionadosOut,
+    VistaPreviaOut,
     chat_out,
 )
 from app.services import cliente_contacto
 from app.services import whatsapp_bandeja as servicio
 from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_media
+from app.services import whatsapp_productos
+from app.services.whatsapp import derivar as derivaciones
+from app.services.whatsapp import envios, estado
 from app.services.cliente_contacto import ContactoError
 from app.services.permisos_service import verificar_permiso
 
@@ -40,6 +55,7 @@ router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 PERMISO = "whatsapp.ver"
 TODAS_LINEAS = "whatsapp.ver_todas_lineas"
 CONFIG = "whatsapp.config"
+RESPONDER = "whatsapp.responder"
 
 
 def _lector(db: Session, usuario: Usuario) -> accesos.Lector:
@@ -57,26 +73,37 @@ def listar_chats(
     q: Optional[str] = Query(None, max_length=100, description="Nombre o número de WhatsApp, o el cliente vinculado"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    carpeta: Optional[str] = Query(
+        None, pattern=r"^(bandeja|[1-9]\d{0,8})$", description="Una carpeta propia (id) o 'bandeja'; vacío = todas"
+    ),
+    etiqueta: Optional[int] = Query(None, ge=1, le=2**31 - 1, description="Una etiqueta global o propia"),
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> ChatsListaOut:
     """The inbox's chats, newest message first, with the count of every filter on the line and the active lines.
     `mios`: chats whose effective vendedor (the linked customer's, else the phone's owner) is the user's GBP
-    vendedor."""
-    items, total, conteos, lineas = servicio.listar_chats(
-        db,
-        phone_id=phone_id,
-        filtro=filtro,
-        q=q,
-        lector=_lector(db, usuario),
-        limit=limit,
-        offset=offset,
-    )
+    vendedor, plus the chats whose latest hand-off ("Pasar a mi WhatsApp", W4) went to the user. `carpeta` and `etiqueta` narrow the list and its counts; `carpetas` is the rail of my folders (the
+    inbox first) under every filter but the folder."""
+    try:
+        items, total, conteos, lineas, carpetas = servicio.listar_organizado(
+            db,
+            phone_id=phone_id,
+            filtro=filtro,
+            q=q,
+            lector=_lector(db, usuario),
+            limit=limit,
+            offset=offset,
+            carpeta=carpeta if carpeta in (None, servicio.BANDEJA) else int(carpeta),
+            etiqueta=etiqueta,
+        )
+    except ContactoError as error:
+        raise _rechazo(error) from error
     return ChatsListaOut(
         items=[chat_out(c) for c in items],
         total=total,
         conteos=ConteosOut(**conteos),
         lineas=[LineaOut(phone_id=x.phone_id, linea=x.linea) for x in lineas],
+        carpetas=[CarpetaConteoOut(**asdict(x)) for x in carpetas],
     )
 
 
@@ -103,10 +130,22 @@ def ver_chat(
     except ContactoError as error:
         raise _rechazo(error) from error
     datos = cliente_contacto.datos_clientes(db, [actual.cust_id]).get(actual.cust_id) if actual.cust_id else None
+    phone = db.get(WhatsappPhone, actual.phone_id)
+    responde = verificar_permiso(db, usuario, RESPONDER)
+    linea = envios.motivo_sin_escritura(db, phone, usuario.sm_id)
+    puede_responder = responde and linea is None
+    familiar = accesos.es_familiar(db, actual.phone_id, actual.telefono)
+    motivo = derivaciones.motivo_sin_derivar(db, usuario, responde, str(linea) if linea else None, familiar)
     return ChatDetalleOut(
         chat=chat_out(actual),
         cliente=datos_out(datos) if datos else None,
         otros_chats=[chat_out(c) for c in otros],
+        puede_responder=puede_responder,
+        cliente_de_otro_vendedor=envios.cliente_de_otro_vendedor(db, usuario.sm_id, actual.cust_id, phone, datos),
+        familiar=familiar,
+        puede_marcar_familiar=phone.owner_usuario_id is not None and phone.owner_usuario_id == usuario.id,
+        derivar=DerivarEstadoOut(puede=motivo is None, motivo=motivo),
+        derivacion=_derivacion_out(derivaciones.ultima(db, actual.chat_id)),
     )
 
 
@@ -137,6 +176,25 @@ def ver_media(
     )
 
 
+@router.get("/chats/{chat_id}/productos", response_model=ProductosMencionadosOut)
+def ver_productos_mencionados(
+    chat_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> ProductosMencionadosOut:
+    """Our products the chat mentions (WhatsApp <-> producto): a linked MercadoLibre listing (id or link) or one of our
+    EANs in its latest messages, each with its ML list price and stock (never a cost), the listings named and the last
+    mention. Same access as the chat itself (owner 2026-12-11: sellers need no `productos.ver`): 404 when the chat is
+    not the user's to read, as its messages, familiar rules included."""
+    try:
+        servicio.chat(db, chat_id, _lector(db, usuario))
+    except ContactoError as error:
+        raise _rechazo(error) from error
+    return ProductosMencionadosOut(
+        items=[ProductoMencionadoOut(**p) for p in whatsapp_productos.mencionados(db, chat_id)]
+    )
+
+
 @router.get("/chats/{chat_id}/mensajes", response_model=MensajesOut)
 def ver_mensajes(
     chat_id: int = Path(..., ge=1),
@@ -150,7 +208,125 @@ def ver_mensajes(
         items, hay_mas = servicio.mensajes(db, chat_id, _lector(db, usuario), antes_de=antes_de, limit=limit)
     except ContactoError as error:
         raise _rechazo(error) from error
-    return MensajesOut(items=[MensajeOut.model_validate(asdict(m)) for m in items], hay_mas=hay_mas)
+    por = envios.enviados_por(db, chat_id, [m.id for m in items])
+    return MensajesOut(
+        items=[MensajeOut.model_validate({**asdict(m), "enviado_por": por.get(m.id)}) for m in items], hay_mas=hay_mas
+    )
+
+
+@router.post(
+    "/chats/{chat_id}/mensajes",
+    response_model=MensajeOut,
+    status_code=201,
+    responses={200: {"model": MensajeOut, "description": "Replay of a sent `client_id`: nothing sent now"}},
+)
+def enviar_mensaje(
+    datos: EnvioIn,
+    response: Response,
+    chat_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
+    db: Session = Depends(get_db),
+):
+    """Send a text from the line that received the chat, to the chat (W1); 201 with the stored message. The same
+    `client_id` (same user, chat, text and `cita_id`) again: 200 with the same message, nothing sent; reused otherwise: 409.
+    404: not an inbox chat this user reads. 403: another seller's line. 409: inactive line or the `test` session, or
+    a send that may already have gone out (`codigo` envio_incierto, never resent by itself), or another seller's
+    customer on the shared line (`codigo` cliente_de_otro_vendedor: resend with `confirmar_cliente_ajeno`). 502: WAHA
+    failed (no message is stored; `codigo` envio_incierto when it may have gone out anyway). 504: WAHA did not answer
+    (`codigo` envio_incierto). 503: WAHA not configured. 202 without a body when WhatsApp took
+    the text but the copy is not stored yet (the reconcile brings it within 5 minutes)."""
+    try:
+        r = envios.enviar_texto(
+            db,
+            usuario,
+            _lector(db, usuario),
+            chat_id,
+            datos.texto,
+            datos.client_id,
+            cita_id=datos.cita_id,
+            confirmar_cliente_ajeno=datos.confirmar_cliente_ajeno,
+        )
+    except ContactoError as error:
+        raise _rechazo_envio(error) from error
+    if r.mensaje_id is None:
+        return JSONResponse(status_code=202, content={"detail": "Mensaje enviado; aparece en el chat en unos minutos"})
+    if r.repetido:
+        response.status_code = 200
+    return _mensaje_enviado(db, chat_id, r.mensaje_id)
+
+
+def _rechazo_envio(error: ContactoError) -> HTTPException:
+    """A send's or hand-off's refusal, at the root of the body (W2/W5's contract; a dict without `code` passes the
+    global handler as is): `{detail}`, plus `codigo` (and `vendedor`) for the cases the composer handles itself."""
+    if isinstance(error, envios.ClienteAjeno):
+        cuerpo = {"codigo": "cliente_de_otro_vendedor", "vendedor": error.vendedor, "detail": str(error)}
+    elif isinstance(error, derivaciones.SinWhatsappLegajo):
+        cuerpo = {"codigo": "sin_whatsapp_legajo", "detail": str(error)}
+    elif isinstance(error, derivaciones.EsFamiliar):
+        cuerpo = {"codigo": "es_familiar", "detail": str(error)}
+    elif isinstance(error, envios.EnvioIncierto):
+        cuerpo = {"codigo": "envio_incierto", "detail": str(error)}
+    else:
+        cuerpo = {"detail": str(error)}
+    return HTTPException(status_code=error.status, detail=cuerpo)
+
+
+def _mensaje_enviado(db: Session, chat_id: int, mensaje_id: int) -> MensajeOut:
+    por = envios.enviados_por(db, chat_id, [mensaje_id])
+    return MensajeOut.model_validate({**asdict(envios.mensaje(db, mensaje_id)), "enviado_por": por.get(mensaje_id)})
+
+
+def _derivacion_out(d: Optional[derivaciones.Derivacion]) -> Optional[DerivacionOut]:
+    return (
+        DerivacionOut(vendedor=d.vendedor, usuario_id=d.usuario_id, fecha=d.fecha, incierta=d.incierta) if d else None
+    )
+
+
+@router.get("/chats/{chat_id}/derivar/vista-previa", response_model=VistaPreviaOut)
+def vista_previa_derivar(
+    chat_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
+    db: Session = Depends(get_db),
+) -> VistaPreviaOut:
+    """The exact text "Pasar a mi WhatsApp" would send now (W4), for the seller to read before confirming. The same
+    refusals as the hand-off (404/403/409, 422 `sin_whatsapp_legajo`); WAHA is not asked."""
+    try:
+        return VistaPreviaOut(texto=derivaciones.vista_previa(db, usuario, _lector(db, usuario), chat_id))
+    except ContactoError as error:
+        raise _rechazo_envio(error) from error
+
+
+@router.post(
+    "/chats/{chat_id}/derivar",
+    response_model=DerivarOut,
+    status_code=201,
+    responses={200: {"model": DerivarOut, "description": "Replay of a sent `client_id`: nothing sent now"}},
+)
+def derivar_chat(
+    datos: DerivarIn,
+    response: Response,
+    chat_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
+    db: Session = Depends(get_db),
+) -> DerivarOut:
+    """ "Pasar a mi WhatsApp" (W4, owner L1): tell the customer, from the line that received the chat, that the seller
+    continues from his own WhatsApp (his legajo's number), and record the hand-off. W1's send underneath: the same
+    rules, `client_id` replay (200, same body), errors and codes; 422 `sin_whatsapp_legajo` without a number."""
+    try:
+        r = derivaciones.derivar(
+            db,
+            usuario,
+            _lector(db, usuario),
+            chat_id,
+            datos.client_id,
+            confirmar_cliente_ajeno=datos.confirmar_cliente_ajeno,
+        )
+    except ContactoError as error:
+        raise _rechazo_envio(error) from error
+    if r.envio.repetido:
+        response.status_code = 200
+    mensaje = _mensaje_enviado(db, chat_id, r.envio.mensaje_id) if r.envio.mensaje_id else None
+    return DerivarOut(derivacion=_derivacion_out(r.derivacion), mensaje=mensaje)
 
 
 @router.get("/accesos", response_model=List[AccesoOut])
@@ -179,6 +355,14 @@ def otorgar_acceso(
         raise _rechazo(error) from error
     (creado,) = accesos.listar(db, usuario, es_config=True, acceso_id=acceso.id)
     return AccesoOut.model_validate(asdict(creado))
+
+
+@router.get("/estado", response_model=EstadoOut)
+def estado_lineas(_: Usuario = Depends(require_permiso(CONFIG)), db: Session = Depends(get_db)) -> EstadoOut:
+    """Each line's health for the "Estado de WhatsApp" panel (`whatsapp.config`): active, its vendedor, WAHA's
+    session status, the last webhook event, how it is polled now (`webhook` every 30 min, `cada_5_min`, `apagada`),
+    the last poll and the last message stored. Read-only: WAHA is only asked each session's status."""
+    return EstadoOut(lineas=[asdict(linea) for linea in estado.lineas(db)])
 
 
 @router.delete("/accesos/{acceso_id}", status_code=204)

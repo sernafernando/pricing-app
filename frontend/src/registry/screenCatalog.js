@@ -25,7 +25,8 @@ const OTRAS = 'Otras';
 // Routes intentionally left out of the catalog (each must still exist in App.jsx).
 // /test-stats-dinamicos: developer test page (TestStatsDinamicos.jsx), no sidebar
 // entry; its permission (admin.sincronizar) shows as an extra of /admin (admin prefix).
-export const EXCLUDED_ROUTES = ['/test-stats-dinamicos'];
+// '/cumpleanos' only redirects to the calendar's month (L-cumple): it is no screen of its own.
+export const EXCLUDED_ROUTES = ['/test-stats-dinamicos', '/cumpleanos'];
 
 export const SCREENS = [
   // ── Productos ─────────────────────────────────────────────
@@ -49,6 +50,10 @@ export const SCREENS = [
   { path: '/tareas', label: 'Tareas', section: 'Operaciones', permisos: ['odoo.calendario_tareas'], scope: 'permiso' },
   { path: '/whatsapp', label: 'WhatsApp', section: 'Operaciones', permisos: ['whatsapp.ver'], scope: 'permiso' },
   { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'Operaciones', permisos: ['whatsapp.vincular', 'whatsapp.config'], scope: 'permiso' },
+  { path: '/calendario', label: 'Calendario', section: 'Operaciones', permisos: [], scope: 'public' },
+  { path: '/whatsapp/estado', label: 'Estado de WhatsApp', section: 'Operaciones', permisos: ['whatsapp.config'], scope: 'permiso' },
+  { path: '/crm/mi-dia', label: 'Mi día', section: 'Operaciones', permisos: ['crm.cargar_actividad'], scope: 'permiso' },
+  { path: '/crm/equipo', label: 'Actividad del equipo', section: 'Operaciones', permisos: ['crm.ver_equipo'], scope: 'permiso' },
   { path: '/config-operaciones', label: 'Configuración', section: 'Operaciones', permisos: ['envios_flex.config'], scope: 'permiso' },
   { path: '/etiquetas/reescribir-lh', label: 'Reescribir ^LH', section: 'Operaciones', permisos: ['etiquetas.reescribir_lh'], scope: 'permiso' },
   { path: '/gestion-full', label: 'Gestión Full', section: 'Operaciones', permisos: ['gestion_full.ver'], scope: 'permiso' },
@@ -56,7 +61,7 @@ export const SCREENS = [
   // ── Consultas ─────────────────────────────────────────────
   { path: '/traza', label: 'Traza', section: 'Consultas', permisos: ['traza.ver'], scope: 'permiso' },
   { path: '/seguimiento-envios', label: 'Seguimiento Envíos', section: 'Consultas', permisos: ['seguimiento_envios.ver'], scope: 'permiso' },
-  { path: '/cumpleanos', label: 'Cumpleaños', section: 'Consultas', permisos: [], scope: 'public' },
+  { path: '/inicio', label: 'Mis pendientes', section: 'Consultas', permisos: [], scope: 'public' },
 
   // ── Soporte ───────────────────────────────────────────────
   { path: '/rma', label: 'RMA Seguimiento', section: 'Soporte', permisos: ['rma.ver'], scope: 'permiso' },
@@ -239,7 +244,8 @@ export const PERMISOS_ADICIONALES = {
     alertas: ['/gestion/alertas'],
     reportes: [],
     sell_in: ['/sell-in'], // Also opens Nuevo tactical; its gestionar codes act on both, the list first.
-    whatsapp: ['/whatsapp'], // Also opens Números para vincular; responder / ver_todas_lineas act on the inbox.
+    crm: ['/crm/mi-dia'], // Also opens Actividad del equipo; each screen's access code is its own, no CRM extra yet.
+    whatsapp: ['/whatsapp'], // Also opens Números para vincular and Estado de WhatsApp; responder / ver_todas_lineas act on the inbox.
     // Prefixes no access permission uses.
     tienda: ['/tienda'],
     config: ['/admin'], // Admin tabs Comisiones / Constantes Pricing.
@@ -312,6 +318,7 @@ export const CATEGORIAS_PERMISO = {
   ventas_fuera: 'Ventas fuera de ML',
   ventas_tn: 'Ventas Tienda Nube',
   clientes: 'Clientes',
+  crm: 'CRM',
   administracion: 'Administración del sistema',
   administracion_sector: 'Administración (sector)',
   reportes: 'Reportes',
@@ -329,6 +336,7 @@ export const CATEGORIAS_PERMISO = {
   deposito_sector: 'Depósito',
   tesoreria: 'Tesorería',
   etiquetas: 'Etiquetas',
+  odoo: 'Odoo (calendario y tareas)',
 };
 
 /** Label for a category key, humanizing keys this file does not know yet. */

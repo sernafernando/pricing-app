@@ -1,0 +1,127 @@
+/* WhatsApp folders and flags manager (owner L7-L8). Tokens only; controls compose the shared primitives. */
+
+.cuerpo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg, 20px);
+}
+
+.seccion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm, 8px);
+}
+
+.titulo {
+  margin: 0;
+  font-size: var(--font-md, 15px);
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.ayuda,
+.vacio {
+  margin: 0;
+  font-size: var(--font-xs, 12px);
+  color: var(--cf-text-tertiary);
+}
+
+.lista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm, 8px);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--cf-border-subtle, var(--cf-border-default));
+}
+
+.nombre {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm, 8px);
+  font-size: var(--font-sm, 13px);
+  color: var(--cf-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tipo {
+  font-size: var(--font-xs, 12px);
+  color: var(--cf-text-tertiary);
+}
+
+.acciones {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.edicion,
+.nueva {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm, 8px);
+}
+
+.input {
+  composes: input from '../../styles/forms-tesla.css';
+  flex: 1;
+  min-width: 160px;
+}
+
+.select {
+  composes: select from '../../styles/forms-tesla.css';
+  width: auto;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-sm, 13px);
+  color: var(--cf-text-secondary);
+}
+
+.primario {
+  composes: btn-tesla outline-subtle-primary sm from '../../styles/buttons-tesla.css';
+}
+
+.secundario {
+  composes: btn-tesla secondary sm from '../../styles/buttons-tesla.css';
+}
+
+.peligro {
+  composes: btn-tesla outline-subtle-danger sm from '../../styles/buttons-tesla.css';
+}
+
+.icono {
+  composes: btn-tesla ghost icon-only sm from '../../styles/buttons-tesla.css';
+}
+
+.confirmar {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm, 8px);
+  font-size: var(--font-sm, 13px);
+  color: var(--cf-text-secondary);
+}
+
+.error {
+  margin: 0;
+  font-size: var(--font-sm, 13px);
+  color: var(--tone-danger-fg);
+}

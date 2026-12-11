@@ -363,6 +363,8 @@ export const promocionesAPI = {
   // The sellers list the side panel read from ML's `/p/{cpid}/s` page (owner L54/L55): stored for every catalog
   // publication of ours in that catalog. Sent by `useSidePanelCatalogCapture`.
   guardarCompetenciaSidePanel: (body) => api.post('/promociones/catalogo-competencia/side-panel', body),
+  enviarDiagnosticoSidePanel: (diagnostico) =>
+    api.post('/promociones/catalogo-competencia/side-panel/diagnostico', diagnostico),
 };
 
 // PxQ (wholesale, price-by-quantity) tiers.
@@ -555,6 +557,11 @@ export const rrhhAPI = {
   exportarEmpleadosExcel: (params) =>
     api.get('/rrhh/empleados/exportar-excel', { params, responseType: 'blob' }),
 
+  // The legajo's identity links (CRM D4 §6): ERP vendedor, company WhatsApp lines, Anura account.
+  obtenerUnificacion: (empleadoId) => api.get(`/rrhh/empleados/${empleadoId}/unificacion`),
+  opcionesUnificacion: () => api.get('/rrhh/unificacion/opciones'),
+  guardarUnificacion: (empleadoId, data) => api.put(`/rrhh/empleados/${empleadoId}/unificacion`, data),
+
   // Documentos
   listarDocumentos: (empleadoId) => api.get(`/rrhh/empleados/${empleadoId}/documentos`),
   subirDocumento: (empleadoId, formData, params) =>
@@ -573,7 +580,6 @@ export const rrhhAPI = {
   actualizarTipoDocumento: (id, data) => api.put(`/rrhh/tipos-documento/${id}`, data),
 
   // Cumpleaños
-  listarCumpleanosMes: (params) => api.get('/rrhh/cumpleanos', { params }),
   cumpleanosHoy: () => api.get('/rrhh/cumpleanos/hoy'),
 
   // Geocodificación empleado
@@ -1131,6 +1137,9 @@ export const nubimetricsAPI = {
   mercado: (params, config) => api.get('/nubimetrics/mercado', { params, ...config }),
   estado: (config) => api.get('/nubimetrics/estado', config),
   guardarEstado: (body) => api.put('/nubimetrics/estado', body),
+  // Categorías (PR5, handoffs/nubimetrics-categorias-contrato.md): `id` is the explorer path, MLA1648-MLA1700-MLA430901.
+  categorias: (params) => api.get('/nubimetrics/categorias', { params }),
+  ranking: (id, params) => api.get(`/nubimetrics/categorias/${id}/ranking`, { params }),
 };
 
 export default api;

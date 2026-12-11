@@ -228,3 +228,31 @@ def test_the_set_endpoints_show_the_list_cost_with_productos_ver_costos(
 
     assert rapido["costo_ars"] == COSTO_LISTA
     assert cuota["costo_ars"] == COSTO_LISTA
+
+
+def test_the_set_endpoints_keep_a_costo_si_cost_without_productos_ver_costos(client, auth_headers, editor, request):
+    """#2540 follow-up: a costo SI-sourced `costo_ars` stays visible on set-rapido and set-cuota to an editor without
+    `productos.ver_costos`, and the markups are computed with that real cost (40,000), not the list cost (50,000)."""
+    rapido_lista, cuota_lista = _set(client, auth_headers)
+    request.getfixturevalue("con_costo_si")
+
+    rapido, cuota = _set(client, auth_headers)
+
+    assert rapido["costo_ars"] == COSTO_SI
+    assert cuota["costo_ars"] == COSTO_SI
+    # Same prices, lower cost: the markups rise above the list-cost ones.
+    assert rapido["markup"] > rapido_lista["markup"]
+    assert cuota["markup_3_cuotas"] > cuota_lista["markup_3_cuotas"]
+
+
+def test_the_set_endpoints_compute_the_same_costo_si_markup_with_or_without_productos_ver_costos(
+    client, auth_headers, editor, con_costo_si, rol_ventas, grant_permiso
+):
+    sin_permiso = _set(client, auth_headers)
+    grant_permiso(rol_ventas, VER_COSTOS)
+
+    rapido, cuota = _set(client, auth_headers)
+
+    assert (rapido["costo_ars"], cuota["costo_ars"]) == (COSTO_SI, COSTO_SI)
+    assert rapido["markup"] == sin_permiso[0]["markup"]
+    assert cuota["markup_3_cuotas"] == sin_permiso[1]["markup_3_cuotas"]
