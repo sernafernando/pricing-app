@@ -9,7 +9,6 @@ from app.models.offset_grupo_consumo import OffsetGrupoConsumo
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
 from app.services.permisos_service import verificar_permiso
-from app.services.offset_grupo_consumo_service import reconstruir_consumo_grupo
 from app.services.offset_resumen_service import (
     fetch_offsets_limite_por_grupo,
     fetch_resumenes_grupo,
@@ -138,7 +137,9 @@ def recalcular_consumo_grupo(
 ):
     """
     Recalcula el consumo de un grupo desde cero.
-    Lee las ventas ML y fuera de ML y recalcula todo el consumo del grupo.
+    Lee las ventas ML, por fuera y Tienda Nube y recalcula todo el consumo del grupo, con la misma lógica que el script
+    post-deploy y el recálculo del Costo D (`recalcular_consumo_grupos.recalcular_grupo`). Sin offsets aplicables no
+    cambia nada.
     Soporta tanto offsets con item_id directo como filtros de grupo (marca, categoría, etc.)
     """
     if not verificar_permiso(db, current_user, "config.editar_constantes"):
@@ -147,6 +148,10 @@ def recalcular_consumo_grupo(
     if not grupo:
         raise HTTPException(404, "Grupo no encontrado")
 
-    resultado = reconstruir_consumo_grupo(db, grupo)
+    # ONE rebuild: the post-deploy script's, also run by the Costo D drain (every channel, Tienda Nube included).
+    from app.scripts import recalcular_consumo_grupos
+
+    cotizacion = recalcular_consumo_grupos.obtener_cotizacion_actual(db)
+    resultado = recalcular_consumo_grupos.recalcular_grupo(db, grupo.id, cotizacion, verbose=False, estricto=True)
     db.commit()
     return resultado

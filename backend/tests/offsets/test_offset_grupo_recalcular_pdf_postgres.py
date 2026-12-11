@@ -384,6 +384,78 @@ class TestSinOffsets:
         assert _consumos(engine) == [(linea, "fuera_pdf", 3, 300.0, 0.3)]
 
 
+class TestUnaSolaLogica:
+    """The group's "Recalcular" button, the post-deploy script and the Costo D drain run the same rebuild
+    (`recalcular_consumo_grupos.recalcular_grupo`): same rows, same totals, the channel flags and Tienda Nube included."""
+
+    def _resumen(self, engine: Engine) -> tuple:
+        with engine.connect() as conn:
+            fila = conn.execute(
+                text("SELECT total_unidades, total_monto_ars, cantidad_ventas FROM offset_grupo_resumen")
+            ).one()
+        return (fila[0], round(float(fila[1]), 2), fila[2])
+
+    def test_the_endpoint_rebuilds_exactly_like_the_script(self, engine: Engine, client: TestClient) -> None:
+        # fuera disabled on the group: neither path may count the PDF line; the TN sale counts in both
+        grupo = _grupo(engine, item_id=2964, tipo_offset="porcentaje_costo", porcentaje=10, aplica_fuera=False)
+        w.venta(engine, "fuera", 2964, 2, DIA, precio_costo=Decimal("1000.00"))
+        tn = _venta_tn(engine, 2964, 1, "20000")
+
+        resultado = _recalcular(client, grupo)
+        por_endpoint = (_consumos(engine), self._resumen(engine))
+        with sessionmaker(bind=engine)() as db:
+            por_script = recalcular_consumo_grupos.recalcular_grupo(db, grupo, cotizacion=1200.0, verbose=False)
+
+        assert por_endpoint == (_consumos(engine), self._resumen(engine))
+        assert por_endpoint[0] == [(tn, "tienda_nube", 1, 2000.0, 2.0)]
+        assert (resultado["consumos_creados"], resultado["total_unidades"]) == (
+            por_script["consumos_creados"],
+            por_script["total_unidades"],
+        )
+
+
+class TestDrenajeSinOffsets:
+    """Between the Costo D enqueue and the drain the group's offset may turn pending, or the group go away: the drain
+    keeps the stored consumption (a no-op, like the endpoint) and drops the queue row."""
+
+    def _encolado(self, engine: Engine) -> int:
+        grupo = _grupo(engine, item_id=2964, tipo_offset="porcentaje_costo", porcentaje=10)
+        w.venta(engine, "fuera", 2964, 2, DIA, precio_costo=Decimal("1000.00"))
+        with sessionmaker(bind=engine)() as db:
+            recalcular_consumo_grupos.recalcular_grupo(db, grupo, cotizacion=1200.0, verbose=False)
+            costo_d_recalculo.encolar(db, date(2026, 10, 1), None)
+            db.commit()
+        return grupo
+
+    def _cola(self, engine: Engine) -> list:
+        with engine.connect() as conn:
+            return list(conn.execute(text("SELECT grupo_id FROM costo_d_grupos_dirty")).scalars())
+
+    def test_an_offset_turned_pending_keeps_the_consumption(self, engine: Engine) -> None:
+        self._encolado(engine)
+        antes = _consumos(engine)
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE offsets_ganancia SET estado = 'pendiente'"))
+
+        drenado = _drenar_grupos(engine)
+
+        assert drenado.productos == 1
+        assert _consumos(engine) == antes != []
+        assert self._cola(engine) == []
+
+    def test_a_deleted_group_just_drops_from_the_queue(self, engine: Engine) -> None:
+        grupo = self._encolado(engine)
+        with engine.begin() as conn:
+            for tabla in ("offset_grupo_consumo", "offset_grupo_resumen", "offsets_ganancia"):
+                conn.execute(text(f"DELETE FROM {tabla} WHERE grupo_id = :g"), {"g": grupo})
+            conn.execute(text("DELETE FROM offset_grupos WHERE id = :g"), {"g": grupo})
+
+        drenado = _drenar_grupos(engine)
+
+        assert (drenado.productos, drenado.fallidos) == (1, {})
+        assert self._cola(engine) == []
+
+
 class TestScript:
     """The post-deploy recompute (`recalcular_consumo_grupos.recalcular_grupo`) reads the same lines."""
 
