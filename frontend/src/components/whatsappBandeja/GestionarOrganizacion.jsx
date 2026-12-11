@@ -9,7 +9,7 @@ import styles from './GestionarOrganizacion.module.css';
 const COLOR_NUEVA = 'azul';
 
 /** Runs a change of the hook: `listo` after it went through, the API's reason in `setError` when refused. */
-function usarCambio() {
+function useCambio() {
   const [error, setError] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const correr = (pedido, listo) => {
@@ -50,7 +50,7 @@ function Carpetas({ org }) {
   const [nueva, setNueva] = useState('');
   const [editando, setEditando] = useState(null); // { id, nombre }
   const [borrando, setBorrando] = useState(null);
-  const { error, setError, ocupado, correr } = usarCambio();
+  const { error, setError, ocupado, correr } = useCambio();
   const tituloId = useId();
   const ultima = org.carpetas.length - 1;
 
@@ -159,7 +159,7 @@ function Etiquetas({ org, puedeGlobales }) {
   const [nueva, setNueva] = useState({ nombre: '', color: COLOR_NUEVA, global: false });
   const [editando, setEditando] = useState(null); // { id, nombre, color }
   const [borrando, setBorrando] = useState(null);
-  const { error, setError, ocupado, correr } = usarCambio();
+  const { error, setError, ocupado, correr } = useCambio();
   const tituloId = useId();
 
   const repetida = (nombre, global, excluir = null) =>
