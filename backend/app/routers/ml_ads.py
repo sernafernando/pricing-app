@@ -55,6 +55,7 @@ from app.core.exceptions import ErrorCode, api_error
 from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.usuario import Usuario
 from app.services.ml_ads import contributions, cupones, read
+from app.services.ml_coupon_campaigns import report as coupon_report
 from app.services.ml_ads.iva import amount_without_iva
 
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
@@ -445,6 +446,131 @@ def get_cupones(
             for g in got.grupos
         ],
     )
+
+
+# ── Coupon campaigns: ML against our sales (ml-coupon-campaigns S1, S8) ─────────────
+
+
+class CouponCampaignOut(BaseModel):
+    campaign_id: int
+    ml_id: str
+    name: str
+    status: Optional[str]
+    start_date: Optional[datetime]
+    finish_date: Optional[datetime]
+    percentage: Optional[float]
+    max_discount: Optional[float]
+    synced_at: datetime
+    ml_used_coupons: Optional[int]
+    ml_consumed: Optional[float]
+    our_orders: int
+    our_amount: float
+    diff_orders: Optional[int]
+    diff_amount: Optional[float]
+
+
+class CouponPendingOut(BaseModel):
+    order_id: int
+    detail_index: int
+    item_index: int
+    item_id: Optional[str]
+    sold_at: datetime
+    amount_seller: float
+    how: Literal["ambiguous", "none"]
+    candidates: list[int]
+
+
+class CouponCampaignsOut(BaseModel):
+    desde: date
+    hasta: date
+    synced_at: Optional[datetime]
+    campaigns: list[CouponCampaignOut]
+    pending: list[CouponPendingOut]
+    por_elegir_orders: int
+    sin_asignar_orders: int
+
+
+class CouponPickIn(BaseModel):
+    order_id: int
+    detail_index: int = Field(ge=0)
+    item_index: int = Field(ge=0)
+    campaign_id: Optional[int] = None
+
+
+class CouponPickOut(BaseModel):
+    how: Literal["manual", "none"]
+    campaign_id: Optional[int]
+
+
+def _opt_money(value: Optional[Decimal]) -> Optional[float]:
+    return None if value is None else _money(Decimal(value))
+
+
+@router.get("/cupones/campanias", response_model=CouponCampaignsOut)
+def get_coupon_campaigns(
+    desde: date = Query(..., description="Sale day from (Buenos Aires, order creation)"),
+    hasta: date = Query(..., description="Sale day to (Buenos Aires, order creation)"),
+    db: Session = Depends(get_db),
+) -> CouponCampaignsOut:
+    """Each stored seller coupon campaign live in the range: ML's used coupons and consumed budget (as the worker last
+    stored them) next to the seller-funded lines attributed to it over its whole life, and the difference (ours minus
+    ML's). The range's lines waiting for a manual pick or with no campaign come apart. Report only."""
+    if desde > hasta:
+        raise _unprocessable("desde", "desde must not be after hasta")
+    if (hasta - desde).days + 1 > MAX_DAYS:
+        raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
+    got = coupon_report.campaigns_report(db, desde, hasta)
+    return CouponCampaignsOut(
+        desde=got.desde,
+        hasta=got.hasta,
+        synced_at=got.synced_at,
+        campaigns=[
+            CouponCampaignOut(
+                **{
+                    **asdict(c),
+                    "percentage": None if c.percentage is None else float(c.percentage),
+                    "max_discount": _opt_money(c.max_discount),
+                    "ml_consumed": _opt_money(c.ml_consumed),
+                    "our_amount": _money(c.our_amount),
+                    "diff_amount": _opt_money(c.diff_amount),
+                }
+            )
+            for c in got.campaigns
+        ],
+        pending=[
+            CouponPendingOut(
+                **{**asdict(p), "amount_seller": _money(p.amount_seller), "candidates": list(p.candidates)}
+            )
+            for p in got.pending
+        ],
+        por_elegir_orders=got.por_elegir_orders,
+        sin_asignar_orders=got.sin_asignar_orders,
+    )
+
+
+@router.post(
+    "/cupones/asignaciones",
+    response_model=CouponPickOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permiso(PERMISO_APORTES))],
+)
+def pick_coupon_campaign(
+    body: CouponPickIn, user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)
+) -> CouponPickOut:
+    """A manual pick of a seller-funded coupon line's campaign (owner S8). A line waiting for a pick takes one of its
+    matching campaigns; a line with none takes any stored campaign; `campaign_id: null` puts it back to "Sin asignar".
+    Each pick is a new row with who and when (the audit trail)."""
+    try:
+        got = coupon_report.pick(
+            db, (body.order_id, body.detail_index, body.item_index), body.campaign_id, int(user.id)
+        )
+    except coupon_report.LineNotFound:
+        raise api_error(
+            status.HTTP_404_NOT_FOUND, ErrorCode.NOT_FOUND, "no seller-funded coupon line with that key"
+        ) from None
+    except coupon_report.PickRefused:
+        raise _unprocessable("campaign_id", "that campaign is not one this line may take") from None
+    return CouponPickOut(how=got.how, campaign_id=got.campaign_id)
 
 
 # ── Brand contributions (ml-ads-brand-contribution) ─────────────

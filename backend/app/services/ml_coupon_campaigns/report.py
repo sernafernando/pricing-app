@@ -27,6 +27,7 @@ from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
 from app.services.ml_coupon_campaigns.attribution import (
     AMBIGUOUS,
     NONE,
+    Attribution,
     CampaignRule,
     CouponLine,
     LineKey,
@@ -110,7 +111,9 @@ def _window(shown: list[CampaignRule], start: datetime, end: datetime) -> tuple[
     return lo, hi
 
 
-def _lines(db: Session, lo: Optional[datetime], hi: Optional[datetime]) -> list[CouponLine]:
+def _lines(
+    db: Session, lo: Optional[datetime], hi: Optional[datetime], order_ids: Optional[set[int]] = None
+) -> list[CouponLine]:
     q = (
         db.query(MlOrderDiscountLine, MlOrdersOps.date_created, MlOrdersOps.total_amount)
         .join(MlOrdersOps, MlOrdersOps.order_id == MlOrderDiscountLine.order_id)
@@ -124,6 +127,8 @@ def _lines(db: Session, lo: Optional[datetime], hi: Optional[datetime]) -> list[
         q = q.filter(MlOrdersOps.date_created >= lo)
     if hi is not None:
         q = q.filter(MlOrdersOps.date_created < hi)
+    if order_ids is not None:
+        q = q.filter(MlOrderDiscountLine.order_id.in_(order_ids))
     rows = q.all()
     order_ids = {int(line.order_id) for line, _, _ in rows}
     bases: dict[tuple[int, str], Decimal] = {}
@@ -244,3 +249,33 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
             )
         )
     return got
+
+
+class LineNotFound(LookupError):
+    """No seller-funded coupon line with that key (an ML-funded line is not ours to pick)."""
+
+
+class PickRefused(ValueError):
+    """The campaign is not one the line may take."""
+
+
+def pick(db: Session, key: LineKey, campaign_id: Optional[int], user_id: int) -> Attribution:
+    """Records a manual pick of a line's campaign (owner S8): a line waiting for a pick takes one of its candidates; a
+    line with no candidate takes any stored campaign; `None` puts it back to "Sin asignar". One new row per pick."""
+    order_id = key[0]
+    rules = [_rule(c) for c in db.query(MlCouponCampaign).all()]
+    line = next((x for x in _lines(db, None, None, {order_id}) if x.key == key), None)
+    if line is None:
+        raise LineNotFound(key)
+    current = attribute([line], rules, {})[key]
+    if campaign_id is not None:
+        allowed = current.candidates or tuple(r.campaign_id for r in rules)
+        if campaign_id not in allowed:
+            raise PickRefused(campaign_id)
+    db.add(
+        MlCouponAssignment(
+            order_id=key[0], detail_index=key[1], item_index=key[2], campaign_id=campaign_id, assigned_by_id=user_id
+        )
+    )
+    db.commit()
+    return attribute([line], rules, {key: campaign_id})[key]
