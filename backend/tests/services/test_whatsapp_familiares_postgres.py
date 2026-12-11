@@ -83,6 +83,13 @@ def db() -> Iterator[Session]:
             conn.execute(text("INSERT INTO usuarios (id) VALUES (1), (2), (3), (4), (5)"))
             for table in _TABLES:
                 table.create(bind=conn)
+            # W4's hand-offs, only the columns "Míos" reads (the real table also points at envíos and legajos).
+            conn.execute(
+                text(
+                    "CREATE TABLE whatsapp_derivaciones (id BIGSERIAL PRIMARY KEY, chat_id BIGINT NOT NULL, "
+                    "usuario_id INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+                )
+            )
         session = sessionmaker(bind=engine)()
         yield session
     finally:

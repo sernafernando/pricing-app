@@ -1,6 +1,6 @@
 /**
- * Shared offset-based pagination control for the ml-bot panel's Preguntas
- * and Mensajes tabs (introduced inline in PR1, extracted verbatim into its
+ * Shared offset-based pagination control for the ml-bot panel's Preguntas,
+ * Mensajes and Pendientes tabs (introduced inline in PR1, extracted verbatim into its
  * own module in PR4 — ml-bot-panel-operador, design ADR-3).
  */
 import styles from '../../pages/MLQuestions.module.css';

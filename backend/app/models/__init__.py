@@ -241,6 +241,7 @@ from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
+    WhatsappDerivacion,
     WhatsappEnvio,
     WhatsappFamiliar,
     WhatsappMessage,
@@ -644,6 +645,7 @@ __all__ = [
     "WebTransferenciaCambio",
     "WebTransferenciaEstado",
     "WhatsappChat",
+    "WhatsappDerivacion",
     "WhatsappEnvio",
     "WhatsappFamiliar",
     "WhatsappMessage",

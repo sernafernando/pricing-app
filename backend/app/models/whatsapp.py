@@ -218,3 +218,21 @@ class WhatsappFamiliar(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (UniqueConstraint("phone_id", "numero", name="uq_whatsapp_familiares_phone_numero"),)
+
+
+class WhatsappDerivacion(Base):
+    """A chat handed off to a seller's own WhatsApp (W4, owner L1: "si aprieta un botón le avise al cliente y le hable
+    con su whatsapp"): written only once the hand-off text was sent (`envio_id`, one per send). The latest one per
+    chat makes it that seller's ("Míos")."""
+
+    __tablename__ = "whatsapp_derivaciones"
+
+    id = Column(BigInteger, primary_key=True)
+    chat_id = Column(BigInteger, ForeignKey("whatsapp_chats.id"), nullable=False, index=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
+    empleado_id = Column(Integer, ForeignKey("rrhh_empleados.id", ondelete="SET NULL"), nullable=True)
+    numero_destino = Column(String(20), nullable=False)
+    # The seller's number as a WhatsApp line of ours (W6, option a); NULL = a hand-off only.
+    phone_destino_id = Column(Integer, ForeignKey("whatsapp_phones.id"), nullable=True)
+    envio_id = Column(BigInteger, ForeignKey("whatsapp_envios.id"), nullable=False, unique=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

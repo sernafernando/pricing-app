@@ -32,6 +32,7 @@ PERMITIDOS = {
     "services/anura/contacto_cliente.py": "last contact by WhatsApp: familiar chats excluded (plan #22)",
     "services/whatsapp_accesos.py": "the visibility predicate",
     "services/whatsapp_bandeja.py": "inbox reads, all through `visible` (plan #1-#12)",
+    "services/whatsapp/derivar.py": "hand-off (W4): chat checked through `visible`, a familiar chat is a 409 es_familiar",
     "services/whatsapp/envios.py": "send: chat checked through `visible` (plan #13)",
     "services/whatsapp/reconcile.py": "ingest (writes, no user)",
     "services/whatsapp/estado.py": "line status panel: a line's newest message leaves out every familiar chat",
