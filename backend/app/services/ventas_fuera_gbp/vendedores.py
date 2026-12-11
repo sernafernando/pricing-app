@@ -5,14 +5,16 @@ per GBP salesman, whatever name each source prints.
 - A PDF operation stores the name GBP printed, cut to 12 characters ("Agustina Mon"): it counts under the company-1
   salesman whose name starts with it and no other's (case aside, the rule `visibilidad.vendedores_propios` uses).
   The stored text never changes; with no such salesman it counts under its own text.
-- Either way the seller shows as GBP's current name of that salesman (`tb_salesman.sm_name`).
+- Either way the seller shows as GBP's current name of that salesman (`tb_salesman.sm_name`); when another company-1
+  salesman has the same name (case and spaces aside), the label carries the id, "Name (sm_id)": the board groups and
+  filters by the label, so two salesmen never merge into one seller (verifier #2626).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import String, and_, case, cast, func, literal, select
 
 from app.models.tb_salesman import TBSalesman
 
@@ -57,6 +59,20 @@ def con_vendedor(desde: Any, op: Any) -> tuple[Any, Any]:
         .outerjoin(prefijo, and_(op.c.sm_id.is_(None), prefijo.c.vendedor == op.c.vendedor))
         .outerjoin(por_nombre, and_(por_nombre.c.comp_id == EMPRESA_VENDEDORES, por_nombre.c.sm_id == prefijo.c.sm_id))
     )
-    return desde, func.coalesce(
-        func.nullif(func.trim(por_id.c.sm_name), ""), func.nullif(func.trim(por_nombre.c.sm_name), ""), op.c.vendedor
+    return desde, func.coalesce(_nombre(por_id), _nombre(por_nombre), op.c.vendedor)
+
+
+def _nombre(s: Any) -> Any:
+    """Salesman `s`'s GBP name, with its id when another company-1 salesman shares it (one seller per `sm_id`)."""
+    otros = TBSalesman.__table__.alias("vf_sm_homonimo")
+    homonimo = (
+        select(otros.c.sm_id)
+        .where(
+            otros.c.comp_id == EMPRESA_VENDEDORES,
+            otros.c.sm_id != s.c.sm_id,
+            func.lower(func.trim(otros.c.sm_name)) == func.lower(func.trim(s.c.sm_name)),
+        )
+        .exists()
     )
+    nombre = func.nullif(func.trim(s.c.sm_name), "")
+    return case((homonimo, nombre + literal(" (") + cast(s.c.sm_id, String) + literal(")")), else_=nombre)

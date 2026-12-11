@@ -440,9 +440,20 @@ def aplicar(db: Session, desde: date, hasta: date) -> int:
     """Backup (a `ventas_fuera_gbp_respaldos` row) and load in one transaction (committed here). No PDF operation is
     deleted: they stay as the control. The backup row is also the metrics marker (`vigencia.gbp_desde`): committed with the
     load, metrics switch to GBP from `desde` at that instant, never before (owner: the switch is atomic). Refused
-    while the live load is on: the worker would write the same documents. Returns the backup's id."""
+    while another apply is not restored (verifier #2626: a second backup would hold the GBP state) and while the live
+    load is on: the worker would write the same documents. Returns the backup's id."""
     _vivo_apagado("applying")
     operaciones.bloquear(db)
+    abierto = db.scalars(
+        select(VentaFueraGbpRespaldo).where(
+            VentaFueraGbpRespaldo.aplicado_at.isnot(None), VentaFueraGbpRespaldo.restaurado_at.is_(None)
+        )
+    ).first()
+    if abierto is not None:  # its backup would hold the GBP state and the marker would outlive one restore
+        raise SystemExit(
+            f"Ventas por fuera from GBP is already applied (backup {abierto.id}, {abierto.desde}..{abierto.hasta}):"
+            " the live load keeps it current; run --restaurar first to apply again."
+        )
     plan = operaciones.planificar(db, desde, hasta)
     sin_clave = [d.ct_transaction for d in plan.documentos if d.estado == operaciones.SIN_CLAVE]
     if sin_clave:  # fail closed: its PDF operation could not be matched by identity
@@ -485,6 +496,37 @@ def _filas(tabla: Table, filas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{k: valor(k, v) for k, v in fila.items() if k in tipos} for fila in filas]
 
 
+# What a manual edit changes on a fix; the load's carry changes the others (`operaciones._llevar_overrides`).
+_EDITABLES = ("item_id", "costo_unitario", "estado", "usuario_id")
+
+
+def _igual(columna: str, respaldado: Any, actual: Any) -> bool:
+    if columna == "costo_unitario" and respaldado is not None and actual is not None:
+        return Decimal(str(respaldado)) == Decimal(str(actual))
+    return respaldado == actual
+
+
+def _cambiados_despues(
+    db: Session, overrides: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The backed-up fixes changed after the apply (verifier #2626): the carry keeps a fix's row and id, so an edit on
+    the GBP line updates that row and a restore would silently put the old value back. Returns the current rows whose
+    editable values differ from the backup, and the backed-up fixes deleted since."""
+    if not overrides:
+        return [], []
+    actuales = {o["id"]: o for o in db.execute(select(OV).where(OV.c.id.in_([o["id"] for o in overrides]))).mappings()}
+    editados = [
+        dict(actuales[o["id"]])
+        for o in overrides
+        if o["id"] in actuales and not all(_igual(c, o.get(c), actuales[o["id"]][c]) for c in _EDITABLES)
+    ]
+    return editados, [o for o in overrides if o["id"] not in actuales]
+
+
+def _texto_ajuste(o: Any) -> str:
+    return f"{control.documento_texto((o['tipo'], o['letra'], o['punto_venta'], o['numero']))} renglón {o['renglon']} (id {o['id']})"
+
+
 def restaurar(db: Session, respaldo_id: Optional[int] = None, descartar_ajustes_gbp: bool = False) -> None:
     """Rollback of `aplicar` from its backup row (the last applied one unless `respaldo_id`): every GBP operation from
     the backup's start date goes (also the ones the worker loaded after it) with the manual fixes made on them, the
@@ -495,9 +537,11 @@ def restaurar(db: Session, respaldo_id: Optional[int] = None, descartar_ajustes_
     Marking the backup restored clears the metrics marker (`vigencia.gbp_desde`) in the same transaction as the
     removal: metrics count the PDF operations again at once.
 
-    A manual fix made by hand on a GBP line after the apply is not in the backup: the restore lists them and refuses,
-    unless `descartar_ajustes_gbp`, which saves them in the backup row (`datos["ajustes_gbp_descartados"]`) before
-    deleting them."""
+    A manual fix made by hand on a GBP line after the apply, a backed-up fix edited after it (the carry keeps its row)
+    or deleted since, would be lost silently: the restore lists them and refuses, unless `descartar_ajustes_gbp`, which
+    saves them in the backup row (`datos["ajustes_gbp_descartados"]`, `datos["ajustes_gbp_borrados"]`) and then puts
+    every backed-up fix back as it was before the apply. `aplicar` refuses while a backup is open, so restoring the
+    last one restores the state before the apply and clears the marker."""
     _vivo_apagado("restoring")
     operaciones.bloquear(db)
     consulta = select(VentaFueraGbpRespaldo).where(
@@ -531,20 +575,23 @@ def restaurar(db: Session, respaldo_id: Optional[int] = None, descartar_ajustes_
         if gbp
         else []
     )
-    if a_mano and not descartar_ajustes_gbp:
-        for o in a_mano:
-            print(
-                f"  ajuste hecho en la línea GBP: {control.documento_texto((o['tipo'], o['letra'], o['punto_venta'], o['numero']))}"
-                f" renglón {o['renglon']} (id {o['id']})"
-            )
+    editados, borrados = _cambiados_despues(db, overrides)
+    if (a_mano or editados or borrados) and not descartar_ajustes_gbp:
+        for titulo, filas in (("ajuste hecho en la línea GBP", a_mano), ("editado después de aplicar", editados)):
+            for o in filas:
+                print(f"  {titulo}: {_texto_ajuste(o)}")
+        for o in borrados:
+            print(f"  borrado después de aplicar: {_texto_ajuste(o)}")
         raise SystemExit(
-            f"{len(a_mano)} manual fix(es) were made on GBP lines after the apply and are not in the backup: "
-            "re-run with --descartar-ajustes-gbp to save them in the backup row and delete them."
+            f"{len(a_mano) + len(editados) + len(borrados)} manual fix(es) changed after the apply (made, edited or"
+            " deleted on GBP lines) would be lost: re-run with --descartar-ajustes-gbp to save them in the backup row"
+            " and put the fixes back as they were before the apply."
         )
-    if a_mano:
+    if a_mano or editados or borrados:
         respaldo.datos = {
             **datos,
-            "ajustes_gbp_descartados": json.loads(json.dumps([dict(o) for o in a_mano], default=_json)),
+            "ajustes_gbp_descartados": json.loads(json.dumps([dict(o) for o in [*a_mano, *editados]], default=_json)),
+            "ajustes_gbp_borrados": [o["id"] for o in borrados],
         }
     db.execute(delete(OP).where(OP.c.origen == ORIGEN_GBP, OP.c.fecha >= desde))
     db.execute(delete(OV).where(OV.c.id.in_(respaldados)))
@@ -588,7 +635,8 @@ def main() -> None:
     parser.add_argument(
         "--descartar-ajustes-gbp",
         action="store_true",
-        help="with --restaurar: save the manual fixes made on GBP lines after the apply in the backup row and delete them",
+        help="with --restaurar: save the manual fixes made, edited or deleted on GBP lines after the apply in the backup"
+        " row, then put the fixes back as they were before the apply",
     )
     args = parser.parse_args()
     desde = max(args.desde, VIVO_DESDE)
