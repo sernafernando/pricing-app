@@ -199,6 +199,15 @@ describe('WhatsappNumeros, artboard 03', () => {
     expect(within(filas()[2]).queryByText('—')).toBeNull();
   });
 
+  it('a number that wrote to several lines is one row: its latest line and how many more', async () => {
+    respuestas({ items: [fila({ chat_id: 1, telefono: '5491100000001', nombre: 'José Pérez', telefono_whatsapp: 'Ventas Agus', lineas: 3 }), fila({ chat_id: 2, telefono: '5491100000002', nombre: 'Ana', lineas: 2 }), fila({ chat_id: 3, telefono: '5491100000003', nombre: 'Uno', lineas: 1 })] });
+    render(<WhatsappNumeros />);
+    await screen.findByRole('table', { name: 'Números' });
+    expect(within(filas()[0]).getByText('Ventas Agus +2 líneas')).toBeInTheDocument();
+    expect(within(filas()[1]).getByText('Ventas +1 línea')).toBeInTheDocument();
+    expect(within(filas()[2]).getByText('Ventas')).toBeInTheDocument();
+  });
+
   it('Vincular is the primary action of the open row; Prospecto and Descartar are ghost buttons', async () => {
     render(<WhatsappNumeros />);
     const vincular = await screen.findByRole('button', { name: 'Vincular +5491100000001' });

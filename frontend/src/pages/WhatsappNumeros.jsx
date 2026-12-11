@@ -31,6 +31,8 @@ const motivo = (error) => {
 const FECHA = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' });
 const fecha = (iso) => (iso ? FECHA.format(new Date(iso)) : '—');
 const tel = (n) => `+${n.telefono}`;
+// A number that wrote to several of our lines is one row (its latest chat): its line, then how many more.
+const linea = (n) => (n.lineas > 1 ? `${n.telefono_whatsapp} +${n.lineas - 1} ${n.lineas === 2 ? 'línea' : 'líneas'}` : n.telefono_whatsapp);
 
 /** The internal numbers list (our staff and areas), edited with `whatsapp.config`. */
 function ListaInternos({ guardar, version, ocupado }) {
@@ -374,7 +376,7 @@ export default function WhatsappNumeros() {
           <Nombre numero={n} />
           <span className={styles.mono}>{tel(n)}</span>
           <span className={styles.meta}>
-            {n.telefono_whatsapp} · <span className={styles.mono}>{fecha(n.ultimo_mensaje)}</span>
+            {linea(n)} · <span className={styles.mono}>{fecha(n.ultimo_mensaje)}</span>
             <Chips numero={n} />
           </span>
           <div className={styles.accionesTarjeta}>{acciones(n)}</div>
@@ -566,7 +568,7 @@ export default function WhatsappNumeros() {
           }
         >
           <p className={styles.bajada}>
-            {[numeroAbierto.nombre ?? 'Sin nombre', numeroAbierto.telefono_whatsapp, fecha(numeroAbierto.ultimo_mensaje)].join(' · ')}
+            {[numeroAbierto.nombre ?? 'Sin nombre', linea(numeroAbierto), fecha(numeroAbierto.ultimo_mensaje)].join(' · ')}
           </p>
           <BuscarCliente variante="hoja" telefono={tel(numeroAbierto)} onElegir={(c) => vincular(numeroAbierto, c)} ocupado={guardando} />
         </PhoneSheet>
@@ -585,7 +587,7 @@ function FilaNumero({ numero: n, interno, conEstado, acciones, abierto, onElegir
           <Nombre numero={n} />
           {!conEstado && n.nota && <small className={styles.secundario}>{n.nota}</small>}
         </td>
-        {!interno && <td>{n.telefono_whatsapp}</td>}
+        {!interno && <td>{linea(n)}</td>}
         {!interno && <td className={styles.mono}>{fecha(n.ultimo_mensaje)}</td>}
         {conEstado && (
           <td>
