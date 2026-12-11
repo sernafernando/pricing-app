@@ -1,7 +1,7 @@
 /**
  * The products a chat mentions (WhatsApp <-> producto, W2): a card per product with its ML list price and stock, the
- * listings named and the last mention, linking to the product in Publicaciones ML (its ficha). Names and numbers are
- * made up.
+ * listings named and the last mention, linking to the product in Tienda (sellers work there, never Publicaciones ML).
+ * Names and numbers are made up.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
@@ -10,6 +10,10 @@ import ProductosMencionados from './ProductosMencionados';
 import api from '../../services/api';
 
 vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }));
+const permisos = { lista: ['productos.ver_tienda'] };
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (codigo) => permisos.lista.includes(codigo) }),
+}));
 
 const enRouter = (ui) => <MemoryRouter>{ui}</MemoryRouter>;
 const montar = (props) => render(enRouter(<ProductosMencionados chatId={7} ahora={AHORA} {...props} />));
@@ -27,10 +31,13 @@ const ARCHER = {
 };
 const TINTA = { ...ARCHER, item_id: 457, codigo: 'TINTA-544', descripcion: 'TINTA EPSON 544', precio_lista_ml: null, stock: 0, mlas: [], menciones: 1 };
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  permisos.lista = ['productos.ver_tienda'];
+});
 
 describe('ProductosMencionados', () => {
-  it("shows each mentioned product with its price, stock and listings, linking to its ficha", async () => {
+  it("shows each mentioned product with its price, stock and listings, linking to it in Tienda", async () => {
     api.get.mockResolvedValue({ data: { items: [ARCHER, TINTA] } });
     montar();
 
@@ -38,7 +45,7 @@ describe('ProductosMencionados', () => {
     expect(api.get).toHaveBeenCalledWith('/whatsapp/chats/7/productos');
     const [archer, tinta] = within(seccion).getAllByRole('listitem');
     const link = within(archer).getByRole('link', { name: 'ROUTER ARCHER AX55' });
-    expect(link).toHaveAttribute('href', '/ml-publicaciones?vista=producto&prod=456');
+    expect(link).toHaveAttribute('href', '/tienda?search=ARCHER-AX55');
     expect(archer).toHaveTextContent('ARCHER-AX55');
     expect(archer).toHaveTextContent('$ 129.900');
     expect(archer).toHaveTextContent('Stock 3');
@@ -48,6 +55,16 @@ describe('ProductosMencionados', () => {
     expect(tinta).toHaveTextContent('Sin precio');
     expect(tinta).toHaveTextContent('Stock 0');
     expect(tinta).toHaveTextContent('1 mensaje ·');
+  });
+
+  it('shows the product without a link when the user cannot open Tienda, never Publicaciones ML', async () => {
+    permisos.lista = [];
+    api.get.mockResolvedValue({ data: { items: [ARCHER] } });
+    montar();
+
+    const seccion = await screen.findByRole('region', { name: 'Productos mencionados' });
+    expect(within(seccion).getByText('ROUTER ARCHER AX55')).toBeInTheDocument();
+    expect(within(seccion).queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('shows nothing when the chat names no product', async () => {

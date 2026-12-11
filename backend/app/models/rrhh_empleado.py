@@ -23,6 +23,7 @@ from sqlalchemy import (
     Text,
     ForeignKey,
     Index,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
@@ -145,6 +146,14 @@ class RRHHEmpleado(Base):
     __table_args__ = (
         Index("idx_rrhh_empleados_nombre_apellido", "nombre", "apellido"),
         Index("idx_rrhh_empleados_estado_activo", "estado", "activo"),
+        # W4 (plan §3): a WhatsApp number on one active legajo only (migration 20270112).
+        Index(
+            "uq_rrhh_empleados_whatsapp_activo",
+            "whatsapp",
+            unique=True,
+            postgresql_where=text("whatsapp IS NOT NULL AND activo AND estado <> 'baja'"),
+            sqlite_where=text("whatsapp IS NOT NULL AND activo AND estado <> 'baja'"),
+        ),
     )
 
     @property

@@ -105,6 +105,57 @@ describe('ClientePanel', () => {
     expect(onElegir).toHaveBeenCalledWith(7);
   });
 
+  it('there is no "Crear en Odoo" in a familiar chat: nothing of it goes to Odoo', () => {
+    perms.granted = ['whatsapp.vincular', 'odoo.calendario_tareas', 'clientes.ver'];
+    panel({ ...VINCULADO, familiar: true });
+    expect(screen.queryByRole('button', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
+    cleanup();
+
+    panel({ ...SIN_VINCULAR, familiar: true });
+    expect(screen.queryByRole('button', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
+  });
+
+  it('Escape in the Odoo dialog closes the dialog, not the WhatsApp sheet', async () => {
+    const user = userEvent.setup();
+    perms.granted = ['whatsapp.vincular', 'odoo.calendario_tareas'];
+    const props = panel(VINCULADO, { hoja: true, abierto: true });
+    await user.click(screen.getByRole('button', { name: 'Crear en Odoo' }));
+    await screen.findByRole('dialog', { name: 'Crear en Odoo' });
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
+    expect(props.onCerrar).not.toHaveBeenCalled();
+  });
+
+  it('there is no "Crear en Odoo" without odoo.calendario_tareas', () => {
+    panel(VINCULADO);
+    expect(screen.queryByRole('button', { name: 'Crear en Odoo' })).not.toBeInTheDocument();
+  });
+
+  it('"Crear en Odoo" creates a task tied to the chat customer, with the chat link', async () => {
+    const user = userEvent.setup();
+    perms.granted = ['whatsapp.vincular', 'odoo.calendario_tareas', 'clientes.ver'];
+    const get = api.get.getMockImplementation();
+    api.get.mockImplementation((url) =>
+      url === '/odoo/tareas/proyectos' ? Promise.resolve({ data: [{ id: 3, nombre: 'Ventas', mis_abiertas: 0 }] }) : get(url),
+    );
+    panel(VINCULADO);
+    await user.click(screen.getByRole('button', { name: 'Crear en Odoo' }));
+    const dialogo = await screen.findByRole('dialog', { name: 'Crear en Odoo' });
+    expect(within(dialogo).getByLabelText('Título')).toHaveValue('Seguir a Electricidad Quiroga SRL');
+    await user.selectOptions(await within(dialogo).findByLabelText('Proyecto'), '3');
+    await user.click(within(dialogo).getByRole('button', { name: 'Crear tarea' }));
+
+    expect(api.post).toHaveBeenCalledWith('/odoo/tareas', {
+      proyecto_id: 3,
+      nombre: 'Seguir a Electricidad Quiroga SRL',
+      asignados: [1],
+      descripcion: `Chat de WhatsApp con Electricidad Quiroga SRL (Ventas general)\nAbrir en Pricing: ${window.location.origin}/whatsapp?chat=1`,
+      cust_id: 48213,
+      ref: '/whatsapp?chat=1',
+    });
+  });
+
   it("the customer's vendedor opens their legajo (with rrhh.gestionar, when it hangs from one)", async () => {
     olvidarLegajos();
     perms.granted = ['whatsapp.vincular', 'rrhh.gestionar'];
@@ -220,10 +271,10 @@ describe('ClientePanel', () => {
     expect(api.get).not.toHaveBeenCalledWith('/whatsapp/chats/1/productos');
     cleanup();
 
-    perms.granted = ['productos.ver'];
+    perms.granted = ['productos.ver', 'productos.ver_tienda'];
     panel(SIN_VINCULAR);
     const seccion = await screen.findByRole('region', { name: 'Productos mencionados' });
-    expect(within(seccion).getByRole('link', { name: 'ROUTER ARCHER AX55' })).toHaveAttribute('href', '/ml-publicaciones?vista=producto&prod=456');
+    expect(within(seccion).getByRole('link', { name: 'ROUTER ARCHER AX55' })).toHaveAttribute('href', '/tienda?search=ARCHER-AX55');
     cleanup();
 
     panel(VINCULADO, { hoja: true, abierto: true });

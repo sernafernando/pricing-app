@@ -372,6 +372,34 @@ class TestVincularOC:
         db.refresh(pedido)
         assert pedido.oc_poh_id == 77777
 
+    def test_desvincular_oc_409_con_ingreso(self, client, auth_headers, db, pedido, proveedor, con_permiso_oc):
+        """Confirmed ingresos block the unlink: they would be orphaned from the OC."""
+        from app.models.pedido_compra_ingresos import PedidoCompraIngreso
+
+        _mk_oc_header(db, poh_id=77777, supp_id=proveedor.supp_id)
+        pedido.oc_comp_id = 1
+        pedido.oc_bra_id = 1
+        pedido.oc_poh_id = 77777
+        db.add(
+            PedidoCompraIngreso(
+                pedido_id=pedido.id,
+                oc_comp_id=1,
+                oc_bra_id=1,
+                oc_poh_id=77777,
+                pod_id=1,
+                cantidad_recibida=Decimal("2"),
+                usuario_id=pedido.creado_por_id,
+            )
+        )
+        db.flush()
+
+        r = client.delete(f"{BASE}/pedidos/{pedido.id}/desvincular-oc", headers=auth_headers)
+
+        assert r.status_code == 409
+        assert "ingresos" in r.json()["error"]["message"]
+        db.refresh(pedido)
+        assert (pedido.oc_comp_id, pedido.oc_bra_id, pedido.oc_poh_id) == (1, 1, 77777)
+
     def test_desvincular_oc_409_sin_oc_vinculada(self, client, auth_headers, pedido, con_permiso_oc):
         """REQ-OC-004: 409 when pedido has no linked OC."""
         r = client.delete(

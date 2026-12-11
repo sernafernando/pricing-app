@@ -28,12 +28,16 @@ from app.main import app
 from app.models.anura import AnuraLlamada
 from app.models.auditoria import Auditoria
 from app.models.cliente_contacto import ClienteVendedor
+from app.models.empresa import Empresa
+from app.models.rrhh_empleado import RRHHEmpleado
+from app.models.rrhh_motivo_baja import RRHHMotivoBaja
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
 from app.models.usuario import RolUsuario, Usuario
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
+    WhatsappDerivacion,
     WhatsappEnvio,
     WhatsappFamiliar,
     WhatsappMessage,
@@ -56,6 +60,11 @@ _TABLES = [
     WhatsappAccesoCliente.__table__,
     WhatsappFamiliar.__table__,
     WhatsappEnvio.__table__,
+    # The inbox's "míos" reads the chat's latest hand-off (W4); a hand-off names the legajo it went to.
+    Empresa.__table__,
+    RRHHMotivoBaja.__table__,
+    RRHHEmpleado.__table__,
+    WhatsappDerivacion.__table__,
     Auditoria.__table__,
     AnuraLlamada.__table__,
 ]
@@ -432,9 +441,11 @@ _LECTORES = {
     "app/models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
     "app/services/anura/contacto_cliente.py",
     # CRM daily activity: familiar and internal chats excluded, reads only a message's time and side
+    "app/services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "app/services/crm_whatsapp_conversaciones.py",
     "app/services/whatsapp_accesos.py",
     "app/services/whatsapp_bandeja.py",
+    "app/services/whatsapp/derivar.py",
     "app/services/whatsapp/envios.py",
     # the "Estado de WhatsApp" panel: only the line's newest timestamp, familiar chats left out (its own test)
     "app/services/whatsapp/estado.py",
@@ -538,3 +549,29 @@ def test_a_new_line_owner_does_not_inherit_the_previous_owners_familiar_chats(co
             _sin_rastro(respuesta)
         busqueda = cliente.get("/api/whatsapp/chats", params={"q": "texto familiar"})
         assert not escena.familiares & _ids(busqueda)
+
+
+# --- W4: a chat handed off, then marked familiar by the line's owner ---------------------------------------------------
+
+
+def test_a_chat_handed_off_then_marked_familiar_leaves_the_sellers_mine(pg, como, escena):
+    """The admin (no GBP vendedor, so "míos" is only what was handed off to him) handed off the customer chat and the
+    pending familiar's chat before the owner marked it familiar: "míos" keeps the customer chat only, its count is 1,
+    and the familiar chat is a 404."""
+    admin = NO_DUENOS["admin"]
+    for n, chat_id in enumerate((escena.cliente, escena.pendiente)):
+        envio = WhatsappEnvio(client_id=f"deriv-{n}", chat_id=chat_id, usuario_id=admin.id, texto="x", estado="enviado")
+        pg.add(envio)
+        pg.flush()
+        pg.add(
+            WhatsappDerivacion(chat_id=chat_id, usuario_id=admin.id, numero_destino="5491100000099", envio_id=envio.id)
+        )
+    pg.commit()
+    cliente = como(admin)
+
+    mios = cliente.get("/api/whatsapp/chats", params={"filtro": "mios", "limit": 100})
+    assert mios.status_code == 200
+    assert _ids(mios) == {escena.cliente}
+    assert mios.json()["conteos"]["mios"] == 1
+    _sin_rastro(mios)
+    assert cliente.get(f"/api/whatsapp/chats/{escena.pendiente}").status_code == 404

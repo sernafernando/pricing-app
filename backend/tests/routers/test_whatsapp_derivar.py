@@ -281,3 +281,40 @@ def test_mios_includes_the_chats_handed_off_to_the_user(
     db.add(WhatsappDerivacion(chat_id=chat.id, usuario_id=otro.id, numero_destino="5491100000099", envio_id=envio.id))
     db.commit()
     assert chat.id not in mios()[0]
+
+
+@pytest.mark.parametrize("libre", [{"estado": "baja"}, {"activo": False}])
+def test_a_legajo_given_baja_or_deactivated_hands_off_to_nobody(
+    client, auth_headers, lineas, responder, waha, legajo, db, libre
+):
+    """A legajo given baja frees its number (plan §3), which another legajo may then hold: its user, still active in
+    Pricing, must not send the customer to that phone. Same answer as having no number; nothing is sent."""
+    emp = legajo()
+    for campo, valor in libre.items():
+        setattr(emp, campo, valor)
+    db.commit()
+    r = _derivar(client, auth_headers, lineas["general"])
+    assert (r.status_code, r.json()["codigo"]) == (422, "sin_whatsapp_legajo")
+    vista = client.get(VISTA.format(lineas["general"].id), headers=auth_headers)
+    assert (vista.status_code, vista.json()["codigo"]) == (422, "sin_whatsapp_legajo")
+    assert (waha["pedidos"], db.query(WhatsappEnvio).count()) == ([], 0)
+
+
+def test_mine_stays_a_filter_on_a_line_without_hand_offs(
+    client, auth_headers, lineas, responder, waha, legajo, active_user, rol_ventas, grant_permiso, db
+):
+    """A user with no GBP vendedor who handed a chat off keeps "Míos" on every line: 0 on a line with none of his
+    hand-offs, never None (the filter would vanish when he switches lines)."""
+    legajo()
+    grant_permiso(rol_ventas, "whatsapp.ver_todas_lineas")
+    assert _derivar(client, auth_headers, lineas["general"]).status_code == 201
+    active_user.sm_id = None
+    db.commit()
+
+    def conteos(chat):
+        r = client.get(CHATS, params={"phone_id": chat.phone_id}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        return r.json()["conteos"]
+
+    assert conteos(lineas["general"])["mios"] == 1
+    assert (conteos(lineas["ana"])["mios"], conteos(lineas["ana"])["mios_sin_responder"]) == (0, 0)

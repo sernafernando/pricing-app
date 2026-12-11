@@ -43,6 +43,14 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "capped mercado_* tools (app/mcp/mercado.py, owner L5)"
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
+    "/api/nubimetrics/categorias": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
+    "/api/nubimetrics/categorias/{categoria}/ranking": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
     "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
     "/api/odoo/calendario/eventos/{evento_id}": (
@@ -59,6 +67,11 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/rrhh/horas-extras/config": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/rrhh/reportes/presentismo-diario": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/rrhh/ubicaciones-oficina": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/odoo/tareas/proyectos": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
+    "/api/odoo/tareas/proyectos/{proyecto_id}/tablero": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal task boards"
+    ),
+    "/api/odoo/tareas/mias": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
     "/api/ventas-fuera-pdf/operaciones/listado": "same PDF operations as the curated ventas_por_fuera tool (curated tool wins)",
     "/api/tienda-nube-reconcile/excepciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/tn-measurement-profiles/suggestion": "no screen reads it (screen parity: the MCP reads what the app shows)",
@@ -136,6 +149,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     # The day's items name each WhatsApp chat's contact; the MCP reads the day's counters (crm_actividad) instead.
     "/api/crm/actividad/{fecha}/items": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
     "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PERSONAL,
     "/api/whatsapp/accesos": WHATSAPP_PERSONAL,
@@ -145,7 +159,6 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/internos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
     "/api/whatsapp/estado": WHATSAPP_PERSONAL,
-    "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PERSONAL,
     # a user's own folders and flags of his chats (carpetas PR 1)
     "/api/whatsapp/carpetas": WHATSAPP_PERSONAL,
     "/api/whatsapp/etiquetas": WHATSAPP_PERSONAL,

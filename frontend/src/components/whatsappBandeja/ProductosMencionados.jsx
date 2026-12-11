@@ -1,17 +1,21 @@
 import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
+import { usePermisos } from '../../contexts/PermisosContext';
 import { cuando, pesos } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 /**
  * Our products the chat mentions (WhatsApp <-> producto, W2): a linked MercadoLibre listing or one of our EANs in its
- * latest messages, each with its ML list price and stock, linking to the product in Publicaciones ML. The caller shows
+ * latest messages, each with its ML list price and stock, linking to the product in Tienda (searched by its code), where
+ * sellers work; never Publicaciones ML. Without Tienda the name shows without a link. The caller shows
  * it only with `productos.ver`; nothing is shown while loading, when the chat names no product, or on a 403/404 (no
  * permission, or the chat is no longer the user's to read). `version` (the chat's last message) reads them again.
  */
 export default function ProductosMencionados({ chatId, ahora, version }) {
   const id = useId();
+  const { tienePermiso } = usePermisos();
+  const veTienda = tienePermiso('productos.ver_tienda');
   const [productos, setProductos] = useState(null);
   const [error, setError] = useState(false);
 
@@ -45,9 +49,13 @@ export default function ProductosMencionados({ chatId, ahora, version }) {
         <ul className={styles.productos}>
           {items.map((p) => (
             <li key={p.item_id} className={styles.producto}>
-              <Link className={styles.productoNombre} to={`/ml-publicaciones?vista=producto&prod=${p.item_id}`}>
-                {p.descripcion || p.codigo}
-              </Link>
+              {veTienda ? (
+                <Link className={styles.productoNombre} to={`/tienda?search=${encodeURIComponent(p.codigo)}`}>
+                  {p.descripcion || p.codigo}
+                </Link>
+              ) : (
+                <span className={styles.productoNombre}>{p.descripcion || p.codigo}</span>
+              )}
               <span className={styles.panelNota}>
                 {p.codigo}
                 {p.mlas.length > 0 && ` · ${p.mlas.join(', ')}`}

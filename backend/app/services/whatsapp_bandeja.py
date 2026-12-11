@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import and_, case, false, func, or_, select
+from sqlalchemy import and_, case, exists, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.cliente_contacto import ClienteVendedor
@@ -138,6 +138,13 @@ def derivado_a(usuario_id: int):
     return ultimo == usuario_id
 
 
+def _derivo_alguna(db: Session, usuario_id: Optional[int]) -> bool:
+    """Whether the user ever handed a chat off (W4)."""
+    if usuario_id is None:
+        return False
+    return bool(db.scalar(select(exists().where(WhatsappDerivacion.usuario_id == usuario_id))))
+
+
 def _condiciones(
     estado, sm_id, sm_usuario: Optional[int], ahora: datetime, usuario_id: Optional[int] = None
 ) -> Dict[str, object]:
@@ -212,7 +219,7 @@ def listar_chats(
     ahora: Optional[datetime] = None,
 ) -> Tuple[List[ChatBandeja], int, Dict[str, Optional[int]], List[Linea]]:
     """One page of the inbox, newest message first, its total, the count of every filter on the line (`mios` is
-    None when the user is no GBP vendedor and has no chat handed off to him) and the active lines."""
+    None when the user is no GBP vendedor and never handed a chat off) and the active lines."""
     ahora = ahora or datetime.now(timezone.utc)
     estado, _, _, _ = columnas_estado()
     sm_id, _ = _vendedor_sql()
@@ -228,7 +235,9 @@ def listar_chats(
     ).one()
     conteos: Dict[str, Optional[int]] = {"todos": conteos_row[0]}
     conteos.update({k: int(v or 0) for k, v in zip(contados, conteos_row[1:])})
-    if not sm_usuario and not conteos["mios"]:  # no GBP vendedor and nothing handed off to him
+    # "Míos" is no filter for a user with no GBP vendedor who never handed a chat off; one who did keeps it on every
+    # line (0 where none of his are), so it does not vanish when he switches lines.
+    if not sm_usuario and not _derivo_alguna(db, lector.usuario_id):
         conteos["mios"] = conteos["mios_sin_responder"] = None
 
     filtros = list(en_linea)
