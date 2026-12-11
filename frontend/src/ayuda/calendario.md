@@ -25,6 +25,8 @@ Desde la campana de notificaciones, un aviso de evento ("En 15 min: …", "Te in
 
 Los eventos que organiza otra persona se pueden editar si esa persona lo permitió (prendió **Los invitados pueden editar**): los podés cambiar y mover como uno tuyo, pero no borrarlos ni cambiar esa opción. Si no lo permitió, aparecen en gris y se abren solo para mirar: dice quién lo organiza y no se pueden cambiar, mover ni borrar. Al abrir un evento con invitados ves la respuesta de cada uno: **Va**, **No va**, **Tal vez** o **Sin responder**.
 
+Si te invitaron a un evento que organiza otra persona, al abrirlo ves **Tu respuesta** y podés contestar con **Voy**, **No voy** o **Tal vez**, aunque no lo puedas editar. La respuesta se guarda en Odoo y el evento queda abierto con tu respuesta nueva. Si Odoo no la acepta, aparece el motivo y tu respuesta anterior no cambia.
+
 ## Cumpleaños
 
 Los cumpleaños de todos aparecen como eventos de todo el día, por ejemplo **Cumpleaños: Laura Pérez**. Salen de la fecha de nacimiento del legajo en RRHH y se actualizan solos cuando alguien cambia el legajo o da de baja a una persona. No muestran la edad.

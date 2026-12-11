@@ -257,6 +257,60 @@ describe('OdooCalendario', () => {
     expect(within(modal).queryByRole('button', { name: 'Eliminar' })).not.toBeInTheDocument();
   });
 
+  describe('answering an invitation (signed-in user id 1)', () => {
+    const MIA = { usuario_id: 1, nombre: null, estado: 'needsAction' };
+    const respuesta = (modal) => within(modal).getByRole('group', { name: 'Tu respuesta' });
+
+    it('an attendee sees his own answer and answers with his buttons; the modal stays open with the new answer', async () => {
+      eventos = [VISITA, { ...INVENTARIO, invitados: [MIA] }];
+      api.patch.mockResolvedValue({ data: { ...INVENTARIO, invitados: [{ ...MIA, estado: 'accepted' }] } });
+      const user = await abrir();
+      await user.click(await screen.findByRole('button', { name: /Inventario, todo el día/ }));
+      const modal = await dialogo('Evento');
+      expect(within(respuesta(modal)).getByText('Sin responder')).toBeInTheDocument();
+
+      await user.click(within(respuesta(modal)).getByRole('button', { name: 'Voy' }));
+
+      expect(api.patch).toHaveBeenCalledWith('/odoo/calendario/eventos/2/respuesta', { estado: 'accepted' });
+      expect(await within(respuesta(modal)).findByText('Va')).toBeInTheDocument();
+      expect(within(respuesta(modal)).getByRole('button', { name: 'Voy' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('heading', { name: 'Evento' })).toBeInTheDocument();
+    });
+
+    it.each([
+      ['No voy', 'declined'],
+      ['Tal vez', 'tentative'],
+    ])('%s sends %s', async (boton, estado) => {
+      eventos = [{ ...INVENTARIO, invitados: [MIA] }];
+      api.patch.mockResolvedValue({ data: { ...INVENTARIO, invitados: [{ ...MIA, estado }] } });
+      const user = await abrir();
+      await user.click(await screen.findByRole('button', { name: /Inventario, todo el día/ }));
+      await user.click(within(respuesta(await dialogo('Evento'))).getByRole('button', { name: boton }));
+      expect(api.patch).toHaveBeenCalledWith('/odoo/calendario/eventos/2/respuesta', { estado });
+    });
+
+    it('shows the API message when the answer fails and keeps the previous answer', async () => {
+      eventos = [{ ...INVENTARIO, invitados: [{ ...MIA, estado: 'tentative' }] }];
+      api.patch.mockRejectedValue(falla(404, 'No existe en Odoo o no lo podés ver.'));
+      const user = await abrir();
+      await user.click(await screen.findByRole('button', { name: /Inventario, todo el día/ }));
+      const modal = await dialogo('Evento');
+      await user.click(within(respuesta(modal)).getByRole('button', { name: 'No voy' }));
+      expect(await within(modal).findByRole('alert')).toHaveTextContent('No existe en Odoo o no lo podés ver.');
+      expect(within(respuesta(modal)).getByText('Tal vez', { selector: 'strong' })).toBeInTheDocument();
+    });
+
+    it('no answer buttons for the organizer or for someone not invited', async () => {
+      eventos = [{ ...VISITA, invitados: [...VISITA.invitados, { ...MIA, estado: 'accepted' }] }, INVENTARIO];
+      const user = await abrir();
+      await user.click(await screen.findByRole('button', { name: /Visita Quiroga, 10:00/ }));
+      expect(within(await dialogo('Editar evento')).queryByRole('group', { name: 'Tu respuesta' })).not.toBeInTheDocument();
+      await user.click(within(await dialogo('Editar evento')).getByRole('button', { name: 'Cancelar' }));
+      await user.click(await screen.findByRole('button', { name: /Inventario, todo el día/ }));
+      expect(within(await dialogo('Evento')).queryByRole('group', { name: 'Tu respuesta' })).not.toBeInTheDocument();
+    });
+  });
+
   it('an attendee the organizer lets edit does not get Eliminar (only the organizer deletes)', async () => {
     eventos = [{ ...VISITA, organizador: { usuario_id: 7, nombre: 'Carla Méndez' }, puede_borrar: false }];
     const user = await abrir();

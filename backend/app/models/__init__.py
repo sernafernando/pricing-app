@@ -241,11 +241,18 @@ from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
+    WhatsappDerivacion,
     WhatsappEnvio,
     WhatsappFamiliar,
     WhatsappMessage,
     WhatsappNumeroInterno,
     WhatsappPhone,
+)
+from app.models.whatsapp_carpetas import (
+    WhatsappCarpeta,
+    WhatsappChatCarpeta,
+    WhatsappChatEtiqueta,
+    WhatsappEtiqueta,
 )
 from app.models.sell_in import (
     SellInBonoConsumo,
@@ -644,11 +651,16 @@ __all__ = [
     "WebTransferenciaCambio",
     "WebTransferenciaEstado",
     "WhatsappChat",
+    "WhatsappDerivacion",
     "WhatsappEnvio",
     "WhatsappFamiliar",
     "WhatsappMessage",
     "WhatsappNumeroInterno",
     "WhatsappPhone",
+    "WhatsappCarpeta",
+    "WhatsappChatCarpeta",
+    "WhatsappChatEtiqueta",
+    "WhatsappEtiqueta",
     "NubimetricsCache",
     "NubimetricsCupo",
     "WhatsappAccesoCliente",

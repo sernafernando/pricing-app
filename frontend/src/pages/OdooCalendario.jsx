@@ -275,7 +275,12 @@ export default function OdooCalendario() {
           evento={conNombres(modal.evento, personas, yo)}
           inicial={modal.inicial}
           personas={personas}
+          miId={yo?.id}
           onCerrar={() => setModal(null)}
+          onRespondido={(ev) => {
+            reemplazar(ev);
+            setModal((m) => (m ? { ...m, evento: ev } : m));
+          }}
           onGuardado={(ev) => {
             reemplazar(ev);
             setModal(null);
