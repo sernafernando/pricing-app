@@ -231,6 +231,18 @@ LECTURA.update(
         "productos_config_operaciones_operadores": Entrada(
             "/api/config-operaciones/operadores", "Productos y precios", "Listar operadores", ("envios_flex.config",)
         ),
+        "productos_config_operaciones_tamanos_bulto": Entrada(
+            "/api/config-operaciones/tamanos-bulto",
+            "Productos y precios",
+            "Cortes de tamaño de bulto de Etiquetas ML",
+            ("envios_flex.config",),
+        ),
+        "productos_preparacion_etiquetas_ml": Entrada(
+            "/api/preparacion/etiquetas-ml",
+            "Productos y precios",
+            "Envíos ML con etiqueta para imprimir, por tamaño de bulto y producto",
+            ("preparacion.etiquetas_ml",),
+        ),
         "productos_config_operaciones_tabs": Entrada(
             "/api/config-operaciones/tabs", "Productos y precios", "Listar config de tabs", ("envios_flex.config",)
         ),
