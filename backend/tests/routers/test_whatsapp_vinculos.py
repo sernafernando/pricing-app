@@ -687,7 +687,8 @@ def test_a_familiar_chat_is_never_the_row_nor_blocks_a_link(
     db.query(WhatsappFamiliar).update({"duenio_usuario_id": active_user.id})
     db.flush()
     (fila,) = client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).json()["items"]
-    assert (fila["chat_id"], fila["lineas"]) == (tres_lineas["Ventas_Agus"].id, 4)
+    # The familiar chat never reaches the linker: not the row, not one of its lines.
+    assert (fila["chat_id"], fila["lineas"]) == (tres_lineas["Ventas_Agus"].id, 3)
     r = client.post(VINCULAR.format(fila["chat_id"]), json={"cust_id": CLIENTE}, headers=auth_headers)
     assert r.status_code == 200, r.text
     db.refresh(familiar)
@@ -721,3 +722,37 @@ def test_unlinking_touches_only_the_chats_linked_to_that_customer(client, db, au
         ("pendiente", None),
         ("pendiente", None),
     ]
+
+
+def _familiar_del_dueno(db, tres_lineas, active_user):
+    """The fourth line's familiar chat becomes the line owner's own (he sees it)."""
+    familiar = tres_lineas["oculto"]
+    db.get(WhatsappPhone, familiar.phone_id).owner_usuario_id = active_user.id
+    db.query(WhatsappFamiliar).update({"duenio_usuario_id": active_user.id})
+    db.flush()
+    return familiar
+
+
+def test_a_familiar_chat_never_reaches_the_linker(client, db, auth_headers, tres_lineas, vincular, active_user):
+    """Even for the line owner: General linked and his familiar chat pending, the number is in no pending row; a
+    number that only wrote to his familiar line is not listed at all."""
+    familiar = _familiar_del_dueno(db, tres_lineas, active_user)
+    for k in ("General", "Ventas_Agus", "Ventas_Mati"):
+        tres_lineas[k].link_status, tres_lineas[k].cust_id = "vinculado", CLIENTE
+    db.flush()
+    pendientes = client.get(LISTA, params={"estado": "pendiente"}, headers=auth_headers).json()
+    assert familiar.id not in _ids(pendientes["items"]) and pendientes["conteos"]["pendiente"] == 0
+    assert familiar.id not in _ids(client.get(NUMEROS, headers=auth_headers).json())
+    for chat in _visibles(tres_lineas):
+        db.delete(chat)
+    db.flush()
+    for estado in ("pendiente", "prospecto", "no_cliente", "interno"):
+        assert client.get(LISTA, params={"estado": estado}, headers=auth_headers).json()["items"] == []
+
+
+def test_a_familiar_chat_state_cannot_change(client, db, auth_headers, tres_lineas, vincular, active_user):
+    familiar = _familiar_del_dueno(db, tres_lineas, active_user)
+    r = client.put(ESTADO.format(familiar.id), json={"estado": "prospecto"}, headers=auth_headers)
+    assert (r.status_code, r.json()["codigo"]) == (409, "chat_familiar")
+    db.refresh(familiar)
+    assert familiar.link_status == "pendiente"

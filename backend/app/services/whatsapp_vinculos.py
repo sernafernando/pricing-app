@@ -119,32 +119,21 @@ def _base(estado, volvio, etiqueta, sugerido, usuario_id: Optional[int]):
     )
 
 
-def _chats(usuario_id: Optional[int]):
-    """`_base` as a subquery, each chat with how many chats its number has that the user may see (`lineas`: our lines
-    it wrote to) and whether it is a familiar chat (`familiar`; only its line's owner sees one)."""
-    return (
-        _base(*columnas_estado(), usuario_id)
-        .add_columns(
-            func.count().over(partition_by=C.peer_phone).label("lineas"),
-            case((oculto_familiar(None), 1), else_=0).label("familiar"),
-        )
-        .subquery()
-    )
+def _chats(usuario_id: Optional[int], con_familiares: bool = False):
+    """`_base` as a subquery, each chat with how many chats its number has there (`lineas`: our lines it wrote to).
+    The linkers never see a familiar chat, not even its line's owner (it is never linked nor changes state);
+    `con_familiares` keeps the owner's own for reading one chat (`numero`)."""
+    query = _base(*columnas_estado(), usuario_id)
+    if not con_familiares:
+        query = query.where(not_(oculto_familiar(None)))
+    return query.add_columns(func.count().over(partition_by=C.peer_phone).label("lineas")).subquery()
 
 
 def _numeros(chats, condicion):
-    """One row per number with a chat in `condicion` (subquery): the latest such chat, a non-familiar one first (a
-    familiar chat is never linked, so it is never the row the actions take)."""
-    filas = (
-        select(chats, func.row_number().over(partition_by=chats.c.peer_phone, order_by=_rep(chats.c)).label("orden"))
-        .where(condicion)
-        .subquery()
-    )
+    """One row per number with a chat in `condicion` (subquery): the latest such chat."""
+    orden = func.row_number().over(partition_by=chats.c.peer_phone, order_by=_orden(chats.c)).label("orden")
+    filas = select(chats, orden).where(condicion).subquery()
     return select(filas).where(filas.c.orden == 1).subquery()
-
-
-def _rep(filas):
-    return (filas.familiar, *_orden(filas))
 
 
 def busqueda_chat(q: Optional[str]):
@@ -233,7 +222,7 @@ def listar_numeros(
 
 
 def numero(db: Session, chat_id: int, *, usuario_id: Optional[int] = None) -> Numero:
-    chats = _chats(usuario_id)
+    chats = _chats(usuario_id, con_familiares=True)
     row = db.execute(select(chats).where(chats.c.id == chat_id)).one_or_none()
     if row is None:
         raise ContactoError("Chat no encontrado", status=404)
@@ -479,6 +468,8 @@ def cambiar_estado(db: Session, chat_id: int, estado: str, nota: Optional[str], 
     if estado not in ESTADOS_ELEGIBLES:
         raise ContactoError("Estado inválido")
     chat = chat_individual(db, chat_id, usuario_id)
+    if es_familiar(db, chat.phone_id, chat.peer_phone):
+        raise ChatFamiliar()
     if _es_interno(db, chat):
         raise ContactoError("Es un número interno: se quita desde Internos", status=409)
     if chat.link_status == "vinculado":
