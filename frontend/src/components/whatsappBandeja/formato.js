@@ -110,17 +110,23 @@ export function tamano(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
 }
 
-// The API's error envelope is `{error: {code, message}}` (app/core/exceptions.py); a FastAPI `detail` is text, or a
-// list of `{loc, msg}` for a body validation 422 (no envelope handler wraps those). Always text, never an object.
+// The API's error envelope is `{error: {code, message}}` (app/core/exceptions.py).
+// The API reason: the error envelope's message, a `detail` string, or FastAPI's 422 list (`[{msg}]`, its
+// "Value error, " prefix dropped). Never an object's "[object Object]".
 export const motivo = (error, porDefecto) => {
   const data = error?.response?.data;
-  if (typeof data?.error?.message === 'string' && data.error.message) return data.error.message;
+  if (data?.error?.message) return data.error.message;
   const detail = data?.detail;
   if (typeof detail === 'string' && detail) return detail;
   if (Array.isArray(detail)) {
-    const textos = detail.map((d) => d?.msg).filter((m) => typeof m === 'string' && m);
-    if (textos.length) return textos.join('. ');
+    const mensajes = detail
+      .map((d) => (typeof d === 'string' ? d : d?.msg))
+      .filter((m) => typeof m === 'string' && m)
+      .map((m) => m.replace(/^Value error, /, ''));
+    if (mensajes.length) return mensajes.join('. ');
   }
+  if (typeof detail?.detail === 'string' && detail.detail) return detail.detail;
+  if (typeof detail?.message === 'string' && detail.message) return detail.message;
   return porDefecto;
 };
 

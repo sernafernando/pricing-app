@@ -2,7 +2,7 @@
 
 Área: Operaciones
 Ruta: Operaciones → Números para vincular
-Permiso: Vincular chats de WhatsApp a clientes (whatsapp.vincular). Para editar la lista de números internos: Configurar números internos de WhatsApp (whatsapp.config); con este permiso solo, se ve únicamente la pestaña **Internos**.
+Permiso: Vincular chats de WhatsApp a clientes (whatsapp.vincular). Para editar la lista de números internos: Configurar números internos de WhatsApp (whatsapp.config); con este permiso solo, se ven únicamente las pestañas **Internos** y **Líneas**.
 
 ## Para qué sirve
 
@@ -35,3 +35,17 @@ En el **celular**, cada número es una tarjeta y las pestañas se deslizan de co
 Cada cambio queda auditado: quién, cuándo, estado anterior y nuevo.
 
 También se vincula desde la ficha de un cliente: **Métricas**, canal **Por fuera**, vista **Clientes**, tocá el cliente y usá **Vincular un chat de WhatsApp**.
+
+## Líneas
+
+Con el permiso de configuración de WhatsApp (whatsapp.config) aparece la pestaña **Líneas**: cada línea de WhatsApp con su estado (**Activa** o **Inactiva**), su dueño y cuántos familiares tiene cargados.
+
+- **Dueño de la línea**: el vendedor dueño. Los chats que él marca como familiares solo los ve él. **Sin dueño (línea compartida)**: los familiares de esa línea no los ve nadie. Cambiar el dueño pregunta antes: los familiares que ya había quedan **heredados**, ocultos para todos (también para el nuevo dueño) hasta que el nuevo dueño revise cada uno en **Ver familiares**: **Adoptar** (desde ahí lo ve él) o **Liberar** (vuelve a ser un chat común). Si alguien se asigna la línea a sí mismo, no puede revisar los heredados: otra persona con este permiso tiene que asignársela.
+- **Nueva línea**: sesión de WAHA, nombre y dueño. Se crea **inactiva**: no se lee nada hasta activarla.
+- **Cargar familiares**: pegá los números personales del dueño, uno por renglón, con código de área (por ejemplo 11 5555-0101 o +54 9 11 5555-0101), y tocá **Cargar familiares**. Antes de cargar pregunta. Pricing dice cuántos se agregaron y cuántos ya estaban. Si alguno no se cargó, el aviso queda en amarillo y lista cada uno por sus últimos 4 dígitos con el motivo: **no es un número de teléfono**, **es un número interno, no puede ser familiar** (está en la lista de la pestaña **Internos**) o **su chat está vinculado a un cliente** (desvinculalo primero y volvé a cargarlo).
+- **Ver familiares**: la lista muestra solo los últimos 4 dígitos (•••• 0101), quién los cargó y cuándo. Solo el dueño de la línea ve los números completos. El dueño quita los suyos y quien tiene este permiso puede **Quitar** cualquiera, también los heredados: el chat de ese número deja de estar oculto. **Quitar** y **Liberar** preguntan antes, porque quien lee la línea vuelve a ver ese chat (administradores y quien cubre al dueño por vacaciones). Si no se puede leer la lista, o la de posibles dueños, Pricing dice por qué.
+- **Activar**: empieza a leer la línea. Si no tiene familiares cargados, pregunta antes (**Activar igual**). **Desactivar** pregunta antes y deja de leerla.
+
+El orden para la línea de un vendedor: crearla con su dueño, cargar sus familiares y recién después activarla.
+
+El dueño de una línea que no tiene el permiso de configuración no ve esta pestaña: marca y desmarca sus familiares desde cada chat en la Bandeja. Un número cargado que nunca tuvo chat solo se quita desde esta pestaña: lo quita el dueño, si tiene el permiso de configuración, o cualquiera que lo tenga.

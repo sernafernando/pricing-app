@@ -1,16 +1,22 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Ban, Building2, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Ban, Building2, EyeOff, IdCard, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
+import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import ClienteContacto from '../metricasMl/ClienteContacto';
 import ClienteLlamadas from '../metricasMl/ClienteLlamadas';
+import CrearEnOdoo from '../odoo/CrearEnOdoo';
 import BuscarCliente from '../whatsappNumeros/BuscarCliente';
+import ProductosMencionados from './ProductosMencionados';
 import { ESTADOS, claveDia, cuando, motivo, pesos, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 // Purchases and calls are the Métricas "Clientes" data (por fuera), behind its own permission (plan F7).
 const PERMISO_COMPRAS = 'ventas_fuera.ver_metricas_pdf';
 const ULTIMAS = 5;
+// The customer's ficha in Clientes (`?cliente=` opens it on arrival), for who may open that screen.
+const PERMISO_FICHA = 'clientes.ver';
 
 /** The day one year before `ahora`, as YYYY-MM-DD in Buenos Aires. */
 function haceUnAnio(ahora) {
@@ -142,6 +148,9 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
 
   // Escape closes only this sheet (a key handled inside, never a document listener); Tab stays inside it.
   const alTeclear = (e) => {
+    // While the familiar confirmation is open its keys are its own (ModalTesla listens on document; it is a portal,
+    // so they also bubble here through React): Escape closes only it, never the sheet behind it.
+    if (preguntaFamiliar || !hojaRef.current?.contains(e.target)) return;
     if (e.key === 'Escape') {
       e.stopPropagation();
       onCerrar();
@@ -181,7 +190,64 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   };
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);
 
+  // Familiar (owner L10): only the owner of the chat's line marks it; the backend hides it from everyone else.
+  const familiar = detalle.familiar === true;
+  const [preguntaFamiliar, setPreguntaFamiliar] = useState(false);
+  const cambiarFamiliar = () => {
+    setPreguntaFamiliar(false);
+    accion(
+      () => (familiar ? api.delete(`/whatsapp/chats/${chat.chat_id}/familiar`) : api.post(`/whatsapp/chats/${chat.chat_id}/familiar`, {})),
+      familiar ? 'Ya no es familiar.' : 'Marcado como familiar: solo vos lo ves.',
+    );
+  };
+  const seccionFamiliar = detalle.puede_marcar_familiar === true && (
+    <section className={styles.panelSeccion} aria-labelledby={`${ids}-familiar`}>
+      <h3 id={`${ids}-familiar`} className={styles.panelEtiqueta}>
+        <EyeOff size={13} aria-hidden="true" /> Familiar
+      </h3>
+      {familiar && <p className={styles.panelNota}>Familiar: solo lo ves vos.</p>}
+      <button
+        type="button"
+        className="btn-tesla outline-subtle-primary sm"
+        disabled={ocupado || (!familiar && Boolean(chat.cust_id))}
+        aria-describedby={!familiar && chat.cust_id ? `${ids}-familiar-pista` : undefined}
+        onClick={() => setPreguntaFamiliar(true)}
+      >
+        {familiar ? 'Quitar familiar' : 'Marcar como familiar'}
+      </button>
+      {!familiar && chat.cust_id ? (
+        <p id={`${ids}-familiar-pista`} className={styles.panelNota}>
+          Para marcarlo como familiar, primero desvinculalo del cliente.
+        </p>
+      ) : null}
+      <ModalTesla
+        isOpen={preguntaFamiliar}
+        onClose={() => setPreguntaFamiliar(false)}
+        title={familiar ? 'Quitar familiar' : 'Marcar como familiar'}
+        size="sm"
+        closeOnOverlay={false}
+        footer={<ModalFooterButtons onCancel={() => setPreguntaFamiliar(false)} onConfirm={cambiarFamiliar} confirmText={familiar ? 'Quitar' : 'Marcar'} />}
+      >
+        <p className={styles.panelNota}>
+          {familiar
+            ? 'Quien lea esta línea va a poder verlo otra vez: administradores y quien te cubra por vacaciones.'
+            : 'Solo vos vas a ver este chat. Los administradores, quien lea todas las líneas y quien te cubra por vacaciones no lo ven ni pueden escribirle.'}
+        </p>
+      </ModalTesla>
+    </section>
+  );
+
   const verCompras = tienePermiso(PERMISO_COMPRAS);
+  // "Crear en Odoo" from this chat: back to it by its link, tied to the customer when there is one. Never from a
+  // familiar chat: its name and number must not leave for Odoo.
+  const odoo = !detalle.familiar && (
+    <CrearEnOdoo
+      nombre={`Seguir a ${titulo(chat)}`}
+      ruta={`/whatsapp?chat=${chat.chat_id}`}
+      custId={chat.cust_id || undefined}
+      detalle={`Chat de WhatsApp con ${titulo(chat)}${chat.linea ? ` (${chat.linea})` : ''}`}
+    />
+  );
   const cabecera = chat.cust_id ? (
     <section className={styles.panelSeccion}>
       <p className={styles.panelEtiqueta}>
@@ -189,16 +255,28 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       </p>
       <h3 className={styles.panelCliente}>{chat.cliente || `Cliente ${chat.cust_id}`}</h3>
       <p className={styles.numero}>Cód. {chat.cust_id}</p>
-      {puedeVincular && (
-        <button
-          type="button"
-          className="btn-tesla outline-subtle-primary sm"
-          disabled={ocupado}
-          onClick={() => accion(() => api.delete(`/whatsapp/chats/${chat.chat_id}/vinculo`), 'Chat desvinculado')}
-        >
-          <Unlink size={14} aria-hidden="true" /> Desvincular
-        </button>
-      )}
+      <div className={styles.panelAcciones}>
+        {tienePermiso(PERMISO_FICHA) && (
+          <Link
+            to={`/clientes?cliente=${chat.cust_id}`}
+            className="btn-tesla outline-subtle-primary sm"
+            aria-label={`Ver ficha de ${chat.cliente || `Cliente ${chat.cust_id}`}`}
+          >
+            <IdCard size={14} aria-hidden="true" /> Ver ficha
+          </Link>
+        )}
+        {odoo}
+        {puedeVincular && (
+          <button
+            type="button"
+            className="btn-tesla outline-subtle-primary sm"
+            disabled={ocupado}
+            onClick={() => accion(() => api.delete(`/whatsapp/chats/${chat.chat_id}/vinculo`), 'Chat desvinculado')}
+          >
+            <Unlink size={14} aria-hidden="true" /> Desvincular
+          </button>
+        )}
+      </div>
     </section>
   ) : null;
   const contacto = chat.cust_id && contactos && (
@@ -227,7 +305,10 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
         <Building2 size={13} aria-hidden="true" /> {(ESTADOS[chat.estado] || ESTADOS.pendiente).texto}
       </p>
       <h3 className={styles.panelCliente}>{titulo(chat)}</h3>
-      {chat.estado === 'interno' ? (
+      {odoo}
+      {familiar ? (
+        <p className={styles.panelNota}>Es un chat familiar: no se vincula a clientes.</p>
+      ) : chat.estado === 'interno' ? (
         <p className={styles.panelNota}>Es un número interno: no se vincula a clientes. Se quita desde Números para vincular.</p>
       ) : puedeVincular ? (
         <>
@@ -289,6 +370,8 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     </p>
   );
   const otros = <OtrosChats chats={detalle.otros_chats} onElegir={onElegir} />;
+  // Our products the chat names (WhatsApp <-> producto), with the product permission.
+  const productos = tienePermiso('productos.ver') && <ProductosMencionados chatId={chat.chat_id} ahora={ahora} version={chat.ultimo_mensaje} />;
   const cerrar = (
     <button type="button" className={styles.panelCerrar} aria-label="Cerrar panel del cliente" onClick={onCerrar}>
       <X size={18} aria-hidden="true" />
@@ -352,6 +435,8 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
             {otros}
           </>
         )}
+        {productos}
+        {seccionFamiliar}
         {avisos}
       </div>
     );
@@ -364,6 +449,8 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       {contacto}
       {historial}
       {sinVincular}
+      {productos}
+      {seccionFamiliar}
       {avisos}
       {otros}
     </aside>

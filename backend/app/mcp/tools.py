@@ -33,13 +33,29 @@ MAX_STRING_CHARS = 4_000
 # Every GET route under these prefixes must be a tool or be excluded below (parity test).
 PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones")
 
+# WhatsApp chats are personal data, and a familiar chat is seen only by its line's owner
+# (handoffs/whatsapp-familiar-plan.md #27): no MCP read, generic or curated.
+WHATSAPP_PERSONAL = "WhatsApp chats and numbers: personal data, familiar chats only for the line's owner"
+
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/nubimetrics/mercado": (
-        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
-        "MCP tools (handoffs/nubimetrics-plan.md, owner L5)"
+        "live call to Nubimetrics that spends the company's request budget; reached only through the curated, "
+        "capped mercado_* tools (app/mcp/mercado.py, owner L5)"
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
+    "/api/nubimetrics/categorias": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
+    "/api/nubimetrics/categorias/{categoria}/ranking": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
+    "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
+    "/api/odoo/calendario/eventos/{evento_id}": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal calendars"
+    ),
     "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
     "/api/rrhh/cumpleanos": "monthly birthday details are outside the login-only badge exception",
     "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",
@@ -51,6 +67,11 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/rrhh/horas-extras/config": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/rrhh/reportes/presentismo-diario": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/rrhh/ubicaciones-oficina": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/odoo/tareas/proyectos": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
+    "/api/odoo/tareas/proyectos/{proyecto_id}/tablero": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal task boards"
+    ),
+    "/api/odoo/tareas/mias": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
     "/api/ventas-fuera-pdf/operaciones/listado": "same PDF operations as the curated ventas_por_fuera tool (curated tool wins)",
     "/api/tienda-nube-reconcile/excepciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/tn-measurement-profiles/suggestion": "no screen reads it (screen parity: the MCP reads what the app shows)",
@@ -121,6 +142,23 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
+    "/api/whatsapp/lineas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats": WHATSAPP_PERSONAL,
+    # The day's items name each WhatsApp chat's contact; the MCP reads the day's counters (crm_actividad) instead.
+    "/api/crm/actividad/{fecha}/items": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
+    "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PERSONAL,
+    "/api/whatsapp/accesos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/numeros": WHATSAPP_PERSONAL,
+    "/api/whatsapp/clientes": WHATSAPP_PERSONAL,
+    "/api/whatsapp/numeros-para-vincular": WHATSAPP_PERSONAL,
+    "/api/whatsapp/internos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/estado": WHATSAPP_PERSONAL,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
@@ -143,6 +181,8 @@ class ToolSpec:
     # Composite tools: arguments on top of `path`'s and the coroutine that answers instead of a plain GET.
     extra_properties: dict[str, Any] = field(default_factory=dict)
     runner: Callable[[BuiltTool, dict[str, Any], str], Awaitable[Any]] | None = None
+    # Endpoint parameters the tool does not offer (e.g. a refresh that would spend a paid quota).
+    omit: tuple[str, ...] = ()
 
 
 CATALOG: tuple[ToolSpec, ...] = (
@@ -434,6 +474,21 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Reparaciones: eventos",
         "Events of the Publicaciones ML data repair.",
     ),
+    # CRM
+    ToolSpec(
+        "crm_actividad",
+        "/api/crm/actividad",
+        "CRM: actividad diaria",
+        "Each seller's daily activity between `desde` and `hasta` (at most 93 days): every weekday loaded (the manually "
+        "typed meetings/visits, emails, observaciones and segment CF/CORPO) or `sin_cargar`, "
+        "weekends only when loaded. Without crm.ver_equipo only the caller's own days.",
+    ),
+    ToolSpec(
+        "crm_actividad_dia",
+        "/api/crm/actividad/{fecha}",
+        "CRM: mi actividad del día",
+        "The caller's own activity on `fecha`, or `sin_cargar`.",
+    ),
     # Helpers
     ToolSpec(
         "pms",
@@ -441,6 +496,21 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Product managers",
         "Product managers (id, nombre) to resolve a PM by name for the `pms` filters. If a name matches "
         "several PMs, ask the user which one.",
+    ),
+    # RRHH: the legajo's identity links (CRM D4 §6); the endpoints need rrhh.ver
+    ToolSpec(
+        "rrhh_unificacion",
+        "/api/rrhh/empleados/{empleado_id}/unificacion",
+        "Legajo: vendedor, WhatsApp e interno de Anura",
+        "The legajo's GBP vendedor (sm_id and name), its company WhatsApp numbers and its Anura extension. "
+        "Needs rrhh.ver.",
+    ),
+    ToolSpec(
+        "rrhh_unificacion_opciones",
+        "/api/rrhh/unificacion/opciones",
+        "Legajo: vendedores, números e internos asignables",
+        "The enabled GBP vendedores, the active company WhatsApp numbers and the Anura extensions seen in the last "
+        "90 days (plus the assigned ones), each with the legajo that holds it. Needs rrhh.ver.",
     ),
 )
 
@@ -504,6 +574,8 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
         if param.get("in") not in ("path", "query"):
             continue
         name = param["name"]
+        if name in spec.omit:
+            continue
         prop = dict(param.get("schema", {}))
         prop.pop("title", None)
         if param.get("description"):
@@ -540,9 +612,9 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
 
 def all_specs() -> tuple[ToolSpec, ...]:
     """The endpoint tools plus the composite ones (imported here: they build on this module)."""
-    from app.mcp import promos_bulk
+    from app.mcp import mercado, promos_bulk
 
-    return CATALOG + promos_bulk.SPECS
+    return CATALOG + promos_bulk.SPECS + mercado.SPECS
 
 
 def build_catalog(openapi: dict[str, Any]) -> dict[str, BuiltTool]:

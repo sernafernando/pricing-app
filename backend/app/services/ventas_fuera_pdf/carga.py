@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import dataclasses
 import re
-
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -46,6 +45,7 @@ from app.models.venta_fuera_pdf import (
 )
 from app.services.ventas_fuera_gbp.vigencia import EMPRESA_GBP, ORIGEN_GBP, ORIGEN_PDF, VIVO_DESDE
 from app.services.ventas_fuera_pdf.costo_erp import combos_desglosados, costos_unitarios, precio_costo
+from app.services.ventas_fuera_pdf.envios import costear_sin_bloquear
 from app.services.ventas_fuera_pdf.overrides import aplicar_en_carga
 from app.services.ventas_fuera_pdf.parser import (
     DocumentoDetallado,
@@ -308,6 +308,7 @@ def _crear_operaciones(
         {doc.clave: [_item(productos[(ln.codigo, ln.articulo[:255])]) for ln in doc.lineas] for doc in documentos},
     )
     por_doc: dict[tuple, list[VentaFueraOperacionLinea]] = {}
+    operaciones: list[VentaFueraOperacion] = []
     for doc in documentos:
         lineas = [
             VentaFueraOperacionLinea(
@@ -331,7 +332,7 @@ def _crear_operaciones(
             for i, linea in enumerate(doc.lineas, start=1)
         ]
         por_doc[doc.clave] = lineas
-        db.add(
+        operaciones.append(
             VentaFueraOperacion(
                 carga_id=carga_id,
                 empresa=detallada.empresa,
@@ -350,8 +351,12 @@ def _crear_operaciones(
                 lineas=lineas,
             )
         )
+    db.add_all(operaciones)
     aplicados, revisar = aplicar_en_carga(db, detallada.empresa, por_doc)
+    # The TN shipping lines store their shipment's cost (`envios`), once the manual costs are applied; a resolver
+    # failure never blocks the load.
     db.flush()
+    costear_sin_bloquear(db, [ln for op in operaciones for ln in op.lineas], "load")
     return reemplazados, perdidas, cambios, {"aplicados": aplicados, "revisar": revisar}
 
 

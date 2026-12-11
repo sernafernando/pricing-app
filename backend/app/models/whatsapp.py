@@ -33,6 +33,12 @@ class WhatsappPhone(Base):
     session = Column(String(100), nullable=False, unique=True)
     label = Column(String(100), nullable=False)
     sm_id = Column(Integer, nullable=True)
+    # The line's owner (whatsapp-familiar-plan §1): the only user who sees its familiar chats. NULL = no owner.
+    owner_usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True)
+    # Who last set the owner: an owner who appointed himself cannot adopt the marks he inherited. Written and read by
+    # the line endpoints (whatsapp-familiar-plan F3, PR after this one); kept in this table's own migration so the
+    # chain gets no second familiar migration.
+    owner_asignado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     active = Column(Boolean, nullable=False, server_default="true")
     reconciled_until = Column(DateTime(timezone=True), nullable=True)
     # An unfinished reconcile pass: where it stopped and the newest message it had seen (NULL = none running).
@@ -164,3 +170,69 @@ class WhatsappAccesoCliente(Base):
         ),
         Index("ix_whatsapp_accesos_cliente_cust_phone", "cust_id", "phone_id"),
     )
+
+
+class WhatsappEnvio(Base):
+    """One send from the inbox (W1), keyed by the browser's `client_id`: a retry with the same id returns the first
+    result and never sends twice. `estado`: pendiente (WAHA called), enviado, error (WAHA refused: a retry may send
+    again) or incierto (no answer, it may have gone out: never resent by itself).
+    `waha_id` is the sent message's id: the 5-minute reconcile dedups the stored message on it."""
+
+    __tablename__ = "whatsapp_envios"
+
+    id = Column(BigInteger, primary_key=True)
+    client_id = Column(String(64), nullable=False, unique=True)
+    chat_id = Column(BigInteger, ForeignKey("whatsapp_chats.id"), nullable=False, index=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
+    texto = Column(Text, nullable=False)
+    estado = Column(String(10), nullable=False)
+    waha_id = Column(String(255), nullable=True, index=True)
+    mensaje_id = Column(BigInteger, ForeignKey("whatsapp_messages.id", ondelete="SET NULL"), nullable=True, index=True)
+    error = Column(String(200), nullable=True)
+    # The quoted message (`cita_id`), as WAHA's `reply_to`: a replay must quote the same one.
+    reply_to_waha_id = Column(String(255), nullable=True)
+    # Another seller's customer on the shared line: who confirmed writing anyway (owner L3).
+    cliente_ajeno_confirmado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("estado IN ('pendiente', 'enviado', 'error', 'incierto')", name="ck_whatsapp_envios_estado"),
+    )
+
+
+class WhatsappFamiliar(Base):
+    """A familiar number on one line (owner L10, L12): its chat there is seen only by the line's owner, nowhere else.
+    Keyed by (line, number), not by chat, so numbers can be loaded before the line ingests anything. `numero` is
+    stored exactly like `whatsapp_chats.peer_phone`. Ingest is unchanged: only reads are filtered."""
+
+    __tablename__ = "whatsapp_familiares"
+
+    id = Column(Integer, primary_key=True)
+    phone_id = Column(Integer, ForeignKey("whatsapp_phones.id", ondelete="CASCADE"), nullable=False)
+    numero = Column(String(20), nullable=False)
+    # The line owner this mark is bound to: only he, while he owns the line, sees its chat. NULL or another user =
+    # inherited, hidden from everyone (the current owner included) until he adopts or releases it.
+    duenio_usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (UniqueConstraint("phone_id", "numero", name="uq_whatsapp_familiares_phone_numero"),)
+
+
+class WhatsappDerivacion(Base):
+    """A chat handed off to a seller's own WhatsApp (W4, owner L1: "si aprieta un botón le avise al cliente y le hable
+    con su whatsapp"): written only once the hand-off text was sent (`envio_id`, one per send). The latest one per
+    chat makes it that seller's ("Míos")."""
+
+    __tablename__ = "whatsapp_derivaciones"
+
+    id = Column(BigInteger, primary_key=True)
+    chat_id = Column(BigInteger, ForeignKey("whatsapp_chats.id"), nullable=False, index=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
+    empleado_id = Column(Integer, ForeignKey("rrhh_empleados.id", ondelete="SET NULL"), nullable=True)
+    numero_destino = Column(String(20), nullable=False)
+    # The seller's number as a WhatsApp line of ours (W6, option a); NULL = a hand-off only.
+    phone_destino_id = Column(Integer, ForeignKey("whatsapp_phones.id"), nullable=True)
+    envio_id = Column(BigInteger, ForeignKey("whatsapp_envios.id"), nullable=False, unique=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

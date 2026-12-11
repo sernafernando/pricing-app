@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from 'react';
-import { Building2, Check, Link2, Reply, RotateCw, Search, Undo2, X } from 'lucide-react';
+import { Building2, Check, Link2, Reply, RotateCw, Search, TriangleAlert, Undo2, X } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useDebounce } from '../hooks/useDebounce';
 import useIsPhone from '../hooks/useIsPhone';
 import BuscarCliente from '../components/whatsappNumeros/BuscarCliente';
+import Lineas from '../components/whatsappNumeros/Lineas';
 import { nombreCliente } from '../components/whatsappNumeros/nombreCliente';
 import PhoneSheet from '../components/publicacionesMl/mobile/PhoneSheet';
 import styles from './WhatsappNumeros.module.css';
@@ -15,6 +16,7 @@ const TABS = [
   { key: 'no_cliente', label: 'Descartados' },
   { key: 'interno', label: 'Internos' },
 ];
+const TAB_LINEAS = { key: 'lineas', label: 'Líneas' };
 // One line under the list of these tabs (artboard 03).
 const NOTAS = {
   prospecto: 'Prospectos: todavía no compran. Cuando se dé de alta el cliente, vinculalo desde acá.',
@@ -191,10 +193,12 @@ export default function WhatsappNumeros() {
   const puedeConfigurar = tienePermiso('whatsapp.config');
   const puedeVincular = tienePermiso('whatsapp.vincular');
   const esTelefono = useIsPhone();
-  // With whatsapp.config alone only the Internos tab is reachable (the backend answers only that one).
-  const tabs = puedeVincular ? TABS : TABS.filter((t) => t.key === 'interno');
+  // With whatsapp.config alone only the Internos tab is reachable (the backend answers only that one). Líneas (owner
+  // and familiar numbers of each line, familiar plan F4) is whatsapp.config only.
+  const tabs = [...(puedeVincular ? TABS : TABS.filter((t) => t.key === 'interno')), ...(puedeConfigurar ? [TAB_LINEAS] : [])];
   const baseId = useId();
   const [tab, setTab] = useState(tabs[0].key);
+  const enLineas = tab === TAB_LINEAS.key;
   const [q, setQ] = useState('');
   const buscado = useDebounce(q.trim(), 300);
   const [offset, setOffset] = useState(0);
@@ -208,6 +212,8 @@ export default function WhatsappNumeros() {
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
+    // Líneas reads its own data; the chat tabs keep their last counts.
+    if (tab === TAB_LINEAS.key) return undefined;
     let vigente = true;
     setCargando(true);
     api
@@ -243,13 +249,16 @@ export default function WhatsappNumeros() {
     setError(null);
     setAviso(null);
     try {
-      await pedido();
-      setAviso(typeof nuevoAviso === 'string' ? { mensaje: nuevoAviso } : nuevoAviso);
+      const respuesta = await pedido();
+      // A function builds the toast from the answer (e.g. the counts of a familiar pre-load).
+      const texto = typeof nuevoAviso === 'function' ? nuevoAviso(respuesta) : nuevoAviso;
+      setAviso(typeof texto === 'string' ? { mensaje: texto } : texto);
       setAbierto(null);
       setVersion((v) => v + 1);
       return true;
     } catch (e) {
-      setError(motivo(e));
+      // `silencioso`: the caller already answered it (e.g. a confirm before activating a line without familiars).
+      if (!e?.silencioso) setError(motivo(e));
       return false;
     } finally {
       setGuardando(false);
@@ -442,6 +451,7 @@ export default function WhatsappNumeros() {
               : 'Chats de WhatsApp que todavía no tienen cliente. Buscá el cliente por cualquier dato y vinculalo; si no es cliente, marcalo como prospecto o descartalo.'}
           </p>
         </div>
+        {!enLineas && (
         <div className={styles.buscador}>
           <Search size={16} aria-hidden="true" />
           <input
@@ -457,12 +467,22 @@ export default function WhatsappNumeros() {
             }}
           />
         </div>
+        )}
       </header>
 
       {aviso && (
-        <div role="status" className={styles.aviso}>
-          {!aviso.reintentar && <Check size={16} aria-hidden="true" />}
-          <span className={styles.crece}>{aviso.mensaje}</span>
+        <div role="status" className={aviso.detalle?.length ? `${styles.aviso} ${styles.avisoAtencion}` : styles.aviso}>
+          {!aviso.reintentar && (aviso.detalle?.length ? <TriangleAlert size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />)}
+          <span className={styles.crece}>
+            {aviso.mensaje}
+            {aviso.detalle?.length > 0 && (
+              <ul className={styles.avisoDetalle} aria-label={aviso.detalleTitulo}>
+                {aviso.detalle.map((linea, i) => (
+                  <li key={`${i}-${linea}`}>{linea}</li>
+                ))}
+              </ul>
+            )}
+          </span>
           {aviso.reintentar && (
             <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={guardando} onClick={aviso.reintentar}>
               <RotateCw size={14} aria-hidden="true" />
@@ -500,13 +520,15 @@ export default function WhatsappNumeros() {
             onClick={() => elegirTab(t.key)}
           >
             {t.label}
-            <span className={styles.tabCount}>{conteos[t.key] ?? 0}</span>
+            {t.key !== TAB_LINEAS.key && <span className={styles.tabCount}>{conteos[t.key] ?? 0}</span>}
           </button>
         ))}
       </div>
 
       <div id={`${baseId}-panel`} role="tabpanel" aria-labelledby={`${baseId}-${tab}`} className={styles.panel}>
-        {tab === 'interno' ? (
+        {enLineas ? (
+          <Lineas guardar={guardar} version={version} ocupado={guardando} />
+        ) : tab === 'interno' ? (
           <div className={puedeConfigurar ? styles.dividido : undefined}>
             <section className={styles.mitad} aria-labelledby={`${baseId}-chats-internos`}>
               <h2 id={`${baseId}-chats-internos`}>Chats internos y sugeridos</h2>

@@ -44,23 +44,31 @@ def vincular(db: Session, usuario_id: int, sm_id: Optional[int], actor: Usuario)
     usuario = db.get(Usuario, usuario_id)
     if usuario is None:
         raise VinculoError("Usuario no encontrado", status=404)
+    if aplicar(db, usuario, sm_id, actor):
+        db.commit()
+        db.refresh(usuario)
+    return usuario
+
+
+def aplicar(db: Session, usuario: Usuario, sm_id: Optional[int], actor: Usuario) -> bool:
+    """The rules and the audit of `vincular` without the commit, so a caller saving more (the legajo's links, CRM D4
+    §6) commits once. 403 for a SUPERADMIN changed by someone who is not one, 422 for a vendedor that is not a company
+    1 enabled person. False when `sm_id` is already the user's (nothing changes)."""
     if usuario.rol_codigo == "SUPERADMIN" and actor.rol_codigo != "SUPERADMIN":
         raise VinculoError("No puedes modificar un superadministrador", status=403)
     if sm_id is not None and sm_id not in dict(cliente_contacto.vendedores_asignables(db)):
         raise VinculoError("Vendedor inexistente, deshabilitado o genérico")
     anterior = usuario.sm_id
     if anterior == sm_id:
-        return usuario
+        return False
     usuario.sm_id = sm_id
     db.add(
         Auditoria(
-            **de_entidad(TipoAccion.USUARIO_VENDEDOR_VINCULADO, usuario_id),
+            **de_entidad(TipoAccion.USUARIO_VENDEDOR_VINCULADO, usuario.id),
             usuario_id=actor.id,
             tipo_accion=TipoAccion.USUARIO_VENDEDOR_VINCULADO,
             valores_anteriores={"sm_id": anterior},
             valores_nuevos={"sm_id": sm_id},
         )
     )
-    db.commit()
-    db.refresh(usuario)
-    return usuario
+    return True

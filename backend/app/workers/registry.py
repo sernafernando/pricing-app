@@ -21,10 +21,13 @@ from app.workers.handlers.compras_factura_cargada import (
     factura_cargada_alerts as _compras_factura_cargada_alerts,
 )
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry as _ml_orders_quarantine_retry
+from app.workers.handlers.odoo_sync import reconcile as _odoo_reconcile
+from app.workers.handlers.odoo_sync import sync_usuario as _odoo_sync_usuario
 from app.workers.handlers.order_metrics import divergence as _order_metrics_divergence
 from app.workers.handlers.order_metrics import drain as _order_metrics_drain
 from app.workers.handlers.order_metrics import reconcile as _order_metrics_reconcile
 from app.workers.handlers.producto_specs_preload import preload as _producto_specs_preload
+from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
 from app.workers.handlers.rrhh_horas_extras import horas_extras as _rrhh_horas_extras
 from app.workers.handlers.sell_drain import drain as _sell_drain
 from app.workers.handlers.sell_in_bono import bono as _sell_in_bono
@@ -82,6 +85,8 @@ class JobHandler(Protocol):
 # anura-etapa1 appends `anura.llamadas` (every 5 min, own thread; Anura call history, no cron).
 # waha-bandeja B3c appends `whatsapp.media_prefetch` (own thread, every 2 min; new messages' media into the cache).
 # metricas-fuera-gbp-en-vivo appends `ventas_fuera.gbp_vivo` (every 5 min; por fuera operations live from GBP).
+# odoo P2 appends `odoo_sync_usuario` (notify-driven + every 1 min) and `odoo_reconcile` (daily 03:20).
+# L-cumple appends `odoo.cumpleanos` (notify-driven + daily 03:25; birthday events in Odoo as the system operator).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -102,6 +107,9 @@ REGISTRY: List[JobHandler] = [
     _anura_llamadas,
     _ventas_fuera_gbp_vivo,
     _whatsapp_media_prefetch,
+    _odoo_sync_usuario,
+    _odoo_reconcile,
+    _odoo_cumpleanos,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

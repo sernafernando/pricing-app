@@ -47,6 +47,10 @@ Abajo está la paginación: a la izquierda ves el rango y el total (por ejemplo,
 
 ## Botones y acciones
 
+### Crear en Odoo
+
+En el detalle de un cliente, con el permiso de calendario y tareas de Odoo, arriba aparece **Crear en Odoo**. Crea una **tarea** o un **evento** en Odoo ya atado a ese cliente, con el título «Seguir a …» y un enlace en la descripción que vuelve a esta ficha. En una tarea se elige el **Proyecto** (y, si hace falta, **Vence**), y queda asignada a vos. En un evento se eligen **Inicio** y **Fin**, y con **Los invitados pueden editar** (apagado de entrada) los invitados que sumes después en Odoo también pueden cambiarlo.
+
 ### Ver ranking
 
 Con el permiso para ver las métricas de ventas por fuera, arriba a la derecha aparece **Ver ranking**: abre **Reportes → Métricas**, canal **Por fuera**, en la vista **Clientes**, el ranking de los clientes que más compran, con sus filtros de período, vendedor y marca. Ahí, con el botón **Marca** de arriba de la tabla, el ranking muestra qué clientes más compran una o varias marcas.
@@ -69,6 +73,8 @@ Al hacer clic en el nombre se abre la ficha **Cliente #N** con estas secciones:
 - **Información Fiscal y Comercial**: Condición Fiscal, Sucursal y Vendedor.
 - **MercadoLibre**: ID ML y Usuario ML, solo si el cliente tiene cuenta vinculada.
 - **Auditoría**: Fecha de Alta y Última Actualización.
+
+Arriba de las secciones, con el permiso para ver los chats de WhatsApp, aparece **Chats de WhatsApp** si el cliente tiene algún chat que podés leer: abre en **Operaciones → WhatsApp** su chat más reciente, con el panel del cliente al lado.
 
 El botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
 

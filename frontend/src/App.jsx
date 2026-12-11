@@ -49,7 +49,11 @@ const Prearmado = lazy(() => import('./pages/Prearmado'));
 const PrearmadasDisponibles = lazy(() => import('./pages/PrearmadasDisponibles'));
 const Clientes = lazy(() => import('./pages/Clientes'));
 const WhatsappNumeros = lazy(() => import('./pages/WhatsappNumeros'));
+const OdooCalendario = lazy(() => import('./pages/OdooCalendario'));
+const WhatsappEstado = lazy(() => import('./pages/WhatsappEstado'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
+const CrmMiDia = lazy(() => import('./pages/CrmMiDia'));
+const CrmEquipo = lazy(() => import('./pages/CrmEquipo'));
 const Mercado = lazy(() => import('./pages/Mercado'));
 const TurboRouting = lazy(() => import('./pages/TurboRouting'));
 const CuentasCorrientes = lazy(() => import('./pages/CuentasCorrientes'));
@@ -83,6 +87,7 @@ const RRHHSueldos = lazy(() => import('./pages/RRHHSueldos'));
 const RRHHHorasExtras = lazy(() => import('./pages/RRHHHorasExtras'));
 const RRHHReportes = lazy(() => import('./pages/RRHHReportes'));
 const RRHHCumpleanos = lazy(() => import('./pages/RRHHCumpleanos'));
+const Inicio = lazy(() => import('./pages/Inicio'));
 const Tickets = lazy(() => import('./pages/Tickets'));
 const ReescribirLH = lazy(() => import('./pages/ReescribirLH'));
 const TicketsAdmin = lazy(() => import('./pages/TicketsAdmin'));
@@ -180,8 +185,13 @@ const protectedRoutes = [
   { path: '/whatsapp', component: WhatsappBandeja, permiso: 'whatsapp.ver' },
   { path: '/mercado', component: Mercado, permiso: 'nubimetrics.ver' },
   { path: '/whatsapp/numeros', component: WhatsappNumeros, permisos: ['whatsapp.vincular', 'whatsapp.config'] },
+  { path: '/whatsapp/estado', component: WhatsappEstado, permiso: 'whatsapp.config' },
+  // CRM D4a: the seller's calls and WhatsApp conversations of the day, to classify, and the manual counters.
+  { path: '/crm/mi-dia', component: CrmMiDia, permiso: 'crm.cargar_actividad' },
+  { path: '/crm/equipo', component: CrmEquipo, permiso: 'crm.ver_equipo' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },
+  { path: '/calendario', component: OdooCalendario, permiso: 'odoo.calendario_tareas' },
   { path: '/config-operaciones', component: ConfigOperaciones, permiso: 'envios_flex.config' },
   { path: '/rma', component: Rma, permiso: 'rma.ver' },
   { path: '/control-deposito', component: ControlDeposito, permiso: 'rma.control_deposito' },
@@ -205,6 +215,8 @@ const protectedRoutes = [
   { path: '/rrhh/sueldos', component: RRHHSueldos, permiso: 'rrhh.ver' },
   { path: '/rrhh/horas-extras', component: RRHHHorasExtras, permiso: 'rrhh.ver_horas_extras' },
   { path: '/cumpleanos', component: RRHHCumpleanos },
+  // Mis pendientes: open to any logged-in user; each part checks its own permission.
+  { path: '/inicio', component: Inicio },
   { path: '/rrhh/reportes', component: RRHHReportes, permiso: 'rrhh.ver' },
   // ── Administración (sector empresa) ────────────
   { path: '/administracion/proveedores', component: AdministracionProveedores, permiso: 'administracion.ver_proveedores' },

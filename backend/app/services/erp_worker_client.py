@@ -9,7 +9,11 @@ from app.core.config import settings
 
 
 class ERPWorkerClient:
-    """Cliente para interactuar con el gbp-parser local del ERP"""
+    """Cliente para interactuar con el gbp-parser local del ERP.
+
+    Los filtros por ID se chequean contra None, no por truthiness: con `if x_id`
+    un ID 0 se descartaba y el gbp-parser devolvía la tabla entera.
+    """
 
     def __init__(self):
         self.base_url = settings.GBP_PARSER_URL
@@ -46,7 +50,7 @@ class ERPWorkerClient:
             Lista de marcas: [{"comp_id": 1, "brand_id": 69, "brand_desc": "..."}]
         """
         params = {}
-        if brand_id:
+        if brand_id is not None:
             params["brandID"] = brand_id
 
         return await self._fetch("scriptBrand", params)
@@ -62,7 +66,7 @@ class ERPWorkerClient:
             Lista de categorías: [{"comp_id": 1, "cat_id": 46, "cat_desc": "..."}]
         """
         params = {}
-        if cat_id:
+        if cat_id is not None:
             params["catID"] = cat_id
 
         return await self._fetch("scriptCategory", params)
@@ -81,9 +85,9 @@ class ERPWorkerClient:
             Lista de subcategorías: [{"comp_id": 1, "cat_id": 46, "subcat_id": 3818, "subcat_desc": "..."}]
         """
         params = {}
-        if cat_id:
+        if cat_id is not None:
             params["catID"] = cat_id
-        if subcat_id:
+        if subcat_id is not None:
             params["subCatID"] = subcat_id
 
         return await self._fetch("scriptSubCategory", params)
@@ -112,13 +116,13 @@ class ERPWorkerClient:
             Lista de items con toda su información
         """
         params = {}
-        if brand_id:
+        if brand_id is not None:
             params["brandID"] = brand_id
-        if cat_id:
+        if cat_id is not None:
             params["catID"] = cat_id
-        if subcat_id:
+        if subcat_id is not None:
             params["subCatID"] = subcat_id
-        if item_id:
+        if item_id is not None:
             params["itemID"] = item_id
         if item_code:
             params["itemCode"] = item_code
@@ -138,7 +142,7 @@ class ERPWorkerClient:
             Lista de impuestos: [{"comp_id": 1, "tax_id": 1, "tax_desc": "...", "tax_percentage": 10.5}]
         """
         params = {}
-        if tax_id:
+        if tax_id is not None:
             params["taxID"] = tax_id
 
         return await self._fetch("scriptTaxName", params)
@@ -155,9 +159,9 @@ class ERPWorkerClient:
             Lista de impuestos por item: [{"comp_id": 1, "item_id": 11, "tax_id": 1, "tax_class": 1}]
         """
         params = {}
-        if tax_id:
+        if tax_id is not None:
             params["taxID"] = tax_id
-        if item_id:
+        if item_id is not None:
             params["itemID"] = item_id
 
         return await self._fetch("scriptItemTaxes", params)
@@ -172,18 +176,6 @@ class ERPWorkerClient:
         Returns:
             Lista de proveedores: [{"comp_id": 1, "supp_id": 11, "supp_name": "...", "supp_taxNumber": "..."}]
         """
-        # El chequeo es explícito contra None, NO por truthiness: con `if supp_id`
-        # un supp_id = 0 caía en el filtro vacío y el gbp-parser devolvía la tabla
-        # ENTERA de proveedores. Quien pedía un proveedor puntual se llevaba un
-        # sync full silencioso dentro del request.
-        #
-        # ponytail: el resto de los getters de esta clase (`get_brands`,
-        # `get_categories`, `get_items`, `get_customers`, `get_branches`, ...)
-        # arrastran exactamente el mismo bug de truthiness: un ID = 0 se
-        # descarta y la consulta termina sin filtro. Se corrigió solo
-        # `get_suppliers` porque es el único alcanzable hoy desde un endpoint
-        # con query param libre; el barrido completo queda fuera del alcance de
-        # este fix para no inflar el diff.
         params = {}
         if supp_id is not None:
             params["suppID"] = supp_id
@@ -205,11 +197,11 @@ class ERPWorkerClient:
             Lista de clientes con toda su información
         """
         params = {}
-        if cust_id:
+        if cust_id is not None:
             params["custID"] = cust_id
-        if from_cust_id:
+        if from_cust_id is not None:
             params["fromCustID"] = from_cust_id
-        if to_cust_id:
+        if to_cust_id is not None:
             params["toCustID"] = to_cust_id
 
         return await self._fetch("scriptCustomer", params)
@@ -225,7 +217,7 @@ class ERPWorkerClient:
             Lista de sucursales
         """
         params = {}
-        if bra_id:
+        if bra_id is not None:
             params["braID"] = bra_id
 
         return await self._fetch("scriptBranch", params)
@@ -245,11 +237,11 @@ class ERPWorkerClient:
             Lista de vendedores
         """
         params = {}
-        if sm_id:
+        if sm_id is not None:
             params["smID"] = sm_id
-        if from_sm_id:
+        if from_sm_id is not None:
             params["fromSmID"] = from_sm_id
-        if to_sm_id:
+        if to_sm_id is not None:
             params["toSmID"] = to_sm_id
 
         return await self._fetch("scriptSalesman", params)
@@ -268,9 +260,9 @@ class ERPWorkerClient:
             Lista de tipos de documento
         """
         params = {}
-        if df_id:
+        if df_id is not None:
             params["dfID"] = df_id
-        if bra_id:
+        if bra_id is not None:
             params["braID"] = bra_id
 
         return await self._fetch("scriptDocumentFile", params)
@@ -286,7 +278,7 @@ class ERPWorkerClient:
             Lista de clases fiscales
         """
         params = {}
-        if fc_id:
+        if fc_id is not None:
             params["fcID"] = fc_id
 
         return await self._fetch("scriptFiscalClass", params)
@@ -302,7 +294,7 @@ class ERPWorkerClient:
             Lista de tipos de número de impuesto
         """
         params = {}
-        if tnt_id:
+        if tnt_id is not None:
             params["tntID"] = tnt_id
 
         return await self._fetch("scriptTaxNumberType", params)
@@ -321,9 +313,9 @@ class ERPWorkerClient:
             Lista de estados/provincias
         """
         params = {}
-        if country_id:
+        if country_id is not None:
             params["countryID"] = country_id
-        if state_id:
+        if state_id is not None:
             params["stateID"] = state_id
 
         return await self._fetch("scriptState", params)

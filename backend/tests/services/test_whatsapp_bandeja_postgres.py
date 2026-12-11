@@ -19,6 +19,7 @@ from app.models.tb_salesman import TBSalesman
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
+    WhatsappFamiliar,
     WhatsappMessage,
     WhatsappNumeroInterno,
     WhatsappPhone,
@@ -39,6 +40,7 @@ _TABLES = [
     WhatsappMessage.__table__,
     WhatsappNumeroInterno.__table__,
     WhatsappAccesoCliente.__table__,
+    WhatsappFamiliar.__table__,
 ]
 BETO = Lector(usuario_id=1, sm_id=31)  # owns the `beto` line
 OTRO = Lector(usuario_id=2, sm_id=None)  # no line of his own
@@ -62,6 +64,13 @@ def db() -> Iterator[Session]:
             conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
             for table in _TABLES:
                 table.create(bind=conn)
+            # W4's hand-offs, only the columns "Míos" reads (the real table also points at envíos and legajos).
+            conn.execute(
+                text(
+                    "CREATE TABLE whatsapp_derivaciones (id BIGSERIAL PRIMARY KEY, chat_id BIGINT NOT NULL, "
+                    "usuario_id INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+                )
+            )
         session = sessionmaker(bind=engine)()
         yield session
     finally:
@@ -125,7 +134,14 @@ def test_inbox_list_on_postgres(db):
     )
     assert [i.chat_id for i in items] == [pend.id, dos.id, uno.id, interno.id]
     assert total == 4
-    assert conteos == {"todos": 4, "mios": 2, "sin_responder": 1, "por_vincular": 1, "internos": 1}
+    assert conteos == {
+        "todos": 4,
+        "mios": 2,
+        "sin_responder": 1,
+        "mios_sin_responder": 0,
+        "por_vincular": 1,
+        "internos": 1,
+    }
     assert [x.linea for x in lineas] == ["Ventas general", "Beto"]
     por_id = {i.chat_id: i for i in items}
     assert (por_id[uno.id].vendedor.fuente, por_id[uno.id].vendedor.nombre) == ("gbp", "ANA VENTAS")
@@ -138,6 +154,14 @@ def test_inbox_list_on_postgres(db):
         db, phone_id=None, filtro="mios", q="dos", lector=BETO, limit=50, offset=0, ahora=AHORA
     )
     assert [i.chat_id for i in mios] == [dos.id]  # the linked customer's name, within "míos"
+
+    # Inicio "Mis pendientes": chats both "míos" and "sin responder"; None for a user with no GBP vendedor, like `mios`.
+    dos.last_outbound_at = None
+    db.commit()
+    conteos = wb.listar_chats(db, phone_id=None, filtro=None, q=None, lector=BETO, limit=50, offset=0, ahora=AHORA)[2]
+    assert (conteos["sin_responder"], conteos["mios_sin_responder"]) == (2, 1)
+    conteos = wb.listar_chats(db, phone_id=None, filtro=None, q=None, lector=OTRO, limit=50, offset=0, ahora=AHORA)[2]
+    assert conteos["mios"] is None and conteos["mios_sin_responder"] is None
 
     # B2: the chat detail (its other chats) and the message pages with the (ts, id) cursor, on Postgres.
     actual, otros = wb.chat(db, uno.id, BETO, ahora=AHORA)
