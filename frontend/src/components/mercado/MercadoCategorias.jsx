@@ -37,18 +37,17 @@ function SinDatos({ motivo }) {
 }
 
 /**
- * One part's answer for `clave` (what was asked). `actualizar()` asks Nubimetrics again past the cache, once: the next
- * change of `clave` reads the cache as usual.
+ * One part's answer for `clave` (what was asked). A new `refresco` asks Nubimetrics again past the cache, once: the
+ * next change of `clave` reads the cache as usual.
  */
-function useParte(pedir, clave) {
+function useParte(pedir, clave, refresco) {
   const [estado, setEstado] = useState({ datos: null, motivo: null, cargando: true });
-  const [vuelta, setVuelta] = useState(0);
-  const forzar = useRef(false);
+  const visto = useRef(refresco);
 
   useEffect(() => {
     let vigente = true;
-    const actualizar = forzar.current;
-    forzar.current = false;
+    const actualizar = refresco !== visto.current;
+    visto.current = refresco;
     setEstado((e) => ({ ...e, cargando: true }));
     pedir(actualizar)
       .then(({ data }) => vigente && setEstado({ datos: data, motivo: null, cargando: false }))
@@ -58,13 +57,9 @@ function useParte(pedir, clave) {
     };
     // `pedir` is rebuilt every render; `clave` says what it asks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clave, vuelta]);
+  }, [clave, refresco]);
 
-  const actualizar = () => {
-    forzar.current = true;
-    setVuelta((v) => v + 1);
-  };
-  return { ...estado, actualizar };
+  return estado;
 }
 
 const conActualizar = (params, actualizar) => (actualizar ? { ...params, actualizar: true } : params);
@@ -117,17 +112,13 @@ function Opciones({ leyenda, opciones, valor, onChange, nombre }) {
   );
 }
 
-function Ranking({ categoria, registrar }) {
+function Ranking({ categoria, refresco }) {
   const [tema, setTema] = useState('catalog');
   const [tipo, setTipo] = useState('si');
   const [mes, setMes] = useState('');
   const params = { tema, tipo, ...(mes ? { mes } : {}) };
-  const parte = useParte((actualizar) => nubimetricsAPI.ranking(categoria.id, conActualizar(params, actualizar)), `${tema}|${tipo}|${mes}`);
+  const parte = useParte((actualizar) => nubimetricsAPI.ranking(categoria.id, conActualizar(params, actualizar)), `${tema}|${tipo}|${mes}`, refresco);
   const [ultimoMes, setUltimoMes] = useState(null);
-  // Braces: an arrow returning registrar's value would hand React the function as cleanup, which then asks again.
-  useEffect(() => {
-    registrar(parte.actualizar);
-  });
   useEffect(() => {
     if (!ultimoMes && parte.datos?.mes) setUltimoMes(parte.datos.mes);
   }, [parte.datos, ultimoMes]);
@@ -157,7 +148,7 @@ function Ranking({ categoria, registrar }) {
       {parte.motivo && <SinDatos motivo={parte.motivo} />}
       {parte.cargando && !datos && <p className={base.secundario}>Consultando a Nubimetrics…</p>}
       {datos && (datos.sin_datos || filas.length === 0) && <SinDatos motivo={datos.sin_datos || 'Nubimetrics no tiene ranking para ese mes.'} />}
-      {datos && filas.length > 0 && (
+      {datos && !datos.sin_datos && filas.length > 0 && (
         <>
           <Datos datos={datos} extra={`${periodo(datos)} · Top ${entero(datos.total)}`} />
           <div className="table-container-tesla">
@@ -212,7 +203,7 @@ function Ranking({ categoria, registrar }) {
 
 /** One category's ranking; Actualizar asks Nubimetrics again past the cache. */
 function Categoria({ categoria, onVolver }) {
-  const actualizar = useRef(null);
+  const [refresco, setRefresco] = useState(0);
   return (
     <section className={styles.categoria} aria-label={categoria.nombre}>
       <div className={styles.categoriaHeader}>
@@ -227,19 +218,14 @@ function Categoria({ categoria, onVolver }) {
           <button
             type="button"
             className="btn-tesla outline-subtle-primary sm"
-            onClick={() => actualizar.current?.()}
+            onClick={() => setRefresco((r) => r + 1)}
             title="Vuelve a consultar a Nubimetrics aunque haya datos guardados (gasta pedidos del cupo)"
           >
             <RefreshCw size={16} aria-hidden="true" /> Actualizar
           </button>
         </div>
       </div>
-      <Ranking
-        categoria={categoria}
-        registrar={(fn) => {
-          actualizar.current = fn;
-        }}
-      />
+      <Ranking categoria={categoria} refresco={refresco} />
     </section>
   );
 }
@@ -282,22 +268,22 @@ export default function MercadoCategorias() {
   return (
     <div className={styles.buscador}>
       <div className={base.tarjeta}>
-      <form className={base.form} onSubmit={buscar} role="search" aria-label="Buscar categorías">
-        <label className={base.campo}>
-          <span>Categoría</span>
-          <input className={base.input} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="router" maxLength={60} />
-        </label>
-        <div className={base.acciones}>
-          <button type="submit" className="btn-tesla primary sm" disabled={cargando} aria-label="Buscar categoría">
-            <Search size={16} aria-hidden="true" /> {cargando ? 'Buscando…' : 'Buscar'}
-          </button>
-        </div>
-      </form>
-      {aviso && (
-        <p className={base.aviso} role="alert">
-          {aviso}
-        </p>
-      )}
+        <form className={base.form} onSubmit={buscar} role="search" aria-label="Buscar categorías">
+          <label className={base.campo}>
+            <span>Categoría</span>
+            <input className={base.input} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="router" maxLength={60} />
+          </label>
+          <div className={base.acciones}>
+            <button type="submit" className="btn-tesla primary sm" disabled={cargando} aria-label="Buscar categoría">
+              <Search size={16} aria-hidden="true" /> {cargando ? 'Buscando…' : 'Buscar'}
+            </button>
+          </div>
+        </form>
+        {aviso && (
+          <p className={base.aviso} role="alert">
+            {aviso}
+          </p>
+        )}
       </div>
       {motivo && <SinDatos motivo={motivo} />}
       {resultado && categorias.length === 0 && (

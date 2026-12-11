@@ -119,6 +119,17 @@ describe('Ranking', () => {
     expect(nubimetricsAPI.ranking).toHaveBeenLastCalledWith('MLA1648-MLA1700-MLA430901', { tema: 'catalog', tipo: 'si', actualizar: true });
   });
 
+  it('forces only that one request: the next change reads the cache again', async () => {
+    const user = userEvent.setup();
+    mostrar();
+    await abrirRouters(user);
+    await screen.findByRole('table', { name: 'Ranking de Routers' });
+
+    await user.click(screen.getByRole('button', { name: 'Actualizar' }));
+    await user.click(screen.getByRole('radio', { name: 'Marcas' }));
+    expect(nubimetricsAPI.ranking).toHaveBeenLastCalledWith('MLA1648-MLA1700-MLA430901', { tema: 'brands', tipo: 'si' });
+  });
+
   it('asks again by brand and revenue, and for another month', async () => {
     const user = userEvent.setup();
     mostrar();
@@ -150,6 +161,16 @@ describe('Ranking', () => {
     await abrirRouters(user);
 
     expect(await screen.findByRole('status')).toHaveTextContent('Nubimetrics no tiene ranking de ese mes');
+  });
+
+  it('shows only the reason when Nubimetrics says there is no data but sends rows', async () => {
+    nubimetricsAPI.ranking.mockResolvedValue({ data: { ...RANKING_ROUTERS, sin_datos: 'Nubimetrics no tiene ranking de ese mes' } });
+    const user = userEvent.setup();
+    mostrar();
+    await abrirRouters(user);
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Nubimetrics no tiene ranking de ese mes');
+    expect(screen.queryByRole('table', { name: 'Ranking de Routers' })).not.toBeInTheDocument();
   });
 });
 

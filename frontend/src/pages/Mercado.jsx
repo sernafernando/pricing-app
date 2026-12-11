@@ -269,60 +269,60 @@ export default function Mercado() {
         className={styles.panelProductos}
       >
         <div className={styles.tarjeta}>
-        <form className={styles.form} onSubmit={enviar} role="search" aria-label="Buscar en el mercado">
-          <label className={styles.campo}>
-            <span>Título</span>
-            <input
-              className={styles.input}
-              value={form.titulo}
-              onChange={cambiar('titulo')}
-              placeholder="hex s"
-              maxLength={100}
-              required
-            />
-          </label>
-          <label className={styles.campo}>
-            <span>Marca</span>
-            <input
-              className={styles.input}
-              value={form.marca}
-              onChange={cambiar('marca')}
-              placeholder="Mikrotik"
-              maxLength={60}
-            />
-          </label>
-          <label className={styles.campo}>
-            <span>Categoría (opcional)</span>
-            <input
-              className={styles.input}
-              value={form.categoria}
-              onChange={cambiar('categoria')}
-              placeholder="MLA430901"
-              maxLength={20}
-            />
-          </label>
-          <div className={styles.acciones}>
-            <button type="submit" className="btn-tesla primary sm" disabled={cargando}>
-              <Search size={16} aria-hidden="true" /> {cargando ? 'Buscando…' : 'Buscar'}
-            </button>
-            {datos && (
-              <button
-                type="button"
-                className="btn-tesla outline-subtle-primary sm"
-                onClick={() => buscar(true)}
-                disabled={cargando}
-                title="Vuelve a consultar si los datos tienen más de una hora"
-              >
-                <RefreshCw size={16} aria-hidden="true" /> Actualizar
+          <form className={styles.form} onSubmit={enviar} role="search" aria-label="Buscar en el mercado">
+            <label className={styles.campo}>
+              <span>Título</span>
+              <input
+                className={styles.input}
+                value={form.titulo}
+                onChange={cambiar('titulo')}
+                placeholder="hex s"
+                maxLength={100}
+                required
+              />
+            </label>
+            <label className={styles.campo}>
+              <span>Marca</span>
+              <input
+                className={styles.input}
+                value={form.marca}
+                onChange={cambiar('marca')}
+                placeholder="Mikrotik"
+                maxLength={60}
+              />
+            </label>
+            <label className={styles.campo}>
+              <span>Categoría (opcional)</span>
+              <input
+                className={styles.input}
+                value={form.categoria}
+                onChange={cambiar('categoria')}
+                placeholder="MLA430901"
+                maxLength={20}
+              />
+            </label>
+            <div className={styles.acciones}>
+              <button type="submit" className="btn-tesla primary sm" disabled={cargando}>
+                <Search size={16} aria-hidden="true" /> {cargando ? 'Buscando…' : 'Buscar'}
               </button>
-            )}
-          </div>
-        </form>
-        {aviso && (
-          <p className={styles.aviso} role="alert">
-            {aviso}
-          </p>
-        )}
+              {datos && (
+                <button
+                  type="button"
+                  className="btn-tesla outline-subtle-primary sm"
+                  onClick={() => buscar(true)}
+                  disabled={cargando}
+                  title="Vuelve a consultar si los datos tienen más de una hora"
+                >
+                  <RefreshCw size={16} aria-hidden="true" /> Actualizar
+                </button>
+              )}
+            </div>
+          </form>
+          {aviso && (
+            <p className={styles.aviso} role="alert">
+              {aviso}
+            </p>
+          )}
         </div>
 
       <section className={styles.resultados} aria-live="polite">
