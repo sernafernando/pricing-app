@@ -139,8 +139,19 @@ def _owner_valido(db: Session, owner_usuario_id: Optional[int]) -> Optional[int]
     return u.id
 
 
+def _nombre_libre(db: Session, label: str, propio: Optional[int]) -> None:
+    """Two lines never share a display name (the Bandeja, Estado and the line filter tell them apart by it), whatever
+    the case: 409 `nombre_existente`. `propio`: the line being renamed, which may keep its own name."""
+    otra = select(P.id).where(func.lower(P.label) == label.lower())
+    if propio is not None:
+        otra = otra.where(P.id != propio)
+    if db.scalar(otra.limit(1)) is not None:
+        raise LineaError("Ya hay una línea con ese nombre", status=409, codigo="nombre_existente")
+
+
 def crear(db: Session, usuario: Usuario, session: str, label: str, owner_usuario_id: Optional[int]) -> Linea:
-    """A new line, always inactive: nothing is ingested until it is activated. 409 `sesion_existente`."""
+    """A new line, always inactive: nothing is ingested until it is activated. 409 `sesion_existente` or
+    `nombre_existente`."""
     session, label = session.strip(), label.strip()
     if not session or not label:
         raise LineaError("Faltan la sesión o el nombre", status=422)
@@ -148,6 +159,7 @@ def crear(db: Session, usuario: Usuario, session: str, label: str, owner_usuario
         raise LineaError("La sesión de prueba de WAHA no es una línea", status=422)
     if db.scalar(select(P.id).where(func.lower(P.session) == session.lower())) is not None:
         raise LineaError("Ya hay una línea con esa sesión", status=409, codigo="sesion_existente")
+    _nombre_libre(db, label, None)
     owner = _owner_valido(db, owner_usuario_id)
     phone = WhatsappPhone(
         session=session,
@@ -174,6 +186,7 @@ def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirma
         label = cambios["label"].strip()
         if not label:
             raise LineaError("Falta el nombre", status=422)
+        _nombre_libre(db, label, phone.id)
         phone.label = label
     if "owner_usuario_id" in cambios:
         nuevo = _owner_valido(db, cambios["owner_usuario_id"])
