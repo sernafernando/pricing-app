@@ -593,3 +593,51 @@ def test_the_new_routes_are_registered_in_the_app() -> None:
 
     assert set(paths["/api/ventas-fuera-pdf/cargas"]) >= {"get", "post"}
     assert "post" in paths["/api/ventas-fuera-pdf/cargas/preview"]
+
+
+class TestEmpresaGuard:
+    """Incident 11/12 B2: the header's empresa differs from the one that already owns those documents: the user
+    confirms which to store, the existing owner by default."""
+
+    AVISO = "Este PDF dice GRUPO GAUSS SRL pero sus facturas ya son de EMPRESA SUR SA"
+
+    def _ya_cargado(self, engine: Engine) -> None:
+        doc = parse_detallada(DETALLADA).documentos[0]
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO ventas_fuera_operaciones (empresa, vendedor, cliente, tipo, letra, punto_venta, numero,"
+                    " fecha, importe, saldo, total_lineas, recargo_financiero) VALUES ('EMPRESA SUR SA', 'Carla Ejempl',"
+                    " 'Cliente', :t, :l, :p, :n, :f, 1, 0, 1, 0)"
+                ),
+                {"t": doc.tipo, "l": doc.letra, "p": doc.punto_venta, "n": doc.numero, "f": doc.fecha},
+            )
+
+    def test_the_preview_warns_with_the_exact_message(self, engine: Engine) -> None:
+        self._ya_cargado(engine)
+
+        body = _preview(_client(engine, {SUBIR})).json()
+
+        assert (body["empresa_existente"], body["aviso_empresa"]) == ("EMPRESA SUR SA", self.AVISO)
+
+    def test_the_upload_asks_for_the_confirmation_and_stores_the_confirmed_empresa(self, engine: Engine) -> None:
+        self._ya_cargado(engine)
+        client = _client(engine, {SUBIR})
+
+        pedido = _subir(client)
+
+        assert pedido.status_code == 409, pedido.text
+        error = pedido.json()["detail"]  # the app's handler answers it as {"error": ...}
+        assert (error["message"], error["opciones"]) == (self.AVISO, ["EMPRESA SUR SA", "GRUPO GAUSS SRL"])
+        assert _q(engine, "SELECT COUNT(*) FROM ventas_fuera_pdf_cargas")[0][0] == 0
+
+        confirmado = client.post(URL, files=_files(), data={"empresa": "EMPRESA SUR SA"})
+
+        assert confirmado.status_code == 200, confirmado.text
+        assert {e for (e,) in _q(engine, "SELECT DISTINCT empresa FROM ventas_fuera_operaciones")} == {"EMPRESA SUR SA"}
+        assert _q(engine, "SELECT empresa FROM ventas_fuera_pdf_cargas") == [("EMPRESA SUR SA",)]
+
+    def test_no_confirmation_when_the_header_matches(self, engine: Engine) -> None:
+        body = _preview(_client(engine, {SUBIR})).json()
+        assert body["aviso_empresa"] is None
+        assert _subir(_client(engine, {SUBIR})).status_code == 200
