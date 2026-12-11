@@ -27,6 +27,13 @@ class PersonaEvento(BaseModel):
     nombre: Optional[str] = None
 
 
+class PersonaOdoo(BaseModel):
+    """A Pricing user the calendar may invite (one with a live Odoo twin): no email, no key, no Odoo ids."""
+
+    usuario_id: int
+    nombre: str
+
+
 class InvitadoEvento(PersonaEvento):
     """An attendee and his answer (Odoo's `calendar.attendee.state`: needsAction, tentative, declined, accepted)."""
 

@@ -41,6 +41,7 @@ export default function OdooCalendario() {
   const [error, setError] = useState(null);
   const [aviso, setAviso] = useState(null);
   const [personas, setPersonas] = useState([]);
+  const [errorPersonas, setErrorPersonas] = useState(null);
   const [equipo, setEquipo] = useState(() => new Set());
   const [equipoAbierto, setEquipoAbierto] = useState(false);
   const yo = useAuthStore((estado) => estado.user);
@@ -62,9 +63,9 @@ export default function OdooCalendario() {
 
   useEffect(() => {
     api
-      .get('/odoo/personas')
+      .get('/odoo/calendario/personas')
       .then(({ data }) => setPersonas(data))
-      .catch(() => setPersonas([]));
+      .catch((e) => setErrorPersonas(`No se pudo cargar la lista de personas: ${motivo(e, 'probá recargar la página.')}`));
   }, []);
 
   // A bell link (`?evento=<id>`, study §9.5): open that event on its day, then drop the parameter so a reload or a
@@ -177,7 +178,8 @@ export default function OdooCalendario() {
             </button>
             {equipoAbierto && (
               <div className={styles.equipoLista}>
-                {personas.length === 0 && <span className={styles.nota}>No hay otras personas con Odoo.</span>}
+                {errorPersonas && <span className={styles.error}>{errorPersonas}</span>}
+                {!errorPersonas && personas.length === 0 && <span className={styles.nota}>No hay otras personas con Odoo.</span>}
                 {personas.map((p) => (
                   <label key={p.usuario_id} className={styles.check}>
                     <input type="checkbox" checked={equipo.has(p.usuario_id)} onChange={() => alternarEquipo(p.usuario_id)} />
@@ -220,6 +222,7 @@ export default function OdooCalendario() {
           evento={conNombres(modal.evento, personas, yo)}
           inicial={modal.inicial}
           personas={personas}
+          errorPersonas={errorPersonas}
           miId={yo?.id}
           onCerrar={() => setModal(null)}
           onRespondido={(ev) => {
