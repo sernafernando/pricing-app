@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Building2, Check, Link2, Reply, Search, Undo2, X } from 'lucide-react';
+import { Building2, Check, Link2, Reply, Search, TriangleAlert, Undo2, X } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useDebounce } from '../hooks/useDebounce';
@@ -448,9 +448,18 @@ export default function WhatsappNumeros() {
       </header>
 
       {aviso && (
-        <div role="status" className={styles.aviso}>
-          <Check size={16} aria-hidden="true" />
-          <span className={styles.crece}>{aviso.mensaje}</span>
+        <div role="status" className={aviso.detalle?.length ? `${styles.aviso} ${styles.avisoAtencion}` : styles.aviso}>
+          {aviso.detalle?.length ? <TriangleAlert size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}
+          <span className={styles.crece}>
+            {aviso.mensaje}
+            {aviso.detalle?.length > 0 && (
+              <ul className={styles.avisoDetalle} aria-label={aviso.detalleTitulo}>
+                {aviso.detalle.map((linea, i) => (
+                  <li key={`${i}-${linea}`}>{linea}</li>
+                ))}
+              </ul>
+            )}
+          </span>
           {aviso.deshacer && (
             <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={guardando} onClick={aviso.deshacer}>
               <Undo2 size={14} aria-hidden="true" />

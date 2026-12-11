@@ -258,7 +258,7 @@ def test_config_preloads_a_number_then_never_reads_its_chat(db):
     db.commit()
     config = SimpleNamespace(id=2)
     r = whatsapp_lineas.precargar(db, config, agus.id, ["11 0000-0001"], es_config=True)
-    assert r == {"agregados": 1, "ya_estaban": 0, "invalidos": 0, "vinculados": 0}
+    assert r == {"agregados": 1, "ya_estaban": 0, "invalidos": 0, "internos": 0, "vinculados": 0, "rechazados": []}
     agus.active = True
     db.commit()
     chat = _ingerir(db, agus, FAMILIAR, "false_f9", AHORA - H)
@@ -314,7 +314,7 @@ def test_a_concurrent_preload_of_the_same_number_counts_it_as_already_there(db):
     finally:
         event.remove(engine, "before_cursor_execute", antes)
     assert otra["hecho"]
-    assert r == {"agregados": 0, "ya_estaban": 1, "invalidos": 0, "vinculados": 0}
+    assert r == {"agregados": 0, "ya_estaban": 1, "invalidos": 0, "internos": 0, "vinculados": 0, "rechazados": []}
     assert db.query(WhatsappFamiliar).count() == 1
 
 
