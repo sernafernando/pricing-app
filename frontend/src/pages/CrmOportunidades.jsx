@@ -139,8 +139,10 @@ export default function CrmOportunidades() {
       const fila = sinDetalle(data);
       reemplazar(fila);
       setAviso(mensaje(fila));
+      return true;
     } catch (e) {
       setError(motivo(e, 'No se pudo guardar el cambio.'));
+      return false;
     } finally {
       setOcupado(false);
     }

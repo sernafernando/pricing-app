@@ -172,6 +172,17 @@ describe('CrmOportunidades — board', () => {
     expect(api.put).not.toHaveBeenCalled();
     expect(campo).toHaveValue(40);
   });
+
+  it('a refused probability goes back to the saved one and says why', async () => {
+    api.put.mockRejectedValueOnce(falla(422, 'Probabilidad inválida'));
+    const user = userEvent.setup();
+    pagina();
+    const campo = within(await tarjeta('Estudio Ficticio SA')).getByRole('spinbutton', { name: 'Probabilidad de Estudio Ficticio SA' });
+    await user.clear(campo);
+    await user.type(campo, '65{enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Probabilidad inválida');
+    await waitFor(() => expect(campo).toHaveValue(40));
+  });
 });
 
 describe('CrmOportunidades — totals and sellers', () => {
@@ -312,5 +323,21 @@ describe('CrmOportunidades — load and edit', () => {
     await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/oportunidades/1', { monto_estimado: 1200000 }));
     expect(await tarjeta('Estudio Ficticio SA')).toHaveTextContent('Ponderado $ 480.000');
+  });
+
+  it('editing one, an emptied company or probability cannot be saved', async () => {
+    const user = userEvent.setup();
+    pagina();
+    await user.click(within(await tarjeta('Estudio Ficticio SA')).getByRole('button', { name: 'Abrir Estudio Ficticio SA' }));
+    const modal = (await screen.findByRole('heading', { name: 'Estudio Ficticio SA' })).closest('.modal-tesla');
+    const guardarBoton = within(modal).getByRole('button', { name: 'Guardar' });
+    const empresa = within(modal).getByLabelText('Empresa');
+    await user.clear(empresa);
+    expect(guardarBoton).toBeDisabled();
+    await user.type(empresa, 'Estudio Ficticio SA');
+    const probabilidad = within(modal).getByLabelText('Probabilidad (%)');
+    await user.clear(probabilidad);
+    expect(guardarBoton).toBeDisabled();
+    expect(api.put).not.toHaveBeenCalled();
   });
 });
