@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
+from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.ml_coupon_campaign import MlCouponAssignment, MlCouponCampaign
 from app.models.ml_order_discounts import MlOrderDiscountLine
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
@@ -232,3 +233,129 @@ def test_ml_figures_cover_the_whole_campaign_life_when_the_range_cuts_it(db) -> 
     whole = report.campaigns_report(db, date(2026, 12, 1), date(2027, 1, 31)).campaigns
     assert all(c.range_cuts_campaign for c in cut)
     assert not any(c.range_cuts_campaign for c in whole)
+
+
+def _aporte(db, number: int, kind: str, value: str, *, settlement=None, deleted: bool = False) -> None:
+    db.add(
+        MlAdsCampaignContribution(
+            channel="coupon",
+            advertiser_id=111,
+            campaign_id=number,
+            kind=kind,
+            value=Decimal(value),
+            settlement=settlement,
+            date_from=date(2026, 12, 1),
+            date_to=date(2026, 12, 31),
+            brand="TP-Link",
+            created_by_id=7,
+            updated_by_id=7,
+            deleted_at=SYNC if deleted else None,
+            deleted_by_id=7 if deleted else None,
+        )
+    )
+    db.commit()
+
+
+def test_attributed_daily_is_the_seller_funded_cost_of_each_campaign_per_sale_day(db) -> None:
+    seed(db)
+    got = report.attributed_daily(db, {1996251, 1996224}, date(2026, 12, 1), date(2026, 12, 31))
+
+    # Orders 1 and 2 only: order 3 waits for a pick, order 4 has no campaign, order 5 is ML-funded.
+    assert got == {(1996251, date(2026, 12, 6)): Decimal("30000")}
+    assert report.attributed_daily(db, {1996251}, date(2026, 12, 7), date(2026, 12, 31)) == {}
+
+
+def test_each_campaign_nets_its_cost_with_its_live_aportes(db) -> None:
+    seed(db)
+    _aporte(db, 1996251, "percentage", "10")
+    _aporte(db, 1996224, "fixed_amount", "5000", settlement="refund_difference", deleted=True)
+    got = report.campaigns_report(db, date(2026, 12, 1), date(2026, 12, 31))
+
+    rows = {r.campaign_id: r for r in got.campaigns}
+    assert (rows[1996251].aportes, rows[1996251].net_amount) == (Decimal("3000"), Decimal("27000"))
+    assert (rows[1996224].aportes, rows[1996224].net_amount) == (Decimal("0"), Decimal("0"))
+
+
+# ---- verify-2628b regressions: our side counts sales as the Cupones report does, aportes included ----------------
+DECEMBER = (date(2026, 12, 1), date(2026, 12, 31))
+
+
+def _new_foll(db):
+    return {r.campaign_id: r for r in report.campaigns_report(db, *DECEMBER).campaigns}[1996251]
+
+
+def test_a_cancelled_order_is_not_counted_nor_does_it_take_aportes(db) -> None:
+    seed(db)
+    sale(db, 6, "100000", "15000", payment="cancelled")
+    db.query(MlOrdersOps).filter(MlOrdersOps.order_id == 6).update({"status": "cancelled"})
+    db.commit()
+
+    assert (_new_foll(db).our_orders, _new_foll(db).our_amount) == (2, Decimal("30000"))
+    assert report.attributed_daily(db, {1996251}, *DECEMBER) == {(1996251, date(2026, 12, 6)): Decimal("30000")}
+
+
+def test_an_order_with_an_approved_and_a_cancelled_payment_counts_once(db) -> None:
+    seed(db)
+    sale(db, 6, "100000", "15000")
+    db.add(
+        MlPaymentOps(
+            payment_id=61, order_id=6, status="cancelled", transaction_amount=Decimal("85000"), date_approved=None
+        )
+    )
+    db.commit()
+
+    assert (_new_foll(db).our_orders, _new_foll(db).our_amount) == (3, Decimal("45000"))
+    assert report.attributed_daily(db, {1996251}, *DECEMBER) == {(1996251, date(2026, 12, 6)): Decimal("45000")}
+
+
+def test_a_sale_in_mediation_counts_and_a_full_refund_comes_apart(db) -> None:
+    seed(db)
+    sale(db, 6, "100000", "15000", payment="in_mediation")
+    sale(db, 7, "100000", "15000", payment="refunded", refunded="85000")
+    db.commit()
+
+    row = _new_foll(db)
+    assert (row.our_orders, row.our_amount) == (3, Decimal("45000"))
+    assert (row.refunded_orders, row.refunded_amount) == (1, Decimal("15000"))
+    assert report.attributed_daily(db, {1996251}, *DECEMBER) == {(1996251, date(2026, 12, 6)): Decimal("45000")}
+
+
+def test_a_partial_refund_counts_the_coupon_net_in_the_aportes_spend_too(db) -> None:
+    seed(db)
+    sale(db, 8, "100000", "15000", refunded="42500")  # half of the 85.000 paid
+    db.commit()
+
+    assert _new_foll(db).our_amount == Decimal("37500")
+    assert report.attributed_daily(db, {1996251}, *DECEMBER) == {(1996251, date(2026, 12, 6)): Decimal("37500")}
+
+
+def test_an_open_ended_contribution_date_does_not_overflow_the_daily_read(db) -> None:
+    """GGA on A2: a `date_to` of 9999-12-31 (or an open campaign life) must not overflow the day bounds."""
+    seed(db)
+    got = report.attributed_daily(db, {1996251}, date(2026, 12, 1), date(9999, 12, 31))
+    assert got == {(1996251, date(2026, 12, 6)): Decimal("30000")}
+
+
+def test_aportes_cover_only_the_cost_counted_in_the_row_of_a_campaign_with_no_end(db) -> None:
+    """GGA on A2: with no `finish_date` our amount stops at the range's end; its aportes must stop there too."""
+    seed(db)
+    db.query(MlCouponCampaign).filter(MlCouponCampaign.campaign_id == 1996251).update({"finish_date": None})
+    sale(db, 11, "100000", "15000", approved_at=datetime(2027, 1, 5, 15, 0, tzinfo=timezone.utc))
+    db.add(
+        MlAdsCampaignContribution(
+            channel="coupon",
+            advertiser_id=111,
+            campaign_id=1996251,
+            kind="percentage",
+            value=Decimal("10"),
+            date_from=date(2026, 12, 1),
+            date_to=date(2027, 1, 31),
+            brand="TP-Link",
+            created_by_id=7,
+            updated_by_id=7,
+        )
+    )
+    db.commit()
+
+    row = {r.campaign_id: r for r in report.campaigns_report(db, *DECEMBER).campaigns}[1996251]
+    assert (row.our_amount, row.aportes, row.net_amount) == (Decimal("30000"), Decimal("3000"), Decimal("27000"))

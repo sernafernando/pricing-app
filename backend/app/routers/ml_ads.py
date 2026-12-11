@@ -32,16 +32,17 @@ writes are the brand contributions the team loads and the manual pick of a coupo
   `POST /ml-ads/contributions`, `PUT|DELETE /ml-ads/contributions/{id}` load, edit and delete a contribution and also
   need `ml_metricas.gestionar_aportes_ads` (S7); they write only that table. A contribution's `channel` is
   `product_ads` (the default, a campaign of the Product Ads catalog) or `display` (ml-ads-display-contributions S2: a
-  campaign of the Display catalog, or the advertiser's whole Display account when `campaign_id` is left out). An edit
-  keeps its channel and campaign.
+  campaign of the Display catalog, or the advertiser's whole Display account when `campaign_id` is left out) or
+  `coupon` (ml-coupon-campaigns S3: a stored seller coupon campaign, its seller as `advertiser_id`, over the
+  seller-funded coupon cost attributed to it). An edit keeps its channel and campaign.
 
 Every cost read above carries the `coverage` of the same range (ledger days not fetched, and mismatch days), so a gap is
 never shown as zero spend. A range is `date_from <= date_to` and at most 366 days; `mlas` and `product_ids` take up
 to 500 values; anything else is a 422 with the app's envelope and the offending `field`. A contribution body that
-breaks its own shape (kind, value bounds, two decimals, date order, channel, a Product Ads one without `campaign_id`)
-is FastAPI's standard 422 (`detail[].loc`); an unknown campaign, an overlapping range or an edit that changes the
-channel or the campaign is the app's envelope with `field`. Money is a float with two decimals,
-rounded once here.
+breaks its own shape (kind, value bounds, two decimals, date order, channel, a Product Ads or coupon one without
+`campaign_id`) is FastAPI's standard 422 (`detail[].loc`); an unknown campaign, a coupon seller mismatch, an
+overlapping range or an edit that changes the channel or the campaign is the app's envelope with `field`. Money is a
+float with two decimals, rounded once here.
 """
 
 from __future__ import annotations
@@ -476,6 +477,10 @@ class CouponCampaignOut(BaseModel):
     refunded_orders: int
     refunded_amount: float
     range_cuts_campaign: bool
+    # What the campaign's coupon contributions (channel `coupon`) cover of `our_amount`: income, so the cost they leave
+    # is `net_amount = our_amount - aportes` (ml-coupon-campaigns S3).
+    aportes: float
+    net_amount: float
 
 
 class CouponPendingOut(BaseModel):
@@ -524,7 +529,8 @@ def get_coupon_campaigns(
 ) -> CouponCampaignsOut:
     """Each stored seller coupon campaign live in the range: ML's used coupons and consumed budget (as the worker last
     stored them) next to the seller-funded lines attributed to it over its whole life, and the difference (ours minus
-    ML's). The range's lines waiting for a manual pick or with no campaign come apart. Report only."""
+    ML's); what its coupon aportes cover of that cost and the net it leaves. The range's lines waiting for a manual
+    pick or with no campaign come apart. Report only."""
     if desde > hasta:
         raise _unprocessable("desde", "desde must not be after hasta")
     if (hasta - desde).days + 1 > MAX_DAYS:
@@ -544,6 +550,8 @@ def get_coupon_campaigns(
                     "our_amount": _money(c.our_amount),
                     "diff_amount": _opt_money(c.diff_amount),
                     "refunded_amount": _money(c.refunded_amount),
+                    "aportes": _money(c.aportes),
+                    "net_amount": _money(c.net_amount),
                 }
             )
             for c in got.campaigns
@@ -591,9 +599,10 @@ def pick_coupon_campaign(
 class ContributionIn(BaseModel):
     """`percentage`: 0 < value <= 100. `fixed_amount`: money > 0 with its `settlement` (S6). Both with at most two
     decimals (S4). `channel` defaults to Product Ads, which needs `campaign_id`; a Display one without it covers the
-    advertiser's whole Display account (ml-ads-display-contributions S2)."""
+    advertiser's whole Display account (ml-ads-display-contributions S2). A `coupon` one names a stored seller coupon
+    campaign (`campaign_id`) and its seller as `advertiser_id` (ml-coupon-campaigns S3)."""
 
-    channel: Literal["product_ads", "display"] = "product_ads"
+    channel: Literal["product_ads", "display", "coupon"] = "product_ads"
     advertiser_id: int
     campaign_id: Optional[int] = None
     kind: Literal["percentage", "fixed_amount"]
@@ -622,6 +631,8 @@ class ContributionIn(BaseModel):
             raise ValueError("date_from must not be after date_to")
         if self.channel == "product_ads" and self.campaign_id is None:
             raise ValueError("a Product Ads contribution names its campaign_id; only Display covers a whole account")
+        if self.channel == "coupon" and self.campaign_id is None:
+            raise ValueError("a coupon contribution names its coupon campaign_id; only Display covers a whole account")
         return self
 
 
