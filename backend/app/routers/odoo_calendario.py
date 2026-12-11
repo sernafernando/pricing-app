@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
@@ -35,10 +35,12 @@ from app.schemas.odoo_calendario import (
     EventoCalendarioOut,
     PersonaCalendario,
     RespuestaEvento,
+    ResumenCalendarioOut,
 )
 from app.services.odoo import calendario as servicio
 from app.services.odoo import cumpleanos
 from app.services.odoo.credenciales import (
+    PERMISO_GESTIONAR,
     PERMISO_USAR,
     OdooCliente,
     OdooSinAcceso,
@@ -72,7 +74,12 @@ NO_RESPONDE = "Odoo no responde, probá en un rato."
 CLAVE_RECHAZADA = "Odoo rechazó tu clave; pedí que la renueven."
 NO_CONFIGURADO = "Odoo no está configurado."
 ERROR_ODOO = "Odoo devolvió un error, probá en un rato."
-CUMPLEANOS_OFF = "Los cumpleaños del calendario no están configurados."
+# Without the system operator's key (`ODOO_SISTEMA_UID` / `ODOO_SISTEMA_KEY`): whoever manages Odoo users
+# (`usuarios.gestionar_odoo`) is told what is missing; everybody else, whom to ask.
+CUMPLEANOS_OFF = "Los cumpleaños todavía no están disponibles; avisale a sistemas."
+CUMPLEANOS_OFF_GESTION = (
+    "Falta la clave del operador de sistema de Odoo (ODOO_SISTEMA_UID / ODOO_SISTEMA_KEY): pedila a sistemas."
+)
 CLAVE_SISTEMA_RECHAZADA = "Odoo rechazó la clave de sistema de los cumpleaños; avisale a sistemas."
 SISTEMA_SIN_PERMISO = "Odoo no le deja a la clave de sistema leer los cumpleaños; avisale a sistemas."
 RANGO_LARGO = "El rango no puede pasar de 62 días."
@@ -161,6 +168,35 @@ def listar_personas(
     ]
 
 
+def _ahora() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@router.get("/resumen", response_model=ResumenCalendarioOut)
+def resumen(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+    cliente: OdooCliente = Depends(get_odoo_cliente),
+) -> ResumenCalendarioOut:
+    """The top bar's calendar icon (owner: "un ícono de calendario que anuncie ahí los eventos nuevos y cuantos
+    eventos tenés para el día"): the person's own events of today (Buenos Aires; organizer or attendee) and the
+    invitations from someone else received since the panel was last opened (`POST /resumen/visto`; never opened ->
+    since the key was issued). Read with the person's own key and reused for 60 s; Odoo errors answer like the rest
+    of the calendar (the icon then shows no badge)."""
+    with _errores_odoo():
+        return servicio.resumen_calendario(db, cliente, current_user.id, _ahora())
+
+
+@router.post("/resumen/visto", status_code=status.HTTP_204_NO_CONTENT)
+def marcar_resumen_visto(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permiso(PERMISO_USAR)),
+) -> Response:
+    """The person opened the icon's panel: invitations received until now stop counting as new. No Odoo call."""
+    servicio.marcar_visto(db, current_user.id, _ahora())
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/eventos", response_model=List[EventoCalendarioOut])
 def listar_eventos(
     desde: AwareDatetime = Query(..., description="ISO con zona horaria"),
@@ -199,6 +235,7 @@ def listar_eventos(
 def listar_cumpleanos(
     desde: AwareDatetime = Query(..., description="ISO con zona horaria"),
     hasta: AwareDatetime = Query(..., description="ISO con zona horaria"),
+    db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ) -> List[EventoCalendarioOut]:
     """The birthday events overlapping [desde, hasta) (L-cumple: "el calendario tiene que tenerlo todo el mundo"), for
@@ -211,7 +248,9 @@ def listar_cumpleanos(
         try:
             return cumpleanos.listar(desde, hasta)
         except cumpleanos.SistemaNoConfigurado as error:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, CUMPLEANOS_OFF) from error
+            gestiona = verificar_permiso(db, current_user, PERMISO_GESTIONAR)
+            mensaje = CUMPLEANOS_OFF_GESTION if gestiona else CUMPLEANOS_OFF
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, mensaje) from error
         except OdooCredencialesInvalidas as error:
             # The system operator's key, not the person's: never "pedí que renueven tu clave".
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, CLAVE_SISTEMA_RECHAZADA) from error

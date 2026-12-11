@@ -577,12 +577,12 @@ describe('OdooCalendario', () => {
 
     it('if the birthdays cannot be read my events still show, with a note', async () => {
       api.get.mockImplementation((url) => {
-        if (url === '/odoo/calendario/cumpleanos') return Promise.reject(falla(503, 'Los cumpleaños del calendario no están configurados.'));
+        if (url === '/odoo/calendario/cumpleanos') return Promise.reject(falla(503, 'Los cumpleaños todavía no están disponibles; avisale a sistemas.'));
         if (url === '/odoo/calendario/eventos') return Promise.resolve({ data: eventos });
         return Promise.resolve({ data: PERSONAS });
       });
       await abrir();
-      expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron leer los cumpleaños: Los cumpleaños del calendario no están configurados.');
+      expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron leer los cumpleaños: Los cumpleaños todavía no están disponibles; avisale a sistemas.');
       expect(await screen.findByRole('button', { name: /Inventario, todo el día/ })).toBeInTheDocument();
     });
   });
