@@ -44,6 +44,7 @@ from app.models.whatsapp import (
     WhatsappNumeroInterno,
     WhatsappPhone,
 )
+from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
 from app.services.anura import contacto_cliente
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
@@ -65,6 +66,11 @@ _TABLES = [
     RRHHMotivoBaja.__table__,
     RRHHEmpleado.__table__,
     WhatsappDerivacion.__table__,
+    # The inbox reads my folders and flags (carpetas PR 2).
+    WhatsappCarpeta.__table__,
+    WhatsappChatCarpeta.__table__,
+    WhatsappEtiqueta.__table__,
+    WhatsappChatEtiqueta.__table__,
     Auditoria.__table__,
     AnuraLlamada.__table__,
 ]
@@ -439,6 +445,9 @@ _LECTORES = {
     "app/models/__init__.py",
     "app/models/whatsapp.py",
     "app/models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
+    # a user's folders and flags: foreign keys to the chat, they read no chat data (the inbox filters through `visible`)
+    "app/models/whatsapp_carpetas.py",
+    "app/services/whatsapp_carpetas.py",
     "app/services/anura/contacto_cliente.py",
     # CRM daily activity: familiar and internal chats excluded, reads only a message's time and side
     "app/services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
@@ -526,7 +535,8 @@ def test_the_owner_sees_and_answers_his_familiar_chats(como, pg, escena, monkeyp
     chats = cliente.post("/api/whatsapp/chats/de-clientes", json={"cust_ids": [100]}).json()["chats"]
     assert chats == {"100": escena.vinculado}
     numeros = cliente.get("/api/whatsapp/numeros", params={"q": "00000011"}).json()
-    assert escena.pendiente in {n["chat_id"] for n in numeros}
+    # One row per number, never a familiar chat: the number shows by its General chat (it is never linked from his).
+    assert [n["chat_id"] for n in numeros] == [escena.en_general]
     envio = cliente.post(
         f"/api/whatsapp/chats/{escena.pendiente}/mensajes", json={"texto": "Hola", "client_id": "fuga-dueno-1"}
     )

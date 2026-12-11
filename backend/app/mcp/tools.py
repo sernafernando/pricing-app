@@ -43,6 +43,14 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "capped mercado_* tools (app/mcp/mercado.py, owner L5)"
     ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
+    "/api/nubimetrics/categorias": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
+    "/api/nubimetrics/categorias/{categoria}/ranking": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
     "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
     "/api/odoo/calendario/eventos/{evento_id}": (
@@ -151,6 +159,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/internos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
     "/api/whatsapp/estado": WHATSAPP_PERSONAL,
+    # a user's own folders and flags of his chats (carpetas PR 1)
+    "/api/whatsapp/carpetas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/etiquetas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/organizacion": WHATSAPP_PERSONAL,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})

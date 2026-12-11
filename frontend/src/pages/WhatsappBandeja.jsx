@@ -5,6 +5,11 @@ import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { useDebounce } from '../hooks/useDebounce';
 import ChatLista from '../components/whatsappBandeja/ChatLista';
+import { CarpetasRiel, CarpetasSelect } from '../components/whatsappBandeja/Carpetas';
+import { BANDEJA, TODOS, paramsOrganizacion } from '../components/whatsappBandeja/organizacion';
+import { useOrganizacion } from '../components/whatsappBandeja/useOrganizacion';
+import GestionarOrganizacion from '../components/whatsappBandeja/GestionarOrganizacion';
+import { usePermisos } from '../contexts/PermisosContext';
 import { SeccionesMenu, SeccionesSeparadores } from '../components/whatsappBandeja/Secciones';
 import { ajustar, columnasGrilla } from '../components/whatsappBandeja/secciones';
 import { useAncho, useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
@@ -21,6 +26,8 @@ const FILTROS_LINK = ['mios', 'sin_responder', 'por_vincular', 'internos'];
  * read (`GET /whatsapp/chats`, `whatsapp.ver`, limited to his lines), the selected conversation and its customer panel
  * (B4). Replying from Pricing comes in B6, so the reply box is shown disabled. On a desktop screen each user orders and
  * resizes the sections (owner 04/12), saved for him; the phone layout does not change.
+ * Folders and flags (owner L6-L8): my folders beside the list like a mailbox (a select below the desktop width) and
+ * the flags as filters, both combined with the line, filter and search; "Todos los chats" keeps the list as it was.
  */
 export default function WhatsappBandeja() {
   const [linea, setLinea] = useState(null);
@@ -28,6 +35,11 @@ export default function WhatsappBandeja() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [filtro, setFiltro] = useState(() => (FILTROS_LINK.includes(searchParams.get('filtro')) ? searchParams.get('filtro') : null));
   const [q, setQ] = useState('');
+  const [carpeta, setCarpeta] = useState(TODOS);
+  const [etiqueta, setEtiqueta] = useState(null);
+  const [organizando, setOrganizando] = useState(false);
+  const org = useOrganizacion();
+  const { tienePermiso } = usePermisos();
   const buscado = useDebounce(q.trim(), 300);
   const [datos, setDatos] = useState(null);
   const [lineas, setLineas] = useState([]);
@@ -63,15 +75,27 @@ export default function WhatsappBandeja() {
   const usuarioId = useAuthStore((state) => state.user?.id);
   const { secciones, cambiar, restablecer } = useSecciones(escritorio, usuarioId);
 
+  // A folder or flag deleted (here or elsewhere) is no longer asked for: back to every chat / no flag.
+  const carpetaVigente =
+    carpeta === TODOS || carpeta === BANDEJA || org.carpetas.some((c) => c.id === carpeta) ? carpeta : TODOS;
+  const etiquetaVigente = org.etiquetas.some((e) => e.id === etiqueta) ? etiqueta : null;
+  const conOrganizacion = org.disponible ? paramsOrganizacion(carpetaVigente, etiquetaVigente) : {};
+  const claveOrganizacion = JSON.stringify(conOrganizacion);
+
+  const parametros = (offset) => {
+    const params = { limit: POR_PAGINA, offset, ...conOrganizacion };
+    if (linea) params.phone_id = linea;
+    if (filtro) params.filtro = filtro;
+    if (buscado) params.q = buscado;
+    return params;
+  };
+
   useEffect(() => {
     let vigente = true;
     consulta.current += 1;
     setCargando(true);
     setError(null);
-    const params = { limit: POR_PAGINA, offset: 0 };
-    if (linea) params.phone_id = linea;
-    if (filtro) params.filtro = filtro;
-    if (buscado) params.q = buscado;
+    const params = parametros(0);
     api
       .get('/whatsapp/chats', { params })
       .then(({ data }) => {
@@ -84,14 +108,12 @@ export default function WhatsappBandeja() {
     return () => {
       vigente = false;
     };
-  }, [linea, filtro, buscado, refresco]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `parametros` reads exactly these
+  }, [linea, filtro, buscado, refresco, claveOrganizacion]);
 
   const mas = () => {
     setCargando(true);
-    const params = { limit: POR_PAGINA, offset: datos.items.length };
-    if (linea) params.phone_id = linea;
-    if (filtro) params.filtro = filtro;
-    if (buscado) params.q = buscado;
+    const params = parametros(datos.items.length);
     const pedido = consulta.current;
     api
       .get('/whatsapp/chats', { params })
@@ -115,7 +137,17 @@ export default function WhatsappBandeja() {
       }
     : undefined;
 
+  const carpetasProps = {
+    carpetas: org.carpetas,
+    conteos: datos?.carpetas,
+    carpeta: carpetaVigente,
+    onCarpeta: setCarpeta,
+    onOrganizar: () => setOrganizando(true),
+  };
+
   return (
+    <div className={styles.bandeja}>
+      {escritorio && org.disponible && <CarpetasRiel {...carpetasProps} />}
     <div
       ref={paginaRef}
       data-secciones
@@ -141,9 +173,25 @@ export default function WhatsappBandeja() {
         acciones={
           escritorio && <SeccionesMenu secciones={secciones} onCambiar={cambiar} onRestablecer={restablecer} />
         }
+        carpetaSelect={!escritorio && org.disponible && <CarpetasSelect {...carpetasProps} />}
+        etiquetas={org.disponible ? org.etiquetas : []}
+        etiqueta={etiquetaVigente}
+        onEtiqueta={setEtiqueta}
       />
       {elegido ? (
-        <Conversacion key={elegido} chatId={elegido} ahora={ahora} onCambio={() => setRefresco((n) => n + 1)} onElegir={setElegido} onVolver={() => setElegido(null)} />
+        <Conversacion
+          key={elegido}
+          chatId={elegido}
+          ahora={ahora}
+          onCambio={() => setRefresco((n) => n + 1)}
+          onElegir={setElegido}
+          onVolver={() => setElegido(null)}
+          organizacion={
+            org.disponible
+              ? { carpetas: org.carpetas, etiquetas: org.etiquetas, onEtiqueta: setEtiqueta, onOrganizar: () => setOrganizando(true) }
+              : null
+          }
+        />
       ) : (
         <section className={`${styles.conversacion} ${styles.sinChat}`} aria-label="Conversación">
           <MessageCircle size={32} aria-hidden="true" />
@@ -151,6 +199,17 @@ export default function WhatsappBandeja() {
         </section>
       )}
       {escritorio && <SeccionesSeparadores secciones={enGrilla} onCambiar={cambiar} contenedor={paginaRef} />}
+    </div>
+      {organizando && (
+        <GestionarOrganizacion
+          org={org}
+          puedeGlobales={tienePermiso('whatsapp.etiquetas_globales')}
+          onClose={() => {
+            setOrganizando(false);
+            setRefresco((n) => n + 1); // the list's flags and folder counts follow the changes
+          }}
+        />
+      )}
     </div>
   );
 }

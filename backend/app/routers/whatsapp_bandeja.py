@@ -20,6 +20,7 @@ from app.schemas.cliente_contacto import datos_out
 from app.schemas.whatsapp_bandeja import (
     AccesoIn,
     AccesoOut,
+    CarpetaConteoOut,
     ChatDetalleOut,
     ChatsDeClientesIn,
     ChatsDeClientesOut,
@@ -72,26 +73,37 @@ def listar_chats(
     q: Optional[str] = Query(None, max_length=100, description="Nombre o número de WhatsApp, o el cliente vinculado"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    carpeta: Optional[str] = Query(
+        None, pattern=r"^(bandeja|[1-9]\d{0,8})$", description="Una carpeta propia (id) o 'bandeja'; vacío = todas"
+    ),
+    etiqueta: Optional[int] = Query(None, ge=1, le=2**31 - 1, description="Una etiqueta global o propia"),
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> ChatsListaOut:
     """The inbox's chats, newest message first, with the count of every filter on the line and the active lines.
     `mios`: chats whose effective vendedor (the linked customer's, else the phone's owner) is the user's GBP
-    vendedor, plus the chats whose latest hand-off ("Pasar a mi WhatsApp", W4) went to the user."""
-    items, total, conteos, lineas = servicio.listar_chats(
-        db,
-        phone_id=phone_id,
-        filtro=filtro,
-        q=q,
-        lector=_lector(db, usuario),
-        limit=limit,
-        offset=offset,
-    )
+    vendedor, plus the chats whose latest hand-off ("Pasar a mi WhatsApp", W4) went to the user. `carpeta` and `etiqueta` narrow the list and its counts; `carpetas` is the rail of my folders (the
+    inbox first) under every filter but the folder."""
+    try:
+        items, total, conteos, lineas, carpetas = servicio.listar_organizado(
+            db,
+            phone_id=phone_id,
+            filtro=filtro,
+            q=q,
+            lector=_lector(db, usuario),
+            limit=limit,
+            offset=offset,
+            carpeta=carpeta if carpeta in (None, servicio.BANDEJA) else int(carpeta),
+            etiqueta=etiqueta,
+        )
+    except ContactoError as error:
+        raise _rechazo(error) from error
     return ChatsListaOut(
         items=[chat_out(c) for c in items],
         total=total,
         conteos=ConteosOut(**conteos),
         lineas=[LineaOut(phone_id=x.phone_id, linea=x.linea) for x in lineas],
+        carpetas=[CarpetaConteoOut(**asdict(x)) for x in carpetas],
     )
 
 
@@ -164,9 +176,6 @@ def ver_media(
     )
 
 
-VER_PRODUCTOS = "productos.ver"
-
-
 @router.get("/chats/{chat_id}/productos", response_model=ProductosMencionadosOut)
 def ver_productos_mencionados(
     chat_id: int = Path(..., ge=1),
@@ -174,10 +183,9 @@ def ver_productos_mencionados(
     db: Session = Depends(get_db),
 ) -> ProductosMencionadosOut:
     """Our products the chat mentions (WhatsApp <-> producto): a linked MercadoLibre listing (id or link) or one of our
-    EANs in its latest messages, each with its ML list price and stock, the listings named and the last mention.
-    403 without `productos.ver`; 404 when the chat is not the user's to read, as its messages."""
-    if not verificar_permiso(db, usuario, VER_PRODUCTOS):
-        raise HTTPException(status_code=403, detail="No tenés permiso para ver productos")
+    EANs in its latest messages, each with its ML list price and stock (never a cost), the listings named and the last
+    mention. Same access as the chat itself (owner 2026-12-11: sellers need no `productos.ver`): 404 when the chat is
+    not the user's to read, as its messages, familiar rules included."""
     try:
         servicio.chat(db, chat_id, _lector(db, usuario))
     except ContactoError as error:

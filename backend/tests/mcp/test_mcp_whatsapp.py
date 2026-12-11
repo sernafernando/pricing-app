@@ -21,6 +21,7 @@ CONOCIDOS = {
     "models/__init__.py",
     "models/whatsapp.py",
     "models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
+    "models/whatsapp_carpetas.py",  # folders and flags: a foreign key to the chat, reads no chat data
     "services/anura/contacto_cliente.py",
     "services/whatsapp/derivar.py",
     "services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
