@@ -44,6 +44,7 @@ from app.models.whatsapp import (
     WhatsappNumeroInterno,
     WhatsappPhone,
 )
+from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
 from app.services.anura import contacto_cliente
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
@@ -65,6 +66,11 @@ _TABLES = [
     RRHHMotivoBaja.__table__,
     RRHHEmpleado.__table__,
     WhatsappDerivacion.__table__,
+    # The inbox reads my folders and flags (carpetas PR 2).
+    WhatsappCarpeta.__table__,
+    WhatsappChatCarpeta.__table__,
+    WhatsappEtiqueta.__table__,
+    WhatsappChatEtiqueta.__table__,
     Auditoria.__table__,
     AnuraLlamada.__table__,
 ]
