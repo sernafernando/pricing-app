@@ -9,19 +9,22 @@ import styles from './Lineas.module.css';
 const FECHA = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' });
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
-/** The toast of a pre-load: every count the backend answers, the linked numbers (not loaded) included. */
+const MOTIVOS = {
+  invalido: 'no es un número de teléfono',
+  interno: 'es un número interno, no puede ser familiar',
+  vinculado: 'su chat está vinculado a un cliente (desvinculalo primero y volvé a cargarlo)',
+};
+
+/** The toast of a pre-load: what was added and what was already there, then every number not loaded and why. */
 function resumenPrecarga(label, data) {
-  const partes = [
-    plural(data.agregados, 'agregado', 'agregados'),
-    `${data.ya_estaban} ${data.ya_estaban === 1 ? 'ya estaba' : 'ya estaban'}`,
-    plural(data.invalidos, 'inválido', 'inválidos'),
-  ];
-  if (data.vinculados > 0) {
-    partes.push(
-      `${data.vinculados} ${data.vinculados === 1 ? 'vinculado a un cliente (desvinculalo primero y volvé a cargarlo)' : 'vinculados a clientes (desvinculalos primero y volvé a cargarlos)'}`,
-    );
-  }
-  return `Familiares de ${label}: ${partes.join(', ')}`;
+  const rechazados = data.rechazados ?? [];
+  const partes = [plural(data.agregados, 'agregado', 'agregados'), `${data.ya_estaban} ${data.ya_estaban === 1 ? 'ya estaba' : 'ya estaban'}`];
+  if (rechazados.length > 0) partes.push(`${rechazados.length} no se ${rechazados.length === 1 ? 'cargó' : 'cargaron'}`);
+  return {
+    mensaje: `Familiares de ${label}: ${partes.join(', ')}`,
+    detalle: rechazados.map((r) => `•••• ${r.ultimos4}: ${MOTIVOS[r.motivo] ?? 'no se pudo cargar'}`),
+    detalleTitulo: 'Números que no se cargaron',
+  };
 }
 
 /**

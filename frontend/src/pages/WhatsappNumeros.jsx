@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Building2, Check, Link2, Reply, RotateCw, Search, Undo2, X } from 'lucide-react';
+import { Building2, Check, Link2, Reply, RotateCw, Search, TriangleAlert, Undo2, X } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useDebounce } from '../hooks/useDebounce';
@@ -471,9 +471,18 @@ export default function WhatsappNumeros() {
       </header>
 
       {aviso && (
-        <div role="status" className={styles.aviso}>
-          {!aviso.reintentar && <Check size={16} aria-hidden="true" />}
-          <span className={styles.crece}>{aviso.mensaje}</span>
+        <div role="status" className={aviso.detalle?.length ? `${styles.aviso} ${styles.avisoAtencion}` : styles.aviso}>
+          {!aviso.reintentar && (aviso.detalle?.length ? <TriangleAlert size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />)}
+          <span className={styles.crece}>
+            {aviso.mensaje}
+            {aviso.detalle?.length > 0 && (
+              <ul className={styles.avisoDetalle} aria-label={aviso.detalleTitulo}>
+                {aviso.detalle.map((linea) => (
+                  <li key={linea}>{linea}</li>
+                ))}
+              </ul>
+            )}
+          </span>
           {aviso.reintentar && (
             <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={guardando} onClick={aviso.reintentar}>
               <RotateCw size={14} aria-hidden="true" />

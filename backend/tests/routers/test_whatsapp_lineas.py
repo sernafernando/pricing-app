@@ -129,7 +129,14 @@ def test_config_preloads_an_inactive_line_and_sees_the_numbers_masked(client, db
     r = client.post(
         FAMILIARES.format(phone.id), json={"numeros": ["11 0000-0001", UNO, "123", "+54 9 11 0000-0002"]}, headers=h
     )
-    assert r.status_code == 200 and r.json() == {"agregados": 2, "ya_estaban": 1, "invalidos": 1, "vinculados": 0}
+    assert r.status_code == 200 and r.json() == {
+        "agregados": 2,
+        "ya_estaban": 1,
+        "invalidos": 1,
+        "internos": 0,
+        "vinculados": 0,
+        "rechazados": [{"ultimos4": "123", "motivo": "invalido"}],
+    }
     lista = client.get(FAMILIARES.format(phone.id), headers=h).json()
     assert lista["total"] == 2
     assert sorted((i["numero"], i["ultimos4"]) for i in lista["items"]) == [(None, "0001"), (None, "0002")]
@@ -321,7 +328,14 @@ def test_a_preload_never_stores_the_number_of_a_linked_chat(client, db, gente):
     _chat(db, phone, UNO, link_status="vinculado", cust_id=100)
     _, h = gente["config"]
     r = client.post(FAMILIARES.format(phone.id), json={"numeros": [UNO, DOS]}, headers=h)
-    assert r.json() == {"agregados": 1, "ya_estaban": 0, "invalidos": 0, "vinculados": 1}
+    assert r.json() == {
+        "agregados": 1,
+        "ya_estaban": 0,
+        "invalidos": 0,
+        "internos": 0,
+        "vinculados": 1,
+        "rechazados": [{"ultimos4": UNO[-4:], "motivo": "vinculado"}],
+    }
     assert [f.numero for f in db.query(WhatsappFamiliar).all()] == [DOS]
 
 
@@ -365,7 +379,7 @@ def test_a_mark_audit_traces_its_chat(client, db, gente):
     assert _ultima_auditoria(db) == {"numeros": 1, "chats": 1, "chat_ids": [chat.id]}
 
 
-def test_a_preload_skips_internal_numbers(client, db, gente):
+def test_a_preload_skips_internal_numbers_and_says_which(client, db, gente):
     from app.models.whatsapp import WhatsappNumeroInterno
 
     phone = _linea(db, owner=gente["duenio"][0].id)
@@ -373,5 +387,13 @@ def test_a_preload_skips_internal_numbers(client, db, gente):
     db.commit()
     _, h = gente["config"]
     r = client.post(FAMILIARES.format(phone.id), json={"numeros": [UNO, DOS]}, headers=h)
-    assert r.json() == {"agregados": 1, "ya_estaban": 0, "invalidos": 1, "vinculados": 0}
+    # Owner report 2026-12-11: two company numbers were skipped with only a count; each one now says why.
+    assert r.json() == {
+        "agregados": 1,
+        "ya_estaban": 0,
+        "invalidos": 0,
+        "internos": 1,
+        "vinculados": 0,
+        "rechazados": [{"ultimos4": UNO[-4:], "motivo": "interno"}],
+    }
     assert [f.numero for f in db.query(WhatsappFamiliar).all()] == [DOS]

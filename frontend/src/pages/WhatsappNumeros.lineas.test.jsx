@@ -124,7 +124,20 @@ describe('WhatsappNumeros — Líneas', () => {
   });
 
   it('pre-loading asks first and reports every count, the linked ones included', async () => {
-    api.post.mockResolvedValueOnce({ data: { agregados: 1, ya_estaban: 1, invalidos: 1, vinculados: 1 } });
+    api.post.mockResolvedValueOnce({
+      data: {
+        agregados: 1,
+        ya_estaban: 1,
+        invalidos: 1,
+        internos: 1,
+        vinculados: 1,
+        rechazados: [
+          { ultimos4: 'abc', motivo: 'invalido' },
+          { ultimos4: '0104', motivo: 'interno' },
+          { ultimos4: '0105', motivo: 'vinculado' },
+        ],
+      },
+    });
     const user = await abrirLineas();
     const agus = await tarjeta('Agus');
     await user.type(
@@ -142,9 +155,15 @@ describe('WhatsappNumeros — Líneas', () => {
         numeros: ['11 5555-0101', '+54 9 11 5555-0102', 'abc', '11 5555-0104'],
       }),
     );
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Familiares de Agus: 1 agregado, 1 ya estaba, 1 inválido, 1 vinculado a un cliente (desvinculalo primero y volvé a cargarlo)',
-    );
+    const aviso = await screen.findByRole('status');
+    expect(aviso).toHaveTextContent('Familiares de Agus: 1 agregado, 1 ya estaba, 3 no se cargaron');
+    // Owner report 2026-12-11: two company numbers were skipped with only a count; each rejected number says why.
+    const rechazados = within(aviso).getByRole('list', { name: 'Números que no se cargaron' });
+    expect(within(rechazados).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '•••• abc: no es un número de teléfono',
+      '•••• 0104: es un número interno, no puede ser familiar',
+      '•••• 0105: su chat está vinculado a un cliente (desvinculalo primero y volvé a cargarlo)',
+    ]);
     expect(within(agus).getByRole('textbox', { name: 'Cargar familiares de Agus' })).toHaveValue('');
   });
 
