@@ -204,8 +204,8 @@ def ventas_fuera(db, mcp_user, rol_admin, grant_permiso):
     carga = VentaFueraPdfCarga(
         empresa="EMPRESA DEMO SRL",
         vendedor="VENDEDOR UNO",
-        desde=date(2026, 10, 1),
-        hasta=date(2026, 10, 31),
+        desde=date(2026, 9, 1),
+        hasta=date(2026, 9, 30),
         archivo_detallado="detallada.pdf",
         documentos=1,
         reemplazados=0,
@@ -243,7 +243,8 @@ def ventas_fuera(db, mcp_user, rol_admin, grant_permiso):
         letra="A",
         punto_venta=1,
         numero=100,
-        fecha=date(2026, 10, 15),
+        # A PDF operation counts only before VIVO_DESDE (2026-10-01, incident 11/12 A1).
+        fecha=date(2026, 9, 15),
         condicion_venta="Contado",
         importe=Decimal("2420"),
         saldo=Decimal("0"),
@@ -271,7 +272,7 @@ def ventas_fuera(db, mcp_user, rol_admin, grant_permiso):
 
 
 def test_ventas_por_fuera_returns_everything_the_endpoint_does(mcp_client, ventas_fuera):
-    params = {"desde": "2026-10-01", "hasta": "2026-10-31", "empresa": "EMPRESA DEMO SRL", "page": 1, "page_size": 20}
+    params = {"desde": "2026-09-01", "hasta": "2026-09-30", "empresa": "EMPRESA DEMO SRL", "page": 1, "page_size": 20}
     endpoint, tool = _both(mcp_client, ventas_fuera, "ventas_por_fuera", "/api/ventas-fuera-pdf/operaciones", params)
     assert endpoint and any(isinstance(v, list) and v for op in endpoint for v in op.values()), "seed reaches lines"
     _assert_same(endpoint, tool)

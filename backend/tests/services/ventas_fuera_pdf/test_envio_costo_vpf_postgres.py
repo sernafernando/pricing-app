@@ -6,7 +6,9 @@ Its `precio_costo` holds what the carrier charges us (the TN shipping resolver),
 - `precio_costo` 0 is an UNKNOWN cost, as for any other line: out of Total Gauss and markup, never a cost of 0.
 
 Real Postgres, documents built in code; every code, article and amount is INVENTED.
-"""
+
+Incident 11/12 A1: metrics read a PDF operation only before VIVO_DESDE (2026-10-01), so this world is dated in
+September (`_mundo.doc_pdf` / `reporte_pdf`)."""
 
 from __future__ import annotations
 
@@ -25,24 +27,24 @@ from app.services.ventas_fuera_pdf.carga import cargar
 from app.services.ventas_fuera_pdf.ventas import ENVIOS, VENTAS_FUERA_OFFSETS_SQL, VentasPdf
 from tests.services.sell._schema import throwaway_schema
 from tests.services.ventas_fuera_pdf._mundo import (
-    DESDE,
-    HASTA,
+    DESDE_PDF as DESDE,
+    HASTA_PDF as HASTA,
     STUBS,
     TABLAS,
     TRUNCATE,
     cambio,
     costo_erp,
-    doc,
+    doc_pdf as doc,
     item,
     linea,
     lineas,
     producto,
-    reporte,
+    reporte_pdf as reporte,
 )
 
 pytestmark = pytest.mark.postgres
 
-VENTA = date(2026, 10, 5)
+VENTA = date(2026, 9, 5)
 NB, ENVIO, GASTOS = "7790000000101", "3550", "0460"
 ITEM_NB, ITEM_ENVIO, ITEM_GASTOS = 701, 2953, 460
 # What the carrier charged for each shipment (the resolver's cost, stored in `precio_costo`).
@@ -75,8 +77,8 @@ def documentos(engine: Engine, db: Session) -> None:
         ):
             producto(conn, item_id, codigo, descripcion)
             item(conn, item_id, codigo, descripcion=descripcion, cat_id=CATEGORIA_SERVICIOS)
-        costo_erp(conn, ITEM_NB, "1000", datetime(2026, 10, 1))
-        cambio(conn, date(2026, 10, 4), 1500)
+        costo_erp(conn, ITEM_NB, "1000", datetime(2026, 9, 1))
+        cambio(conn, date(2026, 9, 4), 1500)
     cargar(
         db,
         reporte(

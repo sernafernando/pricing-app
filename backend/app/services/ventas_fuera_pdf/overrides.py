@@ -1,6 +1,7 @@
 """Manual fixes of PDF lines (vpf-operaciones S3, S3e, S4-L2): a product assigned by hand and / or a cost typed in
 ModalEditarCosto, stored apart from the replaceable PDF rows (`ventas_fuera_linea_overrides`, keyed by the document's
-natural key + `renglon`).
+natural key + `renglon` and the origin of its operation: a PDF control operation and the GBP one of a document each
+have their own fixes; `ventas_fuera_gbp.operaciones._llevar_overrides` moves a PDF line's fix to its GBP line).
 
 - Applying a fix writes the line: `item_id` (origin 'manual') and `precio_costo = costo_unitario x cantidad`: the
   cost saved (typed x (1 + the optional %), owner L4) is the line's Precio Costo, and Costo D (x COSTO_D_FACTOR)
@@ -160,15 +161,17 @@ def _producto(
 
 
 def aplicar_en_carga(
-    db: Session, empresa: str, lineas: dict[ClaveDoc, list[VentaFueraOperacionLinea]]
+    db: Session, empresa: str, lineas: dict[ClaveDoc, list[VentaFueraOperacionLinea]], origen: str = "pdf"
 ) -> tuple[int, int]:
     """After a load built its lines (automatic product already set): re-apply the fixes of the loaded documents whose
-    line did not change, flag the others 'revisar'. Fixes of documents the PDF does not hold are left alone. Returns
-    `(aplicados, revisar)`."""
+    line did not change, flag the others 'revisar'. Fixes of documents the load does not hold are left alone, and so
+    are the fixes of the other origin's operation of a document (`origen`: 'pdf' for an upload, 'gbp' for the live
+    load). Returns `(aplicados, revisar)`."""
     if not lineas:
         return 0, 0
     overrides = db.execute(
         select(VentaFueraLineaOverride).where(
+            VentaFueraLineaOverride.origen == origen,
             VentaFueraLineaOverride.empresa == empresa,
             tuple_(
                 VentaFueraLineaOverride.tipo,
@@ -225,6 +228,7 @@ def _linea(db: Session, linea_id: int) -> VentaFueraOperacionLinea:
 def _clave(linea: VentaFueraOperacionLinea) -> dict:
     op: VentaFueraOperacion = linea.operacion
     return {
+        "origen": op.origen,
         "empresa": op.empresa,
         "tipo": op.tipo,
         "letra": op.letra,
@@ -271,7 +275,13 @@ def _auditar_costo(
     costo_manual.auditar(
         db,
         usuario_id=usuario_id,
-        venta={"origen": "linea_pdf", "linea_id": linea.id, **_clave(linea)},
+        # The audit's `origen` names the kind of sale ("linea_pdf"): the format stays as it was; `_clave`'s own
+        # `origen` (the operation's, incident 11/12) is not part of it.
+        venta={
+            "origen": "linea_pdf",
+            "linea_id": linea.id,
+            **{k: v for k, v in _clave(linea).items() if k != "origen"},
+        },
         item_id=linea.item_id,
         antes=antes,
         despues=despues,
@@ -358,6 +368,7 @@ def _recordar(
         tuple(fila)
         for fila in db.execute(
             select(
+                VentaFueraLineaOverride.origen,
                 VentaFueraLineaOverride.empresa,
                 VentaFueraLineaOverride.tipo,
                 VentaFueraLineaOverride.letra,
@@ -368,6 +379,7 @@ def _recordar(
                 VentaFueraLineaOverride.costo_unitario.is_not(None),
                 VentaFueraLineaOverride.estado == APLICADO,
                 tuple_(
+                    VentaFueraLineaOverride.origen,
                     VentaFueraLineaOverride.empresa,
                     VentaFueraLineaOverride.tipo,
                     VentaFueraLineaOverride.letra,

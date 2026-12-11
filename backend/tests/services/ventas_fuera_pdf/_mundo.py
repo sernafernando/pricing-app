@@ -11,6 +11,7 @@ from typing import Optional, Sequence
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
+from app.models.tb_salesman import TBSalesman
 from app.models.auditoria import Auditoria
 from app.models.combo_componente import ComboComponente
 from app.models.costo_si import CostoSiPaso
@@ -65,6 +66,8 @@ TABLAS = [
     SellOutConsumo.__table__,
     # A manual cost writes its audit row (ventas.editar_costo, owner L0212-gbp-14).
     Auditoria.__table__,
+    # The seller a row shows is its GBP salesman's name (incident 11/12 A4, `ventas_fuera_gbp.vendedores`).
+    TBSalesman.__table__,
 ]
 STUBS = [
     "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre VARCHAR(255) NOT NULL)",
@@ -129,6 +132,28 @@ def doc(
 def reporte(*documentos: DocumentoDetallado) -> ReporteDetallado:
     return ReporteDetallado(
         empresa=EMPRESA, vendedor=None, desde=DESDE, hasta=HASTA, documentos=list(documentos), total_impreso=None
+    )
+
+
+# Incident 11/12 A1: metrics read a PDF operation only before `vigencia.VIVO_DESDE` (2026-10-01); from then on GBP
+# is the source and the PDF a control. Tests that pin how PDF operations are read in metrics (list, board, offsets,
+# sell) build their world in September through these.
+DESDE_PDF, HASTA_PDF = date(2026, 9, 1), date(2026, 9, 30)
+FECHA_PDF = date(2026, 9, 5)
+
+
+def doc_pdf(numero: int, lineas: Sequence[LineaDetallada], *, fecha: date = FECHA_PDF, **kwargs) -> DocumentoDetallado:
+    return doc(numero, lineas, fecha=fecha, **kwargs)
+
+
+def reporte_pdf(*documentos: DocumentoDetallado) -> ReporteDetallado:
+    return ReporteDetallado(
+        empresa=EMPRESA,
+        vendedor=None,
+        desde=DESDE_PDF,
+        hasta=HASTA_PDF,
+        documentos=list(documentos),
+        total_impreso=None,
     )
 
 

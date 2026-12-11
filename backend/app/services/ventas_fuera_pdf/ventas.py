@@ -4,6 +4,9 @@ Owner (S18): "sell in / sell out van a aplicar sobre las operaciones que vayamos
 So these engines read ventas por fuera ONLY from the PDF operations (`ventas_fuera_operacion_lineas` of
 `ventas_fuera_operaciones`), never from the GBP sync (`ventas_fuera_ml_metricas`).
 
+Only the operations that count in metrics are sales here (`vigencia.cuenta_en_metricas`: GBP from `VIVO_DESDE` on, PDF
+before it; a PDF operation of later dates is a control, incident 11/12).
+
 `VentasPdf` exposes each line with the columns the engines read from a synced sale table, so
 `sell_in.costing.VENTAS_FACTURADAS` treats it like one under the channel `fuera` (`venta_ref` = the line id; the
 consumptions the GBP sync produced under `fuera` were purged by `20261119_vpf_offsets_sell_pdf`):
@@ -42,6 +45,7 @@ from sqlalchemy.sql.functions import FunctionElement
 
 from app.models.combo_componente import ComboComponente
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea
+from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas, cuenta_en_metricas_sql
 
 CANAL = "fuera"
 # Costo D: 'Precio Costo' x 1.065 (owner, L14: "Costo D (Precio Costo × 1,065)"). The ONE backend constant
@@ -185,7 +189,12 @@ _ventas = (
         costo_d_linea(_linea.c.item_id, _linea.c.precio_costo).label("costo_total"),
     )
     .select_from(_linea.join(_operacion, _operacion.c.id == _linea.c.operacion_id))
-    .where(_linea.c.item_id.isnot(None), not_(combo_desglosado(_linea)))
+    .where(
+        _linea.c.item_id.isnot(None),
+        not_(combo_desglosado(_linea)),
+        # GBP from VIVO_DESDE on, PDF before: a PDF control operation is never a sale twice (incident 11/12).
+        cuenta_en_metricas(_operacion.c.origen, _operacion.c.fecha),
+    )
     .subquery("ventas_pdf")
 )
 
@@ -228,6 +237,7 @@ VENTAS_FUERA_OFFSETS_SQL = f"""(
     JOIN ventas_fuera_operaciones o ON o.id = l.operacion_id
     JOIN productos_erp p ON p.item_id = l.item_id
     WHERE NOT {COMBO_DESGLOSADO_SQL}
+      AND {cuenta_en_metricas_sql("o")}
 )"""
 
 

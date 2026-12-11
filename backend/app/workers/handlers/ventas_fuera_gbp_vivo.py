@@ -8,9 +8,10 @@ transaction: readers never see a half-written document. Older dates are loaded b
 its date.
 
 Gated by `VENTAS_FUERA_GBP_VIVO_ENABLED`, born OFF: the owner turns it on after the backfill `--aplicar` (which
-refuses to run while it is on), and turns it off to roll the backfill back. Belt and braces: even on, a run takes over
-(deletes) a PDF operation only after a completed `--aplicar` (`operaciones.tomar_pdf_habilitado`); before that the
-documents a PDF operation holds are left out as EN_PDF.
+refuses to run while it is on), and turns it off to roll the backfill back. A run never deletes a PDF operation: it
+stays as a control and metrics count the GBP one (`vigencia.cuenta_en_metricas`, incident 11/12). It carries the manual
+fixes of PDF lines to their GBP lines only after a completed `--aplicar` (`operaciones.tomar_pdf_habilitado`), whose
+backup `--restaurar` puts back.
 """
 
 from __future__ import annotations
@@ -63,7 +64,9 @@ class VentasFueraGbpVivoHandler:
             "actualizadas": resultado.actualizadas,
             "quitadas": resultado.quitadas,
             "excluidos": len(plan.excluidos),
-            "en_pdf": sum(d.estado == operaciones.EN_PDF for d in plan.documentos),
+            "en_otro_canal": len(plan.en_otro_canal),
+            "overrides_llevados": resultado.overrides_llevados,
+            "overrides_sin_llevar": len(resultado.overrides_sin_llevar),
             "posibles_dobles": len(plan.posibles_dobles),
         }
         if resultado.creadas or resultado.actualizadas or resultado.quitadas:
