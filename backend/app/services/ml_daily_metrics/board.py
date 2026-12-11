@@ -575,7 +575,7 @@ class ConSo:
     cell (owner: "en las filas que no aplica estaría bueno que directamente esté vacío así no hace ruido"). `sell_out`
     sums the KNOWN sell out only: `sell_out_pendientes` lines have a USD sell out without its rate yet (never read as
     0) and `sell_out_estimados` lines one whose campaign rate is still an estimate. `m_sell_out` keeps only the lines
-    inside the markup population, None with "Costos TP" ON (the markup's cost basis is then the TP cost).
+    inside the markup population; with "Costos TP" ON a TP operation's population is its TP one (TP cost known).
 
     No sell in (Costo SI T5 PR B, owner L24: "no podemos descontarselo dos veces"): costo SI already holds it."""
 
@@ -621,7 +621,8 @@ class Row:
     path: List[str] = field(default_factory=list)
     units: int = 0
     gross: Decimal = Decimal("0")
-    # `tg`: every known Total Gauss (what "Total Gauss" shows). `mtg`/`costo`:
+    # `tg`: every known Total Gauss (what "Total Gauss" shows; with "Costos TP" ON a TP operation counts its known
+    # Total TP instead, 0 without a TP cost). `mtg`/`costo`:
     # the markup's numerator/denominator (per-group all-or-nothing).
     tg: Decimal = Decimal("0")
     mtg: Decimal = Decimal("0")
@@ -2392,7 +2393,7 @@ class Board:
         times the factor. A group without any row on the board is absent.
 
         Keys: `rows` (how many rows added), `units_7d`, `units_30d`, `gross`, `tg`, `mtg`, `costo`, the
-        `ConSo` sell out fields (None without `sell_in_out`; `m_sell_out` None with "Costos TP"), `last_sale_at`
+        `ConSo` sell out fields (None without `sell_in_out`), `last_sale_at`
         (the latest), `ageing_sold` (the least ageing of the rows that sold) and `ageing_unsold` (the most of the
         ones that never did, never below 0)."""
         if not members:
@@ -2779,8 +2780,8 @@ class Board:
         return dict(total_tp=_nullable_cents(r["tg_tp"]), tp_incompletos=int(r["tp_incompletos"] or 0))
 
     def _sell_of(self, r: Any, remanente: Optional[Remanente] = None) -> Dict[str, Any]:
-        """The `Row`/`Kpis` sell out fields of a summed row: none with `sell_in_out` OFF, and no markup
-        population with "Costos TP" ON (see `ConSo`). `remanente` (the KPIs only, `remanente`): added to the
+        """The `Row`/`Kpis` sell out fields of a summed row: none with `sell_in_out` OFF; with "Costos TP" ON the
+        markup population of a TP operation is its TP one (see `ConSo`). `remanente` (the KPIs only, `remanente`): added to the
         sell out and its pending / estimated counts, never to the markup population (it has no sold line, so no
         cost); `sell_out_remanente` says how much of the sell out it is."""
         if not self.sell:
