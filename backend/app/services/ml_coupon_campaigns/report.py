@@ -12,6 +12,10 @@ refunded order is left out of "Según nuestras ventas" and counted apart (`refun
 be reconciled with ML; a partial refund keeps the order and counts the coupon net of the refunded share. ML's figures
 always cover the campaign's whole life: `range_cuts_campaign` says when the range leaves part of it out. The range's
 lines that wait for a pick (`ambiguous`) or have no campaign (`none`) are listed apart with their candidates.
+
+Each campaign also carries its `aportes` (ml-coupon-campaigns S3): what its live coupon contributions cover of its
+attributed cost over its life, on the Ads aportes rule (`contributions.coupon_aportes`), and `net_amount`, the cost
+they leave. `attributed_daily` is that cost per campaign and sale day, the spend coupon contributions apply to.
 """
 
 from __future__ import annotations
@@ -64,6 +68,8 @@ class CampaignRow:
     refunded_orders: int
     refunded_amount: Decimal
     range_cuts_campaign: bool  # ML's figures cover the campaign's whole life, beyond the range
+    aportes: Decimal = Decimal("0")  # income: what the campaign's coupon contributions cover of `our_amount`
+    net_amount: Decimal = Decimal("0")  # our_amount - aportes
 
 
 @dataclass(frozen=True)
@@ -176,6 +182,11 @@ def _sales(
     return out
 
 
+def _net(line: CouponLine, sale: Sale) -> Decimal:
+    """The line's seller-funded coupon net of the sale's partially refunded share."""
+    return (line.amount_seller * sale.net_share).quantize(Decimal("0.01"))
+
+
 def _lines(
     db: Session, lo: Optional[datetime], hi: Optional[datetime], order_ids: Optional[set[int]] = None
 ) -> tuple[list[CouponLine], dict[int, Sale]]:
@@ -236,6 +247,50 @@ def _cuts(rule: CampaignRule, start: datetime, end: datetime) -> bool:
     return rule.start is None or rule.finish is None or rule.start < start or rule.finish >= end
 
 
+def attributed_daily(
+    db: Session, campaign_ids: set[int], start_day: Optional[date], end_day: Optional[date]
+) -> dict[tuple[int, date], Decimal]:
+    """The seller-funded coupon cost attributed to each of `campaign_ids` per Buenos Aires sale day of
+    `[start_day, end_day]` (None: unbounded), by the one attribution rule over every stored campaign and the current
+    manual picks. ML-funded lines, lines with no campaign (waiting for a pick, "Sin asignar") and fully refunded
+    sales are absent; a partial refund counts the coupon net, as `campaigns_report` counts it."""
+    if not campaign_ids:
+        return {}
+    lo = None if start_day is None else _day_start(start_day)
+    hi = None if end_day is None or end_day == date.max else _day_start(end_day + timedelta(days=1))
+    lines, sales = _lines(db, lo, hi)
+    by_key = {line.key: line for line in lines}
+    rules = [_rule(c) for c in db.query(MlCouponCampaign).all()]
+    daily: dict[tuple[int, date], Decimal] = {}
+    for key, a in attribute(lines, rules, current_picks(db, {line.order_id for line in lines})).items():
+        if a.campaign_id not in campaign_ids:
+            continue
+        line = by_key[key]
+        sale = sales[line.order_id]
+        if sale.refunded:
+            continue
+        day = line.sold_at.astimezone(BUSINESS_TZ).date()
+        daily[(a.campaign_id, day)] = daily.get((a.campaign_id, day), Decimal("0")) + _net(line, sale)
+    return daily
+
+
+def _day_start(day: date) -> Optional[datetime]:
+    """A Buenos Aires day's first instant in UTC; None (unbounded) when it falls outside what datetime holds."""
+    try:
+        return datetime.combine(day, time.min, tzinfo=BUSINESS_TZ).astimezone(timezone.utc)
+    except OverflowError:
+        return None
+
+
+def _life(c: MlCouponCampaign) -> tuple[date, date]:
+    """The campaign's life in Buenos Aires days; an open bound reaches every day."""
+    start, finish = _utc(c.start_date), _utc(c.finish_date)
+    return (
+        date.min if start is None else start.astimezone(BUSINESS_TZ).date(),
+        date.max if finish is None else finish.astimezone(BUSINESS_TZ).date(),
+    )
+
+
 def _consumed(c: MlCouponCampaign) -> Optional[Decimal]:
     if c.budget is None or c.remaining_budget is None:
         return None
@@ -281,8 +336,7 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
             continue
         if a.campaign_id is not None:
             orders.setdefault(a.campaign_id, set()).add(line.order_id)
-            net = (line.amount_seller * sale.net_share).quantize(Decimal("0.01"))
-            amounts[a.campaign_id] = amounts.get(a.campaign_id, Decimal("0")) + net
+            amounts[a.campaign_id] = amounts.get(a.campaign_id, Decimal("0")) + _net(line, sale)
             continue
         if not in_range:
             continue
@@ -304,11 +358,18 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
     got.sin_asignar_orders = len(sin_asignar)
     got.devueltas_orders = len(devueltas)
 
+    # Imported here: contributions reads this module's `attributed_daily`.
+    from app.services.ml_ads.contributions import coupon_aportes
+
+    # The aportes cover the cost the row counts: the campaign's life cut to the window `our_amount` was read over.
+    first, last = lo.astimezone(BUSINESS_TZ).date(), (hi - timedelta(microseconds=1)).astimezone(BUSINESS_TZ).date()
+    aportes = coupon_aportes(db, {int(c.campaign_id): (max(_life(c)[0], first), min(_life(c)[1], last)) for c in shown})
     for c in shown:
         number = int(c.campaign_id)
         consumed = _consumed(c)
         ours = len(orders.get(number, set()))
         amount = amounts.get(number, Decimal("0"))
+        covered = aportes.get(number, Decimal("0"))
         got.campaigns.append(
             CampaignRow(
                 campaign_id=number,
@@ -329,6 +390,8 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
                 refunded_orders=len(refunded_orders.get(number, set())),
                 refunded_amount=refunded_amounts.get(number, Decimal("0")),
                 range_cuts_campaign=_cuts(rules[number], start, end),
+                aportes=covered,
+                net_amount=amount - covered,
             )
         )
     return got

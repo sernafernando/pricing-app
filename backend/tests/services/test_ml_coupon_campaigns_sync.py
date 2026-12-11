@@ -9,6 +9,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import pytest
+
 from app.models.ml_coupon_campaign import MlCouponCampaign
 from app.services.ml_coupon_campaigns import sync
 from app.services.ml_publications.ml_http import OUTCOME_NO_TOKEN, MlResponse
@@ -161,3 +163,40 @@ def test_every_call_carries_the_deadline_and_the_stop_check(db) -> None:
 
     sync.run(db, Recording(ml_answers()), seller_id=SELLER, now=lambda: NOW, deadline=LATER, should_stop=stop)
     assert seen and all(d == LATER and s is stop for d, s in seen)
+
+
+# ---- verify-2628b regressions ------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"budget": None, "remaining_budget": None, "used_coupons": None},  # null figures
+        {"budget": "abc"},  # malformed: not a number
+        {"budget": True, "used_coupons": "5"},  # neither a number
+        {"remaining_budget": "NaN"},
+        [{"budget": 1}],  # a list, not a detail
+    ],
+)
+def test_a_detail_without_numeric_figures_is_a_failure_and_keeps_everything(db, body: Any) -> None:
+    sync.run(db, FakeClient(ml_answers()), seller_id=SELLER, now=lambda: NOW)
+    result = sync.run(
+        db, FakeClient(ml_answers(**{"C-MLA1996291": response(200, body)})), seller_id=SELLER, now=lambda: LATER
+    )
+
+    kept = campaigns(db)["C-MLA1996291"]
+    assert (kept.budget, kept.remaining_budget, kept.used_coupons) == (Decimal("2500000"), Decimal("2428941"), 5)
+    assert kept.synced_at.replace(tzinfo=timezone.utc) == NOW
+    assert result.failed == 1
+
+
+def test_an_omitted_or_malformed_figure_keeps_its_last_value_next_to_a_good_one(db) -> None:
+    sync.run(db, FakeClient(ml_answers()), seller_id=SELLER, now=lambda: NOW)
+    body = {k: v for k, v in fixture("C-MLA1996291").items() if k not in ("budget", "used_coupons")}
+    body["remaining_budget"] = 2400000
+    body["used_coupons"] = "abc"
+    result = sync.run(
+        db, FakeClient(ml_answers(**{"C-MLA1996291": response(200, body)})), seller_id=SELLER, now=lambda: LATER
+    )
+
+    kept = campaigns(db)["C-MLA1996291"]
+    assert (kept.budget, kept.remaining_budget, kept.used_coupons) == (Decimal("2500000"), Decimal("2400000"), 5)
+    assert result.failed == 0
