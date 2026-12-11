@@ -23,8 +23,9 @@ writes are the brand contributions the team loads and the manual pick of a coupo
 - `GET /ml-ads/cupones/campanias`: each stored seller coupon campaign live in `[desde, hasta]` (ml-coupon-campaigns
   S1): ML's used coupons and consumed budget next to the seller-funded lines attributed to it, the difference, and the
   range's lines waiting for a manual pick or with no campaign. Sales count as in `GET /ml-ads/cupones` (relevant
-  payment statuses, dated by approval); fully refunded ones come apart (`refunded_*`, `devueltas_orders`). `POST /ml-ads/cupones/asignaciones` records a manual
-  pick (S8) and also needs `ml_metricas.gestionar_aportes_ads`; it writes only `ml_coupon_assignments`.
+  payment statuses, dated by approval); fully refunded ones come apart (`refunded_*`, `devueltas_orders`).
+  `POST /ml-ads/cupones/asignaciones` records a manual pick (S8) and also needs `ml_metricas.gestionar_aportes_ads`;
+  it writes only `ml_coupon_assignments`.
 - `GET /ml-ads/campaigns`: every catalogued Product Ads campaign with its Product Ads brand contributions, its cost in
   the range (ml-ads-brand-contribution S8) and what those contributions cover of it (ml-ads-contribution-redesign S6).
   `GET /ml-ads/contributions/preview` answers what a contribution would cover, taking the create body as its query.
@@ -517,8 +518,8 @@ def _opt_money(value: Optional[Decimal]) -> Optional[float]:
 
 @router.get("/cupones/campanias", response_model=CouponCampaignsOut)
 def get_coupon_campaigns(
-    desde: date = Query(..., description="Sale day from (Buenos Aires, order creation)"),
-    hasta: date = Query(..., description="Sale day to (Buenos Aires, order creation)"),
+    desde: date = Query(..., description="Sale day from (accreditation)"),
+    hasta: date = Query(..., description="Sale day to (accreditation)"),
     db: Session = Depends(get_db),
 ) -> CouponCampaignsOut:
     """Each stored seller coupon campaign live in the range: ML's used coupons and consumed budget (as the worker last

@@ -22,7 +22,7 @@ from decimal import Decimal
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import case, func
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
@@ -154,6 +154,15 @@ def _sales(
     )
     if order_ids is not None:
         q = q.filter(MlPaymentOps.order_id.in_(order_ids))
+    if lo is not None or hi is not None:
+        # Bound the scan first (an index on `date_approved`), as `cupones.py` does; the HAVING then keeps the rule of
+        # the newest approval.
+        approved = select(MlPaymentOps.order_id).where(
+            MlPaymentOps.status.in_(sorted(RELEVANT_PAYMENT_STATUSES)),
+            *([MlPaymentOps.date_approved >= lo] if lo is not None else []),
+            *([MlPaymentOps.date_approved < hi] if hi is not None else []),
+        )
+        q = q.filter(MlPaymentOps.order_id.in_(approved))
     if lo is not None:
         q = q.having(approved_at >= lo)
     if hi is not None:
