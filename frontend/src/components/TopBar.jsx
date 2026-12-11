@@ -11,6 +11,7 @@ import MejoresOfertasBadge from './MejoresOfertasBadge';
 import MejoresOfertasPmsBadge from './MejoresOfertasPmsBadge';
 import TicketBadge from './TicketBadge';
 import BirthdayBadge from './BirthdayBadge';
+import CalendarBadge from './CalendarBadge';
 import { useWeather } from '../hooks/useWeather';
 import { usePermisos } from '../contexts/PermisosContext';
 import api from '../services/api';
@@ -209,6 +210,7 @@ export default function TopBar({ sidebarExpanded = true, sidebarHidden = false, 
         <FreeShippingBadge />
         <MejoresOfertasBadge />
         <MejoresOfertasPmsBadge />
+        <CalendarBadge />
         <NotificationBell />
         
         <div 
