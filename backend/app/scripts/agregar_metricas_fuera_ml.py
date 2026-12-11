@@ -109,11 +109,13 @@ def obtener_lineas_fuera_ml(
     to_date,
     transacciones: Optional[list[int]] = None,
     df_ids: Optional[list[int]] = None,
+    incluir_envios: bool = False,
 ) -> list:
     """The eligible GBP lines of por fuera documents (every filter of the metrics: df, sd, customer, salesperson,
     excluded items, "envío" lines), one per `it_transaction` (the JOINs may fan out), each with its own amounts and
     costo SI. `transacciones`: only these GBP transactions (`ct_transaction`). `df_ids`: the series to read
-    (default `DF_PERMITIDOS`; the live loader adds the ML series, `ventas_fuera_gbp.canales`).
+    (default `DF_PERMITIDOS`; the live loader adds the ML series, `ventas_fuera_gbp.canales`). `incluir_envios`: keep
+    the "envío" lines (the live loader: owner 11/12, shipping counts as venta por fuera); the metrics leave them out.
     """
     vendedores_excluidos_str = get_vendedores_excluidos_str(db)
     vendedores_excluidos = [int(x) for x in vendedores_excluidos_str.split(",")]
@@ -209,14 +211,14 @@ def obtener_lineas_fuera_ml(
         AND tct.sm_id != ALL(:vendedores_excluidos)
         AND tit.it_qty <> 0
         AND tct.sd_id = ANY(:sd_ids)
-        -- Excluir items "Envio" (lógica igual a query original)
-        AND NOT (
+        -- Excluir items "Envio" (lógica igual a query original), salvo incluir_envios
+        AND (:incluir_envios OR NOT (
             CASE
                 WHEN tit.item_id IS NULL AND tit.it_item_id_origin IS NULL
                 THEN COALESCE(titd.itm_desc, '')
                 ELSE COALESCE(ti.item_desc, '')
             END ILIKE '%envio%'
-        )
+        ))
     ORDER BY tct.ct_date, tit.it_transaction
     """)
 
@@ -231,6 +233,7 @@ def obtener_lineas_fuera_ml(
             "vendedores_excluidos": vendedores_excluidos,
             "sd_ids": SD_TODOS,
             "cts": transacciones or [],
+            "incluir_envios": incluir_envios,
         },
     )
 
