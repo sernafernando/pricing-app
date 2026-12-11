@@ -141,3 +141,27 @@ def test_downgrade_drops_the_table_and_the_channel(engine):
     with engine.connect() as conn:
         assert conn.execute(text("SELECT to_regclass('ml_coupon_campaigns')")).scalar() is None
     _rejects(engine, CONTRIBUTION, cid=5, channel="coupon")
+
+
+PICK = (
+    "INSERT INTO ml_coupon_assignments (order_id, detail_index, item_index, campaign_id, assigned_by_id) "
+    "VALUES (:oid, 0, 0, :cid, 7)"
+)
+
+
+def test_manual_picks_are_kept_one_row_per_pick_as_their_audit_trail(engine):
+    """Every pick is a new row (who and when); the newest one of a line is the current one."""
+    _run(engine, PICK, oid=2000001, cid=1996251)
+    _run(engine, PICK, oid=2000001, cid=None)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT campaign_id, assigned_by_id, assigned_at IS NOT NULL FROM ml_coupon_assignments ORDER BY id")
+        ).all()
+    assert rows == [(1996251, 7, True), (None, 7, True)]
+
+
+def test_downgrade_drops_the_picks(engine):
+    _run(engine, PICK, oid=2000001, cid=1996251)
+    _step(engine, "downgrade")
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT to_regclass('ml_coupon_assignments')")).scalar() is None

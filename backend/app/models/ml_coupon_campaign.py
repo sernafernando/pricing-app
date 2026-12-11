@@ -7,7 +7,7 @@ returns keeps the figures of its last sync (`synced_at`). `budget - remaining_bu
 
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Column, DateTime, Integer, Numeric, String
+from sqlalchemy import BigInteger, Column, DateTime, Index, Integer, Numeric, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import func
 
@@ -34,3 +34,20 @@ class MlCouponCampaign(Base):
     body = Column(JSONB, nullable=True)
     first_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     synced_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class MlCouponAssignment(Base):
+    """A manual pick of the campaign of one seller-funded coupon line (owner S8): one row per pick, never updated, so
+    the table is its audit trail. The newest row of `(order_id, detail_index, item_index)` is the current pick; a NULL
+    `campaign_id` puts the line back to "Sin asignar"."""
+
+    __tablename__ = "ml_coupon_assignments"
+    __table_args__ = (Index("ix_ml_coupon_assignments_line", "order_id", "detail_index", "item_index", "id"),)
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    order_id = Column(BigInteger, nullable=False)
+    detail_index = Column(Integer, nullable=False)
+    item_index = Column(Integer, nullable=False)
+    campaign_id = Column(BigInteger, nullable=True)
+    assigned_by_id = Column(Integer, nullable=False)
+    assigned_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

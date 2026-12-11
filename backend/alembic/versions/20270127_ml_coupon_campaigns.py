@@ -6,6 +6,10 @@ contributions' `channel` check gains `coupon`, so a coupon campaign takes its ap
 = the seller). A new table and a wider check: no existing data changes. The downgrade deletes the `coupon`
 contributions before narrowing the check back (they cannot exist without it).
 
+`ml_coupon_assignments` (owner S8) keeps the manual picks of a coupon line's campaign, one row per pick (who and
+when, never updated), so the table is its own audit trail; the newest row of a line is the current pick (a NULL
+`campaign_id` puts it back to "Sin asignar").
+
 Revision ID: 20270127_ml_coupon_campaigns
 Revises: 20270126_costo_d_constante (Costo D, which merges after VFG)
 """
@@ -24,6 +28,7 @@ depends_on: Union[str, Sequence[str], None] = None
 TABLE = "ml_coupon_campaigns"
 CONTRIBUTIONS = "ml_ads_campaign_contributions"
 CHANNEL_CHECK = "ck_ml_ads_campaign_contributions_channel"
+ASSIGNMENTS = "ml_coupon_assignments"
 
 
 def upgrade() -> None:
@@ -48,6 +53,17 @@ def upgrade() -> None:
         sa.Column("synced_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("ml_id", name="uq_ml_coupon_campaigns_ml_id"),
     )
+    op.create_table(
+        ASSIGNMENTS,
+        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        sa.Column("order_id", sa.BigInteger(), nullable=False),
+        sa.Column("detail_index", sa.Integer(), nullable=False),
+        sa.Column("item_index", sa.Integer(), nullable=False),
+        sa.Column("campaign_id", sa.BigInteger(), nullable=True),
+        sa.Column("assigned_by_id", sa.Integer(), nullable=False),
+        sa.Column("assigned_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+    )
+    op.create_index("ix_ml_coupon_assignments_line", ASSIGNMENTS, ["order_id", "detail_index", "item_index", "id"])
     op.drop_constraint(CHANNEL_CHECK, CONTRIBUTIONS, type_="check")
     op.create_check_constraint(CHANNEL_CHECK, CONTRIBUTIONS, "channel IN ('product_ads', 'display', 'coupon')")
 
@@ -56,4 +72,5 @@ def downgrade() -> None:
     op.execute(f"DELETE FROM {CONTRIBUTIONS} WHERE channel = 'coupon'")
     op.drop_constraint(CHANNEL_CHECK, CONTRIBUTIONS, type_="check")
     op.create_check_constraint(CHANNEL_CHECK, CONTRIBUTIONS, "channel IN ('product_ads', 'display')")
+    op.drop_table(ASSIGNMENTS)
     op.drop_table(TABLE)
