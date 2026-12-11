@@ -135,6 +135,27 @@
   border-color: #3b82f6;
 }
 
+.form-error {
+  margin-top: 1rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--tone-danger-border);
+  border-radius: 6px;
+  background: var(--tone-danger-bg);
+  color: var(--tone-danger-fg);
+}
+
+.form-aviso {
+  margin: 0.5rem 0;
+  color: var(--text-secondary);
+}
+
+.posteriores-pregunta {
+  margin-top: 1rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

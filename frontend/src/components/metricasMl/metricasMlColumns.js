@@ -78,7 +78,6 @@ export function buildBoardColumns({
   adsOn = false,
   tpOn = false,
   tpSolo = false,
-  costosTp = false,
   canal = 'ml',
   costo = 'costo_d',
   // Por fuera: whether its Facturado shows the Venta with VAT (metricas-fuera-iva; default without).
@@ -139,14 +138,8 @@ export function buildBoardColumns({
           { id: 'costo_si', group: 'sellin', header: 'Costo SI unit.', title: COSTO_SI_HINT, sortable: false },
           { id: 'sell_out', group: 'sellin', header: 'Sell out' },
           { id: 'total_gauss_sell', group: 'sellin', header: 'Total c/ SO' },
-          // No such markup with "Costos TP" (it is over the Gauss cost): shown empty, never a sort -- from the
-          // toggle's click (`costosTp`), not once the TP board answers (`tpOn`).
-          {
-            id: 'markup_sell',
-            group: 'sellin',
-            header: 'Markup c/ SO',
-            ...(tpOn || costosTp ? { sortable: false } : {}),
-          },
+          // With "Costos TP" it is over the TP cost on TP operations, like the markup (owner 2026-12-11).
+          { id: 'markup_sell', group: 'sellin', header: 'Markup c/ SO' },
         ]),
   ];
   if (canSeeMargin && margenCompleto) return columns;

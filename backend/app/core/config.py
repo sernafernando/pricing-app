@@ -155,6 +155,8 @@ class Settings(BaseSettings):
     # The Pricing SYSTEM operator in Odoo (owner L-cumple Q1: "una clave de operador de sistema, como también va a tener
     # ml la suya y tienda nube la propia"): its res.users id and its own API key, only for system integrations (today
     # the birthday events). Never printed or logged. Unset: those integrations are off.
+    # INVARIANT: this Odoo user organizes ONLY the birthday events. Personal calendars hide every event it organizes
+    # (`calendario.dominio_eventos`) and the birthday sync deletes its tagged events, so never use it for anything else.
     ODOO_SISTEMA_UID: Optional[int] = None
     ODOO_SISTEMA_KEY: Optional[str] = None
 

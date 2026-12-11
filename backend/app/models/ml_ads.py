@@ -254,7 +254,7 @@ class MlAdsCampaignDay(Base):
 
 CONTRIBUTION_KINDS = ("percentage", "fixed_amount")
 CONTRIBUTION_SETTLEMENTS = ("full", "refund_difference")
-CONTRIBUTION_CHANNELS = ("product_ads", "display")
+CONTRIBUTION_CHANNELS = ("product_ads", "display", "coupon")
 
 
 class MlAdsCampaignContribution(Base):
@@ -264,6 +264,8 @@ class MlAdsCampaignContribution(Base):
     `ml_ads_campaigns`, applied to its item rows) or `display` (a campaign of `ml_ads_display_campaigns`, applied to
     its day rows). A Display contribution with `campaign_id` NULL covers the whole Display account of its advertiser;
     only Display may leave it NULL.
+    `coupon` (ml-coupon-campaigns S3) is a seller coupon campaign of `ml_coupon_campaigns`: `campaign_id` is the number
+    of its `C-MLA…` id and `advertiser_id` the seller; it covers the seller-funded coupon cost of that campaign's sales.
 
     Loaded by hand (S2). `percentage` covers that share of each day's cost; `fixed_amount` is money spread over the
     range's days by each day's cost (S5, S6: applied by the Board, not stored here). A fixed amount's `settlement` says

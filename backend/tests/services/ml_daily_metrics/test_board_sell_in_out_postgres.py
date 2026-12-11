@@ -262,20 +262,19 @@ class TestBoardSellInOut:
         # 60 of Total Gauss plus 9 of sell out; the stored $5 sell in of 31 is not read.
         assert tp.total_gauss_sell == _d("69.00")
 
-    def test_costos_tp_leaves_the_markup_sell_unknown(self, catalog) -> None:
+    def test_costos_tp_keeps_a_gauss_store_markup_sell(self, catalog) -> None:
         f = dataclasses.replace(ON, costos_tp=True, tp_store_ids=TP_STORES)
-        row = _rows(catalog, f)["31"]
+        row, off = _rows(catalog, f)["31"], _rows(catalog, ON)["31"]
 
-        # Total Gauss never changes with "Costos TP"; the markup's cost basis does, so no mixed markup.
+        # 31 sells only in the Gauss store: "Costos TP" leaves its figures, the markup c/ SO included (owner
+        # 2026-12-11: the markup c/ SO is there with the toggle on; TP operations take the TP cost).
         assert row.total_gauss_sell == _d("25.00")
-        assert row.markup_sell is None
+        assert row.markup_sell is not None and row.markup_sell == off.markup_sell
 
-    def test_costos_tp_refuses_the_markup_sell_sort(self, catalog) -> None:
+    def test_costos_tp_sorts_by_the_markup_sell(self, catalog) -> None:
         f = dataclasses.replace(ON, costos_tp=True, tp_store_ids=TP_STORES, sort="markup_sell")
 
-        # The router answers 422 first; never a silent fallback to another order.
-        with pytest.raises(ValueError, match="markup_sell"):
-            _rows(catalog, f)
+        assert "31" in _rows(catalog, f)
 
     def test_sums_by_carries_no_sell_in(self, catalog) -> None:
         with board.Board(catalog, dataclasses.replace(ON, group_by="publication"), scope_pairs=None) as b:
@@ -551,13 +550,13 @@ class TestConSo:
         # 60 of Total Gauss plus 9 of sell out; the $5 sell in of 31 is not read.
         assert nodes["TP-LINK"].total_gauss_so == _d("69.00")
 
-    def test_costos_tp_leaves_the_markup_c_so_unknown(self, catalog) -> None:
+    def test_costos_tp_keeps_a_gauss_store_markup_c_so(self, catalog) -> None:
         f = dataclasses.replace(ON, costos_tp=True, tp_store_ids=TP_STORES)
-        row = _rows(catalog, f)["31"]
+        row, off = _rows(catalog, f)["31"], _rows(catalog, ON)["31"]
 
         assert row.total_gauss_so == _d("25.00")
-        assert row.markup_so is None
-        assert sell_in_out_of(row).markup_pct is None
+        assert row.markup_so is not None and row.markup_so == off.markup_so
+        assert sell_in_out_of(row).markup_pct == sell_in_out_of(off).markup_pct
 
 
 def test_the_sell_out_is_never_taken_off_the_cost() -> None:

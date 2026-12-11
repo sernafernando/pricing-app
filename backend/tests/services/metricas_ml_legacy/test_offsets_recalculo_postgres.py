@@ -42,8 +42,8 @@ def engine() -> Iterator[Engine]:
 
 @pytest.fixture(autouse=True)
 def _clean(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    for modulo in (_consumo_grupos, recalcular_consumo_grupos):
-        monkeypatch.setattr(modulo, "VENTAS_FUERA_OFFSETS_SQL", SIN_VENTAS_FUERA)
+    # the one group rebuild (the endpoint, the script and the Costo D drain) is the script's `recalcular_grupo`
+    monkeypatch.setattr(recalcular_consumo_grupos, "VENTAS_FUERA_OFFSETS_SQL", SIN_VENTAS_FUERA)
     for modulo in (_consumo_grupos, _consumo_individual):
         monkeypatch.setattr(modulo, "verificar_permiso", lambda *_: True)
     yield

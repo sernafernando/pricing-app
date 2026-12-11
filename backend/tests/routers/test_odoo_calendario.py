@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.security import create_access_token, get_password_hash
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.services.odoo import rpc
-from app.services.odoo.credenciales import PERMISO_USAR, guardar_credencial
+from app.services.odoo.credenciales import PERMISO_USAR, guardar_credencial, revocar_credencial
 from app.services.odoo.rpc import OdooRpc
 
 KEY_A = "odookey-AAAA-0123456789abcdef0123456789abcdef"
@@ -1100,3 +1100,42 @@ class TestResponder:
     def test_only_accepted_declined_or_tentative(self, client, yo, odoo: FakeOdoo, cuerpo: dict) -> None:
         assert _llamar(client, "PATCH", yo, "/eventos/7/respuesta", json=cuerpo).status_code == 422
         assert odoo.llamadas == []
+
+
+class TestPersonas:
+    """`GET /personas`: who the attendee and team pickers offer. The frontend called a route that did not exist
+    (`/odoo/personas`, 404), so the pickers were empty and nobody could be invited."""
+
+    def test_only_other_active_users_with_a_live_twin_by_name_without_keys_or_emails(
+        self, client, db, yo, colega, rol_ventas, odoo: FakeOdoo
+    ) -> None:
+        berta = _usuario(db, rol_ventas, "berta")
+        guardar_credencial(db, berta.id, 43, KEY_B, VENCE, odoo_partner_id=143)
+        sin_partner = _usuario(db, rol_ventas, "sinpartner")
+        guardar_credencial(db, sin_partner.id, 44, KEY_B, VENCE)
+        revocado = _usuario(db, rol_ventas, "revocado")
+        guardar_credencial(db, revocado.id, 45, KEY_B, VENCE, odoo_partner_id=145)
+        revocar_credencial(db, revocado.id)
+        inactivo = _usuario(db, rol_ventas, "inactivo")
+        guardar_credencial(db, inactivo.id, 46, KEY_B, VENCE, odoo_partner_id=146)
+        inactivo.activo = False
+        _usuario(db, rol_ventas, "singemelo")
+        db.commit()
+
+        respuesta = _llamar(client, "GET", yo, "/personas")
+
+        assert respuesta.status_code == 200
+        assert respuesta.json() == [
+            {"usuario_id": berta.id, "nombre": "berta"},
+            {"usuario_id": colega.id, "nombre": "colega"},
+        ]
+        assert odoo.llamadas == []
+
+    def test_403_without_the_permission(self, client, db, active_user, colega, odoo: FakeOdoo) -> None:
+        guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+        db.commit()
+
+        respuesta = _llamar(client, "GET", active_user, "/personas")
+
+        assert respuesta.status_code == 403
+        assert PERMISO_USAR in respuesta.text

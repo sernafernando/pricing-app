@@ -130,6 +130,7 @@ def __getattr__(name: str) -> List[JobHandler]:
             from app.workers.handlers.ml_ads import ads
             from app.workers.handlers.ml_billing import billing
             from app.workers.handlers.ml_order_discounts import discounts
+            from app.workers.handlers.ml_coupon_campaigns import coupon_campaigns
             from app.workers.handlers.catalog_competition_refresh import catalog_competition_refresh
             from app.workers.handlers.ml_hay_mejores import boundaries as hay_mejores_boundaries
             from app.workers.handlers.ml_promo_refresh import promo_refresh
@@ -166,6 +167,8 @@ def __getattr__(name: str) -> List[JobHandler]:
                 billing,
                 # ml-ads-cupones-display T3a: per-sale discounts (coupons) of the sales paid with one.
                 discounts,
+                # ml-coupon-campaigns S2: hourly copy of ML's seller coupon campaigns for the Cupones tab.
+                coupon_campaigns,
                 # Gestión Full Target: Sat–Sun drip of INBOUND_RECEPTION snapshots.
                 gestion_full_inbound,
                 # Gestión Full envíos: every 3h reconcile open inbound_ids.
