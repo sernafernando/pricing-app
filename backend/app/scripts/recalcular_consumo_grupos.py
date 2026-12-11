@@ -359,6 +359,10 @@ def recalcular_grupo(db, grupo_id: int, cotizacion: float, verbose: bool = True,
             if verbose:
                 print(f"  - Advertencia ventas Tienda Nube: {e}")
 
+    # Each offset of the group reports the group's consumed amount (read by the offsets API), as the old endpoint did.
+    for offset in offsets_grupo:
+        offset.monto_consumido = total_monto_ars
+
     # Actualizar o crear resumen
     resumen = db.query(OffsetGrupoResumen).filter(OffsetGrupoResumen.grupo_id == grupo_id).first()
 
