@@ -6,6 +6,11 @@ import { diferenciaDias, horaTexto, isoLocal, partesLocales, sumarDias } from '.
 import styles from './Calendario.module.css';
 
 const ESTADOS = { accepted: 'Va', declined: 'No va', tentative: 'Tal vez', needsAction: 'Sin responder' };
+const RESPUESTAS = [
+  ['accepted', 'Voy'],
+  ['declined', 'No voy'],
+  ['tentative', 'Tal vez'],
+];
 const aMinutos = (hhmm) => {
   const [h, m] = (hhmm || '0:0').split(':').map(Number);
   return h * 60 + m;
@@ -48,12 +53,16 @@ const mismoMomento = (a, b, todoElDia) => (todoElDia ? a.slice(0, 10) === b.slic
  * so guests outside Pricing (no user to map) are never dropped. An event the person may not edit (`puede_editar` false)
  * opens read-only. Only the organizer (`puede_borrar`) sees "Los invitados pueden editar" and deletes the event;
  * attendees the organizer lets edit change the rest. Delete asks first. Refusals stay in the form with their reason.
+ * An attendee who does not organize it (`miId` among the guests) sees his own answer and answers with Voy / No voy /
+ * Tal vez (`PATCH …/respuesta`); the modal stays open with the event Odoo gives back (`onRespondido`).
  */
-export default function EventoModal({ evento, inicial, personas, onCerrar, onGuardado, onEliminado }) {
+export default function EventoModal({ evento, inicial, personas, miId, onCerrar, onGuardado, onEliminado, onRespondido }) {
   const id = useId();
   const nuevo = !evento;
   const soloLectura = !nuevo && !evento.puede_editar;
   const organiza = nuevo || Boolean(evento.puede_borrar);
+  const mia = !nuevo && !organiza && miId != null ? evento.invitados?.find((i) => i.usuario_id === miId) : undefined;
+  const [respondiendo, setRespondiendo] = useState(false);
   const [form, setForm] = useState(() => ({
     nombre: evento?.nombre ?? '',
     ubicacion: evento?.ubicacion ?? '',
@@ -129,6 +138,16 @@ export default function EventoModal({ evento, inicial, personas, onCerrar, onGua
         setGuardando(false);
         setConfirmarBorrado(false);
       });
+  };
+
+  const responder = (estado) => {
+    setRespondiendo(true);
+    setError(null);
+    api
+      .patch(`/odoo/calendario/eventos/${evento.id}/respuesta`, { estado })
+      .then(({ data }) => onRespondido(data))
+      .catch((e) => setError(motivo(e, 'No se pudo guardar tu respuesta.')))
+      .finally(() => setRespondiendo(false));
   };
 
   const pie = soloLectura ? (
@@ -227,6 +246,27 @@ export default function EventoModal({ evento, inicial, personas, onCerrar, onGua
             ))}
           </ul>
         </>
+      )}
+      {mia && (
+        <div role="group" aria-label="Tu respuesta" className={styles.miRespuesta}>
+          <span className={styles.nota}>
+            Tu respuesta: <strong>{ESTADOS[mia.estado] ?? 'Sin responder'}</strong>
+          </span>
+          <div className={styles.botonesRespuesta}>
+            {RESPUESTAS.map(([estado, texto]) => (
+              <button
+                key={estado}
+                type="button"
+                className={`btn-tesla ${mia.estado === estado ? 'outline-subtle-primary' : 'ghost'}`}
+                aria-pressed={mia.estado === estado}
+                onClick={() => responder(estado)}
+                disabled={respondiendo || guardando}
+              >
+                {texto}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       {!soloLectura && (
         <fieldset className={styles.campo}>

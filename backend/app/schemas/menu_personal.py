@@ -38,6 +38,7 @@ RUTAS_SIDEBAR: frozenset[str] = frozenset(
         "/crm/oportunidades",
         "/crm/etapas",
         "/calendario",
+        "/crm/mi-dia",
         "/config-operaciones",
         "/etiquetas/reescribir-lh",
         "/gestion-full",

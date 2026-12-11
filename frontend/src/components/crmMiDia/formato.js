@@ -1,0 +1,39 @@
+/** CRM → Mi día: the five classes with their keys, the day arithmetic and the list order. */
+
+const BUSINESS_TZ = 'America/Argentina/Buenos_Aires';
+
+/** The five classes of an answered item (plan §9), key 1..5, the same order as the backend's TIPOS. */
+export const CLASES = [
+  { tipo: 'contacto_efectivo', label: 'Contacto efectivo', contador: 'contactos_efectivos' },
+  { tipo: 'prospecto_nuevo', label: 'Prospecto nuevo', contador: 'prospectos_nuevos' },
+  { tipo: 'cotizacion', label: 'Cotización', contador: 'cotizaciones' },
+  { tipo: 'seguimiento', label: 'Seguimiento', contador: 'seguimientos' },
+  { tipo: 'incidente', label: 'Incidente', contador: 'incidentes' },
+].map((clase, i) => ({ ...clase, tecla: String(i + 1) }));
+
+/** An unanswered chat that did not need an answer (owner L5); key 0. */
+export const NO_CORRESPONDIA = 'no_correspondia';
+
+/** Today's Buenos Aires day as `YYYY-MM-DD` (en-CA formats it that way). */
+export const hoy = (ahora = new Date()) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ahora);
+
+/** `fecha` moved `dias` days, on the calendar (noon UTC keeps it clear of any offset). */
+export const correr = (fecha, dias) => {
+  const d = new Date(`${fecha}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+};
+
+export const hora = (iso) =>
+  iso ? new Intl.DateTimeFormat('es-AR', { timeZone: BUSINESS_TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : '';
+
+/** A chat the customer wrote and nobody answered nor marked: it goes first and waits for a reply or the 0 key. */
+export const sinResponder = (item) => item.origen === 'whatsapp' && item.requiere_respuesta && !item.respondida;
+
+/** The unanswered chats first; the rest keeps the API order (calls oldest first, then conversations). */
+export const ordenar = (items) => [...items.filter(sinResponder), ...items.filter((i) => !sinResponder(i))];
+
+export const clave = (item) => `${item.origen}-${item.id}`;
+
+export const minutos = (valor) => `${valor.toLocaleString('es-AR', { maximumFractionDigits: 1 })} min`;

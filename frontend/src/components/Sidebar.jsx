@@ -198,6 +198,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'Etapas del pipeline', path: '/crm/etapas', permiso: 'crm.configurar_etapas', badge: 'Nuevo' },
         { label: 'Calendario', path: '/calendario', permiso: 'odoo.calendario_tareas', badge: 'Nuevo' },
         { label: 'Estado de WhatsApp', path: '/whatsapp/estado', permiso: 'whatsapp.config', badge: 'Nuevo' },
+        { label: 'Mi día', path: '/crm/mi-dia', permiso: 'crm.cargar_actividad', badge: 'Nuevo' },
         { label: 'Configuración', path: '/config-operaciones', permiso: 'envios_flex.config' },
         { label: 'Reescribir ^LH', path: '/etiquetas/reescribir-lh', permiso: 'etiquetas.reescribir_lh' },
         { label: 'Gestión Full', path: '/gestion-full', permiso: 'gestion_full.ver', badge: 'Nuevo' },
