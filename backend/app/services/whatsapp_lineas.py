@@ -368,10 +368,18 @@ def adoptar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int) -> b
     return True
 
 
-def borrar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int) -> None:
-    """Remove one familiar number (or release an inherited one): only the line's owner; removing it shows its chat to
-    everyone who reads the line."""
-    phone, fila, heredado = _marca_del_duenio(db, usuario, phone_id, familiar_id)
+def borrar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int, *, es_config: bool) -> None:
+    """Remove one familiar number (or release an inherited one): the line's owner or `whatsapp.config` (owner decision
+    2026-12-11: config sees only the last 4 digits and removes it by id); anyone else 403. Removing it shows its chat to
+    everyone who reads the line. The audit row never carries the number."""
+    phone = _linea(db, phone_id)
+    if _es_duenio(phone, usuario) or not es_config:
+        phone, fila, heredado = _marca_del_duenio(db, usuario, phone_id, familiar_id)
+    else:
+        fila = db.scalar(select(F).where(F.id == familiar_id, F.phone_id == phone.id))
+        if fila is None:
+            raise LineaError("Número no encontrado", status=404)
+        heredado = _heredado(phone, fila)
     db.delete(fila)
     _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIAR_BORRADO, phone.id, {"numeros": 1, "heredado": heredado}, None)
     db.commit()

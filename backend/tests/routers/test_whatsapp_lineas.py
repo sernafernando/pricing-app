@@ -147,15 +147,20 @@ def test_config_preloads_an_inactive_line_and_sees_the_numbers_masked(client, db
     _sin_numeros_en_auditoria(db)
 
 
-def test_only_the_owner_removes_a_familiar_number(client, db, gente):
+def test_the_owner_or_config_removes_a_familiar_number_audited_without_it(client, db, gente):
+    """Owner decision 2026-12-11 (a): whatsapp.config also removes one, by its id; nobody else may."""
     duenio, duenio_h = gente["duenio"]
+    config, config_h = gente["config"]
+    _, lector_h = gente["lector"]
     phone = _linea(db, owner=duenio.id)
-    fila = WhatsappFamiliar(phone_id=phone.id, numero=UNO)
-    db.add(fila)
+    uno, dos = (WhatsappFamiliar(phone_id=phone.id, numero=n, duenio_usuario_id=duenio.id) for n in (UNO, DOS))
+    db.add_all([uno, dos])
     db.commit()
-    _, h = gente["config"]
-    assert client.delete(f"{FAMILIARES.format(phone.id)}/{fila.id}", headers=h).status_code == 403
-    assert client.delete(f"{FAMILIARES.format(phone.id)}/{fila.id}", headers=duenio_h).status_code == 204
+    assert client.delete(f"{FAMILIARES.format(phone.id)}/{uno.id}", headers=lector_h).status_code == 403
+    assert client.delete(f"{FAMILIARES.format(phone.id)}/{uno.id}", headers=config_h).status_code == 204
+    fila = db.query(Auditoria).order_by(Auditoria.id.desc()).first()
+    assert fila.usuario_id == config.id and fila.valores_anteriores == {"numeros": 1, "heredado": False}
+    assert client.delete(f"{FAMILIARES.format(phone.id)}/{dos.id}", headers=duenio_h).status_code == 204
     assert db.query(WhatsappFamiliar).count() == 0
     _sin_numeros_en_auditoria(db)
 

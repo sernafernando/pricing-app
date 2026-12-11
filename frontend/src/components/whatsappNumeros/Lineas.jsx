@@ -28,7 +28,8 @@ function resumenPrecarga(label, data) {
 }
 
 /**
- * The familiar numbers of a line: the admin gets the last 4 digits; the line's owner the number, and may remove it.
+ * The familiar numbers of a line: the admin gets the last 4 digits and may remove any of them by id; the line's owner
+ * gets the number and may remove his own.
  * An inherited mark (`heredado`, made under a previous owner) hides its chat from everyone, the new owner included,
  * until the owner adopts it (he sees the chat) or releases it (a normal chat again).
  */
@@ -104,7 +105,9 @@ function Familiares({ linea, esDuenio, version, guardar, ocupado }) {
                   </button>
                 </>
               )}
-              {f.numero && !f.heredado && (
+              {/* The owner removes his own marks (his inherited ones he adopts or releases); whatsapp.config, who
+                  reaches this tab, removes any of them by id (owner decision 2026-12-11), seeing only the last 4. */}
+              {(!esDuenio || !f.heredado) && (
                 <button
                   type="button"
                   className="btn-tesla ghost sm"
@@ -115,7 +118,9 @@ function Familiares({ linea, esDuenio, version, guardar, ocupado }) {
                       f,
                       titulo: `Quitar ${numero}`,
                       boton: 'Quitar',
-                      texto: 'Quien lea esta línea va a poder ver ese chat otra vez: administradores y quien te cubra por vacaciones.',
+                      texto: esDuenio
+                        ? 'Quien lea esta línea va a poder ver ese chat otra vez: administradores y quien te cubra por vacaciones.'
+                        : 'El chat de ese número deja de estar oculto: quien lea esta línea va a poder verlo, administradores incluidos.',
                       mensaje: `${numero} ya no es familiar`,
                     })
                   }
@@ -288,7 +293,7 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
         {pregunta?.tipo === 'cargar' && (
           <p className={styles.nota}>
             Vas a cargar {plural(pregunta.lista.length, 'número', 'números')} como familiares de {linea.label}: sus chats solo los va a ver el dueño de la
-            línea. Solo el dueño de la línea puede quitarlos, así que revisá que estén bien escritos.
+            línea. Solo el dueño de la línea o quien configura WhatsApp puede quitarlos, así que revisá que estén bien escritos.
           </p>
         )}
         {pregunta?.tipo === 'desactivar' && (
