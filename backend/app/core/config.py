@@ -231,10 +231,11 @@ class Settings(BaseSettings):
     # with promos/PxQ/everything else, so this must stay opt-in per
     # environment until the sweep is proven safe in production.
     ML_BILLING_ENABLED: bool = False
-    # Live ventas por fuera from GBP (`ventas_fuera.gbp_vivo`). Default OFF (verify #2460 FAIL-1, decided with the
-    # orchestrator): the owner turns it on after `app/scripts/cargar_ventas_fuera_gbp.py --aplicar`, which refuses to
-    # run while it is on; `--restaurar` refuses too, so turn it off to roll the backfill back.
-    VENTAS_FUERA_GBP_VIVO_ENABLED: bool = False
+    # Live ventas por fuera from GBP (`ventas_fuera.gbp_vivo`). Default ON (owner 11/12): safe, because the worker
+    # takes over a PDF operation only after a completed `app/scripts/cargar_ventas_fuera_gbp.py --aplicar` (its backup
+    # row); before that it loads only the documents no PDF operation holds. `--aplicar` and `--restaurar` refuse to
+    # run while it is on: set VENTAS_FUERA_GBP_VIVO_ENABLED=false in .env and restart the worker for either.
+    VENTAS_FUERA_GBP_VIVO_ENABLED: bool = True
     # Flex BILL / CREDIT_NOTE details in the billing lap (ml-billing-balance PR 5-iii). Default OFF and
     # only effective while ML_BILLING_ENABLED is on: flex units spend the same pacer slot and request budget.
     ML_BILLING_FLEX_ENABLED: bool = False

@@ -630,12 +630,11 @@ def test_writing_more_documents_runs_no_more_reads(engine: Engine, db: Session) 
 def test_the_worker_does_nothing_while_its_flag_is_off(
     engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """GGA 2 + verify FAIL-1: `VENTAS_FUERA_GBP_VIVO_ENABLED` is born OFF (turned on only after `--aplicar`, with the
-    owner's OK) and while off the live load writes nothing, so a backfill rollback holds."""
-    from app.core.config import Settings, settings
+    """GGA 2 + verify FAIL-1: while `VENTAS_FUERA_GBP_VIVO_ENABLED` is off the live load writes nothing, so a backfill
+    rollback holds (it is ON by default since 11/12: tests/unit/test_ventas_fuera_gbp_vivo_default.py)."""
+    from app.core.config import settings
     from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
 
-    assert Settings.model_fields["VENTAS_FUERA_GBP_VIVO_ENABLED"].default is False
     monkeypatch.setattr("app.core.database.SessionLocal", sessionmaker(bind=engine, autoflush=False))
     monkeypatch.setattr(settings, "VENTAS_FUERA_GBP_VIVO_ENABLED", False)
     ct, _ = _doc(engine, [{"item": NB}], dia=datetime(2026, 10, 8, 9))

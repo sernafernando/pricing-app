@@ -7,10 +7,10 @@ transaction: readers never see a half-written document. Older dates are loaded b
 `app/scripts/cargar_ventas_fuera_gbp.py` (backfill). A document flagged as gone from GBP loses its operation whatever
 its date.
 
-Gated by `VENTAS_FUERA_GBP_VIVO_ENABLED`, born OFF: the owner turns it on after the backfill `--aplicar` (which
-refuses to run while it is on), and turns it off to roll the backfill back. Belt and braces: even on, a run takes over
-(deletes) a PDF operation only after a completed `--aplicar` (`operaciones.tomar_pdf_habilitado`); before that the
-documents a PDF operation holds are left out as EN_PDF.
+Gated by `VENTAS_FUERA_GBP_VIVO_ENABLED`, ON by default (owner 11/12; born OFF): turn it off (.env + worker
+restart) to run the backfill `--aplicar` or roll it back with `--restaurar`, which both refuse to run while it is on.
+Belt and braces: even on, a run takes over (deletes) a PDF operation only after a completed `--aplicar`
+(`operaciones.tomar_pdf_habilitado`); before that the documents a PDF operation holds are left out as EN_PDF.
 """
 
 from __future__ import annotations

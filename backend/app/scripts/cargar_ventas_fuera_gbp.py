@@ -10,7 +10,8 @@ the possible double invoices, the PDF operations it would retire and the manual 
     python app/scripts/cargar_ventas_fuera_gbp.py --restaurar           # rollback of the last --aplicar
 
 `--aplicar` (prod only with the owner's OK, with VENTAS_FUERA_GBP_VIVO_ENABLED off: it refuses otherwise, so it never
-races the worker): stores a backup of the PDF operations dated in the range (their lines and the manual fixes of their
+races the worker; the flag is ON by default, so set VENTAS_FUERA_GBP_VIVO_ENABLED=false in .env and restart the worker
+first, then remove it and restart again): stores a backup of the PDF operations dated in the range (their lines and the manual fixes of their
 documents) as a row of `ventas_fuera_gbp_respaldos`, loads the GBP documents (`operaciones.aplicar`) and retires the PDF
 operations of the range GBP does not hold (documents outside the por fuera scope: VENDEDOR TN, the ML series, owner a),
 all in ONE transaction. The GBP mirror is never touched (L0212-gbp-8). That backup row is also the marker that lets
