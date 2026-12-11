@@ -5,7 +5,8 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within, fireEvent, waitFor } from '@testing-library/react';
-import TabEtiquetasML, { agrupar } from './TabEtiquetasML';
+import TabEtiquetasML from './TabEtiquetasML';
+import { agrupar } from './etiquetasMlGrupos';
 import api from '../services/api';
 import { printZpl } from '../services/zebraPrint';
 

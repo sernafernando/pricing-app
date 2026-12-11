@@ -32,11 +32,8 @@
 }
 
 .select {
-  padding: 6px 8px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
+  composes: field from '../styles/forms-tesla.css';
+  width: auto;
 }
 
 .check {
