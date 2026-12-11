@@ -217,7 +217,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
                     </span>
                   </div>
                 </div>
-                <CierreChat chat={chat} onCambio={recargar} />
+                {detalle.puede_responder && <CierreChat chat={chat} onCambio={recargar} />}
                 <PasarAMiWhatsapp
                   chatId={chatId}
                   linea={chat.linea}

@@ -141,7 +141,7 @@ def clasificar(
     `no_correspondia` on a call or on an answered chat, or a day outside the correction window is a 422."""
     actividad.validar_correccion(fecha)
     if origen == LLAMADA and tipo in CIERRES:
-        raise actividad.ActividadError(422, "Solo un chat sin responder se marca como que no correspondía responder")
+        raise actividad.ActividadError(422, "Solo un chat sin responder se cierra")
     if origen == LLAMADA:
         llamada = db.get(AnuraLlamada, item_id)
         cuenta = actividad.cuentas(db, [usuario_id]).get(usuario_id)
@@ -164,9 +164,7 @@ def clasificar(
         if conversacion is None:
             raise _no_esta()
         if tipo in CIERRES and conversacion.tuvo_respuesta:
-            raise actividad.ActividadError(
-                422, "Solo un chat sin responder se marca como que no correspondía responder"
-            )
+            raise actividad.ActividadError(422, "Solo un chat sin responder se cierra")
         if tipo is not None and tipo not in CIERRES and not conversacion.tuvo_respuesta:
             raise actividad.ActividadError(422, "Solo se clasifican los chats respondidos")
 

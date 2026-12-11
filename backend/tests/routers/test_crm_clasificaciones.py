@@ -494,7 +494,7 @@ class TestSinResponder:
             _conversacion(db, active_user.id, **SOLO_VENDEDOR),
         )
         chats.extend([respondida, solo_vendedor])
-        mensaje = "Solo un chat sin responder se marca como que no correspondía responder"
+        mensaje = "Solo un chat sin responder se cierra"
         r = client.put(
             CLASIFICAR.format("2026-12-08", "llamada", llamada.id),
             json={"tipo": "no_correspondia"},

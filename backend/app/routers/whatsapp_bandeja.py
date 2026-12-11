@@ -402,17 +402,22 @@ class CierreOut(BaseModel):
 def cerrar_chat(
     datos: CierreIn,
     chat_id: int = Path(..., ge=1),
-    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
     db: Session = Depends(get_db),
 ) -> CierreOut:
     """Close an unanswered chat without a WhatsApp reply ("Contactado por mail" / "Listo (no requiere respuesta)"),
     or reopen it (null, "Deshacer"). The same mark as CRM Mi día, shared, audited. Only a chat the user may read (a
     familiar chat is never his to read: 404); a chat whose last message is not the customer's is a 422; a day the
-    seller already classified is a 409."""
+    seller already classified is a 409. A write: `whatsapp.responder` and a line the user may send on (403/409)."""
     if not servicio.chat_legible(db, chat_id, _lector(db, usuario)):
         raise HTTPException(status_code=404, detail="Chat no encontrado")
+    # A write: a line the user may write on (the send's own check), so a read-only grant never closes a chat.
+    chat = db.get(WhatsappChat, chat_id)
+    linea = envios.motivo_sin_escritura(db, db.get(WhatsappPhone, chat.phone_id), usuario.sm_id)
+    if linea is not None:
+        raise HTTPException(status_code=linea.status, detail=str(linea))
     try:
-        clase = clasificaciones.marcar_cierre(db, db.get(WhatsappChat, chat_id), usuario.id, datos.tipo)
+        clase = clasificaciones.marcar_cierre(db, chat, usuario.id, datos.tipo)
     except ActividadError as error:
         raise HTTPException(status_code=error.status, detail=str(error)) from error
     if clase is None:

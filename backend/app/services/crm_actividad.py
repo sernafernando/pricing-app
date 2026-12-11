@@ -167,7 +167,7 @@ def _llamadas(db: Session, cuentas_: list[int], desde: date, hasta: date) -> dic
 
 
 def _chats_clasificados(
-    db: Session, usuario_ids: list[int], desde: date, hasta: date
+    db: Session, usuario_ids: list[int], desde: date, hasta: date, chat_ids: list[int]
 ) -> dict[tuple[int, int, date], str]:
     """The mark of each (seller, chat, day) of the range that has one: a class shows only to the seller who set it; a
     closing mark (`CIERRES`, shared with the WhatsApp inbox) shows to whichever seller the chat is on, so it is keyed
@@ -179,6 +179,7 @@ def _chats_clasificados(
             CrmClasificacion.origen == WHATSAPP,
             CrmClasificacion.tipo.in_(CIERRES),
             CrmClasificacion.fecha.between(desde, hasta),
+            CrmClasificacion.whatsapp_chat_id.in_(chat_ids),
         )
     )
     marcas = {(0, chat_id, fecha): tipo for chat_id, fecha, tipo in cierres}
@@ -234,7 +235,8 @@ class _Derivados:
         self.llamadas = _llamadas(db, sorted(set(self.cuentas.values())), desde, hasta)
         self.clases_chats: dict[tuple[int, date], Counter[str]] = {}
         self.nuevos, self.conversiones_clientes = nuevos.conteo(nuevos.primeras_compras(db, desde, hasta))
-        clasificados = _chats_clasificados(db, usuario_ids, desde, hasta)
+        chats = whatsapp.conversaciones(db, usuario_ids, desde, hasta)
+        clasificados = _chats_clasificados(db, usuario_ids, desde, hasta, sorted({c.whatsapp_chat_id for c in chats}))
         self.conversaciones: Counter[tuple[int, date]] = Counter()
         self.chats_pendientes: Counter[tuple[int, date]] = Counter()
         self.requerian: Counter[tuple[int, date]] = Counter()
@@ -244,7 +246,7 @@ class _Derivados:
         self.minutos: dict[tuple[int, date], list[int]] = {}
         # Every chat with a message that day is an item: answered ones take a class, unanswered ones stay pending
         # until answered or marked `no_correspondia` (owner L5).
-        for c in whatsapp.conversaciones(db, usuario_ids, desde, hasta):
+        for c in chats:
             clave = (c.usuario_id, c.fecha)
             marca = clasificados.get((c.usuario_id, c.whatsapp_chat_id, c.fecha))
             estado = estado_chat(c, marca or clasificados.get((0, c.whatsapp_chat_id, c.fecha)))
