@@ -52,6 +52,7 @@ const WhatsappNumeros = lazy(() => import('./pages/WhatsappNumeros'));
 const OdooCalendario = lazy(() => import('./pages/OdooCalendario'));
 const WhatsappEstado = lazy(() => import('./pages/WhatsappEstado'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
+const CrmMiDia = lazy(() => import('./pages/CrmMiDia'));
 const CrmOportunidades = lazy(() => import('./pages/CrmOportunidades'));
 const CrmPipelineMetricas = lazy(() => import('./pages/CrmPipelineMetricas'));
 const CrmEtapas = lazy(() => import('./pages/CrmEtapas'));
@@ -191,6 +192,8 @@ const protectedRoutes = [
   { path: '/crm/pipeline/metricas', component: CrmPipelineMetricas, permiso: 'crm.oportunidades' },
   { path: '/crm/etapas', component: CrmEtapas, permiso: 'crm.configurar_etapas' },
   { path: '/whatsapp/estado', component: WhatsappEstado, permiso: 'whatsapp.config' },
+  // CRM D4a: the seller's calls and WhatsApp conversations of the day, to classify, and the manual counters.
+  { path: '/crm/mi-dia', component: CrmMiDia, permiso: 'crm.cargar_actividad' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },
   { path: '/calendario', component: OdooCalendario, permiso: 'odoo.calendario_tareas' },
