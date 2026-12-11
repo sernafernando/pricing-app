@@ -101,13 +101,15 @@ def _rule(c: MlCouponCampaign) -> CampaignRule:
     )
 
 
-def _window(shown: list[CampaignRule], start: datetime, end: datetime) -> tuple[Optional[datetime], Optional[datetime]]:
-    """The span the lines are read from: the range plus every shown campaign's life (None: unbounded)."""
-    lo: Optional[datetime] = start
-    hi: Optional[datetime] = end
+def _window(shown: list[CampaignRule], start: datetime, end: datetime) -> tuple[datetime, datetime]:
+    """The span the lines are read from: the range plus every shown campaign's life. A campaign with an open end does
+    not widen the span on that side (it would read the whole coupon history)."""
+    lo, hi = start, end
     for r in shown:
-        lo = None if lo is None or r.start is None else min(lo, r.start)
-        hi = None if hi is None or r.finish is None else max(hi, r.finish + timedelta(seconds=1))
+        if r.start is not None:
+            lo = min(lo, r.start)
+        if r.finish is not None:
+            hi = max(hi, r.finish + timedelta(seconds=1))
     return lo, hi
 
 

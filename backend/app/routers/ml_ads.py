@@ -2,7 +2,7 @@
 
 Thin on purpose: it parses the query, checks `ml_metricas.ver_ganancia`, calls `services/ml_ads/read.py` and
 serializes. Everything is computed at read time from the stored facts; nothing here calls Mercado Libre, and the only
-writes are the brand contributions the team loads.
+writes are the brand contributions the team loads and the manual pick of a coupon line's campaign.
 
 - `GET /ml-ads/by-mla`: Product Ads per MLA with any activity (cost 0 included) in `[date_from, date_to]`, with its single owner product
   (0 = "sin producto"), cost on the API basis and net of IVA, and the informational metrics. `mlas` narrows (CSV).
@@ -20,6 +20,10 @@ writes are the brand contributions the team loads.
   `tienda` = current official store of the MLA|`mla`|`campania`), summing `amount_seller`,
   `amount_total`, distinct sales and units once per `(order_id, item_index)`. Report only; does not change
   Métricas.
+- `GET /ml-ads/cupones/campanias`: each stored seller coupon campaign live in `[desde, hasta]` (ml-coupon-campaigns
+  S1): ML's used coupons and consumed budget next to the seller-funded lines attributed to it, the difference, and the
+  range's lines waiting for a manual pick or with no campaign. `POST /ml-ads/cupones/asignaciones` records a manual
+  pick (S8) and also needs `ml_metricas.gestionar_aportes_ads`; it writes only `ml_coupon_assignments`.
 - `GET /ml-ads/campaigns`: every catalogued Product Ads campaign with its Product Ads brand contributions, its cost in
   the range (ml-ads-brand-contribution S8) and what those contributions cover of it (ml-ads-contribution-redesign S6).
   `GET /ml-ads/contributions/preview` answers what a contribution would cover, taking the create body as its query.
@@ -55,8 +59,8 @@ from app.core.exceptions import ErrorCode, api_error
 from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.usuario import Usuario
 from app.services.ml_ads import contributions, cupones, read
-from app.services.ml_coupon_campaigns import report as coupon_report
 from app.services.ml_ads.iva import amount_without_iva
+from app.services.ml_coupon_campaigns import report as coupon_report
 
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
 PERMISO_APORTES = "ml_metricas.gestionar_aportes_ads"

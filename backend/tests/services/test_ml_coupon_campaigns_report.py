@@ -113,3 +113,47 @@ def test_a_pick_moves_the_line_to_its_campaign_and_the_newest_pick_wins(db) -> N
 def test_a_campaign_outside_the_range_is_not_listed(db) -> None:
     seed(db)
     assert report.campaigns_report(db, date(2026, 11, 1), date(2026, 11, 30)).campaigns == []
+
+
+def test_a_campaign_with_no_start_does_not_read_the_whole_coupon_history(db) -> None:
+    """An open start must not widen the read past the range: an old line stays out of the pending list."""
+    campaign(db, 1, "Sin inicio", "15", "30000", "100", "100", 0)
+    db.flush()
+    db.query(MlCouponCampaign).filter(MlCouponCampaign.campaign_id == 1).update({"start_date": None})
+    db.add(
+        MlOrdersOps(
+            order_id=9,
+            status="paid",
+            date_created=datetime(2025, 1, 10, 15, 0, tzinfo=timezone.utc),
+            ml_last_updated=SOLD,
+            seller_id=111,
+            total_amount=Decimal("100000"),
+        )
+    )
+    db.add(
+        MlOrderDiscountLine(
+            order_id=9,
+            detail_index=0,
+            item_index=0,
+            type="coupon",
+            item_id="MLA1",
+            quantity=1,
+            amount_seller=Decimal("7000"),
+            amount_total=Decimal("7000"),
+        )
+    )
+    db.commit()
+
+    lines_read: list = []
+    original = report._lines
+
+    def spy(db_, lo, hi, order_ids=None):
+        lines_read.append((lo, hi))
+        return original(db_, lo, hi, order_ids)
+
+    report._lines = spy
+    try:
+        report.campaigns_report(db, date(2026, 12, 1), date(2026, 12, 31))
+    finally:
+        report._lines = original
+    assert lines_read[0][0] is not None
