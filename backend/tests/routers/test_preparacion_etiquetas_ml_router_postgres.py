@@ -298,3 +298,33 @@ def test_las_flex_nuevas_se_enriquecen_como_en_el_upload(hacer_cliente, escenari
     ):
         hacer_cliente().post(f"{URL}/imprimir", json={"shipment_ids": ["101", "102", "103"]})
     assert enriquecidas == [["101", "102"]]
+
+
+async def _fetch_colecta_carrier_primero(ids):
+    zpl = "".join(
+        f'^XA^FDLA,{{"carrier_data":"HE0|Domicilio|3460|","id":"{i}","t":"lm","sender_id":1}}^FS^XZ\n' for i in ids
+    )
+    return {"ok": True, "zpl": zpl}
+
+
+def test_colecta_con_carrier_data_adelante_se_imprime_carga_y_no_duplica(hacer_cliente, escenario, pgdb):
+    c = hacer_cliente()
+    with patch("app.services.ml_webhook_service.fetch_shipment_labels_zpl", _fetch_colecta_carrier_primero):
+        body = c.post(f"{URL}/imprimir", json={"shipment_ids": ["103"]}).json()
+        assert body["impresos"] == ["103"] and body["errores"] == []
+        assert body["colecta"] == {"nuevas": 1, "duplicadas": 0, "errores": 0}
+        pgdb.query(Colecta).update({"estado": Colecta.ESTADO_DESPACHADA})
+        pgdb.commit()
+        again = c.post(f"{URL}/imprimir", json={"shipment_ids": ["103"]}).json()
+    assert again["colecta"] == {"nuevas": 0, "duplicadas": 1, "errores": 0}
+    assert pgdb.query(Colecta).count() == 1
+
+
+def test_colecta_sin_qr_no_abre_una_colecta(hacer_cliente, escenario, pgdb):
+    async def fetch(ids):
+        return {"ok": True, "zpl": "^XA^FDsin qr^FS^XZ"}
+
+    with patch("app.services.ml_webhook_service.fetch_shipment_labels_zpl", fetch):
+        body = hacer_cliente().post(f"{URL}/imprimir", json={"shipment_ids": ["103"]}).json()
+    assert body["impresos"] == [] and body["errores"] == [{"shipment_id": "103", "error": "ML no devolvió su etiqueta"}]
+    assert pgdb.query(Colecta).count() == 0

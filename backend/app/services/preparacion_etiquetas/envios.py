@@ -17,7 +17,8 @@ from typing import Optional
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.api.endpoints.etiquetas_shared import QR_JSON_REGEX
+# Colecta's QR regex: "id" may come after carrier_data; it also matches the Flex QRs ("id" first).
+from app.api.endpoints.etiquetas_colecta import QR_JSON_REGEX
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import CONFIG_ID, PreparacionEtiquetasConfig
 from app.models.tb_item import TBItem

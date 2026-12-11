@@ -140,10 +140,14 @@ def imprimir_etiquetas_ml(
         ya_cargadas = {
             sid for (sid,) in db.query(EtiquetaColecta.shipping_id).filter(EtiquetaColecta.shipping_id.in_(ids_colecta))
         }
-        if ids_colecta and ids_colecta <= ya_cargadas:
+        if not ids_colecta:
+            # No label QR to register: never open a colecta for nothing.
+            if impresion.zpl_colecta:
+                respuesta.colecta = CargaResultado(errores=1)
+        elif ids_colecta <= ya_cargadas:
             # A reprint of labels already in a colecta: nothing to add, and no empty colecta is created for it.
             respuesta.colecta = CargaResultado(duplicadas=len(ids_colecta))
-        elif impresion.zpl_colecta:
+        else:
             colecta = _resolver_colecta(db, None, None, None)
             _, nuevas, duplicadas, errores_colecta, _ = registrar_zpl_colecta(
                 texto_colecta, nombre, db, colecta.fecha, colecta.id, uuid.uuid4()
