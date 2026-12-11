@@ -96,6 +96,7 @@ from app.routers import (
     productos_propios,
     costo_si_override,
     cliente_contacto,
+    crm_oportunidades,
     crm_actividad,
     whatsapp_vinculos,
     whatsapp_bandeja,
@@ -459,6 +460,7 @@ app.include_router(ml_item_status.router, prefix="/api")
 app.include_router(productos_propios.router, prefix="/api")
 app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
+app.include_router(crm_oportunidades.router, prefix="/api")
 app.include_router(crm_actividad.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")

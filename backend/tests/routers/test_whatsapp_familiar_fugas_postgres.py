@@ -444,6 +444,7 @@ def test_no_mcp_tool_or_mcp_read_exposes_the_whatsapp_endpoints():
 _LECTORES = {
     "app/models/__init__.py",
     "app/models/whatsapp.py",
+    "app/models/crm_oportunidades.py",  # CRM opportunities: a foreign key to the origin chat, reads no chat data
     "app/models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
     # a user's folders and flags: foreign keys to the chat, they read no chat data (the inbox filters through `visible`)
     "app/models/whatsapp_carpetas.py",
