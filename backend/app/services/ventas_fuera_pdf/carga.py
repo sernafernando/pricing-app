@@ -276,7 +276,7 @@ def _crear_operaciones(
             ).where(reemplazo)
         ).all()
     }
-    nuevas = set(claves)
+    nuevas = {doc.clave for doc in documentos}
     cambios = {"nuevos": len(nuevas - previas), "anulados": len(previas - nuevas), "en_gbp": en_gbp}
     reemplazados = db.execute(
         delete(VentaFueraOperacion).where(reemplazo), execution_options={"synchronize_session": False}

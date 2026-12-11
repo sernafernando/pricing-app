@@ -568,6 +568,8 @@ def test_before_aplicar_an_upload_never_replaces_nor_duplicates_a_gbp_operation(
     assert len(pdf) == len(detallada.documentos) - 1
     assert primero.clave not in {(op.tipo, op.letra, op.punto_venta, op.numero) for op in pdf}
     assert any("ya están cargados desde GBP" in aviso for aviso in resultado.avisos)
+    # GGA: "N nuevos" counts only the documents actually stored, never the ones GBP already holds.
+    assert resultado.reemplazo["nuevos"] == len(detallada.documentos) - 1
 
 
 def test_after_aplicar_every_pdf_document_is_stored_as_control(db: Session, detallada) -> None:
