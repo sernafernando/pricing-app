@@ -6,11 +6,13 @@
 - GET/PUT /config-operaciones/tamanos-bulto  size cutoffs and the switch (Config Operaciones, audited)
 """
 
+import logging
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Literal, Optional
 
+import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
@@ -29,6 +31,7 @@ from app.services.preparacion_etiquetas import envios as servicio
 from app.services.preparacion_etiquetas.clasificacion import TAMANOS
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 PERMISO_TAB = "preparacion.etiquetas_ml"
 PERMISO_CARGA = "envios_flex.subir_etiquetas"
@@ -93,46 +96,61 @@ class ImprimirResponse(BaseModel):
 
 
 @router.post("/preparacion/etiquetas-ml/imprimir", response_model=ImprimirResponse)
-async def imprimir_etiquetas_ml(
+def imprimir_etiquetas_ml(
     body: ImprimirRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    """Sync endpoint (threadpool): the ML calls run through `anyio.from_thread` after the session gave its connection
+    back, so a slow ML never holds a pool connection nor blocks the event loop."""
     _exigir(db, current_user, PERMISO_TAB)
-    config = servicio.cargar_config(db)
-    impresion = await servicio.descargar_etiquetas(db, body.shipment_ids, ml_webhook_service.fetch_shipment_labels_zpl)
+    auto_cargar = bool(servicio.cargar_config(db).auto_cargar)
+    puede_cargar = verificar_permiso(db, current_user, PERMISO_CARGA)
+    validos, familia, errores = servicio.validar_pedido(db, body.shipment_ids)
+    db.commit()
+
+    impresion = anyio.from_thread.run(
+        servicio.descargar_etiquetas, validos, familia, ml_webhook_service.fetch_shipment_labels_zpl
+    )
     respuesta = ImprimirResponse(
         zpl="\n".join(impresion.partes),
         impresos=impresion.impresos,
-        errores=impresion.errores,
-        carga_activa=bool(config.auto_cargar),
+        errores=errores + impresion.errores,
+        carga_activa=auto_cargar,
     )
-    if not config.auto_cargar or not impresion.impresos:
+    if not auto_cargar or not impresion.impresos:
         return respuesta
-    if not verificar_permiso(db, current_user, PERMISO_CARGA):
+    if not puede_cargar:
         respuesta.carga_omitida = f"Se imprimió pero no se cargó: falta el permiso {PERMISO_CARGA}"
         return respuesta
 
     nombre = f"impresion-preparacion-{datetime.now():%Y%m%d-%H%M%S}.txt"
     nuevos_flex: List[str] = []
-    if impresion.zpl_flex:
-        registro = registrar_zpl_flex(db, "\n".join(impresion.zpl_flex), nombre, date.today())
-        respuesta.flex = CargaResultado(
-            nuevas=registro.nuevas, duplicadas=registro.duplicadas, errores=registro.errores
-        )
-        nuevos_flex = registro.nuevos_shipping_ids
-    if impresion.zpl_colecta:
-        colecta = _resolver_colecta(db, None, None, None)
-        _, nuevas, duplicadas, errores, _ = registrar_zpl_colecta(
-            "\n".join(impresion.zpl_colecta), nombre, db, colecta.fecha, colecta.id, uuid.uuid4()
-        )
-        respuesta.colecta = CargaResultado(nuevas=nuevas, duplicadas=duplicadas, errores=errores)
     try:
+        if impresion.zpl_flex:
+            registro = registrar_zpl_flex(db, "\n".join(impresion.zpl_flex), nombre, date.today())
+            respuesta.flex = CargaResultado(
+                nuevas=registro.nuevas, duplicadas=registro.duplicadas, errores=registro.errores
+            )
+            nuevos_flex = registro.nuevos_shipping_ids
+        if impresion.zpl_colecta:
+            colecta = _resolver_colecta(db, None, None, None)
+            _, nuevas, duplicadas, errores_colecta, _ = registrar_zpl_colecta(
+                "\n".join(impresion.zpl_colecta), nombre, db, colecta.fecha, colecta.id, uuid.uuid4()
+            )
+            respuesta.colecta = CargaResultado(nuevas=nuevas, duplicadas=duplicadas, errores=errores_colecta)
         db.commit()
-    except Exception as e:
+    except Exception:
+        # The labels are already printed at ML: hand the ZPL back anyway and say the load failed.
         db.rollback()
-        raise HTTPException(500, f"Se imprimió pero falló la carga: {str(e)[:200]}")
+        logger.exception("Etiquetas ML: falló la carga automática de %s", impresion.impresos)
+        respuesta.flex = respuesta.colecta = None
+        respuesta.carga_omitida = (
+            "Se imprimió pero no se pudo cargar en Envíos Flex / Colecta. "
+            "Volvé a imprimir con «incluir ya impresos» para cargarlas."
+        )
+        return respuesta
 
     # Same follow-ups as the manual uploads.
     if nuevos_flex:

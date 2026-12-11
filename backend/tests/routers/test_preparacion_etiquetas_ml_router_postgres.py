@@ -248,3 +248,20 @@ def test_el_corte_editado_cambia_la_clasificacion(hacer_cliente, escenario):
     assert _por_id(c.get(URL))["102"]["tamano"] == "mediano"  # 4.500 cm3 / 1,2 kg
     c.put(CONFIG_URL, json=NUEVA)  # chico now up to 5.000 cm3 / 1,5 kg
     assert _por_id(c.get(URL))["102"]["tamano"] == "chico"
+
+
+def test_si_falla_la_carga_devuelve_igual_el_zpl(hacer_cliente, escenario, pgdb):
+    def explota(*args, **kwargs):
+        raise RuntimeError("detalle interno de la base")
+
+    with (
+        patch("app.services.ml_webhook_service.fetch_shipment_labels_zpl", _fetch_ok),
+        patch("app.api.endpoints.preparacion_etiquetas_ml.registrar_zpl_flex", explota),
+    ):
+        r = hacer_cliente().post(f"{URL}/imprimir", json={"shipment_ids": ["101"]})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["impresos"] == ["101"] and '"id":"101"' in body["zpl"]
+    assert "no se pudo cargar" in body["carga_omitida"] and "detalle interno" not in body["carga_omitida"]
+    assert body["flex"] is None
+    assert pgdb.query(EtiquetaEnvio).count() == 0

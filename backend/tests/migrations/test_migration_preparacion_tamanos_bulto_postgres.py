@@ -1,4 +1,4 @@
-"""Migration `20270128_preparacion_tamanos_bulto` on a real Postgres: seeded cutoffs and switch, and the new tab
+"""Migration `20270129_preparacion_tamanos_bulto` on a real Postgres: seeded cutoffs and switch, and the new tab
 permission granted to exactly whoever holds `envios_flex.ver` (role grants and user overrides, denials included)."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from tests.services.ml_ads.test_account_level_migration import _script_directory
 _VERSIONS = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "alembic", "versions"
 )
-_REVISION = "20270128_preparacion_tamanos_bulto"
+_REVISION = "20270129_preparacion_tamanos_bulto"
 
 _DDL = """
 CREATE TABLE usuarios (id serial PRIMARY KEY);
@@ -76,7 +76,8 @@ def engine() -> Iterator[Engine]:
 
 def test_one_parent_and_the_single_head() -> None:
     script = _script_directory()
-    assert script.get_revision(_REVISION).down_revision == "20270127_ml_coupon_campaigns"
+    # One parent, not a fixed one: it hangs provisionally from 20270127 until 20270128_odoo_calendario_visto merges.
+    assert isinstance(script.get_revision(_REVISION).down_revision, str)
     [head] = script.get_heads()
     assert _REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 

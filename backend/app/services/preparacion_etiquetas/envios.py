@@ -39,7 +39,7 @@ LOTE_ML = 50
 def cargar_config(db: Session) -> PreparacionEtiquetasConfig:
     config = db.get(PreparacionEtiquetasConfig, CONFIG_ID)
     if config is None:
-        raise LookupError("Falta la configuración de Etiquetas ML (migración 20270128_preparacion_tamanos_bulto)")
+        raise LookupError("Falta la configuración de Etiquetas ML (migración 20270129_preparacion_tamanos_bulto)")
     return config
 
 
@@ -173,32 +173,34 @@ def _tramos(ids: list[str], familia: dict[str, str]) -> list[tuple[str, list[str
     return tramos
 
 
-async def descargar_etiquetas(db: Session, shipment_ids: list[str], fetch) -> Impresion:
-    """Downloads the ZPL of the asked shipments from ML, in the order asked.
-
-    `fetch` is `ml_webhook_service.fetch_shipment_labels_zpl`. A batch ML refuses is retried one shipment at a time,
-    so one bad shipment does not block the rest.
-    """
-    impresion = Impresion()
+def validar_pedido(db: Session, shipment_ids: list[str]) -> tuple[list[str], dict[str, str], list[dict]]:
+    """The asked shipments that can be printed now, each one's family (Flex/Turbo vs Colecta), and why the rest not."""
     pedidos = list(dict.fromkeys(str(s) for s in shipment_ids))
     numericos = [int(s) for s in pedidos if s.isdigit()]
     imprimibles = {str(e.shipment_id): e for e in envios_imprimibles(db, True, numericos)}
-    validos = []
-    for sid in pedidos:
-        if sid in imprimibles:
-            validos.append(sid)
-        else:
-            impresion.errores.append({"shipment_id": sid, "error": "El envío no está listo para imprimir"})
+    validos = [sid for sid in pedidos if sid in imprimibles]
+    errores = [
+        {"shipment_id": sid, "error": "El envío no está listo para imprimir"}
+        for sid in pedidos
+        if sid not in imprimibles
+    ]
     familia = {sid: COLECTA if tipo_envio(imprimibles[sid]) == COLECTA else FLEX for sid in validos}
+    return validos, familia, errores
 
+
+async def descargar_etiquetas(validos: list[str], familia: dict[str, str], fetch) -> Impresion:
+    """Downloads the ZPL of `validos` from ML, in that order, without touching the database.
+
+    `fetch` is `ml_webhook_service.fetch_shipment_labels_zpl`. A batch ML refuses is retried one shipment at a time,
+    so one bad shipment does not block the rest. Within one ML call the labels come in the order ML returns them.
+    """
+    impresion = Impresion()
     for fam, tramo in _tramos(validos, familia):
-        intentos = [tramo]
         res = await fetch(tramo)
+        intentos = [(tramo, res)]
         if not res["ok"] and len(tramo) > 1:
-            intentos = [[sid] for sid in tramo]
-            res = None
-        for ids in intentos:
-            r = res if res is not None else await fetch(ids)
+            intentos = [([sid], await fetch([sid])) for sid in tramo]
+        for ids, r in intentos:
             if r["ok"]:
                 impresion.partes.append(r["zpl"])
                 (impresion.zpl_colecta if fam == COLECTA else impresion.zpl_flex).append(r["zpl"])
