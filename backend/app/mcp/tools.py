@@ -58,7 +58,6 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "acts in Odoo with the user's own key; the MCP stays out of personal calendars"
     ),
     "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
-    "/api/rrhh/cumpleanos": "monthly birthday details are outside the login-only badge exception",
     "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",
     "/api/rrhh/empleados/exportar-excel": "file download",
     "/api/rrhh/documentos/{documento_id}/descargar": "file download",

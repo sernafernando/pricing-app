@@ -138,3 +138,9 @@ def test_a_system_key_without_odoo_rights_is_not_blamed_on_the_person(
     assert respuesta.status_code == 503
     assert "Odoo no le deja a la clave de sistema leer los cumpleaños; avisale a sistemas." in respuesta.text
     assert "No tenés permiso" not in respuesta.text
+
+
+def test_the_old_monthly_birthdays_endpoint_is_gone(client, active_user: Usuario) -> None:
+    """The calendar is the monthly view now (piconf A5): `GET /api/rrhh/cumpleanos` is not served any more."""
+    respuesta = client.get("/api/rrhh/cumpleanos", headers=_headers(active_user), params={"mes": 3, "anio": 2026})
+    assert respuesta.status_code in (404, 405)

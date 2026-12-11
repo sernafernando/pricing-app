@@ -18,6 +18,15 @@ const VISTAS = [
   { id: 'dia', label: 'Día' },
 ];
 const DIA_RE = /^\d{4}-\d{2}-\d{2}$/;
+// Per browser, like the old view's choice: '0' hides the birthdays. Storage may be blocked: never fatal.
+const CUMPLES_KEY = 'calendario.cumpleanos';
+const leerVerCumples = () => {
+  try {
+    return localStorage.getItem(CUMPLES_KEY) !== '0';
+  } catch {
+    return true;
+  }
+};
 
 const mismoMomento = (a, b, todoElDia) => (todoElDia ? a.slice(0, 10) === b.slice(0, 10) : Date.parse(a) === Date.parse(b));
 
@@ -27,17 +36,25 @@ const mismoMomento = (a, b, todoElDia) => (todoElDia ? a.slice(0, 10) === b.slic
  * so a link opens the same place. Events are created from "Nuevo evento" or a click on a day or a half-hour slot,
  * opened to edit or delete, and dragged to another day or time (only start and end are sent; a refusal puts the
  * event back). With `odoo.ver_equipo`, "Equipo" adds other people's events (`usuarios`).
+ *
+ * Birthdays (L-cumple): everyone has this screen. The birthdays come from `/odoo/calendario/cumpleanos` (read with the
+ * system operator's key, so a person without Odoo sees them too), open read-only, and the "Cumpleaños" checkbox hides
+ * them (remembered per browser). Without `odoo.calendario_tareas` only the birthdays show: no own events, team or new.
  */
 export default function OdooCalendario() {
   const { tienePermiso } = usePermisos();
-  const verEquipo = tienePermiso('odoo.ver_equipo');
+  const usaOdoo = tienePermiso('odoo.calendario_tareas');
+  const verEquipo = usaOdoo && tienePermiso('odoo.ver_equipo');
   const [params, setParams] = useSearchParams();
   const hoy = useMemo(() => hoyBA(), []);
   const vista = VISTAS.some((v) => v.id === params.get('vista')) ? params.get('vista') : 'semana';
   const fecha = DIA_RE.test(params.get('fecha') ?? '') ? params.get('fecha') : hoy;
 
   const [eventos, setEventos] = useState([]);
-  const [cargando, setCargando] = useState(true);
+  const [cumples, setCumples] = useState([]);
+  const [verCumples, setVerCumples] = useState(leerVerCumples);
+  const [avisoCumples, setAvisoCumples] = useState(null);
+  const [cargando, setCargando] = useState(usaOdoo);
   const [error, setError] = useState(null);
   const [aviso, setAviso] = useState(null);
   const [personas, setPersonas] = useState([]);
@@ -61,6 +78,7 @@ export default function OdooCalendario() {
     );
 
   useEffect(() => {
+    if (!usaOdoo) return;
     api
       .get('/odoo/personas')
       .then(({ data }) => setPersonas(data))
@@ -71,7 +89,7 @@ export default function OdooCalendario() {
   // shared link of the page does not reopen it.
   const eventoPedido = params.get('evento');
   useEffect(() => {
-    if (!eventoPedido) return;
+    if (!eventoPedido || !usaOdoo) return;
     // One address change per outcome: setParams' updater sees this render's params, so two calls would undo each other.
     const sinEvento = (fecha) => {
       const siguiente = new URLSearchParams(params);
@@ -97,6 +115,7 @@ export default function OdooCalendario() {
   }, [eventoPedido]);
 
   useEffect(() => {
+    if (!usaOdoo) return undefined;
     let vigente = true;
     setCargando(true);
     setError(null);
@@ -110,7 +129,30 @@ export default function OdooCalendario() {
     return () => {
       vigente = false;
     };
-  }, [vista, fecha, usuarios]);
+  }, [vista, fecha, usuarios, usaOdoo]);
+
+  useEffect(() => {
+    if (!verCumples) return undefined;
+    let vigente = true;
+    setAvisoCumples(null);
+    api
+      .get('/odoo/calendario/cumpleanos', { params: rango(vista, fecha) })
+      .then(({ data }) => vigente && setCumples(data.map((c) => ({ ...c, cumpleanos: true }))))
+      .catch((e) => vigente && setAvisoCumples(`No se pudieron leer los cumpleaños: ${motivo(e, 'Odoo no respondió.')}`));
+    return () => {
+      vigente = false;
+    };
+  }, [vista, fecha, verCumples]);
+
+  const cambiarVerCumples = (ver) => {
+    setVerCumples(ver);
+    if (!ver) setAvisoCumples(null);
+    try {
+      localStorage.setItem(CUMPLES_KEY, ver ? '1' : '0');
+    } catch {
+      // storage blocked: the choice lasts until the page is left
+    }
+  };
 
   useEffect(() => {
     if (!equipoAbierto) return undefined;
@@ -149,7 +191,14 @@ export default function OdooCalendario() {
 
   const dias = diasDeVista(vista, fecha);
   const nombrados = eventos.map((ev) => conNombres(ev, personas, yo));
-  const comunes = { hoy, eventos: nombrados, onAbrir: (evento) => setModal({ evento }), onNuevo: (inicial) => setModal({ inicial }) };
+  const visibles = verCumples ? [...nombrados, ...cumples] : nombrados;
+  const comunes = {
+    hoy,
+    eventos: visibles,
+    onAbrir: (evento) => setModal({ evento }),
+    onNuevo: (inicial) => usaOdoo && setModal({ inicial }),
+  };
+  const alertas = [error, aviso, avisoCumples].filter(Boolean);
   return (
     <div className={styles.pagina}>
       <div className={styles.barra}>
@@ -188,6 +237,10 @@ export default function OdooCalendario() {
             )}
           </div>
         )}
+        <label className={styles.check}>
+          <input type="checkbox" checked={verCumples} onChange={(e) => cambiarVerCumples(e.target.checked)} />
+          Cumpleaños
+        </label>
         <div className={styles.vistas} role="group" aria-label="Vista">
           {VISTAS.map((v) => (
             <button key={v.id} type="button" aria-pressed={vista === v.id} onClick={() => ir({ vista: v.id })}>
@@ -195,13 +248,15 @@ export default function OdooCalendario() {
             </button>
           ))}
         </div>
-        <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={() => setModal({ inicial: { dia: fecha } })}>
-          <Plus size={16} aria-hidden="true" /> Nuevo evento
-        </button>
+        {usaOdoo && (
+          <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={() => setModal({ inicial: { dia: fecha } })}>
+            <Plus size={16} aria-hidden="true" /> Nuevo evento
+          </button>
+        )}
       </div>
-      {(error || aviso) && (
+      {alertas.length > 0 && (
         <div role="alert">
-          {[error, aviso].filter(Boolean).map((mensaje) => (
+          {alertas.map((mensaje) => (
             <p key={mensaje} className={styles.error}>
               {mensaje}
             </p>

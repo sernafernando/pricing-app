@@ -580,7 +580,6 @@ export const rrhhAPI = {
   actualizarTipoDocumento: (id, data) => api.put(`/rrhh/tipos-documento/${id}`, data),
 
   // Cumpleaños
-  listarCumpleanosMes: (params) => api.get('/rrhh/cumpleanos', { params }),
   cumpleanosHoy: () => api.get('/rrhh/cumpleanos/hoy'),
 
   // Geocodificación empleado
