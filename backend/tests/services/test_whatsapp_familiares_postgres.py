@@ -220,10 +220,11 @@ def test_the_linker_hides_familiar_chats_from_non_owners(db, escena):
     db.commit()
     assert e.familiar.id not in [n.chat_id for n in wv.buscar_numeros(db, None, usuario_id=2)]
     assert e.familiar.id not in [n.chat_id for n in wv.buscar_numeros(db, None)]  # no user: hidden, fail-closed
-    assert e.familiar.id in [n.chat_id for n in wv.buscar_numeros(db, None, usuario_id=1)]
+    # The owner sees his familiar chat, but a number is one row and never by a familiar chat: its General chat.
+    assert [n.chat_id for n in wv.buscar_numeros(db, None, usuario_id=1)] == [e.en_general.id]
     items, total, conteos = wv.listar_numeros(db, "pendiente", None, 50, 0, usuario_id=2)
     assert [n.chat_id for n in items] == [e.en_general.id] and total == 1 and conteos["pendiente"] == 1
-    assert wv.listar_numeros(db, "pendiente", None, 50, 0, usuario_id=1)[2]["pendiente"] == 2
+    assert wv.listar_numeros(db, "pendiente", None, 50, 0, usuario_id=1)[2]["pendiente"] == 1
     for accion in (
         lambda: wv.numero(db, e.familiar.id, usuario_id=2),
         lambda: wv.vincular(db, e.familiar.id, 100, 2),
