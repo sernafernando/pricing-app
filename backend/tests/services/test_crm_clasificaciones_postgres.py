@@ -17,7 +17,7 @@ from app.models.anura import AnuraLlamada
 from app.models.commercial_transaction import CommercialTransaction
 from app.models.crm_actividad import CrmActividadDiaria
 from app.models.crm_clasificacion import CrmClasificacion
-from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraPdfCarga
+from app.models.venta_fuera_pdf import VentaFueraGbpRespaldo, VentaFueraOperacion, VentaFueraPdfCarga
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage, WhatsappNumeroInterno, WhatsappPhone
 from app.services import crm_actividad as actividad
 from app.services import crm_clasificaciones as clasificaciones
@@ -36,6 +36,8 @@ _TABLES = [
     CrmClasificacion.__table__,
     VentaFueraPdfCarga.__table__,
     VentaFueraOperacion.__table__,
+    # The metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+    VentaFueraGbpRespaldo.__table__,
     CommercialTransaction.__table__,
 ]
 ANA, CUENTA, SM_ANA = 1, 4343, 31

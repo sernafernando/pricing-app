@@ -150,7 +150,7 @@ Piden el permiso ml_metricas.ver_ganancia.
 1 año.
 
 **¿Qué hace "Costos TP"?**
-Muestra el Total TP junto al Total Gauss; el markup usa el costo TP en las operaciones de la tienda TP-Link.
+En las operaciones de la tienda TP-Link usa el costo TP: el **Total Gauss**, el **markup** y el **markup c/ SO** de esas operaciones se calculan con el costo TP. Las demás tiendas no cambian. El **Total TP** se sigue mostrando aparte.
 
 **¿Dónde quedó el sell in?**
 Adentro del costo: el costo de cada venta es el **costo SI**, que ya tiene descontado el sell in. Por eso no se muestra aparte ni se resta otra vez. El sell out sí se ve aparte y se suma a la ganancia (**c/ SO**).

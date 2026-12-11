@@ -103,10 +103,17 @@ def get_vendedores_excluidos_str(db: Session) -> str:
     return ",".join(map(str, sorted(todos_excluidos)))
 
 
-def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Optional[list[int]] = None) -> list:
+def obtener_lineas_fuera_ml(
+    db: Session,
+    from_date,
+    to_date,
+    transacciones: Optional[list[int]] = None,
+    df_ids: Optional[list[int]] = None,
+) -> list:
     """The eligible GBP lines of por fuera documents (every filter of the metrics: df, sd, customer, salesperson,
     excluded items, "envío" lines), one per `it_transaction` (the JOINs may fan out), each with its own amounts and
-    costo SI. `transacciones`: only these GBP transactions (`ct_transaction`).
+    costo SI. `transacciones`: only these GBP transactions (`ct_transaction`). `df_ids`: the series to read
+    (default `DF_PERMITIDOS`; the live loader adds the ML series, `ventas_fuera_gbp.canales`).
     """
     vendedores_excluidos_str = get_vendedores_excluidos_str(db)
     vendedores_excluidos = [int(x) for x in vendedores_excluidos_str.split(",")]
@@ -218,7 +225,7 @@ def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         {
             "from_date": from_date,
             "to_date": to_date,
-            "df_ids": DF_PERMITIDOS,
+            "df_ids": DF_PERMITIDOS if df_ids is None else list(df_ids),
             "items_excluidos": ITEMS_EXCLUIDOS,
             "clientes_excluidos": CLIENTES_EXCLUIDOS,
             "vendedores_excluidos": vendedores_excluidos,

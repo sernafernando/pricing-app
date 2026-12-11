@@ -1132,8 +1132,9 @@ class TestAlcance:
 
         assert listado.status_code == 200, listado.text
         body = listado.json()
-        assert {op["vendedor"] for op in body["operaciones"]} == {UNO}
-        assert body["facets"]["vendedores"] == [UNO]
+        # Incident 11/12 A4: shown by the GBP salesman's name; the seller scope still matches the stored name.
+        assert {op["vendedor"] for op in body["operaciones"]} == {"Vendedor Uno Ejemplo"}
+        assert body["facets"]["vendedores"] == ["Vendedor Uno Ejemplo"]
         assert otro.json()["operaciones"] == []
         assert {op["vendedor"] for op in operaciones.json()} == {UNO}
         assert resumen.status_code == 200, resumen.text
@@ -1150,3 +1151,41 @@ class TestAlcance:
         assert _client(engine, {VER}, sm_id=1).get(f"{BASE}{ruta}").status_code == 403
         assert _client(engine, {VER, SUBIR}, sm_id=1).get(f"{BASE}{ruta}").status_code == 200
         assert _client(engine, {VER}).get(f"{BASE}{ruta}").status_code == 200
+
+
+class TestDocumentoUnico:
+    """Incident 11/12 A1/A2 on the list. Owner, verbatim: "same invoice numbers, order by order, under 2 different
+    empresas -> everything doubled. So the document identity (tipo + pto vta + número) is THE key; empresa label must
+    never split a document." Once `--aplicar` switched metrics to GBP (its applied backup is the marker), the PDF upload
+    (any empresa label) is a control and the GBP operation of the same invoice is listed once."""
+
+    def test_the_same_invoice_from_the_pdf_and_from_gbp_is_listed_once(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at)"
+                    " VALUES ('2026-10-01', '2026-10-31', '{}', now())"
+                )
+            )
+        try:
+            _subir(engine, monkeypatch, reporte(doc(501, [linea(MONITOR, "MONITOR EJEMPLO 24", "1", "2000", "1600")])))
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO ventas_fuera_operaciones (origen, ct_transaction, empresa, vendedor, cliente, tipo,"
+                        " letra, punto_venta, numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES"
+                        " ('gbp', 1, 'OTRA RAZON SOCIAL SA', :v, 'CLIENTE EJEMPLO', 'Fc', 'A', 9, 501, '2026-10-05',"
+                        " 2420, 0, 2000, 0)"
+                    ),
+                    {"v": UNO},
+                )
+
+            body = _listado(engine)
+
+            assert body["total"] == 1
+            assert [(o["numero"], o["empresa"]) for o in body["operaciones"]] == [(501, "OTRA RAZON SOCIAL SA")]
+        finally:
+            with engine.begin() as conn:
+                conn.execute(text("DELETE FROM ventas_fuera_gbp_respaldos"))

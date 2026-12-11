@@ -150,6 +150,7 @@ def costo_manual_aplicado() -> Any:
     return (
         select(OV.id)
         .where(
+            OV.origen == OP.origen,
             OV.empresa == OP.empresa,
             OV.tipo == OP.tipo,
             OV.letra == OP.letra,

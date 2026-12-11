@@ -57,6 +57,8 @@ from app.models.commercial_transaction import CommercialTransaction
 from app.models.producto import ProductoERP
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.services.ml_daily_metrics.sales import BUSINESS_TZ, NO_PRODUCT, Range, _in_ranges
+from app.services.ventas_fuera_gbp.vendedores import con_vendedor
+from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE, LARGO_VENDEDOR_IMPRESO, RECARGO_CHEQUE
 from app.services import costo_d as costo_d_factores
 from app.services.ventas_fuera_pdf.ventas import combo_desglosado, es_descuento, es_envio
@@ -96,8 +98,16 @@ class FueraScope:
 
 
 def _en_alcance(query: Any, vendedor: Any, scope: FueraScope) -> Any:
-    """`query` narrowed to the sellers the user may see (`FueraScope.alcance`)."""
+    """`query` narrowed to the sellers the user may see (`FueraScope.alcance`, stored names: `vendedor` is the
+    `vendedor_guardado` column)."""
     return query if scope.alcance is None else query.where(vendedor.in_(scope.alcance))
+
+
+def _de_vendedores(d: Any, nombres: Tuple[str, ...]) -> Any:
+    """The vendedor filter: the seller a line counts under or its stored name is one of `nombres` (or their printed
+    12-character cut), so an old link with a PDF's cut name still finds its seller."""
+    guardados = _vendedores_guardados(nombres)
+    return or_(d.c.vendedor.in_(guardados), d.c.vendedor_guardado.in_(guardados))
 
 
 def _money(value: Any) -> Any:
@@ -136,8 +146,11 @@ def gross_with_vat(
 
 
 def _documents() -> Any:
-    """Every loaded fuera line (all history: the "sin producto" keys and the per-document VAT sums must not depend on
-    the period or a filter) with its document, its product and the document's VAT sums."""
+    """Every fuera line that counts in metrics (`vigencia.cuenta_en_metricas`: GBP from `VIVO_DESDE` on, PDF before;
+    a PDF operation of later dates is a control only) with its document, its product and the document's VAT sums. The
+    "sin producto" keys are taken over every loaded line (all history: they must not depend on the period, a filter or
+    the origin). `vendedor` is the seller the line counts under (`vendedores.con_vendedor`: one per GBP salesman);
+    `vendedor_guardado` the stored name, which the user's seller scope (`FueraScope.alcance`) reads."""
     p = ProductoERP.__table__.alias("fuera_producto")
     by_document = {"partition_by": LN.c.operacion_id}
     known = p.c.iva.isnot(None)
@@ -145,7 +158,10 @@ def _documents() -> Any:
     no_code_article = case((LN.c.codigo.is_(None), LN.c.articulo))
     sin_producto = -func.min(LN.c.id).over(partition_by=(LN.c.codigo, no_code_article))
     descuento = es_descuento(LN.c.item_id)
-    return (
+    desde, vendedor = con_vendedor(
+        LN.join(OP, OP.c.id == LN.c.operacion_id).outerjoin(p, p.c.item_id == LN.c.item_id), OP
+    )
+    todas = (
         select(
             LN.c.id.label("linea_id"),
             LN.c.operacion_id,
@@ -154,7 +170,8 @@ def _documents() -> Any:
             OP.c.recargo_financiero,
             OP.c.fecha,
             OP.c.empresa,
-            OP.c.vendedor,
+            vendedor.label("vendedor"),
+            OP.c.vendedor.label("vendedor_guardado"),
             OP.c.cliente,
             OP.c.cliente_codigo,
             LN.c.codigo,
@@ -179,12 +196,14 @@ def _documents() -> Any:
                 func.sum(case((known, with_vat), else_=0)).over(**by_document),
                 func.sum(case((known, 0), else_=LN.c.precio)).over(**by_document),
             ).label("gross_vat"),
+            cuenta_en_metricas(OP.c.origen, OP.c.fecha).label("cuenta"),
         )
-        .select_from(LN.join(OP, OP.c.id == LN.c.operacion_id).outerjoin(p, p.c.item_id == LN.c.item_id))
+        .select_from(desde)
         # A combo whose document brings its breakdown is no sale (`combo_desglosado`, owner L19).
         .where(~combo_desglosado(LN))
-        .subquery("fuera_docs")
+        .subquery("fuera_todas")
     )
+    return select(*(c for c in todas.c if c.name != "cuenta")).where(todas.c.cuenta.is_(True)).subquery("fuera_docs")
 
 
 def _group_date(fecha: Any, sqlite: bool) -> Any:
@@ -216,11 +235,11 @@ def _units(d: Any) -> Any:
 
 
 def _narrowed(query: Any, d: Any, scope: FueraScope, product: Optional[int]) -> Any:
-    query = _en_alcance(query, d.c.vendedor, scope)
+    query = _en_alcance(query, d.c.vendedor_guardado, scope)
     if scope.empresas:
         query = query.where(d.c.empresa.in_(scope.empresas))
     if scope.vendedores:
-        query = query.where(d.c.vendedor.in_(_vendedores_guardados(scope.vendedores)))
+        query = query.where(_de_vendedores(d, scope.vendedores))
     if product is not None:
         query = query.where(d.c.product == product)
     return query
@@ -307,12 +326,12 @@ def fuera_options(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Tu
     in_period = _in_ranges(_group_date(d.c.fecha, sqlite), ranges)
 
     def options(column: Any, other: Any, values: Tuple[str, ...]) -> Any:
-        query = _en_alcance(select(column).where(in_period).distinct().order_by(column), d.c.vendedor, scope)
-        return query.where(other.in_(values)) if values else query
+        query = _en_alcance(select(column).where(in_period).distinct().order_by(column), d.c.vendedor_guardado, scope)
+        return query.where(other) if values else query
 
     return (
-        options(d.c.empresa, d.c.vendedor, _vendedores_guardados(scope.vendedores)),
-        options(d.c.vendedor, d.c.empresa, scope.empresas),
+        options(d.c.empresa, _de_vendedores(d, scope.vendedores), scope.vendedores),
+        options(d.c.vendedor, d.c.empresa.in_(scope.empresas), scope.empresas),
     )
 
 
@@ -358,8 +377,8 @@ def fuera_empresa_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[Ra
         .group_by(d.c.empresa)
         .order_by(d.c.empresa)
     )
-    query = _en_alcance(query, d.c.vendedor, scope)
-    return query.where(d.c.vendedor.in_(_vendedores_guardados(scope.vendedores))) if scope.vendedores else query
+    query = _en_alcance(query, d.c.vendedor_guardado, scope)
+    return query.where(_de_vendedores(d, scope.vendedores)) if scope.vendedores else query
 
 
 def fuera_vendedor_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Any:
@@ -372,7 +391,7 @@ def fuera_vendedor_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[R
         .group_by(d.c.vendedor)
         .order_by(d.c.vendedor)
     )
-    query = _en_alcance(query, d.c.vendedor, scope)
+    query = _en_alcance(query, d.c.vendedor_guardado, scope)
     return query.where(d.c.empresa.in_(scope.empresas)) if scope.empresas else query
 
 

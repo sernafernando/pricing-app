@@ -30,12 +30,18 @@ def test_the_folders_migration_follows_the_hand_off_migration() -> None:
     assert module.down_revision == "20270112_whatsapp_derivaciones"
 
 
-def test_the_chain_has_a_single_head_ending_in_the_folders_migration() -> None:
-    revisiones, padres = set(), set()
+def test_the_chain_keeps_a_single_head_and_the_folders_migration_has_one_child() -> None:
+    """When a later migration lands on top (0125 ventas_fuera_doc_identidad), 0113 stops being the head: the chain
+    still has exactly one head, and exactly one migration follows the folders one (two children = two heads)."""
+    revisiones, padres, hijos = set(), set(), []
     for archivo in VERSIONS.glob("*.py"):
         revision, down = _revisiones(archivo)
         if revision is None:
             continue
         revisiones.add(revision)
-        padres.update(down if isinstance(down, (tuple, list)) else [down])
-    assert revisiones - padres == {"20270113_whatsapp_carpetas"}
+        downs = down if isinstance(down, (tuple, list)) else [down]
+        padres.update(downs)
+        if "20270113_whatsapp_carpetas" in downs:
+            hijos.append(revision)
+    assert len(revisiones - padres) == 1
+    assert hijos == ["20270125_ventas_fuera_doc_identidad"]

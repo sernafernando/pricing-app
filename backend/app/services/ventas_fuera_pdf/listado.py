@@ -44,6 +44,8 @@ from app.services import costo_d
 from app.services.ml_daily_metrics.fuera import _vendedores_guardados
 from app.services.sell_in_out_ventas import MontosVenta, montos_por_venta, sumar
 from app.services.sell_out.resumen import ventas_esperando_base
+from app.services.ventas_fuera_gbp.vendedores import con_vendedor
+from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas
 from app.services.ventas_fuera_pdf import envios
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE
 from app.services.ventas_fuera_pdf.resolucion import causa_sin_producto
@@ -191,14 +193,24 @@ def _agregados(costo: str) -> Any:
     )
 
 
-def _condiciones(f: Filtros, agg: Any, *, sin_empresas: bool = False, sin_vendedores: bool = False) -> list:
-    condiciones = [OP.c.fecha.between(f.desde, f.hasta)]
+def _base(agg: Any) -> tuple[Any, Any]:
+    """The documents joined with their figures and with what names their seller, and the seller expression: the seller
+    a document counts under (`vendedores.con_vendedor`, one per GBP salesman), as Métricas shows it."""
+    return con_vendedor(OP.outerjoin(agg, agg.c.operacion_id == OP.c.id), OP)
+
+
+def _condiciones(
+    f: Filtros, agg: Any, vendedor: Any, *, sin_empresas: bool = False, sin_vendedores: bool = False
+) -> list:
+    # Only what counts in metrics (`vigencia.cuenta_en_metricas`): a PDF operation from VIVO_DESDE on is a control.
+    condiciones = [OP.c.fecha.between(f.desde, f.hasta), cuenta_en_metricas(OP.c.origen, OP.c.fecha)]
     if f.alcance is not None:
         condiciones.append(OP.c.vendedor.in_(f.alcance))
     if f.empresas and not sin_empresas:
         condiciones.append(OP.c.empresa.in_(f.empresas))
     if f.vendedores and not sin_vendedores:
-        condiciones.append(OP.c.vendedor.in_(_vendedores_guardados(f.vendedores)))
+        guardados = _vendedores_guardados(f.vendedores)
+        condiciones.append(or_(vendedor.in_(guardados), OP.c.vendedor.in_(guardados)))
     if f.tipo:
         condiciones.append(OP.c.tipo == f.tipo)
     if f.q and f.q.strip():
@@ -229,8 +241,8 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
     """A page of documents with their lines, the filtered totals and the empresa / vendedor options (each narrowed by
     the other filter, never by its own, like the board's chips)."""
     agg = _agregados(f.costo)
-    base = OP.outerjoin(agg, agg.c.operacion_id == OP.c.id)
-    condiciones = _condiciones(f, agg)
+    base, vendedor = _base(agg)
+    condiciones = _condiciones(f, agg, vendedor)
     totales = db.execute(
         select(
             func.count().label("documentos"),
@@ -249,7 +261,7 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
     documentos, lineas, unidades, venta, costo, total_gauss, sp_lineas, sp_venta, revisar = totales
     filas = (
         db.execute(
-            select(OP, *(c for c in agg.c if c.name != "operacion_id"))
+            select(OP, *(c for c in agg.c if c.name != "operacion_id"), vendedor.label("vendedor_visible"))
             .select_from(base)
             .where(*condiciones)
             .order_by(*_orden(f, agg))
@@ -281,7 +293,7 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
                 # Costo D valid at the document's date, for the manual cost window (ModalEditarCosto).
                 "costo_d_factor": float(detalle.factores.factor(fila["fecha"])),
                 "empresa": fila["empresa"],
-                "vendedor": fila["vendedor"],
+                "vendedor": fila["vendedor_visible"],
                 "cliente": fila["cliente"],
                 "tipo": fila["tipo"],
                 "letra": fila["letra"],
@@ -331,19 +343,17 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
 
 
 def _facets(db: Session, f: Filtros, agg: Any) -> dict:
-    def opciones(columna: Any, **sin: bool) -> list[str]:
+    def opciones(columna: str, **sin: bool) -> list[str]:
+        base, vendedor = _base(agg)
+        valor = OP.c.empresa if columna == "empresa" else vendedor
         consulta = (
-            select(columna)
-            .select_from(OP.outerjoin(agg, agg.c.operacion_id == OP.c.id))
-            .where(*_condiciones(f, agg, **sin))
-            .distinct()
-            .order_by(columna)
+            select(valor).select_from(base).where(*_condiciones(f, agg, vendedor, **sin)).distinct().order_by(valor)
         )
         return list(db.execute(consulta).scalars())
 
     return {
-        "empresas": opciones(OP.c.empresa, sin_empresas=True),
-        "vendedores": opciones(OP.c.vendedor, sin_vendedores=True),
+        "empresas": opciones("empresa", sin_empresas=True),
+        "vendedores": opciones("vendedor", sin_vendedores=True),
     }
 
 
@@ -402,6 +412,7 @@ def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
             .join(
                 O,
                 and_(
+                    O.origen == OP.c.origen,
                     O.empresa == OP.c.empresa,
                     O.tipo == OP.c.tipo,
                     O.letra == OP.c.letra,
@@ -487,7 +498,7 @@ def resumen_sin_producto(
     """`[{causa, lineas, venta}]`: the lines without product by why they have none, most sold first (of the
     `alcance` sellers' documents only, when given: S2)."""
     consulta = select(LN.c.codigo, LN.c.articulo, LN.c.precio).select_from(LN.join(OP, OP.c.id == LN.c.operacion_id))
-    consulta = consulta.where(LN.c.item_id.is_(None))
+    consulta = consulta.where(LN.c.item_id.is_(None), cuenta_en_metricas(OP.c.origen, OP.c.fecha))
     if alcance is not None:
         consulta = consulta.where(OP.c.vendedor.in_(alcance))
     if desde is not None:
