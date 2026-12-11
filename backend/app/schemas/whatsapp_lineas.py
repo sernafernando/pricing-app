@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -43,11 +43,20 @@ class NumerosIn(BaseModel):
     numeros: List[str] = Field(..., max_length=MAX_NUMEROS)
 
 
+class RechazoOut(BaseModel):
+    """One number a pre-load did not store, by its last 4 digits, and why."""
+
+    ultimos4: str
+    motivo: Literal["invalido", "interno", "vinculado"]
+
+
 class PrecargaOut(BaseModel):
     agregados: int
     ya_estaban: int
-    invalidos: int
+    invalidos: int  # not a phone
+    internos: int  # one of our staff's numbers (the internos list): never a familiar
     vinculados: int  # numbers whose chat on the line is linked to a customer: not loaded
+    rechazados: List[RechazoOut]  # every number not loaded (the invalid ones first)
 
 
 class CargadoPorOut(BaseModel):

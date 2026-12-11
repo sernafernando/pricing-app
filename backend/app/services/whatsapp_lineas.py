@@ -5,7 +5,7 @@
   `active`: the poller and the webhook already ingest active lines only. Activating a line without any familiar number
   asks for an explicit confirmation.
 - The line's owner or `whatsapp.config` pre-loads familiar numbers (also while the line is inactive). Config sees them
-  masked to their last 4 digits; only the owner sees them whole, and only the owner removes one.
+  masked to their last 4 digits; only the owner sees them whole; the owner or config removes one.
 - The owner marks or unmarks one of his chats as familiar (its number on that line).
 - A mark is bound to the owner who made or received it (`duenio_usuario_id`, orchestrator's rule: "familiar marks are
   bound to the owner who made/received them; when a line's owner changes, existing familiar chats stay hidden from
@@ -19,6 +19,7 @@ or a name."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, List, Optional
@@ -209,17 +210,20 @@ def _puede_cargar(phone: WhatsappPhone, usuario: Usuario, es_config: bool) -> No
 
 def precargar(db: Session, usuario: Usuario, phone_id: int, numeros: List[str], *, es_config: bool) -> dict:
     """Add familiar numbers to a line (active or not): the owner or `whatsapp.config`. Each is normalized like the
-    internal numbers (549 + area code + number); one that is not a number is counted as invalid."""
+    internal numbers (549 + area code + number). Every number not loaded is listed in `rechazados` with its last 4
+    digits and why: `invalido` (not a phone), `interno` (one of our staff's numbers) or `vinculado` (its chat on the
+    line is linked to a customer); numbers already loaded only count as `ya_estaban`."""
     phone = _linea(db, phone_id)
     _puede_cargar(phone, usuario, es_config)
     if len(numeros) > MAX_NUMEROS:
         raise LineaError(f"Hasta {MAX_NUMEROS} números por vez", status=422)
-    validos, invalidos = [], 0
+    validos: List[str] = []
+    rechazados: List[dict] = []
     for crudo in numeros:
         try:
             validos.append(whatsapp_internos.telefono(crudo or ""))
         except ContactoError:
-            invalidos += 1
+            rechazados.append(_rechazo_de(re.sub(r"\D", "", crudo or "") or (crudo or "").strip(), "invalido"))
     pedidos = set(validos)
     # Our staff's numbers (the global internos list, whose labels config reads) are never familiares.
     internos = set(
@@ -240,25 +244,40 @@ def precargar(db: Session, usuario: Usuario, phone_id: int, numeros: List[str], 
         )
     )
     candidatos: List[str] = []
-    ya_estaban = de_clientes = 0
+    ya_estaban = 0
     for numero in validos:
         if numero in internos:
-            invalidos += 1
+            rechazados.append(_rechazo_de(numero, "interno"))
         elif numero in existentes:
             ya_estaban += 1
         elif numero in vinculados:  # its number is already among a customer's contacts: unlink first
-            de_clientes += 1
+            rechazados.append(_rechazo_de(numero, "vinculado"))
         else:
             existentes.add(numero)
             candidatos.append(numero)
     guardados = _insertar(db, phone, candidatos, usuario.id)
     nuevos = [n for n in candidatos if n in guardados]
     ya_estaban += len(candidatos) - len(nuevos)  # another pre-load or mark stored them meanwhile
-    resultado = {"agregados": len(nuevos), "ya_estaban": ya_estaban, "invalidos": invalidos, "vinculados": de_clientes}
+    cuantos = {
+        motivo: sum(1 for r in rechazados if r["motivo"] == motivo) for motivo in ("invalido", "interno", "vinculado")
+    }
+    resultado = {
+        "agregados": len(nuevos),
+        "ya_estaban": ya_estaban,
+        "invalidos": cuantos["invalido"],
+        "internos": cuantos["interno"],
+        "vinculados": cuantos["vinculado"],
+        "rechazados": rechazados,
+    }
     if nuevos:
         _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIARES_CARGADOS, phone.id, None, _rastro(db, phone.id, nuevos))
     db.commit()
     return resultado
+
+
+def _rechazo_de(numero: str, motivo: str) -> dict:
+    """One number not loaded: only its last 4 characters travel back, like everywhere else a familiar is listed."""
+    return {"ultimos4": numero[-4:], "motivo": motivo}
 
 
 def _ya_cargados(db: Session, phone_id: int, numeros: set) -> set:
@@ -349,10 +368,20 @@ def adoptar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int) -> b
     return True
 
 
-def borrar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int) -> None:
-    """Remove one familiar number (or release an inherited one): only the line's owner; removing it shows its chat to
-    everyone who reads the line."""
-    phone, fila, heredado = _marca_del_duenio(db, usuario, phone_id, familiar_id)
+def borrar(db: Session, usuario: Usuario, phone_id: int, familiar_id: int, *, es_config: bool) -> None:
+    """Remove one familiar number (or release an inherited one): the line's owner or `whatsapp.config` (owner decision
+    2026-12-11: config sees only the last 4 digits and removes it by id); anyone else 403. Removing it shows its chat to
+    everyone who reads the line. The audit row never carries the number. Config removes any mark, an inherited one
+    included; the line's own owner goes through the owner rules even with config, so a self-appointed owner still gets
+    409 on an inherited mark. That asymmetry is deliberate: removing only releases the chat to everyone."""
+    phone = _linea(db, phone_id)
+    if _es_duenio(phone, usuario) or not es_config:
+        phone, fila, heredado = _marca_del_duenio(db, usuario, phone_id, familiar_id)
+    else:
+        fila = db.scalar(select(F).where(F.id == familiar_id, F.phone_id == phone.id))
+        if fila is None:
+            raise LineaError("Número no encontrado", status=404)
+        heredado = _heredado(phone, fila)
     db.delete(fila)
     _auditar(db, usuario.id, TipoAccion.WHATSAPP_FAMILIAR_BORRADO, phone.id, {"numeros": 1, "heredado": heredado}, None)
     db.commit()
