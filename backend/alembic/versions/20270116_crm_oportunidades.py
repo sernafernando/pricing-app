@@ -9,7 +9,7 @@ Permissions: `crm.oportunidades` (VENTAS, ADMIN: your own opportunities) and `cr
 every seller's reuses `crm.ver_equipo` (0111). New tables only; no existing data changes.
 
 Revision ID: 20270116_crm_oportunidades
-Revises: 20270114_odoo_avisos
+Revises: 20270121_whatsapp_ingesta
 """
 
 from typing import Sequence, Union
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270116_crm_oportunidades"
-down_revision: Union[str, None] = "20270114_odoo_avisos"
+down_revision: Union[str, None] = "20270121_whatsapp_ingesta"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -26,6 +26,8 @@ En **Configuración** (si tenés permiso) se editan los parámetros del bot, los
 
 Preguntas: filtro por estado y razón de fallback. Mensajes: filtro por comprador, pack, sin pack, leídos, estado del bot, incluir moderados. Pendientes: filtro por estado, origen y validez de CUIT.
 
+Las tres listas se ven de a 50, con **Anterior** y **Siguiente** abajo y el total real ("mostrando 1-50 de 137"). Cambiar un filtro vuelve a la primera página.
+
 ## Botones y acciones
 
 - Encender/apagar bot.

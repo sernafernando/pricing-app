@@ -1,0 +1,118 @@
+/* CRM → Equipo. Tesla tokens only; the table itself is table-tesla. */
+
+.pagina {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+  min-width: 0;
+}
+
+.encabezado {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.encabezado h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+}
+
+.fecha {
+  composes: inputSm from '../../styles/forms-tesla.css';
+}
+
+.select {
+  composes: selectSm from '../../styles/forms-tesla.css';
+  min-width: 180px;
+}
+
+.error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--cf-danger);
+}
+
+.vacio {
+  margin: 0;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.contenedor {
+  max-width: 100%;
+}
+
+.tabla td,
+.tabla th {
+  white-space: nowrap;
+}
+
+.tabla td:not(:first-child):not(:nth-child(2)):not(:nth-child(3)) {
+  text-align: right;
+}
+
+/* The table-tesla spacer row leaves 200px of blank space under a short table. */
+.tabla tbody::after {
+  display: none;
+}
+
+/* The seller's name stays visible while the counters scroll sideways, on the same surface as its row: the table is
+   not striped, so that surface is the table's own, or the hover one. */
+.tabla .fijo {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg-primary);
+}
+
+/* In dark the table is a translucent layer over the app background: the opaque cell takes that background. */
+:global(:root[data-theme='dark']) .tabla tbody .fijo {
+  background: var(--cf-bg-app);
+}
+
+.tabla tbody tr:hover .fijo {
+  background: var(--bg-hover);
+}
+
+.tabla thead .fijo {
+  z-index: 11;
+  background: var(--bg-secondary);
+}
+
+/* Attention: an icon with a label plus bold text in the primary color, so it never rests on color alone or on a
+   low-contrast orange (ecc2 pre-review). */
+.tabla td.alerta {
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.icono {
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--cf-warning);
+}
+
+.tabla td.apagado {
+  color: var(--cf-text-secondary);
+}

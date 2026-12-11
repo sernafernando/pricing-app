@@ -150,6 +150,10 @@ describe.each(['light', 'dark'])('MejoresOfertasBadge in the TopBar (%s)', (them
     const badge = page.getByRole('link', { name: 'tenés 128 promos mejores para revisar' });
     await expect.element(badge).toBeVisible();
     await expect.element(page.getByText('C', { exact: true })).toBeVisible(); // the avatar's initial
+    // The logo is `height: 24px; width: auto`: until its PNG has loaded it has no intrinsic width and sits at the
+    // link's 28px floor, so measuring it too early read 28 instead of 104 on a slow CI runner.
+    const logo = badge.element().closest('header').querySelector('img');
+    await expect.poll(() => logo.complete && logo.naturalWidth > 0).toBe(true);
     return badge.element();
   };
 

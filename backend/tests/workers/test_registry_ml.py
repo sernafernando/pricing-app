@@ -23,6 +23,7 @@ from app.workers.handlers.rrhh_horas_extras import horas_extras
 from app.workers.handlers.sell_drain import drain as sell_drain
 from app.workers.handlers.sell_in_bono import bono as sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as sell_out_drain
+from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as ventas_fuera_gbp_vivo
 from app.workers.handlers import odoo_sync
@@ -55,6 +56,7 @@ class TestExistingRegistryIsUntouched:
             whatsapp_media_prefetch,
             odoo_sync.sync_usuario,
             odoo_sync.reconcile,
+            odoo_cumpleanos,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -78,6 +80,7 @@ class TestExistingRegistryIsUntouched:
             "whatsapp.media_prefetch",
             "odoo_sync_usuario",
             "odoo_reconcile",
+            "odoo.cumpleanos",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

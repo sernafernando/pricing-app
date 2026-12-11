@@ -1,7 +1,7 @@
 """WhatsApp lines and their familiar numbers (whatsapp-familiar-plan F3; owner L10: "una marca de familiar, y esos solo
 los puede ver quién es el dueño de la línea"; L12: "el número es de la empresa"). Lines are configured with
 `whatsapp.config` and always created inactive; familiar numbers are pre-loaded by the line's owner or config (config
-sees them masked) and removed only by the owner; the owner marks his chats. Errors: `{detail}` or `{codigo, detail}`
+sees them masked) and removed by the owner or config (by id); the owner marks his chats. Errors: `{detail}` or `{codigo, detail}`
 at the root of the body."""
 
 from __future__ import annotations
@@ -152,10 +152,11 @@ def borrar_familiar(
     usuario: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Remove one familiar number, or release an inherited one (its chat becomes a normal chat): only the line's owner
-    (config included: 403); 409 `duenio_autoasignado` for an inherited mark when he appointed himself."""
+    """Remove one familiar number, or release an inherited one (its chat becomes a normal chat): the line's owner or
+    `whatsapp.config` (by id; it sees only the last 4 digits), else 403; 409 `duenio_autoasignado` for the owner's
+    inherited mark when he appointed himself."""
     try:
-        servicio.borrar(db, usuario, phone_id, familiar_id)
+        servicio.borrar(db, usuario, phone_id, familiar_id, es_config=verificar_permiso(db, usuario, CONFIG))
     except ContactoError as error:
         raise _rechazo(error) from error
     return Response(status_code=204)
