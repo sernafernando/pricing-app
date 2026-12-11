@@ -3,7 +3,8 @@
 Every call goes to Odoo AS the logged-in person, with his own key: `get_odoo_cliente` builds the client from the
 session user only, and no request parameter can name whose key is used. Odoo's own rights and record rules decide
 what he sees and may do. All endpoints need `odoo.calendario_tareas`; seeing other users' events (`usuarios` other
-than oneself) also needs `odoo.ver_equipo`.
+than oneself) also needs `odoo.ver_equipo`. The one exception is `GET /cumpleanos` (L-cumple): any logged-in user
+reads the birthday events, with the Pricing system operator's key (`ODOO_SISTEMA_*`), never the person's.
 
 `cust_id` / `ref` / `legajo_id` map to `pricing_cust_id` / `pricing_ref` / `pricing_legajo_id` (`cust_id`/`ref` also
 need `clientes.ver`, `legajo_id` needs `rrhh.ver`), fields of the Odoo module `pricing_bridge_links` (§8.2, §10), sent
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
@@ -34,6 +36,7 @@ from app.schemas.odoo_calendario import (
     RespuestaEvento,
 )
 from app.services.odoo import calendario as servicio
+from app.services.odoo import cumpleanos
 from app.services.odoo.credenciales import PERMISO_USAR, OdooCliente, OdooSinAcceso, cliente_para
 from app.services.odoo.rpc import (
     OdooCredencialesInvalidas,
@@ -62,6 +65,12 @@ NO_RESPONDE = "Odoo no responde, probá en un rato."
 CLAVE_RECHAZADA = "Odoo rechazó tu clave; pedí que la renueven."
 NO_CONFIGURADO = "Odoo no está configurado."
 ERROR_ODOO = "Odoo devolvió un error, probá en un rato."
+CUMPLEANOS_OFF = "Los cumpleaños del calendario no están configurados."
+CLAVE_SISTEMA_RECHAZADA = "Odoo rechazó la clave de sistema de los cumpleaños; avisale a sistemas."
+SISTEMA_SIN_PERMISO = "Odoo no le deja a la clave de sistema leer los cumpleaños; avisale a sistemas."
+RANGO_LARGO = "El rango no puede pasar de 62 días."
+# The longest range a calendar view asks for (a month grid is 6 weeks); longer is refused before Odoo.
+MAX_DIAS_CUMPLEANOS = 62
 
 
 def get_odoo_cliente(
@@ -165,6 +174,31 @@ def listar_eventos(
         usuario_ids = [current_user.id]
     with _errores_odoo():
         return servicio.listar_eventos(db, cliente, desde, hasta, usuario_ids, cust_id, legajo_id)
+
+
+@router.get("/cumpleanos", response_model=List[EventoCalendarioOut])
+def listar_cumpleanos(
+    desde: AwareDatetime = Query(..., description="ISO con zona horaria"),
+    hasta: AwareDatetime = Query(..., description="ISO con zona horaria"),
+    current_user: Usuario = Depends(get_current_user),
+) -> List[EventoCalendarioOut]:
+    """The birthday events overlapping [desde, hasta) (L-cumple: "el calendario tiene que tenerlo todo el mundo"), for
+    any logged-in user, with or without an Odoo account: they are read with the Pricing system operator's own key,
+    never the person's. Read-only rows (no organizer, attendees or edit rights). 503 when the system key or the
+    "Cumpleaños" tag is missing; 422 for a range longer than 62 days."""
+    if hasta - desde > timedelta(days=MAX_DIAS_CUMPLEANOS):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, RANGO_LARGO)
+    with _errores_odoo():
+        try:
+            return cumpleanos.listar(desde, hasta)
+        except cumpleanos.SistemaNoConfigurado as error:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, CUMPLEANOS_OFF) from error
+        except OdooCredencialesInvalidas as error:
+            # The system operator's key, not the person's: never "pedí que renueven tu clave".
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, CLAVE_SISTEMA_RECHAZADA) from error
+        except OdooPermiso as error:
+            # Odoo's rights of the system operator, not the person's: never "No tenés permiso en Odoo".
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SISTEMA_SIN_PERMISO) from error
 
 
 @router.get("/eventos/{evento_id}", response_model=EventoCalendarioOut)

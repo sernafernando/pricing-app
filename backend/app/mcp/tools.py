@@ -53,6 +53,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     ),
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
     "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
+    "/api/odoo/calendario/cumpleanos": "birthday details are outside the login-only badge exception",
     "/api/odoo/calendario/eventos/{evento_id}": (
         "acts in Odoo with the user's own key; the MCP stays out of personal calendars"
     ),
