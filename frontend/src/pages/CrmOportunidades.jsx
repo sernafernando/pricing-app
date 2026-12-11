@@ -34,11 +34,11 @@ function Totales({ items }) {
   const abiertas = items.filter((o) => o.estado === 'abierta');
   const porVendedor = new Map();
   for (const o of abiertas) {
-    const clave = o.vendedor ?? `Usuario ${o.usuario_id}`;
-    const actual = porVendedor.get(clave) ?? { cantidad: 0, ponderado: 0 };
-    porVendedor.set(clave, { cantidad: actual.cantidad + 1, ponderado: actual.ponderado + o.monto_ponderado });
+    // By seller id: two sellers with the same name are two rows.
+    const actual = porVendedor.get(o.usuario_id) ?? { nombre: o.vendedor ?? `Usuario ${o.usuario_id}`, cantidad: 0, ponderado: 0 };
+    porVendedor.set(o.usuario_id, { ...actual, cantidad: actual.cantidad + 1, ponderado: actual.ponderado + o.monto_ponderado });
   }
-  const filas = [...porVendedor.entries()].sort(([a], [b]) => a.localeCompare(b, 'es'));
+  const filas = [...porVendedor.entries()].sort(([, a], [, b]) => a.nombre.localeCompare(b.nombre, 'es'));
   const total = abiertas.reduce((suma, o) => suma + o.monto_ponderado, 0);
   return (
     <table className={styles.totales} aria-label="Ponderado por vendedor">
@@ -50,9 +50,9 @@ function Totales({ items }) {
         </tr>
       </thead>
       <tbody>
-        {filas.map(([vendedor, t]) => (
-          <tr key={vendedor}>
-            <td>{vendedor}</td>
+        {filas.map(([id, t]) => (
+          <tr key={id}>
+            <td>{t.nombre}</td>
             <td>{t.cantidad}</td>
             <td>{pesos(t.ponderado)}</td>
           </tr>
@@ -98,7 +98,7 @@ export default function CrmOportunidades() {
   const [aviso, setAviso] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const [modal, setModal] = useState(null); // {oportunidad: null|row}
-  const [hoy] = useState(hoyLocal);
+  const hoy = hoyLocal(); // per render: a tab left open overnight marks the newly overdue ones
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
 
   useEffect(() => {
@@ -129,7 +129,14 @@ export default function CrmOportunidades() {
   }, [vendedor, cliente]);
   const nombreCliente = cliente ? (items?.find((o) => o.cust_id === cliente)?.cliente ?? `el cliente ${cliente}`) : null;
 
-  const reemplazar = (fila) => setItems((actuales) => (actuales.some((o) => o.id === fila.id) ? actuales.map((o) => (o.id === fila.id ? fila : o)) : [fila, ...actuales]));
+  // Only what the board's filters (seller, ?cliente=) show: a saved one outside them leaves the board.
+  const enVista = (fila) => (!vendedor || fila.usuario_id === Number(vendedor)) && (cliente === null || fila.cust_id === cliente);
+  const reemplazar = (fila) =>
+    setItems((actuales) => {
+      const otras = actuales.filter((o) => o.id !== fila.id);
+      if (!enVista(fila)) return otras;
+      return actuales.some((o) => o.id === fila.id) ? actuales.map((o) => (o.id === fila.id ? fila : o)) : [fila, ...actuales];
+    });
   const guardar = async (o, cambios, mensaje) => {
     setOcupado(true);
     setError(null);
