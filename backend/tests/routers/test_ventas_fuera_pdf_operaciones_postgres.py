@@ -17,9 +17,7 @@ Money rules = the board's (`ml_daily_metrics.fuera`): Costo D = precio_costo x 1
 markup = Total Gauss / costo only on ARS lines with a cost. Manual cost (owner L4): precio_costo = costo_unitario x
 cantidad, the cost saved (typed x (1 + the optional %)); Costo D x 1.065 applies on top. Real Postgres, T4's sell_dirty trigger on the lines installed; the
 uploads read documents built in code. Every name, code and amount is INVENTED.
-
-Incident 11/12 A1: metrics read a PDF operation only before VIVO_DESDE (2026-10-01), so this world is dated in
-September (`_mundo.doc_pdf` / `reporte_pdf`)."""
+"""
 
 from __future__ import annotations
 
@@ -37,6 +35,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api.deps import get_current_user
 from app.core.database import get_async_db, get_db
 from app.models.sell_dirty import SellDirty
+from app.models.tb_salesman import TBSalesman
 from app.routers import ventas_fuera_pdf
 from app.services.sell import queue
 from app.services.ventas_fuera_pdf import overrides
@@ -50,11 +49,11 @@ from tests.services.ventas_fuera_pdf._mundo import (
     TRUNCATE,
     componente,
     costo_erp,
-    doc_pdf as doc,
+    doc,
     linea,
     lineas,
     producto,
-    reporte_pdf as reporte,
+    reporte,
 )
 
 pytestmark = pytest.mark.postgres
@@ -69,7 +68,7 @@ TODOS_VENDEDORES = "ventas_fuera.ver_todos_vendedores"
 SIN_LINK = "Tu usuario no tiene un vendedor de GBP vinculado (Admin > Usuarios)"
 _TODOS = object()
 BASE = "/api/ventas-fuera-pdf"
-RANGO = {"desde": "2026-09-01", "hasta": "2026-09-30"}
+RANGO = {"desde": "2026-10-01", "hasta": "2026-10-31"}
 MONITOR, LIBRO, CABLE = "7790000000017", "7790000000024", "7790000099999"
 UNO, DOS = "Vendedor Uno", "Vendedor Dos"
 
@@ -83,7 +82,9 @@ def _trigger(engine: Engine) -> None:
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    with throwaway_schema("vf_pdf_ops", [*TABLAS, SellDirty.__table__], STUBS, after=_trigger) as engine:
+    with throwaway_schema(
+        "vf_pdf_ops", [*TABLAS, SellDirty.__table__, TBSalesman.__table__], STUBS, after=_trigger
+    ) as engine:
         yield engine
 
 
@@ -136,14 +137,14 @@ def _mundo(monitor_cantidad: str = "2", monitor_precio: str = "2000", monitor_co
             tipo="Nc",
             vendedor=DOS,
             cliente="CLIENTE DOS",
-            fecha=date(2026, 9, 6),
+            fecha=date(2026, 10, 6),
         ),
         doc(
             103,
             [linea(CABLE, "CABLE EJEMPLO", "1", "300", "150"), linea(None, "Flete Ejemplo", "1", "100", "0")],
-            fecha=date(2026, 9, 7),
+            fecha=date(2026, 10, 7),
         ),
-        doc(104, [linea(LIBRO, "LIBRO EJEMPLO", "1", "2000", "1500")], vendedor=DOS, fecha=date(2026, 9, 8)),
+        doc(104, [linea(LIBRO, "LIBRO EJEMPLO", "1", "2000", "1500")], vendedor=DOS, fecha=date(2026, 10, 8)),
     )
 
 
@@ -196,7 +197,7 @@ class TestListado:
             UNO,
             "CLIENTE UNO",
             "Fc",
-            "2026-09-05",
+            "2026-10-05",
         )
         # Costo D = 1600 x 1.065 = 1704; Total Gauss = 2000 - 1704 = 296; markup = 296 / 1704 = 17.37%. The manual
         # service line has no cost: in the sale, never in the cost nor the margin.
@@ -299,7 +300,7 @@ class TestListado:
         client = _client(engine, TODOS)
         assert client.get(f"{BASE}/operaciones/listado", params={**RANGO, "page_size": 201}).status_code == 422
         assert client.get(f"{BASE}/operaciones/listado", params={**RANGO, "page": 0}).status_code == 422
-        assert client.get(f"{BASE}/operaciones/listado", params={"desde": "2026-09-01"}).status_code == 422
+        assert client.get(f"{BASE}/operaciones/listado", params={"desde": "2026-10-01"}).status_code == 422
 
     def test_without_the_figure_permissions_cost_total_gauss_and_markup_are_null(
         self, engine: Engine, monkeypatch: pytest.MonkeyPatch
@@ -548,7 +549,7 @@ class TestResumenSinProducto:
         client = _client(engine, {VER})
 
         response = client.get(f"{BASE}/sin-producto/resumen")
-        fuera_de_rango = client.get(f"{BASE}/sin-producto/resumen", params={"desde": "2026-10-01"})
+        fuera_de_rango = client.get(f"{BASE}/sin-producto/resumen", params={"desde": "2026-11-01"})
 
         assert response.status_code == 200, response.text
         assert {r["causa"]: (r["lineas"], r["venta"]) for r in response.json()} == {
@@ -1111,28 +1112,36 @@ class TestAlcance:
 class TestDocumentoUnico:
     """Incident 11/12 A1/A2 on the list. Owner, verbatim: "same invoice numbers, order by order, under 2 different
     empresas -> everything doubled. So the document identity (tipo + pto vta + número) is THE key; empresa label must
-    never split a document." From VIVO_DESDE the PDF upload (any empresa label) is a control and the GBP operation of
-    the same invoice is listed once."""
+    never split a document." Once `--aplicar` switched metrics to GBP (its applied backup is the marker), the PDF upload
+    (any empresa label) is a control and the GBP operation of the same invoice is listed once."""
 
     def test_the_same_invoice_from_the_pdf_and_from_gbp_is_listed_once(
         self, engine: Engine, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from tests.services.ventas_fuera_pdf import _mundo as m
-
-        octubre = m.doc(501, [linea(MONITOR, "MONITOR EJEMPLO 24", "1", "2000", "1600")], fecha=date(2026, 10, 5))
-        _subir(engine, monkeypatch, m.reporte(octubre))
         with engine.begin() as conn:
             conn.execute(
                 text(
-                    "INSERT INTO ventas_fuera_operaciones (origen, ct_transaction, empresa, vendedor, cliente, tipo,"
-                    " letra, punto_venta, numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES"
-                    " ('gbp', 1, 'OTRA RAZON SOCIAL SA', :v, 'CLIENTE EJEMPLO', 'Fc', 'A', 9, 501, '2026-10-05',"
-                    " 2420, 0, 2000, 0)"
-                ),
-                {"v": UNO},
+                    "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at)"
+                    " VALUES ('2026-10-01', '2026-10-31', '{}', now())"
+                )
             )
+        try:
+            _subir(engine, monkeypatch, reporte(doc(501, [linea(MONITOR, "MONITOR EJEMPLO 24", "1", "2000", "1600")])))
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO ventas_fuera_operaciones (origen, ct_transaction, empresa, vendedor, cliente, tipo,"
+                        " letra, punto_venta, numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES"
+                        " ('gbp', 1, 'OTRA RAZON SOCIAL SA', :v, 'CLIENTE EJEMPLO', 'Fc', 'A', 9, 501, '2026-10-05',"
+                        " 2420, 0, 2000, 0)"
+                    ),
+                    {"v": UNO},
+                )
 
-        body = _listado(engine, desde="2026-10-01", hasta="2026-10-31")
+            body = _listado(engine)
 
-        assert body["total"] == 1
-        assert [(o["numero"], o["empresa"]) for o in body["operaciones"]] == [(501, "OTRA RAZON SOCIAL SA")]
+            assert body["total"] == 1
+            assert [(o["numero"], o["empresa"]) for o in body["operaciones"]] == [(501, "OTRA RAZON SOCIAL SA")]
+        finally:
+            with engine.begin() as conn:
+                conn.execute(text("DELETE FROM ventas_fuera_gbp_respaldos"))

@@ -30,7 +30,12 @@ from app.core.database import get_db
 from app.models.tb_salesman import TBSalesman
 from app.models.combo_componente import ComboComponente
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
+from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
+    VentaFueraOperacion,
+    VentaFueraOperacionLinea,
+    VentaFueraPdfCarga,
+)
 from app.routers import ml_metricas
 from app.services.ml_daily_metrics import board
 from app.services.sell_out.resumen import Remanente
@@ -75,6 +80,8 @@ def fuera_engine(board_pg_engine):
     tables = [
         VentaFueraPdfCarga.__table__,
         VentaFueraOperacion.__table__,
+        # The metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+        VentaFueraGbpRespaldo.__table__,
         VentaFueraOperacionLinea.__table__,
         ComboComponente.__table__,
         # The seller a row shows is its GBP salesman's name (incident 11/12 A4, `ventas_fuera_gbp.vendedores`).
@@ -346,25 +353,44 @@ class TestFuera:
         assert _get(client, canal="fuera", empresas="OTRA EMPRESA SRL", vendedores="Vendedor Uno")["rows"] == []
         assert _get(client, canal="todo", empresas="OTRA EMPRESA SRL")["kpis"]["gross"]["value"] == 684.0
 
-    def test_from_vivo_desde_only_gbp_counts_and_before_it_only_the_pdf(self, client, db):
-        """Incident 11/12 A1: GBP operations count from VIVO_DESDE (2026-10-01) on, PDF ones before it; a PDF
-        operation from VIVO_DESDE on is a control only, and a GBP one before it never counts."""
+    def test_metrics_switch_to_gbp_at_aplicar_and_back_at_restaurar(self, client, db):
+        """Owner (incident 11/12), verbatim: "Test: before aplicar the board equals today; after aplicar it's GBP; after
+        restaurar it's PDF again." The marker is the applied, not restored backup `--aplicar` writes with the load."""
         _products(db)
-        _doc(db, date(2026, 9, 30), "1210", [_monitor("1000", "800")])  # PDF before: counts
-        _doc(db, date(2026, 9, 30), "121", [_monitor("100", "80")], origen="gbp")  # GBP before: no
-        _doc(db, date(2026, 10, 1), "484", [_monitor("400", "300")], origen="gbp")  # GBP from: counts
-        _doc(db, date(2026, 10, 1), "4840", [_monitor("4000", "3000")])  # PDF from: control only
+        _doc(db, date(2026, 9, 30), "1210", [_monitor("1000", "800")])  # PDF before the switch date
+        _doc(db, date(2026, 10, 5), "4840", [_monitor("4000", "3000")], numero=77100)  # PDF after it
+        rango = {"canal": "fuera", "date_from": "2026-09-01", "date_to": "2026-10-31"}
+        # Deploy, no marker: the board equals today (every stored operation).
+        assert _get(client, **rango)["kpis"]["gross"]["value"] == 6050.0
 
-        board = _get(client, canal="fuera", date_from="2026-09-01", date_to="2026-10-31")
-        assert board["kpis"]["gross"]["value"] == 1694.0
+        # --aplicar: the GBP operation of the October invoice and the marker, in one transaction.
+        _doc(db, date(2026, 10, 5), "484", [_monitor("400", "300")], origen="gbp", numero=77100)
+        db.execute(
+            text(
+                "INSERT INTO ventas_fuera_gbp_respaldos (id, desde, hasta, datos, aplicado_at)"
+                " VALUES (9001, '2026-10-01', '2026-10-31', '{}', now())"
+            )
+        )
+        assert _get(client, **rango)["kpis"]["gross"]["value"] == 1694.0  # PDF before Oct 1 + GBP from it
+
+        # --restaurar: the GBP operations go and the marker is cleared, in one transaction.
+        db.execute(text("DELETE FROM ventas_fuera_operaciones WHERE origen = 'gbp'"))
+        db.execute(text("UPDATE ventas_fuera_gbp_respaldos SET restaurado_at = now() WHERE id = 9001"))
+        assert _get(client, **rango)["kpis"]["gross"]["value"] == 6050.0
 
     def test_owner_case_the_same_invoices_under_two_empresas_count_once(self, client, db):
         """Owner, verbatim: "same invoice numbers, order by order, under 2 different empresas -> everything doubled. So
-        the document identity (tipo + pto vta + número) is THE key; empresa label must never split a document." From
-        VIVO_DESDE the PDF upload of another empresa label and the GBP operation of the same invoice count once."""
+        the document identity (tipo + pto vta + número) is THE key; empresa label must never split a document." After
+        `--aplicar` the PDF upload of another empresa label and the GBP operation of the same invoice count once."""
         _products(db)
         _doc(db, date(2026, 10, 5), "1210", [_monitor("1000", "800")], origen="gbp", numero=77001)
         _doc(db, date(2026, 10, 5), "1210", [_monitor("1000", "800")], empresa="PASTORIZA EJEMPLO", numero=77001)
+        db.execute(
+            text(
+                "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at)"
+                " VALUES ('2026-10-01', '2026-10-31', '{}', now())"
+            )
+        )
 
         board = _get(client, canal="fuera", date_from="2026-10-01", date_to="2026-10-31")
         assert board["kpis"]["gross"]["value"] == 1210.0

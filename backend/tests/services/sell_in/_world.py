@@ -27,7 +27,6 @@ from typing import Iterator, List, Optional, Tuple
 from sqlalchemy import Engine, text
 
 from app.models.auditoria import Auditoria
-from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, ORIGEN_PDF, VIVO_DESDE
 from app.models.combo_componente import ComboComponente
 from app.models.costo_si import CostoSiDirty, CostoSiPaso
 from app.models.cur_exch_history import CurExchHistory
@@ -231,14 +230,11 @@ def venta(
             ).scalar()
             operacion = conn.execute(
                 text(
-                    "INSERT INTO ventas_fuera_operaciones (carga_id, origen, empresa, vendedor, cliente, cliente_codigo,"
-                    " tipo, letra, punto_venta, numero, fecha, importe, saldo, total_lineas, recargo_financiero) "
-                    "VALUES (:c, :o, :e, 'Vendedor Demo', :cn, :cc, :t, 'A', 9, :n, :d, :p, 0, :p, 0) RETURNING id"
+                    "INSERT INTO ventas_fuera_operaciones (carga_id, empresa, vendedor, cliente, cliente_codigo, tipo, "
+                    "letra, punto_venta, numero, fecha, importe, saldo, total_lineas, recargo_financiero) "
+                    "VALUES (:c, :e, 'Vendedor Demo', :cn, :cc, :t, 'A', 9, :n, :d, :p, 0, :p, 0) RETURNING id"
                 ),
                 {
-                    # Incident 11/12 A1: a por fuera sale from VIVO_DESDE on comes from GBP (a PDF operation of those
-                    # dates is a control that never counts), before it from the PDF.
-                    "o": _origen_fuera(dia),
                     "c": carga,
                     "e": PDF_EMPRESA,
                     "cn": cliente_nombre,
@@ -312,22 +308,16 @@ def venta(
 _LINEA_PDF = {"costo_total": "precio_costo", "monto_total": "precio", "cantidad": "cantidad", "item_id": "item_id"}
 
 
-def _origen_fuera(dia) -> str:
-    """The `origen` of a por fuera sale dated `dia`: 'gbp' from `vigencia.VIVO_DESDE` on, 'pdf' before (A1)."""
-    fecha = dia.date() if isinstance(dia, datetime) else dia
-    return ORIGEN_GBP if fecha >= VIVO_DESDE else ORIGEN_PDF
-
-
 def update_venta(engine: Engine, canal: str, ref: int, **values) -> None:
     if canal == "fuera":
         with engine.begin() as conn:
             if "fecha_venta" in values:
                 conn.execute(
                     text(
-                        "UPDATE ventas_fuera_operaciones SET fecha = :f, origen = :o "
+                        "UPDATE ventas_fuera_operaciones SET fecha = :f "
                         "WHERE id = (SELECT operacion_id FROM ventas_fuera_operacion_lineas WHERE id = :r)"
                     ),
-                    {"f": values["fecha_venta"], "o": _origen_fuera(values.pop("fecha_venta")), "r": ref},
+                    {"f": values.pop("fecha_venta"), "r": ref},
                 )
             if "costo_total" in values:
                 values["costo_total"] = round(Decimal(values["costo_total"]) / COSTO_D_FACTOR, 2)

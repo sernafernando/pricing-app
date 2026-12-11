@@ -8,9 +8,7 @@ credit note reverses it); any other shipping line of the document stores 0. No r
 Flex label shows up, and it only reports / writes the lines that change. A line with a manual cost is never touched.
 
 The resolver is replaced by a stand-in here (its own tests are #2556's); Real Postgres, every amount INVENTED.
-
-Incident 11/12 A1: metrics read a PDF operation only before VIVO_DESDE (2026-10-01), so this world is dated in
-September (`_mundo.doc_pdf` / `reporte_pdf`)."""
+"""
 
 from __future__ import annotations
 
@@ -30,19 +28,19 @@ from app.services.ventas_fuera_pdf.costo_erp import recostear
 from app.services.ventas_fuera_pdf.tn_envio import FUENTE_ESTIMADO_CP, FUENTE_REAL_FLEX, SIN_COSTO, CostoEnvio
 from tests.services.sell._schema import throwaway_schema
 from tests.services.ventas_fuera_pdf._mundo import (
-    DESDE_PDF as DESDE,
+    DESDE,
     EMPRESA,
-    HASTA_PDF as HASTA,
+    HASTA,
     STUBS,
     TABLAS,
     TRUNCATE,
     cambio,
     costo_erp,
-    doc_pdf as doc,
+    doc,
     item,
     linea,
     producto,
-    reporte_pdf as reporte,
+    reporte,
 )
 
 pytestmark = pytest.mark.postgres
@@ -99,8 +97,8 @@ def catalogo(engine: Engine) -> None:
         ):
             producto(conn, item_id, codigo, descripcion)
             item(conn, item_id, codigo, descripcion=descripcion, cat_id=CATEGORIA_SERVICIOS)
-        costo_erp(conn, ITEM_NB, "1000", datetime(2026, 9, 1))
-        cambio(conn, date(2026, 9, 4), 1500)
+        costo_erp(conn, ITEM_NB, "1000", datetime(2026, 10, 1))
+        cambio(conn, date(2026, 10, 4), 1500)
 
 
 def _cargar(db: Session) -> None:
@@ -526,7 +524,7 @@ class TestCorrecciones:
     @pytest.fixture(autouse=True)
     def placeholder(self, engine: Engine, catalogo: None) -> None:
         with engine.begin() as conn:
-            costo_erp(conn, ITEM_ENVIO, "123", datetime(2026, 9, 1))
+            costo_erp(conn, ITEM_ENVIO, "123", datetime(2026, 10, 1))
 
     def _id(self, engine: Engine, numero: int, renglon: int) -> int:
         with engine.connect() as conn:

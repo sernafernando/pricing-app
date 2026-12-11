@@ -47,8 +47,8 @@ from app.services.ventas_fuera_gbp.vigencia import (
     EMPRESA_GBP,
     ORIGEN_GBP,
     ORIGEN_PDF,
-    VIVO_DESDE,
     cuenta_en_metricas,
+    gbp_desde,
 )
 from app.services.ventas_fuera_pdf.costo_erp import combos_desglosados, costos_unitarios, precio_costo
 from app.services.ventas_fuera_pdf.envios import costear_sin_bloquear
@@ -238,9 +238,10 @@ def _crear_operaciones(
         VentaFueraOperacion.punto_venta,
         VentaFueraOperacion.numero,
     ).in_(claves)
-    # A GBP operation is never replaced by a PDF (owner: "PDFs are a CONTROL source"). Every PDF document is stored as
-    # its PDF operation; from VIVO_DESDE on, or once GBP holds the document, it is a control only: metrics count the
-    # GBP one (`vigencia.cuenta_en_metricas`) and the control report compares both (`ventas_fuera_gbp.control`).
+    # A GBP operation is never replaced by a PDF (owner: "PDFs are a CONTROL source"). Once `--aplicar` switched metrics
+    # to GBP (`vigencia.gbp_desde`, marker D), every PDF document is stored as its PDF operation, a control only from D
+    # on (metrics count the GBP one, the control report compares both). Before the switch every operation counts, so,
+    # as before it, the PDF's copy of a document GBP already holds is not stored (it would count twice).
     reemplazo = and_(VentaFueraOperacion.origen == ORIGEN_PDF, or_(_alcance(detallada, elegidos), mismo_doc))
     en_gbp = {
         tuple(clave)
@@ -253,8 +254,12 @@ def _crear_operaciones(
             ).where(mismo_doc, VentaFueraOperacion.origen == ORIGEN_GBP)
         ).all()
     }
-    en_gbp |= {doc.clave for doc in detallada.documentos if doc.fecha >= VIVO_DESDE}
-    documentos = list(detallada.documentos)
+    desde_gbp = gbp_desde(db)
+    if desde_gbp is None:
+        documentos = [doc for doc in detallada.documentos if doc.clave not in en_gbp]
+    else:
+        en_gbp |= {doc.clave for doc in detallada.documentos if doc.fecha >= desde_gbp}
+        documentos = list(detallada.documentos)
     perdidas = dict(
         db.execute(
             select(VentaFueraOperacion.carga_id, func.count()).where(reemplazo).group_by(VentaFueraOperacion.carga_id)
@@ -703,17 +708,40 @@ class Previsualizacion:
 
 EMPRESA_DISTINTA = "Este PDF dice {pdf} pero sus facturas ya son de {existente}"
 SIN_EMPRESA = "(sin empresa)"
+EMPRESA_NUEVA = "Este PDF dice {pdf}, una empresa que nunca se cargó: confirmá con qué empresa se guarda"
 
 
 class EmpresaPorConfirmar(Exception):
     """The PDF's header empresa is not the one that owns its document numbers (or it has none): the upload needs the
     user to confirm the empresa to store (default: the existing owner)."""
 
-    def __init__(self, empresa_pdf: str, empresa_existente: str) -> None:
+    def __init__(self, empresa_pdf: str, empresa_existente: str, mensaje: Optional[str] = None) -> None:
         self.empresa_pdf = empresa_pdf
         self.empresa_existente = empresa_existente
         self.opciones = list(dict.fromkeys(e for e in (empresa_existente, empresa_pdf) if e))
-        super().__init__(EMPRESA_DISTINTA.format(pdf=empresa_pdf or SIN_EMPRESA, existente=empresa_existente))
+        super().__init__(
+            mensaje or EMPRESA_DISTINTA.format(pdf=empresa_pdf or SIN_EMPRESA, existente=empresa_existente)
+        )
+
+
+def pedido_empresa(db: Session, reporte: Union[ReporteDetallado, ReporteResumen]) -> Optional[EmpresaPorConfirmar]:
+    """The confirmation the upload needs, None when the header's empresa can be stored as is: its documents belong to
+    another empresa (`EMPRESA_DISTINTA`), or the header names an empresa no stored operation ever had while others
+    exist (`EMPRESA_NUEVA`, default: the empresa most operations carry). A header without empresa is the caller's."""
+    pdf = (reporte.empresa or "").strip()
+    duena = empresa_existente(db, reporte)
+    if duena is not None:
+        return EmpresaPorConfirmar(pdf, duena)
+    if not pdf:
+        return None
+    conocidas = db.execute(
+        select(VentaFueraOperacion.empresa, func.count())
+        .group_by(VentaFueraOperacion.empresa)
+        .order_by(func.count().desc(), VentaFueraOperacion.empresa)
+    ).all()
+    if conocidas and pdf not in {e for e, _ in conocidas}:
+        return EmpresaPorConfirmar(pdf, conocidas[0][0], EMPRESA_NUEVA.format(pdf=pdf))
+    return None
 
 
 def empresa_existente(db: Session, reporte: Union[ReporteDetallado, ReporteResumen]) -> Optional[str]:
@@ -751,12 +779,12 @@ def _con_empresa(
     else only the one the user confirmed among the header's and the owner's (`EmpresaPorConfirmar` without it)."""
     cabecera = detallada if detallada is not None else resumen
     pdf = (cabecera.empresa or "").strip()
-    duena = empresa_existente(db, cabecera)
-    if duena is None and pdf:
+    pedido = pedido_empresa(db, cabecera)
+    if pedido is None and pdf:
         if confirmada not in (None, pdf):
             raise CargaInvalida(f"La empresa confirmada tiene que ser {pdf}")
         return detallada, resumen
-    pedido = EmpresaPorConfirmar(pdf, duena or "")
+    pedido = pedido or EmpresaPorConfirmar(pdf, "")
     if not pedido.opciones:
         raise CargaInvalida("El PDF no dice la empresa y sus facturas no son de ninguna empresa cargada.")
     if confirmada is None:
@@ -790,17 +818,15 @@ def previsualizar(
         for nombre, docs in _por_vendedor(fuente).items()
     ]
     vendedores.sort(key=lambda v: (-v.total_lineas, v.vendedor))
-    existente = empresa_existente(db, fuente)
+    pedido = pedido_empresa(db, fuente)
     return Previsualizacion(
         fuente.empresa,
         fuente.desde,
         fuente.hasta,
         fuente.vendedor,
         vendedores,
-        empresa_existente=existente,
-        aviso_empresa=(
-            EMPRESA_DISTINTA.format(pdf=fuente.empresa or SIN_EMPRESA, existente=existente) if existente else None
-        ),
+        empresa_existente=pedido.empresa_existente if pedido else None,
+        aviso_empresa=str(pedido) if pedido else None,
     )
 
 
@@ -842,6 +868,8 @@ EN_GBP = (
     "{n} documento(s) del PDF se toman de GBP en las métricas: el PDF queda guardado como control"
     " (Control GBP de la carga)."
 )
+# Before `--aplicar` switches metrics to GBP every operation counts: a document GBP already holds is not stored again.
+EN_GBP_ANTES = "{n} documento(s) del PDF ya están cargados desde GBP: no se guardan de nuevo."
 EN_RESUMEN_NO_EN_DETALLE = "está en el reporte de ventas pero no en el detallado."
 EN_DETALLE_NO_EN_RESUMEN = "está en el detallado pero no en el reporte de ventas."
 
@@ -1011,7 +1039,7 @@ def cargar(
         avisos += [a for a in propios if a not in avisos]
         operaciones.update((op.id, op) for op in ops)
     if en_gbp:
-        avisos.append(EN_GBP.format(n=len(en_gbp)))
+        avisos.append((EN_GBP if gbp_desde(db) is not None else EN_GBP_ANTES).format(n=len(en_gbp)))
     ops = list(operaciones.values())
     faltantes = [f for alcance in alcances for f in alcance.faltantes]
     falta_detallada = any(a.falta_detallada for a in alcances)
@@ -1021,8 +1049,12 @@ def cargar(
     db.flush()
     sin_producto = _sin_producto(db, carga.id)
     control = _control(resumen, ops, avisos, total_lineas)
-    # Every document of the PDF is stored (the ones GBP counts, as a control).
-    documentos = list(detallada.documentos) if detallada is not None else []
+    # The documents of the PDF that were stored (after the switch, all of them: the ones GBP counts as a control).
+    documentos = (
+        [doc for doc in detallada.documentos if gbp_desde(db) is not None or doc.clave not in en_gbp]
+        if detallada is not None
+        else []
+    )
     carga.documentos = len(documentos)
     por_tipo = Counter((doc.tipo, doc.letra) for doc in documentos)
     anteriores = [c for c in perdidas if c != carga.id]
@@ -1203,7 +1235,7 @@ def listar_operaciones(
     desplazamiento: int = 0,
     alcance: Optional[tuple[str, ...]] = None,
 ) -> list[VentaFueraOperacion]:
-    """Operations of a range that count in metrics (`vigencia.cuenta_en_metricas`: a PDF one from VIVO_DESDE on is a
+    """Operations of a range that count in metrics (`vigencia.cuenta_en_metricas`: a PDF one from "GBP desde" on is a
     control only; optionally one company / salesperson, by full or printed name; only the `alcance` stored seller
     names when given, metricas-vendedor-scope S2), with their lines loaded in one extra query, newest first."""
     consulta = (

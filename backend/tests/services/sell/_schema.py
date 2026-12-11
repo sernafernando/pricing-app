@@ -14,7 +14,12 @@ from sqlalchemy import Engine, Table, create_engine, text
 from app.models.combo_componente import ComboComponenteHistorial
 from app.models.costo_si import CostoSiOverride
 from app.models.sell_in import SellInBonoGrupo
-from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
+from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
+    VentaFueraOperacion,
+    VentaFueraOperacionLinea,
+    VentaFueraPdfCarga,
+)
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
 
@@ -31,7 +36,13 @@ PUBLICADOS = (
 
 # Ventas por fuera from the PDF reports (canal `fuera` since VPF T4): `app.services.sell.queue` puts triggers on them,
 # so every schema that installs the queue needs them. `ventas_fuera_pdf_cargas.usuario_id` needs a `usuarios` table.
-PDF_TABLES = [VentaFueraPdfCarga.__table__, VentaFueraOperacion.__table__, VentaFueraOperacionLinea.__table__]
+# The fuera sales, and the metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+PDF_TABLES = [
+    VentaFueraPdfCarga.__table__,
+    VentaFueraOperacion.__table__,
+    VentaFueraOperacionLinea.__table__,
+    VentaFueraGbpRespaldo.__table__,
+]
 USUARIOS = "CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"
 
 

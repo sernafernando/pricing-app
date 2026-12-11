@@ -25,6 +25,7 @@ from app.models.tb_item import TBItem
 from app.models.tipo_cambio import TipoCambio
 from app.models.vendedor_excluido import VendedorExcluido
 from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
     VentaFueraCodigoMapeo,
     VentaFueraLineaOverride,
     VentaFueraOperacion,
@@ -43,6 +44,8 @@ DESDE, HASTA = date(2026, 10, 1), date(2026, 10, 31)
 TABLAS = [
     VentaFueraPdfCarga.__table__,
     VentaFueraOperacion.__table__,
+    # The metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+    VentaFueraGbpRespaldo.__table__,
     VentaFueraOperacionLinea.__table__,
     VentaFueraPdfAlcance.__table__,
     VentaFueraPdfResumenDocumento.__table__,
@@ -132,28 +135,6 @@ def doc(
 def reporte(*documentos: DocumentoDetallado) -> ReporteDetallado:
     return ReporteDetallado(
         empresa=EMPRESA, vendedor=None, desde=DESDE, hasta=HASTA, documentos=list(documentos), total_impreso=None
-    )
-
-
-# Incident 11/12 A1: metrics read a PDF operation only before `vigencia.VIVO_DESDE` (2026-10-01); from then on GBP
-# is the source and the PDF a control. Tests that pin how PDF operations are read in metrics (list, board, offsets,
-# sell) build their world in September through these.
-DESDE_PDF, HASTA_PDF = date(2026, 9, 1), date(2026, 9, 30)
-FECHA_PDF = date(2026, 9, 5)
-
-
-def doc_pdf(numero: int, lineas: Sequence[LineaDetallada], *, fecha: date = FECHA_PDF, **kwargs) -> DocumentoDetallado:
-    return doc(numero, lineas, fecha=fecha, **kwargs)
-
-
-def reporte_pdf(*documentos: DocumentoDetallado) -> ReporteDetallado:
-    return ReporteDetallado(
-        empresa=EMPRESA,
-        vendedor=None,
-        desde=DESDE_PDF,
-        hasta=HASTA_PDF,
-        documentos=list(documentos),
-        total_impreso=None,
     )
 
 

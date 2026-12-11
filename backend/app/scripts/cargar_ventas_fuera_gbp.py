@@ -1,8 +1,9 @@
 """Backfill of the live ventas por fuera (live-GBP study §10 slice 3, owner L0212-gbp-9 e: from October 2026).
 
 Incident 11/12 (handoffs/incidente-vfg-1112.md), owner: "GBP = metrics; PDF = control report". A document's identity is
-(tipo, letra, punto_venta, numero), never its empresa label; metrics count GBP from `VIVO_DESDE` on and PDF before
-(`vigencia.cuenta_en_metricas`); the PDF operations stay stored as a control.
+(tipo, letra, punto_venta, numero), never its empresa label; the PDF operations stay stored as a control. Metrics switch
+to GBP atomically at `--aplicar` (its backup row is the marker, `vigencia.gbp_desde`): GBP from `--desde` on, PDF before;
+`--restaurar` switches them back in the same transaction as the removal. A deploy alone changes nothing visible.
 
 DRY-RUN BY DEFAULT: reads the GBP mirror and the current operations in a read-only transaction and prints, in Spanish,
 plain-text tables:
@@ -24,7 +25,8 @@ plain-text tables:
 races the worker): stores a backup of the PDF operations dated in the range (their lines and the manual fixes of their
 documents) as a row of `ventas_fuera_gbp_respaldos` and loads the GBP documents (`operaciones.aplicar`), carrying the
 manual fixes to their GBP lines, in ONE transaction. It deletes NO PDF operation: they stay as the control. The GBP
-mirror is never touched (L0212-gbp-8). That backup row is also the marker that lets the worker carry manual fixes.
+mirror is never touched (L0212-gbp-8). That backup row is also THE marker: metrics count GBP from its `desde` (and the
+worker loads) only while it is applied and not restored.
 
 Rollback: set VENTAS_FUERA_GBP_VIVO_ENABLED=false and restart the worker, then `--restaurar` (the last applied backup,
 or `--respaldo <id>`) removes every GBP operation from the backup's start date and puts the manual fixes back on their
@@ -314,7 +316,10 @@ def imprimir(db: Session, plan: operaciones.Plan, desde: date, hasta: date) -> N
     """The dry-run report (module docstring), in Spanish."""
     comparacion = comparar(db, plan, desde, hasta)
     print("Antes = todas las operaciones guardadas del rango (lo que contaban las métricas hasta este cambio).")
-    print("Después = las operaciones GBP que deja la carga (desde el 01/10/2026 las métricas cuentan solo GBP).")
+    print(
+        f"Después = las operaciones GBP que deja la carga: al --aplicar, las métricas pasan a contar solo GBP desde {desde}"
+        " (antes de --aplicar no cambia nada; --restaurar vuelve al PDF)."
+    )
     _antes_despues("POR MES", ["mes"], comparacion.por(lambda f: (f.mes,)))
     _antes_despues("POR MES Y VENDEDOR", ["mes", "vendedor"], comparacion.por(lambda f: (f.mes, f.vendedor)))
     _antes_despues("POR MES Y EMPRESA", ["mes", "empresa"], comparacion.por(lambda f: (f.mes, f.empresa)))
@@ -433,7 +438,8 @@ def _vivo_apagado(accion: str) -> None:
 
 def aplicar(db: Session, desde: date, hasta: date) -> int:
     """Backup (a `ventas_fuera_gbp_respaldos` row) and load in one transaction (committed here). No PDF operation is
-    deleted: they stay as the control and stop counting from `VIVO_DESDE` on (`vigencia.cuenta_en_metricas`). Refused
+    deleted: they stay as the control. The backup row is also the metrics marker (`vigencia.gbp_desde`): committed with the
+    load, metrics switch to GBP from `desde` at that instant, never before (owner: the switch is atomic). Refused
     while the live load is on: the worker would write the same documents. Returns the backup's id."""
     _vivo_apagado("applying")
     operaciones.bloquear(db)
@@ -479,12 +485,19 @@ def _filas(tabla: Table, filas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{k: valor(k, v) for k, v in fila.items() if k in tipos} for fila in filas]
 
 
-def restaurar(db: Session, respaldo_id: Optional[int] = None) -> None:
+def restaurar(db: Session, respaldo_id: Optional[int] = None, descartar_ajustes_gbp: bool = False) -> None:
     """Rollback of `aplicar` from its backup row (the last applied one unless `respaldo_id`): every GBP operation from
     the backup's start date goes (also the ones the worker loaded after it) with the manual fixes made on them, the
     backed-up manual fixes come back on their PDF lines as they were, and the backup is marked restored (the worker no
     longer carries fixes). A backup taken before the PDFs were kept (no `conserva_pdf`) also puts its PDF operations
-    back. Refused while the live load is on: its next run (5 minutes) would load the GBP operations again."""
+    back. Refused while the live load is on: its next run (5 minutes) would load the GBP operations again.
+
+    Marking the backup restored clears the metrics marker (`vigencia.gbp_desde`) in the same transaction as the
+    removal: metrics count the PDF operations again at once.
+
+    A manual fix made by hand on a GBP line after the apply is not in the backup: the restore lists them and refuses,
+    unless `descartar_ajustes_gbp`, which saves them in the backup row (`datos["ajustes_gbp_descartados"]`) before
+    deleting them."""
     _vivo_apagado("restoring")
     operaciones.bloquear(db)
     consulta = select(VentaFueraGbpRespaldo).where(
@@ -503,9 +516,37 @@ def restaurar(db: Session, respaldo_id: Optional[int] = None) -> None:
             OP.c.origen == ORIGEN_GBP, OP.c.fecha >= desde
         )
     ).all()
-    db.execute(delete(OP).where(OP.c.origen == ORIGEN_GBP, OP.c.fecha >= desde))
     overrides = datos.get("overrides", [])
     respaldados = [o["id"] for o in overrides]
+    a_mano = (
+        db.execute(
+            select(OV).where(
+                OV.c.origen == ORIGEN_GBP,
+                OV.c.id.notin_(respaldados),
+                tuple_(OV.c.tipo, OV.c.letra, OV.c.punto_venta, OV.c.numero).in_([tuple(c) for c in gbp]),
+            )
+        )
+        .mappings()
+        .all()
+        if gbp
+        else []
+    )
+    if a_mano and not descartar_ajustes_gbp:
+        for o in a_mano:
+            print(
+                f"  ajuste hecho en la línea GBP: {control.documento_texto((o['tipo'], o['letra'], o['punto_venta'], o['numero']))}"
+                f" renglón {o['renglon']} (id {o['id']})"
+            )
+        raise SystemExit(
+            f"{len(a_mano)} manual fix(es) were made on GBP lines after the apply and are not in the backup: "
+            "re-run with --descartar-ajustes-gbp to save them in the backup row and delete them."
+        )
+    if a_mano:
+        respaldo.datos = {
+            **datos,
+            "ajustes_gbp_descartados": json.loads(json.dumps([dict(o) for o in a_mano], default=_json)),
+        }
+    db.execute(delete(OP).where(OP.c.origen == ORIGEN_GBP, OP.c.fecha >= desde))
     db.execute(delete(OV).where(OV.c.id.in_(respaldados)))
     if gbp:  # the fixes made on the GBP operations just removed
         db.execute(
@@ -544,6 +585,11 @@ def main() -> None:
     parser.add_argument("--aplicar", action="store_true", help="write (owner OK only); default is a dry-run")
     parser.add_argument("--restaurar", action="store_true", help="rollback of the last --aplicar (its backup row)")
     parser.add_argument("--respaldo", type=int, default=None, help="with --restaurar: that backup id, not the last")
+    parser.add_argument(
+        "--descartar-ajustes-gbp",
+        action="store_true",
+        help="with --restaurar: save the manual fixes made on GBP lines after the apply in the backup row and delete them",
+    )
     args = parser.parse_args()
     desde = max(args.desde, VIVO_DESDE)
 
@@ -555,7 +601,7 @@ def main() -> None:
     db = SessionLocal()
     try:
         if args.restaurar:
-            restaurar(db, args.respaldo)
+            restaurar(db, args.respaldo, descartar_ajustes_gbp=args.descartar_ajustes_gbp)
         elif args.aplicar:
             aplicar(db, desde, args.hasta)
         else:

@@ -338,3 +338,58 @@ def test_apply_refuses_while_a_document_has_no_key(engine: Engine, db: Session, 
         script.aplicar(db, DESDE, HASTA)
 
     assert _origenes(db) == [("pdf", "VENDEDOR TN")]
+
+
+def _contadas(db: Session) -> list[tuple[str, int]]:
+    """What the operations readers count in October (`carga.listar_operaciones`, `vigencia.cuenta_en_metricas`)."""
+    from app.services.ventas_fuera_pdf import carga
+
+    db.expire_all()
+    return sorted((op.origen, op.numero) for op in carga.listar_operaciones(db, None, DESDE, HASTA))
+
+
+def test_metrics_switch_to_gbp_at_aplicar_and_back_at_restaurar(
+    engine: Engine, db: Session, vivo_apagado: None
+) -> None:
+    """Owner (incident 11/12), verbatim: "Not acceptable that oct-dic goes empty between deploy and --aplicar. Make the
+    switch atomic with --aplicar ... Test: before aplicar the board equals today; after aplicar it's GBP; after
+    restaurar it's PDF again." The marker is the backup row the apply writes with the load and the restore clears."""
+    _doc(engine, [{"item": NB}], numero=7600)
+    _pdf(engine, 76, 7600, empresa="PASTORIZA EJEMPLO")
+    _pdf(engine, 77, 7601)  # a PDF document GBP does not hold
+
+    assert _contadas(db) == [("pdf", 7600), ("pdf", 7601)]  # deploy alone: as today
+
+    script.aplicar(db, DESDE, HASTA)
+    assert _contadas(db) == [("gbp", 7600)]
+
+    script.restaurar(db)
+    assert _contadas(db) == [("pdf", 7600), ("pdf", 7601)]
+
+
+def test_restore_refuses_while_gbp_lines_have_fixes_not_in_the_backup(
+    engine: Engine, db: Session, vivo_apagado: None, capsys
+) -> None:
+    """GGA: a manual fix typed on a GBP line after the apply is not in the backup; the restore would delete it. It lists
+    them and refuses; with `--descartar-ajustes-gbp` it saves them in the backup row first, then deletes them."""
+    _doc(engine, [{"item": NB}], numero=7700)
+    respaldo_id = script.aplicar(db, DESDE, HASTA)
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_linea_overrides (origen, empresa, tipo, letra, punto_venta, numero, renglon,"
+        " costo_unitario, articulo, cantidad, precio, estado) VALUES ('gbp', 'GRUPO GAUSS SRL', 'Fc', 'A', 3, 7700, 1,"
+        " 777, 'Notebook', 1, 100000, 'aplicado')",
+    )
+
+    with pytest.raises(SystemExit, match="--descartar-ajustes-gbp"):
+        script.restaurar(db)
+    db.rollback()
+    assert "Fc A 0003-00007700 renglón 1" in capsys.readouterr().out
+    assert _origenes(db) == [("gbp", "Carla Ejemplo Vendedora")]  # nothing restored
+
+    script.restaurar(db, descartar_ajustes_gbp=True)
+
+    db.expire_all()
+    assert db.scalars(select(VentaFueraLineaOverride)).all() == []
+    guardados = db.get(VentaFueraGbpRespaldo, respaldo_id).datos["ajustes_gbp_descartados"]
+    assert [(o["numero"], o["renglon"], Decimal(o["costo_unitario"])) for o in guardados] == [(7700, 1, Decimal("777"))]

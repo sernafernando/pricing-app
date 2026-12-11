@@ -510,7 +510,8 @@ def _ctx() -> WorkerContext:
 def test_the_worker_loads_the_last_days_and_never_before_the_live_start(
     engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The existing worker (REGISTRY, every 5 minutes), no cron: the window is the last 7 days, cut at VIVO_DESDE."""
+    """The existing worker (REGISTRY, every 5 minutes), no cron: the window is the last 7 days, cut at VIVO_DESDE (and
+    at the `--aplicar` marker's date, incident 11/12; here the marker starts on VIVO_DESDE)."""
     from app.core.config import settings
     from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
     from app.workers.registry import REGISTRY
@@ -525,6 +526,7 @@ def test_the_worker_loads_the_last_days_and_never_before_the_live_start(
         "UPDATE tb_commercial_transactions SET ct_date = '2026-10-01 10:00' WHERE ct_transaction = :ct",
         ct=viejo,
     )
+    _aplicado(engine)
     handler = VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 9))
 
     resultado = handler.run(_ctx())
@@ -829,12 +831,23 @@ def test_without_a_completed_backfill_the_manual_fixes_stay_on_the_pdf_line(engi
     assert db.scalar(select(VentaFueraLineaOverride.origen)) == "pdf"
 
 
-def test_the_worker_carries_manual_fixes_only_after_a_completed_backfill(
+def _aplicado(engine: Engine, desde: str = "2026-10-01", restaurado: bool = False) -> None:
+    """The backup `--aplicar` writes with the load: applied and not restored, it is THE metrics marker."""
+    _run(
+        engine,
+        "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at, restaurado_at)"
+        f" VALUES (:d, '2026-12-31', '{{}}', now(), {'now()' if restaurado else 'NULL'})",
+        d=desde,
+    )
+
+
+def test_the_worker_loads_nothing_until_aplicar_and_then_carries_the_manual_fixes(
     engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify FAIL-1: the marker is a backup `--aplicar` stored and nobody restored; a restored one does not count.
-    Premise changed by incident 11/12: the worker loads the GBP operation either way and never deletes the PDF one;
-    the marker only lets it carry the PDF line's manual fix."""
+    """Owner (incident 11/12): "Make the switch atomic with --aplicar ... deploy alone changes nothing visible". With
+    the live load on but no marker (none, or only a restored backup) the worker loads nothing (a GBP operation would
+    count next to the PDF one); once `--aplicar`'s backup is there it loads and carries the PDF line's manual fix, and
+    never deletes the PDF operation."""
     from app.core.config import settings
     from app.workers.handlers.ventas_fuera_gbp_vivo import VentasFueraGbpVivoHandler
 
@@ -843,19 +856,13 @@ def test_the_worker_carries_manual_fixes_only_after_a_completed_backfill(
     ct, _ = _doc(engine, [{"item": NB}], numero=9300, dia=datetime(2026, 10, 8, 9))
     _pdf_op(engine, 9300, renglon_override=1)
     handler = VentasFueraGbpVivoHandler(hoy=lambda: date(2026, 10, 9))
-    _run(
-        engine,
-        "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at, restaurado_at)"
-        " VALUES ('2026-10-01', '2026-10-09', '{}', now(), now())",
-    )
 
-    assert handler.run(_ctx()).detail["overrides_llevados"] == 0
-    assert _op(db, ct) is not None and db.get(VentaFueraOperacion, PDF_ID) is not None
-    _run(
-        engine,
-        "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at) VALUES ('2026-10-01', '2026-10-09',"
-        " '{}', now())",
-    )
+    assert handler.run(_ctx()).detail == {"skipped": "sin_aplicar"}
+    _aplicado(engine, restaurado=True)
+    assert handler.run(_ctx()).detail == {"skipped": "sin_aplicar"}
+    assert _op(db, ct) is None
+
+    _aplicado(engine)
     assert handler.run(_ctx()).detail["overrides_llevados"] == 1
 
     db.expire_all()

@@ -11,9 +11,7 @@ ganancia, cost and markup "sin costo"), a discount line of a por fuera document:
 - a real product without cost keeps the old rule: out of Total Gauss and markup (S8), never a 0 cost counted.
 
 Real Postgres, documents built in code; every code, article and amount is INVENTED.
-
-Incident 11/12 A1: metrics read a PDF operation only before VIVO_DESDE (2026-10-01), so this world is dated in
-September (`_mundo.doc_pdf` / `reporte_pdf`)."""
+"""
 
 from __future__ import annotations
 
@@ -33,25 +31,25 @@ from app.services.ventas_fuera_pdf.costo_erp import recostear, restaurar
 from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO, VentasPdf
 from tests.services.sell._schema import throwaway_schema
 from tests.services.ventas_fuera_pdf._mundo import (
-    DESDE_PDF as DESDE,
-    HASTA_PDF as HASTA,
+    DESDE,
+    HASTA,
     STUBS,
     TABLAS,
     TRUNCATE,
     cambio,
     componente,
     costo_erp,
-    doc_pdf as doc,
+    doc,
     item,
     linea,
     lineas,
     producto,
-    reporte_pdf as reporte,
+    reporte,
 )
 
 pytestmark = pytest.mark.postgres
 
-VENTA = date(2026, 9, 5)
+VENTA = date(2026, 10, 5)
 NB, OTRO, DESCUENTO, ENVIO = "7790000000101", "7790000000303", "3551", "3550"
 ITEM_DESCUENTO, ITEM_ENVIO = 2954, 2953
 # Lines loaded before #2483: GBP's placeholder list cost (USD 0.50) x the line's quantity.
@@ -82,10 +80,10 @@ def documento(engine: Engine, db: Session) -> None:
         producto(conn, 703, OTRO, "OTRO EJEMPLO")
         item(conn, ITEM_DESCUENTO, DESCUENTO, descripcion="Descuento pago tienda nube", cat_id=CATEGORIA_SERVICIOS)
         item(conn, ITEM_ENVIO, ENVIO, descripcion="Envio tienda nube", cat_id=CATEGORIA_SERVICIOS)
-        costo_erp(conn, 701, "1000", datetime(2026, 9, 1))
-        costo_erp(conn, ITEM_DESCUENTO, "0.50", datetime(2026, 9, 1))
-        costo_erp(conn, ITEM_ENVIO, "0.50", datetime(2026, 9, 1))
-        cambio(conn, date(2026, 9, 4), 1500)
+        costo_erp(conn, 701, "1000", datetime(2026, 10, 1))
+        costo_erp(conn, ITEM_DESCUENTO, "0.50", datetime(2026, 10, 1))
+        costo_erp(conn, ITEM_ENVIO, "0.50", datetime(2026, 10, 1))
+        cambio(conn, date(2026, 10, 4), 1500)
     cargar(
         db,
         reporte(
@@ -212,9 +210,9 @@ def con_combo(engine: Engine, db: Session) -> None:
         producto(conn, 702, COMBO, "COMBO NOTEBOOK EJEMPLO")
         componente(conn, 702, 701, "1")
         item(conn, ITEM_DESCUENTO, DESCUENTO, descripcion="Descuento pago tienda nube", cat_id=CATEGORIA_SERVICIOS)
-        costo_erp(conn, 701, "1000", datetime(2026, 9, 1))
-        costo_erp(conn, ITEM_DESCUENTO, "0.50", datetime(2026, 9, 1))
-        cambio(conn, date(2026, 9, 4), 1500)
+        costo_erp(conn, 701, "1000", datetime(2026, 10, 1))
+        costo_erp(conn, ITEM_DESCUENTO, "0.50", datetime(2026, 10, 1))
+        cambio(conn, date(2026, 10, 4), 1500)
     cargar(
         db,
         reporte(
@@ -324,9 +322,9 @@ def con_cupon(engine: Engine, db: Session) -> None:
         producto(conn, 701, NB, "NOTEBOOK EJEMPLO")
         for item_id, codigo in ((ITEM_CUPON, CUPON), (ITEM_CUPON_10, CUPON_10)):
             item(conn, item_id, codigo, descripcion="Descuento cupon tienda nube", cat_id=CATEGORIA_SERVICIOS)
-            costo_erp(conn, item_id, "0.50", datetime(2026, 9, 1))
-        costo_erp(conn, 701, "1000", datetime(2026, 9, 1))
-        cambio(conn, date(2026, 9, 4), 1500)
+            costo_erp(conn, item_id, "0.50", datetime(2026, 10, 1))
+        costo_erp(conn, 701, "1000", datetime(2026, 10, 1))
+        cambio(conn, date(2026, 10, 4), 1500)
     cargar(
         db,
         reporte(

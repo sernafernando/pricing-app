@@ -9,9 +9,9 @@ its date.
 
 Gated by `VENTAS_FUERA_GBP_VIVO_ENABLED`, born OFF: the owner turns it on after the backfill `--aplicar` (which
 refuses to run while it is on), and turns it off to roll the backfill back. A run never deletes a PDF operation: it
-stays as a control and metrics count the GBP one (`vigencia.cuenta_en_metricas`, incident 11/12). It carries the manual
-fixes of PDF lines to their GBP lines only after a completed `--aplicar` (`operaciones.tomar_pdf_habilitado`), whose
-backup `--restaurar` puts back.
+stays as a control and metrics count the GBP one (`vigencia.cuenta_en_metricas`, incident 11/12). It loads and carries
+nothing until `--aplicar` wrote its marker (an applied backup, `vigencia.gbp_desde`), and only from the marker's date;
+`--restaurar` clears it.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from typing import Callable
 from app.core.config import settings
 from app.core.database import get_background_db
 from app.services.ventas_fuera_gbp import operaciones
+from app.services.ventas_fuera_gbp import vigencia
 from app.services.ventas_fuera_gbp.vigencia import VIVO_DESDE
 from app.workers.context import JobResult, WorkerContext
 
@@ -53,10 +54,16 @@ class VentasFueraGbpVivoHandler:
         if (ctx.deadline - datetime.now(UTC)).total_seconds() < MIN_SEGUNDOS:
             return JobResult(success=True, detail={"skipped": "deadline"})
         hasta = self._hoy()
-        desde = max(VIVO_DESDE, hasta - timedelta(days=VENTANA_DIAS))
         with get_background_db() as db:
+            # Owner (incident 11/12): metrics switch to GBP atomically at `--aplicar`. Until its marker exists
+            # (`vigencia.gbp_desde`) every operation counts, so a GBP operation loaded now would count twice: nothing
+            # is loaded or carried. From the marker on, only its dates are loaded.
+            gbp_desde = vigencia.gbp_desde(db)
+            if gbp_desde is None:
+                return JobResult(success=True, detail={"skipped": "sin_aplicar"})
+            desde = max(VIVO_DESDE, gbp_desde, hasta - timedelta(days=VENTANA_DIAS))
             plan = operaciones.planificar(db, desde, hasta)
-            resultado = operaciones.aplicar(db, plan, desde, hasta, tomar_pdf=operaciones.tomar_pdf_habilitado(db))
+            resultado = operaciones.aplicar(db, plan, desde, hasta, tomar_pdf=True)
         detail = {
             "desde": desde.isoformat(),
             "hasta": hasta.isoformat(),

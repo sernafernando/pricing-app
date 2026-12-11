@@ -29,11 +29,11 @@ from tests.services.ventas_fuera_pdf._mundo import (
     TABLAS,
     TRUNCATE,
     costo_erp,
-    doc_pdf as doc,
+    doc,
     linea,
     lineas,
     producto,
-    reporte_pdf as reporte,
+    reporte,
 )
 
 pytestmark = pytest.mark.postgres

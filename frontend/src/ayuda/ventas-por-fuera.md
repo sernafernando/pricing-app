@@ -6,7 +6,7 @@ Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (v
 
 ## Para qué sirve
 
-Muestra las ventas hechas por fuera de Mercado Libre. Desde el **1 de octubre de 2026** llegan solas desde GBP: se actualizan cada 5 minutos, sin subir nada. Las ventas anteriores a esa fecha salen de los reportes PDF de GBP que se subieron.
+Muestra las ventas hechas por fuera de Mercado Libre. Las ventas desde el **1 de octubre de 2026** pasan a salir de GBP cuando se activa la carga desde GBP: desde ese momento llegan solas, se actualizan cada 5 minutos y no hace falta subir nada. Hasta que se activa, y para las fechas anteriores, salen de los reportes PDF de GBP que se subieron. El cambio es de una sola vez: no hay un período en que las métricas queden vacías.
 
 Las ventas de VENDEDOR TN (son de Tienda Nube) no son ventas por fuera y no se cuentan acá. Una factura de las series de Mercado Libre (129 a 132) que ya cuenta en las métricas de Mercado Libre tampoco; si Mercado Libre no la cuenta, es una venta por fuera y se cuenta acá. Ningún comprobante cuenta en dos canales.
 
@@ -54,7 +54,7 @@ El Precio Costo de cada línea sale del **costo SI** del producto en el día de 
 
 El último PDF manda: lo que ya estaba cargado de esa empresa, de esos vendedores y en ese rango de fechas se reemplaza por lo del PDF nuevo. Así, un comprobante anulado en GBP también desaparece. Se puede subir todos los días sin que nada se duplique.
 
-Desde el 1/10/2026 el PDF solo sirve de control: las métricas toman esas fechas de GBP. El PDF se guarda igual (no se borra) y se compara con GBP: el resultado de la carga muestra el **Control GBP de la carga**, con los comprobantes que **faltan** en el PDF (están en GBP), los que **sobran** (están en el PDF pero GBP no los cuenta, con el motivo: por ejemplo, vendedor excluido o borrado en GBP) y los que **difieren** (fecha, cliente, vendedor, líneas, unidades, neto o total; no cuenta como diferencia el redondeo ni el recargo de los cheques).
+Una vez activada la carga desde GBP, el PDF de esas fechas solo sirve de control: las métricas las toman de GBP. El PDF se guarda igual (no se borra) y se compara con GBP: el resultado de la carga muestra el **Control GBP de la carga**, con los comprobantes que **faltan** en el PDF (están en GBP), los que **sobran** (están en el PDF pero GBP no los cuenta, con el motivo: por ejemplo, vendedor excluido o borrado en GBP) y los que **difieren** (fecha, cliente, vendedor, líneas, unidades, neto o total; no cuenta como diferencia el redondeo ni el recargo de los cheques).
 
 Si el encabezado del PDF dice otra empresa que la que ya tienen esas facturas, antes de importar aparece el aviso "Este PDF dice <empresa> pero sus facturas ya son de <empresa>" y elegís con qué empresa se guarda. Viene elegida la que ya tenían.
 
@@ -122,7 +122,7 @@ Las correcciones se guardan aparte de lo que trae el PDF. Si volvés a subir un 
 - Si la línea es la misma (mismo comprobante, renglón, artículo, cantidad y precio), la corrección se vuelve a aplicar sola.
 - Si la línea cambió, la corrección se guarda pero no se aplica, y la línea queda marcada **Revisar**. Revisala y tocá **Confirmar** para aplicarla, o **Quitar corrección**.
 
-Desde el 1/10/2026 un costo cargado a mano en una línea del PDF pasa a la línea de GBP del mismo comprobante y el mismo producto. Si el producto está en varias líneas del comprobante GBP, se usa el mismo renglón. Si no se puede (el comprobante no está en GBP, o el producto no está o es ambiguo), la corrección queda guardada en el PDF y se informa.
+Al activarse la carga desde GBP, un costo cargado a mano en una línea del PDF pasa a la línea de GBP del mismo comprobante y el mismo producto. Si el producto está en varias líneas del comprobante GBP, se usa el mismo renglón. Si no se puede (el comprobante no está en GBP, o el producto no está o es ambiguo), la corrección queda guardada en el PDF y se informa.
 
 ## Cargas de PDF
 
