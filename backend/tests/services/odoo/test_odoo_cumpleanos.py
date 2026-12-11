@@ -271,6 +271,19 @@ def test_orphans_left_by_an_earlier_run_are_removed(db, odoo: FakeOdoo) -> None:
     assert odoo.de("calendar.event", "unlink")[0][4] == [list(range(901, 910))]
 
 
+def test_the_sync_only_reads_and_deletes_the_system_users_tagged_events(db, odoo: FakeOdoo) -> None:
+    """Invariant (config.ODOO_SISTEMA_UID): the system operator organizes only birthdays, and the sync touches nothing
+    of it that lacks the "Cumpleaños" tag."""
+    odoo.huerfanos = [{"id": 901}]
+    cumpleanos.reconciliar(db, HOY)
+
+    lecturas = odoo.de("calendar.event", "search_read")
+    assert lecturas
+    for _uid, _key, _m, _met, args, _kw in lecturas:
+        assert ["user_id", "=", UID_SISTEMA] in args[0]
+        assert ["categ_ids", "in", [ETIQUETA]] in args[0]
+
+
 def test_a_good_series_is_left_alone(db, odoo: FakeOdoo) -> None:
     ana = _empleado(db, "Ana", "Demo", date(1990, 3, 15))
     odoo.resultados[("calendar.event", "search_read")] = _serie(

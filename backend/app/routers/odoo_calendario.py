@@ -67,6 +67,7 @@ NO_CONFIGURADO = "Odoo no está configurado."
 ERROR_ODOO = "Odoo devolvió un error, probá en un rato."
 CUMPLEANOS_OFF = "Los cumpleaños del calendario no están configurados."
 CLAVE_SISTEMA_RECHAZADA = "Odoo rechazó la clave de sistema de los cumpleaños; avisale a sistemas."
+SISTEMA_SIN_PERMISO = "Odoo no le deja a la clave de sistema leer los cumpleaños; avisale a sistemas."
 RANGO_LARGO = "El rango no puede pasar de 62 días."
 # The longest range a calendar view asks for (a month grid is 6 weeks); longer is refused before Odoo.
 MAX_DIAS_CUMPLEANOS = 62
@@ -195,6 +196,9 @@ def listar_cumpleanos(
         except OdooCredencialesInvalidas as error:
             # The system operator's key, not the person's: never "pedí que renueven tu clave".
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, CLAVE_SISTEMA_RECHAZADA) from error
+        except OdooPermiso as error:
+            # Odoo's rights of the system operator, not the person's: never "No tenés permiso en Odoo".
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SISTEMA_SIN_PERMISO) from error
 
 
 @router.get("/eventos/{evento_id}", response_model=EventoCalendarioOut)
