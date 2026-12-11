@@ -43,7 +43,7 @@ from app.models.ml_coupon_campaign import MlCouponCampaign
 from app.models.producto import ProductoERP
 from app.models.usuario import Usuario
 from app.services.ml_ads.read import COVERED
-from app.services.ml_coupon_campaigns.report import attributed_daily
+from app.services.ml_coupon_campaigns.report import BUSINESS_TZ, attributed_daily
 
 logger = logging.getLogger(__name__)
 
@@ -347,12 +347,13 @@ def _coupon_daily(db: Session, contributions: list[MlAdsCampaignContribution]) -
         max(c.date_to for c in contributions),
     )
     daily: DailySpend = {}
+    keys: dict[int, set[tuple[int, int]]] = {}
     for c in contributions:
         daily.setdefault((c.advertiser_id, c.campaign_id), {})
+        keys.setdefault(int(c.campaign_id), set()).add((c.advertiser_id, c.campaign_id))
     for (campaign, day), amount in by_campaign.items():
-        for c in contributions:
-            if c.campaign_id == campaign:
-                daily[(c.advertiser_id, c.campaign_id)][day] = amount
+        for key in keys.get(campaign, ()):
+            daily[key][day] = amount
     return daily
 
 
@@ -647,11 +648,19 @@ def data_through(db: Session, channel: str, advertiser_id: int) -> Optional[date
     ledgered day through D; None while nothing is closed. On coupons (no ledger), the newest sale day with a line
     attributed to one of the seller's campaigns."""
     if channel == COUPON:
-        ids = {
-            int(c)
-            for (c,) in db.query(MlCouponCampaign.campaign_id).filter(MlCouponCampaign.seller_id == advertiser_id)
-        }
-        days = [day for _campaign, day in attributed_daily(db, ids, None, None)]
+        # Read only the life of the seller's campaigns (a line is attributed only on a day its campaign is live): the
+        # earliest known start bounds the payments scan. With no known start there is nothing bounded to read.
+        campaigns = (
+            db.query(MlCouponCampaign.campaign_id, MlCouponCampaign.start_date)
+            .filter(MlCouponCampaign.seller_id == advertiser_id)
+            .all()
+        )
+        starts = [start for _c, start in campaigns if start is not None]
+        if not starts:
+            return None
+        first = min(as_utc(start) for start in starts).astimezone(BUSINESS_TZ).date()
+        ids = {int(c) for c, _start in campaigns}
+        days = [day for _campaign, day in attributed_daily(db, ids, first, None)]
         return max(days) if days else None
     L = MlAdsDayLedger
     days = {

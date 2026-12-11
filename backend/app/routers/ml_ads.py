@@ -39,10 +39,10 @@ writes are the brand contributions the team loads and the manual pick of a coupo
 Every cost read above carries the `coverage` of the same range (ledger days not fetched, and mismatch days), so a gap is
 never shown as zero spend. A range is `date_from <= date_to` and at most 366 days; `mlas` and `product_ids` take up
 to 500 values; anything else is a 422 with the app's envelope and the offending `field`. A contribution body that
-breaks its own shape (kind, value bounds, two decimals, date order, channel, a Product Ads or coupon one without `campaign_id`)
-is FastAPI's standard 422 (`detail[].loc`); an unknown campaign, a coupon seller mismatch, an overlapping range or an edit that changes the
-channel or the campaign is the app's envelope with `field`. Money is a float with two decimals,
-rounded once here.
+breaks its own shape (kind, value bounds, two decimals, date order, channel, a Product Ads or coupon one without
+`campaign_id`) is FastAPI's standard 422 (`detail[].loc`); an unknown campaign, a coupon seller mismatch, an
+overlapping range or an edit that changes the channel or the campaign is the app's envelope with `field`. Money is a
+float with two decimals, rounded once here.
 """
 
 from __future__ import annotations
@@ -529,7 +529,8 @@ def get_coupon_campaigns(
 ) -> CouponCampaignsOut:
     """Each stored seller coupon campaign live in the range: ML's used coupons and consumed budget (as the worker last
     stored them) next to the seller-funded lines attributed to it over its whole life, and the difference (ours minus
-    ML's); what its coupon aportes cover of that cost and the net it leaves. The range's lines waiting for a manual pick or with no campaign come apart. Report only."""
+    ML's); what its coupon aportes cover of that cost and the net it leaves. The range's lines waiting for a manual
+    pick or with no campaign come apart. Report only."""
     if desde > hasta:
         raise _unprocessable("desde", "desde must not be after hasta")
     if (hasta - desde).days + 1 > MAX_DAYS:

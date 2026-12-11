@@ -152,6 +152,22 @@ class TestFigures:
         assert (got["spend"], got["counted"], got["net"]) == (30000.0, 3000.0, 27000.0)
         assert got["data_through"] == "2026-12-06"
 
+    def test_data_through_reads_only_the_life_of_the_seller_campaigns(self, client, manager, monkeypatch) -> None:
+        """GGA on A2: the coupon `data_through` must not read the whole payments history."""
+        from app.services.ml_ads import contributions
+
+        spans: list = []
+        original = contributions.attributed_daily
+
+        def spy(db_, ids, start_day, end_day):
+            spans.append((start_day, end_day))
+            return original(db_, ids, start_day, end_day)
+
+        monkeypatch.setattr(contributions, "attributed_daily", spy)
+        got = _preview(client, manager).json()
+        assert got["data_through"] == "2026-12-06"
+        assert spans and all(start is not None for start, _ in spans)
+
     def test_a_refund_difference_amount_is_capped_at_the_attributed_cost(self, client, manager) -> None:
         got = _preview(client, manager, kind="fixed_amount", settlement="refund_difference", value="50000").json()
         assert (got["spend"], got["counted"], got["net"]) == (30000.0, 30000.0, 0.0)
