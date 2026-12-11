@@ -173,6 +173,23 @@ describe('WhatsappBandeja reply box', () => {
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 
+  it('a 502 envio_incierto is uncertain too: it says so and reloads the thread, with no retry', async () => {
+    api.post.mockRejectedValueOnce(
+      Object.assign(new Error('502'), {
+        response: { status: 502, data: { codigo: 'envio_incierto', detail: 'El mensaje puede haberse enviado: mirá el chat en unos minutos antes de enviarlo de nuevo' } },
+      }),
+    );
+    const { user, conv } = await abrir();
+    await user.type(within(conv).getByRole('textbox', { name: 'Responder' }), 'Sí, hay 4 unidades');
+    const pedidosAntes = api.get.mock.calls.filter(([url]) => url === '/whatsapp/chats/1/mensajes').length;
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    expect(await within(conv).findByRole('alert')).toHaveTextContent('Puede que se haya enviado. Revisá el chat antes de reintentar.');
+    await waitFor(() =>
+      expect(api.get.mock.calls.filter(([url]) => url === '/whatsapp/chats/1/mensajes').length).toBe(pedidosAntes + 1),
+    );
+    expect(within(conv).queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
+  });
+
   it('the box is read-only while sending, so nothing typed then is lost when it clears', async () => {
     let resolver;
     api.post.mockReturnValue(new Promise((r) => (resolver = r)));
