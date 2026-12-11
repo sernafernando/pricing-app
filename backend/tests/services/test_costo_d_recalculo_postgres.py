@@ -244,3 +244,25 @@ def test_a_product_queued_again_keeps_its_earliest_date(db: Session) -> None:
     # November's 702 was queued from August first, then from October: August stays
     _lineas, productos = _encolado(db)
     assert productos == [(602, date(2026, 8, 1)), (701, date(2026, 8, 1)), (702, date(2026, 8, 1))]
+
+
+def test_a_gap_at_the_default_inside_the_new_window_is_queued_even_when_its_first_day_had_the_new_factor(
+    db: Session,
+) -> None:
+    """January at 8% closed on March 1st, nothing until September (the default 6.5% in between), September at 8%.
+    A new 8% from February only until September changes the gap's days: they are queued."""
+    enero = db.query(PricingConstants).one()
+    enero.costo_d_porcentaje, enero.fecha_hasta = Decimal("8"), date(2026, 3, 1)
+    db.add(PricingConstants(**CUERPO, fecha_desde=date(2026, 9, 1), costo_d_porcentaje=Decimal("8")))
+    db.commit()
+
+    configuracion.crear_pricing_constants(
+        configuracion.PricingConstantsCreate(**CUERPO, costo_d_porcentaje=8, fecha_desde=date(2026, 2, 1)),
+        db,
+        ADMIN,
+        aplicar_a_posteriores=False,
+    )
+
+    lineas, productos = _encolado(db)
+    assert lineas == [501]
+    assert productos == [(601, date(2026, 2, 1)), (701, date(2026, 2, 1))]

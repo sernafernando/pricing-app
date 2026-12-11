@@ -71,8 +71,9 @@ def test_without_the_answer_a_backdated_version_lists_the_later_ones_and_changes
     r = _atrasada(client, admin_auth_headers)
 
     assert r.status_code == 409, r.text
-    assert [v["fecha_desde"] for v in r.json()["detail"]["posteriores"]] == ["2026-09-02"]
-    assert r.json()["detail"]["posteriores"][0]["costo_d_porcentaje"] == 6.5
+    # a dict detail is the body itself (app/core/exceptions.py)
+    assert [v["fecha_desde"] for v in r.json()["posteriores"]] == ["2026-09-02"]
+    assert r.json()["posteriores"][0]["costo_d_porcentaje"] == 6.5
     assert _versiones(client, admin_auth_headers) == {
         "2026-01-01": ("2026-09-02", 6.5, 5.0),
         "2026-09-02": (None, 6.5, 9.0),

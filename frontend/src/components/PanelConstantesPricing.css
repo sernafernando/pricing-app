@@ -144,6 +144,11 @@
   color: var(--tone-danger-fg);
 }
 
+.form-aviso {
+  margin: 0.5rem 0;
+  color: var(--text-secondary);
+}
+
 .posteriores-pregunta {
   margin-top: 1rem;
   padding: 0.75rem;

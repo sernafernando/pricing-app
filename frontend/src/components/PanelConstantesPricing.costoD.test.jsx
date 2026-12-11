@@ -71,7 +71,8 @@ describe('PanelConstantesPricing - Costo D', () => {
 
     const cargarAtrasada = async (user) => {
       api.post.mockRejectedValueOnce({
-        response: { status: 409, data: { detail: { mensaje: 'Hay versiones posteriores', posteriores: [POSTERIOR] } } },
+        // a dict detail is the body itself (app/core/exceptions.py)
+        response: { status: 409, data: { mensaje: 'Hay versiones posteriores', posteriores: [POSTERIOR] } },
       });
       render(<PanelConstantesPricing />);
       await user.click(await screen.findByRole('button', { name: '+ Nueva Versión (Futuro)' }));
@@ -115,6 +116,42 @@ describe('PanelConstantesPricing - Costo D', () => {
         expect.objectContaining({ costo_d_porcentaje: 8 }),
         { params: { aplicar_a_posteriores: false } },
       );
+    });
+  });
+
+  describe('the save result is shown inline, never in a browser alert', () => {
+    const guardar = async (user) => {
+      render(<PanelConstantesPricing />);
+      await user.click(await screen.findByRole('button', { name: '+ Nueva Versión (Futuro)' }));
+      fireEvent.change(screen.getByText('Fecha Desde:').closest('.form-group').querySelector('input'), {
+        target: { value: '2026-12-20' },
+      });
+      await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    };
+
+    it('a saved version shows its confirmation', async () => {
+      api.post.mockResolvedValueOnce({ data: { id: 30 } });
+      await guardar(userEvent.setup());
+
+      expect(await screen.findByRole('status')).toHaveTextContent('Nueva versión de constantes creada correctamente');
+      expect(window.alert).not.toHaveBeenCalled();
+    });
+
+    it('a refused save shows the API message in the form', async () => {
+      api.post.mockRejectedValueOnce({
+        response: {
+          status: 400,
+          data: {
+            error: { code: 'VALIDATION_ERROR', message: 'Ya existe una versión de constantes para la fecha 2026-12-20' },
+          },
+        },
+      });
+      await guardar(userEvent.setup());
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Ya existe una versión de constantes para la fecha 2026-12-20',
+      );
+      expect(window.alert).not.toHaveBeenCalled();
     });
   });
 });

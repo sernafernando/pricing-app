@@ -4,7 +4,7 @@ from sqlalchemy import and_, or_
 from sqlalchemy.exc import OperationalError
 from typing import Annotated, List, Optional
 from pydantic import BaseModel, Field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from app.core.database import get_db
 from app.api.deps import get_current_user, require_permiso, require_role
@@ -22,16 +22,18 @@ from app.services.ml_ventas_desglose.breakdown_service import (
 )
 from app.services.ml_ventas_desglose.tax_treatment import TaxTreatment
 from app.services import costo_d, costo_d_recalculo
+from app.services.sell_out import queue as sell_out_queue
 
 router = APIRouter()
 
 
 def _recalcular_costo_d(db: Session, desde: date, hasta: Optional[date]) -> dict:
     """Queue what is stored with the Costo D of `[desde, hasta]` (`costo_d_recalculo`), in the caller's transaction.
-    The queues are drained by the worker; a queue row the drain holds longer than its lock timeout fails the whole
-    change (rolled back, nothing saved) with a 409 to retry."""
+    The queues are drained by the worker; a queue row the drain holds longer than the lock timeout
+    (`sell_out_queue.LOCK_TIMEOUT`) fails the whole change (rolled back, nothing saved) with a 409 to retry."""
     try:
-        encolado = costo_d_recalculo.encolar(db, desde, hasta)
+        with sell_out_queue.lock_timeout(db, sell_out_queue.LOCK_TIMEOUT):
+            encolado = costo_d_recalculo.encolar(db, desde, hasta)
     except OperationalError:
         db.rollback()
         raise HTTPException(
@@ -60,6 +62,23 @@ _CAMPOS_COPIADOS = (
     "comision_tienda_nube_tarjeta",
     "offset_flex",
 )
+
+
+def _factores_previos(db: Session, desde: date, hasta: Optional[date]) -> set:
+    """Every Costo D factor some day of `[desde, hasta)` had before the change: the one on `desde`, each version
+    starting inside the window, and the day after each version ending inside it (a gap falls back to the default)."""
+    factores = {costo_d.factor(db, desde)}
+    filtro = [PricingConstants.fecha_desde > desde]
+    if hasta is not None:
+        filtro.append(PricingConstants.fecha_desde < hasta)
+    for v in db.query(PricingConstants).filter(*filtro).all():
+        factores.add(costo_d.porcentaje_a_factor(v.costo_d_porcentaje))
+    terminan = [PricingConstants.fecha_hasta >= desde]
+    if hasta is not None:
+        terminan.append(PricingConstants.fecha_hasta < hasta)
+    for (fin,) in db.query(PricingConstants.fecha_hasta).filter(*terminan).all():
+        factores.add(costo_d.factor(db, fin + timedelta(days=1)))
+    return factores
 
 
 def _version_json(v: PricingConstants) -> dict:
@@ -208,8 +227,9 @@ def crear_pricing_constants(
         .filter(and_(PricingConstants.fecha_desde < data.fecha_desde, PricingConstants.fecha_hasta.is_(None)))
         .all()
     )
-    # The factor each day of its window had before: a different % re-costs what is stored (one factor per window).
-    factor_previo = costo_d.factor(db, data.fecha_desde)
+    # The factors the days of its window had before: any different from the new % re-costs what is stored.
+    siguiente = posteriores[0] if posteriores else None
+    factores_previos = _factores_previos(db, data.fecha_desde, siguiente.fecha_desde if siguiente else None)
 
     valores = {campo: getattr(data, campo) for campo in _CAMPOS_COPIADOS}
     if posteriores and cubre is not None:
@@ -220,7 +240,6 @@ def crear_pricing_constants(
 
     for version in {v.id: v for v in [*abiertas, *([cubre] if cubre is not None else [])]}.values():
         version.fecha_hasta = data.fecha_desde
-    siguiente = posteriores[0] if posteriores else None
     nueva_version = PricingConstants(
         **valores,
         costo_d_porcentaje=costo_d_porcentaje,
@@ -232,7 +251,7 @@ def crear_pricing_constants(
 
     nuevo_factor = costo_d.porcentaje_a_factor(costo_d_porcentaje)
     rangos = []
-    if nuevo_factor != factor_previo:
+    if factores_previos != {nuevo_factor}:
         rangos.append((data.fecha_desde, nueva_version.fecha_hasta))
     actualizadas = []
     if aplicar_a_posteriores:

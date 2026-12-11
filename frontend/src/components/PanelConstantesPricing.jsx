@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Pencil } from 'lucide-react';
 import api from '../services/api';
+import { apiErrorMessage } from '../utils/apiErrorMessage';
 import { formatDateOnly, toLocalDateString } from '../utils/dateUtils';
 import './PanelConstantesPricing.css';
 import { useModalClickOutside } from '../hooks/useModalClickOutside';
@@ -16,6 +17,8 @@ export default function PanelConstantesPricing() {
   // A new version dated before existing ones (backdating): the API answers 409 with the later versions, and the
   // admin chooses whether they take the new Costo D too (`aplicar_a_posteriores`).
   const [posteriores, setPosteriores] = useState(null);
+  // The result of the last save, inline (never a browser alert).
+  const [aviso, setAviso] = useState(null);
 
   // null = creando nueva versión, número = editando versión existente
   const [editandoId, setEditandoId] = useState(null);
@@ -81,6 +84,7 @@ export default function PanelConstantesPricing() {
       return;
     }
     setErrorForm(null);
+    setAviso(null);
 
     try {
       setCargando(true);
@@ -92,13 +96,13 @@ export default function PanelConstantesPricing() {
 
       if (editandoId) {
         await api.put(`/pricing-constants/${editandoId}`, payload);
-        alert('Constantes actualizadas correctamente');
+        setAviso('Constantes actualizadas correctamente');
       } else if (aplicarAPosteriores === null) {
         await api.post('/pricing-constants', payload);
-        alert('Nueva versión de constantes creada correctamente');
+        setAviso('Nueva versión de constantes creada correctamente');
       } else {
         await api.post('/pricing-constants', payload, { params: { aplicar_a_posteriores: aplicarAPosteriores } });
-        alert('Nueva versión de constantes creada correctamente');
+        setAviso('Nueva versión de constantes creada correctamente');
       }
 
       setPosteriores(null);
@@ -106,12 +110,13 @@ export default function PanelConstantesPricing() {
       setEditandoId(null);
       cargarDatos();
     } catch (error) {
-      const detalle = error?.response?.data?.detail;
-      if (error?.response?.status === 409 && detalle?.posteriores) {
-        setPosteriores(detalle);
+      // A dict detail comes as the body itself (app/core/exceptions.py): `{ mensaje, posteriores }`.
+      const datos = error?.response?.data;
+      if (error?.response?.status === 409 && datos?.posteriores) {
+        setPosteriores(datos);
         return;
       }
-      alert(detalle || 'Error al guardar versión');
+      setErrorForm(apiErrorMessage(error, 'Error al guardar versión'));
     } finally {
       setCargando(false);
     }
@@ -142,6 +147,9 @@ export default function PanelConstantesPricing() {
     <div className="panel-constantes-pricing">
       <div className="constantes-header">
         <h2>Constantes de Pricing</h2>
+        {aviso && (
+          <p className="form-aviso" role="status">{aviso}</p>
+        )}
         <div className="header-buttons">
           <button
             className="btn-secondary"
