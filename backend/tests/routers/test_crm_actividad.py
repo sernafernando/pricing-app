@@ -44,6 +44,8 @@ DERIVADOS = {
     "sin_clasificar": 0,
     "requerian_respuesta": 0,
     "respondidas": 0,
+    "respondidas_mail": 0,
+    "cerradas_sin_respuesta": 0,
     "sin_responder": 0,
     "mediana_respuesta_min": None,
     "nuevos_clientes": 0,

@@ -6,16 +6,18 @@ from the chat's own line, through `services/whatsapp/envios`."""
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import List, Optional
+from datetime import datetime
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
-from app.models.whatsapp import WhatsappPhone
+from app.models.whatsapp import WhatsappChat, WhatsappPhone
 from app.schemas.cliente_contacto import datos_out
 from app.schemas.whatsapp_bandeja import (
     AccesoIn,
@@ -41,6 +43,7 @@ from app.schemas.whatsapp_bandeja import (
     chat_out,
 )
 from app.services import cliente_contacto
+from app.services import crm_clasificaciones as clasificaciones
 from app.services import whatsapp_bandeja as servicio
 from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_media
@@ -48,6 +51,7 @@ from app.services import whatsapp_productos
 from app.services.whatsapp import derivar as derivaciones
 from app.services.whatsapp import envios, estado
 from app.services.cliente_contacto import ContactoError
+from app.services.crm_actividad import ActividadError
 from app.services.permisos_service import verificar_permiso
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
@@ -377,3 +381,42 @@ def quitar_acceso(
     except ContactoError as error:
         raise _rechazo(error) from error
     return Response(status_code=204)
+
+
+class CierreIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tipo: Optional[Literal["contactado_mail", "no_correspondia"]] = Field(
+        ..., description="contactado_mail, no_correspondia (listo, no requiere respuesta) o null (deshacer)"
+    )
+
+
+class CierreOut(BaseModel):
+    chat_id: int
+    cierre: Optional[str] = None
+    marcado_por: Optional[int] = None
+    marcado_at: Optional[datetime] = None
+
+
+@router.put("/chats/{chat_id}/cierre", response_model=CierreOut)
+def cerrar_chat(
+    datos: CierreIn,
+    chat_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> CierreOut:
+    """Close an unanswered chat without a WhatsApp reply ("Contactado por mail" / "Listo (no requiere respuesta)"),
+    or reopen it (null, "Deshacer"). The same mark as CRM Mi día, shared, audited. Only a chat the user may read (a
+    familiar chat is never his to read: 404); a chat whose last message is not the customer's is a 422; a day the
+    seller already classified is a 409."""
+    if not servicio.chat_legible(db, chat_id, _lector(db, usuario)):
+        raise HTTPException(status_code=404, detail="Chat no encontrado")
+    try:
+        clase = clasificaciones.marcar_cierre(db, db.get(WhatsappChat, chat_id), usuario.id, datos.tipo)
+    except ActividadError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from error
+    if clase is None:
+        return CierreOut(chat_id=chat_id)
+    return CierreOut(
+        chat_id=chat_id, cierre=clase.tipo, marcado_por=clase.clasificado_por, marcado_at=clase.clasificado_at
+    )

@@ -68,6 +68,8 @@ class DiaActividad(BaseModel):
     # Response time (owner L5), only over chats that required an answer (the customer wrote, not no_correspondia):
     requerian_respuesta: int = 0
     respondidas: int = 0
+    respondidas_mail: int = 0  # closed with "Contactado por mail"
+    cerradas_sin_respuesta: int = 0  # closed with "Listo (no requiere respuesta)"
     sin_responder: int = 0
     mediana_respuesta_min: Optional[float] = None  # median minutes to the first reply; null without answered chats
     # Owner L6: customers whose first purchase is that day on the seller's invoices, and those of them that converted
@@ -110,6 +112,9 @@ class Item(BaseModel):
     requiere_respuesta: Optional[bool] = None
     respondida: Optional[bool] = None
     minutos_respuesta: Optional[int] = None
+    # A closing mark (no_correspondia / contactado_mail): who set it and when; it may come from the WhatsApp inbox.
+    marcado_por: Optional[int] = None
+    marcado_at: Optional[datetime] = None
 
 
 class ItemsDia(BaseModel):
@@ -120,7 +125,11 @@ class ItemsDia(BaseModel):
 
 class Clasificar(BaseModel):
     tipo: Optional[Marca] = Field(
-        ..., description="La clase, o no_correspondia para un chat sin responder que no pedía respuesta; null la quita"
+        ...,
+        description=(
+            "La clase; o, en un chat sin responder, no_correspondia (listo, no requiere respuesta) o contactado_mail;"
+            " null la quita"
+        ),
     )
     cust_id: Optional[int] = Field(None, ge=1)
 
