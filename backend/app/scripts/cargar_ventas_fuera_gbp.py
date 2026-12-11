@@ -504,7 +504,9 @@ def _filas(tabla: Table, filas: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 # What a manual edit changes on a fix; the load's carry changes the others (`operaciones._llevar_overrides`).
-_EDITABLES = ("item_id", "costo_unitario", "estado", "usuario_id")
+# Not `estado`: the load writes it itself (`overrides.aplicar_en_carga` re-applies a matching 'revisar' fix or flags
+# one 'revisar'), so it changes with no edit (verifier A1); the restore puts the backed-up estado back anyway.
+_EDITABLES = ("item_id", "costo_unitario", "usuario_id")
 
 
 def _igual(columna: str, respaldado: Any, actual: Any) -> bool:

@@ -204,6 +204,7 @@ def drenar_grupos(
                 recalcular_consumo_grupos.recalcular_grupo(
                     db, grupo_id, cotizacion, verbose=False, estricto=True
                 )  # commits
+                db.commit()  # a no-op (group gone, no applicable offset) still drops its queue row
             out.productos += 1
         except Exception as exc:
             if grupo_id is None:

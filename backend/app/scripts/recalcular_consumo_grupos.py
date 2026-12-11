@@ -102,17 +102,12 @@ def recalcular_grupo(db, grupo_id: int, cotizacion: float, verbose: bool = True,
     """
     grupo = db.query(OffsetGrupo).filter(OffsetGrupo.id == grupo_id).first()
     if not grupo:
-        return {"error": f"Grupo {grupo_id} no encontrado"}
+        return {"error": f"Grupo {grupo_id} no encontrado", "consumos_creados": 0}
 
     if verbose:
         print(f"\n{'=' * 60}")
         print(f"Procesando grupo: {grupo.nombre} (ID: {grupo_id})")
         print(f"{'=' * 60}")
-
-    # Eliminar consumos existentes del grupo
-    eliminados = db.query(OffsetGrupoConsumo).filter(OffsetGrupoConsumo.grupo_id == grupo_id).delete()
-    if verbose:
-        print(f"  - Consumos anteriores eliminados: {eliminados}")
 
     # Obtener offsets del grupo
     offsets_grupo = db.query(OffsetGanancia).filter(OffsetGanancia.grupo_id == grupo_id, OFFSET_APLICA).all()
@@ -120,10 +115,17 @@ def recalcular_grupo(db, grupo_id: int, cotizacion: float, verbose: bool = True,
     # Obtener filtros del grupo
     filtros_grupo = db.query(OffsetGrupoFiltro).filter(OffsetGrupoFiltro.grupo_id == grupo_id).all()
 
-    if not offsets_grupo and not filtros_grupo:
+    if not offsets_grupo:
+        # No applicable offset (none, or pending since it was queued): a no-op, the stored consumption stays. Without
+        # an offset no sale consumes anything, so a rebuild would only wipe it.
         if verbose:
-            print("  - No hay offsets ni filtros en este grupo")
-        return {"grupo_id": grupo_id, "consumos_creados": 0, "mensaje": "Sin offsets ni filtros"}
+            print("  - No hay offsets aplicables en este grupo")
+        return {"grupo_id": grupo_id, "consumos_creados": 0, "mensaje": "No hay offsets en este grupo"}
+
+    # Eliminar consumos existentes del grupo
+    eliminados = db.query(OffsetGrupoConsumo).filter(OffsetGrupoConsumo.grupo_id == grupo_id).delete()
+    if verbose:
+        print(f"  - Consumos anteriores eliminados: {eliminados}")
 
     # Determinar fecha de inicio (la más antigua de los offsets)
     fecha_inicio = None
@@ -356,6 +358,10 @@ def recalcular_grupo(db, grupo_id: int, cotizacion: float, verbose: bool = True,
                 raise
             if verbose:
                 print(f"  - Advertencia ventas Tienda Nube: {e}")
+
+    # Each offset of the group reports the group's consumed amount (read by the offsets API), as the old endpoint did.
+    for offset in offsets_grupo:
+        offset.monto_consumido = total_monto_ars
 
     # Actualizar o crear resumen
     resumen = db.query(OffsetGrupoResumen).filter(OffsetGrupoResumen.grupo_id == grupo_id).first()
