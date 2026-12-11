@@ -33,11 +33,18 @@ from app.schemas.odoo_calendario import (
     EventoCalendarioCrear,
     EventoCalendarioEditar,
     EventoCalendarioOut,
+    PersonaCalendario,
     RespuestaEvento,
 )
 from app.services.odoo import calendario as servicio
 from app.services.odoo import cumpleanos
-from app.services.odoo.credenciales import PERMISO_USAR, OdooCliente, OdooSinAcceso, cliente_para
+from app.services.odoo.credenciales import (
+    PERMISO_USAR,
+    OdooCliente,
+    OdooSinAcceso,
+    cliente_para,
+    personas_invitables,
+)
 from app.services.odoo.rpc import (
     OdooCredencialesInvalidas,
     OdooError,
@@ -140,6 +147,18 @@ def _usuarios(texto: Optional[str]) -> Optional[list[int]]:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "usuarios: lista de ids separados por coma"
         ) from error
+
+
+@router.get("/personas", response_model=List[PersonaCalendario])
+def listar_personas(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permiso(PERMISO_USAR)),
+) -> List[PersonaCalendario]:
+    """The other active Pricing users with a live Odoo twin, by name: whom the attendee and team pickers offer. Read
+    from Pricing only (no Odoo call, so no own key needed); no emails, keys or Odoo ids."""
+    return [
+        PersonaCalendario(usuario_id=uid, nombre=nombre) for uid, nombre in personas_invitables(db, current_user.id)
+    ]
 
 
 @router.get("/eventos", response_model=List[EventoCalendarioOut])

@@ -9,7 +9,15 @@ import { act, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import api from '../services/api';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import OdooCalendario from './OdooCalendario';
+
+// The people pickers' route, pinned against the backend router below: the page once called `/odoo/personas`, a route
+// that never existed, and its 404 left every picker silently empty.
+const PERSONAS_URL = '/odoo/calendario/personas';
+const ROUTER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../backend/app/routers/odoo_calendario.py');
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 const perms = vi.hoisted(() => ({ granted: ['odoo.calendario_tareas'] }));
@@ -89,7 +97,7 @@ function respuestas() {
   api.get.mockImplementation((url) => {
     if (url === '/odoo/calendario/eventos') return Promise.resolve({ data: eventos });
     if (url === '/odoo/calendario/cumpleanos') return Promise.resolve({ data: cumples });
-    if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+    if (url === PERSONAS_URL) return Promise.resolve({ data: PERSONAS });
     return Promise.reject(new Error(url));
   });
 }
@@ -322,7 +330,7 @@ describe('OdooCalendario', () => {
 
   it('shows both a read error and an event that could not be opened', async () => {
     api.get.mockImplementation((url) => {
-      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+      if (url === PERSONAS_URL) return Promise.resolve({ data: PERSONAS });
       if (url === '/odoo/calendario/eventos') return Promise.reject(falla(503, 'Odoo no responde.'));
       return Promise.reject(falla(404, 'No existe.'));
     });
@@ -455,7 +463,7 @@ describe('OdooCalendario', () => {
     api.get.mockImplementation((url) => {
       if (url === '/odoo/calendario/eventos/1') return Promise.resolve({ data: VISITA });
       if (url === '/odoo/calendario/eventos') return Promise.resolve({ data: eventos });
-      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+      if (url === PERSONAS_URL) return Promise.resolve({ data: PERSONAS });
       return Promise.reject(new Error(url));
     });
     await abrir('fecha=2026-11-02&vista=mes&evento=1');
@@ -472,13 +480,38 @@ describe('OdooCalendario', () => {
     api.get.mockImplementation((url) => {
       if (url === '/odoo/calendario/eventos/9') return Promise.reject(falla(404, 'El evento no existe o no lo podés ver.'));
       if (url === '/odoo/calendario/eventos') return Promise.resolve({ data: eventos });
-      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+      if (url === PERSONAS_URL) return Promise.resolve({ data: PERSONAS });
       return Promise.reject(new Error(url));
     });
     await abrir('fecha=2026-12-09&vista=semana&evento=9');
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo abrir el evento: El evento no existe o no lo podés ver.');
     sinDialogo();
     expect(screen.getByRole('heading', { name: '7 al 13 de diciembre de 2026' })).toBeInTheDocument();
+  });
+
+  it('asks the people from the route the backend router really serves', async () => {
+    const fuente = fs.readFileSync(ROUTER, 'utf8');
+    const prefijo = fuente.match(/APIRouter\(prefix="([^"]+)"/)[1];
+    expect(fuente).toMatch(/@router\.get\("\/personas"/);
+    expect(`${prefijo}/personas`).toBe(PERSONAS_URL);
+    await abrir();
+    expect(api.get).toHaveBeenCalledWith(PERSONAS_URL);
+  });
+
+  it('says so when the people cannot be read, instead of an empty picker', async () => {
+    perms.granted = ['odoo.calendario_tareas', 'odoo.ver_equipo'];
+    api.get.mockImplementation((url) => {
+      if (url === '/odoo/calendario/eventos') return Promise.resolve({ data: eventos });
+      if (url === '/odoo/calendario/cumpleanos') return Promise.resolve({ data: [] });
+      return Promise.reject(falla(503, 'Odoo no responde.'));
+    });
+    const user = await abrir();
+    await user.click(screen.getByRole('button', { name: /Equipo/ }));
+    expect(await screen.findByText('No se pudo cargar la lista de personas: Odoo no responde.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Nuevo evento' }));
+    const modal = await dialogo('Nuevo evento');
+    expect(within(modal).getByText('No se pudo cargar la lista de personas: Odoo no responde.')).toBeInTheDocument();
+    expect(screen.queryByText('No hay otras personas con Odoo.')).not.toBeInTheDocument();
   });
 
   it('says why when the events cannot be read', async () => {
@@ -537,7 +570,7 @@ describe('OdooCalendario', () => {
       await abrir(undefined, pedidosCumples);
       await waitFor(() => expect(chip()).toBeInTheDocument());
       expect(pedidosEventos()).toEqual([]);
-      expect(api.get).not.toHaveBeenCalledWith('/odoo/personas');
+      expect(api.get).not.toHaveBeenCalledWith(PERSONAS_URL);
       expect(screen.queryByRole('button', { name: /Nuevo evento/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
