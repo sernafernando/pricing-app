@@ -24,6 +24,8 @@ import api from '../../services/api';
 vi.mock('../../services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
+// Lineas.jsx reads the signed-in user; the real store pulls in the whole api module.
+vi.mock('../../store/authStore', () => ({ useAuthStore: (selector) => selector({ user: { id: 1 } }) }));
 vi.mock('../../contexts/PermisosContext', () => ({
   usePermisos: () => ({ tienePermiso: (codigo) => ['whatsapp.vincular', 'whatsapp.config'].includes(codigo) }),
 }));
