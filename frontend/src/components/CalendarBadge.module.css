@@ -2,6 +2,13 @@
   position: relative;
 }
 
+/* On phones the bar has no room left: the calendar stays in the menu (Operaciones → Calendario). */
+@media (max-width: 480px) {
+  .container {
+    display: none;
+  }
+}
+
 .boton {
   position: relative;
   display: flex;
@@ -10,7 +17,7 @@
   background: transparent;
   border: none;
   cursor: pointer;
-  padding: 4px;
+  padding: 2px;
   border-radius: var(--radius-md);
   color: var(--cf-text-secondary);
   transition: background var(--duration-200) var(--ease-out);

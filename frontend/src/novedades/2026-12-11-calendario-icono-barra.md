@@ -13,3 +13,4 @@ Al lado de la campana hay un ícono de calendario. El número dice cuántos even
 - **Abrir el calendario** te lleva a la pantalla completa.
 - Al abrirlo, las invitaciones dejan de contar como nuevas y el punto rojo se va.
 - Necesitás el permiso del calendario y tu clave de Odoo cargada. Si Odoo no responde, el ícono queda sin número hasta que vuelva.
+- En el teléfono el ícono no aparece: el calendario sigue en el menú.

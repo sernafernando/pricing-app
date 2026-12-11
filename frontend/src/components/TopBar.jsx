@@ -210,8 +210,12 @@ export default function TopBar({ sidebarExpanded = true, sidebarHidden = false, 
         <FreeShippingBadge />
         <MejoresOfertasBadge />
         <MejoresOfertasPmsBadge />
-        <CalendarBadge />
-        <NotificationBell />
+        {/* The calendar icon and the bell share one slot: no gap between them, so the icon costs the bar only its
+            own width. */}
+        <div className={styles.avisos}>
+          <CalendarBadge />
+          <NotificationBell />
+        </div>
         
         <div 
           className={styles.userMenu} 

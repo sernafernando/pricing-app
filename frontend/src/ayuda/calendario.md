@@ -50,6 +50,7 @@ Al lado de la campana hay un ícono de calendario:
 - Al hacer clic ves **Hoy** e **Invitaciones nuevas**. Un clic en un evento lo abre en esta pantalla, y **Abrir el calendario** te trae acá.
 - Al abrirlo, las invitaciones dejan de contar como nuevas.
 - Se actualiza solo cada pocos minutos. Si Odoo no responde, el ícono queda sin número y no muestra errores.
+- En el teléfono no aparece, porque en la barra no hay lugar. Entrá por el menú: **Operaciones → Calendario**.
 
 ## Si algo falla
 

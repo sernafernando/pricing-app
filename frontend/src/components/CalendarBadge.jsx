@@ -58,7 +58,12 @@ export default function CalendarBadge() {
   const cargar = useCallback(async () => {
     try {
       const { data } = await api.get('/odoo/calendario/resumen');
-      setResumen(data);
+      setResumen({
+        hoy: Number(data?.hoy) || 0,
+        nuevos: Number(data?.nuevos) || 0,
+        eventos_hoy: data?.eventos_hoy ?? [],
+        eventos_nuevos: data?.eventos_nuevos ?? [],
+      });
       setNuevosVistos(false);
     } catch {
       setResumen(null);
@@ -104,7 +109,7 @@ export default function CalendarBadge() {
         aria-expanded={abierto}
         title={resumen ? etiqueta(resumen) : 'Calendario'}
       >
-        <CalendarDays size={20} aria-hidden="true" />
+        <CalendarDays size={18} aria-hidden="true" />
         {resumen?.hoy > 0 && <span className={styles.cuenta}>{resumen.hoy}</span>}
         {hayNuevos && <span className={styles.nuevo} data-testid="calendario-nuevos" />}
       </button>
