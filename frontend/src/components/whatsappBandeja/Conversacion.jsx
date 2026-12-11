@@ -5,6 +5,7 @@ import useIsPhone from '../../hooks/useIsPhone';
 import ClientePanel from './ClientePanel';
 import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
+import OrganizarChat from './OrganizarChat';
 import Redactor from './Redactor';
 import { ESTADOS, claveDia, dia, hora, iniciales, motivo, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
@@ -71,7 +72,7 @@ function Burbuja({ m, onCitar }) {
  * quotes, media cards, edited and deleted marks and our ticks, older pages on demand, and the reply box (`Redactor`)
  * when the user may answer on this line (`puede_responder`), with a quote button on each message.
  */
-export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolver }) {
+export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolver, organizacion = null }) {
   const esTelefono = useIsPhone();
   const [detalle, setDetalle] = useState(null);
   const [panelAbierto, setPanelAbierto] = useState(false);
@@ -219,6 +220,17 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
               </>
             )}
           </header>
+        )}
+        {/* My folder and the flags of this chat (owner L6-L7), when folders are available. */}
+        {chat && organizacion && (
+          <OrganizarChat
+            chatId={chatId}
+            carpetas={organizacion.carpetas}
+            etiquetas={organizacion.etiquetas}
+            onCambio={onCambio}
+            onEtiqueta={organizacion.onEtiqueta}
+            onOrganizar={organizacion.onOrganizar}
+          />
         )}
         {chat && esTelefono && (
           <button type="button" className={styles.barraCliente} aria-haspopup="dialog" aria-controls={panelId} onClick={() => setPanelAbierto(true)}>
