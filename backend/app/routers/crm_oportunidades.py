@@ -166,7 +166,7 @@ class EtapaConteo(BaseModel):
 
 
 class ConteoPipeline(BaseModel):
-    """A seller's (or the team's) opportunities created in one month, by their current stage's result (PR 6)."""
+    """A seller's opportunities (or the sum over the rows returned) created in one month, by their current stage's result (PR 6)."""
 
     mes: str
     total: int
@@ -374,7 +374,8 @@ def metricas_pipeline(
     db: Session = Depends(get_db),
 ) -> MetricasOut:
     """Close rate and funnel per seller and creation month (crm-d4-plan.md §8b): your own, every seller's with
-    crm.ver_equipo, plus the team total per month."""
+    crm.ver_equipo, plus per month the total over the rows returned (the team only with crm.ver_equipo and no
+    `usuario_id`)."""
     if not (MES.match(desde) and MES.match(hasta)):
         raise HTTPException(status_code=422, detail="`desde` y `hasta` son AAAA-MM")
     if not _equipo(db, usuario):

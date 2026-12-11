@@ -70,8 +70,8 @@ def _meses(desde: str, hasta: str) -> int:
 
 
 def metricas(db: Session, desde: str, hasta: str, usuario_id: Optional[int]) -> dict:
-    """Per seller and month between `desde` and `hasta` (YYYY-MM, both included, at most MAX_MESES months), and a team
-    total per month; `usuario_id` None = every seller."""
+    """Per seller and month between `desde` and `hasta` (YYYY-MM, both included, at most MAX_MESES months), and per month
+    the total over the rows returned; `usuario_id` None = every seller, so that total is the team's."""
     n = _meses(desde, hasta)
     if n < 1:
         raise RangoInvalido("`desde` no puede ser posterior a `hasta`")
