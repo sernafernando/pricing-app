@@ -17,11 +17,15 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any, Iterable, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
+from app.core.constants import BUSINESS_TIMEZONE
 from app.models.odoo_credencial import OdooCredencial
 from app.schemas.odoo_calendario import (
     EventoCalendarioCrear,
@@ -29,6 +33,7 @@ from app.schemas.odoo_calendario import (
     EventoCalendarioOut,
     InvitadoEvento,
     PersonaEvento,
+    ResumenCalendarioOut,
 )
 from app.services.odoo.credenciales import OdooCliente, partners_de, usuarios_de_partners
 from app.services.odoo.rpc import OdooNoExiste, OdooValidacion
@@ -127,8 +132,10 @@ def dominio_eventos(
     partner_ids: Optional[Sequence[int]],
     cust_id: Optional[int],
     legajo_id: Optional[int] = None,
+    sin_organizador: Optional[int] = None,
 ) -> list:
-    """Events overlapping [desde, hasta), optionally of some attendees and/or linked to a customer or employee."""
+    """Events overlapping [desde, hasta), optionally of some attendees and/or linked to a customer or employee.
+    `sin_organizador` leaves out one organizer's events (the system operator's birthdays, listed apart)."""
     dominio: list = [("start", "<", a_odoo(hasta)), ("stop", ">", a_odoo(desde))]
     if partner_ids is not None:
         dominio.append(("partner_ids", "in", list(partner_ids)))
@@ -136,6 +143,8 @@ def dominio_eventos(
         dominio.append(("pricing_cust_id", "=", cust_id))
     if legajo_id is not None:
         dominio.append(("pricing_legajo_id", "=", legajo_id))
+    if sin_organizador is not None:
+        dominio.append(("user_id", "!=", sin_organizador))
     return dominio
 
 
@@ -334,7 +343,8 @@ def listar_eventos(
     cust_id: Optional[int] = None,
     legajo_id: Optional[int] = None,
 ) -> list[EventoCalendarioOut]:
-    """Events between `desde` and `hasta` the person may see, optionally of some users (their twin partners)."""
+    """Events between `desde` and `hasta` the person may see, optionally of some users (their twin partners). The
+    system operator's events (the birthdays, L-cumple) are left out: everyone reads them apart, `cumpleanos.listar`."""
     partners = None
     if usuario_ids is not None:
         mapa = partners_de(db, usuario_ids)
@@ -343,7 +353,7 @@ def listar_eventos(
     eventos = cliente.call(
         EVENTO,
         "search_read",
-        dominio_eventos(desde, hasta, partners, cust_id, legajo_id),
+        dominio_eventos(desde, hasta, partners, cust_id, legajo_id, settings.ODOO_SISTEMA_UID or None),
         fields=CAMPOS + vinculo,
         limit=LIMITE,
         order="start asc",
@@ -429,3 +439,84 @@ def responder_evento(db: Session, cliente: OdooCliente, evento_id: int, estado: 
         raise OdooNoExiste(f"{ASISTENTE}.search", "not an attendee of the event")
     cliente.call(ASISTENTE, ACCION_RESPUESTA[estado], list(mios))
     return _leer(db, cliente, evento_id, ())
+
+
+# --- Top bar icon (owner: "un ícono de calendario que anuncie ahí los eventos nuevos y cuantos eventos tenés para el
+# día") ------------------------------------------------------------------------------------------------------------
+
+VIGENCIA_RESUMEN = 60.0  # seconds a person's summary is reused: the icon polls, Odoo is read at most once a minute
+LIMITE_NUEVOS = 20
+_resumenes: dict[int, tuple[float, ResumenCalendarioOut]] = {}
+
+
+def olvidar_resumenes(usuario_id: Optional[int] = None) -> None:
+    """Drops one person's cached summary (or all of them)."""
+    if usuario_id is None:
+        _resumenes.clear()
+    else:
+        _resumenes.pop(usuario_id, None)
+
+
+def _dia_de(ahora: datetime) -> tuple[datetime, datetime]:
+    """Today in Buenos Aires as [00:00, next 00:00)."""
+    local = ahora.astimezone(ZoneInfo(BUSINESS_TIMEZONE))
+    desde = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return desde, desde + timedelta(days=1)
+
+
+def _visto_desde(db: Session, usuario_id: int) -> datetime:
+    """When the person last opened the panel; never opened -> when the key was issued (older invites are not new)."""
+    credencial = db.get(OdooCredencial, usuario_id)
+    momento = (credencial.calendario_visto_el or credencial.emitida_el) if credencial else None
+    if momento is None:
+        return datetime.now(timezone.utc)
+    return momento if momento.tzinfo else momento.replace(tzinfo=timezone.utc)
+
+
+def _invitaciones_nuevas(
+    db: Session, cliente: OdooCliente, desde: datetime, ahora: datetime
+) -> list[EventoCalendarioOut]:
+    """Events someone else organizes where the person was added as attendee after `desde`, not over yet."""
+    if cliente.partner_id is None:
+        return []
+    filas = cliente.call(
+        ASISTENTE,
+        "search_read",
+        [
+            ("partner_id", "=", cliente.partner_id),
+            ("create_date", ">", a_odoo(desde)),
+            ("event_id.user_id", "!=", cliente.uid),
+            ("event_id.stop", ">", a_odoo(ahora)),
+        ],
+        fields=["event_id"],
+        order="create_date desc",
+        limit=LIMITE_NUEVOS,
+    )
+    ids = list(dict.fromkeys(i for i in (_id_m2o(f.get("event_id")) for f in filas or []) if i is not None))
+    if not ids:
+        return []
+    eventos = cliente.call(EVENTO, "search_read", [("id", "in", ids)], fields=CAMPOS, order="start asc")
+    return _con_asistentes(db, cliente, eventos or [], ())
+
+
+def resumen_calendario(db: Session, cliente: OdooCliente, usuario_id: int, ahora: datetime) -> ResumenCalendarioOut:
+    """Today's own events (organizer or attendee) and the new invitations, with the person's own key; reused for
+    `VIGENCIA_RESUMEN` seconds. An Odoo error propagates and nothing is cached."""
+    guardado = _resumenes.get(usuario_id)
+    if guardado is not None and guardado[0] > time.monotonic():
+        return guardado[1]
+    desde, hasta = _dia_de(ahora)
+    hoy = listar_eventos(db, cliente, desde, hasta, [usuario_id])
+    nuevos = _invitaciones_nuevas(db, cliente, _visto_desde(db, usuario_id), ahora)
+    resumen = ResumenCalendarioOut(hoy=len(hoy), nuevos=len(nuevos), eventos_hoy=hoy, eventos_nuevos=nuevos)
+    _resumenes[usuario_id] = (time.monotonic() + VIGENCIA_RESUMEN, resumen)
+    return resumen
+
+
+def marcar_visto(db: Session, usuario_id: int, ahora: datetime) -> None:
+    """The person opened the panel: invitations up to `ahora` are no longer new."""
+    credencial = db.get(OdooCredencial, usuario_id)
+    if credencial is not None:
+        credencial.calendario_visto_el = ahora
+        db.commit()
+    olvidar_resumenes(usuario_id)

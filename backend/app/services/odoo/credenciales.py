@@ -243,6 +243,24 @@ def partners_de(db: Session, usuario_ids: Sequence[int]) -> dict[int, int]:
     return {usuario_id: partner_id for usuario_id, partner_id in filas}
 
 
+def personas_invitables(db: Session, excluir_id: int) -> list[tuple[int, str]]:
+    """`(usuario_id, nombre)` of the active Pricing users with a live twin, by name: the people `partners_de` resolves,
+    so the ones an event may invite or a team view may show. `excluir_id` (the person asking) is left out."""
+    filas = (
+        db.query(Usuario.id, Usuario.nombre)
+        .join(OdooCredencial, OdooCredencial.usuario_id == Usuario.id)
+        .filter(
+            Usuario.activo.is_(True),
+            Usuario.id != excluir_id,
+            OdooCredencial.odoo_partner_id.isnot(None),
+            OdooCredencial.revocada_el.is_(None),
+        )
+        .order_by(Usuario.nombre, Usuario.id)
+        .all()
+    )
+    return [(usuario_id, nombre) for usuario_id, nombre in filas]
+
+
 def usuarios_de_partners(db: Session, partner_ids: Sequence[int]) -> dict[int, int]:
     """The reverse map: twin `res.partner` id -> Pricing `usuario_id` (to show attendees as Pricing users). Like
     `partners_de`, only live (not revoked) twins: a revoked twin is shown with Odoo's name, not as a Pricing user."""

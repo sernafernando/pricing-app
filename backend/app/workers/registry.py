@@ -27,6 +27,7 @@ from app.workers.handlers.order_metrics import divergence as _order_metrics_dive
 from app.workers.handlers.order_metrics import drain as _order_metrics_drain
 from app.workers.handlers.order_metrics import reconcile as _order_metrics_reconcile
 from app.workers.handlers.producto_specs_preload import preload as _producto_specs_preload
+from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
 from app.workers.handlers.rrhh_horas_extras import horas_extras as _rrhh_horas_extras
 from app.workers.handlers.sell_drain import drain as _sell_drain
 from app.workers.handlers.sell_in_bono import bono as _sell_in_bono
@@ -85,6 +86,7 @@ class JobHandler(Protocol):
 # waha-bandeja B3c appends `whatsapp.media_prefetch` (own thread, every 2 min; new messages' media into the cache).
 # metricas-fuera-gbp-en-vivo appends `ventas_fuera.gbp_vivo` (every 5 min; por fuera operations live from GBP).
 # odoo P2 appends `odoo_sync_usuario` (notify-driven + every 1 min) and `odoo_reconcile` (daily 03:20).
+# L-cumple appends `odoo.cumpleanos` (notify-driven + daily 03:25; birthday events in Odoo as the system operator).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -107,6 +109,7 @@ REGISTRY: List[JobHandler] = [
     _whatsapp_media_prefetch,
     _odoo_sync_usuario,
     _odoo_reconcile,
+    _odoo_cumpleanos,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,
@@ -127,6 +130,7 @@ def __getattr__(name: str) -> List[JobHandler]:
             from app.workers.handlers.ml_ads import ads
             from app.workers.handlers.ml_billing import billing
             from app.workers.handlers.ml_order_discounts import discounts
+            from app.workers.handlers.ml_coupon_campaigns import coupon_campaigns
             from app.workers.handlers.catalog_competition_refresh import catalog_competition_refresh
             from app.workers.handlers.ml_hay_mejores import boundaries as hay_mejores_boundaries
             from app.workers.handlers.ml_promo_refresh import promo_refresh
@@ -163,6 +167,8 @@ def __getattr__(name: str) -> List[JobHandler]:
                 billing,
                 # ml-ads-cupones-display T3a: per-sale discounts (coupons) of the sales paid with one.
                 discounts,
+                # ml-coupon-campaigns S2: hourly copy of ML's seller coupon campaigns for the Cupones tab.
+                coupon_campaigns,
                 # Gestión Full Target: Sat–Sun drip of INBOUND_RECEPTION snapshots.
                 gestion_full_inbound,
                 # Gestión Full envíos: every 3h reconcile open inbound_ids.

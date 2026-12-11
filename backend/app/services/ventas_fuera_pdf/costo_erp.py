@@ -10,7 +10,7 @@ aplicar sobre costo si"), read through `app.services.costo_si.lote`, the one rea
   some of them the combo is costed whole and logged (`combos_desglosados`).
 
 The line's `precio_costo` = unit cost x `cantidad`, the Precio Costo WITHOUT the 6.5%: every screen applies Costo D
-(x `COSTO_D_FACTOR`) on top, as before. The PDF's "Precio Costo" is not a cost; it stays in `precio_costo_pdf` only as
+(x the Costo D factor at the date) on top, as before. The PDF's "Precio Costo" is not a cost; it stays in `precio_costo_pdf` only as
 a reference. A line without product (`item_id` NULL) costs 0.
 """
 
@@ -150,6 +150,7 @@ def costo_manual_aplicado() -> Any:
     return (
         select(OV.id)
         .where(
+            OV.origen == OP.origen,
             OV.empresa == OP.empresa,
             OV.tipo == OP.tipo,
             OV.letra == OP.letra,

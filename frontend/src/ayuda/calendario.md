@@ -2,7 +2,7 @@
 
 Área: Operaciones
 Ruta: Operaciones → Calendario
-Permiso: Pedile a un administrador el permiso Calendario y tareas de Odoo. Además, tu usuario tiene que tener su clave de Odoo cargada.
+Permiso: Cualquier usuario con sesión iniciada ve los cumpleaños. Para ver y crear tus propios eventos, pedile a un administrador el permiso Calendario y tareas de Odoo; además, tu usuario tiene que tener su clave de Odoo cargada.
 
 ## Para qué sirve
 
@@ -27,9 +27,30 @@ Los eventos que organiza otra persona se pueden editar si esa persona lo permiti
 
 Si te invitaron a un evento que organiza otra persona, al abrirlo ves **Tu respuesta** y podés contestar con **Voy**, **No voy** o **Tal vez**, aunque no lo puedas editar. La respuesta se guarda en Odoo y el evento queda abierto con tu respuesta nueva. Si Odoo no la acepta, aparece el motivo y tu respuesta anterior no cambia.
 
+## Cumpleaños
+
+Los cumpleaños de todos aparecen como eventos de todo el día, por ejemplo **Cumpleaños: Laura Pérez**. Salen de la fecha de nacimiento del legajo en RRHH y se actualizan solos cuando alguien cambia el legajo o da de baja a una persona. No muestran la edad.
+
+- Para no verlos, destildá **Cumpleaños** arriba, al lado de las vistas. Este navegador recuerda tu elección.
+- Al abrir un cumpleaños se ve solo para mirar: se cambia desde el legajo, no desde el calendario.
+- Si no tenés el permiso de Calendario y tareas de Odoo, ves solo los cumpleaños.
+- La pantalla anterior de Cumpleaños ahora abre este calendario en la vista **Mes**.
+- El aviso de cumpleaños del día, arriba en la barra, sigue igual.
+
 ## Ver al equipo
 
 Si tenés el permiso para ver al equipo en Odoo (odoo.ver_equipo), aparece el botón **Equipo**. Tildá a las personas que quieras ver y sus eventos se suman a los tuyos. El botón muestra cuántas elegiste, por ejemplo **Equipo (2)**.
+
+## El ícono de la barra de arriba
+
+Al lado de la campana hay un ícono de calendario:
+
+- El número dice cuántos eventos tenés hoy (los que organizás y a los que te invitaron).
+- Un punto rojo avisa que alguien te invitó a un evento nuevo desde la última vez que abriste el ícono.
+- Al hacer clic ves **Hoy** e **Invitaciones nuevas**. Un clic en un evento lo abre en esta pantalla, y **Abrir el calendario** te trae acá.
+- Al abrirlo, las invitaciones dejan de contar como nuevas.
+- Se actualiza solo cada pocos minutos. Si Odoo no responde, el ícono queda sin número y no muestra errores.
+- En el teléfono no aparece, porque en la barra no hay lugar. Entrá por el menú: **Operaciones → Calendario**.
 
 ## Si algo falla
 

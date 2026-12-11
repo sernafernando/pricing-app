@@ -7,6 +7,9 @@
  * with its window. When Nubimetrics is off, out of budget or refuses (L7: the account can be cut without notice),
  * the screen says "Sin datos de mercado" and why, never a broken page. Admins (`nubimetrics.config`) also get the
  * integration's panel: switch, budgets, usage per day and the limit Nubimetrics stated.
+ *
+ * Two tabs: Por producto (above) and Por categoría (PR6, use (c): a category's top-100 ranking). The product search
+ * stays mounted while the other tab is open, so its results survive the switch. `?vista=categorias` opens the second.
  */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -14,6 +17,7 @@ import { Search, RefreshCw, Info } from 'lucide-react';
 import { nubimetricsAPI } from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import MercadoEstado from '../components/mercado/MercadoEstado';
+import MercadoCategorias from '../components/mercado/MercadoCategorias';
 import {
   decimal,
   entero,
@@ -33,6 +37,12 @@ function busquedaDeLaUrl() {
   return Object.fromEntries(Object.keys(VACIO).map((campo) => [campo, params.get(campo) ?? '']));
 }
 const CATEGORIA = /^MLA\d{1,12}$/i;
+
+const VISTAS = [
+  { key: 'productos', label: 'Por producto' },
+  { key: 'categorias', label: 'Por categoría' },
+];
+const vistaDeLaUrl = () => (new URLSearchParams(window.location.search).get('vista') === 'categorias' ? 'categorias' : 'productos');
 
 function SinDatos({ motivo }) {
   return (
@@ -166,6 +176,7 @@ export default function Mercado() {
   const [aviso, setAviso] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [soloNoVendidos, setSoloNoVendidos] = useState(false);
+  const [vista, setVista] = useState(vistaDeLaUrl);
 
   // Use (a): which models we sell (`nuestro`, read live by the backend by EAN/model). An answer without it says
   // nothing either way, so neither the column nor the filter shows.
@@ -222,66 +233,97 @@ export default function Mercado() {
       <header className={styles.header}>
         <h1 className={styles.title}>Mercado</h1>
         <p className={styles.description}>
-          Cuánto vende todo MercadoLibre de un producto, aunque no lo vendamos: unidades, precios y vendedores según
-          Nubimetrics. Las cifras son aproximadas.
+          Cuánto vende todo MercadoLibre de un producto o de una categoría, aunque no lo vendamos: unidades, precios y
+          vendedores según Nubimetrics. Las cifras son aproximadas.
         </p>
-        <form className={styles.form} onSubmit={enviar} role="search" aria-label="Buscar en el mercado">
-          <label className={styles.campo}>
-            <span>Título</span>
-            <input
-              className={styles.input}
-              value={form.titulo}
-              onChange={cambiar('titulo')}
-              placeholder="hex s"
-              maxLength={100}
-              required
-            />
-          </label>
-          <label className={styles.campo}>
-            <span>Marca</span>
-            <input
-              className={styles.input}
-              value={form.marca}
-              onChange={cambiar('marca')}
-              placeholder="Mikrotik"
-              maxLength={60}
-            />
-          </label>
-          <label className={styles.campo}>
-            <span>Categoría (opcional)</span>
-            <input
-              className={styles.input}
-              value={form.categoria}
-              onChange={cambiar('categoria')}
-              placeholder="MLA430901"
-              maxLength={20}
-            />
-          </label>
-          <div className={styles.acciones}>
-            <button type="submit" className="btn-tesla primary sm" disabled={cargando}>
-              <Search size={16} aria-hidden="true" /> {cargando ? 'Buscando…' : 'Buscar'}
+        <div role="tablist" aria-label="Buscar por" className={styles.vistas}>
+          {VISTAS.map((v) => (
+            <button
+              key={v.key}
+              type="button"
+              role="tab"
+              id={`mercado-tab-${v.key}`}
+              aria-selected={vista === v.key}
+              aria-controls={`mercado-panel-${v.key}`}
+              className={vista === v.key ? styles.vistaActiva : styles.vista}
+              onClick={() => setVista(v.key)}
+            >
+              {v.label}
             </button>
-            {datos && (
-              <button
-                type="button"
-                className="btn-tesla outline-subtle-primary sm"
-                onClick={() => buscar(true)}
-                disabled={cargando}
-                title="Vuelve a consultar si los datos tienen más de una hora"
-              >
-                <RefreshCw size={16} aria-hidden="true" /> Actualizar
-              </button>
-            )}
-          </div>
-        </form>
-        {aviso && (
-          <p className={styles.aviso} role="alert">
-            {aviso}
-          </p>
-        )}
+          ))}
+        </div>
       </header>
 
-      {tienePermiso('nubimetrics.config') && <MercadoEstado />}
+      {/* Rendered only while open (it asks nothing until a search): a hidden panel would still carry its label. */}
+      {vista === 'categorias' && (
+        <div role="tabpanel" id="mercado-panel-categorias" aria-labelledby="mercado-tab-categorias">
+          <MercadoCategorias />
+        </div>
+      )}
+
+      <div
+        role="tabpanel"
+        id="mercado-panel-productos"
+        aria-labelledby="mercado-tab-productos"
+        hidden={vista !== 'productos'}
+        className={styles.panelProductos}
+      >
+        <div className={styles.tarjeta}>
+          <form className={styles.form} onSubmit={enviar} role="search" aria-label="Buscar en el mercado">
+            <label className={styles.campo}>
+              <span>Título</span>
+              <input
+                className={styles.input}
+                value={form.titulo}
+                onChange={cambiar('titulo')}
+                placeholder="hex s"
+                maxLength={100}
+                required
+              />
+            </label>
+            <label className={styles.campo}>
+              <span>Marca</span>
+              <input
+                className={styles.input}
+                value={form.marca}
+                onChange={cambiar('marca')}
+                placeholder="Mikrotik"
+                maxLength={60}
+              />
+            </label>
+            <label className={styles.campo}>
+              <span>Categoría (opcional)</span>
+              <input
+                className={styles.input}
+                value={form.categoria}
+                onChange={cambiar('categoria')}
+                placeholder="MLA430901"
+                maxLength={20}
+              />
+            </label>
+            <div className={styles.acciones}>
+              <button type="submit" className="btn-tesla primary sm" disabled={cargando}>
+                <Search size={16} aria-hidden="true" /> {cargando ? 'Buscando…' : 'Buscar'}
+              </button>
+              {datos && (
+                <button
+                  type="button"
+                  className="btn-tesla outline-subtle-primary sm"
+                  onClick={() => buscar(true)}
+                  disabled={cargando}
+                  title="Vuelve a consultar si los datos tienen más de una hora"
+                >
+                  <RefreshCw size={16} aria-hidden="true" /> Actualizar
+                </button>
+              )}
+            </div>
+          </form>
+          {aviso && (
+            <p className={styles.aviso} role="alert">
+              {aviso}
+            </p>
+          )}
+        </div>
 
       <section className={styles.resultados} aria-live="polite">
         {motivo && <SinDatos motivo={motivo} />}
@@ -327,6 +369,10 @@ export default function Mercado() {
           </>
         )}
       </section>
+      </div>
+
+      {/* Below the tabs' content, so the tabs stay next to what they switch. */}
+      {tienePermiso('nubimetrics.config') && <MercadoEstado />}
     </div>
   );
 }

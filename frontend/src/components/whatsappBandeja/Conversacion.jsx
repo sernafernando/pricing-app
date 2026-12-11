@@ -5,6 +5,8 @@ import useIsPhone from '../../hooks/useIsPhone';
 import ClientePanel from './ClientePanel';
 import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
+import PasarAMiWhatsapp, { BannerDerivacion } from './Derivar';
+import OrganizarChat from './OrganizarChat';
 import Redactor from './Redactor';
 import { ESTADOS, claveDia, dia, hora, iniciales, motivo, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
@@ -71,7 +73,7 @@ function Burbuja({ m, onCitar }) {
  * quotes, media cards, edited and deleted marks and our ticks, older pages on demand, and the reply box (`Redactor`)
  * when the user may answer on this line (`puede_responder`), with a quote button on each message.
  */
-export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolver }) {
+export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolver, organizacion = null }) {
   const esTelefono = useIsPhone();
   const [detalle, setDetalle] = useState(null);
   const [panelAbierto, setPanelAbierto] = useState(false);
@@ -122,6 +124,16 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
       .get(`/whatsapp/chats/${chatId}`)
       .then(({ data }) => setDetalle(data))
       .catch((e) => setError(motivo(e, 'No se pudo actualizar el chat.')));
+    onCambio();
+  };
+
+  // A hand-off (W5): the banner now, its message at the end of the thread when stored, then the list again.
+  const derivado = ({ derivacion, mensaje }) => {
+    setDetalle((actual) => (actual ? { ...actual, derivacion } : actual));
+    if (mensaje) {
+      ancla.current = null;
+      setMensajes((actuales) => [...actuales.filter((x) => x.id !== mensaje.id), mensaje]);
+    }
     onCambio();
   };
 
@@ -204,6 +216,14 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
                     </span>
                   </div>
                 </div>
+                <PasarAMiWhatsapp
+                  chatId={chatId}
+                  linea={chat.linea}
+                  derivar={detalle.derivar}
+                  esTelefono={esTelefono}
+                  onDerivado={derivado}
+                  onIncierto={recargar}
+                />
                 {!esTelefono && (
                   <button
                     type="button"
@@ -219,6 +239,18 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
               </>
             )}
           </header>
+        )}
+        {chat && <BannerDerivacion derivacion={detalle.derivacion} ahora={ahora} />}
+        {/* My folder and the flags of this chat (owner L6-L7), when folders are available. */}
+        {chat && organizacion && (
+          <OrganizarChat
+            chatId={chatId}
+            carpetas={organizacion.carpetas}
+            etiquetas={organizacion.etiquetas}
+            onCambio={onCambio}
+            onEtiqueta={organizacion.onEtiqueta}
+            onOrganizar={organizacion.onOrganizar}
+          />
         )}
         {chat && esTelefono && (
           <button type="button" className={styles.barraCliente} aria-haspopup="dialog" aria-controls={panelId} onClick={() => setPanelAbierto(true)}>

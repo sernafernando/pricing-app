@@ -1,4 +1,5 @@
 import { Building2, Clock, FileText, Image, Link2, MapPin, Search, User, UserCheck, Volume2 } from 'lucide-react';
+import { EtiquetaChip } from './Carpetas';
 import { ESTADOS, FUENTES, cuando, espera, iniciales, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
@@ -24,12 +25,13 @@ function Vista({ ultimo }) {
   );
 }
 
-function Fila({ chat, elegido, onElegir, ahora, conLinea }) {
+function Fila({ chat, elegido, onElegir, ahora, conLinea, etiqueta, onEtiqueta }) {
   const estado = ESTADOS[chat.estado] || ESTADOS.pendiente;
   const subtitulo = [chat.cliente && chat.nombre, telefono(chat.telefono)].filter(Boolean).join(' · ');
   const ini = iniciales(chat);
+  const etiquetas = chat.etiquetas ?? [];
   return (
-    <li>
+    <li className={`${styles.filaItem} ${elegido ? styles.filaItemOn : ''}`}>
       <button
         type="button"
         className={`${styles.fila} ${elegido ? styles.filaOn : ''}`}
@@ -72,13 +74,28 @@ function Fila({ chat, elegido, onElegir, ahora, conLinea }) {
           </span>
         </span>
       </button>
+      {/* The chat's flags sit under the row, outside its button: each one filters the list by that flag (owner L7.2). */}
+      {etiquetas.length > 0 && (
+        <div className={styles.filaEtiquetas} role="group" aria-label={`Etiquetas de ${titulo(chat)}`}>
+          {etiquetas.map((e) => (
+            <EtiquetaChip
+              key={e.id}
+              etiqueta={e}
+              activa={etiqueta === e.id}
+              titulo={etiqueta === e.id ? 'Quitar el filtro' : `Ver los chats con ${e.nombre}`}
+              onClick={() => onEtiqueta(etiqueta === e.id ? null : e.id)}
+            />
+          ))}
+        </div>
+      )}
     </li>
   );
 }
 
 /**
- * The chat list of the WhatsApp inbox (artboard 01, left pane): line tabs, search, filters with their counts and one
- * row per chat (customer or WhatsApp name, last message, state, waiting time, effective vendedor).
+ * The chat list of the WhatsApp inbox (artboard 01, left pane): line tabs, search, filters with their counts, the flags
+ * filter and one row per chat (customer or WhatsApp name, last message, state, waiting time, effective vendedor, its
+ * flags). Below the desktop width `carpetaSelect` puts the folder select on top.
  */
 export default function ChatLista({
   lineas,
@@ -96,6 +113,10 @@ export default function ChatLista({
   onMas,
   ahora,
   acciones = null,
+  carpetaSelect = null,
+  etiquetas = [],
+  etiqueta = null,
+  onEtiqueta,
 }) {
   const conteos = datos?.conteos;
   const items = datos?.items ?? [];
@@ -118,6 +139,7 @@ export default function ChatLista({
             ))}
           </div>
         )}
+        {carpetaSelect}
         <div className={styles.buscarFila}>
           <label className={styles.buscar}>
             <Search size={16} aria-hidden="true" />
@@ -150,6 +172,20 @@ export default function ChatLista({
             );
           })}
         </div>
+        {/* Flags filter the list whether or not a folder is chosen (owner L7.2); global flags first. */}
+        {etiquetas.length > 0 && (
+          <div className={styles.filtroEtiquetas} role="group" aria-label="Etiquetas">
+            {etiquetas.map((e) => (
+              <EtiquetaChip
+                key={e.id}
+                etiqueta={e}
+                activa={etiqueta === e.id}
+                titulo={e.global ? 'Etiqueta global: la ven todos' : 'Etiqueta personal: solo la ves vos'}
+                onClick={() => onEtiqueta(etiqueta === e.id ? null : e.id)}
+              />
+            ))}
+          </div>
+        )}
       </div>
       <div className={styles.listaCuerpo}>
         {error && (
@@ -160,7 +196,7 @@ export default function ChatLista({
         {!error && datos && items.length === 0 && <p className={styles.vacio}>Ningún chat coincide</p>}
         <ul className={styles.filas}>
           {items.map((c) => (
-            <Fila key={c.chat_id} chat={c} elegido={c.chat_id === elegido} onElegir={onElegir} ahora={ahora} conLinea={lineas.length > 1 && linea == null} />
+            <Fila key={c.chat_id} chat={c} elegido={c.chat_id === elegido} onElegir={onElegir} ahora={ahora} conLinea={lineas.length > 1 && linea == null} etiqueta={etiqueta} onEtiqueta={onEtiqueta} />
           ))}
         </ul>
         {datos && items.length < datos.total && (

@@ -37,3 +37,16 @@ export const ordenar = (items) => [...items.filter(sinResponder), ...items.filte
 export const clave = (item) => `${item.origen}-${item.id}`;
 
 export const minutos = (valor) => `${valor.toLocaleString('es-AR', { maximumFractionDigits: 1 })} min`;
+
+/** The Monday of `fecha`'s week (the team view opens on this week). */
+export const lunes = (fecha) => {
+  const dia = new Date(`${fecha}T12:00:00Z`).getUTCDay(); // 0 Sunday … 6 Saturday
+  return correr(fecha, dia === 0 ? -6 : 1 - dia);
+};
+
+/** `fecha` as a short day for a table: "mié 09/12". */
+export const diaCorto = (fecha) => {
+  const d = new Date(`${fecha}T12:00:00Z`);
+  const semana = new Intl.DateTimeFormat('es-AR', { timeZone: 'UTC', weekday: 'short' }).format(d).replace('.', '');
+  return `${semana} ${fecha.slice(8, 10)}/${fecha.slice(5, 7)}`;
+};

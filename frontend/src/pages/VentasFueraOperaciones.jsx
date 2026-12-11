@@ -53,7 +53,7 @@ const TIPOS = [
 ];
 
 const BASES_COSTO = [
-  { value: 'costo_d', label: 'Costo D', title: 'Precio Costo × 1,065' },
+  { value: 'costo_d', label: 'Costo D', title: 'Precio Costo × (1 + Costo D %), el % vigente a la fecha del comprobante (Admin → Constantes Pricing)' },
   { value: 'costo', label: 'Costo', title: 'Precio Costo del PDF' },
 ];
 

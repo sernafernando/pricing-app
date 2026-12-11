@@ -20,14 +20,14 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 11 | Turbo | `turbo.md` | `/turbo-routing` | Operaciones → Turbo | Permiso para gestionar el ruteo Turbo |
 | 12 | Clientes | `clientes.md` | `/clientes` | Operaciones → Clientes | Acceso a Clientes |
 | 12b | WhatsApp | `whatsapp.md` | `/whatsapp` | Operaciones → WhatsApp | Ver chats de WhatsApp (whatsapp.ver) |
-| 12c | Calendario | `calendario.md` | `/calendario` | Operaciones → Calendario | Calendario y tareas de Odoo (odoo.calendario_tareas) |
+| 12c | Calendario | `calendario.md` | `/calendario` | Operaciones → Calendario | Sin permiso especial para ver los cumpleaños; tus eventos de Odoo piden Calendario y tareas de Odoo (odoo.calendario_tareas) |
 | 12d | Mi día | `mi-dia.md` | `/crm/mi-dia` | Operaciones → Mi día | Cargar tu actividad diaria (crm.cargar_actividad) |
+| 12e | Actividad del equipo | `actividad-equipo.md` | `/crm/equipo` | Operaciones → Actividad del equipo | Ver la actividad diaria del equipo (crm.ver_equipo) |
 | 13 | Configuración | `configuracion.md` | `/config-operaciones` | Operaciones → Configuración | Permiso para configurar envíos Flex |
 | 14 | Reescribir ^LH | `reescribir-lh.md` | `/etiquetas/reescribir-lh` | Operaciones → Reescribir ^LH | Permiso para reescribir etiquetas ^LH |
 | 14b | Gestión Full | `gestion-full.md` | `/gestion-full` | Operaciones → Gestión Full | Ver Gestión Full (gestion_full.ver); override solo PM/sub-PM o admin |
 | 15 | Traza | `traza.md` | `/traza` | Consultas → Traza | Acceso a Traza |
 | 16 | Seguimiento Envíos | `seguimiento-envios.md` | `/seguimiento-envios` | Consultas → Seguimiento Envíos | Acceso a Seguimiento Envíos |
-| 17 | Cumpleaños | `cumpleanos.md` | `/cumpleanos` | Consultas → Cumpleaños | Sin permiso especial: la ve cualquier usuario con sesión iniciada |
 | 17b | Mis pendientes | `mis-pendientes.md` | `/inicio` | Consultas → Mis pendientes | Sin permiso especial; cada parte pide el permiso de su pantalla |
 | 18 | RMA Seguimiento | `rma-seguimiento.md` | `/rma` | Soporte → RMA Seguimiento | Acceso a RMA |
 | 19 | Control Depósito | `control-deposito.md` | `/control-deposito` | Soporte → Control Depósito | Permiso para controlar el depósito |

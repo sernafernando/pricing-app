@@ -148,9 +148,12 @@ def cambiar_estado(
     db: Session = Depends(get_db),
 ) -> NumeroOut:
     """Mark the chat pending, prospect or not a customer ("Descartar"), with an optional note. 409 when linked
-    (unlink first), internal (removed from Internos instead), already in that state or changed meanwhile."""
+    (unlink first), internal (removed from Internos instead), already in that state or changed meanwhile,
+    `{codigo: chat_familiar}` for a familiar chat."""
     try:
         servicio.cambiar_estado(db, chat_id, datos.estado, datos.nota, user.id)
+    except servicio.ChatFamiliar as error:
+        raise HTTPException(status_code=409, detail={"codigo": error.codigo, "detail": str(error)}) from error
     except ContactoError as error:
         raise _rechazo(error) from error
     return _respuesta(db, chat_id, user.id)

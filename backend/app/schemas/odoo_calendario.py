@@ -27,6 +27,13 @@ class PersonaEvento(BaseModel):
     nombre: Optional[str] = None
 
 
+class PersonaCalendario(BaseModel):
+    """A Pricing user the calendar may invite (one with a live Odoo twin): no email, no key, no Odoo ids."""
+
+    usuario_id: int
+    nombre: str
+
+
 class InvitadoEvento(PersonaEvento):
     """An attendee and his answer (Odoo's `calendar.attendee.state`: needsAction, tentative, declined, accepted)."""
 
@@ -123,3 +130,12 @@ class RespuestaEvento(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     estado: Literal["accepted", "declined", "tentative"]
+
+
+class ResumenCalendarioOut(BaseModel):
+    """The top bar's calendar icon: today's own events and the invitations received since the panel was last opened."""
+
+    hoy: int
+    nuevos: int
+    eventos_hoy: List[EventoCalendarioOut] = Field(default_factory=list)
+    eventos_nuevos: List[EventoCalendarioOut] = Field(default_factory=list)

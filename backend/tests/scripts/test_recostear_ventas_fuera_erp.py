@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.scripts import recostear_ventas_fuera_erp as script
+from app.services import costo_d
 from app.services.ventas_fuera_pdf.costo_erp import Recosteo
 
 
@@ -17,8 +18,23 @@ def _cambio(antes: str, despues: str, precio: str, item_id=701) -> Recosteo:
     return Recosteo(1, date(2026, 10, 5), item_id, Decimal("1"), Decimal(precio), Decimal(antes), Decimal(despues))
 
 
+class _Sesion(SimpleNamespace):
+    """A session with no Costo D version loaded: `costo_d.Factores` reads none, every date takes the default 6.5%."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def execute(self, *_args, **_kwargs):
+        return SimpleNamespace(all=lambda: [])
+
+
 def test_the_impact_table_counts_lines_costo_d_and_negative_margins() -> None:
-    texto = script.resumen([_cambio("1000", "900", "1050"), _cambio("7", "0", "10", item_id=None)])
+    texto = script.resumen(
+        [_cambio("1000", "900", "1050"), _cambio("7", "0", "10", item_id=None)], costo_d.Factores(_Sesion())
+    )
 
     assert texto.splitlines() == [
         "lineas que cambian: 2 (con producto, se encolan en sell_dirty: 1)",
@@ -32,14 +48,6 @@ def test_aplicar_without_backup_is_refused_before_touching_the_database(monkeypa
 
     with pytest.raises(SystemExit):
         script.main(["--aplicar"])
-
-
-class _Sesion(SimpleNamespace):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return False
 
 
 def test_aplicar_backs_up_the_same_changes_it_writes_in_one_call(
@@ -78,14 +86,7 @@ def test_an_existing_backup_file_is_never_overwritten(monkeypatch: pytest.Monkey
 def test_by_default_it_is_a_dry_run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     llamadas = []
 
-    class Sesion(SimpleNamespace):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-    monkeypatch.setattr(script, "SessionLocal", Sesion)
+    monkeypatch.setattr(script, "SessionLocal", _Sesion)
     monkeypatch.setattr(
         script,
         "recostear",
