@@ -26,6 +26,7 @@ from app.services.ml_daily_metrics import board
 from app.services.ml_daily_metrics.sales import sale_lines
 from app.services.order_metrics.sale_lines_store import STORED_COLUMNS, derive_sale_lines
 from tests.services.ml_daily_metrics.test_board_postgres import _group, _order
+from tests.services.ml_daily_metrics.test_board_sell_in_out_postgres import CONSUMPTION_DDL
 
 NOW = datetime(2026, 9, 30, 18, 0, tzinfo=timezone.utc)
 TODAY = date(2026, 9, 30)
@@ -134,8 +135,9 @@ class TestCostosTp:
         rows = _rows(catalog, ON)
 
         r21, r22, r23 = rows["21"], rows["22"], rows["23"]
-        # Total Gauss never changes.
-        assert (r21.tg, r22.tg, r23.tg) == (_d("30.00"), _d("90.00"), _d("10.00"))
+        # The main total follows the cost too (owner, 2026-12-11): a TP operation counts its Total TP (B21: 40), one
+        # without a TP cost counts nothing (C22, flagged incomplete), Gauss operations keep their Total Gauss.
+        assert (r21.tg, r22.tg, r23.tg) == (_d("50.00"), _d("0.00"), _d("10.00"))
         # Product 21: Gauss pair (10 / 50) + TP pair with Markup TP (40 / 80).
         assert (r21.mtg, r21.costo) == (_d("50.00"), _d("130.00"))
         assert r21.total_tp == _d("40.00") and r21.tp_incompletos == 0
@@ -180,7 +182,9 @@ class TestCostosTp:
         with board.Board(catalog, OFF, scope_pairs=None) as b:
             off = b.kpis()
 
-        assert on.tg == off.tg == _d("130.00")
+        # OFF: every known Total Gauss. ON: the TP operations count their Total TP instead (A21 10 + B21 40 + D23 10).
+        assert off.tg == _d("130.00")
+        assert on.tg == _d("60.00")
         # 24 (queued), 25 (Gauss unresolved) and 26 (no metrics) are incomplete too.
         assert (on.total_tp, on.tp_incompletos) == (_d("40.00"), 4)
         assert (on.mtg, on.costo) == (_d("60.00"), _d("180.00"))
@@ -209,6 +213,47 @@ class TestCostosTp:
     def test_on_needs_the_tp_store_ids(self) -> None:
         with pytest.raises(ValueError):
             dataclasses.replace(OFF, costos_tp=True)
+
+
+SELL_ON = dataclasses.replace(ON, sell_in_out=True)
+
+
+@pytest.fixture
+def with_sell_out(catalog):
+    """`catalog` plus a sell out of 3 ARS on B21's TP-store sale (order ...902)."""
+    line = catalog.execute(text("SELECT id FROM ml_order_items_ops WHERE order_id = 2000012345678902")).scalar_one()
+    catalog.execute(text(CONSUMPTION_DDL))
+    catalog.execute(text("INSERT INTO sell_out_consumos VALUES (1, 'ml', :ref, 3, NULL)"), {"ref": line})
+    catalog.flush()
+    return catalog
+
+
+@pytest.mark.postgres
+class TestMarkupSellOutWithCostosTp:
+    """Owner, 2026-12-11: "con costos TP activado no muestra el markup con S.O.". With the toggle ON the markup c/ SO
+    is there, over the same cost as the markup: the TP cost on TP operations, the Gauss cost elsewhere."""
+
+    def test_rows_carry_the_markup_with_sell_out_over_the_tp_cost(self, with_sell_out) -> None:
+        r21 = _rows(with_sell_out, SELL_ON)["21"]
+
+        # Markup population: A21 (10 / 50) + B21 with its TP cost (40 / 80), plus B21's sell out of 3.
+        assert r21.m_sell_out == _d("3.00")
+        assert r21.markup_sell == _d("53") * 100 / _d("130")
+
+    def test_kpis_carry_the_markup_with_sell_out_over_the_tp_cost(self, with_sell_out) -> None:
+        with board.Board(with_sell_out, SELL_ON, scope_pairs=None) as b:
+            k = b.kpis()
+
+        assert k.m_sell_out == _d("3.00")
+        assert k.markup_sell == _d("63") * 100 / _d("180")
+
+    def test_the_board_sorts_by_it(self, with_sell_out) -> None:
+        f = dataclasses.replace(SELL_ON, sort="markup_sell", sort_desc=True)
+        with board.Board(with_sell_out, f, scope_pairs=None) as b:
+            keys = [row.key for row in b.page(None)]
+
+        # Only 21 has a sell out, so only 21 has a markup c/ SO: first; the rest are empty cells, last.
+        assert keys[0] == "21"
 
 
 @pytest.mark.postgres
