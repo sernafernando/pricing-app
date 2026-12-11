@@ -201,7 +201,9 @@ def drenar_grupos(
                 grupo_id = int(fila[0])
                 db.execute(text("DELETE FROM costo_d_grupos_dirty WHERE grupo_id = :g"), {"g": grupo_id})
                 cotizacion = recalcular_consumo_grupos.obtener_cotizacion_actual(db)
-                recalcular_consumo_grupos.recalcular_grupo(db, grupo_id, cotizacion, verbose=False)  # commits
+                recalcular_consumo_grupos.recalcular_grupo(
+                    db, grupo_id, cotizacion, verbose=False, estricto=True
+                )  # commits
             out.productos += 1
         except Exception as exc:
             if grupo_id is None:

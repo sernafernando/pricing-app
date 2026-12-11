@@ -342,6 +342,32 @@ class TestTiendaNube:
         assert _consumos(engine) == [(tn, "tienda_nube", 1, 2000.0, 2.0)]
         assert (resultado["consumos_creados"], resultado["total_unidades"]) == (1, 1)
 
+    def test_a_channel_failing_in_the_drain_keeps_the_consumption_and_charges_the_group(
+        self, engine: Engine, monkeypatch
+    ) -> None:
+        """A Python error in one channel (here Tienda Nube) never commits a half rebuild in the unattended drain: the
+        group stays queued, charged, with its consumption as it was."""
+        grupo = _grupo(engine, item_id=2964, tipo_offset="porcentaje_costo", porcentaje=10)
+        tn = _venta_tn(engine, 2964, 1, "20000")
+        with sessionmaker(bind=engine)() as db:
+            recalcular_consumo_grupos.recalcular_grupo(db, grupo, cotizacion=1000.0, verbose=False)
+            costo_d_recalculo.encolar(db, date(2026, 10, 1), None)
+            db.commit()
+
+        def _falla(*_a, **_k):
+            raise ValueError("canal roto")
+
+        monkeypatch.setattr(recalcular_consumo_grupos, "consumos_tienda_nube", _falla)
+        drenado = costo_d_recalculo.drenar_grupos(
+            sessionmaker(bind=engine), datetime.now(timezone.utc) + timedelta(minutes=1), is_transient=lambda exc: False
+        )
+
+        assert list(drenado.fallidos) == [grupo]
+        assert _consumos(engine) == [(tn, "tienda_nube", 1, 2000.0, 2.0)]
+        with engine.connect() as conn:
+            fila = conn.execute(text("SELECT grupo_id, attempts FROM costo_d_grupos_dirty")).one()
+        assert tuple(fila) == (grupo, 1)
+
 
 class TestSinOffsets:
     def test_a_group_without_an_applicable_offset_is_a_no_op(self, engine: Engine, client: TestClient) -> None:

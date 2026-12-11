@@ -1,6 +1,6 @@
 """Rebuild of an offset group's consumption (`offset_grupo_consumo`, `offset_grupo_resumen`) from its sales, shared by
 the group's "recalcular" endpoint (`api.endpoints.offsets_ganancia._consumo_grupos`) and the dated Costo D change
-(`app.services.costo_d_recalculo`): a % of cost offset on por fuera sales reads their Costo D."""
+(the Tienda Nube part, `consumos_tienda_nube`, with the post-deploy script `recalcular_consumo_grupos`)."""
 
 from typing import Any, Callable, List, Tuple
 
@@ -17,9 +17,9 @@ from app.services.ventas_fuera_pdf.ventas import TIPO_VENTA_OFFSET, VENTAS_FUERA
 
 
 def reconstruir_consumo_grupo(db: Session, grupo: OffsetGrupo) -> dict:
-    """Deletes the group's consumption and rebuilds it from its sales (ML, por fuera and Tienda Nube), with its summary and each
-    offset's `monto_consumido`. Does not commit: the endpoint commits it; the dated Costo D change
-    (`app.services.costo_d_recalculo`) runs it inside the constants' transaction."""
+    """Deletes the group's consumption and rebuilds it from its sales (ML, por fuera and Tienda Nube), with its summary
+    and each offset's `monto_consumido`, for the group's "recalcular" endpoint, which commits it. (A dated Costo D change rebuilds
+    its groups in the worker with the post-deploy script's `recalcular_grupo`, `costo_d_recalculo.drenar_grupos`.)"""
     grupo_id = grupo.id
     # Obtener offsets del grupo
     offsets_grupo = db.query(OffsetGanancia).filter(OffsetGanancia.grupo_id == grupo_id, OFFSET_APLICA).all()
@@ -79,22 +79,6 @@ def reconstruir_consumo_grupo(db: Session, grupo: OffsetGrupo) -> dict:
             monto_ars = costo * (porcentaje / 100)
             return monto_ars, monto_ars / cot if cot > 0 else 0
         return 0, 0
-
-    def venta_matchea_filtros(marca, categoria, item_id):
-        """Verifica si una venta matchea con algún filtro del grupo"""
-        if not filtros_grupo:
-            return False
-        for f in filtros_grupo:
-            matchea = True
-            if f.marca and f.marca != marca:
-                matchea = False
-            if f.categoria and f.categoria != categoria:
-                matchea = False
-            if f.item_id and f.item_id != item_id:
-                matchea = False
-            if matchea:
-                return True
-        return False
 
     # ============================================
     # Procesar ventas ML con item_ids directos

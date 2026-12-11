@@ -88,7 +88,7 @@ def calcular_monto_offset(offset, cantidad, costo, cotizacion):
     return 0, 0
 
 
-def recalcular_grupo(db, grupo_id: int, cotizacion: float, verbose: bool = True):
+def recalcular_grupo(db, grupo_id: int, cotizacion: float, verbose: bool = True, estricto: bool = False):
     """
     Recalcula el consumo de un grupo específico.
     Soporta dos modos:
@@ -96,6 +96,9 @@ def recalcular_grupo(db, grupo_id: int, cotizacion: float, verbose: bool = True)
     2. Filtros de grupo (marca/categoría/subcategoría/item_id)
 
     Retorna un dict con estadísticas del proceso.
+
+    `estricto`: a failing channel raises instead of being skipped (the deletion is then never committed); the
+    unattended Costo D drain runs it so.
     """
     grupo = db.query(OffsetGrupo).filter(OffsetGrupo.id == grupo_id).first()
     if not grupo:
@@ -241,6 +244,8 @@ def recalcular_grupo(db, grupo_id: int, cotizacion: float, verbose: bool = True)
                 total_monto_usd += Decimal(str(monto_offset_usd))
 
         except Exception as e:
+            if estricto:  # the worker (`costo_d_recalculo.drenar_grupos`): never commit a channel half-rebuilt
+                raise
             if verbose:
                 print(f"  - Error en ventas ML: {e}")
 
@@ -327,6 +332,8 @@ def recalcular_grupo(db, grupo_id: int, cotizacion: float, verbose: bool = True)
                 total_monto_usd += Decimal(str(monto_offset_usd))
 
         except Exception as e:
+            if estricto:  # the worker (`costo_d_recalculo.drenar_grupos`): never commit a channel half-rebuilt
+                raise
             if verbose:
                 print(f"  - Advertencia ventas fuera ML: {e}")
 
@@ -345,6 +352,8 @@ def recalcular_grupo(db, grupo_id: int, cotizacion: float, verbose: bool = True)
                 total_monto_usd += Decimal(str(consumo.monto_offset_usd))
 
         except Exception as e:
+            if estricto:  # the worker (`costo_d_recalculo.drenar_grupos`): never commit a channel half-rebuilt
+                raise
             if verbose:
                 print(f"  - Advertencia ventas Tienda Nube: {e}")
 

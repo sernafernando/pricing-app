@@ -69,7 +69,8 @@ _CAMPOS_COPIADOS = (
 def _factores_previos(db: Session, desde: date, hasta: Optional[date]) -> set:
     """Every Costo D factor some day of `[desde, hasta)` had before the change: the one on `desde`, each version
     starting inside the window, and the day after each version ending inside it (a gap falls back to the default)."""
-    factores = {costo_d.factor(db, desde)}
+    cache = costo_d.Factores(db)
+    factores = {cache.factor(desde)}
     filtro = [PricingConstants.fecha_desde > desde]
     if hasta is not None:
         filtro.append(PricingConstants.fecha_desde < hasta)
@@ -79,7 +80,7 @@ def _factores_previos(db: Session, desde: date, hasta: Optional[date]) -> set:
     if hasta is not None:
         terminan.append(PricingConstants.fecha_hasta < hasta)
     for (fin,) in db.query(PricingConstants.fecha_hasta).filter(*terminan).all():
-        factores.add(costo_d.factor(db, fin + timedelta(days=1)))
+        factores.add(cache.factor(fin + timedelta(days=1)))
     return factores
 
 

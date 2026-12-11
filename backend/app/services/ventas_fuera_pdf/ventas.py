@@ -48,8 +48,6 @@ from app.services import costo_d
 from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas, cuenta_en_metricas_sql
 
 CANAL = "fuera"
-# Costo D: 'Precio Costo' x (1 + Costo D %), the % valid at the document's date (owner 11/12: a dated admin constant,
-# `app.services.costo_d`, the one helper for the board, list, manual costs, offsets and sell in / out).
 
 _linea = VentaFueraOperacionLinea.__table__
 _operacion = VentaFueraOperacion.__table__
