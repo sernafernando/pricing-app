@@ -3004,12 +3004,9 @@ def desvincular_oc(
 
     Raises:
         HTTPException 404 — pedido not found.
-        HTTPException 409 — no OC linked, active ingresos exist, or partial arribo/retiro progress exists
-                            (table pedido_compra_ingresos — guarded defensively;
-                            Slice 2 creates the table).
+        HTTPException 409 — no OC linked, active ingresos exist, or partial arribo/retiro progress exists.
     """
-    from sqlalchemy import text  # noqa: PLC0415
-    from sqlalchemy.exc import OperationalError, ProgrammingError  # noqa: PLC0415
+    from app.models.pedido_compra_ingresos import PedidoCompraIngreso  # noqa: PLC0415
 
     pedido = _obtener_pedido_o_404(session, pedido_id)
     if pedido.oc_poh_id is None:
@@ -3018,27 +3015,10 @@ def desvincular_oc(
             detail=f"Pedido id={pedido.id} has no linked OC.",
         )
 
-    # Defensive guard: block if ingresos exist. The table is created in Slice 2.
-    # The probe runs inside a SAVEPOINT (begin_nested) so that, while the table
-    # still doesn't exist (Slice 1), the failed query rolls back ONLY the savepoint
-    # and leaves the outer transaction usable for the unlink. Without the savepoint,
-    # the failed SELECT would abort the whole transaction on PostgreSQL and the
-    # subsequent unlink would fail too.
-    # ponytail: table-missing tolerance for PedidoCompraIngreso — drop once Slice 2 deploy is universal
-    ingresos_count = 0
-    try:
-        with session.begin_nested():
-            ingresos_count = (
-                session.execute(
-                    text("SELECT COUNT(*) FROM pedido_compra_ingresos WHERE pedido_id = :pid"),
-                    {"pid": pedido_id},
-                ).scalar()
-                or 0
-            )
-    except (ProgrammingError, OperationalError):
-        # Table pedido_compra_ingresos doesn't exist yet (Slice 1). Savepoint rolled
-        # back; the outer transaction is intact, so it's safe to proceed with the unlink.
-        ingresos_count = 0
+    # Confirmed ingresos are keyed to the linked OC's lines: unlinking would orphan them.
+    ingresos_count = (
+        session.query(func.count(PedidoCompraIngreso.id)).filter(PedidoCompraIngreso.pedido_id == pedido_id).scalar()
+    )
 
     if ingresos_count > 0:
         raise HTTPException(
