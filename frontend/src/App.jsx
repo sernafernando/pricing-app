@@ -55,6 +55,8 @@ const WhatsappEstado = lazy(() => import('./pages/WhatsappEstado'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
 const CrmMiDia = lazy(() => import('./pages/CrmMiDia'));
 const CrmEquipo = lazy(() => import('./pages/CrmEquipo'));
+const CrmOportunidades = lazy(() => import('./pages/CrmOportunidades'));
+const CrmEtapas = lazy(() => import('./pages/CrmEtapas'));
 const Mercado = lazy(() => import('./pages/Mercado'));
 const TurboRouting = lazy(() => import('./pages/TurboRouting'));
 const CuentasCorrientes = lazy(() => import('./pages/CuentasCorrientes'));
@@ -191,6 +193,9 @@ const protectedRoutes = [
   { path: '/whatsapp', component: WhatsappBandeja, permiso: 'whatsapp.ver' },
   { path: '/mercado', component: Mercado, permiso: 'nubimetrics.ver' },
   { path: '/whatsapp/numeros', component: WhatsappNumeros, permisos: ['whatsapp.vincular', 'whatsapp.config'] },
+  // CRM D4b pipeline: your opportunities (crm.oportunidades; crm.ver_equipo sees every seller's) and its stages.
+  { path: '/crm/oportunidades', component: CrmOportunidades, permiso: 'crm.oportunidades' },
+  { path: '/crm/etapas', component: CrmEtapas, permiso: 'crm.configurar_etapas' },
   { path: '/whatsapp/estado', component: WhatsappEstado, permiso: 'whatsapp.config' },
   // CRM D4a: the seller's calls and WhatsApp conversations of the day, to classify, and the manual counters.
   { path: '/crm/mi-dia', component: CrmMiDia, permiso: 'crm.cargar_actividad' },
