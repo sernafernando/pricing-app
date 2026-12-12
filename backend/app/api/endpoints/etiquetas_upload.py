@@ -8,6 +8,7 @@ Incluye:
 """
 
 import json
+from dataclasses import dataclass, field
 import uuid
 import zipfile
 from datetime import date
@@ -38,6 +39,51 @@ from app.api.endpoints.etiquetas_shared import (
 )
 
 router = APIRouter()
+
+
+@dataclass
+class RegistroZpl:
+    """What registering one ZPL text did: one `upload_batch_id` per call, like one upload."""
+
+    total: int = 0
+    nuevas: int = 0
+    duplicadas: int = 0
+    errores: int = 0
+    detalle_errores: List[str] = field(default_factory=list)
+    nuevos_shipping_ids: List[str] = field(default_factory=list)
+    batch_id: uuid.UUID = field(default_factory=lambda: uuid.uuid4())
+
+
+def registrar_zpl_flex(db: Session, text_content: str, nombre_archivo: str, fecha_envio: date) -> RegistroZpl:
+    """Registers every ML label QR in a ZPL text in Envíos Flex (`etiquetas_envio`), skipping known shipping_ids.
+
+    The single write path for Flex labels coming from ML: the manual upload and the Preparación print both call it.
+    It does not commit.
+    """
+    registro = RegistroZpl()
+    qr_jsons = _extraer_qrs_de_texto(text_content)
+    registro.total = len(qr_jsons)
+    for raw_json in qr_jsons:
+        try:
+            parsed = _parse_qr_json(raw_json)
+            es_nueva = _insertar_etiqueta(
+                db=db,
+                shipping_id=parsed["shipping_id"],
+                sender_id=parsed["sender_id"],
+                hash_code=parsed["hash_code"],
+                nombre_archivo=nombre_archivo,
+                fecha_envio=fecha_envio,
+                upload_batch_id=registro.batch_id,
+            )
+            if es_nueva:
+                registro.nuevas += 1
+                registro.nuevos_shipping_ids.append(parsed["shipping_id"])
+            else:
+                registro.duplicadas += 1
+        except (json.JSONDecodeError, ValueError) as e:
+            registro.errores += 1
+            registro.detalle_errores.append(f"Error parseando QR: {str(e)[:100]}")
+    return registro
 
 
 @router.post(
@@ -93,40 +139,15 @@ def upload_etiquetas(
     else:
         text_content = contents.decode("utf-8", errors="replace")
 
-    # Extraer QR JSONs
-    qr_jsons = _extraer_qrs_de_texto(text_content)
-
-    if not qr_jsons:
+    registro = registrar_zpl_flex(db, text_content, nombre_archivo, fecha_envio)
+    if registro.total == 0:
         raise HTTPException(400, "No se encontraron etiquetas QR en el archivo")
-
-    total = len(qr_jsons)
-    nuevas = 0
-    duplicadas = 0
-    errores = 0
-    detalle_errores: List[str] = []
-    nuevos_shipping_ids: List[str] = []
-    batch_id = uuid.uuid4()
-
-    for raw_json in qr_jsons:
-        try:
-            parsed = _parse_qr_json(raw_json)
-            es_nueva = _insertar_etiqueta(
-                db=db,
-                shipping_id=parsed["shipping_id"],
-                sender_id=parsed["sender_id"],
-                hash_code=parsed["hash_code"],
-                nombre_archivo=nombre_archivo,
-                fecha_envio=fecha_envio,
-                upload_batch_id=batch_id,
-            )
-            if es_nueva:
-                nuevas += 1
-                nuevos_shipping_ids.append(parsed["shipping_id"])
-            else:
-                duplicadas += 1
-        except (json.JSONDecodeError, ValueError) as e:
-            errores += 1
-            detalle_errores.append(f"Error parseando QR: {str(e)[:100]}")
+    total, nuevas, duplicadas, errores = registro.total, registro.nuevas, registro.duplicadas, registro.errores
+    detalle_errores, nuevos_shipping_ids, batch_id = (
+        registro.detalle_errores,
+        registro.nuevos_shipping_ids,
+        registro.batch_id,
+    )
 
     # PR8: the `marcar_stale` hook that used to live here is gone. The
     # `etiquetas_envio` triggers (ventas-ml-rediseno PR5) capture the same

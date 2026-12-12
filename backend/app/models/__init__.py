@@ -114,6 +114,7 @@ from app.models.rma_claim_ml import RmaClaimML
 from app.models.rma_claim_ml_message import RmaClaimMLMessage
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
+from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, PreparacionEtiquetasConfigHistorial
 from app.models.weather_history import WeatherHistory
 
 # RRHH — Recursos Humanos
@@ -336,6 +337,9 @@ from app.models.odoo_aviso import OdooAvisoEnviado, OdooAvisoRegistro, OdooAviso
 # CRM daily activity per seller (crm-d4 D4a); registered for the same reason.
 from app.models.crm_actividad import CrmActividadDiaria
 from app.models.crm_clasificacion import CrmClasificacion
+
+# CRM pipeline: stages, opportunities and their history (crm-d4 D4b); registered for the same reason.
+from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad, CrmOportunidadHistorial
 
 __all__ = [
     "ProductoERP",
@@ -674,6 +678,9 @@ __all__ = [
     "AnuraCredencial",
     "AnuraLlamada",
     "AnuraSyncEstado",
+    "CrmEtapa",
+    "CrmOportunidad",
+    "CrmOportunidadHistorial",
     "CrmActividadDiaria",
     "CrmClasificacion",
     "OdooCredencial",
@@ -681,4 +688,6 @@ __all__ = [
     "OdooAvisoUsuario",
     "OdooAvisoRegistro",
     "OdooAvisoEnviado",
+    "PreparacionEtiquetasConfig",
+    "PreparacionEtiquetasConfigHistorial",
 ]

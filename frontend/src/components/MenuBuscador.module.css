@@ -1,0 +1,64 @@
+.buscador {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.campo {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.icono {
+  position: absolute;
+  left: var(--spacing-sm);
+  color: var(--cf-text-secondary);
+  pointer-events: none;
+}
+
+.input {
+  composes: input inputSm from '../styles/forms-tesla.css';
+  width: 100%;
+  padding-left: calc(var(--spacing-sm) + 20px);
+}
+
+.lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.opcion {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--spacing-sm);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  color: var(--cf-text-primary);
+}
+
+.opcion[data-activo='true'] {
+  background: var(--cf-bg-hover);
+}
+
+.etiqueta {
+  font-size: var(--font-sm);
+  overflow-wrap: anywhere;
+}
+
+.seccion {
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}
+
+.vacio {
+  margin: 0;
+  padding: var(--spacing-sm);
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}

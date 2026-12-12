@@ -16,6 +16,16 @@ Es el manual de uso de la aplicación: para qué sirve cada pantalla, dónde est
 
 > Si a una pantalla le falta ayuda o algo no coincide con lo que ves, avisale a un administrador.
 
+## Buscar en el menú
+
+Arriba del menú hay una caja **Buscar en el menú**. Escribí parte del nombre de la pantalla, de su sección o de lo que hace (por ejemplo "chats", "sueldos" o "garantías"); no importan las tildes ni las mayúsculas.
+
+- Aparecen solo las pantallas que podés abrir y que tenés en tu menú, cada una con su sección.
+- **Enter** abre la primera; con las **flechas** elegís otra. También podés hacer clic.
+- **Esc** borra lo que escribiste y vuelve el menú completo.
+- Con el menú cerrado (angosto), la **lupa** abre el buscador en el medio de la pantalla. **Esc** con la caja vacía lo cierra.
+- **Atajo:** la tecla **/** (fuera de un campo de texto) te lleva directo al buscador desde cualquier pantalla. Está indicado en la caja.
+
 ## Personalizar tu menú
 
 Cada uno puede dejar en el menú solo lo que usa y elegir con qué pantalla arranca. Se guarda en tu usuario, así que te sigue en cualquier computadora o celular donde entres.

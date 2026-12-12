@@ -23,6 +23,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 12c | Calendario | `calendario.md` | `/calendario` | Operaciones → Calendario | Sin permiso especial para ver los cumpleaños; tus eventos de Odoo piden Calendario y tareas de Odoo (odoo.calendario_tareas) |
 | 12d | Mi día | `mi-dia.md` | `/crm/mi-dia` | Operaciones → Mi día | Cargar tu actividad diaria (crm.cargar_actividad) |
 | 12e | Actividad del equipo | `actividad-equipo.md` | `/crm/equipo` | Operaciones → Actividad del equipo | Ver la actividad diaria del equipo (crm.ver_equipo) |
+| 12f | Tareas | `tareas.md` | `/tareas` | Operaciones → Tareas | Calendario y tareas de Odoo (odoo.calendario_tareas) |
 | 13 | Configuración | `configuracion.md` | `/config-operaciones` | Operaciones → Configuración | Permiso para configurar envíos Flex |
 | 14 | Reescribir ^LH | `reescribir-lh.md` | `/etiquetas/reescribir-lh` | Operaciones → Reescribir ^LH | Permiso para reescribir etiquetas ^LH |
 | 14b | Gestión Full | `gestion-full.md` | `/gestion-full` | Operaciones → Gestión Full | Ver Gestión Full (gestion_full.ver); override solo PM/sub-PM o admin |

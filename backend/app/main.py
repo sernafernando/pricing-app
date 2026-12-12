@@ -62,6 +62,7 @@ from app.api.endpoints import (
     logisticas,
     etiquetas_envio,
     config_operaciones,
+    preparacion_etiquetas_ml,
     sounds,
     transportes,
     etiquetas_colecta,
@@ -96,6 +97,7 @@ from app.routers import (
     productos_propios,
     costo_si_override,
     cliente_contacto,
+    crm_oportunidades,
     crm_actividad,
     whatsapp_vinculos,
     whatsapp_bandeja,
@@ -438,6 +440,7 @@ app.include_router(codigos_postales.router, prefix="/api", tags=["codigos-postal
 app.include_router(logisticas.router, prefix="/api", tags=["logisticas"])
 app.include_router(etiquetas_envio.router, prefix="/api", tags=["etiquetas-envio"])
 app.include_router(config_operaciones.router, prefix="/api", tags=["config-operaciones"])
+app.include_router(preparacion_etiquetas_ml.router, prefix="/api", tags=["preparacion-etiquetas-ml"])
 app.include_router(sounds.router, prefix="/api", tags=["sounds"])
 app.include_router(transportes.router, prefix="/api", tags=["transportes"])
 app.include_router(seriales.router, prefix="/api", tags=["seriales"])
@@ -460,6 +463,7 @@ app.include_router(ml_item_status.router, prefix="/api")
 app.include_router(productos_propios.router, prefix="/api")
 app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
+app.include_router(crm_oportunidades.router, prefix="/api")
 app.include_router(crm_actividad.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
