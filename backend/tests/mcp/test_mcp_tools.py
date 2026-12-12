@@ -49,6 +49,7 @@ def recorder(monkeypatch):
         ("pubml_rotacion", {"item_ids": "1,2"}, "ml_metricas.ver"),
         ("crm_oportunidades", {}, "crm.oportunidades"),
         ("crm_oportunidad", {"oportunidad_id": 1}, "crm.oportunidades"),
+        ("crm_pipeline_metricas", {"desde": "2026-11", "hasta": "2026-12"}, "crm.oportunidades"),
         ("rrhh_unificacion", {"empleado_id": 1}, "rrhh.ver"),
         ("rrhh_unificacion_opciones", {}, "rrhh.ver"),
         ("mercado_buscar", {"titulo": "hex s"}, "nubimetrics.ver"),
@@ -151,6 +152,12 @@ def test_the_in_process_call_runs_as_the_connected_user(mcp_client, mcp_user, re
             {"mes": "2026-12", "etapa_id": 2},
         ),
         ("crm_oportunidad", {"oportunidad_id": 7}, "/api/crm/oportunidades/7", {}),
+        (
+            "crm_pipeline_metricas",
+            {"desde": "2026-11", "hasta": "2026-12", "usuario_id": 3},
+            "/api/crm/pipeline/metricas",
+            {"desde": "2026-11", "hasta": "2026-12", "usuario_id": 3},
+        ),
         (
             "crm_actividad",
             {"desde": "2026-12-01", "hasta": "2026-12-09", "usuario_id": 7},
