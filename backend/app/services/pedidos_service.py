@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
+from dataclasses import dataclass
 from typing import Any, Final, Literal, Optional
 
 from fastapi import HTTPException, status
@@ -606,35 +607,114 @@ def chips_visibilidad_batch(session: Session, pedido_ids: list[int]) -> dict[int
     return out
 
 
-def pedidos_numeros_por_op_batch(session: Session, op_ids: list[int]) -> dict[int, list[str]]:
-    """Pricing `P-…` numbers linked to each OP via pedido imputations.
+@dataclass(frozen=True)
+class OpPedidosNumeros:
+    """Pricing `P-…` numbers for an OP list/detail cell.
+
+    `sin_imputar` is True when numbers come only from `items_registrados` /
+    `items_editados` (OP still pending pay) — UI shows muted + "sin imputar".
+    After `ejecutar_pago`, imputations win and `sin_imputar` is False.
+    """
+
+    numeros: list[str]
+    sin_imputar: bool = False
+
+
+def pedidos_numeros_por_op_batch(session: Session, op_ids: list[int]) -> dict[int, OpPedidosNumeros]:
+    """Pricing `P-…` numbers linked to each OP.
+
+    Prefer pedido imputations (post-pay). When an OP has none yet, fall back to
+    `pedido_compra` ids in the latest `items_registrados` / `items_editados`
+    event so the Pedidos column is visible from create.
 
     Reversals are ignored so anulado/reimputado links do not leak stale numbers.
     `a_cuenta` with no pedido destinos yields an empty list (no placeholder).
     """
-    out: dict[int, list[str]] = {int(oid): [] for oid in op_ids}
-    if not op_ids:
+    normalized_ids = [int(oid) for oid in op_ids]
+    out: dict[int, OpPedidosNumeros] = {oid: OpPedidosNumeros(numeros=[], sin_imputar=False) for oid in normalized_ids}
+    if not normalized_ids:
         return out
+
     rows = (
         session.query(Imputacion.origen_id, PedidoCompra.numero)
         .join(PedidoCompra, PedidoCompra.id == Imputacion.destino_id)
         .filter(
             Imputacion.origen_tipo == "orden_pago",
-            Imputacion.origen_id.in_(op_ids),
+            Imputacion.origen_id.in_(normalized_ids),
             Imputacion.destino_tipo == "pedido_compra",
             Imputacion.es_reversal.is_(False),
         )
         .order_by(PedidoCompra.numero.asc())
         .all()
     )
-    seen: dict[int, set[str]] = {int(oid): set() for oid in op_ids}
+    seen: dict[int, set[str]] = {oid: set() for oid in normalized_ids}
+    numeros_imp: dict[int, list[str]] = {oid: [] for oid in normalized_ids}
     for origen_id, numero in rows:
         oid = int(origen_id)
         num = str(numero) if numero is not None else ""
         if not num or num in seen[oid]:
             continue
         seen[oid].add(num)
-        out[oid].append(num)
+        numeros_imp[oid].append(num)
+
+    for oid, nums in numeros_imp.items():
+        if nums:
+            out[oid] = OpPedidosNumeros(numeros=nums, sin_imputar=False)
+
+    missing = [oid for oid in normalized_ids if not out[oid].numeros]
+    if not missing:
+        return out
+
+    events = (
+        session.query(CompraEvento)
+        .filter(
+            CompraEvento.entidad_tipo == CompraEvento.ENTIDAD_TIPO_ORDEN_PAGO,
+            CompraEvento.entidad_id.in_(missing),
+            CompraEvento.tipo.in_(("items_registrados", "items_editados")),
+        )
+        .order_by(CompraEvento.entidad_id.asc(), CompraEvento.id.desc())
+        .all()
+    )
+    latest_by_op: dict[int, CompraEvento] = {}
+    for ev in events:
+        oid = int(ev.entidad_id)
+        if oid not in latest_by_op:
+            latest_by_op[oid] = ev
+
+    pedido_ids_by_op: dict[int, list[int]] = {}
+    all_pedido_ids: set[int] = set()
+    for oid, ev in latest_by_op.items():
+        items = (ev.payload or {}).get("items") or []
+        pids: list[int] = []
+        for it in items:
+            if it.get("tipo") != "pedido_compra" or it.get("id") is None:
+                continue
+            try:
+                pid = int(it["id"])
+            except (TypeError, ValueError):
+                continue
+            if pid not in pids:
+                pids.append(pid)
+        if pids:
+            pedido_ids_by_op[oid] = pids
+            all_pedido_ids.update(pids)
+
+    if not all_pedido_ids:
+        return out
+
+    numero_by_id = {
+        int(pid): str(numero)
+        for pid, numero in (
+            session.query(PedidoCompra.id, PedidoCompra.numero).filter(PedidoCompra.id.in_(all_pedido_ids)).all()
+        )
+        if numero is not None
+    }
+    for oid, pids in pedido_ids_by_op.items():
+        nums = [numero_by_id[pid] for pid in pids if pid in numero_by_id]
+        # Stable display order like the imputation path.
+        nums_sorted = sorted(nums)
+        if nums_sorted:
+            out[oid] = OpPedidosNumeros(numeros=nums_sorted, sin_imputar=True)
     return out
 
 

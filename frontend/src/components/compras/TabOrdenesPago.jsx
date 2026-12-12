@@ -26,6 +26,8 @@ import ModalEjecutarPago from './ModalEjecutarPago';
 import ModalOrdenPagoDetalle from './ModalOrdenPagoDetalle';
 import ModalConfirmarEliminacion from './ModalConfirmarEliminacion';
 import ProveedorComprasAutocomplete from './ProveedorComprasAutocomplete';
+import SearchInput from '../SearchInput';
+import { useDebounce } from '../../hooks/useDebounce';
 import DataTable from './_shared/DataTable';
 import EstadoBadge from './_shared/EstadoBadge';
 import LoadingBlock from './_shared/LoadingBlock';
@@ -99,6 +101,8 @@ export default function TabOrdenesPago() {
   const [filtroProveedorId, setFiltroProveedorId] = useState('');
   const [filtroDesde, setFiltroDesde] = useState('');
   const [filtroHasta, setFiltroHasta] = useState('');
+  const [qFactura, setQFactura] = useState('');
+  const debouncedQFactura = useDebounce(qFactura, 300);
 
   const [empresas, setEmpresas] = useState([]);
 
@@ -138,6 +142,8 @@ export default function TabOrdenesPago() {
     if (filtroProveedorId) params.proveedor_id = filtroProveedorId;
     if (filtroDesde) params.desde = filtroDesde;
     if (filtroHasta) params.hasta = filtroHasta;
+    const factura = debouncedQFactura.trim();
+    if (factura) params.q_factura = factura;
 
     try {
       const data = await listarOPs(params);
@@ -147,7 +153,7 @@ export default function TabOrdenesPago() {
       setItems([]);
       setTotal(0);
     }
-  }, [listarOPs, page, filtroEstado, filtroEmpresa, filtroProveedorId, filtroDesde, filtroHasta]);
+  }, [listarOPs, page, filtroEstado, filtroEmpresa, filtroProveedorId, filtroDesde, filtroHasta, debouncedQFactura]);
 
   const fetchEmpresas = useCallback(async () => {
     try {
@@ -203,7 +209,7 @@ export default function TabOrdenesPago() {
 
   useEffect(() => {
     setPage(1);
-  }, [filtroEstado, filtroEmpresa, filtroProveedorId, filtroDesde, filtroHasta]);
+  }, [filtroEstado, filtroEmpresa, filtroProveedorId, filtroDesde, filtroHasta, debouncedQFactura]);
 
   // Actions
   const handleDistribuir = async (op) => {
@@ -430,6 +436,14 @@ export default function TabOrdenesPago() {
         if (nums.length === 0) {
           return <span className={styles.tdSecondary} />;
         }
+        if (op.pedidos_sin_imputar) {
+          return (
+            <span className={styles.pedidosSinImputar} title="Pedidos aún sin imputar">
+              <span className={styles.tdMonoMuted}>{nums.join(', ')}</span>
+              <span className={styles.leyendaSinImputar}>sin imputar</span>
+            </span>
+          );
+        }
         return <span className={styles.tdMono}>{nums.join(', ')}</span>;
       }
       case 'empresa':
@@ -587,6 +601,13 @@ export default function TabOrdenesPago() {
           onChange={(e) => setFiltroHasta(e.target.value)}
           title="Hasta"
           aria-label="Hasta"
+        />
+        <SearchInput
+          value={qFactura}
+          onChange={setQFactura}
+          placeholder="Nº factura…"
+          size="sm"
+          className={styles.searchWrapper}
         />
       </FiltersBar>
 
