@@ -1,7 +1,7 @@
 # Estado de WhatsApp
 
-Área: Operaciones
-Ruta: Operaciones → Estado de WhatsApp
+Área: Gestión
+Ruta: Gestión → Estado de WhatsApp
 Permiso: Configurar WhatsApp (whatsapp.config).
 
 ## Para qué sirve
@@ -10,7 +10,7 @@ Muestra cómo está cada línea de WhatsApp: si está activa, si WAHA la tiene c
 
 ## Cómo se usa
 
-1. Abrí **Operaciones → Estado de WhatsApp**.
+1. Abrí **Gestión → Estado de WhatsApp**.
 2. Mirá la fila de la línea:
    - **WAHA** en **Conectada** quiere decir que la sesión anda. **Falta escanear el QR**, **Detenida** o **Con error** quieren decir que no.
    - **Cómo se lee** en **Webhook: lee cada 30 min** quiere decir que el webhook está mandando avisos: los mensajes llegan al instante y Pricing igual revisa la línea cada 30 minutos por las dudas.

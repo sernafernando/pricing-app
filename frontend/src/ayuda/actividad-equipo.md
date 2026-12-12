@@ -1,7 +1,7 @@
 # Actividad del equipo
 
-Área: Operaciones
-Ruta: Operaciones → Actividad del equipo
+Área: CRM
+Ruta: CRM → Actividad del equipo
 Permiso: Ver la actividad diaria del equipo (crm.ver_equipo).
 
 ## Para qué sirve
@@ -20,7 +20,7 @@ Las columnas son:
 
 ## Cómo se usa
 
-1. Abrir **Operaciones → Actividad del equipo**. Abre en la semana actual, del lunes a hoy.
+1. Abrir **CRM → Actividad del equipo**. Abre en la semana actual, del lunes a hoy.
 2. Cambiar **Desde** y **Hasta** para ver otro rango (hasta 93 días: el calendario no deja elegir más). No se pueden elegir días futuros. Mientras lee, dice **Cargando…**.
 3. En **Vendedor** elegir uno para ver solo sus días, o **Todos**.
 4. La tabla es de solo lectura: cada vendedor corrige su día desde **Mi día**.

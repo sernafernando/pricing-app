@@ -1,7 +1,7 @@
 # Mi día
 
-Área: Operaciones
-Ruta: Operaciones → Mi día
+Área: CRM
+Ruta: CRM → Mi día
 Permiso: Cargar mi actividad diaria (crm.cargar_actividad).
 
 ## Para qué sirve
@@ -12,8 +12,8 @@ Arriba se ven los números del día: **Llamadas**, **Conversaciones**, **Sin cla
 
 ## Cómo se usa
 
-1. Abrir **Operaciones → Mi día**. Abre en el día de hoy; con las flechas de arriba o el calendario se pasa a otro día.
 2. Los chats **Sin responder** aparecen primero, marcados en naranja. Contestalos desde WhatsApp; si lo resolviste por mail tocá **Contactado por mail**, y si no pedían respuesta (un "gracias", un "ok", spam) tocá **Listo (no requiere respuesta)**. Las dos marcas lo sacan de "Sin responder", se deshacen tocándolas de nuevo, guardan quién y cuándo, y son las mismas que en la bandeja de WhatsApp: si alguien lo marca allá, acá ya aparece marcado. Si el cliente vuelve a escribir, el chat vuelve a quedar sin responder.
+1. Abrir **CRM → Mi día**. Abre en el día de hoy; con las flechas de arriba o el calendario se pasa a otro día.
 3. A cada llamada atendida y a cada chat respondido elegile una clase: **Contacto efectivo**, **Prospecto nuevo**, **Cotización**, **Seguimiento** o **Incidente**. Tocar de nuevo la clase elegida la quita.
 4. Con el teclado es más rápido: elegí una fila con un clic (o movete con ↑ y ↓, o con **j** y **k**), y tocá **1** a **5** para la clase, **9** para "contactado por mail", **0** para "listo (no requiere respuesta)" y **Supr** o **Borrar** para quitar la marca. Después de clasificar, la selección salta a la próxima pendiente.
 5. Las llamadas no atendidas se muestran como **No atendida** y no se clasifican.

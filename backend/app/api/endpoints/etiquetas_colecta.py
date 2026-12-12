@@ -417,6 +417,22 @@ def _procesar_archivo_zpl(
     else:
         text_content = content.decode("utf-8")
 
+    return registrar_zpl_colecta(text_content, filename, db, fecha_carga, colecta_id, upload_batch_id)
+
+
+def registrar_zpl_colecta(
+    text_content: str,
+    filename: str,
+    db: Session,
+    fecha_carga: date,
+    colecta_id: int,
+    upload_batch_id: Optional[UUID] = None,
+) -> tuple[int, int, int, int, List[str]]:
+    """Registers every ML label QR in a ZPL text in a colecta, skipping known shipping_ids.
+
+    The single write path for colecta labels coming from ML: the manual upload and the Preparación print both call
+    it. Retorna (total, nuevas, duplicadas, errores, detalle_errores). No hace commit.
+    """
     qr_jsons = _extraer_qrs_de_texto(text_content)
     if not qr_jsons:
         return 0, 0, 0, 1, [f"{filename}: no se encontraron QR codes"]

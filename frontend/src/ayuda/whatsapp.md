@@ -1,7 +1,7 @@
 # WhatsApp
 
-Área: Operaciones
-Ruta: Operaciones → WhatsApp
+Área: CRM
+Ruta: CRM → WhatsApp
 Permiso: Ver chats de WhatsApp (whatsapp.ver). Para leer las líneas propias de todos los vendedores: Ver los chats de todas las líneas de WhatsApp (whatsapp.ver_todas_lineas).
 
 ## Para qué sirve
@@ -19,7 +19,7 @@ Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta 
 
 ## Cómo se usa
 
-1. Abrir **Operaciones → WhatsApp**.
+1. Abrir **CRM → WhatsApp**.
 2. Si hay más de una línea, arriba se elige cuál ver, o **Todas**.
 3. Buscar por nombre o número de WhatsApp, o por el cliente vinculado (nombre, CUIT, código).
 4. Filtrar con un toque:

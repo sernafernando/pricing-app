@@ -46,13 +46,17 @@ export const SCREENS = [
   { path: '/produccion', label: 'Producción', section: 'Operaciones', permisos: ['produccion.ver_combos'], scope: 'permiso' },
   { path: '/prearmado', label: 'Prearmado', section: 'Operaciones', permisos: ['produccion.prearmar_combos'], scope: 'permiso' },
   { path: '/turbo-routing', label: 'Turbo', section: 'Operaciones', permisos: ['ordenes.gestionar_turbo_routing'], scope: 'permiso' },
-  { path: '/clientes', label: 'Clientes', section: 'Operaciones', permisos: ['clientes.ver'], scope: 'permiso' },
-  { path: '/whatsapp', label: 'WhatsApp', section: 'Operaciones', permisos: ['whatsapp.ver'], scope: 'permiso' },
-  { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'Operaciones', permisos: ['whatsapp.vincular', 'whatsapp.config'], scope: 'permiso' },
-  { path: '/calendario', label: 'Calendario', section: 'Operaciones', permisos: [], scope: 'public' },
-  { path: '/whatsapp/estado', label: 'Estado de WhatsApp', section: 'Operaciones', permisos: ['whatsapp.config'], scope: 'permiso' },
-  { path: '/crm/mi-dia', label: 'Mi día', section: 'Operaciones', permisos: ['crm.cargar_actividad'], scope: 'permiso' },
-  { path: '/crm/equipo', label: 'Actividad del equipo', section: 'Operaciones', permisos: ['crm.ver_equipo'], scope: 'permiso' },
+  { path: '/clientes', label: 'Clientes', section: 'CRM', permisos: ['clientes.ver'], scope: 'permiso' },
+  { path: '/whatsapp', label: 'WhatsApp', section: 'CRM', permisos: ['whatsapp.ver'], scope: 'permiso' },
+  { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'CRM', permisos: ['whatsapp.vincular', 'whatsapp.config'], scope: 'permiso' },
+  { path: '/calendario', label: 'Calendario', section: 'Organización', permisos: [], scope: 'public' },
+  { path: '/tareas', label: 'Tareas', section: 'Organización', permisos: ['odoo.calendario_tareas'], scope: 'permiso' },
+  { path: '/whatsapp/estado', label: 'Estado de WhatsApp', section: 'Gestión', permisos: ['whatsapp.config'], scope: 'permiso' },
+  { path: '/crm/mi-dia', label: 'Mi día', section: 'CRM', permisos: ['crm.cargar_actividad'], scope: 'permiso' },
+  { path: '/crm/equipo', label: 'Actividad del equipo', section: 'CRM', permisos: ['crm.ver_equipo'], scope: 'permiso' },
+  { path: '/crm/oportunidades', label: 'Oportunidades', section: 'CRM', permisos: ['crm.oportunidades'], scope: 'permiso' },
+  { path: '/crm/pipeline/metricas', label: 'Métricas del pipeline', section: 'CRM', permisos: ['crm.oportunidades'], scope: 'permiso' },
+  { path: '/crm/etapas', label: 'Etapas del pipeline', section: 'CRM', permisos: ['crm.configurar_etapas'], scope: 'permiso' },
   { path: '/config-operaciones', label: 'Configuración', section: 'Operaciones', permisos: ['envios_flex.config'], scope: 'permiso' },
   { path: '/etiquetas/reescribir-lh', label: 'Reescribir ^LH', section: 'Operaciones', permisos: ['etiquetas.reescribir_lh'], scope: 'permiso' },
   { path: '/gestion-full', label: 'Gestión Full', section: 'Operaciones', permisos: ['gestion_full.ver'], scope: 'permiso' },
@@ -243,7 +247,7 @@ export const PERMISOS_ADICIONALES = {
     alertas: ['/gestion/alertas'],
     reportes: [],
     sell_in: ['/sell-in'], // Also opens Nuevo tactical; its gestionar codes act on both, the list first.
-    crm: ['/crm/mi-dia'], // Also opens Actividad del equipo; each screen's access code is its own, no CRM extra yet.
+    crm: ['/crm/mi-dia'], // Also opens Actividad del equipo, Oportunidades, Métricas and Etapas del pipeline; each screen's access code is its own.
     whatsapp: ['/whatsapp'], // Also opens Números para vincular and Estado de WhatsApp; responder / ver_todas_lineas act on the inbox.
     // Prefixes no access permission uses.
     tienda: ['/tienda'],
