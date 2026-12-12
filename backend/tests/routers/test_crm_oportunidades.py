@@ -385,7 +385,8 @@ class TestListado:
         assert ids(resultado="ganada") == [ganada["id"]]
         assert ids(cust_id=500) == [tarde["id"]]
         assert ids(mes="2026-11") == [ganada["id"]]
-        assert client.get(LISTA, params={"mes": "2026-13"}, headers=auth_headers).status_code == 422
+        for malo in ("2026-13", "0000-01"):
+            assert client.get(LISTA, params={"mes": malo}, headers=auth_headers).status_code == 422
 
     def test_the_detail_brings_the_customers_last_contact(
         self, client, auth_headers, rol_ventas, grant_permiso, vendedor, etapas, monkeypatch
