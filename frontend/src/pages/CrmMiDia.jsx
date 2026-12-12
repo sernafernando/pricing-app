@@ -152,8 +152,8 @@ export default function CrmMiDia() {
       {lista && (
         <>
           <p className={styles.ayuda}>
-            Elegí una fila (o movete con ↑ ↓, o <kbd>j</kbd> <kbd>k</kbd>) y tocá <kbd>1</kbd>…<kbd>5</kbd> para la clase,
-            <kbd>9</kbd> si lo contactaste por mail, <kbd>0</kbd> si no pedía respuesta (listo) y <kbd>Supr</kbd> o <kbd>⌫</kbd>
+            Elegí una fila (o movete con ↑ ↓, o <kbd>j</kbd> <kbd>k</kbd>) y tocá <kbd>1</kbd>…<kbd>5</kbd> para la clase,{' '}
+            <kbd>9</kbd> si lo contactaste por mail, <kbd>0</kbd> si no pedía respuesta (listo) y <kbd>Supr</kbd> o <kbd>⌫</kbd>{' '}
             para quitarla.
           </p>
           {lista.items.length === 0 ? (
