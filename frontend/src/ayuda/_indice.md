@@ -18,15 +18,16 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 9 | Producción | `produccion.md` | `/produccion` | Operaciones → Producción | Acceso a Producción |
 | 10 | Prearmado | `prearmado.md` | `/prearmado` | Operaciones → Prearmado | Permiso para prearmar combos |
 | 11 | Turbo | `turbo.md` | `/turbo-routing` | Operaciones → Turbo | Permiso para gestionar el ruteo Turbo |
-| 12 | Clientes | `clientes.md` | `/clientes` | Operaciones → Clientes | Acceso a Clientes |
-| 12b | WhatsApp | `whatsapp.md` | `/whatsapp` | Operaciones → WhatsApp | Ver chats de WhatsApp (whatsapp.ver) |
-| 12c | Calendario | `calendario.md` | `/calendario` | Operaciones → Calendario | Sin permiso especial para ver los cumpleaños; tus eventos de Odoo piden Calendario y tareas de Odoo (odoo.calendario_tareas) |
-| 12d | Mi día | `mi-dia.md` | `/crm/mi-dia` | Operaciones → Mi día | Cargar tu actividad diaria (crm.cargar_actividad) |
-| 12e | Actividad del equipo | `actividad-equipo.md` | `/crm/equipo` | Operaciones → Actividad del equipo | Ver la actividad diaria del equipo (crm.ver_equipo) |
-| 12f | Tareas | `tareas.md` | `/tareas` | Operaciones → Tareas | Calendario y tareas de Odoo (odoo.calendario_tareas) |
 | 13 | Configuración | `configuracion.md` | `/config-operaciones` | Operaciones → Configuración | Permiso para configurar envíos Flex |
 | 14 | Reescribir ^LH | `reescribir-lh.md` | `/etiquetas/reescribir-lh` | Operaciones → Reescribir ^LH | Permiso para reescribir etiquetas ^LH |
 | 14b | Gestión Full | `gestion-full.md` | `/gestion-full` | Operaciones → Gestión Full | Ver Gestión Full (gestion_full.ver); override solo PM/sub-PM o admin |
+| 14c | Mi día | `mi-dia.md` | `/crm/mi-dia` | CRM → Mi día | Cargar tu actividad diaria (crm.cargar_actividad) |
+| 14d | Clientes | `clientes.md` | `/clientes` | CRM → Clientes | Acceso a Clientes |
+| 14e | WhatsApp | `whatsapp.md` | `/whatsapp` | CRM → WhatsApp | Ver chats de WhatsApp (whatsapp.ver) |
+| 14f | Actividad del equipo | `actividad-equipo.md` | `/crm/equipo` | CRM → Actividad del equipo | Ver la actividad diaria del equipo (crm.ver_equipo) |
+| 14g | Números para vincular | `numeros-para-vincular.md` | `/whatsapp/numeros` | CRM → Números para vincular | Vincular chats de WhatsApp a clientes (whatsapp.vincular) o configurar números internos (whatsapp.config) |
+| 14h | Calendario | `calendario.md` | `/calendario` | Organización → Calendario | Sin permiso especial para ver los cumpleaños; tus eventos de Odoo piden Calendario y tareas de Odoo (odoo.calendario_tareas) |
+| 14i | Tareas | `tareas.md` | `/tareas` | Organización → Tareas | Calendario y tareas de Odoo (odoo.calendario_tareas) |
 | 15 | Traza | `traza.md` | `/traza` | Consultas → Traza | Acceso a Traza |
 | 16 | Seguimiento Envíos | `seguimiento-envios.md` | `/seguimiento-envios` | Consultas → Seguimiento Envíos | Acceso a Seguimiento Envíos |
 | 17b | Mis pendientes | `mis-pendientes.md` | `/inicio` | Consultas → Mis pendientes | Sin permiso especial; cada parte pide el permiso de su pantalla |
@@ -70,6 +71,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 56b | Acciones IA | `acciones-ia.md` | `/acciones-ia` | Gestión → Acciones IA | Permiso para que la IA modifique Pricing (mcp.escribir), solo administradores |
 | 57 | Alertas | `alertas.md` | `/gestion/alertas` | Gestión → Alertas | Permiso para gestionar alertas |
 | 58 | Envío Gratis | `envio-gratis.md` | `/free-shipping-alerts` | Gestión → Envío Gratis | Permiso para ver las alertas de envío gratis |
+| 58a | Estado de WhatsApp | `estado-de-whatsapp.md` | `/whatsapp/estado` | Gestión → Estado de WhatsApp | Configurar WhatsApp (whatsapp.config) |
 | 58b | Novedades | `novedades.md` | `/novedades` | Ayuda → Novedades | Sin permiso especial: la ve cualquier usuario con sesión iniciada |
 | 58c | Ayuda | `ayuda.md` | `/ayuda` | Ayuda → Ayuda | Sin permiso especial: la ve cualquier usuario con sesión iniciada |
 | 59 | Notificaciones | `notificaciones.md` | `/notificaciones` | Sin entrada en el menú: se llega desde la campana de notificaciones | Acceso a Notificaciones |

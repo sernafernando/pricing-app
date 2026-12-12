@@ -6,7 +6,7 @@ import { useMenuPersonalStore } from '../store/menuPersonalStore';
 import SidebarSection from './SidebarSection';
 import MenuBuscador from './MenuBuscador';
 import MENU_CLAVES from '../registry/menuClaves';
-import { Package, ClipboardList, BarChart3, Settings, PanelLeftClose, PanelLeft, ChevronsDown, ChevronsUp, X, Search, Headset, Truck, Users, Ticket, FileText, Building2, Wallet, HelpCircle, Pencil } from 'lucide-react';
+import { Package, ClipboardList, BarChart3, Settings, PanelLeftClose, PanelLeft, ChevronsDown, ChevronsUp, X, Search, Headset, Truck, Users, Ticket, FileText, Building2, Wallet, HelpCircle, Pencil, Handshake, CalendarDays } from 'lucide-react';
 import styles from './Sidebar.module.css';
 
 /**
@@ -198,17 +198,34 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'Producción', path: '/produccion', permiso: 'produccion.ver_combos' },
         { label: 'Prearmado', path: '/prearmado', permiso: 'produccion.prearmar_combos' },
         { label: 'Turbo', path: '/turbo-routing', permiso: 'ordenes.gestionar_turbo_routing' },
-        { label: 'Clientes', path: '/clientes', permiso: 'clientes.ver' },
-        { label: 'WhatsApp', path: '/whatsapp', permiso: 'whatsapp.ver', badge: 'Nuevo' },
-        { label: 'Números para vincular', path: '/whatsapp/numeros', permiso: 'whatsapp.vincular,whatsapp.config', multiple: true, badge: 'Nuevo' },
-        { label: 'Calendario', path: '/calendario', badge: 'Nuevo' },
-        { label: 'Tareas', path: '/tareas', permiso: 'odoo.calendario_tareas', badge: 'Nuevo' },
-        { label: 'Estado de WhatsApp', path: '/whatsapp/estado', permiso: 'whatsapp.config', badge: 'Nuevo' },
-        { label: 'Mi día', path: '/crm/mi-dia', permiso: 'crm.cargar_actividad', badge: 'Nuevo' },
-        { label: 'Actividad del equipo', path: '/crm/equipo', permiso: 'crm.ver_equipo', badge: 'Nuevo' },
         { label: 'Configuración', path: '/config-operaciones', permiso: 'envios_flex.config' },
         { label: 'Reescribir ^LH', path: '/etiquetas/reescribir-lh', permiso: 'etiquetas.reescribir_lh' },
         { label: 'Gestión Full', path: '/gestion-full', permiso: 'gestion_full.ver', badge: 'Nuevo' },
+      ],
+    },
+    {
+      // Sales and customers (owner: "no existe el menú CRM, lo metiste todo dentro de operaciones").
+      id: 'crm',
+      title: 'CRM',
+      icon: Handshake,
+      defaultOpen: false,
+      items: [
+        { label: 'Mi día', path: '/crm/mi-dia', permiso: 'crm.cargar_actividad', badge: 'Nuevo' },
+        { label: 'Clientes', path: '/clientes', permiso: 'clientes.ver' },
+        { label: 'WhatsApp', path: '/whatsapp', permiso: 'whatsapp.ver', badge: 'Nuevo' },
+        { label: 'Actividad del equipo', path: '/crm/equipo', permiso: 'crm.ver_equipo', badge: 'Nuevo' },
+        { label: 'Números para vincular', path: '/whatsapp/numeros', permiso: 'whatsapp.vincular,whatsapp.config', multiple: true, badge: 'Nuevo' },
+      ],
+    },
+    {
+      // Agenda for everyone: the calendar (and the Odoo tasks when they land).
+      id: 'organizacion',
+      title: 'Organización',
+      icon: CalendarDays,
+      defaultOpen: false,
+      items: [
+        { label: 'Calendario', path: '/calendario', badge: 'Nuevo' },
+        { label: 'Tareas', path: '/tareas', permiso: 'odoo.calendario_tareas', badge: 'Nuevo' },
       ],
     },
     {
@@ -328,6 +345,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'Acciones IA', path: '/acciones-ia', permiso: 'mcp.escribir' },
         { label: 'Alertas', path: '/gestion/alertas', permiso: 'alertas.gestionar' },
         { label: 'Envío Gratis', path: '/free-shipping-alerts', permiso: 'alertas.ver_free_shipping' },
+        { label: 'Estado de WhatsApp', path: '/whatsapp/estado', permiso: 'whatsapp.config', badge: 'Nuevo' },
       ],
     },
     {
