@@ -503,6 +503,17 @@ describe('TabPedidosCompra — OC, producto/EAN and creado por filters', () => {
     await waitFor(() => expect(lastListParams()).toMatchObject({ q_producto: 'TA' }));
   });
 
+  it('sends q_factura contains search separately from pedido number', async () => {
+    const user = userEvent.setup();
+    renderWithCreadores();
+    await screen.findByText('P-01-2026-00001');
+
+    await user.type(screen.getByPlaceholderText('Nº factura…'), '289132');
+
+    await waitFor(() => expect(lastListParams()).toMatchObject({ q_factura: '289132' }));
+    expect(lastListParams()).not.toHaveProperty('q_numero');
+  });
+
   it('sends creado_por_id as a number for the chosen creator', async () => {
     const user = userEvent.setup();
     renderWithCreadores();

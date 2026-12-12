@@ -238,10 +238,12 @@ export default function TabPedidosCompra() {
   const [busqueda, setBusqueda] = useState('');
   const [qOc, setQOc] = useState('');
   const [qProducto, setQProducto] = useState('');
+  const [qFactura, setQFactura] = useState('');
   const [filtroCreadoPorId, setFiltroCreadoPorId] = useState('');
   const debouncedBusqueda = useDebounce(busqueda, 300);
   const debouncedQOc = useDebounce(qOc, 300);
   const debouncedQProducto = useDebounce(qProducto, 300);
+  const debouncedQFactura = useDebounce(qFactura, 300);
 
   const [empresas, setEmpresas] = useState([]);
   const [creadores, setCreadores] = useState([]);
@@ -281,6 +283,8 @@ export default function TabPedidosCompra() {
     if (filtroCreadoPorId) params.creado_por_id = Number(filtroCreadoPorId);
     const prod = debouncedQProducto.trim();
     if (prod.length >= 2) params.q_producto = prod;
+    const factura = debouncedQFactura.trim();
+    if (factura) params.q_factura = factura;
 
     try {
       const data = await listarPedidos(params);
@@ -302,6 +306,7 @@ export default function TabPedidosCompra() {
     debouncedBusqueda,
     debouncedQOc,
     debouncedQProducto,
+    debouncedQFactura,
     filtroCreadoPorId,
   ]);
 
@@ -355,6 +360,7 @@ export default function TabPedidosCompra() {
     debouncedBusqueda,
     debouncedQOc,
     debouncedQProducto,
+    debouncedQFactura,
     filtroCreadoPorId,
   ]);
 
@@ -822,7 +828,12 @@ export default function TabPedidosCompra() {
       case 'estado':
         return (
           <div className={styles.estadoCell} data-testid="estado-cell" data-layout="no-clip">
-            <EstadoBadge variant="pedido" estado={p.estado} />
+            <EstadoBadge
+              variant="pedido"
+              estado={p.estado}
+              pagadoEn={p.pagado_en}
+              saldo={p.saldo_pendiente}
+            />
           </div>
         );
       case 'proceso':
@@ -932,6 +943,13 @@ export default function TabPedidosCompra() {
           value={qProducto}
           onChange={setQProducto}
           placeholder="Producto / EAN en OC…"
+          size="sm"
+          className={styles.searchWrapper}
+        />
+        <SearchInput
+          value={qFactura}
+          onChange={setQFactura}
+          placeholder="Nº factura…"
           size="sm"
           className={styles.searchWrapper}
         />
