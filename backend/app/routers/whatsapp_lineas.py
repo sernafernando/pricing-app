@@ -30,13 +30,12 @@ from app.schemas.whatsapp_lineas import (
 from app.services import whatsapp_lineas as servicio
 from app.services.cliente_contacto import ContactoError
 from app.services.permisos_service import verificar_permiso
-from app.services.whatsapp_accesos import Lector
+from app.services.whatsapp_accesos import lector_de
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
 VER = "whatsapp.ver"
 CONFIG = "whatsapp.config"
-TODAS_LINEAS = "whatsapp.ver_todas_lineas"
 
 
 def _rechazo(error: ContactoError) -> HTTPException:
@@ -164,7 +163,7 @@ def borrar_familiar(
 
 
 def _marcar(db: Session, usuario: Usuario, chat_id: int, familiar: bool) -> MarcaOut:
-    lector = Lector(usuario.id, usuario.sm_id, verificar_permiso(db, usuario, TODAS_LINEAS))
+    lector = lector_de(db, usuario)
     try:
         return MarcaOut(familiar=servicio.marcar(db, usuario, lector, chat_id, familiar))
     except ContactoError as error:
