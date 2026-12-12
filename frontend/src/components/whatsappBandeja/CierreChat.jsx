@@ -1,13 +1,8 @@
 import { useState } from 'react';
 import api from '../../services/api';
-import { motivo } from './formato';
+import { CIERRES, motivo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
-/** The two marks that close an unanswered chat without a WhatsApp reply, shared with CRM → Mi día. */
-export const CIERRES = {
-  contactado_mail: 'Contactado por mail',
-  no_correspondia: 'Listo (no requiere respuesta)',
-};
 
 /**
  * "Contactado por mail" / "Listo (no requiere respuesta)" on an unanswered chat, or its mark and "Deshacer" once

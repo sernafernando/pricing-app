@@ -1,7 +1,6 @@
 import { Building2, Clock, FileText, Image, Link2, MapPin, Search, User, UserCheck, Volume2 } from 'lucide-react';
-import { CIERRES } from './CierreChat';
 import { EtiquetaChip } from './Carpetas';
-import { ESTADOS, FUENTES, cuando, espera, iniciales, nombreMedia, telefono, titulo } from './formato';
+import { CIERRES, ESTADOS, FUENTES, cuando, espera, iniciales, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const FILTROS = [
