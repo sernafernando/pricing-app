@@ -26,6 +26,8 @@ CONOCIDOS = {
     "models/whatsapp_carpetas.py",  # folders and flags: a foreign key to the chat, reads no chat data
     "services/anura/contacto_cliente.py",
     "services/whatsapp/derivar.py",
+    "routers/whatsapp_bandeja.py",  # the inbox's cierre: reads the chat only after chat_legible (familiar out)
+    "services/crm_clasificaciones.py",  # the shared cierre mark: the chat's last messages' times, after the router check
     "services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "services/crm_whatsapp_conversaciones.py",  # CRM daily activity: familiar and internal chats out, ts/from_me only
     "services/whatsapp/envios.py",

@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.anura import AnuraLlamada
 from app.models.crm_actividad import CONTADORES, CrmActividadDiaria
-from app.models.crm_clasificacion import NO_CORRESPONDIA, TIPOS, WHATSAPP, CrmClasificacion
+from app.models.crm_clasificacion import CIERRES, CONTACTADO_MAIL, NO_CORRESPONDIA, TIPOS, WHATSAPP, CrmClasificacion
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
 from app.services import crm_nuevos_clientes as nuevos
@@ -167,12 +167,22 @@ def _llamadas(db: Session, cuentas_: list[int], desde: date, hasta: date) -> dic
 
 
 def _chats_clasificados(
-    db: Session, usuario_ids: list[int], desde: date, hasta: date
+    db: Session, usuario_ids: list[int], desde: date, hasta: date, chat_ids: list[int]
 ) -> dict[tuple[int, int, date], str]:
-    """The mark of each (seller, chat, day) of the range that has one, a class or `no_correspondia`: the item list
-    shows a chat's mark only to the seller who set it."""
+    """The mark of each (seller, chat, day) of the range that has one: a class shows only to the seller who set it; a
+    closing mark (`CIERRES`, shared with the WhatsApp inbox) shows to whichever seller the chat is on, so it is keyed
+    by (chat, day) under seller 0."""
     if not usuario_ids:
         return {}
+    cierres = db.execute(
+        select(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.fecha, CrmClasificacion.tipo).where(
+            CrmClasificacion.origen == WHATSAPP,
+            CrmClasificacion.tipo.in_(CIERRES),
+            CrmClasificacion.fecha.between(desde, hasta),
+            CrmClasificacion.whatsapp_chat_id.in_(chat_ids),
+        )
+    )
+    marcas = {(0, chat_id, fecha): tipo for chat_id, fecha, tipo in cierres}
     filas = db.execute(
         select(
             CrmClasificacion.usuario_id,
@@ -185,7 +195,7 @@ def _chats_clasificados(
             CrmClasificacion.fecha.between(desde, hasta),
         )
     )
-    return {(usuario_id, chat_id, fecha): tipo for usuario_id, chat_id, fecha, tipo in filas}
+    return marcas | {(usuario_id, chat_id, fecha): tipo for usuario_id, chat_id, fecha, tipo in filas if tipo in TIPOS}
 
 
 @dataclass(frozen=True)
@@ -200,19 +210,21 @@ class EstadoChat:
     respondida: bool
     pendiente: bool
     minutos_respuesta: int | None
+    por_mail: bool = False  # answered by mail ("Contactado por mail"): required an answer, got one, never timed
 
 
 def estado_chat(conversacion: whatsapp.Conversacion, tipo: str | None) -> EstadoChat:
     entrante, respuesta = conversacion.primer_entrante, conversacion.primera_respuesta
     respondida = entrante is not None and respuesta is not None
-    no_correspondia = tipo == NO_CORRESPONDIA and entrante is not None and respuesta is None
-    tipo = tipo if tipo in TIPOS or no_correspondia else None
-    requiere = entrante is not None and not no_correspondia
+    cerrada = tipo in CIERRES and entrante is not None and respuesta is None
+    tipo = tipo if tipo in TIPOS or cerrada else None
+    por_mail = cerrada and tipo == CONTACTADO_MAIL
+    requiere = entrante is not None and not (cerrada and tipo == NO_CORRESPONDIA)
     if conversacion.tuvo_respuesta:  # answered, or only the seller wrote: it takes a class
         pendiente = tipo is None
     else:
-        pendiente = not no_correspondia
-    return EstadoChat(tipo, requiere, respondida, pendiente, conversacion.minutos_respuesta)
+        pendiente = not cerrada
+    return EstadoChat(tipo, requiere, respondida, pendiente, conversacion.minutos_respuesta, por_mail)
 
 
 class _Derivados:
@@ -223,23 +235,29 @@ class _Derivados:
         self.llamadas = _llamadas(db, sorted(set(self.cuentas.values())), desde, hasta)
         self.clases_chats: dict[tuple[int, date], Counter[str]] = {}
         self.nuevos, self.conversiones_clientes = nuevos.conteo(nuevos.primeras_compras(db, desde, hasta))
-        clasificados = _chats_clasificados(db, usuario_ids, desde, hasta)
+        chats = whatsapp.conversaciones(db, usuario_ids, desde, hasta)
+        clasificados = _chats_clasificados(db, usuario_ids, desde, hasta, sorted({c.whatsapp_chat_id for c in chats}))
         self.conversaciones: Counter[tuple[int, date]] = Counter()
         self.chats_pendientes: Counter[tuple[int, date]] = Counter()
         self.requerian: Counter[tuple[int, date]] = Counter()
         self.respondidas: Counter[tuple[int, date]] = Counter()
+        self.por_mail: Counter[tuple[int, date]] = Counter()
+        self.cerradas: Counter[tuple[int, date]] = Counter()
         self.minutos: dict[tuple[int, date], list[int]] = {}
         # Every chat with a message that day is an item: answered ones take a class, unanswered ones stay pending
         # until answered or marked `no_correspondia` (owner L5).
-        for c in whatsapp.conversaciones(db, usuario_ids, desde, hasta):
+        for c in chats:
             clave = (c.usuario_id, c.fecha)
-            estado = estado_chat(c, clasificados.get((c.usuario_id, c.whatsapp_chat_id, c.fecha)))
+            marca = clasificados.get((c.usuario_id, c.whatsapp_chat_id, c.fecha))
+            estado = estado_chat(c, marca or clasificados.get((0, c.whatsapp_chat_id, c.fecha)))
             if estado.tipo in CONTADOR_DE_TIPO:
                 self.clases_chats.setdefault(clave, Counter())[estado.tipo] += 1
             self.conversaciones[clave] += 1
             self.chats_pendientes[clave] += int(estado.pendiente)
             self.requerian[clave] += int(estado.requiere_respuesta)
             self.respondidas[clave] += int(estado.respondida)
+            self.por_mail[clave] += int(estado.por_mail)
+            self.cerradas[clave] += int(estado.tipo == NO_CORRESPONDIA)
             if estado.minutos_respuesta is not None:
                 self.minutos.setdefault(clave, []).append(estado.minutos_respuesta)
 
@@ -260,7 +278,10 @@ class _Derivados:
         # Response time (owner L5): only chats that required an answer; pending ones are counted, never timed.
         dia["requerian_respuesta"] = self.requerian[clave]
         dia["respondidas"] = self.respondidas[clave]
-        dia["sin_responder"] = self.requerian[clave] - self.respondidas[clave]
+        # Owner: closed without a WhatsApp reply is counted apart, never hidden work.
+        dia["respondidas_mail"] = self.por_mail[clave]
+        dia["cerradas_sin_respuesta"] = self.cerradas[clave]
+        dia["sin_responder"] = self.requerian[clave] - self.respondidas[clave] - self.por_mail[clave]
         minutos = self.minutos.get(clave)
         dia["mediana_respuesta_min"] = round(median(minutos), 1) if minutos else None
         # Owner L6: first purchases that day on the seller's invoices, and those that converted a live prospecto.

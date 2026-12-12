@@ -20,10 +20,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional, Sequence, Set, Tuple, Union
 
-from sqlalchemy import and_, case, exists, false, func, or_, select
+from sqlalchemy import Date, and_, case, exists, false, func, or_, select
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.orm import Session
 
+from app.core.constants import BUSINESS_TIMEZONE
 from app.models.cliente_contacto import ClienteVendedor
+from app.models.crm_clasificacion import CIERRES, CrmClasificacion
 from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappDerivacion, WhatsappMessage, WhatsappPhone
 from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
@@ -46,6 +50,7 @@ Cu = TBCustomer
 Cv = ClienteVendedor
 CC = WhatsappChatCarpeta
 CE = WhatsappChatEtiqueta
+K = CrmClasificacion
 E = WhatsappEtiqueta
 BANDEJA = "bandeja"  # `carpeta=bandeja`: the chats in none of my folders
 
@@ -98,6 +103,7 @@ class ChatBandeja:
     vendedor: Vendedor
     carpeta_id: Optional[int] = None  # the reader's folder (carpetas PR 2); None = the inbox
     etiquetas: List[EtiquetaChat] = field(default_factory=list)  # the globals on it plus the reader's own
+    cierre: Optional[str] = None  # contactado_mail / no_correspondia while newer than the customer's last message
 
 
 @dataclass
@@ -167,6 +173,37 @@ def _derivo_alguna(db: Session, usuario_id: Optional[int]) -> bool:
     return bool(db.scalar(select(exists().where(WhatsappDerivacion.usuario_id == usuario_id))))
 
 
+class _DiaNegocio(FunctionElement):
+    """The Buenos Aires day of a stored instant: `timezone(BUSINESS_TIMEZONE, x)::date` on Postgres, `date(x, '-3
+    hours')` elsewhere (SQLite tests; Argentina keeps UTC-3 all year)."""
+
+    type = Date()
+    inherit_cache = True
+    name = "dia_negocio"
+
+
+@compiles(_DiaNegocio)
+def _dia_negocio(element: _DiaNegocio, compiler, **kw) -> str:
+    return f"date({compiler.process(element.clauses, **kw)}, '-3 hours')"
+
+
+@compiles(_DiaNegocio, "postgresql")
+def _dia_negocio_pg(element: _DiaNegocio, compiler, **kw) -> str:
+    return f"CAST(timezone('{BUSINESS_TIMEZONE}', {compiler.process(element.clauses, **kw)}) AS DATE)"
+
+
+def _cierre_vigente():
+    """The chat's closing mark ("Contactado por mail" / "Listo", shared with CRM Mi día) newer than the customer's
+    last message, on that message's Buenos Aires day (a past day marked from Mi día never closes a newer message):
+    while it holds the chat is not "sin responder"; a new message from the customer reopens it."""
+    return select(K.tipo).where(
+        K.whatsapp_chat_id == C.id,
+        K.tipo.in_(CIERRES),
+        K.clasificado_at >= C.last_inbound_at,
+        K.fecha == _DiaNegocio(C.last_inbound_at),
+    )
+
+
 def _condiciones(
     estado, sm_id, sm_usuario: Optional[int], ahora: datetime, usuario_id: Optional[int] = None
 ) -> Dict[str, object]:
@@ -175,6 +212,7 @@ def _condiciones(
         or_(C.last_outbound_at.is_(None), C.last_inbound_at > C.last_outbound_at),
         C.last_inbound_at <= ahora - SIN_RESPONDER,
         estado.notin_(("interno", "no_cliente")),
+        ~exists(_cierre_vigente()),
     )
     return {
         # The user's customers and line (his GBP vendedor), plus the chats last handed off to him (W4).
@@ -398,6 +436,7 @@ def _chats(db: Session, filtros, ahora: datetime, *, limit: Optional[int] = None
                 C.last_message_at,
                 C.last_inbound_at,
                 sin_responder.label("sin_responder"),
+                _cierre_vigente().order_by(K.clasificado_at.desc()).limit(1).scalar_subquery().label("cierre"),
                 M.id.label("m_id"),
                 M.from_me,
                 M.kind,
@@ -429,6 +468,7 @@ def _chats(db: Session, filtros, ahora: datetime, *, limit: Optional[int] = None
             volvio_a_escribir=bool(r.volvio),
             ultimo_mensaje=r.last_message_at,
             sin_responder_desde=r.last_inbound_at if r.sin_responder else None,
+            cierre=r.cierre,
             ultimo=_ultimo(r) if r.m_id is not None else None,
             cust_id=r.cust_id,
             cliente=cliente_contacto.texto(r.cust_name) if r.cust_id else None,

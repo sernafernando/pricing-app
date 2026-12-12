@@ -24,7 +24,7 @@ Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta 
 3. Buscar por nombre o número de WhatsApp, o por el cliente vinculado (nombre, CUIT, código).
 4. Filtrar con un toque:
    - **Míos**: los chats cuyo vendedor sos vos (solo aparece si tu usuario tiene vendedor de GBP).
-   - **Sin responder**: el último mensaje es del cliente y pasó más de 1 hora. Internos y descartados no cuentan.
+   - **Sin responder**: el último mensaje es del cliente y pasó más de 1 hora. Internos y descartados no cuentan, ni los cerrados con **Contactado por mail** o **Listo (no requiere respuesta)**.
    - **Por vincular**: los que todavía no tienen cliente.
    - **Internos**: los números de la empresa.
 5. Tocar un chat para abrir la conversación. Si tiene más mensajes viejos, arriba aparece **Ver mensajes anteriores**.
@@ -146,3 +146,7 @@ En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra i
   - **Contacto**: teléfonos, emails y vendedor;
   - **Chats**: otros chats del mismo cliente.
 - Si el chat no está vinculado, la hoja muestra el buscador de clientes y las acciones Prospecto, Descartar y Marcar como interno.
+
+## Cerrar un chat sin responder
+
+En un chat sin responder, arriba de la conversación están **Contactado por mail** (lo resolviste por mail) y **Listo (no requiere respuesta)** (un "gracias", un "ok"). Cualquiera de los dos lo saca de **Sin responder** y en la lista queda la etiqueta con la marca. **Deshacer** lo vuelve atrás. Es la misma marca que en CRM → Mi día: se ve en las dos pantallas y queda registrado quién y cuándo la puso. Si el cliente vuelve a escribir, el chat vuelve a quedar sin responder.
