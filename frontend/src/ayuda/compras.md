@@ -18,7 +18,11 @@ Cada pestaña carga su propio contenido. La pestaña activa se puede cambiar por
 
 Varían por pestaña.
 
-En **Pedidos** y **Depósito** podés filtrar por número de pedido, **Nº OC** (poh_id, campo aparte), **Producto / EAN** en líneas de la OC vinculada, y **Creado por** (selector de usuarios que ya crearon pedidos). El número de pedido y el de OC no se mezclan: un `503` en OC no trae el pedido `P-…-00503`.
+En **Pedidos** y **Depósito** podés filtrar por número de pedido, **Nº OC** (poh_id, campo aparte), **Producto / EAN** en líneas de la OC vinculada, **Nº factura** (contains sobre la factura del pedido y documentos vinculados; si una factura está en varios pedidos, aparecen todos), y **Creado por** (selector de usuarios que ya crearon pedidos). El número de pedido y el de OC no se mezclan: un `503` en OC no trae el pedido `P-…-00503`.
+
+En **Órdenes de Pago** también hay **Nº factura** (contains): busca OPs cuyos ítems o pedidos vinculados mencionen ese número, y se combina con estado, empresa, proveedor y fechas.
+
+En **Pedidos**, la columna **Estado** es el eje de **pago** (`pagado_en` / saldo): un pedido controlado y saldado muestra **Pagado** (o **Parcial**); **Proceso** sigue mostrando la logística (p. ej. **Controlado**). En **Órdenes de Pago**, la columna **Pedidos** muestra los `P-…` desde que se crea la OP; hasta imputar el pago aparecen atenuados con la leyenda **sin imputar**.
 
 ## Botones y acciones
 
