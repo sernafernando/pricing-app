@@ -193,7 +193,7 @@ export default function OportunidadModal({ oportunidad, etapas, vendedores, onCe
         ) : (
           <div className={styles.campo}>
             <label htmlFor="op-empresa">Empresa</label>
-            <input id="op-empresa" className={styles.entrada} maxLength={200} value={form.empresa} onChange={cambiar('empresa')} />
+            <input id="op-empresa" className={styles.entrada} maxLength={120} value={form.empresa} onChange={cambiar('empresa')} />
           </div>
         )}
         {opcionesVendedor && (
@@ -219,7 +219,7 @@ export default function OportunidadModal({ oportunidad, etapas, vendedores, onCe
         </div>
         <div className={styles.campo}>
           <label htmlFor="op-categoria">Categoría</label>
-          <input id="op-categoria" className={styles.entrada} maxLength={100} placeholder="PC/AIO, Notebooks…" value={form.categoria} onChange={cambiar('categoria')} />
+          <input id="op-categoria" className={styles.entrada} maxLength={60} placeholder="PC/AIO, Notebooks…" value={form.categoria} onChange={cambiar('categoria')} />
         </div>
         <div className={styles.campo}>
           <label htmlFor="op-monto">Monto estimado</label>

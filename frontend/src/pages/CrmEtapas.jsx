@@ -37,7 +37,7 @@ function Fila({ etapa, ocupado, onGuardar }) {
   return (
     <tr className={etapa.activa ? undefined : styles.inactiva}>
       <td>
-        <input className={styles.entrada} aria-label={`Nombre de ${n}`} maxLength={60} value={form.nombre} onChange={cambiar('nombre')} />
+        <input className={styles.entrada} aria-label={`Nombre de ${n}`} maxLength={40} value={form.nombre} onChange={cambiar('nombre')} />
       </td>
       <td>
         <input className={styles.entrada} type="number" min={0} max={10000} aria-label={`Orden de ${n}`} value={form.orden} onChange={cambiar('orden')} />
@@ -177,7 +177,7 @@ export default function CrmEtapas() {
         <legend>Nueva etapa</legend>
         <div className={styles.campo}>
           <label htmlFor="etapa-nombre">Nombre</label>
-          <input id="etapa-nombre" className={styles.entrada} maxLength={60} value={nueva.nombre} onChange={cambiarNueva('nombre')} />
+          <input id="etapa-nombre" className={styles.entrada} maxLength={40} value={nueva.nombre} onChange={cambiarNueva('nombre')} />
         </div>
         <div className={styles.campo}>
           <label htmlFor="etapa-orden">Orden</label>
