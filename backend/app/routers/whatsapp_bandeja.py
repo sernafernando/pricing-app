@@ -57,13 +57,12 @@ from app.services.permisos_service import verificar_permiso
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
 PERMISO = "whatsapp.ver"
-TODAS_LINEAS = "whatsapp.ver_todas_lineas"
 CONFIG = "whatsapp.config"
 RESPONDER = "whatsapp.responder"
 
 
 def _lector(db: Session, usuario: Usuario) -> accesos.Lector:
-    return accesos.Lector(usuario.id, usuario.sm_id, verificar_permiso(db, usuario, TODAS_LINEAS))
+    return accesos.lector_de(db, usuario)
 
 
 def _rechazo(error: ContactoError) -> HTTPException:

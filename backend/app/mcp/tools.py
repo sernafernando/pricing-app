@@ -52,6 +52,8 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "tools (plan PR-MCP ranking_categoria, not built yet)"
     ),
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
+    "/api/crm/clientes": "the opportunity form's customer picker (code, name, city); the customer data has its own tools",
+    "/api/crm/vendedores": "the opportunity form's seller picker (user id and name); crm_oportunidades already names sellers",
     "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
     "/api/odoo/calendario/cumpleanos": "birthday details are outside the login-only badge exception",
     "/api/odoo/calendario/resumen": "the top bar's calendar icon, read with the user's own key; the MCP stays out of "
@@ -77,6 +79,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "acts in Odoo with the user's own key; the MCP stays out of personal task boards"
     ),
     "/api/odoo/tareas/mias": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
+    "/api/odoo/tareas/{tarea_id}": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
     "/api/ventas-fuera-pdf/operaciones/listado": "same PDF operations as the curated ventas_por_fuera tool (curated tool wins)",
     "/api/ventas-fuera-pdf/cargas/{carga_id}/control": "one upload's PDF-vs-GBP control report (uploads screen, incident"
     " 11/12); an operator check, not a sales read",
@@ -194,6 +197,8 @@ class ToolSpec:
     runner: Callable[[BuiltTool, dict[str, Any], str], Awaitable[Any]] | None = None
     # Endpoint parameters the tool does not offer (e.g. a refresh that would spend a paid quota).
     omit: tuple[str, ...] = ()
+    # Response keys dropped at any depth before the answer reaches the client (e.g. a WhatsApp chat id).
+    drop_keys: tuple[str, ...] = ()
 
 
 CATALOG: tuple[ToolSpec, ...] = (
@@ -500,6 +505,32 @@ CATALOG: tuple[ToolSpec, ...] = (
         "CRM: mi actividad del día",
         "The caller's own activity on `fecha`, or `sin_cargar`.",
     ),
+    # CRM pipeline
+    ToolSpec(
+        "crm_etapas",
+        "/api/crm/etapas",
+        "CRM: etapas del pipeline",
+        "The pipeline's stages in funnel order: name, default probability %, result (abierta, ganada or perdida) "
+        "and whether they are active.",
+    ),
+    ToolSpec(
+        "crm_oportunidades",
+        "/api/crm/oportunidades",
+        "CRM: oportunidades",
+        "The pipeline's opportunities (the caller's own; every seller's with crm.ver_equipo), filtered by seller "
+        "`usuario_id`, stage `etapa_id`, `resultado`, month of creation `mes` (YYYY-MM) or customer `cust_id`: "
+        "customer or company, segment, category, estimated amount ARS, probability, weighted amount, stage, next "
+        "action and its date. Overdue next actions first.",
+        drop_keys=("whatsapp_chat_id",),  # WhatsApp chats never reach the MCP (ecc2 pre-review)
+    ),
+    ToolSpec(
+        "crm_oportunidad",
+        "/api/crm/oportunidades/{oportunidad_id}",
+        "CRM: una oportunidad",
+        "One opportunity with its history of stage, probability, amount and next-action changes (newest first) and "
+        "the customer's last contact by call or WhatsApp.",
+        drop_keys=("whatsapp_chat_id",),
+    ),
     # Helpers
     ToolSpec(
         "pms",
@@ -736,6 +767,14 @@ def drop_costs(value: Any) -> Any:
     return value
 
 
+def drop_keys(value: Any, keys: tuple[str, ...]) -> Any:
+    if isinstance(value, dict):
+        return {k: drop_keys(v, keys) for k, v in value.items() if k not in keys}
+    if isinstance(value, list):
+        return [drop_keys(v, keys) for v in value]
+    return value
+
+
 def _cut_strings(value: Any) -> Any:
     if isinstance(value, str) and len(value) > MAX_STRING_CHARS:
         return value[:MAX_STRING_CHARS] + f"… [recortado: {len(value)} caracteres]"
@@ -792,6 +831,8 @@ async def run_tool(tool: BuiltTool, arguments: dict[str, Any], username: str, ca
         result = merged
     if tool.spec.strip_costs and not can_see_costs:
         result = drop_costs(result)
+    if tool.spec.drop_keys:
+        result = drop_keys(result, tool.spec.drop_keys)
     return fit(result)
 
 
