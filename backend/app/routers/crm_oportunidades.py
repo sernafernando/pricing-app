@@ -34,7 +34,7 @@ PERMISO_ETAPAS = "crm.configurar_etapas"
 WHATSAPP_VER = "whatsapp.ver"
 LARGO_OBSERVACIONES = 2000
 LARGO_ACCION = 500
-MES = re.compile(r"^(?!0000)\d{4}-(0[1-9]|1[0-2])$")  # year 0000 has no datetime: 422, never 500
+MES = re.compile(r"^(?!0000|9999)\d{4}-(0[1-9]|1[0-2])$")  # years 0000 and 9999 overflow datetime: 422, never 500
 
 Resultado = Literal["abierta", "ganada", "perdida"]
 Segmento = Literal["CF", "CORPO"]
