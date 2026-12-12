@@ -37,6 +37,7 @@ vi.mock('./MejoresOfertasBadge', () => ({ default: () => null }));
 vi.mock('./MejoresOfertasPmsBadge', () => ({ default: () => null }));
 vi.mock('./TicketBadge', () => ({ default: () => null }));
 vi.mock('./BirthdayBadge', () => ({ default: () => null }));
+vi.mock('./CalendarBadge', () => ({ default: () => null }));
 vi.mock('./ThemeToggleSimple', () => ({ default: () => null }));
 
 const renderTopBar = () =>
