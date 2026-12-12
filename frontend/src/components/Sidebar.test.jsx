@@ -80,14 +80,14 @@ describe('Sidebar — Publicaciones ML entry (go-live)', () => {
   it.each([['whatsapp.vincular'], ['whatsapp.config']])('lists "Números para vincular" with %s alone', async (permiso) => {
     holds(permiso);
     await renderMenu();
-    await userEvent.click(screen.getByRole('button', { name: /Operaciones/ }));
+    await userEvent.click(screen.getByRole('button', { name: /CRM/ }));
     expect(screen.getByRole('link', { name: /^Números para vincular\s*Nuevo$/ })).toHaveAttribute('href', '/whatsapp/numeros');
   });
 
   it('hides "Números para vincular" without a WhatsApp permission', async () => {
     holds('clientes.ver');
     await renderMenu();
-    await userEvent.click(screen.getByRole('button', { name: /Operaciones/ }));
+    await userEvent.click(screen.getByRole('button', { name: /CRM/ }));
     expect(screen.getByRole('link', { name: 'Clientes' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Números para vincular/ })).not.toBeInTheDocument();
   });
