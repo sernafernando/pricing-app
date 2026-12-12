@@ -278,6 +278,15 @@ def mis_tareas(db: Session, cliente: OdooCliente, cust_id: Optional[int] = None)
     return filas_tarea(db, cliente, tareas or [], con_vinculo)
 
 
+def obtener_tarea(db: Session, cliente: OdooCliente, tarea_id: int) -> TareaOut:
+    """One task's row (study §9.5). A search, not a `read`: a task the person may not see is simply not found, so
+    gone and not visible are both `OdooNoExiste` (404)."""
+    tareas = cliente.call(TAREA, "search_read", [("id", "=", tarea_id)], fields=CAMPOS, limit=1)
+    if not tareas:
+        raise OdooNoExiste(f"{TAREA}.search_read", "missing")
+    return filas_tarea(db, cliente, tareas, False)[0]
+
+
 def crear_tarea(db: Session, cliente: OdooCliente, datos: TareaCrear) -> TareaOut:
     """Creates the task with exactly the assignees sent; without `etapa_id` it goes to the project's first column."""
     cambios = datos.model_dump(exclude={"asignados"}, exclude_none=True)
