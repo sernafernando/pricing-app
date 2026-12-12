@@ -17,7 +17,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraLlamada
-from app.models.crm_clasificacion import LLAMADA, NO_CORRESPONDIA, WHATSAPP, CrmClasificacion
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
+from app.models.crm_clasificacion import CIERRES, LLAMADA, WHATSAPP, CrmClasificacion
+from app.models.whatsapp import WhatsappChat
 from app.services import crm_actividad as actividad
 from app.services import crm_whatsapp_conversaciones as whatsapp
 from app.services.anura.llamadas import atendida
@@ -60,6 +62,9 @@ def _item_chat(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | No
         "minutos_respuesta": estado.minutos_respuesta,
         "tipo": estado.tipo,
         "cust_id": clase.cust_id if clase else conversacion.cust_id,
+        # Who closed it and when (a mark is shared with the WhatsApp inbox: it may be someone else's).
+        "marcado_por": clase.clasificado_por if clase and estado.tipo in CIERRES else None,
+        "marcado_at": clase.clasificado_at if clase and estado.tipo in CIERRES else None,
     }
 
 
@@ -90,6 +95,14 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
     if llamadas:  # a call classified by the extension's previous owner still shows its class
         clases += db.scalars(
             select(CrmClasificacion).where(CrmClasificacion.anura_llamada_id.in_([x.id for x in llamadas]))
+        )
+    if chats:  # a chat closed from the WhatsApp inbox (anyone's mark) is closed here too
+        clases += db.scalars(
+            select(CrmClasificacion).where(
+                CrmClasificacion.whatsapp_chat_id.in_([c.whatsapp_chat_id for c in chats]),
+                CrmClasificacion.fecha == fecha,
+                CrmClasificacion.tipo.in_(CIERRES),
+            )
         )
     por_llamada = {c.anura_llamada_id: c for c in clases if c.origen == LLAMADA}
     por_chat = {c.whatsapp_chat_id: c for c in clases if c.origen == WHATSAPP}
@@ -127,8 +140,8 @@ def clasificar(
     one of another day, is a 404 (it is not on this day of yours); an unanswered call, a class on an unanswered chat,
     `no_correspondia` on a call or on an answered chat, or a day outside the correction window is a 422."""
     actividad.validar_correccion(fecha)
-    if origen == LLAMADA and tipo == NO_CORRESPONDIA:
-        raise actividad.ActividadError(422, "Solo un chat sin responder se marca como que no correspondía responder")
+    if origen == LLAMADA and tipo in CIERRES:
+        raise actividad.ActividadError(422, "Solo un chat sin responder se cierra")
     if origen == LLAMADA:
         llamada = db.get(AnuraLlamada, item_id)
         cuenta = actividad.cuentas(db, [usuario_id]).get(usuario_id)
@@ -150,11 +163,9 @@ def clasificar(
         )
         if conversacion is None:
             raise _no_esta()
-        if tipo == NO_CORRESPONDIA and conversacion.tuvo_respuesta:
-            raise actividad.ActividadError(
-                422, "Solo un chat sin responder se marca como que no correspondía responder"
-            )
-        if tipo is not None and tipo != NO_CORRESPONDIA and not conversacion.tuvo_respuesta:
+        if tipo in CIERRES and conversacion.tuvo_respuesta:
+            raise actividad.ActividadError(422, "Solo un chat sin responder se cierra")
+        if tipo is not None and tipo not in CIERRES and not conversacion.tuvo_respuesta:
             raise actividad.ActividadError(422, "Solo se clasifican los chats respondidos")
 
         def buscar() -> CrmClasificacion | None:
@@ -171,6 +182,8 @@ def clasificar(
     if tipo is None:
         clase = buscar()
         if clase is not None:
+            if origen == WHATSAPP:
+                auditar_cierre(db, usuario_id, item_id, fecha, clase.tipo, None)
             db.delete(clase)
             db.commit()
         return item(None)
@@ -179,9 +192,71 @@ def clasificar(
         referencia = {"anura_llamada_id": item_id} if origen == LLAMADA else {"whatsapp_chat_id": item_id}
         return CrmClasificacion(usuario_id=usuario_id, fecha=fecha, origen=origen, tipo=tipo, **referencia)
 
+    previa = buscar()
+    antes = previa.tipo if previa is not None else None
     clase = _guardar(db, buscar, nueva)
+    if origen == WHATSAPP:
+        auditar_cierre(db, usuario_id, item_id, fecha, antes, tipo)
     # The current owner of the item and its day; the audit keeps who classified it and when.
     clase.usuario_id, clase.fecha, clase.tipo, clase.cust_id = usuario_id, fecha, tipo, cust_id
     clase.clasificado_por, clase.clasificado_at = usuario_id, datetime.now(UTC)
     db.commit()
     return item(clase)
+
+
+def auditar_cierre(db: Session, quien: int, chat_id: int, fecha: date, antes: str | None, despues: str | None) -> None:
+    """One audit row per closing mark set, changed or undone (owner: who and when, also for Deshacer)."""
+    if antes == despues or not ({antes, despues} & set(CIERRES)):
+        return
+    db.add(
+        Auditoria(
+            **de_entidad(TipoAccion.WHATSAPP_CHAT_CIERRE, chat_id),
+            usuario_id=quien,
+            tipo_accion=TipoAccion.WHATSAPP_CHAT_CIERRE,
+            valores_anteriores={"tipo": antes, "fecha": fecha.isoformat()},
+            valores_nuevos={"tipo": despues, "fecha": fecha.isoformat()},
+        )
+    )
+
+
+def marcar_cierre(db: Session, chat: WhatsappChat, quien: int, tipo: str | None) -> CrmClasificacion | None:
+    """The WhatsApp inbox's "Contactado por mail" / "Listo (no requiere respuesta)" (or, `tipo` None, Deshacer) on
+    a chat the caller may read: the same mark Mi día sets, on the day of the customer's last message, so both screens
+    show it. Only a chat whose last message is the customer's takes a mark (422); a class the seller already gave that
+    day is never overwritten (409). Commits."""
+    entrante, saliente = chat.last_inbound_at, chat.last_outbound_at
+    fecha = actividad.dia_de(entrante) if entrante is not None else None
+    clase = None
+    if fecha is not None:
+        consulta = select(CrmClasificacion).where(
+            CrmClasificacion.whatsapp_chat_id == chat.id, CrmClasificacion.fecha == fecha
+        )
+        clase = db.scalars(consulta).one_or_none()
+    if tipo is None:
+        if clase is not None and clase.tipo in CIERRES:
+            auditar_cierre(db, quien, chat.id, fecha, clase.tipo, None)
+            db.delete(clase)
+            db.commit()
+        return None
+    if entrante is None or (saliente is not None and saliente >= entrante):
+        raise actividad.ActividadError(422, "Solo se cierra un chat sin responder")
+    if clase is not None and clase.tipo not in CIERRES:
+        raise actividad.ActividadError(409, "El chat ya tiene una clase de ese día en Mi día")
+    antes = clase.tipo if clase is not None else None
+    if clase is None:
+        clase = _guardar(
+            db,
+            lambda: db.scalars(consulta).one_or_none(),
+            lambda: CrmClasificacion(
+                usuario_id=quien,
+                fecha=fecha,
+                origen=WHATSAPP,
+                whatsapp_chat_id=chat.id,
+                tipo=tipo,
+                cust_id=chat.cust_id,
+            ),
+        )
+    clase.tipo, clase.clasificado_por, clase.clasificado_at = tipo, quien, datetime.now(UTC)
+    auditar_cierre(db, quien, chat.id, fecha, antes, tipo)
+    db.commit()
+    return clase

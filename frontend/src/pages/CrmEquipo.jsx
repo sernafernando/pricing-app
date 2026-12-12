@@ -129,6 +129,8 @@ export default function CrmEquipo() {
                 <th scope="col">Conversaciones</th>
                 <th scope="col">Sin clasificar</th>
                 <th scope="col">Sin responder</th>
+                <th scope="col">Respondidas por mail</th>
+                <th scope="col">Cerradas sin respuesta</th>
                 <th scope="col">Mediana de respuesta</th>
                 {CLASES.map((c) => (
                   <th scope="col" key={c.tipo}>{c.label}</th>
@@ -152,6 +154,8 @@ export default function CrmEquipo() {
                   <td>{dia.conversaciones}</td>
                   <Alerta valor={dia.sin_clasificar} />
                   <Alerta valor={dia.sin_responder} />
+                  <td>{dia.respondidas_mail ?? 0}</td>
+                  <td>{dia.cerradas_sin_respuesta ?? 0}</td>
                   <td>{dia.mediana_respuesta_min == null ? '—' : minutos(dia.mediana_respuesta_min)}</td>
                   {CLASES.map((c) => (
                     <td key={c.tipo}>{dia[c.contador]}</td>

@@ -25,9 +25,13 @@ LEE_AUDITORIA = re.compile(
 # module -> why it may read the chat tables
 PERMITIDOS = {
     "models/__init__.py": "model export",
+    "models/crm_oportunidades.py": "CRM opportunities: a foreign key to the origin chat, reads no chat data",
+    "routers/crm_oportunidades.py": "CRM opportunities: shows the origin chat id only when bandeja.legibles (visible) allows it",
     "models/crm_clasificacion.py": "CRM item classes: a foreign key to the chat, reads no chat data",
     "models/whatsapp.py": "the models themselves",
     "models/whatsapp_carpetas.py": "folders and flags: a foreign key to the chat, reads no chat data",
+    "routers/whatsapp_bandeja.py": "the inbox's cierre: reads the chat only after chat_legible (familiar out)",
+    "services/crm_clasificaciones.py": "the shared cierre mark: the chat's last message times, after that check",
     "services/crm_nuevos_clientes.py": "CRM conversions: joins chats only to leave familiar ones out",
     "services/crm_whatsapp_conversaciones.py": "CRM daily activity: familiar and internal chats excluded, reads only ts/from_me",
     "services/anura/contacto_cliente.py": "last contact by WhatsApp: familiar chats excluded (plan #22)",

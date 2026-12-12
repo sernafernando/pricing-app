@@ -46,6 +46,8 @@ const EQUIPO = {
           cotizaciones: 2,
           sin_clasificar: 1,
           sin_responder: 2,
+          respondidas_mail: 3,
+          cerradas_sin_respuesta: 1,
           mediana_respuesta_min: 12.5,
         },
       ],
@@ -91,6 +93,8 @@ describe('CrmEquipo', () => {
     expect(celda(ana, 'Día')).toHaveTextContent('mié 09/12');
     expect(celda(ana, 'Segmento')).toHaveTextContent('CORPO');
     expect(celda(ana, 'Llamadas')).toHaveTextContent('7');
+    expect(celda(ana, 'Respondidas por mail')).toHaveTextContent('3');
+    expect(celda(ana, 'Cerradas sin respuesta')).toHaveTextContent('1');
     expect(celda(ana, 'Conversaciones')).toHaveTextContent('4');
     expect(celda(ana, 'Sin clasificar')).toHaveTextContent('1');
     expect(celda(ana, 'Sin responder')).toHaveTextContent('2');

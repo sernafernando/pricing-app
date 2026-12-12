@@ -28,6 +28,7 @@ from app.main import app
 from app.models.anura import AnuraLlamada
 from app.models.auditoria import Auditoria
 from app.models.cliente_contacto import ClienteVendedor
+from app.models.crm_clasificacion import CrmClasificacion
 from app.models.empresa import Empresa
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.rrhh_motivo_baja import RRHHMotivoBaja
@@ -73,6 +74,8 @@ _TABLES = [
     WhatsappChatEtiqueta.__table__,
     Auditoria.__table__,
     AnuraLlamada.__table__,
+    # The inbox "sin responder" skips chats closed with Contactado por mail / Listo (CRM marks).
+    CrmClasificacion.__table__,
 ]
 AHORA = datetime.now(UTC).replace(microsecond=0)
 H = timedelta(hours=1)
@@ -444,12 +447,15 @@ def test_no_mcp_tool_or_mcp_read_exposes_the_whatsapp_endpoints():
 _LECTORES = {
     "app/models/__init__.py",
     "app/models/whatsapp.py",
+    "app/models/crm_oportunidades.py",  # CRM opportunities: a foreign key to the origin chat, reads no chat data
     "app/models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
     # a user's folders and flags: foreign keys to the chat, they read no chat data (the inbox filters through `visible`)
     "app/models/whatsapp_carpetas.py",
     "app/services/whatsapp_carpetas.py",
     "app/services/anura/contacto_cliente.py",
     # CRM daily activity: familiar and internal chats excluded, reads only a message's time and side
+    "app/routers/whatsapp_bandeja.py",  # the inbox's cierre: reads the chat only after chat_legible (familiar out)
+    "app/services/crm_clasificaciones.py",  # the shared cierre mark: the chat's last message times, after that check
     "app/services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "app/services/crm_whatsapp_conversaciones.py",
     "app/services/whatsapp_accesos.py",

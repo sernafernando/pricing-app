@@ -11,8 +11,20 @@ export const CLASES = [
   { tipo: 'incidente', label: 'Incidente', contador: 'incidentes' },
 ].map((clase, i) => ({ ...clase, tecla: String(i + 1) }));
 
-/** An unanswered chat that did not need an answer (owner L5); key 0. */
+/** An unanswered chat that did not need an answer (owner L5): "Listo (no requiere respuesta)", key 0. */
 export const NO_CORRESPONDIA = 'no_correspondia';
+/** An unanswered chat the seller answered by mail instead (owner 2026-12-11), key 9. */
+export const CONTACTADO_MAIL = 'contactado_mail';
+
+/**
+ * The marks that close an unanswered chat without a WhatsApp reply, shared with the WhatsApp inbox: keys 9 and 0,
+ * next to the five classes. The team view counts each one apart.
+ */
+export const CIERRES = [
+  { tipo: CONTACTADO_MAIL, tecla: '9', label: 'Contactado por mail' },
+  { tipo: NO_CORRESPONDIA, tecla: '0', label: 'Listo (no requiere respuesta)' },
+];
+export const esCierre = (tipo) => CIERRES.some((c) => c.tipo === tipo);
 
 /** Today's Buenos Aires day as `YYYY-MM-DD` (en-CA formats it that way). */
 export const hoy = (ahora = new Date()) =>
@@ -29,7 +41,8 @@ export const hora = (iso) =>
   iso ? new Intl.DateTimeFormat('es-AR', { timeZone: BUSINESS_TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : '';
 
 /** A chat the customer wrote and nobody answered nor marked: it goes first and waits for a reply or the 0 key. */
-export const sinResponder = (item) => item.origen === 'whatsapp' && item.requiere_respuesta && !item.respondida;
+export const sinResponder = (item) =>
+  item.origen === 'whatsapp' && item.requiere_respuesta && !item.respondida && !esCierre(item.tipo);
 
 /** The unanswered chats first; the rest keeps the API order (calls oldest first, then conversations). */
 export const ordenar = (items) => [...items.filter(sinResponder), ...items.filter((i) => !sinResponder(i))];

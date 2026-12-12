@@ -94,7 +94,7 @@ describe('CrmMiDia', () => {
     await screen.findByText('Cliente Inventado');
     expect(filas()[0]).toHaveTextContent('Cliente Inventado');
     expect(filas()[0]).toHaveTextContent('Sin responder');
-    expect(within(filas()[0]).getByRole('button', { name: /No correspondía responder/ })).toBeInTheDocument();
+    expect(within(filas()[0]).getByRole('button', { name: /Listo \(no requiere respuesta\)/ })).toBeInTheDocument();
     expect(within(filas()[0]).queryByRole('button', { name: /Cotización/ })).not.toBeInTheDocument();
     const noAtendida = filas().find((f) => f.textContent.includes('No atendida'));
     expect(within(noAtendida).queryByRole('button')).not.toBeInTheDocument();
@@ -121,6 +121,28 @@ describe('CrmMiDia', () => {
     await user.click(screen.getByText('Cliente Inventado'));
     await user.keyboard('0');
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/whatsapp/88', { tipo: 'no_correspondia' }));
+  });
+
+  it('marks an unanswered chat as contacted by mail with the 9 key', async () => {
+    const user = userEvent.setup();
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    expect(within(filas()[0]).getByRole('button', { name: /Contactado por mail/ })).toBeInTheDocument();
+    await user.click(screen.getByText('Cliente Inventado'));
+    await user.keyboard('9');
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/whatsapp/88', { tipo: 'contactado_mail' }));
+  });
+
+  it('shows a closed chat with its mark, not as Sin responder, and pressing it again undoes it', async () => {
+    const user = userEvent.setup();
+    items = [{ ...sinResponder, tipo: 'contactado_mail', pendiente: false }];
+    render(<CrmMiDia />);
+    await screen.findByText('Cliente Inventado');
+    expect(filas()[0]).not.toHaveTextContent('Sin responder');
+    const marcado = within(filas()[0]).getByRole('button', { name: /Contactado por mail/ });
+    expect(marcado).toHaveAttribute('aria-pressed', 'true');
+    await user.click(marcado);
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/whatsapp/88', { tipo: null }));
   });
 
   it('moves with the arrows and clears a class with Supr', async () => {
