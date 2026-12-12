@@ -44,6 +44,16 @@
   color: var(--cf-text-tertiary);
 }
 
+.enlace {
+  color: var(--cf-accent-blue);
+  text-decoration: none;
+}
+
+.enlace:hover,
+.enlace:focus-visible {
+  text-decoration: underline;
+}
+
 .error {
   margin: 0;
   font-size: 13px;

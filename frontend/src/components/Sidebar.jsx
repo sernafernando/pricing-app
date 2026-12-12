@@ -215,6 +215,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'WhatsApp', path: '/whatsapp', permiso: 'whatsapp.ver', badge: 'Nuevo' },
         { label: 'Actividad del equipo', path: '/crm/equipo', permiso: 'crm.ver_equipo', badge: 'Nuevo' },
         { label: 'Oportunidades', path: '/crm/oportunidades', permiso: 'crm.oportunidades', badge: 'Nuevo' },
+        { label: 'Métricas del pipeline', path: '/crm/pipeline/metricas', permiso: 'crm.oportunidades', badge: 'Nuevo' },
         { label: 'Etapas del pipeline', path: '/crm/etapas', permiso: 'crm.configurar_etapas', badge: 'Nuevo' },
         { label: 'Números para vincular', path: '/whatsapp/numeros', permiso: 'whatsapp.vincular,whatsapp.config', multiple: true, badge: 'Nuevo' },
       ],

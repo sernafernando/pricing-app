@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { DndContext, KeyboardSensor, PointerSensor, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { Plus } from 'lucide-react';
 import api from '../services/api';
@@ -173,7 +173,12 @@ export default function CrmOportunidades() {
       <header className={styles.encabezado}>
         <div>
           <h1>Oportunidades</h1>
-          <p className={styles.nota}>Arrastrá una tarjeta a otra etapa. La probabilidad se cambia en la tarjeta.</p>
+          <p className={styles.nota}>
+            Arrastrá una tarjeta a otra etapa. La probabilidad se cambia en la tarjeta.{' '}
+            <Link className={styles.enlace} to="/crm/pipeline/metricas">
+              Ver métricas
+            </Link>
+          </p>
         </div>
         <div className={styles.acciones}>
           {equipo && (

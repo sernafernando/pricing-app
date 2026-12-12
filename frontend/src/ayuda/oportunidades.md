@@ -18,6 +18,7 @@ Es el pipeline de ventas que antes se llevaba en la planilla CRM_PIPELINE. Cada 
 - **Abrir una oportunidad:** tocá su nombre. Ahí editás todos los datos (se guarda solo lo que cambiaste), ves el **historial** de cambios y el **último contacto** con el cliente (llamada o WhatsApp) y cuántos días pasaron.
 - Una próxima acción con la fecha pasada aparece en rojo como **vencida**.
 - Una etapa desactivada solo aparece mientras tenga oportunidades, y no se puede mover nada a ella.
+- **Ver métricas** abre la tasa de cierre y el embudo por vendedor y mes (CRM → Métricas del pipeline).
 
 ## Ponderado por vendedor
 

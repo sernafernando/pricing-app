@@ -27,6 +27,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 14f | Actividad del equipo | `actividad-equipo.md` | `/crm/equipo` | CRM → Actividad del equipo | Ver la actividad diaria del equipo (crm.ver_equipo) |
 | 14g | Números para vincular | `numeros-para-vincular.md` | `/whatsapp/numeros` | CRM → Números para vincular | Vincular chats de WhatsApp a clientes (whatsapp.vincular) o configurar números internos (whatsapp.config) |
 | 14g2 | Oportunidades | `oportunidades.md` | `/crm/oportunidades` | CRM → Oportunidades | Cargar y ver tus oportunidades (crm.oportunidades); las de todos: crm.ver_equipo |
+| 14g2b | Métricas del pipeline | `metricas-del-pipeline.md` | `/crm/pipeline/metricas` | CRM → Métricas del pipeline | Ver tu tasa de cierre y embudo (crm.oportunidades); los de todos: crm.ver_equipo |
 | 14g3 | Etapas del pipeline | `etapas-del-pipeline.md` | `/crm/etapas` | CRM → Etapas del pipeline | Configurar las etapas del pipeline (crm.configurar_etapas) |
 | 14h | Calendario | `calendario.md` | `/calendario` | Organización → Calendario | Sin permiso especial para ver los cumpleaños; tus eventos de Odoo piden Calendario y tareas de Odoo (odoo.calendario_tareas) |
 | 14i | Tareas | `tareas.md` | `/tareas` | Organización → Tareas | Calendario y tareas de Odoo (odoo.calendario_tareas) |
