@@ -27,6 +27,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 14f | Actividad del equipo | `actividad-equipo.md` | `/crm/equipo` | CRM → Actividad del equipo | Ver la actividad diaria del equipo (crm.ver_equipo) |
 | 14g | Números para vincular | `numeros-para-vincular.md` | `/whatsapp/numeros` | CRM → Números para vincular | Vincular chats de WhatsApp a clientes (whatsapp.vincular) o configurar números internos (whatsapp.config) |
 | 14h | Calendario | `calendario.md` | `/calendario` | Organización → Calendario | Sin permiso especial para ver los cumpleaños; tus eventos de Odoo piden Calendario y tareas de Odoo (odoo.calendario_tareas) |
+| 14i | Tareas | `tareas.md` | `/tareas` | Organización → Tareas | Calendario y tareas de Odoo (odoo.calendario_tareas) |
 | 15 | Traza | `traza.md` | `/traza` | Consultas → Traza | Acceso a Traza |
 | 16 | Seguimiento Envíos | `seguimiento-envios.md` | `/seguimiento-envios` | Consultas → Seguimiento Envíos | Acceso a Seguimiento Envíos |
 | 17b | Mis pendientes | `mis-pendientes.md` | `/inicio` | Consultas → Mis pendientes | Sin permiso especial; cada parte pide el permiso de su pantalla |

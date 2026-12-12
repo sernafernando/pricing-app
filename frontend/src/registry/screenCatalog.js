@@ -50,6 +50,7 @@ export const SCREENS = [
   { path: '/whatsapp', label: 'WhatsApp', section: 'CRM', permisos: ['whatsapp.ver'], scope: 'permiso' },
   { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'CRM', permisos: ['whatsapp.vincular', 'whatsapp.config'], scope: 'permiso' },
   { path: '/calendario', label: 'Calendario', section: 'Organización', permisos: [], scope: 'public' },
+  { path: '/tareas', label: 'Tareas', section: 'Organización', permisos: ['odoo.calendario_tareas'], scope: 'permiso' },
   { path: '/whatsapp/estado', label: 'Estado de WhatsApp', section: 'Gestión', permisos: ['whatsapp.config'], scope: 'permiso' },
   { path: '/crm/mi-dia', label: 'Mi día', section: 'CRM', permisos: ['crm.cargar_actividad'], scope: 'permiso' },
   { path: '/crm/equipo', label: 'Actividad del equipo', section: 'CRM', permisos: ['crm.ver_equipo'], scope: 'permiso' },

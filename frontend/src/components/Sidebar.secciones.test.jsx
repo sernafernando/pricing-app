@@ -59,7 +59,7 @@ describe('Sidebar sections', () => {
 
   it('Organización holds the calendar; Estado de WhatsApp closes Gestión', async () => {
     const secciones = await menu();
-    expect(secciones['Organización']).toEqual(['Calendario']);
+    expect(secciones['Organización']).toEqual(['Calendario', 'Tareas']);
     expect(secciones['Gestión'].at(-1)).toBe('Estado de WhatsApp');
   });
 
