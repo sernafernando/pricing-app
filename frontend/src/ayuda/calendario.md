@@ -1,7 +1,7 @@
 # Calendario
 
-Área: Operaciones
-Ruta: Operaciones → Calendario
+Área: Organización
+Ruta: Organización → Calendario
 Permiso: Cualquier usuario con sesión iniciada ve los cumpleaños. Para ver y crear tus propios eventos, pedile a un administrador el permiso Calendario y tareas de Odoo; además, tu usuario tiene que tener su clave de Odoo cargada.
 
 ## Para qué sirve
@@ -40,6 +40,17 @@ Los cumpleaños de todos aparecen como eventos de todo el día, por ejemplo **Cu
 ## Ver al equipo
 
 Si tenés el permiso para ver al equipo en Odoo (odoo.ver_equipo), aparece el botón **Equipo**. Tildá a las personas que quieras ver y sus eventos se suman a los tuyos. El botón muestra cuántas elegiste, por ejemplo **Equipo (2)**.
+
+## El ícono de la barra de arriba
+
+Al lado de la campana hay un ícono de calendario:
+
+- El número dice cuántos eventos tenés hoy (los que organizás y a los que te invitaron).
+- Un punto rojo avisa que alguien te invitó a un evento nuevo desde la última vez que abriste el ícono.
+- Al hacer clic ves **Hoy** e **Invitaciones nuevas**. Un clic en un evento lo abre en esta pantalla, y **Abrir el calendario** te trae acá.
+- Al abrirlo, las invitaciones dejan de contar como nuevas.
+- Se actualiza solo cada pocos minutos. Si Odoo no responde, el ícono queda sin número y no muestra errores.
+- En el teléfono no aparece, porque en la barra no hay lugar. Entrá por el menú: **Organización → Calendario**.
 
 ## Si algo falla
 

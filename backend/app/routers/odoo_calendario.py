@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
@@ -35,6 +35,7 @@ from app.schemas.odoo_calendario import (
     EventoCalendarioOut,
     PersonaCalendario,
     RespuestaEvento,
+    ResumenCalendarioOut,
 )
 from app.services.odoo import calendario as servicio
 from app.services.odoo import cumpleanos
@@ -165,6 +166,35 @@ def listar_personas(
     return [
         PersonaCalendario(usuario_id=uid, nombre=nombre) for uid, nombre in personas_invitables(db, current_user.id)
     ]
+
+
+def _ahora() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@router.get("/resumen", response_model=ResumenCalendarioOut)
+def resumen(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+    cliente: OdooCliente = Depends(get_odoo_cliente),
+) -> ResumenCalendarioOut:
+    """The top bar's calendar icon (owner: "un ícono de calendario que anuncie ahí los eventos nuevos y cuantos
+    eventos tenés para el día"): the person's own events of today (Buenos Aires; organizer or attendee) and the
+    invitations from someone else received since the panel was last opened (`POST /resumen/visto`; never opened ->
+    since the key was issued). Read with the person's own key and reused for 60 s; Odoo errors answer like the rest
+    of the calendar (the icon then shows no badge)."""
+    with _errores_odoo():
+        return servicio.resumen_calendario(db, cliente, current_user.id, _ahora())
+
+
+@router.post("/resumen/visto", status_code=status.HTTP_204_NO_CONTENT)
+def marcar_resumen_visto(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permiso(PERMISO_USAR)),
+) -> Response:
+    """The person opened the icon's panel: invitations received until now stop counting as new. No Odoo call."""
+    servicio.marcar_visto(db, current_user.id, _ahora())
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/eventos", response_model=List[EventoCalendarioOut])

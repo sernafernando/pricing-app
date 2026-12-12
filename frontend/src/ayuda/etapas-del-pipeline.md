@@ -1,7 +1,7 @@
 # Etapas del pipeline
 
 Área: Operaciones
-Ruta: Operaciones → Etapas del pipeline
+Ruta: CRM → Etapas del pipeline
 Permiso: Configurar las etapas del pipeline (crm.configurar_etapas).
 
 ## Para qué sirve

@@ -1,7 +1,7 @@
 # Oportunidades
 
 Área: Operaciones
-Ruta: Operaciones → Oportunidades
+Ruta: CRM → Oportunidades
 Permiso: Cargar y ver tus oportunidades (crm.oportunidades). Para ver y editar las de todos los vendedores: Ver el equipo (crm.ver_equipo).
 
 ## Para qué sirve

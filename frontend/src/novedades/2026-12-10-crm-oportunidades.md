@@ -1,10 +1,10 @@
 # Oportunidades: el pipeline de ventas en Pricing
 
-Área: Operaciones
+Área: CRM
 
 ## Resumen ejecutivo
 
-La planilla CRM_PIPELINE pasa a **Operaciones → Oportunidades**: un tablero con una columna por etapa, donde cada oportunidad se arrastra de etapa, la probabilidad se cambia en la tarjeta y arriba se ve el monto ponderado de cada vendedor. Las etapas se configuran en **Operaciones → Etapas del pipeline**.
+La planilla CRM_PIPELINE pasa a **CRM → Oportunidades**: un tablero con una columna por etapa, donde cada oportunidad se arrastra de etapa, la probabilidad se cambia en la tarjeta y arriba se ve el monto ponderado de cada vendedor. Las etapas se configuran en **CRM → Etapas del pipeline**.
 
 ## Cómo se usa
 
