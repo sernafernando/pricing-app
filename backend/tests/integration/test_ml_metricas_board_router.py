@@ -1251,6 +1251,9 @@ SORT_FIELDS = {
     "ageing": lambda r: r["ageing_days"],
     "title": lambda r: r["title"].lower(),
     "stock": lambda r: r["stock"],
+    # ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes, and the markup with them.
+    "total_gauss_cupones": lambda r: (r["cupones"] or {}).get("total_gauss"),
+    "markup_cupones": lambda r: (r["cupones"] or {}).get("markup_pct"),
 }
 
 

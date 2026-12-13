@@ -238,6 +238,28 @@ def sell_in_out_of(x: Union[board.Row, board.Kpis]) -> Optional[SellInOutFigures
     )
 
 
+class CuponesFigures(BaseModel):
+    """The coupon campaigns' figures of a board row or of the KPI strip (ml-coupon-campaigns S4, S5b, see
+    `board.ConCupones`): what their aportes add (`cupon_aportes`, income), "Ganancia con cupones" (`total_gauss` =
+    Total Gauss + aportes; Total Gauss already has the seller-funded coupon taken off) and "Markup con cupones"
+    (`markup_pct`, null without a cost)."""
+
+    cupon_aportes: float
+    total_gauss: float
+    markup_pct: Optional[float] = None
+
+
+def cupones_of(x: Union[board.Row, board.Kpis]) -> Optional[CuponesFigures]:
+    """The coupon figures of a row or the strip; None with `sell_in_out` OFF."""
+    if x.cupon_aportes is None:
+        return None
+    return CuponesFigures(
+        cupon_aportes=round_money(x.cupon_aportes),
+        total_gauss=round_money(x.total_gauss_cupones),
+        markup_pct=round_pp(x.markup_cupones),
+    )
+
+
 class BoardKpisWithAds(BoardKpis):
     """The Métricas board's strip: the shared one plus the ads block (null with the toggle OFF), Total TP (null
     with "Costos TP" OFF) and sell out (null without the profit view). Publicaciones keeps `BoardKpis`,
@@ -246,6 +268,8 @@ class BoardKpisWithAds(BoardKpis):
     ads: Optional[KpiAds] = None
     total_tp: Optional[KpiTp] = None
     sell_in_out: Optional[SellInOutFigures] = None
+    # Coupon campaigns (ml-coupon-campaigns S5b): null without the profit view.
+    cupones: Optional[CuponesFigures] = None
     # Always present: packs or lone orders with a sale (`board.Board._operations`), Facturado per operation and
     # units per operation, whose values (and deltas) are null, never 0, when there is nothing to divide by.
     operations: KpiUnits
@@ -464,10 +488,12 @@ def build_board_kpis(k: board.Kpis, can_see_margin: bool) -> BoardKpisWithAds:
         else None
     )
     sell = sell_in_out_of(k) if can_see_margin else None
+    cupones = cupones_of(k) if can_see_margin else None
     return BoardKpisWithAds(
         **build_kpis(k, can_see_margin).model_dump(),
         ads=ads,
         total_tp=tp,
         sell_in_out=sell,
+        cupones=cupones,
         **_operations_kpis(k),
     )
