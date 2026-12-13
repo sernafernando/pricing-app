@@ -27,7 +27,7 @@ down_revision: Union[str, None] = "20270128_odoo_calendario_visto"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-PERMISO = "preparacion.etiquetas_ml"
+CODIGO = "preparacion.etiquetas_ml"
 PERMISO_ORIGEN = "envios_flex.ver"
 
 
@@ -72,7 +72,7 @@ def upgrade() -> None:
             ON CONFLICT (codigo) DO NOTHING
             """
         ),
-        {"codigo": PERMISO},
+        {"codigo": CODIGO},
     )
     conn.execute(
         sa.text(
@@ -86,7 +86,7 @@ def upgrade() -> None:
             ON CONFLICT DO NOTHING
             """
         ),
-        {"codigo": PERMISO, "origen": PERMISO_ORIGEN},
+        {"codigo": CODIGO, "origen": PERMISO_ORIGEN},
     )
     conn.execute(
         sa.text(
@@ -104,12 +104,12 @@ def upgrade() -> None:
               )
             """
         ),
-        {"codigo": PERMISO, "origen": PERMISO_ORIGEN},
+        {"codigo": CODIGO, "origen": PERMISO_ORIGEN},
     )
 
 
 def downgrade() -> None:
     conn = op.get_bind()
-    conn.execute(sa.text("DELETE FROM permisos WHERE codigo = :codigo"), {"codigo": PERMISO})
+    conn.execute(sa.text("DELETE FROM permisos WHERE codigo = :codigo"), {"codigo": CODIGO})
     op.drop_table("preparacion_etiquetas_config_historial")
     op.drop_table("preparacion_etiquetas_config")
