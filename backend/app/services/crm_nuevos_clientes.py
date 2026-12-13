@@ -23,7 +23,7 @@ from sqlalchemy import and_, func, not_, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.models.commercial_transaction import CommercialTransaction
-from app.models.crm_clasificacion import NO_CORRESPONDIA, CrmClasificacion
+from app.models.crm_clasificacion import CIERRES, CrmClasificacion
 from app.models.usuario import Usuario
 from app.models.venta_fuera_pdf import VentaFueraOperacion
 from app.models.whatsapp import WhatsappChat, WhatsappPhone
@@ -120,7 +120,7 @@ def primeras_compras(db: Session, desde: date, hasta: date) -> list[PrimeraCompr
         .outerjoin(WhatsappPhone, WhatsappPhone.id == WhatsappChat.phone_id)
         .where(
             CrmClasificacion.cust_id.in_(sorted(cust_ids.values())),
-            CrmClasificacion.tipo != NO_CORRESPONDIA,
+            CrmClasificacion.tipo.notin_(CIERRES),
             CrmClasificacion.fecha <= hasta,
             # A chat now familiar is nobody's item any more (same invariant as the day's counters): its class neither
             # opens nor follows up a prospecto.

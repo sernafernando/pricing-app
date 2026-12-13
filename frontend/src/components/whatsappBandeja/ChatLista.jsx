@@ -1,6 +1,6 @@
 import { Building2, Clock, FileText, Image, Link2, MapPin, Search, User, UserCheck, Volume2 } from 'lucide-react';
 import { EtiquetaChip } from './Carpetas';
-import { ESTADOS, FUENTES, cuando, espera, iniciales, nombreMedia, telefono, titulo } from './formato';
+import { CIERRES, ESTADOS, FUENTES, cuando, espera, iniciales, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const FILTROS = [
@@ -54,6 +54,11 @@ function Fila({ chat, elegido, onElegir, ahora, conLinea, etiqueta, onEtiqueta }
             <span className={`${styles.chip} ${styles[`tono_${estado.tono}`]}`}>
               {chat.volvio_a_escribir ? 'Volvió a escribir' : estado.texto}
             </span>
+            {chat.cierre && (
+              <span className={`${styles.chip} ${styles.tono_neutro}`} title="Cerrado sin responder por WhatsApp">
+                {CIERRES[chat.cierre]}
+              </span>
+            )}
             {chat.sin_responder_desde && (
               <span className={`${styles.chip} ${styles.tono_peligro}`} title="Esperando respuesta">
                 {espera(chat.sin_responder_desde, ahora)}

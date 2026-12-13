@@ -5,6 +5,7 @@ import useIsPhone from '../../hooks/useIsPhone';
 import ClientePanel from './ClientePanel';
 import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
+import CierreChat from './CierreChat';
 import PasarAMiWhatsapp, { BannerDerivacion } from './Derivar';
 import OrganizarChat from './OrganizarChat';
 import Redactor from './Redactor';
@@ -216,6 +217,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
                     </span>
                   </div>
                 </div>
+                {detalle.puede_responder && <CierreChat chat={chat} onCambio={recargar} />}
                 <PasarAMiWhatsapp
                   chatId={chatId}
                   linea={chat.linea}

@@ -432,6 +432,50 @@ class TestSinResponder:
         assert (r.json()["tipo"], r.json()["pendiente"]) == (None, True)
         assert db.query(CrmClasificacion).count() == 0
 
+    def test_contactado_por_mail_closes_it_and_the_team_counts_it_apart(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        """Owner: "Contactado por mail" leaves "sin responder" but is counted ("respondidas por mail"), never hidden."""
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        otro = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.extend([chat, otro])
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, "contactado_mail")
+        assert r.status_code == 200, r.text
+        assert (r.json()["tipo"], r.json()["pendiente"], r.json()["marcado_por"]) == (
+            "contactado_mail",
+            False,
+            active_user.id,
+        )
+        _clasificar_chat(client, auth_headers, "2026-12-08", otro.whatsapp_chat_id, "no_correspondia")
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["sin_responder"], dia["requerian_respuesta"], dia["respondidas"]) == (0, 1, 0)
+        assert (dia["respondidas_mail"], dia["cerradas_sin_respuesta"], dia["sin_clasificar"]) == (1, 1, 0)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, None)  # Deshacer
+        assert (r.json()["tipo"], r.json()["pendiente"]) == (None, True)
+        assert client.get(DIA.format("2026-12-08"), headers=auth_headers).json()["sin_responder"] == 1
+
+    def test_a_mark_set_from_the_whatsapp_inbox_closes_it_in_mi_dia(
+        self, client, db, auth_headers, admin_user, active_user, cargar, chats
+    ):
+        """One shared state: whoever closed it in the inbox, the chat's seller sees it closed, with who and when."""
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        db.add(
+            CrmClasificacion(
+                usuario_id=admin_user.id,
+                fecha=date(2026, 12, 8),
+                origen="whatsapp",
+                whatsapp_chat_id=chat.whatsapp_chat_id,
+                tipo="contactado_mail",
+                clasificado_por=admin_user.id,
+            )
+        )
+        db.flush()
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["tipo"], item["pendiente"], item["marcado_por"]) == ("contactado_mail", False, admin_user.id)
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["sin_responder"], dia["respondidas_mail"]) == (0, 1)
+
     def test_clearing_an_unmarked_unanswered_chat_keeps_it_pending(
         self, client, db, auth_headers, active_user, cargar, chats
     ):
@@ -450,7 +494,7 @@ class TestSinResponder:
             _conversacion(db, active_user.id, **SOLO_VENDEDOR),
         )
         chats.extend([respondida, solo_vendedor])
-        mensaje = "Solo un chat sin responder se marca como que no correspondía responder"
+        mensaje = "Solo un chat sin responder se cierra"
         r = client.put(
             CLASIFICAR.format("2026-12-08", "llamada", llamada.id),
             json={"tipo": "no_correspondia"},
