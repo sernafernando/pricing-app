@@ -26,6 +26,7 @@ from app.services.ml_coupon_campaigns.attribution import attribute
 from app.services.ml_coupon_campaigns.report import _bounds, _life, _lines, _net, _rule, current_picks
 
 LineAportes = dict[tuple[int, str], Decimal]
+LINE_PRECISION = Decimal("0.000001")  # the board reads each line's aporte with 6 decimals
 
 
 def line_aportes(db: Session, desde: date, hasta: date) -> LineAportes:
@@ -78,7 +79,14 @@ def _spread(db: Session, desde: date, hasta: date, numbers: set[int]) -> LineApo
 
     out: LineAportes = {}
     for number, shares in nets.items():
+        # Cut to the board's 6 decimals; the last line takes the remainder, so the lines sum exactly to the aporte.
         total = sum((net for _, net in shares), Decimal("0"))
-        for key, net in shares:
-            out[key] = out.get(key, Decimal("0")) + aportes[number] * net / total
+        given = Decimal("0")
+        for index, (key, net) in enumerate(shares):
+            if index == len(shares) - 1:
+                share = aportes[number] - given
+            else:
+                share = (aportes[number] * net / total).quantize(LINE_PRECISION)
+                given += share
+            out[key] = out.get(key, Decimal("0")) + share
     return out

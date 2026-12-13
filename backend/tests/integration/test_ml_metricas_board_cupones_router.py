@@ -220,3 +220,54 @@ def test_tplink_solo_never_gets_them(client, admin_auth_headers, db, rol_admin, 
     assert not {"Ganancia con cupones", "Markup con cupones %"} & set(header)
     for sort in ("total_gauss_cupones", "markup_cupones"):
         assert client.get(URL, params={"sort": sort}, headers=admin_auth_headers).status_code == 422
+
+
+def _real_sale(db, product, mla, *, coupon_fee: str) -> int:
+    """A sale whose Total Gauss comes from the real order-metrics path (`recompute_order_metrics`): one unit at 200,
+    ML's 30 fee and, when given, the seller-funded `coupon_fee` charge, as ML sends them (charge names and types as in
+    `tests/fixtures/ml_charges/coupon_fee_capture_20261014.json`)."""
+    from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
+    from app.services.order_metrics.store import recompute_order_metrics
+
+    order_id = _sale(db, product, mla, "0", "100", coupon=coupon_fee if Decimal(coupon_fee) > 0 else None)
+    payment = db.query(MlPaymentOps).filter(MlPaymentOps.order_id == order_id).one()
+    fee, coupon = Decimal("30"), Decimal(coupon_fee)
+    payment.transaction_amount = payment.total_paid_amount = Decimal("200")
+    payment.net_received_amount = Decimal("200") - fee - coupon
+    charges = [("meli_percentage_fee", "fee", fee)] + ([("coupon_fee", "coupon", coupon)] if coupon > 0 else [])
+    for name, kind, amount in charges:
+        db.add(
+            MlPaymentCharge(payment_id=payment.payment_id, name=name, type=kind, amount=amount, refunded=Decimal("0"))
+        )
+    db.flush()
+    recompute_order_metrics(db, [order_id])
+    db.flush()
+    return order_id
+
+
+class TestThroughTheRealOrderMetricsPath:
+    """verify-2645: with a real `coupon_fee` of 20, Total Gauss is already net of it (subtracted once) and Ganancia
+    con cupones is that Total Gauss plus the coupon aporte."""
+
+    @pytest.fixture(autouse=True)
+    def _sales(self, db, rol_admin, cupones):
+        _grant(db, rol_admin, "ml_metricas.ver", "ml_metricas.ver_ganancia")
+        _producto(db, 13, "Router con cupón", "TP-Link")
+        _producto(db, 14, "Router sin cupón", "TP-Link")
+        db.flush()
+        _pub(db, 3, "MLA3", 13, 57997)
+        _pub(db, 4, "MLA4", 14, 57997)
+        _real_sale(db, 13, "MLA3", coupon_fee="20")
+        _real_sale(db, 14, "MLA4", coupon_fee="0")
+        db.commit()
+
+    def test_the_coupon_is_subtracted_once_and_the_aporte_added(self, client, admin_auth_headers) -> None:
+        rows = _by_key(_get(client, admin_auth_headers))
+        with_coupon, without = rows["13"], rows["14"]
+
+        assert with_coupon["total_gauss"] is not None and without["total_gauss"] is not None
+        assert with_coupon["total_gauss"] == pytest.approx(without["total_gauss"] - 20)
+        cupones = with_coupon["cupones"]
+        assert cupones["cupon_aportes"] == pytest.approx(10.0)  # half of its 20 coupon (the 50 % contribution)
+        assert cupones["total_gauss"] == pytest.approx(with_coupon["total_gauss"] + cupones["cupon_aportes"])
+        assert without["cupones"]["total_gauss"] == pytest.approx(without["total_gauss"])

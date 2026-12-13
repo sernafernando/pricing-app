@@ -51,3 +51,18 @@ def test_a_range_outside_the_contribution_takes_nothing(db) -> None:
     _aporte(db, 1996251, "percentage", "10")
 
     assert line_aportes(db, date(2026, 11, 1), date(2026, 11, 30)) == {}
+
+
+def test_three_equal_lines_sum_exactly_to_the_aporte(db) -> None:
+    """verify-2645: each line is cut to 6 decimals (the board's figure) and the remainder goes to the last line, so
+    100 over 3 equal lines sums to 100.00, not 99.999999."""
+    seed(db)
+    sale(db, 6, "100000", "15000")  # NEW FOLL, the same coupon as orders 1 and 2
+    db.commit()
+    _aporte(db, 1996251, "fixed_amount", "100", settlement="full")
+
+    got = line_aportes(db, DESDE, HASTA)
+
+    assert len(got) == 3
+    assert all(value == value.quantize(Decimal("0.000001")) for value in got.values())
+    assert sum(got.values()) == Decimal("100.00")
