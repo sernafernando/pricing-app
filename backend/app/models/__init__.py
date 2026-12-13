@@ -337,6 +337,9 @@ from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.crm_actividad import CrmActividadDiaria
 from app.models.crm_clasificacion import CrmClasificacion
 
+# CRM pipeline: stages, opportunities and their history (crm-d4 D4b); registered for the same reason.
+from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad, CrmOportunidadHistorial
+
 __all__ = [
     "ProductoERP",
     "ProductoPricing",
@@ -674,6 +677,9 @@ __all__ = [
     "AnuraCredencial",
     "AnuraLlamada",
     "AnuraSyncEstado",
+    "CrmEtapa",
+    "CrmOportunidad",
+    "CrmOportunidadHistorial",
     "CrmActividadDiaria",
     "CrmClasificacion",
     "OdooCredencial",
