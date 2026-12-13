@@ -1,7 +1,7 @@
 # Números para vincular
 
-Área: Operaciones
-Ruta: Operaciones → Números para vincular
+Área: CRM
+Ruta: CRM → Números para vincular
 Permiso: Vincular chats de WhatsApp a clientes (whatsapp.vincular). Para editar la lista de números internos: Configurar números internos de WhatsApp (whatsapp.config); con este permiso solo, se ven únicamente las pestañas **Internos** y **Líneas**.
 
 ## Para qué sirve
