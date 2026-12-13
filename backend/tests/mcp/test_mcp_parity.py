@@ -101,7 +101,9 @@ def test_tool_returns_every_response_field(spec, monkeypatch):
     monkeypatch.setattr(loopback, "send_request", fake_send)
     built = tools.build_tool(OPENAPI, spec)
     result = asyncio.run(tools.run_tool(built, _sample_arguments(built), "someone", can_see_costs=True))
-    assert set(result) >= fields
+    dropped = set(spec.drop_keys)  # removed on purpose (e.g. a WhatsApp chat id): absent, the rest kept
+    assert set(result) >= fields - dropped
+    assert not dropped & set(result)
 
 
 def test_publicaciones_ml_exposes_the_pm_filter():
