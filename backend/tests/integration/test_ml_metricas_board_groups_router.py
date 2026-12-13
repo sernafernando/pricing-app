@@ -447,8 +447,9 @@ class TestGroupedStatementBudget:
                 _get(client, admin_auth_headers, NODES, path=_path(*path), **GROUP)
             counts.append(len(counter.statements))
 
-        # 15: the profit view also looks up the live coupon contributions once (`line_aportes`, ml-coupon-campaigns).
-        assert max(counts) <= 15, counts
+        # 17: the profit view also looks up the live coupon contributions once, in a savepoint (`line_aportes`,
+        # ml-coupon-campaigns: SAVEPOINT, the lookup, RELEASE).
+        assert max(counts) <= 17, counts
 
     def test_the_grouped_export_is_a_fixed_number_of_statements_per_page(
         self, client, admin_auth_headers, board_data, query_counter, monkeypatch
@@ -461,8 +462,8 @@ class TestGroupedStatementBudget:
             counts.append(len(counter.statements))
 
         # One statement set for the keys and one per page: 4 leaves, 4 pages vs 1. A page's set includes the one
-        # lookup of the live coupon contributions (`line_aportes`, ml-coupon-campaigns).
-        assert counts[0] - counts[1] <= 3 * 9, counts
+        # lookup of the live coupon contributions in its savepoint (`line_aportes`, ml-coupon-campaigns: 3 statements).
+        assert counts[0] - counts[1] <= 3 * 11, counts
 
 
 class TestGroupedViewReview:

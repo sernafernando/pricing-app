@@ -1941,8 +1941,11 @@ def _csv_line(
                 _csv_money(figures.total_gauss),
                 _csv_money(figures.markup_pct),
             ]
-            cupones = cupones_of(row)
-            line += [_csv_money(cupones.total_gauss), _csv_money(cupones.markup_pct)]
+            cupones = cupones_of(row)  # None when the board read no coupon figure
+            line += [
+                _csv_money(cupones.total_gauss if cupones else None),
+                _csv_money(cupones.markup_pct if cupones else None),
+            ]
     line += [
         row.last_sale_at.isoformat() if row.last_sale_at else "",
         row.ageing_days if row.ageing_days is not None else "",

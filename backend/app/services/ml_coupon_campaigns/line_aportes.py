@@ -31,19 +31,18 @@ LINE_PRECISION = Decimal("0.000001")  # the board reads each line's aporte with 
 
 def line_aportes(db: Session, desde: date, hasta: date) -> LineAportes:
     """The coupon aportes of each sold line of `[desde, hasta]` (Buenos Aires days), keyed by `(order_id, item_id)`.
-    Lines that take nothing are absent. One cheap statement when no live coupon contribution touches the range."""
+    Lines that take nothing are absent. Every read runs in a savepoint (a fixed three statements when no live coupon
+    contribution touches the range): a failure rolls back to it and raises, and the caller's transaction stays
+    usable."""
     C = MlAdsCampaignContribution
-    numbers = {
-        int(n)
-        for (n,) in db.query(C.campaign_id)
-        .filter(C.channel == COUPON, CONTRIBUTION_LIVE, C.date_from <= hasta, C.date_to >= desde)
-        .distinct()
-    }
-    if not numbers:
-        return {}
-    # The bounded reads run in a savepoint: a failure rolls back to it and raises, and the board stays usable.
     with db.begin_nested():
-        return _spread(db, desde, hasta, numbers)
+        numbers = {
+            int(n)
+            for (n,) in db.query(C.campaign_id)
+            .filter(C.channel == COUPON, CONTRIBUTION_LIVE, C.date_from <= hasta, C.date_to >= desde)
+            .distinct()
+        }
+        return _spread(db, desde, hasta, numbers) if numbers else {}
 
 
 def _spread(db: Session, desde: date, hasta: date, numbers: set[int]) -> LineAportes:
