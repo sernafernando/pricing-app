@@ -6,6 +6,8 @@ import { COVERAGE_HINT, ROTATION_HINT } from '../publicacionesMl/auditoria/rotat
 
 /** The rotation columns start hidden (metricas-rotacion L1): each shown one costs a read of their own. */
 export const ROTACION_OCULTAS = { cobertura: false, rotacion: false };
+// The coupon figures (ml-coupon-campaigns S5b) are offered in the picker and presets, hidden until shown.
+export const CUPONES_OCULTAS = { total_gauss_cupones: false, markup_cupones: false };
 /** Their window, never the board's period: the headers say "30D a hoy", the header and cell tooltips this. */
 export const VENTANA_ROTACION = 'Ventas de los últimos 30 días hasta hoy, no del período elegido en el tablero.';
 export const VENTANA_ROTACION_CELDA = 'ventas de los últimos 30 días hasta hoy, no del período del tablero';
@@ -27,6 +29,7 @@ export const COLUMN_GROUPS = [
   { id: 'publicidad', label: 'Publicidad' },
   { id: 'rotacion', label: 'Rotación' },
   { id: 'sellin', label: 'Sell out' },
+  { id: 'cupones', label: 'Cupones' },
 ];
 
 export const MARGIN_COLUMNS = new Set([
@@ -45,6 +48,9 @@ export const MARGIN_COLUMNS = new Set([
   'sell_out',
   'total_gauss_sell',
   'markup_sell',
+  // ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes, and the markup with them.
+  'total_gauss_cupones',
+  'markup_cupones',
 ]);
 
 // The column's tooltip: what it is, next to the period's Costo, and the marks its cells may carry.
@@ -140,6 +146,10 @@ export function buildBoardColumns({
           { id: 'total_gauss_sell', group: 'sellin', header: 'Total c/ SO' },
           // With "Costos TP" it is over the TP cost on TP operations, like the markup (owner 2026-12-11).
           { id: 'markup_sell', group: 'sellin', header: 'Markup c/ SO' },
+          // ml-coupon-campaigns S5b: Total Gauss already has the seller-funded coupon taken off; these add what the
+          // coupon campaigns' aportes give back. They follow Publicidad and Costos TP like Total Gauss.
+          { id: 'total_gauss_cupones', group: 'cupones', header: 'Ganancia con cupones' },
+          { id: 'markup_cupones', group: 'cupones', header: 'Markup con cupones' },
         ]),
   ];
   if (canSeeMargin && margenCompleto) return columns;

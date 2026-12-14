@@ -221,3 +221,118 @@ def test_p4_answered_false_the_later_versions_keep_their_own(client, admin_auth_
         "2026-09-02": (None, 6.5, 9.0),
     }
     assert encolados == [(date(2026, 3, 1), date(2026, 4, 1))]
+
+
+# Owner: a past date before other versions only changes Costo D. The form sends just the date and the %; the API
+# takes every other value from the version in force that date, whatever the body says (another value is the normal
+# form from today's date).
+
+_OTROS = (
+    "monto_tier1",
+    "comision_tier1",
+    "varios_porcentaje",
+    "grupo_comision_default",
+    "markup_adicional_cuotas",
+    "comision_tienda_nube",
+    "comision_tienda_nube_tarjeta",
+    "offset_flex",
+)
+
+
+def _otros(client, headers, fecha: str) -> dict:
+    (version,) = [v for v in client.get(BASE, headers=headers).json() if v["fecha_desde"] == fecha]
+    return {campo: version[campo] for campo in _OTROS}
+
+
+@pytest.fixture
+def distintas(db) -> None:
+    """January and September differ in every value but Costo D."""
+    db.add_all(
+        [
+            PricingConstants(
+                fecha_desde=date(2026, 1, 1),
+                fecha_hasta=date(2026, 9, 2),
+                monto_tier1=11000,
+                comision_tier1=900,
+                varios_porcentaje=5.0,
+                grupo_comision_default=2,
+                markup_adicional_cuotas=3,
+                comision_tienda_nube=1.5,
+                comision_tienda_nube_tarjeta=2.5,
+                offset_flex=100,
+                costo_d_porcentaje=6.5,
+            ),
+            PricingConstants(
+                fecha_desde=date(2026, 9, 2),
+                monto_tier1=19000,
+                comision_tier1=1200,
+                varios_porcentaje=9.0,
+                grupo_comision_default=3,
+                markup_adicional_cuotas=6,
+                comision_tienda_nube=2.0,
+                comision_tienda_nube_tarjeta=4.0,
+                offset_flex=300,
+                costo_d_porcentaje=6.5,
+            ),
+        ]
+    )
+    db.commit()
+
+
+def test_a_backdate_ignores_the_other_values_of_the_body(client, admin_auth_headers, distintas) -> None:
+    antes = _otros(client, admin_auth_headers, "2026-01-01")
+    cuerpo = {**HOY, "comision_tienda_nube": 7.0, "comision_tienda_nube_tarjeta": 8.0, "offset_flex": 999}
+
+    r = client.post(
+        BASE,
+        json={**cuerpo, "fecha_desde": "2026-06-01", "costo_d_porcentaje": 8},
+        headers=admin_auth_headers,
+        params={"aplicar_a_posteriores": "false"},
+    )
+
+    assert r.status_code == 200, r.text
+    assert _otros(client, admin_auth_headers, "2026-06-01") == antes
+
+
+def test_a_backdate_with_only_costo_d_takes_every_other_value_from_the_version_in_force(
+    client, admin_auth_headers, distintas
+) -> None:
+    antes = _otros(client, admin_auth_headers, "2026-01-01")
+
+    r = client.post(
+        BASE,
+        json={"fecha_desde": "2026-06-01", "costo_d_porcentaje": 8},
+        headers=admin_auth_headers,
+        params={"aplicar_a_posteriores": "false"},
+    )
+
+    assert r.status_code == 200, r.text
+    assert _otros(client, admin_auth_headers, "2026-06-01") == antes
+
+
+def test_a_date_before_every_version_takes_the_values_of_the_first_one(client, admin_auth_headers, distintas) -> None:
+    """Nothing was in force: the new version keeps the values the first version then applied."""
+    primera = _otros(client, admin_auth_headers, "2026-01-01")
+
+    r = client.post(
+        BASE,
+        json={"fecha_desde": "2025-06-01", "costo_d_porcentaje": 8},
+        headers=admin_auth_headers,
+        params={"aplicar_a_posteriores": "false"},
+    )
+
+    assert r.status_code == 200, r.text
+    assert _otros(client, admin_auth_headers, "2025-06-01") == primera
+
+
+def test_a_version_from_today_or_an_edit_still_needs_every_value(client, admin_auth_headers, distintas) -> None:
+    solo_costo_d = {"fecha_desde": "2026-12-20", "costo_d_porcentaje": 8}
+
+    nueva = client.post(BASE, json=solo_costo_d, headers=admin_auth_headers)
+    (abierta,) = [v for v in client.get(BASE, headers=admin_auth_headers).json() if v["fecha_hasta"] is None]
+    edicion = client.put(
+        f"{BASE}/{abierta['id']}", json={**solo_costo_d, "fecha_desde": "2026-09-02"}, headers=admin_auth_headers
+    )
+
+    assert (nueva.status_code, edicion.status_code) == (422, 422)
+    assert len(client.get(BASE, headers=admin_auth_headers).json()) == 2
