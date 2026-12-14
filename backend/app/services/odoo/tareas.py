@@ -23,7 +23,7 @@ from typing import Any, Optional, Sequence
 from sqlalchemy.orm import Session
 
 from app.schemas.odoo_tareas import (
-    EtapaOut,
+    TareaEtapaOut,
     PersonaTarea,
     ProyectoOut,
     ProyectoTarea,
@@ -259,7 +259,7 @@ def tablero(db: Session, cliente: OdooCliente, proyecto_id: int, plegadas: bool)
         dominio.append(("stage_id", "not in", plegadas_ids))
     tareas = cliente.call(TAREA, "search_read", dominio, fields=CAMPOS, order="sequence, id", limit=LIMITE)
     return TableroOut(
-        etapas=[EtapaOut(id=e["id"], nombre=e.get("name") or "", plegada=bool(e.get("fold"))) for e in etapas],
+        etapas=[TareaEtapaOut(id=e["id"], nombre=e.get("name") or "", plegada=bool(e.get("fold"))) for e in etapas],
         tareas=filas_tarea(db, cliente, tareas or [], False),
     )
 
