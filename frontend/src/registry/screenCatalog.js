@@ -64,7 +64,7 @@ export const SCREENS = [
   // ── Consultas ─────────────────────────────────────────────
   { path: '/traza', label: 'Traza', section: 'Consultas', permisos: ['traza.ver'], scope: 'permiso' },
   { path: '/seguimiento-envios', label: 'Seguimiento Envíos', section: 'Consultas', permisos: ['seguimiento_envios.ver'], scope: 'permiso' },
-  { path: '/inicio', label: 'Mis pendientes', section: 'Consultas', permisos: [], scope: 'public' },
+  { path: '/inicio', label: 'Mis pendientes', section: 'Inicio', permisos: [], scope: 'public' },
 
   // ── Soporte ───────────────────────────────────────────────
   { path: '/rma', label: 'RMA Seguimiento', section: 'Soporte', permisos: ['rma.ver'], scope: 'permiso' },

@@ -6,7 +6,7 @@ import { useMenuPersonalStore } from '../store/menuPersonalStore';
 import SidebarSection from './SidebarSection';
 import MenuBuscador from './MenuBuscador';
 import MENU_CLAVES from '../registry/menuClaves';
-import { Package, ClipboardList, BarChart3, Settings, PanelLeftClose, PanelLeft, ChevronsDown, ChevronsUp, X, Search, Headset, Truck, Users, Ticket, FileText, Building2, Wallet, HelpCircle, Pencil, Handshake, CalendarDays } from 'lucide-react';
+import { Package, ClipboardList, BarChart3, Settings, PanelLeftClose, PanelLeft, ChevronsDown, ChevronsUp, X, Search, Headset, Truck, Users, Ticket, FileText, Building2, Wallet, HelpCircle, Pencil, Handshake, CalendarDays, Home } from 'lucide-react';
 import styles from './Sidebar.module.css';
 
 /**
@@ -172,6 +172,16 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
   // Menú de navegación estructurado
   const menuSections = [
     {
+      // Owner: a first section for the start of the day, open to everyone.
+      id: 'inicio',
+      title: 'Inicio',
+      icon: Home,
+      defaultOpen: false,
+      items: [
+        { label: 'Mis pendientes', path: '/inicio', badge: 'Nuevo' },
+      ],
+    },
+    {
       id: 'productos',
       title: 'Productos',
       icon: Package,
@@ -239,7 +249,6 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       items: [
         { label: 'Traza', path: '/traza', permiso: 'traza.ver' },
         { label: 'Seguimiento Envíos', path: '/seguimiento-envios', permiso: 'seguimiento_envios.ver' },
-        { label: 'Mis pendientes', path: '/inicio', badge: 'Nuevo' },
       ],
     },
     {
