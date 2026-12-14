@@ -1,9 +1,17 @@
 /**
- * The Tareas API module calls exactly the proxy endpoints of study §8.4 (odoo's P4) and `/odoo/personas`.
+ * The Tareas API module calls exactly the proxy endpoints of study §8.4 (odoo's P4) and the people route of the
+ * calendar router (`/odoo/calendario/personas`).
  */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import api from './api';
 import { odooTareasAPI } from './odooTareas';
+
+// The people route, pinned against the backend router: this module once called `/odoo/personas`, a route that never
+// existed, and its 404 broke the project and task forms in production.
+const ROUTER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../backend/app/routers/odoo_calendario.py');
 
 vi.mock('./api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
 
@@ -33,7 +41,15 @@ describe('odooTareasAPI', () => {
     expect(api.get).toHaveBeenLastCalledWith('/odoo/tareas/31');
 
     await odooTareasAPI.personas();
-    expect(api.get).toHaveBeenLastCalledWith('/odoo/personas');
+    expect(api.get).toHaveBeenLastCalledWith('/odoo/calendario/personas');
+  });
+
+  it('asks the people from the route the backend router really serves', async () => {
+    const fuente = fs.readFileSync(ROUTER, 'utf8');
+    const prefijo = fuente.match(/APIRouter\(prefix="([^"]+)"/)[1];
+    expect(fuente).toMatch(/@router\.get\("\/personas"/);
+    await odooTareasAPI.personas();
+    expect(api.get).toHaveBeenLastCalledWith(`${prefijo}/personas`);
   });
 
   it('creates, edits and moves a task', async () => {

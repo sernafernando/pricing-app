@@ -113,14 +113,6 @@ class TareaEditar(BaseModel):
         return valor
 
 
-class ProyectoEquipo(BaseModel):
-    """A Pricing team as a member picker shortcut: its members that have an Odoo user."""
-
-    id: int
-    nombre: str
-    usuario_ids: List[int] = Field(default_factory=list)
-
-
 class ProyectoMiembro(BaseModel):
     """A project follower: the Pricing user when he has an Odoo twin, otherwise Odoo's name (`usuario_id` null)."""
 

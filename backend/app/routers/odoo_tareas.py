@@ -2,8 +2,8 @@
 
 Every call goes to Odoo AS the logged-in person, with his own key: `get_odoo_cliente` builds the client from the
 session user only, and no request parameter can name whose key is used. Odoo's own rights and record rules decide
-what he sees and may do. All endpoints need `odoo.calendario_tareas`; project administration (`/equipos`, creating
-or editing a project, its stages) also needs `odoo.proyectos`.
+what he sees and may do. All endpoints need `odoo.calendario_tareas`; project administration (creating or editing a
+project, its stages) also needs `odoo.proyectos`.
 
 `cust_id` / `ref` map to `pricing_cust_id` / `pricing_ref`, fields of the Odoo module `pricing_bridge_links` (§8.2)
 that may not be installed yet: they are sent to Odoo only when the request uses them. Deadlines are ISO with a
@@ -27,7 +27,6 @@ from app.schemas.odoo_tareas import (
     ProyectoCrear,
     ProyectoDetalle,
     ProyectoEditar,
-    ProyectoEquipo,
     ProyectoEtapas,
     ProyectoOut,
     TableroOut,
@@ -65,15 +64,6 @@ def get_cliente_proyectos(
     if not verificar_permiso(db, current_user, PERMISO_PROYECTOS):
         raise HTTPException(status.HTTP_403_FORBIDDEN, SIN_PERMISO_PROYECTOS)
     return cliente
-
-
-@router.get("/equipos", response_model=List[ProyectoEquipo])
-def equipos(
-    db: Session = Depends(get_db),
-    cliente: OdooCliente = Depends(get_cliente_proyectos),
-) -> List[ProyectoEquipo]:
-    """Pricing teams as a member picker shortcut: each with its members that have an Odoo user."""
-    return servicio.equipos(db)
 
 
 @router.post("/proyectos", response_model=ProyectoDetalle, status_code=status.HTTP_201_CREATED)

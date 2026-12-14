@@ -327,8 +327,9 @@ export default function ProductFiltersPanel({
 }
 
 /** A dropdown's search: focused when the dropdown opens, its text selected on focus, cleared with ✕. Also the
- * salesperson filter's (VendedorFilter), so both behave the same. */
-export function SearchInput({ placeholder, value, onChange }) {
+ * salesperson filter's (VendedorFilter) and the people picker's (SelectorPersonas, inside forms: `autoFocus={false}`,
+ * so it never steals the focus from the form's first field), so all behave the same. */
+export function SearchInput({ placeholder, value, onChange, autoFocus = true }) {
   return (
     <div className={styles.searchWrap} data-filter-search>
       <input
@@ -338,7 +339,7 @@ export function SearchInput({ placeholder, value, onChange }) {
         onChange={(e) => onChange(e.target.value)}
         onFocus={(e) => e.target.select()}
         // Opening the dropdown is asking to search it, like Productos.
-        autoFocus
+        autoFocus={autoFocus}
       />
       {value && (
         <button type="button" className={styles.searchClear} onClick={() => onChange('')} aria-label="Limpiar búsqueda">

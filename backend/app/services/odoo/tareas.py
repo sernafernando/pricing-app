@@ -23,7 +23,6 @@ from typing import Any, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from app.models.equipo import Equipo, EquipoMiembro
 from app.models.usuario import Usuario
 from app.schemas.odoo_tareas import (
     TareaEtapaOut,
@@ -31,7 +30,6 @@ from app.schemas.odoo_tareas import (
     ProyectoCrear,
     ProyectoDetalle,
     ProyectoEditar,
-    ProyectoEquipo,
     ProyectoEtapas,
     ProyectoMiembro,
     ProyectoOut,
@@ -53,7 +51,6 @@ from app.services.odoo.calendario import (
 from app.services.odoo.credenciales import (
     OdooCliente,
     partners_de,
-    personas_invitables,
     uids_de,
     usuarios_de_partners,
     usuarios_de_uids,
@@ -413,20 +410,6 @@ class EtapaRepetida(OdooValidacion):
 
     def __init__(self) -> None:
         super().__init__(f"{ETAPA}.write", "Una etapa aparece dos veces.")
-
-
-def equipos(db: Session) -> list[ProyectoEquipo]:
-    """Every Pricing team with its members that have a live Odoo twin (the people a project can show to). The global
-    color layer (`es_global`) is a sentinel, not a group of people: it is left out."""
-    invitables = {usuario_id for usuario_id, _ in personas_invitables(db, excluir_id=0)}
-    miembros: dict[int, list[int]] = {}
-    for equipo_id, usuario_id in db.query(EquipoMiembro.equipo_id, EquipoMiembro.usuario_id).all():
-        if usuario_id in invitables:
-            miembros.setdefault(equipo_id, []).append(usuario_id)
-    return [
-        ProyectoEquipo(id=equipo.id, nombre=equipo.nombre, usuario_ids=sorted(miembros.get(equipo.id, [])))
-        for equipo in db.query(Equipo).filter(Equipo.es_global.is_(False)).order_by(Equipo.nombre, Equipo.id).all()
-    ]
 
 
 def _partners_miembros(db: Session, miembros: Sequence[int]) -> list[int]:

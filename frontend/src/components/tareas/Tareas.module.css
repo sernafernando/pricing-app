@@ -287,12 +287,6 @@ fieldset.campo legend {
   color: var(--cf-text-primary);
 }
 
-.personas {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-}
-
 .nota {
   font-size: 0.8125rem;
   color: var(--cf-text-tertiary);

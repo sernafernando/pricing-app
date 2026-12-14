@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import api from '../../services/api';
 import ModalTesla from '../ModalTesla';
+import SelectorPersonas from '../SelectorPersonas';
 import { motivo } from './errores';
 import { diferenciaDias, horaTexto, isoLocal, partesLocales, sumarDias } from './fechas';
 import styles from './Calendario.module.css';
@@ -77,13 +78,6 @@ export default function EventoModal({ evento, inicial, personas, errorPersonas, 
   const [confirmarBorrado, setConfirmarBorrado] = useState(false);
 
   const cambiar = (campo, valor) => setForm((f) => ({ ...f, [campo]: valor }));
-  const alternarInvitado = (usuarioId) =>
-    setForm((f) => {
-      const invitados = new Set(f.invitados);
-      if (invitados.has(usuarioId)) invitados.delete(usuarioId);
-      else invitados.add(usuarioId);
-      return { ...f, invitados };
-    });
 
   const cuerpo = () => {
     const { inicio, fin } = tiempos(form);
@@ -275,16 +269,16 @@ export default function EventoModal({ evento, inicial, personas, errorPersonas, 
       {!soloLectura && (
         <fieldset className={styles.campo}>
           <legend>Invitar a</legend>
-          <div className={styles.invitados}>
-            {errorPersonas && <span className={styles.error}>{errorPersonas}</span>}
-            {!errorPersonas && personas.length === 0 && <span className={styles.nota}>No hay otras personas con Odoo.</span>}
-            {personas.map((p) => (
-              <label key={p.usuario_id} className={styles.check}>
-                <input type="checkbox" checked={form.invitados.has(p.usuario_id)} onChange={() => alternarInvitado(p.usuario_id)} />
-                {p.nombre}
-              </label>
-            ))}
-          </div>
+          {errorPersonas && <span className={styles.error}>{errorPersonas}</span>}
+          {!errorPersonas && personas.length === 0 && <span className={styles.nota}>No hay otras personas con Odoo.</span>}
+          {personas.length > 0 && (
+            <SelectorPersonas
+              titulo="Invitados"
+              personas={personas}
+              seleccionados={form.invitados}
+              onChange={(invitados) => cambiar('invitados', invitados)}
+            />
+          )}
         </fieldset>
       )}
       <div className={styles.campo}>

@@ -12,7 +12,7 @@ Muestra tu calendario de Odoo dentro de Pricing: reuniones, visitas y llamadas. 
 
 1. Elegí la vista: **Mes**, **Semana** o **Día**. Con **‹** y **›** pasás al período anterior o al siguiente, y **Hoy** te lleva al día de hoy.
 2. Para crear un evento usá **Nuevo evento**, o hacé clic en un día (vista Mes) o en una media hora (vistas Semana y Día).
-3. En el formulario completá **Nombre**, el **Día** y el horario (**Desde** y **Hasta**), o tildá **Todo el día** y elegí **Desde el día** y **Hasta el día**. Podés invitar a otras personas, poner **Ubicación** y **Descripción**, y marcarlo **Privado**. Si querés que los invitados también puedan cambiarlo, prendé **Los invitados pueden editar** (viene apagado). Después tocá **Guardar**.
+3. En el formulario completá **Nombre**, el **Día** y el horario (**Desde** y **Hasta**), o tildá **Todo el día** y elegí **Desde el día** y **Hasta el día**. Podés invitar a otras personas en **Invitados** (tildalas de a una o buscalas por nombre en **Buscar persona...**), poner **Ubicación** y **Descripción**, y marcarlo **Privado**. Si querés que los invitados también puedan cambiarlo, prendé **Los invitados pueden editar** (viene apagado). Después tocá **Guardar**.
 4. Para cambiar un evento hacé clic sobre él, modificá lo que quieras y tocá **Guardar**. Solo se manda lo que cambiaste.
 5. Para moverlo, arrastralo a otro día o a otro horario. La duración no cambia.
 6. Para borrarlo, abrilo, tocá **Eliminar** y confirmá con **Sí, eliminar**. Se borra para todos los invitados. Solo quien lo organiza puede borrarlo.
@@ -39,7 +39,7 @@ Los cumpleaños de todos aparecen como eventos de todo el día, por ejemplo **Cu
 
 ## Ver al equipo
 
-Si tenés el permiso para ver al equipo en Odoo (odoo.ver_equipo), aparece el botón **Equipo**. Tildá a las personas que quieras ver y sus eventos se suman a los tuyos. El botón muestra cuántas elegiste, por ejemplo **Equipo (2)**.
+Si tenés el permiso para ver al equipo en Odoo (odoo.ver_equipo), aparece el botón **Equipo**. Tildá a las personas que quieras ver (o buscalas por nombre en **Buscar persona...**) y sus eventos se suman a los tuyos; **Limpiar** vuelve a mostrar solo los tuyos. El botón muestra cuántas elegiste, por ejemplo **Equipo (2)**.
 
 ## El ícono de la barra de arriba
 
