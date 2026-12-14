@@ -39,7 +39,6 @@ export const AUDIT_COLUMN_OPTIONS = [
   { id: 'ultima_venta', label: 'Última venta', group: ROTACION, sales: true },
   { id: 'ageing', label: 'Ageing', group: ROTACION, sales: true },
   { id: 'cobertura', label: 'Días de cobertura', group: ROTACION, sales: true },
-  { id: 'rotacion', label: 'Rotación (veces)', group: ROTACION, sales: true },
 ];
 
 export const auditColumnOptions = ({ canSeeSales, canSeeMargin }) =>
@@ -52,13 +51,4 @@ export const auditColumnOptions = ({ canSeeSales, canSeeMargin }) =>
 export const auditColumnLayout = (permissions) => [
   { key: 'descripcion', label: 'Producto' },
   ...auditColumnOptions(permissions).map(({ id, label, group }) => ({ key: id, label, group })),
-];
-
-export const AUDIT_KPI_OPTIONS = [
-  { id: 'valor_erp', label: 'Valor stock ERP' },
-  { id: 'valor_full', label: 'Valor stock Full' },
-  { id: 'valor_total', label: 'Valor stock total' },
-  { id: 'unidades', label: 'Unidades' },
-  { id: 'sin_publicacion_activa', label: 'Con stock sin publicación activa' },
-  { id: 'promo', label: 'Productos con stock' },
 ];

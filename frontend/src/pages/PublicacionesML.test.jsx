@@ -1773,6 +1773,16 @@ describe('the Producto view', () => {
     expect(screen.getByRole('button', { name: 'Publicaciones' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('has no Auditoría de stock view even with its permission: it moved to Métricas ML (metricas-auditoria S2)', async () => {
+    denied = new Set();
+    await page('/ml-publicaciones?vista=auditoria');
+    const views = within(screen.getByRole('group', { name: 'Vista' })).getAllByRole('button');
+    expect(views.map((button) => button.textContent)).toEqual(['Producto', 'Publicaciones', 'Precios', 'Agrupado']);
+    // An old link opens the publications.
+    expect(screen.getByRole('button', { name: 'Publicaciones' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('table', { name: 'Auditoría de stock' })).toBeNull();
+  });
+
   it('shows the products for vista=producto, by Facturado 30D, the page in the URL', async () => {
     await products('/ml-publicaciones?vista=producto&estado=active&pagina=2');
     expect(productCalls()).toEqual([{ estado: 'active', orden: 'facturado_30d', dir: 'desc', limit: 50, offset: 50 }]);
