@@ -15,21 +15,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import ReescribirLHModal from '../components/ReescribirLHModal';
 import { usePrearmadasStats } from '../hooks/usePrearmadasStats';
 import PrearmadaBadge from '../components/PrearmadaBadge';
-import { registrarPagina } from '../registry/tabRegistry';
-
-registrarPagina({
-  pagePath: '/pedidos-preparacion',
-  pageLabel: 'Preparación',
-  tabs: [
-    { tabKey: 'preparacion', label: 'Preparación' },
-    { tabKey: 'export', label: 'Pedidos Pendientes' },
-    { tabKey: 'codigos-postales', label: 'Códigos Postales' },
-    { tabKey: 'envios-flex', label: 'Envíos Flex' },
-    { tabKey: 'checkeo-colecta', label: 'Checkeo Colecta' },
-    { tabKey: 'pistoleado', label: 'Pistoleado' },
-    { tabKey: 'etiquetas-ml', label: 'Etiquetas ML' },
-  ],
-});
+import '../registry/preparacionTabs';
 
 // Componente Card para mostrar producto con sus componentes.
 // Exportado para que la página /produccion lo reutilice sin duplicar la lógica.
@@ -809,7 +795,13 @@ export default function PedidosPreparacion() {
       ) : tabActiva === 'checkeo-colecta' ? (
         <TabCheckeoColecta />
       ) : tabActiva === 'etiquetas-ml' ? (
-        <TabEtiquetasML />
+        <OperadorPinLock
+          tabKey="etiquetas-ml"
+          pagePath="/pedidos-preparacion"
+          operador={operador}
+        >
+          <TabEtiquetasML />
+        </OperadorPinLock>
       ) : (
         <OperadorPinLock
           tabKey="pistoleado"

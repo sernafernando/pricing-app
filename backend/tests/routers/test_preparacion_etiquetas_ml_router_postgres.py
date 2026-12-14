@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
+from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.etiqueta_envio import EtiquetaEnvio
@@ -136,6 +137,56 @@ def test_filtros_tipo_tamano_e_impresos(hacer_cliente, escenario):
     assert set(_por_id(c.get(URL, params={"tamano": "grande"}))) == {"103", "108"}
     con_impresos = _por_id(c.get(URL, params={"incluir_impresos": True}))
     assert con_impresos["105"]["impreso"] is True and con_impresos["101"]["impreso"] is False
+
+
+@pytest.fixture()
+def con_domicilio_y_zona(pgdb, escenario):
+    pgdb.add_all(
+        [
+            CodigoPostalCordon(codigo_postal="1414", cordon="CABA"),
+            CodigoPostalCordon(codigo_postal="1708", cordon="Cordón 2"),
+            CodigoPostalCordon(codigo_postal="1900", cordon=None),  # known CP, zone not assigned
+        ]
+    )
+    _envio(pgdb, 109, "self_service", [("CHICO1", 1)])
+    _envio(pgdb, 110, "self_service", [("CHICO1", 1)])
+    pgdb.flush()
+    for shipment_id, domicilio, cp in [
+        (101, "business", "1414"),  # flex
+        (102, "residential", "1708"),  # turbo
+        (103, "residential", "1414"),  # colecta: no zone even with a known CP
+        (104, "something_new", "1900"),  # colecta
+        (109, "residential", "5000"),  # flex, interior: CP not in cp_cordones
+        (110, "business", "1900"),  # flex, CP without zone
+    ]:
+        envio = pgdb.get(MlShipmentOps, shipment_id)
+        envio.receiver_address = {"zip_code": cp, "delivery_preference": domicilio}
+    pgdb.commit()
+
+
+def test_cada_envio_trae_tipo_de_domicilio_y_zona_solo_flex_y_turbo(hacer_cliente, con_domicilio_y_zona):
+    envios = _por_id(hacer_cliente().get(URL))
+    assert (envios["101"]["domicilio"], envios["101"]["zona"]) == ("comercial", "caba")
+    assert (envios["102"]["domicilio"], envios["102"]["zona"]) == ("particular", "cordon_2")
+    assert (envios["109"]["domicilio"], envios["109"]["zona"]) == ("particular", "interior")
+    assert (envios["110"]["domicilio"], envios["110"]["zona"]) == ("comercial", "interior")
+    # Colecta has no zone; the address type stays for every method.
+    assert (envios["103"]["domicilio"], envios["103"]["zona"]) == ("particular", None)
+    assert (envios["104"]["domicilio"], envios["104"]["zona"]) == ("sin_dato", None)
+    assert (envios["108"]["domicilio"], envios["108"]["zona"]) == ("sin_dato", None)  # no address at all
+
+
+def test_filtros_domicilio_y_zona_se_combinan_con_tipo_y_tamano(hacer_cliente, con_domicilio_y_zona):
+    c = hacer_cliente()
+    assert set(_por_id(c.get(URL, params={"domicilio": "comercial"}))) == {"101", "110"}
+    assert set(_por_id(c.get(URL, params={"domicilio": "particular"}))) == {"102", "103", "109"}
+    assert set(_por_id(c.get(URL, params={"domicilio": "sin_dato", "tipo": "colecta"}))) == {"104", "108"}
+    assert set(_por_id(c.get(URL, params={"zona": "caba", "tipo": "flex"}))) == {"101"}
+    assert set(_por_id(c.get(URL, params={"zona": "interior", "tipo": "flex"}))) == {"109", "110"}
+    assert set(_por_id(c.get(URL, params={"zona": "cordon_2", "tipo": "turbo", "domicilio": "particular"}))) == {"102"}
+    assert set(_por_id(c.get(URL, params={"zona": "interior", "tipo": "flex", "domicilio": "comercial"}))) == {"110"}
+    assert set(_por_id(c.get(URL, params={"zona": "caba", "tipo": "flex", "tamano": "mediano"}))) == set()
+    assert c.get(URL, params={"zona": "cordon_9"}).status_code == 422
 
 
 def test_permiso_de_la_pestana(hacer_cliente, escenario):
