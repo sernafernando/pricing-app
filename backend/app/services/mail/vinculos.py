@@ -50,7 +50,9 @@ def _direcciones_proveedores():
     return union_all(propio, contactos).subquery()
 
 
-def _vincular(db: Session, columna, direcciones, solo: Optional[Iterable[str]] = None) -> int:
+def _vincular(
+    db: Session, columna, direcciones, solo: Optional[Iterable[str]] = None, sin_cliente: bool = False
+) -> int:
     """Link the unlinked mails whose other party is one of `direcciones` (optionally only these addresses)."""
     elegido = select(func.min(direcciones.c.id)).where(direcciones.c.dir == MailMensaje.contraparte).scalar_subquery()
     condicion = and_(
@@ -58,6 +60,8 @@ def _vincular(db: Session, columna, direcciones, solo: Optional[Iterable[str]] =
         MailMensaje.contraparte.isnot(None),
         MailMensaje.contraparte.in_(select(direcciones.c.dir)),
     )
+    if sin_cliente:  # a mail already a customer's is not also a supplier's
+        condicion = and_(condicion, MailMensaje.cliente_cust_id.is_(None))
     if solo is not None:
         condicion = and_(condicion, MailMensaje.contraparte.in_(list(solo)))
     resultado = db.execute(
@@ -71,10 +75,11 @@ def _vincular(db: Session, columna, direcciones, solo: Optional[Iterable[str]] =
 
 def vincular_pendientes(db: Session, solo: Optional[Iterable[str]] = None) -> int:
     """Link every unlinked mail whose address is in a customer's or supplier's ABM. Returns how many links were set.
-    Run by every `mail.sync` pass, so an address added to an ABM elsewhere links its mail within minutes."""
+    `mail.sync` runs it with `solo` = the new mail's addresses every pass, and over all the unlinked mail once a
+    night, so an address added to an ABM elsewhere links its old mail by the next morning."""
     solo = list(solo) if solo is not None else None
     return _vincular(db, MailMensaje.cliente_cust_id, _direcciones_clientes(), solo) + _vincular(
-        db, MailMensaje.proveedor_id, _direcciones_proveedores(), solo
+        db, MailMensaje.proveedor_id, _direcciones_proveedores(), solo, sin_cliente=True
     )
 
 

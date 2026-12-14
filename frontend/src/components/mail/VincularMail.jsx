@@ -3,6 +3,7 @@ import { Link2 } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
 import styles from './Mail.module.css';
+import { errorApi } from './errorApi';
 
 const TIPOS = [
   { key: 'cliente', label: 'Cliente', permiso: 'clientes.editar_contacto', url: '/mail/vincular/clientes', campo: 'cliente_cust_id' },
@@ -42,7 +43,7 @@ export default function VincularMail({ mensaje, onVinculado }) {
       setQ('');
       onVinculado(data);
     } catch (err) {
-      setError(err.response?.data?.detail || 'No se pudo vincular');
+      setError(errorApi(err, 'No se pudo vincular'));
     }
   };
 

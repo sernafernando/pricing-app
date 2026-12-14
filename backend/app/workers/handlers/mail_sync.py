@@ -10,7 +10,7 @@ nothing runs. Errors are reported by type only, never their text (it may hold an
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Callable, Optional
 
 from app.core import database
@@ -44,17 +44,24 @@ class MailSyncHandler:
         self._session_factory = session_factory or (lambda: database.get_background_db())
         self._conectar = conectar or servicio.conectar_imap
         self._now = now or (lambda: datetime.now(UTC))
+        self._ultimo_barrido: Optional[date] = None  # the night of the last full link sweep
 
     def run(self, ctx: WorkerContext) -> JobResult:
         if not settings.MAIL_CREDENTIALS_KEYS:
             return JobResult(success=True, detail={"skipped": "mail_not_configured"})
+        local = self._now().astimezone(ARGENTINA_TZ)
+        noche = NOCHE_DESDE <= local.time() < NOCHE_HASTA
+        barrido = noche and self._ultimo_barrido != local.date()
         try:
             detalle = servicio.sincronizar(
                 self._session_factory,
                 conectar=self._conectar,
                 should_stop=lambda: ctx.stop_requested() or self._now() >= ctx.deadline,
-                backfill=NOCHE_DESDE <= self._now().astimezone(ARGENTINA_TZ).time() < NOCHE_HASTA,
+                backfill=noche,
+                barrido_completo=barrido,
             )
+            if barrido:
+                self._ultimo_barrido = local.date()
         except Exception as exc:  # noqa: BLE001 -- the type only, never the text
             logger.warning("%s: %s", HANDLER_NAME, type(exc).__name__)
             return JobResult(success=False, detail={"error": type(exc).__name__}, error=type(exc).__name__)

@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from typing import Any, Callable, Iterable, Iterator, Optional, Protocol
 
 from imap_tools import AND, MailBox, MailMessage
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.secretos import cifrador_mail
@@ -318,10 +319,12 @@ def sincronizar(
     conectar: Callable[[str, int, str, str], ConexionImap] = conectar_imap,
     should_stop: Callable[[], bool] = lambda: False,
     backfill: bool = False,
+    barrido_completo: bool = False,
 ) -> dict:
     """One pass over every active mailbox; with `backfill` (night) each folder also reads one batch of its history.
     Never raises for one mailbox: its error is kept on its folder state."""
     with session_factory() as db:
+        inicio = db.scalar(select(func.max(MailMensaje.id))) or 0  # what this pass stores has a bigger id
         buzones = [
             (b.id, b.imap_host, b.imap_puerto, b.usuario, b.password_cifrada, b.carpeta_enviados)
             for b in db.query(MailBuzon).filter(MailBuzon.activo.is_(True)).order_by(MailBuzon.id).all()
@@ -356,7 +359,18 @@ def sincronizar(
     if not should_stop():
         try:
             with session_factory() as db:
-                detalle["vinculados"] = vinculos.vincular_pendientes(db)
+                if barrido_completo:
+                    detalle["vinculados"] = vinculos.vincular_pendientes(db)
+                else:
+                    nuevas = sorted(
+                        {
+                            c
+                            for (c,) in db.query(MailMensaje.contraparte).filter(
+                                MailMensaje.id > inicio, MailMensaje.contraparte.isnot(None)
+                            )
+                        }
+                    )
+                    detalle["vinculados"] = vinculos.vincular_pendientes(db, solo=nuevas) if nuevas else 0
                 db.commit()
         except Exception as e:  # noqa: BLE001 - linking is retried next run
             logger.warning("mail.sync: vinculación: %s", type(e).__name__)

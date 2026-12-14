@@ -104,6 +104,17 @@ describe('PanelMailBuzones', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('SMTP: authentication failed');
   });
 
+  it('shows the message the API sends in its error envelope', async () => {
+    api.put.mockRejectedValue({
+      response: { status: 422, data: { error: { code: 'X', message: 'Si cambiás host, puerto o usuario, volvé a cargar la contraseña' } } },
+    });
+    render(<PanelMailBuzones />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar ventas@example.com' }));
+    fireEvent.change(campo('Servidor IMAP'), { target: { value: 'imap.otro.example' } });
+    fireEvent.click(screen.getByRole('button', { name: /Guardar/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('volvé a cargar la contraseña');
+  });
+
   it('saves who sees the mailbox', async () => {
     api.put.mockResolvedValue({ data: { ...BUZON, usuario_ids: [1, 2], rol_ids: [5] } });
     render(<PanelMailBuzones />);

@@ -251,3 +251,16 @@ class TestBackfill:
         _correr(db, falso, backfill=True)
         assert falso.pedidos == []
         assert sorted(m.uid for m in db.query(MailMensaje).all()) == [1, 2, 3, 4, 5]
+
+
+class TestVinculacionEnLaSync:
+    def test_each_run_links_only_its_new_mail_and_the_night_sweep_links_the_rest(self, db, buzon, monkeypatch):
+        llamadas = []
+        monkeypatch.setattr(sync.vinculos, "vincular_pendientes", lambda db, solo=None: llamadas.append(solo) or 0)
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno", de="a@cliente.example")}), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        assert llamadas == [["a@cliente.example"]]
+        _correr(db, falso)  # nothing new: nothing to link
+        assert llamadas == [["a@cliente.example"]]
+        _correr(db, falso, barrido_completo=True)
+        assert llamadas[-1] is None  # the whole unlinked mail, once a night

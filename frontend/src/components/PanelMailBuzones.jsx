@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Mail, Pencil, Plug, Plus, Save, Users, X } from 'lucide-react';
 import api from '../services/api';
 import styles from './PanelMailBuzones.module.css';
+import { errorApi } from './mail/errorApi';
 
 const VACIO = {
   direccion: '',
@@ -22,11 +23,7 @@ const CAMPOS = [
   { key: 'usuario', label: 'Usuario' },
 ];
 
-const errorDe = (err, porDefecto) => {
-  const detalle = err.response?.data?.detail ?? err.response?.data?.message;
-  if (Array.isArray(detalle)) return detalle.map((d) => d.msg).join('. ');
-  return detalle || porDefecto;
-};
+const errorDe = errorApi;
 
 // Admin → Mail: the company mailboxes (only mail.administrar). The password is write-only: typed on create, left
 // blank on edit to keep the stored one; it is never shown.
