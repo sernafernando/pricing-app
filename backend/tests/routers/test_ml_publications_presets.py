@@ -1024,3 +1024,21 @@ class TestPaneles:
         body = {"columns": CLIENTES_COLUMNS, "preset_activo_id": None}
         assert client.put(f"{LAYOUTS}/metricas", headers=cast["ana"], json=body).status_code == 200
         assert client.get(f"{LAYOUTS}/metricas", headers=cast["ana"]).json() == body
+
+
+def test_the_old_dashboard_permission_saves_the_metricas_panels(client, db, cast, rol_ventas, grant_permiso):
+    """`/metricas-ml` also opens with `ventas_ml.ver_dashboard`: that user's panels are saved too."""
+    grant_permiso(rol_ventas, "ventas_ml.ver_dashboard")
+    db.commit()
+    body = {"columns": PANELES_COLUMNS, "preset_activo_id": None}
+    assert client.put(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"], json=body).status_code == 200
+    assert client.get(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"]).json() == body
+    assert client.get(f"{LAYOUTS}/paneles_tplink", headers=cast["ana"]).status_code == 403
+
+
+def test_folded_panels_do_not_repeat(client, db, cast, rol_ventas, grant_permiso):
+    grant_permiso(rol_ventas, "ml_metricas.ver")
+    db.commit()
+    columns = {**PANELES_COLUMNS, "plegados": ["filtros", "filtros"]}
+    body = {"columns": columns, "preset_activo_id": None}
+    assert client.put(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"], json=body).status_code == 422

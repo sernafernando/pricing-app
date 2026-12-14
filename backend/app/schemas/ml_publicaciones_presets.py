@@ -100,6 +100,13 @@ class ColumnLayout(BaseModel):
             raise ValueError("order must not repeat a column")
         return order
 
+    @field_validator("plegados")
+    @classmethod
+    def _plegados_without_duplicates(cls, plegados: Optional[list[str]]) -> Optional[list[str]]:
+        if plegados is not None and len(set(plegados)) != len(plegados):
+            raise ValueError("plegados must not repeat a panel")
+        return plegados
+
     @model_serializer(mode="wrap")
     def _without_absent_widths(self, handler: SerializerFunctionWrapHandler) -> dict:
         data = handler(self)
