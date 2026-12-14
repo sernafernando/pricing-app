@@ -79,7 +79,11 @@ class McpRuntime:
         base = base.rstrip("/")
         try:
             openapi = self._app_getter().openapi()
-            catalog = {**tools.build_catalog(openapi), **write_tools.build_catalog(openapi), **lectura.build(openapi)}
+            catalog = {
+                **tools.build_catalog(openapi),
+                **write_tools.build_catalog(openapi),
+                **lectura.build(openapi),
+            }
         except Exception:  # noqa: BLE001 - a broken catalog must not take the app down; MCP stays off (404)
             logger.exception("MCP disabled: the tool catalog could not be built")
             yield

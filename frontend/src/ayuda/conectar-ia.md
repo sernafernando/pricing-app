@@ -124,6 +124,15 @@ Siempre con estas reglas:
 - **Tus permisos**: la IA solo puede hacer lo que podés hacer vos en la aplicación.
 - **Deshacer**: cada cambio queda en **Gestión → Acciones IA**, con quién lo pidió, desde qué aplicación, el antes y el después y el motivo. Desde ahí se deshace con **Deshacer** (una acción) o **Deshacer plan** (toda la orden).
 
+## Mail
+
+Si tenés el permiso **Ver mail** (mail.ver), la IA lee los buzones que tenés asignados, y solo esos: busca mails, los abre (cada lectura queda en la auditoría) y ve tus borradores.
+
+Guardar un borrador o enviar es escribir, así que pasa por las mismas reglas que cualquier cambio de la IA: hace falta **mcp.escribir**, una conexión que pidió poder modificar y la escritura de la IA encendida en **Gestión → Acciones IA**. Además:
+
+- **Guardar un borrador** pide **Ver mail** (mail.ver). Aparece en **CRM → Mail → Borradores** marcado **IA**, para que lo revises y lo envíes vos.
+- **Enviar** pide **Enviar mail** (mail.escribir). Sale desde tus buzones, con hasta 10 destinatarios por campo, y queda en la auditoría como hecho desde la IA.
+
 ## Mensajes que pueden aparecer
 
 - **El pedido de conexión venció o ya se usó. Volvé a conectar desde la aplicación de IA.** El pedido dura unos minutos y sirve una sola vez. Repetí la conexión desde la IA.

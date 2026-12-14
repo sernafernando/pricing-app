@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import CrmMiDia from './CrmMiDia';
 
@@ -90,8 +91,30 @@ beforeEach(() => {
 const filas = () => screen.getAllByRole('listitem');
 
 describe('CrmMiDia', () => {
+  it('shows an unanswered customer mail first, with a link to answer it and only the Listo close (key 0)', async () => {
+    items = [
+      llamada(),
+      { origen: 'mail', id: 501, hora: '2026-12-10T13:30:00Z', contacto: 'Cliente Mail', atendida: false, clasificable: false, pendiente: true, tipo: null, requiere_respuesta: true, respondida: false, minutos_respuesta: null },
+    ];
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
+    const mail = await screen.findByText('Cliente Mail');
+    const fila = mail.closest('li');
+    expect(filas()[0]).toBe(fila);
+    expect(within(fila).getByText('Sin responder')).toBeInTheDocument();
+    expect(within(fila).getByRole('link', { name: /Responder/ })).toHaveAttribute('href', '/mail?mensaje=501');
+    expect(within(fila).getAllByRole('button').map((b) => b.textContent)).toEqual(['0 Listo (no requiere respuesta)']);
+    fireEvent.click(fila);
+    fireEvent.keyDown(window, { key: '9' }); // "Contactado por mail" is a chat's, never a mail's
+    fireEvent.keyDown(window, { key: '0' });
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/mail/501', { tipo: 'no_correspondia' }),
+    );
+    expect(api.put).toHaveBeenCalledTimes(1);
+  });
+
+
   it('shows the day counters with the median response time and the unanswered chats', async () => {
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     const resumen = await screen.findByRole('region', { name: 'Resumen del día' });
     expect(within(resumen).getByText('Sin clasificar').nextSibling).toHaveTextContent('4');
     expect(within(resumen).getByText('Sin responder').nextSibling).toHaveTextContent('1');
@@ -100,7 +123,7 @@ describe('CrmMiDia', () => {
   });
 
   it('lists the unanswered chats first, marked, and an unanswered call without classes', async () => {
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('Cliente Inventado');
     expect(filas()[0]).toHaveTextContent('Cliente Inventado');
     expect(filas()[0]).toHaveTextContent('Sin responder');
@@ -113,7 +136,7 @@ describe('CrmMiDia', () => {
 
   it('classifies the selected item with its number key and jumps to the next pending one', async () => {
     const user = userEvent.setup();
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('Cliente Inventado');
     await user.click(screen.getByText('54911000000 01'));
     await user.keyboard('3');
@@ -126,7 +149,7 @@ describe('CrmMiDia', () => {
 
   it('marks an unanswered chat as not needing an answer with the 0 key', async () => {
     const user = userEvent.setup();
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('Cliente Inventado');
     await user.click(screen.getByText('Cliente Inventado'));
     await user.keyboard('0');
@@ -135,7 +158,7 @@ describe('CrmMiDia', () => {
 
   it('marks an unanswered chat as contacted by mail with the 9 key', async () => {
     const user = userEvent.setup();
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('Cliente Inventado');
     expect(within(filas()[0]).getByRole('button', { name: /Contactado por mail/ })).toBeInTheDocument();
     await user.click(screen.getByText('Cliente Inventado'));
@@ -146,7 +169,7 @@ describe('CrmMiDia', () => {
   it('shows a closed chat with its mark, not as Sin responder, and pressing it again undoes it', async () => {
     const user = userEvent.setup();
     items = [{ ...sinResponder, tipo: 'contactado_mail', pendiente: false }];
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('Cliente Inventado');
     expect(filas()[0]).not.toHaveTextContent('Sin responder');
     const marcado = within(filas()[0]).getByRole('button', { name: /Contactado por mail/ });
@@ -158,7 +181,7 @@ describe('CrmMiDia', () => {
   it('moves with the arrows and clears a class with Supr', async () => {
     const user = userEvent.setup();
     items = [llamada({ tipo: 'seguimiento', pendiente: false }), chat()];
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('54911000000 01');
     await user.click(screen.getByText('Ferretería Ficticia'));
     await user.keyboard('{ArrowUp}{Delete}');
@@ -170,7 +193,7 @@ describe('CrmMiDia', () => {
     api.get.mockImplementation((url) =>
       Promise.resolve({ data: url.endsWith('/items') ? { fecha: '2026-12-10', editable: false, items } : DIA }),
     );
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText(/Solo lectura/);
     await user.click(screen.getByText('54911000000 01'));
     await user.keyboard('1');
@@ -180,7 +203,7 @@ describe('CrmMiDia', () => {
 
   it('saves the manual part of the day', async () => {
     const user = userEvent.setup();
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     const manual = await screen.findByRole('region', { name: 'Carga manual' });
     await user.selectOptions(within(manual).getByLabelText('Segmento'), 'CORPO');
     await user.clear(within(manual).getByLabelText('Reuniones / visitas'));
@@ -205,13 +228,13 @@ describe('CrmMiDia', () => {
       delete sinInterno.llamadas; // `llamadas` is left out when the seller has no Anura extension
       return Promise.resolve({ data: sinInterno });
     });
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     const resumen = await screen.findByRole('region', { name: 'Resumen del día' });
     expect(within(resumen).getByText('Llamadas').nextSibling).toHaveTextContent('Sin interno');
   });
 
   it('never opens a day after today from the date picker', async () => {
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('Cliente Inventado');
     const fecha = screen.getByLabelText('Fecha');
     fireEvent.change(fecha, { target: { value: '2026-12-20' } }); // what the picker sends on a day after `max`
@@ -222,7 +245,7 @@ describe('CrmMiDia', () => {
   it('shows the reason the API gives when a class is refused', async () => {
     const user = userEvent.setup();
     api.put.mockRejectedValueOnce({ response: { status: 422, data: { detail: 'Solo se clasifican las llamadas atendidas' } } });
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('Cliente Inventado');
     await user.click(screen.getByText('54911000000 01'));
     await user.keyboard('1');
@@ -231,7 +254,7 @@ describe('CrmMiDia', () => {
 
   it('keeps a saved class when only the counters fail to reload', async () => {
     const user = userEvent.setup();
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('Cliente Inventado');
     api.get.mockRejectedValueOnce(new Error('network'));
     await user.click(screen.getByText('54911000000 01'));
@@ -244,7 +267,7 @@ describe('CrmMiDia', () => {
 
   it('ignores the class keys on an unanswered chat and the 0 key on a call', async () => {
     const user = userEvent.setup();
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('Cliente Inventado');
     await user.click(screen.getByText('Cliente Inventado'));
     await user.keyboard('3');
@@ -264,7 +287,7 @@ describe('CrmMiDia', () => {
     });
     let soltar;
     api.put.mockImplementationOnce(() => new Promise((resolve) => (soltar = resolve)));
-    render(<CrmMiDia />);
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
     await screen.findByText('Cliente Inventado');
     await user.click(screen.getByText('54911000000 01'));
     await user.keyboard('3');

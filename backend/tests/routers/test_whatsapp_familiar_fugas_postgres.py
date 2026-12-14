@@ -138,6 +138,8 @@ def pg() -> Iterator[Session]:
                     "INSERT INTO usuarios (id, nombre, username) SELECT g, 'u' || g, 'u' || g FROM generate_series(1, 8) g"
                 )
             )
+            # The target of crm_clasificaciones.mail_mensaje_id (mail-imap E6).
+            conn.execute(text("CREATE TABLE mail_mensajes (id BIGINT PRIMARY KEY)"))
             for table in _TABLES:
                 table.create(bind=conn)
         session = sessionmaker(bind=engine)()

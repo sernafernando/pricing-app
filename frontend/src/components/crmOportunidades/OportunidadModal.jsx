@@ -4,6 +4,7 @@ import { useDebounce } from '../../hooks/useDebounce';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import { etapasActivas, fecha, motivo, nombre, pesos, sinDetalle } from './formato';
 import styles from './Oportunidades.module.css';
+import MailVinculados from '../mail/MailVinculados';
 
 const CANALES = { whatsapp: 'WhatsApp', llamada: 'llamada', anura: 'llamada' };
 // Form fields as text; `numero` ones go to the API as numbers.
@@ -187,7 +188,10 @@ export default function OportunidadModal({ oportunidad, etapas, vendedores, onCe
           </fieldset>
         )}
         {oportunidad?.cust_id ? (
-          <p className={styles.nota}>Cliente: {oportunidad.cliente}</p>
+          <>
+            <p className={styles.nota}>Cliente: {oportunidad.cliente}</p>
+            <MailVinculados filtro={{ cliente_cust_id: oportunidad.cust_id }} />
+          </>
         ) : nueva && tipo === 'cliente' ? (
           <ElegirCliente elegido={clienteElegido} onElegir={setClienteElegido} />
         ) : (

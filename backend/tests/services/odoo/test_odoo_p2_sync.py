@@ -305,6 +305,28 @@ class TestSincronizar:
 
         assert bridge.gemelos[active_user.id]["groups"] == ["project.group_project_user"]
 
+    def test_a_role_level_grant_outside_the_hooks_reaches_the_twin_once_holders_are_resynced(
+        self, db, active_user, rol_ventas, con_permiso, grant_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        # The 20270137 case: the twin exists with the base group, then a migration gives the ROLE odoo.proyectos
+        # straight in the DB (no hook, nothing enqueued). `encolar_titulares` (app/scripts/odoo_resync_gemelos.py)
+        # queues every twin holder, and the worker's sync gives the project manager group.
+        sync.sincronizar_usuario(db, active_user.id)
+        assert bridge.gemelos[active_user.id]["groups"] == ["project.group_project_user"]
+        nuevo_usuario(db, rol_ventas, "inactivo", activo=False)  # never enqueued
+
+        grant_permiso(rol_ventas, sync.PERMISO_PROYECTOS)
+        assert db.query(OdooSyncPendiente).count() == 0
+        encolados = sync.encolar_titulares(db)
+
+        assert encolados == [active_user.id]
+        assert [f.usuario_id for f in db.query(OdooSyncPendiente).all()] == [active_user.id]
+        sync.sincronizar_usuario(db, active_user.id)
+        assert bridge.gemelos[active_user.id]["groups"] == [
+            "project.group_project_manager",
+            "project.group_project_user",
+        ]
+
     def test_the_twin_permissions_are_the_base_one_and_every_group_permission(self) -> None:
         assert sync.PERMISOS_DEL_GEMELO == {PERMISO_USAR, sync.PERMISO_PROYECTOS}
         assert sync.GRUPOS_POR_PERMISO[sync.PERMISO_PROYECTOS] == ("project.group_project_manager",)

@@ -26,6 +26,9 @@ N=nice -n 15 ionice -c2 -n7
 45 9-23,0 * * * www-data cd $B && $N $PY -m app.scripts.sync_item_transaction_serials --incremental >> $L/item_transaction_serials.log 2>&1
 50 9-23,0 * * * www-data cd $B && $N $PY -m app.scripts.sync_rma_all --incremental >> $L/rma_sync.log 2>&1
 0 */2 * * * www-data cd $B && $N $PY -m app.scripts.sync_hikvision_fichadas >> $L/hikvision_sync.log 2>&1
+# Full item taxes (one scriptItemTaxes call): a tax change in GBP does not move item_LastUpdate, so the incremental
+# item sync never sees it; hourly so it reaches Pricing within the hour (the nightly 04:00 run below stays).
+20 9-23,0 * * * www-data cd $B && $N $PY -m app.scripts.sync_item_taxes >> $L/sync_item_taxes.log 2>&1
 
 # --- Nightly (ART time in each comment) ---
 # 02:40 / 02:50 serials full

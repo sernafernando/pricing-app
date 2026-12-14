@@ -1,0 +1,129 @@
+/**
+ * Admin → Mail: the owner's mailbox list, create (password write-only), edit (password left blank keeps the stored
+ * one), connection test and assignments to users and roles. Invented data.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/react';
+import PanelMailBuzones from './PanelMailBuzones';
+import api from '../services/api';
+
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+
+const BUZON = {
+  id: 7,
+  direccion: 'ventas@example.com',
+  nombre: 'Ventas',
+  imap_host: 'imap.example.com',
+  imap_puerto: 993,
+  smtp_host: 'smtp.example.com',
+  smtp_puerto: 465,
+  usuario: 'ventas@example.com',
+  carpeta_enviados: null,
+  activo: true,
+  ultimo_error: null,
+  tiene_password: true,
+  usuario_ids: [1],
+  rol_ids: [],
+};
+
+const USUARIOS = [
+  { id: 1, nombre: 'Ana Ejemplo', activo: true },
+  { id: 2, nombre: 'Beto Ejemplo', activo: true },
+];
+const ROLES = [{ id: 5, nombre: 'Ventas' }];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.get.mockImplementation((url) =>
+    Promise.resolve({ data: { '/mail/buzones': [BUZON], '/usuarios': USUARIOS, '/roles': ROLES }[url] }),
+  );
+});
+
+const campo = (nombre) => screen.getByLabelText(nombre);
+
+describe('PanelMailBuzones', () => {
+  it('lists each mailbox with who sees it, never a password', async () => {
+    render(<PanelMailBuzones />);
+    const fila = await screen.findByRole('row', { name: /ventas@example.com/ });
+    expect(within(fila).getByText('Ana Ejemplo')).toBeInTheDocument();
+    expect(within(fila).getByText('Contraseña cargada')).toBeInTheDocument();
+  });
+
+  it('still lists the mailboxes when the user or role list is forbidden', async () => {
+    api.get.mockImplementation((url) =>
+      url === '/mail/buzones' ? Promise.resolve({ data: [BUZON] }) : Promise.reject({ response: { status: 403 } }),
+    );
+    render(<PanelMailBuzones />);
+    const fila = await screen.findByRole('row', { name: /ventas@example.com/ });
+    expect(within(fila).getByText('#1')).toBeInTheDocument();
+  });
+
+  it('creates a mailbox with its password', async () => {
+    api.post.mockResolvedValue({ data: { ...BUZON, id: 8, direccion: 'compras@example.com' } });
+    render(<PanelMailBuzones />);
+    fireEvent.click(await screen.findByRole('button', { name: /Nuevo buzón/ }));
+    fireEvent.change(campo('Dirección'), { target: { value: 'compras@example.com' } });
+    fireEvent.change(campo('Nombre'), { target: { value: 'Compras' } });
+    fireEvent.change(campo('Servidor IMAP'), { target: { value: 'imap.example.com' } });
+    fireEvent.change(campo('Servidor SMTP'), { target: { value: 'smtp.example.com' } });
+    fireEvent.change(campo('Usuario'), { target: { value: 'compras@example.com' } });
+    fireEvent.change(campo('Contraseña'), { target: { value: 'clave-inventada' } });
+    fireEvent.click(screen.getByRole('button', { name: /Guardar/ }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/mail/buzones', {
+        direccion: 'compras@example.com',
+        nombre: 'Compras',
+        imap_host: 'imap.example.com',
+        imap_puerto: 993,
+        smtp_host: 'smtp.example.com',
+        smtp_puerto: 465,
+        usuario: 'compras@example.com',
+        password: 'clave-inventada',
+      }),
+    );
+  });
+
+  it('edits without sending a password when it is left blank', async () => {
+    api.put.mockResolvedValue({ data: { ...BUZON, nombre: 'Ventas web' } });
+    render(<PanelMailBuzones />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar ventas@example.com' }));
+    expect(campo('Contraseña')).toHaveValue('');
+    fireEvent.change(campo('Nombre'), { target: { value: 'Ventas web' } });
+    fireEvent.click(screen.getByRole('button', { name: /Guardar/ }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/mail/buzones/7', { nombre: 'Ventas web' }));
+  });
+
+  it('tests the connection and shows the result', async () => {
+    api.post.mockResolvedValue({
+      data: { imap_ok: true, smtp_ok: false, carpeta_enviados: 'INBOX.Sent', error: 'SMTP: authentication failed' },
+    });
+    render(<PanelMailBuzones />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Probar ventas@example.com' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/buzones/7/probar'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('SMTP: authentication failed');
+  });
+
+  it('shows the message the API sends in its error envelope', async () => {
+    api.put.mockRejectedValue({
+      response: { status: 422, data: { error: { code: 'X', message: 'Si cambiás host, puerto o usuario, volvé a cargar la contraseña' } } },
+    });
+    render(<PanelMailBuzones />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar ventas@example.com' }));
+    fireEvent.change(campo('Servidor IMAP'), { target: { value: 'imap.otro.example' } });
+    fireEvent.click(screen.getByRole('button', { name: /Guardar/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('volvé a cargar la contraseña');
+  });
+
+  it('saves who sees the mailbox', async () => {
+    api.put.mockResolvedValue({ data: { ...BUZON, usuario_ids: [1, 2], rol_ids: [5] } });
+    render(<PanelMailBuzones />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Asignar ventas@example.com' }));
+    fireEvent.click(screen.getByLabelText('Beto Ejemplo'));
+    fireEvent.click(screen.getByLabelText('Rol Ventas'));
+    fireEvent.click(screen.getByRole('button', { name: /Guardar asignaciones/ }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/mail/buzones/7/asignaciones', { usuario_ids: [1, 2], rol_ids: [5] }),
+    );
+  });
+});

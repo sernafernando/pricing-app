@@ -363,6 +363,20 @@ export function useDebounce(value, delay = 500) {
 
 ---
 
+## CHOOSING PEOPLE (the standard picker)
+
+Any screen that lets the user pick people (members, invitees, assignees, "whose calendar to see") uses
+`src/components/SelectorPersonas.jsx`. Never build another checkbox list, chip input or `<select multiple>` for people.
+
+- It is the Marcas filter's pattern (`ProductFiltersPanel`): a `SearchInput` over a checkbox list, ticked one by one or
+  narrowed by name (accents and case ignored), with **Limpiar (n)**. No select-all.
+- Controlled: `personas=[{usuario_id, nombre}]`, `seleccionados` is a `Set` of usuario_ids, `onChange(nextSet)`,
+  `titulo` (heads it and names the `role="group"` for tests), `disabled`.
+- People come from the caller, e.g. `/odoo/calendario/personas` (Pricing users with an Odoo twin).
+- No team/group shortcut: owner decision (14/12). Teams (`EquiposModal`) are the color-sharing layer, not groups of people.
+
+---
+
 ## PRE-COMMIT: ALWAYS RUN LINT
 
 **BEFORE every commit that touches `.jsx`, `.js`, or `.css` files, you MUST run:**

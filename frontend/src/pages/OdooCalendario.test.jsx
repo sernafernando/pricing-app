@@ -191,7 +191,11 @@ describe('OdooCalendario', () => {
     await user.type(within(modal).getByLabelText('Desde'), '15:00');
     await user.clear(within(modal).getByLabelText('Hasta'));
     await user.type(within(modal).getByLabelText('Hasta'), '16:00');
-    await user.click(await within(modal).findByRole('checkbox', { name: 'Carla Méndez' }));
+    // invitees use the shared people picker: narrow by name, then tick
+    const invitados = await within(modal).findByRole('group', { name: 'Invitados' });
+    await user.type(within(invitados).getByPlaceholderText('Buscar persona...'), 'carla');
+    expect(within(invitados).queryByRole('checkbox', { name: 'Ana Gómez' })).not.toBeInTheDocument();
+    await user.click(within(invitados).getByRole('checkbox', { name: 'Carla Méndez' }));
     await user.type(within(modal).getByLabelText('Ubicación'), 'Oficina');
     await user.click(within(modal).getByRole('button', { name: 'Guardar' }));
     await waitFor(() =>
@@ -448,9 +452,15 @@ describe('OdooCalendario', () => {
     perms.granted = ['odoo.calendario_tareas', 'odoo.ver_equipo'];
     const user = await abrir();
     await user.click(screen.getByRole('button', { name: /Equipo/ }));
-    await user.click(await screen.findByRole('checkbox', { name: 'Carla Méndez' }));
+    // the shared people picker: narrow by name, then tick
+    const equipo = await screen.findByRole('group', { name: 'Ver el calendario de' });
+    await user.type(within(equipo).getByPlaceholderText('Buscar persona...'), 'méndez');
+    expect(within(equipo).queryByRole('checkbox', { name: 'Ana Gómez' })).not.toBeInTheDocument();
+    await user.click(within(equipo).getByRole('checkbox', { name: 'Carla Méndez' }));
     await waitFor(() => expect(pedidosEventos().at(-1)).toEqual({ desde: '2026-12-07T00:00:00-03:00', hasta: '2026-12-14T00:00:00-03:00', usuarios: '7' }));
     expect(screen.getByRole('button', { name: /Equipo \(1\)/ })).toBeInTheDocument();
+    await user.click(within(equipo).getByRole('button', { name: 'Limpiar (1)' }));
+    await waitFor(() => expect(pedidosEventos().at(-1).usuarios).toBeUndefined());
   });
 
   it('without odoo.ver_equipo there is no team view', async () => {

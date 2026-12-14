@@ -46,6 +46,9 @@ WRITE_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("POST", re.compile(r"^/api/precios/(set-rapido|set-cuota|aplicar-markup-masivo)$")),
     ("PATCH", re.compile(r"^/api/pxq/[^/]+/tiers/\d+$")),
     ("POST", re.compile(r"^/api/pxq/[^/]+/sync$")),
+    # Company mail (mail-imap E7): a draft (mail.ver) and a send (mail.escribir), as the user, from their mailboxes.
+    ("POST", re.compile(r"^/api/mail/borradores$")),
+    ("POST", re.compile(r"^/api/mail/enviar$")),
 )
 
 

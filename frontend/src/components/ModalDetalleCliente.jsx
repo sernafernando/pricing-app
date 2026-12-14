@@ -16,6 +16,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import styles from './ModalDetalleCliente.module.css';
+import MailVinculados from './mail/MailVinculados';
 import CrearEnOdoo from './odoo/CrearEnOdoo';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
@@ -275,6 +276,11 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Mails vinculados (mail.ver, solo mis buzones) */}
+          <div className={styles.section}>
+            <MailVinculados filtro={{ cliente_cust_id: cliente.cust_id }} />
           </div>
 
           {/* Dirección */}
