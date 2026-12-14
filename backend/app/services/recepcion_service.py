@@ -390,7 +390,11 @@ def registrar_ingresos(
     Raises:
         HTTPException 409 — pedido already received / not receptive / no OC / over-receipt.
         HTTPException 422 — pod_id not found in OC (invalid line reference).
+
+    Locks the pedido row first (as arrival/undo and "Actualizar OC" do), so the saldos and the over-receipt check
+    read the OC lines a concurrent refresh committed, never a quantity it is lowering.
     """
+    pedido = _lock_pedido_recepcion(session, pedido)
     _validar_estado_receptivo(pedido)
 
     linked = triples_for_pedido(session, pedido)

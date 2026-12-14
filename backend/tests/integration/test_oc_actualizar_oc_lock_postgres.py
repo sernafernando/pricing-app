@@ -1,5 +1,8 @@
 """Actualizar OC and the purchase-order cron vs receipts saved at the same time (verify #2708, item g).
 
+Receipts go through the real ``recepcion_service.registrar_ingresos`` (only its faltantes alerts are stubbed: they
+write banners/notifications outside what this pins).
+
 Both writers lock the OC's pedidos (the row receipt entry locks, SELECT ... FOR UPDATE) BEFORE reading what was
 received and hold it until they commit. A receipt committed while the refresh talks to GBP is read, so its line is
 neither deleted nor lowered below it; a receipt that starts after the lock waits for the commit. Invented data.
@@ -16,6 +19,7 @@ from typing import Any, Iterator
 from unittest.mock import patch
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -25,9 +29,12 @@ from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import PedidoCompraOc
 from app.models.purchase_order_detail import PurchaseOrderDetail
+from app.models.producto import ProductoERP
 from app.models.purchase_order_header import PurchaseOrderHeader
+from app.models.tb_storage import TbStorage
+from app.schemas.recepcion import IngresoLinea, RegistrarIngresosRequest
 from app.scripts import sync_purchase_orders_all
-from app.services import oc_mirror_sync_service
+from app.services import oc_mirror_sync_service, recepcion_service
 from tests.services.sell._schema import throwaway_schema
 
 pytestmark = pytest.mark.postgres
@@ -49,6 +56,8 @@ TABLES = [
     PurchaseOrderHeader.__table__,
     PurchaseOrderDetail.__table__,
     CompraEvento.__table__,
+    TbStorage.__table__,
+    ProductoERP.__table__,
 ]
 PK = {"comp_id": 1, "bra_id": 45, "poh_id": 500}
 HEADER = {**PK, "supp_id": 99, "poh_total": 1500, "poh_cd": "2026-03-10T12:00:00"}
@@ -62,7 +71,13 @@ def pg() -> Iterator[Engine]:
 
 
 @pytest.fixture(autouse=True)
-def _limpiar(pg: Engine) -> Iterator[None]:
+def _limpiar(pg: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    for alerta in (
+        "_asignar_responsable_en_faltantes",
+        "_alertar_faltantes_si_corresponde",
+        "_retractar_faltantes_si_ya_no_admite",
+    ):
+        monkeypatch.setattr(recepcion_service, alerta, lambda *args, **kwargs: None)
     yield
     with pg.begin() as conn:
         for tabla in (
@@ -85,7 +100,7 @@ def _sembrar(engine: Engine, lines: dict[int, str]) -> int:
             proveedor_id=1,
             moneda="ARS",
             monto=Decimal("100.00"),
-            estado="controlado",
+            estado="recibido",
             creado_por_id=1,
             oc_comp_id=1,
             oc_bra_id=45,
@@ -115,19 +130,16 @@ def _gbp(pod_id: int, qty: int) -> dict[str, Any]:
 
 
 def _registrar_ingreso(db: Session, pedido_id: int, pod_id: int, cantidad: str) -> None:
-    """What receipt entry does: lock the pedido row, add the ingreso (the caller commits)."""
+    """Depósito registers a receipt (the real service; the caller commits)."""
     db.execute(text("SET LOCAL lock_timeout = '10s'"))
-    db.query(PedidoCompra).filter(PedidoCompra.id == pedido_id).with_for_update().one()
-    db.add(
-        PedidoCompraIngreso(
-            pedido_id=pedido_id,
-            oc_comp_id=1,
-            oc_bra_id=45,
-            oc_poh_id=500,
-            pod_id=pod_id,
-            cantidad_recibida=Decimal(cantidad),
-            usuario_id=1,
-        )
+    pedido = db.get(PedidoCompra, pedido_id)
+    recepcion_service.registrar_ingresos(
+        db,
+        pedido,
+        USER,
+        RegistrarIngresosRequest(
+            lineas=[IngresoLinea(pod_id=pod_id, cantidad_recibida=Decimal(cantidad))], faltantes_texto="pendiente"
+        ),
     )
     db.flush()
 
@@ -256,3 +268,40 @@ def test_the_cron_gives_up_on_an_oc_whose_pedido_stays_locked_and_goes_on(pg: En
     assert _qty(pg, 1) == Decimal("10")  # skipped: its pedido was locked
     with sessionmaker(bind=pg)() as db:
         assert db.query(PurchaseOrderDetail).filter_by(comp_id=1, bra_id=45, poh_id=777, pod_id=9).one().pod_qty == 2
+
+
+def test_a_receipt_validated_during_a_refresh_waits_and_rechecks_against_the_new_quantity(pg: Engine) -> None:
+    """Depósito must not validate against the old quantity while a refresh lowers it: it waits for the pedido lock,
+    then the over-receipt check sees GBP's new quantity, so the balance never goes negative."""
+    pedido_id = _sembrar(pg, {1: "10"})
+    resultado: dict[str, Any] = {}
+
+    with sessionmaker(bind=pg)() as refresh:
+        with patch.object(
+            oc_mirror_sync_service,
+            "_fetch_gbp",
+            side_effect=lambda p: [HEADER] if "Header" in p["strScriptLabel"] else [_gbp(1, 2)],
+        ):
+            oc_mirror_sync_service.sync_ocs_for_pedido(refresh, pedido_id=pedido_id, usuario=USER)
+
+        def recibir_8() -> None:
+            with sessionmaker(bind=pg)() as deposito:
+                try:
+                    _registrar_ingreso(deposito, pedido_id, 1, "8")
+                    deposito.commit()
+                    resultado["ok"] = True
+                except HTTPException as exc:
+                    deposito.rollback()
+                    resultado["status"] = exc.status_code
+
+        hilo = threading.Thread(target=recibir_8)
+        hilo.start()
+        time.sleep(0.5)
+        assert hilo.is_alive()
+        refresh.commit()
+    hilo.join(timeout=10)
+
+    assert resultado == {"status": 409}
+    assert _qty(pg, 1) == Decimal("2")
+    with sessionmaker(bind=pg)() as db:
+        assert db.query(PedidoCompraIngreso).filter_by(pedido_id=pedido_id).count() == 0
