@@ -20,7 +20,7 @@ from tests.deploy.test_deploy_workers import Env
 
 PNPM_STUB = """#!/usr/bin/env bash
 S="$STUB_DIR/state"
-echo "pnpm $* | WORKERS=${BUILD_TERSER_WORKERS:-} | NODE_OPTIONS=${NODE_OPTIONS:-}" >> "$STUB_DIR/pnpm.log"
+echo "pnpm $* | NODE_OPTIONS=${NODE_OPTIONS:-}" >> "$STUB_DIR/pnpm.log"
 case "$1" in
   install)
     # the free memory drops while the dependencies install (another service grows)
@@ -229,17 +229,12 @@ class TestTheNodeHeapFollowsTheFreeMemory:
 
         assert env.builds()[0].endswith("NODE_OPTIONS=--enable-source-maps --max-old-space-size=4096")
 
-    def test_the_heap_flag_and_the_workers_reach_only_the_build(self, env) -> None:
+    def test_the_heap_flag_reaches_only_the_build(self, env) -> None:
         env.build_deploy()
 
         (install,) = [c for c in env.pnpm_calls() if c.startswith("pnpm install")]
-        assert install.endswith("| WORKERS= | NODE_OPTIONS=")
-        assert "| WORKERS=2 |" in env.builds()[0]
-
-    def test_the_terser_workers_can_be_overridden(self, env) -> None:
-        env.build_deploy(extra_env={"BUILD_TERSER_WORKERS": "1"})
-
-        assert "| WORKERS=1 |" in env.builds()[0]
+        assert install.endswith("| NODE_OPTIONS=")
+        assert env.builds()[0].endswith("| NODE_OPTIONS=--max-old-space-size=4096")
 
     def test_unreadable_meminfo_warns_and_builds_with_the_cap(self, env) -> None:
         result = env.build_deploy(extra_env={"MEMINFO_FILE": str(env.root / "missing")})
