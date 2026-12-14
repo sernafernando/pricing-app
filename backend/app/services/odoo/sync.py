@@ -50,9 +50,16 @@ DIAS_ROTACION = 15
 # (e2e smoke D1). Every group here must be on the bridge's allow-list (`pricing_bridge.allowed_groups`, runbook §5)
 # or the upsert is refused. The bridge SETS the twin's groups, so a group whose permission is gone is taken away on
 # the next sync (the permission hooks enqueue it), and a group added by hand in Odoo does not survive a sync.
+# `odoo.proyectos` (create projects, choose their followers, edit their stages) acts with the person's own key, so his
+# twin needs the project manager group.
+PERMISO_PROYECTOS = "odoo.proyectos"
 GRUPOS_POR_PERMISO: dict[str, tuple[str, ...]] = {
     PERMISO_USAR: ("project.group_project_user",),
+    PERMISO_PROYECTOS: ("project.group_project_manager",),
 }
+# Every permission that changes what a user's twin must be (whether it exists, or its groups): granting or removing
+# one of them must enqueue a re-sync (the permission and role hooks).
+PERMISOS_DEL_GEMELO: frozenset[str] = frozenset({PERMISO_USAR, *GRUPOS_POR_PERMISO})
 
 
 def _permisos(db: Session, usuario: Usuario) -> set[str]:
