@@ -391,21 +391,25 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
   const ocultosSet = new Set(ocultos);
   const enMenu = (item) => esVisible(item) && (editando || !ocultosSet.has(item.path));
 
-  // What the search may find: exactly the entries the sidebar shows (permissions and personal menu applied).
-  const seccionesVisibles = menuSections
-    .map((section) => ({ ...section, items: section.items.filter(enMenu) }))
+  // What the search may find: every entry the user has permission for, including the ones hidden in the personal
+  // menu (owner: hiding in the sidebar must not lose a screen); those are tagged `oculto` in the results.
+  const seccionesBuscables = menuSections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(esVisible).map((item) => (ocultosSet.has(item.path) ? { ...item, oculto: true } : item)),
+    }))
     .filter((section) => section.items.length > 0);
   const cerrarPaleta = () => setPaletaAbierta(false);
 
-  // Shortcut "/" outside a text field (no screen uses it; checked against every keyboard hook): with the box on
-  // screen it focuses it, otherwise it opens the palette.
+  // Shortcut: the key left of 1 ("º" on the Spanish layout, Backquote anywhere), outside a text field; no screen
+  // uses it. With the box on screen it focuses it, otherwise it opens the palette.
   // On a phone the sidebar is off screen unless the mobile menu is open: the box is not reachable there.
   const fueraDePantalla = !mobileOpen && Boolean(window.matchMedia?.('(max-width: 768px)')?.matches);
   const buscadorVisible = isExpanded && !editando && !fueraDePantalla;
   useEffect(() => {
     const enCampo = (el) => el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
     const atajo = (e) => {
-      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || enCampo(e.target)) return;
+      if ((e.key !== 'º' && e.code !== 'Backquote') || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || enCampo(e.target)) return;
       // While editing the menu there is no search: it would also find the entries being hidden.
       if (editando) return;
       e.preventDefault();
@@ -465,7 +469,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       {!editando && (isExpanded ? (
         <div className={styles.buscador}>
           <MenuBuscador
-            secciones={seccionesVisibles}
+            secciones={seccionesBuscables}
             claves={MENU_CLAVES}
             onBuscando={setBuscando}
             onIr={onMobileClose}
@@ -577,7 +581,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
             onMouseDown={(e) => e.stopPropagation()}
           >
             <MenuBuscador
-              secciones={seccionesVisibles}
+              secciones={seccionesBuscables}
               claves={MENU_CLAVES}
               onIr={cerrarPaleta}
               onCerrar={cerrarPaleta}
