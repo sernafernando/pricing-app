@@ -68,6 +68,7 @@ PRE_ADS_HEADER = (
     "Producto;SKU;Marca;MLA;Unidades;24h;3d;7d;15d;30d;Facturado;"
     "Total Gauss;Markup %;Markup anterior %;Variación pp;"
     "Sell out;Sell out pendientes;Total Gauss c/ SO;Markup c/ SO %;"
+    "Ganancia con cupones;Markup con cupones %;"
     "Última venta;Ageing (días);Stock"
 )
 
