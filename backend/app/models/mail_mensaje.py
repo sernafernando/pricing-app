@@ -50,11 +50,11 @@ class MailMensaje(Base):
     carpeta = Column(String(255), nullable=False)
     uidvalidity = Column(BigInteger, nullable=False)
     uid = Column(BigInteger, nullable=False)
-    message_id = Column(String(998), nullable=True)
-    in_reply_to = Column(String(998), nullable=True)
+    message_id = Column(String(255), nullable=True)
+    in_reply_to = Column(String(255), nullable=True)
     referencias = Column(Text, nullable=True)
     # The thread: the first Message-ID of References, else In-Reply-To, else its own Message-ID.
-    hilo_id = Column(String(998), nullable=True, index=True)
+    hilo_id = Column(String(255), nullable=True, index=True)
     entrante = Column(Boolean, nullable=False)  # INBOX = received, Sent folder = sent
     de = Column(String(320), nullable=True, index=True)  # lower-cased address
     de_nombre = Column(String(255), nullable=True)

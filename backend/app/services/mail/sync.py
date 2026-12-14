@@ -1,8 +1,9 @@
 """Mail E2 (handoffs/mail-imap-plan.md §2): read INBOX and the Sent folder of every active mailbox into Pricing.
 
-Newest first: every run reads the UIDs above the newest one stored (`ultimo_uid`), at most `LOTE_NUEVOS` per folder,
-newest of them first; on a folder's first run that is its newest `LOTE_NUEVOS` messages. What is older is the night
-backfill's (`backfill_hasta_uid`, `backfill`). Read-only toward the server: nothing is marked as seen, moved or
+Newest first: a folder's first run reads its newest `LOTE_NUEVOS` messages; what is older is the night backfill's
+(`backfill_hasta_uid`, `backfill`). Every later run reads the UIDs above the newest one stored (`ultimo_uid`), oldest
+of them first and at most `LOTE_NUEVOS`, so a burst bigger than one batch is read over the next runs and nothing in
+between is skipped. Read-only toward the server: nothing is marked as seen, moved or
 deleted.
 
 A new UIDVALIDITY (the server renumbered the folder) starts the folder over; a message already stored under the same
@@ -24,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.secretos import cifrador_mail
 from app.models.mail_buzon import MailBuzon
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
+from app.services.mail.buzones import CARPETAS_ENVIADOS
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,7 @@ LOTE_BACKFILL = 100  # per folder per run at night: ~3.000 per hour, so the hist
 TIMEOUT_SEGUNDOS = 30
 LARGO_CUERPO = 1_000_000  # characters of text and of HTML kept per message
 LARGO_ERROR = 500
+LARGO_ID = 255  # Message-ID, In-Reply-To and the thread id are indexed: long enough for real ids, short for btree
 
 
 class ConexionImap(Protocol):
@@ -42,6 +45,8 @@ class ConexionImap(Protocol):
     def uids(self, carpeta: str, desde: int = 1, hasta: Optional[int] = None) -> list[int]: ...
 
     def traer(self, carpeta: str, uids: list[int]) -> list[tuple[int, Any]]: ...
+
+    def carpeta_enviados(self) -> Optional[str]: ...
 
     def cerrar(self) -> None: ...
 
@@ -74,6 +79,15 @@ class _ImapTools:
         por_uid = {int(m.uid): m for m in self._mb.fetch(AND(uid=[str(u) for u in uids]), mark_seen=False, bulk=True)}
         return [(u, por_uid[u]) for u in uids if u in por_uid]
 
+    def carpeta_enviados(self) -> Optional[str]:
+        """The Sent folder: the one flagged special-use \\Sent, else a usual name (`buzones.CARPETAS_ENVIADOS`)."""
+        carpetas = list(self._mb.folder.list())
+        for c in carpetas:
+            if any(f.lower() == "\\sent" for f in c.flags):
+                return c.name
+        nombres = {c.name for c in carpetas}
+        return next((n for n in CARPETAS_ENVIADOS if n in nombres), None)
+
     def cerrar(self) -> None:
         try:
             self._mb.logout()
@@ -95,7 +109,7 @@ def _sin_password(error: Exception, password: str) -> str:
 def _cabecera(m: MailMessage, nombre: str) -> Optional[str]:
     valores = m.headers.get(nombre) or ()
     valor = " ".join(v.strip() for v in valores).strip()
-    return valor[:998] or None
+    return valor or None
 
 
 def _direcciones(valores: Iterable[str]) -> list[str]:
@@ -104,15 +118,15 @@ def _direcciones(valores: Iterable[str]) -> list[str]:
 
 def _hilo(message_id: Optional[str], in_reply_to: Optional[str], referencias: Optional[str]) -> Optional[str]:
     if referencias:
-        return referencias.split()[0][:998]
+        return referencias.split()[0][:LARGO_ID]
     return in_reply_to or message_id
 
 
 def mensaje(buzon_id: int, carpeta: str, uidvalidity: int, uid: int, crudo: Any, entrante: bool) -> MailMensaje:
     """A stored message out of what the server answered (imap-tools' MailMessage, or the raw bytes)."""
     m = MailMessage.from_bytes(crudo) if isinstance(crudo, (bytes, bytearray)) else crudo
-    message_id = _cabecera(m, "message-id")
-    in_reply_to = _cabecera(m, "in-reply-to")
+    message_id = (_cabecera(m, "message-id") or "")[:LARGO_ID] or None
+    in_reply_to = (_cabecera(m, "in-reply-to") or "")[:LARGO_ID] or None
     referencias = _cabecera(m, "references")
     remitente = m.from_values
     fecha = m.date.astimezone(UTC) if m.date_str and m.date and m.date.tzinfo else None
@@ -178,14 +192,20 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
     for fila in filas:
         if fila.uid in vistos_uid or (fila.message_id and fila.message_id in vistos_id):
             continue
+        adjuntos = fila.adjuntos_leidos
+        try:
+            with db.begin_nested():  # one message that cannot be stored must not block its whole folder
+                db.add(fila)
+                db.flush()
+                for a in adjuntos:
+                    a.mensaje_id = fila.id
+                    db.add(a)
+                db.flush()
+        except Exception as e:  # noqa: BLE001 - skipped and logged by type; the folder keeps advancing
+            logger.warning("mail.sync: buzón %s uid %s no se guardó: %s", fila.buzon_id, fila.uid, type(e).__name__)
+            continue
         if fila.message_id:
             vistos_id.add(fila.message_id)
-        adjuntos = fila.adjuntos_leidos
-        db.add(fila)
-        db.flush()
-        for a in adjuntos:
-            a.mensaje_id = fila.id
-            db.add(a)
         nuevos += 1
     return nuevos
 
@@ -230,7 +250,10 @@ def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: 
         ultimo = estado.ultimo_uid
         db.commit()
     todos = conexion.uids(carpeta, (ultimo or 0) + 1)
-    pendientes = [u for u in todos if ultimo is None or u > ultimo][-LOTE_NUEVOS:][::-1]  # newest first
+    if ultimo is None:
+        pendientes = todos[-LOTE_NUEVOS:][::-1]  # first run: the newest, newest first; the rest is the backfill's
+    else:
+        pendientes = [u for u in todos if u > ultimo][:LOTE_NUEVOS]  # oldest first: a burst is never skipped
     nuevos = _leer(session_factory, conexion, buzon_id, carpeta, uidvalidity, pendientes)
     with session_factory() as db:
         estado = _estado(db, buzon_id, carpeta)
@@ -247,10 +270,21 @@ def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: 
 
 
 def _anotar_error(session_factory: SessionFactory, buzon_id: int, carpeta: str, error: str) -> None:
+    try:
+        with session_factory() as db:
+            db.rollback()  # whatever the failed step left pending
+            _estado(db, buzon_id, carpeta).ultimo_error = error
+            db.commit()
+    except Exception as e:  # noqa: BLE001 - failing to note an error must not stop the other mailboxes
+        logger.warning("mail.sync: no se pudo anotar el error del buzón %s: %s", buzon_id, type(e).__name__)
+
+
+def _guardar_enviados(session_factory: SessionFactory, buzon_id: int, carpeta: str) -> None:
     with session_factory() as db:
-        db.rollback()  # whatever the failed step left pending
-        _estado(db, buzon_id, carpeta).ultimo_error = error
-        db.commit()
+        buzon = db.get(MailBuzon, buzon_id)
+        if buzon is not None and not buzon.carpeta_enviados:
+            buzon.carpeta_enviados = carpeta
+            db.commit()
 
 
 def sincronizar(
@@ -278,6 +312,10 @@ def sincronizar(
             password = cifrador.descifrar(token)
             conexion = conectar(host, puerto, usuario, password)
             try:
+                if not enviados:
+                    enviados = conexion.carpeta_enviados()
+                    if enviados:
+                        _guardar_enviados(session_factory, buzon_id, enviados)
                 for carpeta in [INBOX] + ([enviados] if enviados else []):
                     detalle["nuevos"] += _carpeta(session_factory, conexion, buzon_id, carpeta)
                     if backfill and not should_stop():

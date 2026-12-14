@@ -48,8 +48,9 @@ def crudo(
 class ImapFalso:
     """What `sync.ConexionImap` answers, per folder: (uidvalidity, {uid: raw message})."""
 
-    def __init__(self, carpetas: dict[str, tuple[int, dict[int, bytes]]]):
+    def __init__(self, carpetas: dict[str, tuple[int, dict[int, bytes]]], enviados: str | None = None):
         self.carpetas = carpetas
+        self.enviados = enviados
         self.pedidos: list[tuple[str, list[int]]] = []
         self.rangos: list[tuple[str, int, int | None]] = []
         self.login = None
@@ -64,6 +65,9 @@ class ImapFalso:
     def traer(self, carpeta: str, uids: list[int]) -> list[tuple[int, bytes]]:
         self.pedidos.append((carpeta, list(uids)))
         return [(u, self.carpetas[carpeta][1][u]) for u in uids]
+
+    def carpeta_enviados(self) -> str | None:
+        return self.enviados
 
     def cerrar(self) -> None:
         pass
@@ -167,7 +171,43 @@ class TestNuevos:
         assert (inbox.uidvalidity, inbox.ultimo_uid) == (8, 11)
 
 
+class TestHueco:
+    def test_more_new_mail_than_one_batch_is_all_read_over_the_next_runs(self, db, buzon, monkeypatch):
+        """E.g. the worker was down for an hour: nothing between the old newest and the new batch is lost."""
+        monkeypatch.setattr(sync, "LOTE_NUEVOS", 2)
+        mensajes = {1: crudo(1, "M1")}
+        falso = ImapFalso({"INBOX": (7, mensajes), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        mensajes.update({u: crudo(u, f"M{u}") for u in range(2, 7)})
+        for _ in range(3):
+            _correr(db, falso)
+        assert sorted(m.uid for m in db.query(MailMensaje).all()) == [1, 2, 3, 4, 5, 6]
+
+    def test_one_message_that_cannot_be_stored_does_not_block_the_folder(self, db, buzon, monkeypatch):
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Malo"), 2: crudo(2, "Bueno")}), "INBOX.Sent": (9, {})})
+        original = sync.mensaje
+
+        def mensaje(buzon_id, carpeta, uidvalidity, uid, crudo_, entrante):
+            fila = original(buzon_id, carpeta, uidvalidity, uid, crudo_, entrante)
+            if uid == 1:
+                fila.entrante = None  # NOT NULL: this row fails on insert
+            return fila
+
+        monkeypatch.setattr(sync, "mensaje", mensaje)
+        _correr(db, falso)
+        assert [m.asunto for m in db.query(MailMensaje).all()] == ["Bueno"]
+        assert db.query(MailSyncEstado).filter_by(carpeta="INBOX").one().ultimo_uid == 2
+
+
 class TestBuzones:
+    def test_the_sent_folder_is_found_by_the_sync_when_unknown(self, db, buzon):
+        buzon.carpeta_enviados = None
+        db.commit()
+        falso = ImapFalso({"INBOX": (7, {}), "Enviados": (3, {4: crudo(4, "Re")})}, enviados="Enviados")
+        _correr(db, falso)
+        assert db.get(MailBuzon, buzon.id).carpeta_enviados == "Enviados"
+        assert [m.carpeta for m in db.query(MailMensaje).all()] == ["Enviados"]
+
     def test_inactive_mailboxes_and_unknown_sent_folders_are_skipped(self, db, buzon):
         buzon.carpeta_enviados = None
         db.commit()

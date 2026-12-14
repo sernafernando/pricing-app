@@ -96,7 +96,11 @@ export default function PanelMailBuzones() {
     setMensaje(null);
     try {
       const { data } = await api.post(`/mail/buzones/${buzon.id}/probar`);
-      reemplazar({ ...buzon, carpeta_enviados: data.carpeta_enviados, ultimo_error: data.error });
+      setBuzones((lista) =>
+        lista.map((b) =>
+          b.id === buzon.id ? { ...b, carpeta_enviados: data.carpeta_enviados, ultimo_error: data.error } : b,
+        ),
+      );
       setMensaje(
         data.error
           ? { tipo: 'error', texto: data.error }
