@@ -3,12 +3,15 @@
 Source: `ml_shipments_ops` (status/substatus/logistic_type kept current by the ML ingestion), the orders that travel
 in each shipment (`ml_orders_ops.shipping_id`, so a pack lists every order) and their lines (`ml_order_items_ops`).
 A line's product is the ERP item whose code is the line's `seller_sku`; its dimensions come from `tb_item`.
+The address type is ML's `receiver_address.delivery_preference`; the zone of a Flex or Turbo shipment is the cordón of
+its zip code in `cp_cordones` (the table Envíos Flex uses). Colecta has no zone.
 
 Printing downloads the labels from ML; ML itself moves a `ready_to_print` shipment to `printed` when its label is
 downloaded, and the next ingestion sync takes it out of the pending list. A `printed` label can be downloaded again.
 """
 
 import json
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -19,6 +22,7 @@ from sqlalchemy.orm import Session
 
 # Colecta's QR regex: "id" may come after carrier_data; it also matches the Flex QRs ("id" first).
 from app.api.endpoints.etiquetas_colecta import QR_JSON_REGEX
+from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import CONFIG_ID, PreparacionEtiquetasConfig
 from app.models.tb_item import TBItem
@@ -33,6 +37,16 @@ TURBO_SHIPPING_METHOD_ID = "515282"
 LOGISTICAS = ("self_service", "cross_docking")
 PENDIENTE = "ready_to_print"
 IMPRESO = "printed"
+# Address type, from ML's `receiver_address.delivery_preference`.
+COMERCIAL = "comercial"
+PARTICULAR = "particular"
+SIN_DATO = "sin_dato"
+DOMICILIOS = (COMERCIAL, PARTICULAR, SIN_DATO)
+_DOMICILIO_ML = {"business": COMERCIAL, "residential": PARTICULAR}
+# Zone of a Flex/Turbo shipment, from `cp_cordones`; a CP without a cordón is (mostly) the interior.
+INTERIOR = "interior"
+ZONAS = ("caba", "cordon_1", "cordon_2", "cordon_3", INTERIOR)
+CON_ZONA = (FLEX, TURBO)
 # A shipment ready to ship for longer than this is a stale row, not a label to print today.
 VENTANA_DIAS = 30
 # ML /shipment_labels accepts up to 50 shipment ids per call.
@@ -61,6 +75,38 @@ def tipo_envio(envio: MlShipmentOps) -> str:
         return COLECTA
     opcion = (envio.raw_shipment or {}).get("shipping_option") or {}
     return TURBO if str(opcion.get("shipping_method_id")) == TURBO_SHIPPING_METHOD_ID else FLEX
+
+
+def domicilio_de(envio: MlShipmentOps) -> str:
+    return _DOMICILIO_ML.get((envio.receiver_address or {}).get("delivery_preference"), SIN_DATO)
+
+
+def _clave_zona(cordon: Optional[str]) -> str:
+    """'Cordón 1' / 'Cordon 1' -> 'cordon_1', 'CABA' -> 'caba'; anything else is the interior."""
+    if not cordon:
+        return INTERIOR
+    sin_tilde = unicodedata.normalize("NFKD", cordon).encode("ascii", "ignore").decode()
+    clave = "_".join(sin_tilde.lower().split())
+    return clave if clave in ZONAS else INTERIOR
+
+
+def _cp(envio: MlShipmentOps) -> Optional[str]:
+    cp = (envio.receiver_address or {}).get("zip_code")
+    return str(cp).strip() if cp else None
+
+
+def zonas_de(db: Session, envios: list) -> dict[int, Optional[str]]:
+    """Zone of each Flex/Turbo shipment; None for Colecta, which does not use cordones."""
+    con_zona = [e for e in envios if tipo_envio(e) in CON_ZONA]
+    cps = {cp for cp in map(_cp, con_zona) if cp}
+    cordon_de = {}
+    if cps:
+        filas = db.query(CodigoPostalCordon.codigo_postal, CodigoPostalCordon.cordon)
+        cordon_de = dict(filas.filter(CodigoPostalCordon.codigo_postal.in_(cps)).all())
+    zonas: dict[int, Optional[str]] = {e.shipment_id: None for e in envios}
+    for e in con_zona:
+        zonas[e.shipment_id] = _clave_zona(cordon_de.get(_cp(e)))
+    return zonas
 
 
 def envios_imprimibles(db: Session, incluir_impresos: bool, shipment_ids: Optional[list[int]] = None) -> list:
@@ -97,11 +143,23 @@ def _medidas_por_codigo(db: Session, codigos: set[str]) -> dict[str, tuple[Optio
     return medidas
 
 
-def listar(db: Session, tipo: Optional[str], tamano: Optional[str], incluir_impresos: bool) -> list[dict]:
-    """Printable shipments with their products, units and parcel size, oldest first."""
+def listar(
+    db: Session,
+    tipo: Optional[str],
+    tamano: Optional[str],
+    incluir_impresos: bool,
+    domicilio: Optional[str] = None,
+    zona: Optional[str] = None,
+) -> list[dict]:
+    """Printable shipments with their products, units, parcel size, address type and zone, oldest first."""
     envios = envios_imprimibles(db, incluir_impresos)
     if tipo:
         envios = [e for e in envios if tipo_envio(e) == tipo]
+    if domicilio:
+        envios = [e for e in envios if domicilio_de(e) == domicilio]
+    zonas = zonas_de(db, envios)
+    if zona:
+        envios = [e for e in envios if zonas[e.shipment_id] == zona]
     if not envios:
         return []
 
@@ -142,6 +200,8 @@ def listar(db: Session, tipo: Optional[str], tamano: Optional[str], incluir_impr
             {
                 "shipment_id": str(e.shipment_id),
                 "tipo": tipo_envio(e),
+                "domicilio": domicilio_de(e),
+                "zona": zonas[e.shipment_id],
                 "impreso": e.substatus == IMPRESO,
                 "fecha": e.date_created,
                 "productos": productos,

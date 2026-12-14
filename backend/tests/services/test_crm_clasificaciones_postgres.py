@@ -19,6 +19,7 @@ from app.models.crm_actividad import CrmActividadDiaria
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.venta_fuera_pdf import VentaFueraGbpRespaldo, VentaFueraOperacion, VentaFueraPdfCarga
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage, WhatsappNumeroInterno, WhatsappPhone
+from app.services import crm_mail_conversaciones as crm_mail
 from app.services import crm_actividad as actividad
 from app.services import crm_clasificaciones as clasificaciones
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
@@ -50,6 +51,8 @@ def db(monkeypatch) -> Iterator[Session]:
     if not _postgres_reachable():
         pytest.skip(f"PostgreSQL not reachable at {POSTGRES_TEST_URL}")
     monkeypatch.setattr(actividad, "hoy", lambda: DIA)
+    # Calls and chats only: the mail items (mail-imap E6) have their own tests.
+    monkeypatch.setattr(crm_mail, "conversaciones", lambda db, ids, desde, hasta: [])
     _restore_pristine_pg_types(_TABLES)
     schema = f"crm_cl_{uuid.uuid4().hex[:8]}"
     admin = create_engine(POSTGRES_TEST_URL, isolation_level="AUTOCOMMIT")
@@ -65,6 +68,8 @@ def db(monkeypatch) -> Iterator[Session]:
                 text("CREATE TABLE rrhh_empleados (id SERIAL PRIMARY KEY, usuario_id INTEGER, anura_cuenta_id BIGINT)")
             )
             conn.execute(text(f"INSERT INTO rrhh_empleados (usuario_id, anura_cuenta_id) VALUES ({ANA}, {CUENTA})"))
+            # The target of crm_clasificaciones.mail_mensaje_id (mail-imap E6).
+            conn.execute(text("CREATE TABLE mail_mensajes (id BIGINT PRIMARY KEY)"))
             for table in _TABLES:
                 table.create(bind=conn)
         session = sessionmaker(bind=engine)()

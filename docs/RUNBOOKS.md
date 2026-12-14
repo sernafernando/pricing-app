@@ -1660,6 +1660,13 @@ longer exists; it has no FK, so this is expected.
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
+    # Every other OAuth/OIDC discovery path answers 404, never the SPA's index.html: clients also probe
+    # /.well-known/openid-configuration[/api/oauth] and the unsuffixed variants, and an HTML 200 there made
+    # ChatGPT give up before /authorize (14/12). The two exact `=` locations above still win over this regex;
+    # /.well-known/acme-challenge is not matched.
+    location ~ ^/\.well-known/(openid-configuration|oauth-authorization-server|oauth-protected-resource) {
+        return 404;
+    }
     # Consent screen of the SPA: never inside a frame (clickjacking)
     location = /mcp/autorizar {
         root /var/www/html/pricing-app/frontend/dist;
@@ -1669,7 +1676,8 @@ longer exists; it has no FK, so this is expected.
     }
 ```
    The backend checks the `Host` header against `MCP_PUBLIC_BASE_URL`, so the proxy must forward the public host (`proxy_set_header Host $host`).
-3. Check: `curl -s https://<pricing domain>/.well-known/oauth-protected-resource/api/mcp` returns JSON with `"resource": "https://<pricing domain>/api/mcp"`, and `curl -si -X POST https://<pricing domain>/api/mcp` returns `401` with a `WWW-Authenticate: Bearer ... resource_metadata="..."` header.
+3. Check: `curl -s https://<pricing domain>/.well-known/oauth-protected-resource/api/mcp` returns JSON with `"resource": "https://<pricing domain>/api/mcp"`; `curl -si -X POST https://<pricing domain>/api/mcp` returns `401` with a `WWW-Authenticate: Bearer ... resource_metadata="...", scope="pricing.read pricing.write"` header; `/.well-known/openid-configuration`, `/.well-known/openid-configuration/api/oauth`, `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource` return `404` (not HTML).
+   The SPA's service worker must not answer navigations to `/api/*` or `/.well-known/*` with the cached `index.html` (`navigateFallbackDenylist` in `frontend/vite.config.js`, `src/pwaNavigation.js`): otherwise, in a browser that already used Pricing, `/api/oauth/authorize` never reaches the server and the tab hangs on that URL. A browser still running an older service worker gets the fix when the user applies the app update; until then, unregister it (DevTools → Application → Service workers → Unregister) and connect **in that same browser window** — finishing the consent in another window (incognito) makes ChatGPT answer "Faltan datos de la devolución de llamada de OAuth".
 4. Connect a client with URL `https://<pricing domain>/api/mcp` (user guide, step by step per client: Ayuda → "Conectar una IA (ChatGPT, Claude, Cursor o Gemini)"). If the backend environment overrides `MCP_OAUTH_CLIENTS`, replace it with the default list below (or remove the override), otherwise only the clients in the override can connect.
 
 ### Revoking a connection
@@ -1708,7 +1716,7 @@ All clients are public (`token_endpoint_auth_method: none`), PKCE S256 is mandat
 Tools are derived from the Publicaciones ML / Métricas ML / promos endpoints (their query parameters become the tool arguments). `tests/mcp/test_mcp_parity.py` fails when one of those endpoints is added or gains a parameter or response field the MCP does not expose: add the endpoint to `CATALOG` (or to `EXCLUDED_ROUTES` with a reason) in `app/mcp/tools.py`.
 
 ### AI writes (scope `pricing.write`)
-Writes through MCP need **both** the permission `mcp.escribir` (new, critical, seeded to ADMIN only; separate from `mcp.conectar`) and the OAuth scope `pricing.write` on the token. A user without `mcp.escribir` who connects a client that asks for `pricing.write` gets a read-only token (the consent card says "Solo lectura: no tenés permiso para modificar (mcp.escribir)"). Every write tool goes plan → confirm token (single use, 15 min) → apply, through the app's own endpoints as the user, so the endpoint permissions (`promos.escribir`, `ml_publicaciones.pausar`, price edit, `pxq.escribir`) and the per-action switches (`PROMOS_WRITE_ENABLED`, `ML_ITEM_STATUS_WRITE_ENABLED`, `PXQ_WRITE_ENABLED`) still apply underneath. Each order must carry its own limits (`max_items`, `max_cambio_pct` ≤ 10, `min_markup_pct`); the ±10% per price change is hard-coded. Every write and undo is a row in `mcp_write_actions`.
+Writes through MCP need **both** the permission `mcp.escribir` (new, critical, seeded to ADMIN only; separate from `mcp.conectar`) and the OAuth scope `pricing.write` on the token. The scope is granted at consent **by permission, not by what the client asked**: a user holding `mcp.escribir` gets `pricing.read pricing.write` even when the client asks only for `pricing.read` (ChatGPT does unless the 401 challenge names the scopes, which it now does); a user without it gets a read-only token even when the client asks for `pricing.write` (the consent card says "Solo lectura: no tenés permiso para modificar (mcp.escribir)"). The token response returns the granted `scope`. Connections made before the user got `mcp.escribir` keep their read-only token (refreshes included): to write, the user removes the connector in the client and connects again. Every write tool goes plan → confirm token (single use, 15 min) → apply, through the app's own endpoints as the user, so the endpoint permissions (`promos.escribir`, `ml_publicaciones.pausar`, price edit, `pxq.escribir`) and the per-action switches (`PROMOS_WRITE_ENABLED`, `ML_ITEM_STATUS_WRITE_ENABLED`, `PXQ_WRITE_ENABLED`) still apply underneath. Each order must carry its own limits (`max_items`, `max_cambio_pct` ≤ 10, `min_markup_pct`); the ±10% per price change is hard-coded. Every write and undo is a row in `mcp_write_actions`.
 
 #### Turning AI writes off
 - Normal path: Gestión → **Acciones IA** → "Escritura de la IA" switch → Apagada. Stored in `ml_pub_settings` key `mcp_write` (`enabled`; without a row the default is `ML_PUB_MCP_WRITE_ENABLED`, OFF), effective on the next call; API `PUT /api/admin/mcp/escritura {"habilitado": false}` (`mcp.escribir`).

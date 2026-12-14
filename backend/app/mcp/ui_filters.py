@@ -334,7 +334,9 @@ UI_FILTERS: dict[str, ToolFilters] = {
         "CRM › Actividad diaria",
         (("Desde", "desde"), ("Hasta", "hasta"), ("Vendedor", "usuario_id")),
     ),
-    "crm_actividad_dia": ToolFilters("CRM › Actividad diaria › mi día", (("Fecha", "fecha"),)),
+    "crm_actividad_dia": ToolFilters(
+        "CRM › Actividad diaria › mi día", (("Fecha", "fecha"), ("Vendedor", "usuario_id"))
+    ),
     "pms": ToolFilters("Selector de PM", (("Solo PMs con marcas", "solo_con_marcas"),)),
     "rrhh_unificacion": ToolFilters("RRHH › Empleados › legajo › Unificación", (("Legajo", "empleado_id"),)),
     "rrhh_unificacion_opciones": ToolFilters("RRHH › Empleados › legajo › Unificación (selectores)"),

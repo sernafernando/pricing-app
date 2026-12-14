@@ -49,3 +49,44 @@ describe.each(['light', 'dark'])('Menu search (%s)', (theme) => {
     expect(getComputedStyle(nav).display).not.toBe('none');
   });
 });
+
+// Where the typed text starts must be right of the magnifier (the old bug: the icon sat on top of the text).
+const sinSolape = (caja) => {
+  const input = caja.element();
+  const icono = input.parentElement.querySelector('svg');
+  const inicioTexto = input.getBoundingClientRect().left + parseFloat(getComputedStyle(input).paddingLeft);
+  expect(inicioTexto).toBeGreaterThanOrEqual(icono.getBoundingClientRect().right);
+};
+
+describe.each(['light', 'dark'])('Menu search: the text does not run under the magnifier (%s)', (theme) => {
+  it('sidebar box at 1440', async () => {
+    await page.viewport(1440, 900);
+    setTheme(theme);
+    render(
+      <MemoryRouter initialEntries={['/tienda']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+    const caja = page.getByRole('combobox', { name: 'Buscar en el menú' });
+    await expect.element(caja).toBeVisible();
+    await userEvent.fill(caja, 'turbo');
+    sinSolape(caja);
+  });
+
+  it('palette on a phone (opened with º)', async () => {
+    await page.viewport(390, 844);
+    setTheme(theme);
+    render(
+      <MemoryRouter initialEntries={['/tienda']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+    // What a Spanish keyboard sends for the key left of 1.
+    await expect.poll(() => document.querySelector('aside')).toBeTruthy();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'º', code: 'Backquote', bubbles: true }));
+    const caja = page.getByRole('dialog', { name: 'Buscar en el menú' }).getByRole('combobox');
+    await expect.element(caja).toBeVisible();
+    await userEvent.fill(caja, 'turbo');
+    sinSolape(caja);
+  });
+});

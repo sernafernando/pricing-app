@@ -71,12 +71,14 @@ def test_the_reads_are_lectura_entries_and_the_writes_are_write_tools():
 
 
 def test_a_read_only_connection_neither_lists_nor_runs_them(
-    mcp_client, writer, write_enabled, mail_permisos, buzon, enviados
+    mcp_client, mcp_user, write_enabled, mail_permisos, enviados, db
 ):
-    conn = connect(mcp_client, writer)  # pricing.read only
+    # The scope follows the user's permission: without mcp.escribir the token is pricing.read only.
+    b = _buzon(db, mcp_user.id)
+    conn = connect(mcp_client, mcp_user)
     listadas = {t["name"] for t in rpc(mcp_client, conn.headers, "tools/list").json()["result"]["tools"]}
     assert not listadas & mcp_mail.NAMES
-    result = call_tool(mcp_client, conn.headers, "mail_enviar", {"buzon_id": buzon.id, **PARA})
+    result = call_tool(mcp_client, conn.headers, "mail_enviar", {"buzon_id": b.id, **PARA})
     assert result["isError"] is True and "solo lectura" in tool_text(result)
     assert enviados == []
 

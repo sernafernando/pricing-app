@@ -12,6 +12,7 @@ import pytest
 
 from app.mcp import tools as mcp_tools
 from app.models.anura import AnuraLlamada
+from app.models.auditoria import Auditoria, TipoAccion
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.whatsapp import WhatsappChat, WhatsappPhone
@@ -58,17 +59,18 @@ _ids = iter(range(20_000, 21_000))
 
 
 def _llamada(
-    db, cuenta: int | None, local: datetime, atendida: bool = True, numero: str = "1144445555"
+    db, cuenta: int | None, local: datetime, atendida: bool = True, numero: str = "1144445555", **extra
 ) -> AnuraLlamada:
-    llamada = AnuraLlamada(
-        anura_id=next(_ids),
-        fecha=local.replace(tzinfo=_ART).astimezone(UTC),
-        direccion="saliente",
-        numero_externo=numero,
-        estado="ANSWERED" if atendida else "NO ANSWER",
-        segundos_facturados=40 if atendida else 0,
-        cuenta_id=cuenta,
-    )
+    datos = {
+        "anura_id": next(_ids),
+        "fecha": local.replace(tzinfo=_ART).astimezone(UTC),
+        "direccion": "saliente",
+        "numero_externo": numero,
+        "estado": "ANSWERED" if atendida else "NO ANSWER",
+        "segundos_facturados": 40 if atendida else 0,
+        "cuenta_id": cuenta,
+    }
+    llamada = AnuraLlamada(**{**datos, **extra})
     db.add(llamada)
     db.flush()
     return llamada
@@ -562,3 +564,171 @@ def test_the_mcp_never_reads_the_days_items():
     items = "/api/crm/actividad/{fecha}/items"
     assert mcp_tools.EXCLUDED_ROUTES[items] == mcp_tools.WHATSAPP_PERSONAL
     assert items not in {spec.path for spec in mcp_tools.CATALOG}
+
+
+class TestMiDiaDeOtroVendedor:
+    """Owner: with crm.ver_equipo, a seller selector on Mi día shows that seller's day exactly as they see it;
+    viewing writes nothing, and "mirar y actuar": a class or a closing mark set there is the seller's (it counts for
+    them) and the audit names who set it. Without the permission, another seller's day is a 403."""
+
+    def test_without_ver_equipo_another_sellers_day_is_403(
+        self, client, db, auth_headers, active_user, admin_user, cargar
+    ):
+        _legajo(db, admin_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        otro = {"usuario_id": admin_user.id}
+        assert client.get(ITEMS.format("2026-12-08"), params=otro, headers=auth_headers).status_code == 403
+        assert client.get(DIA.format("2026-12-08"), params=otro, headers=auth_headers).status_code == 403
+        r = client.put(
+            CLASIFICAR.format("2026-12-08", "llamada", llamada.id),
+            params=otro,
+            json={"tipo": "cotizacion"},
+            headers=auth_headers,
+        )
+        assert r.status_code == 403
+        assert db.query(CrmClasificacion).count() == 0
+        # Your own day, with or without naming yourself, is unchanged.
+        mio = {"usuario_id": active_user.id}
+        assert client.get(ITEMS.format("2026-12-08"), params=mio, headers=auth_headers).status_code == 200
+
+    def test_an_unknown_seller_is_404(self, client, admin_auth_headers, equipo):
+        r = client.get(ITEMS.format("2026-12-08"), params={"usuario_id": 999_999}, headers=admin_auth_headers)
+        assert r.status_code == 404
+
+    def test_ver_equipo_reads_the_sellers_day_as_they_see_it_and_writes_nothing(
+        self, client, db, auth_headers, admin_auth_headers, active_user, cargar, equipo, chats
+    ):
+        _legajo(db, active_user, 4343)
+        _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        chats.append(_conversacion(db, active_user.id, **SIN_RESPONDER))
+        otro = {"usuario_id": active_user.id}
+        suyo = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()
+        visto = client.get(ITEMS.format("2026-12-08"), params=otro, headers=admin_auth_headers)
+        assert visto.status_code == 200, visto.text
+        assert visto.json() == suyo
+        dia = client.get(DIA.format("2026-12-08"), params=otro, headers=admin_auth_headers)
+        assert dia.status_code == 200, dia.text
+        assert dia.json() == client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (db.query(CrmClasificacion).count(), db.query(Auditoria).count()) == (0, 0)
+        # Without crm.cargar_actividad there is no own day to read.
+        assert client.get(ITEMS.format("2026-12-08"), headers=admin_auth_headers).status_code == 403
+
+    def test_a_class_set_for_the_seller_is_theirs_and_the_audit_names_the_actor(
+        self, client, db, auth_headers, admin_auth_headers, active_user, admin_user, cargar, equipo
+    ):
+        _legajo(db, active_user, 4343)
+        llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        r = client.put(
+            CLASIFICAR.format("2026-12-08", "llamada", llamada.id),
+            params={"usuario_id": active_user.id},
+            json={"tipo": "cotizacion"},
+            headers=admin_auth_headers,
+        )
+        assert r.status_code == 200, r.text
+        (fila,) = db.query(CrmClasificacion).all()
+        assert (fila.usuario_id, fila.tipo, fila.clasificado_por) == (active_user.id, "cotizacion", admin_user.id)
+        (auditoria,) = db.query(Auditoria).all()
+        assert (auditoria.tipo_accion, auditoria.usuario_id, auditoria.entidad_id) == (
+            TipoAccion.CRM_ITEM_CLASIFICADO_POR_OTRO,
+            admin_user.id,
+            active_user.id,
+        )
+        assert auditoria.valores_nuevos == {
+            "tipo": "cotizacion",
+            "fecha": "2026-12-08",
+            "origen": "llamada",
+            "item_id": llamada.id,
+        }
+        assert client.get(DIA.format("2026-12-08"), headers=auth_headers).json()["cotizaciones"] == 1
+
+    def test_a_closing_mark_set_for_the_seller_counts_for_them_and_names_both(
+        self, client, db, auth_headers, admin_auth_headers, active_user, admin_user, cargar, equipo, chats
+    ):
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        assert client.get(DIA.format("2026-12-08"), headers=auth_headers).json()["sin_responder"] == 1
+        r = client.put(
+            CLASIFICAR.format("2026-12-08", "whatsapp", chat.whatsapp_chat_id),
+            params={"usuario_id": active_user.id},
+            json={"tipo": "contactado_mail"},
+            headers=admin_auth_headers,
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["marcado_por"] == admin_user.id
+        assert db.query(CrmClasificacion).one().usuario_id == active_user.id
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["sin_responder"], dia["respondidas_mail"]) == (0, 1)
+        (auditoria,) = db.query(Auditoria).all()
+        assert (auditoria.tipo_accion, auditoria.usuario_id, auditoria.entidad_id) == (
+            TipoAccion.WHATSAPP_CHAT_CIERRE,
+            admin_user.id,
+            chat.whatsapp_chat_id,
+        )
+        assert auditoria.valores_nuevos == {
+            "tipo": "contactado_mail",
+            "fecha": "2026-12-08",
+            "vendedor_id": active_user.id,
+        }
+
+
+class TestLlamadasDelGrupo:
+    """Owner: an incoming call routed through the VENTAS group counts for the seller whose extension answered it
+    (Anura's extra-info names it, stored as `cuenta_atendio_id`); the group's calls nobody is known to have answered
+    are shown apart in the team's activity as "Grupo Ventas (sin atribuir)", never lost."""
+
+    GRUPO = 9100
+
+    def _del_grupo(self, db, local: datetime, atendio: int | None, **extra) -> AnuraLlamada:
+        datos = {"direccion": "IN", "cuenta_nombre": "VENTAS", "cuenta_atendio_id": atendio, **extra}
+        return _llamada(db, self.GRUPO, local, **datos)
+
+    def test_a_group_call_answered_by_the_seller_is_on_their_day_and_counts_once(
+        self, client, db, auth_headers, active_user, admin_user, cargar
+    ):
+        _legajo(db, active_user, 4343)
+        _legajo(db, admin_user, self.GRUPO)  # whoever holds the group's account never gets the answered call
+        atendida = self._del_grupo(db, datetime(2026, 12, 8, 10, 0), 4343)
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["id"], item["clasificable"]) == (atendida.id, True)
+        assert _clasificar(client, auth_headers, "2026-12-08", atendida, "cotizacion").status_code == 200
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["llamadas"], dia["cotizaciones"], dia["sin_clasificar"]) == (1, 1, 0)
+        del_grupo = servicio.leer_dia(db, admin_user.id, date(2026, 12, 8))
+        assert (del_grupo["llamadas"], del_grupo["cotizaciones"]) == (0, 0)
+
+    def test_the_team_view_shows_the_groups_unattributed_calls_per_day(
+        self, client, db, admin_auth_headers, active_user, equipo
+    ):
+        self._del_grupo(db, datetime(2026, 12, 8, 10, 0), None)
+        self._del_grupo(db, datetime(2026, 12, 8, 11, 0), None, estado="NO ANSWER", segundos_facturados=0)
+        self._del_grupo(db, datetime(2026, 12, 7, 9, 0), None)
+        _legajo(db, active_user, 4343)
+        self._del_grupo(db, datetime(2026, 12, 8, 12, 0), 4343)  # attributed: it is the seller's
+        self._del_grupo(db, datetime(2026, 12, 8, 13, 0), None, direccion="OUT")  # not an incoming call
+        _llamada(db, 9200, datetime(2026, 12, 8, 14, 0), direccion="IN", cuenta_nombre="SOPORTE")  # another group
+        r = client.get(LISTA, params={"desde": "2026-12-07", "hasta": "2026-12-09"}, headers=admin_auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["sin_atribuir"] == [
+            {"fecha": "2026-12-07", "llamadas": 1},
+            {"fecha": "2026-12-08", "llamadas": 2},
+        ]
+        uno = {"desde": "2026-12-07", "hasta": "2026-12-09", "usuario_id": active_user.id}
+        assert client.get(LISTA, params=uno, headers=admin_auth_headers).json()["sin_atribuir"] == []
+
+    def test_a_legajo_holding_the_groups_account_counts_its_calls_and_the_group_row_does_not(
+        self, client, db, admin_auth_headers, active_user, equipo
+    ):
+        _legajo(db, active_user, self.GRUPO)
+        self._del_grupo(db, datetime(2026, 12, 8, 10, 0), None)
+        r = client.get(LISTA, params={"desde": "2026-12-08", "hasta": "2026-12-08"}, headers=admin_auth_headers)
+        assert r.json()["sin_atribuir"] == []
+        assert servicio.leer_dia(db, active_user.id, date(2026, 12, 8))["llamadas"] == 1
+
+    def test_a_call_answered_by_an_account_without_a_legajo_stays_in_the_group_row(
+        self, client, db, admin_auth_headers, active_user, equipo
+    ):
+        _legajo(db, active_user, 4343)
+        self._del_grupo(db, datetime(2026, 12, 8, 10, 0), 7777)  # no legajo holds 7777
+        self._del_grupo(db, datetime(2026, 12, 8, 11, 0), 4343)  # the seller's
+        r = client.get(LISTA, params={"desde": "2026-12-08", "hasta": "2026-12-08"}, headers=admin_auth_headers)
+        assert r.json()["sin_atribuir"] == [{"fecha": "2026-12-08", "llamadas": 1}]

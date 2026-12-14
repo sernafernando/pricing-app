@@ -19,6 +19,8 @@ from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
 
 _BACKEND = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _REVISION = "20261212_anura_llamadas"
+# Columns a later migration adds (20270133_anura_cuenta_atendio): the model has them, this migration does not.
+POSTERIORES = {"anura_llamadas": {"cuenta_atendio_id", "atendio_leido_at"}}
 
 
 def _module():
@@ -80,7 +82,8 @@ def test_upgrade_matches_the_models_and_downgrade_drops_them(engine: Engine) -> 
     insp = inspect(engine)
     for model in (AnuraLlamada, AnuraSyncEstado, AnuraCredencial):
         table = model.__table__
-        assert {c["name"] for c in insp.get_columns(table.name)} == {c.name for c in table.columns}
+        later = POSTERIORES.get(table.name, set())
+        assert {c["name"] for c in insp.get_columns(table.name)} == {c.name for c in table.columns} - later
     assert {u["column_names"][0] for u in insp.get_unique_constraints("anura_llamadas")} == {"anura_id"}
     assert {i["name"] for i in insp.get_indexes("anura_llamadas")} >= {
         "ix_anura_llamadas_fecha",

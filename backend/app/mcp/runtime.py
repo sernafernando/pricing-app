@@ -1,7 +1,7 @@
 """The MCP endpoint (`/api/mcp`, streamable HTTP, stateless) mounted inside the FastAPI app.
 
 - Auth: the official SDK's bearer middleware with our `TokenVerifier` (opaque tokens from app.mcp.store, bound
-  to this resource). Missing/invalid token -> 401 with `WWW-Authenticate: Bearer resource_metadata=...`.
+  to this resource). Missing/invalid token -> 401 with `WWW-Authenticate: Bearer resource_metadata=..., scope=...`.
 - Tools: app.mcp.tools, listed with schemas derived from the backing endpoints and executed as the user.
 - Write tools (app.mcp.write.tools): listed and callable only with a `pricing.write` token; plan -> confirm -> apply.
 - Every call is rate limited per user and written to `mcp_tool_calls`.
@@ -109,7 +109,7 @@ class McpRuntime:
         if self._asgi is None:
             await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
             return
-        await self._asgi(scope, receive, send)
+        await self._asgi(scope, receive, _with_challenge_scope(send))
 
     # ------------------------------------------------------------ token verification
 
@@ -220,6 +220,27 @@ class McpRuntime:
 def _token_scopes() -> list[str]:
     token = get_access_token()
     return list(token.scopes) if token else []
+
+
+# The SDK's 401 challenge names only resource_metadata. MCP clients pick the scopes to request from the challenge's
+# `scope` first (MCP authorization, scope selection), so without it ChatGPT asked for pricing.read only. Advertise
+# every scope we support; what a connection really gets is still decided at consent (store.granted_scope).
+_CHALLENGE_SCOPE = f', scope="{" ".join(store.SUPPORTED_SCOPES)}"'.encode()
+
+
+def _with_challenge_scope(send: Send) -> Send:
+    async def wrapped(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.start" and message.get("status") == 401:
+            headers = [
+                (name, value + _CHALLENGE_SCOPE)
+                if name.lower() == b"www-authenticate" and b"scope=" not in value
+                else (name, value)
+                for name, value in message.get("headers", [])
+            ]
+            message = {**message, "headers": headers}
+        await send(message)
+
+    return wrapped
 
 
 class _TokenVerifier:

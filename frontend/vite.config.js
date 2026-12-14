@@ -5,6 +5,7 @@ import { defineConfig, configDefaults } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { playwright } from '@vitest/browser-playwright'
+import { NAVIGATE_FALLBACK_DENYLIST } from './src/pwaNavigation.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -102,6 +103,9 @@ export default defineConfig({
       // the app surfaces a toast and the user applies the update on click.
       registerType: 'prompt',
       workbox: {
+        // Server routes reached by a top-level navigation (MCP OAuth authorize, discovery) go to the network,
+        // never to the cached index.html. See src/pwaNavigation.js.
+        navigateFallbackDenylist: NAVIGATE_FALLBACK_DENYLIST,
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024, // 5 MiB — app bundles exceed default 2 MiB
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         // Precache the app shell, but NOT the lazy route chunks or their heavy

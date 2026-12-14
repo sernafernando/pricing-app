@@ -95,9 +95,11 @@ La dirección del servidor es siempre `https://<dominio de pricing>/api/mcp`, co
 
 La pantalla **Conectar con Pricing** dice qué va a poder hacer la IA:
 
-- **quiere consultar y MODIFICAR Pricing**: la aplicación pidió poder modificar y vos tenés el permiso **mcp.escribir**.
+- **quiere consultar y MODIFICAR Pricing**: tu usuario tiene el permiso **mcp.escribir**. Lo que decide es tu permiso, no lo que pidió la aplicación: aunque la aplicación pida solo consultar (ChatGPT lo hace), la conexión puede modificar.
 - **quiere consultar Pricing** con la nota **Solo lectura: no tenés permiso para modificar (mcp.escribir)**: la aplicación pidió modificar, pero tu usuario no tiene el permiso, así que la conexión queda de solo lectura.
-- **quiere consultar Pricing** sin nota: la aplicación solo pidió consultar.
+- **quiere consultar Pricing** sin nota: la aplicación solo pidió consultar y tu usuario no tiene el permiso **mcp.escribir**.
+
+> Si te dieron el permiso **mcp.escribir** después de conectar, esa conexión sigue siendo de solo lectura. Para que pueda modificar, quitá el conector en tu aplicación de IA y volvé a conectarlo.
 
 > Si tocás **Cancelar**, no se crea ninguna conexión y la IA queda sin acceso.
 

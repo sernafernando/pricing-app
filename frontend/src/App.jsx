@@ -202,7 +202,7 @@ const protectedRoutes = [
   { path: '/crm/etapas', component: CrmEtapas, permiso: 'crm.configurar_etapas' },
   { path: '/whatsapp/estado', component: WhatsappEstado, permiso: 'whatsapp.config' },
   // CRM D4a: the seller's calls and WhatsApp conversations of the day, to classify, and the manual counters.
-  { path: '/crm/mi-dia', component: CrmMiDia, permiso: 'crm.cargar_actividad' },
+  { path: '/crm/mi-dia', component: CrmMiDia, permisos: ['crm.cargar_actividad', 'crm.ver_equipo'] },
   { path: '/crm/equipo', component: CrmEquipo, permiso: 'crm.ver_equipo' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },

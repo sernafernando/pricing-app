@@ -508,7 +508,8 @@ CATALOG: tuple[ToolSpec, ...] = (
         "crm_actividad_dia",
         "/api/crm/actividad/{fecha}",
         "CRM: mi actividad del día",
-        "The caller's own activity on `fecha`, or `sin_cargar`.",
+        "The caller's own activity on `fecha`, or `sin_cargar`; with crm.ver_equipo, `usuario_id` reads that "
+        "seller's day instead (nothing is written).",
     ),
     # CRM pipeline
     ToolSpec(

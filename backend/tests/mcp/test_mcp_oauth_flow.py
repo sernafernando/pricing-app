@@ -95,6 +95,17 @@ def test_mcp_without_token_answers_401_with_resource_metadata(mcp_client):
     challenge = r.headers["www-authenticate"]
     assert challenge.startswith("Bearer ")
     assert f'resource_metadata="{BASE}/.well-known/oauth-protected-resource/api/mcp"' in challenge
+    # Clients pick the scopes to request from the challenge first: advertise write too (consent decides).
+    assert 'scope="pricing.read pricing.write"' in challenge
+
+
+def test_an_invalid_token_challenge_also_carries_the_scopes(mcp_client):
+    r = rpc(mcp_client, {**MCP_HEADERS, "Authorization": "Bearer not-a-token"}, "initialize", INIT)
+    assert r.status_code == 401
+    challenge = r.headers["www-authenticate"]
+    assert 'resource_metadata="' in challenge
+    assert challenge.count("scope=") == 1
+    assert 'scope="pricing.read pricing.write"' in challenge
 
 
 # ---------------------------------------------------------------- happy path

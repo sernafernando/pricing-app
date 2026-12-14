@@ -209,3 +209,32 @@ class TestOfertaContactadoPorMail:
         assert r.status_code == 200, r.text
         assert r.json()["whatsapp_sin_responder"] == [{"chat_id": 77, "fecha": "2026-12-14", "contacto": "Cliente SA"}]
         assert db.query(CrmClasificacion).count() == 0  # nothing marked until the seller clicks
+
+
+class TestDiaDeOtroVendedor:
+    def test_a_viewer_sees_and_closes_the_viewed_sellers_mail_recorded_for_that_seller(
+        self, client, db, admin_auth_headers, rol_admin, grant_permiso, active_user, admin_user, mails
+    ):
+        """crm.ver_equipo on another seller's Mi día: their mail items, and a "Listo" set for them (it is theirs, the
+        audit names the viewer), like a chat's mark (#2670)."""
+        grant_permiso(rol_admin, "crm.ver_equipo")
+        ver = client.get(
+            f"/api/crm/actividad/{DIA}/items", params={"usuario_id": active_user.id}, headers=admin_auth_headers
+        )
+        assert ver.status_code == 200, ver.text
+        propios = {i["id"] for i in ver.json()["items"] if i["origen"] == "mail"}
+        assert propios == {mails["respondido"].id, mails["sin_respuesta"].id, mails["compartido"].id}
+        item = mails["sin_respuesta"].id  # only in the seller's own mailbox, not the viewer's
+        r = client.put(
+            f"/api/crm/actividad/{DIA}/items/mail/{item}",
+            params={"usuario_id": active_user.id},
+            json={"tipo": "no_correspondia"},
+            headers=admin_auth_headers,
+        )
+        assert r.status_code == 200, r.text
+        (fila,) = db.query(CrmClasificacion).filter_by(origen="mail").all()
+        assert (fila.usuario_id, fila.clasificado_por) == (active_user.id, admin_user.id)
+        (audit,) = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.MAIL_CIERRE).all()
+        assert (audit.usuario_id, audit.valores_nuevos["vendedor_id"]) == (admin_user.id, active_user.id)
+        d = actividad._Derivados(db, [active_user.id], DIA, DIA)
+        assert d.cerradas[(active_user.id, DIA)] == 1

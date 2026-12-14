@@ -100,7 +100,7 @@ def _llamadas_del_dia(db: Session, usuario_id: int, fecha: date) -> list[AnuraLl
     return list(
         db.scalars(
             select(AnuraLlamada)
-            .where(AnuraLlamada.cuenta_id == cuenta, AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
+            .where(actividad.CUENTA_DE_LA_LLAMADA == cuenta, AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
             .order_by(AnuraLlamada.fecha, AnuraLlamada.id)
         )
     )
@@ -172,20 +172,36 @@ def _guardar(
 
 
 def clasificar(
-    db: Session, usuario_id: int, fecha: date, origen: str, item_id: int, tipo: str | None, cust_id: int | None
+    db: Session,
+    usuario_id: int,
+    fecha: date,
+    origen: str,
+    item_id: int,
+    tipo: str | None,
+    cust_id: int | None,
+    *,
+    actor: int | None = None,
 ) -> dict[str, Any]:
     """Set (or with `tipo` None, clear) the class of one of the user's own items of `fecha`. Someone else's item, or
     one of another day, is a 404 (it is not on this day of yours); an unanswered call, a class on an unanswered chat,
-    `no_correspondia` on a call or on an answered chat, or a day outside the correction window is a 422."""
+    `no_correspondia` on a call or on an answered chat, or a day outside the correction window is a 422. `actor` is who
+    does it when it is not the seller (crm.ver_equipo acting on their Mi día): the mark stays the seller's and the
+    audit names the actor."""
+    actor = actor if actor is not None else usuario_id
     actividad.validar_correccion(fecha)
     if origen == LLAMADA and tipo in CIERRES:
         raise actividad.ActividadError(422, "Solo un chat sin responder se cierra")
     if origen == MAIL:
-        return _cerrar_mail(db, usuario_id, fecha, item_id, tipo)
+        return _cerrar_mail(db, usuario_id, fecha, item_id, tipo, actor=actor)
     if origen == LLAMADA:
         llamada = db.get(AnuraLlamada, item_id)
         cuenta = actividad.cuentas(db, [usuario_id]).get(usuario_id)
-        if llamada is None or cuenta is None or llamada.cuenta_id != cuenta or actividad.dia_de(llamada.fecha) != fecha:
+        if (
+            llamada is None
+            or cuenta is None
+            or (llamada.cuenta_atendio_id or llamada.cuenta_id) != cuenta  # as CUENTA_DE_LA_LLAMADA
+            or actividad.dia_de(llamada.fecha) != fecha
+        ):
             raise _no_esta()
         if not atendida(llamada.estado, llamada.segundos_facturados):
             raise actividad.ActividadError(422, "Solo se clasifican las llamadas atendidas")
@@ -222,8 +238,7 @@ def clasificar(
     if tipo is None:
         clase = buscar()
         if clase is not None:
-            if origen == WHATSAPP:
-                auditar_cierre(db, usuario_id, item_id, fecha, clase.tipo, None)
+            _auditar(db, actor, usuario_id, origen, item_id, fecha, clase.tipo, None)
             db.delete(clase)
             db.commit()
         return item(None)
@@ -235,18 +250,20 @@ def clasificar(
     previa = buscar()
     antes = previa.tipo if previa is not None else None
     clase = _guardar(db, buscar, nueva)
-    if origen == WHATSAPP:
-        auditar_cierre(db, usuario_id, item_id, fecha, antes, tipo)
+    _auditar(db, actor, usuario_id, origen, item_id, fecha, antes, tipo)
     # The current owner of the item and its day; the audit keeps who classified it and when.
     clase.usuario_id, clase.fecha, clase.tipo, clase.cust_id = usuario_id, fecha, tipo, cust_id
-    clase.clasificado_por, clase.clasificado_at = usuario_id, datetime.now(UTC)
+    clase.clasificado_por, clase.clasificado_at = actor, datetime.now(UTC)
     db.commit()
     return item(clase)
 
 
-def _cerrar_mail(db: Session, usuario_id: int, fecha: date, item_id: int, tipo: str | None) -> dict[str, Any]:
-    """Close (or with None, reopen) an unanswered customer mail of the user's day as "Listo": a mail takes no class
-    and no "Contactado por mail". The close is the mail item's, shared by every seller of the mailbox."""
+def _cerrar_mail(
+    db: Session, usuario_id: int, fecha: date, item_id: int, tipo: str | None, *, actor: int
+) -> dict[str, Any]:
+    """Close (or with None, reopen) an unanswered customer mail of the seller's day as "Listo": a mail takes no class
+    and no "Contactado por mail". The close is the mail item's, shared by every seller of the mailbox. `actor` may be
+    someone viewing that seller's day (crm.ver_equipo): the row is the seller's, the audit names the actor."""
     if tipo not in (None, NO_CORRESPONDIA):
         raise actividad.ActividadError(422, "Un mail solo se cierra como Listo (no requiere respuesta)")
     conversacion = next((c for c in mail.conversaciones(db, [usuario_id], fecha, fecha) if c.mail_id == item_id), None)
@@ -275,32 +292,75 @@ def _cerrar_mail(db: Session, usuario_id: int, fecha: date, item_id: int, tipo: 
             ),
         )
         clase.cust_id = conversacion.cust_id
-        clase.clasificado_por, clase.clasificado_at = usuario_id, datetime.now(UTC)
+        clase.clasificado_por, clase.clasificado_at = actor, datetime.now(UTC)
     if antes != tipo:
         db.add(
             Auditoria(
                 **de_entidad(TipoAccion.MAIL_CIERRE, item_id),
-                usuario_id=usuario_id,
+                usuario_id=actor,
                 tipo_accion=TipoAccion.MAIL_CIERRE,
                 valores_anteriores={"tipo": antes, "fecha": fecha.isoformat()},
-                valores_nuevos={"tipo": tipo, "fecha": fecha.isoformat()},
+                valores_nuevos={
+                    "tipo": tipo,
+                    "fecha": fecha.isoformat(),
+                    **({"vendedor_id": usuario_id} if actor != usuario_id else {}),
+                },
             )
         )
     db.commit()
     return _item_mail(conversacion, buscar())
 
 
-def auditar_cierre(db: Session, quien: int, chat_id: int, fecha: date, antes: str | None, despues: str | None) -> None:
-    """One audit row per closing mark set, changed or undone (owner: who and when, also for Deshacer)."""
+def _auditar(
+    db: Session,
+    actor: int,
+    vendedor: int,
+    origen: str,
+    item_id: int,
+    fecha: date,
+    antes: str | None,
+    despues: str | None,
+) -> None:
+    """A closing mark is always audited; a class only when someone else set it on the seller's Mi día."""
+    por = vendedor if actor != vendedor else None
+    if origen == WHATSAPP and {antes, despues} & set(CIERRES):
+        auditar_cierre(db, actor, item_id, fecha, antes, despues, vendedor_id=por)
+    elif por is not None and antes != despues:
+        db.add(
+            Auditoria(
+                **de_entidad(TipoAccion.CRM_ITEM_CLASIFICADO_POR_OTRO, vendedor),
+                usuario_id=actor,
+                tipo_accion=TipoAccion.CRM_ITEM_CLASIFICADO_POR_OTRO,
+                valores_anteriores={"tipo": antes, "fecha": fecha.isoformat(), "origen": origen, "item_id": item_id},
+                valores_nuevos={"tipo": despues, "fecha": fecha.isoformat(), "origen": origen, "item_id": item_id},
+            )
+        )
+
+
+def auditar_cierre(
+    db: Session,
+    quien: int,
+    chat_id: int,
+    fecha: date,
+    antes: str | None,
+    despues: str | None,
+    *,
+    vendedor_id: int | None = None,
+) -> None:
+    """One audit row per closing mark set, changed or undone (owner: who and when, also for Deshacer). `vendedor_id`
+    names the seller whose Mi día it was set on, when `quien` is someone else."""
     if antes == despues or not ({antes, despues} & set(CIERRES)):
         return
+    nuevos: dict[str, Any] = {"tipo": despues, "fecha": fecha.isoformat()}
+    if vendedor_id is not None:
+        nuevos["vendedor_id"] = vendedor_id
     db.add(
         Auditoria(
             **de_entidad(TipoAccion.WHATSAPP_CHAT_CIERRE, chat_id),
             usuario_id=quien,
             tipo_accion=TipoAccion.WHATSAPP_CHAT_CIERRE,
             valores_anteriores={"tipo": antes, "fecha": fecha.isoformat()},
-            valores_nuevos={"tipo": despues, "fecha": fecha.isoformat()},
+            valores_nuevos=nuevos,
         )
     )
 
