@@ -1,6 +1,7 @@
 """CRM D4 PR 1a (handoffs/crm-d4-plan.md §6): a legajo's GBP vendedor (`usuarios.sm_id`), company WhatsApp numbers
-(`whatsapp_phones.sm_id`) and Anura extension (`rrhh_empleados.anura_cuenta_id`), read with `rrhh.ver` and written in
-one transaction with `rrhh.unificar`. Invented data."""
+(`whatsapp_phones.sm_id`) and Anura internos (`rrhh_empleado_internos`, several per person since owner 14/12), read
+with `rrhh.ver` and written in one transaction with `rrhh.unificar`. Internos are shown by label, never by id. Invented
+data."""
 
 from __future__ import annotations
 
@@ -9,9 +10,9 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from app.core.security import get_password_hash
-from app.models.anura import AnuraLlamada
+from app.models.anura import AnuraCuenta, AnuraLlamada
 from app.models.auditoria import Auditoria, TipoAccion
-from app.models.rrhh_empleado import RRHHEmpleado
+from app.models.rrhh_empleado import RRHHEmpleado, RRHHEmpleadoInterno
 from app.models.rrhh_legajo_historial import RRHHLegajoHistorial
 from app.models.tb_salesman import TBSalesman
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
@@ -25,7 +26,8 @@ AHORA = datetime.now(timezone.utc)
 @pytest.fixture()
 def datos(db, active_user, rol_ventas):
     """Sellers 5 and 6; legajo 7 (Ana, the active user), legajo 8 (Beto, own user) and legajo 9 (no user); the
-    shared line, two free lines and an inactive one; Anura accounts 101/102 seen lately and 900 seen long ago."""
+    shared line, two free lines and an inactive one; Anura accounts 101/102 seen lately and 900 seen long ago; Anura's
+    accounts list knows 9400 (Recepción, extension 400, never called) and names 102 without an extension."""
     beto = Usuario(
         username="beto",
         email="beto@example.com",
@@ -87,6 +89,12 @@ def datos(db, active_user, rol_ventas):
                 grabada=False,
             )
         )
+    db.add_all(
+        [
+            AnuraCuenta(id=9400, nombre="Recepción", extension="400", tipo="Usuario"),
+            AnuraCuenta(id=102, nombre="Ventas2", extension=None, tipo="Usuario"),
+        ]
+    )
     db.flush()
     return out
 
@@ -102,7 +110,7 @@ def unificar(ver, rol_admin, grant_permiso) -> None:
 
 
 def _put(client, headers, empleado, **body):
-    payload = {"sm_id": None, "phone_ids": [], "anura_cuenta_id": None, "mover": False, **body}
+    payload = {"sm_id": None, "phone_ids": [], "anura_cuenta_ids": [], "mover": False, **body}
     return client.put(UNIF.format(empleado.id), json=payload, headers=headers)
 
 
@@ -111,16 +119,20 @@ def _historial(db, empleado):
     return [(h.campo, h.valor_anterior, h.valor_nuevo) for h in rows]
 
 
+def _internos(db, empleado) -> list[int]:
+    rows = db.query(RRHHEmpleadoInterno).filter_by(empleado_id=empleado.id)
+    return sorted(i.anura_cuenta_id for i in rows)
+
+
 class TestPermisos:
     def test_reading_needs_rrhh_ver(self, client, admin_auth_headers, datos):
         assert client.get(UNIF.format(datos["ana"].id), headers=admin_auth_headers).status_code == 403
         assert client.get(OPCIONES, headers=admin_auth_headers).status_code == 403
 
     def test_writing_needs_rrhh_unificar_even_with_rrhh_ver(self, client, db, admin_auth_headers, datos, ver):
-        r = _put(client, admin_auth_headers, datos["sin"], anura_cuenta_id=101)
+        r = _put(client, admin_auth_headers, datos["sin"], anura_cuenta_ids=[101])
         assert r.status_code == 403
-        db.refresh(datos["sin"])
-        assert datos["sin"].anura_cuenta_id is None
+        assert _internos(db, datos["sin"]) == []
 
 
 class TestGuardar:
@@ -128,7 +140,7 @@ class TestGuardar:
         self, client, db, admin_auth_headers, admin_user, datos, unificar
     ):
         ana = datos["ana"]
-        r = _put(client, admin_auth_headers, ana, sm_id=5, phone_ids=[datos["l1"].id], anura_cuenta_id=101)
+        r = _put(client, admin_auth_headers, ana, sm_id=5, phone_ids=[datos["l1"].id], anura_cuenta_ids=[101])
         assert r.status_code == 200, r.text
         esperado = {
             "empleado_id": ana.id,
@@ -136,17 +148,18 @@ class TestGuardar:
             "sm_id": 5,
             "vendedor": "Vendedora Uno",
             "whatsapp": [{"phone_id": datos["l1"].id, "label": "Línea 1", "session": "Linea1"}],
-            "anura": {"cuenta_id": 101, "cuenta_nombre": "Interno 101"},
+            "internos": [{"cuenta_id": 101, "nombre": "Interno 101"}],
         }
         assert r.json() == esperado
         assert client.get(UNIF.format(ana.id), headers=admin_auth_headers).json() == esperado
-        # One source of truth per link: the user's sm_id, the phone's sm_id, the legajo's column.
+        # One source of truth per link: the user's sm_id, the phone's sm_id, the legajo's internos.
         db.refresh(datos["l1"])
         assert (db.get(Usuario, ana.usuario_id).sm_id, datos["l1"].sm_id) == (5, 5)
+        assert _internos(db, ana) == [101]
         # The legajo history and the existing usuario-vendedor audit.
         assert _historial(db, ana) == [
             ("vendedor", None, "Vendedora Uno (5)"),
-            ("interno_anura", None, "101"),
+            ("interno_anura", None, "Interno 101"),
             ("whatsapp", None, "Línea 1"),
         ]
         (a,) = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.USUARIO_VENDEDOR_VINCULADO).all()
@@ -169,16 +182,16 @@ class TestGuardar:
         db.refresh(datos["l1"])
         assert datos["l1"].sm_id is None
 
-    def test_a_legajo_without_user_takes_an_extension(self, client, db, admin_auth_headers, datos, unificar):
-        r = _put(client, admin_auth_headers, datos["sin"], anura_cuenta_id=102)
+    def test_a_legajo_without_user_takes_internos(self, client, db, admin_auth_headers, datos, unificar):
+        r = _put(client, admin_auth_headers, datos["sin"], anura_cuenta_ids=[102])
         assert r.status_code == 200, r.text
-        assert r.json()["anura"] == {"cuenta_id": 102, "cuenta_nombre": "Interno 102"}
+        # Anura's accounts list names it (no extension known): its name, never the call history's nor the id.
+        assert r.json()["internos"] == [{"cuenta_id": 102, "nombre": "Ventas2"}]
 
     def test_unknown_seller_is_422_and_nothing_changes(self, client, db, admin_auth_headers, datos, unificar):
-        r = _put(client, admin_auth_headers, datos["ana"], sm_id=999, anura_cuenta_id=101)
+        r = _put(client, admin_auth_headers, datos["ana"], sm_id=999, anura_cuenta_ids=[101])
         assert r.status_code == 422
-        db.refresh(datos["ana"])
-        assert datos["ana"].anura_cuenta_id is None
+        assert _internos(db, datos["ana"]) == []
         assert db.get(Usuario, datos["ana"].usuario_id).sm_id is None
 
     @pytest.mark.parametrize("cual", ["baja", "inexistente"])
@@ -187,18 +200,49 @@ class TestGuardar:
         r = _put(client, admin_auth_headers, datos["ana"], sm_id=5, phone_ids=[phone_id])
         assert r.status_code == 422
 
-    def test_a_taken_extension_is_409_naming_its_owner_then_moved(
+    def test_a_taken_interno_is_409_naming_its_owner_then_moved(self, client, db, admin_auth_headers, datos, unificar):
+        assert _put(client, admin_auth_headers, datos["beto"], anura_cuenta_ids=[101, 9400]).status_code == 200
+        r = _put(client, admin_auth_headers, datos["sin"], anura_cuenta_ids=[9400])
+        assert r.status_code == 409
+        mensaje = r.json()["error"]["message"]
+        assert "el interno Recepción (ext. 400) lo tiene el legajo 8 (Gómez, Beto)" in mensaje
+        assert "9400" not in mensaje
+        assert _internos(db, datos["sin"]) == []
+        movido = _put(client, admin_auth_headers, datos["sin"], anura_cuenta_ids=[9400], mover=True)
+        assert movido.status_code == 200, movido.text
+        assert movido.json()["internos"] == [{"cuenta_id": 9400, "nombre": "Recepción (ext. 400)"}]
+        # Beto loses only the moved one; both histories record it.
+        assert (_internos(db, datos["beto"]), _internos(db, datos["sin"])) == ([101], [9400])
+        assert _historial(db, datos["beto"])[-1] == ("interno_anura", "Recepción (ext. 400)", None)
+        assert _historial(db, datos["sin"]) == [("interno_anura", None, "Recepción (ext. 400)")]
+
+    def test_internos_are_added_and_removed_one_history_entry_each(
         self, client, db, admin_auth_headers, datos, unificar
     ):
-        assert _put(client, admin_auth_headers, datos["beto"], anura_cuenta_id=101).status_code == 200
-        r = _put(client, admin_auth_headers, datos["sin"], anura_cuenta_id=101)
-        assert r.status_code == 409
-        assert "legajo 8 (Gómez, Beto)" in r.json()["error"]["message"]
-        movido = _put(client, admin_auth_headers, datos["sin"], anura_cuenta_id=101, mover=True)
-        assert movido.status_code == 200, movido.text
-        db.refresh(datos["beto"])
-        assert datos["beto"].anura_cuenta_id is None
-        assert _historial(db, datos["beto"])[-1] == ("interno_anura", "101", None)
+        """Owner 14/12: a person may hold several internos (e.g. Recepción and Ventas2)."""
+        ana = datos["ana"]
+        assert _put(client, admin_auth_headers, ana, anura_cuenta_ids=[101]).status_code == 200
+        r = _put(client, admin_auth_headers, ana, anura_cuenta_ids=[101, 9400, 102])
+        assert r.status_code == 200, r.text
+        assert r.json()["internos"] == [
+            {"cuenta_id": 101, "nombre": "Interno 101"},
+            {"cuenta_id": 9400, "nombre": "Recepción (ext. 400)"},
+            {"cuenta_id": 102, "nombre": "Ventas2"},
+        ]
+        assert _internos(db, ana) == [101, 102, 9400]
+        r = _put(client, admin_auth_headers, ana, anura_cuenta_ids=[9400])
+        assert r.json()["internos"] == [{"cuenta_id": 9400, "nombre": "Recepción (ext. 400)"}]
+        assert _internos(db, ana) == [9400]
+        assert _historial(db, ana) == [
+            ("interno_anura", None, "Interno 101"),
+            ("interno_anura", None, "Recepción (ext. 400)"),  # in the order asked
+            ("interno_anura", None, "Ventas2"),
+            ("interno_anura", "Interno 101", None),
+            ("interno_anura", "Ventas2", None),
+        ]
+        # Saving the same internos again (or another link) changes and records nothing.
+        assert _put(client, admin_auth_headers, ana, anura_cuenta_ids=[9400, 9400]).status_code == 200
+        assert len(_historial(db, ana)) == 5
 
     def test_a_taken_seller_is_409_naming_its_owner_then_moved(self, client, db, admin_auth_headers, datos, unificar):
         assert _put(client, admin_auth_headers, datos["beto"], sm_id=5).status_code == 200
@@ -260,7 +304,7 @@ class TestGuardar:
 
 class TestOpciones:
     def test_options_with_their_current_owner(self, client, admin_auth_headers, datos, unificar):
-        _put(client, admin_auth_headers, datos["beto"], sm_id=6, phone_ids=[datos["l2"].id], anura_cuenta_id=900)
+        _put(client, admin_auth_headers, datos["beto"], sm_id=6, phone_ids=[datos["l2"].id], anura_cuenta_ids=[900])
         r = client.get(OPCIONES, headers=admin_auth_headers)
         assert r.status_code == 200, r.text
         dueno = {"empleado_id": datos["beto"].id, "legajo": "8", "nombre": "Gómez, Beto"}
@@ -274,11 +318,13 @@ class TestOpciones:
             datos["l1"].id: None,
             datos["l2"].id: dueno,
         }
-        # Seen in the last 90 days, plus the assigned one even if older.
-        assert body["anura"] == [
-            {"cuenta_id": 101, "cuenta_nombre": "Interno 101", "legajo": None},
-            {"cuenta_id": 102, "cuenta_nombre": "Interno 102", "legajo": None},
-            {"cuenta_id": 900, "cuenta_nombre": None, "legajo": dueno},
+        # Anura's accounts, plus those seen in the last 90 days, plus the assigned one even if older; by label, and
+        # a label is never the id: '<name> (ext. <extension>)', else the name, else the call history's name.
+        assert body["internos"] == [
+            {"cuenta_id": 101, "nombre": "Interno 101", "legajo": None},
+            {"cuenta_id": 900, "nombre": "Interno sin nombre", "legajo": dueno},
+            {"cuenta_id": 9400, "nombre": "Recepción (ext. 400)", "legajo": None},
+            {"cuenta_id": 102, "nombre": "Ventas2", "legajo": None},
         ]
 
 

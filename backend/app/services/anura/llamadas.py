@@ -7,7 +7,8 @@ Each run of the `anura.llamadas` handler:
    routed through a group (VENTAS, an IVR) is the router, so the account that answered is read from the call's extra
    info, at most `ATENDIO_POR_CORRIDA` calls per run, and
 3. walks the backfill back one Buenos Aires day at a time, at most `BACKFILL_DIAS_POR_PASADA` days per run, until
-   `BACKFILL_DIAS_VACIOS` empty days in a row mark the start of Anura's history; then it is never read again.
+   `BACKFILL_DIAS_VACIOS` empty days in a row mark the start of Anura's history; then it is never read again, and
+4. at most once a day, stores Anura's accounts with their extension (`refrescar_cuentas`, the internos' labels).
 
 Every call is upserted by Anura's `id`, so re-reading a window never duplicates. Only what the customer panel shows is
 kept: no names, no price; a recording only as the `grabada` flag.
@@ -15,6 +16,7 @@ kept: no names, no price; a recording only as the `grabada` flag.
 
 from __future__ import annotations
 
+import logging
 import math
 from contextlib import AbstractContextManager
 from datetime import UTC, date, datetime, time, timedelta
@@ -25,10 +27,12 @@ from sqlalchemy import bindparam, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models.anura import AnuraLlamada, AnuraSyncEstado
-from app.models.rrhh_empleado import RRHHEmpleado
+from app.models.anura import AnuraCuenta, AnuraLlamada, AnuraSyncEstado
+from app.models.rrhh_empleado import RRHHEmpleadoInterno
 from app.services import telefonos
 from app.services.anura.client import AnuraError, AnuraRateLimitError, AnuraTokenError
+
+logger = logging.getLogger(__name__)
 
 ART = ZoneInfo("America/Argentina/Buenos_Aires")
 SOLAPE = timedelta(hours=3)
@@ -48,6 +52,9 @@ MARGEN_SEG = 5.0
 ATENDIO_POR_CORRIDA = 50
 EXTRA_INFO_TIMEOUT_SEG = 10.0
 CLAVE_ATENDIO = "CDRX_DIAL_ACCOUNT_NAME"
+# Anura's accounts (the internos' labels) change rarely: read at most once a day, waiting at most this long.
+CUENTAS_CADA = timedelta(days=1)
+CUENTAS_TIMEOUT_SEG = 20.0
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
@@ -58,6 +65,8 @@ class Client(Protocol):
     def cuentas(self, *, timeout: Optional[float] = None) -> dict[str, int]: ...
 
     def extra_info(self, cdr_id: int, *, timeout: Optional[float] = None) -> dict[str, str]: ...
+
+    def cuentas_info(self, *, timeout: Optional[float] = None) -> list[dict[str, Any]]: ...
 
 
 def atendida(estado: Optional[str], segundos_facturados: Optional[int], ultima_accion: Optional[str]) -> bool:
@@ -179,10 +188,10 @@ def sin_atender(
 ) -> list[int]:
     """Anura ids of the answered incoming calls dialed since `desde` whose extra info was not read yet (a call read
     once, naming someone or not, is never read again), oldest first, at most `limite` (None: all of them). Only calls
-    routed through a group or the IVR: a call whose account is a legajo's own extension already counts for it (and
+    routed through a group or the IVR: a call whose account is one of a legajo's internos already counts for it (and
     its extra info names nobody else), so it is never read.
     Read and released at once (Anura is never awaited holding it)."""
-    de_legajos = select(RRHHEmpleado.anura_cuenta_id).where(RRHHEmpleado.anura_cuenta_id.isnot(None))
+    de_legajos = select(RRHHEmpleadoInterno.anura_cuenta_id)
     with session_factory() as db:
         filas = db.execute(
             select(
@@ -280,14 +289,14 @@ def sincronizar(
     tiempo_restante: Callable[[], float] = lambda: math.inf,
 ) -> dict[str, Any]:
     """One run: the recent window, who answered its incoming calls (`atribuir_atendio`), then backfill days until the
-    pass limit, a stop request or the history's start.
+    pass limit, a stop request or the history's start, then Anura's accounts once a day (`refrescar_cuentas`).
     Each window commits with its progress, so a stopped run keeps what it read. Anura is always asked with no
     database connection taken: the state is read first, then the window fetched, then the state row locked to store
     it. A backfill day another run already stored ends this run's backfill. `tiempo_restante` (seconds left of the
     handler's budget) bounds every wait on Anura (`_espera`), so a run never outlives it."""
     espera = _espera(tiempo_restante)
     if espera is None:
-        return {"nuevas": 0, "atendio_atribuidas": 0, **_avance(session_factory)}
+        return {"nuevas": 0, "atendio_atribuidas": 0, "cuentas_anura": 0, **_avance(session_factory)}
     reconciliado_hasta, _, _ = _leer_estado(session_factory)
     desde = (reconciliado_hasta or now - PRIMERA_VENTANA) - SOLAPE
     recientes = client.cdrs(_local(desde), _local(now), timeout=espera)
@@ -328,7 +337,51 @@ def sincronizar(
             estado.actualizado_at = now
             db.commit()
 
-    return {"nuevas": nuevas, "atendio_atribuidas": atendio, **_avance(session_factory)}
+    cuentas = refrescar_cuentas(
+        session_factory, client, now=now, should_stop=should_stop, tiempo_restante=tiempo_restante
+    )
+    return {"nuevas": nuevas, "atendio_atribuidas": atendio, "cuentas_anura": cuentas, **_avance(session_factory)}
+
+
+def refrescar_cuentas(
+    session_factory: SessionFactory,
+    client: Client,
+    *,
+    now: datetime,
+    should_stop: Callable[[], bool],
+    tiempo_restante: Callable[[], float],
+) -> int:
+    """Store Anura's accounts with their extension and type (`anura_cuentas`, upserted by id), at most once every
+    `CUENTAS_CADA`: the labels of the internos, "<name> (ext. <extension>)". Last in the run, so it never delays the
+    calls. A failed read (a 429 included) only ends this step, logged by status, and is retried on the next run (an
+    empty answer too); a refused token propagates like the other steps. Returns how many accounts were stored."""
+    if should_stop():
+        return 0
+    with session_factory() as db:
+        ultima = db.scalar(select(func.max(AnuraCuenta.actualizado_at)))
+    if ultima is not None and (ultima if ultima.tzinfo else ultima.replace(tzinfo=UTC)) > now - CUENTAS_CADA:
+        return 0
+    espera = _espera(tiempo_restante, CUENTAS_TIMEOUT_SEG)
+    if espera is None:
+        return 0
+    try:
+        leidas = client.cuentas_info(timeout=espera)
+    except AnuraTokenError:
+        raise
+    except AnuraError as exc:
+        logger.warning("anura accounts: %s", exc)
+        return 0
+    filas = {c["id"]: {**c, "actualizado_at": now} for c in leidas}
+    if not filas:
+        return 0
+    stmt = insert(AnuraCuenta).values(list(filas.values()))
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["id"], set_={c: stmt.excluded[c] for c in ("nombre", "extension", "tipo", "actualizado_at")}
+    )
+    with session_factory() as db:
+        db.execute(stmt)
+        db.commit()
+    return len(filas)
 
 
 def _avance(session_factory: SessionFactory) -> dict[str, Any]:

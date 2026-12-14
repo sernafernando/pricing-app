@@ -1,7 +1,7 @@
 """CRM D4a daily activity (handoffs/crm-d4-plan.md §7): each seller loads their own day; the team view lists every
 seller's weekdays, loaded or `sin_cargar`. Weekends appear only when loaded (Saturdays are not required) and days
 after today are never pending. Nothing derived is typed (D4a 2b, plan §9): `llamadas` counts the Anura calls of the
-seller's extension (legajo → `anura_cuenta_id`); the five classified counters count the classes of the items the
+seller's internos (legajo → `rrhh_empleado_internos`, several per person); the five classified counters count the classes of the items the
 seller's day lists (`crm_clasificaciones`): a class whose chat is now familiar or on someone else's line, or whose call
 is now on another seller's extension, no longer counts for them. `conversaciones` the seller's WhatsApp conversations (one chat on one day) and
 `sin_clasificar` the answered calls and conversations still without a class plus the chats still unanswered (owner L5:
@@ -30,7 +30,7 @@ from app.core.config import settings
 from app.models.anura import AnuraLlamada
 from app.models.crm_actividad import CONTADORES, CrmActividadDiaria
 from app.models.crm_clasificacion import CIERRES, CONTACTADO_MAIL, NO_CORRESPONDIA, TIPOS, WHATSAPP, CrmClasificacion
-from app.models.rrhh_empleado import RRHHEmpleado
+from app.models.rrhh_empleado import RRHHEmpleado, RRHHEmpleadoInterno
 from app.models.usuario import Usuario
 from app.services import crm_nuevos_clientes as nuevos
 from app.services import crm_whatsapp_conversaciones as whatsapp
@@ -112,16 +112,21 @@ def _fila(db: Session, usuario_id: int, fecha: date) -> CrmActividadDiaria | Non
     ).scalar_one_or_none()
 
 
-def cuentas(db: Session, usuario_ids: list[int]) -> dict[int, int]:
-    """Each user's Anura extension, through their legajo (D4 §6); users without legajo or extension are left out."""
+def cuentas(db: Session, usuario_ids: list[int]) -> dict[int, list[int]]:
+    """Each user's Anura internos (sorted), through their legajo (D4 §6; several per person, owner 14/12); users
+    without legajo or interno are left out. One query whatever the number of users."""
     if not usuario_ids:
         return {}
     filas = db.execute(
-        select(RRHHEmpleado.usuario_id, RRHHEmpleado.anura_cuenta_id).where(
-            RRHHEmpleado.usuario_id.in_(usuario_ids), RRHHEmpleado.anura_cuenta_id.isnot(None)
-        )
+        select(RRHHEmpleado.usuario_id, RRHHEmpleadoInterno.anura_cuenta_id)
+        .join(RRHHEmpleadoInterno, RRHHEmpleadoInterno.empleado_id == RRHHEmpleado.id)
+        .where(RRHHEmpleado.usuario_id.in_(usuario_ids))
+        .order_by(RRHHEmpleadoInterno.anura_cuenta_id)
     )
-    return {usuario_id: cuenta for usuario_id, cuenta in filas}
+    out: dict[int, list[int]] = {}
+    for usuario_id, cuenta in filas:
+        out.setdefault(usuario_id, []).append(cuenta)
+    return out
 
 
 def dia_de(momento: datetime) -> date:
@@ -174,10 +179,10 @@ def sin_atribuir(db: Session, desde: date, hasta: date) -> list[dict[str, Any]]:
     """Per Buenos Aires day, the incoming calls of the sales group (`ANURA_GRUPO_VENTAS`) that no extension is known
     to have answered (Anura did not say who, or the call was missed): the "Grupo Ventas (sin atribuir)" row of the
     team's activity, shown apart so they are never lost. A call counts here unless it counts for a legajo (the
-    account that answered it, else its own, is a legajo's extension): then it is that seller's, never counted twice,
+    account that answered it, else its own, is one of a legajo's internos): then it is that seller's, never counted twice,
     and one answered by an account without a legajo still shows here."""
     inicio, fin = limites(desde, hasta)
-    de_legajos = select(RRHHEmpleado.anura_cuenta_id).where(RRHHEmpleado.anura_cuenta_id.isnot(None))
+    de_legajos = select(RRHHEmpleadoInterno.anura_cuenta_id)
     momentos = db.scalars(
         select(AnuraLlamada.fecha).where(
             AnuraLlamada.direccion == "IN",
@@ -257,7 +262,7 @@ class _Derivados:
 
     def __init__(self, db: Session, usuario_ids: list[int], desde: date, hasta: date) -> None:
         self.cuentas = cuentas(db, usuario_ids)
-        self.llamadas = _llamadas(db, sorted(set(self.cuentas.values())), desde, hasta)
+        self.llamadas = _llamadas(db, sorted({c for propias in self.cuentas.values() for c in propias}), desde, hasta)
         self.clases_chats: dict[tuple[int, date], Counter[str]] = {}
         self.nuevos, self.conversiones_clientes = nuevos.conteo(nuevos.primeras_compras(db, desde, hasta))
         chats = whatsapp.conversaciones(db, usuario_ids, desde, hasta)
@@ -288,14 +293,21 @@ class _Derivados:
 
     def completar(self, usuario_id: int, dia: dict[str, Any]) -> dict[str, Any]:
         """The day with its classified counters and `sin_clasificar`, counted over the items its list shows;
-        `llamadas` only when the seller has an extension (a seller without one shows "sin interno", never 0)."""
+        `llamadas` only when the seller has an interno (a seller without one shows "sin interno", never 0). The calls of
+        all the seller's internos add up (an interno is one person's only: never counted twice)."""
         clave = (usuario_id, dia["fecha"])
-        cuenta = self.cuentas.get(usuario_id)
-        llamadas = self.llamadas.get((cuenta, dia["fecha"]), _DiaLlamadas())
+        propias = self.cuentas.get(usuario_id)
+        llamadas = _DiaLlamadas()
+        for cuenta in propias or []:
+            de_la_cuenta = self.llamadas.get((cuenta, dia["fecha"]))
+            if de_la_cuenta is not None:
+                llamadas.total += de_la_cuenta.total
+                llamadas.pendientes += de_la_cuenta.pendientes
+                llamadas.clases += de_la_cuenta.clases
         clases = llamadas.clases + self.clases_chats.get(clave, Counter())
         for tipo, contador in CONTADOR_DE_TIPO.items():
             dia[contador] = clases[tipo]
-        if cuenta is not None:
+        if propias:
             dia["llamadas"] = llamadas.total
         pendientes = llamadas.pendientes
         dia["conversaciones"] = self.conversaciones[clave]

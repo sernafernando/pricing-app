@@ -53,6 +53,20 @@ class AnuraSyncEstado(Base):
     __table_args__ = (CheckConstraint("id = 1", name="ck_anura_sync_estado_unica"),)
 
 
+class AnuraCuenta(Base):
+    """One of Anura's accounts (`GET /tenants/config/accounts/info`): an interno's label, "<nombre> (ext.
+    <extension>)", so the UI never shows its id. `id` is Anura's account id (`anura_llamadas.cuenta_id`). Refreshed by
+    the `anura.llamadas` sync at most once a day; an account Anura no longer lists keeps its last row."""
+
+    __tablename__ = "anura_cuentas"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=False)
+    nombre = Column(String(120), nullable=True)
+    extension = Column(String(20), nullable=True)
+    tipo = Column(String(40), nullable=True)
+    actualizado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class AnuraCredencial(Base):
     """The refresh token Anura rotated to (one row, id 1; anura-etapa1 S5). Secret: never logged nor returned.
     `origen_env` is the sha256 of the `ANURA_REFRESH_TOKEN` it descends from: when the owner loads a new token in

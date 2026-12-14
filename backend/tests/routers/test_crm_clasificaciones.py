@@ -14,7 +14,7 @@ from app.mcp import tools as mcp_tools
 from app.models.anura import AnuraLlamada
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.crm_clasificacion import CrmClasificacion
-from app.models.rrhh_empleado import RRHHEmpleado
+from app.models.rrhh_empleado import RRHHEmpleadoInterno
 from app.models.whatsapp import WhatsappChat, WhatsappPhone
 
 from app.services import crm_actividad as servicio
@@ -223,7 +223,7 @@ class TestContadores:
         _legajo(db, active_user, 4343)
         llamada = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
         assert _clasificar(client, auth_headers, "2026-12-08", llamada, "cotizacion").status_code == 200
-        db.query(RRHHEmpleado).filter_by(usuario_id=active_user.id).one().anura_cuenta_id = 9999
+        db.query(RRHHEmpleadoInterno).filter_by(anura_cuenta_id=4343).one().anura_cuenta_id = 9999
         _legajo(db, admin_user, 4343)
         db.commit()
         antes = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
@@ -733,6 +733,23 @@ class TestLlamadasDelGrupo:
         ]
         uno = {"desde": "2026-12-07", "hasta": "2026-12-09", "usuario_id": active_user.id}
         assert client.get(LISTA, params=uno, headers=admin_auth_headers).json()["sin_atribuir"] == []
+
+    def test_a_call_answered_by_any_of_the_sellers_internos_is_theirs_and_leaves_the_group_row(
+        self, client, db, auth_headers, admin_auth_headers, active_user, cargar, equipo
+    ):
+        """Owner 14/12: a person with several internos (e.g. Recepción and Ventas2)."""
+        _legajo(db, active_user, [4343, 4400])
+        propia = _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        atendida = self._del_grupo(db, datetime(2026, 12, 8, 10, 0), 4400)
+        segunda = _llamada(db, 4400, datetime(2026, 12, 8, 11, 0))
+        items = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert [i["id"] for i in items] == [propia.id, atendida.id, segunda.id]
+        assert _clasificar(client, auth_headers, "2026-12-08", atendida, "cotizacion").status_code == 200
+        assert _clasificar(client, auth_headers, "2026-12-08", segunda, "seguimiento").status_code == 200
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["llamadas"], dia["cotizaciones"], dia["seguimientos"], dia["sin_clasificar"]) == (3, 1, 1, 1)
+        r = client.get(LISTA, params={"desde": "2026-12-08", "hasta": "2026-12-08"}, headers=admin_auth_headers)
+        assert r.json()["sin_atribuir"] == []
 
     def test_a_legajo_holding_the_groups_account_counts_its_calls_and_the_group_row_does_not(
         self, client, db, admin_auth_headers, active_user, equipo

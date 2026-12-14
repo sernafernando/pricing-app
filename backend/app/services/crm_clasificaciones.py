@@ -1,6 +1,6 @@
 """CRM D4a 2b (handoffs/crm-d4-plan.md §9, owner Rediseño L3): the items of a seller's day and their classes.
 
-An item is an Anura call of the seller's extension (legajo → `anura_cuenta_id`) on that Buenos Aires day, or a WhatsApp
+An item is an Anura call of any of the seller's internos (legajo → `rrhh_empleado_internos`) on that Buenos Aires day, or a WhatsApp
 conversation of the seller (one chat on one day, `crm_whatsapp_conversaciones`). An answered call and an answered
 chat (or one only the seller wrote in) take a class; an unanswered chat stays pending until answered, or until the
 seller marks it `no_correspondia` (owner L5: no answer was due, so it is left out of response time). The seller marks
@@ -69,14 +69,14 @@ def _item_chat(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | No
 
 
 def _llamadas_del_dia(db: Session, usuario_id: int, fecha: date) -> list[AnuraLlamada]:
-    cuenta = actividad.cuentas(db, [usuario_id]).get(usuario_id)
-    if cuenta is None:
+    propias = actividad.cuentas(db, [usuario_id]).get(usuario_id)
+    if not propias:
         return []
     inicio, fin = actividad.limites(fecha, fecha)
     return list(
         db.scalars(
             select(AnuraLlamada)
-            .where(actividad.CUENTA_DE_LA_LLAMADA == cuenta, AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
+            .where(actividad.CUENTA_DE_LA_LLAMADA.in_(propias), AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
             .order_by(AnuraLlamada.fecha, AnuraLlamada.id)
         )
     )
@@ -155,11 +155,10 @@ def clasificar(
         raise actividad.ActividadError(422, "Solo un chat sin responder se cierra")
     if origen == LLAMADA:
         llamada = db.get(AnuraLlamada, item_id)
-        cuenta = actividad.cuentas(db, [usuario_id]).get(usuario_id)
+        propias = actividad.cuentas(db, [usuario_id]).get(usuario_id) or []
         if (
             llamada is None
-            or cuenta is None
-            or (llamada.cuenta_atendio_id or llamada.cuenta_id) != cuenta  # as CUENTA_DE_LA_LLAMADA
+            or (llamada.cuenta_atendio_id or llamada.cuenta_id) not in propias  # as CUENTA_DE_LA_LLAMADA
             or actividad.dia_de(llamada.fecha) != fecha
         ):
             raise _no_esta()

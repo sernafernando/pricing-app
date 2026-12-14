@@ -23,6 +23,7 @@ from sqlalchemy import (
     Text,
     ForeignKey,
     Index,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -97,9 +98,6 @@ class RRHHEmpleado(Base):
     # --- Hikvision mapping (employeeNo del dispositivo, asignación manual) ---
     hikvision_employee_no = Column(String(20), unique=True, nullable=True, index=True)
 
-    # --- Anura extension (`anura_llamadas.cuenta_id`; CRM D4 §6): at most one legajo per extension ---
-    anura_cuenta_id = Column(BigInteger, index=True, unique=True, nullable=True)
-
     # --- Link a usuario del sistema (opcional, one-to-one) ---
     usuario_id = Column(
         Integer,
@@ -142,6 +140,14 @@ class RRHHEmpleado(Base):
         back_populates="empleado",
         cascade="all, delete-orphan",
     )
+    # Anura internos (CRM D4 §6, owner 14/12): a person may hold several; one interno belongs to one person only.
+    internos = relationship(
+        "RRHHEmpleadoInterno",
+        back_populates="empleado",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="RRHHEmpleadoInterno.anura_cuenta_id",
+    )
 
     __table_args__ = (
         Index("idx_rrhh_empleados_nombre_apellido", "nombre", "apellido"),
@@ -162,3 +168,18 @@ class RRHHEmpleado(Base):
 
     def __repr__(self) -> str:
         return f"<RRHHEmpleado(id={self.id}, legajo='{self.legajo}', nombre='{self.nombre_completo}')>"
+
+
+class RRHHEmpleadoInterno(Base):
+    """One Anura interno of a person (`anura_llamadas.cuenta_id` / `cuenta_atendio_id`): a call on any of a person's
+    internos counts for them. An interno belongs to at most one person (unique `anura_cuenta_id`)."""
+
+    __tablename__ = "rrhh_empleado_internos"
+
+    id = Column(Integer, primary_key=True)
+    empleado_id = Column(Integer, ForeignKey("rrhh_empleados.id", ondelete="CASCADE"), nullable=False, index=True)
+    anura_cuenta_id = Column(BigInteger, nullable=False)
+
+    empleado = relationship("RRHHEmpleado", back_populates="internos")
+
+    __table_args__ = (UniqueConstraint("anura_cuenta_id", name="uq_rrhh_empleado_internos_cuenta"),)

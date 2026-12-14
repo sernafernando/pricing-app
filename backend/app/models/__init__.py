@@ -121,7 +121,7 @@ from app.models.weather_history import WeatherHistory
 from app.models.empresa import Empresa
 from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.models.marca_visible_excepcion import MarcaVisibleExcepcion
-from app.models.rrhh_empleado import RRHHEmpleado, EstadoEmpleado
+from app.models.rrhh_empleado import RRHHEmpleado, RRHHEmpleadoInterno, EstadoEmpleado
 from app.models.rrhh_schema_legajo import RRHHSchemaLegajo
 from app.models.rrhh_tipo_documento import RRHHTipoDocumento
 from app.models.rrhh_documento import RRHHDocumento
@@ -330,7 +330,7 @@ from app.models.mcp_write import McpWriteAction, McpWritePlan
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 
 # Anura call history (anura-etapa1); registered for the same reason.
-from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
+from app.models.anura import AnuraCredencial, AnuraCuenta, AnuraLlamada, AnuraSyncEstado
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.odoo_aviso import OdooAvisoEnviado, OdooAvisoRegistro, OdooAvisoUsuario
 
@@ -446,6 +446,7 @@ __all__ = [
     "WeatherHistory",
     # RRHH
     "RRHHEmpleado",
+    "RRHHEmpleadoInterno",
     "EstadoEmpleado",
     "RRHHSchemaLegajo",
     "RRHHTipoDocumento",
@@ -676,6 +677,7 @@ __all__ = [
     "NubimetricsCupo",
     "WhatsappAccesoCliente",
     "AnuraCredencial",
+    "AnuraCuenta",
     "AnuraLlamada",
     "AnuraSyncEstado",
     "CrmEtapa",
