@@ -17,6 +17,7 @@ from typing import List, Optional, Protocol, Tuple
 from app.workers.context import JobResult, WorkerContext
 from app.workers.handlers.anura_llamadas import sync as _anura_llamadas
 from app.workers.handlers.combos_sync import sync as _combos_sync
+from app.workers.handlers.mail_sync import sync as _mail_sync
 from app.workers.handlers.compras_factura_cargada import (
     factura_cargada_alerts as _compras_factura_cargada_alerts,
 )
@@ -110,6 +111,7 @@ REGISTRY: List[JobHandler] = [
     _odoo_sync_usuario,
     _odoo_reconcile,
     _odoo_cumpleanos,
+    _mail_sync,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

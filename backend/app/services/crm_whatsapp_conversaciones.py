@@ -43,12 +43,14 @@ class Conversacion:
 
     usuario_id: int
     fecha: date
-    whatsapp_chat_id: int
+    whatsapp_chat_id: Optional[int]  # None for a mail thread (`crm_mail_conversaciones`)
     cust_id: Optional[int]
     nombre: Optional[str]
     tuvo_respuesta: bool  # the customer's first message got a reply, or only the seller wrote that day
     primer_entrante: Optional[datetime] = None  # Buenos Aires time
     primera_respuesta: Optional[datetime] = None  # Buenos Aires time
+    origen: str = "whatsapp"  # or "mail": a thread of the seller's mailbox (mail-imap E6)
+    mail_id: Optional[int] = None  # a mail thread's first received mail of the day
 
     @property
     def minutos_respuesta(self) -> Optional[int]:

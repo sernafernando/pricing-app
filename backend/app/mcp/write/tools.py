@@ -16,7 +16,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from mcp.types import ToolAnnotations
 
-from app.mcp import promo_pick, promos_bulk, tools
+from app.mcp import mail, promo_pick, promos_bulk, tools
 from app.mcp.write import families, guards, service
 from app.mcp.write.context import WriteContext, WriteError, in_db
 
@@ -332,8 +332,9 @@ SPECS: tuple[WriteToolSpec, ...] = (
 )
 
 SPECS_BY_NAME = {spec.name: spec for spec in SPECS}
-NAMES = frozenset(SPECS_BY_NAME)
-ANNOTATIONS = {spec.name: spec.annotations for spec in SPECS}
+# The mail tools (mail-imap E7) are writes too: the runtime sends them through every write gate (`_mail`).
+NAMES = frozenset(SPECS_BY_NAME) | mail.NAMES
+ANNOTATIONS = {**{spec.name: spec.annotations for spec in SPECS}, **mail.ANNOTATIONS}
 
 
 def _built(spec: WriteToolSpec, openapi: dict[str, Any]) -> tools.BuiltTool:
@@ -363,7 +364,7 @@ def _built(spec: WriteToolSpec, openapi: dict[str, Any]) -> tools.BuiltTool:
 
 
 def build_catalog(openapi: dict[str, Any]) -> dict[str, tools.BuiltTool]:
-    return {spec.name: _built(spec, openapi) for spec in SPECS}
+    return {**{spec.name: _built(spec, openapi) for spec in SPECS}, **mail.build(openapi)}
 
 
 # ---------------------------------------------------------------- execution
@@ -408,8 +409,25 @@ def _recent(db: Any, ctx: WriteContext, args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _gates(db: Any, ctx: WriteContext) -> None:
+    guards.check_access(db, ctx)  # pricing.write scope + mcp.escribir
+    guards.check_enabled(db)  # the kill switch and "Acciones IA"
+
+
+async def _mail(tool: tools.BuiltTool, arguments: dict[str, Any], ctx: WriteContext) -> Any:
+    """A mail draft or send (owner 14/12: AI sending passes EVERY write gate): the same access and kill switch as
+    any AI write and the write rate limit, then the app's endpoint as the user, which also requires mail.ver /
+    mail.escribir and the user's own mailbox."""
+    await in_db(_gates, ctx)
+    if guards.write_rate_limited(ctx.usuario_id):
+        raise WriteError("limitada", "demasiadas escrituras: esperá un minuto", 429)
+    return await tool.spec.runner(tool, arguments, ctx.username)
+
+
 async def run(tool: tools.BuiltTool, arguments: dict[str, Any], ctx: WriteContext) -> Any:
     """Run one write tool; WriteError is the caller's to show (code + message)."""
+    if tool.spec.name in mail.NAMES:
+        return await _mail(tool, arguments, ctx)
     spec = SPECS_BY_NAME[tool.spec.name]
     args = _validate(tool, arguments)
     if spec.name == "acciones_recientes":
