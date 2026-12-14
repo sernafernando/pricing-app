@@ -87,9 +87,14 @@ def listar(
     elif carpeta == "enviados":
         consulta = consulta.filter(MailMensaje.entrante.is_(False))
     if q:
-        patron = f"%{q.strip()}%"
+        literal = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        patron = f"%{literal}%"
         consulta = consulta.filter(
-            or_(MailMensaje.asunto.ilike(patron), MailMensaje.de.ilike(patron), MailMensaje.de_nombre.ilike(patron))
+            or_(
+                MailMensaje.asunto.ilike(patron, escape="\\"),
+                MailMensaje.de.ilike(patron, escape="\\"),
+                MailMensaje.de_nombre.ilike(patron, escape="\\"),
+            )
         )
     total = consulta.count()
     pagina = (
@@ -136,9 +141,11 @@ def auditar_lectura(db: Session, usuario: Usuario, m: MailMensaje) -> None:
     db.commit()
 
 
-def bajar_adjunto(buzon: MailBuzon, password: str, carpeta: str, uidvalidity: int, uid: int, indice: int) -> bytes:
-    mb = MailBox(buzon.imap_host, buzon.imap_puerto, timeout=TIMEOUT_SEGUNDOS, ssl_context=ssl.create_default_context())
-    mb.login(buzon.usuario, password, initial_folder=None)
+def bajar_adjunto(
+    host: str, puerto: int, usuario: str, password: str, carpeta: str, uidvalidity: int, uid: int, indice: int
+) -> bytes:
+    mb = MailBox(host, puerto, timeout=TIMEOUT_SEGUNDOS, ssl_context=ssl.create_default_context())
+    mb.login(usuario, password, initial_folder=None)
     try:
         mb.folder.set(carpeta, readonly=True)
         actual = int(mb.folder.status(carpeta, ["UIDVALIDITY"])["UIDVALIDITY"])
@@ -159,6 +166,7 @@ def contenido_adjunto(db: Session, m: MailMensaje, indice: int) -> bytes:
     """The attachment's bytes, read from the server now. The DB session is released during the server call."""
     buzon = db.get(MailBuzon, m.buzon_id)
     password = cifrador_mail().descifrar(buzon.password_cifrada)
+    login = (buzon.imap_host, buzon.imap_puerto, buzon.usuario)  # plain values: nothing reloads after the commit
     carpeta, uidvalidity, uid = m.carpeta, m.uidvalidity, m.uid
     db.commit()
-    return bajar_adjunto(buzon, password, carpeta, uidvalidity, uid, indice)
+    return bajar_adjunto(*login, password, carpeta, uidvalidity, uid, indice)

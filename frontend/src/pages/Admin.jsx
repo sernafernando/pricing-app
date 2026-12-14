@@ -30,7 +30,6 @@ registrarPagina({
     { tabKey: 'marcas-visibles', label: 'Marcas sin stock' },
     { tabKey: 'permisos', label: 'Usuarios' },
     { tabKey: 'roles', label: 'Roles' },
-    { tabKey: 'mail', label: 'Mail' },
   ],
 });
 

@@ -122,6 +122,8 @@ class TestLista:
         assert [m["asunto"] for m in recibidos["mensajes"]] == ["Factura proveedor", "Consulta de stock"]
         busqueda = client.get("/api/mail/mensajes", params={"q": "factura"}, headers=auth_headers).json()
         assert [m["asunto"] for m in busqueda["mensajes"]] == ["Factura proveedor"]
+        comodin = client.get("/api/mail/mensajes", params={"q": "%"}, headers=auth_headers).json()
+        assert comodin["total"] == 0  # a % is searched literally, not as a wildcard
         uno = client.get(
             "/api/mail/mensajes", params={"buzon_id": datos["propio"].id, "limit": 1, "offset": 1}, headers=auth_headers
         ).json()
@@ -146,8 +148,8 @@ class TestLeer:
     def test_an_attachment_is_fetched_from_the_server_on_demand(self, client, auth_headers, ver, datos, monkeypatch):
         vistos = {}
 
-        def bajar(buzon, password, carpeta, uidvalidity, uid, indice):
-            vistos["pedido"] = (buzon.direccion, password, carpeta, uidvalidity, uid, indice)
+        def bajar(host, puerto, usuario, password, carpeta, uidvalidity, uid, indice):
+            vistos["pedido"] = (usuario, password, carpeta, uidvalidity, uid, indice)
             return b"%PDF-1.4"
 
         monkeypatch.setattr(servicio, "bajar_adjunto", bajar)
