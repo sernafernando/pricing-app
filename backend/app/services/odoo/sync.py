@@ -7,6 +7,11 @@
   is no usable one, store it encrypted; or disable the twin and erase the key.
 - Audit rows record ids, dates and reasons only: never the key.
 
+Grants outside the hooks: a permission given OUTSIDE these hooks (a migration that seeds a `PERMISOS_DEL_GEMELO`
+permission to a role, a direct DB edit) does not reach the twins by itself: Odoo keeps the old groups. After such a
+deploy run `python -m app.scripts.odoo_resync_gemelos` (`encolar_titulares`): it enqueues every user who must have a
+twin, and the worker sets each twin's groups from his current permissions.
+
 Revocation window: a user disabled or stripped of the permission OUTSIDE these hooks (a direct DB edit, a migration
 backfill) keeps a live key in Odoo until the nightly reconcile (`odoo_reconcile`) disables the twin. Pricing itself
 never uses such a key meanwhile: every call re-checks the permission and the active flag of the session user.
@@ -133,6 +138,17 @@ def encolar(db: Session, usuario_ids: Iterable[int]) -> list[int]:
     if postgres:
         db.execute(text("SELECT pg_notify(:canal, '')"), {"canal": CANAL})
     return ids
+
+
+def encolar_titulares(db: Session) -> list[int]:
+    """Enqueue every user who must have a twin now (active, with `odoo.calendario_tareas`), so the worker re-sets each
+    twin's groups from his current permissions. For grants that bypassed the hooks (a permission migration seeding a
+    role). Idempotent; never calls Odoo; does not commit. Returns the enqueued ids."""
+    # One permission read per active user: a one-off for a few dozen users, never a request path.
+    ids = [
+        u.id for u in db.query(Usuario).filter(Usuario.activo.is_(True)).order_by(Usuario.id) if debe_tener_odoo(db, u)
+    ]
+    return encolar(db, ids)
 
 
 def _auditar(db: Session, tipo: TipoAccion, usuario_id: int, actor_id: int, valores: dict[str, Any]) -> None:

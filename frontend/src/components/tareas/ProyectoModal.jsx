@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import ModalTesla from '../ModalTesla';
+import SelectorPersonas from '../SelectorPersonas';
 import { odooTareasAPI } from '../../services/odooTareas';
 import { motivo } from './tablero';
 import styles from './Tareas.module.css';
@@ -23,8 +24,8 @@ const etapasDe = (etapas) => etapas.map((e) => ({ id: e.id, nombre: e.nombre.tri
 const etapasIguales = (a, b) => a.length === b.length && a.every((e, i) => e.id === b[i].id && e.nombre === b[i].nombre);
 
 /**
- * Create or edit an Odoo project (needs odoo.proyectos). Only the chosen people see it (Odoo followers); a Pricing team
- * is a shortcut that ticks its current members. Editing also renames, adds and reorders stages; stages are never
+ * Create or edit an Odoo project (needs odoo.proyectos). Only the chosen people see it (Odoo followers), each one picked
+ * on purpose with the shared people picker (no team shortcut: owner decision). Editing also renames, adds and reorders stages; stages are never
  * deleted from here. Odoo members without a Pricing user are shown apart.
  */
 export default function ProyectoModal({ proyectoId, onGuardado, onCerrar }) {
@@ -34,7 +35,6 @@ export default function ProyectoModal({ proyectoId, onGuardado, onCerrar }) {
   const [soloOdoo, setSoloOdoo] = useState([]);
   const [cargado, setCargado] = useState(nuevo);
   const [personas, setPersonas] = useState([]);
-  const [equipos, setEquipos] = useState([]);
   const [error, setError] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const id = useId();
@@ -46,10 +46,6 @@ export default function ProyectoModal({ proyectoId, onGuardado, onCerrar }) {
       .personas()
       .then((lista) => activo && setPersonas(lista))
       .catch((e) => activo && setError(motivo(e, 'No se pudo leer la lista de personas.')));
-    odooTareasAPI
-      .equipos()
-      .then((lista) => activo && setEquipos(lista))
-      .catch((e) => activo && setError(motivo(e, 'No se pudo leer la lista de equipos.')));
     return () => {
       activo = false;
     };
@@ -75,18 +71,6 @@ export default function ProyectoModal({ proyectoId, onGuardado, onCerrar }) {
   }, [nuevo, proyectoId]);
 
   const cambiar = (clave, valor) => setForm((f) => ({ ...f, [clave]: valor }));
-  const alternar = (usuarioId) =>
-    setForm((f) => {
-      const miembros = new Set(f.miembros);
-      if (miembros.has(usuarioId)) miembros.delete(usuarioId);
-      else miembros.add(usuarioId);
-      return { ...f, miembros };
-    });
-  const sumarEquipo = (equipoId) => {
-    const equipo = equipos.find((e) => String(e.id) === equipoId);
-    if (!equipo) return;
-    setForm((f) => ({ ...f, miembros: new Set([...f.miembros, ...equipo.usuario_ids]) }));
-  };
 
   const cambiarEtapa = (indice, nombre) =>
     setForm((f) => ({ ...f, etapas: f.etapas.map((e, i) => (i === indice ? { ...e, nombre } : e)) }));
@@ -177,42 +161,18 @@ export default function ProyectoModal({ proyectoId, onGuardado, onCerrar }) {
           <legend>Quién lo ve</legend>
           <span className={styles.nota}>Solo lo ven las personas que elijas (y quien administra proyectos).</span>
           <span className={styles.nota}>Vos siempre lo ves.</span>
-          <div className={styles.personas}>
-            {personas.map((p) => (
-              <label key={p.usuario_id} className={styles.check}>
-                <input
-                  type="checkbox"
-                  checked={form.miembros.has(p.usuario_id)}
-                  disabled={!cargado}
-                  onChange={() => alternar(p.usuario_id)}
-                />
-                {p.nombre}
-              </label>
-            ))}
-          </div>
+          <SelectorPersonas
+            titulo="Personas"
+            personas={personas}
+            seleccionados={form.miembros}
+            disabled={!cargado}
+            onChange={(miembros) => cambiar('miembros', miembros)}
+          />
           {soloOdoo.length > 0 && (
             <span className={styles.nota}>
               También lo ven en Odoo: {soloOdoo.map((m) => m.nombre).join(', ')} (sin usuario en Pricing).
             </span>
           )}
-          <div className={styles.campo}>
-            <label htmlFor={campo('equipo')}>Sumar equipo</label>
-            <select
-              id={campo('equipo')}
-              className={styles.entrada}
-              value=""
-              disabled={!cargado || equipos.length === 0}
-              onChange={(e) => sumarEquipo(e.target.value)}
-            >
-              <option value="">Elegí un equipo</option>
-              {equipos.map((eq) => (
-                <option key={eq.id} value={String(eq.id)}>
-                  {eq.nombre}
-                </option>
-              ))}
-            </select>
-            <span className={styles.nota}>Suma a los que hoy están en el equipo.</span>
-          </div>
         </fieldset>
         {nuevo ? (
           <span className={styles.nota}>Etapas: Pendiente, En curso y Hecho (las podés editar después).</span>

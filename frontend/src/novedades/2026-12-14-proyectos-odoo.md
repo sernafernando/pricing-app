@@ -7,7 +7,7 @@
 ## Cómo se usa
 
 - En **Organización → Tareas**, en el Tablero, apretá **Nuevo proyecto**. Poné el nombre y tildá en **Quién lo ve** a las personas que trabajan en él. Vos siempre lo ves.
-- **Sumar equipo** tilda de una vez a los que hoy están en ese equipo. Si alguien entra al equipo después, sumalo a mano.
+- Las personas se eligen de a una (no hay equipos): tildalas o buscalas por nombre.
 - El proyecto arranca con las etapas **Pendiente**, **En curso** y **Hecho**.
 - Con un proyecto elegido, **Editar proyecto** cambia el nombre, quién lo ve y las etapas: renombrarlas, agregar nuevas y cambiarlas de orden con las flechas. Las etapas y los proyectos no se borran desde Pricing.
 - **Nueva tarea** ofrece solo los proyectos que podés ver.

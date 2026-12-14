@@ -75,7 +75,7 @@ let tablero;
 function respuestas() {
   api.get.mockImplementation((url, config) => {
     if (url === '/odoo/tareas/proyectos') return Promise.resolve({ data: PROYECTOS });
-    if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+    if (url === '/odoo/calendario/personas') return Promise.resolve({ data: PERSONAS });
     if (url === '/odoo/tareas/mias') return Promise.resolve({ data: [LLAMAR, ENVIAR] });
     if (url === '/odoo/tareas/31') return Promise.resolve({ data: LLAMAR });
     if (url === '/odoo/tareas/50') return Promise.resolve({ data: tarea({ id: 50, nombre: 'Ordenar depósito', etapa_id: 1, orden: 1, proyecto: { id: 8, nombre: 'Depósito' } }) });
@@ -263,8 +263,7 @@ describe('Tareas: projects', () => {
     api.get.mockImplementation((url) => {
       if (url === '/odoo/tareas/proyectos/7')
         return Promise.resolve({ data: { id: 7, nombre: 'Ventas mayoristas', miembros: [], etapas: ETAPAS } });
-      if (url === '/odoo/tareas/equipos') return Promise.resolve({ data: [] });
-      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+      if (url === '/odoo/calendario/personas') return Promise.resolve({ data: PERSONAS });
       return Promise.reject(new Error(`unexpected GET ${url}`));
     });
 
@@ -282,8 +281,7 @@ describe('Tareas: projects', () => {
     let lista = [];
     api.get.mockImplementation((url) => {
       if (url === '/odoo/tareas/proyectos') return Promise.resolve({ data: lista });
-      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
-      if (url === '/odoo/tareas/equipos') return Promise.resolve({ data: [] });
+      if (url === '/odoo/calendario/personas') return Promise.resolve({ data: PERSONAS });
       if (url === '/odoo/tareas/proyectos/21/tablero') return Promise.resolve({ data: { etapas: ETAPAS, tareas: [] } });
       return Promise.reject(new Error(`unexpected GET ${url}`));
     });
@@ -315,7 +313,9 @@ describe('Tareas: create and edit', () => {
     await user.click(within(columna('En curso')).getByRole('button', { name: 'Nueva tarea en En curso' }));
     const modal = await dialogo('Nueva tarea');
     await user.type(within(modal).getByLabelText('Nombre'), 'Revisar stock');
-    await user.click(await within(modal).findByLabelText('Carla Méndez'));
+    const asignados = await within(modal).findByRole('group', { name: 'Personas asignadas' });
+    await user.type(within(asignados).getByPlaceholderText('Buscar persona...'), 'carla');
+    await user.click(await within(asignados).findByLabelText('Carla Méndez'));
     await user.type(within(modal).getByLabelText('Vence'), '2026-12-11');
     await user.click(within(modal).getByLabelText('Prioritaria'));
     await user.type(within(modal).getByLabelText('Descripción'), 'Contar notebooks');
@@ -334,6 +334,28 @@ describe('Tareas: create and edit', () => {
     );
     await waitFor(sinDialogo);
     expect(llamadasTablero().length).toBe(2); // reloaded after creating
+  });
+
+  it('the signed-in user can take a task, and sees himself ticked on a task of his', async () => {
+    // The global authStore mock (src/test/setup.js) signs in { id: 1, nombre: 'Test User' }; the people route leaves
+    // the signed-in user out, so the modal adds him.
+    tablero = [...tablero, tarea({ id: 35, nombre: 'Mía', etapa_id: 1, orden: 3, asignados: [{ usuario_id: 1, nombre: null }] })];
+    const user = userEvent.setup();
+    renderTareas();
+    await user.click(await screen.findByRole('button', { name: 'Abrir Mía' }));
+    let modal = await dialogo('Editar tarea');
+    expect(await within(modal).findByLabelText('Test User')).toBeChecked();
+    await user.click(within(modal).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(sinDialogo);
+
+    api.post.mockResolvedValue({ data: tarea({ id: 41, nombre: 'Llamar', etapa_id: 1, orden: 4 }) });
+    await user.click(screen.getByRole('button', { name: 'Nueva tarea' }));
+    modal = await dialogo('Nueva tarea');
+    await user.type(within(modal).getByLabelText('Nombre'), 'Llamar');
+    await user.click(await within(modal).findByLabelText('Test User'));
+    await user.click(within(modal).getByRole('button', { name: 'Crear' }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/odoo/tareas', expect.objectContaining({ asignados: [1] })));
   });
 
   it('a task needs a name', async () => {

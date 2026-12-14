@@ -383,6 +383,9 @@ CREATE TABLE usuario_permiso_override (
 - ❌ Don't hardcode permission strings → Use constants or enum
 - ❌ Don't modify role permissions → Use user overrides instead
 - ❌ Don't forget to refresh permissions → Logout/login or API refresh
+- ❌ Don't seed an Odoo-twin permission (`sync.PERMISOS_DEL_GEMELO`, e.g. `odoo.proyectos`) in a migration and stop
+  there → the twins keep their old Odoo groups; run `python -m app.scripts.odoo_resync_gemelos` after the deploy
+  (note it in the PR's post-deploy steps)
 
 ---
 
