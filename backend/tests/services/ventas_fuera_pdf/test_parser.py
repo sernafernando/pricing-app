@@ -12,6 +12,8 @@ condition of sale, so the 4% surcharge of "CHEQUE 30 D" documents comes from it 
 
 from __future__ import annotations
 
+import re
+import zlib
 from collections import Counter
 from datetime import date
 from decimal import Decimal
@@ -19,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.ventas_fuera_pdf.parser import ReporteInvalido, parse_detallada, parse_resumen
+from app.services.ventas_fuera_pdf.parser import ReporteInvalido, _importe, parse_detallada, parse_resumen
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ventas_fuera_pdf"
 DETALLADA = FIXTURES / "gbp_detallada_anonimizada.pdf"
@@ -152,3 +154,86 @@ class TestResumen:
     def test_rejects_the_detailed_report(self) -> None:
         with pytest.raises(ReporteInvalido):
             parse_resumen(DETALLADA.read_bytes())
+
+
+# GBP prints amounts with the PC's regional format: "18,388.00" (the fixtures) or, in Spanish, "18.388,00" (a real
+# report of 2026-12-14 failed with "Importe ilegible: '18.388,00'"). The es-AR fixtures are the same invented reports
+# with every amount rewritten in that format: their text is plain inside the content streams, so only the amounts change.
+_IMPORTE_US = re.compile(rb"\((-?\d{1,3}(?:,\d{3})*\.\d{2})\) Tj")
+_OBJETO = re.compile(rb"(\d+) 0 obj\n(.*?)endobj\n", re.S)
+
+
+def _a_es_ar(importe: bytes) -> bytes:
+    return importe.replace(b",", b"_").replace(b".", b",").replace(b"_", b".")
+
+
+def _pdf_es_ar(pdf: bytes) -> bytes:
+    """The same PDF with its amounts in the es-AR format, rebuilt with a fresh cross-reference table."""
+    objetos = []
+    for numero, cuerpo in _OBJETO.findall(pdf):
+        m = re.match(rb"<< /Length \d+ /Filter /FlateDecode >>\nstream\n(.*)\nendstream\n$", cuerpo, re.S)
+        if m:
+            texto = _IMPORTE_US.sub(lambda i: b"(" + _a_es_ar(i.group(1)) + b") Tj", zlib.decompress(m.group(1)))
+            datos = zlib.compress(texto)
+            cuerpo = b"<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream\n" % (len(datos), datos)
+        objetos.append((int(numero), cuerpo))
+    salida = bytearray(b"%PDF-1.4\n")
+    posiciones = {}
+    for numero, cuerpo in objetos:
+        posiciones[numero] = len(salida)
+        salida += b"%d 0 obj\n%sendobj\n" % (numero, cuerpo)
+    tamano = max(posiciones) + 1
+    xref = len(salida)
+    salida += b"xref\n0 %d\n0000000000 65535 f \n" % tamano
+    for numero in range(1, tamano):
+        salida += b"%010d 00000 n \n" % posiciones[numero]
+    raiz = re.search(rb"/Root (\d+) 0 R", pdf).group(1)
+    salida += b"trailer\n<< /Size %d /Root %s 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (tamano, raiz, xref)
+    return bytes(salida)
+
+
+class TestImportesEnFormatoEsAr:
+    """Owner 2026-12-14: both formats in every amount; the last separator followed by exactly 2 digits is the decimal
+    one."""
+
+    def test_the_es_ar_fixture_really_has_es_ar_amounts(self) -> None:
+        texto = b"".join(
+            zlib.decompress(s)
+            for s in re.findall(rb"stream\n(.*?)\nendstream", _pdf_es_ar(DETALLADA.read_bytes()), re.S)
+        )
+        assert re.search(rb"\(\d{1,3}(?:\.\d{3})+,\d{2}\) Tj", texto)
+        assert not _IMPORTE_US.search(texto)
+
+    def test_the_detailed_report_reads_the_same_in_both_formats(self, detallada) -> None:
+        es_ar = parse_detallada(_pdf_es_ar(DETALLADA.read_bytes()))
+        assert es_ar == detallada
+        assert _doc(es_ar, "Nc", "A", 8, 71846).importe == Decimal("-38275.48")  # credit notes stay negative
+
+    def test_the_summary_reads_the_same_in_both_formats(self, resumen) -> None:
+        assert parse_resumen(_pdf_es_ar(RESUMEN.read_bytes())) == resumen
+
+    @pytest.mark.parametrize(
+        "texto, valor",
+        [
+            ("18,388.00", "18388.00"),
+            ("18.388,00", "18388.00"),
+            ("1,234,567.89", "1234567.89"),
+            ("1.234.567,89", "1234567.89"),
+            ("-18,388.00", "-18388.00"),
+            ("-18.388,00", "-18388.00"),
+            ("388.00", "388.00"),
+            ("388,00", "388.00"),
+            ("-0,50", "-0.50"),
+            ("18388.00", "18388.00"),
+            ("18388,00", "18388.00"),
+        ],
+    )
+    def test_an_amount_reads_in_either_format(self, texto, valor) -> None:
+        assert _importe(texto) == Decimal(valor)
+
+    @pytest.mark.parametrize(
+        "texto", ["18.388", "18,388", "18.388.00", "18,388,00", "1,234.567,89", "1.2345,00", "18.3", "", "abc"]
+    )
+    def test_an_ambiguous_or_broken_amount_is_still_refused(self, texto) -> None:
+        with pytest.raises(ReporteInvalido, match="Importe ilegible"):
+            _importe(texto)
