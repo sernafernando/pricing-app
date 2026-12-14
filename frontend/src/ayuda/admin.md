@@ -6,11 +6,11 @@ Permiso: Pedile a un administrador acceso al panel de administración (admin.ver
 
 ## Para qué sirve
 
-Panel de administración con pestañas: General, Empresas, Comisiones, Subcategorías, Constantes Pricing, Tiendas Oficiales, Marcas sin stock, Usuarios (permisos) y Roles.
+Panel de administración con pestañas: General, Empresas, Comisiones, Subcategorías, Constantes Pricing, Tiendas Oficiales, Marcas sin stock, Usuarios (permisos), Roles y Mail (solo con el permiso para administrar buzones).
 
 ## Cómo se usa
 
-Arriba hay nueve pestañas: **General**, **Empresas**, **Comisiones**, **Subcategorías**, **Constantes Pricing**, **Tiendas Oficiales**, **Marcas sin stock**, **Usuarios** y **Roles**.
+Arriba hay nueve pestañas: **General**, **Empresas**, **Comisiones**, **Subcategorías**, **Constantes Pricing**, **Tiendas Oficiales**, **Marcas sin stock**, **Usuarios** y **Roles**. Con el permiso **Administrar buzones de mail** (mail.administrar) aparece una décima: **Mail**.
 
 En **General** se puede sincronizar todo (tipo de cambio, productos ERP, etc.) y hay limpieza masiva de rebate/web transferencia (con confirmación por palabra). En las demás pestañas se gestionan empresas, comisiones, subcategorías, constantes de pricing, tiendas oficiales, permisos de usuarios y roles.
 
@@ -56,6 +56,18 @@ Una marca oculta por falta de stock puede seguir teniendo un PM asignado: **Gest
 
 Se necesita el permiso **Administrar marcas sin stock visibles** (admin.marcas_visibles).
 
+### Mail
+
+Acá se cargan los buzones de mail de la empresa (Ferozo) y se elige quién ve cada uno.
+
+- **Nuevo buzón**: completá dirección, nombre, servidor IMAP, servidor SMTP, usuario y contraseña. IMAP usa el puerto 993 (SSL) y SMTP el 465 (SSL) o el 587 (STARTTLS).
+- La contraseña se guarda cifrada y no se vuelve a mostrar nunca. En la tabla solo dice **Contraseña cargada**.
+- **Editar** (lápiz): dejá la contraseña vacía para no cambiarla. Si cambiás el servidor, el puerto o el usuario, tenés que volver a cargar la contraseña.
+- **Probar** (enchufe): entra al buzón por IMAP y SMTP y avisa si anduvo. Si falla, el error queda en la tabla. También busca la carpeta de enviados.
+- **Asignar** (personas): marcá los usuarios y los roles que ven el buzón.
+
+Se necesita el permiso **Administrar buzones de mail** (mail.administrar).
+
 ## Filtros y columnas
 
 Varían por pestaña.
@@ -66,6 +78,7 @@ Varían por pestaña.
 - Limpieza masiva de rebate/web transferencia (con confirmación por palabra).
 - CRUD de empresas, comisiones, subcategorías, constantes, tiendas, usuarios y roles.
 - **Marcas sin stock**: agregar o quitar marcas de la lista de marcas que se muestran aunque no tengan stock.
+- **Mail**: cargar buzones, probar la conexión y asignarlos a usuarios y roles.
 
 ## Preguntas frecuentes
 
