@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
+from app.core.config import settings
 from app.models.anura import AnuraLlamada
 from app.models.crm_actividad import CONTADORES, CrmActividadDiaria
 from app.models.crm_clasificacion import CIERRES, CONTACTADO_MAIL, NO_CORRESPONDIA, TIPOS, WHATSAPP, CrmClasificacion
@@ -40,8 +41,6 @@ DIAS_CORRECCION = 7  # rolling window for loading or correcting a past day (owne
 # The extension a call counts for: who answered it when Anura says so (a call routed through a group such as VENTAS
 # is answered by one seller's extension), else the account that made or routed it. One account per call, never two.
 CUENTA_DE_LA_LLAMADA = func.coalesce(AnuraLlamada.cuenta_atendio_id, AnuraLlamada.cuenta_id)
-# The sales group: its incoming calls with no known answering extension are shown apart, never lost (owner).
-GRUPO_VENTAS = "ventas"
 CARGADO = "cargado"
 SIN_CARGAR = "sin_cargar"
 # Each class of crm_clasificaciones is the counter of the day with this name.
@@ -172,14 +171,18 @@ def _llamadas(db: Session, cuentas_: list[int], desde: date, hasta: date) -> dic
 
 
 def sin_atribuir(db: Session, desde: date, hasta: date) -> list[dict[str, Any]]:
-    """Per Buenos Aires day, the incoming calls of the sales group that no extension is known to have answered
-    (Anura did not say who, or the call was missed): the "Grupo Ventas (sin atribuir)" row of the team's activity."""
+    """Per Buenos Aires day, the incoming calls of the sales group (`ANURA_GRUPO_VENTAS`) that no extension is known
+    to have answered (Anura did not say who, or the call was missed): the "Grupo Ventas (sin atribuir)" row of the
+    team's activity, shown apart so they are never lost. A legajo that holds the group's own account already counts
+    them as its calls, so then they are not shown again here."""
     inicio, fin = limites(desde, hasta)
+    de_legajos = select(RRHHEmpleado.anura_cuenta_id).where(RRHHEmpleado.anura_cuenta_id.isnot(None))
     momentos = db.scalars(
         select(AnuraLlamada.fecha).where(
             AnuraLlamada.direccion == "IN",
             AnuraLlamada.cuenta_atendio_id.is_(None),
-            func.lower(AnuraLlamada.cuenta_nombre) == GRUPO_VENTAS,
+            func.lower(AnuraLlamada.cuenta_nombre) == settings.ANURA_GRUPO_VENTAS.lower(),
+            or_(AnuraLlamada.cuenta_id.is_(None), AnuraLlamada.cuenta_id.not_in(de_legajos)),
             AnuraLlamada.fecha >= inicio,
             AnuraLlamada.fecha < fin,
         )

@@ -39,6 +39,7 @@ export default function CrmMiDia() {
   const equipo = tienePermiso('crm.ver_equipo');
   const propio = tienePermiso('crm.cargar_actividad');
   const [vendedores, setVendedores] = useState(null);
+  const [errorVendedores, setErrorVendedores] = useState(null);
   // Whose day: null is your own; with crm.ver_equipo another seller's user id.
   const [vendedor, setVendedor] = useState(null);
   const [fecha, setFecha] = useState(() => hoy());
@@ -48,8 +49,9 @@ export default function CrmMiDia() {
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState(null);
   const tope = hoy();
-  // The day on screen now: an answer that arrives after a day change belongs to the old day and is dropped.
-  const vigente = useRef(fecha);
+  // The day and seller on screen now: an answer that arrives after either changes belongs to the old view and is dropped.
+  const vista = `${fecha}|${vendedor ?? ''}`;
+  const vigente = useRef(vista);
 
   // A day after today has nothing to show and the backend refuses it: the picker never opens one.
   const elegirFecha = (valor) => {
@@ -70,7 +72,7 @@ export default function CrmMiDia() {
         const soyVendedor = propio && lista.some((v) => v.usuario_id === yo);
         if (!soyVendedor && lista.length) setVendedor(lista[0].usuario_id);
       })
-      .catch((e) => activa && setError(motivo(e, 'No se pudo leer la lista de vendedores.')));
+      .catch((e) => activa && setErrorVendedores(motivo(e, 'No se pudo leer la lista de vendedores.')));
     return () => {
       activa = false;
     };
@@ -81,13 +83,13 @@ export default function CrmMiDia() {
   const listo = !equipo || propio || ajeno;
 
   const leerDia = useCallback(
-    () => api.get(`/crm/actividad/${fecha}`, ...deVendedor(vendedor, yo)).then(({ data }) => vigente.current === fecha && setDia(data)),
-    [fecha, vendedor, yo],
+    () => api.get(`/crm/actividad/${fecha}`, ...deVendedor(vendedor, yo)).then(({ data }) => vigente.current === vista && setDia(data)),
+    [fecha, vendedor, yo, vista],
   );
 
   useEffect(() => {
     if (!listo) return undefined;
-    vigente.current = fecha;
+    vigente.current = vista;
     let activa = true;
     setDia(null);
     setLista(null);
@@ -104,7 +106,7 @@ export default function CrmMiDia() {
     return () => {
       activa = false;
     };
-  }, [fecha, vendedor, yo, listo]);
+  }, [fecha, vendedor, yo, listo, vista]);
 
   const marcar = useCallback(
     async (indice, tipo) => {
@@ -116,11 +118,11 @@ export default function CrmMiDia() {
       try {
         ({ data } = await api.put(`/crm/actividad/${fecha}/items/${item.origen}/${item.id}`, { tipo }, ...deVendedor(vendedor, yo)));
       } catch (e) {
-        if (vigente.current === fecha) setError(motivo(e, 'No se pudo clasificar.'));
+        if (vigente.current === vista) setError(motivo(e, 'No se pudo clasificar.'));
         setGuardando(false);
         return;
       }
-      if (vigente.current !== fecha) {
+      if (vigente.current !== vista) {
         setGuardando(false); // saved on its own day; the day now on screen reads its own items
         return;
       }
@@ -131,10 +133,10 @@ export default function CrmMiDia() {
         if (siguiente >= 0) setActual(siguiente);
       }
       // The class is saved; a failed re-read only leaves the counters stale.
-      await leerDia().catch(() => vigente.current === fecha && setError('Clasificado, pero no se pudieron actualizar los contadores.'));
+      await leerDia().catch(() => vigente.current === vista && setError('Clasificado, pero no se pudieron actualizar los contadores.'));
       setGuardando(false);
     },
-    [fecha, guardando, leerDia, lista, vendedor, yo],
+    [fecha, guardando, leerDia, lista, vendedor, yo, vista],
   );
 
   useEffect(() => {
@@ -198,11 +200,11 @@ export default function CrmMiDia() {
         </section>
       )}
 
-      {error && (
-        <p className={styles.error} role="alert">
-          {error}
+      {[errorVendedores, error].filter(Boolean).map((mensaje) => (
+        <p key={mensaje} className={styles.error} role="alert">
+          {mensaje}
         </p>
-      )}
+      ))}
       {equipo && vendedores && vendedores.length === 0 && !propio && <p className={styles.vacio}>No hay vendedores para mostrar.</p>}
       {lista && !lista.editable && <p className={styles.aviso}>Solo lectura: se corrige hasta 7 días atrás.</p>}
 
@@ -239,7 +241,7 @@ export default function CrmMiDia() {
           fecha={fecha}
           dia={dia}
           editable={Boolean(lista?.editable)}
-          onGuardado={(guardado) => guardado.fecha === vigente.current && setDia(guardado)}
+          onGuardado={(guardado) => `${guardado.fecha}|` === vigente.current && setDia(guardado)}
         />
       )}
     </div>

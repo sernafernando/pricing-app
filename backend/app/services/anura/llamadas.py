@@ -21,11 +21,12 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Callable, Iterable, Optional, Protocol
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, text, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraLlamada, AnuraSyncEstado
+from app.models.rrhh_empleado import RRHHEmpleado
 from app.services import telefonos
 from app.services.anura.client import AnuraError, AnuraRateLimitError, AnuraTokenError
 
@@ -170,7 +171,10 @@ def _espera(tiempo_restante: Callable[[], float], tope: float = CDRS_TIMEOUT_SEG
 
 def _sin_atender(session_factory: SessionFactory, desde: datetime) -> list[int]:
     """Anura ids of the answered incoming calls dialed since `desde` whose answering account is not resolved yet,
-    oldest first, at most `ATENDIO_POR_CORRIDA`. Read and released at once (Anura is never awaited holding it)."""
+    oldest first, at most `ATENDIO_POR_CORRIDA`. Only calls routed through a group or the IVR: a call whose account is
+    a legajo's own extension already counts for it (and its extra info names nobody else), so it is never read.
+    Read and released at once (Anura is never awaited holding it)."""
+    de_legajos = select(RRHHEmpleado.anura_cuenta_id).where(RRHHEmpleado.anura_cuenta_id.isnot(None))
     with session_factory() as db:
         filas = db.execute(
             select(AnuraLlamada.anura_id, AnuraLlamada.estado, AnuraLlamada.segundos_facturados)
@@ -178,6 +182,7 @@ def _sin_atender(session_factory: SessionFactory, desde: datetime) -> list[int]:
                 AnuraLlamada.direccion == "IN",
                 AnuraLlamada.cuenta_atendio_id.is_(None),
                 AnuraLlamada.fecha >= desde,
+                or_(AnuraLlamada.cuenta_id.is_(None), AnuraLlamada.cuenta_id.not_in(de_legajos)),
             )
             .order_by(AnuraLlamada.fecha, AnuraLlamada.anura_id)
         ).all()

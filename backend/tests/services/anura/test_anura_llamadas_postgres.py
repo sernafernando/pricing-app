@@ -122,6 +122,8 @@ def test_answered_is_the_answered_status_or_billed_seconds(estado, facturados, a
 @pytest.fixture(scope="module")
 def pg() -> Iterator[Engine]:
     with throwaway_schema("anura_llamadas", TABLES) as engine:
+        with engine.begin() as conn:  # the legajos' extensions, the only column the sync reads
+            conn.execute(text("CREATE TABLE rrhh_empleados (id SERIAL PRIMARY KEY, anura_cuenta_id BIGINT)"))
         yield engine
 
 
@@ -129,7 +131,7 @@ def pg() -> Iterator[Engine]:
 def _clean(pg: Engine) -> Iterator[None]:
     yield
     with pg.begin() as conn:
-        conn.execute(text("TRUNCATE anura_llamadas, anura_sync_estado"))
+        conn.execute(text("TRUNCATE anura_llamadas, anura_sync_estado, rrhh_empleados"))
 
 
 def _factory(pg: Engine):
@@ -441,6 +443,22 @@ def test_outgoing_and_unanswered_incoming_calls_are_not_read(pg: Engine) -> None
 
     assert client.leidas == [44]
     assert _atendio(pg) == {41: None, 42: None, 43: None, 44: 502}
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_a_call_to_a_legajos_own_extension_is_never_read(pg: Engine) -> None:
+    """Only calls routed through a group or the IVR need to know who answered: one dialed straight to a seller's
+    extension already counts for that seller, and its extra info names nobody else (it would be re-read every run)."""
+    with pg.begin() as conn:
+        conn.execute(text("INSERT INTO rrhh_empleados (anura_cuenta_id) VALUES (7)"))
+    directa = cdr(61, dialTime="2026-12-03T10:05:00-03:00")  # account 7, a legajo's extension
+    client = AtendioClient([directa, grupo(62, 6)], {61: extra(61), 62: extra(62)})
+
+    _sync(pg, client)
+
+    assert client.leidas == [62]
+    assert _atendio(pg) == {61: None, 62: 502}
 
 
 @pytest.mark.postgres

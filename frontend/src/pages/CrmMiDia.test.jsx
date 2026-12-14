@@ -320,5 +320,28 @@ describe('CrmMiDia', () => {
       );
       expect(screen.queryByRole('region', { name: 'Carga manual' })).not.toBeInTheDocument();
     });
+
+    it('a save that answers after switching seller never paints the old seller on the new one', async () => {
+      permisos = ['crm.ver_equipo'];
+      const deSeis = [llamada({ id: 60, contacto: '54911000000 60' })];
+      api.get.mockImplementation((url, opciones) => {
+        if (url === '/crm/actividad') return Promise.resolve({ data: { vendedores: VENDEDORES.map((v) => ({ ...v, dias: [] })) } });
+        const suyos = opciones?.params?.usuario_id === 6 ? deSeis : items;
+        if (url.endsWith('/items')) return Promise.resolve({ data: { fecha: '2026-12-10', editable: true, items: suyos } });
+        return Promise.resolve({ data: DIA });
+      });
+      let soltar;
+      api.put.mockImplementationOnce(() => new Promise((ok) => (soltar = ok)));
+      render(<CrmMiDia />);
+      const selector = await screen.findByRole('combobox', { name: 'Vendedor' });
+      await waitFor(() => expect(filas()).toHaveLength(items.length));
+      await userEvent.click(within(filas()[0]).getByRole('button', { name: /Contactado por mail/ }));
+      fireEvent.change(selector, { target: { value: '6' } });
+      await waitFor(() => expect(filas()).toHaveLength(1));
+      soltar({ data: { ...sinResponder, tipo: 'contactado_mail', pendiente: false } });
+      await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+      expect(filas()).toHaveLength(1);
+      expect(filas()[0]).toHaveTextContent('54911000000 60');
+    });
   });
 });

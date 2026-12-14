@@ -709,3 +709,12 @@ class TestLlamadasDelGrupo:
         ]
         uno = {"desde": "2026-12-07", "hasta": "2026-12-09", "usuario_id": active_user.id}
         assert client.get(LISTA, params=uno, headers=admin_auth_headers).json()["sin_atribuir"] == []
+
+    def test_a_legajo_holding_the_groups_account_counts_its_calls_and_the_group_row_does_not(
+        self, client, db, admin_auth_headers, active_user, equipo
+    ):
+        _legajo(db, active_user, self.GRUPO)
+        self._del_grupo(db, datetime(2026, 12, 8, 10, 0), None)
+        r = client.get(LISTA, params={"desde": "2026-12-08", "hasta": "2026-12-08"}, headers=admin_auth_headers)
+        assert r.json()["sin_atribuir"] == []
+        assert servicio.leer_dia(db, active_user.id, date(2026, 12, 8))["llamadas"] == 1
