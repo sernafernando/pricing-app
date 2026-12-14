@@ -23,6 +23,14 @@ vi.mock('../../contexts/PermisosContext', () => ({
   PermisosProvider: ({ children }) => children,
 }));
 vi.mock('../../services/api', () => ({
+  // The audit's table imports these from Publicaciones ML's cells; never called here.
+  preciosAPI: {},
+  promocionesAPI: {},
+  offsetsGananciaAPI: {},
+  mlItemOverridesAPI: {},
+  productoBanlistAPI: {},
+  productosPropiosAPI: {},
+  productosAPI: {},
   default: { get: vi.fn(() => Promise.resolve({ data: {} })), put: vi.fn(), interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } },
   publicacionesMlAPI: { stockAudit: vi.fn(), items: vi.fn() },
   registerAuthFailureHandler: vi.fn(),
