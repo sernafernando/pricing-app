@@ -79,7 +79,7 @@ export default function useMetricasAuditoria({
   const latest = useRef({ listKey, filterOptions });
   useEffect(() => {
     latest.current = { listKey, filterOptions };
-  });
+  }, [listKey, filterOptions]);
   const expanded = new Set(current.expanded);
 
   useEffect(() => {
@@ -143,7 +143,9 @@ export default function useMetricasAuditoria({
         fetchBranch(row.pathKey, row, 0);
       }
     }
-  }, [data, openKey, branches]);
+    // `fetchBranch` is a new function each render (it reads `canSeeSales` and the latest filters): the `requested`
+    // set, not the dependency list, keeps a branch to one request.
+  }, [data, openKey, branches, fetchBranch]);
 
   const update = (changes) => setView((prev) => ({ ...prev, ...changes }));
 

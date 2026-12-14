@@ -71,13 +71,15 @@ from app.core.constants import PERMISOS_PUBLICACIONES_ML
 from app.core.database import get_background_db, get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
+
+# The Métricas board's canal gate (`_fuera_view`): the audit gates canal=fuera|todo exactly as the board does.
+from app.routers import ml_metricas
 from app.schemas.costo_ppp import PppPayload
 from app.schemas.costo_si import CostoSiPayload
 from app.schemas.ml_publications_view import OpcionesEnvioResponse
 from app.schemas.sell_in_out_producto import SellInOutProducto
 from app.services import oc_pendiente, pm_scope
 from app.services.costo_si import lote
-from app.routers import ml_metricas
 from app.services.ml_daily_metrics import board, kpi_strip
 from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ml_daily_metrics.sales import NO_PRODUCT
