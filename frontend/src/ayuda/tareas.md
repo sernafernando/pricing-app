@@ -1,7 +1,7 @@
 # Tareas
 
-Área: Operaciones
-Ruta: Operaciones → Tareas
+Área: Organización
+Ruta: Organización → Tareas
 Permiso: Pedile a un administrador acceso a Calendario y tareas de Odoo.
 
 ## Para qué sirve
@@ -14,7 +14,7 @@ Todo se hace en Odoo con tu propio usuario: ves los proyectos y tareas que Odoo 
 
 ### Tablero
 
-1. Entrá a **Operaciones → Tareas**. Se abre el primer proyecto; para ver otro, elegilo en **Proyecto**. Al lado del nombre aparece cuántas tareas abiertas tenés en ese proyecto.
+1. Entrá a **Organización → Tareas**. Se abre el primer proyecto; para ver otro, elegilo en **Proyecto**. Al lado del nombre aparece cuántas tareas abiertas tenés en ese proyecto.
 2. Cada tarjeta muestra el nombre, la estrella si es **prioritaria**, el vencimiento (en rojo, "Venció", si ya pasó), los asignados, el estado y las etiquetas.
 3. Para mover una tarea, **arrastrá la tarjeta** a otra columna, o arriba o abajo dentro de la misma columna para cambiar su orden. El cambio se ve enseguida y se guarda en Odoo; si Odoo no lo acepta, la tarjeta vuelve a su lugar y aparece el motivo.
 4. Con el teclado: pasá a la tarjeta con Tab, apretá **Espacio** para tomarla, movela con las flechas y soltala con **Espacio**.
