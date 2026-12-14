@@ -85,9 +85,18 @@ class VendedorActividad(BaseModel):
     dias: List[DiaActividad]
 
 
+class SinAtribuir(BaseModel):
+    """One day of the sales group's incoming calls that no extension is known to have answered."""
+
+    fecha: date
+    llamadas: int
+
+
 class ActividadEquipo(BaseModel):
     desde: date
     hasta: date
+    # "Grupo Ventas (sin atribuir)": only in the whole team's view, days with at least one such call.
+    sin_atribuir: List[SinAtribuir] = []
     vendedores: List[VendedorActividad]
 
 
@@ -134,6 +143,24 @@ class Clasificar(BaseModel):
     cust_id: Optional[int] = Field(None, ge=1)
 
 
+DESCRIPCION_VENDEDOR = "Otro vendedor (su usuario); requiere crm.ver_equipo"
+
+
+def _vendedor(db: Session, user: Usuario, usuario_id: Optional[int]) -> int:
+    """Whose Mi día: your own (needs crm.cargar_actividad), or another seller's with crm.ver_equipo (else a 403; an
+    unknown user is a 404)."""
+    permisos = PermisosService(db)
+    if usuario_id is None or usuario_id == user.id:
+        if not permisos.tiene_permiso(user, PERMISO_CARGAR):
+            raise HTTPException(status_code=403, detail=f"Permiso requerido: {PERMISO_CARGAR}")
+        return user.id
+    if not permisos.tiene_permiso(user, PERMISO_VER_EQUIPO):
+        raise HTTPException(status_code=403, detail=f"Permiso requerido: {PERMISO_VER_EQUIPO}")
+    if db.get(Usuario, usuario_id) is None:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    return usuario_id
+
+
 def _rechazo(error: servicio.ActividadError) -> HTTPException:
     return HTTPException(status_code=error.status, detail=str(error))
 
@@ -162,11 +189,13 @@ def listar_actividad(
 @router.get("/actividad/{fecha}", response_model=DiaActividad, response_model_exclude_unset=True)
 def leer_actividad(
     fecha: date,
-    user: Usuario = Depends(require_permiso(PERMISO_CARGAR)),
+    usuario_id: Optional[int] = Query(None, ge=1, description=DESCRIPCION_VENDEDOR),
+    user: Usuario = Depends(require_algun_permiso([PERMISO_CARGAR, PERMISO_VER_EQUIPO])),
     db: Session = Depends(get_db),
 ) -> DiaActividad:
-    """Your own day, or `{fecha, estado: sin_cargar}`."""
-    return DiaActividad.model_validate(servicio.leer_dia(db, user.id, fecha))
+    """Your own day, or with crm.ver_equipo another seller's (`usuario_id`), or `{fecha, estado: sin_cargar}`.
+    Reading writes nothing."""
+    return DiaActividad.model_validate(servicio.leer_dia(db, _vendedor(db, user, usuario_id), fecha))
 
 
 @router.put("/actividad/{fecha}", response_model=DiaActividad, response_model_exclude_unset=True)
@@ -186,12 +215,14 @@ def cargar_actividad(
 @router.get("/actividad/{fecha}/items", response_model=ItemsDia)
 def items_actividad(
     fecha: date,
-    user: Usuario = Depends(require_permiso(PERMISO_CARGAR)),
+    usuario_id: Optional[int] = Query(None, ge=1, description=DESCRIPCION_VENDEDOR),
+    user: Usuario = Depends(require_algun_permiso([PERMISO_CARGAR, PERMISO_VER_EQUIPO])),
     db: Session = Depends(get_db),
 ) -> ItemsDia:
-    """Your calls of the day (your extension, through your legajo), oldest first, then your WhatsApp conversations,
-    each with its class."""
-    return ItemsDia.model_validate(clasificaciones.items(db, user.id, fecha))
+    """The seller's calls of the day (their extension, through their legajo), oldest first, then their WhatsApp
+    conversations, each with its class: yours, or with crm.ver_equipo another seller's (`usuario_id`). Reading writes
+    nothing (no read marks)."""
+    return ItemsDia.model_validate(clasificaciones.items(db, _vendedor(db, user, usuario_id), fecha))
 
 
 @router.put("/actividad/{fecha}/items/{origen}/{item_id}", response_model=Item)
@@ -200,15 +231,19 @@ def clasificar_item(
     origen: Origen,
     item_id: int,
     datos: Clasificar,
-    user: Usuario = Depends(require_permiso(PERMISO_CARGAR)),
+    usuario_id: Optional[int] = Query(None, ge=1, description=DESCRIPCION_VENDEDOR),
+    user: Usuario = Depends(require_algun_permiso([PERMISO_CARGAR, PERMISO_VER_EQUIPO])),
     db: Session = Depends(get_db),
 ) -> Item:
     """Classify one of your answered calls or conversations of the day, mark an unanswered chat `no_correspondia`, or
     clear either with `tipo: null`. Someone else's item or another day's is a 404; an unanswered call, a class on an
-    unanswered chat, `no_correspondia` on a call or an answered chat, or a day past the 7-day window is a 422."""
+    unanswered chat, `no_correspondia` on a call or an answered chat, or a day past the 7-day window is a 422.
+    With crm.ver_equipo, `usuario_id` acts on another seller's item: the mark is theirs (it counts for them) and the
+    audit names you as the one who set it."""
+    vendedor = _vendedor(db, user, usuario_id)
     try:
         return Item.model_validate(
-            clasificaciones.clasificar(db, user.id, fecha, origen, item_id, datos.tipo, datos.cust_id)
+            clasificaciones.clasificar(db, vendedor, fecha, origen, item_id, datos.tipo, datos.cust_id, actor=user.id)
         )
     except servicio.ActividadError as error:
         raise _rechazo(error) from error

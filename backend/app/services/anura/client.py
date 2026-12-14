@@ -153,7 +153,7 @@ def _segundos(valor: Any) -> Optional[int]:
 
 
 class AnuraClient:
-    """GET-only access to the tenant's call history (`/tenants/stats/cdrs/`)."""
+    """GET-only access to the tenant's call history (`/tenants/stats/cdrs/`), a call's extra info and its accounts."""
 
     def __init__(
         self,
@@ -198,6 +198,64 @@ class AnuraClient:
         if not isinstance(body, list):
             raise AnuraError("cdrs", kind="InvalidJSON")
         return body
+
+    def _get_json(self, what: str, path: str, timeout: Optional[float]) -> Any:
+        """One GET with the bearer token: the decoded body, or None for a 204 or an empty answer. Same rules as
+        `cdrs`: a 401/403 drops the cached token, any other status but 200/204 is an `AnuraError` with the status
+        only, and neither the body nor the transport error is ever chained."""
+        headers = {"Authorization": f"Bearer {self._tokens.access_token()}"}
+        limite: Any = httpx.USE_CLIENT_DEFAULT if timeout is None else httpx.Timeout(timeout)
+        try:
+            response = self._http.get(path, headers=headers, timeout=limite)
+        except httpx.HTTPError as exc:
+            raise AnuraError(what, kind=type(exc).__name__) from None
+        if response.status_code in (401, 403):
+            self._tokens.invalidate()
+        if response.status_code not in (200, 204):
+            raise AnuraError(what, status=response.status_code) from None
+        if response.status_code == 204 or not response.content.strip():
+            return None
+        body: Any = _INVALID
+        try:
+            body = response.json()
+        except ValueError:  # raised below, outside the handler: the decode error (which holds the body) is not chained
+            pass
+        if body is _INVALID:
+            raise AnuraError(what, kind="InvalidJSON")
+        return body
+
+    def cuentas(self, *, timeout: Optional[float] = None) -> dict[str, int]:
+        """The tenant's accounts by name (`GET /tenants/config/accounts`, an array of `{id, name}`). A name two
+        accounts share is left out: it cannot say which one it is."""
+        body = self._get_json("accounts", "/tenants/config/accounts", timeout)
+        if body is None:
+            return {}
+        if not isinstance(body, list):
+            raise AnuraError("accounts", kind="InvalidJSON")
+        cuentas: dict[str, int] = {}
+        repetidos: set[str] = set()
+        for item in body:
+            if not isinstance(item, dict):
+                continue
+            nombre, ident = item.get("name"), item.get("id")
+            if not isinstance(nombre, str) or not nombre.strip() or not str(ident).isdigit():
+                continue
+            nombre = nombre.strip()
+            if nombre in cuentas:
+                repetidos.add(nombre)
+            cuentas[nombre] = int(ident)
+        return {n: i for n, i in cuentas.items() if n not in repetidos}
+
+    def extra_info(self, cdr_id: int, *, timeout: Optional[float] = None) -> dict[str, str]:
+        """A call's extra info (`GET /tenants/stats/cdrs/{cdrId}/extra-info`): its `extraInfo` object (for a call
+        routed through a group, `CDRX_DIAL_ACCOUNT_NAME` names the account that answered), or {} when it has none."""
+        body = self._get_json("extra-info", f"/tenants/stats/cdrs/{int(cdr_id)}/extra-info", timeout)
+        info = body.get("extraInfo") if isinstance(body, dict) else None
+        if body is not None and not isinstance(body, dict):
+            raise AnuraError("extra-info", kind="InvalidJSON")
+        if not isinstance(info, dict):
+            return {}
+        return {str(k): v for k, v in info.items() if isinstance(v, str)}
 
     def grabacion(self, callid: int) -> Optional[Grabacion]:
         """The short-lived URL of a call's recording (`GET /tenants/recording/{callid}/url`, stage 2 S7), or None

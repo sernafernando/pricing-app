@@ -422,4 +422,4 @@ class TestLlamadas:
             otro = _usuario(db, rol_ventas, f"Vendedor {i}", sm_id=20 + i)
             _legajo(db, otro, 5000 + i)
             _llamada(db, 5000 + i, datetime(2026, 12, 3, 10, 0))
-        assert leer() == antes == 1
+        assert leer() == antes == 2  # the sellers' calls, and the sales group's unattributed ones
