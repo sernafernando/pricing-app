@@ -1,0 +1,97 @@
+/* CRM → Métricas del pipeline. Tesla tokens only. */
+
+.pagina {
+  composes: pagina from './Oportunidades.module.css';
+}
+
+.encabezado {
+  composes: encabezado from './Oportunidades.module.css';
+}
+
+.nota {
+  composes: nota from './Oportunidades.module.css';
+}
+
+.error {
+  composes: error from './Oportunidades.module.css';
+}
+
+.filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+}
+
+.mes {
+  composes: input inputSm from '../../styles/forms-tesla.css';
+}
+
+.select {
+  composes: select selectSm from '../../styles/forms-tesla.css';
+  min-width: 180px;
+}
+
+.enlace {
+  composes: enlace from './Oportunidades.module.css';
+}
+
+.subtitulo {
+  margin: 8px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+/* Wide tables scroll inside their card, never the page. */
+.contenedor {
+  max-width: 100%;
+  overflow-x: auto;
+  background: var(--cf-card-bg);
+  border: 1px solid var(--cf-card-border);
+  border-radius: var(--cf-card-radius);
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--cf-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabla th,
+.tabla td {
+  padding: 8px 12px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.tabla th:nth-child(-n + 2),
+.tabla td:nth-child(-n + 2) {
+  text-align: left;
+}
+
+.tabla thead th {
+  font-weight: 500;
+  color: var(--cf-text-secondary);
+}
+
+.tabla tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* The team total of the month, under its sellers. */
+.total td {
+  font-weight: 600;
+  background: var(--cf-bg-hover);
+}
