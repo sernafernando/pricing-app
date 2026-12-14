@@ -31,6 +31,7 @@ from app.workers.handlers.sell_drain import drain as sell_drain
 from app.workers.handlers.sell_in_bono import bono as sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as sell_out_drain
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos
+from app.workers.handlers.mail_sync import sync as mail_sync
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as ventas_fuera_gbp_vivo
 from app.workers.handlers import odoo_sync
@@ -64,6 +65,7 @@ class TestExistingRegistryIsUntouched:
             odoo_sync.sync_usuario,
             odoo_sync.reconcile,
             odoo_cumpleanos,
+            mail_sync,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -88,6 +90,7 @@ class TestExistingRegistryIsUntouched:
             "odoo_sync_usuario",
             "odoo_reconcile",
             "odoo.cumpleanos",
+            "mail.sync",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

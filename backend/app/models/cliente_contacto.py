@@ -28,7 +28,7 @@ class ClienteContacto(Base):
 
     __table_args__ = (
         CheckConstraint("tipo IN ('telefono', 'email')", name="ck_clientes_contactos_tipo"),
-        CheckConstraint("fuente IN ('manual', 'whatsapp')", name="ck_clientes_contactos_fuente"),
+        CheckConstraint("fuente IN ('manual', 'whatsapp', 'mail')", name="ck_clientes_contactos_fuente"),
         Index(
             "uq_clientes_contactos_activo",
             "cust_id",

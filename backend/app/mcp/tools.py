@@ -177,6 +177,11 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/carpetas": WHATSAPP_PERSONAL,
     "/api/whatsapp/etiquetas": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/organizacion": WHATSAPP_PERSONAL,
+    # Company mail (mail-imap E7): reads go through lectura's crm_mail_* entries; these are not for an assistant.
+    "/api/mail/buzones": "Mail: the owner's mailbox ABM (servers, users, assignments); never through an assistant",
+    "/api/mail/mensajes/{mensaje_id}/adjuntos/{indice}": "Mail: an attachment's raw bytes, a file download",
+    "/api/mail/vincular/clientes": "Mail: the picker of the manual link, a write the MCP does not do",
+    "/api/mail/vincular/proveedores": "Mail: the picker of the manual link, a write the MCP does not do",
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
