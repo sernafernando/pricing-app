@@ -136,7 +136,6 @@ const linkedFacturas = (pedido) => {
   return [];
 };
 
-/** Group detalle lines into stacked OC blocks (one table per oc_poh_id). */
 // "Actualizar OC" summary: one sentence per OC with the line changes the backend returned.
 const RESUMEN_ACCIONES = [
   ['quitada', 'línea quitada', 'líneas quitadas'],
@@ -155,6 +154,7 @@ const resumenCambiosOc = (row) => {
   return `OC #${row?.oc_poh_id}: ${partes.length > 0 ? partes.join(', ') : 'sin cambios'}.`;
 };
 
+/** Group detalle lines into stacked OC blocks (one table per oc_poh_id). */
 const ocDetalleBlocks = (ocDetalle) => {
   const lines = Array.isArray(ocDetalle?.lines) ? ocDetalle.lines : [];
   if (lines.length === 0) return [];
