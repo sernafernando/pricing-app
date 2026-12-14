@@ -26,6 +26,8 @@ class OdooCredencial(Base):
     vence_el = Column(DateTime(timezone=True), nullable=True)
     revocada_el = Column(DateTime(timezone=True), nullable=True)
     version_cifrado = Column(SmallInteger, nullable=False, server_default="1")
+    # When the person last opened the calendar icon's panel: invitations received after it are "new" (NULL = never).
+    calendario_visto_el = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (UniqueConstraint("odoo_user_id", name="uq_odoo_credenciales_odoo_user_id"),)
 

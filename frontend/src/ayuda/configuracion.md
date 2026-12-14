@@ -8,7 +8,7 @@ Permiso: Pedile a un administrador el permiso para configurar los envíos Flex.
 
 Sirve para configurar todo lo que rodea a los envíos Flex: los operadores que se identifican con PIN, los costos de envío por logística y cordón, el recargo por lluvia, las logísticas disponibles y los transportes interprovinciales.
 
-Al entrar ves el título **Config Operaciones** y cuatro pestañas: **Operadores**, **Costos Envío**, **Logísticas** y **Transportes**.
+Al entrar ves el título **Config Operaciones** y cinco pestañas: **Operadores**, **Costos Envío**, **Logísticas**, **Transportes** y **Tamaños de bulto**.
 
 Esta pantalla no oculta botones según permisos: quien tiene acceso ve todas las acciones.
 
@@ -64,6 +64,17 @@ Para crear uno completá **Nombre** (por ejemplo, **Ej: Cruz del Sur**), **CUIT*
 La tabla muestra **Color**, **Nombre**, **CUIT**, **Dirección**, **CP**, **Localidad**, **Teléfono**, **Horario**, **Estado** y **Acciones**. El estado puede ser **Activo** o **Inactivo**. En acciones podés editar con el lápiz, activar o desactivar con el interruptor, y desactivar con el tacho (este último solo aparece si el transporte está activo). Si no hay ninguno, dice **No hay transportes creados**.
 
 La ventana **Editar transporte** permite cambiar todos esos datos, con **Cancelar** y **Guardar**.
+
+### Tamaños de bulto
+
+Define cómo la pestaña **Etiquetas ML** de Preparación clasifica cada envío en chico, mediano o grande, según las medidas de GBP de sus productos.
+
+- **Chico**: el envío entra en los dos cortes de chico (volumen máximo en cm³ y peso máximo en kg). Arranca en 4.000 cm³ y 1 kg.
+- **Mediano**: entra en los cortes de mediano. Arranca en 20.000 cm³ y 5 kg.
+- **Grande**: todo lo demás, y siempre que algún lado de un producto supere el corte de grande (arranca en 60 cm).
+- **Al imprimir, cargar automáticamente** (prendido de entrada): al imprimir desde Etiquetas ML, las etiquetas Flex se cargan en Envíos Flex y las de Colecta en un lote de colecta, igual que si subieras el archivo a mano.
+
+Usá **Guardar**. Cada cambio queda registrado con quién lo hizo y cuándo.
 
 ## Filtros y columnas
 

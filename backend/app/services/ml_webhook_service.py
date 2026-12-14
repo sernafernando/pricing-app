@@ -252,6 +252,18 @@ async def fetch_shipment_label_zpl(shipping_id: str) -> Dict[str, Any]:
     """
     if not shipping_id:
         return {"ok": False, "error": "shipping_id vacío", "code": "EMPTY_ID"}
+    return await fetch_shipment_labels_zpl([shipping_id])
+
+
+async def fetch_shipment_labels_zpl(shipping_ids: list[str]) -> Dict[str, Any]:
+    """Like `fetch_shipment_label_zpl`, for several shipments in one ML call (ML takes a comma-separated list).
+
+    ML answers with an error for the whole call when any shipment cannot be printed; the caller decides whether to
+    retry them one by one.
+    """
+    if not shipping_ids:
+        return {"ok": False, "error": "shipping_id vacío", "code": "EMPTY_ID"}
+    shipping_id = ",".join(str(s) for s in shipping_ids)
 
     # Embeber query params de ML dentro del resource (el proxy los forwardea)
     resource = f"/shipment_labels?shipment_ids={shipping_id}&response_type=zpl2"
@@ -286,7 +298,7 @@ async def fetch_shipment_label_zpl(shipping_id: str) -> Dict[str, Any]:
                     z = zipfile.ZipFile(io.BytesIO(response.content))
                     txt_files = [n for n in z.namelist() if n.endswith(".txt")]
                     if txt_files:
-                        zpl_text = z.read(txt_files[0]).decode("utf-8", errors="replace")
+                        zpl_text = "\n".join(z.read(n).decode("utf-8", errors="replace") for n in txt_files)
                         if "^XA" in zpl_text:
                             logger.info(f"Etiqueta ZPL extraída de ZIP para {shipping_id} ({len(zpl_text)} chars)")
                             return {"ok": True, "zpl": zpl_text}

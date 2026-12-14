@@ -187,6 +187,11 @@
   gap: 16px;
 }
 
+.avisos {
+  display: flex;
+  align-items: center;
+}
+
 /* User Menu */
 .userMenu {
   position: relative;

@@ -32,6 +32,7 @@ RUTAS_SIDEBAR: frozenset[str] = frozenset(
         "/prearmado",
         "/turbo-routing",
         "/clientes",
+        "/tareas",
         "/whatsapp",
         "/whatsapp/estado",
         "/whatsapp/numeros",

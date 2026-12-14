@@ -1,0 +1,229 @@
+"""ML shipments whose label can be printed from Preparación, and printing them.
+
+Source: `ml_shipments_ops` (status/substatus/logistic_type kept current by the ML ingestion), the orders that travel
+in each shipment (`ml_orders_ops.shipping_id`, so a pack lists every order) and their lines (`ml_order_items_ops`).
+A line's product is the ERP item whose code is the line's `seller_sku`; its dimensions come from `tb_item`.
+
+Printing downloads the labels from ML; ML itself moves a `ready_to_print` shipment to `printed` when its label is
+downloaded, and the next ingestion sync takes it out of the pending list. A `printed` label can be downloaded again.
+"""
+
+import json
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+# Colecta's QR regex: "id" may come after carrier_data; it also matches the Flex QRs ("id" first).
+from app.api.endpoints.etiquetas_colecta import QR_JSON_REGEX
+from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
+from app.models.preparacion_etiquetas_config import CONFIG_ID, PreparacionEtiquetasConfig
+from app.models.tb_item import TBItem
+from app.services.preparacion_etiquetas.clasificacion import Cortes, MedidasProducto, bulto
+
+FLEX = "flex"
+TURBO = "turbo"
+COLECTA = "colecta"
+TIPOS = (FLEX, TURBO, COLECTA)
+VARIOS = "varios"
+TURBO_SHIPPING_METHOD_ID = "515282"
+LOGISTICAS = ("self_service", "cross_docking")
+PENDIENTE = "ready_to_print"
+IMPRESO = "printed"
+# A shipment ready to ship for longer than this is a stale row, not a label to print today.
+VENTANA_DIAS = 30
+# ML /shipment_labels accepts up to 50 shipment ids per call.
+LOTE_ML = 50
+
+
+def cargar_config(db: Session) -> PreparacionEtiquetasConfig:
+    config = db.get(PreparacionEtiquetasConfig, CONFIG_ID)
+    if config is None:
+        raise LookupError("Falta la configuración de Etiquetas ML (migración 20270129_preparacion_tamanos_bulto)")
+    return config
+
+
+def cortes_de(config: PreparacionEtiquetasConfig) -> Cortes:
+    return Cortes(
+        Decimal(config.chico_max_volumen_cm3),
+        Decimal(config.chico_max_peso_kg),
+        Decimal(config.mediano_max_volumen_cm3),
+        Decimal(config.mediano_max_peso_kg),
+        Decimal(config.grande_lado_cm),
+    )
+
+
+def tipo_envio(envio: MlShipmentOps) -> str:
+    if envio.logistic_type == "cross_docking":
+        return COLECTA
+    opcion = (envio.raw_shipment or {}).get("shipping_option") or {}
+    return TURBO if str(opcion.get("shipping_method_id")) == TURBO_SHIPPING_METHOD_ID else FLEX
+
+
+def envios_imprimibles(db: Session, incluir_impresos: bool, shipment_ids: Optional[list[int]] = None) -> list:
+    substatus = (PENDIENTE, IMPRESO) if incluir_impresos else (PENDIENTE,)
+    q = db.query(MlShipmentOps).filter(
+        MlShipmentOps.status == "ready_to_ship",
+        MlShipmentOps.substatus.in_(substatus),
+        MlShipmentOps.logistic_type.in_(LOGISTICAS),
+        MlShipmentOps.date_created >= datetime.now(timezone.utc) - timedelta(days=VENTANA_DIAS),
+    )
+    if shipment_ids is not None:
+        q = q.filter(MlShipmentOps.shipment_id.in_(shipment_ids))
+    return q.order_by(MlShipmentOps.date_created, MlShipmentOps.shipment_id).all()
+
+
+def _medidas_por_codigo(db: Session, codigos: set[str]) -> dict[str, tuple[Optional[str], MedidasProducto]]:
+    if not codigos:
+        return {}
+    filas = db.query(
+        TBItem.item_code,
+        TBItem.item_desc,
+        TBItem.item_weight,
+        TBItem.item_volume,
+        TBItem.item_wide,
+        TBItem.item_large,
+        TBItem.item_higth,
+    ).filter(TBItem.item_code.in_(codigos))
+    medidas: dict[str, tuple[Optional[str], MedidasProducto]] = {}
+    for codigo, desc, peso, volumen, ancho, largo, alto in filas:
+        # The same code may exist in several companies; keep the row that has a weight.
+        if codigo in medidas and medidas[codigo][1].peso_g:
+            continue
+        medidas[codigo] = (desc, MedidasProducto(peso, volumen, ancho, largo, alto))
+    return medidas
+
+
+def listar(db: Session, tipo: Optional[str], tamano: Optional[str], incluir_impresos: bool) -> list[dict]:
+    """Printable shipments with their products, units and parcel size, oldest first."""
+    envios = envios_imprimibles(db, incluir_impresos)
+    if tipo:
+        envios = [e for e in envios if tipo_envio(e) == tipo]
+    if not envios:
+        return []
+
+    ids = [e.shipment_id for e in envios]
+    orden_ids_directas = [e.order_id for e in envios if e.order_id]
+    ordenes = (
+        db.query(MlOrdersOps.order_id, MlOrdersOps.shipping_id)
+        .filter(or_(MlOrdersOps.shipping_id.in_(ids), MlOrdersOps.order_id.in_(orden_ids_directas)))
+        .all()
+    )
+    envio_de_orden = {o.order_id: o.shipping_id for o in ordenes if o.shipping_id in ids}
+    for e in envios:
+        if e.order_id:
+            envio_de_orden.setdefault(e.order_id, e.shipment_id)
+
+    lineas = db.query(MlOrderItemOps).filter(MlOrderItemOps.order_id.in_(list(envio_de_orden))).all()
+    medidas = _medidas_por_codigo(db, {line.seller_sku for line in lineas if line.seller_sku})
+
+    productos_por_envio: dict[int, dict[str, dict]] = {i: {} for i in ids}
+    for line in lineas:
+        codigo = line.seller_sku or line.item_id
+        desc, _ = medidas.get(line.seller_sku, (None, None))
+        producto = productos_por_envio[envio_de_orden[line.order_id]].setdefault(
+            codigo, {"codigo": codigo, "descripcion": desc or line.title, "cantidad": 0}
+        )
+        producto["cantidad"] += line.quantity or 0
+
+    cortes = cortes_de(cargar_config(db))
+    resultado = []
+    for e in envios:
+        productos = list(productos_por_envio[e.shipment_id].values())
+        b = bulto(((medidas.get(p["codigo"], (None, None))[1], p["cantidad"]) for p in productos), cortes)
+        if not productos:
+            b = bulto([(None, 1)], cortes)
+        if tamano and b.tamano != tamano:
+            continue
+        resultado.append(
+            {
+                "shipment_id": str(e.shipment_id),
+                "tipo": tipo_envio(e),
+                "impreso": e.substatus == IMPRESO,
+                "fecha": e.date_created,
+                "productos": productos,
+                "unidades": sum(p["cantidad"] for p in productos),
+                "grupo": productos[0]["codigo"] if len(productos) == 1 else VARIOS,
+                "tamano": b.tamano,
+                "volumen_cm3": b.volumen_cm3,
+                "peso_kg": b.peso_kg,
+                "lado_max_cm": b.lado_max_cm,
+            }
+        )
+    return resultado
+
+
+@dataclass
+class Impresion:
+    zpl_flex: list[str] = field(default_factory=list)
+    zpl_colecta: list[str] = field(default_factory=list)
+    partes: list[str] = field(default_factory=list)
+    impresos: list[str] = field(default_factory=list)
+    errores: list[dict] = field(default_factory=list)
+
+
+def _tramos(ids: list[str], familia: dict[str, str]) -> list[tuple[str, list[str]]]:
+    """Consecutive ids of the same family (Flex/Turbo vs Colecta), cut at LOTE_ML, in the order asked."""
+    tramos: list[tuple[str, list[str]]] = []
+    for sid in ids:
+        if tramos and tramos[-1][0] == familia[sid] and len(tramos[-1][1]) < LOTE_ML:
+            tramos[-1][1].append(sid)
+        else:
+            tramos.append((familia[sid], [sid]))
+    return tramos
+
+
+def ids_en_zpl(zpl: str) -> set[str]:
+    """shipping_ids of the ML label QRs in a ZPL text (the same QR the uploads read)."""
+    ids = set()
+    for raw in QR_JSON_REGEX.findall(zpl):
+        try:
+            ids.add(str(json.loads(raw)["id"]))
+        except (ValueError, KeyError):
+            continue
+    return ids
+
+
+def validar_pedido(db: Session, shipment_ids: list[str]) -> tuple[list[str], dict[str, str], list[dict]]:
+    """The asked shipments that can be printed now, each one's family (Flex/Turbo vs Colecta), and why the rest not."""
+    pedidos = list(dict.fromkeys(str(s) for s in shipment_ids))
+    numericos = [int(s) for s in pedidos if s.isdigit()]
+    imprimibles = {str(e.shipment_id): e for e in envios_imprimibles(db, True, numericos)}
+    validos = [sid for sid in pedidos if sid in imprimibles]
+    errores = [
+        {"shipment_id": sid, "error": "El envío no está listo para imprimir"}
+        for sid in pedidos
+        if sid not in imprimibles
+    ]
+    familia = {sid: COLECTA if tipo_envio(imprimibles[sid]) == COLECTA else FLEX for sid in validos}
+    return validos, familia, errores
+
+
+async def descargar_etiquetas(validos: list[str], familia: dict[str, str], fetch) -> Impresion:
+    """Downloads the ZPL of `validos` from ML, in that order, without touching the database.
+
+    `fetch` is `ml_webhook_service.fetch_shipment_labels_zpl`. A batch ML refuses is retried one shipment at a time,
+    so one bad shipment does not block the rest. Within one ML call the labels come in the order ML returns them.
+    """
+    impresion = Impresion()
+    for fam, tramo in _tramos(validos, familia):
+        res = await fetch(tramo)
+        intentos = [(tramo, res)]
+        if not res["ok"] and len(tramo) > 1:
+            intentos = [([sid], await fetch([sid])) for sid in tramo]
+        for ids, r in intentos:
+            if not r["ok"]:
+                impresion.errores.extend({"shipment_id": sid, "error": r.get("error", "Error de ML")} for sid in ids)
+                continue
+            impresion.partes.append(r["zpl"])
+            (impresion.zpl_colecta if fam == COLECTA else impresion.zpl_flex).append(r["zpl"])
+            # Printed means its label came back: ML may answer a batch without some of the asked labels.
+            llegaron = ids_en_zpl(r["zpl"])
+            impresion.impresos.extend(sid for sid in ids if sid in llegaron)
+            impresion.errores.extend(
+                {"shipment_id": sid, "error": "ML no devolvió su etiqueta"} for sid in ids if sid not in llegaron
+            )
+    return impresion

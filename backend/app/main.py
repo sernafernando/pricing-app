@@ -62,6 +62,7 @@ from app.api.endpoints import (
     logisticas,
     etiquetas_envio,
     config_operaciones,
+    preparacion_etiquetas_ml,
     sounds,
     transportes,
     etiquetas_colecta,
@@ -438,6 +439,7 @@ app.include_router(codigos_postales.router, prefix="/api", tags=["codigos-postal
 app.include_router(logisticas.router, prefix="/api", tags=["logisticas"])
 app.include_router(etiquetas_envio.router, prefix="/api", tags=["etiquetas-envio"])
 app.include_router(config_operaciones.router, prefix="/api", tags=["config-operaciones"])
+app.include_router(preparacion_etiquetas_ml.router, prefix="/api", tags=["preparacion-etiquetas-ml"])
 app.include_router(sounds.router, prefix="/api", tags=["sounds"])
 app.include_router(transportes.router, prefix="/api", tags=["transportes"])
 app.include_router(seriales.router, prefix="/api", tags=["seriales"])

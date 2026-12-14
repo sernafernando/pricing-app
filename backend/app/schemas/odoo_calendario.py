@@ -130,3 +130,12 @@ class RespuestaEvento(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     estado: Literal["accepted", "declined", "tentative"]
+
+
+class ResumenCalendarioOut(BaseModel):
+    """The top bar's calendar icon: today's own events and the invitations received since the panel was last opened."""
+
+    hoy: int
+    nuevos: int
+    eventos_hoy: List[EventoCalendarioOut] = Field(default_factory=list)
+    eventos_nuevos: List[EventoCalendarioOut] = Field(default_factory=list)

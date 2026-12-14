@@ -70,6 +70,8 @@ const SORT_BY = {
   sell_out: 'sell_out',
   total_gauss_sell: 'total_gauss_sell',
   markup_sell: 'markup_sell',
+  total_gauss_cupones: 'total_gauss_cupones',
+  markup_cupones: 'markup_cupones',
   last_sale: 'last_sale',
   ageing: 'ageing',
   stock: 'stock',
@@ -543,6 +545,15 @@ function renderCell(colId, row, ctx) {
       const tone = markupTone(value);
       return <span className={`${styles.markup} ${tone ? styles[`tone_${tone}`] : styles.muted}`}>{formatPct(value)}</span>;
     }
+    // ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes, and the markup with them. Dashes when
+    // the backend sends none (no profit view), never a made-up zero.
+    case 'total_gauss_cupones':
+      return <SellMoneyCell value={row.cupones?.total_gauss} strong />;
+    case 'markup_cupones': {
+      const value = row.cupones?.markup_pct ?? null;
+      const tone = markupTone(value);
+      return <span className={`${styles.markup} ${tone ? styles[`tone_${tone}`] : styles.muted}`}>{formatPct(value)}</span>;
+    }
     default:
       return <span className={styles.placeholder}>—</span>;
   }
@@ -566,6 +577,8 @@ const NUMERIC = new Set([
   'sell_out',
   'total_gauss_sell',
   'markup_sell',
+  'total_gauss_cupones',
+  'markup_cupones',
   // Figures read right-aligned like the numbers beside them; only the sparklines sit centred.
   'markup_delta',
   'markup_range',
