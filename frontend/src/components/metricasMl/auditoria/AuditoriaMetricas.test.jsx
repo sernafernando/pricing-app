@@ -28,6 +28,11 @@ describe('Valor stock card (metricas-auditoria S4)', () => {
     expect(screen.queryByText('Productos con stock')).toBeNull();
   });
 
+  it('an answer without KPIs shows nothing rather than failing', () => {
+    const { container } = render(<AuditoriaValorStock audit={{ data: {}, error: null, reload: () => {} }} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it('an error offers a retry', () => {
     const reload = vi.fn();
     render(<AuditoriaValorStock audit={{ data: null, error: new Error('x'), reload }} />);

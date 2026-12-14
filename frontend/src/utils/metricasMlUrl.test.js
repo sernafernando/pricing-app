@@ -123,7 +123,7 @@ describe('metricasMlUrl', () => {
 });
 
 describe('"Ocultar sin stock" in the URL and the presets (metricas-auditoria S6)', () => {
-  const read = (query) => readMetricasUrl(new URLSearchParams(query));
+  const read = (query) => readMetricasUrl(new URLSearchParams(query), { sortKeys: SORT_KEYS, today: TODAY });
 
   it('is off by default and leaves the URL clean', () => {
     expect(read('').ocultarSinStock).toBe(false);

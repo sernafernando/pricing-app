@@ -242,9 +242,10 @@ CATALOG: tuple[ToolSpec, ...] = (
         "pubml_stock_audit",
         "/api/ml-publications/view/stock-audit",
         "Auditoría de stock",
-        "Publicaciones ML, vista Auditoría de stock: stock ERP and Full valued in USD and ARS, rows and KPIs; rows "
-        "per brand, category or product (`nivel`, drill with `grupo_marca` / `grupo_categoria`), sales, coverage "
-        "and rotation split into ERP and Full.",
+        "Métricas ML, paneles Valor stock y Auditoría de stock: stock ERP and Full valued in USD and ARS, rows and "
+        "KPIs; rows per brand, category or product (`nivel`, drill with `grupo_marca` / `grupo_categoria`), sales, "
+        "coverage and rotation split into ERP and Full. `canal` (ml, fuera, todo) changes only the sales columns; "
+        "`ocultar_sin_stock` drops the rows whose ERP + Full stock is 0.",
     ),
     ToolSpec(
         "pubml_rotacion",

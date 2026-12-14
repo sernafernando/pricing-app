@@ -36,7 +36,8 @@ export default function AuditoriaValorStock({ audit }) {
       </div>
     );
   }
-  if (!data) return null;
+  // Nothing until an answer with its KPIs (an answer without them, as a stubbed API gives, shows nothing either).
+  if (!data?.kpis) return null;
   const { kpis, tipo_cambio: rate } = data;
   const sinCosto = kpis.productos_sin_costo ?? 0;
   return (
