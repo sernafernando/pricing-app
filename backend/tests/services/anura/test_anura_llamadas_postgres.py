@@ -551,3 +551,84 @@ def test_extra_info_is_never_awaited_holding_a_database_connection_and_fits_the_
     assert tomadas == [0]  # the second call had too little budget left to start
     assert timeouts == [llamadas.EXTRA_INFO_TIMEOUT_SEG]
     assert _atendio(pg) == {31: 502, 32: None}
+
+
+# --- one-off backfill of who answered (app.scripts.backfill_anura_atendio) -----------------------------------------
+
+
+def _guardada(pg: Engine, anura_id: int, dias_atras: int, direccion: str = "IN", estado: str = "ANSWER") -> None:
+    """A call already stored `dias_atras` days before NOW, routed through the group (account 501)."""
+    with pg.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO anura_llamadas (anura_id, fecha, direccion, estado, segundos_facturados, cuenta_id, "
+                "cuenta_nombre) VALUES (:id, :fecha, :dir, :estado, :seg, 501, 'GRUPO A')"
+            ),
+            {
+                "id": anura_id,
+                "fecha": NOW - timedelta(days=dias_atras),
+                "dir": direccion,
+                "estado": estado,
+                "seg": 30 if estado == "ANSWER" else 0,
+            },
+        )
+
+
+def _backfill(pg: Engine, client: Any, **opciones: Any) -> tuple[int, list[float], list[str]]:
+    from app.scripts import backfill_anura_atendio as script
+
+    pausas: list[float] = []
+    lineas: list[str] = []
+    datos = {"dias": 30, "lote": 2, "max_lotes": 10, "pausa": 2.0, "pausa_lote": 30.0, **opciones}
+    codigo = script.backfill(_factory(pg), client, ahora=NOW, dormir=pausas.append, informar=lineas.append, **datos)
+    return codigo, pausas, lineas
+
+
+@pytest.mark.postgres
+def test_the_backfill_attributes_the_last_30_days_in_slow_small_batches(pg: Engine) -> None:
+    for anura_id, dias in ((81, 3), (82, 10), (83, 29)):
+        _guardada(pg, anura_id, dias)
+    _guardada(pg, 84, 40)  # older than 30 days: untouched
+    _guardada(pg, 85, 5, direccion="OUT")  # outgoing: never read
+    _guardada(pg, 86, 5, estado="NO ANSWER")  # unanswered: never read
+    client = AtendioClient([], {81: extra(81), 82: extra(82, "Agente2"), 83: extra(83, None)})
+
+    codigo, pausas, lineas = _backfill(pg, client)
+
+    assert codigo == 0
+    assert sorted(client.leidas) == [81, 82, 83]
+    assert _atendio(pg) == {81: 502, 82: 503, 83: None, 84: None, 85: None, 86: None}
+    # Batches of 2, a pause before each read after the first and between batches: 2 s, 30 s, (one read) none.
+    assert pausas == [2.0, 30.0]
+    assert lineas[-1] == "Listo: no queda nada pendiente."
+
+
+@pytest.mark.postgres
+def test_the_backfill_resumes_where_it_stopped_and_never_rereads(pg: Engine) -> None:
+    for anura_id in (91, 92, 93):
+        _guardada(pg, anura_id, 7)
+    infos = {i: extra(i) for i in (91, 92, 93)}
+    primero = AtendioClient([], infos)
+    assert _backfill(pg, primero, lote=1, max_lotes=1)[0] == 0
+    segundo = AtendioClient([], infos)
+
+    codigo, _, lineas = _backfill(pg, segundo)
+
+    assert codigo == 0
+    assert len(primero.leidas) == 1 and set(primero.leidas).isdisjoint(segundo.leidas)
+    assert _atendio(pg) == {91: 502, 92: 502, 93: 502}
+    assert _backfill(pg, AtendioClient([], infos))[2] == ["Nada pendiente."]
+
+
+@pytest.mark.postgres
+def test_a_backfill_batch_without_progress_stops_with_exit_1(pg: Engine) -> None:
+    from app.services.anura.client import AnuraError
+
+    _guardada(pg, 95, 7)
+    client = AtendioClient([], {95: AnuraError("extra-info", status=429)})
+
+    codigo, _, lineas = _backfill(pg, client)
+
+    assert codigo == 1
+    assert _atendio(pg) == {95: None}
+    assert "Sin avance" in lineas[-1]

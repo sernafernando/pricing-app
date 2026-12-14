@@ -169,10 +169,13 @@ def _espera(tiempo_restante: Callable[[], float], tope: float = CDRS_TIMEOUT_SEG
     return min(tope, restante - MARGEN_SEG)
 
 
-def _sin_atender(session_factory: SessionFactory, desde: datetime) -> list[int]:
+def sin_atender(
+    session_factory: SessionFactory, desde: datetime, limite: Optional[int] = ATENDIO_POR_CORRIDA
+) -> list[int]:
     """Anura ids of the answered incoming calls dialed since `desde` whose extra info was not read yet (a call read
-    once, naming someone or not, is never read again), oldest first, at most `ATENDIO_POR_CORRIDA`. Only calls routed through a group or the IVR: a call whose account is
-    a legajo's own extension already counts for it (and its extra info names nobody else), so it is never read.
+    once, naming someone or not, is never read again), oldest first, at most `limite` (None: all of them). Only calls
+    routed through a group or the IVR: a call whose account is a legajo's own extension already counts for it (and
+    its extra info names nobody else), so it is never read.
     Read and released at once (Anura is never awaited holding it)."""
     de_legajos = select(RRHHEmpleado.anura_cuenta_id).where(RRHHEmpleado.anura_cuenta_id.isnot(None))
     with session_factory() as db:
@@ -186,7 +189,8 @@ def _sin_atender(session_factory: SessionFactory, desde: datetime) -> list[int]:
             )
             .order_by(AnuraLlamada.fecha, AnuraLlamada.anura_id)
         ).all()
-    return [anura_id for anura_id, estado, segundos in filas if atendida(estado, segundos)][:ATENDIO_POR_CORRIDA]
+    pendientes = [anura_id for anura_id, estado, segundos in filas if atendida(estado, segundos)]
+    return pendientes if limite is None else pendientes[:limite]
 
 
 def atribuir_atendio(
@@ -196,6 +200,8 @@ def atribuir_atendio(
     desde: datetime,
     should_stop: Callable[[], bool],
     tiempo_restante: Callable[[], float],
+    lote: Optional[int] = None,
+    pausa: Callable[[], None] = lambda: None,
 ) -> int:
     """Resolve `cuenta_atendio_id` of the answered incoming calls dialed since `desde` (the window the run just
     read): the call's extra info names the account that answered (`CDRX_DIAL_ACCOUNT_NAME`), resolved to its id with
@@ -203,13 +209,16 @@ def atribuir_atendio(
     Every call read is stamped (`atendio_leido_at`) and never read again; a failed read skips that call (retried next
     run); a rate limit, a failed accounts list, a stop request or the end
     of the budget ends the step. Only a refused token propagates (the handler stops polling). Returns how many calls
-    were attributed; never fails the calls already stored."""
-    pendientes = _sin_atender(session_factory, desde)
+    were attributed; never fails the calls already stored. `lote` caps the calls read (`ATENDIO_POR_CORRIDA` by default) and `pausa` runs before each
+    read after the first (the one-off backfill reads slowly)."""
+    pendientes = sin_atender(session_factory, desde, ATENDIO_POR_CORRIDA if lote is None else lote)
     cuentas: Optional[dict[str, int]] = None
     leidas: dict[int, Optional[int]] = {}  # read calls -> the answering account, or None when Anura names none we know
-    for anura_id in pendientes:
+    for n, anura_id in enumerate(pendientes):
         if should_stop():
             break
+        if n:
+            pausa()
         espera = _espera(tiempo_restante, EXTRA_INFO_TIMEOUT_SEG)
         if espera is None:
             break
