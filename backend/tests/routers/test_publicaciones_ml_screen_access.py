@@ -147,7 +147,10 @@ class TestAuditoriaEnMetricas:
         grant(db, rol_ventas, "ml_publicaciones.ver_auditoria_stock")
         return auth_headers
 
-    def test_the_audit_lists_a_products_publications(self, client, pg, auditoria_only):
+    def test_the_audit_lists_a_products_publications(self, client, pg, auditoria_only, monkeypatch):
+        from app.services import pm_scope
+
+        monkeypatch.setattr(pm_scope, "get_pares_marca_categoria_usuario", lambda db, user: None)  # full view
         with pg.begin() as conn:
             view_tests.TestContract.fill(None, conn)
         response = client.get("/api/ml-publications/view/items", headers=auditoria_only)
@@ -156,3 +159,25 @@ class TestAuditoriaEnMetricas:
 
     def test_the_rest_of_publicaciones_ml_stays_closed(self, client, pg, auditoria_only):
         assert client.get("/api/ml-publications/view/groups", headers=auditoria_only).status_code == 403
+
+    def test_a_pm_in_only_by_the_audit_lists_only_their_own_brands(self, client, pg, auditoria_only, monkeypatch):
+        """S3: "los pms que tengan auditoría ven como si tuvieran el filtro de pms activo, solo sus cosas"."""
+        from app.services import pm_scope
+
+        with pg.begin() as conn:
+            view_tests.TestContract.fill(None, conn)
+        monkeypatch.setattr(pm_scope, "get_pares_marca_categoria_usuario", lambda db, user: [("NINGUNA", "NINGUNA")])
+        response = client.get("/api/ml-publications/view/items", headers=auditoria_only)
+        assert response.status_code == 200, response.text
+        assert response.json()["items"] == []
+
+    def test_the_screen_permission_keeps_listing_everything(
+        self, client, pg, auditoria_only, db, rol_ventas, monkeypatch
+    ):
+        from app.services import pm_scope
+
+        grant(db, rol_ventas, "productos.ver")
+        with pg.begin() as conn:
+            view_tests.TestContract.fill(None, conn)
+        monkeypatch.setattr(pm_scope, "get_pares_marca_categoria_usuario", lambda db, user: [("NINGUNA", "NINGUNA")])
+        assert client.get("/api/ml-publications/view/items", headers=auditoria_only).json()["items"]

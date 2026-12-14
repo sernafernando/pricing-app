@@ -9,7 +9,12 @@ import { useQueryFilters } from '../hooks/useQueryFilters';
 import { usePermisos } from '../contexts/PermisosContext';
 import { PERMISO_EDITAR_COSTO } from '../constants/permisosVentas';
 import SearchInput from '../components/SearchInput';
-import { Star, DollarSign, Wallet, Tag, TrendingUp, Receipt, Building2, User } from 'lucide-react';
+import {
+  Star, DollarSign, Wallet, Tag, TrendingUp, Receipt, Building2, User, ShoppingCart, BarChart3, ClipboardList,
+  AlertTriangle, X,
+} from 'lucide-react';
+import Toast from '../components/Toast';
+import { useToast } from '../hooks/useToast';
 import { resultadoOperacionTN } from '../utils/resultadoOperacionTN';
 import usePanelLayout from '../components/metricasPaneles/usePanelLayout';
 import PanelStack, { PanelesPicker } from '../components/metricasPaneles/PanelStack';
@@ -42,6 +47,7 @@ const getDefaultFechaHasta = () => {
 
 export default function DashboardTiendaNube() {
   const { tienePermiso } = usePermisos();
+  const { toast, showToast, hideToast } = useToast();
   const puedeVerGanancia = tienePermiso('ventas_tn.ver_ganancia');
   // A manual sale cost is permission-gated and audited (owner L0212-gbp-14): read-only without it.
   const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO);
@@ -149,11 +155,11 @@ export default function DashboardTiendaNube() {
         setVendedoresDisponibles(statsRes.data.vendedores_disponibles || []);
       }
     } catch {
-      alert('Error al cargar el dashboard');
+      showToast('Error al cargar el dashboard', 'error');
     } finally {
       setLoading(false);
     }
-  }, [fechaDesde, fechaHasta, sucursalesSeleccionadas, vendedoresSeleccionados]);
+  }, [fechaDesde, fechaHasta, sucursalesSeleccionadas, vendedoresSeleccionados, showToast]);
 
   const cargarOperaciones = useCallback(async () => {
     setLoading(true);
@@ -191,11 +197,11 @@ export default function DashboardTiendaNube() {
         setComisionTarjeta(constantesRes.data.comision_tienda_nube_tarjeta || 3.0);
       }
     } catch {
-      alert('Error al cargar las operaciones');
+      showToast('Error al cargar las operaciones', 'error');
     } finally {
       setLoading(false);
     }
-  }, [fechaDesde, fechaHasta, sucursalesSeleccionadas, vendedoresSeleccionados]);
+  }, [fechaDesde, fechaHasta, sucursalesSeleccionadas, vendedoresSeleccionados, showToast]);
 
   useEffect(() => {
     if (fechaDesde && fechaHasta) {
@@ -219,7 +225,7 @@ export default function DashboardTiendaNube() {
       // Actualizar estado local
       setMetodosPago(prev => ({ ...prev, [itTransaction]: nuevoMetodo }));
     } catch {
-      alert('Error al guardar el método de pago');
+      showToast('Error al guardar el método de pago', 'error');
     }
   };
 
@@ -233,9 +239,9 @@ export default function DashboardTiendaNube() {
         [campo]: valor
       });
     } catch {
-      alert('Error al guardar cambios');
+      showToast('Error al guardar cambios', 'error');
     }
-  }, []);
+  }, [showToast]);
 
   const guardarOverride = useCallback((itTransaction, campo, valor) => {
     // Actualizar estado local inmediatamente
@@ -424,7 +430,7 @@ export default function DashboardTiendaNube() {
                 onClick={limpiarVendedores}
                 className={styles.btnMultiSelectAction}
               >
-                ✗ Limpiar selección
+                <X size={14} aria-hidden="true" /> Limpiar selección
               </button>
             </div>
           )}
@@ -964,7 +970,7 @@ export default function DashboardTiendaNube() {
     <div className={styles.container}>
       <div className={styles.header}>
         <div className={local.titleRow}>
-          <h1 className={styles.title}>🛒 Dashboard Tienda Nube</h1>
+          <h1 className={styles.title}><ShoppingCart size={22} aria-hidden="true" /> Dashboard Tienda Nube</h1>
           <PanelesPicker paneles={paneles} />
         </div>
 
@@ -1092,19 +1098,19 @@ export default function DashboardTiendaNube() {
             className={`${styles.tab} ${tabActivo === 'resumen' ? styles.tabActivo : ''}`}
             onClick={() => updateFilters({ tab: 'resumen' })}
           >
-            📊 Resumen
+            <BarChart3 size={14} aria-hidden="true" /> Resumen
           </button>
           <button
             className={`${styles.tab} ${tabActivo === 'operaciones' ? styles.tabActivo : ''}`}
             onClick={() => updateFilters({ tab: 'operaciones' })}
           >
-            📋 Operaciones
+            <ClipboardList size={14} aria-hidden="true" /> Operaciones
           </button>
           <button
             className={`${styles.tab} ${tabActivo === 'rentabilidad' ? styles.tabActivo : ''}`}
             onClick={() => updateFilters({ tab: 'rentabilidad' })}
           >
-            💹 Rentabilidad
+            <TrendingUp size={14} aria-hidden="true" /> Rentabilidad
           </button>
         </div>
       </div>
@@ -1112,7 +1118,7 @@ export default function DashboardTiendaNube() {
       {/* Alerta de productos sin costo */}
       {stats && stats.productos_sin_costo > 0 && tabActivo === 'resumen' && (
         <div className={styles.alertaSinCosto}>
-          ⚠️ El período seleccionado tiene <strong>{stats.productos_sin_costo} producto{stats.productos_sin_costo !== 1 ? 's' : ''}</strong> sin costo cargado, los cuales fueron excluidos de todas las métricas.
+          <AlertTriangle size={14} aria-hidden="true" /> El período seleccionado tiene <strong>{stats.productos_sin_costo} producto{stats.productos_sin_costo !== 1 ? 's' : ''}</strong> sin costo cargado, los cuales fueron excluidos de todas las métricas.
         </div>
       )}
 
@@ -1169,6 +1175,7 @@ export default function DashboardTiendaNube() {
       />
 
       {tabActivo === 'resumen' && !loading && !stats && <div className={styles.noData}>No hay datos disponibles</div>}
+      <Toast toast={toast} onClose={hideToast} />
     </div>
   );
 }

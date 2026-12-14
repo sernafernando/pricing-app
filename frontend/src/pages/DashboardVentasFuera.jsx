@@ -13,7 +13,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import SearchInput from '../components/SearchInput';
 import {
   Star, DollarSign, Store, BarChart3, ClipboardList, TrendingUp, Settings, AlertTriangle,
-  Wallet, Receipt, Building2, User, Tag,
+  Wallet, Receipt, Building2, User, Tag, X, Check,
 } from 'lucide-react';
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
@@ -465,7 +465,7 @@ export default function DashboardVentasFuera() {
                 onClick={limpiarSucursales}
                 className={styles.btnMultiSelectAction}
               >
-                ✗ Limpiar selección
+                <X size={14} aria-hidden="true" /> Limpiar selección
               </button>
             </div>
           )}
@@ -506,7 +506,7 @@ export default function DashboardVentasFuera() {
                 onClick={limpiarVendedores}
                 className={styles.btnMultiSelectAction}
               >
-                ✗ Limpiar selección
+                <X size={14} aria-hidden="true" /> Limpiar selección
               </button>
             </div>
           )}
@@ -783,7 +783,7 @@ export default function DashboardVentasFuera() {
       {/* Mensaje de fin de resultados */}
       {pagination.paginationMode === 'infinite' && !pagination.hasMore && pagination.data.length > 0 && (
         <div className={styles.endOfResults}>
-          ✓ Todos los resultados cargados
+          <Check size={14} aria-hidden="true" /> Todos los resultados cargados
         </div>
       )}
     </div>

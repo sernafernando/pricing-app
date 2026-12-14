@@ -1659,6 +1659,9 @@ def get_items(
             events_enabled = settings_store.get_setting("events.enabled").value is True
         listing.bound(db)
         f = listing.resolve_pm_pairs(db, f)  # once: the list and the facets share the resolved pairs
+        if not PermisosService(auth_db).tiene_algun_permiso(user, PERMISOS_PUBLICACIONES_ML):
+            # In only by the Auditoría's permission: its PM scope, as the audit itself (metricas-auditoria S3).
+            f = _in_pm_scope(f, user, auth_db)
         with timer.stage("list"):
             page = listing.list_items(
                 db,
