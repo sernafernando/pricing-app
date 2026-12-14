@@ -502,24 +502,49 @@ def test_conflictos_cuenta_las_que_ya_tienen_otra_mensajeria(hacer_cliente, mens
     assert _historial(pgdb) == []
 
 
+def _imprimir(cliente_http, ids, ml_devuelve=None):
+    """Print through the tab (ML answers `ml_devuelve`, by default every id) and return its print batch id."""
+
+    async def fetch(pedidos):
+        return await _fetch_ok([i for i in pedidos if ml_devuelve is None or i in ml_devuelve])
+
+    with patch("app.services.ml_webhook_service.fetch_shipment_labels_zpl", fetch):
+        resp = cliente_http.post(f"{URL}/imprimir", json={"shipment_ids": ids})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["lote_id"]
+
+
+def _lotes(pgdb):
+    from app.models.preparacion_impresion_lote import PreparacionImpresionLote as L
+
+    pgdb.expire_all()
+    return {str(lote.id): (lote.usuario_id, lote.shipment_ids) for lote in pgdb.query(L)}
+
+
+def test_imprimir_registra_un_lote_con_lo_que_ml_imprimio(hacer_cliente, mensajerias, pgdb):
+    lote_id = _imprimir(hacer_cliente(), ["101", "102"], ml_devuelve={"101"})
+    assert _lotes(pgdb) == {lote_id: (USUARIO_ID, ["101"])}
+
+
 def test_asignar_sin_sobrescribir_respeta_la_otra_mensajeria_y_audita(hacer_cliente, mensajerias, pgdb):
-    body = {"preset_id": 10, "shipment_ids": ["101", "102", "103"], "sobrescribir": False}
-    resp = hacer_cliente().post(MENSAJERIA_URL, json=body)
+    c = hacer_cliente()
+    lote_id = _imprimir(c, ["101", "102", "103"])
+    resp = c.post(MENSAJERIA_URL, json={"lote_id": lote_id, "preset_id": 10, "sobrescribir": False})
     assert resp.status_code == 200, resp.text
     assert resp.json() == {
         "mensajeria": "Moto Sur",
         "asignadas": ["102"],
         "conservadas": ["101"],
         "sin_etiqueta": ["103"],
-        "no_imprimibles": [],
     }
     assert _logisticas(pgdb) == {"101": 2, "102": 1, "107": 2}
     assert _historial(pgdb) == [("102", None, 1, USUARIO_ID, "impresion")]
 
 
 def test_asignar_sobrescribiendo_guarda_la_anterior_en_el_historial(hacer_cliente, mensajerias, pgdb):
-    body = {"preset_id": 10, "shipment_ids": ["101", "102"], "sobrescribir": True}
-    resp = hacer_cliente().post(MENSAJERIA_URL, json=body)
+    c = hacer_cliente()
+    lote_id = _imprimir(c, ["101", "102"])
+    resp = c.post(MENSAJERIA_URL, json={"lote_id": lote_id, "preset_id": 10, "sobrescribir": True})
     assert resp.status_code == 200, resp.text
     assert resp.json()["asignadas"] == ["101", "102"]
     assert _logisticas(pgdb) == {"101": 1, "102": 1, "107": 2}
@@ -530,9 +555,61 @@ def test_la_misma_mensajeria_no_es_un_cambio(hacer_cliente, mensajerias, pgdb):
     pgdb.query(EtiquetaEnvio).filter(EtiquetaEnvio.shipping_id == "101").update({"logistica_id": 1})
     pgdb.commit()
     antes = _historial(pgdb)  # the setup's own change
-    resp = hacer_cliente().post(MENSAJERIA_URL, json={"preset_id": 10, "shipment_ids": ["101"], "sobrescribir": False})
+    c = hacer_cliente()
+    lote_id = _imprimir(c, ["101"])
+    resp = c.post(MENSAJERIA_URL, json={"lote_id": lote_id, "preset_id": 10, "sobrescribir": False})
     assert resp.json()["asignadas"] == ["101"] and resp.json()["conservadas"] == []
     assert _historial(pgdb) == antes
+
+
+def test_solo_lo_impreso_recibe_la_mensajeria(hacer_cliente, mensajerias, pgdb):
+    """102 was asked but ML did not print it: it stays pending and gets nothing (verify #2709 S6 a)."""
+    c = hacer_cliente()
+    lote_id = _imprimir(c, ["101", "102"], ml_devuelve={"101"})
+    resp = c.post(MENSAJERIA_URL, json={"lote_id": lote_id, "preset_id": 10, "sobrescribir": True})
+    assert resp.json()["asignadas"] == ["101"]
+    assert _logisticas(pgdb) == {"101": 1, "102": None, "107": 2}
+
+
+def test_nunca_acepta_una_lista_de_envios_del_cliente(hacer_cliente, mensajerias, pgdb):
+    c = hacer_cliente()
+    lote_id = _imprimir(c, ["101"])
+    body = {"lote_id": lote_id, "preset_id": 10, "sobrescribir": True, "shipment_ids": ["102", "107"]}
+    assert c.post(MENSAJERIA_URL, json=body).status_code == 422
+    assert c.post(MENSAJERIA_URL, json={"preset_id": 10, "shipment_ids": ["102"]}).status_code == 422
+    assert _logisticas(pgdb) == {"101": 2, "102": None, "107": 2}
+
+
+def test_un_lote_se_usa_una_sola_vez(hacer_cliente, mensajerias, pgdb):
+    c = hacer_cliente()
+    lote_id = _imprimir(c, ["102"])
+    body = {"lote_id": lote_id, "preset_id": 10, "sobrescribir": False}
+    assert c.post(MENSAJERIA_URL, json=body).status_code == 200
+    assert c.post(MENSAJERIA_URL, json=body).status_code == 404
+    assert _lotes(pgdb) == {}
+    assert _historial(pgdb) == [("102", None, 1, USUARIO_ID, "impresion")]
+
+
+def test_el_lote_de_otro_usuario_no_sirve(hacer_cliente, mensajerias, pgdb):
+    lote_id = _imprimir(hacer_cliente(), ["102"])
+    otro = cliente(pgdb, TODOS, usuario_id=USUARIO_ID + 1)
+    assert otro.post(MENSAJERIA_URL, json={"lote_id": lote_id, "preset_id": 10}).status_code == 404
+    assert _logisticas(pgdb) == {"101": 2, "102": None, "107": 2}
+    assert lote_id in _lotes(pgdb)  # still there for its owner
+
+
+def test_un_lote_vencido_no_sirve_y_se_limpia(hacer_cliente, mensajerias, pgdb):
+    from app.models.preparacion_impresion_lote import PreparacionImpresionLote as L
+
+    c = hacer_cliente()
+    lote_id = _imprimir(c, ["102"])
+    pgdb.query(L).update({"expira_at": AHORA - timedelta(minutes=1)})
+    pgdb.commit()
+    assert c.post(MENSAJERIA_URL, json={"lote_id": lote_id, "preset_id": 10}).status_code == 410
+    assert _logisticas(pgdb) == {"101": 2, "102": None, "107": 2}
+    # The next print deletes the expired batches: the table never grows.
+    nuevo = _imprimir(c, ["101"])
+    assert set(_lotes(pgdb)) == {nuevo}
 
 
 @pytest.mark.parametrize(
@@ -546,40 +623,34 @@ def test_la_misma_mensajeria_no_es_un_cambio(hacer_cliente, mensajerias, pgdb):
     ],
 )
 def test_preset_invalido_no_asigna_nada(hacer_cliente, mensajerias, pgdb, preset_id, status):
-    body = {"preset_id": preset_id, "shipment_ids": ["101", "102"], "sobrescribir": True}
-    assert hacer_cliente().post(MENSAJERIA_URL, json=body).status_code == status
-    assert hacer_cliente().post(f"{MENSAJERIA_URL}/conflictos", json=body).status_code == status
+    c = hacer_cliente()
+    lote_id = _imprimir(c, ["101", "102"])
+    body = {"lote_id": lote_id, "preset_id": preset_id, "sobrescribir": True}
+    assert c.post(MENSAJERIA_URL, json=body).status_code == status
+    conflictos = {"preset_id": preset_id, "shipment_ids": ["101", "102"]}
+    assert c.post(f"{MENSAJERIA_URL}/conflictos", json=conflictos).status_code == status
     assert _logisticas(pgdb) == {"101": 2, "102": None, "107": 2}
     assert _historial(pgdb) == []
 
 
 def test_asignar_pide_el_permiso_de_la_pestana(hacer_cliente, mensajerias, pgdb):
-    body = {"preset_id": 10, "shipment_ids": ["102"], "sobrescribir": True}
-    assert hacer_cliente({"envios_flex.subir_etiquetas"}).post(MENSAJERIA_URL, json=body).status_code == 403
+    lote_id = _imprimir(hacer_cliente(), ["102"])
+    sin_pestana = hacer_cliente({"envios_flex.subir_etiquetas"})
+    assert sin_pestana.post(MENSAJERIA_URL, json={"lote_id": lote_id, "preset_id": 10}).status_code == 403
     assert _logisticas(pgdb) == {"101": 2, "102": None, "107": 2}
 
 
-def test_solo_toca_envios_imprimibles_de_la_pestana(hacer_cliente, mensajerias, pgdb):
-    body = {"preset_id": 10, "shipment_ids": ["102", "107", "999"], "sobrescribir": True}
-    conflictos = hacer_cliente().post(f"{MENSAJERIA_URL}/conflictos", json=body)
-    assert conflictos.json()["cambiarian"] == []
-    resp = hacer_cliente().post(MENSAJERIA_URL, json=body)
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == {
-        "mensajeria": "Moto Sur",
-        "asignadas": ["102"],
-        "conservadas": [],
-        "sin_etiqueta": [],
-        "no_imprimibles": ["107", "999"],
-    }
-    assert _logisticas(pgdb) == {"101": 2, "102": 1, "107": 2}
+def test_conflictos_solo_mira_envios_de_la_pestana(hacer_cliente, mensajerias, pgdb):
+    body = {"preset_id": 10, "shipment_ids": ["102", "107", "999"]}
+    assert hacer_cliente().post(f"{MENSAJERIA_URL}/conflictos", json=body).json()["cambiarian"] == []
 
 
 def test_pisar_otra_mensajeria_pide_el_permiso_de_asignar_logistica(hacer_cliente, mensajerias, pgdb):
-    solo_pestana = hacer_cliente({"preparacion.etiquetas_ml"})
-    body = {"preset_id": 10, "shipment_ids": ["101", "102"], "sobrescribir": True}
+    solo_pestana = hacer_cliente({"preparacion.etiquetas_ml", "envios_flex.subir_etiquetas"})
+    lote_id = _imprimir(solo_pestana, ["101", "102"])
+    body = {"lote_id": lote_id, "preset_id": 10, "sobrescribir": True}
     assert solo_pestana.post(MENSAJERIA_URL, json=body).status_code == 403
     assert _logisticas(pgdb) == {"101": 2, "102": None, "107": 2}
-    # Without overwriting, the tab's permission is enough: only the shipments without a mensajería get it.
+    # The batch is still usable without overwriting: only the shipments without a mensajería get it.
     resp = solo_pestana.post(MENSAJERIA_URL, json={**body, "sobrescribir": False})
     assert resp.json()["asignadas"] == ["102"] and resp.json()["conservadas"] == ["101"]

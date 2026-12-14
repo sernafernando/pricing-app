@@ -1003,8 +1003,12 @@ ETIQUETAS_PAYLOAD = {
 
 @pytest.fixture()
 def etiquetas_cast(db, cast, grant_permiso):
-    """`olga` prints labels (tab only), `cata` configures them (tab + envios_flex.config)."""
+    """`olga` prints labels (tab only), `cata` configures them (tab + envios_flex.config). Mensajerías: 3 Moto Sur
+    (active), 4 Vieja (inactive)."""
+    from app.models.logistica import Logistica
     from app.models.rol import Rol
+
+    db.add_all([Logistica(id=3, nombre="Moto Sur", activa=True), Logistica(id=4, nombre="Vieja", activa=False)])
 
     roles = {}
     for codigo, permisos in {"EOPER": [ETIQUETAS_VER], "ECONFIG": [ETIQUETAS_VER, ETIQUETAS_CONFIG]}.items():
@@ -1053,3 +1057,21 @@ class TestEtiquetasMl:
         assert client.get(PRESETS, headers=ana, params={"vista": "etiquetas_ml"}).status_code == 403
         assert _create(client, ana, vista="etiquetas_ml", compartido=True, payload=ETIQUETAS_PAYLOAD).status_code == 403
         assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_the_mensajeria_must_be_an_active_existing_one(self, client, db, etiquetas_cast):
+        cata = etiquetas_cast["cata"]
+
+        def con(mensajeria):
+            return {**ETIQUETAS_PAYLOAD, "params": {**ETIQUETAS_PAYLOAD["params"], "mensajeria": mensajeria}}
+
+        for invalida in ("4", "999", "moto"):
+            resp = _create(client, cata, vista="etiquetas_ml", compartido=True, nombre="X", payload=con(invalida))
+            assert resp.status_code == 422, invalida
+        assert _count(db, MlPublicacionesPreset) == 0
+        ok = _created(client, cata, vista="etiquetas_ml", compartido=True, nombre="Moto", payload=con("3"))
+        sin = {**ETIQUETAS_PAYLOAD, "params": {"tipo": "flex"}}
+        assert _created(client, cata, vista="etiquetas_ml", compartido=True, nombre="Sin", payload=sin)["id"]
+        # Overwriting it with an invalid one is refused too, and the preset keeps its mensajería.
+        resp = client.put(f"{PRESETS}/{ok['id']}", headers=cata, json={"payload": con("4")})
+        assert resp.status_code == 422
+        assert _preset(db, ok["id"]).payload["params"]["mensajeria"] == "3"

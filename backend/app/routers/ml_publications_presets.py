@@ -36,6 +36,7 @@ from app.api.deps import require_algun_permiso
 from app.core.constants import PERMISOS_PUBLICACIONES_ML
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
+from app.models.logistica import Logistica
 from app.models.ml_publicaciones_preset import MlPublicacionesLayout, MlPublicacionesPreset
 from app.models.usuario import Usuario
 from app.schemas.ml_publicaciones_presets import (
@@ -81,6 +82,8 @@ PERMISOS_ETIQUETAS_ML = ["preparacion.etiquetas_ml"]
 PERMISO_PRESETS_ETIQUETAS_ML = "envios_flex.config"
 # Views whose presets are shared only: nobody saves a personal one.
 VISTAS_SOLO_COMPARTIDAS = frozenset({VISTA_ETIQUETAS_ML})
+# Etiquetas ML's preset param holding the mensajería (a `logisticas` id) assigned at print time.
+PARAM_MENSAJERIA = "mensajeria"
 
 # Each screen's views: the permissions that open them and the one that writes their shared presets. A view not
 # listed here is a Publicaciones ML one.
@@ -133,6 +136,24 @@ def _check_compartidos(db: Session, user: Usuario, vista: str) -> None:
         raise _forbidden(["presets de esta vista"])
     if not _tiene(db, user, codigo):
         raise _forbidden([codigo])
+
+
+def _check_mensajeria(db: Session, vista: str, payload: Optional[dict]) -> None:
+    """An Etiquetas ML preset's mensajería must be an active one of `logisticas` (422 otherwise): it is assigned to
+    the printed shipments, so it is checked when it is saved, not first when printing."""
+    if vista != VISTA_ETIQUETAS_ML or payload is None:
+        return
+    valor = (payload.get("params") or {}).get(PARAM_MENSAJERIA)
+    if valor is None:
+        return
+    activa = (
+        valor.isdigit()
+        and db.query(Logistica.id).filter(Logistica.id == int(valor), Logistica.activa.is_(True)).first() is not None
+    )
+    if not activa:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_ERROR, "La mensajería no existe o está inactiva"
+        )
 
 
 def _is_visible(preset: MlPublicacionesPreset, user: Usuario) -> bool:
@@ -314,6 +335,7 @@ def create_preset(
         _check_compartidos(db, user, body.vista)
     owner_id = None if body.compartido else user.id
     _check_nombre(db, owner_id=owner_id, vista=body.vista, nombre=body.nombre)
+    _check_mensajeria(db, body.vista, body.payload.model_dump())
     preset = MlPublicacionesPreset(
         usuario_id=owner_id,
         vista=body.vista,
@@ -338,6 +360,7 @@ def update_preset(
         _check_nombre(db, owner_id=preset.usuario_id, vista=preset.vista, nombre=body.nombre, exclude_id=preset.id)
         preset.nombre = body.nombre
     if body.payload is not None:
+        _check_mensajeria(db, preset.vista, body.payload.model_dump())
         preset.payload = body.payload.model_dump()
     _commit(db)
     db.refresh(preset)

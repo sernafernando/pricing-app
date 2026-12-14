@@ -267,24 +267,28 @@ const PRESET_MOTO = {
   editable: false,
   payload: { columns: { visibility: {}, order: [] }, params: { tipo: 'flex', precio_max: '150000', mensajeria: '1' } },
 };
-const IMPRESO_OK = { data: { zpl: 'ZPL', impresos: ['1', '2'], errores: [], carga_activa: true, flex: null } };
+const IMPRESO_OK = {
+  data: { zpl: 'ZPL', impresos: ['1', '2'], errores: [], carga_activa: true, flex: null, lote_id: 'L1' },
+};
 
 function rutas({ envios = CON_PRECIOS, conflictos = [], asignacion = null } = {}) {
   api.get.mockImplementation(async (url) => ({ data: url === '/logisticas' ? LOGISTICAS : envios }));
-  api.post.mockImplementation(async (url, body) => {
+  let lotes = 0;
+  api.post.mockImplementation(async (url) => {
     if (url.endsWith('/mensajeria/conflictos')) return { data: { mensajeria: 'Moto Sur', cambiarian: conflictos } };
     if (url.endsWith('/mensajeria')) {
       return {
         data: asignacion ?? {
           mensajeria: 'Moto Sur',
-          asignadas: body.shipment_ids,
+          asignadas: ['1', '2'],
           conservadas: [],
           sin_etiqueta: [],
-          no_imprimibles: [],
         },
       };
     }
-    return IMPRESO_OK;
+    lotes += 1;
+    // Every print gets its own batch: the first one is L1.
+    return { data: { ...IMPRESO_OK.data, lote_id: `L${lotes}` } };
   });
 }
 
@@ -388,7 +392,8 @@ describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
     await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
     expect(llamadasA('/mensajeria/conflictos')[0][1]).toEqual({ preset_id: 10, shipment_ids: ['1', '2'] });
-    expect(llamadasA('/mensajeria')[0][1]).toEqual({ preset_id: 10, shipment_ids: ['1', '2'], sobrescribir: false });
+    // Only the print batch the server recorded travels: never a list of shipments.
+    expect(llamadasA('/mensajeria')[0][1]).toEqual({ lote_id: 'L1', preset_id: 10, sobrescribir: false });
     // The assignment comes after the labels are out.
     expect(printZpl.mock.invocationCallOrder[0]).toBeLessThan(
       api.post.mock.invocationCallOrder[api.post.mock.calls.findIndex(([url]) => url.endsWith('/mensajeria'))],
@@ -411,7 +416,7 @@ describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
   });
 
   it('keeping the current mensajería prints and assigns only the rest', async () => {
-    rutas({ conflictos: ['1'], asignacion: { mensajeria: 'Moto Sur', asignadas: ['2'], conservadas: ['1'], sin_etiqueta: [], no_imprimibles: [] } });
+    rutas({ conflictos: ['1'], asignacion: { mensajeria: 'Moto Sur', asignadas: ['2'], conservadas: ['1'], sin_etiqueta: [] } });
     mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
     render(<TabEtiquetasML />);
     await aplicarPreset('Moto seguro');
@@ -481,6 +486,21 @@ describe('TabEtiquetasML: impresión directa (S8)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Descargar .zpl' }));
     expect(descargarZpl).toHaveBeenCalledWith('ZPL', 'lote-chico');
     await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
+  });
+
+  it('a new print while another is pending keeps both, each with its own retry and download', async () => {
+    rutas();
+    printZpl.mockResolvedValue({ method: 'none', success: false, estado: 'error_envio' });
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    expect(await screen.findAllByRole('button', { name: 'Reintentar' })).toHaveLength(1);
+    await abrirR1();
+    fireEvent.click(await screen.findByRole('button', { name: 'Imprimir envío 1' }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reintentar' })).toHaveLength(2));
+    // Downloading one leaves the other pending.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Descargar .zpl' })[0]);
+    expect(descargarZpl).toHaveBeenCalledWith('ZPL', 'lote-chico');
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reintentar' })).toHaveLength(1));
   });
 
   it('without Browser Print the file is downloaded and the guide is one click away', async () => {

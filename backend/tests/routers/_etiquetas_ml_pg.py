@@ -23,6 +23,7 @@ from app.models.logistica import Logistica
 from app.models.ml_publicaciones_preset import MlPublicacionesPreset
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, PreparacionEtiquetasConfigHistorial
+from app.models.preparacion_impresion_lote import PreparacionImpresionLote
 from app.models.operador import Operador
 from app.models.tb_item import TBItem
 from app.models.transporte import Transporte
@@ -51,6 +52,7 @@ TABLES = [
     # The mensajería of the active preset (S6) and the history its assignment leaves.
     MlPublicacionesPreset.__table__,
     EtiquetaEnvioLogisticaHistorial.__table__,
+    PreparacionImpresionLote.__table__,
 ]
 USUARIO_ID = 7
 
@@ -86,9 +88,9 @@ def pg_session(prefix: str) -> Iterator[Session]:
             _patch_pg_types_for_sqlite()
 
 
-def cliente(db: Session, permisos: set[str]) -> TestClient:
+def cliente(db: Session, permisos: set[str], usuario_id: int = USUARIO_ID) -> TestClient:
     user = Usuario()
-    user.id = USUARIO_ID
+    user.id = usuario_id
     user._permisos_cache = set(permisos)
 
     def _db():

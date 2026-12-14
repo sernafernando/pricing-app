@@ -66,7 +66,6 @@ function resumenAsignacion(a) {
   const partes = [`Mensajería ${a.mensajeria}: ${a.asignadas.length} asignadas`];
   if (a.conservadas.length) partes.push(`${a.conservadas.length} conservaron la suya`);
   if (a.sin_etiqueta.length) partes.push(`${a.sin_etiqueta.length} sin cargar en Envíos Flex (no se les asigna)`);
-  if (a.no_imprimibles?.length) partes.push(`${a.no_imprimibles.length} ya no estaban para imprimir (no se tocan)`);
   return partes.join(', ');
 }
 
@@ -99,7 +98,9 @@ export default function TabEtiquetasML() {
   const [abiertos, setAbiertos] = useState(new Set());
   const [mensaje, setMensaje] = useState(null);
   // A print waiting for the operator: Browser Print's permission popup, or a failed send (retry or download).
-  const [pendiente, setPendiente] = useState(null);
+  // Prints whose labels are not out yet (Browser Print asked for permission or the send failed): each keeps its own
+  // retry and download, so starting another print never drops one.
+  const [pendientes, setPendientes] = useState([]);
   // "N ya tienen otra mensajería": asked once before printing (S6).
   const [confirmacion, setConfirmacion] = useState(null);
   const [zebra, setZebra] = useState({ estado: 'buscando', impresoras: [] });
@@ -184,11 +185,12 @@ export default function TabEtiquetasML() {
           : 'Se descargó el archivo .zpl.',
       );
     }
-    if (trabajo.presetId && trabajo.impresos.length) {
+    // Only the print batch the server recorded travels: it holds exactly what ML printed.
+    if (trabajo.presetId && trabajo.loteId) {
       try {
         const { data } = await api.post('/preparacion/etiquetas-ml/mensajeria', {
+          lote_id: trabajo.loteId,
           preset_id: trabajo.presetId,
-          shipment_ids: trabajo.impresos,
           sobrescribir: trabajo.sobrescribir,
         });
         lineas.push(resumenAsignacion(data));
@@ -201,11 +203,13 @@ export default function TabEtiquetasML() {
     await cargar();
   };
 
+  const quitarPendiente = (clave) => setPendientes((prev) => prev.filter((p) => p.clave !== clave));
+
   const enviar = async (trabajo) => {
-    setPendiente(null);
+    quitarPendiente(trabajo.clave);
     const resultado = await printZpl(trabajo.zpl, trabajo.nombre, { reintentable: true });
     if (resultado.method === 'none') {
-      setPendiente({ ...trabajo, estado: resultado.estado });
+      setPendientes((prev) => [...prev, { ...trabajo, estado: resultado.estado }]);
       return;
     }
     await terminar(trabajo, resultado);
@@ -224,6 +228,8 @@ export default function TabEtiquetasML() {
       if (data.carga_omitida) lineas.push(data.carga_omitida);
       data.errores.forEach((e) => lineas.push(`${e.shipment_id}: ${e.error}`));
       const trabajo = {
+        clave: data.lote_id ?? `${nombre}-${Date.now()}`,
+        loteId: data.lote_id ?? null,
         zpl: data.zpl,
         nombre,
         impresos: data.impresos,
@@ -244,7 +250,6 @@ export default function TabEtiquetasML() {
   const imprimir = async (ids, nombre) => {
     if (ids.length === 0) return;
     setMensaje(null);
-    setPendiente(null);
     const presetConMensajeria = mensajeriaActiva ? presetActivo.id : null;
     if (presetConMensajeria) {
       try {
@@ -270,9 +275,8 @@ export default function TabEtiquetasML() {
     imprimirYAsignar(ids, nombre, sobrescribir, presetConMensajeria);
   };
 
-  const descargarPendiente = () => {
-    const trabajo = pendiente;
-    setPendiente(null);
+  const descargarPendiente = (trabajo) => {
+    quitarPendiente(trabajo.clave);
     descargarZpl(trabajo.zpl, trabajo.nombre);
     terminar(trabajo, { method: 'download', estado: 'manual' });
   };
@@ -525,19 +529,21 @@ export default function TabEtiquetasML() {
         )}
       </div>
 
-      {pendiente && (
-        <div className={`${styles.mensaje} ${styles.aviso}`} role="alert">
-          <p className={styles.textoPendiente}>{MENSAJE_PENDIENTE[pendiente.estado]}</p>
+      {pendientes.map((pendiente) => (
+        <div key={pendiente.clave} className={`${styles.mensaje} ${styles.aviso}`} role="alert">
+          <p className={styles.textoPendiente}>
+            {pendiente.nombre}: {MENSAJE_PENDIENTE[pendiente.estado]}
+          </p>
           <div className={styles.acciones}>
             <button type="button" className={styles.botonPrimario} onClick={() => enviar(pendiente)}>
               <Printer size={14} /> Reintentar
             </button>
-            <button type="button" className={styles.boton} onClick={descargarPendiente}>
+            <button type="button" className={styles.boton} onClick={() => descargarPendiente(pendiente)}>
               Descargar .zpl
             </button>
           </div>
         </div>
-      )}
+      ))}
 
       {mensaje && (
         <div className={`${styles.mensaje} ${styles[mensaje.tipo]}`} role="status">
