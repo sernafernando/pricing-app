@@ -138,6 +138,7 @@ class TestEdicion:
     def test_only_tls_ports_are_accepted(self, client, admin_auth_headers, owner):
         assert client.post(LISTA, json={**ALTA, "imap_puerto": 143}, headers=admin_auth_headers).status_code == 422
         assert client.post(LISTA, json={**ALTA, "smtp_puerto": 25}, headers=admin_auth_headers).status_code == 422
+        assert client.post(LISTA, json={**ALTA, "nombre": "   "}, headers=admin_auth_headers).status_code == 422
 
     def test_unknown_mailbox_is_404(self, client, admin_auth_headers, owner):
         assert client.put(UNO.format(999), json={"nombre": "x"}, headers=admin_auth_headers).status_code == 404
@@ -161,6 +162,19 @@ class TestAsignaciones:
         audits = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.MAIL_BUZON_ASIGNADO).all()
         assert audits[-1].valores_anteriores == {"usuario_ids": [active_user.id], "rol_ids": [rol_ventas.id]}
         assert audits[-1].valores_nuevos == {"usuario_ids": [admin_user.id], "rol_ids": []}
+
+    def test_the_list_shows_each_mailbox_with_its_own_assignments(
+        self, client, admin_auth_headers, owner, active_user, rol_ventas
+    ):
+        uno = _alta(client, admin_auth_headers)
+        dos = _alta(client, admin_auth_headers, direccion="compras@example.com", nombre="Compras")
+        client.put(ASIGNAR.format(uno["id"]), json={"usuario_ids": [active_user.id]}, headers=admin_auth_headers)
+        client.put(ASIGNAR.format(dos["id"]), json={"rol_ids": [rol_ventas.id]}, headers=admin_auth_headers)
+        listado = client.get(LISTA, headers=admin_auth_headers).json()
+        assert [(b["direccion"], b["usuario_ids"], b["rol_ids"]) for b in listado] == [
+            ("compras@example.com", [], [rol_ventas.id]),
+            ("ventas@example.com", [active_user.id], []),
+        ]
 
     def test_unknown_user_or_role_is_422(self, client, admin_auth_headers, owner):
         creado = _alta(client, admin_auth_headers)

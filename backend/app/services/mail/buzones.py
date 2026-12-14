@@ -122,13 +122,14 @@ def editar(db: Session, buzon: MailBuzon, cambios: dict, quien: int) -> MailBuzo
         campo in cambios and cambios[campo] != getattr(buzon, campo) for campo in CAMPOS_DE_LOGIN
     ):
         raise FaltaPassword()
+    token = cifrador_mail().cifrar(password) if password is not None else None  # 503 before touching the row
     antes, despues = {}, {}
     for campo, valor in cambios.items():
         if getattr(buzon, campo) != valor:
             antes[campo], despues[campo] = getattr(buzon, campo), valor
             setattr(buzon, campo, valor)
-    if password is not None:
-        buzon.password_cifrada = cifrador_mail().cifrar(password)
+    if token is not None:
+        buzon.password_cifrada = token
         despues["password"] = "cambiada"
     if despues:
         _auditar(db, quien, TipoAccion.MAIL_BUZON_EDITADO, buzon.id, antes, despues)
@@ -137,11 +138,18 @@ def editar(db: Session, buzon: MailBuzon, cambios: dict, quien: int) -> MailBuzo
     return buzon
 
 
+def asignaciones_de(db: Session, buzon_ids: list[int]) -> dict[int, tuple[list[int], list[int]]]:
+    """The users and roles of each mailbox, in one query."""
+    por_buzon: dict[int, tuple[list[int], list[int]]] = {i: ([], []) for i in buzon_ids}
+    if buzon_ids:
+        for f in db.query(MailBuzonAsignacion).filter(MailBuzonAsignacion.buzon_id.in_(buzon_ids)).all():
+            usuarios, roles = por_buzon[f.buzon_id]
+            (usuarios if f.usuario_id is not None else roles).append(f.usuario_id or f.rol_id)
+    return {i: (sorted(u), sorted(r)) for i, (u, r) in por_buzon.items()}
+
+
 def asignaciones(db: Session, buzon_id: int) -> tuple[list[int], list[int]]:
-    filas = db.query(MailBuzonAsignacion).filter(MailBuzonAsignacion.buzon_id == buzon_id).all()
-    usuarios = sorted(f.usuario_id for f in filas if f.usuario_id is not None)
-    roles = sorted(f.rol_id for f in filas if f.rol_id is not None)
-    return usuarios, roles
+    return asignaciones_de(db, [buzon_id])[buzon_id]
 
 
 def _existen(db: Session, modelo, ids: Iterable[int]) -> bool:

@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_permiso
@@ -27,7 +27,8 @@ router = APIRouter(
     dependencies=[Depends(require_permiso(PERMISO_ADMINISTRAR))],
 )
 
-Host = Annotated[str, Field(min_length=1, max_length=255)]
+Texto = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+Host = Texto
 # TLS always: IMAP over implicit TLS, SMTP over implicit TLS (465) or STARTTLS (587). No plain-text port.
 PuertoImap = Literal[993]
 PuertoSmtp = Literal[465, 587]
@@ -39,12 +40,12 @@ class BuzonAlta(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     direccion: EmailStr
-    nombre: Annotated[str, Field(min_length=1, max_length=100)]
+    nombre: Annotated[Texto, Field(max_length=100)]
     imap_host: Host
     imap_puerto: PuertoImap = 993
     smtp_host: Host
     smtp_puerto: PuertoSmtp = 465
-    usuario: Annotated[str, Field(min_length=1, max_length=255)]
+    usuario: Texto
     password: Password
 
 
@@ -54,12 +55,12 @@ class BuzonEdicion(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     direccion: Optional[EmailStr] = None
-    nombre: Optional[Annotated[str, Field(min_length=1, max_length=100)]] = None
+    nombre: Optional[Annotated[Texto, Field(max_length=100)]] = None
     imap_host: Optional[Host] = None
     imap_puerto: Optional[PuertoImap] = None
     smtp_host: Optional[Host] = None
     smtp_puerto: Optional[PuertoSmtp] = None
-    usuario: Optional[Annotated[str, Field(min_length=1, max_length=255)]] = None
+    usuario: Optional[Texto] = None
     password: Optional[Password] = None
     activo: Optional[bool] = None
 
@@ -95,8 +96,8 @@ class PruebaOut(BaseModel):
     error: Optional[str]
 
 
-def _out(db: Session, buzon: MailBuzon) -> BuzonOut:
-    usuarios, roles = servicio.asignaciones(db, buzon.id)
+def _out(db: Session, buzon: MailBuzon, asignadas: Optional[tuple[list[int], list[int]]] = None) -> BuzonOut:
+    usuarios, roles = asignadas if asignadas is not None else servicio.asignaciones(db, buzon.id)
     return BuzonOut(
         id=buzon.id,
         direccion=buzon.direccion,
@@ -131,7 +132,9 @@ def _buzon(db: Session, buzon_id: int) -> MailBuzon:
 
 @router.get("", response_model=List[BuzonOut])
 def listar(db: Session = Depends(get_db)) -> List[BuzonOut]:
-    return [_out(db, b) for b in db.query(MailBuzon).order_by(MailBuzon.direccion).all()]
+    buzones = db.query(MailBuzon).order_by(MailBuzon.direccion).all()
+    asignadas = servicio.asignaciones_de(db, [b.id for b in buzones])
+    return [_out(db, b, asignadas[b.id]) for b in buzones]
 
 
 @router.post("", response_model=BuzonOut, status_code=201)
