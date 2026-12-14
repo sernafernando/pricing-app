@@ -77,8 +77,8 @@ class _ImapTools:
         return sorted(u for u in (int(x) for x in self._mb.uids(rango)) if u >= desde and (hasta is None or u <= hasta))
 
     def traer(self, carpeta: str, uids: list[int]) -> Iterator[tuple[int, MailMessage]]:
-        self._abrir(carpeta)
         """Yields as they arrive, `TANDA_FETCH` per FETCH: the caller keeps only the trimmed row of each one."""
+        self._abrir(carpeta)
         pedidos = set(uids)
         for m in self._mb.fetch(AND(uid=[str(u) for u in uids]), mark_seen=False, bulk=TANDA_FETCH):
             if int(m.uid) in pedidos:
@@ -188,14 +188,30 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
         ).with_entities(MailMensaje.uid)
     }
     ids = [f.message_id for f in filas if f.message_id]
+    # Already stored under its Message-ID: {message_id: (row id, its uidvalidity)}.
     vistos_id = (
-        {m for (m,) in mismos.filter(MailMensaje.message_id.in_(ids)).with_entities(MailMensaje.message_id)}
+        {
+            m: (i, v)
+            for (i, m, v) in mismos.filter(MailMensaje.message_id.in_(ids)).with_entities(
+                MailMensaje.id, MailMensaje.message_id, MailMensaje.uidvalidity
+            )
+        }
         if ids
-        else set()
+        else {}
     )
     nuevos = 0
     for fila in filas:
-        if fila.uid in vistos_uid or (fila.message_id and fila.message_id in vistos_id):
+        if fila.uid in vistos_uid:
+            continue
+        if fila.message_id and fila.message_id in vistos_id:
+            fila_id, uidvalidity = vistos_id[fila.message_id]
+            if (
+                uidvalidity != fila.uidvalidity
+            ):  # the server renumbered the folder: follow it, so attachments still load
+                db.query(MailMensaje).filter(MailMensaje.id == fila_id).update(
+                    {MailMensaje.uidvalidity: fila.uidvalidity, MailMensaje.uid: fila.uid}
+                )
+                vistos_id[fila.message_id] = (fila_id, fila.uidvalidity)
             continue
         adjuntos = fila.adjuntos_leidos
         try:
@@ -210,7 +226,7 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
             logger.warning("mail.sync: buzón %s uid %s no se guardó: %s", fila.buzon_id, fila.uid, type(e).__name__)
             continue
         if fila.message_id:
-            vistos_id.add(fila.message_id)
+            vistos_id[fila.message_id] = (fila.id, fila.uidvalidity)
         nuevos += 1
     return nuevos
 

@@ -149,7 +149,8 @@ def adjunto(
         raise HTTPException(status_code=503, detail="No se puede leer la contraseña del buzón") from None
     except Exception:  # noqa: BLE001 - the server failed: never its text (it may hold an address)
         raise HTTPException(status_code=502, detail="No se pudo bajar el adjunto del servidor de mail") from None
-    seguro = nombre.replace('"', "").replace("\r", "").replace("\n", "")
+    # `filename` must be ASCII (headers are latin-1); the real name travels in `filename*`.
+    seguro = nombre.encode("ascii", "replace").decode().replace('"', "").replace("\r", "").replace("\n", "")
     return Response(
         content=contenido,
         media_type=tipo,

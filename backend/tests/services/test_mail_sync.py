@@ -167,6 +167,8 @@ class TestNuevos:
         falso.carpetas["INBOX"] = (8, {10: crudo(10, "Uno", message_id="<m1@example.org>"), 11: crudo(11, "Nuevo")})
         _correr(db, falso)
         assert sorted(m.asunto for m in db.query(MailMensaje).all()) == ["Nuevo", "Uno"]
+        uno = db.query(MailMensaje).filter_by(asunto="Uno").one()
+        assert (uno.uidvalidity, uno.uid) == (8, 10)  # follows the renumbering: its attachments stay reachable
         inbox = db.query(MailSyncEstado).filter_by(carpeta="INBOX").one()
         assert (inbox.uidvalidity, inbox.ultimo_uid) == (8, 11)
 

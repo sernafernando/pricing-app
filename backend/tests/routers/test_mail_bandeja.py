@@ -161,3 +161,12 @@ class TestLeer:
         assert 'attachment; filename="factura.pdf"' in r.headers["content-disposition"]
         assert vistos["pedido"] == ("compras@example.com", CLAVE, "INBOX", 7, 3, 0)
         assert client.get(f"/api/mail/mensajes/{m3.id}/adjuntos/5", headers=auth_headers).status_code == 404
+
+    def test_an_attachment_name_outside_latin1_still_downloads(self, client, db, auth_headers, ver, datos, monkeypatch):
+        monkeypatch.setattr(servicio, "bajar_adjunto", lambda *a: b"x")
+        m3 = datos["m3"]
+        db.query(MailAdjunto).filter_by(mensaje_id=m3.id).one().nombre = "factura – €.pdf"
+        db.commit()
+        r = client.get(f"/api/mail/mensajes/{m3.id}/adjuntos/0", headers=auth_headers)
+        assert r.status_code == 200
+        assert "filename*=UTF-8''factura%20%E2%80%93%20%E2%82%AC.pdf" in r.headers["content-disposition"]
