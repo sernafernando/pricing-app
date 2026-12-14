@@ -53,7 +53,7 @@ function cuerpo(form, inicial, { nueva, etapaId }) {
 }
 
 /**
- * Create or edit a task (study §8.4). Assignees are the Pricing users with an Odoo twin (`/odoo/personas`); an
+ * Create or edit a task (study §8.4). Assignees are the Pricing users with an Odoo twin (`/odoo/calendario/personas`); an
  * assignee Odoo has without a Pricing user is shown, and is replaced only if the assignees are changed here.
  */
 export default function TareaModal({ tarea, proyectoId, etapaId, proyectos, onGuardada, onCerrar }) {

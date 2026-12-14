@@ -11,9 +11,8 @@ from typing import Any
 import httpx
 import pytest
 
-from app.models.equipo import Equipo, EquipoMiembro
 from app.models.usuario import Usuario
-from app.services.odoo.credenciales import guardar_credencial, revocar_credencial
+from app.services.odoo.credenciales import guardar_credencial
 from app.services.odoo.sync import PERMISO_PROYECTOS
 from tests.routers import test_odoo_tareas as tareas_base
 from tests.routers.test_odoo_tareas import BASE, KEY_A, VENCE, FakeOdoo, _headers, _usuario
@@ -75,7 +74,6 @@ def _sin(llamadas: list, *metodos: str) -> list:
 
 
 RUTAS_P: list[tuple[str, str, dict]] = [
-    ("GET", "/equipos", {}),
     ("POST", "/proyectos", {"json": {"nombre": "Ventas", "miembros": []}}),
     ("GET", "/proyectos/7", {}),
     ("PATCH", "/proyectos/7", {"json": {"nombre": "Otro"}}),
@@ -113,28 +111,10 @@ class TestAcceso:
         assert _llamar(client, "GET", yo, "/9").status_code == 200
 
 
-class TestEquipos:
-    def test_teams_list_only_members_with_a_live_twin(
-        self, client, db, gestor, colega, sin_gemelo, rol_ventas, odoo: FakeOdoo
-    ) -> None:
-        revocado = _usuario(db, rol_ventas, "revocado")
-        guardar_credencial(db, revocado.id, 43, "odookey-CCCC-0123456789abcdef0123456789abcdef", VENCE, 143)
-        revocar_credencial(db, revocado.id)
-        ventas = Equipo(nombre="Ventas", es_global=False)
-        compras = Equipo(nombre="Compras", es_global=False)
-        db.add_all([ventas, compras])
-        db.flush()
-        for equipo, usuario in ((ventas, gestor), (ventas, colega), (ventas, sin_gemelo), (compras, revocado)):
-            db.add(EquipoMiembro(equipo_id=equipo.id, usuario_id=usuario.id, rol="miembro"))
-        db.commit()
-
-        respuesta = _llamar(client, "GET", gestor, "/equipos")
-
-        assert respuesta.status_code == 200, respuesta.text
-        assert respuesta.json() == [
-            {"id": compras.id, "nombre": "Compras", "usuario_ids": []},
-            {"id": ventas.id, "nombre": "Ventas", "usuario_ids": sorted([gestor.id, colega.id])},
-        ]
+class TestSinEquipos:
+    def test_projects_offer_no_team_shortcut(self, client, gestor, odoo: FakeOdoo) -> None:
+        """Owner decision: project members are chosen person by person; the color-sharing teams are not groups."""
+        assert _llamar(client, "GET", gestor, "/equipos").status_code in (404, 405)
         assert odoo.llamadas == []
 
 

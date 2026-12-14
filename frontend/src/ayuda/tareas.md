@@ -36,7 +36,7 @@ Apretá **Mis tareas** para ver todas tus tareas abiertas de todos los proyectos
 Solo quien tiene el permiso **odoo.proyectos** ve los botones **Nuevo proyecto** y **Editar proyecto** en el Tablero.
 
 1. **Nuevo proyecto**: poné el **Nombre** y elegí en **Quién lo ve** a las personas que van a trabajar en él. Solo lo ven esas personas (y quien administra proyectos); vos siempre lo ves. El resto no ve el proyecto ni sus tareas.
-2. **Sumar equipo** es un atajo: tilda a los que hoy están en ese equipo de Pricing. Si después alguien entra al equipo, no se suma solo; agregalo a mano.
+2. Las personas se eligen de a una: tildalas en la lista o escribí parte del nombre en **Buscar persona...** para achicarla. **Limpiar** destilda a todas. No hay equipos: cada persona se suma a propósito.
 3. Un proyecto nuevo arranca con las etapas **Pendiente**, **En curso** y **Hecho**.
 4. **Editar proyecto** (con un proyecto elegido): cambiá el nombre, quién lo ve y las etapas. Podés renombrar una etapa, sumar una con **Agregar etapa** y cambiar el orden con las flechas. Las etapas no se borran; una etapa recién agregada se puede **Quitar** antes de guardar.
 5. Desde Pricing no se borra ningún proyecto ni etapa.

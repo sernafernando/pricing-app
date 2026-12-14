@@ -75,7 +75,7 @@ let tablero;
 function respuestas() {
   api.get.mockImplementation((url, config) => {
     if (url === '/odoo/tareas/proyectos') return Promise.resolve({ data: PROYECTOS });
-    if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+    if (url === '/odoo/calendario/personas') return Promise.resolve({ data: PERSONAS });
     if (url === '/odoo/tareas/mias') return Promise.resolve({ data: [LLAMAR, ENVIAR] });
     if (url === '/odoo/tareas/31') return Promise.resolve({ data: LLAMAR });
     if (url === '/odoo/tareas/50') return Promise.resolve({ data: tarea({ id: 50, nombre: 'Ordenar depósito', etapa_id: 1, orden: 1, proyecto: { id: 8, nombre: 'Depósito' } }) });
@@ -263,8 +263,7 @@ describe('Tareas: projects', () => {
     api.get.mockImplementation((url) => {
       if (url === '/odoo/tareas/proyectos/7')
         return Promise.resolve({ data: { id: 7, nombre: 'Ventas mayoristas', miembros: [], etapas: ETAPAS } });
-      if (url === '/odoo/tareas/equipos') return Promise.resolve({ data: [] });
-      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+      if (url === '/odoo/calendario/personas') return Promise.resolve({ data: PERSONAS });
       return Promise.reject(new Error(`unexpected GET ${url}`));
     });
 
@@ -282,8 +281,7 @@ describe('Tareas: projects', () => {
     let lista = [];
     api.get.mockImplementation((url) => {
       if (url === '/odoo/tareas/proyectos') return Promise.resolve({ data: lista });
-      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
-      if (url === '/odoo/tareas/equipos') return Promise.resolve({ data: [] });
+      if (url === '/odoo/calendario/personas') return Promise.resolve({ data: PERSONAS });
       if (url === '/odoo/tareas/proyectos/21/tablero') return Promise.resolve({ data: { etapas: ETAPAS, tareas: [] } });
       return Promise.reject(new Error(`unexpected GET ${url}`));
     });

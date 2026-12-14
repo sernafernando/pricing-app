@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Plus, Users } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import EventoModal from '../components/odooCalendario/EventoModal';
+import SelectorPersonas from '../components/SelectorPersonas';
 import { VistaMes, VistaTiempo } from '../components/odooCalendario/Vistas';
 import { motivo } from '../components/odooCalendario/errores';
 import { conNombres } from '../components/odooCalendario/nombres';
@@ -182,14 +183,6 @@ export default function OdooCalendario() {
       });
   };
 
-  const alternarEquipo = (usuarioId) =>
-    setEquipo((actual) => {
-      const siguiente = new Set(actual);
-      if (siguiente.has(usuarioId)) siguiente.delete(usuarioId);
-      else siguiente.add(usuarioId);
-      return siguiente;
-    });
-
   const dias = diasDeVista(vista, fecha);
   const nombrados = eventos.map((ev) => conNombres(ev, personas, yo));
   const visibles = verCumples ? [...nombrados, ...cumples] : nombrados;
@@ -229,12 +222,9 @@ export default function OdooCalendario() {
               <div className={styles.equipoLista}>
                 {errorPersonas && <span className={styles.error}>{errorPersonas}</span>}
                 {!errorPersonas && personas.length === 0 && <span className={styles.nota}>No hay otras personas con Odoo.</span>}
-                {personas.map((p) => (
-                  <label key={p.usuario_id} className={styles.check}>
-                    <input type="checkbox" checked={equipo.has(p.usuario_id)} onChange={() => alternarEquipo(p.usuario_id)} />
-                    {p.nombre}
-                  </label>
-                ))}
+                {personas.length > 0 && (
+                  <SelectorPersonas titulo="Ver el calendario de" personas={personas} seleccionados={equipo} onChange={setEquipo} />
+                )}
               </div>
             )}
           </div>
