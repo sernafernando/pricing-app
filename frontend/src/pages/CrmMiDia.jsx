@@ -67,13 +67,14 @@ export default function CrmMiDia() {
       .get('/crm/actividad', { params: { desde: dia, hasta: dia } })
       .then(({ data }) => {
         if (!activa) return;
-        // Without a day of your own (no crm.cargar_actividad) you are never offered as a seller to open.
+        // Without a day of your own (no crm.cargar_actividad) you are never offered as a seller to open; with it, your
+        // own day is always offered, also when the team list leaves you out (no GBP vendedor, nothing loaded today).
         const lista = data.vendedores
           .filter((v) => propio || v.usuario_id !== yo)
           .map(({ usuario_id, nombre }) => ({ usuario_id, nombre }));
+        if (propio && yo != null && !lista.some((v) => v.usuario_id === yo)) lista.unshift({ usuario_id: yo, nombre: 'Mi día' });
         setVendedores(lista);
-        const soyVendedor = propio && lista.some((v) => v.usuario_id === yo);
-        if (!soyVendedor && lista.length) setVendedor(lista[0].usuario_id);
+        if (!propio && lista.length) setVendedor(lista[0].usuario_id);
       })
       .catch((e) => activa && setErrorVendedores(motivo(e, 'No se pudo leer la lista de vendedores.')));
     return () => {
@@ -203,11 +204,16 @@ export default function CrmMiDia() {
         </section>
       )}
 
-      {[errorVendedores, error].filter(Boolean).map((mensaje) => (
-        <p key={mensaje} className={styles.error} role="alert">
-          {mensaje}
+      {errorVendedores && (
+        <p className={styles.error} role="alert">
+          {errorVendedores}
         </p>
-      ))}
+      )}
+      {error && (
+        <p className={styles.error} role="alert">
+          {error}
+        </p>
+      )}
       {equipo && vendedores && vendedores.length === 0 && !propio && <p className={styles.vacio}>No hay vendedores para mostrar.</p>}
       {lista && !lista.editable && <p className={styles.aviso}>Solo lectura: se corrige hasta 7 días atrás.</p>}
 

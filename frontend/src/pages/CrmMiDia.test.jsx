@@ -317,6 +317,16 @@ describe('CrmMiDia', () => {
       await screen.findByRole('region', { name: 'Resumen del día' });
     });
 
+    it('with a day of your own you can always open it, also when the team list leaves you out', async () => {
+      permisos = ['crm.cargar_actividad', 'crm.ver_equipo'];
+      render(<CrmMiDia />);
+      const selector = await screen.findByRole('combobox', { name: 'Vendedor' });
+      expect(selector).toHaveValue(String(YO));
+      expect(within(selector).getByRole('option', { name: 'Mi día' })).toBeInTheDocument();
+      expect(await screen.findByRole('region', { name: 'Carga manual' })).toBeInTheDocument();
+      expect(pedidos('/crm/actividad/2026-12-10/items')).toEqual([['/crm/actividad/2026-12-10/items']]);
+    });
+
     it('a seller with crm.ver_equipo opens their own day and switches to another seller', async () => {
       permisos = ['crm.cargar_actividad', 'crm.ver_equipo'];
       api.get.mockImplementation((url) => {

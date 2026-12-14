@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Callable, Iterable, Optional, Protocol
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import bindparam, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -237,13 +237,14 @@ def atribuir_atendio(
         leidas[anura_id] = cuentas.get(nombre)
     if not leidas:
         return 0
-    with session_factory() as db:
-        for anura_id, cuenta in leidas.items():
-            db.execute(
-                update(AnuraLlamada)
-                .where(AnuraLlamada.anura_id == anura_id, AnuraLlamada.atendio_leido_at.is_(None))
-                .values(cuenta_atendio_id=cuenta, atendio_leido_at=func.now())
-            )
+    tabla = AnuraLlamada.__table__
+    marcar = (
+        update(tabla)
+        .where(tabla.c.anura_id == bindparam("b_anura_id"), tabla.c.atendio_leido_at.is_(None))
+        .values(cuenta_atendio_id=bindparam("b_cuenta"), atendio_leido_at=func.now())
+    )
+    with session_factory() as db:  # one executemany for every call read
+        db.execute(marcar, [{"b_anura_id": anura_id, "b_cuenta": cuenta} for anura_id, cuenta in leidas.items()])
         db.commit()
     return sum(cuenta is not None for cuenta in leidas.values())
 

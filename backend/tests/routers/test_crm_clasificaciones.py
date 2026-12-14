@@ -591,6 +591,10 @@ class TestMiDiaDeOtroVendedor:
         mio = {"usuario_id": active_user.id}
         assert client.get(ITEMS.format("2026-12-08"), params=mio, headers=auth_headers).status_code == 200
 
+    def test_an_unknown_seller_is_404(self, client, admin_auth_headers, equipo):
+        r = client.get(ITEMS.format("2026-12-08"), params={"usuario_id": 999_999}, headers=admin_auth_headers)
+        assert r.status_code == 404
+
     def test_ver_equipo_reads_the_sellers_day_as_they_see_it_and_writes_nothing(
         self, client, db, auth_headers, admin_auth_headers, active_user, cargar, equipo, chats
     ):
@@ -698,6 +702,7 @@ class TestLlamadasDelGrupo:
         self._del_grupo(db, datetime(2026, 12, 8, 10, 0), None)
         self._del_grupo(db, datetime(2026, 12, 8, 11, 0), None, estado="NO ANSWER", segundos_facturados=0)
         self._del_grupo(db, datetime(2026, 12, 7, 9, 0), None)
+        _legajo(db, active_user, 4343)
         self._del_grupo(db, datetime(2026, 12, 8, 12, 0), 4343)  # attributed: it is the seller's
         self._del_grupo(db, datetime(2026, 12, 8, 13, 0), None, direccion="OUT")  # not an incoming call
         _llamada(db, 9200, datetime(2026, 12, 8, 14, 0), direccion="IN", cuenta_nombre="SOPORTE")  # another group
@@ -718,3 +723,12 @@ class TestLlamadasDelGrupo:
         r = client.get(LISTA, params={"desde": "2026-12-08", "hasta": "2026-12-08"}, headers=admin_auth_headers)
         assert r.json()["sin_atribuir"] == []
         assert servicio.leer_dia(db, active_user.id, date(2026, 12, 8))["llamadas"] == 1
+
+    def test_a_call_answered_by_an_account_without_a_legajo_stays_in_the_group_row(
+        self, client, db, admin_auth_headers, active_user, equipo
+    ):
+        _legajo(db, active_user, 4343)
+        self._del_grupo(db, datetime(2026, 12, 8, 10, 0), 7777)  # no legajo holds 7777
+        self._del_grupo(db, datetime(2026, 12, 8, 11, 0), 4343)  # the seller's
+        r = client.get(LISTA, params={"desde": "2026-12-08", "hasta": "2026-12-08"}, headers=admin_auth_headers)
+        assert r.json()["sin_atribuir"] == [{"fecha": "2026-12-08", "llamadas": 1}]

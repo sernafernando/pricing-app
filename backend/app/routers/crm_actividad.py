@@ -147,7 +147,8 @@ DESCRIPCION_VENDEDOR = "Otro vendedor (su usuario); requiere crm.ver_equipo"
 
 
 def _vendedor(db: Session, user: Usuario, usuario_id: Optional[int]) -> int:
-    """Whose Mi día: your own (needs crm.cargar_actividad), or another seller's with crm.ver_equipo (else a 403)."""
+    """Whose Mi día: your own (needs crm.cargar_actividad), or another seller's with crm.ver_equipo (else a 403; an
+    unknown user is a 404)."""
     permisos = PermisosService(db)
     if usuario_id is None or usuario_id == user.id:
         if not permisos.tiene_permiso(user, PERMISO_CARGAR):
@@ -155,6 +156,8 @@ def _vendedor(db: Session, user: Usuario, usuario_id: Optional[int]) -> int:
         return user.id
     if not permisos.tiene_permiso(user, PERMISO_VER_EQUIPO):
         raise HTTPException(status_code=403, detail=f"Permiso requerido: {PERMISO_VER_EQUIPO}")
+    if db.get(Usuario, usuario_id) is None:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
     return usuario_id
 
 

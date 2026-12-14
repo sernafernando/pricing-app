@@ -173,16 +173,16 @@ def _llamadas(db: Session, cuentas_: list[int], desde: date, hasta: date) -> dic
 def sin_atribuir(db: Session, desde: date, hasta: date) -> list[dict[str, Any]]:
     """Per Buenos Aires day, the incoming calls of the sales group (`ANURA_GRUPO_VENTAS`) that no extension is known
     to have answered (Anura did not say who, or the call was missed): the "Grupo Ventas (sin atribuir)" row of the
-    team's activity, shown apart so they are never lost. A legajo that holds the group's own account already counts
-    them as its calls, so then they are not shown again here."""
+    team's activity, shown apart so they are never lost. A call counts here unless it counts for a legajo (the
+    account that answered it, else its own, is a legajo's extension): then it is that seller's, never counted twice,
+    and one answered by an account without a legajo still shows here."""
     inicio, fin = limites(desde, hasta)
     de_legajos = select(RRHHEmpleado.anura_cuenta_id).where(RRHHEmpleado.anura_cuenta_id.isnot(None))
     momentos = db.scalars(
         select(AnuraLlamada.fecha).where(
             AnuraLlamada.direccion == "IN",
-            AnuraLlamada.cuenta_atendio_id.is_(None),
             func.lower(AnuraLlamada.cuenta_nombre) == settings.ANURA_GRUPO_VENTAS.lower(),
-            or_(AnuraLlamada.cuenta_id.is_(None), AnuraLlamada.cuenta_id.not_in(de_legajos)),
+            or_(CUENTA_DE_LA_LLAMADA.is_(None), CUENTA_DE_LA_LLAMADA.not_in(de_legajos)),
             AnuraLlamada.fecha >= inicio,
             AnuraLlamada.fecha < fin,
         )

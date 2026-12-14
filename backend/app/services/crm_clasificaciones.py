@@ -238,7 +238,7 @@ def _auditar(
                 **de_entidad(TipoAccion.CRM_ITEM_CLASIFICADO_POR_OTRO, vendedor),
                 usuario_id=actor,
                 tipo_accion=TipoAccion.CRM_ITEM_CLASIFICADO_POR_OTRO,
-                valores_anteriores={"tipo": antes, "fecha": fecha.isoformat()},
+                valores_anteriores={"tipo": antes, "fecha": fecha.isoformat(), "origen": origen, "item_id": item_id},
                 valores_nuevos={"tipo": despues, "fecha": fecha.isoformat(), "origen": origen, "item_id": item_id},
             )
         )
