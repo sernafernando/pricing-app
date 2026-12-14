@@ -1,5 +1,5 @@
 """Migration `20270133_anura_cuenta_atendio` on a real Postgres: the nullable `anura_llamadas.cuenta_atendio_id` (who
-answered an incoming call routed through a group) with its index and `atendio_leido_at` (when the sync read it),
+answered an incoming call routed through a group) and `atendio_leido_at` (when the sync read it),
 chained after 20270132_crm_conversacion_cierre."""
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def test_chains_after_the_crm_cierre_and_is_on_the_single_head_line() -> None:
 
 
 @pytest.mark.postgres
-def test_upgrade_adds_the_nullable_column_and_index_and_downgrade_drops_them(engine: Engine) -> None:
+def test_upgrade_adds_the_nullable_columns_and_downgrade_drops_them(engine: Engine) -> None:
     with engine.begin() as conn:  # the table as the previous migrations leave it (only what this one touches)
         conn.execute(text("CREATE TABLE anura_llamadas (id BIGSERIAL PRIMARY KEY, cuenta_id BIGINT)"))
         conn.execute(text("INSERT INTO anura_llamadas (cuenta_id) VALUES (9100)"))
@@ -73,7 +73,6 @@ def test_upgrade_adds_the_nullable_column_and_index_and_downgrade_drops_them(eng
     insp = inspect(engine)
     (columna,) = [c for c in insp.get_columns("anura_llamadas") if c["name"] == "cuenta_atendio_id"]
     assert columna["nullable"] is True and str(columna["type"]) == "BIGINT"
-    assert "ix_anura_llamadas_cuenta_atendio_id" in {i["name"] for i in insp.get_indexes("anura_llamadas")}
     (leido,) = [c for c in insp.get_columns("anura_llamadas") if c["name"] == "atendio_leido_at"]
     assert leido["nullable"] is True and str(leido["type"]) == "TIMESTAMP"
     with engine.connect() as conn:  # existing calls keep their data and start unattributed and unread
@@ -83,4 +82,3 @@ def test_upgrade_adds_the_nullable_column_and_index_and_downgrade_drops_them(eng
     _step(engine, "downgrade")
     insp = inspect(engine)
     assert not {"cuenta_atendio_id", "atendio_leido_at"} & {c["name"] for c in insp.get_columns("anura_llamadas")}
-    assert "ix_anura_llamadas_cuenta_atendio_id" not in {i["name"] for i in insp.get_indexes("anura_llamadas")}

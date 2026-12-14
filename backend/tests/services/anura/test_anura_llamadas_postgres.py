@@ -598,8 +598,8 @@ def test_the_backfill_attributes_the_last_30_days_in_slow_small_batches(pg: Engi
     assert codigo == 0
     assert sorted(client.leidas) == [81, 82, 83]
     assert _atendio(pg) == {81: 502, 82: 503, 83: None, 84: None, 85: None, 86: None}
-    # Batches of 2, a pause before each read after the first and between batches: 2 s, 30 s, (one read) none.
-    assert pausas == [2.0, 30.0]
+    # Batches of 2 then 1: a pause before each read after the first, and one after each batch.
+    assert pausas == [2.0, 30.0, 30.0]
     assert lineas[-1] == "Listo: no queda nada pendiente."
 
 
@@ -617,18 +617,42 @@ def test_the_backfill_resumes_where_it_stopped_and_never_rereads(pg: Engine) -> 
     assert codigo == 0
     assert len(primero.leidas) == 1 and set(primero.leidas).isdisjoint(segundo.leidas)
     assert _atendio(pg) == {91: 502, 92: 502, 93: 502}
-    assert _backfill(pg, AtendioClient([], infos))[2] == ["Nada pendiente."]
+    otra = AtendioClient([], infos)
+    assert _backfill(pg, otra)[2] == ["Listo: no queda nada pendiente."] and otra.leidas == []
 
 
 @pytest.mark.postgres
-def test_a_backfill_batch_without_progress_stops_with_exit_1(pg: Engine) -> None:
+def test_backfill_batches_without_progress_stop_with_exit_1(pg: Engine) -> None:
     from app.services.anura.client import AnuraError
 
-    _guardada(pg, 95, 7)
-    client = AtendioClient([], {95: AnuraError("extra-info", status=429)})
+    for anura_id in range(100, 110):
+        _guardada(pg, anura_id, 7)
+    client = AtendioClient([], {i: AnuraError("extra-info", status=429) for i in range(100, 110)})
 
     codigo, _, lineas = _backfill(pg, client)
 
     assert codigo == 1
-    assert _atendio(pg) == {95: None}
+    assert len(client.leidas) == 3  # the rate limit ends each batch at its first read; three batches, then stop
+    assert set(_atendio(pg).values()) == {None}
     assert "Sin avance" in lineas[-1]
+
+
+@pytest.mark.postgres
+def test_calls_that_always_fail_never_block_the_others(pg: Engine) -> None:
+    from app.services.anura.client import AnuraError
+
+    _guardada(pg, 111, 9)  # oldest: Anura answers 500 every time
+    _guardada(pg, 112, 8)  # 404: Anura has no extra info for it, read once and never again
+    _guardada(pg, 113, 7)
+    infos = {111: AnuraError("extra-info", status=500), 112: AnuraError("extra-info", status=404), 113: extra(113)}
+    client = AtendioClient([], infos)
+
+    codigo, _, lineas = _backfill(pg, client, lote=1)
+
+    assert codigo == 1
+    assert sorted(client.leidas) == [111, 112, 113]  # each one once
+    assert _atendio(pg) == {111: None, 112: None, 113: 502}
+    assert lineas[-1] == "Quedan 1 que fallaron: volvé a correrlo más tarde."
+    with pg.connect() as conn:  # only the 500 is left to retry
+        leidas = text("SELECT anura_id FROM anura_llamadas WHERE atendio_leido_at IS NULL")
+        assert [r[0] for r in conn.execute(leidas)] == [111]

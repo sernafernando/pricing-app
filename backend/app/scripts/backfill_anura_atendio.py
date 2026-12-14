@@ -7,7 +7,8 @@ each Anura read (`--pausa`) and between batches (`--pausa-lote`), at most `--max
 Anura is only read (GET extra-info of each call, and the accounts list once per batch). The database only gets
 `cuenta_atendio_id` and `atendio_leido_at` on answered incoming calls routed through a group or the IVR, and only where
 `atendio_leido_at` is still empty, so it never overwrites the handler's work and a stopped run resumes where it left
-off: just run it again. A rate limit, or a batch that read nothing (Anura failing), ends the run with exit code 1.
+off: just run it again. A call whose read fails is tried once per run and never blocks the others; three batches in a
+row that read nothing (a rate limit, Anura failing) end the run with exit code 1.
 
     python -m app.scripts.backfill_anura_atendio --dry-run   # how many calls are left, writes nothing
     python -m app.scripts.backfill_anura_atendio             # 30 days, 20 calls per batch, 2 s between reads
@@ -28,6 +29,7 @@ from app.services.anura.llamadas import Client, SessionFactory, atribuir_atendio
 
 ORIGEN = "backfill_anura_atendio"
 SIN_TOPE = 3600.0  # seconds: each read still waits at most EXTRA_INFO_TIMEOUT_SEG
+SIN_AVANCE = 3  # batches in a row that read nothing end the run
 
 
 def backfill(
@@ -43,38 +45,48 @@ def backfill(
     dormir: Callable[[float], None] = time.sleep,
     informar: Callable[[str], None] = print,
 ) -> int:
-    """Read who answered the pending calls of the last `dias` days in batches; 0 when none is left or the batch cap
-    was reached with progress, 1 when a batch made no progress (rate limit or Anura failing: run it again later)."""
+    """Read who answered the pending calls of the last `dias` days in batches, each call at most once per run (one
+    that fails is left for the next run and never blocks the others). 0 when nothing is left or the batch cap was
+    reached; 1 when calls are still pending after failing, or after SIN_AVANCE batches in a row read nothing (a rate
+    limit or Anura failing): run it again later, it resumes where it stopped."""
     desde = ahora - timedelta(days=dias)
+    intentadas: set[int] = set()
+    sin_avance = 0
     for numero in range(1, max_lotes + 1):
-        antes = len(sin_atender(session_factory, desde, None))
-        if not antes:
-            informar("Nada pendiente.")
+        pendientes = [i for i in sin_atender(session_factory, desde, None) if i not in intentadas]
+        if not pendientes:
+            fallidas = len(intentadas & set(sin_atender(session_factory, desde, None)))
+            if fallidas:
+                informar(f"Quedan {fallidas} que fallaron: volvé a correrlo más tarde.")
+                return 1
+            informar("Listo: no queda nada pendiente.")
             return 0
+        tanda = pendientes[:lote]
+        intentadas.update(tanda)
         atribuidas = atribuir_atendio(
             session_factory,
             client,
             desde=desde,
             should_stop=lambda: False,
             tiempo_restante=lambda: SIN_TOPE,
-            lote=lote,
             pausa=lambda: dormir(pausa),
+            pendientes=tanda,
         )
-        despues = len(sin_atender(session_factory, desde, None))
-        informar(f"Lote {numero}: {antes - despues} leídas, {atribuidas} atribuidas, {despues} pendientes.")
-        if despues >= antes:
+        leidas = len(set(tanda) - set(sin_atender(session_factory, desde, None)))
+        informar(f"Lote {numero}: {leidas} leídas, {atribuidas} atribuidas, {len(pendientes) - leidas} pendientes.")
+        sin_avance = 0 if leidas else sin_avance + 1
+        if sin_avance >= SIN_AVANCE:
             informar("Sin avance (límite de Anura o error): volvé a correrlo más tarde.")
             return 1
-        if not despues:
-            informar("Listo: no queda nada pendiente.")
-            return 0
         dormir(pausa_lote)
     informar(f"Tope de {max_lotes} lotes: volvé a correrlo para seguir.")
     return 0
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Backfill who answered Anura incoming calls (one-off, read-only)")
+    parser = argparse.ArgumentParser(
+        description="Backfill who answered Anura incoming calls (one-off; only reads Anura)"
+    )
     parser.add_argument("--dias", type=int, default=30, help="Días hacia atrás (default 30)")
     parser.add_argument("--lote", type=int, default=20, help="Llamadas por lote (default 20)")
     parser.add_argument("--max-lotes", type=int, default=100, help="Lotes por corrida (default 100)")

@@ -202,6 +202,7 @@ def atribuir_atendio(
     tiempo_restante: Callable[[], float],
     lote: Optional[int] = None,
     pausa: Callable[[], None] = lambda: None,
+    pendientes: Optional[list[int]] = None,
 ) -> int:
     """Resolve `cuenta_atendio_id` of the answered incoming calls dialed since `desde` (the window the run just
     read): the call's extra info names the account that answered (`CDRX_DIAL_ACCOUNT_NAME`), resolved to its id with
@@ -210,8 +211,11 @@ def atribuir_atendio(
     run); a rate limit, a failed accounts list, a stop request or the end
     of the budget ends the step. Only a refused token propagates (the handler stops polling). Returns how many calls
     were attributed; never fails the calls already stored. `lote` caps the calls read (`ATENDIO_POR_CORRIDA` by default) and `pausa` runs before each
-    read after the first (the one-off backfill reads slowly)."""
-    pendientes = sin_atender(session_factory, desde, ATENDIO_POR_CORRIDA if lote is None else lote)
+    read after the first (the one-off backfill reads slowly); `pendientes`, when given, are the calls to read instead.
+    A 4xx other than 401/403/429 (Anura does not have that call's extra info) marks the call read, so it never
+    blocks the others; any other failure leaves it for a later run."""
+    if pendientes is None:
+        pendientes = sin_atender(session_factory, desde, ATENDIO_POR_CORRIDA if lote is None else lote)
     cuentas: Optional[dict[str, int]] = None
     leidas: dict[int, Optional[int]] = {}  # read calls -> the answering account, or None when Anura names none we know
     for n, anura_id in enumerate(pendientes):
@@ -229,6 +233,8 @@ def atribuir_atendio(
         except AnuraError as exc:
             if isinstance(exc, AnuraRateLimitError) or exc.status == 429:
                 break
+            if exc.status is not None and 400 <= exc.status < 500 and exc.status not in (401, 403):
+                leidas[anura_id] = None  # permanent: read, naming nobody
             continue
         if not nombre:
             leidas[anura_id] = None
