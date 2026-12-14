@@ -43,6 +43,8 @@ logger = logging.getLogger(__name__)
 PERMISO_TAB = "preparacion.etiquetas_ml"
 PERMISO_CARGA = "envios_flex.subir_etiquetas"
 PERMISO_CONFIG = "envios_flex.config"
+# Overwriting a shipment's mensajería is the same write Envíos Flex guards with this permission.
+PERMISO_ASIGNAR = "envios_flex.asignar_logistica"
 
 
 def _exigir(db: Session, user: Usuario, permiso: str) -> None:
@@ -199,8 +201,10 @@ def imprimir_etiquetas_ml(
 #
 # The frontend asks for the conflicts before printing (one confirm: "N ya tienen otra mensajería") and assigns once the
 # labels are out (sent to the Zebra or downloaded). The mensajería always comes from a shared Etiquetas ML preset,
-# never from the request: whoever prints applies what someone with `envios_flex.config` set up. Only the shipments
-# loaded in Envíos Flex (`etiquetas_envio`) carry a mensajería; the history trigger audits every change.
+# never from the request: whoever prints applies what someone with `envios_flex.config` set up. Only this tab's
+# shipments are touched (printable or just printed at ML, `envios_imprimibles`), and only those loaded in Envíos Flex
+# (`etiquetas_envio`) carry a mensajería. Giving one to a shipment without one needs the tab; overwriting another
+# needs `envios_flex.asignar_logistica`, as in Envíos Flex. The history trigger audits every change.
 
 VISTA_PRESETS = "etiquetas_ml"
 
@@ -221,6 +225,8 @@ class AsignacionResponse(BaseModel):
     asignadas: List[str]
     conservadas: List[str]
     sin_etiqueta: List[str]
+    # Not a shipment of this tab (not printable nor printed at ML): never touched.
+    no_imprimibles: List[str]
 
 
 def _mensajeria_del_preset(db: Session, preset_id: int) -> Logistica:
@@ -235,6 +241,13 @@ def _mensajeria_del_preset(db: Session, preset_id: int) -> Logistica:
     if logistica is None:
         raise HTTPException(status_code=422, detail="La mensajería del preset no existe o está inactiva")
     return logistica
+
+
+def _de_la_pestana(db: Session, shipment_ids: List[str]) -> tuple[List[str], List[str]]:
+    """Split the ids into this tab's shipments (printable or printed at ML) and the rest."""
+    numericos = [int(sid) for sid in set(shipment_ids) if sid.isdigit()]
+    validos = {str(e.shipment_id) for e in servicio.envios_imprimibles(db, True, numericos)} if numericos else set()
+    return sorted(validos), sorted(set(shipment_ids) - validos)
 
 
 def _etiquetas(db: Session, shipment_ids: List[str], bloquear: bool = False) -> List[EtiquetaEnvio]:
@@ -252,10 +265,9 @@ def conflictos_mensajeria(
     """The shipments that already have a different mensajería: assigning the preset's would change them."""
     _exigir(db, current_user, PERMISO_TAB)
     logistica = _mensajeria_del_preset(db, body.preset_id)
+    validos, _ = _de_la_pestana(db, body.shipment_ids)
     cambiarian = [
-        e.shipping_id
-        for e in _etiquetas(db, body.shipment_ids)
-        if e.logistica_id is not None and e.logistica_id != logistica.id
+        e.shipping_id for e in _etiquetas(db, validos) if e.logistica_id is not None and e.logistica_id != logistica.id
     ]
     return ConflictosResponse(mensajeria=logistica.nombre, cambiarian=cambiarian)
 
@@ -267,8 +279,11 @@ def asignar_mensajeria(
     """Assign the preset's mensajería to the printed shipments. One with another mensajería keeps it unless
     `sobrescribir`; one not loaded in Envíos Flex (a colecta, or the auto-load off) has nothing to assign."""
     _exigir(db, current_user, PERMISO_TAB)
+    if body.sobrescribir:
+        _exigir(db, current_user, PERMISO_ASIGNAR)
     logistica = _mensajeria_del_preset(db, body.preset_id)
-    etiquetas = _etiquetas(db, body.shipment_ids, bloquear=True)
+    validos, no_imprimibles = _de_la_pestana(db, body.shipment_ids)
+    etiquetas = _etiquetas(db, validos, bloquear=True)
     marcar_origen_logistica(db, "impresion", usuario_id=current_user.id)
     asignadas: List[str] = []
     conservadas: List[str] = []
@@ -279,12 +294,16 @@ def asignar_mensajeria(
         etiqueta.logistica_id = logistica.id
         asignadas.append(etiqueta.shipping_id)
     encontradas = {e.shipping_id for e in etiquetas}
-    sin_etiqueta = sorted({sid for sid in body.shipment_ids if sid not in encontradas})
+    sin_etiqueta = [sid for sid in validos if sid not in encontradas]
     db.commit()
     if asignadas:
         sse_publish_bg("etiquetas:changed", {"hint": "reload"})
     return AsignacionResponse(
-        mensajeria=logistica.nombre, asignadas=asignadas, conservadas=conservadas, sin_etiqueta=sin_etiqueta
+        mensajeria=logistica.nombre,
+        asignadas=asignadas,
+        conservadas=conservadas,
+        sin_etiqueta=sin_etiqueta,
+        no_imprimibles=no_imprimibles,
     )
 
 

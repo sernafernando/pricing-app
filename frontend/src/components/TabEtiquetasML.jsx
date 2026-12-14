@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Printer, RefreshCw, ChevronDown, ChevronRight, Truck } from 'lucide-react';
 import api from '../services/api';
 import { descargarZpl, guardarImpresora, impresoraGuardada, listarImpresoras, printZpl } from '../services/zebraPrint';
@@ -32,6 +32,8 @@ const TIPOS = [
 // is assigned to every shipment printed while it is active (S6). Who creates, edits and deletes them: envios_flex.config.
 const PRESETS_VISTA = 'etiquetas_ml';
 const PERMISO_PRESETS = 'envios_flex.config';
+// Overwriting a shipment's other mensajería, as in Envíos Flex.
+const PERMISO_ASIGNAR = 'envios_flex.asignar_logistica';
 const SIN_COLUMNAS = { visibility: {}, order: [] };
 const FILTROS = [
   'tipo',
@@ -64,6 +66,7 @@ function resumenAsignacion(a) {
   const partes = [`Mensajería ${a.mensajeria}: ${a.asignadas.length} asignadas`];
   if (a.conservadas.length) partes.push(`${a.conservadas.length} conservaron la suya`);
   if (a.sin_etiqueta.length) partes.push(`${a.sin_etiqueta.length} sin cargar en Envíos Flex (no se les asigna)`);
+  if (a.no_imprimibles?.length) partes.push(`${a.no_imprimibles.length} ya no estaban para imprimir (no se tocan)`);
   return partes.join(', ');
 }
 
@@ -84,6 +87,7 @@ function resumenCarga(r) {
 export default function TabEtiquetasML() {
   const { tienePermiso } = usePermisos();
   const puedeEditarPresets = tienePermiso(PERMISO_PRESETS);
+  const puedeSobrescribir = tienePermiso(PERMISO_ASIGNAR);
   const presets = usePresets(PRESETS_VISTA);
   const [presetId, setPresetId] = useState(null);
   const [filtros, setFiltros] = useState({});
@@ -120,17 +124,14 @@ export default function TabEtiquetasML() {
   const nombreLogistica = (id) => logisticas.find((l) => String(l.id) === String(id))?.nombre ?? `#${id}`;
 
   // PresetMenu's view of a tab without columns: only which preset is active.
-  const vistaPresets = useMemo(
-    () => ({
-      presetId,
-      matches: () => true,
-      current: SIN_COLUMNAS,
-      applyLayout: (_columns, id) => setPresetId(id),
-      setPresetId,
-    }),
-    [presetId],
-  );
-  const aplicarFiltros = useCallback((params) => setFiltros(normalizarFiltros(params)), []);
+  const vistaPresets = {
+    presetId,
+    matches: () => true,
+    current: SIN_COLUMNAS,
+    applyLayout: (_columns, id) => setPresetId(id),
+    setPresetId,
+  };
+  const aplicarFiltros = (params) => setFiltros(normalizarFiltros(params));
 
   useEffect(() => {
     api
@@ -139,14 +140,14 @@ export default function TabEtiquetasML() {
       .catch(() => setLogisticas([]));
   }, []);
 
-  const buscarImpresoras = useCallback(async () => {
+  const buscarImpresoras = async () => {
     setZebra({ estado: 'buscando', impresoras: [] });
     setZebra(await listarImpresoras());
-  }, []);
+  };
 
   useEffect(() => {
-    buscarImpresoras();
-  }, [buscarImpresoras]);
+    listarImpresoras().then(setZebra);
+  }, []);
 
   const cargar = useCallback(async () => {
     setLoading(true);
@@ -210,7 +211,8 @@ export default function TabEtiquetasML() {
     await terminar(trabajo, resultado);
   };
 
-  const imprimirYAsignar = async (ids, nombre, sobrescribir) => {
+  // `presetConMensajeria`: the preset active when printing was asked (kept across the confirm).
+  const imprimirYAsignar = async (ids, nombre, sobrescribir, presetConMensajeria) => {
     setImprimiendo(true);
     try {
       const { data } = await api.post('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ids });
@@ -226,7 +228,7 @@ export default function TabEtiquetasML() {
         nombre,
         impresos: data.impresos,
         sobrescribir,
-        presetId: mensajeriaActiva ? presetActivo.id : null,
+        presetId: presetConMensajeria,
         lineas,
         tipo: data.errores.length || data.carga_omitida ? 'aviso' : 'ok',
       };
@@ -243,14 +245,15 @@ export default function TabEtiquetasML() {
     if (ids.length === 0) return;
     setMensaje(null);
     setPendiente(null);
-    if (mensajeriaActiva) {
+    const presetConMensajeria = mensajeriaActiva ? presetActivo.id : null;
+    if (presetConMensajeria) {
       try {
         const { data } = await api.post('/preparacion/etiquetas-ml/mensajeria/conflictos', {
-          preset_id: presetActivo.id,
+          preset_id: presetConMensajeria,
           shipment_ids: ids,
         });
         if (data.cambiarian.length) {
-          setConfirmacion({ ids, nombre, cambiarian: data.cambiarian, mensajeria: data.mensajeria });
+          setConfirmacion({ ids, nombre, cambiarian: data.cambiarian, mensajeria: data.mensajeria, presetConMensajeria });
           return;
         }
       } catch (err) {
@@ -258,13 +261,13 @@ export default function TabEtiquetasML() {
         return;
       }
     }
-    await imprimirYAsignar(ids, nombre, false);
+    await imprimirYAsignar(ids, nombre, false, presetConMensajeria);
   };
 
   const confirmar = (sobrescribir) => {
-    const { ids, nombre } = confirmacion;
+    const { ids, nombre, presetConMensajeria } = confirmacion;
     setConfirmacion(null);
-    imprimirYAsignar(ids, nombre, sobrescribir);
+    imprimirYAsignar(ids, nombre, sobrescribir, presetConMensajeria);
   };
 
   const descargarPendiente = () => {
@@ -557,9 +560,11 @@ export default function TabEtiquetasML() {
               <button type="button" className="btn-tesla outline sm" onClick={() => confirmar(false)}>
                 Mantener la actual
               </button>
-              <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={() => confirmar(true)}>
-                Cambiar a {confirmacion.mensajeria}
-              </button>
+              {puedeSobrescribir && (
+                <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={() => confirmar(true)}>
+                  Cambiar a {confirmacion.mensajeria}
+                </button>
+              )}
             </div>
           }
         >
@@ -567,8 +572,17 @@ export default function TabEtiquetasML() {
             {confirmacion.cambiarian.length === 1
               ? '1 envío ya tiene otra mensajería.'
               : `${confirmacion.cambiarian.length} envíos ya tienen otra mensajería.`}{' '}
-            ¿Los cambiamos a <strong>{confirmacion.mensajeria}</strong> al imprimir? Si los mantenés, la mensajería del
-            preset se asigna solo al resto.
+            {puedeSobrescribir ? (
+              <>
+                ¿Los cambiamos a <strong>{confirmacion.mensajeria}</strong> al imprimir? Si los mantenés, la mensajería
+                del preset se asigna solo al resto.
+              </>
+            ) : (
+              <>
+                Cambiar una mensajería ya asignada pide el permiso de asignar logística: esos mantienen la suya y{' '}
+                <strong>{confirmacion.mensajeria}</strong> se asigna solo al resto.
+              </>
+            )}
           </p>
         </ModalTesla>
       )}

@@ -18,7 +18,12 @@ from tests.routers._etiquetas_ml_pg import USUARIO_ID, cliente, pg_session
 pytestmark = pytest.mark.postgres
 
 URL = "/api/preparacion/etiquetas-ml"
-TODOS = {"preparacion.etiquetas_ml", "envios_flex.subir_etiquetas", "envios_flex.config"}
+TODOS = {
+    "preparacion.etiquetas_ml",
+    "envios_flex.subir_etiquetas",
+    "envios_flex.config",
+    "envios_flex.asignar_logistica",
+}
 AHORA = datetime.now(timezone.utc)
 
 
@@ -468,6 +473,8 @@ def mensajerias(pgdb, escenario):
     # 101 already loaded in Envíos Flex with another mensajería; 102 loaded without one; 103 is a colecta.
     pgdb.add(EtiquetaEnvio(shipping_id="101", fecha_envio=AHORA.date(), logistica_id=2))
     pgdb.add(EtiquetaEnvio(shipping_id="102", fecha_envio=AHORA.date()))
+    # 107 is in Envíos Flex but not printable here (a stale shipment): this tab never touches it.
+    pgdb.add(EtiquetaEnvio(shipping_id="107", fecha_envio=AHORA.date(), logistica_id=2))
     pgdb.commit()
 
 
@@ -504,8 +511,9 @@ def test_asignar_sin_sobrescribir_respeta_la_otra_mensajeria_y_audita(hacer_clie
         "asignadas": ["102"],
         "conservadas": ["101"],
         "sin_etiqueta": ["103"],
+        "no_imprimibles": [],
     }
-    assert _logisticas(pgdb) == {"101": 2, "102": 1}
+    assert _logisticas(pgdb) == {"101": 2, "102": 1, "107": 2}
     assert _historial(pgdb) == [("102", None, 1, USUARIO_ID, "impresion")]
 
 
@@ -514,7 +522,7 @@ def test_asignar_sobrescribiendo_guarda_la_anterior_en_el_historial(hacer_client
     resp = hacer_cliente().post(MENSAJERIA_URL, json=body)
     assert resp.status_code == 200, resp.text
     assert resp.json()["asignadas"] == ["101", "102"]
-    assert _logisticas(pgdb) == {"101": 1, "102": 1}
+    assert _logisticas(pgdb) == {"101": 1, "102": 1, "107": 2}
     assert _historial(pgdb) == [("101", 2, 1, USUARIO_ID, "impresion"), ("102", None, 1, USUARIO_ID, "impresion")]
 
 
@@ -541,11 +549,37 @@ def test_preset_invalido_no_asigna_nada(hacer_cliente, mensajerias, pgdb, preset
     body = {"preset_id": preset_id, "shipment_ids": ["101", "102"], "sobrescribir": True}
     assert hacer_cliente().post(MENSAJERIA_URL, json=body).status_code == status
     assert hacer_cliente().post(f"{MENSAJERIA_URL}/conflictos", json=body).status_code == status
-    assert _logisticas(pgdb) == {"101": 2, "102": None}
+    assert _logisticas(pgdb) == {"101": 2, "102": None, "107": 2}
     assert _historial(pgdb) == []
 
 
 def test_asignar_pide_el_permiso_de_la_pestana(hacer_cliente, mensajerias, pgdb):
     body = {"preset_id": 10, "shipment_ids": ["102"], "sobrescribir": True}
     assert hacer_cliente({"envios_flex.subir_etiquetas"}).post(MENSAJERIA_URL, json=body).status_code == 403
-    assert _logisticas(pgdb) == {"101": 2, "102": None}
+    assert _logisticas(pgdb) == {"101": 2, "102": None, "107": 2}
+
+
+def test_solo_toca_envios_imprimibles_de_la_pestana(hacer_cliente, mensajerias, pgdb):
+    body = {"preset_id": 10, "shipment_ids": ["102", "107", "999"], "sobrescribir": True}
+    conflictos = hacer_cliente().post(f"{MENSAJERIA_URL}/conflictos", json=body)
+    assert conflictos.json()["cambiarian"] == []
+    resp = hacer_cliente().post(MENSAJERIA_URL, json=body)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "mensajeria": "Moto Sur",
+        "asignadas": ["102"],
+        "conservadas": [],
+        "sin_etiqueta": [],
+        "no_imprimibles": ["107", "999"],
+    }
+    assert _logisticas(pgdb) == {"101": 2, "102": 1, "107": 2}
+
+
+def test_pisar_otra_mensajeria_pide_el_permiso_de_asignar_logistica(hacer_cliente, mensajerias, pgdb):
+    solo_pestana = hacer_cliente({"preparacion.etiquetas_ml"})
+    body = {"preset_id": 10, "shipment_ids": ["101", "102"], "sobrescribir": True}
+    assert solo_pestana.post(MENSAJERIA_URL, json=body).status_code == 403
+    assert _logisticas(pgdb) == {"101": 2, "102": None, "107": 2}
+    # Without overwriting, the tab's permission is enough: only the shipments without a mensajería get it.
+    resp = solo_pestana.post(MENSAJERIA_URL, json={**body, "sobrescribir": False})
+    assert resp.json()["asignadas"] == ["102"] and resp.json()["conservadas"] == ["101"]

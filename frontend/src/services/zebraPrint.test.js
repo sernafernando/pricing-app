@@ -63,6 +63,13 @@ describe('zebraPrint', () => {
     expect(await listarImpresoras()).toEqual({ estado: 'no_disponible', impresoras: [] });
   });
 
+  it('only a refusal (401/403) means the site is not allowed yet; another error is the agent not usable', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 403 })));
+    expect(await listarImpresoras()).toEqual({ estado: 'permiso', impresoras: [] });
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 500 })));
+    expect(await listarImpresoras()).toEqual({ estado: 'no_disponible', impresoras: [] });
+  });
+
   it('without the agent downloads the .zpl, even when retrying is allowed', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))));
     expect(await printZpl('Z', 'lote-chico', { reintentable: true })).toEqual({

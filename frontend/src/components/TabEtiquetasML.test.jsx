@@ -275,7 +275,13 @@ function rutas({ envios = CON_PRECIOS, conflictos = [], asignacion = null } = {}
     if (url.endsWith('/mensajeria/conflictos')) return { data: { mensajeria: 'Moto Sur', cambiarian: conflictos } };
     if (url.endsWith('/mensajeria')) {
       return {
-        data: asignacion ?? { mensajeria: 'Moto Sur', asignadas: body.shipment_ids, conservadas: [], sin_etiqueta: [] },
+        data: asignacion ?? {
+          mensajeria: 'Moto Sur',
+          asignadas: body.shipment_ids,
+          conservadas: [],
+          sin_etiqueta: [],
+          no_imprimibles: [],
+        },
       };
     }
     return IMPRESO_OK;
@@ -391,6 +397,7 @@ describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
   });
 
   it('asks once, with how many would change, before overwriting another mensajería', async () => {
+    permisos.add('envios_flex.asignar_logistica');
     rutas({ conflictos: ['1'] });
     mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
     render(<TabEtiquetasML />);
@@ -404,7 +411,7 @@ describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
   });
 
   it('keeping the current mensajería prints and assigns only the rest', async () => {
-    rutas({ conflictos: ['1'], asignacion: { mensajeria: 'Moto Sur', asignadas: ['2'], conservadas: ['1'], sin_etiqueta: [] } });
+    rutas({ conflictos: ['1'], asignacion: { mensajeria: 'Moto Sur', asignadas: ['2'], conservadas: ['1'], sin_etiqueta: [], no_imprimibles: [] } });
     mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
     render(<TabEtiquetasML />);
     await aplicarPreset('Moto seguro');
@@ -413,6 +420,19 @@ describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
     await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
     expect(llamadasA('/mensajeria')[0][1].sobrescribir).toBe(false);
     expect(await screen.findByRole('status')).toHaveTextContent('1 conservaron la suya');
+  });
+
+  it('without the permission to assign logistics, the others keep theirs and only the rest get it', async () => {
+    rutas({ conflictos: ['1'] });
+    mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
+    render(<TabEtiquetasML />);
+    await aplicarPreset('Moto seguro');
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    expect(await screen.findByText(/1 envío ya tiene otra mensajería/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cambiar a Moto Sur' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mantener la actual' }));
+    await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
+    expect(llamadasA('/mensajeria')[0][1].sobrescribir).toBe(false);
   });
 
   it('without a preset nothing is assigned', async () => {

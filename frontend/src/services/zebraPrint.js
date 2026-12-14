@@ -64,8 +64,9 @@ export const guardarImpresora = (uid) => {
 export const listarImpresoras = async () => {
   try {
     const response = await fetchConTimeout(`${baseUrl()}/available`, {}, DISCOVER_TIMEOUT);
-    // The agent answers but refuses the site: the operator has to allow it.
-    if (!response.ok) return { estado: 'permiso', impresoras: [] };
+    // The agent answers but refuses the site: the operator has to allow it. Any other error: the agent is not usable.
+    if (response.status === 401 || response.status === 403) return { estado: 'permiso', impresoras: [] };
+    if (!response.ok) return { estado: 'no_disponible', impresoras: [] };
     const data = await response.json();
     // Browser Print answers { printer: [...] } (older builds: { deviceList: [...] }).
     const impresoras = (data.printer || data.deviceList || []).filter((d) => !d.deviceType || d.deviceType === 'printer');
