@@ -210,7 +210,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       icon: Handshake,
       defaultOpen: false,
       items: [
-        { label: 'Mi día', path: '/crm/mi-dia', permiso: 'crm.cargar_actividad', badge: 'Nuevo' },
+        { label: 'Mi día', path: '/crm/mi-dia', permiso: 'crm.cargar_actividad,crm.ver_equipo', multiple: true, badge: 'Nuevo' },
         { label: 'Clientes', path: '/clientes', permiso: 'clientes.ver' },
         { label: 'WhatsApp', path: '/whatsapp', permiso: 'whatsapp.ver', badge: 'Nuevo' },
         { label: 'Actividad del equipo', path: '/crm/equipo', permiso: 'crm.ver_equipo', badge: 'Nuevo' },
