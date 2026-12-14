@@ -1,0 +1,226 @@
+"""Mail E5 (handoffs/mail-imap-plan.md §2): send (`mail.escribir`) and drafts (`mail.ver`, each user's own), only from
+the user's assigned mailboxes. A mailbox or mail that is not the user's answers 404."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, List, Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user, require_permiso
+from app.core.database import get_db
+from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
+from app.models.mail_buzon import MailBuzon
+from app.models.mail_envio import MailBorrador
+from app.models.mail_mensaje import MailMensaje
+from app.models.usuario import Usuario
+from app.services.mail import bandeja
+from app.services.mail import envio as servicio
+
+PERMISO_VER = "mail.ver"
+PERMISO_ESCRIBIR = "mail.escribir"
+
+router = APIRouter(prefix="/mail", tags=["mail"])
+
+
+def _una_linea(valor: Optional[str]) -> Optional[str]:
+    if valor is not None and ("\r" in valor or "\n" in valor):
+        raise ValueError("El asunto no puede tener saltos de línea")
+    return valor
+
+
+Asunto = Annotated[str, StringConstraints(max_length=500), AfterValidator(_una_linea)]
+Destinatarios = Annotated[List[EmailStr], Field(max_length=servicio.MAX_DESTINATARIOS)]
+Cuerpo = Annotated[str, StringConstraints(max_length=200_000)]
+
+
+class Redaccion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    buzon_id: int
+    para: Annotated[List[EmailStr], Field(min_length=1, max_length=servicio.MAX_DESTINATARIOS)]
+    cc: Destinatarios = Field(default_factory=list)
+    asunto: Asunto = ""
+    cuerpo: Cuerpo = ""
+    en_respuesta_a: Optional[int] = None
+
+
+class Envio(BaseModel):
+    """A new mail, or `borrador_id` alone to send one of my drafts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    borrador_id: Optional[int] = None
+    buzon_id: Optional[int] = None
+    para: Optional[Annotated[List[EmailStr], Field(min_length=1, max_length=servicio.MAX_DESTINATARIOS)]] = None
+    cc: Destinatarios = Field(default_factory=list)
+    asunto: Asunto = ""
+    cuerpo: Cuerpo = ""
+    en_respuesta_a: Optional[int] = None
+
+
+class BorradorCambio(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    para: Optional[Destinatarios] = None
+    cc: Optional[Destinatarios] = None
+    asunto: Optional[Asunto] = None
+    cuerpo: Optional[Cuerpo] = None
+
+
+class BorradorOut(BaseModel):
+    id: int
+    buzon_id: int
+    en_respuesta_a: Optional[int]
+    para: List[str]
+    cc: List[str]
+    asunto: Optional[str]
+    cuerpo: Optional[str]
+    origen: Literal["ui", "mcp"]
+    actualizado_at: Optional[datetime]
+
+
+class EnvioOut(BaseModel):
+    message_id: Optional[str]
+    copia_en_enviados: bool
+
+
+def _borrador_out(b: MailBorrador) -> BorradorOut:
+    return BorradorOut(
+        id=b.id,
+        buzon_id=b.buzon_id,
+        en_respuesta_a=b.en_respuesta_a,
+        para=b.para or [],
+        cc=b.cc or [],
+        asunto=b.asunto,
+        cuerpo=b.cuerpo,
+        origen=b.origen,
+        actualizado_at=b.actualizado_at,
+    )
+
+
+def mi_buzon(db: Session, usuario: Usuario, buzon_id: int) -> MailBuzon:
+    if buzon_id not in bandeja.buzon_ids(db, usuario):
+        raise HTTPException(status_code=404, detail="Buzón no encontrado")
+    return db.get(MailBuzon, buzon_id)
+
+
+def original_de(db: Session, usuario: Usuario, buzon: MailBuzon, mensaje_id: Optional[int]) -> Optional[MailMensaje]:
+    if mensaje_id is None:
+        return None
+    m = bandeja.mensaje_visible(db, usuario, mensaje_id)
+    if m is None or m.buzon_id != buzon.id:
+        raise HTTPException(status_code=404, detail="Mail no encontrado")
+    return m
+
+
+def _mi_borrador(db: Session, usuario: Usuario, borrador_id: int) -> MailBorrador:
+    b = db.get(MailBorrador, borrador_id)
+    if b is None or b.usuario_id != usuario.id:
+        raise HTTPException(status_code=404, detail="Borrador no encontrado")
+    return b
+
+
+def enviar_ahora(
+    db: Session,
+    usuario: Usuario,
+    buzon: MailBuzon,
+    *,
+    para: list[str],
+    cc: list[str],
+    asunto: str,
+    cuerpo: str,
+    original: Optional[MailMensaje],
+    origen: str,
+) -> EnvioOut:
+    """Shared by the inbox and the MCP: HTTP errors without the password."""
+    try:
+        registro = servicio.enviar(
+            db, usuario.id, buzon, para=para, cc=cc, asunto=asunto, cuerpo=cuerpo, original=original, origen=origen
+        )
+    except servicio.EnvioError as e:
+        raise HTTPException(status_code=502, detail=f"El servidor de mail no aceptó el envío: {e}") from None
+    except (SecretosNoConfigurados, SecretoIlegible):
+        raise HTTPException(status_code=503, detail="No se puede leer la contraseña del buzón") from None
+    return EnvioOut(message_id=registro.message_id, copia_en_enviados=registro.copia_en_enviados == "si")
+
+
+@router.post("/enviar", response_model=EnvioOut, dependencies=[Depends(require_permiso(PERMISO_ESCRIBIR))])
+def enviar(pedido: Envio, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)) -> EnvioOut:
+    borrador = None
+    if pedido.borrador_id is not None:
+        borrador = _mi_borrador(db, usuario, pedido.borrador_id)
+        buzon_id, para, cc = borrador.buzon_id, list(borrador.para or []), list(borrador.cc or [])
+        asunto, cuerpo, respuesta = borrador.asunto or "", borrador.cuerpo or "", borrador.en_respuesta_a
+        if not para:
+            raise HTTPException(status_code=422, detail="El borrador no tiene destinatario")
+    else:
+        if pedido.buzon_id is None or not pedido.para:
+            raise HTTPException(status_code=422, detail="Faltan el buzón o el destinatario")
+        buzon_id, para, cc = pedido.buzon_id, [str(p) for p in pedido.para], [str(c) for c in pedido.cc]
+        asunto, cuerpo, respuesta = pedido.asunto, pedido.cuerpo, pedido.en_respuesta_a
+    buzon = mi_buzon(db, usuario, buzon_id)
+    original = original_de(db, usuario, buzon, respuesta)
+    borrador_id = borrador.id if borrador is not None else None
+    resultado = enviar_ahora(
+        db, usuario, buzon, para=para, cc=cc, asunto=asunto, cuerpo=cuerpo, original=original, origen="ui"
+    )
+    if borrador_id is not None:
+        db.query(MailBorrador).filter(MailBorrador.id == borrador_id).delete()
+        db.commit()
+    return resultado
+
+
+@router.get("/borradores", response_model=List[BorradorOut], dependencies=[Depends(require_permiso(PERMISO_VER))])
+def listar_borradores(db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)) -> List[BorradorOut]:
+    return [_borrador_out(b) for b in servicio.borradores(db, usuario.id)]
+
+
+@router.post(
+    "/borradores", response_model=BorradorOut, status_code=201, dependencies=[Depends(require_permiso(PERMISO_VER))]
+)
+def crear_borrador(
+    pedido: Redaccion, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
+) -> BorradorOut:
+    buzon = mi_buzon(db, usuario, pedido.buzon_id)
+    original = original_de(db, usuario, buzon, pedido.en_respuesta_a)
+    b = MailBorrador(
+        usuario_id=usuario.id,
+        buzon_id=buzon.id,
+        en_respuesta_a=original.id if original else None,
+        para=[str(p) for p in pedido.para],
+        cc=[str(c) for c in pedido.cc],
+        asunto=pedido.asunto,
+        cuerpo=pedido.cuerpo,
+        origen="ui",
+    )
+    db.add(b)
+    db.commit()
+    db.refresh(b)
+    return _borrador_out(b)
+
+
+@router.put(
+    "/borradores/{borrador_id}", response_model=BorradorOut, dependencies=[Depends(require_permiso(PERMISO_VER))]
+)
+def editar_borrador(
+    borrador_id: int,
+    cambio: BorradorCambio,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+) -> BorradorOut:
+    b = _mi_borrador(db, usuario, borrador_id)
+    for campo, valor in cambio.model_dump(exclude_none=True).items():
+        setattr(b, campo, [str(v) for v in valor] if campo in ("para", "cc") else valor)
+    db.commit()
+    db.refresh(b)
+    return _borrador_out(b)
+
+
+@router.delete("/borradores/{borrador_id}", status_code=204, dependencies=[Depends(require_permiso(PERMISO_VER))])
+def borrar_borrador(borrador_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)):
+    db.delete(_mi_borrador(db, usuario, borrador_id))
+    db.commit()
