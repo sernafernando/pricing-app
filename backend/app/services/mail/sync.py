@@ -1,0 +1,381 @@
+"""Mail E2 (handoffs/mail-imap-plan.md §2): read INBOX and the Sent folder of every active mailbox into Pricing.
+
+Newest first: a folder's first run reads its newest `LOTE_NUEVOS` messages; what is older is the night backfill's
+(`backfill_hasta_uid`, `backfill`). Every later run reads the UIDs above the newest one stored (`ultimo_uid`), oldest
+of them first and at most `LOTE_NUEVOS`, so a burst bigger than one batch is read over the next runs and nothing in
+between is skipped. Read-only toward the server: nothing is marked as seen, moved or
+deleted.
+
+A new UIDVALIDITY (the server renumbered the folder) starts the folder over; a message already stored under the same
+Message-ID in that folder is not stored again. The password is decrypted per mailbox right before the login and no
+error kept here carries it. Database work happens in short sessions, never during a server call.
+"""
+
+from __future__ import annotations
+
+import logging
+import ssl
+from contextlib import AbstractContextManager
+from datetime import UTC, datetime
+from typing import Any, Callable, Iterable, Iterator, Optional, Protocol
+
+from imap_tools import AND, MailBox, MailMessage
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.secretos import cifrador_mail
+from app.models.mail_buzon import MailBuzon
+from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
+from app.services.mail import vinculos
+from app.services.mail.buzones import CARPETAS_ENVIADOS
+
+logger = logging.getLogger(__name__)
+
+SessionFactory = Callable[[], AbstractContextManager[Session]]
+INBOX = "INBOX"
+LOTE_NUEVOS = 50
+LOTE_BACKFILL = 100  # per folder per run at night: ~3.000 per hour, so the history never floods the database
+TIMEOUT_SEGUNDOS = 30
+LARGO_CUERPO = 1_000_000  # characters of text and of HTML kept per message
+LARGO_ERROR = 500
+# Messages per IMAP FETCH: a batch of mail with big attachments is never held in the worker's memory all at once.
+TANDA_FETCH = 5
+LARGO_ID = 255  # Message-ID, In-Reply-To and the thread id are indexed: long enough for real ids, short for btree
+
+
+class ConexionImap(Protocol):
+    def uidvalidity(self, carpeta: str) -> int: ...
+
+    def uids(self, carpeta: str, desde: int = 1, hasta: Optional[int] = None) -> list[int]: ...
+
+    def traer(self, carpeta: str, uids: list[int]) -> Iterable[tuple[int, Any]]: ...
+
+    def carpeta_enviados(self) -> Optional[str]: ...
+
+    def cerrar(self) -> None: ...
+
+
+class _ImapTools:
+    """`ConexionImap` over imap-tools, implicit TLS (the mailbox schema only takes 993)."""
+
+    def __init__(self, host: str, puerto: int, usuario: str, password: str) -> None:
+        self._mb = MailBox(host, puerto, timeout=TIMEOUT_SEGUNDOS, ssl_context=ssl.create_default_context())
+        try:
+            self._mb.login(usuario, password, initial_folder=None)
+        except Exception:
+            self.cerrar()  # a wrong password must not leave a socket open every run
+            raise
+        self._carpeta: Optional[str] = None
+
+    def _abrir(self, carpeta: str) -> None:
+        if self._carpeta != carpeta:
+            self._mb.folder.set(carpeta, readonly=True)
+            self._carpeta = carpeta
+
+    def uidvalidity(self, carpeta: str) -> int:
+        return int(self._mb.folder.status(carpeta, ["UIDVALIDITY"])["UIDVALIDITY"])
+
+    def uids(self, carpeta: str, desde: int = 1, hasta: Optional[int] = None) -> list[int]:
+        """The UIDs between `desde` and `hasta` (open when None). `n:*` also answers the newest UID when n is above
+        it, hence the filter."""
+        self._abrir(carpeta)
+        rango = f"UID {desde}:{hasta if hasta is not None else '*'}"
+        return sorted(u for u in (int(x) for x in self._mb.uids(rango)) if u >= desde and (hasta is None or u <= hasta))
+
+    def traer(self, carpeta: str, uids: list[int]) -> Iterator[tuple[int, MailMessage]]:
+        """Yields as they arrive, `TANDA_FETCH` per FETCH: the caller keeps only the trimmed row of each one."""
+        self._abrir(carpeta)
+        pedidos = set(uids)
+        for m in self._mb.fetch(AND(uid=[str(u) for u in uids]), mark_seen=False, bulk=TANDA_FETCH):
+            if int(m.uid) in pedidos:
+                yield int(m.uid), m
+
+    def carpeta_enviados(self) -> Optional[str]:
+        """The Sent folder: the one flagged special-use \\Sent, else a usual name (`buzones.CARPETAS_ENVIADOS`)."""
+        carpetas = list(self._mb.folder.list())
+        for c in carpetas:
+            if any(f.lower() == "\\sent" for f in c.flags):
+                return c.name
+        nombres = {c.name for c in carpetas}
+        return next((n for n in CARPETAS_ENVIADOS if n in nombres), None)
+
+    def cerrar(self) -> None:
+        try:
+            self._mb.logout()
+        except Exception:  # noqa: BLE001 - closing a dead session must not hide the run's outcome
+            pass
+
+
+def conectar_imap(host: str, puerto: int, usuario: str, password: str) -> ConexionImap:
+    return _ImapTools(host, puerto, usuario, password)
+
+
+def _sin_password(error: Exception, password: str) -> str:
+    texto = str(error) or type(error).__name__
+    if password:
+        texto = texto.replace(password, "***")
+    return texto[:LARGO_ERROR]
+
+
+def _cabecera(m: MailMessage, nombre: str) -> Optional[str]:
+    valores = m.headers.get(nombre) or ()
+    valor = " ".join(v.strip() for v in valores).strip()
+    return valor or None
+
+
+def _direcciones(valores: Iterable[str]) -> list[str]:
+    return [v.strip().lower() for v in valores if v and v.strip()]
+
+
+def _hilo(message_id: Optional[str], in_reply_to: Optional[str], referencias: Optional[str]) -> Optional[str]:
+    if referencias:
+        return referencias.split()[0][:LARGO_ID]
+    return in_reply_to or message_id
+
+
+def mensaje(buzon_id: int, carpeta: str, uidvalidity: int, uid: int, crudo: Any, entrante: bool) -> MailMensaje:
+    """A stored message out of what the server answered (imap-tools' MailMessage, or the raw bytes)."""
+    m = MailMessage.from_bytes(crudo) if isinstance(crudo, (bytes, bytearray)) else crudo
+    message_id = (_cabecera(m, "message-id") or "")[:LARGO_ID] or None
+    in_reply_to = (_cabecera(m, "in-reply-to") or "")[:LARGO_ID] or None
+    referencias = _cabecera(m, "references")
+    remitente = m.from_values
+    fecha = m.date.astimezone(UTC) if m.date_str and m.date and m.date.tzinfo else None
+    de = (m.from_ or "").strip().lower()[:320] or None
+    para, cc = _direcciones(m.to), _direcciones(m.cc)
+    fila = MailMensaje(
+        buzon_id=buzon_id,
+        carpeta=carpeta,
+        uidvalidity=uidvalidity,
+        uid=uid,
+        message_id=message_id,
+        in_reply_to=in_reply_to,
+        referencias=referencias,
+        hilo_id=_hilo(message_id, in_reply_to, referencias),
+        entrante=entrante,
+        de=de,
+        contraparte=(de if entrante else next(iter(para + cc), None)),
+        de_nombre=(remitente.name[:255] if remitente and remitente.name else None),
+        para=para,
+        cc=cc,
+        asunto=(m.subject or "")[:998] or None,
+        fecha=fecha,
+        texto=(m.text or "")[:LARGO_CUERPO] or None,
+        html=(m.html or "")[:LARGO_CUERPO] or None,
+        tiene_adjuntos=bool(m.attachments),
+    )
+    fila.adjuntos_leidos = [
+        MailAdjunto(
+            indice=i, nombre=(a.filename or "")[:255] or None, tipo=(a.content_type or "")[:255] or None, tamano=a.size
+        )
+        for i, a in enumerate(m.attachments)
+    ]
+    return fila
+
+
+def _estado(db: Session, buzon_id: int, carpeta: str) -> MailSyncEstado:
+    estado = db.query(MailSyncEstado).filter_by(buzon_id=buzon_id, carpeta=carpeta).one_or_none()
+    if estado is None:
+        estado = MailSyncEstado(buzon_id=buzon_id, carpeta=carpeta)
+        db.add(estado)
+        db.flush()
+    return estado
+
+
+def guardar(db: Session, filas: list[MailMensaje]) -> int:
+    """Store the messages not stored yet (same UID, or same Message-ID in that folder), all of one folder and
+    UIDVALIDITY. Returns how many. A message without Message-ID can only be told apart by its UID: after a UIDVALIDITY
+    change it is stored again (rare: servers renumber seldom and almost every mail carries a Message-ID)."""
+    if not filas:
+        return 0
+    base = filas[0]
+    mismos = db.query(MailMensaje).filter(MailMensaje.buzon_id == base.buzon_id, MailMensaje.carpeta == base.carpeta)
+    vistos_uid = {
+        u
+        for (u,) in mismos.filter(
+            MailMensaje.uidvalidity == base.uidvalidity, MailMensaje.uid.in_([f.uid for f in filas])
+        ).with_entities(MailMensaje.uid)
+    }
+    ids = [f.message_id for f in filas if f.message_id]
+    # Already stored under its Message-ID: {message_id: (row id, its uidvalidity)}.
+    vistos_id = (
+        {
+            m: (i, v)
+            for (i, m, v) in mismos.filter(MailMensaje.message_id.in_(ids)).with_entities(
+                MailMensaje.id, MailMensaje.message_id, MailMensaje.uidvalidity
+            )
+        }
+        if ids
+        else {}
+    )
+    nuevos = 0
+    for fila in filas:
+        if fila.uid in vistos_uid:
+            continue
+        if fila.message_id and fila.message_id in vistos_id:
+            fila_id, uidvalidity = vistos_id[fila.message_id]
+            if (
+                uidvalidity != fila.uidvalidity
+            ):  # the server renumbered the folder: follow it, so attachments still load
+                db.query(MailMensaje).filter(MailMensaje.id == fila_id).update(
+                    {MailMensaje.uidvalidity: fila.uidvalidity, MailMensaje.uid: fila.uid}
+                )
+                vistos_id[fila.message_id] = (fila_id, fila.uidvalidity)
+            continue
+        adjuntos = fila.adjuntos_leidos
+        try:
+            with db.begin_nested():  # one message that cannot be stored must not block its whole folder
+                db.add(fila)
+                db.flush()
+                for a in adjuntos:
+                    a.mensaje_id = fila.id
+                    db.add(a)
+                db.flush()
+        except Exception as e:  # noqa: BLE001 - skipped and logged by type; the folder keeps advancing
+            logger.warning("mail.sync: buzón %s uid %s no se guardó: %s", fila.buzon_id, fila.uid, type(e).__name__)
+            continue
+        if fila.message_id:
+            vistos_id[fila.message_id] = (fila.id, fila.uidvalidity)
+        nuevos += 1
+    return nuevos
+
+
+def _leer(
+    session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str, uidvalidity: int, uids: list
+) -> int:
+    leidos = conexion.traer(carpeta, uids) if uids else []
+    filas = [mensaje(buzon_id, carpeta, uidvalidity, uid, crudo, carpeta == INBOX) for uid, crudo in leidos]
+    with session_factory() as db:
+        nuevos = guardar(db, filas)
+        db.commit()
+    return nuevos
+
+
+def _backfill(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str) -> int:
+    """One night batch of the folder's history: the `LOTE_BACKFILL` UIDs right below the oldest one stored."""
+    with session_factory() as db:
+        estado = _estado(db, buzon_id, carpeta)
+        hasta, uidvalidity, terminado = estado.backfill_hasta_uid, estado.uidvalidity, estado.backfill_terminado
+    if terminado or not hasta or uidvalidity is None:
+        return 0
+    viejos = conexion.uids(carpeta, 1, hasta - 1) if hasta > 1 else []
+    lote = viejos[-LOTE_BACKFILL:][::-1]  # newest of the old first
+    nuevos = _leer(session_factory, conexion, buzon_id, carpeta, uidvalidity, lote)
+    with session_factory() as db:
+        estado = _estado(db, buzon_id, carpeta)
+        if lote:
+            estado.backfill_hasta_uid = min(lote)
+        estado.backfill_terminado = not lote or min(lote) == viejos[0]
+        db.commit()
+    return nuevos
+
+
+def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str) -> int:
+    uidvalidity = conexion.uidvalidity(carpeta)
+    with session_factory() as db:
+        estado = _estado(db, buzon_id, carpeta)
+        if estado.uidvalidity != uidvalidity:  # first run, or the server renumbered the folder
+            estado.uidvalidity, estado.ultimo_uid = uidvalidity, None
+            estado.backfill_hasta_uid, estado.backfill_terminado = None, False
+        ultimo = estado.ultimo_uid
+        db.commit()
+    todos = conexion.uids(carpeta, (ultimo or 0) + 1)
+    if ultimo is None:
+        pendientes = todos[-LOTE_NUEVOS:][::-1]  # first run: the newest, newest first; the rest is the backfill's
+    else:
+        pendientes = [u for u in todos if u > ultimo][:LOTE_NUEVOS]  # oldest first: a burst is never skipped
+    nuevos = _leer(session_factory, conexion, buzon_id, carpeta, uidvalidity, pendientes)
+    with session_factory() as db:
+        estado = _estado(db, buzon_id, carpeta)
+        if pendientes:
+            estado.ultimo_uid = max(pendientes)
+            if ultimo is None:
+                estado.backfill_hasta_uid = min(pendientes)
+                estado.backfill_terminado = min(pendientes) == (todos[0] if todos else None)
+        elif ultimo is None:
+            estado.backfill_terminado = True  # an empty folder has no history to read
+        estado.ultimo_sync, estado.ultimo_error = datetime.now(UTC), None
+        db.commit()
+    return nuevos
+
+
+def _anotar_error(session_factory: SessionFactory, buzon_id: int, carpeta: str, error: str) -> None:
+    try:
+        with session_factory() as db:
+            db.rollback()  # whatever the failed step left pending
+            _estado(db, buzon_id, carpeta).ultimo_error = error
+            db.commit()
+    except Exception as e:  # noqa: BLE001 - failing to note an error must not stop the other mailboxes
+        logger.warning("mail.sync: no se pudo anotar el error del buzón %s: %s", buzon_id, type(e).__name__)
+
+
+def _guardar_enviados(session_factory: SessionFactory, buzon_id: int, carpeta: str) -> None:
+    with session_factory() as db:
+        buzon = db.get(MailBuzon, buzon_id)
+        if buzon is not None and not buzon.carpeta_enviados:
+            buzon.carpeta_enviados = carpeta
+            db.commit()
+
+
+def sincronizar(
+    session_factory: SessionFactory,
+    *,
+    conectar: Callable[[str, int, str, str], ConexionImap] = conectar_imap,
+    should_stop: Callable[[], bool] = lambda: False,
+    backfill: bool = False,
+    barrido_completo: bool = False,
+) -> dict:
+    """One pass over every active mailbox; with `backfill` (night) each folder also reads one batch of its history.
+    Never raises for one mailbox: its error is kept on its folder state."""
+    with session_factory() as db:
+        inicio = db.scalar(select(func.max(MailMensaje.id))) or 0  # what this pass stores has a bigger id
+        buzones = [
+            (b.id, b.imap_host, b.imap_puerto, b.usuario, b.password_cifrada, b.carpeta_enviados)
+            for b in db.query(MailBuzon).filter(MailBuzon.activo.is_(True)).order_by(MailBuzon.id).all()
+        ]
+    cifrador = cifrador_mail()
+    detalle = {"buzones": 0, "nuevos": 0, "historial": 0, "errores": 0}
+    for buzon_id, host, puerto, usuario, token, enviados in buzones:
+        if should_stop():
+            break
+        password = ""
+        carpeta = INBOX
+        try:
+            password = cifrador.descifrar(token)
+            conexion = conectar(host, puerto, usuario, password)
+            try:
+                if not enviados:
+                    enviados = conexion.carpeta_enviados()
+                    if enviados:
+                        _guardar_enviados(session_factory, buzon_id, enviados)
+                for carpeta in [INBOX] + ([enviados] if enviados else []):
+                    detalle["nuevos"] += _carpeta(session_factory, conexion, buzon_id, carpeta)
+                    if backfill and not should_stop():
+                        detalle["historial"] += _backfill(session_factory, conexion, buzon_id, carpeta)
+            finally:
+                conexion.cerrar()
+            detalle["buzones"] += 1
+        except Exception as e:  # noqa: BLE001 - one mailbox failing must not stop the others
+            detalle["errores"] += 1
+            error = _sin_password(e, password)
+            logger.warning("mail.sync: buzón %s carpeta %s: %s", buzon_id, carpeta, type(e).__name__)
+            _anotar_error(session_factory, buzon_id, carpeta, error)
+    if not should_stop():
+        try:
+            with session_factory() as db:
+                if barrido_completo:
+                    detalle["vinculados"] = vinculos.vincular_pendientes(db)
+                else:
+                    nuevas = sorted(
+                        {
+                            c
+                            for (c,) in db.query(MailMensaje.contraparte).filter(
+                                MailMensaje.id > inicio, MailMensaje.contraparte.isnot(None)
+                            )
+                        }
+                    )
+                    detalle["vinculados"] = vinculos.vincular_pendientes(db, solo=nuevas) if nuevas else 0
+                db.commit()
+        except Exception as e:  # noqa: BLE001 - linking is retried next run
+            logger.warning("mail.sync: vinculación: %s", type(e).__name__)
+    return detalle

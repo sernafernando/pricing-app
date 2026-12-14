@@ -128,6 +128,18 @@ class TipoAccion(str, enum.Enum):
     ODOO_CUENTA_SINCRONIZADA = "odoo_cuenta_sincronizada"
     ODOO_CLAVE_EMITIDA = "odoo_clave_emitida"
     ODOO_ACCESO_REVOCADO = "odoo_acceso_revocado"
+    # Company mailboxes (mail-imap E1): entidad_id = the mailbox id; values never hold the password
+    MAIL_BUZON_CREADO = "mail_buzon_creado"
+    MAIL_BUZON_EDITADO = "mail_buzon_editado"
+    MAIL_BUZON_ASIGNADO = "mail_buzon_asignado"
+    # A user read a mail (mail-imap E3): entidad_id = the mail_mensajes id, values {"buzon_id": ...}
+    MAIL_LEIDO = "mail_leido"
+    # A user linked a mail by hand (mail-imap E4): entidad_id = the mail id, values {"cliente_cust_id"|"proveedor_id", "direccion"}
+    MAIL_VINCULADO = "mail_vinculado"
+    # A user sent a mail from Pricing (mail-imap E5): entidad_id = the mailbox id, values {"para", "asunto", "origen"}
+    MAIL_ENVIADO = "mail_enviado"
+    # A customer mail of Mi día closed "Listo" or reopened (mail-imap E6): entidad_id = the mail item id
+    MAIL_CIERRE = "mail_cierre"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -142,6 +154,8 @@ ENTIDAD_WHATSAPP_INTERNO = "whatsapp_interno"
 ENTIDAD_WHATSAPP_LINEA = "whatsapp_linea"
 ENTIDAD_USUARIO = "usuario"
 ENTIDAD_TN_PRODUCTO = "tn_producto"  # Tienda Nube's own product id, not ours
+ENTIDAD_MAIL_BUZON = "mail_buzon"
+ENTIDAD_MAIL_MENSAJE = "mail_mensaje"
 ENTIDAD_POR_TIPO = {
     TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
@@ -168,6 +182,13 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.ODOO_CLAVE_EMITIDA: ENTIDAD_USUARIO,
     TipoAccion.ODOO_ACCESO_REVOCADO: ENTIDAD_USUARIO,
     TipoAccion.TN_DESPUBLICAR: ENTIDAD_TN_PRODUCTO,
+    TipoAccion.MAIL_BUZON_CREADO: ENTIDAD_MAIL_BUZON,
+    TipoAccion.MAIL_BUZON_EDITADO: ENTIDAD_MAIL_BUZON,
+    TipoAccion.MAIL_BUZON_ASIGNADO: ENTIDAD_MAIL_BUZON,
+    TipoAccion.MAIL_LEIDO: ENTIDAD_MAIL_MENSAJE,
+    TipoAccion.MAIL_VINCULADO: ENTIDAD_MAIL_MENSAJE,
+    TipoAccion.MAIL_ENVIADO: ENTIDAD_MAIL_BUZON,
+    TipoAccion.MAIL_CIERRE: ENTIDAD_MAIL_MENSAJE,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

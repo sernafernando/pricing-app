@@ -33,7 +33,7 @@ COMP_ID = 1
 # them (or none) can be assigned a vendedor in Pricing. Not `vendedores_excluidos`: that list holds people too.
 VENDEDORES_GENERICOS = frozenset({10, 14, 22})
 TIPOS = ("telefono", "email")
-FUENTES = ("manual", "whatsapp")
+FUENTES = ("manual", "whatsapp", "mail")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 

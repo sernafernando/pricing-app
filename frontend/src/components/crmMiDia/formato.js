@@ -25,6 +25,9 @@ export const CIERRES = [
   { tipo: NO_CORRESPONDIA, tecla: '0', label: 'Listo (no requiere respuesta)' },
 ];
 export const esCierre = (tipo) => CIERRES.some((c) => c.tipo === tipo);
+/** The closes an item takes: both on a chat; only "Listo" on a customer's mail (owner 14/12); none on a call. */
+export const cierresDe = (item) =>
+  item.origen === 'whatsapp' ? CIERRES : item.origen === 'mail' ? CIERRES.filter((c) => c.tipo === NO_CORRESPONDIA) : [];
 
 /** Today's Buenos Aires day as `YYYY-MM-DD` (en-CA formats it that way). */
 export const hoy = (ahora = new Date()) =>
@@ -40,9 +43,9 @@ export const correr = (fecha, dias) => {
 export const hora = (iso) =>
   iso ? new Intl.DateTimeFormat('es-AR', { timeZone: BUSINESS_TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : '';
 
-/** A chat the customer wrote and nobody answered nor marked: it goes first and waits for a reply or the 0 key. */
+/** A chat or a customer's mail nobody answered nor marked: it goes first and waits for a reply (or, a chat, the 0 key). */
 export const sinResponder = (item) =>
-  item.origen === 'whatsapp' && item.requiere_respuesta && !item.respondida && !esCierre(item.tipo);
+  (item.origen === 'whatsapp' || item.origen === 'mail') && item.requiere_respuesta && !item.respondida && !esCierre(item.tipo);
 
 /** The unanswered chats first; the rest keeps the API order (calls oldest first, then conversations). */
 export const ordenar = (items) => [...items.filter(sinResponder), ...items.filter((i) => !sinResponder(i))];
