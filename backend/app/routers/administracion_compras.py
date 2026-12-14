@@ -5059,19 +5059,21 @@ def sync_ocs_pedido(
     pedido_id: int,
     body: SyncOcRequest | None = None,
     db: Session = Depends(get_db),
-    _user: Usuario = Depends(require_permiso("administracion.gestionar_ordenes_compra")),
+    user: Usuario = Depends(require_permiso("administracion.gestionar_ordenes_compra")),
 ) -> SyncOcResponse:
-    """Pull linked OC header/detail from gbp-parser into tb_purchase_order_*.
+    """Pull linked OC header/detail from gbp-parser into tb_purchase_order_*, in any pedido state.
 
     Body optional: omit to sync every linked OC; pass a triple to sync one.
-    Does not amend recepciones (append-only). Requires gestionar_ordenes_compra.
-    Blocked with 409 when pedido.estado is con_faltantes or controlado.
+    Never changes the pedido state nor its recepciones (append-only): lines deleted in GBP leave the OC unless they
+    have receipts (then they keep what was received), quantities never drop below what was received. Returns the
+    changed lines per OC and audits them in compras_eventos. Requires gestionar_ordenes_compra.
     """
     payload = body or SyncOcRequest()
     try:
         synced = oc_mirror_sync_service.sync_ocs_for_pedido(
             db,
             pedido_id=pedido_id,
+            usuario=user,
             oc_comp_id=payload.oc_comp_id,
             oc_bra_id=payload.oc_bra_id,
             oc_poh_id=payload.oc_poh_id,

@@ -1,12 +1,19 @@
-"""On-demand OC sync into tb_purchase_order_* via gbp-parser (braID+pohID).
+"""On-demand OC sync into tb_purchase_order_* via gbp-parser (braID+pohID): the "Actualizar OC" button.
 
-Does not touch recepciones (append-only). Fields cover detalle/saldos reads.
+Works in every pedido state (controlado included) and never changes the pedido state or its control/receipt rows
+(ingresos and arribos are append-only). Owner rules (Compras, 14/12):
+- a line deleted in GBP without receipts leaves the OC; with receipts it stays with exactly what was received and
+  closed (processed), so nothing is pending on it;
+- a quantity lowered in GBP is taken, but never below what was received (``oc_recibido``, shared with the cron);
+- lines added in GBP are added, the other fetched fields follow GBP;
+- every change is returned as a summary and audited in ``compras_eventos``.
 """
 
 from __future__ import annotations
 
 import logging
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
@@ -15,18 +22,19 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.models.compra_evento import CompraEvento
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import triples_for_pedido
 from app.models.purchase_order_detail import PurchaseOrderDetail
 from app.models.purchase_order_header import PurchaseOrderHeader
+from app.models.usuario import Usuario
+from app.services.oc_recibido import cantidad_con_piso, ingresos_por_pod, recibido
 
 logger = logging.getLogger(__name__)
 
-# After depósito control started/finished, refreshing the OC mirror would drift
-# saldos vs locked ingresos (controlado is terminal; con_faltantes still has counts).
-ESTADOS_SYNC_OC_BLOQUEADOS: frozenset[str] = frozenset({"controlado", "con_faltantes"})
+EVENTO_OC_ACTUALIZADA = "oc_actualizada_desde_gbp"
 
 # Minimal columns for link validation + detalle/saldos (pod_qty / confirmed / item / stor).
 _HEADER_PLAIN = {
@@ -149,43 +157,95 @@ def _pod_ids_with_local_activity(db: Session, *, pk: dict[str, Any], pod_ids: li
     return sorted(found)
 
 
-def _prune_stale_pods(
+def _fmt(value: Any) -> Any:
+    """JSON-safe, comparable form of a mirror value (numbers without trailing zeros)."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    try:
+        return format(Decimal(str(value)).normalize(), "f")
+    except (InvalidOperation, ValueError):
+        return str(value)
+
+
+def _cambio(accion: str, pod_id: int, item_id: Any, antes: dict[str, Any], despues: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "accion": accion,
+        "pod_id": int(pod_id),
+        "item_id": int(item_id) if item_id is not None else None,
+        "antes": antes,
+        "despues": despues,
+    }
+
+
+def _resolve_stale_pods(
     db: Session,
     *,
     pk: dict[str, Any],
     seen_pod_ids: set[int],
+    ingresos: dict[tuple[int, int, int, int], Decimal],
     detail_counts: dict[str, int],
+    cambios: list[dict[str, Any]],
 ) -> tuple[list[int], list[int]]:
-    """Delete mirror detail rows whose pod_id GBP no longer returns.
+    """Lines GBP no longer returns: removed when nothing was received, kept at the received quantity otherwise.
 
-    GBP item swaps often retire the old pod_id and insert a new one; upsert
-    alone would leave the stale item visible in the mirror forever.
+    A kept line is marked processed so no pending view counts it again; its receipts stay linked by pod_id.
     """
-    stale_q = db.query(PurchaseOrderDetail).filter_by(**pk).filter(PurchaseOrderDetail.pod_id.notin_(seen_pod_ids))
-    stale_ids = sorted(int(row.pod_id) for row in stale_q.with_entities(PurchaseOrderDetail.pod_id).all())
-    if not stale_ids:
+    stale = (
+        db.query(PurchaseOrderDetail)
+        .filter_by(**pk)
+        .filter(PurchaseOrderDetail.pod_id.notin_(seen_pod_ids))
+        .order_by(PurchaseOrderDetail.pod_id)
+        .all()
+    )
+    removed: list[PurchaseOrderDetail] = []
+    for row in stale:
+        key = (pk["comp_id"], pk["bra_id"], pk["poh_id"], int(row.pod_id))
+        recibido_linea = recibido(row.pod_confirmedqty, ingresos.get(key, Decimal("0")))
+        if recibido_linea <= 0:
+            removed.append(row)
+            continue
+        antes_qty = _fmt(row.pod_qty)
+        if antes_qty != _fmt(recibido_linea) or row.pod_isprocessed is not True:
+            row.pod_qty = recibido_linea
+            row.pod_isprocessed = True
+            cambios.append(
+                _cambio(
+                    "ajustada_a_recibido",
+                    row.pod_id,
+                    row.item_id,
+                    {"pod_qty": antes_qty},
+                    {"pod_qty": _fmt(recibido_linea)},
+                )
+            )
+    if not removed:
+        db.flush()
         return [], []
-    with_activity = _pod_ids_with_local_activity(db, pk=pk, pod_ids=stale_ids)
+    removed_ids = [int(row.pod_id) for row in removed]
+    with_activity = _pod_ids_with_local_activity(db, pk=pk, pod_ids=removed_ids)
     if with_activity:
         logger.warning(
-            "oc_mirror_sync: pruned pod_ids with local arribos/ingresos for OC (%s,%s,%s): %s",
+            "oc_mirror_sync: removed pod_ids with local arribos (no receipts) for OC (%s,%s,%s): %s",
             pk["comp_id"],
             pk["bra_id"],
             pk["poh_id"],
             with_activity,
         )
-    deleted = stale_q.delete(synchronize_session=False)
+    for row in removed:
+        cambios.append(_cambio("quitada", row.pod_id, row.item_id, {"pod_qty": _fmt(row.pod_qty)}, {}))
+        db.delete(row)
     db.flush()
     logger.info(
-        "oc_mirror_sync: pruned %s stale pod_ids for OC (%s,%s,%s): %s",
-        deleted,
+        "oc_mirror_sync: removed %s pod_ids deleted in GBP for OC (%s,%s,%s): %s",
+        len(removed_ids),
         pk["comp_id"],
         pk["bra_id"],
         pk["poh_id"],
-        stale_ids,
+        removed_ids,
     )
-    detail_counts["deleted"] = int(deleted or 0)
-    return stale_ids, with_activity
+    detail_counts["deleted"] = len(removed_ids)
+    return removed_ids, with_activity
 
 
 def sync_oc_triple(
@@ -244,6 +304,8 @@ def sync_oc_triple(
         header_counts[key] = header_counts.get(key, 0) + 1
 
     detail_counts = {"created": 0, "updated": 0, "deleted": 0, "error": 0}
+    cambios: list[dict[str, Any]] = []
+    ingresos = ingresos_por_pod(db, [(oc_comp_id, oc_bra_id, oc_poh_id)])
     seen_pod_ids: set[int] = set()
     for record in details:
         pod_id = record.get("pod_id")
@@ -254,6 +316,41 @@ def sync_oc_triple(
         seen_pod_ids.add(pod_id_int)
         detail_pk = {**pk, "pod_id": pod_id_int}
         datos = _map_record(record, pk=detail_pk, plain=_DETAIL_PLAIN, dts=_DETAIL_DT, bools=_DETAIL_BOOL)
+        datos["pod_qty"] = cantidad_con_piso(
+            datos.get("pod_qty"),
+            datos.get("pod_confirmedqty"),
+            ingresos.get((int(oc_comp_id), int(oc_bra_id), int(oc_poh_id), pod_id_int), Decimal("0")),
+        )
+        existente = db.query(PurchaseOrderDetail).filter_by(**detail_pk).first()
+        if existente is None:
+            cambios.append(
+                _cambio("agregada", pod_id_int, datos.get("item_id"), {}, {"pod_qty": _fmt(datos["pod_qty"])})
+            )
+        else:
+            antes = {k: _fmt(getattr(existente, k)) for k in datos if k not in detail_pk}
+            despues = {k: _fmt(v) for k, v in datos.items() if k not in detail_pk}
+            changed = [k for k in despues if antes[k] != despues[k]]
+            if "pod_qty" in changed and Decimal(despues["pod_qty"] or 0) < Decimal(antes["pod_qty"] or 0):
+                changed.remove("pod_qty")
+                cambios.append(
+                    _cambio(
+                        "cantidad_bajada",
+                        pod_id_int,
+                        datos.get("item_id"),
+                        {"pod_qty": antes["pod_qty"]},
+                        {"pod_qty": despues["pod_qty"]},
+                    )
+                )
+            if changed:
+                cambios.append(
+                    _cambio(
+                        "actualizada",
+                        pod_id_int,
+                        datos.get("item_id"),
+                        {k: antes[k] for k in changed},
+                        {k: despues[k] for k in changed},
+                    )
+                )
         key = _upsert(db, model=PurchaseOrderDetail, filters=detail_pk, datos=datos)
         detail_counts[key] = detail_counts.get(key, 0) + 1
 
@@ -262,8 +359,8 @@ def sync_oc_triple(
     prune_skipped = not seen_pod_ids
     if prune_skipped:
         # Header found but no usable detail lines (empty payload, or lines
-        # without pod_id). Pruning here would wipe the whole OC detail, so
-        # keep the mirror as is and flag it for the UI.
+        # without pod_id). Resolving stale lines here would wipe the whole OC
+        # detail, so keep the mirror as is and flag it for the UI.
         logger.warning(
             "oc_mirror_sync: GBP returned 0 detail lines with pod_id for OC (%s,%s,%s) (raw lines=%s); skipping prune",
             oc_comp_id,
@@ -272,8 +369,8 @@ def sync_oc_triple(
             len(details),
         )
     else:
-        deleted_pod_ids, with_activity = _prune_stale_pods(
-            db, pk=pk, seen_pod_ids=seen_pod_ids, detail_counts=detail_counts
+        deleted_pod_ids, with_activity = _resolve_stale_pods(
+            db, pk=pk, seen_pod_ids=seen_pod_ids, ingresos=ingresos, detail_counts=detail_counts, cambios=cambios
         )
 
     return {
@@ -286,6 +383,7 @@ def sync_oc_triple(
         "deleted_pod_ids": deleted_pod_ids,
         "deleted_pod_ids_with_local_activity": with_activity,
         "prune_skipped": prune_skipped,
+        "cambios": cambios,
     }
 
 
@@ -293,28 +391,20 @@ def sync_ocs_for_pedido(
     db: Session,
     *,
     pedido_id: int,
+    usuario: Usuario,
     oc_comp_id: int | None = None,
     oc_bra_id: int | None = None,
     oc_poh_id: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Sync all linked OCs for a pedido, or one triple if provided.
+    """Sync all linked OCs for a pedido, or one triple if provided, in any pedido state.
 
-    Blocked when the pedido is already under depósito control (`con_faltantes`
-    or terminal `controlado`): mirror refresh would desync live saldos from
-    append-only ingresos. `recibido` (arrival only) remains allowed.
+    The pedido state and its control/receipt rows are never touched (see the module docstring for the line rules).
+    Each OC whose lines changed leaves one ``compras_eventos`` row with who, the OC and every changed line with its
+    before and after values.
     """
     pedido = db.get(PedidoCompra, pedido_id)
     if pedido is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pedido no encontrado")
-
-    if pedido.estado in ESTADOS_SYNC_OC_BLOQUEADOS:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"No se puede actualizar la OC: el pedido ya tiene control de depósito "
-                f"(estado='{pedido.estado}'). Revertí el control desde Depósito primero."
-            ),
-        )
 
     triples = triples_for_pedido(db, pedido)
     if not triples:
@@ -337,4 +427,25 @@ def sync_ocs_for_pedido(
             )
         triples = [target]
 
-    return [sync_oc_triple(db, oc_comp_id=c, oc_bra_id=b, oc_poh_id=p) for c, b, p in triples]
+    results = [sync_oc_triple(db, oc_comp_id=c, oc_bra_id=b, oc_poh_id=p) for c, b, p in triples]
+    for result in results:
+        if not result["cambios"]:
+            continue
+        db.add(
+            CompraEvento(
+                entidad_tipo=CompraEvento.ENTIDAD_TIPO_PEDIDO,
+                entidad_id=pedido.id,
+                tipo=EVENTO_OC_ACTUALIZADA,
+                usuario_id=usuario.id,
+                payload={
+                    "oc": {
+                        "comp_id": result["oc_comp_id"],
+                        "bra_id": result["oc_bra_id"],
+                        "poh_id": result["oc_poh_id"],
+                    },
+                    "cambios": result["cambios"],
+                },
+            )
+        )
+    db.flush()
+    return results

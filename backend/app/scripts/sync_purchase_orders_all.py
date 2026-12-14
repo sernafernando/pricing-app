@@ -30,11 +30,13 @@ if __name__ == "__main__":
 import argparse
 import httpx
 from datetime import datetime, timedelta, date
+from decimal import Decimal
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, text
 from app.core.database import SessionLocal, get_background_db
 from app.models.purchase_order_header import PurchaseOrderHeader
 from app.models.purchase_order_detail import PurchaseOrderDetail
+from app.services.oc_recibido import cantidad_con_piso, ingresos_por_pod
 
 # URL del endpoint gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -320,6 +322,16 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
         actualizados = 0
         errores = 0
         errores_por_tipo: dict[str, int] = {}
+        # Owner rule (Compras, 14/12): a quantity lowered in GBP never drops below what was already received, same
+        # floor as "Actualizar OC" (one shared helper), so the depósito balance never goes negative.
+        ingresos = ingresos_por_pod(
+            db,
+            {
+                (int(r["comp_id"]), int(r["bra_id"]), int(r["poh_id"]))
+                for r in data
+                if r.get("comp_id") and r.get("bra_id") and r.get("poh_id")
+            },
+        )
 
         for record in data:
             try:
@@ -357,7 +369,11 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                     "item_id": record.get("item_id"),
                     "curr_id": record.get("curr_id"),
                     "cont_id": record.get("cont_id"),
-                    "pod_qty": record.get("pod_qty"),
+                    "pod_qty": cantidad_con_piso(
+                        record.get("pod_qty"),
+                        record.get("pod_confirmedQTY"),
+                        ingresos.get((int(comp_id), int(bra_id), int(poh_id), int(pod_id)), Decimal("0")),
+                    ),
                     "pod_price": record.get("pod_price"),
                     "tax_id": record.get("tax_id"),
                     "pod_isprocessed": parse_bool(record.get("pod_isProcessed")),

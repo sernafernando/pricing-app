@@ -1453,7 +1453,7 @@ function PedidoAccordion({ pedido, onRefreshList, onCopyOutcome, defaultOpen = f
               className={styles.btnSecondary}
               onClick={handleRevertirControl}
               disabled={undoing}
-              title={`Vuelve el pedido a ${arriboVocab(Boolean(pedido.requiere_envio)).estadoCerrado.toLowerCase()} y borra las tandas de control (habilita Actualizar OC)`}
+              title={`Vuelve el pedido a ${arriboVocab(Boolean(pedido.requiere_envio)).estadoCerrado.toLowerCase()} y borra las tandas de control`}
               aria-label={`Revertir control del pedido #${pedido.numero}`}
             >
               {undoing ? <Loader2 size={12} className={styles.spin} /> : <Undo2 size={12} aria-hidden="true" />}

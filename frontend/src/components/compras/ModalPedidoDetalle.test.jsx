@@ -418,9 +418,41 @@ describe('ModalPedidoDetalle — Actualizar OC banner', () => {
       }),
     ]);
     expect(
-      await screen.findByText(/OC #100: se quitaron líneas que ya tenían arribos\/ingresos cargados \(pod_id: 10, 11\)/),
+      await screen.findByText(/OC #100: se quitaron líneas borradas en GBP que tenían arribos cargados sin ingresos \(pod_id: 10, 11\)/),
     ).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('summarizes what the refresh changed per OC', async () => {
+    await clickSync([
+      syncRow(100, {
+        cambios: [
+          { accion: 'quitada', pod_id: 1, item_id: 10, antes: { pod_qty: '3' }, despues: {} },
+          { accion: 'ajustada_a_recibido', pod_id: 2, item_id: 20, antes: { pod_qty: '6' }, despues: { pod_qty: '2' } },
+          { accion: 'cantidad_bajada', pod_id: 3, item_id: 30, antes: { pod_qty: '10' }, despues: { pod_qty: '6' } },
+          { accion: 'cantidad_bajada', pod_id: 4, item_id: 40, antes: { pod_qty: '9' }, despues: { pod_qty: '5' } },
+          { accion: 'agregada', pod_id: 5, item_id: 50, antes: {}, despues: { pod_qty: '7' } },
+        ],
+      }),
+      syncRow(200, { cambios: [] }),
+    ]);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'OC #100: 1 línea quitada, 1 línea ajustada a lo recibido, 2 cantidades bajadas, 1 línea agregada. OC #200: sin cambios.',
+    );
+  });
+
+  it('reports a refresh that changed nothing', async () => {
+    await clickSync([syncRow(100, { cambios: [] })]);
+    expect(await screen.findByRole('status')).toHaveTextContent('OC #100: sin cambios.');
+  });
+
+  it.each(['controlado', 'con_faltantes'])('keeps Actualizar OC enabled when the pedido is %s', async (estado) => {
+    api.post.mockResolvedValueOnce({ data: { synced: [syncRow(100, { cambios: [] })] } });
+    await renderDetalleWithOc({ ...PEDIDO_OC, estado });
+    const button = await screen.findByRole('button', { name: /Actualizar OC/ });
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(await screen.findByRole('status')).toHaveTextContent('OC #100: sin cambios.');
   });
 
   it('shows success for an older response without the new fields', async () => {

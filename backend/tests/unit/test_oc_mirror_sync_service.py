@@ -70,7 +70,7 @@ def test_sync_requires_linked_oc(db, empresa, proveedor, active_user) -> None:
     db.add(pedido)
     db.flush()
     with pytest.raises(HTTPException) as exc:
-        oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
+        oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     assert exc.value.status_code == 409
 
 
@@ -106,7 +106,7 @@ def test_sync_upserts_header_and_detail(db, empresa, proveedor, active_user) -> 
         return [detail_row]
 
     with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fake_fetch):
-        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
+        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     db.flush()
     header_calls = [p for p in seen_params if p.get("strScriptLabel") == "scriptPurchaseOrderHeader"]
     assert header_calls and header_calls[0]["pohID"] == 499
@@ -122,21 +122,8 @@ def test_sync_404_when_gbp_header_missing(db, empresa, proveedor, active_user) -
     _pedido(db, empresa, proveedor, active_user)
     with patch.object(oc_mirror_sync_service, "_fetch_gbp", return_value=[]):
         with pytest.raises(HTTPException) as exc:
-            oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=1)
+            oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=1, usuario=active_user)
     assert exc.value.status_code == 404
-
-
-@pytest.mark.parametrize("estado", ["controlado", "con_faltantes"])
-def test_sync_blocked_after_deposito_control(db, empresa, proveedor, active_user, estado: str) -> None:
-    pedido = _pedido(db, empresa, proveedor, active_user)
-    pedido.estado = estado
-    db.flush()
-    with patch.object(oc_mirror_sync_service, "_fetch_gbp") as fetch:
-        with pytest.raises(HTTPException) as exc:
-            oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
-    assert exc.value.status_code == 409
-    assert "control de depósito" in str(exc.value.detail)
-    fetch.assert_not_called()
 
 
 def test_sync_allowed_when_recibido_pending_control(db, empresa, proveedor, active_user) -> None:
@@ -168,7 +155,7 @@ def test_sync_allowed_when_recibido_pending_control(db, empresa, proveedor, acti
         return [detail_row]
 
     with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fake_fetch):
-        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
+        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     assert len(synced) == 1
 
 
@@ -213,7 +200,7 @@ def test_sync_header_pohid_exclusive_floor_finds_target(db, empresa, proveedor, 
         ]
 
     with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fake_fetch):
-        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
+        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     assert synced[0]["oc_poh_id"] == 503
     assert db.query(PurchaseOrderHeader).filter_by(comp_id=1, bra_id=45, poh_id=503).one()
     assert db.query(PurchaseOrderHeader).filter_by(poh_id=504).count() == 0
@@ -261,7 +248,7 @@ def test_sync_updates_item_id_on_same_pod(db, empresa, proveedor, active_user) -
         return [detail_row]
 
     with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fake_fetch):
-        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
+        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     db.flush()
     assert synced[0]["detail"]["updated"] == 1
     detail = db.query(PurchaseOrderDetail).filter_by(comp_id=1, bra_id=45, poh_id=500, pod_id=7).one()
@@ -310,7 +297,7 @@ def test_sync_deletes_stale_pods_when_gbp_replaces_item_line(db, empresa, provee
         return [new_line]
 
     with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fake_fetch):
-        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
+        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     db.flush()
     assert synced[0]["detail"]["created"] == 1
     assert synced[0]["detail"]["deleted"] == 1
@@ -364,7 +351,7 @@ def test_sync_keeps_detail_when_gbp_returns_no_detail_lines(db, empresa, proveed
 
     with caplog.at_level("WARNING", logger=oc_mirror_sync_service.logger.name):
         with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fetch_with_details([])):
-            synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
+            synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     db.flush()
 
     assert synced[0]["detail"]["deleted"] == 0
@@ -409,17 +396,18 @@ def test_sync_prune_reports_deleted_pods_and_warns_on_local_activity(
 
     with caplog.at_level("WARNING", logger=oc_mirror_sync_service.logger.name):
         with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fetch_with_details([keep])):
-            synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
+            synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     db.flush()
 
-    assert synced[0]["detail"]["deleted"] == 3
-    assert synced[0]["deleted_pod_ids"] == [10, 11, 12]
-    assert synced[0]["deleted_pod_ids_with_local_activity"] == [10, 11]
+    # pod 11 has receipts (S3): it stays, so only 10 (arribo only) and 12 go.
+    assert synced[0]["detail"]["deleted"] == 2
+    assert synced[0]["deleted_pod_ids"] == [10, 12]
+    assert synced[0]["deleted_pod_ids_with_local_activity"] == [10]
     assert synced[0]["prune_skipped"] is False
     # Endpoint response model must accept the enriched result.
-    assert SyncOcTripleResult.model_validate(synced[0]).deleted_pod_ids == [10, 11, 12]
+    assert SyncOcTripleResult.model_validate(synced[0]).deleted_pod_ids == [10, 12]
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert any("[10, 11]" in m for m in warnings)
+    assert any("[10]" in m for m in warnings)
 
 
 def test_sync_missing_processed_flag_keeps_stored_value(db, empresa, proveedor, active_user) -> None:
@@ -429,7 +417,7 @@ def test_sync_missing_processed_flag_keeps_stored_value(db, empresa, proveedor, 
     line = {"comp_id": 1, "bra_id": 45, "poh_id": 500, "pod_id": 7, "item_id": 100, "pod_qty": 5}
 
     with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fetch_with_details([line])):
-        oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
+        oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     db.flush()
 
     detail = db.query(PurchaseOrderDetail).filter_by(comp_id=1, bra_id=45, poh_id=500, pod_id=7).one()
@@ -443,7 +431,7 @@ def test_sync_skips_prune_when_gbp_lines_lack_pod_id(db, empresa, proveedor, act
     line = {"comp_id": 1, "bra_id": 45, "poh_id": 500, "item_id": 100, "pod_qty": 5}
 
     with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fetch_with_details([line])):
-        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id)
+        synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     db.flush()
 
     assert synced[0]["detail_lines"] == 1

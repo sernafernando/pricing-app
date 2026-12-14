@@ -8,7 +8,7 @@ Slice 2 schemas will be added here when OC-S2.3 is implemented.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import List
+from typing import Any, List, Optional
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -95,6 +95,17 @@ class SyncOcRequest(BaseModel):
     oc_poh_id: int | None = None
 
 
+class SyncOcCambio(BaseModel):
+    """One line change of an "Actualizar OC" run: agregada, quitada, ajustada_a_recibido, cantidad_bajada or
+    actualizada (other fields), with the changed fields before and after."""
+
+    accion: str
+    pod_id: int
+    item_id: Optional[int] = None
+    antes: dict[str, Any] = {}
+    despues: dict[str, Any] = {}
+
+
 class SyncOcTripleResult(BaseModel):
     oc_comp_id: int
     oc_bra_id: int
@@ -108,6 +119,7 @@ class SyncOcTripleResult(BaseModel):
     deleted_pod_ids_with_local_activity: List[int] = []
     # True when GBP gave no detail line with a pod_id, so stale lines were kept.
     prune_skipped: bool = False
+    cambios: List[SyncOcCambio] = []
 
 
 class SyncOcResponse(BaseModel):

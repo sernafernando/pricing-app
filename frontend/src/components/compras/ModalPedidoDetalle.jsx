@@ -137,6 +137,24 @@ const linkedFacturas = (pedido) => {
 };
 
 /** Group detalle lines into stacked OC blocks (one table per oc_poh_id). */
+// "Actualizar OC" summary: one sentence per OC with the line changes the backend returned.
+const RESUMEN_ACCIONES = [
+  ['quitada', 'línea quitada', 'líneas quitadas'],
+  ['ajustada_a_recibido', 'línea ajustada a lo recibido', 'líneas ajustadas a lo recibido'],
+  ['cantidad_bajada', 'cantidad bajada', 'cantidades bajadas'],
+  ['agregada', 'línea agregada', 'líneas agregadas'],
+  ['actualizada', 'línea con datos actualizados', 'líneas con datos actualizados'],
+];
+
+const resumenCambiosOc = (row) => {
+  const cambios = row?.cambios || [];
+  const partes = RESUMEN_ACCIONES.map(([accion, singular, plural]) => {
+    const n = cambios.filter((c) => c?.accion === accion).length;
+    return n > 0 ? `${n} ${n === 1 ? singular : plural}` : null;
+  }).filter(Boolean);
+  return `OC #${row?.oc_poh_id}: ${partes.length > 0 ? partes.join(', ') : 'sin cambios'}.`;
+};
+
 const ocDetalleBlocks = (ocDetalle) => {
   const lines = Array.isArray(ocDetalle?.lines) ? ocDetalle.lines : [];
   if (lines.length === 0) return [];
@@ -365,7 +383,6 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
 
   const handleSyncOC = useCallback(async () => {
     if (!pedido?.id) return;
-    if (pedido.estado === 'controlado' || pedido.estado === 'con_faltantes') return;
     setSyncingOC(true);
     setErrorOC(null);
     setSuccessOC(null);
@@ -390,12 +407,15 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
         const orphanedPods = row?.deleted_pod_ids_with_local_activity || [];
         if (orphanedPods.length > 0) {
           warnings.push(
-            `${oc}: se quitaron líneas que ya tenían arribos/ingresos cargados (pod_id: ${orphanedPods.join(', ')}). Revisá el progreso de esas líneas en Depósito.`
+            `${oc}: se quitaron líneas borradas en GBP que tenían arribos cargados sin ingresos (pod_id: ${orphanedPods.join(', ')}). Revisá el progreso de esas líneas en Depósito.`
           );
         }
       });
+      const hasSummary = synced.length > 0 && synced.every((row) => Array.isArray(row?.cambios));
       if (warnings.length > 0) {
         setErrorOC(warnings.join(' '));
+      } else if (hasSummary) {
+        setSuccessOC(synced.map(resumenCambiosOc).join(' '));
       } else {
         setSuccessOC(
           lineChanges > 0
@@ -412,7 +432,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
     } finally {
       setSyncingOC(false);
     }
-  }, [syncOcs, pedido?.id, pedido?.estado, fetchDetalle]);
+  }, [syncOcs, pedido?.id, fetchDetalle]);
 
   // Feature D — al corregir se crea un clon. Cierra este modal y propaga el
   // ID del clon al padre para que abra el modal del clon (flujo fluido).
@@ -579,13 +599,10 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
   const facturasErp = linkedFacturas(pedido);
   const ocBlocks = ocDetalleBlocks(ocDetalle);
   const canVincularOc = Boolean(pedido && canGestionar && pedido.tipo !== 'servicio');
-  // Mirror sync is blocked once depósito control started/finished — ingresos would
-  // drift vs live OC qty. `recibido` (arrival only) stays allowed.
-  const syncOcBloqueado =
-    pedido?.estado === 'controlado' || pedido?.estado === 'con_faltantes';
-  const syncOcTitle = syncOcBloqueado
-    ? 'No se puede actualizar la OC: el pedido ya tiene control de depósito. Revertí el control desde Depósito primero.'
-    : 'Actualizar líneas/saldos desde el ERP (incluye procesado en GBP; no corrige recepciones locales)';
+  // Works in every state (controlado included): the backend never drops a line
+  // below what was received and never touches the control/receipts.
+  const syncOcTitle =
+    'Actualizar líneas/saldos desde el ERP: quita líneas borradas en GBP (las que tienen ingresos quedan en lo recibido), agrega las nuevas y nunca baja una cantidad por debajo de lo recibido';
 
   return (
     <div className={styles.modalOverlay}>
@@ -1221,7 +1238,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
                         type="button"
                         className={styles.btnGhost}
                         onClick={handleSyncOC}
-                        disabled={syncingOC || desvinculandoOC || syncOcBloqueado}
+                        disabled={syncingOC || desvinculandoOC}
                         title={syncOcTitle}
                       >
                         {syncingOC ? (
