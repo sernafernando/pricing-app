@@ -189,7 +189,7 @@ export default defineConfig({
     },
     // esbuild, not the slower minifier this used until 2026-12: on the deploy server that one ran
     // as a pool of worker threads capped at 2 to avoid an OOM kill (2026-11-22), and it was most of
-    // the build time. console.* and debugger are still stripped, by `dropConsoleInBuild` below.
+    // the build time. console.* and debugger are still stripped, by the `dropConsoleInBuild()` plugin at the top of `plugins`.
     minify: 'esbuild',
   }
 })
