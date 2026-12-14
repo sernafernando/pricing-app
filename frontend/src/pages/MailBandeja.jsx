@@ -166,15 +166,15 @@ export default function MailBandeja() {
           >
             Sin vincular
           </button>
+          <button
+            type="button"
+            className={`${styles.segmento} ${borradores ? styles.segmentoActivo : ''}`}
+            onClick={verBorradores}
+          >
+            Borradores
+          </button>
           {puedeEscribir && (
             <>
-              <button
-                type="button"
-                className={`${styles.segmento} ${borradores ? styles.segmentoActivo : ''}`}
-                onClick={verBorradores}
-              >
-                Borradores
-              </button>
               <button
                 type="button"
                 className={styles.boton}
@@ -208,6 +208,7 @@ export default function MailBandeja() {
           key={JSON.stringify(redactando)}
           buzones={buzones}
           inicial={redactando}
+          puedeEnviar={puedeEscribir}
           onCerrar={() => setRedactando(null)}
           onEnviado={(data) => {
             setBorradores(null);

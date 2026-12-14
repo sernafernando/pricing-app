@@ -24,13 +24,17 @@ export default function VincularMail({ mensaje, onVinculado }) {
       setOpciones([]);
       return undefined;
     }
+    let vigente = true; // a slow answer for an older search must not overwrite a newer one
     const t = setTimeout(() => {
       api
         .get(tipo.url, { params: { q: q.trim() } })
-        .then(({ data }) => setOpciones(data))
-        .catch(() => setOpciones([]));
+        .then(({ data }) => vigente && setOpciones(data))
+        .catch(() => vigente && setOpciones([]));
     }, 250);
-    return () => clearTimeout(t);
+    return () => {
+      vigente = false;
+      clearTimeout(t);
+    };
   }, [tipo, q]);
 
   if (tipos.length === 0 || !mensaje.contraparte) return null;

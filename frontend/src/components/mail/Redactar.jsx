@@ -12,7 +12,7 @@ const lista = (texto) =>
 
 // CRM → Mail: write a new mail, a reply (`inicial` prefilled) or one of my drafts (`inicial.borrador_id`).
 // Sending needs mail.escribir; the parent shows this only then. Saving a draft only needs mail.ver.
-export default function Redactar({ buzones, inicial, onCerrar, onEnviado }) {
+export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeEnviar = true }) {
   const [buzonId, setBuzonId] = useState(inicial.buzon_id ?? buzones[0]?.id ?? '');
   const [para, setPara] = useState((inicial.para || []).join(', '));
   const [cc, setCc] = useState((inicial.cc || []).join(', '));
@@ -139,9 +139,11 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado }) {
         </div>
       )}
       <div className={styles.acciones}>
-        <button type="button" className={styles.botonPrimario} disabled={ocupado} onClick={enviar}>
-          <Send size={14} /> Enviar
-        </button>
+        {puedeEnviar && (
+          <button type="button" className={styles.botonPrimario} disabled={ocupado} onClick={enviar}>
+            <Send size={14} /> Enviar
+          </button>
+        )}
         <button type="button" className={styles.boton} disabled={ocupado} onClick={guardar}>
           <Save size={14} /> Guardar borrador
         </button>

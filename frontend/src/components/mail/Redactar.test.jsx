@@ -80,6 +80,12 @@ describe('Redactar', () => {
     expect(await screen.findByText(/Marcado como Contactado por mail/)).toBeInTheDocument();
   });
 
+  it('without the send permission it only saves drafts', () => {
+    render(<Redactar buzones={BUZONES} inicial={{ buzon_id: 1 }} onCerrar={vi.fn()} onEnviado={vi.fn()} puedeEnviar={false} />);
+    expect(screen.queryByRole('button', { name: /Enviar/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Guardar borrador/ })).toBeInTheDocument();
+  });
+
   it('shows the API error', async () => {
     api.post.mockRejectedValue({ response: { data: { error: { message: 'El servidor de mail no aceptó el envío: 550' } } } });
     render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);

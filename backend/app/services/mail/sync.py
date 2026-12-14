@@ -60,7 +60,11 @@ class _ImapTools:
 
     def __init__(self, host: str, puerto: int, usuario: str, password: str) -> None:
         self._mb = MailBox(host, puerto, timeout=TIMEOUT_SEGUNDOS, ssl_context=ssl.create_default_context())
-        self._mb.login(usuario, password, initial_folder=None)
+        try:
+            self._mb.login(usuario, password, initial_folder=None)
+        except Exception:
+            self.cerrar()  # a wrong password must not leave a socket open every run
+            raise
         self._carpeta: Optional[str] = None
 
     def _abrir(self, carpeta: str) -> None:

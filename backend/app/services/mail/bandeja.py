@@ -154,8 +154,8 @@ def bajar_adjunto(
     host: str, puerto: int, usuario: str, password: str, carpeta: str, uidvalidity: int, uid: int, indice: int
 ) -> bytes:
     mb = MailBox(host, puerto, timeout=TIMEOUT_SEGUNDOS, ssl_context=ssl.create_default_context())
-    mb.login(usuario, password, initial_folder=None)
     try:
+        mb.login(usuario, password, initial_folder=None)
         mb.folder.set(carpeta, readonly=True)
         actual = int(mb.folder.status(carpeta, ["UIDVALIDITY"])["UIDVALIDITY"])
         if actual != uidvalidity:
