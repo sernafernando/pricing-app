@@ -49,6 +49,10 @@ vi.mock('../../services/api', () => ({
   },
 }));
 
+// The seller's own day: no team selector (that needs crm.ver_equipo).
+vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: (p) => p === 'crm.cargar_actividad' }) }));
+vi.mock('../../store/authStore', () => ({ useAuthStore: (elegir) => elegir({ user: { id: 3 } }) }));
+
 const SHOTS_DIR = import.meta.env.VITE_CRM_MIDIA_SHOTS_DIR;
 
 const abrir = async ({ width = 1440, height = 900, theme = 'light' } = {}) => {
