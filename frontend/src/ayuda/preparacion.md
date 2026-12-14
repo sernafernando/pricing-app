@@ -33,8 +33,13 @@ Imprime las etiquetas de envío de MercadoLibre sin entrar al panel de ML, agrup
 - Están agrupados por tamaño (**Chico**, **Mediano**, **Grande** y **Sin medidas**) y, dentro de cada tamaño, por producto, con cuántos envíos y unidades hay. Los envíos con más de un producto van a **Varios productos**.
 - El tamaño sale de las medidas de GBP del envío completo (volumen y peso de cada producto por su cantidad). Los cortes se cambian en **Config Operaciones → Tamaños de bulto**.
 - Filtrá por **Todos / Flex / Turbo / Colecta** y por tamaño. **Incluir ya impresos** muestra también los que ya se imprimieron, para reimprimir.
-- **Imprimir lote** imprime todas las etiquetas de un tamaño; **Imprimir producto**, las de un producto. Abrí un producto con la flecha para elegir envíos sueltos y usá **Imprimir seleccionadas**, o el botón de impresora de cada envío.
+- **Tipo de domicilio** filtra por **Comercial**, **Particular** o **Sin dato**, según lo que el comprador cargó en ML. Sirve para cualquier tipo de envío.
+- Con **Flex** o **Turbo** elegido aparece **Zona**: **CABA**, **Cordón 1**, **Cordón 2**, **Cordón 3** o **Interior / sin zona**. Sale del código postal del comprador, con la misma tabla de **Códigos Postales** que usa Envíos Flex. Si el código postal no tiene cordón, va a **Interior / sin zona**. Colecta no tiene zona.
+- Cada envío muestra su tipo de domicilio y, en Flex y Turbo, su zona.
+- Filtrar no cambia cómo se agrupa: sigue siendo tamaño y producto. **Agrupar por zona** (solo con Flex o Turbo) y **Agrupar por tipo** suman ese nivel dentro de cada tamaño, cada uno con su **Imprimir lote**. Vienen apagados.
+- **Imprimir lote** imprime todas las etiquetas de un tamaño (o de una zona o tipo, si los agrupaste); **Imprimir producto**, las de un producto. Abrí un producto con la flecha para elegir envíos sueltos y usá **Imprimir seleccionadas**, o el botón de impresora de cada envío.
 - Se imprime en la Zebra como en Envíos Flex; si no la encuentra, se descarga el archivo.
+- Imprimir respeta los filtros: solo salen las etiquetas que estás viendo.
 - Al imprimir, ML marca esos envíos como impresos y salen de la lista.
 - Si está prendido **Al imprimir, cargar automáticamente** (Config Operaciones), las etiquetas Flex quedan cargadas en **Envíos Flex** y las de Colecta en un lote de **Checkeo Colecta**, igual que subiendo el archivo. Reimprimir no las duplica. Para cargarlas hace falta el permiso de subir etiquetas: sin él se imprimen y el aviso lo dice.
 
