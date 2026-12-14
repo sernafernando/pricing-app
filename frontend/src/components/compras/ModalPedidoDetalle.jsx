@@ -412,9 +412,9 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
         }
       });
       const hasSummary = synced.length > 0 && synced.every((row) => Array.isArray(row?.cambios));
-      if (warnings.length > 0) {
-        setErrorOC(warnings.join(' '));
-      } else if (hasSummary) {
+      // Warnings show in addition to the change summary, never instead of it.
+      if (warnings.length > 0) setErrorOC(warnings.join(' '));
+      if (hasSummary) {
         setSuccessOC(synced.map(resumenCambiosOc).join(' '));
       } else {
         setSuccessOC(

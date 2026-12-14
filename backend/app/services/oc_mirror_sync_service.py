@@ -30,7 +30,12 @@ from app.models.pedido_compra_oc import triples_for_pedido
 from app.models.purchase_order_detail import PurchaseOrderDetail
 from app.models.purchase_order_header import PurchaseOrderHeader
 from app.models.usuario import Usuario
-from app.services.oc_recibido import cantidad_con_piso, ingresos_por_pod, recibido
+from app.services.oc_recibido import (
+    bloquear_pedidos_de_oc,
+    cantidad_con_piso,
+    recibido,
+    recibido_en_pricing_por_pod,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -305,7 +310,9 @@ def sync_oc_triple(
 
     detail_counts = {"created": 0, "updated": 0, "deleted": 0, "error": 0}
     cambios: list[dict[str, Any]] = []
-    ingresos = ingresos_por_pod(db, [(oc_comp_id, oc_bra_id, oc_poh_id)])
+    # Lock the OC's pedidos (same row receipt entry locks) BEFORE reading what was received; held until commit.
+    bloquear_pedidos_de_oc(db, oc_comp_id, oc_bra_id, oc_poh_id)
+    ingresos = recibido_en_pricing_por_pod(db, [(oc_comp_id, oc_bra_id, oc_poh_id)])
     seen_pod_ids: set[int] = set()
     for record in details:
         pod_id = record.get("pod_id")

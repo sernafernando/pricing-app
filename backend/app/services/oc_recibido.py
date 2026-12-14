@@ -2,8 +2,13 @@
 
 Owner rule (Compras, 14/12): a line whose quantity was lowered in GBP takes the new quantity, but never less than
 what was already received, so the depósito balance (pod_qty - confirmed - ingresos) never goes negative. Received
-= ``pod_confirmedqty`` (receipts made in GBP) + the ingresos loaded in Pricing for that OC line; Pricing ingresos
-never write back to GBP, so the two never overlap.
+= ``pod_confirmedqty`` (receipts made in GBP) + what Pricing received on that OC line: the larger of the control
+ingresos and the partial receipts saved in Depósito ("Guardar esta recepción", arribo progress). Both count the same
+goods (arribo first, control later), so they are not added. Pricing never writes back to GBP, so GBP's confirmed and
+Pricing's receipts never overlap.
+
+Both writers lock the OC's pedidos (``bloquear_pedidos_de_oc``, the row receipt entry locks) BEFORE reading what was
+received and keep the lock until they commit, so a receipt saved meanwhile is either read or waits.
 
 ONE helper for both writers of ``tb_purchase_order_detail``: the "Actualizar OC" button
 (``oc_mirror_sync_service``) and the cron ``sync_purchase_orders_all``.
@@ -17,7 +22,10 @@ from typing import Any, Iterable
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.models.pedido_compra import PedidoCompra
+from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
+from app.models.pedido_compra_oc import PedidoCompraOc
 
 PodKey = tuple[int, int, int, int]  # (comp_id, bra_id, poh_id, pod_id)
 
@@ -26,34 +34,73 @@ def _dec(value: Any) -> Decimal:
     return Decimal(str(value)) if value is not None else Decimal("0")
 
 
-def ingresos_por_pod(db: Session, poh_keys: Iterable[tuple[int, int, int]]) -> dict[PodKey, Decimal]:
-    """Units loaded as ingresos in Pricing per OC line, for the given OCs (comp_id, bra_id, poh_id)."""
-    keys = {(int(c), int(b), int(p)) for c, b, p in poh_keys}
-    if not keys:
-        return {}
-    i = PedidoCompraIngreso
+def bloquear_pedidos_de_oc(db: Session, comp_id: int, bra_id: int, poh_id: int) -> list[int]:
+    """Lock (SELECT ... FOR UPDATE, in id order) every pedido linked to the OC; held until the caller commits."""
+    triple = (int(comp_id), int(bra_id), int(poh_id))
+    vinculados = {
+        int(r[0])
+        for r in db.query(PedidoCompraOc.pedido_id)
+        .filter(
+            PedidoCompraOc.oc_comp_id == triple[0],
+            PedidoCompraOc.oc_bra_id == triple[1],
+            PedidoCompraOc.oc_poh_id == triple[2],
+        )
+        .all()
+    }
+    vinculados |= {
+        int(r[0])
+        for r in db.query(PedidoCompra.id)
+        .filter(
+            PedidoCompra.oc_comp_id == triple[0],
+            PedidoCompra.oc_bra_id == triple[1],
+            PedidoCompra.oc_poh_id == triple[2],
+        )
+        .all()
+    }
+    if not vinculados:
+        return []
+    ids = sorted(vinculados)
+    db.query(PedidoCompra.id).filter(PedidoCompra.id.in_(ids)).order_by(PedidoCompra.id).with_for_update().all()
+    return ids
+
+
+def _sumas_por_pod(db: Session, model: type, cantidad: Any, keys: set[tuple[int, int, int]]) -> dict[PodKey, Decimal]:
     rows = (
-        db.query(i.oc_comp_id, i.oc_bra_id, i.oc_poh_id, i.pod_id, func.sum(i.cantidad_recibida))
-        .filter(i.pod_id.isnot(None), i.oc_poh_id.in_(sorted({p for _, _, p in keys})))
-        .group_by(i.oc_comp_id, i.oc_bra_id, i.oc_poh_id, i.pod_id)
+        db.query(model.oc_comp_id, model.oc_bra_id, model.oc_poh_id, model.pod_id, func.sum(cantidad))
+        .filter(model.pod_id.isnot(None), model.oc_poh_id.in_(sorted({p for _, _, p in keys})))
+        .group_by(model.oc_comp_id, model.oc_bra_id, model.oc_poh_id, model.pod_id)
         .all()
     )
     out: dict[PodKey, Decimal] = {}
     for comp_id, bra_id, poh_id, pod_id, total in rows:
+        if comp_id is None or bra_id is None or poh_id is None:
+            continue
         if (int(comp_id), int(bra_id), int(poh_id)) in keys:
             out[(int(comp_id), int(bra_id), int(poh_id), int(pod_id))] = _dec(total)
     return out
 
 
-def recibido(confirmed: Any, ingresos: Decimal) -> Decimal:
-    """Received on a line: confirmed in GBP plus loaded in Pricing."""
-    return _dec(confirmed) + ingresos
+def recibido_en_pricing_por_pod(db: Session, poh_keys: Iterable[tuple[int, int, int]]) -> dict[PodKey, Decimal]:
+    """Units Pricing received per OC line: max(control ingresos, partial receipts saved in Depósito)."""
+    keys = {(int(c), int(b), int(p)) for c, b, p in poh_keys}
+    if not keys:
+        return {}
+    ingresos = _sumas_por_pod(db, PedidoCompraIngreso, PedidoCompraIngreso.cantidad_recibida, keys)
+    arribos = _sumas_por_pod(db, PedidoCompraArriboProgreso, PedidoCompraArriboProgreso.cantidad, keys)
+    return {
+        k: max(ingresos.get(k, Decimal("0")), arribos.get(k, Decimal("0"))) for k in ingresos.keys() | arribos.keys()
+    }
 
 
-def cantidad_con_piso(gbp_qty: Any, confirmed: Any, ingresos: Decimal) -> Any:
+def recibido(confirmed: Any, en_pricing: Decimal) -> Decimal:
+    """Received on a line: confirmed in GBP plus received in Pricing."""
+    return _dec(confirmed) + en_pricing
+
+
+def cantidad_con_piso(gbp_qty: Any, confirmed: Any, en_pricing: Decimal) -> Any:
     """The quantity to store: GBP's, but never below what was received. ``None`` from GBP stays ``None``."""
     if gbp_qty is None:
         return None
-    piso = recibido(confirmed, ingresos)
+    piso = recibido(confirmed, en_pricing)
     qty = _dec(gbp_qty)
     return piso if qty < piso else gbp_qty

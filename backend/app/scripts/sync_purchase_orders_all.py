@@ -31,12 +31,13 @@ import argparse
 import httpx
 from datetime import datetime, timedelta, date
 from decimal import Decimal
+from itertools import groupby
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, text
 from app.core.database import SessionLocal, get_background_db
 from app.models.purchase_order_header import PurchaseOrderHeader
 from app.models.purchase_order_detail import PurchaseOrderDetail
-from app.services.oc_recibido import cantidad_con_piso, ingresos_por_pod
+from app.services.oc_recibido import bloquear_pedidos_de_oc, cantidad_con_piso, recibido_en_pricing_por_pod
 
 # URL del endpoint gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -322,121 +323,132 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
         actualizados = 0
         errores = 0
         errores_por_tipo: dict[str, int] = {}
+
         # Owner rule (Compras, 14/12): a quantity lowered in GBP never drops below what was already received, same
-        # floor as "Actualizar OC" (one shared helper), so the depósito balance never goes negative.
-        ingresos = ingresos_por_pod(
-            db,
-            {
-                (int(r["comp_id"]), int(r["bra_id"]), int(r["poh_id"]))
-                for r in data
-                if r.get("comp_id") and r.get("bra_id") and r.get("poh_id")
-            },
-        )
-
-        for record in data:
+        # floor as "Actualizar OC" (one shared helper), so the depósito balance never goes negative. Per OC: lock its
+        # pedidos (the row receipt entry locks), read what was received, write its lines, commit; a receipt saved
+        # meanwhile either lands before the read or waits for the commit.
+        def _oc_key(rec: dict) -> tuple[int, int, int]:
             try:
-                comp_id = record.get("comp_id")
-                bra_id = record.get("bra_id")
-                poh_id = record.get("poh_id")
-                pod_id = record.get("pod_id")
+                return (int(rec.get("comp_id") or 0), int(rec.get("bra_id") or 0), int(rec.get("poh_id") or 0))
+            except (TypeError, ValueError):
+                return (0, 0, 0)
 
-                if not all([comp_id, bra_id, poh_id, pod_id]):
+        for oc_key, oc_records in groupby(sorted(data, key=_oc_key), key=_oc_key):
+            recibidos: dict = {}
+            if all(oc_key):
+                bloquear_pedidos_de_oc(db, *oc_key)
+                recibidos = recibido_en_pricing_por_pod(db, [oc_key])
+            for record in oc_records:
+                try:
+                    comp_id = record.get("comp_id")
+                    bra_id = record.get("bra_id")
+                    poh_id = record.get("poh_id")
+                    pod_id = record.get("pod_id")
+
+                    if not all([comp_id, bra_id, poh_id, pod_id]):
+                        errores += 1
+                        error_key = "campos_null"
+                        errores_por_tipo[error_key] = errores_por_tipo.get(error_key, 0) + 1
+                        if errores <= 3:
+                            print(
+                                f"\n  ⚠️  PKs nulas: comp_id={comp_id}, bra_id={bra_id}, poh_id={poh_id}, pod_id={pod_id}"
+                            )
+                        continue
+
+                    existente = (
+                        db.query(PurchaseOrderDetail)
+                        .filter(
+                            and_(
+                                PurchaseOrderDetail.comp_id == comp_id,
+                                PurchaseOrderDetail.bra_id == bra_id,
+                                PurchaseOrderDetail.poh_id == poh_id,
+                                PurchaseOrderDetail.pod_id == pod_id,
+                            )
+                        )
+                        .first()
+                    )
+
+                    datos = {
+                        "comp_id": comp_id,
+                        "bra_id": bra_id,
+                        "poh_id": poh_id,
+                        "pod_id": pod_id,
+                        "item_id": record.get("item_id"),
+                        "curr_id": record.get("curr_id"),
+                        "cont_id": record.get("cont_id"),
+                        "pod_qty": cantidad_con_piso(
+                            record.get("pod_qty"),
+                            record.get("pod_confirmedQTY"),
+                            recibidos.get((int(comp_id), int(bra_id), int(poh_id), int(pod_id)), Decimal("0")),
+                        ),
+                        "pod_price": record.get("pod_price"),
+                        "tax_id": record.get("tax_id"),
+                        "pod_isprocessed": parse_bool(record.get("pod_isProcessed")),
+                        "pod_isediting": parse_bool(record.get("pod_isEditing")),
+                        "pod_iseditingcd": parse_dt(record.get("pod_isEditingCd")),
+                        "pod_obs": record.get("pod_obs"),
+                        "pod_priceb": record.get("pod_priceB"),
+                        "pod_custom": parse_bool(record.get("pod_custom")),
+                        "pod_customnumber": record.get("pod_customNumber"),
+                        "pod_discount1": record.get("pod_Discount1"),
+                        "pod_discount2": record.get("pod_Discount2"),
+                        "pod_discount3": record.get("pod_Discount3"),
+                        "pod_discount4": record.get("pod_Discount4"),
+                        "djai_id": record.get("djai_id"),
+                        "pod_initqty": record.get("pod_initQty"),
+                        "pod_confirmedqty": record.get("pod_confirmedQTY"),
+                        "pod_surcharge1": record.get("pod_surcharge1"),
+                        "pod_surcharge2": record.get("pod_surcharge2"),
+                        "pod_surcharge3": record.get("pod_surcharge3"),
+                        "pod_surcharge4": record.get("pod_surcharge4"),
+                        "pod_pricewithdiscountandcharges": record.get("pod_priceWithDiscountAndCharges"),
+                        "simi_id": record.get("simi_id"),
+                        "simid_id": record.get("simid_id"),
+                        "pod_origin": record.get("pod_Origin"),
+                        "pod_from": record.get("pod_From"),
+                        "pod_stamp": record.get("pod_Stamp"),
+                        "pod_lotnumber": record.get("pod_LotNumber"),
+                        "pod_expirationdate": parse_dt(record.get("pod_ExpirationDate")),
+                        "pod_includeinavailablestock": parse_bool(record.get("pod_includeInAvailableStock")),
+                        "pod_id_from": record.get("pod_id_from"),
+                        "pod_id_from_cd": parse_dt(record.get("pod_id_from_CD")),
+                        "stor_id": record.get("stor_id"),
+                    }
+
+                    # Savepoint por registro: aísla el registro que no entra en su
+                    # columna/tipo (reportado con su PK) sin perder todo el lote.
+                    with db.begin_nested():
+                        if existente:
+                            for key, value in datos.items():
+                                setattr(existente, key, value)
+                        else:
+                            db.add(PurchaseOrderDetail(**datos))
+                        db.flush()
+
+                    if existente:
+                        actualizados += 1
+                    else:
+                        nuevos += 1
+
+                except Exception as e:
                     errores += 1
-                    error_key = "campos_null"
+                    error_key = type(e).__name__
                     errores_por_tipo[error_key] = errores_por_tipo.get(error_key, 0) + 1
-                    if errores <= 3:
-                        print(f"\n  ⚠️  PKs nulas: comp_id={comp_id}, bra_id={bra_id}, poh_id={poh_id}, pod_id={pod_id}")
+                    if errores <= 10:
+                        print(
+                            f"\n  ⚠️  pod_id={record.get('pod_id')} poh_id={record.get('poh_id')} "
+                            f"[{error_key}]: {str(e)[:400]}"
+                        )
                     continue
 
-                existente = (
-                    db.query(PurchaseOrderDetail)
-                    .filter(
-                        and_(
-                            PurchaseOrderDetail.comp_id == comp_id,
-                            PurchaseOrderDetail.bra_id == bra_id,
-                            PurchaseOrderDetail.poh_id == poh_id,
-                            PurchaseOrderDetail.pod_id == pod_id,
-                        )
-                    )
-                    .first()
-                )
-
-                datos = {
-                    "comp_id": comp_id,
-                    "bra_id": bra_id,
-                    "poh_id": poh_id,
-                    "pod_id": pod_id,
-                    "item_id": record.get("item_id"),
-                    "curr_id": record.get("curr_id"),
-                    "cont_id": record.get("cont_id"),
-                    "pod_qty": cantidad_con_piso(
-                        record.get("pod_qty"),
-                        record.get("pod_confirmedQTY"),
-                        ingresos.get((int(comp_id), int(bra_id), int(poh_id), int(pod_id)), Decimal("0")),
-                    ),
-                    "pod_price": record.get("pod_price"),
-                    "tax_id": record.get("tax_id"),
-                    "pod_isprocessed": parse_bool(record.get("pod_isProcessed")),
-                    "pod_isediting": parse_bool(record.get("pod_isEditing")),
-                    "pod_iseditingcd": parse_dt(record.get("pod_isEditingCd")),
-                    "pod_obs": record.get("pod_obs"),
-                    "pod_priceb": record.get("pod_priceB"),
-                    "pod_custom": parse_bool(record.get("pod_custom")),
-                    "pod_customnumber": record.get("pod_customNumber"),
-                    "pod_discount1": record.get("pod_Discount1"),
-                    "pod_discount2": record.get("pod_Discount2"),
-                    "pod_discount3": record.get("pod_Discount3"),
-                    "pod_discount4": record.get("pod_Discount4"),
-                    "djai_id": record.get("djai_id"),
-                    "pod_initqty": record.get("pod_initQty"),
-                    "pod_confirmedqty": record.get("pod_confirmedQTY"),
-                    "pod_surcharge1": record.get("pod_surcharge1"),
-                    "pod_surcharge2": record.get("pod_surcharge2"),
-                    "pod_surcharge3": record.get("pod_surcharge3"),
-                    "pod_surcharge4": record.get("pod_surcharge4"),
-                    "pod_pricewithdiscountandcharges": record.get("pod_priceWithDiscountAndCharges"),
-                    "simi_id": record.get("simi_id"),
-                    "simid_id": record.get("simid_id"),
-                    "pod_origin": record.get("pod_Origin"),
-                    "pod_from": record.get("pod_From"),
-                    "pod_stamp": record.get("pod_Stamp"),
-                    "pod_lotnumber": record.get("pod_LotNumber"),
-                    "pod_expirationdate": parse_dt(record.get("pod_ExpirationDate")),
-                    "pod_includeinavailablestock": parse_bool(record.get("pod_includeInAvailableStock")),
-                    "pod_id_from": record.get("pod_id_from"),
-                    "pod_id_from_cd": parse_dt(record.get("pod_id_from_CD")),
-                    "stor_id": record.get("stor_id"),
-                }
-
-                # Savepoint por registro: aísla el registro que no entra en su
-                # columna/tipo (reportado con su PK) sin perder todo el lote.
-                with db.begin_nested():
-                    if existente:
-                        for key, value in datos.items():
-                            setattr(existente, key, value)
-                    else:
-                        db.add(PurchaseOrderDetail(**datos))
-                    db.flush()
-
-                if existente:
-                    actualizados += 1
-                else:
-                    nuevos += 1
-
-                # Commit cada 100
-                if (nuevos + actualizados) % 100 == 0:
-                    db.commit()
-
+            try:
+                db.commit()
             except Exception as e:
+                db.rollback()
                 errores += 1
-                error_key = type(e).__name__
-                errores_por_tipo[error_key] = errores_por_tipo.get(error_key, 0) + 1
-                if errores <= 10:
-                    print(
-                        f"\n  ⚠️  pod_id={record.get('pod_id')} poh_id={record.get('poh_id')} "
-                        f"[{error_key}]: {str(e)[:400]}"
-                    )
-                continue
+                errores_por_tipo["commit_oc"] = errores_por_tipo.get("commit_oc", 0) + 1
+                print(f"\n  ❌ Error en commit de OC {oc_key}: {str(e)[:400]}")
 
         try:
             db.commit()

@@ -14,10 +14,12 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from fastapi import HTTPException
 
 from app.models.compra_evento import CompraEvento
 from app.models.empresa import Empresa
 from app.models.pedido_compra import PedidoCompra
+from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import PedidoCompraOc
 from app.models.proveedor import OrigenProveedor, Proveedor
@@ -91,6 +93,22 @@ def _ingreso(db, pedido: PedidoCompra, user: Usuario, *, pod_id: int, cantidad: 
             oc_poh_id=500,
             pod_id=pod_id,
             cantidad_recibida=Decimal(cantidad),
+            usuario_id=user.id,
+        )
+    )
+    db.flush()
+
+
+def _arribo(db, pedido: PedidoCompra, user: Usuario, *, pod_id: int, cantidad: str) -> None:
+    """A partial receipt saved in Depósito ("Guardar esta recepción")."""
+    db.add(
+        PedidoCompraArriboProgreso(
+            pedido_id=pedido.id,
+            oc_comp_id=1,
+            oc_bra_id=45,
+            oc_poh_id=500,
+            pod_id=pod_id,
+            cantidad=Decimal(cantidad),
             usuario_id=user.id,
         )
     )
@@ -173,6 +191,56 @@ def test_s3_a_line_deleted_in_gbp_with_receipts_keeps_exactly_what_was_received(
     assert result["deleted_pod_ids"] == []
     saldos = {linea.pod_id: linea.saldo_pendiente for linea in computar_saldos(db, pedido).lineas}
     assert saldos[2] == Decimal("0")
+
+
+def test_s3_a_line_with_only_a_partial_receipt_saved_in_deposito_is_never_deleted(db, pedido, active_user) -> None:
+    pedido.estado = "recibido"
+    db.add(_line(1, item_id=100, qty="5"))
+    db.add(_line(2, item_id=200, qty="6"))
+    db.flush()
+    _arribo(db, pedido, active_user, pod_id=2, cantidad="2")
+
+    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=5)])
+
+    kept = _row(db, 2)
+    assert kept is not None
+    assert kept.pod_qty == Decimal("2")
+    assert result["deleted_pod_ids"] == []
+    assert [c["accion"] for c in result["cambios"]] == ["ajustada_a_recibido"]
+    arribos = db.query(PedidoCompraArriboProgreso).filter_by(pedido_id=pedido.id, pod_id=2).all()
+    assert [a.cantidad for a in arribos] == [Decimal("2")]
+
+
+def test_s4_the_floor_counts_partial_receipts_without_adding_them_to_the_control(db, pedido, active_user) -> None:
+    db.add(_line(1, item_id=100, qty="10"))
+    db.flush()
+    _arribo(db, pedido, active_user, pod_id=1, cantidad="3")  # saved in Depósito first
+    _ingreso(db, pedido, active_user, pod_id=1, cantidad="2")  # the control counted the same goods later
+
+    _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=1)])
+
+    assert _row(db, 1).pod_qty == Decimal("3")
+
+
+def test_f_a_gbp_failure_partway_leaves_the_oc_unchanged(db, pedido, active_user) -> None:
+    db.add(_line(1, item_id=100, qty="10", price="10"))
+    db.add(_line(2, item_id=200, qty="3"))
+    db.flush()
+
+    def _fails_on_detail(params: dict[str, Any]) -> list[dict[str, Any]]:
+        if params.get("strScriptLabel") == "scriptPurchaseOrderHeader":
+            return [_HEADER]
+        raise HTTPException(status_code=502, detail="No se pudo sincronizar la OC desde el ERP (gbp-parser).")
+
+    with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fails_on_detail):
+        with pytest.raises(HTTPException) as exc:
+            oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
+    db.flush()
+
+    assert exc.value.status_code == 502
+    lines = {int(r.pod_id): (r.pod_qty, r.pod_price) for r in db.query(PurchaseOrderDetail).filter_by(**_PK).all()}
+    assert lines == {1: (Decimal("10"), Decimal("10")), 2: (Decimal("3"), Decimal("10"))}
+    assert db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").count() == 0
 
 
 def test_s4_a_lowered_quantity_is_taken(db, pedido, active_user) -> None:

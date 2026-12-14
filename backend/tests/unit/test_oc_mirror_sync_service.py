@@ -399,15 +399,18 @@ def test_sync_prune_reports_deleted_pods_and_warns_on_local_activity(
             synced = oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
     db.flush()
 
-    # pod 11 has receipts (S3): it stays, so only 10 (arribo only) and 12 go.
-    assert synced[0]["detail"]["deleted"] == 2
-    assert synced[0]["deleted_pod_ids"] == [10, 12]
-    assert synced[0]["deleted_pod_ids_with_local_activity"] == [10]
+    # pods 10 (partial receipt saved in Depósito) and 11 (control ingreso) have receipts: they stay, only 12 goes.
+    assert synced[0]["detail"]["deleted"] == 1
+    assert synced[0]["deleted_pod_ids"] == [12]
+    assert synced[0]["deleted_pod_ids_with_local_activity"] == []
     assert synced[0]["prune_skipped"] is False
     # Endpoint response model must accept the enriched result.
-    assert SyncOcTripleResult.model_validate(synced[0]).deleted_pod_ids == [10, 12]
-    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert any("[10]" in m for m in warnings)
+    assert SyncOcTripleResult.model_validate(synced[0]).deleted_pod_ids == [12]
+    kept = {
+        int(r.pod_id): r.pod_qty
+        for r in db.query(PurchaseOrderDetail).filter_by(comp_id=1, bra_id=45, poh_id=500).all()
+    }
+    assert kept == {10: Decimal("1"), 11: Decimal("2"), 99: Decimal("5")}
 
 
 def test_sync_missing_processed_flag_keeps_stored_value(db, empresa, proveedor, active_user) -> None:

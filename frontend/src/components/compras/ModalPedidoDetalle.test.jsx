@@ -405,8 +405,9 @@ describe('ModalPedidoDetalle — Actualizar OC banner', () => {
     expect(
       await screen.findByText(/OC #200: el ERP no devolvió líneas válidas; no se quitaron líneas del detalle\./),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/OC #100:/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText(/OC #100: el ERP/)).not.toBeInTheDocument();
+    // The change summary still shows next to the warning, never replaced by it.
+    expect(screen.getByRole('status')).toHaveTextContent('OC actualizada desde el ERP');
   });
 
   it('warns with the pruned pod_ids that had local arribos/ingresos', async () => {
@@ -420,7 +421,18 @@ describe('ModalPedidoDetalle — Actualizar OC banner', () => {
     expect(
       await screen.findByText(/OC #100: se quitaron líneas borradas en GBP que tenían arribos cargados sin ingresos \(pod_id: 10, 11\)/),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('OC actualizada desde el ERP');
+  });
+
+  it('shows the change summary in addition to the warnings', async () => {
+    await clickSync([
+      syncRow(100, {
+        prune_skipped: true,
+        cambios: [{ accion: 'agregada', pod_id: 5, item_id: 50, antes: {}, despues: { pod_qty: '7' } }],
+      }),
+    ]);
+    expect(await screen.findByText(/OC #100: el ERP no devolvió líneas válidas/)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('OC #100: 1 línea agregada.');
   });
 
   it('summarizes what the refresh changed per OC', async () => {

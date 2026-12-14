@@ -1,0 +1,232 @@
+"""Actualizar OC and the purchase-order cron vs receipts saved at the same time (verify #2708, item g).
+
+Both writers lock the OC's pedidos (the row receipt entry locks, SELECT ... FOR UPDATE) BEFORE reading what was
+received and hold it until they commit. A receipt committed while the refresh talks to GBP is read, so its line is
+neither deleted nor lowered below it; a receipt that starts after the lock waits for the commit. Invented data.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any, Iterator
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.models.compra_evento import CompraEvento
+from app.models.pedido_compra import PedidoCompra
+from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
+from app.models.pedido_compra_ingresos import PedidoCompraIngreso
+from app.models.pedido_compra_oc import PedidoCompraOc
+from app.models.purchase_order_detail import PurchaseOrderDetail
+from app.models.purchase_order_header import PurchaseOrderHeader
+from app.scripts import sync_purchase_orders_all
+from app.services import oc_mirror_sync_service
+from tests.services.sell._schema import throwaway_schema
+
+pytestmark = pytest.mark.postgres
+
+STUBS = [
+    "CREATE TABLE usuarios (id INTEGER PRIMARY KEY)",
+    "CREATE TABLE empresas (id INTEGER PRIMARY KEY)",
+    "CREATE TABLE proveedores (id INTEGER PRIMARY KEY)",
+    "CREATE TABLE ordenes_pago (id INTEGER PRIMARY KEY)",
+    "INSERT INTO usuarios (id) VALUES (1)",
+    "INSERT INTO empresas (id) VALUES (1)",
+    "INSERT INTO proveedores (id) VALUES (1)",
+]
+TABLES = [
+    PedidoCompra.__table__,
+    PedidoCompraOc.__table__,
+    PedidoCompraIngreso.__table__,
+    PedidoCompraArriboProgreso.__table__,
+    PurchaseOrderHeader.__table__,
+    PurchaseOrderDetail.__table__,
+    CompraEvento.__table__,
+]
+PK = {"comp_id": 1, "bra_id": 45, "poh_id": 500}
+HEADER = {**PK, "supp_id": 99, "poh_total": 1500, "poh_cd": "2026-03-10T12:00:00"}
+USER = SimpleNamespace(id=1)
+
+
+@pytest.fixture(scope="module")
+def pg() -> Iterator[Engine]:
+    with throwaway_schema("oc_actualizar_lock", TABLES, STUBS) as engine:
+        yield engine
+
+
+@pytest.fixture(autouse=True)
+def _limpiar(pg: Engine) -> Iterator[None]:
+    yield
+    with pg.begin() as conn:
+        for tabla in (
+            "compras_eventos",
+            "pedido_compra_ingresos",
+            "pedido_compra_arribo_progreso",
+            "pedido_compra_ocs",
+            "pedidos_compra",
+            "tb_purchase_order_detail",
+            "tb_purchase_order_header",
+        ):
+            conn.execute(text(f"DELETE FROM {tabla}"))
+
+
+def _sembrar(engine: Engine, lines: dict[int, str]) -> int:
+    with sessionmaker(bind=engine)() as db:
+        pedido = PedidoCompra(
+            numero="P-01-2026-00555",
+            empresa_id=1,
+            proveedor_id=1,
+            moneda="ARS",
+            monto=Decimal("100.00"),
+            estado="controlado",
+            creado_por_id=1,
+            oc_comp_id=1,
+            oc_bra_id=45,
+            oc_poh_id=500,
+        )
+        db.add(pedido)
+        db.flush()
+        db.add(PedidoCompraOc(pedido_id=pedido.id, oc_comp_id=1, oc_bra_id=45, oc_poh_id=500))
+        db.add(PurchaseOrderHeader(**PK, supp_id=99))
+        for pod_id, qty in lines.items():
+            db.add(
+                PurchaseOrderDetail(
+                    **PK,
+                    pod_id=pod_id,
+                    item_id=pod_id * 100,
+                    pod_qty=Decimal(qty),
+                    pod_confirmedqty=Decimal("0"),
+                    pod_isprocessed=False,
+                )
+            )
+        db.commit()
+        return int(pedido.id)
+
+
+def _gbp(pod_id: int, qty: int) -> dict[str, Any]:
+    return {**PK, "pod_id": pod_id, "item_id": pod_id * 100, "pod_qty": qty, "pod_confirmedQTY": 0}
+
+
+def _registrar_ingreso(db: Session, pedido_id: int, pod_id: int, cantidad: str) -> None:
+    """What receipt entry does: lock the pedido row, add the ingreso (the caller commits)."""
+    db.execute(text("SET LOCAL lock_timeout = '10s'"))
+    db.query(PedidoCompra).filter(PedidoCompra.id == pedido_id).with_for_update().one()
+    db.add(
+        PedidoCompraIngreso(
+            pedido_id=pedido_id,
+            oc_comp_id=1,
+            oc_bra_id=45,
+            oc_poh_id=500,
+            pod_id=pod_id,
+            cantidad_recibida=Decimal(cantidad),
+            usuario_id=1,
+        )
+    )
+    db.flush()
+
+
+def _ingreso_en_hilo(engine: Engine, pedido_id: int, pod_id: int, cantidad: str) -> threading.Thread:
+    def run() -> None:
+        with sessionmaker(bind=engine)() as other:
+            _registrar_ingreso(other, pedido_id, pod_id, cantidad)
+            other.commit()
+
+    hilo = threading.Thread(target=run)
+    hilo.start()
+    return hilo
+
+
+def _qty(engine: Engine, pod_id: int) -> Decimal | None:
+    with sessionmaker(bind=engine)() as db:
+        row = db.query(PurchaseOrderDetail).filter_by(**PK, pod_id=pod_id).one_or_none()
+        return None if row is None else row.pod_qty
+
+
+def test_a_receipt_committed_during_a_refresh_keeps_its_line_and_a_later_one_waits_for_the_commit(pg: Engine) -> None:
+    pedido_id = _sembrar(pg, {1: "5", 2: "4"})  # GBP deleted line 2; nothing received on it yet
+
+    def _fetch(params: dict[str, Any]) -> list[dict[str, Any]]:
+        if params.get("strScriptLabel") == "scriptPurchaseOrderHeader":
+            return [HEADER]
+        # While the refresh talks to GBP, Depósito saves 2 units of line 2 and commits.
+        with sessionmaker(bind=pg)() as deposito:
+            _registrar_ingreso(deposito, pedido_id, 2, "2")
+            deposito.commit()
+        return [_gbp(1, 5)]
+
+    with sessionmaker(bind=pg)() as refresh:
+        with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fetch):
+            result = oc_mirror_sync_service.sync_ocs_for_pedido(refresh, pedido_id=pedido_id, usuario=USER)
+        assert result[0]["deleted_pod_ids"] == []
+
+        # A receipt that starts now waits: the refresh holds the pedido lock until it commits.
+        hilo = _ingreso_en_hilo(pg, pedido_id, 1, "1")
+        time.sleep(0.5)
+        assert hilo.is_alive()
+        refresh.commit()
+    hilo.join(timeout=10)
+    assert not hilo.is_alive()
+
+    assert _qty(pg, 2) == Decimal("2")
+    with sessionmaker(bind=pg)() as db:
+        assert db.query(PedidoCompraIngreso).filter_by(pedido_id=pedido_id).count() == 2
+
+
+class _FakeResponse:
+    def __init__(self, data: list[dict[str, Any]]) -> None:
+        self._data = data
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> list[dict[str, Any]]:
+        return self._data
+
+
+class _FakeAsyncClient:
+    rows: list[dict[str, Any]] = []
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+    async def __aenter__(self) -> _FakeAsyncClient:
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        return None
+
+    async def get(self, url: str, params: dict[str, Any]) -> _FakeResponse:
+        return _FakeResponse(self.rows)
+
+
+def test_the_cron_waits_for_a_receipt_in_progress_and_floors_at_it(pg: Engine) -> None:
+    pedido_id = _sembrar(pg, {1: "10"})
+    with sessionmaker(bind=pg)() as db:
+        _registrar_ingreso(db, pedido_id, 1, "3")
+        db.commit()
+
+    _FakeAsyncClient.rows = [_gbp(1, 1)]  # GBP lowered the line below what was received
+    with sessionmaker(bind=pg)() as deposito:
+        _registrar_ingreso(deposito, pedido_id, 1, "2")  # in progress, holding the pedido lock
+
+        def run_cron() -> None:
+            with sessionmaker(bind=pg)() as cron_db:
+                with patch.object(sync_purchase_orders_all.httpx, "AsyncClient", _FakeAsyncClient):
+                    asyncio.run(sync_purchase_orders_all.sync_purchase_order_detail(cron_db, days=7))
+
+        hilo = threading.Thread(target=run_cron)
+        hilo.start()
+        time.sleep(0.5)
+        assert hilo.is_alive()
+        deposito.commit()
+    hilo.join(timeout=10)
+    assert not hilo.is_alive()
+
+    assert _qty(pg, 1) == Decimal("5")  # 3 + 2 received: the depósito balance stays at 0, never negative
