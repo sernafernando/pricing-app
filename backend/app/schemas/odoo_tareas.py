@@ -54,7 +54,7 @@ class ProyectoOut(BaseModel):
     mis_abiertas: int = 0
 
 
-class EtapaOut(BaseModel):
+class TareaEtapaOut(BaseModel):
     """A board column (Odoo stage); `plegada` is Odoo's folded flag."""
 
     id: int
@@ -65,7 +65,7 @@ class EtapaOut(BaseModel):
 class TableroOut(BaseModel):
     """A project's board: its columns in order and its tasks (those in folded columns only when asked)."""
 
-    etapas: List[EtapaOut]
+    etapas: List[TareaEtapaOut]
     tareas: List[TareaOut]
 
 

@@ -47,7 +47,7 @@ import { PAGE_SIZE_OPTIONS } from './ventasMlTableHelpers';
 import { adsRequestParams } from '../utils/metricasMlAds';
 import { TP_SOLO_DIMENSION, tpErrorMessage, tpRequestParams, tpSoloSortKey } from '../utils/metricasMlTp';
 import { isTpSolo } from '../components/ventasMl/tpMode';
-import { COLUMN_GROUPS, DIMENSION_OPTIONS, MARGIN_COLUMNS, ROTACION_OCULTAS, buildBoardColumns } from '../components/metricasMl/metricasMlColumns';
+import { COLUMN_GROUPS, DIMENSION_OPTIONS, MARGIN_COLUMNS, ROTACION_OCULTAS, CUPONES_OCULTAS, buildBoardColumns } from '../components/metricasMl/metricasMlColumns';
 import useBoardRotacion from '../components/metricasMl/useBoardRotacion';
 import { buildStoreChips } from '../constants/tiendasOficiales';
 import { useTiendasOficiales } from '../hooks/useTiendasOficiales';
@@ -820,7 +820,7 @@ export default function MetricasML() {
     () => boardColumns.map((col) => ({ ...col, group: GROUP_LABELS.get(col.group) ?? null })),
     [boardColumns],
   );
-  const columnLayout = layoutView(layoutStore, pickerColumns, ROTACION_OCULTAS);
+  const columnLayout = layoutView(layoutStore, pickerColumns, { ...ROTACION_OCULTAS, ...CUPONES_OCULTAS });
   const visibleColumns = columnLayout.arrange(boardColumns);
 
   const facets = board?.facets;

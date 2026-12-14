@@ -97,6 +97,7 @@ from app.routers import (
     productos_propios,
     costo_si_override,
     cliente_contacto,
+    crm_oportunidades,
     crm_actividad,
     whatsapp_vinculos,
     whatsapp_bandeja,
@@ -278,6 +279,7 @@ async def lifespan(app: FastAPI):
             # check the flag live on every request — are already active).
             asyncio.create_task(vikunja_reconcile_task()),
             asyncio.create_task(oc_match_reclaim_task()),
+            asyncio.create_task(odoo_avisos_task()),
         ]
     elif settings.BACKGROUND_TASKS_ENABLED:
         import os
@@ -461,6 +463,7 @@ app.include_router(ml_item_status.router, prefix="/api")
 app.include_router(productos_propios.router, prefix="/api")
 app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
+app.include_router(crm_oportunidades.router, prefix="/api")
 app.include_router(crm_actividad.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
@@ -645,6 +648,26 @@ async def ml_questions_publish_task():
 
         # Intervalo panel-editable (ml_bot_config.poll_interval_seconds), fail-safe default 30s.
         await asyncio.sleep(await _resolve_ml_bot_poll_interval_seconds())
+
+
+async def odoo_avisos_task():
+    """
+    Background task (Odoo P8, study §9): every 5 minutes, the `agenda.*` bell notices of each user with
+    `odoo.calendario_tareas`, read from Odoo with that user's own key. The run is synchronous (Odoo JSON-RPC and the
+    DB), so it goes to a thread. Only the error's class is logged: Odoo's own text never reaches a log line.
+    """
+    from app.services.odoo.avisos import INTERVALO_SEGUNDOS, correr_avisos
+
+    await asyncio.sleep(90)
+    logger.info("Background task started: odoo_avisos (interval=%ds)", INTERVALO_SEGUNDOS)
+
+    while True:
+        try:
+            await asyncio.to_thread(correr_avisos)
+        except Exception as e:
+            logger.error("Odoo notices run failed: %s", type(e).__name__)
+
+        await asyncio.sleep(INTERVALO_SEGUNDOS)
 
 
 async def vikunja_reconcile_task():

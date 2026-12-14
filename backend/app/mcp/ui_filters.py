@@ -315,6 +315,21 @@ UI_FILTERS: dict[str, ToolFilters] = {
         "Ventas por fuera › cargas de PDF",
         (("Días", "dias"), ("Empresa", "empresa"), ("Vendedor", "vendedor")),
     ),
+    "crm_etapas": ToolFilters("CRM › Pipeline › Etapas", ()),
+    "crm_oportunidades": ToolFilters(
+        "CRM › Pipeline",
+        (
+            ("Vendedor", "usuario_id"),
+            ("Etapa", "etapa_id"),
+            ("Estado", "resultado"),
+            ("Mes", "mes"),
+            ("Cliente", "cust_id"),
+        ),
+    ),
+    "crm_oportunidad": ToolFilters("CRM › Pipeline › oportunidad", (("Oportunidad", "oportunidad_id"),)),
+    "crm_pipeline_metricas": ToolFilters(
+        "CRM › Pipeline › Métricas", (("Desde", "desde"), ("Hasta", "hasta"), ("Vendedor", "usuario_id"))
+    ),
     "crm_actividad": ToolFilters(
         "CRM › Actividad diaria",
         (("Desde", "desde"), ("Hasta", "hasta"), ("Vendedor", "usuario_id")),

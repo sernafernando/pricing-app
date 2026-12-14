@@ -28,6 +28,7 @@ TASK_FACTORIES = (
     "ml_messages_draft_task",
     "vikunja_reconcile_task",
     "oc_match_reclaim_task",
+    "odoo_avisos_task",
 )
 
 
