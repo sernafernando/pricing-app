@@ -1,10 +1,10 @@
 """Company mail E1: the mailboxes, who sees each one, and the three mail permissions.
 
 Revision ID: 20270134_mail_buzones
-Revises: 20270132_crm_conversacion_cierre
+Revises: 20270133_anura_cuenta_atendio
 Create Date: 2026-12-14
 
-handoffs/mail-imap-plan.md §3-§5. 20270133 is reserved for Anura; until it lands this chains on 0132.
+handoffs/mail-imap-plan.md §3-§5. Ships in the same release batch as 20270133 (Anura), ordered after it.
 
 - `mail_buzones`: one Ferozo mailbox (IMAP and SMTP host/port, user). The password is a Fernet token
   (`MAIL_CREDENTIALS_KEYS`), never plaintext.
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270134_mail_buzones"
-down_revision: Union[str, None] = "20270132_crm_conversacion_cierre"
+down_revision: Union[str, None] = "20270133_anura_cuenta_atendio"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

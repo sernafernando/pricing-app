@@ -78,7 +78,7 @@ def engine() -> Iterator[Engine]:
 
 def test_one_parent_and_the_single_head() -> None:
     script = _script_directory()
-    assert script.get_revision(_REVISION).down_revision == "20270132_crm_conversacion_cierre"
+    assert script.get_revision(_REVISION).down_revision == "20270133_anura_cuenta_atendio"
     [head] = script.get_heads()
     assert _REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 
