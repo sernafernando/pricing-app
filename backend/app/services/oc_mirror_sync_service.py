@@ -230,6 +230,8 @@ def _resolve_stale_pods(
     if not removed:
         db.flush()
         return [], []
+    # Arribo rows of a removed line only exist when they add up to 0 (any received unit keeps the line): still
+    # reported, so the UI warns if that edge ever happens.
     removed_ids = [int(row.pod_id) for row in removed]
     with_activity = _pod_ids_with_local_activity(db, pk=pk, pod_ids=removed_ids)
     if with_activity:
@@ -292,21 +294,6 @@ def _fetch_oc(oc_comp_id: int, oc_bra_id: int, oc_poh_id: int) -> tuple[list[dic
             detail=f"OC ({oc_comp_id},{oc_bra_id},{oc_poh_id}) no encontrada en el ERP para sincronizar.",
         )
     return headers, details
-
-
-def sync_oc_triple(
-    db: Session,
-    *,
-    oc_comp_id: int,
-    oc_bra_id: int,
-    oc_poh_id: int,
-) -> dict[str, Any]:
-    """Pull one OC from GBP, lock its pedidos and apply it to the mirror (see ``_aplicar_oc``)."""
-    headers, details = _fetch_oc(oc_comp_id, oc_bra_id, oc_poh_id)
-    bloquear_pedidos_de_ocs(db, [(oc_comp_id, oc_bra_id, oc_poh_id)])
-    return _aplicar_oc(
-        db, oc_comp_id=oc_comp_id, oc_bra_id=oc_bra_id, oc_poh_id=oc_poh_id, headers=headers, details=details
-    )
 
 
 def _aplicar_oc(
