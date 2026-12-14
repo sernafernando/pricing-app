@@ -11,6 +11,7 @@ import PanelConstantesPricing from '../components/PanelConstantesPricing';
 import PanelEmpresas from '../components/PanelEmpresas';
 import PanelPermisos from '../components/PanelPermisos';
 import PanelRoles from '../components/PanelRoles';
+import PanelMailBuzones from '../components/PanelMailBuzones';
 import PanelSubcategorias from '../components/PanelSubcategorias';
 import PanelTiendasOficiales from '../components/PanelTiendasOficiales';
 import PanelMarcasVisibles from '../components/PanelMarcasVisibles';
@@ -29,6 +30,7 @@ registrarPagina({
     { tabKey: 'marcas-visibles', label: 'Marcas sin stock' },
     { tabKey: 'permisos', label: 'Usuarios' },
     { tabKey: 'roles', label: 'Roles' },
+    { tabKey: 'mail', label: 'Mail' },
   ],
 });
 
@@ -36,6 +38,7 @@ export default function Admin() {
   const { tienePermiso } = usePermisos();
   // The bulk cleanup endpoints require admin.limpieza_masiva, not just panel access.
   const puedeLimpiezaMasiva = tienePermiso('admin.limpieza_masiva');
+  const puedeMail = tienePermiso('mail.administrar');
   const { toast, showToast, hideToast } = useToast(4000);
   const [tabActiva, setTabActiva] = useState('general');
   const [sincronizando, setSincronizando] = useState(false);
@@ -249,6 +252,14 @@ export default function Admin() {
         >
           Roles
         </button>
+        {puedeMail && (
+          <button
+            className={`${styles.tab} ${tabActiva === 'mail' ? styles.tabActive : ''}`}
+            onClick={() => setTabActiva('mail')}
+          >
+            Mail
+          </button>
+        )}
       </div>
 
       {tabActiva === 'general' && (
@@ -411,6 +422,8 @@ export default function Admin() {
       {tabActiva === 'roles' && (
         <PanelRoles />
       )}
+
+      {tabActiva === 'mail' && puedeMail && <PanelMailBuzones />}
 
       {/* Modal de confirmación de limpieza */}
       {mostrarModalLimpieza && (

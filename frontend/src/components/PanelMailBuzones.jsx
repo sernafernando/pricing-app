@@ -1,0 +1,334 @@
+import { useEffect, useState } from 'react';
+import { Mail, Pencil, Plug, Plus, Save, Users, X } from 'lucide-react';
+import api from '../services/api';
+import styles from './PanelMailBuzones.module.css';
+
+const VACIO = {
+  direccion: '',
+  nombre: '',
+  imap_host: '',
+  imap_puerto: 993,
+  smtp_host: '',
+  smtp_puerto: 465,
+  usuario: '',
+  password: '',
+};
+
+const CAMPOS = [
+  { key: 'direccion', label: 'Dirección', type: 'email' },
+  { key: 'nombre', label: 'Nombre' },
+  { key: 'imap_host', label: 'Servidor IMAP' },
+  { key: 'smtp_host', label: 'Servidor SMTP' },
+  { key: 'usuario', label: 'Usuario' },
+];
+
+const errorDe = (err, porDefecto) => {
+  const detalle = err.response?.data?.detail ?? err.response?.data?.message;
+  if (Array.isArray(detalle)) return detalle.map((d) => d.msg).join('. ');
+  return detalle || porDefecto;
+};
+
+// Admin → Mail: the company mailboxes (only mail.administrar). The password is write-only: typed on create, left
+// blank on edit to keep the stored one; it is never shown.
+export default function PanelMailBuzones() {
+  const [buzones, setBuzones] = useState([]);
+  const [usuarios, setUsuarios] = useState([]);
+  const [roles, setRoles] = useState([]);
+  const [form, setForm] = useState(null); // { id?: number, valores }
+  const [asignando, setAsignando] = useState(null); // { id, usuario_ids, rol_ids }
+  const [mensaje, setMensaje] = useState(null);
+  const [ocupado, setOcupado] = useState(false);
+
+  useEffect(() => {
+    api
+      .get('/mail/buzones')
+      .then(({ data }) => setBuzones(data || []))
+      .catch((err) => setMensaje({ tipo: 'error', texto: errorDe(err, 'No se pudieron cargar los buzones') }));
+    // The pickers need the user and role lists, which have their own permissions: without them the mailboxes still
+    // show (assignments as #id) and there is nobody to pick.
+    Promise.allSettled([api.get('/usuarios'), api.get('/roles')]).then(([u, r]) => {
+      if (u.status === 'fulfilled') setUsuarios((u.value.data || []).filter((x) => x.activo !== false));
+      if (r.status === 'fulfilled') setRoles(r.value.data || []);
+    });
+  }, []);
+
+  const nombreUsuario = (id) => usuarios.find((u) => u.id === id)?.nombre ?? `#${id}`;
+  const nombreRol = (id) => roles.find((r) => r.id === id)?.nombre ?? `#${id}`;
+  const reemplazar = (data) =>
+    setBuzones((lista) =>
+      lista.some((b) => b.id === data.id) ? lista.map((b) => (b.id === data.id ? data : b)) : [...lista, data],
+    );
+
+  const editar = (buzon) => {
+    setAsignando(null);
+    setForm({ id: buzon.id, original: buzon, valores: { ...VACIO, ...buzon, password: '' } });
+  };
+
+  const guardar = async (e) => {
+    e.preventDefault();
+    setOcupado(true);
+    setMensaje(null);
+    try {
+      const { valores, id, original } = form;
+      let data;
+      if (id) {
+        const cambios = {};
+        [...CAMPOS.map((c) => c.key), 'imap_puerto', 'smtp_puerto'].forEach((k) => {
+          if (valores[k] !== original[k]) cambios[k] = valores[k];
+        });
+        if (valores.password) cambios.password = valores.password;
+        ({ data } = await api.put(`/mail/buzones/${id}`, cambios));
+      } else {
+        ({ data } = await api.post('/mail/buzones', valores));
+      }
+      reemplazar(data);
+      setForm(null);
+      setMensaje({ tipo: 'ok', texto: 'Guardado' });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: errorDe(err, 'No se pudo guardar') });
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const probar = async (buzon) => {
+    setOcupado(true);
+    setMensaje(null);
+    try {
+      const { data } = await api.post(`/mail/buzones/${buzon.id}/probar`);
+      reemplazar({ ...buzon, carpeta_enviados: data.carpeta_enviados, ultimo_error: data.error });
+      setMensaje(
+        data.error
+          ? { tipo: 'error', texto: data.error }
+          : { tipo: 'ok', texto: `Conexión OK. Enviados: ${data.carpeta_enviados || 'no encontrada'}` },
+      );
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: errorDe(err, 'No se pudo probar la conexión') });
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const alternar = (lista, id) => (lista.includes(id) ? lista.filter((x) => x !== id) : [...lista, id]);
+
+  const guardarAsignaciones = async () => {
+    setOcupado(true);
+    setMensaje(null);
+    try {
+      const { id, usuario_ids, rol_ids } = asignando;
+      const { data } = await api.put(`/mail/buzones/${id}/asignaciones`, { usuario_ids, rol_ids });
+      reemplazar(data);
+      setAsignando(null);
+      setMensaje({ tipo: 'ok', texto: 'Asignaciones guardadas' });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: errorDe(err, 'No se pudieron guardar las asignaciones') });
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const valor = (k) => form.valores[k];
+  const cambiar = (k, v) => setForm({ ...form, valores: { ...form.valores, [k]: v } });
+
+  return (
+    <div className={styles.container}>
+      <div className={styles.encabezado}>
+        <h2 className={styles.titulo}>
+          <Mail size={18} /> Buzones de mail
+        </h2>
+        <button
+          type="button"
+          className={styles.botonPrimario}
+          onClick={() => {
+            setAsignando(null);
+            setForm({ valores: { ...VACIO } });
+          }}
+        >
+          <Plus size={14} /> Nuevo buzón
+        </button>
+      </div>
+
+      {mensaje && (
+        <div className={`${styles.mensaje} ${styles[mensaje.tipo]}`} role={mensaje.tipo === 'error' ? 'alert' : 'status'}>
+          {mensaje.texto}
+        </div>
+      )}
+
+      {form && (
+        <form className={styles.formulario} onSubmit={guardar}>
+          {CAMPOS.map(({ key, label, type }) => (
+            <label key={key} className={styles.campo}>
+              <span>{label}</span>
+              <input
+                className={styles.input}
+                type={type || 'text'}
+                required
+                value={valor(key)}
+                onChange={(e) => cambiar(key, e.target.value)}
+              />
+            </label>
+          ))}
+          <label className={styles.campo}>
+            <span>Puerto IMAP</span>
+            <select
+              className={styles.input}
+              value={valor('imap_puerto')}
+              onChange={(e) => cambiar('imap_puerto', Number(e.target.value))}
+            >
+              <option value={993}>993 (SSL)</option>
+            </select>
+          </label>
+          <label className={styles.campo}>
+            <span>Puerto SMTP</span>
+            <select
+              className={styles.input}
+              value={valor('smtp_puerto')}
+              onChange={(e) => cambiar('smtp_puerto', Number(e.target.value))}
+            >
+              <option value={465}>465 (SSL)</option>
+              <option value={587}>587 (STARTTLS)</option>
+            </select>
+          </label>
+          <label className={styles.campo}>
+            <span>Contraseña</span>
+            <input
+              className={styles.input}
+              type="password"
+              autoComplete="new-password"
+              required={!form.id}
+              placeholder={form.id ? 'Dejala vacía para no cambiarla' : ''}
+              value={valor('password')}
+              onChange={(e) => cambiar('password', e.target.value)}
+            />
+          </label>
+          {form.id && (
+            <p className={styles.ayuda}>Si cambiás servidor, puerto o usuario, volvé a cargar la contraseña.</p>
+          )}
+          <div className={styles.acciones}>
+            <button type="submit" className={styles.botonPrimario} disabled={ocupado}>
+              <Save size={14} /> Guardar
+            </button>
+            <button type="button" className={styles.boton} onClick={() => setForm(null)}>
+              <X size={14} /> Cancelar
+            </button>
+          </div>
+        </form>
+      )}
+
+      {asignando && (
+        <div className={styles.formulario}>
+          <p className={styles.ayuda}>Quién ve este buzón (por usuario o por rol):</p>
+          <div className={styles.opciones}>
+            {usuarios.map((u) => (
+              <label key={`u${u.id}`} className={styles.check}>
+                <input
+                  type="checkbox"
+                  aria-label={u.nombre}
+                  checked={asignando.usuario_ids.includes(u.id)}
+                  onChange={() => setAsignando({ ...asignando, usuario_ids: alternar(asignando.usuario_ids, u.id) })}
+                />
+                {u.nombre}
+              </label>
+            ))}
+          </div>
+          <div className={styles.opciones}>
+            {roles.map((r) => (
+              <label key={`r${r.id}`} className={styles.check}>
+                <input
+                  type="checkbox"
+                  aria-label={`Rol ${r.nombre}`}
+                  checked={asignando.rol_ids.includes(r.id)}
+                  onChange={() => setAsignando({ ...asignando, rol_ids: alternar(asignando.rol_ids, r.id) })}
+                />
+                Rol {r.nombre}
+              </label>
+            ))}
+          </div>
+          <div className={styles.acciones}>
+            <button type="button" className={styles.botonPrimario} disabled={ocupado} onClick={guardarAsignaciones}>
+              <Save size={14} /> Guardar asignaciones
+            </button>
+            <button type="button" className={styles.boton} onClick={() => setAsignando(null)}>
+              <X size={14} /> Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+
+      <table className={styles.tabla}>
+        <thead>
+          <tr>
+            <th>Dirección</th>
+            <th>Estado</th>
+            <th>Lo ven</th>
+            <th aria-label="Acciones" />
+          </tr>
+        </thead>
+        <tbody>
+          {buzones.map((b) => (
+            <tr key={b.id}>
+              <td>
+                <strong>{b.direccion}</strong>
+                <div className={styles.secundario}>{b.nombre}</div>
+              </td>
+              <td>
+                <div>{b.activo ? 'Activo' : 'Inactivo'}</div>
+                <div className={styles.secundario}>{b.tiene_password ? 'Contraseña cargada' : 'Sin contraseña'}</div>
+                {b.ultimo_error && <div className={styles.errorTexto}>{b.ultimo_error}</div>}
+              </td>
+              <td>
+                {b.usuario_ids.map((id) => (
+                  <span key={`u${id}`} className={styles.chip}>
+                    {nombreUsuario(id)}
+                  </span>
+                ))}
+                {b.rol_ids.map((id) => (
+                  <span key={`r${id}`} className={styles.chip}>
+                    Rol {nombreRol(id)}
+                  </span>
+                ))}
+              </td>
+              <td className={styles.botones}>
+                <button
+                  type="button"
+                  className={styles.boton}
+                  aria-label={`Editar ${b.direccion}`}
+                  onClick={() => editar(b)}
+                >
+                  <Pencil size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={styles.boton}
+                  aria-label={`Probar ${b.direccion}`}
+                  disabled={ocupado}
+                  onClick={() => probar(b)}
+                >
+                  <Plug size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={styles.boton}
+                  aria-label={`Asignar ${b.direccion}`}
+                  onClick={() => {
+                    setForm(null);
+                    setAsignando({ id: b.id, usuario_ids: [...b.usuario_ids], rol_ids: [...b.rol_ids] });
+                  }}
+                >
+                  <Users size={14} />
+                </button>
+              </td>
+            </tr>
+          ))}
+          {buzones.length === 0 && (
+            <tr>
+              <td colSpan={4} className={styles.secundario}>
+                Todavía no hay buzones cargados.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
