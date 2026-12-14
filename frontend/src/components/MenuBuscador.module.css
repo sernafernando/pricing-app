@@ -5,25 +5,6 @@
   min-width: 0;
 }
 
-.campo {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.icono {
-  position: absolute;
-  left: var(--spacing-sm);
-  color: var(--cf-text-secondary);
-  pointer-events: none;
-}
-
-.input {
-  composes: input inputSm from '../styles/forms-tesla.css';
-  width: 100%;
-  padding-left: calc(var(--spacing-sm) + 20px);
-}
-
 .lista {
   list-style: none;
   margin: 0;
@@ -52,6 +33,16 @@
 }
 
 .seccion {
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}
+
+/* An entry the user hid in the personal menu: still found, marked as such */
+.oculto {
+  align-self: flex-start;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-sm);
   font-size: var(--font-xs);
   color: var(--cf-text-secondary);
 }

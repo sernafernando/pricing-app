@@ -1,7 +1,7 @@
 # Mis pendientes
 
-Área: Consultas
-Ruta: Consultas → Mis pendientes
+Área: Inicio
+Ruta: Inicio → Mis pendientes
 Permiso: Sin permiso especial: la ve cualquier usuario con sesión iniciada. Cada parte aparece solo si tenés el permiso de su pantalla.
 
 ## Para qué sirve

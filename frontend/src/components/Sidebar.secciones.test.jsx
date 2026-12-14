@@ -50,6 +50,13 @@ beforeEach(() => {
 });
 
 describe('Sidebar sections', () => {
+  it('Inicio is the first section and holds Mis pendientes; Consultas no longer does', async () => {
+    const secciones = await menu();
+    expect(Object.keys(secciones)[0]).toBe('Inicio');
+    expect(secciones.Inicio).toEqual(['Mis pendientes']);
+    expect(secciones.Consultas).not.toContain('Mis pendientes');
+  });
+
   it('CRM holds the sales screens, right after Operaciones', async () => {
     const secciones = await menu();
     expect(secciones.CRM).toEqual(['Mi día', 'Clientes', 'WhatsApp', 'Actividad del equipo', 'Oportunidades', 'Métricas del pipeline', 'Etapas del pipeline', 'Números para vincular']);
