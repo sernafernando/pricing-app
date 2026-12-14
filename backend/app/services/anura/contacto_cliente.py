@@ -133,7 +133,7 @@ def contacto(db: Session, cust_id: int, *, hoy: date) -> ContactoCliente:
             anura_id=c.anura_id,
             fecha=_utc(c.fecha),
             entrante=c.direccion == "IN",
-            atendida=atendida(c.estado, c.segundos_facturados),
+            atendida=atendida(c.estado, c.segundos_facturados, c.ultima_accion),
             duracion_seg=c.duracion_seg,
             cuenta=c.cuenta_nombre,
             grabada=c.grabada,

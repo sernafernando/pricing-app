@@ -562,16 +562,17 @@ CATALOG: tuple[ToolSpec, ...] = (
     ToolSpec(
         "rrhh_unificacion",
         "/api/rrhh/empleados/{empleado_id}/unificacion",
-        "Legajo: vendedor, WhatsApp e interno de Anura",
-        "The legajo's GBP vendedor (sm_id and name), its company WhatsApp numbers and its Anura extension. "
-        "Needs rrhh.ver.",
+        "Legajo: vendedor, WhatsApp e internos de Anura",
+        "The legajo's GBP vendedor (sm_id and name), its company WhatsApp numbers and its Anura internos (a person "
+        "may hold several), each with its label. Needs rrhh.ver.",
     ),
     ToolSpec(
         "rrhh_unificacion_opciones",
         "/api/rrhh/unificacion/opciones",
         "Legajo: vendedores, números e internos asignables",
-        "The enabled GBP vendedores, the active company WhatsApp numbers and the Anura extensions seen in the last "
-        "90 days (plus the assigned ones), each with the legajo that holds it. Needs rrhh.ver.",
+        "The enabled GBP vendedores, the active company WhatsApp numbers and the Anura internos (Anura's accounts and "
+        "those seen in the last 90 days, plus the assigned ones, each with its label), each with the legajo that "
+        "holds it. Needs rrhh.ver.",
     ),
 )
 

@@ -19,7 +19,7 @@ const ACTUAL = {
   sm_id: 7,
   vendedor: 'GOMEZ JUAN',
   whatsapp: [{ phone_id: 2, label: 'Ventas 2', session: 'ventas-2' }],
-  anura: { cuenta_id: 501, cuenta_nombre: 'Interno 201' },
+  internos: [{ cuenta_id: 501, nombre: 'Recepción (ext. 400)' }],
 };
 
 const OPCIONES = {
@@ -32,9 +32,10 @@ const OPCIONES = {
     { phone_id: 2, label: 'Ventas 2', session: 'ventas-2', legajo: { empleado_id: 4, legajo: '0004', nombre: 'Gómez, Juan' } },
     { phone_id: 3, label: 'Mostrador', session: 'mostrador' },
   ],
-  anura: [
-    { cuenta_id: 501, cuenta_nombre: 'Interno 201', legajo: { empleado_id: 4, legajo: '0004', nombre: 'Gómez, Juan' } },
-    { cuenta_id: 502, cuenta_nombre: 'Interno 202' },
+  internos: [
+    { cuenta_id: 501, nombre: 'Recepción (ext. 400)', legajo: { empleado_id: 4, legajo: '0004', nombre: 'Gómez, Juan' } },
+    { cuenta_id: 502, nombre: 'Ventas2 (ext. 101)' },
+    { cuenta_id: 503, nombre: 'Caja (ext. 300)', legajo: LEGAJO_OTRO },
   ],
 };
 
@@ -44,7 +45,9 @@ const renderSection = (props = {}) =>
   render(<LegajoUnificacion empleadoId={4} puedeUnificar onCrearUsuario={vi.fn()} {...props} />);
 
 const vendedor = () => screen.findByRole('combobox', { name: 'Vendedor del ERP' });
-const anura = () => screen.getByRole('combobox', { name: 'Cuenta de Anura' });
+const internos = () => screen.getByRole('group', { name: 'Internos' });
+const agregar = () => within(internos()).getByRole('combobox', { name: 'Agregar interno' });
+const elegidos = () => within(internos()).getAllByRole('listitem').map((item) => item.firstChild.textContent);
 const lineas = () => screen.getByRole('group', { name: 'Líneas de WhatsApp de la empresa' });
 
 describe('LegajoUnificacion (CRM D4 PR1b)', () => {
@@ -62,7 +65,41 @@ describe('LegajoUnificacion (CRM D4 PR1b)', () => {
     expect(within(lineas()).getByRole('checkbox', { name: /Ventas 2/ })).toBeChecked();
     expect(within(lineas()).getByRole('checkbox', { name: /Ventas 1.*de 0012 Pérez, Ana/ })).not.toBeChecked();
     expect(within(lineas()).getByRole('checkbox', { name: /Mostrador/ })).not.toBeChecked();
-    expect(anura()).toHaveValue('501');
+    expect(elegidos()).toEqual(['Recepción (ext. 400)']);
+    // The internos left to add, by label: whoever holds one is named, and the ones already chosen are not offered.
+    expect(within(agregar()).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Agregar interno…',
+      'Ventas2 (ext. 101)',
+      'Caja (ext. 300) — de 0012 Pérez, Ana',
+    ]);
+  });
+
+  it('never shows an interno by its numeric id', async () => {
+    renderSection();
+    await vendedor();
+    for (const id of ['501', '502', '503']) expect(internos()).not.toHaveTextContent(id);
+    expect(screen.queryByText(/Cuenta de Anura/)).not.toBeInTheDocument();
+  });
+
+  it('adds and removes internos, and saves them all', async () => {
+    const user = userEvent.setup();
+    renderSection();
+    await vendedor();
+    await user.selectOptions(agregar(), '502');
+    expect(elegidos()).toEqual(['Recepción (ext. 400)', 'Ventas2 (ext. 101)']);
+    expect(agregar()).toHaveValue('');
+    await user.click(within(internos()).getByRole('button', { name: 'Quitar Recepción (ext. 400)' }));
+    expect(elegidos()).toEqual(['Ventas2 (ext. 101)']);
+    await user.click(screen.getByRole('button', { name: 'Guardar vínculos' }));
+
+    expect(rrhhAPI.guardarUnificacion).toHaveBeenCalledWith(4, { sm_id: 7, phone_ids: [2], anura_cuenta_ids: [502], mover: false });
+  });
+
+  it('a person without internos says so', async () => {
+    rrhhAPI.obtenerUnificacion.mockResolvedValue({ data: { ...ACTUAL, internos: [] } });
+    renderSection();
+    await vendedor();
+    expect(within(internos()).getByText('Sin internos')).toBeInTheDocument();
   });
 
   it('saves the three links in one request', async () => {
@@ -70,10 +107,15 @@ describe('LegajoUnificacion (CRM D4 PR1b)', () => {
     renderSection();
     await user.selectOptions(await vendedor(), '8');
     await user.click(within(lineas()).getByRole('checkbox', { name: /Mostrador/ }));
-    await user.selectOptions(anura(), '502');
+    await user.selectOptions(agregar(), '502');
     await user.click(screen.getByRole('button', { name: 'Guardar vínculos' }));
 
-    expect(rrhhAPI.guardarUnificacion).toHaveBeenCalledWith(4, { sm_id: 8, phone_ids: [2, 3], anura_cuenta_id: 502, mover: false });
+    expect(rrhhAPI.guardarUnificacion).toHaveBeenCalledWith(4, {
+      sm_id: 8,
+      phone_ids: [2, 3],
+      anura_cuenta_ids: [501, 502],
+      mover: false,
+    });
     expect(await screen.findByRole('status')).toHaveTextContent('Guardado');
   });
 
@@ -87,7 +129,7 @@ describe('LegajoUnificacion (CRM D4 PR1b)', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('La línea Ventas 1 es de 0012 Pérez, Ana');
     await user.click(screen.getByRole('button', { name: 'Mover y guardar' }));
-    expect(rrhhAPI.guardarUnificacion).toHaveBeenLastCalledWith(4, { sm_id: 7, phone_ids: [2, 1], anura_cuenta_id: 501, mover: true });
+    expect(rrhhAPI.guardarUnificacion).toHaveBeenLastCalledWith(4, { sm_id: 7, phone_ids: [2, 1], anura_cuenta_ids: [501], mover: true });
     expect(await screen.findByRole('status')).toHaveTextContent('Guardado');
     // The options are read again: the moved line no longer names its old holder.
     expect(rrhhAPI.opcionesUnificacion).toHaveBeenCalledTimes(2);
@@ -104,7 +146,7 @@ describe('LegajoUnificacion (CRM D4 PR1b)', () => {
     expect(screen.queryByRole('button', { name: 'Mover y guardar' })).not.toBeInTheDocument();
   });
 
-  it('a legajo without user: vendedor and lines are off with the reason and "Crear usuario"; Anura still works', async () => {
+  it('a legajo without user: vendedor and lines are off with the reason and "Crear usuario"; internos still work', async () => {
     const user = userEvent.setup();
     const onCrearUsuario = vi.fn();
     rrhhAPI.obtenerUnificacion.mockResolvedValue({ data: { ...ACTUAL, usuario_id: null, sm_id: null, vendedor: null, whatsapp: [] } });
@@ -112,13 +154,13 @@ describe('LegajoUnificacion (CRM D4 PR1b)', () => {
 
     expect(await vendedor()).toBeDisabled();
     for (const box of within(lineas()).getAllByRole('checkbox')) expect(box).toBeDisabled();
-    expect(anura()).toBeEnabled();
+    expect(agregar()).toBeEnabled();
     expect(screen.getByText(/necesita un usuario/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Crear usuario' }));
     expect(onCrearUsuario).toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: 'Guardar vínculos' }));
-    expect(rrhhAPI.guardarUnificacion).toHaveBeenCalledWith(4, { sm_id: null, phone_ids: [], anura_cuenta_id: 501, mover: false });
+    expect(rrhhAPI.guardarUnificacion).toHaveBeenCalledWith(4, { sm_id: null, phone_ids: [], anura_cuenta_ids: [501], mover: false });
   });
 
   it('without rrhh.unificar it shows the same links, every control off and no save', async () => {
@@ -128,8 +170,9 @@ describe('LegajoUnificacion (CRM D4 PR1b)', () => {
     expect(await vendedor()).toBeDisabled();
     expect(within(lineas()).getByRole('checkbox', { name: /Ventas 2/ })).toBeChecked();
     for (const box of within(lineas()).getAllByRole('checkbox')) expect(box).toBeDisabled();
-    expect(anura()).toHaveValue('501');
-    expect(anura()).toBeDisabled();
+    expect(elegidos()).toEqual(['Recepción (ext. 400)']);
+    expect(agregar()).toBeDisabled();
+    expect(within(internos()).getByRole('button', { name: 'Quitar Recepción (ext. 400)' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Guardar vínculos' })).not.toBeInTheDocument();
   });
 

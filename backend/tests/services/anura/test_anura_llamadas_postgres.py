@@ -8,18 +8,22 @@ are never stored."""
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any, Iterator
 
+import httpx
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
-from app.models.anura import AnuraLlamada, AnuraSyncEstado
+from app.models.anura import AnuraCuenta, AnuraLlamada, AnuraSyncEstado
 from app.services.anura import llamadas
+from app.services.anura.client import AnuraClient, AnuraError, AnuraTokenError
 from tests.services.sell._schema import throwaway_schema
 
 NOW = datetime(2026, 12, 3, 15, 0, tzinfo=UTC)  # 12:00 in Buenos Aires
-TABLES = [AnuraLlamada.__table__, AnuraSyncEstado.__table__]
+TABLES = [AnuraLlamada.__table__, AnuraSyncEstado.__table__, AnuraCuenta.__table__]
+ACCOUNTS_INFO = Path(__file__).resolve().parents[2] / "fixtures" / "anura" / "accounts_info.json"
 
 
 def cdr(anura_id: int, direction: str = "IN", **extra: Any) -> dict[str, Any]:
@@ -109,11 +113,22 @@ def test_a_call_without_id_or_dial_time_is_skipped() -> None:
 
 
 @pytest.mark.parametrize(
-    "estado, facturados, atendida",
-    [("ANSWERED", 0, True), ("answer", 0, True), ("NO ANSWER", 0, False), ("BUSY", 0, False), (None, 12, True)],
+    "estado, facturados, ultima_accion, atendida",
+    [
+        ("ANSWERED", 0, "HANGUP", True),
+        ("answer", 0, None, True),
+        ("NO ANSWER", 0, None, False),
+        ("BUSY", 0, None, False),
+        (None, 12, "MULTIDIAL", True),
+        # Only the voicemail took it (nobody spoke): a missed call to return, though Anura says ANSWER and bills it.
+        ("ANSWER", 30, "VOICEMAIL", False),
+        ("ANSWER", 30, " voicemail ", False),
+    ],
 )
-def test_answered_is_the_answered_status_or_billed_seconds(estado, facturados, atendida) -> None:
-    assert llamadas.atendida(estado, facturados) is atendida
+def test_answered_is_the_answered_status_or_billed_seconds_unless_only_the_voicemail_took_it(
+    estado, facturados, ultima_accion, atendida
+) -> None:
+    assert llamadas.atendida(estado, facturados, ultima_accion) is atendida
 
 
 # --- storage and sync (Postgres) -------------------------------------------------------------------------------
@@ -122,8 +137,13 @@ def test_answered_is_the_answered_status_or_billed_seconds(estado, facturados, a
 @pytest.fixture(scope="module")
 def pg() -> Iterator[Engine]:
     with throwaway_schema("anura_llamadas", TABLES) as engine:
-        with engine.begin() as conn:  # the legajos' extensions, the only column the sync reads
-            conn.execute(text("CREATE TABLE rrhh_empleados (id SERIAL PRIMARY KEY, anura_cuenta_id BIGINT)"))
+        with engine.begin() as conn:  # the legajos' internos, the only table of theirs the sync reads
+            conn.execute(
+                text(
+                    "CREATE TABLE rrhh_empleado_internos "
+                    "(id SERIAL PRIMARY KEY, empleado_id INTEGER NOT NULL, anura_cuenta_id BIGINT NOT NULL UNIQUE)"
+                )
+            )
         yield engine
 
 
@@ -131,7 +151,7 @@ def pg() -> Iterator[Engine]:
 def _clean(pg: Engine) -> Iterator[None]:
     yield
     with pg.begin() as conn:
-        conn.execute(text("TRUNCATE anura_llamadas, anura_sync_estado, rrhh_empleados"))
+        conn.execute(text("TRUNCATE anura_llamadas, anura_sync_estado, anura_cuentas, rrhh_empleado_internos"))
 
 
 def _factory(pg: Engine):
@@ -184,6 +204,9 @@ class FakeClient:
     def extra_info(self, cdr_id: int, *, timeout: float | None = None) -> dict[str, str]:
         return {}
 
+    def cuentas_info(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        return []
+
 
 def _sync(pg: Engine, client: FakeClient, now: datetime = NOW, stop=lambda: False, restante=None) -> dict[str, Any]:
     extra = {} if restante is None else {"tiempo_restante": restante}
@@ -228,7 +251,13 @@ def test_the_first_run_reads_the_last_day_then_walks_back_one_day_at_a_time(pg: 
     assert estado["backfill_hasta"] == date(2026, 11, 30)
     assert estado["backfill_vacios"] == 1
     assert estado["backfill_completo_at"] is None
-    assert detail == {"nuevas": 1, "atendio_atribuidas": 0, "backfill_hasta": "2026-11-30", "backfill_completo": False}
+    assert detail == {
+        "nuevas": 1,
+        "atendio_atribuidas": 0,
+        "cuentas_anura": 0,
+        "backfill_hasta": "2026-11-30",
+        "backfill_completo": False,
+    }
 
 
 @pytest.mark.postgres
@@ -467,18 +496,31 @@ def test_outgoing_and_unanswered_incoming_calls_are_not_read(pg: Engine) -> None
 
 @pytest.mark.postgres
 @pytest.mark.usefixtures("_sin_backfill")
+def test_a_call_only_the_voicemail_took_is_never_read(pg: Engine) -> None:
+    """Nobody answered it (it is a missed call), so there is nobody to name."""
+    client = AtendioClient([grupo(65, 5, lastAction="VOICEMAIL"), grupo(66, 6)], {65: extra(65), 66: extra(66)})
+
+    _sync(pg, client)
+
+    assert client.leidas == [66]
+    assert _atendio(pg) == {65: None, 66: 502}
+
+
+@pytest.mark.postgres
 def test_a_call_to_a_legajos_own_extension_is_never_read(pg: Engine) -> None:
     """Only calls routed through a group or the IVR need to know who answered: one dialed straight to a seller's
     extension already counts for that seller, and its extra info names nobody else (it would be re-read every run)."""
     with pg.begin() as conn:
-        conn.execute(text("INSERT INTO rrhh_empleados (anura_cuenta_id) VALUES (7)"))
+        # One person with two internos (owner 14/12): a call to either of them is theirs.
+        conn.execute(text("INSERT INTO rrhh_empleado_internos (empleado_id, anura_cuenta_id) VALUES (1, 8), (1, 7)"))
     directa = cdr(61, dialTime="2026-12-03T10:05:00-03:00")  # account 7, a legajo's extension
-    client = AtendioClient([directa, grupo(62, 6)], {61: extra(61), 62: extra(62)})
+    segunda = cdr(63, dialTime="2026-12-03T10:07:00-03:00", account={"id": 8, "name": "Ventas2"})  # its second one
+    client = AtendioClient([directa, grupo(62, 6), segunda], {61: extra(61), 62: extra(62), 63: extra(63)})
 
     _sync(pg, client)
 
     assert client.leidas == [62]
-    assert _atendio(pg) == {61: None, 62: 502}
+    assert _atendio(pg) == {61: None, 62: 502, 63: None}
 
 
 @pytest.mark.postgres
@@ -656,3 +698,133 @@ def test_calls_that_always_fail_never_block_the_others(pg: Engine) -> None:
     with pg.connect() as conn:  # only the 500 is left to retry
         leidas = text("SELECT anura_id FROM anura_llamadas WHERE atendio_leido_at IS NULL")
         assert [r[0] for r in conn.execute(leidas)] == [111]
+
+
+# --- Anura's accounts with their extensions, the internos' labels (owner 14/12) ----------------------------------
+
+
+class _Token:
+    def access_token(self) -> str:
+        return "access-x"
+
+    def invalidate(self) -> None:
+        pass
+
+
+class CuentasClient(FakeClient):
+    """Anura answering the captured accounts list (`GET /tenants/config/accounts/info`), or raising `error`."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        super().__init__({})
+        self.error = error
+        self.pedidas: list[float | None] = []
+
+    def cuentas_info(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        self.pedidas.append(timeout)
+        if self.error is not None:
+            raise self.error
+        respuesta = httpx.Response(200, content=ACCOUNTS_INFO.read_bytes())
+        anura = AnuraClient("https://api.test", _Token(), transport=httpx.MockTransport(lambda _: respuesta))
+        return anura.cuentas_info(timeout=timeout)
+
+
+def _cuentas(pg: Engine) -> dict[int, tuple]:
+    with pg.connect() as conn:
+        filas = conn.execute(text("SELECT id, nombre, extension, tipo FROM anura_cuentas"))
+        return {r[0]: tuple(r[1:]) for r in filas}
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_the_accounts_are_stored_with_their_extension_and_type(pg: Engine) -> None:
+    with pg.begin() as conn:  # a row read two days ago is updated, never duplicated
+        conn.execute(
+            text("INSERT INTO anura_cuentas (id, nombre, extension, actualizado_at) VALUES (9400, 'Viejo', '1', :at)"),
+            {"at": NOW - timedelta(days=2)},
+        )
+    client = CuentasClient()
+
+    detail = _sync(pg, client)
+
+    assert detail["cuentas_anura"] == 6
+    assert len(client.pedidas) == 1 and client.pedidas[0] is not None  # bounded by the run's budget
+    assert _cuentas(pg) == {
+        9400: ("Recepcion", "400", "Usuario"),
+        9101: ("Ventas2", "101", "Usuario"),
+        9502: ("Persona Inventada", "502", "Usuario"),
+        9102: ("VENTAS", "102", "Grupo"),
+        9103: ("PREATENDEDOR PRINICIPAL", "103", "Preatendedor"),
+        9334: ("Mi Correo de Voz", "334", "Voicemail"),
+    }
+    with pg.connect() as conn:
+        assert conn.execute(text("SELECT DISTINCT actualizado_at FROM anura_cuentas")).scalars().all() == [NOW]
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_the_accounts_are_read_at_most_once_a_day(pg: Engine) -> None:
+    _sync(pg, CuentasClient())
+    luego = CuentasClient()
+    assert _sync(pg, luego, now=NOW + timedelta(hours=23))["cuentas_anura"] == 0
+    assert luego.pedidas == []
+
+    otro_dia = CuentasClient()
+    assert _sync(pg, otro_dia, now=NOW + timedelta(hours=24, minutes=5))["cuentas_anura"] == 6
+    assert len(otro_dia.pedidas) == 1
+
+
+class VaciaClient(CuentasClient):
+    """Anura answering an empty accounts list."""
+
+    def cuentas_info(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        self.pedidas.append(timeout)
+        return []
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_an_empty_accounts_list_is_not_asked_again_the_same_day(pg: Engine) -> None:
+    vacia = VaciaClient()
+    assert _sync(pg, vacia)["cuentas_anura"] == 0
+    assert len(vacia.pedidas) == 1
+    assert _estado(pg)["cuentas_leidas_at"] == NOW
+
+    luego = CuentasClient()
+    assert _sync(pg, luego, now=NOW + timedelta(hours=23))["cuentas_anura"] == 0
+    assert luego.pedidas == []
+    assert _sync(pg, CuentasClient(), now=NOW + timedelta(hours=24, minutes=5))["cuentas_anura"] == 6
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+@pytest.mark.parametrize("error", [AnuraError("accounts-info", status=500), AnuraError("accounts-info", status=429)])
+def test_a_failed_accounts_read_never_breaks_the_call_sync(pg: Engine, error: AnuraError) -> None:
+    client = CuentasClient(error)
+    client.por_dia = {date(2026, 12, 2): [cdr(70, dialTime="2026-12-02T10:00:00-03:00")]}
+
+    detail = _sync(pg, client)
+
+    assert (detail["nuevas"], detail["cuentas_anura"]) == (1, 0)
+    assert _cuentas(pg) == {}
+    # Nothing was stored: the next run asks again.
+    again = CuentasClient()
+    assert _sync(pg, again, now=NOW + timedelta(minutes=5))["cuentas_anura"] == 6
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_a_refused_token_on_the_accounts_read_propagates(pg: Engine) -> None:
+    with pytest.raises(AnuraTokenError):
+        _sync(pg, CuentasClient(AnuraTokenError("token", status=401)))
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_the_accounts_are_not_read_without_time_left_or_after_a_stop(pg: Engine) -> None:
+    sin_tiempo = CuentasClient()
+    restantes = iter([200.0])  # the recent window takes it; nothing is left for the accounts
+    _sync(pg, sin_tiempo, restante=lambda: next(restantes, 0.0))
+    detenido = CuentasClient()
+    _sync(pg, detenido, stop=lambda: True)
+
+    assert sin_tiempo.pedidas == [] and detenido.pedidas == []
