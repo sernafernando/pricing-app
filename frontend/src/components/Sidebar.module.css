@@ -156,6 +156,59 @@
   align-items: center;
 }
 
+/* While searching, the results replace the sections: `.nav` sets display, which beats the browser's [hidden] */
+.nav[hidden] {
+  display: none;
+}
+
+/* Menu search: the box sits left of the expand-all button (top-right, 24px) */
+.buscador {
+  flex-shrink: 0;
+  padding: 6px 36px 6px 12px;
+}
+
+.buscarBtn {
+  flex-shrink: 0;
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  margin: 8px 0 4px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--cf-text-tertiary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.buscarBtn:hover {
+  color: var(--cf-text-primary);
+  background: var(--cf-hover-overlay);
+}
+
+/* Collapsed sidebar: the search opens as a palette over the page */
+.paletaFondo {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background: var(--bg-overlay);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+}
+
+.paleta {
+  width: min(520px, calc(100vw - 32px));
+  padding: var(--spacing-md);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
 /* Mobile Overlay */
 .overlay {
   display: none;

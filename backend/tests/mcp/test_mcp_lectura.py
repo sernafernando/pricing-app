@@ -572,6 +572,7 @@ LOGISTICA_GATES = {
     ),
     "logistica_colectas": (("envios_flex.ver",), PREP),
     "logistica_colectas_siguiente_numero": (("envios_flex.ver",), PREP),
+    "logistica_preparacion_etiquetas_ml": (("preparacion.etiquetas_ml",), PREP),
     "logistica_equipos": (("productos.ver", "ml_ops.ver"), ()),
     "logistica_equipos_usuarios_disponibles": (("productos.ver", "ml_ops.ver"), ()),
     "logistica_equipos_miembros": (("productos.ver", "ml_ops.ver"), ()),

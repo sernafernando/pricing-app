@@ -231,6 +231,12 @@ LECTURA.update(
         "productos_config_operaciones_operadores": Entrada(
             "/api/config-operaciones/operadores", "Productos y precios", "Listar operadores", ("envios_flex.config",)
         ),
+        "productos_config_operaciones_tamanos_bulto": Entrada(
+            "/api/config-operaciones/tamanos-bulto",
+            "Productos y precios",
+            "Cortes de tamaño de bulto de Etiquetas ML",
+            ("envios_flex.config",),
+        ),
         "productos_config_operaciones_tabs": Entrada(
             "/api/config-operaciones/tabs", "Productos y precios", "Listar config de tabs", ("envios_flex.config",)
         ),
@@ -640,6 +646,14 @@ LECTURA.update(
         # backend: body envios_flex.ver. screen: /pedidos-preparacion > Checkeo colecta tab (TabCheckeoColecta.jsx).
         "logistica_colectas": Entrada(
             "/api/colectas", "Logística", "Listar colectas", ("envios_flex.ver",), requiere=_PREPARACION
+        ),
+        # backend: body preparacion.etiquetas_ml. screen: /pedidos-preparacion > Etiquetas ML tab (TabEtiquetasML.jsx).
+        "logistica_preparacion_etiquetas_ml": Entrada(
+            "/api/preparacion/etiquetas-ml",
+            "Logística",
+            "Envíos ML con etiqueta para imprimir, por tamaño de bulto y producto",
+            ("preparacion.etiquetas_ml",),
+            requiere=_PREPARACION,
         ),
         "logistica_colectas_siguiente_numero": Entrada(
             "/api/colectas/siguiente-numero",

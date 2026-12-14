@@ -15,14 +15,16 @@ const perms = vi.hoisted(() => ({ granted: [] }));
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
 }));
-// /tareas and /crm/actividad are not in main yet: the catalog the page reads decides whether their screens exist.
+// The catalog the page reads decides whether a part's screen exists: the tests set it to exactly the parts' screens
+// (the real catalog minus /tareas and /crm/actividad, plus `extra`), whether or not this build already has them.
 const pantallas = vi.hoisted(() => ({ extra: [] }));
 vi.mock('../registry/screenCatalog', async (importOriginal) => {
   const real = await importOriginal();
   return {
     ...real,
     get SCREENS() {
-      return [...real.SCREENS, ...pantallas.extra];
+      const propias = new Set(['/tareas', '/crm/actividad']);
+      return [...real.SCREENS.filter((p) => !propias.has(p.path)), ...pantallas.extra];
     },
   };
 });
