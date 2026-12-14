@@ -176,6 +176,24 @@ class TestCrear:
             ],
         }
 
+    def test_a_failure_after_the_project_exists_returns_its_id_and_logs_it(
+        self, client, gestor, proyecto_en_odoo: FakeOdoo, caplog
+    ) -> None:
+        proyecto_en_odoo.error_si = lambda model, method, args: (
+            ("odoo.exceptions.AccessError", "no")
+            if (model, method) == ("project.project", "message_subscribe")
+            else None
+        )
+
+        with caplog.at_level("WARNING"):
+            respuesta = _llamar(client, "POST", gestor, "/proyectos", json={"nombre": "Ventas", "miembros": []})
+
+        assert respuesta.status_code == 422
+        assert respuesta.json()["error"]["message"] == (
+            "El proyecto se creó (n.º 7) pero no se terminó de configurar: abrilo con «Editar proyecto» y volvé a guardar."
+        )
+        assert "Odoo project 7 created but its setup failed" in caplog.text
+
     def test_the_creator_is_a_follower_even_without_members(self, client, gestor, proyecto_en_odoo: FakeOdoo) -> None:
         respuesta = _llamar(client, "POST", gestor, "/proyectos", json={"nombre": "Solo", "miembros": []})
 
@@ -319,6 +337,40 @@ class TestEtapas:
         assert respuesta.status_code == 422
         assert respuesta.json()["error"]["message"] == "La etapa no es de este proyecto."
         assert _sin(proyecto_en_odoo.llamadas, ("project.project", "read"), ("project.task.type", "search_read")) == []
+
+    def test_renaming_or_reordering_a_stage_shared_with_another_project_is_422_and_writes_nothing(
+        self, client, gestor, proyecto_en_odoo: FakeOdoo
+    ) -> None:
+        proyecto_en_odoo.resultados[("project.task.type", "search_read")] = [
+            {"id": 51, "name": "Pendiente", "fold": False, "sequence": 1, "project_ids": [7]},
+            {"id": 52, "name": "En curso", "fold": False, "sequence": 2, "project_ids": [7, 8]},
+        ]
+        for etapas in (
+            [{"id": 51, "nombre": "Pendiente"}, {"id": 52, "nombre": "Haciendo"}],  # rename the shared one
+            [{"id": 52, "nombre": "En curso"}, {"id": 51, "nombre": "Pendiente"}],  # reorder it
+        ):
+            respuesta = _llamar(client, "PUT", gestor, "/proyectos/7/etapas", json={"etapas": etapas})
+
+            assert respuesta.status_code == 422
+            assert respuesta.json()["error"]["message"] == (
+                "Esta etapa la usan otros proyectos; no se puede cambiar desde acá."
+            )
+        assert _sin(proyecto_en_odoo.llamadas, ("project.project", "read"), ("project.task.type", "search_read")) == []
+
+    def test_a_shared_stage_left_as_it_is_does_not_block_adding_one(
+        self, client, gestor, proyecto_en_odoo: FakeOdoo
+    ) -> None:
+        proyecto_en_odoo.resultados[("project.task.type", "search_read")] = [
+            {"id": 51, "name": "Pendiente", "fold": False, "sequence": 1, "project_ids": [7, 8]},
+        ]
+        cuerpo = {"etapas": [{"id": 51, "nombre": "Pendiente"}, {"id": None, "nombre": "Propia"}]}
+
+        respuesta = _llamar(client, "PUT", gestor, "/proyectos/7/etapas", json=cuerpo)
+
+        assert respuesta.status_code == 200, respuesta.text
+        assert _sin(proyecto_en_odoo.llamadas, ("project.project", "read"), ("project.task.type", "search_read")) == [
+            ("project.task.type", "create", [{"name": "Propia", "sequence": 2, "project_ids": [[4, 7]]}], {}),
+        ]
 
     @pytest.mark.parametrize("nombre", ["  ", "x" * 61])
     def test_a_stage_name_is_1_to_60_characters(self, client, gestor, proyecto_en_odoo: FakeOdoo, nombre: str) -> None:

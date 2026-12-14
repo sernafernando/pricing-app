@@ -17,6 +17,7 @@ here widens them.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any, Optional, Sequence
 
@@ -57,7 +58,9 @@ from app.services.odoo.credenciales import (
     usuarios_de_partners,
     usuarios_de_uids,
 )
-from app.services.odoo.rpc import OdooNoExiste, OdooValidacion
+from app.services.odoo.rpc import OdooError, OdooNoExiste, OdooValidacion
+
+logger = logging.getLogger(__name__)
 
 TAREA = "project.task"
 ETAPA = "project.task.type"
@@ -386,6 +389,25 @@ class EtapaDeOtroProyecto(OdooValidacion):
         super().__init__(f"{ETAPA}.write", "La etapa no es de este proyecto.")
 
 
+class EtapaCompartida(OdooValidacion):
+    """A stage to rename or reorder is also used by other projects: writing it would change their boards (422)."""
+
+    def __init__(self) -> None:
+        super().__init__(f"{ETAPA}.write", "Esta etapa la usan otros proyectos; no se puede cambiar desde acá.")
+
+
+class ProyectoIncompleto(OdooValidacion):
+    """The project was created but a later step (stages, followers) failed: the id lets the person finish it (422)."""
+
+    def __init__(self, proyecto_id: int) -> None:
+        super().__init__(
+            f"{PROYECTO}.create",
+            f"El proyecto se creó (n.º {proyecto_id}) pero no se terminó de configurar: "
+            "abrilo con «Editar proyecto» y volvé a guardar.",
+        )
+        self.proyecto_id = proyecto_id
+
+
 class EtapaRepetida(OdooValidacion):
     """The same stage id twice in the new order (answers 422)."""
 
@@ -416,10 +438,10 @@ def _partners_miembros(db: Session, miembros: Sequence[int]) -> list[int]:
     return [mapa[u] for u in pedidos]
 
 
-def _etapas(cliente: OdooCliente, proyecto_id: int) -> list[dict]:
+def _etapas(cliente: OdooCliente, proyecto_id: int, campos: Sequence[str] = ("name", "fold")) -> list[dict]:
     return (
         cliente.call(
-            ETAPA, "search_read", [("project_ids", "in", [proyecto_id])], fields=["name", "fold"], order="sequence, id"
+            ETAPA, "search_read", [("project_ids", "in", [proyecto_id])], fields=list(campos), order="sequence, id"
         )
         or []
     )
@@ -473,10 +495,14 @@ def crear_proyecto(db: Session, cliente: OdooCliente, datos: ProyectoCrear) -> P
         partners.append(cliente.partner_id)
     creado = cliente.call(PROYECTO, "create", {"name": datos.nombre, "privacy_visibility": "followers"})
     proyecto_id = int(creado[0] if isinstance(creado, list) else creado)
-    for secuencia, nombre in enumerate(ETAPAS_INICIALES, start=1):
-        cliente.call(ETAPA, "create", {"name": nombre, "sequence": secuencia, "project_ids": [(4, proyecto_id)]})
-    if partners:
-        cliente.call(PROYECTO, "message_subscribe", [proyecto_id], partner_ids=partners)
+    try:  # Odoo has no transaction across calls: a failure from here on leaves the project half set up
+        for secuencia, nombre in enumerate(ETAPAS_INICIALES, start=1):
+            cliente.call(ETAPA, "create", {"name": nombre, "sequence": secuencia, "project_ids": [(4, proyecto_id)]})
+        if partners:
+            cliente.call(PROYECTO, "message_subscribe", [proyecto_id], partner_ids=partners)
+    except OdooError as error:
+        logger.warning("Odoo project %s created but its setup failed (%s)", proyecto_id, type(error).__name__)
+        raise ProyectoIncompleto(proyecto_id) from error
     return detalle_proyecto(db, cliente, proyecto_id)
 
 
@@ -500,9 +526,12 @@ def editar_proyecto(db: Session, cliente: OdooCliente, proyecto_id: int, datos: 
 
 def ordenar_etapas(cliente: OdooCliente, proyecto_id: int, datos: ProyectoEtapas) -> list[TareaEtapaOut]:
     """Renames, adds and reorders the project's stages (sequence = position + 1). Every current stage must be in the
-    list: none is deleted. Everything is checked before the first write."""
+    list: none is deleted. A stage another project also uses is never renamed or reordered from here (it would change
+    that project's board too); a stage that does not change is not written. Everything is checked before the first
+    write."""
     _proyecto(cliente, proyecto_id, ["name"])  # 404 for a missing project, before creating stages for it
-    actuales = {e["id"]: e.get("name") or "" for e in _etapas(cliente, proyecto_id)}
+    leidas = {e["id"]: e for e in _etapas(cliente, proyecto_id, ("name", "fold", "sequence", "project_ids"))}
+    actuales = {i: e.get("name") or "" for i, e in leidas.items()}
     ids = [e.id for e in datos.etapas if e.id is not None]
     if len(ids) != len(set(ids)):
         raise EtapaRepetida()
@@ -510,14 +539,25 @@ def ordenar_etapas(cliente: OdooCliente, proyecto_id: int, datos: ProyectoEtapas
         raise EtapaDeOtroProyecto()
     if set(actuales) - set(ids):
         raise EtapaOmitida()
+    escrituras: list[tuple[int, dict[str, Any]]] = []
+    for secuencia, etapa in enumerate(datos.etapas, start=1):
+        if etapa.id is None:
+            continue
+        valores: dict[str, Any] = {}
+        if leidas[etapa.id].get("sequence") != secuencia:
+            valores["sequence"] = secuencia
+        if etapa.nombre != actuales[etapa.id]:
+            valores["name"] = etapa.nombre
+        if valores:
+            if set(leidas[etapa.id].get("project_ids") or [proyecto_id]) - {proyecto_id}:
+                raise EtapaCompartida()
+            escrituras.append((etapa.id, valores))
+    escribir = dict(escrituras)
     for secuencia, etapa in enumerate(datos.etapas, start=1):
         if etapa.id is None:
             cliente.call(
                 ETAPA, "create", {"name": etapa.nombre, "sequence": secuencia, "project_ids": [(4, proyecto_id)]}
             )
-            continue
-        valores: dict[str, Any] = {"sequence": secuencia}
-        if etapa.nombre != actuales[etapa.id]:
-            valores["name"] = etapa.nombre
-        cliente.call(ETAPA, "write", [etapa.id], valores)
+        elif etapa.id in escribir:
+            cliente.call(ETAPA, "write", [etapa.id], escribir[etapa.id])
     return _etapas_out(_etapas(cliente, proyecto_id))
