@@ -1,0 +1,34 @@
+.topBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm) var(--spacing-lg);
+  padding: var(--spacing-sm) var(--spacing-md);
+  margin-bottom: var(--spacing-md);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--cf-card-shadow);
+}
+
+.searchSlot {
+  flex: 1 1 300px;
+  min-width: 220px;
+  max-width: 520px;
+}
+
+/* The search stands out: the brand's color on its border, in both themes (the class twice, so it wins over the search
+   box's own border without !important). The box's background and padding stay the kit's (css-guard rule 2). */
+.searchInput.searchInput {
+  border: 2px solid var(--brand-primary);
+  color: var(--text-primary);
+}
+
+.searchInput.searchInput::placeholder {
+  color: var(--text-secondary);
+}
+
+.searchInput.searchInput:focus {
+  border-color: var(--brand-focus-ring);
+  box-shadow: 0 0 0 1px var(--brand-focus-ring);
+}

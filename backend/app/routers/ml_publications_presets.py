@@ -18,8 +18,8 @@ Tienda: handoffs/tienda-a-pubml-plan.md P1).
 
 Access to each view is its screen's: `PERMISOS_PUBLICACIONES_ML` for the Publicaciones ML views, `ml_metricas.ver` or
 `ventas_fuera.ver_metricas_pdf` for `metricas`, `productos.ver_tienda` for `tienda`,
-`ventas_fuera.ver_metricas_pdf` only for `metricas_clientes`, `whatsapp.ver` for `whatsapp` (the inbox's sections)
-(403); the `auditoria` view also needs `ml_publicaciones.ver_auditoria_stock`. Payloads are validated by `app.schemas.ml_publicaciones_presets`
+`ventas_fuera.ver_metricas_pdf` only for `metricas_clientes`, `whatsapp.ver` for `whatsapp` (the inbox's sections),
+`ml_publicaciones.ver_auditoria_stock` alone for `auditoria` (403). Payloads are validated by `app.schemas.ml_publicaciones_presets`
 (422, nothing stored) and kept opaquely: the backend never interprets the saved filters.
 """
 
@@ -85,6 +85,19 @@ VISTAS_SOLO_COMPARTIDAS = frozenset({VISTA_ETIQUETAS_ML})
 # Etiquetas ML's preset param holding the mensajería (a `logisticas` id) assigned at print time.
 PARAM_MENSAJERIA = "mensajeria"
 
+# The Métricas screens' panels (metricas-auditoria S7: "TODOS los paneles sean ocultables y movibles"): each user's
+# order of the panels, the ones removed (`visibility` false) and the ones folded (`plegados`). Layout only, no presets.
+VISTA_PANELES_METRICAS = "paneles_metricas"
+VISTA_PANELES_TIENDA_NUBE = "paneles_tienda_nube"
+# Métricas' panels: every permission that opens `/metricas-ml`, the old dashboard's included (metricas-auditoria S7).
+# Métricas ML also opens with the stock audit's permission alone, showing only its panels (metricas-auditoria S2).
+PERMISOS_PANELES_METRICAS = [*PERMISOS_METRICAS_ML, "ventas_ml.ver_dashboard", "ml_publicaciones.ver_auditoria_stock"]
+PERMISOS_PANELES_TIENDA_NUBE = ["ventas_tn.ver_dashboard"]
+VISTA_PANELES_VENTAS_FUERA = "paneles_ventas_fuera"
+PERMISOS_PANELES_VENTAS_FUERA = ["ventas_fuera.ver_dashboard"]
+VISTA_PANELES_TPLINK = "paneles_tplink"
+PERMISOS_PANELES_TPLINK = ["dashboard_tplink.ver"]
+
 # Each screen's views: the permissions that open them and the one that writes their shared presets. A view not
 # listed here is a Publicaciones ML one.
 _PANTALLAS = {
@@ -93,12 +106,30 @@ _PANTALLAS = {
     VISTA_METRICAS_CLIENTES: (PERMISOS_METRICAS_CLIENTES, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_WHATSAPP: (PERMISOS_WHATSAPP, None),  # no presets: never asked for a shared-presets permission
     VISTA_ETIQUETAS_ML: (PERMISOS_ETIQUETAS_ML, PERMISO_PRESETS_ETIQUETAS_ML),
+    VISTA_PANELES_METRICAS: (PERMISOS_PANELES_METRICAS, None),
+    VISTA_PANELES_TIENDA_NUBE: (PERMISOS_PANELES_TIENDA_NUBE, None),
+    VISTA_PANELES_VENTAS_FUERA: (PERMISOS_PANELES_VENTAS_FUERA, None),
+    VISTA_PANELES_TPLINK: (PERMISOS_PANELES_TPLINK, None),
+    # The Auditoría lives in Métricas ML (metricas-auditoria): its own permission opens its view, no Publicaciones ML
+    # permission needed; its shared presets keep Publicaciones ML's permission.
+    VISTA_AUDITORIA: ([PERMISO_AUDITORIA_STOCK], PERMISO_PRESETS_COMPARTIDOS),
 }
 _PUBLICACIONES_ML = (PERMISOS_PUBLICACIONES_ML, PERMISO_PRESETS_COMPARTIDOS)
 
 # Every endpoint needs one of the screens; each view then needs its own (`_check_vista`).
 screen_user = require_algun_permiso(
-    [*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML, *PERMISOS_TIENDA, *PERMISOS_WHATSAPP, *PERMISOS_ETIQUETAS_ML]
+    [
+        *PERMISOS_PUBLICACIONES_ML,
+        *PERMISOS_METRICAS_ML,
+        *PERMISOS_TIENDA,
+        *PERMISOS_WHATSAPP,
+        *PERMISOS_PANELES_METRICAS,
+        *PERMISOS_PANELES_TIENDA_NUBE,
+        *PERMISOS_PANELES_VENTAS_FUERA,
+        *PERMISOS_PANELES_TPLINK,
+        PERMISO_AUDITORIA_STOCK,
+        *PERMISOS_ETIQUETAS_ML,
+    ]
 )
 
 
@@ -113,13 +144,11 @@ def _forbidden(codigos: list[str]) -> Exception:
 
 
 def _check_vista(db: Session, user: Usuario, vista: str) -> None:
-    """A view, its layout and its presets need its screen: Métricas ML's for `metricas`, Tienda's for `tienda`,
-    Publicaciones ML's for the others; the Auditoría view also needs its own permission."""
+    """A view, its layout and its presets need its screen: Métricas ML's for `metricas`, Tienda's for `tienda`, its
+    own permission for `auditoria`, Publicaciones ML's for the others."""
     screen = _PANTALLAS.get(vista, _PUBLICACIONES_ML)[0]
     if not PermisosService(db).tiene_algun_permiso(user, screen):
         raise _forbidden(screen)
-    if vista == VISTA_AUDITORIA and not _tiene(db, user, PERMISO_AUDITORIA_STOCK):
-        raise _forbidden([PERMISO_AUDITORIA_STOCK])
 
 
 def _permiso_compartidos(vista: str) -> Optional[str]:

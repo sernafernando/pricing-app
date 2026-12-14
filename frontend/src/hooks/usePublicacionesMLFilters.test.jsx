@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import {
+  auditoriaRedirect,
   buildExportParams,
   usePublicacionesMLFilters,
   buildItemsParams,
@@ -21,8 +22,6 @@ import {
   buildKpiParams,
   buildProductIdsParams,
   buildStatsParams,
-  buildStockAuditParams,
-  buildStockAuditExportParams,
   hasMarkupFilter,
   PRESENCE_VALUES,
   PRICE_MODES,
@@ -836,40 +835,33 @@ describe('sorting by several columns (S12e, Shift+click like Productos)', () => 
   });
 });
 
-describe('the Auditoría de stock query (auditoria-stock S3-S7)', () => {
+describe('the stock audit left Publicaciones ML (metricas-auditoria S2)', () => {
   const filtersOf = (url) => setup(url).result.current.hook.filters;
-  const all = { canSeeSales: true, canSeeMargin: true };
 
-  it('keeps vista=auditoria from the URL', () => {
-    expect(filtersOf('/?vista=auditoria').vista).toBe('auditoria');
+  it('an old vista=auditoria link opens the publications', () => {
+    expect(filtersOf('/?vista=auditoria').vista).toBe('publicacion');
   });
 
-  it('sorts by Valor total, biggest first, by default', () => {
-    expect(buildStockAuditParams(filtersOf('/?vista=auditoria'), 50, all)).toEqual({ nivel: 'marca', orden: 'valor_total', dir: 'desc', limit: 50, offset: 0 });
+  it('an old vista=auditoria link goes to Métricas ML keeping its search and product filters', () => {
+    const params = new URLSearchParams('vista=auditoria&q=router&marcas=TP-LINK&categorias=Redes&subcategorias=12&pms=3&nivel=categoria&estado=active');
+    expect(auditoriaRedirect(params)).toBe('/metricas-ml?q=router&marcas=TP-LINK&categorias=Redes&subcategorias=12&pms=3');
+    expect(auditoriaRedirect(new URLSearchParams('vista=auditoria'))).toBe('/metricas-ml');
+    expect(auditoriaRedirect(new URLSearchParams('vista=producto&q=router'))).toBeNull();
   });
 
-  it.each([
-    ['unidades_erp', 'desc'],
-    ['promos_aplicadas', 'desc'],
-    ['descripcion', 'asc'],
-    ['total_gauss_30d', 'desc'],
-  ])('sorts by %s (%s by default)', (key, dir) => {
-    expect(buildStockAuditParams(filtersOf(`/?vista=auditoria&orden=${key}`), 50, all)).toMatchObject({ orden: key, dir });
+  it.each(['valor_total', 'unidades_erp', 'promos_aplicadas', 'descripcion', 'ultima_venta', 'ageing', 'cobertura', 'rotacion'])(
+    'an old link sorted by the audit key %s opens the list with its default sort',
+    (key) => {
+      expect(String(buildItemsParams(filtersOf(`/?orden=${key}`)).orden ?? '')).not.toContain(key);
+    },
+  );
+
+  it('the list still sorts by its own figures (unidades_30d)', () => {
+    expect(buildItemsParams(filtersOf('/?orden=unidades_30d'), 50, { canSeeSales: true })).toMatchObject({ orden: 'unidades_30d' });
   });
 
-  it('a sort it cannot ask for (no permission, or not an audit key) falls back to Valor total', () => {
-    expect(buildStockAuditParams(filtersOf('/?vista=auditoria&orden=markup_30d'), 50, { canSeeSales: true })).toMatchObject({ orden: 'valor_total' });
-    expect(buildStockAuditParams(filtersOf('/?vista=auditoria&orden=precio'), 50, all)).toMatchObject({ orden: 'valor_total' });
-  });
-
-  it('never sends the markup filters', () => {
-    const params = buildStockAuditParams(filtersOf('/?vista=auditoria&markup_neg=1&markup_min=5'), 50, all);
-    expect(params).not.toHaveProperty('markup_neg');
-    expect(params).not.toHaveProperty('markup_min');
-  });
-
-  it("an audit sort means nothing to /items: the publication list drops it and keeps its default", () => {
-    expect(buildItemsParams(filtersOf('/?orden=valor_total'))).not.toMatchObject({ orden: 'valor_total' });
+  it('presets no longer carry the audit level nor its drill', () => {
+    expect(setup('/?nivel=categoria&grupo_marca=DEMO&estado=active').result.current.hook.presetParams).toEqual({ estado: 'active' });
   });
 });
 
@@ -908,59 +900,6 @@ describe('presets: the params a preset saves and applies (pubml-columnas-presets
     expect(setup('/?vista=producto&equipo=12&modo=cuotas&familias=1&agrupar=pm').result.current.hook.hasListParams).toBe(false);
     expect(setup('/?estado=active').result.current.hook.hasListParams).toBe(true);
     expect(setup('/?orden=precio').result.current.hook.hasListParams).toBe(true);
-  });
-});
-
-describe('the Auditoría de stock levels (auditoria-stock-niveles S1, S5)', () => {
-  const filtersOf = (url) => setup(url).result.current.hook.filters;
-  const all = { canSeeSales: true, canSeeMargin: true };
-
-  it('reads Marca by default, and only marca / categoria / producto', () => {
-    expect(filtersOf('/?vista=auditoria').nivel).toBe('marca');
-    expect(filtersOf('/?vista=auditoria&nivel=categoria').nivel).toBe('categoria');
-    expect(filtersOf('/?vista=auditoria&nivel=producto').nivel).toBe('producto');
-    expect(filtersOf('/?vista=auditoria&nivel=tienda').nivel).toBe('marca');
-  });
-
-  it('sends the level and the drill keys to the audit and its export', () => {
-    const filters = filtersOf('/?vista=auditoria&nivel=producto&grupo_marca=DEMO&grupo_categoria=__none__');
-    expect(buildStockAuditParams(filters, 50, all)).toMatchObject({ nivel: 'producto', grupo_marca: 'DEMO', grupo_categoria: '__none__' });
-    expect(buildStockAuditExportParams(filters, all)).toEqual({
-      nivel: 'producto',
-      grupo_marca: 'DEMO',
-      grupo_categoria: '__none__',
-      orden: 'valor_total',
-      dir: 'desc',
-    });
-    expect(buildStockAuditParams(filtersOf('/?vista=auditoria'), 50, all)).not.toHaveProperty('grupo_marca');
-  });
-
-  it('reads the opened rows from the URL; anything that is not a list of keys is none', () => {
-    const keys = ['g:marca:DEMO', 'p:p9001'];
-    expect(filtersOf(`/?vista=auditoria&abiertos=${encodeURIComponent(JSON.stringify(keys))}`).abiertos).toEqual(keys);
-    expect(filtersOf('/?vista=auditoria&abiertos=nope').abiertos).toEqual([]);
-    expect(filtersOf('/?vista=auditoria').abiertos).toEqual([]);
-  });
-
-  it('a new list (filter, level, drill, sort) closes the opened rows and goes back to page 1', () => {
-    const { result } = setup(`/?vista=auditoria&pagina=2&abiertos=${encodeURIComponent('["g:marca:DEMO"]')}`);
-    act(() => result.current.hook.setFilters({ nivel: 'categoria', grupo_marca: 'DEMO' }));
-    const params = Object.fromEntries(new URLSearchParams(result.current.search));
-    expect(params).toEqual({ vista: 'auditoria', nivel: 'categoria', grupo_marca: 'DEMO' });
-  });
-
-  it('the level and the drill are part of a preset; Marca is the default, no choice', () => {
-    expect(setup('/?vista=auditoria&nivel=categoria&grupo_marca=DEMO').result.current.hook.presetParams).toEqual({
-      nivel: 'categoria',
-      grupo_marca: 'DEMO',
-    });
-    expect(setup('/?vista=auditoria&nivel=marca').result.current.hook.presetParams).toEqual({});
-  });
-
-  it('"Limpiar filtros" keeps the level and drops the drill', () => {
-    const { result } = setup('/?vista=auditoria&nivel=producto&grupo_categoria=INSUMOS&q=x');
-    act(() => result.current.hook.resetFilters());
-    expect(Object.fromEntries(new URLSearchParams(result.current.search))).toEqual({ vista: 'auditoria', nivel: 'producto' });
   });
 });
 

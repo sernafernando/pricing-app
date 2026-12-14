@@ -25,7 +25,7 @@ import { useVirtualRows } from '../kit/useVirtualRows';
 import { ResizeGrip } from '../kit/TableShell';
 import CostoSiCell from '../CostoSiCell';
 import { formatAmount } from '../../utils/ventasMlFormat';
-import { CoverageCell, RotationCell } from '../publicacionesMl/auditoria/rotationCells';
+import { CoverageCell, RotationCell } from './auditoria/rotationCells';
 import { productoDeFila } from './useBoardRotacion';
 import styles from './BoardTable.module.css';
 

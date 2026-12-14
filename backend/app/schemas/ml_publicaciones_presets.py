@@ -47,6 +47,10 @@ Vista = Literal[
     "metricas_clientes",
     "whatsapp",
     "etiquetas_ml",
+    "paneles_metricas",
+    "paneles_tienda_nube",
+    "paneles_ventas_fuera",
+    "paneles_tplink",
 ]
 PresetVista = Literal[
     "publicacion",
@@ -97,6 +101,8 @@ class ColumnLayout(BaseModel):
     order: list[Key] = Field(max_length=MAX_COLUMN_ENTRIES)
     widths: Optional[dict[Key, Width]] = Field(default=None, max_length=MAX_COLUMN_ENTRIES)
     opciones: Optional[LayoutOpciones] = None
+    # A panel screen's folded panels (only their title shows): metricas-auditoria S7.
+    plegados: Optional[list[Key]] = Field(default=None, max_length=MAX_COLUMN_ENTRIES)
 
     @field_validator("order")
     @classmethod
@@ -105,10 +111,17 @@ class ColumnLayout(BaseModel):
             raise ValueError("order must not repeat a column")
         return order
 
+    @field_validator("plegados")
+    @classmethod
+    def _plegados_without_duplicates(cls, plegados: Optional[list[str]]) -> Optional[list[str]]:
+        if plegados is not None and len(set(plegados)) != len(plegados):
+            raise ValueError("plegados must not repeat a panel")
+        return plegados
+
     @model_serializer(mode="wrap")
     def _without_absent_widths(self, handler: SerializerFunctionWrapHandler) -> dict:
         data = handler(self)
-        for optional in ("widths", "opciones"):
+        for optional in ("widths", "opciones", "plegados"):
             if data.get(optional) is None:
                 data.pop(optional, None)
         return data

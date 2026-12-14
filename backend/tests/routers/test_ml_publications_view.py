@@ -232,7 +232,9 @@ class TestContract:
 
         monkeypatch.setattr(ml_publications_view, "PermisosService", spy)
         assert get(client, reader).status_code == 200
-        assert seen == [db]  # the application database session (`get_db`), never the store-tables seam
+        # The application database session (`get_db`), never the store-tables seam: for the margin and for the
+        # Auditoría-only scope check of `/items`.
+        assert seen and all(session is db for session in seen)
 
     def test_the_margin_permission_is_reported_not_applied(self, client, pg, db, rol_admin, reader) -> None:
         assert get(client, reader).json()["can_see_margin"] is False

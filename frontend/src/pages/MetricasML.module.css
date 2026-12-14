@@ -330,3 +330,8 @@
   align-items: center;
   margin: 0 0 var(--space-2, 8px);
 }
+
+/* The board panel: the view selector over the table or the summary (metricas-auditoria S7). */
+.tablePanel {
+  min-width: 0;
+}

@@ -172,7 +172,8 @@ const protectedRoutes = [
   { path: '/dashboard-metricas-ml', component: DashboardMetricasMlRedirect, permiso: 'ventas_ml.ver_dashboard' },
   // ODD vpf-metricas-canal-fe (S5): ML metrics or the PDF ventas por fuera; the page gates each canal.
   // vpf-pdf-metricas L26 A: ventas_ml.ver_dashboard too, the old ML dashboard's (its URL redirects to canal=ml).
-  { path: '/metricas-ml', component: MetricasML, permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf'] },
+  // The stock audit's permission alone opens it with only the audit's panels (metricas-auditoria S2).
+  { path: '/metricas-ml', component: MetricasML, permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf', 'ml_publicaciones.ver_auditoria_stock'] },
   { path: '/metricas-ml/cargas', component: CargasPdf, permisos: ['ventas_fuera.subir_pdf', 'ventas_fuera.ver_metricas_pdf'] },
   { path: '/gestion-full', component: GestionFull, permiso: 'gestion_full.ver' },
   { path: '/ml-ads-aportes', component: MlAds, permiso: 'ml_metricas.ver' },

@@ -147,3 +147,52 @@ def summed_sales(db: Session, members: Sequence[Tuple[str, str, Decimal]], sell_
         found = b.found_keys(sorted(set(series) | set(splits)))
         empty = ((0,) * board.SERIES_DAYS, (None,) * board.SERIES_DAYS)
         return SummedSales(sums, frozenset(found), series, splits, empty)
+
+
+# --- Por fuera (the stock audit's canal=fuera|todo): the Métricas ML "Por fuera" Board, by product --------------------
+
+
+def _fuera_filter(sell_in_out: bool, alcance: Optional[Tuple[str, ...]]) -> board.BoardFilter:
+    """The Métricas ML board's "Por fuera" read over the same 30 business days, by product (a fuera line has no
+    publication: its row key is its product id), with the caller's seller scope (`visibilidad.alcance_vendedor`)."""
+    first, last = window(board.today_business())
+    return board.BoardFilter(
+        date_from=first,
+        date_to=last,
+        group_by="product",
+        canal="fuera",
+        sell_in_out=sell_in_out,
+        alcance_vendedores=alcance,
+    )
+
+
+def fuera_metrics_by_product(
+    db: Session, items: Sequence[str], sell_in_out: bool = False, alcance: Optional[Tuple[str, ...]] = None
+) -> Dict[str, board.Row]:
+    """The fuera Board's product row of each of `items` (product ids as text) over the last 30 business days; a
+    product without a fuera sale is absent."""
+    items = sorted(set(items))
+    if not items:
+        return {}
+    with board.Board(db, _fuera_filter(sell_in_out, alcance), scope_pairs=None) as b:
+        rows = b.rows_for_keys(items, with_series=True, with_details=False)
+    return {row.key: row for row in rows}
+
+
+def fuera_summed_sales(
+    db: Session,
+    members: Sequence[Tuple[str, str, Decimal]],
+    sell_in_out: bool = False,
+    alcance: Optional[Tuple[str, ...]] = None,
+) -> SummedSales:
+    """`summed_sales` over the fuera Board by product: `members` are (group key, product id as text, units factor).
+    No Full split: every fuera unit ships from the ERP (`splits` is empty)."""
+    items = sorted({item for _, item, _ in members})
+    if not items:
+        return SummedSales({}, frozenset(), {}, {})
+    with board.Board(db, _fuera_filter(sell_in_out, alcance), scope_pairs=None) as b:
+        sums = b.sums_by(members)
+        series: Dict[str, Tuple[List[int], List[Optional[float]]]] = b.series_of(items)
+        found = b.found_keys(sorted(series))
+        empty = ((0,) * board.SERIES_DAYS, (None,) * board.SERIES_DAYS)
+        return SummedSales(sums, frozenset(found), series, {}, empty)

@@ -63,6 +63,25 @@ from app.services.anura.client import AnuraError, abrir_audio
 from app.services.costo_si import columna, lote
 from app.services.ml_sales_query.params import parse_csv_ids, parse_csv_stores, parse_csv_strings
 from app.services.ml_daily_metrics import board, fuera, groups
+from app.services.ml_daily_metrics import acceso_canal
+
+# What each canal needs, shared with the stock audit (`acceso_canal`).
+from app.services.ml_daily_metrics.acceso_canal import (  # noqa: F401 (re-exported: read as ml_metricas.<name>)
+    PERMISO_VER,
+    PERMISO_GANANCIA,
+    PERMISO_GANANCIA_FUERA,
+    PERMISO_VER_DASHBOARD,
+    PERMISO_GANANCIA_DASHBOARD,
+    VER_ML,
+    VER_FUERA,
+    GANANCIA_ML,
+    MARGEN_BASE_DASHBOARD,
+    GANANCIA_FUERA,
+    PERMISOS_CANAL,
+    GANANCIA_CANAL,
+    cumple as _cumple,
+    can_see_margin as _can_see_margin,
+)
 from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ml_publications.view.filters import FilterError, normalize_q
 from app.services.ml_promotions_service import (
@@ -97,32 +116,6 @@ from app.services.tiendas_oficiales import TPLINK_CLAVE, StoreClaveNotConfigured
 from app.services.tplink_solo import TPLINK_SOLO, es_tplink_solo, lock_stores
 from app.routers.ventas_fuera_pdf import PERMISO_VER as PERMISO_FUERA
 from app.utils.csv_cells import csv_text
-
-PERMISO_VER = "ml_metricas.ver"
-PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
-PERMISO_GANANCIA_FUERA = "ventas_fuera.ver_ganancia"
-# The old ML dashboard's permissions (vpf-pdf-metricas L26 A): /dashboard-metricas-ml now redirects to this board's
-# ML view, so its viewers keep ML metrics; with the dashboard's own "ganancia" too they keep its BASE margin.
-PERMISO_VER_DASHBOARD = "ventas_ml.ver_dashboard"
-PERMISO_GANANCIA_DASHBOARD = "ventas_ml.ver_ganancia"
-# What each canal needs (S5) and what its profit view needs (S6): every requirement must hold; a requirement is a tuple
-# of alternatives, each alternative a tuple of codes that must all be held. An unknown canal is the ML board's (it is
-# 422 later). The first code of a requirement names it in a 403.
-VER_ML = ((PERMISO_VER,), (PERMISO_VER_DASHBOARD,))
-VER_FUERA = ((PERMISO_FUERA,),)
-GANANCIA_ML = ((PERMISO_GANANCIA,),)
-# The old dashboard's profit pair: the base margin of canal=ml only (`_margen_base`), never the profit view.
-MARGEN_BASE_DASHBOARD = (PERMISO_VER_DASHBOARD, PERMISO_GANANCIA_DASHBOARD)
-# Fuera's figures are three permissions (metricas-vendedor-scope S3): any of them computes the profit figures, and the
-# ones of a missing permission are blanked on the way out (`_ocultas`, `visibilidad.ocultar`).
-GANANCIA_FUERA = ((PERMISO_GANANCIA_FUERA,), (vis.PERMISO_COSTO,), (vis.PERMISO_MARKUP,))
-PERMISOS_CANAL = {"ml": (VER_ML,), "fuera": (VER_FUERA,), "todo": (VER_ML, VER_FUERA)}
-GANANCIA_CANAL = {"ml": (GANANCIA_ML,), "fuera": (GANANCIA_FUERA,), "todo": (GANANCIA_ML, GANANCIA_FUERA)}
-
-
-def _cumple(permisos: PermisosService, user: Usuario, requisito: Tuple[Tuple[str, ...], ...]) -> bool:
-    """Whether `user` holds one alternative of `requisito` (each alternative: all its codes)."""
-    return any(all(permisos.tiene_permiso(user, codigo) for codigo in alternativa) for alternativa in requisito)
 
 
 def _nombres(requisitos: Tuple[Tuple[Tuple[str, ...], ...], ...]) -> str:
@@ -834,10 +827,7 @@ def _fuera_gate(db: Session, user: Usuario, f: board.BoardFilter, tp_solo: bool)
 def _faltan_fuera(db: Session, user: Usuario, canal: str) -> FrozenSet[str]:
     """The fuera figure permissions (cost, ganancia, markup) the user lacks; none on canal=ml, which has no fuera
     figure (S3)."""
-    if canal == "ml":
-        return frozenset()
-    permisos = PermisosService(db)
-    return vis.faltantes(lambda codigo: permisos.tiene_permiso(user, codigo))
+    return acceso_canal.faltan_fuera(PermisosService(db), user, canal)
 
 
 def _ocultas(db: Session, user: Usuario, canal: str) -> FrozenSet[str]:
@@ -1004,12 +994,6 @@ def _facets(facets: board.Facets, can_see_margin: bool) -> BoardFacets:
         ageing=facets.ageing,
         product=facets.product,
     )
-
-
-def _can_see_margin(db: Session, user: Usuario, canal: str = "ml") -> bool:
-    """The profit view of `canal` (S6): every requirement of `GANANCIA_CANAL[canal]`."""
-    permisos = PermisosService(db)
-    return all(_cumple(permisos, user, requisito) for requisito in GANANCIA_CANAL[canal])
 
 
 def _viewer(
@@ -1244,6 +1228,46 @@ def get_board(
         # Its extra fields are not `BoardResponse`'s: answered as they are (the ML board keeps its response model).
         return _visible(fuera_body(response), _ocultas(db, current_user, f.canal))
     return response
+
+
+# "Ranking de marcas" (metricas-auditoria S8, owner: "intentemos ver si entran las primeras 5"): the brands one ranking
+# answers. The page shows them all, or four where five do not fit.
+RANKING_MARCAS = 5
+# The sorts the ranking offers: sales (with or without VAT), units, ganancia and markup (with or without sell out).
+RANKING_SORTS = ("gross", "gross_sin_iva", "units", "total_gauss", "total_gauss_sell", "markup", "markup_sell")
+
+
+def _ranking_sin_tp_solo(
+    current_user: Usuario = Depends(require_ver), db: Session = Depends(get_db), tp_solo: TpSolo = None
+) -> None:
+    """A `tplink.solo` user only groups by tienda: no brand ranking (422), checked before the board filter."""
+    if _tp_solo_of(tp_solo, db, current_user):
+        raise HTTPException(status_code=422, detail=f"tplink.solo: sólo se agrupa por {TP_SOLO_DIMENSION}")
+
+
+@router.get("/board/ranking-marcas", response_model=BoardResponse)
+def get_ranking_marcas(
+    _sin_tp_solo: None = Depends(_ranking_sin_tp_solo),
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> Union[BoardResponse, JSONResponse]:
+    """The period's top brands by `sort` (gross, units, total_gauss, markup, or their c/ SO and sin IVA keys): the
+    board grouped by brand, first page of five, over EXACTLY the board's filters and the viewer's scope (S10). The
+    same permissions and answers as `/board` (a margin sort without the profit view is 403). The filter is checked
+    for the product view, so the brand view's own rules are checked here: a `tplink.solo` user only groups by tienda
+    (422), and only the ranking's sorts are taken (422)."""
+    if f.sort not in RANKING_SORTS:
+        raise HTTPException(status_code=422, detail=f"El ranking no se ordena por {f.sort}")
+    return get_board(
+        replace(f, group_by="group", dimension="marca"),
+        limit=RANKING_MARCAS,
+        offset=0,
+        current_user=current_user,
+        db=db,
+        tp_solo=tp_solo,
+    )
 
 
 # buscar-en-tabla: the most matches one find answers (their positions; `total` still counts every match).

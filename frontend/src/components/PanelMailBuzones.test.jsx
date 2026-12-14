@@ -59,6 +59,25 @@ describe('PanelMailBuzones', () => {
     expect(within(fila).getByText('#1')).toBeInTheDocument();
   });
 
+  it('is not a sign-in form for the browser: no password field, autofill off, the password still masked', async () => {
+    // The owner's Brave hung and closed on typing in this form (14/12): its password manager took the mailbox's
+    // address + user + new password for a sign-up. Chromium ignores autocomplete=off on a password input, so there is
+    // none: the mailbox password is a text input masked by CSS.
+    render(<PanelMailBuzones />);
+    fireEvent.click(await screen.findByRole('button', { name: /Nuevo buzón/ }));
+    const form = campo('Contraseña').closest('form');
+    expect(form).toHaveAttribute('autocomplete', 'off');
+    expect(form.querySelector('input[type="password"]')).toBeNull();
+    for (const input of form.querySelectorAll('input')) {
+      expect(input).toHaveAttribute('autocomplete', 'off');
+      expect(input).toHaveAttribute('data-1p-ignore');
+      expect(input).toHaveAttribute('data-lpignore', 'true');
+      expect(input).toHaveAttribute('data-bwignore');
+    }
+    expect(campo('Contraseña')).toHaveAttribute('type', 'text');
+    expect(campo('Contraseña').className).toMatch(/secreto/);
+  });
+
   it('creates a mailbox with its password', async () => {
     api.post.mockResolvedValue({ data: { ...BUZON, id: 8, direccion: 'compras@example.com' } });
     render(<PanelMailBuzones />);
