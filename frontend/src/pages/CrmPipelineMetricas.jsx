@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
@@ -69,18 +69,15 @@ export default function CrmPipelineMetricas() {
   const elegirHasta = (valor) => valido(desde, valor) && setHasta(valor);
 
   // The team total goes right under each month's sellers; a seller alone needs no total.
-  const filas = useMemo(() => {
-    if (!datos) return [];
-    const totales = equipo && !vendedor ? datos.totales : [];
-    return [
+  const totales = datos && equipo && !vendedor ? datos.totales : [];
+  const filas = !datos
+    ? []
+    : [
       ...datos.filas.map((f) => ({ ...f, clave: `${f.mes}-${f.usuario_id}` })),
       ...totales.map((t) => ({ ...t, vendedor: 'Equipo', clave: `${t.mes}-equipo`, total_equipo: true })),
-    ].sort((a, b) => a.mes.localeCompare(b.mes) || Number(Boolean(a.total_equipo)) - Number(Boolean(b.total_equipo)));
-  }, [datos, equipo, vendedor]);
-  const etapas = useMemo(() => {
-    const usadas = new Set(filas.flatMap((f) => f.por_etapa.map((e) => e.etapa_id)));
-    return (datos?.etapas ?? []).filter((e) => usadas.has(e.id)).sort((a, b) => a.orden - b.orden);
-  }, [datos, filas]);
+      ].sort((a, b) => a.mes.localeCompare(b.mes) || Number(Boolean(a.total_equipo)) - Number(Boolean(b.total_equipo)));
+  const usadas = new Set(filas.flatMap((f) => f.por_etapa.map((e) => e.etapa_id)));
+  const etapas = (datos?.etapas ?? []).filter((e) => usadas.has(e.id)).sort((a, b) => a.orden - b.orden);
 
   return (
     <div className={styles.pagina}>
