@@ -53,6 +53,9 @@ class ProductoEnvio(BaseModel):
 class EnvioEtiqueta(BaseModel):
     shipment_id: str
     tipo: str
+    domicilio: Literal["comercial", "particular", "sin_dato"]
+    # Only Flex and Turbo have a zone (cordón of the zip code); Colecta: None.
+    zona: Optional[Literal["caba", "cordon_1", "cordon_2", "cordon_3", "interior"]] = None
     impreso: bool
     fecha: Optional[datetime] = None
     productos: List[ProductoEnvio]
@@ -69,11 +72,16 @@ def listar_etiquetas_ml(
     tipo: Optional[Literal["flex", "turbo", "colecta"]] = Query(None),
     tamano: Optional[Literal["chico", "mediano", "grande", "sin_medidas"]] = Query(None),
     incluir_impresos: bool = Query(False, description="También los ya impresos, para reimprimir"),
+    domicilio: Optional[Literal["comercial", "particular", "sin_dato"]] = Query(None),
+    zona: Optional[Literal["caba", "cordon_1", "cordon_2", "cordon_3", "interior"]] = Query(
+        None, description="Cordón del CP; solo Flex y Turbo tienen zona"
+    ),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    """Printable ML labels, filterable by method, size, address type and (Flex/Turbo) zone."""
     _exigir(db, current_user, PERMISO_TAB)
-    return servicio.listar(db, tipo, tamano, incluir_impresos)
+    return servicio.listar(db, tipo, tamano, incluir_impresos, domicilio, zona)
 
 
 class ImprimirRequest(BaseModel):

@@ -178,3 +178,22 @@
   flex: 1;
   color: var(--text-tertiary);
 }
+
+.subgrupo {
+  margin: var(--spacing-sm) 0 var(--spacing-sm) var(--spacing-md);
+  border-left: 2px solid var(--border-color);
+  padding-left: var(--spacing-sm);
+}
+
+.subgrupoHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.subgrupoHeader h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}

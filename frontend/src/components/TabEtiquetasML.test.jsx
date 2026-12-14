@@ -1,6 +1,7 @@
 /**
  * Preparación → Etiquetas ML: shipments grouped by size, then by product (or "Varios productos"), with units; print a
- * whole size batch, one product or a selection; Flex/Turbo/Colecta filter. Invented data.
+ * whole size batch, one product or a selection; Flex/Turbo/Colecta, address type and (Flex/Turbo only) zone filters;
+ * optional zone / address type grouping levels. Invented data.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -13,9 +14,11 @@ import { printZpl } from '../services/zebraPrint';
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('../services/zebraPrint', () => ({ printZpl: vi.fn() }));
 
-const envio = (shipment_id, tamano, grupo, cantidad = 1, tipo = 'flex') => ({
+const envio = (shipment_id, tamano, grupo, cantidad = 1, tipo = 'flex', domicilio = 'particular', zona = 'caba') => ({
   shipment_id,
   tipo,
+  domicilio,
+  zona: tipo === 'colecta' ? null : zona,
   impreso: false,
   productos: [{ codigo: grupo === 'varios' ? 'A' : grupo, descripcion: `Prod ${grupo}`, cantidad }],
   unidades: cantidad,
@@ -28,6 +31,13 @@ const ENVIOS = [
   envio('2', 'chico', 'R1', 2),
   envio('3', 'chico', 'varios', 3),
   envio('4', 'grande', 'TV', 1, 'colecta'),
+];
+
+const MEZCLA = [
+  envio('1', 'chico', 'R1', 1, 'flex', 'particular', 'cordon_1'),
+  envio('2', 'chico', 'R1', 1, 'flex', 'comercial', 'caba'),
+  envio('3', 'chico', 'R1', 1, 'flex', 'particular', 'interior'),
+  envio('5', 'chico', 'R1', 1, 'flex', 'comercial', 'cordon_1'),
 ];
 
 beforeEach(() => {
@@ -46,6 +56,31 @@ describe('agrupar', () => {
     ]);
     expect(chico.productos[1].nombre).toBe('Varios productos');
     expect(grande.productos[0].nombre).toBe('TV — Prod TV');
+  });
+});
+
+describe('agrupar with optional levels', () => {
+  it('keeps size -> product when no level is on', () => {
+    const [chico] = agrupar(MEZCLA);
+    expect(chico.subgrupos).toHaveLength(1);
+    expect(chico.subgrupos[0].label).toBeNull();
+    expect(chico.subgrupos[0].productos.map((p) => [p.key, p.envios.length])).toEqual([['R1', 4]]);
+  });
+
+  it('adds zone and address type levels between size and product, in a fixed order', () => {
+    const [porZona] = agrupar(MEZCLA, { zona: true });
+    expect(porZona.subgrupos.map((g) => [g.label, g.envios.map((e) => e.shipment_id)])).toEqual([
+      ['CABA', ['2']],
+      ['Cordón 1', ['1', '5']],
+      ['Interior / sin zona', ['3']],
+    ]);
+    const [ambos] = agrupar(MEZCLA, { zona: true, domicilio: true });
+    expect(ambos.subgrupos.map((g) => g.label)).toEqual([
+      'CABA · Comercial',
+      'Cordón 1 · Comercial',
+      'Cordón 1 · Particular',
+      'Interior / sin zona · Particular',
+    ]);
   });
 });
 
@@ -129,5 +164,70 @@ describe('TabEtiquetasML', () => {
         params: { incluir_impresos: true, tipo: 'colecta', tamano: 'grande' },
       }),
     );
+  });
+
+  it('filters by address type for every method, and by zone only for Flex and Turbo', async () => {
+    render(<TabEtiquetasML />);
+    await screen.findByRole('region', { name: 'Chico' });
+    expect(screen.queryByLabelText('Zona')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Agrupar por zona' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Tipo de domicilio'), { target: { value: 'comercial' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Flex' }));
+    fireEvent.change(await screen.findByLabelText('Zona'), { target: { value: 'interior' } });
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/preparacion/etiquetas-ml', {
+        params: { incluir_impresos: false, tipo: 'flex', domicilio: 'comercial', zona: 'interior' },
+      }),
+    );
+    expect(screen.getByRole('option', { name: 'Interior / sin zona' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Turbo' }));
+    expect(screen.getByLabelText('Zona')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Colecta' }));
+    expect(screen.queryByLabelText('Zona')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/preparacion/etiquetas-ml', {
+        params: { incluir_impresos: false, tipo: 'colecta', domicilio: 'comercial' },
+      }),
+    );
+  });
+
+  it('shows each shipment its address type and, for Flex/Turbo, its zone', async () => {
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver envíos de TV — Prod TV' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ver envíos de R1 — Prod R1' }));
+    const colecta = screen.getByLabelText('Seleccionar envío 4').closest('li');
+    expect(within(colecta).getByText('Particular')).toBeInTheDocument();
+    expect(within(colecta).queryByText('CABA')).not.toBeInTheDocument();
+    const flex = screen.getByLabelText('Seleccionar envío 1').closest('li');
+    expect(within(flex).getByText('Particular')).toBeInTheDocument();
+    expect(within(flex).getByText('CABA')).toBeInTheDocument();
+  });
+
+  it('filtering does not split the view; grouping toggles add levels and their batch prints only that group', async () => {
+    api.get.mockResolvedValue({ data: MEZCLA });
+    api.post.mockResolvedValue({ data: { zpl: 'z', impresos: ['1', '5'], errores: [], carga_activa: false } });
+    render(<TabEtiquetasML />);
+    const chico = await screen.findByRole('region', { name: 'Chico' });
+    expect(within(chico).queryByRole('region')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Flex' }));
+    const porZona = await screen.findByRole('button', { name: 'Agrupar por zona' });
+    expect(porZona).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(porZona);
+    expect(porZona).toHaveAttribute('aria-pressed', 'true');
+    const cordon1 = await screen.findByRole('region', { name: 'Chico · Cordón 1' });
+    fireEvent.click(within(cordon1).getByRole('button', { name: /Imprimir lote cordón 1/ }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '5'] }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Agrupar por tipo' }));
+    expect(await screen.findByRole('region', { name: 'Chico · Cordón 1 · Comercial' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Colecta' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Agrupar por zona' })).not.toBeInTheDocument());
+    expect(screen.queryByRole('region', { name: /Cordón 1/ })).not.toBeInTheDocument();
   });
 });
