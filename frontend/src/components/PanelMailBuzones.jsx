@@ -25,6 +25,11 @@ const CAMPOS = [
 
 const errorDe = errorApi;
 
+// Keep the browser's and the extensions' password managers out: this form stores a mailbox's login, it is not the
+// user's own sign-in (Brave hung and closed on typing here, 14/12). Chromium ignores autocomplete=off on a password
+// input, so the password is a text input masked by CSS (`.secreto`).
+const SIN_AUTOCOMPLETAR = { autoComplete: 'off', 'data-1p-ignore': '', 'data-lpignore': 'true', 'data-bwignore': '' };
+
 // Admin → Mail: the company mailboxes (only mail.administrar). The password is write-only: typed on create, left
 // blank on edit to keep the stored one; it is never shown.
 export default function PanelMailBuzones() {
@@ -156,13 +161,14 @@ export default function PanelMailBuzones() {
       )}
 
       {form && (
-        <form className={styles.formulario} onSubmit={guardar}>
+        <form className={styles.formulario} onSubmit={guardar} autoComplete="off">
           {CAMPOS.map(({ key, label, type }) => (
             <label key={key} className={styles.campo}>
               <span>{label}</span>
               <input
                 className={styles.input}
                 type={type || 'text'}
+                {...SIN_AUTOCOMPLETAR}
                 required
                 value={valor(key)}
                 onChange={(e) => cambiar(key, e.target.value)}
@@ -193,9 +199,11 @@ export default function PanelMailBuzones() {
           <label className={styles.campo}>
             <span>Contraseña</span>
             <input
-              className={styles.input}
-              type="password"
-              autoComplete="new-password"
+              className={`${styles.input} ${styles.secreto}`}
+              type="text"
+              {...SIN_AUTOCOMPLETAR}
+              spellCheck={false}
+              autoCapitalize="off"
               required={!form.id}
               placeholder={form.id ? 'Dejala vacía para no cambiarla' : ''}
               value={valor('password')}
