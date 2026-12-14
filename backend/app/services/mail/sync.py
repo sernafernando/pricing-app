@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.secretos import cifrador_mail
 from app.models.mail_buzon import MailBuzon
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
+from app.services.mail import vinculos
 from app.services.mail.buzones import CARPETAS_ENVIADOS
 
 logger = logging.getLogger(__name__)
@@ -135,6 +136,8 @@ def mensaje(buzon_id: int, carpeta: str, uidvalidity: int, uid: int, crudo: Any,
     referencias = _cabecera(m, "references")
     remitente = m.from_values
     fecha = m.date.astimezone(UTC) if m.date_str and m.date and m.date.tzinfo else None
+    de = (m.from_ or "").strip().lower()[:320] or None
+    para, cc = _direcciones(m.to), _direcciones(m.cc)
     fila = MailMensaje(
         buzon_id=buzon_id,
         carpeta=carpeta,
@@ -145,10 +148,11 @@ def mensaje(buzon_id: int, carpeta: str, uidvalidity: int, uid: int, crudo: Any,
         referencias=referencias,
         hilo_id=_hilo(message_id, in_reply_to, referencias),
         entrante=entrante,
-        de=(m.from_ or "").strip().lower()[:320] or None,
+        de=de,
+        contraparte=(de if entrante else next(iter(para + cc), None)),
         de_nombre=(remitente.name[:255] if remitente and remitente.name else None),
-        para=_direcciones(m.to),
-        cc=_direcciones(m.cc),
+        para=para,
+        cc=cc,
         asunto=(m.subject or "")[:998] or None,
         fecha=fecha,
         texto=(m.text or "")[:LARGO_CUERPO] or None,
@@ -349,4 +353,11 @@ def sincronizar(
             error = _sin_password(e, password)
             logger.warning("mail.sync: buzón %s carpeta %s: %s", buzon_id, carpeta, type(e).__name__)
             _anotar_error(session_factory, buzon_id, carpeta, error)
+    if not should_stop():
+        try:
+            with session_factory() as db:
+                detalle["vinculados"] = vinculos.vincular_pendientes(db)
+                db.commit()
+        except Exception as e:  # noqa: BLE001 - linking is retried next run
+            logger.warning("mail.sync: vinculación: %s", type(e).__name__)
     return detalle

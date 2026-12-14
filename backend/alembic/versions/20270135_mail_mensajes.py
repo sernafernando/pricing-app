@@ -53,6 +53,7 @@ def upgrade() -> None:
         sa.Column("de_nombre", sa.String(255), nullable=True),
         sa.Column("para", sa.JSON(), nullable=False),
         sa.Column("cc", sa.JSON(), nullable=False),
+        sa.Column("contraparte", sa.String(320), nullable=True),
         sa.Column("asunto", sa.String(998), nullable=True),
         sa.Column("fecha", sa.DateTime(timezone=True), nullable=True),
         sa.Column("texto", sa.Text(), nullable=True),
@@ -66,6 +67,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_mail_mensajes_hilo_id", "mail_mensajes", ["hilo_id"])
     op.create_index("ix_mail_mensajes_de", "mail_mensajes", ["de"])
+    op.create_index("ix_mail_mensajes_contraparte", "mail_mensajes", ["contraparte"])
     op.create_index("ix_mail_mensajes_cliente_cust_id", "mail_mensajes", ["cliente_cust_id"])
     op.create_index("ix_mail_mensajes_proveedor_id", "mail_mensajes", ["proveedor_id"])
     op.create_index("ix_mail_mensajes_buzon_fecha", "mail_mensajes", ["buzon_id", "fecha"])

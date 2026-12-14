@@ -131,6 +131,8 @@ class TipoAccion(str, enum.Enum):
     MAIL_BUZON_ASIGNADO = "mail_buzon_asignado"
     # A user read a mail (mail-imap E3): entidad_id = the mail_mensajes id, values {"buzon_id": ...}
     MAIL_LEIDO = "mail_leido"
+    # A user linked a mail by hand (mail-imap E4): entidad_id = the mail id, values {"cliente_cust_id"|"proveedor_id", "direccion"}
+    MAIL_VINCULADO = "mail_vinculado"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -176,6 +178,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.MAIL_BUZON_EDITADO: ENTIDAD_MAIL_BUZON,
     TipoAccion.MAIL_BUZON_ASIGNADO: ENTIDAD_MAIL_BUZON,
     TipoAccion.MAIL_LEIDO: ENTIDAD_MAIL_MENSAJE,
+    TipoAccion.MAIL_VINCULADO: ENTIDAD_MAIL_MENSAJE,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

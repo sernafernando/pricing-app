@@ -60,6 +60,8 @@ class MailMensaje(Base):
     de_nombre = Column(String(255), nullable=True)
     para = Column(JSON, nullable=False, default=list)  # lower-cased addresses
     cc = Column(JSON, nullable=False, default=list)
+    # The other party: the sender of a received mail, the first recipient of a sent one. What links it (E4).
+    contraparte = Column(String(320), nullable=True, index=True)
     asunto = Column(String(998), nullable=True)
     fecha = Column(DateTime(timezone=True), nullable=True)
     texto = Column(Text, nullable=True)

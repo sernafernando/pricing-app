@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, model_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_permiso
@@ -20,8 +20,12 @@ from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
 from app.models.mail_mensaje import MailMensaje
 from app.models.usuario import Usuario
 from app.services.mail import bandeja as servicio
+from app.services.mail import vinculos
+from app.services.permisos_service import PermisosService
 
 PERMISO_VER = "mail.ver"
+PERMISO_CONTACTO_CLIENTE = "clientes.editar_contacto"
+PERMISO_PROVEEDORES = "administracion.gestionar_proveedores"
 
 router = APIRouter(prefix="/mail", tags=["mail"], dependencies=[Depends(require_permiso(PERMISO_VER))])
 
@@ -30,6 +34,27 @@ class BuzonPropio(BaseModel):
     id: int
     direccion: str
     nombre: str
+
+
+class Vinculo(BaseModel):
+    tipo: Literal["cliente", "proveedor"]
+    id: int
+    nombre: Optional[str]
+
+
+class VincularPedido(BaseModel):
+    """Exactly one of the two."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cliente_cust_id: Optional[int] = None
+    proveedor_id: Optional[int] = None
+
+    @model_validator(mode="after")
+    def _uno(self) -> "VincularPedido":
+        if (self.cliente_cust_id is None) == (self.proveedor_id is None):
+            raise ValueError("Elegí un cliente o un proveedor")
+        return self
 
 
 class MensajeResumen(BaseModel):
@@ -44,6 +69,8 @@ class MensajeResumen(BaseModel):
     tiene_adjuntos: bool
     hilo_id: Optional[str]
     extracto: str
+    contraparte: Optional[str] = None
+    vinculo: Optional[Vinculo] = None
 
 
 class Pagina(BaseModel):
@@ -67,7 +94,18 @@ class MensajeCompleto(MensajeResumen):
     hilo: List[MensajeResumen]
 
 
-def _resumen(m: MailMensaje) -> MensajeResumen:
+Nombres = tuple[dict[int, str], dict[int, str]]
+
+
+def _vinculo(m: MailMensaje, nombres: Nombres) -> Optional[Vinculo]:
+    if m.cliente_cust_id:
+        return Vinculo(tipo="cliente", id=m.cliente_cust_id, nombre=nombres[0].get(m.cliente_cust_id))
+    if m.proveedor_id:
+        return Vinculo(tipo="proveedor", id=m.proveedor_id, nombre=nombres[1].get(m.proveedor_id))
+    return None
+
+
+def _resumen(m: MailMensaje, nombres: Nombres = ({}, {})) -> MensajeResumen:
     return MensajeResumen(
         id=m.id,
         buzon_id=m.buzon_id,
@@ -80,6 +118,8 @@ def _resumen(m: MailMensaje) -> MensajeResumen:
         tiene_adjuntos=m.tiene_adjuntos,
         hilo_id=m.hilo_id,
         extracto=servicio.extracto(m.texto),
+        contraparte=m.contraparte,
+        vinculo=_vinculo(m, nombres),
     )
 
 
@@ -102,14 +142,30 @@ def listar(
     q: Optional[str] = Query(None, max_length=200),
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
+    vinculo: Optional[Literal["sin_vincular"]] = None,
+    cliente_cust_id: Optional[int] = None,
+    proveedor_id: Optional[int] = None,
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ) -> Pagina:
-    resultado = servicio.listar(db, usuario, buzon_id=buzon_id, carpeta=carpeta, q=q, offset=offset, limit=limit)
+    """Also the fichas: a customer's or supplier's linked mail (only of the user's mailboxes), and "Sin vincular"."""
+    resultado = servicio.listar(
+        db,
+        usuario,
+        buzon_id=buzon_id,
+        carpeta=carpeta,
+        q=q,
+        offset=offset,
+        limit=limit,
+        vinculo=vinculo,
+        cliente_cust_id=cliente_cust_id,
+        proveedor_id=proveedor_id,
+    )
     if resultado is None:
         raise HTTPException(status_code=404, detail="Buzón no encontrado")
     total, pagina = resultado
-    return Pagina(total=total, mensajes=[_resumen(m) for m in pagina])
+    nombres = vinculos.nombres(db, pagina)
+    return Pagina(total=total, mensajes=[_resumen(m, nombres) for m in pagina])
 
 
 @router.get("/mensajes/{mensaje_id}", response_model=MensajeCompleto)
@@ -117,8 +173,16 @@ def leer(
     mensaje_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
 ) -> MensajeCompleto:
     m = _mensaje(db, usuario, mensaje_id)
-    respuesta = MensajeCompleto(
-        **_resumen(m).model_dump(),
+    respuesta = _completo(db, m)
+    servicio.auditar_lectura(db, usuario, m)
+    return respuesta
+
+
+def _completo(db: Session, m: MailMensaje) -> MensajeCompleto:
+    hilo = servicio.hilo(db, m)
+    nombres = vinculos.nombres(db, hilo + [m])
+    return MensajeCompleto(
+        **_resumen(m, nombres).model_dump(),
         cc=m.cc or [],
         texto=m.texto,
         texto_visible=servicio.visible(m.texto),
@@ -126,10 +190,33 @@ def leer(
         adjuntos=[
             Adjunto(indice=a.indice, nombre=a.nombre, tipo=a.tipo, tamano=a.tamano) for a in servicio.adjuntos(db, m.id)
         ],
-        hilo=[_resumen(h) for h in servicio.hilo(db, m)],
+        hilo=[_resumen(h, nombres) for h in hilo],
     )
-    servicio.auditar_lectura(db, usuario, m)
-    return respuesta
+
+
+@router.post("/mensajes/{mensaje_id}/vincular", response_model=MensajeCompleto)
+def vincular(
+    mensaje_id: int,
+    pedido: VincularPedido,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+) -> MensajeCompleto:
+    """Link a mail by hand: its address is added to the customer's contacts (or the supplier's), so it needs the
+    permission that edits that ABM too."""
+    permiso = PERMISO_CONTACTO_CLIENTE if pedido.cliente_cust_id is not None else PERMISO_PROVEEDORES
+    if not PermisosService(db).tiene_permiso(usuario, permiso):
+        raise HTTPException(status_code=403, detail=f"Falta el permiso {permiso}")
+    m = _mensaje(db, usuario, mensaje_id)
+    try:
+        if pedido.cliente_cust_id is not None:
+            vinculos.vincular_a_cliente(db, m, pedido.cliente_cust_id, usuario.id)
+        else:
+            vinculos.vincular_a_proveedor(db, m, pedido.proveedor_id, usuario.id)
+    except vinculos.VinculoError as e:
+        db.rollback()
+        raise HTTPException(status_code=e.status, detail=str(e)) from None
+    db.refresh(m)
+    return _completo(db, m)
 
 
 @router.get("/mensajes/{mensaje_id}/adjuntos/{indice}")
