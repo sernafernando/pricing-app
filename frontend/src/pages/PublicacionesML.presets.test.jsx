@@ -279,6 +279,68 @@ beforeEach(() => {
 
 afterAll(resetTiendasOficiales);
 
+// One preset list for every view but the audit (owner, 2026-12-14): each preset keeps the view it was made in.
+const PRESET_VISTAS = ['producto', 'publicacion', 'precios', 'agrupado'];
+const BY_CATEGORY = {
+  id: 40,
+  vista: 'agrupado',
+  nombre: 'Por categoría',
+  compartido: false,
+  editable: true,
+  updated_at: '2026-12-14T10:00:00Z',
+  payload: {
+    columns: { visibility: {}, order: ['titulo', 'stock_total', 'tipo'] },
+    params: { agrupar: 'categoria', estado: 'active' },
+  },
+};
+const OF_PRODUCTS = { ...BY_CATEGORY, id: 41, vista: 'producto', nombre: 'Productos activos', payload: { columns: { visibility: {}, order: [] }, params: { estado: 'active' } } };
+
+describe('one preset list for every view', () => {
+  beforeEach(() => {
+    mlPublicationsPresetsAPI.list.mockResolvedValue([SHARED, PERSONAL, BY_CATEGORY, OF_PRODUCTS]);
+    // The server keeps what was saved per view: the layout the view asks for is the last one saved for it.
+    const saved = {};
+    mlPublicationsPresetsAPI.saveLayout.mockImplementation((vista, body) => {
+      saved[vista] = body;
+      return Promise.resolve(body);
+    });
+    mlPublicationsPresetsAPI.getLayout.mockImplementation((vista) => Promise.resolve(saved[vista] ?? { columns: null, preset_activo_id: null }));
+  });
+
+  it('lists the presets of every view (not the audit), each tagged with the view it was made in', async () => {
+    await page();
+    await waitFor(() => expect(mlPublicationsPresetsAPI.list).toHaveBeenCalledWith(PRESET_VISTAS));
+    await openPresets();
+    const menu = screen.getByRole('dialog', { name: 'Presets' });
+    expect(within(menu).getByRole('button', { name: 'Aplicar Por categoría' })).toHaveTextContent('Agrupado');
+    expect(within(menu).getByRole('button', { name: 'Aplicar Productos activos' })).toHaveTextContent('Producto');
+    expect(within(menu).getByRole('button', { name: 'Aplicar Mío' })).toHaveTextContent('Publicaciones');
+  });
+
+  it('choosing a preset of another view switches to that view with its grouping, columns and filters', async () => {
+    await page();
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar Por categoría' }));
+    await waitFor(() => expect(urlParams()).toEqual({ vista: 'agrupado', agrupar: 'categoria', estado: 'active' }));
+    expect(mlPublicationsPresetsAPI.saveLayout).toHaveBeenCalledWith('agrupado', { columns: BY_CATEGORY.payload.columns, preset_activo_id: 40 });
+    await waitFor(() => expect(before('stock_total', 'tipo')).toBe(true));
+    expect(presetButton()).toHaveAccessibleName('Preset: Por categoría');
+    // The view can still be changed by hand.
+    await userEvent.click(within(screen.getByRole('group', { name: 'Vista' })).getByRole('button', { name: 'Publicaciones' }));
+    await waitFor(() => expect(urlParams().vista).toBeUndefined());
+  });
+
+  it('Guardar como nuevo stores the view on screen', async () => {
+    await page('/ml-publicaciones?vista=producto');
+    await openPresets();
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar como nuevo' }));
+    await userEvent.type(screen.getByLabelText('Nombre'), 'Mis productos');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(mlPublicationsPresetsAPI.create).toHaveBeenCalledTimes(1));
+    expect(mlPublicationsPresetsAPI.create.mock.calls[0][0]).toMatchObject({ vista: 'producto', nombre: 'Mis productos' });
+  });
+});
+
 describe('S2: the layout of each view is kept per user on the server', () => {
   it('asks the layout of the view on entry and shows it: visibility and order', async () => {
     mlPublicationsPresetsAPI.getLayout.mockResolvedValue({
@@ -351,7 +413,7 @@ describe('S1: dragging in the picker reorders the table, in every view', () => {
 describe('S3: presets', () => {
   it('lists Predeterminado, the shared ones and the personal ones of the view; Predeterminado is active at first', async () => {
     await page();
-    await waitFor(() => expect(mlPublicationsPresetsAPI.list).toHaveBeenCalledWith('publicacion'));
+    await waitFor(() => expect(mlPublicationsPresetsAPI.list).toHaveBeenCalledWith(PRESET_VISTAS));
     expect(presetButton()).toHaveAccessibleName('Preset: Predeterminado');
     await openPresets();
     const menu = screen.getByRole('dialog', { name: 'Presets' });

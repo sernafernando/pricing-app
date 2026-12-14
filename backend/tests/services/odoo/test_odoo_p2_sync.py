@@ -283,6 +283,32 @@ class TestSincronizar:
         assert [kw.get("group_xmlids") for kw in upserts] == [["project.group_project_user"]] * 2
         assert bridge.gemelos[active_user.id]["groups"] == ["project.group_project_user"]
 
+    def test_odoo_proyectos_adds_the_project_manager_group_and_losing_it_takes_it_away(
+        self, db, active_user, rol_ventas, con_permiso, grant_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        # A project administrator creates projects with his own key: Odoo needs project.group_project_manager.
+        grant_permiso(rol_ventas, sync.PERMISO_PROYECTOS)
+        sync.sincronizar_usuario(db, active_user.id)
+        assert bridge.gemelos[active_user.id]["groups"] == [
+            "project.group_project_manager",
+            "project.group_project_user",
+        ]
+
+        from app.models.permiso import Permiso, RolPermisoBase
+
+        proyectos = db.query(Permiso).filter(Permiso.codigo == sync.PERMISO_PROYECTOS).one()
+        db.query(RolPermisoBase).filter(
+            RolPermisoBase.rol_id == rol_ventas.id, RolPermisoBase.permiso_id == proyectos.id
+        ).delete(synchronize_session=False)
+        db.flush()
+        sync.sincronizar_usuario(db, active_user.id)
+
+        assert bridge.gemelos[active_user.id]["groups"] == ["project.group_project_user"]
+
+    def test_the_twin_permissions_are_the_base_one_and_every_group_permission(self) -> None:
+        assert sync.PERMISOS_DEL_GEMELO == {PERMISO_USAR, sync.PERMISO_PROYECTOS}
+        assert sync.GRUPOS_POR_PERMISO[sync.PERMISO_PROYECTOS] == ("project.group_project_manager",)
+
     def test_groups_follow_the_pricing_permissions_and_a_lost_one_is_taken_away(
         self, db, active_user, rol_ventas, con_permiso, grant_permiso, sistema, bridge: FakeBridge, monkeypatch
     ) -> None:

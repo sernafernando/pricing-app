@@ -11,7 +11,6 @@ from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models.usuario import Usuario
 from app.services.odoo import sync as odoo_sync
-from app.services.odoo.credenciales import PERMISO_USAR as PERMISO_ODOO
 from app.services.roles_service import RolesService
 from app.services.permisos_service import verificar_permiso
 
@@ -240,13 +239,14 @@ def set_permisos_rol(
 
     service = RolesService(db)
 
-    odoo_antes = PERMISO_ODOO in service.obtener_permisos_rol(rol_id)
+    odoo_antes = odoo_sync.PERMISOS_DEL_GEMELO.intersection(service.obtener_permisos_rol(rol_id))
     try:
         cantidad = service.set_permisos_rol(rol_id, request.permisos)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    if (PERMISO_ODOO in service.obtener_permisos_rol(rol_id)) != odoo_antes:
-        # Granting or removing Odoo on a role reaches every user of it (principal or additional role).
+    if odoo_sync.PERMISOS_DEL_GEMELO.intersection(service.obtener_permisos_rol(rol_id)) != odoo_antes:
+        # Granting or removing an Odoo twin permission (access or a group) on a role reaches every user of it
+        # (principal or additional role).
         ids = [u["id"] for u in service.obtener_usuarios_rol(rol_id)]
         odoo_sync.al_cambiar_usuarios(db, ids, current_user.id)
         db.commit()

@@ -13,8 +13,12 @@ export const mlPublicationsPresetsAPI = {
   getLayout: async (vista) => (await api.get(`/ml-publications/layouts/${vista}`)).data,
   // "Restablecer" is `{ columns: null, preset_activo_id: null }`.
   saveLayout: async (vista, body) => (await api.put(`/ml-publications/layouts/${vista}`, body)).data,
-  // The user's personal presets and every shared one of `vista`, shared first.
-  list: async (vista) => (await api.get('/ml-publications/presets', { params: { vista } })).data,
+  // The user's personal presets and every shared one of `vista`, shared first. `vista` may be a list: one list of
+  // those views (Publicaciones ML's single preset list), each preset with its own `vista`.
+  list: async (vista) =>
+    Array.isArray(vista)
+      ? (await api.get(`/ml-publications/presets?${new URLSearchParams(vista.map((one) => ['vista', one]))}`)).data
+      : (await api.get('/ml-publications/presets', { params: { vista } })).data,
   // `{ vista, nombre, compartido, payload }` -> 201 + the preset.
   create: async (body) => (await api.post('/ml-publications/presets', body)).data,
   // `{ nombre?, payload? }` -> the preset.
