@@ -988,3 +988,68 @@ class TestMetricasClientes:
         assert client.get(f"{LAYOUTS}/metricas_clientes", headers=cast["ana"]).status_code == 403
         assert client.get(f"{LAYOUTS}/metricas_clientes", headers=cast["nadie"]).status_code == 403
         assert _count(db, MlPublicacionesLayout) == 0
+
+
+# Preparación → Etiquetas ML (handoffs/etiquetas-presets-mensajeria-tarea.md S1): its own view `etiquetas_ml`, opened
+# with the tab's permission. Its presets are shared only: everyone with the tab sees and applies them, and only
+# `envios_flex.config` creates, edits or deletes them.
+ETIQUETAS_VER = "preparacion.etiquetas_ml"
+ETIQUETAS_CONFIG = "envios_flex.config"
+ETIQUETAS_PAYLOAD = {
+    "columns": {"visibility": {}, "order": []},
+    "params": {"tipo": "flex", "precio_max": "150000", "mensajeria": "3"},
+}
+
+
+@pytest.fixture()
+def etiquetas_cast(db, cast, grant_permiso):
+    """`olga` prints labels (tab only), `cata` configures them (tab + envios_flex.config)."""
+    from app.models.rol import Rol
+
+    roles = {}
+    for codigo, permisos in {"EOPER": [ETIQUETAS_VER], "ECONFIG": [ETIQUETAS_VER, ETIQUETAS_CONFIG]}.items():
+        rol = Rol(codigo=codigo, nombre=codigo.title(), es_sistema=False, orden=91, activo=True)
+        db.add(rol)
+        db.flush()
+        for permiso in permisos:
+            grant_permiso(rol, permiso)
+        roles[codigo] = rol
+    olga = _user(db, roles["EOPER"], "olga")
+    cata = _user(db, roles["ECONFIG"], "cata")
+    db.commit()
+    return {**cast, "olga": _headers(olga), "cata": _headers(cata)}
+
+
+class TestEtiquetasMl:
+    def test_config_creates_a_shared_preset_that_the_operator_sees_read_only(self, client, db, etiquetas_cast):
+        olga, cata = etiquetas_cast["olga"], etiquetas_cast["cata"]
+        shared = _created(
+            client, cata, vista="etiquetas_ml", compartido=True, nombre="Moto seguro", payload=ETIQUETAS_PAYLOAD
+        )
+        assert shared["compartido"] is True and shared["editable"] is True
+        listed = _list(client, olga, vista="etiquetas_ml")
+        assert [(p["nombre"], p["editable"], p["payload"]["params"]) for p in listed] == [
+            ("Moto seguro", False, ETIQUETAS_PAYLOAD["params"])
+        ]
+        assert client.put(f"{PRESETS}/{shared['id']}", headers=olga, json={"nombre": "Otra"}).status_code == 403
+        assert client.delete(f"{PRESETS}/{shared['id']}", headers=olga).status_code == 403
+        assert _preset(db, shared["id"]).nombre == "Moto seguro"
+
+    def test_the_operator_cannot_create_shared_nor_personal_presets(self, client, db, etiquetas_cast):
+        olga = etiquetas_cast["olga"]
+        assert (
+            _create(client, olga, vista="etiquetas_ml", compartido=True, payload=ETIQUETAS_PAYLOAD).status_code == 403
+        )
+        assert _create(client, olga, vista="etiquetas_ml", payload=ETIQUETAS_PAYLOAD).status_code == 403
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_not_even_config_creates_a_personal_one(self, client, db, etiquetas_cast):
+        response = _create(client, etiquetas_cast["cata"], vista="etiquetas_ml", payload=ETIQUETAS_PAYLOAD)
+        assert response.status_code == 403
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_without_the_tab_nothing_is_reached(self, client, db, etiquetas_cast):
+        ana = etiquetas_cast["ana"]
+        assert client.get(PRESETS, headers=ana, params={"vista": "etiquetas_ml"}).status_code == 403
+        assert _create(client, ana, vista="etiquetas_ml", compartido=True, payload=ETIQUETAS_PAYLOAD).status_code == 403
+        assert _count(db, MlPublicacionesPreset) == 0

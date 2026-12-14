@@ -74,6 +74,13 @@ PERMISOS_METRICAS_CLIENTES = ["ventas_fuera.ver_metricas_pdf"]
 # `PresetVista` leaves it out, so the presets endpoints refuse it (422) and no shared-presets permission applies.
 VISTA_WHATSAPP = "whatsapp"
 PERMISOS_WHATSAPP = ["whatsapp.ver"]
+# Preparación → Etiquetas ML: the tab's permission opens its presets; they are shared only and written with the
+# config permission of the labels (etiquetas-presets-mensajeria S1).
+VISTA_ETIQUETAS_ML = "etiquetas_ml"
+PERMISOS_ETIQUETAS_ML = ["preparacion.etiquetas_ml"]
+PERMISO_PRESETS_ETIQUETAS_ML = "envios_flex.config"
+# Views whose presets are shared only: nobody saves a personal one.
+VISTAS_SOLO_COMPARTIDAS = frozenset({VISTA_ETIQUETAS_ML})
 
 # Each screen's views: the permissions that open them and the one that writes their shared presets. A view not
 # listed here is a Publicaciones ML one.
@@ -82,12 +89,13 @@ _PANTALLAS = {
     VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
     VISTA_METRICAS_CLIENTES: (PERMISOS_METRICAS_CLIENTES, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_WHATSAPP: (PERMISOS_WHATSAPP, None),  # no presets: never asked for a shared-presets permission
+    VISTA_ETIQUETAS_ML: (PERMISOS_ETIQUETAS_ML, PERMISO_PRESETS_ETIQUETAS_ML),
 }
 _PUBLICACIONES_ML = (PERMISOS_PUBLICACIONES_ML, PERMISO_PRESETS_COMPARTIDOS)
 
 # Every endpoint needs one of the screens; each view then needs its own (`_check_vista`).
 screen_user = require_algun_permiso(
-    [*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML, *PERMISOS_TIENDA, *PERMISOS_WHATSAPP]
+    [*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML, *PERMISOS_TIENDA, *PERMISOS_WHATSAPP, *PERMISOS_ETIQUETAS_ML]
 )
 
 
@@ -300,6 +308,8 @@ def create_preset(
 ) -> PresetItem:
     """Create a personal preset of the caller, or a shared one (`compartido`, needs the shared presets' permission)."""
     _check_vista(db, user, body.vista)
+    if body.vista in VISTAS_SOLO_COMPARTIDAS and not body.compartido:
+        raise _forbidden([f"presets personales de {body.vista} (solo compartidos)"])
     if body.compartido:
         _check_compartidos(db, user, body.vista)
     owner_id = None if body.compartido else user.id

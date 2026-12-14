@@ -3,6 +3,8 @@
 - GET  /preparacion/etiquetas-ml           printable Flex/Turbo/Colecta shipments with products, units and size
 - POST /preparacion/etiquetas-ml/imprimir  ZPL of the chosen shipments; when the switch is on, the printed labels are
                                            registered in Envíos Flex / a colecta lote exactly as an upload would
+- POST /preparacion/etiquetas-ml/mensajeria[/conflictos]  the mensajería of the active preset, assigned to the printed
+                                           shipments once their labels are out (etiquetas-presets-mensajeria S6)
 - GET/PUT /config-operaciones/tamanos-bulto  size cutoffs and the switch (Config Operaciones, audited)
 """
 
@@ -23,10 +25,14 @@ from app.api.endpoints.etiquetas_upload import registrar_zpl_flex
 from app.core.database import get_db
 from app.core.sse import sse_publish_bg
 from app.models.etiqueta_colecta import EtiquetaColecta
+from app.models.etiqueta_envio import EtiquetaEnvio
+from app.models.logistica import Logistica
+from app.models.ml_publicaciones_preset import MlPublicacionesPreset
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfigHistorial
 from app.models.usuario import Usuario
 from app.services import ml_webhook_service
 from app.services.etiqueta_enrichment_service import enriquecer_etiquetas_sync
+from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 from app.services.permisos_service import verificar_permiso
 from app.services.preparacion_etiquetas import envios as servicio
 from app.services.preparacion_etiquetas.clasificacion import TAMANOS
@@ -65,6 +71,8 @@ class EnvioEtiqueta(BaseModel):
     volumen_cm3: Optional[Decimal] = None
     peso_kg: Optional[Decimal] = None
     lado_max_cm: Optional[Decimal] = None
+    # ML sale price: products of the shipment's orders, without shipping; None = "sin precio".
+    precio: Optional[Decimal] = None
 
 
 @router.get("/preparacion/etiquetas-ml", response_model=List[EnvioEtiqueta])
@@ -76,12 +84,15 @@ def listar_etiquetas_ml(
     zona: Optional[Literal["caba", "cordon_1", "cordon_2", "cordon_3", "interior"]] = Query(
         None, description="Cordón del CP; solo Flex y Turbo tienen zona"
     ),
+    precio_min: Optional[Decimal] = Query(None, ge=0, description="Precio de venta ML mínimo (sin envío)"),
+    precio_max: Optional[Decimal] = Query(None, ge=0, description="Precio de venta ML máximo (sin envío)"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    """Printable ML labels, filterable by method, size, address type and (Flex/Turbo) zone."""
+    """Printable ML labels, filterable by method, size, address type, (Flex/Turbo) zone and ML sale price; the
+    shipments without a price stay with the price filter on."""
     _exigir(db, current_user, PERMISO_TAB)
-    return servicio.listar(db, tipo, tamano, incluir_impresos, domicilio, zona)
+    return servicio.listar(db, tipo, tamano, incluir_impresos, domicilio, zona, precio_min, precio_max)
 
 
 class ImprimirRequest(BaseModel):
@@ -182,6 +193,99 @@ def imprimir_etiquetas_ml(
     if impresion.zpl_colecta:
         sse_publish_bg("colectas:changed", {"hint": "reload"})
     return respuesta
+
+
+# ── Mensajería del preset al imprimir (etiquetas-presets-mensajeria S6) ─────
+#
+# The frontend asks for the conflicts before printing (one confirm: "N ya tienen otra mensajería") and assigns once the
+# labels are out (sent to the Zebra or downloaded). The mensajería always comes from a shared Etiquetas ML preset,
+# never from the request: whoever prints applies what someone with `envios_flex.config` set up. Only the shipments
+# loaded in Envíos Flex (`etiquetas_envio`) carry a mensajería; the history trigger audits every change.
+
+VISTA_PRESETS = "etiquetas_ml"
+
+
+class MensajeriaRequest(BaseModel):
+    preset_id: int
+    shipment_ids: List[str] = Field(..., min_length=1, max_length=500)
+    sobrescribir: bool = False
+
+
+class ConflictosResponse(BaseModel):
+    mensajeria: str
+    cambiarian: List[str]
+
+
+class AsignacionResponse(BaseModel):
+    mensajeria: str
+    asignadas: List[str]
+    conservadas: List[str]
+    sin_etiqueta: List[str]
+
+
+def _mensajeria_del_preset(db: Session, preset_id: int) -> Logistica:
+    """The active mensajería of a shared Etiquetas ML preset: 404 for any other preset, 422 when it has none."""
+    preset = db.get(MlPublicacionesPreset, preset_id)
+    if preset is None or preset.vista != VISTA_PRESETS or preset.usuario_id is not None:
+        raise HTTPException(status_code=404, detail="Preset no encontrado")
+    valor = ((preset.payload or {}).get("params") or {}).get("mensajeria", "")
+    if not str(valor).isdigit():
+        raise HTTPException(status_code=422, detail="El preset no tiene mensajería")
+    logistica = db.query(Logistica).filter(Logistica.id == int(valor), Logistica.activa.is_(True)).first()
+    if logistica is None:
+        raise HTTPException(status_code=422, detail="La mensajería del preset no existe o está inactiva")
+    return logistica
+
+
+def _etiquetas(db: Session, shipment_ids: List[str], bloquear: bool = False) -> List[EtiquetaEnvio]:
+    q = db.query(EtiquetaEnvio).filter(EtiquetaEnvio.shipping_id.in_(set(shipment_ids)))
+    if bloquear:
+        # `of`: the row loads its logística, transporte and operador by outer join, which FOR UPDATE cannot lock.
+        q = q.with_for_update(of=EtiquetaEnvio)
+    return q.order_by(EtiquetaEnvio.shipping_id).all()
+
+
+@router.post("/preparacion/etiquetas-ml/mensajeria/conflictos", response_model=ConflictosResponse)
+def conflictos_mensajeria(
+    body: MensajeriaRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
+) -> ConflictosResponse:
+    """The shipments that already have a different mensajería: assigning the preset's would change them."""
+    _exigir(db, current_user, PERMISO_TAB)
+    logistica = _mensajeria_del_preset(db, body.preset_id)
+    cambiarian = [
+        e.shipping_id
+        for e in _etiquetas(db, body.shipment_ids)
+        if e.logistica_id is not None and e.logistica_id != logistica.id
+    ]
+    return ConflictosResponse(mensajeria=logistica.nombre, cambiarian=cambiarian)
+
+
+@router.post("/preparacion/etiquetas-ml/mensajeria", response_model=AsignacionResponse)
+def asignar_mensajeria(
+    body: MensajeriaRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
+) -> AsignacionResponse:
+    """Assign the preset's mensajería to the printed shipments. One with another mensajería keeps it unless
+    `sobrescribir`; one not loaded in Envíos Flex (a colecta, or the auto-load off) has nothing to assign."""
+    _exigir(db, current_user, PERMISO_TAB)
+    logistica = _mensajeria_del_preset(db, body.preset_id)
+    etiquetas = _etiquetas(db, body.shipment_ids, bloquear=True)
+    marcar_origen_logistica(db, "impresion", usuario_id=current_user.id)
+    asignadas: List[str] = []
+    conservadas: List[str] = []
+    for etiqueta in etiquetas:
+        if etiqueta.logistica_id not in (None, logistica.id) and not body.sobrescribir:
+            conservadas.append(etiqueta.shipping_id)
+            continue
+        etiqueta.logistica_id = logistica.id
+        asignadas.append(etiqueta.shipping_id)
+    encontradas = {e.shipping_id for e in etiquetas}
+    sin_etiqueta = sorted({sid for sid in body.shipment_ids if sid not in encontradas})
+    db.commit()
+    if asignadas:
+        sse_publish_bg("etiquetas:changed", {"hint": "reload"})
+    return AsignacionResponse(
+        mensajeria=logistica.nombre, asignadas=asignadas, conservadas=conservadas, sin_etiqueta=sin_etiqueta
+    )
 
 
 # ── Config Operaciones → Tamaños de bulto ──────────────────────────────────

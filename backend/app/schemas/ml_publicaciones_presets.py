@@ -34,11 +34,30 @@ from pydantic import (
 # The Publicaciones ML views, Métricas ML's board (one view: its columns do not change with the grouping) and
 # Tienda's product table (handoffs/tienda-a-pubml-plan.md) and the Métricas por fuera "Clientes" ranking (its column
 # widths, metricas-fuera-ranking-clientes L3). "whatsapp" (the inbox's sections) keeps only its layout: no presets.
+# "etiquetas_ml" is Preparación → Etiquetas ML: filter presets only (no columns), shared only, each with an optional
+# mensajería in its params (handoffs/etiquetas-presets-mensajeria-tarea.md S1-S2).
 Vista = Literal[
-    "publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda", "metricas_clientes", "whatsapp"
+    "publicacion",
+    "precios",
+    "producto",
+    "agrupado",
+    "auditoria",
+    "metricas",
+    "tienda",
+    "metricas_clientes",
+    "whatsapp",
+    "etiquetas_ml",
 ]
 PresetVista = Literal[
-    "publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda", "metricas_clientes"
+    "publicacion",
+    "precios",
+    "producto",
+    "agrupado",
+    "auditoria",
+    "metricas",
+    "tienda",
+    "metricas_clientes",
+    "etiquetas_ml",
 ]
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
