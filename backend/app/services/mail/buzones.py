@@ -12,6 +12,7 @@ import smtplib
 import ssl
 from typing import Iterable, Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.secretos import cifrador_mail
@@ -74,6 +75,15 @@ def _verificar_direccion(db: Session, direccion: str, propio_id: Optional[int] =
         raise DireccionDuplicada(direccion)
 
 
+def _commit_unico(db: Session, direccion: str) -> None:
+    """Commit; two saves of the same address racing past `_verificar_direccion` end as a 409, not a 500."""
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise DireccionDuplicada(direccion) from None
+
+
 def crear(db: Session, datos: dict, quien: int) -> MailBuzon:
     datos = dict(datos)
     password = datos.pop("password")
@@ -84,7 +94,7 @@ def crear(db: Session, datos: dict, quien: int) -> MailBuzon:
     db.add(buzon)
     db.flush()
     _auditar(db, quien, TipoAccion.MAIL_BUZON_CREADO, buzon.id, None, _publico(buzon))
-    db.commit()
+    _commit_unico(db, datos["direccion"])
     db.refresh(buzon)
     return buzon
 
@@ -105,7 +115,7 @@ def editar(db: Session, buzon: MailBuzon, cambios: dict, quien: int) -> MailBuzo
         despues["password"] = "cambiada"
     if despues:
         _auditar(db, quien, TipoAccion.MAIL_BUZON_EDITADO, buzon.id, antes, despues)
-    db.commit()
+    _commit_unico(db, buzon.direccion)
     db.refresh(buzon)
     return buzon
 
@@ -173,8 +183,9 @@ def probar_smtp(host: str, puerto: int, usuario: str, password: str) -> None:
         conexion = smtplib.SMTP_SSL(host, puerto, context=contexto, timeout=TIMEOUT_SEGUNDOS)
     else:
         conexion = smtplib.SMTP(host, puerto, timeout=TIMEOUT_SEGUNDOS)
-        conexion.starttls(context=contexto)
     try:
+        if puerto != 465:
+            conexion.starttls(context=contexto)
         conexion.login(usuario, password)
     finally:
         try:
@@ -192,21 +203,24 @@ def _sin_password(error: Exception, password: str) -> str:
 
 def probar(db: Session, buzon: MailBuzon) -> dict:
     password = cifrador_mail().descifrar(buzon.password_cifrada)
+    imap = (buzon.imap_host, buzon.imap_puerto, buzon.usuario)
+    smtp = (buzon.smtp_host, buzon.smtp_puerto, buzon.usuario)
+    carpeta = buzon.carpeta_enviados
+    db.commit()  # give the connection back to the pool while the logins run (up to 2 x TIMEOUT_SEGUNDOS)
     errores: list[str] = []
     imap_ok = smtp_ok = False
-    carpeta = buzon.carpeta_enviados
     try:
-        carpeta = probar_imap(buzon.imap_host, buzon.imap_puerto, buzon.usuario, password) or carpeta
+        carpeta = probar_imap(*imap, password) or carpeta
         imap_ok = True
     except Exception as e:  # noqa: BLE001 - any failure is the answer the owner needs, never a 500
         errores.append(f"IMAP: {_sin_password(e, password)}")
     try:
-        probar_smtp(buzon.smtp_host, buzon.smtp_puerto, buzon.usuario, password)
+        probar_smtp(*smtp, password)
         smtp_ok = True
     except Exception as e:  # noqa: BLE001
         errores.append(f"SMTP: {_sin_password(e, password)}")
-    error = " · ".join(errores) or None
+    error = " · ".join(errores)[:500] or None
     buzon.carpeta_enviados = carpeta
-    buzon.ultimo_error = error[:500] if error else None
+    buzon.ultimo_error = error
     db.commit()
     return {"imap_ok": imap_ok, "smtp_ok": smtp_ok, "carpeta_enviados": carpeta, "error": error}
