@@ -73,6 +73,10 @@ export default function PanelConstantesPricing() {
     });
   };
 
+  // A new version dated before an existing one (a backdate) only changes Costo D (owner).
+  const atrasada =
+    !editandoId && Boolean(nuevaVersion.fecha_desde) && versiones.some((v) => v.fecha_desde > nuevaVersion.fecha_desde);
+
   const handleGuardarNuevaVersion = async (aplicarAPosteriores = null) => {
     if (!nuevaVersion.fecha_desde) {
       alert('Debe especificar una fecha de inicio');
@@ -89,10 +93,13 @@ export default function PanelConstantesPricing() {
     try {
       setCargando(true);
 
-      const payload = {
-        ...nuevaVersion,
-        offset_flex: nuevaVersion.offset_flex === '' ? null : nuevaVersion.offset_flex,
-      };
+      // A backdate only changes Costo D: just the date and the % (the API keeps the other values of that date).
+      const payload = atrasada
+        ? { fecha_desde: nuevaVersion.fecha_desde, costo_d_porcentaje: nuevaVersion.costo_d_porcentaje }
+        : {
+            ...nuevaVersion,
+            offset_flex: nuevaVersion.offset_flex === '' ? null : nuevaVersion.offset_flex,
+          };
 
       if (editandoId) {
         await api.put(`/pricing-constants/${editandoId}`, payload);
@@ -142,6 +149,20 @@ export default function PanelConstantesPricing() {
   if (cargando && !constanteActual) {
     return <div className="panel-constantes-pricing"><p>Cargando...</p></div>;
   }
+
+  const campoCostoD = (
+    <div className="form-group">
+      <label>Costo D (%):</label>
+      <input
+        type="number"
+        step="0.1"
+        min="0"
+        max="100"
+        value={Number.isNaN(nuevaVersion.costo_d_porcentaje) ? '' : nuevaVersion.costo_d_porcentaje}
+        onChange={e => setNuevaVersion({...nuevaVersion, costo_d_porcentaje: parseFloat(e.target.value)})}
+      />
+    </div>
+  );
 
   return (
     <div className="panel-constantes-pricing">
@@ -266,6 +287,17 @@ export default function PanelConstantesPricing() {
                 />
               </div>
 
+              {atrasada ? (
+                <>
+                  <p className="form-aviso" role="note">
+                    Fecha anterior a otras versiones: solo cambia el Costo D. Los demás valores quedan como estaban en
+                    la versión vigente esa fecha. Para cambiar Varios o los tiers, cargá una versión nueva con la fecha
+                    de hoy.
+                  </p>
+                  {campoCostoD}
+                </>
+              ) : (
+              <>
               <h4>Tiers de Precio</h4>
               <div className="form-row">
                 <div className="form-group">
@@ -335,17 +367,7 @@ export default function PanelConstantesPricing() {
                     onChange={e => setNuevaVersion({...nuevaVersion, varios_porcentaje: parseFloat(e.target.value)})}
                   />
                 </div>
-                <div className="form-group">
-                  <label>Costo D (%):</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    max="100"
-                    value={Number.isNaN(nuevaVersion.costo_d_porcentaje) ? '' : nuevaVersion.costo_d_porcentaje}
-                    onChange={e => setNuevaVersion({...nuevaVersion, costo_d_porcentaje: parseFloat(e.target.value)})}
-                  />
-                </div>
+                {campoCostoD}
                 <div className="form-group">
                   <label>Grupo Comisión Default:</label>
                   <input
@@ -396,6 +418,8 @@ export default function PanelConstantesPricing() {
                   />
                 </div>
               </div>
+              </>
+              )}
             </div>
 
             {errorForm && (
