@@ -6,7 +6,8 @@ Tienda: handoffs/tienda-a-pubml-plan.md P1).
 - `PUT /ml-publications/layouts/{vista}`: saves it (one row per user and view). `preset_activo_id` must be a preset
   of the same view the caller can see (404 otherwise). "Restablecer" = `{columns: null, preset_activo_id: null}`.
 - `GET /ml-publications/presets?vista=X`: the caller's personal presets plus every shared one of that view, shared
-  first, then by name. `editable` = own personal, or shared and the caller has the view's shared presets' permission
+  first, then by name. `vista` may repeat (`?vista=producto&vista=agrupado`): one list of those views, each preset
+  with its own `vista`, and the caller needs every view asked. `editable` = own personal, or shared and the caller has the view's shared presets' permission
   (`ml_publicaciones.presets_compartidos`, `ml_metricas.presets_compartidos` for `metricas`,
   `tienda.presets_compartidos` for `tienda`).
 - `POST /ml-publications/presets` (201), `PUT /ml-publications/presets/{id}`, `DELETE /ml-publications/presets/{id}`
@@ -268,15 +269,18 @@ def put_layout(
 
 @router.get("/presets", response_model=list[PresetItem])
 def list_presets(
-    vista: PresetVista = Query(...), db: Session = Depends(get_db), user: Usuario = Depends(screen_user)
+    vista: list[PresetVista] = Query(...), db: Session = Depends(get_db), user: Usuario = Depends(screen_user)
 ) -> list[PresetItem]:
-    """The caller's personal presets of `vista` plus every shared one; shared first, then by name."""
-    _check_vista(db, user, vista)
+    """The caller's personal presets of `vista` plus every shared one; shared first, then by name. `vista` may repeat
+    (Publicaciones ML's single preset list: each preset carries its own `vista`); the caller needs every one asked."""
+    vistas = list(dict.fromkeys(vista))
+    for one in vistas:
+        _check_vista(db, user, one)
     owner = MlPublicacionesPreset.usuario_id
     presets = (
         db.execute(
             select(MlPublicacionesPreset)
-            .where(MlPublicacionesPreset.vista == vista, (owner.is_(None)) | (owner == user.id))
+            .where(MlPublicacionesPreset.vista.in_(vistas), (owner.is_(None)) | (owner == user.id))
             .order_by(
                 case((owner.is_(None), 0), else_=1),
                 func.lower(MlPublicacionesPreset.nombre),
@@ -286,8 +290,8 @@ def list_presets(
         .scalars()
         .all()
     )
-    puede_compartidos = _tiene(db, user, _permiso_compartidos(vista))
-    return [_item(preset, user, puede_compartidos) for preset in presets]
+    puede_compartidos = {one: _tiene(db, user, _permiso_compartidos(one)) for one in vistas}
+    return [_item(preset, user, puede_compartidos[preset.vista]) for preset in presets]
 
 
 @router.post("/presets", response_model=PresetItem, status_code=status.HTTP_201_CREATED)

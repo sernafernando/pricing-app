@@ -250,9 +250,12 @@ class OrdenPagoResponse(OrdenPagoBase):
     # imputaciones activas y el updated_at superó la ventana de retención.
     puede_eliminar: bool = False
 
-    # Pipeline UX — Pricing `P-…` numbers from linked pedido imputations.
-    # Empty for `a_cuenta` with no pedido destinos (no placeholder).
+    # Pipeline UX — Pricing `P-…` numbers from imputations, or from
+    # items_registrados/editados before pay. Empty for `a_cuenta` with no
+    # pedido destinos (no placeholder).
     pedidos_numeros: list[str] = Field(default_factory=list)
+    # True when `pedidos_numeros` came only from items events (not yet imputed).
+    pedidos_sin_imputar: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

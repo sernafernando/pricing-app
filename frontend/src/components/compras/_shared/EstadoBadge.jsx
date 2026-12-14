@@ -5,12 +5,18 @@
  * backend a 5 tonos visuales (Pagado/Aplicada verde, Parcial amarillo,
  * Pendiente naranja, Cancelado gris, Borrador gris suave).
  *
- * Para variant='pedido': si pedido.estado='pagado_parcial' AND saldo===0,
- * se muestra como Pagado (caso edge de pedidos saldados con corrección).
+ * Para variant='pedido' + `ejePago` (solo Pedidos / detalle del pedido):
+ * Estado is the **payment** axis via `pagado_en` / `saldo`. Unpaid logistics
+ * states show Cuenta corriente so Proceso can own Controlado/Recibido/etc.
+ * Without `ejePago`, the shared pedido map keeps logistics labels (Sell in,
+ * CC proveedores, …).
+ *
+ * `pagado_parcial` + saldo===0 still shows Pagado (edge case) on variant pedido.
  *
  * Si el estado no está mapeado, se muestra "Desconocido" tono gris (no throw).
  *
  * @example
+ * <EstadoBadge variant="pedido" ejePago estado="controlado" pagadoEn={iso} saldo={0} />
  * <EstadoBadge variant="pedido" estado="pagado_parcial" saldo={0} />
  * <EstadoBadge variant="op" estado="pendiente" />
  * <EstadoBadge variant="nc" estado="aplicada_parcial" />
@@ -38,7 +44,7 @@ const MAPPING_PEDIDO = {
   pagado_parcial: { tone: 'parcial', label: 'Parcial' },
   en_cuenta_corriente: { tone: 'parcial', label: 'Cuenta corriente' },
   // pagado_parcial+saldo=0 se resuelve en runtime más abajo
-  // Estados de recepción en depósito (TabRecepcionDeposito).
+  // Estados de recepción en depósito (TabRecepcionDeposito / Sell in / CC).
   // 'recibido' = arrived but not yet controlled → amber (parcial).
   // 'controlado' = fully controlled → green (pagado). Terminal state.
   recibido: { tone: 'parcial', label: 'Recibido' },
@@ -50,6 +56,13 @@ const MAPPING_PEDIDO = {
   rechazado: { tone: 'cancelado', label: 'Rechazado' },
   cancelado: { tone: 'cancelado', label: 'Cancelado' },
 };
+
+const LOGISTICS_ESTADOS = new Set([
+  'en_cuenta_corriente',
+  'recibido',
+  'con_faltantes',
+  'controlado',
+]);
 
 const MAPPING_OP = {
   pagado: { tone: 'pagado', label: 'Pagada' },
@@ -79,15 +92,44 @@ const VARIANTS = {
  * @param {'pedido'|'op'|'nc'} props.variant
  * @param {string} props.estado
  * @param {number} [props.saldo] - sólo aplica a variant='pedido'
+ * @param {string|null} [props.pagadoEn] - ISO timestamp; payment signal for logistics axis
+ * @param {boolean} [props.ejePago=false] - Pedidos list/detail only: payment-axis labels
  * @param {'sm'|'md'} [props.size='sm']
  */
-export default function EstadoBadge({ variant, estado, saldo, size = 'sm' }) {
+export default function EstadoBadge({
+  variant,
+  estado,
+  saldo,
+  pagadoEn,
+  ejePago = false,
+  size = 'sm',
+}) {
   const mapping = VARIANTS[variant];
   let entry = mapping?.[estado];
 
-  // Caso edge: pedido pagado_parcial con saldo=0 → mostrar como Pagado
-  if (variant === 'pedido' && estado === 'pagado_parcial' && Number(saldo) === 0) {
-    entry = { tone: 'pagado', label: 'Pagado' };
+  if (variant === 'pedido') {
+    const hasSaldo = saldo !== undefined && saldo !== null && saldo !== '';
+    const saldoNum = hasSaldo ? Number(saldo) : null;
+
+    if (ejePago) {
+      const settledViaPagadoEn = Boolean(pagadoEn);
+      const settledViaSaldo = hasSaldo && saldoNum === 0 && LOGISTICS_ESTADOS.has(estado);
+
+      if (settledViaPagadoEn || settledViaSaldo) {
+        const partial = hasSaldo && saldoNum > 0;
+        entry = partial
+          ? { tone: 'parcial', label: 'Parcial' }
+          : { tone: 'pagado', label: 'Pagado' };
+      } else if (LOGISTICS_ESTADOS.has(estado) && estado !== 'en_cuenta_corriente') {
+        // Unpaid logistics → payment unpaid signal (en_cuenta_corriente already maps).
+        entry = { tone: 'parcial', label: 'Cuenta corriente' };
+      }
+    }
+
+    // Shared edge (Sell in / CC / Pedidos): pagado_parcial + saldo 0 → Pagado
+    if (estado === 'pagado_parcial' && hasSaldo && saldoNum === 0) {
+      entry = { tone: 'pagado', label: 'Pagado' };
+    }
   }
 
   // Fallback: variant o estado desconocido

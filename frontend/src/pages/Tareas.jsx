@@ -4,21 +4,28 @@ import { odooTareasAPI } from '../services/odooTareas';
 import Tablero from '../components/tareas/Tablero';
 import MisTareas from '../components/tareas/MisTareas';
 import TareaModal from '../components/tareas/TareaModal';
+import ProyectoModal from '../components/tareas/ProyectoModal';
 import { motivo } from '../components/tareas/tablero';
+import { usePermisos } from '../contexts/PermisosContext';
 import styles from '../components/tareas/Tareas.module.css';
 
 /**
  * Tareas (Odoo P7 frontend, study §8.4): the kanban of an Odoo project (columns are its stages) and "Mis tareas"
  * across projects. Everything runs in Odoo with the person's own key through `/odoo/tareas`. The project and the view
- * live in the address (`?proyecto=7`, `?vista=mias`), so a link opens the same board.
+ * live in the address (`?proyecto=7`, `?vista=mias`), so a link opens the same board. With `odoo.proyectos` the
+ * toolbar also creates and edits projects (who sees them, their stages).
  */
 export default function Tareas() {
+  const { tienePermiso } = usePermisos();
+  const administraProyectos = tienePermiso('odoo.proyectos');
   const [params, setParams] = useSearchParams();
   const vista = params.get('vista') === 'mias' ? 'mias' : 'tablero';
   const [proyectos, setProyectos] = useState(null);
   const [error, setError] = useState(null);
   const [modal, setModal] = useState(null); // {tarea} to edit, or {etapaId} for a new one
+  const [modalProyecto, setModalProyecto] = useState(null); // {proyectoId}: null for a new project
   const [recarga, setRecarga] = useState(0);
+  const [recargaProyectos, setRecargaProyectos] = useState(0);
 
   useEffect(() => {
     let activo = true;
@@ -29,7 +36,7 @@ export default function Tareas() {
     return () => {
       activo = false;
     };
-  }, []);
+  }, [recargaProyectos]);
 
   const pedido = Number(params.get('proyecto'));
   const proyectoId = Number.isInteger(pedido) && pedido > 0 ? pedido : proyectos?.[0]?.id;
@@ -75,6 +82,16 @@ export default function Tareas() {
     setRecarga((n) => n + 1);
   };
 
+  const proyectoGuardado = (proyecto) => {
+    const creado = modalProyecto?.proyectoId == null;
+    setModalProyecto(null);
+    setRecargaProyectos((n) => n + 1);
+    setRecarga((n) => n + 1); // the stages may have changed
+    if (creado && proyecto?.id != null) cambiarParams({ proyecto: proyecto.id, vista: null });
+  };
+
+  const hayProyectos = proyectos?.length > 0;
+
   return (
     <div className={styles.pagina}>
       <div className={styles.cabecera}>
@@ -99,7 +116,7 @@ export default function Tareas() {
             Mis tareas
           </button>
         </div>
-        {vista === 'tablero' && proyectos?.length > 0 && (
+        {vista === 'tablero' && hayProyectos && (
           <>
             <label className={styles.selector}>
               <span aria-hidden="true">Proyecto</span>
@@ -116,6 +133,15 @@ export default function Tareas() {
                 ))}
               </select>
             </label>
+            {administraProyectos && proyectoId != null && (
+              <button
+                type="button"
+                className="btn-tesla ghost sm"
+                onClick={() => setModalProyecto({ proyectoId })}
+              >
+                Editar proyecto
+              </button>
+            )}
             <button
               type="button"
               className={`btn-tesla outline-subtle-primary sm ${styles.empuje}`}
@@ -125,6 +151,15 @@ export default function Tareas() {
             </button>
           </>
         )}
+        {vista === 'tablero' && administraProyectos && proyectos && (
+          <button
+            type="button"
+            className={`btn-tesla outline-subtle-primary sm ${hayProyectos ? '' : styles.empuje}`}
+            onClick={() => setModalProyecto({ proyectoId: null })}
+          >
+            Nuevo proyecto
+          </button>
+        )}
       </div>
 
       {error && (
@@ -132,7 +167,13 @@ export default function Tareas() {
           {error}
         </div>
       )}
-      {proyectos?.length === 0 && vista === 'tablero' && <p className={styles.vacio}>No hay proyectos activos en Odoo.</p>}
+      {proyectos?.length === 0 && vista === 'tablero' && (
+        <p className={styles.vacio}>
+          {administraProyectos
+            ? 'Todavía no hay proyectos: creá el primero con «Nuevo proyecto».'
+            : 'No tenés proyectos: pedile a quien administra proyectos que te sume'}
+        </p>
+      )}
 
       {vista === 'tablero' && proyectoId != null && !abriendo && (
         <Tablero
@@ -153,6 +194,13 @@ export default function Tareas() {
           proyectos={proyectos}
           onGuardada={guardada}
           onCerrar={() => setModal(null)}
+        />
+      )}
+      {modalProyecto && (
+        <ProyectoModal
+          proyectoId={modalProyecto.proyectoId}
+          onGuardado={proyectoGuardado}
+          onCerrar={() => setModalProyecto(null)}
         />
       )}
     </div>
