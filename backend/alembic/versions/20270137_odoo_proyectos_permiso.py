@@ -1,7 +1,7 @@
 """permission odoo.proyectos: create Odoo projects, choose who sees them, edit their stages
 
 Revision ID: 20270137_odoo_proyectos_permiso
-Revises: 20270132_crm_conversacion_cierre (main head at the time of writing)
+Revises: 20270133_anura_cuenta_atendio (release chain: 0133 Anura -> 0137 proyectos -> 0134/0135/0136 mail)
 Create Date: 2026-12-14
 
 Owner 14/12: whoever holds `odoo.proyectos` creates task projects in Odoo with his OWN key, picks the members that
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270137_odoo_proyectos_permiso"
-down_revision: Union[str, None] = "20270132_crm_conversacion_cierre"
+down_revision: Union[str, None] = "20270133_anura_cuenta_atendio"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

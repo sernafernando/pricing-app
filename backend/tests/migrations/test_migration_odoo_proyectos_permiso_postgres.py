@@ -37,21 +37,21 @@ def _build(eng) -> None:
     run_migration(eng, "upgrade", _PATH)
 
 
-def test_chains_after_the_crm_conversacion_cierre_revision() -> None:
+def test_chains_after_the_anura_revision() -> None:
     spec = importlib.util.spec_from_file_location(_PATH.stem, _PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert (module.revision, module.down_revision) == (REVISION, "20270132_crm_conversacion_cierre")
+    assert (module.revision, module.down_revision) == (REVISION, "20270133_anura_cuenta_atendio")
 
 
-def test_it_is_the_single_head() -> None:
+def test_the_chain_keeps_a_single_head() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     raiz = _PATH.parents[2]
     config = Config(str(raiz / "alembic.ini"))
     config.set_main_option("script_location", str(raiz / "alembic"))
-    assert ScriptDirectory.from_config(config).get_heads() == [REVISION]
+    assert len(ScriptDirectory.from_config(config).get_heads()) == 1  # later revisions may chain after this one
 
 
 @pytest.mark.postgres
