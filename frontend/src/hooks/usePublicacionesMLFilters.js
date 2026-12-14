@@ -146,8 +146,25 @@ export function sinMlaUpdates(filters) {
 }
 
 // `producto` = one row per product, opening into its publications (`/view/products`). The stock audit moved to
-// Métricas ML (metricas-auditoria S2): an old `vista=auditoria` link opens the publications.
+// Métricas ML (metricas-auditoria S2): an old `vista=auditoria` link goes there (`auditoriaRedirect`).
 const VISTAS = ['publicacion', 'precios', 'producto', 'agrupado'];
+// The old audit link's filters Métricas ML reads under the same names (its search and product filters).
+const AUDITORIA_KEPT_KEYS = ['q', 'marcas', 'categorias', 'subcategorias', 'pms'];
+
+/**
+ * Where an old `/publicaciones-ml?vista=auditoria` link goes now: Métricas ML, whose Auditoría panel reads the same
+ * search and product filters, kept from the link. `null` for any other view.
+ */
+export function auditoriaRedirect(params) {
+  if (params.get('vista') !== 'auditoria') return null;
+  const next = new URLSearchParams();
+  for (const key of AUDITORIA_KEPT_KEYS) {
+    const value = params.get(key);
+    if (value) next.set(key, value);
+  }
+  const query = next.toString();
+  return query ? `/metricas-ml?${query}` : '/metricas-ml';
+}
 // The dimensions `GET /ml-publications/view/groups` takes, the default first; the picker offers exactly these.
 // They are Métricas ML's five, in its order (`DIMENSION_OPTIONS`).
 export const AGRUPAR_DIMENSIONS = ['marca', 'categoria', 'subcategoria', 'tienda', 'pm'];

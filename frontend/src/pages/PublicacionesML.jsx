@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import {
   Check,
   ChevronDown,
@@ -115,6 +115,7 @@ import {
   headerSort,
   nextSort,
   sortParams,
+  auditoriaRedirect,
   usePublicacionesMLFilters,
   VIRTUALIZE_FROM,
 } from '../hooks/usePublicacionesMLFilters';
@@ -323,7 +324,14 @@ function withoutSort({ orden, dir, ...params }) {
   return params;
 }
 
+/** The route: an old Auditoría link (`?vista=auditoria`) goes to Métricas ML with its filters (metricas-auditoria S2). */
 export default function PublicacionesML() {
+  const [searchParams] = useSearchParams();
+  const auditoria = auditoriaRedirect(searchParams);
+  return auditoria ? <Navigate to={auditoria} replace /> : <PublicacionesMLScreen />;
+}
+
+function PublicacionesMLScreen() {
   const { tienePermiso } = usePermisos();
   // Phones (<= 768px) get their own layout: cards, a filters sheet and the panel full screen (mobile-metricas-pubml).
   const isPhone = useIsPhone();

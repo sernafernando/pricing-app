@@ -330,3 +330,12 @@ class TestFueraBoardRead:
 
     def test_the_seller_scope_narrows_the_lines(self, fuera_db):
         assert row_metrics.fuera_summed_sales(fuera_db, MEMBERS, alcance=("NADIE",)).sums == {}
+
+    def test_por_fuera_includes_the_tienda_nube_sales(self, fuera_db):
+        """Owner (S1): "Por fuera includes Tienda Nube". A Tienda Nube sale is a por fuera document whose sale condition
+        is Tienda Nube: it counts in the audit's por fuera sales like any other."""
+        before = row_metrics.fuera_summed_sales(fuera_db, MEMBERS).sums["a"]["units_30d"]
+        _doc(fuera_db, date(2026, 9, 28), "1000", [_monitor("1000", "800")], condicion="06-Tienda Nube")
+        after = row_metrics.fuera_summed_sales(fuera_db, MEMBERS).sums["a"]
+        assert after["units_30d"] == before + 1
+        assert after["units_7d"] >= 1

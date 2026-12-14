@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import {
+  auditoriaRedirect,
   buildExportParams,
   usePublicacionesMLFilters,
   buildItemsParams,
@@ -839,6 +840,13 @@ describe('the stock audit left Publicaciones ML (metricas-auditoria S2)', () => 
 
   it('an old vista=auditoria link opens the publications', () => {
     expect(filtersOf('/?vista=auditoria').vista).toBe('publicacion');
+  });
+
+  it('an old vista=auditoria link goes to Métricas ML keeping its search and product filters', () => {
+    const params = new URLSearchParams('vista=auditoria&q=router&marcas=TP-LINK&categorias=Redes&subcategorias=12&pms=3&nivel=categoria&estado=active');
+    expect(auditoriaRedirect(params)).toBe('/metricas-ml?q=router&marcas=TP-LINK&categorias=Redes&subcategorias=12&pms=3');
+    expect(auditoriaRedirect(new URLSearchParams('vista=auditoria'))).toBe('/metricas-ml');
+    expect(auditoriaRedirect(new URLSearchParams('vista=producto&q=router'))).toBeNull();
   });
 
   it.each(['valor_total', 'unidades_erp', 'promos_aplicadas', 'descripcion', 'ultima_venta', 'ageing', 'cobertura', 'rotacion'])(

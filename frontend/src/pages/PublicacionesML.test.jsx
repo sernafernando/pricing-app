@@ -4,7 +4,8 @@
  * the visual suite's job (`src/test/visual/publicacionesMl.visual.test.jsx`).
  */
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
 import PublicacionesML from './PublicacionesML';
@@ -1775,12 +1776,27 @@ describe('the Producto view', () => {
 
   it('has no Auditoría de stock view even with its permission: it moved to Métricas ML (metricas-auditoria S2)', async () => {
     denied = new Set();
-    await page('/ml-publicaciones?vista=auditoria');
+    await page();
     const views = within(screen.getByRole('group', { name: 'Vista' })).getAllByRole('button');
     expect(views.map((button) => button.textContent)).toEqual(['Producto', 'Publicaciones', 'Precios', 'Agrupado']);
-    // An old link opens the publications.
-    expect(screen.getByRole('button', { name: 'Publicaciones' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('table', { name: 'Auditoría de stock' })).toBeNull();
+  });
+
+  it('sends an old vista=auditoria link to Métricas ML with its filters (metricas-auditoria S2)', async () => {
+    function Landed() {
+      const { pathname, search } = useLocation();
+      return <p>{`landed ${pathname}${search}`}</p>;
+    }
+    const before = publicacionesMlAPI.items.mock.calls.length;
+    render(
+      <MemoryRouter initialEntries={['/publicaciones-ml?vista=auditoria&q=l3250&marcas=EPSON,HP&pms=7&nivel=producto']}>
+        <Routes>
+          <Route path="/publicaciones-ml" element={<PublicacionesML />} />
+          <Route path="/metricas-ml" element={<Landed />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('landed /metricas-ml?q=l3250&marcas=EPSON%2CHP&pms=7')).toBeInTheDocument();
+    expect(publicacionesMlAPI.items.mock.calls).toHaveLength(before); // the old screen never asked
   });
 
   it('shows the products for vista=producto, by Facturado 30D, the page in the URL', async () => {
