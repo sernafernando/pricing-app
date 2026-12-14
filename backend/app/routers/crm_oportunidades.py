@@ -195,7 +195,7 @@ class ConteoVendedor(ConteoPipeline):
 class MetricasOut(BaseModel):
     desde: str
     hasta: str
-    etapas: List[EtapaOut]
+    etapas: List[CrmEtapaOut]
     filas: List[ConteoVendedor]
     totales: List[ConteoPipeline]
 
