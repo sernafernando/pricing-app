@@ -2,7 +2,7 @@
 
 Área: Organización
 Ruta: Organización → Tareas
-Permiso: Pedile a un administrador acceso a Calendario y tareas de Odoo.
+Permiso: Pedile a un administrador acceso a Calendario y tareas de Odoo. Para crear y editar proyectos hace falta además el permiso odoo.proyectos.
 
 ## Para qué sirve
 
@@ -31,8 +31,18 @@ Todo se hace en Odoo con tu propio usuario: ves los proyectos y tareas que Odoo 
 
 Apretá **Mis tareas** para ver todas tus tareas abiertas de todos los proyectos, ordenadas por vencimiento. Las vencidas dicen **Vencida**. Hacé clic en el nombre para editarla.
 
+### Proyectos
+
+Solo quien tiene el permiso **odoo.proyectos** ve los botones **Nuevo proyecto** y **Editar proyecto** en el Tablero.
+
+1. **Nuevo proyecto**: poné el **Nombre** y elegí en **Quién lo ve** a las personas que van a trabajar en él. Solo lo ven esas personas (y quien administra proyectos); vos siempre lo ves. El resto no ve el proyecto ni sus tareas.
+2. **Sumar equipo** es un atajo: tilda a los que hoy están en ese equipo de Pricing. Si después alguien entra al equipo, no se suma solo; agregalo a mano.
+3. Un proyecto nuevo arranca con las etapas **Pendiente**, **En curso** y **Hecho**.
+4. **Editar proyecto** (con un proyecto elegido): cambiá el nombre, quién lo ve y las etapas. Podés renombrar una etapa, sumar una con **Agregar etapa** y cambiar el orden con las flechas. Las etapas no se borran; una etapa recién agregada se puede **Quitar** antes de guardar.
+5. Desde Pricing no se borra ningún proyecto ni etapa.
+
 ## Si algo no anda
 
 - **"Odoo no responde"**: Odoo está caído o lento; probá en un rato.
 - **Un mensaje de permiso**: Odoo no te deja hacer eso en ese proyecto (por ejemplo, mover tareas de un proyecto donde solo podés ver). Pedíselo a quien administra Odoo.
-- **"No hay proyectos activos en Odoo"**: no hay proyectos que puedas ver; pedí que te agreguen a uno.
+- **"No tenés proyectos: pedile a quien administra proyectos que te sume"**: no hay proyectos que puedas ver; pedile a quien administra proyectos que te sume a uno. Hasta entonces no podés crear tareas.

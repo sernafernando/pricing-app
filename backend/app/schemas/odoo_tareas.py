@@ -7,10 +7,14 @@ from __future__ import annotations
 
 from typing import Annotated, List, Literal, Optional
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 MAX_ASIGNADOS = 20
+MAX_MIEMBROS = 200
+MAX_ETAPAS = 50
 UsuarioId = Annotated[int, Field(ge=1)]
+NombreProyecto = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+NombreEtapa = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
 
 class PersonaTarea(BaseModel):
@@ -107,6 +111,74 @@ class TareaEditar(BaseModel):
         if valor is None:
             raise ValueError("no puede ser null")
         return valor
+
+
+class ProyectoEquipo(BaseModel):
+    """A Pricing team as a member picker shortcut: its members that have an Odoo user."""
+
+    id: int
+    nombre: str
+    usuario_ids: List[int] = Field(default_factory=list)
+
+
+class ProyectoMiembro(BaseModel):
+    """A project follower: the Pricing user when he has an Odoo twin, otherwise Odoo's name (`usuario_id` null)."""
+
+    usuario_id: Optional[int] = None
+    nombre: str
+
+
+class ProyectoDetalle(BaseModel):
+    """A project as its administrator edits it: name, who sees it (Odoo followers) and its stages in order."""
+
+    id: int
+    nombre: str
+    miembros: List[ProyectoMiembro] = Field(default_factory=list)
+    etapas: List[TareaEtapaOut] = Field(default_factory=list)
+
+
+class ProyectoCrear(BaseModel):
+    """A new project only its followers see. `miembros` are Pricing usuario_ids with an Odoo twin; the creator is
+    always added."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: NombreProyecto
+    miembros: List[UsuarioId] = Field(default_factory=list, max_length=MAX_MIEMBROS)
+
+
+class ProyectoEditar(BaseModel):
+    """A change to a project: only the fields sent. `miembros` replaces the followers that are Pricing users."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: Optional[NombreProyecto] = None
+    miembros: Optional[List[UsuarioId]] = Field(None, max_length=MAX_MIEMBROS)
+
+    @field_validator("nombre", "miembros", mode="after")
+    @classmethod
+    def _no_null(cls, valor: object) -> object:
+        """These fields can be left out, but not cleared."""
+        if valor is None:
+            raise ValueError("no puede ser null")
+        return valor
+
+
+class ProyectoEtapaIn(BaseModel):
+    """A stage in the desired order: an existing one by `id`, or a new one with `id` null."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: Optional[int] = Field(None, ge=1)
+    nombre: NombreEtapa
+
+
+class ProyectoEtapas(BaseModel):
+    """Every stage of the project in its new order (none may be left out: stages are not deleted from Pricing)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    etapas: List[ProyectoEtapaIn] = Field(min_length=1, max_length=MAX_ETAPAS)
 
 
 class TareaMover(BaseModel):

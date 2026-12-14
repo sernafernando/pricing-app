@@ -31,7 +31,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 14g2b | Métricas del pipeline | `metricas-del-pipeline.md` | `/crm/pipeline/metricas` | CRM → Métricas del pipeline | Ver tu tasa de cierre y embudo (crm.oportunidades); los de todos: crm.ver_equipo |
 | 14g3 | Etapas del pipeline | `etapas-del-pipeline.md` | `/crm/etapas` | CRM → Etapas del pipeline | Configurar las etapas del pipeline (crm.configurar_etapas) |
 | 14h | Calendario | `calendario.md` | `/calendario` | Organización → Calendario | Sin permiso especial para ver los cumpleaños; tus eventos de Odoo piden Calendario y tareas de Odoo (odoo.calendario_tareas) |
-| 14i | Tareas | `tareas.md` | `/tareas` | Organización → Tareas | Calendario y tareas de Odoo (odoo.calendario_tareas) |
+| 14i | Tareas | `tareas.md` | `/tareas` | Organización → Tareas | Calendario y tareas de Odoo (odoo.calendario_tareas); crear y editar proyectos: odoo.proyectos |
 | 15 | Traza | `traza.md` | `/traza` | Consultas → Traza | Acceso a Traza |
 | 16 | Seguimiento Envíos | `seguimiento-envios.md` | `/seguimiento-envios` | Consultas → Seguimiento Envíos | Acceso a Seguimiento Envíos |
 | 18 | RMA Seguimiento | `rma-seguimiento.md` | `/rma` | Soporte → RMA Seguimiento | Acceso a RMA |
