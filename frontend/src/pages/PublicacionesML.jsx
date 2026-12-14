@@ -87,6 +87,7 @@ import MercadoModal from '../components/mercado/MercadoModal';
 import { buildColumns, defaultColumnVisibility } from '../components/publicacionesMl/columns';
 import { layoutView, useLayoutStore } from '../hooks/useColumnLayout';
 import usePresets from '../components/publicacionesMl/presets/usePresets';
+import { mlPublicationsPresetsAPI } from '../services/mlPublicationsPresets';
 import usePresetEntry from '../components/publicacionesMl/presets/usePresetEntry';
 import PresetMenu from '../components/publicacionesMl/presets/PresetMenu';
 import { buildStoreChips } from '../constants/tiendasOficiales';
@@ -222,6 +223,10 @@ const VISTA_OPTIONS = [
   { value: 'precios', label: 'Precios' },
   { value: 'agrupado', label: 'Agrupado' },
 ];
+// One preset list for these views (owner, 2026-12-14): each preset keeps the view it was made in and choosing it
+// switches to that view.
+const PRESET_VISTAS = VISTA_OPTIONS.map((option) => option.value);
+const PRESET_VISTA_LABELS = Object.fromEntries(VISTA_OPTIONS.map((option) => [option.value, option.label]));
 // Shared column presets (pubml-columnas-presets S3): creating, editing or deleting them.
 const SHARED_PRESETS_PERMISSION = 'ml_publicaciones.presets_compartidos';
 
@@ -392,8 +397,22 @@ export default function PublicacionesML() {
     else setEntryLayerPending(false);
   }, [entryLayerPending, equiposLoaded, entryLayer, filters.equipo, setFilters]);
   // The column layout and the presets of the view, per user on the server (pubml-columnas-presets S2, S3).
-  const layoutStore = useLayoutStore(filters.vista);
-  const presets = usePresets(filters.vista);
+  const layoutVista = filters.vista;
+  const layoutStore = useLayoutStore(layoutVista);
+  const sharedPresetList = PRESET_VISTAS.includes(layoutVista);
+  const presets = usePresets(layoutVista, sharedPresetList ? PRESET_VISTAS : null);
+  // A preset of another view: its columns become that view's layout first, so the view opens with them, then the URL
+  // switches to it with the preset's params in one step.
+  const switchToPresetVista = useCallback(
+    async (preset) => {
+      await mlPublicationsPresetsAPI.saveLayout(preset.vista, {
+        columns: preset.payload?.columns ?? null,
+        preset_activo_id: preset.id,
+      });
+      applyPresetParams(preset.payload?.params ?? {}, { vista: preset.vista });
+    },
+    [applyPresetParams],
+  );
   // A preset sets its own layer (S8): the default-layer step must not paint over it.
   const dropEntryLayer = useCallback(() => setEntryLayerPending(false), []);
   // The remembered preset of the view, against a link with filters (S6): until it is known, no rows are asked.
@@ -1477,6 +1496,9 @@ export default function PublicacionesML() {
               canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
               onApplied={dropEntryLayer}
               buttonClassName={quietButton}
+              vistaLabels={sharedPresetList ? PRESET_VISTA_LABELS : null}
+              currentVista={layoutVista}
+              onSwitchVista={sharedPresetList ? switchToPresetVista : null}
             />
           </div>
         </div>

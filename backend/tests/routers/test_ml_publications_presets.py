@@ -413,6 +413,26 @@ class TestPresetVisibility:
 
         assert [p["nombre"] for p in listed] == ["Alfa", "zeta", "Aaa", "beta"]
 
+    def test_listing_several_vistas_is_one_list_with_each_presets_vista(self, client, db, cast):
+        _created(client, cast["admin"], nombre="zeta", compartido=True)
+        _created(client, cast["ana"], nombre="beta", vista="producto")
+        _created(client, cast["ana"], nombre="Aaa", vista="agrupado")
+        _created(client, cast["ana"], nombre="Fuera", vista="precios")
+
+        response = client.get(PRESETS, headers=cast["ana"], params={"vista": ["publicacion", "producto", "agrupado"]})
+
+        assert response.status_code == 200, response.text
+        assert [(p["nombre"], p["vista"], p["editable"]) for p in response.json()] == [
+            ("zeta", "publicacion", False),
+            ("Aaa", "agrupado", True),
+            ("beta", "producto", True),
+        ]
+
+    def test_listing_several_vistas_needs_every_one_of_them(self, client, db, cast):
+        response = client.get(PRESETS, headers=cast["ana"], params={"vista": ["publicacion", "auditoria"]})
+
+        assert response.status_code == 403
+
     def test_unknown_preset_is_404(self, client, db, cast):
         assert client.put(f"{PRESETS}/999999", headers=cast["ana"], json={"nombre": "x"}).status_code == 404
         assert client.delete(f"{PRESETS}/999999", headers=cast["ana"]).status_code == 404

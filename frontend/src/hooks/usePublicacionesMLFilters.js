@@ -640,14 +640,17 @@ export function usePublicacionesMLFilters({ canSeeMargin = false } = {}) {
   const hasListParams = LIST_PARAM_KEYS.some((key) => searchParams.get(key));
 
   // A preset's params replace every preset param of the URL at once (one history entry); the view and the page size
-  // stay, and like any filter change it goes back to page 1 and closes the selection.
+  // stay, and like any filter change it goes back to page 1 and closes the selection. `options.vista` also switches
+  // the view in that same entry (a preset made in another view, owner 2026-12-14).
   const applyPresetParams = useCallback(
-    (params, options) =>
+    (params, { vista, ...options } = {}) =>
       setSearchParams((prev) => {
         const next = new URLSearchParams();
         for (const [key, value] of prev) {
           if (!PRESET_PARAM_KEYS.includes(key) && !VIEW_KEYS.includes(key)) next.append(key, value);
         }
+        if (vista === 'publicacion') next.delete('vista');
+        else if (vista) next.set('vista', vista);
         for (const [key, value] of Object.entries(normalizePresetParams(params))) next.set(key, value);
         return next;
       }, options),
