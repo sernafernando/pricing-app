@@ -1,0 +1,34 @@
+import { describe, it, expect } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import MetricasKpiStrip from './MetricasKpiStrip';
+import { metricasKpiOptions } from './metricasKpiOptions';
+import { BOARD_RESPONSE } from '../../test/visual/metricasMlFixtures';
+
+// ml-coupon-campaigns S5b: the period's coupon campaign aportes, added to Total Gauss (already net of the seller
+// coupon), and the markup with them.
+const OFF = BOARD_RESPONSE.kpis;
+const CUPONES = { cupon_aportes: 25000, total_gauss: 14145900.1, markup_pct: 31.2 };
+const cardOf = (label) => screen.getAllByText(label, { selector: 'span' })[0].closest('div[class*="card"]');
+const strip = (kpis, canSeeMargin = true) => render(<MetricasKpiStrip kpis={kpis} canSeeMargin={canSeeMargin} groupBy="product" />);
+
+describe('MetricasKpiStrip: Cupones card', () => {
+  it('shows Ganancia and Markup con cupones and the aportes they add', () => {
+    strip({ ...OFF, cupones: CUPONES });
+
+    const card = within(cardOf('Cupones'));
+    expect(card.getByTestId('kpi-ganancia-cupones')).toHaveTextContent('$ 14.145.900,10');
+    expect(card.getByTestId('kpi-markup-cupones')).toHaveTextContent('31,2%');
+    expect(card.getByTestId('kpi-aportes-cupones')).toHaveTextContent('$ 25.000,00');
+  });
+
+  it('is not there without the figures nor without the profit view', () => {
+    strip({ ...OFF, cupones: null });
+    expect(screen.queryByTestId('kpi-ganancia-cupones')).not.toBeInTheDocument();
+    expect(metricasKpiOptions({ ...OFF, cupones: CUPONES }, { canSeeMargin: false, groupBy: 'product' }).map((o) => o.id)).not.toContain('cupones');
+  });
+
+  it('can be hidden from the Indicadores picker', () => {
+    const ids = metricasKpiOptions({ ...OFF, cupones: CUPONES }, { canSeeMargin: true, groupBy: 'product' }).map((o) => o.id);
+    expect(ids).toContain('cupones');
+  });
+});

@@ -20,7 +20,7 @@ En **Constantes Pricing**, además de Varios y las comisiones, está **Costo D (
 
 **Fecha pasada.** La fecha puede ser pasada (por ejemplo, si el % cambió hace meses):
 
-- Solo si hay versiones después de esa fecha, la versión nueva toma los demás valores (Varios, tiers, comisiones) de la versión que regía ese día, no los de hoy. Si no hay versiones posteriores, guarda los valores que cargaste en el formulario.
+- Si la fecha es anterior a otra versión, **solo cambia el Costo D**: el formulario muestra únicamente el **Costo D (%)**, y los demás valores (Varios, tiers, comisiones) quedan como estaban en la versión que regía ese día. Para cambiar Varios o los tiers, cargá aparte una versión nueva con la fecha de hoy.
 - Si hay versiones después de esa fecha, la pantalla pregunta si el Costo D nuevo se aplica también a ellas, y muestra cómo queda cada período con cada respuesta:
   - **Aplicar también a las posteriores**: todas las versiones siguientes pasan a tener ese Costo D.
   - **Solo hasta la próxima versión**: la nueva rige hasta que empieza la siguiente, y las siguientes quedan como estaban.
