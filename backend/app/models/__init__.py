@@ -332,6 +332,7 @@ from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 # Anura call history (anura-etapa1); registered for the same reason.
 from app.models.anura import AnuraCredencial, AnuraLlamada, AnuraSyncEstado
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
+from app.models.odoo_aviso import OdooAvisoEnviado, OdooAvisoRegistro, OdooAvisoUsuario
 
 # CRM daily activity per seller (crm-d4 D4a); registered for the same reason.
 from app.models.crm_actividad import CrmActividadDiaria
@@ -684,6 +685,9 @@ __all__ = [
     "CrmClasificacion",
     "OdooCredencial",
     "OdooSyncPendiente",
+    "OdooAvisoUsuario",
+    "OdooAvisoRegistro",
+    "OdooAvisoEnviado",
     "PreparacionEtiquetasConfig",
     "PreparacionEtiquetasConfigHistorial",
 ]
