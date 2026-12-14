@@ -305,3 +305,25 @@ def test_a_receipt_validated_during_a_refresh_waits_and_rechecks_against_the_new
     assert _qty(pg, 1) == Decimal("2")
     with sessionmaker(bind=pg)() as db:
         assert db.query(PedidoCompraIngreso).filter_by(pedido_id=pedido_id).count() == 0
+
+
+def test_two_identical_refreshes_with_a_long_gbp_price_change_nothing_and_audit_nothing(pg: Engine) -> None:
+    """Postgres stores Numeric(18, 6) rounding half up (10.1234565 -> 10.123457): comparing at that same rounding,
+    a price GBP sends with more decimals is not a change on every refresh."""
+    pedido_id = _sembrar(pg, {1: "5"})
+    linea = {**_gbp(1, 5), "pod_price": "10.1234565"}
+    fetch = {"side_effect": lambda p: [HEADER] if "Header" in p["strScriptLabel"] else [linea]}
+    resultados = []
+    for _ in range(3):
+        with sessionmaker(bind=pg)() as refresh:
+            with patch.object(oc_mirror_sync_service, "_fetch_gbp", **fetch):
+                resultados.append(
+                    oc_mirror_sync_service.sync_ocs_for_pedido(refresh, pedido_id=pedido_id, usuario=USER)[0]["cambios"]
+                )
+            refresh.commit()
+
+    assert [c["accion"] for c in resultados[0]] == ["actualizada"]  # NULL price -> 10.123457
+    assert resultados[1] == [] and resultados[2] == []
+    with sessionmaker(bind=pg)() as db:
+        assert db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").count() == 1
+        assert db.query(PurchaseOrderDetail).filter_by(**PK, pod_id=1).one().pod_price == Decimal("10.123457")

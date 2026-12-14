@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 import httpx
@@ -171,8 +171,9 @@ def _fmt(value: Any) -> Any:
     if isinstance(value, datetime):
         return value.isoformat()
     try:
-        # Stored as Numeric(18, 6): compare GBP values at that scale, or a longer one differs on every run.
-        return format(Decimal(str(value)).quantize(_ESCALA).normalize(), "f")
+        # Stored as Numeric(18, 6), which Postgres rounds half up: compare GBP values the same way, or a longer one
+        # differs on every run.
+        return format(Decimal(str(value)).quantize(_ESCALA, rounding=ROUND_HALF_UP).normalize(), "f")
     except (InvalidOperation, ValueError):
         return str(value)
 
