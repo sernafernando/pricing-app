@@ -12,3 +12,4 @@
 - Cada envío muestra su tipo de domicilio y su zona.
 - La vista sigue agrupada por tamaño y producto. Prendé **Agrupar por zona** o **Agrupar por tipo** para sumar ese nivel; cada grupo tiene su **Imprimir lote**.
 - Imprimir (lote, producto o seleccionadas) solo saca las etiquetas que dejan ver los filtros.
+- **Etiquetas ML** ya se puede elegir en **Config Operaciones → Tabs con PIN**: con PIN asignado, la pestaña lo pide como Envíos Flex y Pistoleado.

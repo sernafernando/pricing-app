@@ -21,7 +21,7 @@ En **Pedidos Pendientes** cada pedido puede mostrar dos avisos:
 - **En edición**: el pedido se está editando en GBP; las cantidades pueden estar duplicadas hasta que se guarde.
 - **Revisar cantidades**: la suma de las líneas supera el total del pedido en GBP. Revisá el pedido en GBP antes de prepararlo.
 
-Las pestañas **Envíos Flex** y **Pistoleado** piden identificación del operador con PIN.
+Las pestañas **Envíos Flex**, **Pistoleado** y **Etiquetas ML** piden identificación del operador con PIN cuando están cargadas en **Config Operaciones → Tabs con PIN**.
 
 La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o llega un envío de MercadoLibre: como mucho una vez cada 5 segundos, aunque lleguen muchos cambios juntos. Si la pestaña del navegador está oculta, no se actualiza hasta que volvés a ella.
 

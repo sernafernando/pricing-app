@@ -6,6 +6,7 @@ import {
 import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
 import { registrarPagina, getPaginas } from '../registry/tabRegistry';
+import '../registry/preparacionTabs';
 import { useToast } from '../hooks/useToast';
 import Toast from '../components/Toast';
 import styles from './ConfigOperaciones.module.css';
