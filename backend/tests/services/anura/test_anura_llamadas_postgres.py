@@ -109,11 +109,22 @@ def test_a_call_without_id_or_dial_time_is_skipped() -> None:
 
 
 @pytest.mark.parametrize(
-    "estado, facturados, atendida",
-    [("ANSWERED", 0, True), ("answer", 0, True), ("NO ANSWER", 0, False), ("BUSY", 0, False), (None, 12, True)],
+    "estado, facturados, ultima_accion, atendida",
+    [
+        ("ANSWERED", 0, "HANGUP", True),
+        ("answer", 0, None, True),
+        ("NO ANSWER", 0, None, False),
+        ("BUSY", 0, None, False),
+        (None, 12, "MULTIDIAL", True),
+        # Only the voicemail took it (nobody spoke): a missed call to return, though Anura says ANSWER and bills it.
+        ("ANSWER", 30, "VOICEMAIL", False),
+        ("ANSWER", 30, " voicemail ", False),
+    ],
 )
-def test_answered_is_the_answered_status_or_billed_seconds(estado, facturados, atendida) -> None:
-    assert llamadas.atendida(estado, facturados) is atendida
+def test_answered_is_the_answered_status_or_billed_seconds_unless_only_the_voicemail_took_it(
+    estado, facturados, ultima_accion, atendida
+) -> None:
+    assert llamadas.atendida(estado, facturados, ultima_accion) is atendida
 
 
 # --- storage and sync (Postgres) -------------------------------------------------------------------------------
@@ -467,6 +478,17 @@ def test_outgoing_and_unanswered_incoming_calls_are_not_read(pg: Engine) -> None
 
 @pytest.mark.postgres
 @pytest.mark.usefixtures("_sin_backfill")
+def test_a_call_only_the_voicemail_took_is_never_read(pg: Engine) -> None:
+    """Nobody answered it (it is a missed call), so there is nobody to name."""
+    client = AtendioClient([grupo(65, 5, lastAction="VOICEMAIL"), grupo(66, 6)], {65: extra(65), 66: extra(66)})
+
+    _sync(pg, client)
+
+    assert client.leidas == [66]
+    assert _atendio(pg) == {65: None, 66: 502}
+
+
+@pytest.mark.postgres
 def test_a_call_to_a_legajos_own_extension_is_never_read(pg: Engine) -> None:
     """Only calls routed through a group or the IVR need to know who answered: one dialed straight to a seller's
     extension already counts for that seller, and its extra info names nobody else (it would be re-read every run)."""

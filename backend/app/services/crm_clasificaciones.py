@@ -30,7 +30,7 @@ def _clase_de(clase: CrmClasificacion | None, cust_id: int | None = None) -> dic
 
 
 def _item_llamada(llamada: AnuraLlamada, clase: CrmClasificacion | None) -> dict[str, Any]:
-    contestada = atendida(llamada.estado, llamada.segundos_facturados)
+    contestada = atendida(llamada.estado, llamada.segundos_facturados, llamada.ultima_accion)
     return {
         "origen": LLAMADA,
         "id": llamada.id,
@@ -163,7 +163,7 @@ def clasificar(
             or actividad.dia_de(llamada.fecha) != fecha
         ):
             raise _no_esta()
-        if not atendida(llamada.estado, llamada.segundos_facturados):
+        if not atendida(llamada.estado, llamada.segundos_facturados, llamada.ultima_accion):
             raise actividad.ActividadError(422, "Solo se clasifican las llamadas atendidas")
 
         def buscar() -> CrmClasificacion | None:

@@ -36,6 +36,8 @@ PRIMERA_VENTANA = timedelta(days=1)
 BACKFILL_DIAS_POR_PASADA = 30
 BACKFILL_DIAS_VACIOS = 90
 ESTADOS_ATENDIDA = {"ANSWERED", "ANSWER"}
+# The last action of a call only the voicemail took: Anura reports it ANSWER and bills it, but nobody spoke.
+SOLO_BUZON = "VOICEMAIL"
 # Run budget (gbs note 4 on #2457): no fetch starts with less than MIN_FETCH_SEG left, and each waits at most what
 # is left minus MARGEN_SEG (the store and commit after it), never more than the client's CDRS_TIMEOUT_SEG.
 CDRS_TIMEOUT_SEG = 60.0
@@ -58,8 +60,11 @@ class Client(Protocol):
     def extra_info(self, cdr_id: int, *, timeout: Optional[float] = None) -> dict[str, str]: ...
 
 
-def atendida(estado: Optional[str], segundos_facturados: Optional[int]) -> bool:
-    """Whether a call was answered: Anura's answered status, or any billed second."""
+def atendida(estado: Optional[str], segundos_facturados: Optional[int], ultima_accion: Optional[str]) -> bool:
+    """Whether a call was answered: Anura's answered status, or any billed second, unless only the voicemail took it
+    (owner: a missed call, to call back)."""
+    if (ultima_accion or "").strip().upper() == SOLO_BUZON:
+        return False
     return (estado or "").strip().upper() in ESTADOS_ATENDIDA or (segundos_facturados or 0) > 0
 
 
@@ -180,7 +185,9 @@ def sin_atender(
     de_legajos = select(RRHHEmpleado.anura_cuenta_id).where(RRHHEmpleado.anura_cuenta_id.isnot(None))
     with session_factory() as db:
         filas = db.execute(
-            select(AnuraLlamada.anura_id, AnuraLlamada.estado, AnuraLlamada.segundos_facturados)
+            select(
+                AnuraLlamada.anura_id, AnuraLlamada.estado, AnuraLlamada.segundos_facturados, AnuraLlamada.ultima_accion
+            )
             .where(
                 AnuraLlamada.direccion == "IN",
                 AnuraLlamada.atendio_leido_at.is_(None),
@@ -189,7 +196,7 @@ def sin_atender(
             )
             .order_by(AnuraLlamada.fecha, AnuraLlamada.anura_id)
         ).all()
-    pendientes = [anura_id for anura_id, estado, segundos in filas if atendida(estado, segundos)]
+    pendientes = [anura_id for anura_id, estado, segundos, accion in filas if atendida(estado, segundos, accion)]
     return pendientes if limite is None else pendientes[:limite]
 
 

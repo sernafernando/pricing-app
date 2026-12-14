@@ -155,17 +155,17 @@ def _llamadas(db: Session, cuentas_: list[int], desde: date, hasta: date) -> dic
     inicio, fin = limites(desde, hasta)
     filas = db.execute(
         select(CUENTA_DE_LA_LLAMADA, AnuraLlamada.fecha, AnuraLlamada.estado, AnuraLlamada.segundos_facturados)
-        .add_columns(CrmClasificacion.tipo)
+        .add_columns(AnuraLlamada.ultima_accion, CrmClasificacion.tipo)
         .outerjoin(CrmClasificacion, CrmClasificacion.anura_llamada_id == AnuraLlamada.id)
         .where(CUENTA_DE_LA_LLAMADA.in_(cuentas_), AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
     )
     dias: dict[tuple[int, date], _DiaLlamadas] = {}
-    for cuenta, momento, estado, facturados, tipo in filas:
+    for cuenta, momento, estado, facturados, accion, tipo in filas:
         dia = dias.setdefault((cuenta, dia_de(momento)), _DiaLlamadas())
         dia.total += 1
         if tipo is not None:
             dia.clases[tipo] += 1
-        elif atendida(estado, facturados):
+        elif atendida(estado, facturados, accion):
             dia.pendientes += 1
     return dias
 

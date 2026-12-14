@@ -158,6 +158,25 @@ class TestClasificar:
         assert r.status_code == 422, r.text
         assert db.query(CrmClasificacion).count() == 0
 
+    def test_a_call_only_the_voicemail_took_is_a_missed_call(self, client, db, auth_headers, active_user, cargar):
+        """Anura reports it answered and billed, but nobody spoke: it is listed and counted as a missed call (to call
+        back), never asks for a class and takes none."""
+        _legajo(db, active_user, 4343)
+        buzon = _llamada(
+            db, 4343, datetime(2026, 12, 8, 9, 0), direccion="IN", estado="ANSWER", ultima_accion="VOICEMAIL"
+        )
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["id"], item["atendida"], item["clasificable"], item["pendiente"]) == (
+            buzon.id,
+            False,
+            False,
+            False,
+        )
+        assert _clasificar(client, auth_headers, "2026-12-08", buzon, "cotizacion").status_code == 422
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["llamadas"], dia["sin_clasificar"]) == (1, 0)
+        assert db.query(CrmClasificacion).count() == 0
+
     def test_the_oldest_day_of_the_window_still_takes_a_class(self, client, db, auth_headers, active_user, cargar):
         _legajo(db, active_user, 4343)
         llamada = _llamada(db, 4343, datetime(2026, 12, 2, 9, 0))
