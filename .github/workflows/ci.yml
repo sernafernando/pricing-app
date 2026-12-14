@@ -61,15 +61,23 @@ jobs:
   # job itself fails, its output is empty, and the backend jobs run (they test
   # `!= 'false'`, not `== 'true'`).
   #
-  # Second rule, re-pushes of a PR: a group (backend or frontend) also skips
-  # when an earlier run of the SAME PR passed every job of that group and no
-  # file in the group's area changed since (step `incremental`). Areas:
-  # `backend/` and `frontend/`, each plus every shared path outside both
-  # (`.github/`, root files, `scripts/`, docs), so a CI-config change re-runs
-  # both groups. Fixing a frontend test no longer re-runs the ~14 minutes of
-  # backend. Scenarios: `.github/scripts/ci-passed-groups.test.sh`. It only ADDS
-  # skips: the outputs are `false` when either rule says so. Fail safe the
-  # same way: an API error, a first run, a force-push or a rebase leaves the
+  # The mirror rule for the frontend jobs: `frontend_needed` becomes `false`
+  # only when every changed path is under `backend/` AND no file under
+  # `frontend/src` names it (two frontend tests read backend sources:
+  # `backend/app/routers/odoo_calendario.py`, `backend/app/services/
+  # permisos_service.py`; the check finds any such file by its path, so a new
+  # one is covered without editing this list). A backend-only PR then skips
+  # the four frontend jobs (~13 runner-minutes, Frontend Tests the slowest).
+  #
+  # Second rule, re-pushes of a PR: the FRONTEND group also skips when an
+  # earlier run of the SAME PR passed every frontend job and no file in its
+  # area changed since (step `incremental`). The backend group never skips
+  # that way any more (2026-12-14): the rule compares the PR's own heads only,
+  # not the base, so on #2650 it reused a backend pass made against an older
+  # main and its backend SQL change merged without its backend tests running
+  # against the current one. A PR that changes anything outside `frontend/`
+  # always runs the backend. Scenarios: `.github/scripts/ci-passed-groups.test.sh`.
+  # Fail safe: an API error, a first run, a force-push or a rebase leaves the
   # group running.
   changes:
     name: Detect changes
@@ -81,8 +89,8 @@ jobs:
       actions: read
       contents: read
     outputs:
-      backend_needed: ${{ (steps.detect.outputs.backend_needed == 'false' || steps.incremental.outputs.skip_backend == 'true') && 'false' || 'true' }}
-      frontend_needed: ${{ steps.incremental.outputs.skip_frontend == 'true' && 'false' || 'true' }}
+      backend_needed: ${{ steps.detect.outputs.backend_needed == 'false' && 'false' || 'true' }}
+      frontend_needed: ${{ (steps.detect.outputs.frontend_needed == 'false' || steps.incremental.outputs.skip_frontend == 'true') && 'false' || 'true' }}
     steps:
       # On `pull_request` this checks out `refs/pull/N/merge`, a merge commit
       # whose first parent is the base branch tip. Depth 2 brings that parent,
@@ -94,12 +102,13 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Is any changed file outside frontend/?
+      - name: Which areas did the PR change?
         id: detect
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           needed=true
+          fe_needed=true
           if [ "$EVENT_NAME" = "pull_request" ] \
             && [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = "3" ] \
             && files="$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)" \
@@ -112,9 +121,22 @@ jobs:
             if ! grep -qv '^frontend/' <<<"$files"; then
               needed=false
             fi
+            # Frontend skip: every path under backend/, and none of them read
+            # by a file under frontend/src (a test that reads a backend source).
+            if ! grep -qv '^backend/' <<<"$files"; then
+              fe_needed=false
+              while IFS= read -r f; do
+                if git grep -q -F -e "$f" -- frontend/src; then
+                  echo "frontend/src reads $f: frontend jobs run"
+                  fe_needed=true
+                fi
+              done <<<"$files"
+            fi
           fi
           echo "backend_needed=$needed"
           echo "backend_needed=$needed" >> "$GITHUB_OUTPUT"
+          echo "frontend_needed=$fe_needed"
+          echo "frontend_needed=$fe_needed" >> "$GITHUB_OUTPUT"
 
       # Did an earlier run of this PR already pass a group whose area did not
       # change since? The logic and its fail-safe rules live in the script,
@@ -143,34 +165,80 @@ jobs:
           export WORKFLOW_ID
           .github/scripts/ci-passed-groups.sh | tee -a "$GITHUB_OUTPUT"
 
-  backend-lint:
-    name: Backend Lint
+  # Backend Lint, Frontend Lint and Frontend Build in ONE job (2026-12-14):
+  # each took 10 s to 2 min, but every job waits its turn for a runner (the
+  # account runs ~20 jobs at once, shared by every open PR), so three tiny
+  # jobs cost three queue waits. Each half runs only when its area is needed.
+  lint-build:
+    name: Lint & Build
     needs: changes
     # `!cancelled()` so a failed `changes` job still runs this one (fail safe).
-    if: ${{ !cancelled() && needs.changes.outputs.backend_needed != 'false' }}
+    if: ${{ !cancelled() && (needs.changes.outputs.backend_needed != 'false' || needs.changes.outputs.frontend_needed != 'false') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: backend
+    timeout-minutes: 15
+    env:
+      BACKEND: ${{ needs.changes.outputs.backend_needed != 'false' }}
+      FRONTEND: ${{ needs.changes.outputs.frontend_needed != 'false' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
+        if: env.BACKEND == 'true'
         with:
           python-version: "3.11"
 
       - name: Install ruff
+        if: env.BACKEND == 'true'
         run: pip install ruff==0.15.1
 
       - name: Ruff check (lint)
+        if: env.BACKEND == 'true'
+        working-directory: backend
         run: ruff check app/ --output-format=github
 
       - name: Ruff format check
+        if: ${{ !cancelled() && env.BACKEND == 'true' }}
+        working-directory: backend
         run: ruff format app/ --check --diff
 
+      - name: Install pnpm
+        if: ${{ !cancelled() && env.FRONTEND == 'true' }}
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        if: ${{ !cancelled() && env.FRONTEND == 'true' }}
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies (frontend)
+        if: ${{ !cancelled() && env.FRONTEND == 'true' }}
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: ESLint
+        if: ${{ !cancelled() && env.FRONTEND == 'true' }}
+        working-directory: frontend
+        run: pnpm run lint
+
+      # Ratchet: passes on the tree as it stands (known offenders are
+      # grandfathered in css-guard/allowlist.js) and fails on a NEW hardcoded
+      # color. The companion stale-entry check runs in `frontend-test`.
+      - name: Stylelint (CSS design-token guard)
+        if: ${{ !cancelled() && env.FRONTEND == 'true' }}
+        working-directory: frontend
+        run: pnpm run lint:css
+
+      - name: Build (verifies a clean install compiles)
+        if: ${{ !cancelled() && env.FRONTEND == 'true' }}
+        working-directory: frontend
+        run: pnpm build
+
   backend-smoke:
-    name: Backend Tests
+    name: Backend Tests ${{ matrix.shard }}/2
     needs: changes
     # `!cancelled()` so a failed `changes` job still runs this one (fail safe).
     if: ${{ !cancelled() && needs.changes.outputs.backend_needed != 'false' }}
@@ -184,6 +252,14 @@ jobs:
     # is the kind of name that sends the next reader to the wrong conclusion.
     # The `postgres` tests run in their own job (`backend-postgres`, below),
     # at the same time as this one.
+    #
+    # Two shards by test file (`.github/scripts/pytest_shard.py`, durations in
+    # `.github/ci-durations/unit.json`), 2026-12-14: at ~6-7 minutes of pytest
+    # this job was the slowest backend job.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     #
     # The Postgres service stays here too: a test that probes
     # `POSTGRES_TEST_URL` without the `postgres` marker would otherwise skip
@@ -223,7 +299,12 @@ jobs:
       # tests costs time and buries the failures it is supposed to surface.
       # `--durations` makes the slow tests visible instead of guessed at.
       - name: Run tests (parallel)
-        run: pytest tests/ -m "not postgres and not volume" -n 4 -q --tb=short --durations=15
+        run: |
+          python3 -I ../.github/scripts/pytest_shard.py select --shards 2 --index ${{ matrix.shard }} \
+            --durations ../.github/ci-durations/unit.json > shard-files.txt
+          mapfile -t files < shard-files.txt
+          [ "${#files[@]}" -gt 0 ]
+          pytest "${files[@]}" -m "not postgres and not volume" -n 4 -q --tb=short --durations=15 --junitxml=junit-unit.xml
         env:
           ENVIRONMENT: testing
           DATABASE_URL: "sqlite:///./test.db"
@@ -231,8 +312,17 @@ jobs:
           ERP_BASE_URL: "http://localhost:9999"
           POSTGRES_TEST_URL: "postgresql+psycopg2://postgres:postgres@localhost:5432/pricing_test"
 
+      - name: Upload JUnit timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-unit-${{ matrix.shard }}
+          path: backend/junit-unit.xml
+          retention-days: 14
+          if-no-files-found: warn
+
   backend-postgres:
-    name: Backend Tests (Postgres) ${{ matrix.shard }}/3
+    name: Backend Tests (Postgres) ${{ matrix.shard }}/4
     needs: changes
     # `!cancelled()` so a failed `changes` job still runs this one (fail safe).
     if: ${{ !cancelled() && needs.changes.outputs.backend_needed != 'false' }}
@@ -242,12 +332,13 @@ jobs:
     # computes the same split from the same checkout and the committed
     # per-file durations (`.github/ci-durations/`), so each test file runs in
     # exactly one shard. By 2026-11 this job had ~6,500 tests and ~12 min of
-    # pytest on one runner; three runners take a third each. `fail-fast:
+    # pytest on one runner; three runners took a third each, and four since
+    # 2026-12-14 (shard 1/3 had become the slowest backend job, ~7 min). `fail-fast:
     # false` so one red shard does not cancel the others' results.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: backend
@@ -309,7 +400,7 @@ jobs:
         # The file list goes through a file, not `< <(...)`, so a failing
         # split fails the step instead of running an empty or partial shard.
         run: |
-          python3 -I ../.github/scripts/pytest_shard.py select --shards 3 --index ${{ matrix.shard }} \
+          python3 -I ../.github/scripts/pytest_shard.py select --shards 4 --index ${{ matrix.shard }} \
             --durations ../.github/ci-durations/postgres.json > shard-files.txt
           mapfile -t files < shard-files.txt
           [ "${#files[@]}" -gt 0 ]
@@ -426,79 +517,19 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  frontend-lint:
-    name: Frontend Lint
-    needs: changes
-    # `!cancelled()` so a failed `changes` job still runs this one (fail safe).
-    if: ${{ !cancelled() && needs.changes.outputs.frontend_needed != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: ESLint
-        run: pnpm run lint
-
-      # Ratchet: passes on the tree as it stands (known offenders are
-      # grandfathered in css-guard/allowlist.js) and fails on a NEW hardcoded
-      # color. The companion stale-entry check runs in `frontend-test`.
-      - name: Stylelint (CSS design-token guard)
-        run: pnpm run lint:css
-
-  frontend-build:
-    name: Frontend Build
-    needs: changes
-    # `!cancelled()` so a failed `changes` job still runs this one (fail safe).
-    if: ${{ !cancelled() && needs.changes.outputs.frontend_needed != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build (verifies a clean install compiles)
-        run: pnpm build
-
   frontend-test:
-    name: Frontend Tests
+    name: Frontend Tests ${{ matrix.shard }}/3
     needs: changes
     # `!cancelled()` so a failed `changes` job still runs this one (fail safe).
     if: ${{ !cancelled() && needs.changes.outputs.frontend_needed != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Three shards (vitest `--shard`, by test file), 2026-12-14: at 7-10
+    # minutes this was the slowest job of the whole pipeline.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: frontend
@@ -520,7 +551,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run tests (vitest)
-        run: pnpm test
+        run: pnpm test --shard=${{ matrix.shard }}/3
 
   frontend-visual:
     name: Frontend Visual Tests

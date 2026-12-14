@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# Decides which CI job groups a pull request run may skip because an earlier
-# run of the SAME pull request already passed them and nothing in their area
-# changed since. Used by the `changes` job in .github/workflows/ci.yml.
+# Decides whether a pull request run may skip the FRONTEND job group because
+# an earlier run of the SAME pull request already passed it and nothing in its
+# area changed since. Used by the `changes` job in .github/workflows/ci.yml.
+#
+# The backend group never skips here (2026-12-14): (b) below compares the
+# PR's own heads, not the base, so a backend pass made against an older main
+# was reused on #2650 while its backend SQL change met a newer main untested.
+# `skip_backend` is still printed, always `false`, so the output contract of
+# the `changes` job does not change.
 #
 # A group is skipped only when BOTH hold:
 #   (a) an earlier completed run of this workflow for this PR passed EVERY
@@ -30,9 +36,8 @@ set -uo pipefail
 
 # Must match the `name:` of the jobs in ci.yml. A renamed job never matches,
 # so its group never skips (fail safe, but it silently stops saving minutes).
-# The Postgres jobs are matrix shards: one name per shard.
-BACKEND_JOBS='["Backend Lint","Backend Tests","Backend Tests (Postgres) 1/3","Backend Tests (Postgres) 2/3","Backend Tests (Postgres) 3/3","Backend Tests (Postgres volume) 1/4","Backend Tests (Postgres volume) 2/4","Backend Tests (Postgres volume) 3/4","Backend Tests (Postgres volume) 4/4"]'
-FRONTEND_JOBS='["Frontend Lint","Frontend Build","Frontend Tests","Frontend Visual Tests"]'
+# Frontend Tests is a matrix: one name per shard.
+FRONTEND_JOBS='["Lint & Build","Frontend Tests 1/3","Frontend Tests 2/3","Frontend Tests 3/3","Frontend Visual Tests"]'
 
 # Earlier runs inspected, newest first. Bounds the API calls per run.
 MAX_RUNS=20
@@ -115,12 +120,6 @@ fi
 
 # Here-strings, not `printf | grep -q`: under pipefail an early `grep -q`
 # exit kills printf with SIGPIPE, and the result would flip.
-if p="$(passed_at "$BACKEND_JOBS")" && files="$(changed_since "$p")"; then
-  if ! grep -qv -e '^frontend/' -e '^$' <<<"$files"; then
-    echo "incremental CI: backend passed at $p, nothing outside frontend/ changed since" >&2
-    skip_backend=true
-  fi
-fi
 if p="$(passed_at "$FRONTEND_JOBS")" && files="$(changed_since "$p")"; then
   if ! grep -qv -e '^backend/' -e '^$' <<<"$files"; then
     echo "incremental CI: frontend passed at $p, nothing outside backend/ changed since" >&2
