@@ -75,7 +75,7 @@ from app.schemas.costo_ppp import PppPayload
 from app.schemas.costo_si import CostoSiPayload
 from app.schemas.ml_publications_view import OpcionesEnvioResponse
 from app.schemas.sell_in_out_producto import SellInOutProducto
-from app.services import oc_pendiente
+from app.services import oc_pendiente, pm_scope
 from app.services.costo_si import lote
 from app.services.ml_daily_metrics import board, kpi_strip
 from app.services.ml_daily_metrics.sales import NO_PRODUCT
@@ -2072,6 +2072,21 @@ def stock_audit_level(
     return StockAuditLevel(nivel, grupo_marca or None, grupo_categoria or None)
 
 
+def _in_pm_scope(f: PublicationFilter, user: Usuario, auth_db: Session) -> PublicationFilter:
+    """The audit of a caller without full view, narrowed to their own (marca, categoria) pairs (metricas-auditoria S3,
+    owner: "los pms que tengan auditoría ven como si tuvieran el filtro de pms activo, solo sus cosas"): the pairs of
+    `pm_scope`, as the Métricas board scopes its rows, resolved from the authenticated user and never from the query.
+    A `pms` filter can only narrow it (its pairs intersected with the scope); a full-view caller is unchanged. `f` has
+    its `pms` resolved already (`listing.resolve_pm_pairs`)."""
+    scope = pm_scope.get_pares_marca_categoria_usuario(auth_db, user)
+    if scope is None:
+        return f
+    # Upper-cased by the database; trimmed here, as `filters.normalized_text` keys the products.
+    own = {(marca.strip(), categoria.strip()) for marca, categoria in scope if marca and categoria}
+    allowed = own & set(f.pm_pairs) if f.pms else own
+    return replace(f, pms=f.pms or (user.id,), pm_pairs=tuple(sorted(allowed)))
+
+
 def _read_stock_audit(
     user: Usuario,
     f: PublicationFilter,
@@ -2111,7 +2126,7 @@ def _read_stock_audit(
     products: list[Any] = []
     try:
         listing.bound(db)
-        f = listing.resolve_pm_pairs(db, f)
+        f = _in_pm_scope(listing.resolve_pm_pairs(db, f), user, auth_db)
         rate = stock_audit.read_rate(db)
         audit = stock_audit.build(db, f, rate)
         stock_audit.add_groups(db, audit)
